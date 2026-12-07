@@ -3,6 +3,8 @@ import { WorkflowFailure } from "@narriflow/services/workflow-attempt-contract";
 import { BrandFontIntegrityError } from "@narriflow/services/brand-font-contract";
 
 async function main() {
+  // stdout carries only the evidence object; a library's console.log (omggif's tolerant-decode warnings) goes to stderr.
+  console.log = (...values: unknown[]) => console.error(...values);
   const chunks: Buffer[] = []; let size = 0;
   for await (const chunk of process.stdin) { size += chunk.length; if (size > 64 * 1024) throw new Error("asset_validation_command_too_large"); chunks.push(chunk); }
   const controller = new AbortController();

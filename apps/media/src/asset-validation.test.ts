@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { GifWriter } from "omggif";
+import { GifReader, GifWriter } from "omggif";
 import { assertMp3Payload, parseMp3Header, validateNativeAsset, type Mp3Source } from "./asset-validation";
 
 let directory = "";
@@ -98,7 +98,7 @@ describe("images", () => {
     expect(data.at(-1)).toBe(0);
   });
 
-  test("a one-frame GIF is stored as a PNG; an animated one stays unsupported", async () => {
+  test("a one-frame GIF is stored as a PNG", async () => {
     const { default: sharp } = await import("sharp");
     const writeGif = (frames: number) => {
       const buffer = new Uint8Array(4096);
@@ -112,8 +112,6 @@ describe("images", () => {
     expect(evidence).toMatchObject({ contentType: "image/png", width: 4, height: 2, converted: true, byteLength: png.length,
       sha256: createHash("sha256").update(png).digest("hex"), thumbnail: { width: 4, height: 2 } });
     expect(await sharp(png).metadata()).toMatchObject({ format: "png", hasAlpha: true });
-    const animated = fresh("animated.gif"); await writeFile(animated, writeGif(2));
-    await refused(validate(animated, "visual", "image/gif", { storedContentTypes: ["image/gif", "image/png"] }), "visual_asset_gif_unsupported");
   });
 
   test("PNG bytes declared GIF and GIF bytes declared PNG are MIME mismatches; refused SVGs write nothing", async () => {
@@ -139,6 +137,138 @@ describe("images", () => {
     await writeFile(sourcePath, await sharp({ create: { width: 8, height: 8, channels: 3, background: "#000" } }).png().toBuffer());
     const { evidence } = await validate(sourcePath, "visual", "image/png", { thumbnail: false });
     expect(evidence).not.toHaveProperty("thumbnail");
+  });
+});
+
+/** A GIF built with `GifWriter`. `pixels` defaults to a repeating pattern; the large fixtures pass a shared two-colour fill so they build in milliseconds. */
+function animatedGif(width: number, height: number, frames: Array<{ delay?: number; pixels?: number[] }>, options: { loop?: number; palette?: number[] } = {}) {
+  const buffer = new Uint8Array(4096 + frames.length * (Math.ceil((width * height) / 50) + 1024));
+  const writer = new GifWriter(buffer, width, height, { palette: options.palette ?? [0xff0000, 0x00ff00, 0x0000ff, 0xffffff], loop: options.loop ?? 0 });
+  const pattern = Array.from({ length: width * height }, (_, index) => index % 4);
+  for (const [index, frame] of frames.entries()) writer.addFrame(0, 0, width, height, frame.pixels ?? pattern.map(value => (value + index) % 4), { delay: frame.delay ?? 10 });
+  return buffer.slice(0, writer.end());
+}
+const twoColour = (width: number, height: number) => new Array<number>(width * height).fill(0);
+const TWO_COLOURS = [0x000000, 0xffffff];
+const gifInput = ["visual", "image/gif", { storedContentTypes: ["image/gif", "image/png"] }] as const;
+async function validateGif(bytes: Uint8Array, name = "animated.gif") {
+  const sourcePath = fresh(name); await writeFile(sourcePath, bytes);
+  return validate(sourcePath, ...gifInput);
+}
+
+describe("animated GIF", () => {
+  test("two frames are stored unchanged with a loop length, frame count and a tile of frame 0", async () => {
+    const { default: sharp } = await import("sharp");
+    const bytes = animatedGif(6, 4, [{ delay: 10, pixels: new Array(24).fill(0) }, { delay: 25, pixels: new Array(24).fill(1) }]);
+    const { evidence, outputPath, thumbnailPath } = await validateGif(bytes);
+    expect(evidence).toMatchObject({ kind: "visual", contentType: "image/gif", mediaKind: "image", width: 6, height: 4, durationSec: 0.35, frameCount: 2,
+      converted: false, byteLength: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"), thumbnail: { width: 6, height: 4 } });
+    expect(Buffer.from(await readFile(outputPath)).equals(Buffer.from(bytes))).toBe(true);
+    // The tile is frame 0 (red), not frame 1 (green).
+    const { data } = await sharp(await readFile(thumbnailPath!)).raw().toBuffer({ resolveWithObject: true });
+    expect(data[0]).toBeGreaterThan(240);
+    expect(data[1]).toBeLessThan(20);
+    expect(data[2]).toBeLessThan(20);
+  });
+
+  test("a GIF asked for no tile writes none", async () => {
+    const sourcePath = fresh("no-tile.gif"), bytes = animatedGif(4, 4, [{}, {}]);
+    await writeFile(sourcePath, bytes);
+    const { evidence } = await validate(sourcePath, "visual", "image/gif", { thumbnail: false, storedContentTypes: ["image/gif", "image/png"] });
+    expect(evidence.kind === "visual" && evidence.thumbnail).toBeUndefined();
+  });
+
+  test("zero delays count 100 ms each, a 1 cs delay counts 100 ms, and a play-once loop count is ignored", async () => {
+    expect((await validateGif(animatedGif(4, 4, [{ delay: 0 }, { delay: 0 }, { delay: 0 }]))).evidence).toMatchObject({ durationSec: 0.3, frameCount: 3 });
+    expect((await validateGif(animatedGif(4, 4, [{ delay: 50 }, { delay: 1 }, { delay: 50 }]))).evidence).toMatchObject({ durationSec: 1.1, frameCount: 3 });
+    expect((await validateGif(animatedGif(4, 4, [{ delay: 10 }, { delay: 10 }], { loop: 1 }))).evidence).toMatchObject({ durationSec: 0.2, frameCount: 2, converted: false });
+  });
+
+  test("the limits give visual_asset_gif_unsupported and write nothing", async () => {
+    const fixtures: Array<[string, Uint8Array]> = [
+      ["2049 px wide", animatedGif(2049, 2, [{ pixels: twoColour(2049, 2) }, { pixels: twoColour(2049, 2) }], { palette: TWO_COLOURS })],
+      ["1001 frames", animatedGif(2, 2, Array.from({ length: 1001 }, () => ({ delay: 10, pixels: [0, 1, 1, 0] })), { palette: TWO_COLOURS })],
+      ["a 50 ms loop", animatedGif(2, 2, [{ delay: 2, pixels: [0, 1, 1, 0] }, { delay: 3, pixels: [1, 0, 0, 1] }], { palette: TWO_COLOURS })],
+      ["a 61 s loop", animatedGif(2, 2, [{ delay: 3000, pixels: [0, 1, 1, 0] }, { delay: 3100, pixels: [1, 0, 0, 1] }], { palette: TWO_COLOURS })],
+      ["65 million pixels", animatedGif(1000, 1000, Array.from({ length: 65 }, () => ({ delay: 10, pixels: twoColour(1000, 1000) })), { palette: TWO_COLOURS })],
+    ];
+    for (const [name, bytes] of fixtures) {
+      const sourcePath = fresh("limit.gif"), outputPath = fresh("never.bin"), thumbnailPath = fresh("never.webp");
+      await writeFile(sourcePath, bytes);
+      await refused(validateNativeAsset({ kind: "visual", sourcePath, outputPath, thumbnailPath,
+        expected: { contentType: "image/gif", byteLength: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"), storedContentTypes: ["image/gif", "image/png"] } },
+      new AbortController().signal), "visual_asset_gif_unsupported").catch(error => { throw new Error(`${name}: ${error instanceof Error ? error.message : error}`); });
+      await expect(access(outputPath)).rejects.toThrow();
+      await expect(access(thumbnailPath)).rejects.toThrow();
+    }
+  });
+
+  test("64 frames of 1000 x 1000 (64 million pixels) are accepted and the decode is logged", async () => {
+    const lines: string[] = [];
+    const original = console.warn;
+    console.warn = (line: unknown) => { lines.push(String(line)); };
+    try {
+      const bytes = animatedGif(1000, 1000, Array.from({ length: 64 }, () => ({ delay: 10, pixels: twoColour(1000, 1000) })), { palette: TWO_COLOURS });
+      expect((await validateGif(bytes)).evidence).toMatchObject({ contentType: "image/gif", width: 1000, height: 1000, frameCount: 64, durationSec: 6.4, converted: false });
+    } finally { console.warn = original; }
+    const logged = lines.map(line => JSON.parse(line) as Record<string, unknown>).find(line => line.message === "animated_image_validated");
+    expect(logged).toMatchObject({ level: "info", frameCount: 64, pixelsDecoded: 64_000_000, durationMs: 6400 });
+    expect(typeof logged?.decodeMs).toBe("number");
+  });
+
+  test("a GIF cut in the middle and one cut 20 bytes short are visual_asset_probe_failed", async () => {
+    const pixels = Array.from({ length: 64 * 64 }, (_, index) => (index * 2654435761 >>> 7) % 4);
+    const whole = animatedGif(64, 64, Array.from({ length: 8 }, () => ({ pixels })));
+    await refused(validateGif(whole.slice(0, Math.floor(whole.length * 0.6)), "half.gif"), "visual_asset_probe_failed");
+    await refused(validateGif(whole.slice(0, whole.length - 20), "short.gif"), "visual_asset_probe_failed");
+    await validateGif(whole, "whole.gif");
+  });
+
+  test("a frame whose pixel stream ends early still validates: the decoder is tolerant, not an integrity check (D3)", async () => {
+    const whole = animatedGif(4, 4, [{ delay: 10 }, { delay: 10 }]);
+    const first = new GifReader(whole).frameInfo(0);
+    // Keep the container intact but give frame 0 one data byte instead of its whole pixel stream.
+    const damaged = Uint8Array.from([...whole.subarray(0, first.data_offset + 1), 1, whole[first.data_offset + 2]!, 0, ...whole.subarray(first.data_offset + first.data_length)]);
+    expect(damaged.length).toBeLessThan(whole.length);
+    const { evidence } = await validateGif(damaged, "tolerant.gif");
+    expect(evidence).toMatchObject({ contentType: "image/gif", frameCount: 2, durationSec: 0.2, converted: false });
+  });
+
+  test("the CLI keeps stdout to the evidence JSON when the tolerant decoder warns", async () => {
+    const whole = animatedGif(4, 4, [{ delay: 10 }, { delay: 10 }]);
+    const first = new GifReader(whole).frameInfo(0);
+    const damaged = Uint8Array.from([...whole.subarray(0, first.data_offset + 1), 1, whole[first.data_offset + 2]!, 0, ...whole.subarray(first.data_offset + first.data_length)]);
+    const sourcePath = fresh("cli-tolerant.gif"); await writeFile(sourcePath, damaged);
+    const child = Bun.spawn([process.execPath, "run", `${import.meta.dir}/asset-validation-cli.ts`], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    child.stdin.write(JSON.stringify({ kind: "visual", sourcePath, outputPath: fresh("cli-tolerant.bin"), thumbnailPath: fresh("cli-tolerant.webp"),
+      expected: { contentType: "image/gif", byteLength: damaged.length, sha256: createHash("sha256").update(damaged).digest("hex"), storedContentTypes: ["image/gif", "image/png"] } }));
+    child.stdin.end();
+    const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    expect(code).toBe(0);
+    expect(JSON.parse(stdout)).toMatchObject({ kind: "visual", contentType: "image/gif", frameCount: 2 });
+    expect(stderr).toContain("gif stream shorter than expected");
+  });
+
+  test("an animated GIF narrower or shorter than 2 px is refused before decoding; 2 x 2 is accepted", async () => {
+    for (const [width, height] of [[1, 4], [4, 1], [1, 1]] as const) {
+      const outputPath = fresh(`thin-${width}x${height}.bin`), thumbnailPath = fresh(`thin-${width}x${height}.webp`);
+      const bytes = animatedGif(width, height, [{ delay: 10 }, { delay: 10 }]);
+      const sourcePath = fresh(`thin-${width}x${height}.gif`); await writeFile(sourcePath, bytes);
+      await refused(validateNativeAsset({ kind: "visual", sourcePath, outputPath, thumbnailPath,
+        expected: { contentType: "image/gif", byteLength: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"), storedContentTypes: ["image/gif", "image/png"] } },
+      new AbortController().signal), "visual_asset_probe_failed");
+      expect(await Bun.file(outputPath).exists()).toBe(false);
+      expect(await Bun.file(thumbnailPath).exists()).toBe(false);
+    }
+    await validateGif(animatedGif(2, 2, [{ delay: 10 }, { delay: 10 }]), "two-by-two.gif");
+  });
+
+  test("a GIF over the byte cap is refused before it is read", async () => {
+    const sourcePath = fresh("huge.gif"), bytes = animatedGif(4, 4, [{}, {}]);
+    // Padding before the trailer keeps it a valid GIF, so only the 50 MiB cap can refuse it.
+    const padded = Buffer.concat([bytes.subarray(0, -1), Buffer.alloc(50 * 1024 ** 2), Buffer.from([0x3b])]);
+    await writeFile(sourcePath, padded);
+    await refused(validate(sourcePath, ...gifInput), "visual_asset_gif_unsupported");
   });
 });
 

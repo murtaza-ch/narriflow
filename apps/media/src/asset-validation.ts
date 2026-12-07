@@ -3,6 +3,7 @@ import { createReadStream } from "node:fs";
 import { constants, copyFile, lstat, open, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute } from "node:path";
 import { z } from "zod";
+import { AnimatedImageError, assertAnimatedImageLimits, openAnimatedImage, type AnimatedImage } from "@narriflow/composition-plan/animated-image";
 import { nativeValidationEvidenceSchema, type NativeValidationEvidence } from "@narriflow/validators/native-validation";
 import { convertStillGif, convertSvgToPng } from "./asset-conversion";
 import { makeThumbnail, type Thumbnail } from "./asset-thumbnail";
@@ -49,6 +50,36 @@ async function sniffImageType(path: string) {
 
 function thumbnailFacts(thumbnail: Thumbnail | undefined) {
   return thumbnail && { thumbnail: { sha256: createHash("sha256").update(thumbnail.data).digest("hex"), byteLength: thumbnail.data.length, width: thumbnail.width, height: thumbnail.height } };
+}
+
+/** A GIF the shared decoder can open, or `visual_asset_probe_failed`; an animated one must also be inside the limits. */
+function openGif(bytes: Uint8Array): AnimatedImage | undefined {
+  let image: AnimatedImage;
+  try { image = openAnimatedImage(bytes); }
+  catch (error) { if (error instanceof AnimatedImageError) throw new Error("visual_asset_probe_failed"); throw error; }
+  if (image.info.frameCount < 2) return undefined;
+  // Images must be at least 2 px a side (plan D3), animated ones too.
+  if (image.info.width < 2 || image.info.height < 2) throw new Error("visual_asset_probe_failed");
+  try { assertAnimatedImageLimits(image.info); }
+  catch (error) { if (error instanceof AnimatedImageError) throw new Error("visual_asset_gif_unsupported"); throw error; }
+  return image;
+}
+
+/**
+ * Decodes every frame once, in order, and keeps only the first. This is the decoder's tolerant decode (damaged
+ * LZW data is allowed, plan D3), so it proves the structure and every frame's pixels can be drawn, not that the
+ * pixel streams are intact. An exception from any frame is `visual_asset_probe_failed`.
+ */
+function decodeEveryFrame(image: AnimatedImage) {
+  const started = performance.now();
+  let firstFrame: Buffer | undefined;
+  try {
+    for (let index = 0; index < image.info.frameCount; index += 1) {
+      const frame = image.frame(index);
+      if (index === 0) firstFrame = Buffer.from(frame.buffer, frame.byteOffset, frame.byteLength);
+    }
+  } catch { throw new Error("visual_asset_probe_failed"); }
+  return { firstFrame: firstFrame!, decodeMs: Math.round(performance.now() - started) };
 }
 
 async function inspectImage(path: string) {
@@ -386,10 +417,23 @@ export async function validateNativeAsset(raw: unknown, signal: AbortSignal): Pr
       if (sniffed === null) throw new Error("visual_asset_probe_failed");
       if (sniffed !== declared) throw new Error("visual_asset_mime_mismatch");
     }
-    if (declared === "image/svg+xml" || declared === "image/gif") {
+    // The size cap comes before the read, so an oversized upload is never loaded.
+    if (declared === "image/gif" && source.size > GIF_MAX_BYTES) throw new Error("visual_asset_gif_unsupported");
+    const animated = declared === "image/gif" ? openGif(await readFile(sourcePath)) : undefined;
+    if (animated && animated.info.frameCount > 1) {
+      // Stored unchanged (plan D3): the shared decoder must open it, it must be inside the limits, and every frame must decode.
+      const decoded = decodeEveryFrame(animated);
+      if (thumbnailPath !== undefined) thumbnail = await makeThumbnail({ kind: "rgba", data: decoded.firstFrame, width: animated.info.width, height: animated.info.height });
+      evidence = nativeValidationEvidenceSchema.parse({ kind: "visual", sha256, byteLength: source.size, contentType: "image/gif", mediaKind: "image",
+        width: animated.info.width, height: animated.info.height, durationSec: animated.info.durationMs / 1000, frameCount: animated.info.frameCount,
+        converted: false, ...thumbnailFacts(thumbnail) });
+      console.warn(JSON.stringify({ level: "info", message: "animated_image_validated", frameCount: animated.info.frameCount,
+        width: animated.info.width, height: animated.info.height, pixelsDecoded: animated.info.width * animated.info.height * animated.info.frameCount,
+        durationMs: animated.info.durationMs, decodeMs: decoded.decodeMs }));
+    } else if (declared === "image/svg+xml" || declared === "image/gif") {
       // Stored as PNG (plan D3). The tile is drawn from the PNG's own pixels.
       const svg = declared === "image/svg+xml";
-      if (source.size > (svg ? SVG_MAX_BYTES : GIF_MAX_BYTES)) throw new Error(svg ? "visual_asset_svg_unsupported" : "visual_asset_gif_unsupported");
+      if (svg && source.size > SVG_MAX_BYTES) throw new Error("visual_asset_svg_unsupported");
       const bytes = await readFile(sourcePath);
       const converted = svg ? await convertSvgToPng(bytes) : await convertStillGif(bytes);
       if (thumbnailPath !== undefined) thumbnail = await makeThumbnail({ kind: "rgba", data: converted.rgba, width: converted.width, height: converted.height });
