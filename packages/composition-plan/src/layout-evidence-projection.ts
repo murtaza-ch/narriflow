@@ -45,6 +45,12 @@ export interface ProjectedLayoutScene {
   readonly startSec: number;
   readonly endSec: number;
   /**
+   * The source time of the scene's first kept frame, after sliver absorption: the scene's effective start
+   * boundary, which a seam between layout scenes is keyed on (never `scene.startSec`, which a cut or an
+   * absorbed sliver can move). Seconds on a microsecond grid.
+   */
+  readonly sourceStartSec: number;
+  /**
    * The whole source shot, for choosing and framing: bounds stay in source time and its subjects keep the whole
    * shot's medians, presence and speech share, so cutting words never flips a layout.
    */
@@ -122,6 +128,17 @@ export function projectLayoutEvidence(input: ProjectLayoutEvidenceInput): Layout
   if (items.length === 0) items = [{ startSec: 0, endSec: editedDurationSec, source: -1, truncated: false }];
   items = absorbSlivers(items);
 
+  const sourceAt = (editedSec: number): number => {
+    let segment = segments[0];
+    for (const candidate of segments) {
+      if (candidate.editedStartSec > editedSec + INSTANT_EPSILON_SEC) break;
+      segment = candidate;
+    }
+    if (!segment) return input.window.startSec;
+    // A microsecond grid keeps the edited-to-source round trip from leaving float noise in a millisecond key.
+    return Math.round((segment.sourceStartSec + Math.max(0, editedSec - segment.editedStartSec)) * 1e6) / 1e6;
+  };
+
   const scenes = items.map((item): ProjectedLayoutScene => {
     if (item.source < 0) {
       const gapIndex = evidence.scenes.length + (item.startSec > 0 ? 1 : 0);
@@ -129,6 +146,7 @@ export function projectLayoutEvidence(input: ProjectLayoutEvidenceInput): Layout
         index: gapIndex,
         startSec: item.startSec,
         endSec: item.endSec,
+        sourceStartSec: sourceAt(item.startSec),
         gap: true,
         scene: { startSec: item.startSec, endSec: item.endSec, content: "camera", group: false, facecam: false, subjects: [] },
         slices: [{ startSec: item.startSec, endSec: item.endSec, tracks: new Map() }],
@@ -139,6 +157,7 @@ export function projectLayoutEvidence(input: ProjectLayoutEvidenceInput): Layout
       index: item.source,
       startSec: item.startSec,
       endSec: item.endSec,
+      sourceStartSec: sourceAt(item.startSec),
       gap: false,
       scene,
       slices: sliceScene(scene, item, segments),

@@ -28,6 +28,10 @@ import {
   normalizeCensorAudioSchedule,
   resolveMotionGraphic,
   resolveMusicFadeWindows,
+  defaultStudioAnimations,
+  defaultStudioTransitions,
+  studioAnimationsEqual,
+  studioTransitionsEqual,
   sourceRangeToEdited,
   sourceWordToEdited,
   type BackgroundLook,
@@ -72,6 +76,13 @@ import {
   planMediaMotion,
   type CompositionMotionPlan,
 } from "./motion-plan";
+import {
+  planPictureEffectLayers,
+  withPictureEffectLayers,
+  type CompositionPictureCoversVisualLayer,
+  type CompositionPictureEffectsVisualLayer,
+} from "./picture-effect-plan";
+import { planSeams, type CompositionSeam } from "./seams";
 import {
   planMediaOverlaysForTarget,
   type CompositionMediaOverlayPlaceholder,
@@ -586,6 +597,8 @@ export type CompositionVisualLayer =
   | CompositionMotionGraphicVisualLayer
   | CompositionCaptionVisualLayer
   | CompositionLogoVisualLayer
+  | CompositionPictureEffectsVisualLayer
+  | CompositionPictureCoversVisualLayer
   | CompositionOutputTreatmentVisualLayer;
 
 export interface CompositionScene {
@@ -708,6 +721,10 @@ export interface ClipCompositionPlan {
   /** Preview only (the export ignores it): a box for each overlay whose file cannot be shown. Left out of
    * the fingerprint, which already covers the availability it is derived from. */
   readonly mediaOverlayPlaceholders: readonly CompositionMediaOverlayPlaceholder[];
+  /** Every live seam with its resolved transition (`seams.ts`). Clip-wide, not per target; the Studio reads it for
+   * markers and the Transition tab, the export reads only the `picture_effects` and `picture_covers` layers. Left out of the
+   * fingerprint: it is derived from the inputs and layers the fingerprints already cover. */
+  readonly seams: readonly CompositionSeam[];
 }
 
 export type ClipCompositionPlanResult =
@@ -1044,7 +1061,7 @@ function layoutScenesForTarget(input: {
     (edit) => edit.aspectRatio === aspect && offered.includes(edit.layout),
   );
   const background = document.studioEdits.background;
-  const planned: readonly (Omit<ProjectedLayoutScene, "scene" | "gap"> & { readonly scene?: LayoutEvidenceScene; readonly gap?: boolean })[] =
+  const planned: readonly (Omit<ProjectedLayoutScene, "scene" | "gap" | "sourceStartSec"> & { readonly scene?: LayoutEvidenceScene; readonly gap?: boolean })[] =
     input.projection?.scenes ?? [
       { index: 0, startSec: 0, endSec: input.editedDurationSec, slices: [{ startSec: 0, endSec: input.editedDurationSec, tracks: new Map() }] },
     ];
@@ -3422,6 +3439,13 @@ export function planClipComposition(
         ? { sceneBlocks: input.document.sceneBlocks }
         : {}),
       ...(input.captionOverride ? { captionOverride: input.captionOverride } : {}),
+      // Default Transitions and Animations are no input: plans of documents that use neither keep their fingerprints.
+      ...(studioTransitionsEqual(input.document.studioEdits.transitions, defaultStudioTransitions())
+        ? {}
+        : { transitions: input.document.studioEdits.transitions }),
+      ...(studioAnimationsEqual(input.document.studioEdits.animations, defaultStudioAnimations())
+        ? {}
+        : { animations: input.document.studioEdits.animations }),
       // An empty overlay map is the same input as none, so overlay-free plans keep their fingerprints.
       assets: input.assets.mediaOverlays && Object.keys(input.assets.mediaOverlays).length === 0
         ? { ...input.assets, mediaOverlays: undefined }
@@ -3569,6 +3593,23 @@ export function planClipComposition(
   const totalEditedDurationSec = editedTimeMap.editedDurationSec +
     input.document.sceneBlocks.reduce((total, block) => total + block.durationSec, 0);
   const mediaOverlayAnchors = insertedBaseAnchors(input.document.sceneBlocks);
+  const seams =
+    input.source.kind === "audio"
+      ? []
+      : planSeams({
+          segments: editedTimeMap.segments,
+          editedDurationSec: editedTimeMap.editedDurationSec,
+          layoutBoundaries:
+            layoutEvidence.state === "ready"
+              ? layoutEvidence.projection.scenes
+                  .slice(1)
+                  .map((scene) => ({ editedSec: scene.startSec, sourceSec: scene.sourceStartSec }))
+              : [],
+          transitions: input.document.studioEdits.transitions,
+          sceneBlockAnchorsSec: mediaOverlayAnchors.map(({ baseAnchorSec }) => baseAnchorSec),
+          brollRanges: brollPlacements,
+          toCompositionSec: (editedSec) => baseEditedToOutputSec(editedSec, mediaOverlayAnchors, "start"),
+        });
   const mediaOverlayPlaceholders: CompositionMediaOverlayPlaceholder[] = [];
   const mediaOverlayNotices: CompositionNotice[] = [];
   const targets = baseTargets.map((baseTarget) => {
@@ -3597,7 +3638,7 @@ export function planClipComposition(
         assetId: overlay.asset.id,
       });
     }
-    const { visualLayers, captionHiddenRanges } = hideCaptionsUnderMotionGraphics(
+    const { visualLayers: contentLayers, captionHiddenRanges } = hideCaptionsUnderMotionGraphics(
       retimeVisualLayersForInsertedScenes(
         visualLayersForTarget({
           document: input.document,
@@ -3613,6 +3654,17 @@ export function planClipComposition(
         input.document.sceneBlocks,
         totalEditedDurationSec,
       ),
+    );
+    const visualLayers = withPictureEffectLayers(
+      contentLayers,
+      planPictureEffectLayers({
+        targetId: baseTarget.id,
+        canvas: baseTarget.canvas,
+        seams: baseTarget.kind === "video" ? seams : [],
+        animations: baseTarget.kind === "video" ? input.document.studioEdits.animations : defaultStudioAnimations(),
+        editedDurationSec: editedTimeMap.editedDurationSec,
+        sliceForInsertions: (range) => sourceRangeSlicesForInsertions(range, mediaOverlayAnchors),
+      }),
     );
     const target = {
       ...addInsertedSceneBlocks(
@@ -3772,6 +3824,7 @@ export function planClipComposition(
   const plan = deepFreeze({
     ...withoutFingerprint,
     mediaOverlayPlaceholders,
+    seams,
     fingerprint: hashString(serialized),
   }) as ClipCompositionPlan;
   return {

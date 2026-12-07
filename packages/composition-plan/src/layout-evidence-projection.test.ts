@@ -119,6 +119,18 @@ describe("projectLayoutEvidence", () => {
     expect(bounds(projection.scenes)).toEqual([[1, 0, 5], [2, 5, 7]]);
   });
 
+  test("each scene exposes the source time of its first kept frame, after sliver absorption", () => {
+    const source = (deleted: SourceRange[], options: Parameters<typeof project>[1] = {}) =>
+      project(deleted, options).projection.scenes.map((scene) => [scene.index, scene.sourceStartSec]);
+    expect(source([])).toEqual([[0, 10], [1, 12], [2, 18]]);
+    // A trim moves the first scene's frame, not the others'.
+    expect(source([], { window: { startSec: 13, endSec: 20 } })).toEqual([[1, 13], [2, 18]]);
+    // A cut across a scene start: the boundary sits on the join, at the first frame kept after it.
+    expect(source([{ startSec: 11, endSec: 13 }])).toEqual([[0, 10], [1, 13], [2, 18]]);
+    // Scene 1 (12..18) keeps 0.2 s, joins scene 2, and the boundary is where scene 1's footage starts.
+    expect(source([{ startSec: 12.1, endSec: 17.9 }])).toEqual([[0, 10], [2, 12]]);
+  });
+
   test("a scene a trim or cut leaves under 0.25 s joins its neighbour", () => {
     const head = project([], { window: { startSec: 11.9, endSec: 22 } }).projection;
     expect(head.scenes.map((scene) => scene.index)).toEqual([1, 2]);
