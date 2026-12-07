@@ -18,7 +18,7 @@
     "build": "turbo run build",
     "lint": "biome check .",
     "typecheck": "turbo run typecheck",
-    "test": "bun -e 'console.log(\"Fast tests only. PostgreSQL gates are disabled.\")' && bun test scripts/env-check.test.ts scripts/check-web-backend-imports.test.ts scripts/dev-settings.test.ts scripts/audio-library && turbo run test",
+    "test": "bun -e 'console.log(\"Fast tests only. PostgreSQL gates are disabled.\")' && bun test scripts/env-check.test.ts scripts/check-web-backend-imports.test.ts scripts/dev-settings.test.ts scripts/audio-library scripts/asset-library-cutover.test.ts && turbo run test",
     "test:mcp:e2e": "bun --cwd apps/api ../../packages/mcp-core/scripts/e2e-clients.ts",
     "audit:production": "bun audit --production --audit-level=high",
     "clean": "turbo run clean && rm -rf .turbo node_modules",

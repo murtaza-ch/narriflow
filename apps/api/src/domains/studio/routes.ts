@@ -72,7 +72,9 @@ export interface StudioRouteDeps {
 /**
  * The Scene references an editor-document replacement introduces or keeps must
  * still resolve: changed Scenes may point at deleted assets (they were already
- * there), newly introduced ones must be active.
+ * there), newly introduced ones must be active. B-roll placements are checked
+ * for shape only: a kept placement whose file was deleted still saves, and the
+ * commit's library guard refuses a deleted file the save introduces.
  */
 async function validateSceneReferences(
   deps: StudioRouteDeps,
@@ -271,7 +273,10 @@ export function createStudioRoutes(deps: StudioRouteDeps) {
           intent: { kind: "reset", baseRevision: c.req.valid("json").baseRevision },
         });
         const clip = await updatedClip(actor, id, clipId);
-        return c.json({ revision: mutation.revision, document: mutation.document, clip }, 200);
+        return c.json(
+          { revision: mutation.revision, document: mutation.document, clip, removedMissingMedia: mutation.removedMissingMedia ?? 0 },
+          200,
+        );
       },
     );
 }

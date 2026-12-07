@@ -39,6 +39,17 @@ import type { ActorScope } from "./actor-scope";
 import { workspaceService } from "./workspace.service";
 import { assertEditorDocumentFeatureDelta, introducedMotionGraphicImages, introducedUploadSelection } from "./scene-document-mutation";
 import { visualAssetService } from "./visual-asset.service";
+import { introducedMediaOverlays, mediaOverlayReferences } from "./media-overlay-references";
+import { resolveBrandOwner, type BrandOwner } from "./brand-ownership";
+import {
+  guardLibraryReferences,
+  libraryDocumentCheck,
+  settleLibraryChecks,
+  unionLibraryIds,
+  type LibraryDocumentCheck,
+  type LiveLibraryReferences,
+} from "./library-reference-guard";
+import { transactionConflict } from "./transaction-conflict";
 import { applyTitlePatch, clipEditedDurationSec, clipTitleWords, type TitlePatchOutcome } from "./clip-title-text";
 
 export interface ClipEditorDocumentStoredState {
@@ -139,6 +150,8 @@ export interface ClipEditorDocumentMutationResult {
   revision: number;
   document: EditorDocument;
   noop: boolean;
+  /** A reset only: layers of the restored original dropped because their library file is gone (0 when none). */
+  removedMissingMedia?: number;
 }
 
 interface ClipEditorDocumentCommit {
@@ -152,6 +165,24 @@ interface ClipEditorDocumentCommit {
   expectedPreview: ClipEditorDocumentStoredState["preview"] | null;
   scores: ClipEditorDocumentStoredState["scores"];
   cleanupIntents: MediaCleanupObligationInput[];
+  /**
+   * The library files `nextDocument` names, absent when it names none (plan D7). The store takes the Workspace
+   * library lock as the first statement of its transaction, checks which of them are live, and writes
+   * `check.settle(live).document`; a file that is not live and was not already named is a refusal.
+   */
+  library?: ClipEditorDocumentLibraryGuard;
+}
+
+export interface ClipEditorDocumentLibraryGuard {
+  check: LibraryDocumentCheck;
+  /**
+   * A reset only: the stored document at `expectedRevision`. When the settled document equals it (the restored
+   * original is the document, or differs only by layers whose file is gone), the store writes nothing and returns the
+   * state at that revision; the caller reads an unchanged revision as a no-op.
+   */
+  unchangedFrom?: EditorDocument;
+  /** Whose library the files must belong to. Absent only in tests with an in-memory store. */
+  owner: BrandOwner | null;
 }
 
 interface ClipEditorProjectSelectionScope extends ClipEditorDocumentActorScope {
@@ -202,6 +233,24 @@ export interface ClipEditorDocumentDiagnostics {
 function clone<T>(value: T): T {
   return structuredClone(value);
 }
+
+/** The library check a commit carries: the files `next` names, judged against the stored `current`. */
+function libraryGuardFor(
+  current: EditorDocument,
+  next: EditorDocument,
+  intentKind: string,
+  owner: BrandOwner | null,
+  onSettled?: (removed: number) => void,
+): ClipEditorDocumentLibraryGuard | undefined {
+  const check = libraryDocumentCheck(current, next, intentKind);
+  if (!check) return undefined;
+  const unchangedFrom = intentKind === "reset" ? { unchangedFrom: current } : {};
+  if (!onSettled) return { check, owner, ...unchangedFrom };
+  return { owner, ...unchangedFrom, check: { ids: check.ids, settle: (live) => { const settlement = check.settle(live); onSettled(settlement.removed); return settlement; } } };
+}
+
+/** True when the commit wrote nothing: the store returned the state at the revision it was asked to fence on. */
+const commitWroteNothing = (committed: ClipEditorDocumentStoredState, expectedRevision: number) => committed.revision === expectedRevision;
 
 function sourceOf(state: Pick<ClipEditorDocumentStoredState, "sourceDurationSec" | "wholeSource">): ClipSourceWindow {
   return { durationSec: state.sourceDurationSec, wholeSource: state.wholeSource };
@@ -519,7 +568,7 @@ export function createClipEditorDocumentPersistence(input: {
   authorize(
     scope: ActorScope,
     capability: "content.view" | "content.edit",
-  ): Promise<{ pricingTier: string }>;
+  ): Promise<{ pricingTier: string; /** Whose library a document's files must come from. */ libraryOwner?: BrandOwner }>;
   store: ClipEditorDocumentStore;
   /**
    * Vouches for the asset references a change introduces (Motion Graphic image uploads must be live
@@ -547,8 +596,11 @@ export function createClipEditorDocumentPersistence(input: {
   async function mutateDocument(
     request: ClipEditorDocumentScope & { intent: ClipEditorDocumentMutationIntent },
   ): Promise<ClipEditorDocumentMutationResult> {
-    const { pricingTier } = await input.authorize(request, "content.edit");
+    const { pricingTier, libraryOwner } = await input.authorize(request, "content.edit");
     const startedAt = now().getTime();
+    const isReset = request.intent.kind === "reset";
+    let removedMissingMedia = 0;
+    const resetReport = () => (isReset ? { removedMissingMedia } : {});
     const baseRevision =
       request.intent.kind === "replace" || request.intent.kind === "reset"
         ? request.intent.baseRevision
@@ -618,12 +670,13 @@ export function createClipEditorDocumentPersistence(input: {
         cleanupCount: 0,
         outcome: "accepted",
       });
-      return { revision: state.revision, document: state.document, noop: true };
+      return { revision: state.revision, document: state.document, noop: true, ...resetReport() };
     };
 
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       const state = await readState(request);
       lastRevision = state.revision;
+      removedMissingMedia = 0;
       let next: EditorDocument | null;
       try {
         next = request.intent.kind === "set_boundaries"
@@ -642,6 +695,13 @@ export function createClipEditorDocumentPersistence(input: {
         });
         throw error;
       }
+      // A reset whose document names library files cannot be called a no-op before the commit: a file deleted since
+      // the original was restored makes the settled document differ. With no stored original the document itself is
+      // the original. Such a reset reaches the guarded transaction, which decides under the revision fence.
+      const guardedReset =
+        isReset && libraryDocumentCheck(state.document, next ?? state.document, "reset") !== null &&
+        (next === null || editorDocumentsEqual(state.document, next));
+      if (guardedReset) next = state.document;
       if (next === null) {
         if (
           request.intent.kind === "reset" &&
@@ -662,7 +722,7 @@ export function createClipEditorDocumentPersistence(input: {
         continue;
       }
 
-      if (editorDocumentsEqual(state.document, next)) {
+      if (!guardedReset && editorDocumentsEqual(state.document, next)) {
         const accepted = await acceptNoopIfCurrent(state, attempt + 1);
         if (accepted) return accepted;
         continue;
@@ -705,6 +765,7 @@ export function createClipEditorDocumentPersistence(input: {
           expectedPreview: effect.expectedPreview,
           scores: windowChanged ? durationScores(state, next) : state.scores,
           cleanupIntents: cleanup,
+          library: libraryGuardFor(state.document, next, request.intent.kind, libraryOwner ?? null, (removed) => { removedMissingMedia = removed; }),
         });
       } catch (error) {
         record({
@@ -720,6 +781,17 @@ export function createClipEditorDocumentPersistence(input: {
       // A miss is a lost revision or a moved preview tuple. The next iteration re-reads and tells them apart: a landed
       // document is acknowledged, a changed revision under an explicit base conflicts, anything else re-plans.
       if (!committed) continue;
+      if (commitWroteNothing(committed, state.revision)) {
+        record({
+          attempt: attempt + 1,
+          resultingRevision: committed.revision,
+          noop: true,
+          invalidationClasses: [],
+          cleanupCount: 0,
+          outcome: "accepted",
+        });
+        return { revision: committed.revision, document: committed.document, noop: true, ...resetReport() };
+      }
 
       const invalidationClasses = ["mutable_renders"];
       if (windowChanged) invalidationClasses.push("duration_scores");
@@ -736,6 +808,7 @@ export function createClipEditorDocumentPersistence(input: {
         revision: committed.revision,
         document: committed.document,
         noop: false,
+        ...resetReport(),
       };
     }
     record({
@@ -786,7 +859,7 @@ export function createClipEditorDocumentPersistence(input: {
       excludeClipId?: string;
       intent: ClipEditorProjectSelectionIntent;
     }): Promise<ClipEditorProjectSelectionResult> {
-      const { pricingTier } = await input.authorize(request, "content.edit");
+      const { pricingTier, libraryOwner } = await input.authorize(request, "content.edit");
       const startedAt = now().getTime();
       const mutationKind =
         request.intent.kind === "set_caption_preset"
@@ -830,6 +903,7 @@ export function createClipEditorDocumentPersistence(input: {
             expectedPreview: effect.expectedPreview,
             scores: state.scores,
             cleanupIntents: cleanupIntents(state, effect.retire),
+            library: libraryGuardFor(state.document, nextDocument, request.intent.kind, libraryOwner ?? null),
           });
         }
         const committed = await input.store.commitProjectSelection({
@@ -935,6 +1009,10 @@ export function createInMemoryClipEditorDocumentStore(
   interleaveBeforeNextCommit(effect: () => void): void;
   /** A writer that is not the planner: a preparation publishing a proxy (no revision change), or another editor's save. */
   mutateStored(clipId: string, mutate: (state: ClipEditorDocumentStoredState) => void): void;
+  /** The library files that are live (lower-case ids). Null, the default, makes every named file live. */
+  setLiveLibraryFiles(live: { visualIds: Iterable<string>; audioIds: Iterable<string> } | null): void;
+  /** What each commit's library guard was asked about, in order: one entry per guarded transaction. */
+  libraryGuardCalls(): Array<{ visualIds: string[]; audioIds: string[] }>;
 } {
   const sourceTranscripts = new Map<string, TranscriptUtterance[]>();
   for (const { projectId, sourceTranscript } of seeds) {
@@ -959,6 +1037,13 @@ export function createInMemoryClipEditorDocumentStore(
     ]),
   );
   let forcedContention = 0;
+  let liveLibrary: LiveLibraryReferences | null = null;
+  const libraryGuards: Array<{ visualIds: string[]; audioIds: string[] }> = [];
+  /** The guard's answer: the configured live set, or every named file when none is configured. */
+  const guardLibrary = (ids: { visualIds: string[]; audioIds: string[] }): LiveLibraryReferences => {
+    libraryGuards.push({ visualIds: [...ids.visualIds], audioIds: [...ids.audioIds] });
+    return liveLibrary ?? { liveVisualIds: new Set(ids.visualIds), liveAudioIds: new Set(ids.audioIds) };
+  };
   let interleaved: (() => void) | null = null;
   const runInterleaved = () => { const effect = interleaved; interleaved = null; effect?.(); };
   const previewHolds = (clipId: string, expected: ClipEditorDocumentStoredState["preview"] | null) => {
@@ -1043,7 +1128,15 @@ export function createInMemoryClipEditorDocumentStore(
         forcedContention -= 1;
         return null;
       }
-      applyCommit(input);
+      let write = input;
+      if (input.library) {
+        const live = guardLibrary(input.library.check.ids);
+        const { documents, refusal } = settleLibraryChecks([{ clipId: input.scope.clipId, check: input.library.check }], live, { clipIds: false });
+        if (refusal) throw refusal;
+        write = { ...input, nextDocument: documents.get(input.scope.clipId)?.document ?? input.nextDocument };
+        if (input.library.unchangedFrom && editorDocumentsEqual(input.library.unchangedFrom, write.nextDocument)) return clone(record.state);
+      }
+      applyCommit(write);
       return clone(record.state);
     },
     async readProjectSelection(scope) {
@@ -1076,7 +1169,16 @@ export function createInMemoryClipEditorDocumentStore(
         forcedContention -= 1;
         return false;
       }
-      for (const documentCommit of input.documents) applyCommit(documentCommit);
+      const checks = input.documents.map((documentCommit) => ({ clipId: documentCommit.scope.clipId, check: documentCommit.library?.check ?? null }));
+      const ids = unionLibraryIds(checks);
+      const settled = ids.visualIds.length + ids.audioIds.length > 0
+        ? settleLibraryChecks(checks, guardLibrary(ids), { clipIds: true })
+        : null;
+      if (settled?.refusal) throw settled.refusal;
+      for (const documentCommit of input.documents) {
+        const document = settled?.documents.get(documentCommit.scope.clipId)?.document;
+        applyCommit(document ? { ...documentCommit, nextDocument: document } : documentCommit);
+      }
       return true;
     },
     inspect(clipId) {
@@ -1091,6 +1193,14 @@ export function createInMemoryClipEditorDocumentStore(
     },
     mutateStored(clipId, mutate) {
       mutate(records.get(clipId)!.state);
+    },
+    setLiveLibraryFiles(live) {
+      liveLibrary = live
+        ? { liveVisualIds: new Set([...live.visualIds].map((id) => id.toLowerCase())), liveAudioIds: new Set([...live.audioIds].map((id) => id.toLowerCase())) }
+        : null;
+    },
+    libraryGuardCalls() {
+      return libraryGuards.map((call) => ({ visualIds: [...call.visualIds], audioIds: [...call.audioIds] }));
     },
   };
 }
@@ -1276,6 +1386,12 @@ function prismaDocumentUpdateData(
 
 class ProjectSelectionRevisionChanged extends Error {}
 
+/** The guard's scope. A commit that names library files and was given no owner is a wiring bug, never a skipped guard. */
+function libraryScope(workspaceId: string, guard: ClipEditorDocumentLibraryGuard) {
+  if (!guard.owner) persistenceError("persistence_unavailable", "Library owner unavailable");
+  return { workspaceId, owner: guard.owner };
+}
+
 function prismaProjectAccessWhere(scope: ClipEditorDocumentActorScope) {
   return {
     workspaceId: scope.workspaceId,
@@ -1324,6 +1440,29 @@ export const prismaClipEditorDocumentStore: ClipEditorDocumentStore = {
   async commit(input) {
     const prisma = requirePrisma();
     return prisma.$transaction(async (tx) => {
+      // Plan D7: when the document names library files, the first statements of the transaction take the Workspace
+      // library lock shared and lock the live files, before the guarded `updateMany`. No guard when it names none.
+      let write = input;
+      let refusal: Error | null = null;
+      if (input.library) {
+        const live = await guardLibraryReferences(tx, libraryScope(input.scope.workspaceId, input.library), input.library.check.ids);
+        const settled = settleLibraryChecks([{ clipId: input.scope.clipId, check: input.library.check }], live, { clipIds: false });
+        write = { ...input, nextDocument: settled.documents.get(input.scope.clipId)?.document ?? input.nextDocument };
+        refusal = settled.refusal;
+        if (input.library.unchangedFrom && editorDocumentsEqual(input.library.unchangedFrom, write.nextDocument)) {
+          // Nothing to write: confirm the revision still holds and hand back the stored state.
+          const row = await tx.clip.findFirst({
+            where: {
+              id: input.scope.clipId,
+              projectId: input.scope.projectId,
+              editorRevision: input.expectedRevision,
+              project: prismaProjectAccessWhere(input.scope),
+            },
+            include: prismaClipInclude,
+          });
+          return row ? decodePrismaState(row) : null;
+        }
+      }
       const guarded = await tx.clip.updateMany({
         where: {
           id: input.scope.clipId,
@@ -1337,9 +1476,11 @@ export const prismaClipEditorDocumentStore: ClipEditorDocumentStore = {
           } : {}),
           project: prismaProjectAccessWhere(input.scope),
         },
-        data: prismaDocumentUpdateData(input),
+        data: prismaDocumentUpdateData(write),
       });
       if (guarded.count !== 1) return null;
+      // A lost revision is a retry, not a refusal: only a save that still owns the revision is refused. The throw rolls the update back.
+      if (refusal) throw refusal;
 
       await tx.clipRender.deleteMany({
         where: { clipId: input.scope.clipId, exportVariantId: null },
@@ -1397,6 +1538,15 @@ export const prismaClipEditorDocumentStore: ClipEditorDocumentStore = {
     try {
       await prisma.$transaction(
         async (tx) => {
+          // Plan D7: once, for every file any clip's new document names, before the Project is read and before any Clip row is locked.
+          const checks = input.documents.map((document) => ({ clipId: document.scope.clipId, check: document.library?.check ?? null }));
+          const libraryIds = unionLibraryIds(checks);
+          const libraryGuard = input.documents.find((document) => document.library)?.library;
+          let settled: ReturnType<typeof settleLibraryChecks> | null = null;
+          if (libraryGuard && libraryIds.visualIds.length + libraryIds.audioIds.length > 0) {
+            const live = await guardLibraryReferences(tx, libraryScope(input.scope.workspaceId, libraryGuard), libraryIds);
+            settled = settleLibraryChecks(checks, live, { clipIds: true });
+          }
           const projectCount = await tx.project.count({
             where: {
               id: input.scope.projectId,
@@ -1432,9 +1582,14 @@ export const prismaClipEditorDocumentStore: ClipEditorDocumentStore = {
             throw new ProjectSelectionRevisionChanged();
           }
 
+          // A stale plan is a retry (above); a plan that still owns every revision is refused as a whole, writing no clip.
+          if (settled?.refusal) throw settled.refusal;
           const documents = [...input.documents].sort((left, right) =>
             left.scope.clipId.localeCompare(right.scope.clipId),
-          );
+          ).map((document) => {
+            const settledDocument = settled?.documents.get(document.scope.clipId)?.document;
+            return settledDocument ? { ...document, nextDocument: settledDocument } : document;
+          });
           // A proxy retained or retired on a tuple that has since moved retries the batch (its field retry loop re-plans).
           for (const document of documents) {
             const row = locked.find((candidate) => candidate.id === document.scope.clipId);
@@ -1468,10 +1623,9 @@ export const prismaClipEditorDocumentStore: ClipEditorDocumentStore = {
       );
       return true;
     } catch (error) {
-      if (
-        error instanceof ProjectSelectionRevisionChanged ||
-        (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034")
-      ) {
+      // `transactionConflict` also recognises SQLSTATE 40001 raised on the raw `FOR SHARE` / `FOR UPDATE` statements;
+      // the caller's field retry loop re-reads and re-plans, so it is the retry wrapper this Serializable transaction needs.
+      if (error instanceof ProjectSelectionRevisionChanged || transactionConflict(error)) {
         return false;
       }
       throw error;
@@ -1491,18 +1645,42 @@ const structuredDiagnostics: ClipEditorDocumentDiagnostics = {
   },
 };
 
-export const clipEditorDocumentPersistence = createClipEditorDocumentPersistence({
-  authorize: (scope, capability) => workspaceService.requireActor(scope.actorUserId, scope.workspaceId, capability),
-  store: prismaClipEditorDocumentStore,
-  async assertIntroducedReferences(scope, current, next, intentKind) {
+/**
+ * What a document change must prove before it commits: the shape of the references it introduces, and the plan
+ * gate for uploads. Whether a file is still live is not decided here but inside the commit (the library guard), so
+ * a file deleted in between is still caught. A reset only restores what the document had: it skips both, and the
+ * commit drops the layers whose file is gone instead of refusing.
+ */
+export function introducedReferenceCheck(deps: {
+  requireActor(scope: ActorScope): Promise<Parameters<typeof visualAssetService.assertUploadSelection>[0]>;
+  visualAssets: Pick<typeof visualAssetService, "assertMotionGraphicImageReferences" | "assertUploadSelection">;
+  overlays: Pick<typeof mediaOverlayReferences, "assertMediaOverlayReferences">;
+}) {
+  return async (scope: ActorScope, current: EditorDocument, next: EditorDocument, intentKind?: string): Promise<void> => {
+    if (intentKind === "reset") return;
     const graphics = introducedMotionGraphicImages(current, next);
-    // Uploads the change newly selects (scene media and fonts, B-roll, graphic images) need the upload entitlement.
+    const overlays = introducedMediaOverlays(current, next);
+    // Uploads the change newly selects (scene media and fonts, B-roll, graphic images, overlays, user audio) need the upload entitlement.
     const selection = introducedUploadSelection(current, next, intentKind);
-    if (graphics.length === 0 && selection.fontCount === 0 && selection.assetIds.length === 0) return;
+    if (graphics.length === 0 && overlays.length === 0 && selection.fontCount === 0 && selection.assetIds.length === 0 && selection.audioIds.length === 0) return;
     // The brand that owns the uploads: the Workspace's, or the personal owner's.
-    const actor = await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "content.edit");
-    if (graphics.length > 0) await visualAssetService.assertMotionGraphicImageReferences(actor, graphics);
-    await visualAssetService.assertUploadSelection(actor, selection);
+    const actor = await deps.requireActor(scope);
+    if (graphics.length > 0) await deps.visualAssets.assertMotionGraphicImageReferences(actor, graphics);
+    if (overlays.length > 0) await deps.overlays.assertMediaOverlayReferences(actor, overlays);
+    await deps.visualAssets.assertUploadSelection(actor, selection);
+  };
+}
+
+export const clipEditorDocumentPersistence = createClipEditorDocumentPersistence({
+  async authorize(scope, capability) {
+    const actor = await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, capability);
+    return { pricingTier: actor.pricingTier, libraryOwner: resolveBrandOwner(actor) };
   },
+  store: prismaClipEditorDocumentStore,
+  assertIntroducedReferences: introducedReferenceCheck({
+    requireActor: (scope) => workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "content.edit"),
+    visualAssets: visualAssetService,
+    overlays: mediaOverlayReferences,
+  }),
   diagnostics: structuredDiagnostics,
 });

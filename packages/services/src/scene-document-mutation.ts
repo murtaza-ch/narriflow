@@ -85,11 +85,11 @@ export function analyzeSceneDocumentMutation(
 }
 
 /**
- * Every visual-asset and custom-font reference a document holds, wherever it sits: Scene media and
- * Scene fonts, B-roll, Motion Graphic image fields, the caption font, and Text Layer fonts (a title
- * is a Text Layer). The one place that knows these locations, so asset and font counts cannot drift apart.
+ * Every visual-asset, audio and custom-font reference a document holds, wherever it sits: Scene media and
+ * Scene fonts, B-roll, Motion Graphic image fields, Media Overlays, Music Blocks and sound effects, the caption
+ * font, and Text Layer fonts (a title is a Text Layer). The one place that knows these locations, so asset and font counts cannot drift apart.
  */
-function* documentUploadReferences(document: EditorDocument): Generator<{ kind: "asset" | "font"; id: string }> {
+function* documentUploadReferences(document: EditorDocument): Generator<{ kind: "asset" | "font" | "audio"; id: string }> {
   for (const scene of document.sceneBlocks) {
     if (scene.content.kind === "image" || scene.content.kind === "video") yield { kind: "asset", id: scene.content.asset.id };
     else if (scene.content.kind === "text" && scene.content.fontAsset) yield { kind: "font", id: scene.content.fontAsset.id };
@@ -102,18 +102,25 @@ function* documentUploadReferences(document: EditorDocument): Generator<{ kind: 
   for (const layer of document.studioEdits.textLayers) {
     if (layer.style.fontAsset) yield { kind: "font", id: layer.style.fontAsset.id };
   }
+  for (const overlay of document.studioEdits.mediaOverlays) yield { kind: "asset", id: overlay.asset.id };
+  // Audio: Music Block tracks and sound effects. Whether an id is a user upload (plan-gated) or curated is decided
+  // against the library, not here.
+  for (const block of document.studioEdits.music.blocks) {
+    if (block.assetId !== null) yield { kind: "audio", id: block.assetId };
+  }
+  for (const placement of document.studioEdits.sfx) yield { kind: "audio", id: placement.assetId };
 }
 
-/** How many times each asset and each font is referenced: a multiset, so no client-supplied id decides what is new. */
+/** How many times each asset, font and audio file is referenced: a multiset, so no client-supplied id decides what is new. */
 function uploadReferenceCounts(document: EditorDocument) {
-  const counts = { asset: new Map<string, number>(), font: new Map<string, number>() };
+  const counts = { asset: new Map<string, number>(), font: new Map<string, number>(), audio: new Map<string, number>() };
   for (const { kind, id } of documentUploadReferences(document)) counts[kind].set(id, (counts[kind].get(id) ?? 0) + 1);
   return counts;
 }
 
 /**
- * The uploads a document change newly selects, for the upload entitlement: every asset and font whose
- * reference count went up. A new slot reusing a held upload, a duplicated Scene or Text Layer, a swap
+ * The uploads a document change newly selects, for the upload entitlement: every asset, font and audio file whose
+ * reference count went up (a duplicated Music Block raises its track's count). A new slot reusing a held upload, a duplicated Scene or Text Layer, a swap
  * (A to B raises B) and forged or colliding ids all raise a count; a reference that is kept or moved
  * leaves it unchanged. A reset only restores what the document had, so it selects nothing.
  */
@@ -121,12 +128,12 @@ export function introducedUploadSelection(
   current: EditorDocument,
   next: EditorDocument,
   intentKind?: string,
-): { assetIds: string[]; fontCount: number } {
-  if (intentKind === "reset") return { assetIds: [], fontCount: 0 };
+): { assetIds: string[]; audioIds: string[]; fontCount: number } {
+  if (intentKind === "reset") return { assetIds: [], audioIds: [], fontCount: 0 };
   const before = uploadReferenceCounts(current);
   const after = uploadReferenceCounts(next);
-  const raised = (kind: "asset" | "font") => [...after[kind]].filter(([id, count]) => count > (before[kind].get(id) ?? 0)).map(([id]) => id);
-  return { assetIds: raised("asset"), fontCount: raised("font").length };
+  const raised = (kind: "asset" | "font" | "audio") => [...after[kind]].filter(([id, count]) => count > (before[kind].get(id) ?? 0)).map(([id]) => id);
+  return { assetIds: raised("asset"), audioIds: raised("audio"), fontCount: raised("font").length };
 }
 
 /** Reducer arithmetic and per-edit rounding can leave a shifted anchor a few

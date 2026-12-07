@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { AppUser, WorkspaceActorContext } from "@narriflow/auth";
 import { ClipActionError } from "@narriflow/services/clip.service";
 import { ClipEditorRevisionConflictError } from "@narriflow/services/clip-editor-document-persistence";
+import { VisualAssetService } from "@narriflow/services/visual-asset.service";
 import {
   captionPresetSchema,
   editorDocumentSchema,
@@ -721,6 +722,65 @@ describe("Clip Editor persistence routes", () => {
     expect(calls.scenePolicy).toEqual([]);
     expect(calls.mutations[0]).toMatchObject({ intent: { kind: "reset", baseRevision: 7 } });
     expect(calls.changedVisualScenes).toEqual([]);
+  });
+
+  test("a reset forwards the count of layers dropped because their library file is gone", async () => {
+    const { json } = harness({
+      override: (deps) => {
+        deps.clipEditorDocumentPersistence.mutateDocument = async () => ({ revision: 8, document: document(), noop: false, removedMissingMedia: 2 });
+      },
+    });
+    const response = await json("POST", `${clipPath}/editor/reset`, { baseRevision: 7 });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ revision: 8, removedMissingMedia: 2 });
+    // A service result without the field (a no-op over documents with no library file) still reports 0.
+    const none = harness();
+    expect(await (await none.json("POST", `${clipPath}/editor/reset`, { baseRevision: 7 })).json()).toMatchObject({ removedMissingMedia: 0 });
+  });
+
+  describe("a saved document that keeps a deleted B-roll placement (the real visual asset check over a fake store)", () => {
+    const BROLL_ASSET = "70000000-0000-4000-8000-0000000000b1";
+    const placement = {
+      id: "80000000-0000-4000-8000-000000000001",
+      asset: { kind: "visual_asset" as const, id: BROLL_ASSET, fingerprint: "a".repeat(64) },
+      startSec: 1,
+      endSec: 3,
+      fit: "cover" as const,
+    };
+    const withPlacement = () => editorDocumentSchema.parse({ ...document(), studioEdits: studioEditsSchema.parse({ visualBroll: [placement] }) });
+    const harnessWithRows = (rows: Array<Record<string, unknown>>) =>
+      harness({
+        override: (deps) => {
+          const service = new VisualAssetService();
+          Object.assign(service as unknown as Record<string, unknown>, {
+            requirePrisma: () => ({
+              visualAsset: {
+                // Honours a deletedAt filter the way the database would: soft-deleted rows are returned unless asked not to.
+                findMany: async (args: { where: { deletedAt?: null } }) => rows.filter((row) => args.where.deletedAt !== null || row.deletedAt === null),
+              },
+            }),
+          });
+          deps.visualAssetService.assertVisualBrollReferences = service.assertVisualBrollReferences.bind(service);
+        },
+      });
+    const row = (extra: Record<string, unknown> = {}) => ({ id: BROLL_ASSET, kind: "image", fingerprint: "a".repeat(64), durationSec: null, contentType: "image/png", deletedAt: null, ...extra });
+
+    test("is saved: shape is checked, liveness is the commit guard's", async () => {
+      const { json, calls } = harnessWithRows([row({ deletedAt: new Date() })]);
+      const response = await json("PUT", `${clipPath}/editor`, { baseRevision: 7, document: withPlacement() });
+      expect(response.status).toBe(200);
+      expect(calls.mutations).toHaveLength(1);
+    });
+
+    test("is still refused when the placement's file is another fingerprint or not an image of the brand", async () => {
+      for (const rows of [[row({ fingerprint: "b".repeat(64), deletedAt: new Date() })], [], [row({ contentType: "image/gif" })]]) {
+        const { json, calls } = harnessWithRows(rows);
+        const response = await json("PUT", `${clipPath}/editor`, { baseRevision: 7, document: withPlacement() });
+        expect(response.status).toBe(422);
+        expect(await response.json()).toMatchObject({ error: "visual_broll_asset_invalid", details: { placementIds: [placement.id] } });
+        expect(calls.mutations).toEqual([]);
+      }
+    });
   });
 
   test("a stale revision stays the service's 409 with the canonical current revision", async () => {

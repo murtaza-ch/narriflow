@@ -567,6 +567,14 @@
       "types": "./src/visual-asset-publication.ts",
       "default": "./src/visual-asset-publication.ts"
     },
+    "./library-reference-guard": {
+      "types": "./src/library-reference-guard.ts",
+      "default": "./src/library-reference-guard.ts"
+    },
+    "./media-overlay-references": {
+      "types": "./src/media-overlay-references.ts",
+      "default": "./src/media-overlay-references.ts"
+    },
     "./native-validation-runtime": {
       "types": "./src/native-validation-runtime.ts",
       "default": "./src/native-validation-runtime.ts"

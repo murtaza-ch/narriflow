@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { VisualAsset } from "@prisma/client";
 import {
+  isAnimatedImage,
   reusableAssetSoftDeleteSchema,
   resolvePricingTier,
   visualAssetFinalizeSchema,
@@ -131,7 +132,12 @@ type SceneVisualAssetRecord = {
 	kind: "image" | "video";
 	fingerprint: string;
 	durationSec: number | null;
+	/** Present when the caller selected it; an animated image (a stored GIF) cannot be drawn where B-roll and graphics are. */
+	contentType?: string;
 };
+
+/** A stored GIF is always animated (a still GIF is stored as PNG), and only Media Overlays can play one. */
+const cannotDrawAnimation = (asset: SceneVisualAssetRecord) => isAnimatedImage({ kind: asset.kind, contentType: asset.contentType ?? "" });
 
 export function assertSceneVisualAssetReferences(
 	scenes: readonly SceneBlock[],
@@ -166,7 +172,7 @@ export function assertVisualBrollAssetReferences(
   const placementIds = placements
     .filter((placement) => {
       const asset = byId.get(placement.asset.id);
-      return !asset || asset.kind !== "image" || asset.fingerprint !== placement.asset.fingerprint;
+      return !asset || asset.kind !== "image" || cannotDrawAnimation(asset) || asset.fingerprint !== placement.asset.fingerprint;
     })
     .map((placement) => placement.id);
   if (placementIds.length > 0) {
@@ -186,7 +192,7 @@ export function assertMotionGraphicImageAssetReferences(
   const graphicIds = graphics
     .filter((graphic) => Object.values(graphic.images).some((reference) => {
       const asset = byId.get(reference.id);
-      return !asset || asset.kind !== "image" || asset.fingerprint !== reference.fingerprint;
+      return !asset || asset.kind !== "image" || cannotDrawAnimation(asset) || asset.fingerprint !== reference.fingerprint;
     }))
     .map((graphic) => graphic.id);
   if (graphicIds.length > 0) {
@@ -334,21 +340,35 @@ export class VisualAssetService {
 
   /**
    * Refuses a selection of uploads the plan does not allow: a document change that newly selects an
-   * uploaded image or video (scene media, B-roll, a graphic image) or a custom font. Generated and
-   * extracted images are not uploads. Selection only: reading or rendering a reference that exists
-   * never calls this.
+   * uploaded image or video (scene media, B-roll, a graphic image, a Media Overlay), user-uploaded audio
+   * (a Music Block or sound effect) or a custom font. Generated and extracted images and curated audio are not
+   * uploads. Audio of another Workspace is not looked at here: the library guard refuses it as missing. Selection
+   * only: reading or rendering a reference that exists never calls this.
    */
-  async assertUploadSelection(scope: BrandActorScope, selection: { assetIds: readonly string[]; fontCount: number }) {
+  async assertUploadSelection(scope: BrandActorScope, selection: { assetIds: readonly string[]; audioIds: readonly string[]; fontCount: number }) {
     if (brandUploadsAllowed(scope)) return;
     if (selection.fontCount > 0) assertBrandUploadsAllowed(scope);
-    if (selection.assetIds.length === 0) return;
-    const uploaded = await this.requirePrisma().visualAsset.findFirst({
-      where: { id: { in: [...selection.assetIds] }, ...brandOwnerWhere(scope), provenance: "uploaded" },
-      select: { id: true },
-    });
-    if (uploaded) assertBrandUploadsAllowed(scope);
+    if (selection.assetIds.length > 0) {
+      const uploaded = await this.requirePrisma().visualAsset.findFirst({
+        where: { id: { in: [...selection.assetIds] }, ...brandOwnerWhere(scope), provenance: "uploaded" },
+        select: { id: true },
+      });
+      if (uploaded) assertBrandUploadsAllowed(scope);
+    }
+    if (selection.audioIds.length > 0) {
+      const userAudio = await this.requirePrisma().audioAsset.findFirst({
+        where: { id: { in: [...selection.audioIds] }, workspaceId: scope.workspaceId, userId: { not: null } },
+        select: { id: true },
+      });
+      if (userAudio) assertBrandUploadsAllowed(scope);
+    }
   }
 
+  /**
+   * Shape only: every placement names an image of the brand (not an animated one) with the stored fingerprint. A
+   * deleted row passes: whether a file is live is decided inside the commit by the library guard, which refuses only
+   * a file the save introduces, so a document that keeps a deleted placement still saves.
+   */
   async assertVisualBrollReferences(
     scope: BrandActorScope,
     placements: readonly StudioVisualBrollPlacement[],
@@ -356,8 +376,8 @@ export class VisualAssetService {
     const assetIds = [...new Set(placements.map((placement) => placement.asset.id))];
     if (assetIds.length === 0) return;
     const assets = await this.requirePrisma().visualAsset.findMany({
-      where: { id: { in: assetIds }, ...brandOwnerWhere(scope), deletedAt: null },
-      select: { id: true, kind: true, fingerprint: true, durationSec: true },
+      where: { id: { in: assetIds }, ...brandOwnerWhere(scope) },
+      select: { id: true, kind: true, fingerprint: true, durationSec: true, contentType: true },
     });
     assertVisualBrollAssetReferences(
       placements,
@@ -365,7 +385,7 @@ export class VisualAssetService {
     );
   }
 
-  /** Motion Graphic image uploads must be live images of the brand (like visual B-roll). */
+  /** Motion Graphic image uploads must be images of the brand (like visual B-roll); shape only, liveness is the commit guard's. */
   async assertMotionGraphicImageReferences(
     scope: BrandActorScope,
     graphics: readonly Pick<StudioMotionGraphic, "id" | "images">[],
@@ -373,8 +393,8 @@ export class VisualAssetService {
     const assetIds = motionGraphicImageAssetIds(graphics);
     if (assetIds.length === 0) return;
     const assets = await this.requirePrisma().visualAsset.findMany({
-      where: { id: { in: assetIds }, ...brandOwnerWhere(scope), deletedAt: null },
-      select: { id: true, kind: true, fingerprint: true, durationSec: true },
+      where: { id: { in: assetIds }, ...brandOwnerWhere(scope) },
+      select: { id: true, kind: true, fingerprint: true, durationSec: true, contentType: true },
     });
     assertMotionGraphicImageAssetReferences(
       graphics,
