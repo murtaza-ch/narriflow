@@ -42,7 +42,7 @@ dispatch_receipts = modal.Dict.from_name("narriflow-dev-dispatch-receipts-v1", c
 # One active input per container is Modal's default without @modal.concurrent.
 # CPU requests are physical cores. Tuple limits bound both compute and memory.
 LEAN_RESOURCES = dict(cpu=(2, 2), memory=(4096, 4096),
-                      min_containers=0, buffer_containers=0, scaledown_window=60,
+                      min_containers=0, buffer_containers=0, scaledown_window=2,
                       retries=0, startup_timeout=60)
 RENDER_RESOURCES = dict(cpu=(4, 4), memory=(8192, 8192),
                         min_containers=0, buffer_containers=0, scaledown_window=2,

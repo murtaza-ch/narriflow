@@ -193,7 +193,31 @@ function rejectCode(error: unknown): string | null {
   return null;
 }
 
+/**
+ * Refusals the fast path may make on its own. Each is either an integrity fact about the stored bytes or a limit
+ * the media worker applies with the same shared rule. Every other refusal comes from this file's own parsers, which
+ * are stricter than ffprobe, sharp and fontkit on unusual but valid files, so those files go to the media worker,
+ * which stays the authority: the fast path may only accept a file or hand it on.
+ */
+const FAST_PATH_REFUSALS: ReadonlySet<string> = new Set([
+  "asset_validation_size_mismatch",
+  "asset_validation_fingerprint_mismatch",
+  "brand_font_format_mismatch",
+  "visual_asset_gif_unsupported",
+  "visual_asset_codec_unsupported",
+]);
+
 export async function validateAssetInWorker(
+  request: WorkerAssetValidationRequest,
+  deps: { storage: WorkerAssetStorage; images?: WorkerImageProcessor | null },
+): Promise<WorkerAssetValidationOutcome> {
+  const outcome = await inspectInWorker(request, deps);
+  if (outcome.mode !== "rejected" || FAST_PATH_REFUSALS.has(outcome.errorCode)) return outcome;
+  console.warn(JSON.stringify({ level: "info", message: "worker_asset_validation_deferred", kind: request.input.kind, errorCode: outcome.errorCode }));
+  return { mode: "fallback" };
+}
+
+async function inspectInWorker(
   request: WorkerAssetValidationRequest,
   deps: { storage: WorkerAssetStorage; images?: WorkerImageProcessor | null },
 ): Promise<WorkerAssetValidationOutcome> {

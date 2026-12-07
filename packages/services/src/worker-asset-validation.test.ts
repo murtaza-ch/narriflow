@@ -189,7 +189,7 @@ describe("validateAssetInWorker", () => {
     }
   });
 
-  test("rejects corrupt image on WorkerImageInvalidError but falls back gracefully on binding outage", async () => {
+  test("hands a corrupt image and a binding outage to the media worker", async () => {
     const png = makeValidPng(100, 100);
     const key = "visual-assets/owner/uploads/up-4.png";
     const req = {
@@ -198,11 +198,11 @@ describe("validateAssetInWorker", () => {
       input: { kind: "visual" as const, key, contentType: "image/png" as const, sizeBytes: png.byteLength, fingerprint: sha256(png), title: "Bad", provenance: "uploaded" as const },
     };
 
-    const rejected = await validateAssetInWorker(req, {
+    const undecodable = await validateAssetInWorker(req, {
       storage: fakeStorage({ [key]: png }),
       images: { ...fakeImages, async toWebpThumbnail() { throw new WorkerImageInvalidError(); } },
     });
-    expect(rejected).toEqual({ mode: "rejected", errorCode: "visual_asset_probe_failed" });
+    expect(undecodable).toEqual({ mode: "fallback" });
 
     const fallback = await validateAssetInWorker(req, {
       storage: fakeStorage({ [key]: png }),
