@@ -13,13 +13,15 @@ import { ActionMenu, type ActionMenuItem } from "@narriflow/ui/components/menu";
 import { PLAN_CATALOG } from "@narriflow/validators";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { AlertCircle, ExternalLink, Film, Image as ImageIcon, Music, Plus, Sparkles, SquarePlus } from "lucide-react";
-import { type DragEvent, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { FeatureHero } from "@/app/(app)/_components/feature-hero";
 import { CardScrollRoot } from "@/app/(app)/_shared/card-scroll-root";
 import { IN_FLIGHT_PHASES, InFlightTile } from "@/app/(app)/asset-library/_components/library-grid";
 import { useApiRuntime, useWorkspaceScope } from "@/app/_components/api-provider";
 import { MediaTile, mediaTileLabel, TileFrame } from "@/lib/asset-library/media-tile";
 import { useAssetUploads } from "@/lib/asset-upload/asset-upload-provider";
+import { cancelLibraryDrag, pressLibraryTile, previewDrop } from "../library-drag";
+import { LibraryDragChipLayer } from "../library-drag-layer";
 import { useStudio } from "../studio-shell";
 import { StudioLockGem } from "../studio-lock-gem";
 import {
@@ -79,7 +81,7 @@ function LibraryPanelBody({ scope }: { scope: WorkspaceScope }) {
     if (opening) clearToolTarget();
   }, []);
 
-  const { actions, readOnly, entitlements, openUpgrade } = useLibraryActions();
+  const { actions, drop, readOnly, entitlements, openUpgrade } = useLibraryActions();
   const { uploads, addFiles, onReady } = useAssetUploads();
 
   const list = useInfiniteQuery({
@@ -123,6 +125,28 @@ function LibraryPanelBody({ scope }: { scope: WorkspaceScope }) {
       return;
     }
     addFiles(files, { section: uploadSectionFor(tab) });
+  };
+
+  // Dragging a tile onto the timeline (ticket 23): read at the moment the press becomes a drag, and at the drop.
+  const dragDeps = useRef({ readOnly, entitlements, openUpgrade, drop });
+  dragDeps.current = { readOnly, entitlements, openUpgrade, drop };
+  // The panel closing (another tool, another clip) ends a drag with nothing changed.
+  useEffect(() => () => cancelLibraryDrag(), []);
+  const pressTile = (event: ReactPointerEvent<HTMLElement>, row: LibraryRow) => {
+    if (readOnly) return;
+    pressLibraryTile(event.nativeEvent, event.currentTarget, {
+      tile: row,
+      begin: () => {
+        const now = dragDeps.current;
+        if (now.readOnly) return false;
+        // Dragging is adding: without the upload entitlement it opens the prompt instead.
+        const gate = libraryGate("timeline", row, now.entitlements);
+        if (gate.kind === "upgrade") now.openUpgrade(gate.prompt);
+        return gate.kind === "open";
+      },
+      preview: (target, document, clipBaseDurationSec) => previewDrop(target, row, document, { clipBaseDurationSec, entitlements: dragDeps.current.entitlements }),
+      drop: (target) => dragDeps.current.drop(row, target),
+    });
   };
 
   const [dragging, setDragging] = useState(false);
@@ -186,7 +210,7 @@ function LibraryPanelBody({ scope }: { scope: WorkspaceScope }) {
             ))}
             {rows.map((row) => (
               <Cell key={row.id}>
-                <LibraryTile row={row} highlighted={row.id === highlighted} readOnly={readOnly} actions={actions} entitlements={entitlements} />
+                <LibraryTile row={row} highlighted={row.id === highlighted} readOnly={readOnly} actions={actions} entitlements={entitlements} onPress={pressTile} />
               </Cell>
             ))}
             {list.isPending ? <SkeletonTiles /> : null}
@@ -200,6 +224,8 @@ function LibraryPanelBody({ scope }: { scope: WorkspaceScope }) {
           <Sentinel onVisible={() => void list.fetchNextPage()} />
         ) : null}
       </Stack>
+
+      <LibraryDragChipLayer />
 
       {dragging ? (
         <Flex
@@ -283,8 +309,9 @@ function UploadFilesTile({ accept, lock, onFiles, onLocked }: { accept: string; 
 }
 
 /**
- * One library file. A click (or Enter) opens its menu; the panel stays open after an action. The trigger carries
- * `data-library-tile`, so ticket 23 can make it draggable without changing the menu.
+ * One library file. A click (or Enter) opens its menu; the panel stays open after an action. A mouse or pen press
+ * that moves more than 6 px drags the file onto the timeline instead (`pressLibraryTile`); the menu stays the
+ * keyboard and touch path.
  */
 function LibraryTile({
   row,
@@ -292,12 +319,14 @@ function LibraryTile({
   readOnly,
   actions,
   entitlements,
+  onPress,
 }: {
   row: LibraryRow;
   highlighted: boolean;
   readOnly: boolean;
   actions: LibraryActions;
   entitlements: LibraryEntitlements;
+  onPress: (event: ReactPointerEvent<HTMLElement>, row: LibraryRow) => void;
 }) {
   const items: ActionMenuItem[] = libraryMenuActions(row, readOnly).map((action) => {
     const gate = libraryGate(action, row, entitlements);
@@ -327,6 +356,9 @@ function LibraryTile({
           cursor="pointer"
           data-library-tile={row.id}
           aria-label={mediaTileLabel(row)}
+          onPointerDown={(event) => onPress(event, row)}
+          // The tile is dragged by pointer events; the browser's own image drag never starts.
+          onDragStart={(event) => event.preventDefault()}
           _focusVisible={{ outline: "2px solid", outlineColor: "studio.ring", outlineOffset: "2px" }}
           transition="filter 120ms ease"
           _hover={{ filter: "brightness(1.18)" }}

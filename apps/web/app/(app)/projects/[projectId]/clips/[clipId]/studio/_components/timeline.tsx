@@ -67,6 +67,7 @@ import { labelForTimelineSegment } from "./subtitle-lines";
 import { manualBrollPreviewWindow } from "./broll-preview";
 import { studioSliderCss } from "./tool-panels/panel-ui";
 import { MUSIC_LANE_EMPTY_HEIGHT, MUSIC_LANE_HEIGHT, MusicLane } from "./music-lane";
+import { type DropLayout, LibraryDropLayer, useLibraryDragKind, useLibraryDropSurface } from "./library-drag-layer";
 // The Text panel's timing fields use the same floor, so a chip retime cannot collapse a layer to a sliver.
 import { MIN_TEXT_LAYER_DURATION_SEC, snapTextLayerMove, textChipRows, textLayerSeekTarget, textLayerSnapTargets } from "./text-layer-commands";
 import { showTextPanelTab } from "./text-panel-tab";
@@ -2654,7 +2655,9 @@ export function Timeline() {
   const brollTrackTop = sceneTrackTop + (hasSceneBlocks ? SCENE_TRACK_HEIGHT + 4 : 0);
   // ── Media lane (Asset Library plan §5.4): between B-roll and Graphics, shown while overlays exist.
   // `showMediaLane`, `mediaLaneTop` and `mediaLaneHeightPx` are the lane's layout; a tile drag (ticket 23) shows it as a drop row.
-  const showMediaLane = studioEdits.mediaOverlays.length > 0;
+  // While a visual library tile is dragged (ticket 23) the lane shows as a drop row even with no overlay yet.
+  const libraryDragKind = useLibraryDragKind();
+  const showMediaLane = studioEdits.mediaOverlays.length > 0 || libraryDragKind === "visual";
   const mediaRows = useMemo(() => mediaOverlayRows(studioEdits.mediaOverlays, baseDuration), [studioEdits.mediaOverlays, baseDuration]);
   const mediaLaneHeightPx = mediaLaneHeight(mediaRows.count);
   const mediaLaneTop = brollTrackTop + (hasBrollLane ? BROLL_TRACK_HEIGHT + 4 : 0);
@@ -2675,6 +2678,21 @@ export function Timeline() {
   const trackAreaHeight =
     waveformTrackTop + WAVEFORM_HEIGHT + 8 +
     (musicLaneHeight + 6);
+  // ── Library tile drops (ticket 23): the lanes a tile can land on, read at each pointer move, never re-rendered for it.
+  const libraryDropLayout: DropLayout = {
+    leftGutter: LEFT_GUTTER,
+    pxPerSec: TIMELINE_PX_PER_SEC,
+    durationSec: safeDuration,
+    width: totalWidth,
+    snapping: timelineSnapping,
+    bands: [
+      { lane: "video", top: videoTrackTop, height: TRACK_HEIGHT },
+      ...(hasSceneBlocks ? [{ lane: "scenes" as const, top: sceneTrackTop, height: SCENE_TRACK_HEIGHT }] : []),
+      ...(showMediaLane ? [{ lane: "media" as const, top: mediaLaneTop, height: mediaLaneHeightPx }] : []),
+      { lane: "music", top: musicTrackTop, height: musicLaneHeight },
+    ],
+  };
+  const libraryDropLayer = useLibraryDropSurface({ stripRef, contentRef, layout: libraryDropLayout });
 
   return (
     <Box
@@ -2939,6 +2957,7 @@ export function Timeline() {
                 if (hoverLineRef.current) hoverLineRef.current.style.opacity = "0";
               }}
             >
+            <LibraryDropLayer handle={libraryDropLayer} />
             <Box
               ref={insertLineRef}
               position="absolute"
