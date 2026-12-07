@@ -104,7 +104,6 @@ export {
 	brandFontService,
 	BrandFontService,
 	BrandFontIntegrityError,
-	BrandFontReferenceError,
 	assertSceneBrandFontReferences,
 } from "./brand-font.service";
 export {

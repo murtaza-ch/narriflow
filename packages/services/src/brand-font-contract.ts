@@ -5,7 +5,6 @@ const brandFontIntegrityFailureCatalog = {
   brand_font_collection_unsupported: "unprocessable",
   brand_font_fingerprint_mismatch: "unprocessable",
   brand_font_format_mismatch: "unprocessable",
-	brand_font_in_use: "conflict",
   brand_font_malformed: "unprocessable",
   brand_font_mime_mismatch: "unprocessable",
   brand_font_name_invalid: "invalid",
@@ -23,18 +22,6 @@ export class BrandFontIntegrityError extends ExpectedDomainFailureError<BrandFon
   constructor(code: BrandFontIntegrityFailureCode) {
     super({ code, kind: brandFontIntegrityFailureCatalog[code], message: "The selected Brand font could not be verified" });
     this.name = "BrandFontIntegrityError";
-  }
-}
-
-export class BrandFontReferenceError extends ExpectedDomainFailureError<"brand_font_in_use"> {
-  constructor() {
-    super({
-      code: "brand_font_in_use",
-      kind: brandFontIntegrityFailureCatalog.brand_font_in_use,
-      message:
-        "Remove this font from every Brand Profile, caption style and Scene Template before deleting it",
-    });
-    this.name = "BrandFontReferenceError";
   }
 }
 

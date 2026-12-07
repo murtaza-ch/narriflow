@@ -85,8 +85,9 @@ export function libraryCalls(api: LibraryApi) {
     mediaDownload: (row: MediaRow) => queries.mediaAccess({ ...mediaRef(row), download: true }),
     fontAccess: (id: string) => queries.fontAccess(id),
     deleteMedia: (row: MediaRow) => mutations.deleteMedia(mediaRef(row)),
-    deleteFont: async (id: string, replacementId: string | null) => {
-      await brandMutations(api).deleteFont(id, replacementId ? { replacementId } : {}, api.queryClient);
+    /** Deletes a font; brand kits that use it fall back to the default font. */
+    deleteFont: async (id: string) => {
+      await brandMutations(api).deleteFont(id, {}, api.queryClient);
     },
     refreshFonts: () => invalidateAssetLibrary(api.queryClient, api.scope, { fonts: true }),
   };

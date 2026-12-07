@@ -4,7 +4,7 @@
  * The delete dialog (plan 5.1): it opens, reads where the file is used, then shows one of six variants. A delete
  * that races a new use switches to the in-use variant with the server's fresh usage.
  */
-import { Box, Flex, NativeSelect, Stack, Text } from "@chakra-ui/react";
+import { Box, Flex, Stack, Text } from "@chakra-ui/react";
 import { isApiError } from "@narriflow/api-client";
 import { Button } from "@narriflow/ui/components/button";
 import { Dialog, Portal } from "@narriflow/ui/components/dialog";
@@ -53,10 +53,9 @@ export function usageFromDetails(details: unknown): MediaUsageView {
 export type DeleteVariant =
   | { kind: "loading" }
   | { kind: "unreadable" }
-  | { kind: "free"; brandKits: string[] }
+  | { kind: "free"; brandKits: string[]; font?: boolean }
   | { kind: "in-use"; usage: MediaUsageView }
   | { kind: "exporting" }
-  | { kind: "font-kit"; brandKits: string[] }
   | { kind: "font-template"; names: string[] };
 
 export function mediaVariant(usage: MediaUsageView): DeleteVariant {
@@ -68,8 +67,8 @@ export function mediaVariant(usage: MediaUsageView): DeleteVariant {
 export function fontVariant(usage: FontUsageView): DeleteVariant {
   const templates = [...usage.sceneTemplates, ...usage.brandTemplates];
   if (templates.length > 0) return { kind: "font-template", names: templates };
-  if (usage.brandKits.length > 0) return { kind: "font-kit", brandKits: usage.brandKits };
-  return { kind: "free", brandKits: [] };
+  // A kit use never blocks a font delete: the font leaves the kit, which uses the default font instead.
+  return { kind: "free", brandKits: usage.brandKits, font: true };
 }
 
 function Body({ children }: { children: ReactNode }) {
@@ -83,14 +82,11 @@ function Body({ children }: { children: ReactNode }) {
 export function DeleteDialog({
   target,
   calls,
-  fonts,
   onClose,
   onDeleted,
 }: {
   target: DeleteTarget;
   calls: LibraryCalls;
-  /** Every live font, for the replacement picker. */
-  fonts: readonly FontRow[];
   onClose: () => void;
   onDeleted: (id: string) => void;
 }) {
@@ -111,10 +107,7 @@ export function DeleteDialog({
   /** Set by a refused delete: the fresh usage the server answered with. */
   const [override, setOverride] = useState<DeleteVariant | null>(null);
   const [pending, setPending] = useState(false);
-  const replacements = isFont ? fonts.filter((font) => font.id !== id) : [];
-  const [replacement, setReplacement] = useState("");
   const reasonId = useId();
-  const pickerId = useId();
   /** Close or Cancel, whichever shows. An alert dialog focuses its close trigger by default; this one has none, and a
    * missing node makes the focus trap throw and take the page down. */
   const dismissRef = useRef<HTMLButtonElement>(null);
@@ -133,7 +126,7 @@ export function DeleteDialog({
     setPending(true);
     try {
       if (target.kind === "media") await calls.deleteMedia(target.row);
-      else await calls.deleteFont(id, variant.kind === "font-kit" ? replacement || null : null);
+      else await calls.deleteFont(id);
       toaster.create({ type: "success", title: "File deleted" });
       onDeleted(id);
     } catch (error) {
@@ -142,13 +135,8 @@ export function DeleteDialog({
       } else if (isApiError(error) && error.code === "brand_font_in_use") {
         const details = (error.details ?? {}) as Record<string, unknown>;
         const list = (value: unknown) => (Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : []);
-        const templates = [...list(details.sceneTemplates), ...list(details.brandTemplates)];
-        if (templates.length > 0) setOverride({ kind: "font-template", names: templates });
-        else {
-          // A brand kit took the font up meanwhile: read the usage again for the replacement picker.
-          setOverride(null);
-          void usage.refetch();
-        }
+        // Only a template blocks a font delete; a kit use never does.
+        setOverride({ kind: "font-template", names: [...list(details.sceneTemplates), ...list(details.brandTemplates)] });
       } else if (isApiError(error) && (error.code === "brand_font_not_found" || error.code === "asset_library_asset_not_found")) {
         // Gone already (another tab): the outcome the person asked for.
         toaster.create({ type: "success", title: "File deleted" });
@@ -171,18 +159,13 @@ export function DeleteDialog({
           ? "This font is in use"
           : "Delete this file?";
 
-  const noReplacement = variant.kind === "font-kit" && replacements.length === 0;
-  const deleteDisabled = variant.kind === "loading" || variant.kind === "unreadable" || noReplacement || (variant.kind === "font-kit" && !replacement);
+  const deleteDisabled = variant.kind === "loading" || variant.kind === "unreadable";
   const deleteReason =
     variant.kind === "loading"
       ? "Checking where this file is used…"
       : variant.kind === "unreadable"
         ? "Couldn't check where this file is used."
-        : noReplacement
-          ? "Upload another font first, then replace this one with it."
-          : variant.kind === "font-kit" && !replacement
-            ? "Choose a font to replace it."
-            : null;
+        : null;
 
   return (
     <Dialog.Root
@@ -220,48 +203,20 @@ export function DeleteDialog({
                     </Button>
                   </Flex>
                 ) : null}
-                {variant.kind === "free" || variant.kind === "font-kit" ? (
+                {variant.kind === "free" ? (
                   <Dialog.Description asChild>
                     <Body>
                       “{name}” will be removed from your Asset library. This frees {formatBytes(sizeBytes)}.
-                      {variant.kind === "free" && variant.brandKits.length > 0
+                      {variant.brandKits.length > 0
                         ? ` It will also be removed from ${plural(variant.brandKits.length, "brand kit")}: ${names(variant.brandKits)}.`
+                        : null}
+                      {variant.font && variant.brandKits.length > 0
+                        ? variant.brandKits.length === 1
+                          ? " That kit uses the default font instead."
+                          : " Those kits use the default font instead."
                         : null}
                     </Body>
                   </Dialog.Description>
-                ) : null}
-                {variant.kind === "font-kit" ? (
-                  <Stack gap="2">
-                    <Text asChild fontSize="13px" color="fg">
-                      <label htmlFor={pickerId}>Used by a brand kit. Choose a font to replace it.</label>
-                    </Text>
-                    {replacements.length > 0 ? (
-                      <NativeSelect.Root size="sm" disabled={pending}>
-                        <NativeSelect.Field
-                          id={pickerId}
-                          value={replacement}
-                          onChange={(event) => setReplacement(event.currentTarget.value)}
-                          bg="bg.soft"
-                          borderWidth="0"
-                          borderRadius="l2"
-                          _focusVisible={{ bg: "bg.muted", outline: "none" }}
-                        >
-                          <option value="" disabled>
-                            Choose a font
-                          </option>
-                          {replacements.map((font) => (
-                            <option key={font.id} value={font.id}>
-                              {font.family} {font.style}
-                            </option>
-                          ))}
-                        </NativeSelect.Field>
-                        <NativeSelect.Indicator />
-                      </NativeSelect.Root>
-                    ) : null}
-                    <Text fontSize="12px" color="fg.subtle">
-                      {plural(variant.brandKits.length, "brand kit")}: {names(variant.brandKits)}
-                    </Text>
-                  </Stack>
                 ) : null}
                 {variant.kind === "in-use" ? <InUse name={name} usage={variant.usage} /> : null}
                 {variant.kind === "exporting" ? (
@@ -299,7 +254,7 @@ export function DeleteDialog({
                     aria-describedby={deleteDisabled && deleteReason ? reasonId : undefined}
                     onClick={() => void remove()}
                   >
-                    {variant.kind === "font-kit" ? "Replace and delete" : "Delete"}
+                    Delete
                   </Button>
                 </>
               )}

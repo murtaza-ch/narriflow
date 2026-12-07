@@ -362,7 +362,6 @@ export function AssetLibraryView({ api }: { api: LibraryApi }) {
           key={deleting.kind === "font" ? deleting.font.id : deleting.row.id}
           target={deleting}
           calls={calls}
-          fonts={fontRows}
           onClose={() => setDeleting(null)}
           onDeleted={deleted}
         />

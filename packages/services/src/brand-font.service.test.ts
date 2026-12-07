@@ -28,7 +28,10 @@ function recordedDelete(options: { kits?: Array<{ id: string; editedAt: Date }>;
       findMany: async () => options.kits ?? [{ id: "p1", editedAt: new Date(0) }],
       updateMany: async ({ data }: { data: Record<string, unknown> }) => { log.push("editedAt" in data ? "mark edited" : "lock profiles"); return { count: 1 }; },
     },
-    brandProfileFont: { updateMany: async () => { log.push("move memberships"); return { count: 1 }; } },
+    brandProfileFont: {
+      updateMany: async () => { log.push("move memberships"); return { count: 1 }; },
+      deleteMany: async () => { log.push("remove memberships"); return { count: 1 }; },
+    },
   };
   const service = new BrandFontService();
   Object.assign(service as unknown as Record<string, unknown>, { requirePrisma: () => ({ $transaction: async (run: (client: typeof tx) => Promise<unknown>) => run(tx) }) });
@@ -80,12 +83,22 @@ describe("font usage and the template refusal", () => {
     await expect(brandOnly.service.softDelete(scope, FONT, {})).rejects.toMatchObject({ details: { sceneTemplates: [], brandTemplates: ["Launch captions"] } });
   });
 
-  test("a kit use without a replacement is still refused as before; with one, the memberships move", async () => {
+  test("a kit use without a replacement removes the font from the kit (it falls back to the default font); with one, the memberships move", async () => {
     const plain = recordedDelete();
-    await expect(plain.service.softDelete(scope, FONT, {})).rejects.toMatchObject({ code: "brand_font_in_use" });
+    await plain.service.softDelete(scope, FONT, {});
+    expect(plain.log).toEqual(["lock owner", "lock profiles", "remove memberships", "mark deleted"]);
     const replaced = recordedDelete();
     await replaced.service.softDelete(scope, FONT, { replacementId: REPLACEMENT });
-    expect(replaced.log).toContain("move memberships");
+    expect(replaced.log).toEqual(["lock owner", "lock owner", "lock profiles", "move memberships", "mark edited", "mark deleted"]);
+  });
+
+  test("removing the font is allowed from a locked kit (cleanup), and marks no kit edited", async () => {
+    // Pro-sized plan (2 kits): p1 is the oldest of three and not the default, so it is locked.
+    const locked = recordedDelete({ kits: [
+      { id: "p1", editedAt: new Date(1) }, { id: "p2", editedAt: new Date(3) }, { id: "p3", editedAt: new Date(2) },
+    ] });
+    await locked.service.softDelete({ ...scope, pricingTier: "pro", isPersonalWorkspace: true }, FONT, {});
+    expect(locked.log).toEqual(["lock owner", "lock profiles", "remove memberships", "mark deleted"]);
   });
 
   test("fontUsage names the kits, Scene Templates and Brand Templates that use the font", async () => {

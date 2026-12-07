@@ -836,7 +836,7 @@ dbDescribe("Brand Profile PostgreSQL contracts", () => {
     expect(await brandProfileService.getDefaultId(f.scope)).toBeNull();
   })));
 
-  test("a downgraded Free Workspace can delete a profile and then its font and asset", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
+  test("a downgraded Free Workspace can delete a font its locked kit uses, then the kit and its asset", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
     let f = await workspaceFixture("free-cleanup", true);
     const profile = await brandProfileService.create(f.scope, { name: "Cleanup", slug: "cleanup" });
     const owner = resolveBrandOwner(f.scope);
@@ -851,9 +851,11 @@ dbDescribe("Brand Profile PostgreSQL contracts", () => {
     await prisma.brandProfileFont.create({ data: { profileId: profile.id, fontId: font.id, role: "display", position: 0 } });
     await prisma.brandProfileAsset.create({ data: { profileId: profile.id, assetId: asset.id, role: "image", position: 0 } });
     f = await setTier(f, "free");
-    await expect(brandFontService.softDelete(f.scope, font.id, {})).rejects.toMatchObject({ code: "brand_font_in_use" });
-    await brandProfileService.softDelete(f.scope, profile.id, { revision: profile.revision });
+    // The kit is locked on Free; deleting the font still removes it from the kit (cleanup, not a kit edit).
     await brandFontService.softDelete(f.scope, font.id, {});
+    expect(await prisma.brandProfileFont.count({ where: { profileId: profile.id } })).toBe(0);
+    const current = await prisma.brandProfile.findUniqueOrThrow({ where: { id: profile.id }, select: { revision: true } });
+    await brandProfileService.softDelete(f.scope, profile.id, { revision: current.revision });
     await deleteVisual(f.scope, asset.id, {});
     expect((await prisma.brandFont.findUniqueOrThrow({ where: { id: font.id } })).deletedAt).not.toBeNull();
     expect((await prisma.visualAsset.findUniqueOrThrow({ where: { id: asset.id } })).deletedAt).not.toBeNull();
@@ -1166,10 +1168,9 @@ dbDescribe("Brand Profile PostgreSQL contracts", () => {
     await brandTemplateService.update(f.scope, style.id, { captionPreset: { ...style.captionPreset, fontAsset: null }, expectedRevision: style.revision });
     const profile = await brandProfileService.create(f.scope, { name: "Typography", slug: "typography" });
     await prisma.brandProfileFont.create({ data: { profileId: profile.id, fontId: font.id, role: "caption", position: 0 } });
-    await expect(service.softDelete(f.scope, font.id, {})).rejects.toMatchObject({ code: "brand_font_in_use" });
-    await brandProfileService.setMembership({ ...f.scope, pricingTier: "free" }, profile.id, { kind: "font", resourceId: font.id, role: "caption", position: 0, remove: true });
-    expect(await prisma.brandProfileFont.count({ where: { profileId: profile.id } })).toBe(0);
+    // A kit use does not block the delete: the font leaves the kit, which falls back to the default font.
     await service.softDelete(f.scope, font.id, {});
+    expect(await prisma.brandProfileFont.count({ where: { profileId: profile.id } })).toBe(0);
     expect(await service.list(f.scope)).toEqual([]);
     await expect(service.assertSelection(f.scope, ref)).rejects.toMatchObject({ code: "brand_font_not_found" });
     expect((await service.resolveReferences(f.scope, [ref]))[0]?.accessUrl).toBe("https://storage.example.test/font.ttf");

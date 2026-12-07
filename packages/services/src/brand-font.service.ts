@@ -1,5 +1,5 @@
-import { BrandFontIntegrityError, BrandFontReferenceError, assertSceneBrandFontReferences, } from "./brand-font-contract";
-export { BrandFontIntegrityError, BrandFontReferenceError, assertSceneBrandFontReferences, type ParsedBrandFont } from "./brand-font-contract";
+import { BrandFontIntegrityError, assertSceneBrandFontReferences, } from "./brand-font-contract";
+export { BrandFontIntegrityError, assertSceneBrandFontReferences, type ParsedBrandFont } from "./brand-font-contract";
 import type { BrandFont, Prisma } from "@prisma/client";
 import {
   reusableAssetSoftDeleteSchema,
@@ -212,29 +212,32 @@ export class BrandFontService {
     if (parsed.replacementId === id) throw new BrandFontIntegrityError("brand_font_replacement_invalid");
     const prisma = this.requirePrisma();
     await withSerializableTransaction(prisma, async (tx) => {
-      // A replacement writes kits: the owner lock comes before any kit row, as in every kit writer.
-      if (parsed.replacementId) await lockBrandOwner(tx, "brand-profiles", resolveBrandOwner(scope));
+      // The delete may write kits (it moves or removes their use of the font): the owner lock comes before any kit
+      // row, as in every kit writer.
+      await lockBrandOwner(tx, "brand-profiles", resolveBrandOwner(scope));
       // Only live profiles hold a font in use; a deleted profile never blocks cleanup.
       const font = await tx.brandFont.findFirst({ where: { id, ...brandOwnerWhere(scope), deletedAt: null }, include: { profiles: { where: { profile: { deletedAt: null } }, select: { id: true, profileId: true } } } });
       if (!font) throw new BrandFontIntegrityError("brand_font_not_found");
       const templates = await templateFontUsage(tx, scope, id);
       if (templates.sceneTemplates.length > 0 || templates.brandTemplates.length > 0) throw new BrandFontTemplateReferenceError(templates);
-      if (font.profiles.length > 0 && !parsed.replacementId) throw new BrandFontReferenceError();
       const replacement = parsed.replacementId
         ? await tx.brandFont.findFirst({ where: { id: parsed.replacementId, ...brandOwnerWhere(scope), deletedAt: null }, select: { id: true, face: true } })
         : null;
       if (parsed.replacementId && (!replacement || !validatedFontFaceSchema.safeParse(replacement.face).success)) throw new BrandFontIntegrityError("brand_font_replacement_invalid");
-      // The replacement edits every live kit holding the font and selects an upload for them: the whole
-      // replacement is refused when one of those kits is locked or the plan has no uploads.
-      let kitIds: string[] = [];
-      if (replacement && font.profiles.length > 0) {
-        assertBrandUploadsAllowed(scope);
-        kitIds = await assertKitsEditable(tx, scope, font.profiles.map((membership) => membership.profileId));
-      }
-      if (replacement) {
+      if (font.profiles.length > 0) {
+        // A replacement edits every live kit holding the font and selects an upload for it: refused whole when one of
+        // those kits is locked or the plan has no uploads. Without one, the font leaves its kits and that role falls
+        // back to the default font. That is cleanup, not a kit edit: allowed on a locked kit, as deleting the kit is,
+        // and it does not mark kits edited (which would change what a smaller plan keeps editable).
+        let kitIds: string[] = [];
+        if (replacement) {
+          assertBrandUploadsAllowed(scope);
+          kitIds = await assertKitsEditable(tx, scope, font.profiles.map((membership) => membership.profileId));
+        }
         // Profiles first, then their membership rows: the order every membership write takes.
         await tx.brandProfile.updateMany({ where: { fonts: { some: { fontId: id } } }, data: { revision: { increment: 1 }, updatedByUserId: scope.actorUserId } });
-        await tx.brandProfileFont.updateMany({ where: { fontId: id }, data: { fontId: replacement.id } });
+        if (replacement) await tx.brandProfileFont.updateMany({ where: { fontId: id }, data: { fontId: replacement.id } });
+        else await tx.brandProfileFont.deleteMany({ where: { fontId: id } });
         await markKitsEdited(tx, kitIds);
       }
       await tx.brandFont.update({ where: { id }, data: { deletedAt: new Date() } });

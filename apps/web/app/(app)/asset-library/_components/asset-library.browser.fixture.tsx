@@ -1121,9 +1121,9 @@ describe("delete dialog", () => {
     expect(toasts.filter((toast) => toast.title === "File deleted")).toEqual([]);
   });
 
-  test("font used by a brand kit: choose a replacement, then replace and delete", async () => {
+  test("font used by a brand kit: a plain Delete that names the kit; the kit falls back to the default font", async () => {
     server = freshServer();
-    server.fonts = [fontRow(1), fontRow(2)];
+    server.fonts = [fontRow(1)];
     server.fontUsage[uuid(1)] = { brandKits: ["Acme"], sceneTemplates: [], brandTemplates: [] };
     let body: unknown = null;
     server.routes[`DELETE /brand-fonts/${uuid(1)}`] = ({ body: sent }) => {
@@ -1132,31 +1132,13 @@ describe("delete dialog", () => {
     };
     await mount();
     const open = await openDelete("Family 1 Regular");
-    expect(text(open!)).toContain("Used by a brand kit. Choose a font to replace it.");
-    expect(button("Replace and delete")?.disabled).toBe(true);
-    expectNoSilentDisabled();
-    const select = open!.querySelector("select") as HTMLSelectElement;
-    await act(async () => {
-      select.value = uuid(2);
-      select.dispatchEvent(new browser.Event("change", { bubbles: true }) as unknown as Event);
-    });
-    await settle(2);
-    expect(button("Replace and delete")?.disabled).toBe(false);
-    await click(button("Replace and delete"));
-    expect(body).toEqual({ replacementId: uuid(2) });
+    expect(text(open!)).toContain("It will also be removed from 1 brand kit: Acme. That kit uses the default font instead.");
+    expect(open!.querySelector("select")).toBeNull();
+    expect(button("Delete")?.disabled).toBe(false);
+    await click(button("Delete"));
+    expect(body).toEqual({});
     expect(toasts.at(-1)).toMatchObject({ title: "File deleted" });
     expect(text(section("Fonts"))).not.toContain("Family 1");
-  });
-
-  test("font used by a brand kit with no other font: the reason is on screen", async () => {
-    server = freshServer();
-    server.fonts = [fontRow(1)];
-    server.fontUsage[uuid(1)] = { brandKits: ["Acme"], sceneTemplates: [], brandTemplates: [] };
-    await mount();
-    const open = await openDelete("Family 1 Regular");
-    expect(text(open!)).toContain("Upload another font first, then replace this one with it.");
-    expect(button("Replace and delete")?.disabled).toBe(true);
-    expectNoSilentDisabled();
   });
 
   test("cancelling a font delete closes the dialog and keeps the page (the alert dialog focuses Cancel, not a missing close trigger)", async () => {
