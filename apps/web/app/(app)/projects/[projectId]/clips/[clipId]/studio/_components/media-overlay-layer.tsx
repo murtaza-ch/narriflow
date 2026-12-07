@@ -65,6 +65,12 @@ export interface StudioMediaOverlaysProps {
   readonly fileFor: (sourceRef: string) => MediaOverlayFile | null;
   /** Fetches a file's URL again after a failure; "Try again" shows only when given. */
   readonly onRetryAccess?: (assetId: string) => void;
+  /**
+   * Reports each slice (by its key) whose file could not load, for a caller that draws the recovery
+   * itself, in its own pointer order (the Studio's canvas: "Couldn't load this file" and "Try again"
+   * together). Given this, the painter only dims the overlay and draws no note or button of its own.
+   */
+  readonly onUnreachableChange?: (sliceKey: string, unreachable: boolean) => void;
 }
 
 export function StudioMediaOverlays(props: StudioMediaOverlaysProps) {
@@ -83,6 +89,7 @@ export function StudioMediaOverlays(props: StudioMediaOverlaysProps) {
       {slices.map(({ key, layer, active }) => (
         <MediaOverlaySlice
           key={key}
+          sliceKey={key}
           layer={layer}
           active={active}
           file={props.fileFor(layer.sourceRef)}
@@ -90,6 +97,7 @@ export function StudioMediaOverlays(props: StudioMediaOverlaysProps) {
           currentTime={props.currentTime}
           isPlaying={props.isPlaying}
           onRetryAccess={props.onRetryAccess}
+          onUnreachableChange={props.onUnreachableChange}
         />
       ))}
       {placeholders.map((placeholder) => (
@@ -152,13 +160,17 @@ function mediaStyle(box: MediaOverlayPreviewBox): CSSProperties {
   };
 }
 
-/** A soft-fill box with one short line, filling the overlay's window. */
-function PlaceholderFill({ children, action }: { children: ReactNode; action?: ReactNode }) {
+/**
+ * A box filling the overlay's window with one short line and an optional action under it. `fill`
+ * (on by default) is the soft scrim; without it the line and action sit over a scrim drawn elsewhere
+ * (the canvas's recovery over the painter's dimmed overlay). With no line it is the scrim alone.
+ */
+export function PlaceholderFill({ children, action, fill = true }: { children?: ReactNode; action?: ReactNode; fill?: boolean }) {
   return (
     <Box
       position="absolute"
       inset="0"
-      bg="studio.scrim"
+      bg={fill ? "studio.scrim" : undefined}
       color="studio.fg"
       display="flex"
       flexDirection="column"
@@ -168,15 +180,40 @@ function PlaceholderFill({ children, action }: { children: ReactNode; action?: R
       p="2"
       textAlign="center"
     >
-      <Text fontSize="xs" lineHeight="1.35" lineClamp={3}>
-        {children}
-      </Text>
+      {children ? (
+        <Text fontSize="xs" lineHeight="1.35" lineClamp={3}>
+          {children}
+        </Text>
+      ) : null}
       {action}
     </Box>
   );
 }
 
+/** "Try again" on an overlay whose file could not load. */
+export function MediaOverlayRetryButton({ onClick }: { onClick: () => void }) {
+  return (
+    <chakra.button
+      type="button"
+      pointerEvents="auto"
+      px="2"
+      h="6"
+      borderRadius="l1"
+      bg="studio.raised"
+      color="studio.fg"
+      fontSize="xs"
+      cursor="pointer"
+      _hover={{ bg: "studio.borderStrong" }}
+      _focusVisible={{ outline: "2px solid", outlineColor: "studio.ring" }}
+      onClick={onClick}
+    >
+      {MEDIA_OVERLAY_COPY.retry}
+    </chakra.button>
+  );
+}
+
 function MediaOverlaySlice({
+  sliceKey,
   layer,
   active,
   file,
@@ -184,7 +221,9 @@ function MediaOverlaySlice({
   currentTime,
   isPlaying,
   onRetryAccess,
+  onUnreachableChange,
 }: {
+  sliceKey: string;
   layer: CompositionMediaOverlayVisualLayer;
   active: boolean;
   file: MediaOverlayFile | null;
@@ -192,6 +231,7 @@ function MediaOverlaySlice({
   currentTime: number;
   isPlaying: boolean;
   onRetryAccess: ((assetId: string) => void) | undefined;
+  onUnreachableChange: ((sliceKey: string, unreachable: boolean) => void) | undefined;
 }) {
   const box = mediaOverlayPreviewBox(layer.geometry, scale);
   // A slice mounted ahead of (or just after) its range is parked on its first (or last) instant.
@@ -199,6 +239,9 @@ function MediaOverlaySlice({
   const url = file?.accessFailed ? null : (file?.url ?? null);
   // A failure belongs to the URL that failed: a refreshed URL tries again.
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  // A new access attempt (the URL withdrawn while it is fetched again) starts clean, even when it comes
+  // back as the same URL; a successful load clears it too.
+  if (url === null && failedUrl !== null) setFailedUrl(null);
   const mediaFailed = url !== null && failedUrl === url;
   const thumbnail = file?.thumbnailUrl ?? null;
 
@@ -230,36 +273,39 @@ function MediaOverlaySlice({
       />
     );
   } else {
-    content = <MediaOverlayImage url={url} thumbnailUrl={thumbnail} style={mediaStyle(box)} onFailed={() => setFailedUrl(url)} />;
+    content = (
+      <MediaOverlayImage
+        url={url}
+        thumbnailUrl={thumbnail}
+        style={mediaStyle(box)}
+        onLoaded={() => setFailedUrl((current) => (current === url ? null : current))}
+        onFailed={() => setFailedUrl(url)}
+      />
+    );
   }
 
   const unreachable = Boolean(file?.accessFailed) || (layer.mediaKind === "image" && mediaFailed);
+  useEffect(() => {
+    if (!unreachable || !onUnreachableChange) return;
+    onUnreachableChange(sliceKey, true);
+    return () => onUnreachableChange(sliceKey, false);
+  }, [unreachable, onUnreachableChange, sliceKey]);
   return (
     <MediaOverlayWrapper overlayId={layer.overlayId} box={box} visible={active}>
       {content}
-      {unreachable ? (
+      {unreachable && onUnreachableChange ? (
+        // The caller draws the note and "Try again" over this; the painter only dims the overlay.
+        <PlaceholderFill />
+      ) : unreachable ? (
         <PlaceholderFill
           action={
             file && onRetryAccess ? (
-              <chakra.button
-                type="button"
-                pointerEvents="auto"
-                px="2"
-                h="6"
-                borderRadius="l1"
-                bg="studio.raised"
-                color="studio.fg"
-                fontSize="xs"
-                cursor="pointer"
-                _hover={{ bg: "studio.borderStrong" }}
-                _focusVisible={{ outline: "2px solid", outlineColor: "studio.ring" }}
+              <MediaOverlayRetryButton
                 onClick={() => {
                   setFailedUrl(null);
                   onRetryAccess(file.assetId);
                 }}
-              >
-                {MEDIA_OVERLAY_COPY.retry}
-              </chakra.button>
+              />
             ) : undefined
           }
         >
@@ -278,11 +324,13 @@ function MediaOverlayImage({
   url,
   thumbnailUrl,
   style,
+  onLoaded,
   onFailed,
 }: {
   url: string | null;
   thumbnailUrl: string | null;
   style: CSSProperties;
+  onLoaded: () => void;
   onFailed: () => void;
 }) {
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
@@ -296,7 +344,10 @@ function MediaOverlayImage({
           alt=""
           draggable={false}
           style={{ ...style, visibility: url === loadedUrl ? "visible" : "hidden" }}
-          onLoad={() => setLoadedUrl(url)}
+          onLoad={() => {
+            setLoadedUrl(url);
+            onLoaded();
+          }}
           onError={onFailed}
         />
       ) : null}

@@ -65,6 +65,7 @@ import { StudioTextLayers } from "./studio-text-layers";
 import { motionGraphicImageAvailability } from "./motion-graphic-images";
 import { StudioMotionGraphics } from "./motion-graphic-layer";
 import { type MediaOverlayFile, StudioMediaOverlays } from "./media-overlay-layer";
+import { StudioMediaOverlayCanvas, useUnreachableOverlaySlices } from "./media-overlay-canvas";
 import { PREVIEW_Z } from "./preview-stacking";
 import { MusicPreviewTrack } from "./music-preview-track";
 import { SfxPreviewTrack } from "./sfx-preview-track";
@@ -368,8 +369,11 @@ export function VideoPreview() {
     reportCaptionLayers,
     compositionPlanQaFixture,
     retryMediaAccess,
-  } = useStudio("editorDocument", "clipInfo", "aspectRatio", "setAspectRatio", "reportLayoutTrack", "studioEdits", "mediaRef", "playbackClock", "setSourceAudioEnvelope", "sourcePurged", "reloadPlayback", "activeVideoUrl", "activeOffsetSec", "brollUrl", "brollPreviewAsset", "visualAssets", "sceneFonts", "setBrollPreviewAsset", "editedTimeMap", "compositeToBaseEdited", "deselectCaption", "deselectTextLayer", "selectedMotionGraphicId", "deselectMotionGraphic", "isPlaying", "duration", "brandLogo", "layoutEvidence", "layoutPreparing", "reportCompositionPlanStatus", "reportCaptionLayers", "compositionPlanQaFixture", "retryMediaAccess");
+    selectedMediaOverlayId,
+    selectMediaOverlay,
+  } = useStudio("editorDocument", "clipInfo", "aspectRatio", "setAspectRatio", "reportLayoutTrack", "studioEdits", "mediaRef", "playbackClock", "setSourceAudioEnvelope", "sourcePurged", "reloadPlayback", "activeVideoUrl", "activeOffsetSec", "brollUrl", "brollPreviewAsset", "visualAssets", "sceneFonts", "setBrollPreviewAsset", "editedTimeMap", "compositeToBaseEdited", "deselectCaption", "deselectTextLayer", "selectedMotionGraphicId", "deselectMotionGraphic", "isPlaying", "duration", "brandLogo", "layoutEvidence", "layoutPreparing", "reportCompositionPlanStatus", "reportCaptionLayers", "compositionPlanQaFixture", "retryMediaAccess", "selectedMediaOverlayId", "selectMediaOverlay");
   const audioApi = useAudioApi();
+  const { unreachable: unreachableOverlays, report: reportUnreachableOverlay } = useUnreachableOverlaySlices();
   const previewEditorDocument = useMemo(
     () => applyCompositionDocumentQaFixture(editorDocument, compositionPlanQaFixture),
     [compositionPlanQaFixture, editorDocument],
@@ -1469,6 +1473,7 @@ export function VideoPreview() {
             deselectCaption();
             deselectTextLayer();
             if (selectedMotionGraphicId) deselectMotionGraphic();
+            if (selectedMediaOverlayId) selectMediaOverlay(null);
           }
           backgroundPressRef.current = false;
         }}
@@ -1798,7 +1803,22 @@ export function VideoPreview() {
               editedDurationSec={plannedMediaOverlayTarget.editedDurationSec}
               isPlaying={isPlaying}
               fileFor={mediaOverlayFileFor}
+              onUnreachableChange={reportUnreachableOverlay}
+            />
+          ) : null}
+          {/* Hit areas, "Try again", selection frame, grips and Crop over the painted overlays (hit areas and
+              Try again in overlay order at the painter's z, after it; chrome at z 75). */}
+          {plannedMediaOverlayTarget && previewWidth > 0 ? (
+            <StudioMediaOverlayCanvas
+              layers={plannedMediaOverlayTarget.layers}
+              placeholders={plannedMediaOverlayTarget.placeholders}
+              canvas={plannedMediaOverlayTarget.canvas}
+              scale={previewWidth / plannedMediaOverlayTarget.canvas.width}
+              currentTime={currentTime}
+              editedDurationSec={plannedMediaOverlayTarget.editedDurationSec}
+              fileFor={mediaOverlayFileFor}
               onRetryAccess={retryMediaAccess}
+              unreachable={unreachableOverlays}
             />
           ) : null}
 

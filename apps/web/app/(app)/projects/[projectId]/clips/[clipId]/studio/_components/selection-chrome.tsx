@@ -90,6 +90,61 @@ export function SelectionFrame({
   );
 }
 
+// ─── Rotate handle ───────────────────────────────────────────────────────────
+
+/** How far the rotate grip's centre sits above the frame's top edge. */
+export const ROTATE_HANDLE_OFFSET_PX = 24;
+
+/**
+ * The round rotate grip above the middle of a frame's top edge, with a hairline stem down to the
+ * edge. Place it inside the object's frame box: when that box is turned, the grip turns with it.
+ * The caller runs the gesture (its pointer capture, cancel and commit rules); this only draws.
+ */
+export function RotateHandle({
+  onPointerDown,
+  onDoubleClick,
+}: {
+  onPointerDown: (event: React.PointerEvent<HTMLElement>) => void;
+  /** Resets the angle (0°). */
+  onDoubleClick?: (event: React.MouseEvent<HTMLElement>) => void;
+}) {
+  return (
+    <>
+      <Box
+        aria-hidden
+        position="absolute"
+        left="50%"
+        width="1.5px"
+        bg="studio.accent"
+        pointerEvents="none"
+        style={{ top: `-${ROTATE_HANDLE_OFFSET_PX}px`, height: `${ROTATE_HANDLE_OFFSET_PX}px`, transform: "translateX(-50%)" }}
+      />
+      {/* A 24px hit area around a 12px dot. */}
+      <Flex
+        data-rotate-handle=""
+        aria-hidden
+        position="absolute"
+        left="50%"
+        boxSize="24px"
+        align="center"
+        justify="center"
+        cursor="grab"
+        pointerEvents="auto"
+        style={{ top: `-${ROTATE_HANDLE_OFFSET_PX}px`, transform: "translate(-50%, -50%)", touchAction: "none" }}
+        onPointerDown={onPointerDown}
+        onDoubleClick={onDoubleClick}
+        css={{
+          "& > span": { transition: "background 120ms ease, transform 120ms ease" },
+          "&:hover > span": { background: "var(--chakra-colors-studio-accent)", transform: "scale(1.2)" },
+          "@media (prefers-reduced-motion: reduce)": { "& > span": { transition: "none" } },
+        }}
+      >
+        <Box as="span" boxSize="12px" borderRadius="full" bg="studio.fg" borderWidth="1.5px" borderColor="studio.accent" />
+      </Flex>
+    </>
+  );
+}
+
 // ─── Resize Handles ──────────────────────────────────────────────────────────
 
 export function DragResizeHandles({

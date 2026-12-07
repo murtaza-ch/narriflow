@@ -9,9 +9,15 @@
  * The video and the GIF burn their frame number into the picture, so a paused or stepped playhead
  * can be read against the expected frame: video frame = round((sourceStartSec + t − sliceStart) × 30),
  * GIF frame = the 10 fps frame of that media time, modulo its 12 frames.
+ *
+ * The editing chrome (asset library tickets 20 and 25) is mounted too: the Studio's own
+ * `MediaOverlayCanvas` over the painter, with this page's overlays as local state and ticket 18's pure
+ * commands, so select, drag, corner scale, the rotate grip and Crop can be tried on real files. The
+ * controls switch read-only and the files' state (pending, access failed with "Try again", or a video
+ * the browser cannot decode); the plain set adds a 2000 × 60 strip for Crop's disabled ratios.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Box, Button, Flex, Text, chakra } from "@chakra-ui/react";
 import {
   type ClipCompositionPlan,
@@ -19,7 +25,18 @@ import {
   MEDIA_OVERLAY_PARITY_FIXTURE as fixture,
   planClipComposition,
 } from "@narriflow/composition-plan";
-import { editorDocumentSchema, studioEditsSchema } from "@narriflow/validators";
+import { type StudioEdits, editorDocumentSchema, studioEditsSchema } from "@narriflow/validators";
+import {
+  MediaOverlayCanvas,
+  type MediaOverlayCanvasCommands,
+  useUnreachableOverlaySlices,
+} from "../../(app)/projects/[projectId]/clips/[clipId]/studio/_components/media-overlay-canvas";
+import {
+  cropMediaOverlay,
+  moveMediaOverlay,
+  rotateMediaOverlay,
+  scaleMediaOverlay,
+} from "../../(app)/projects/[projectId]/clips/[clipId]/studio/_components/media-overlay-commands";
 import { type MediaOverlayFile, StudioMediaOverlays } from "../../(app)/projects/[projectId]/clips/[clipId]/studio/_components/media-overlay-layer";
 
 export type FixtureAspect = "9:16" | "1:1" | "16:9";
@@ -32,6 +49,7 @@ const VIDEO = asset(2);
 const GIF = asset(3);
 const BROKEN_GIF = asset(4);
 const MISSING = asset(5);
+const STRIP = asset(6);
 const key = (value: { id: string; fingerprint: string }) => `${value.id}:${value.fingerprint}`;
 
 const overlay = (n: number, fields: Record<string, unknown>) => ({ id: `c0000000-0000-4000-8000-00000000010${n}`, ...fields });
@@ -51,6 +69,8 @@ const document = editorDocumentSchema.parse({
       overlay(5, { ...SECOND, asset: VIDEO, centerXPct: 50, centerYPct: 22, scale: 0.6, sourceStartSec: 1.5 }),
       overlay(6, { ...SECOND, asset: GIF, centerXPct: 30, centerYPct: 62, scale: 0.35 }),
       overlay(7, { ...SECOND, asset: MISSING, centerXPct: 72, centerYPct: 62, scale: 0.35, rotationDeg: -20 }),
+      // 2000 × 60: Crop disables the tall ratios (9:16, 4:5) with their reason.
+      overlay(8, { ...SECOND, asset: STRIP, centerXPct: 50, centerYPct: 86, scale: 0.8 }),
     ],
   }),
 });
@@ -61,11 +81,30 @@ const FILES: Record<string, MediaOverlayFile> = {
   "visual_asset:fixture-gif": { assetKey: key(GIF), assetId: GIF.id, url: "/media-overlays/loop.gif", thumbnailUrl: "/media-overlays/loop-thumb.png", accessFailed: false },
   // No such file: the player fails and shows its note over the thumbnail, inside the cropped window.
   "visual_asset:fixture-broken-gif": { assetKey: key(BROKEN_GIF), assetId: BROKEN_GIF.id, url: "/media-overlays/no-such-file.gif", thumbnailUrl: "/media-overlays/loop-thumb.png", accessFailed: false },
+  "visual_asset:fixture-strip": { assetKey: key(STRIP), assetId: STRIP.id, url: "/media-overlays/strip.svg", thumbnailUrl: "/media-overlays/strip.svg", accessFailed: false },
 };
 
-export function mediaOverlayFixturePlan(): ClipCompositionPlan {
+/**
+ * What the file resolver answers, switched from the page: every URL as served, none yet (the
+ * thumbnails show), the still's and the video's lookups failed ("Try again"), or the video's URL
+ * pointing at a file no browser decodes as video.
+ */
+type FileState = "ready" | "pending" | "failed" | "undecodable";
+const FILE_STATES: readonly FileState[] = ["ready", "pending", "failed", "undecodable"];
+const RETRIED_AFTER_MS = 800;
+
+function fileFor(ref: string, state: FileState): MediaOverlayFile | null {
+  const file = FILES[ref];
+  if (!file) return null;
+  if (state === "pending") return { ...file, url: null };
+  if (state === "failed" && (ref === "visual_asset:fixture-still" || ref === "visual_asset:fixture-video")) return { ...file, url: null, accessFailed: true };
+  if (state === "undecodable" && ref === "visual_asset:fixture-video") return { ...file, url: "/media-overlays/loop-thumb.png" };
+  return file;
+}
+
+export function mediaOverlayFixturePlan(edits: StudioEdits = document.studioEdits): ClipCompositionPlan {
   const result = planClipComposition({
-    document,
+    document: { ...document, studioEdits: edits },
     source: fixture.source,
     evidence: fixture.evidence,
     assets: {
@@ -76,6 +115,7 @@ export function mediaOverlayFixturePlan(): ClipCompositionPlan {
         [key(GIF)]: { state: "available", ref: "visual_asset:fixture-gif", kind: "animated-image", width: 240, height: 240, durationSec: 1.2 },
         [key(BROKEN_GIF)]: { state: "available", ref: "visual_asset:fixture-broken-gif", kind: "animated-image", width: 240, height: 240, durationSec: 1.2 },
         [key(MISSING)]: { state: "missing", width: 400, height: 300 },
+        [key(STRIP)]: { state: "available", ref: "visual_asset:fixture-strip", kind: "image", width: 2000, height: 60, durationSec: null },
       },
     },
     targets: [...fixture.targets],
@@ -87,11 +127,40 @@ export function mediaOverlayFixturePlan(): ClipCompositionPlan {
 const CHECKER = "repeating-conic-gradient(#2a2a2e 0 25%, #36363b 0 50%) 0 0 / 16px 16px";
 
 export function MediaOverlayFixture({ initialAspect, previewWidth, initialTime }: { initialAspect: FixtureAspect; previewWidth: number; initialTime: number }) {
-  const plan = useMemo(mediaOverlayFixturePlan, []);
+  const [edits, setEdits] = useState<StudioEdits>(document.studioEdits);
+  const plan = useMemo(() => mediaOverlayFixturePlan(edits), [edits]);
   const [aspect, setAspect] = useState<FixtureAspect>(initialAspect);
   const [time, setTime] = useState(initialTime);
   const [playing, setPlaying] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [readOnly, setReadOnly] = useState(false);
+  const [fileState, setFileState] = useState<FileState>("ready");
+  const retryTimer = useRef<number | null>(null);
+  // As in the Studio: the painter reports what it could not show, the canvas offers "Try again" for it.
+  const { unreachable, report } = useUnreachableOverlaySlices();
   const duration = plan.editedDurationSec;
+
+  // Ticket 18's pure commands on local state: each call is one change (no undo stack on this page).
+  const commands = useMemo<MediaOverlayCanvasCommands>(
+    () => ({
+      move: (id, center) => setEdits((current) => moveMediaOverlay(current, id, center)),
+      scale: (id, value) => setEdits((current) => scaleMediaOverlay(current, id, value)),
+      rotate: (id, degrees) => setEdits((current) => rotateMediaOverlay(current, id, degrees)),
+      crop: (id, crop, sizes) => setEdits((current) => cropMediaOverlay(current, id, crop, sizes)),
+      endCoalesce: () => {},
+    }),
+    [],
+  );
+  // "Try again" resolves after a moment, the way a fresh lookup would.
+  const retry = useCallback(() => {
+    setFileState("pending");
+    if (retryTimer.current !== null) window.clearTimeout(retryTimer.current);
+    retryTimer.current = window.setTimeout(() => setFileState("ready"), RETRIED_AFTER_MS);
+  }, []);
+  useEffect(() => () => {
+    if (retryTimer.current !== null) window.clearTimeout(retryTimer.current);
+  }, []);
+  const resolve = useCallback((ref: string) => fileFor(ref, fileState), [fileState]);
 
   const target = plan.targets.find((candidate) => candidate.aspectRatio === aspect) ?? plan.targets[0]!;
   const layers = target.visualLayers.filter((layer): layer is CompositionMediaOverlayVisualLayer => layer.kind === "media-overlay");
@@ -132,6 +201,31 @@ export function MediaOverlayFixture({ initialAspect, previewWidth, initialTime }
         <Button size="sm" variant="subtle" onClick={() => step(1)}>
           +1 frame
         </Button>
+        <Button size="sm" variant={readOnly ? "solid" : "subtle"} onClick={() => setReadOnly((value) => !value)}>
+          Read-only
+        </Button>
+        <Button size="sm" variant="subtle" onClick={() => setEdits(document.studioEdits)}>
+          Reset overlays
+        </Button>
+        <chakra.label fontSize="sm" htmlFor="media-overlay-fixture-files">
+          Files
+        </chakra.label>
+        <chakra.select
+          id="media-overlay-fixture-files"
+          value={fileState}
+          onChange={(event) => setFileState(event.currentTarget.value as FileState)}
+          fontSize="sm"
+          bg="bg.muted"
+          borderRadius="l2"
+          px="2"
+          h="8"
+        >
+          {FILE_STATES.map((state) => (
+            <option key={state} value={state}>
+              {state}
+            </option>
+          ))}
+        </chakra.select>
         <Text fontSize="sm" fontVariantNumeric="tabular-nums" data-testid="media-overlay-fixture-time">
           {time.toFixed(3)} s · frame {Math.round(time / FRAME_SEC)} · cropped/rotated set until the Scene Block (4–5 s hides it), plain set after
         </Text>
@@ -162,12 +256,30 @@ export function MediaOverlayFixture({ initialAspect, previewWidth, initialTime }
           currentTime={time}
           editedDurationSec={duration}
           isPlaying={playing}
-          fileFor={(ref) => FILES[ref] ?? null}
+          fileFor={resolve}
+          onUnreachableChange={report}
+        />
+        <MediaOverlayCanvas
+          layers={layers}
+          placeholders={placeholders}
+          canvas={target.canvas}
+          scale={scale}
+          currentTime={time}
+          editedDurationSec={duration}
+          fileFor={resolve}
+          overlays={edits.mediaOverlays}
+          selectedId={selectedId}
+          onSelect={setSelectedId}
+          commands={readOnly ? null : commands}
+          onOpenCrop={() => setPlaying(false)}
+          onRetryAccess={retry}
+          unreachable={unreachable}
         />
       </Box>
       <Text fontSize="xs" color="fg.muted" maxW="60ch">
         Before the Scene Block: still (cropped, rotated 30°), video (middle half, rotated −12°), GIF (top-left quarter, rotated 15°, in-point 0.37 s) and a GIF whose file
-        fails (its note must sit inside the crop). After it: a whole video (in-point 1.5 s), a whole GIF (transparent corners) and a missing file. Checkered = transparency.
+        fails (its note must sit inside the crop). After it: a whole video (in-point 1.5 s), a whole GIF (transparent corners), a missing file and a 2000 × 60
+        strip. Checkered = transparency. Click an overlay to select it: drag, a corner grip, the rotate grip (double-click resets) and Crop act on this page's copy.
       </Text>
     </Flex>
   );
