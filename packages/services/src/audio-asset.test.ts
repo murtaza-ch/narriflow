@@ -1,6 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { finalizeAudioUploadSchema, listAudioAssetsQuerySchema } from "@narriflow/validators";
 import { AudioAssetService, extensionForAudioContentType } from "./audio-asset.service";
+import { assetLibraryDeleteService } from "./asset-library-delete";
+import { audioRow, emptyWorld, fakeDatabase, OWNER, scope as libraryScope, WORKSPACE } from "./asset-library-delete-test-support";
 import type { BrandActorScope } from "./brand-ownership";
 
 // Service behavior against PostgreSQL lives in audio-asset.db.test.ts.
@@ -70,7 +72,6 @@ describe("audio upload plan gate", () => {
       presignDownloadUrl: async () => "https://audio.test/x",
       presignSingleUploadUrl: async () => "https://upload.test/x",
       isR2Configured: () => true,
-      deleteObject: async (key: string) => ({ key }),
     };
     const service = new AudioAssetService(storage as never);
     (service as unknown as { requirePrisma: () => unknown }).requirePrisma = () => client;
@@ -232,5 +233,57 @@ describe("curated library rows", () => {
     const withoutOrigin = setup(undefined, [curated]);
     expect((await withoutOrigin.service.getPlaybackSource("user", curated.id))?.attribution).toBe(curated.attribution);
     expect((await withOrigin.service.getPlaybackSource("user", uploaded.id))?.attribution).toBeNull();
+  });
+});
+
+describe("deleting user audio is the library delete", () => {
+  const TRACK = "b1000000-0000-4000-8000-000000000001";
+  const PROJECT = "c1000000-0000-4000-8000-000000000001";
+
+  function routed(usedByMusicBlock: boolean) {
+    const world = emptyWorld();
+    world.audio.push(audioRow(TRACK));
+    world.projects.push({ id: PROJECT, workspaceId: WORKSPACE, purgeStartedAt: null });
+    world.profiles.push({ id: "kit", workspaceId: WORKSPACE, name: "Kit", deletedAt: null, editedAt: new Date(0) });
+    world.audioMemberships.push({ id: "m1", profileId: "kit", audioId: TRACK });
+    if (usedByMusicBlock) {
+      world.clips.push({ id: "clip", projectId: PROJECT, title: "Podcast cut", updatedAt: new Date(), sceneBlocks: [], studioEdits: { music: { blocks: [{ id: "music-1", assetId: TRACK, startSec: 0, endSec: 5 }] } } });
+    }
+    const env = fakeDatabase(world);
+    const spy = spyOn(assetLibraryDeleteService, "deleteMedia").mockImplementation((actor, input) => env.service.deleteMedia(actor, input));
+    return { ...env, restore: () => spy.mockRestore() };
+  }
+
+  test("the service has no storage delete: the object is left to cleanup", () => {
+    const storage = (new AudioAssetService() as unknown as { storage: Record<string, unknown> }).storage;
+    expect("deleteObject" in storage).toBe(false);
+  });
+
+  test("audio used by a Music Block is refused and the row and object are untouched (the old bug)", async () => {
+    const env = routed(true);
+    try {
+      await expect(new AudioAssetService().deleteUserAsset(OWNER, TRACK, libraryScope)).rejects.toMatchObject({ code: "asset_library_asset_in_use", details: { clips: [{ title: "Podcast cut" }] } });
+      expect(env.world.audio[0]!.deletedAt).toBeNull();
+      expect(env.world.audioMemberships).toHaveLength(1);
+      expect(env.obligations).toEqual([]);
+    } finally {
+      env.restore();
+    }
+  });
+
+  test("unused audio is deleted with its kit memberships and its object admitted for later; an unknown id changes nothing", async () => {
+    const env = routed(false);
+    try {
+      const service = new AudioAssetService();
+      await service.deleteUserAsset(OWNER, TRACK, libraryScope);
+      expect(env.world.audio[0]!.deletedAt).not.toBeNull();
+      expect(env.world.audioMemberships).toEqual([]);
+      expect(env.obligations.map((obligation) => obligation.objectKey)).toEqual([env.world.audio[0]!.storageKey]);
+      await expect(service.deleteUserAsset(OWNER, "b1000000-0000-4000-8000-0000000000ff", libraryScope)).resolves.toBeUndefined();
+      await expect(service.deleteUserAsset(OWNER, TRACK, libraryScope)).resolves.toBeUndefined();
+      expect(env.obligations).toHaveLength(1);
+    } finally {
+      env.restore();
+    }
   });
 });

@@ -1,5 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import type { BrandActorScope } from "./brand-ownership";
+import { assetLibraryDeleteService } from "./asset-library-delete";
+import { emptyWorld, fakeDatabase, visualRow, type FakeWorld } from "./asset-library-delete-test-support";
 import * as nativeValidationRuntime from "./native-validation-runtime";
 import {
   assertMotionGraphicImageAssetReferences,
@@ -15,105 +17,126 @@ const scope: BrandActorScope = {
 const ASSET = "f1e2d3c4-b5a6-4978-8a6b-5c4d3e2f1a0b";
 const REPLACEMENT = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
 
-/** Records the order of reads and writes inside the delete's transaction. */
-function recorded(options: { kits?: Array<{ id: string; editedAt: Date }>; replacementProvenance?: string } = {}) {
-  const log: string[] = [];
-  const locks: string[][] = [];
-  const clipQueries: string[] = [];
-  const tx = {
-    $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
-      const sql = strings.join("?");
-      if (sql.includes("pg_advisory_xact_lock")) {
-        log.push("lock owner");
-        return [];
-      }
-      if (sql.includes('"VisualAsset"') && sql.includes("FOR UPDATE")) {
-        log.push("lock assets");
-        locks.push(values[0] as string[]);
-        return [];
-      }
-      log.push("read clips");
-      clipQueries.push(sql);
-      return [];
-    },
-    visualAsset: {
-      findFirst: async ({ where }: { where: { id: string } }) => {
-        log.push(where.id === ASSET ? "read asset" : "read replacement");
-        return where.id === ASSET
-          ? { id: ASSET, kind: "image", provenance: "uploaded", profiles: [{ id: "m1", profileId: "p1", profile: { deletedAt: null } }], sceneTemplates: [] }
-          : { id: REPLACEMENT, provenance: options.replacementProvenance ?? "uploaded" };
-      },
-      update: async () => { log.push("mark deleted"); return {}; },
-    },
-    // The kit check reads the owner's live kits and default; the one editedAt write is logged.
-    brandProfile: {
-      findMany: async () => options.kits ?? [{ id: "p1", editedAt: new Date(0) }],
-      updateMany: async () => { log.push("mark edited"); return { count: 1 }; },
-    },
-    workspace: { findUnique: async () => ({ defaultBrandProfileId: null }) },
-    user: { findUnique: async () => ({ defaultBrandProfileId: null }) },
-    brandProfileAsset: {
-      findUnique: async () => null,
-      update: async () => { log.push("move membership"); return {}; },
-      deleteMany: async () => { log.push("remove memberships"); return { count: 1 }; },
-    },
-  };
-  const service = new VisualAssetService();
-  Object.assign(service as unknown as Record<string, unknown>, { requirePrisma: () => ({ $transaction: async (run: (client: typeof tx) => Promise<unknown>) => run(tx) }) });
-  return { service, log, locks, clipQueries };
+/** The visual service's deletes run the library rule; these route it to the in-memory Workspace. */
+function routed(build: (world: FakeWorld) => void = () => {}) {
+  const env = fakeDatabase((() => {
+    const world = emptyWorld();
+    // Owned by the person too, so the personal-Workspace scopes below select the same rows.
+    world.visual.push(visualRow(ASSET, { userId: OWNER }), visualRow(REPLACEMENT, { userId: OWNER }), visualRow(GENERATED, { provenance: "generated", userId: OWNER }));
+    world.projects.push({ id: PROJECT, workspaceId: WORKSPACE, purgeStartedAt: null });
+    world.profiles.push({ id: "p1", workspaceId: WORKSPACE, userId: OWNER, name: "Kit", deletedAt: null, editedAt: new Date(0) });
+    world.assetMemberships.push({ id: "m1", profileId: "p1", assetId: ASSET });
+    build(world);
+    return world;
+  })());
+  const inputs: unknown[] = [];
+  const spy = spyOn(assetLibraryDeleteService, "deleteMedia").mockImplementation(async (actor, input) => {
+    inputs.push(input);
+    return env.service.deleteMedia(actor, input);
+  });
+  return { ...env, inputs, restore: () => spy.mockRestore(), service: new VisualAssetService() };
 }
 
-describe("deleting a library asset", () => {
-  test("locks the asset before it reads or moves any membership", async () => {
-    const { service, log, locks } = recorded();
-    await service.softDelete(scope, ASSET, {});
-    expect(log).toEqual(["lock assets", "read asset", "read clips", "remove memberships", "mark deleted"]);
-    expect(locks).toEqual([[ASSET]]);
+const GENERATED = "5c4d3e2f-1a0b-4978-8a6b-f1e2d3c4b5a6";
+const PROJECT = "6d5e4f3a-2b1c-4089-9a7b-0c1d2e3f4a5b";
+const fingerprint = "a".repeat(64);
+const graphicUsing = (id: string) => ({ motionGraphics: [{ id: "g1", templateId: "big-number-classic", startSec: 0, endSec: 2, images: { logo: { kind: "visual_asset", id, fingerprint } } }] });
+
+describe("deleting a library asset runs the one library rule", () => {
+  test("softDelete deletes any provenance the kit lists, with the library lock, scan and 24-hour grace", async () => {
+    const env = routed();
+    try {
+      await env.service.softDelete(scope, ASSET, {});
+      expect(env.inputs).toEqual([{ kind: "visual", ids: [ASSET], replacementId: null, provenances: ["uploaded", "generated", "extracted_frame"] }]);
+      expect(env.labels()).toEqual(["BEGIN", "library lock", "lock rows", "scan clips", "scan templates", "scan exports", "scan kits", "remove memberships", "mark deleted", "admit cleanup", "COMMIT"]);
+      expect(env.world.visual.find((row) => row.id === ASSET)!.deletedAt).not.toBeNull();
+      expect(env.obligations).toHaveLength(2);
+      // The kit lists generated images too, and its delete has always removed them.
+      await env.service.softDelete(scope, GENERATED, {});
+      expect(env.world.visual.find((row) => row.id === GENERATED)!.deletedAt).not.toBeNull();
+    } finally {
+      env.restore();
+    }
   });
 
-  test("a Project holds the asset until its purge starts, expired or not", async () => {
-    const { service, clipQueries } = recorded();
-    await service.softDelete(scope, ASSET, {});
-    expect(clipQueries).toHaveLength(1);
-    expect(clipQueries[0]).toContain('p."purgeStartedAt" IS NULL');
-    expect(clipQueries[0]).not.toContain("expiresAt");
+  test("softDeleteGenerated gets the same rule: a generated image used by a Motion Graphic slot is refused", async () => {
+    const env = routed((world) => {
+      world.clips.push({ id: "c1", projectId: PROJECT, title: "Stats", updatedAt: new Date(), sceneBlocks: [], studioEdits: graphicUsing(GENERATED) });
+    });
+    try {
+      await expect(env.service.softDeleteGenerated(scope, GENERATED, {})).rejects.toMatchObject({ code: "asset_library_asset_in_use", details: { clips: [{ title: "Stats" }] } });
+      expect(env.inputs).toEqual([{ kind: "visual", ids: [GENERATED], replacementId: null, provenances: ["generated"] }]);
+      env.world.clips.length = 0;
+      env.reset();
+      await env.service.softDeleteGenerated(scope, GENERATED, {});
+      expect(env.labels().slice(0, 3)).toEqual(["BEGIN", "library lock", "lock rows"]);
+      // The fake's clock reads 2026-12-07T12:00Z: the grace is the same 24 hours as an upload's.
+      expect(env.obligations.map((obligation) => [obligation.origin, obligation.notBefore])).toEqual([
+        ["asset_library_delete", new Date("2026-12-08T12:00:00.000Z")],
+        ["asset_library_delete", new Date("2026-12-08T12:00:00.000Z")],
+      ]);
+      // An upload is never deleted through the generated path.
+      await env.service.softDeleteGenerated(scope, ASSET, {});
+      expect(env.world.visual.find((row) => row.id === ASSET)!.deletedAt).toBeNull();
+    } finally {
+      env.restore();
+    }
   });
 
-  test("locks the replacement too, both in id order", async () => {
-    const { service, log, locks } = recorded();
-    await service.softDelete(scope, ASSET, { replacementId: REPLACEMENT });
-    // The owner lock comes before any asset or kit row.
-    expect(log).toEqual(["lock owner", "lock assets", "read asset", "read clips", "read replacement", "lock owner", "move membership", "mark edited", "mark deleted"]);
-    expect(locks).toEqual([[REPLACEMENT, ASSET]]);
+  test("a viewer is refused by both, before any transaction", async () => {
+    const env = routed();
+    try {
+      await expect(env.service.softDelete({ ...scope, role: "viewer" }, ASSET, {})).rejects.toMatchObject({ code: "brand_forbidden" });
+      await expect(env.service.softDeleteGenerated({ ...scope, role: "viewer" }, GENERATED, {})).rejects.toMatchObject({ code: "brand_forbidden" });
+      expect(env.transactions).toEqual([]);
+    } finally {
+      env.restore();
+    }
+  });
+
+  test("a replacement moves the memberships after the library lock and the owner lock", async () => {
+    const env = routed();
+    try {
+      await env.service.softDelete(scope, ASSET, { replacementId: REPLACEMENT });
+      expect(env.labels().slice(0, 4)).toEqual(["BEGIN", "library lock", "owner lock", "lock rows"]);
+      expect(env.labels()).toContain("mark edited");
+      expect(env.world.assetMemberships).toEqual([{ id: "m1", profileId: "p1", assetId: REPLACEMENT }]);
+    } finally {
+      env.restore();
+    }
   });
 
   test("a replacement that would change a locked kit is refused whole, before any write", async () => {
     // Plan: Pro-sized (2 kits); p1 is the third most recent and not the default.
-    const proScope = { ...scope, pricingTier: "pro", isPersonalWorkspace: true };
-    const { service, log } = recorded({ kits: [
-      { id: "p1", editedAt: new Date(1) }, { id: "p2", editedAt: new Date(3) }, { id: "p3", editedAt: new Date(2) },
-    ] });
-    await expect(service.softDelete(proScope, ASSET, { replacementId: REPLACEMENT })).rejects.toMatchObject({ code: "brand_kit_locked" });
-    expect(log).not.toContain("move membership");
-    expect(log).not.toContain("mark edited");
-    expect(log).not.toContain("mark deleted");
+    const env = routed((world) => {
+      world.profiles[0]!.editedAt = new Date(1);
+      world.profiles.push(
+        { id: "p2", workspaceId: WORKSPACE, name: "Two", deletedAt: null, editedAt: new Date(3) },
+        { id: "p3", workspaceId: WORKSPACE, name: "Three", deletedAt: null, editedAt: new Date(2) },
+      );
+    });
+    try {
+      await expect(env.service.softDelete({ ...scope, pricingTier: "pro", isPersonalWorkspace: true }, ASSET, { replacementId: REPLACEMENT })).rejects.toMatchObject({ code: "brand_kit_locked" });
+      expect(env.labels()).not.toContain("move membership");
+      expect(env.labels()).not.toContain("mark deleted");
+      expect(env.world.visual.find((row) => row.id === ASSET)!.deletedAt).toBeNull();
+    } finally {
+      env.restore();
+    }
   });
 
-  test("a replacement that newly selects an upload is refused when the plan has no uploads, never when it is generated", async () => {
-    const creator = { ...scope, pricingTier: "creator", isPersonalWorkspace: true };
-    const uploaded = recorded();
-    await expect(uploaded.service.softDelete(creator, ASSET, { replacementId: REPLACEMENT })).rejects.toMatchObject({ code: "plan_feature_required", details: { feature: "brand.customFonts" } });
-    expect(uploaded.log).not.toContain("move membership");
-    const generated = recorded({ replacementProvenance: "generated" });
-    await generated.service.softDelete(creator, ASSET, { replacementId: REPLACEMENT });
-    expect(generated.log).toContain("move membership");
-  });
-
-  test("a delete without a replacement takes no owner lock and never writes editedAt", async () => {
-    const { service, log } = recorded();
-    await service.softDelete({ ...scope, pricingTier: "creator", isPersonalWorkspace: true }, ASSET, {});
-    expect(log).not.toContain("lock owner");
-    expect(log).not.toContain("mark edited");
+  test("a replacement that newly selects an upload is refused when the plan has no uploads; a plain delete is not", async () => {
+    const env = routed();
+    try {
+      const creator = { ...scope, pricingTier: "creator", isPersonalWorkspace: true };
+      await expect(env.service.softDelete(creator, ASSET, { replacementId: REPLACEMENT })).rejects.toMatchObject({ code: "plan_feature_required", details: { feature: "brand.customFonts" } });
+      expect(env.labels()).not.toContain("move membership");
+      await env.service.softDelete(creator, ASSET, {});
+      expect(env.world.visual.find((row) => row.id === ASSET)!.deletedAt).not.toBeNull();
+      expect(env.labels()).not.toContain("mark edited");
+    } finally {
+      env.restore();
+    }
   });
 });
 

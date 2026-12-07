@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { DEFAULT_CAPTION_PRESET, DEFAULT_TITLE_STYLE, brandTitleSchema } from "@narriflow/validators";
-import { BrandFontReferenceError } from "./brand-font-contract";
 import { BrandFontService, brandFontService } from "./brand-font.service";
 import { BrandTemplateService } from "./brand-template.service";
 import { workspaceService } from "./workspace.service";
@@ -90,18 +89,22 @@ describe("deleting a font a brand template title uses", () => {
     const wheres: unknown[] = [];
     const tx = {
       brandFont: { findFirst: async () => ({ id: FONT.id, profiles: [] }) },
-      sceneTemplate: { findFirst: async () => null },
+      sceneTemplate: { findMany: async () => [] },
       brandTemplate: {
-        findFirst: async ({ where }: { where: unknown }) => {
+        findMany: async ({ where }: { where: unknown }) => {
           wheres.push(where);
-          return { id: "template" };
+          return [{ name: "Launch title" }];
         },
       },
     };
     const service = new BrandFontService();
     (service as unknown as { requirePrisma: () => unknown }).requirePrisma = () => ({ $transaction: async (body: (client: typeof tx) => Promise<unknown>) => body(tx) });
     const scope = { actorUserId: OWNER, workspaceId: WORKSPACE, workspaceOwnerUserId: OWNER, role: "owner", status: "active", pricingTier: "pro", isPersonalWorkspace: false } as never;
-    await expect(service.softDelete(scope, FONT.id, {})).rejects.toBeInstanceOf(BrandFontReferenceError);
+    await expect(service.softDelete(scope, FONT.id, {})).rejects.toMatchObject({
+      code: "brand_font_in_use",
+      message: "This font is used by a template. Change the font there first.",
+      details: { sceneTemplates: [], brandTemplates: ["Launch title"] },
+    });
     expect(wheres).toEqual([
       {
         deletedAt: null,

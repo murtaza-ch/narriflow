@@ -6,7 +6,6 @@ import {
   resolvePricingTier,
   visualAssetFinalizeSchema,
   visualAssetUploadSchema,
-  workspaceAllowsCapability,
   type SceneBlock,
   type StudioMotionGraphic,
   type StudioVisualBrollPlacement,
@@ -18,15 +17,12 @@ import {
   assertBrandManageAllowed,
   assertBrandMutationAllowedWithAnalytics,
   assertBrandUploadsAllowed,
-  BrandAccessError,
   brandOwnerStoragePrefix,
   brandOwnerWhere,
   brandUploadsAllowed,
-  lockBrandOwner,
-  resolveBrandOwner,
   type BrandActorScope,
 } from "./brand-ownership";
-import { assertKitsEditable, markKitsEdited } from "./brand-kit-eligibility";
+import { assetLibraryDeleteService } from "./asset-library-delete";
 import {
   headObject,
   isR2Configured,
@@ -35,7 +31,6 @@ import {
 } from "./r2-storage";
 import { analyticsService } from "./analytics.service";
 import { getNativeValidationService } from "./native-validation-runtime";
-import { withSerializableTransaction } from "./serializable-transaction";
 import {
   ExpectedDomainFailureError,
   type ExpectedDomainFailureCatalog,
@@ -472,88 +467,19 @@ export class VisualAssetService {
     }
   }
 
+  /**
+   * The brand kit's image delete (plan D7): refused while in use, otherwise deleted with its kit memberships. It
+   * deletes every provenance the kit lists (uploads, generated images, extracted frames), as it always has.
+   */
   async softDelete(scope: BrandActorScope, id: string, input: ReusableAssetSoftDeleteInput) {
-    assertBrandManageAllowed(scope);
-    return this.softDeleteOwned(scope, id, input, false);
-  }
-
-  async softDeleteGenerated(scope: BrandActorScope, id: string, input: ReusableAssetSoftDeleteInput) {
-    if (!workspaceAllowsCapability({ role: scope.role, status: scope.status }, "content.edit")) {
-      throw new BrandAccessError("brand_forbidden");
-    }
-    return this.softDeleteOwned(scope, id, input, true);
-  }
-
-  private async softDeleteOwned(
-    scope: BrandActorScope,
-    id: string,
-    input: ReusableAssetSoftDeleteInput,
-    generatedOnly: boolean,
-  ) {
     const parsed = reusableAssetSoftDeleteSchema.parse(input);
-    const prisma = this.requirePrisma();
-    await withSerializableTransaction(prisma, async (tx) => {
-      // A replacement writes kits: the owner lock comes first, before any asset or kit row, as in every kit writer.
-      if (parsed.replacementId) await lockBrandOwner(tx, "brand-profiles", resolveBrandOwner(scope));
-      // Lock the asset and its replacement, in id order, before reading memberships. An
-      // attach holds a share lock on its asset while it writes the membership, so it either
-      // finishes first (and this serializable transaction retries if it missed the row) or
-      // waits and then finds the asset deleted.
-      const lockIds = [...new Set([id, ...(parsed.replacementId ? [parsed.replacementId] : [])])].sort();
-      await tx.$queryRaw`SELECT "id" FROM "VisualAsset" WHERE "id" = ANY(${lockIds}::uuid[]) ORDER BY "id" FOR UPDATE`;
-      const asset = await tx.visualAsset.findFirst({
-        where: { id, ...brandOwnerWhere(scope), deletedAt: null },
-        include: {
-          profiles: { select: { id: true, profileId: true, profile: { select: { deletedAt: true } } } },
-          sceneTemplates: { where: { deletedAt: null, profile: { deletedAt: null } }, select: { id: true, name: true } },
-        },
-      });
-      if (!asset) throw new VisualAssetIntegrityError("visual_asset_not_found");
-      if (generatedOnly && asset.provenance !== "generated") {
-        throw new VisualAssetIntegrityError("visual_asset_not_generated");
-      }
-      // A Project holds the asset until its purge starts. An expired Project is
-      // hidden but intact, and a paid plan can still bring it back before then,
-      // so its clips keep holding the asset.
-      const clips = await tx.$queryRaw<Array<{ title: string | null }>>`
-        SELECT c.title FROM "Clip" c JOIN "Project" p ON p.id = c."projectId"
-        WHERE p."workspaceId" = ${scope.workspaceId}::uuid AND p."purgeStartedAt" IS NULL AND (
-          c."studioEdits" @> jsonb_build_object('visualBroll', jsonb_build_array(jsonb_build_object('asset', jsonb_build_object('id', ${id}::text))))
-          OR jsonb_path_exists(c."studioEdits", '$.motionGraphics[*].images.* ? (@.id == $id)', jsonb_build_object('id', ${id}::text))
-          OR c."sceneBlocks" @> jsonb_build_array(jsonb_build_object('content', jsonb_build_object('asset', jsonb_build_object('id', ${id}::text)))))`;
-      // Clips and Scene templates hold the asset. A brand's library only lists it:
-      // deleting removes it there too (or moves it to the replacement).
-      const usage: VisualAssetUsage = {
-        clips: clips.map((clip) => clip.title?.trim() || "Untitled clip"),
-        sceneTemplates: asset.sceneTemplates.map((template) => template.name),
-      };
-      if (usage.clips.length + usage.sceneTemplates.length > 0) {
-        throw new VisualAssetReferenceError(usage);
-      }
-      const replacement = parsed.replacementId
-        ? await tx.visualAsset.findFirst({ where: { id: parsed.replacementId, ...brandOwnerWhere(scope), deletedAt: null, kind: asset.kind }, select: { id: true, provenance: true } })
-        : null;
-      if (parsed.replacementId && !replacement) throw new VisualAssetIntegrityError("visual_asset_replacement_invalid");
-      // The replacement edits every live kit holding the asset and selects the replacement for them: the
-      // whole replacement is refused when one of those kits is locked or it newly selects an upload the plan does not allow.
-      let kitIds: string[] = [];
-      const liveKitIds = asset.profiles.filter((membership) => !membership.profile.deletedAt).map((membership) => membership.profileId);
-      if (replacement && liveKitIds.length > 0) {
-        if (replacement.provenance === "uploaded" && !brandUploadsAllowed(scope)) assertBrandUploadsAllowed(scope);
-        kitIds = await assertKitsEditable(tx, scope, liveKitIds);
-      }
-      if (replacement) {
-        for (const membership of asset.profiles) {
-          const existing = await tx.brandProfileAsset.findUnique({ where: { profileId_assetId: { profileId: membership.profileId, assetId: replacement.id } }, select: { id: true } });
-          if (existing) await tx.brandProfileAsset.delete({ where: { id: membership.id } });
-          else await tx.brandProfileAsset.update({ where: { id: membership.id }, data: { assetId: replacement.id } });
-        }
-        await markKitsEdited(tx, kitIds);
-      } else if (asset.profiles.length > 0) {
-        await tx.brandProfileAsset.deleteMany({ where: { assetId: asset.id } });
-      }
-      await tx.visualAsset.update({ where: { id }, data: { deletedAt: new Date() } });
-    });
+    await assetLibraryDeleteService.deleteMedia(scope, { kind: "visual", ids: [id], replacementId: parsed.replacementId ?? null, provenances: ["uploaded", "generated", "extracted_frame"] });
+  }
+
+  /** Discarding a generation result: the same rule, the same lock, scan and grace, for a `generated` row only. */
+  async softDeleteGenerated(scope: BrandActorScope, id: string, input: ReusableAssetSoftDeleteInput) {
+    const parsed = reusableAssetSoftDeleteSchema.parse(input);
+    await assetLibraryDeleteService.deleteMedia(scope, { kind: "visual", ids: [id], replacementId: parsed.replacementId ?? null, provenances: ["generated"] });
   }
 }
 

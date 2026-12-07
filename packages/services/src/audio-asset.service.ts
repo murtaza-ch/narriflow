@@ -24,7 +24,6 @@ import {
   type PresignAudioUploadInput,
 } from "@narriflow/validators";
 import {
-  deleteObject,
   headObject,
   isR2Configured,
   presignDownloadUrl,
@@ -42,15 +41,8 @@ import {
   type BrandActorScope,
 } from "./brand-ownership";
 import { requireWithinPlanLimit } from "./plan-features";
+import { assetLibraryDeleteService } from "./asset-library-delete";
 import { readServiceEnvironment } from "./runtime-environment";
-
-function log(
-  level: "info" | "error",
-  message: string,
-  context?: Record<string, unknown>,
-) {
-  console.warn(JSON.stringify({ level, message, ...context }));
-}
 
 const audioAssetFailureCatalog = {
 	audio_asset_object_missing: "missing",
@@ -73,7 +65,7 @@ export class AudioAssetError extends ExpectedDomainFailureError<AudioAssetFailur
   }
 }
 
-/** L3: thrown by `deleteUserAsset` when the id doesn't resolve to a live row
+/** L3: thrown when the id doesn't resolve to a live row
  *  the caller owns — lets the route map this to a clean 404 instead of the
  *  generic 400 every other service error gets. */
 export class AudioAssetNotFoundError extends ExpectedDomainFailureError<"audio_asset_not_found"> {
@@ -180,7 +172,7 @@ export class AudioAssetService {
   private requirePrisma = requirePrisma;
 
   constructor(
-    private readonly storage = { headObject, presignDownloadUrl, presignSingleUploadUrl, isR2Configured, deleteObject },
+    private readonly storage = { headObject, presignDownloadUrl, presignSingleUploadUrl, isR2Configured },
     private readonly libraryOrigin: () => string | undefined = libraryPublicOriginFromEnvironment,
   ) {}
 
@@ -416,36 +408,13 @@ export class AudioAssetService {
   }
 
   /**
-   * Only rows the caller owns can be deleted (curated rows are untouchable
-   * here — see the model doc comment on why curation removal is a manual ops
-   * step, not a user action). Soft-delete first so the row disappears from
-   * the library immediately even if the R2 delete below fails; the object
-   * delete is best-effort and logged, not retried, since an orphaned R2
-   * object costs storage but a stuck "deleting" DB row would block the user.
+   * The library delete for user audio (plan D7): refused while a clip's Music Block or sound effect, or an
+   * unfinished export, names the file; otherwise the row is soft-deleted, its kit memberships go, and the object is
+   * deleted by cleanup 24 hours later. Curated rows are never deleted here. An id that is not a live file of the
+   * Workspace changes nothing. `_ownerUserId` is unused: ownership is the Workspace's.
    */
-  async deleteUserAsset(userId: string, assetId: string, context?: AudioWorkspaceContext): Promise<void> {
-    const prisma = this.requirePrisma();
-    const existing = await prisma.audioAsset.findFirst({
-      where: { id: assetId, ...(context ? { workspaceId: context.workspaceId } : { userId }), deletedAt: null },
-    });
-    if (!existing) {
-      throw new AudioAssetNotFoundError();
-    }
-
-    await prisma.audioAsset.update({
-      where: { id: assetId },
-      data: { deletedAt: new Date() },
-    });
-
-    try {
-      await this.storage.deleteObject(existing.storageKey);
-    } catch (error) {
-      log("error", "audio_asset_r2_delete_failed", {
-        assetId,
-        storageKey: existing.storageKey,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
+  async deleteUserAsset(_ownerUserId: string, assetId: string, scope: BrandActorScope): Promise<void> {
+    await assetLibraryDeleteService.deleteMedia(scope, { kind: "audio", ids: [assetId] });
   }
 
   /**
@@ -455,16 +424,11 @@ export class AudioAssetService {
    * tenant's private upload just because it captured the row's id from a
    * `studioEdits.music.blocks[].assetId`/`sfx[].assetId` value.
    *
-   * M3: also filters `deletedAt: null`. `deleteUserAsset` above HARD-deletes
-   * the R2 object (soft-delete is only for the DB row/library visibility),
-   * so once an asset is soft-deleted there is no live object left to serve
-   * at all — resolving the row anyway used to hand callers a presigned URL
-   * to a 404, which then surfaced as an indistinguishable-from-transient
-   * "download failed" error rather than the true "this asset is gone"
-   * condition. Callers already treat a `null` return exactly like any other
-   * resolve-miss (the Clip Render Attempt logs the unavailable optional track
-   * and omits it without failing the clip) — same policy, now triggered by the honest
-   * condition instead of masking it as a download failure.
+   * M3: also filters `deletedAt: null`: a soft-deleted file resolves to
+   * nothing here (its object is kept 24 hours by the cleanup hold, then
+   * deleted). Callers treat a `null` return like any other resolve-miss (the
+   * Clip Render Attempt logs the unavailable optional track and omits it
+   * without failing the clip).
    */
   async resolveRenderSource(
     ownerUserId: string,

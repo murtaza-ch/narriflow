@@ -32,10 +32,7 @@ const addGuestComment = async (session: string, secret: string, input: unknown) 
 import { sceneTemplateService } from "./scene-template.service";
 import { socialOAuthService } from "./social-oauth.service";
 import { visualAssetService } from "./visual-asset.service";
-import {
-	BrandFontReferenceError,
-	brandFontService,
-} from "./brand-font.service";
+import { brandFontService } from "./brand-font.service";
 import { clipExportService } from "./clip-export.service";
 import { prismaAssistedCopyStore } from "./assisted-social-copy-runtime";
 import { createAssistedSocialCopy } from "./assisted-social-copy";
@@ -2608,7 +2605,7 @@ dbDescribe("Vizard expansion PostgreSQL contracts", () => {
 			brandFontService.softDelete(scope, sourceFont.id, {
 				replacementId: replacementFont.id,
 			}),
-		).rejects.toBeInstanceOf(BrandFontReferenceError);
+		).rejects.toMatchObject({ code: "brand_font_in_use" });
 		await prisma.sceneTemplate.update({
 			where: { id: fontTemplate.id },
 			data: { deletedAt: new Date() },

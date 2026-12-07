@@ -8,6 +8,7 @@ import {
   type SceneTemplateRole,
 } from "@narriflow/validators";
 import { toaster } from "@narriflow/ui/components/toaster";
+import { mediaUsagePhrase } from "@/lib/media-usage";
 import { failureMessage, isKitLockedFailure, notifyBrandFailure } from "./brand-api";
 
 export type SceneMediaKind = "image" | "video";
@@ -262,10 +263,10 @@ export function sceneFailureMessage(error: unknown, fallback = "Please try again
         return "The brand font this card uses changed. Pick the font again in Fonts, then save.";
       case "scene_template_revision_conflict":
         return "This scene changed in another tab. Reopen it and try again.";
-      case "visual_asset_in_use": {
-        const usedIn = error.details?.usedIn;
-        return typeof usedIn === "string" && usedIn
-          ? `It's used in ${usedIn}. Remove it there first, then delete it.`
+      case "asset_library_asset_in_use": {
+        const where = mediaUsagePhrase(error.details);
+        return where
+          ? `It's used in ${where}. Remove it there first, then delete it.`
           : "It's used in a clip or a scene. Remove it there first, then delete it.";
       }
     }

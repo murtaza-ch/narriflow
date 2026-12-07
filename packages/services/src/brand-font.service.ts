@@ -1,7 +1,7 @@
 import { BrandFontIntegrityError, BrandFontReferenceError, assertSceneBrandFontReferences, } from "./brand-font-contract";
 export { BrandFontIntegrityError, BrandFontReferenceError, assertSceneBrandFontReferences, type ParsedBrandFont } from "./brand-font-contract";
 import { randomUUID } from "node:crypto";
-import type { BrandFont } from "@prisma/client";
+import type { BrandFont, Prisma } from "@prisma/client";
 import {
   brandFontFinalizeSchema,
   brandFontUploadSchema,
@@ -33,6 +33,7 @@ import { validatedFontFaceSchema } from "@narriflow/validators/native-validation
 import { getNativeValidationService } from "./native-validation-runtime";
 import { withSerializableTransaction } from "./serializable-transaction";
 import { requirePrisma } from "./require-prisma";
+import { ExpectedDomainFailureError } from "./expected-domain-failure";
 
 function formatForContentType(contentType: string): "ttf" | "otf" | "woff2" {
   if (contentType === "font/woff2") return "woff2";
@@ -54,6 +55,59 @@ function toRow(font: BrandFont, accessUrl: string | null, replayed = false, face
     replayed,
     createdAt: font.createdAt.toISOString(),
   };
+}
+
+export interface FontUsage {
+  brandKits: string[];
+  sceneTemplates: string[];
+  brandTemplates: string[];
+}
+
+/** A Scene Template or Brand Template uses the font: the delete is refused until the template is changed (plan D7). */
+export class BrandFontTemplateReferenceError extends ExpectedDomainFailureError<"brand_font_in_use"> {
+  constructor(usage: Pick<FontUsage, "sceneTemplates" | "brandTemplates">) {
+    super({
+      code: "brand_font_in_use",
+      kind: "conflict",
+      message: "This font is used by a template. Change the font there first.",
+      details: { sceneTemplates: usage.sceneTemplates, brandTemplates: usage.brandTemplates },
+    });
+    this.name = "BrandFontTemplateReferenceError";
+  }
+}
+
+/**
+ * The templates that use a font, by name: live Scene Templates of the owner's live kits
+ * (`definition.content.fontAsset.id`) and live Brand Templates of the Workspace (`captionPreset.fontAsset.id`,
+ * `title.style.fontAsset.id`).
+ */
+async function templateFontUsage(
+  db: Pick<Prisma.TransactionClient, "sceneTemplate" | "brandTemplate">,
+  scope: BrandActorScope,
+  fontId: string,
+): Promise<Pick<FontUsage, "sceneTemplates" | "brandTemplates">> {
+  const sceneTemplates = await db.sceneTemplate.findMany({
+    where: {
+      deletedAt: null,
+      profile: { ...brandOwnerWhere(scope), deletedAt: null },
+      definition: { path: ["content", "fontAsset", "id"], equals: fontId },
+    },
+    select: { name: true },
+    orderBy: { name: "asc" },
+  });
+  const brandTemplates = await db.brandTemplate.findMany({
+    where: {
+      deletedAt: null,
+      workspaceId: scope.workspaceId,
+      OR: [
+        { captionPreset: { path: ["fontAsset", "id"], equals: fontId } },
+        { title: { path: ["style", "fontAsset", "id"], equals: fontId } },
+      ],
+    },
+    select: { name: true },
+    orderBy: { name: "asc" },
+  });
+  return { sceneTemplates: sceneTemplates.map((template) => template.name), brandTemplates: brandTemplates.map((template) => template.name) };
 }
 
 export class BrandFontService {
@@ -171,6 +225,20 @@ export class BrandFontService {
 		assertSceneBrandFontReferences(scenes, fonts.filter(font => validatedFontFaceSchema.safeParse(font.face).success));
 	}
 
+  /** Where a font is used, by name, for the delete dialog. Reads only. */
+  async fontUsage(scope: BrandActorScope, fontId: string): Promise<FontUsage> {
+    const prisma = this.requirePrisma();
+    const [brandKits, templates] = await Promise.all([
+      prisma.brandProfile.findMany({
+        where: { ...brandOwnerWhere(scope), deletedAt: null, fonts: { some: { fontId } } },
+        select: { name: true },
+        orderBy: { name: "asc" },
+      }),
+      templateFontUsage(prisma, scope, fontId),
+    ]);
+    return { brandKits: brandKits.map((kit) => kit.name), ...templates };
+  }
+
   async softDelete(scope: BrandActorScope, id: string, input: ReusableAssetSoftDeleteInput) {
     assertBrandManageAllowed(scope);
     const parsed = reusableAssetSoftDeleteSchema.parse(input);
@@ -182,27 +250,8 @@ export class BrandFontService {
       // Only live profiles hold a font in use; a deleted profile never blocks cleanup.
       const font = await tx.brandFont.findFirst({ where: { id, ...brandOwnerWhere(scope), deletedAt: null }, include: { profiles: { where: { profile: { deletedAt: null } }, select: { id: true, profileId: true } } } });
       if (!font) throw new BrandFontIntegrityError("brand_font_not_found");
-      const templateReference = await tx.sceneTemplate.findFirst({
-        where: {
-          deletedAt: null,
-          profile: { ...brandOwnerWhere(scope), deletedAt: null },
-          definition: { path: ["content", "fontAsset", "id"], equals: id },
-        },
-        select: { id: true },
-      });
-      if (templateReference) throw new BrandFontReferenceError();
-      const captionStyleReference = await tx.brandTemplate.findFirst({
-        where: {
-          deletedAt: null,
-          workspaceId: scope.workspaceId,
-          OR: [
-            { captionPreset: { path: ["fontAsset", "id"], equals: id } },
-            { title: { path: ["style", "fontAsset", "id"], equals: id } },
-          ],
-        },
-        select: { id: true },
-      });
-      if (captionStyleReference) throw new BrandFontReferenceError();
+      const templates = await templateFontUsage(tx, scope, id);
+      if (templates.sceneTemplates.length > 0 || templates.brandTemplates.length > 0) throw new BrandFontTemplateReferenceError(templates);
       if (font.profiles.length > 0 && !parsed.replacementId) throw new BrandFontReferenceError();
       const replacement = parsed.replacementId
         ? await tx.brandFont.findFirst({ where: { id: parsed.replacementId, ...brandOwnerWhere(scope), deletedAt: null }, select: { id: true, face: true } })

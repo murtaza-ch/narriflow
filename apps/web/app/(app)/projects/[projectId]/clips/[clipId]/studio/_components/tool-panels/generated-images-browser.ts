@@ -2,6 +2,7 @@ import { ApiError, type Intent } from "@narriflow/api-client/core";
 import { type BrandApi, brandClientFor } from "@narriflow/api-client/brand";
 import { apiFailureBody } from "../studio-api";
 import type { BrowserRequestFailure } from "@/lib/authenticated-request-browser";
+import { mediaUsagePhrase } from "@/lib/media-usage";
 
 /**
  * Generated-image calls over the typed Brand client. Each resolves with the
@@ -62,9 +63,7 @@ export function createGeneratedImagesBrowserApi(
 
 /** Where a frame that cannot be deleted is still used, so the person knows what to remove first. */
 export function assetInUseCopy(payload: BrowserRequestFailure): string | null {
-  if (payload.error !== "visual_asset_in_use") return null;
-  const usedIn = payload.details?.usedIn;
-  return typeof usedIn === "string" && usedIn
-    ? `Used in: ${usedIn}. Remove it there first.`
-    : "This frame is still in use. Remove it there first.";
+  if (payload.error !== "asset_library_asset_in_use") return null;
+  const where = mediaUsagePhrase(payload.details);
+  return where ? `Used in ${where}. Remove it there first.` : "This frame is still in use. Remove it there first.";
 }

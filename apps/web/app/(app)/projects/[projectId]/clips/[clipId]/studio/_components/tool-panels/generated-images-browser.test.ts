@@ -98,9 +98,16 @@ describe("generated image browser lifecycle", () => {
 
   test("a refused delete says where the frame is still used", () => {
     expect(
-      assetInUseCopy({ error: "visual_asset_in_use", details: { usedIn: "clips Clip A, Clip B and 2 more" } }),
-    ).toBe("Used in: clips Clip A, Clip B and 2 more. Remove it there first.");
-    expect(assetInUseCopy({ error: "visual_asset_in_use" })).toBe(
+      assetInUseCopy({
+        error: "asset_library_asset_in_use",
+        details: { clips: [{ clipId: "a", projectId: "p", title: "Clip A" }, { clipId: "b", projectId: "p", title: "Clip B" }], moreClips: 2, sceneTemplates: [], brandKits: [], exporting: false },
+      }),
+    ).toBe("Used in clips Clip A, Clip B and 2 more. Remove it there first.");
+    expect(assetInUseCopy({ error: "asset_library_asset_in_use", details: { clips: [], moreClips: 0, sceneTemplates: [], brandKits: [], exporting: true } })).toBe(
+      "Used in an export in progress. Remove it there first.",
+    );
+    expect(assetInUseCopy({ error: "visual_asset_in_use" })).toBeNull();
+    expect(assetInUseCopy({ error: "asset_library_asset_in_use" })).toBe(
       "This frame is still in use. Remove it there first.",
     );
     expect(assetInUseCopy({ error: "generated_media_job_not_found" })).toBeNull();

@@ -571,6 +571,10 @@
       "types": "./src/library-reference-guard.ts",
       "default": "./src/library-reference-guard.ts"
     },
+    "./asset-library-delete": {
+      "types": "./src/asset-library-delete.ts",
+      "default": "./src/asset-library-delete.ts"
+    },
     "./media-overlay-references": {
       "types": "./src/media-overlay-references.ts",
       "default": "./src/media-overlay-references.ts"
