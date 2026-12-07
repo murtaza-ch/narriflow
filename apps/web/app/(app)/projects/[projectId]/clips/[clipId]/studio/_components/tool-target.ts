@@ -1,11 +1,15 @@
+import type { AssetLibraryMediaFilter } from "@narriflow/validators";
 import type { ToolId } from "./studio-shell";
 
-// Opening a tool at a place: the AI tools panel opens Captions on its Emphasis controls.
+// Opening a tool at a place: the AI tools panel opens Captions on its Emphasis controls; the Music and
+// Scenes panels open My library on a tab.
 // The shell holds the target until the opened panel reads it once on mount.
 
 export type CaptionsPanelSection = "emphasis";
 
-export type ToolTarget = { readonly tool: "captions"; readonly section: CaptionsPanelSection };
+export type ToolTarget =
+  | { readonly tool: "captions"; readonly section: CaptionsPanelSection }
+  | { readonly tool: "library"; readonly tab: AssetLibraryMediaFilter };
 
 /** What `openTool` is given: a tool, or a tool at a place. */
 export type ToolOpening = ToolId | ToolTarget;

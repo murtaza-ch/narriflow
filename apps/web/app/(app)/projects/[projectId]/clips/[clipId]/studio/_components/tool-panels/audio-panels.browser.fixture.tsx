@@ -18,6 +18,7 @@ const studio = {
   deselectMusicBlock: mock(() => {}),
   compositeToBaseEdited: (timeSec: number) => timeSec,
   editedTimeMap: { editedDurationSec: 60 },
+  openTool: mock((_opening: unknown) => {}),
 };
 mock.module("../studio-shell", () => ({ useStudio: () => studio }));
 
@@ -70,7 +71,6 @@ const listRow = (overrides: Record<string, unknown>) => ({
   previewUrl: null, artist: null, license: null, attribution: null, ...overrides,
 });
 
-let UploadsTab: typeof import("./uploads-tab").UploadsTab;
 let MusicPanel: typeof import("./music-panel").MusicPanel;
 let usePrefetchAudioLibrary: typeof import("./audio-library").usePrefetchAudioLibrary;
 let ChakraProvider: typeof import("@chakra-ui/react").ChakraProvider;
@@ -102,7 +102,6 @@ beforeAll(async () => {
   ({ createRoot } = await import("react-dom/client"));
   ({ ChakraProvider } = await import("@chakra-ui/react"));
   ({ system } = await import("@narriflow/ui/theme"));
-  ({ UploadsTab } = await import("./uploads-tab"));
   ({ MusicPanel } = await import("./music-panel"));
   ({ usePrefetchAudioLibrary } = await import("./audio-library"));
 });
@@ -117,6 +116,7 @@ afterEach(async () => {
   studio.brandAudio = noBrandAudio;
   studio.studioEdits = studioEditsSchema.parse({});
   studio.setStudioEdits.mockReset();
+  studio.openTool.mockReset();
 });
 afterAll(() => browser.happyDOM.abort());
 
@@ -129,58 +129,25 @@ async function mount(node: React.ReactNode) {
   return container;
 }
 
-test.each([
-  { name: "WAV browser variant", filename: "Track.WAV", reported: "audio/vnd.wave", expected: "audio/wav" },
-  { name: "M4A browser variant", filename: "Track.m4a", reported: "video/mp4", expected: "audio/mp4" },
-  { name: "MP3 browser variant", filename: "Track.mp3", reported: "application/octet-stream", expected: "audio/mpeg" },
-  { name: "empty MIME", filename: "Track.m4a", reported: "", expected: "audio/mp4" },
-  { name: "accepted MIME", filename: "Track.wav", reported: "audio/x-wav", expected: "audio/x-wav" },
-])("$name uploads with an accepted content type", async ({ filename, reported, expected }) => {
-  let presignBody: unknown;
-  let uploadedContentType: string | null = null;
-  let finalizeBody: unknown;
-  let listRequests = 0;
-  globalThis.fetch = mock(async (url, init) => {
-    if (String(url).endsWith("presign-upload")) {
-      presignBody = JSON.parse(String(init?.body));
-      return Response.json({ key: "audio/track", uploadUrl: "https://upload.test/track", contentType: expected });
-    }
-    if (init?.method === "PUT") {
-      uploadedContentType = new Headers(init.headers).get("Content-Type");
-      return new Response(null, { status: 200 });
-    }
-    if (init?.method === "POST") finalizeBody = JSON.parse(String(init.body));
-    else listRequests++;
-    return Response.json({ assets: [], moodTags: [], nextOffset: null });
-  }) as typeof fetch;
-  const container = await mount(<UploadsTab />);
-  const listedBefore = listRequests;
-  const input = container.querySelector('input[type="file"]')!;
-  const file = new File(["audio"], filename, { type: reported });
-  Object.defineProperty(input, "files", { value: [file], configurable: true });
-  await act(async () => { input.dispatchEvent(new browser.Event("change", { bubbles: true })); });
-  expect(presignBody).toEqual({ contentType: expected, sizeBytes: 5 });
-  expect(uploadedContentType).toBe(expected);
-  expect(finalizeBody).toEqual({ key: "audio/track", kind: "music", title: "Track", durationSec: 2, sizeBytes: 5 });
-  // The finished upload makes the cached lists stale, so they are read again.
-  await settle();
-  expect(listRequests).toBeGreaterThan(listedBefore);
+test.each(["music", "sfx"] as const)("%s: own audio lives in My library, opened on Audio from the line and the upload buttons", async (view) => {
+  globalThis.fetch = mock(async () => Response.json({ assets: [], moodTags: [], nextOffset: null })) as typeof fetch;
+  const container = await mount(<MusicPanel />);
+  if (view === "sfx") {
+    const tab = [...container.querySelectorAll('[role="tab"]')].find((node) => node.textContent === "Sound effects")!;
+    await act(async () => { (tab as unknown as HTMLButtonElement).click(); });
+    await settle();
+  }
+  // No Uploads view any more: only the two library tabs.
+  expect([...container.querySelectorAll('[role="tab"]')].map((node) => node.textContent)).toEqual(["Music", "Sound effects"]);
+  expect(container.textContent).toContain("Your own audio is in My library");
+  const line = [...container.querySelectorAll("button")].find((node) => node.textContent?.includes("Open My library"))!;
+  await act(async () => { line.click(); });
+  const upload = container.querySelector('[aria-label="Open audio uploads"]') as unknown as HTMLButtonElement;
+  await act(async () => { upload.click(); });
+  expect(studio.openTool.mock.calls).toEqual([[{ tool: "library", tab: "audio" }], [{ tool: "library", tab: "audio" }]]);
 });
 
-test("an unsupported MIME and extension never request an upload grant", async () => {
-  const requests: string[] = [];
-  globalThis.fetch = mock(async (_url, init) => {
-    requests.push(init?.method ?? "GET");
-    return Response.json({ assets: [], moodTags: [], nextOffset: null });
-  }) as typeof fetch;
-  const container = await mount(<UploadsTab />);
-  const input = container.querySelector('input[type="file"]')!;
-  Object.defineProperty(input, "files", { value: [new File(["text"], "notes.txt", { type: "text/plain" })], configurable: true });
-  await act(async () => { input.dispatchEvent(new browser.Event("change", { bubbles: true })); });
-  expect(requests).toEqual(["GET", "GET"]);
-});
-
-test.each(["music", "sfx", "uploads"] as const)("%s lists recover from a transient failure without leaving the panel", async (view) => {
+test.each(["music", "sfx"] as const)("%s lists recover from a transient failure without leaving the panel", async (view) => {
   const requests = new Map<string, number>();
   globalThis.fetch = mock(async (url) => {
     const kind = new URL(String(url), "http://localhost").searchParams.get("kind")!;
@@ -192,9 +159,7 @@ test.each(["music", "sfx", "uploads"] as const)("%s lists recover from a transie
       moodTags: [], durationSec: 2, favorited: false,
     }], moodTags: [], nextOffset: null });
   }) as typeof fetch;
-  const container = await mount(view === "uploads"
-    ? <UploadsTab />
-    : <MusicPanel />);
+  const container = await mount(<MusicPanel />);
   if (view === "sfx") {
     const tab = [...container.querySelectorAll('[role="tab"]')].find((node) => node.textContent === "Sound effects")!;
     await act(async () => { (tab as unknown as HTMLButtonElement).click(); });
@@ -207,7 +172,6 @@ test.each(["music", "sfx", "uploads"] as const)("%s lists recover from a transie
   await settle();
   expect(container.textContent).not.toContain("Couldn't load");
   expect(container.textContent).toContain(`Recovered ${view === "sfx" ? "sfx" : "music"}`);
-  if (view === "uploads") expect(container.textContent).toContain("Recovered sfx");
   expect(requests.get(view === "sfx" ? "sfx" : "music")).toBe(2);
 });
 
@@ -239,7 +203,7 @@ test.each(["music", "sfx"] as const)("%s search clear, upload, and source mute c
 });
 
 
-test.each(["music", "sfx", "uploads"] as const)("%s loads the next page when the end scrolls into view and retries a failed page", async (view) => {
+test.each(["music", "sfx"] as const)("%s loads the next page when the end scrolls into view and retries a failed page", async (view) => {
   const requests: URL[] = [];
   let failNext = true;
   globalThis.fetch = mock(async (url) => {
@@ -255,7 +219,7 @@ test.each(["music", "sfx", "uploads"] as const)("%s loads the next page when the
       id: `${kind}-${offset}`, kind, scope: "user", title: `${offset ? "Second" : "First"} ${kind}`,
     })], moodTags: [], nextOffset: offset === 0 ? 1 : null });
   }) as typeof fetch;
-  const container = await mount(view === "uploads" ? <UploadsTab /> : <MusicPanel />);
+  const container = await mount(<MusicPanel />);
   if (view === "sfx") {
     const tab = [...container.querySelectorAll('[role="tab"]')].find((node) => node.textContent === "Sound effects")!;
     await act(async () => { (tab as unknown as HTMLButtonElement).click(); });
@@ -275,7 +239,6 @@ test.each(["music", "sfx", "uploads"] as const)("%s loads the next page when the
   expect(container.textContent).not.toContain("Couldn't load");
   // Nothing more to load: the end is no longer watched.
   expect(observers.size).toBe(0);
-  if (view === "uploads") expect(requests.every((url) => url.searchParams.get("scope") === "user")).toBe(true);
   expect(requests.every((url) => url.searchParams.get("limit") === "40")).toBe(true);
   expect(requests.some((url) => url.pathname.includes("playback-url"))).toBe(false);
 });

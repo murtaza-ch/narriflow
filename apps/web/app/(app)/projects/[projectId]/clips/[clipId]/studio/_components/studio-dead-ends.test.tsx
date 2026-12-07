@@ -3,10 +3,17 @@ import { ChakraProvider } from "@chakra-ui/react";
 import { system } from "@narriflow/ui/theme";
 import { DEFAULT_BRAND_TITLE, studioEditsSchema, studioTextLayerSchema } from "@narriflow/validators";
 import { renderToStaticMarkup } from "react-dom/server";
+import { createApiRuntime } from "@narriflow/api-client/core";
+import { assetLibraryQueries } from "@narriflow/api-client/asset-library";
+import { QueryClientProvider } from "@tanstack/react-query";
 
 let fields: Record<string, unknown> = {};
 mock.module("./studio-shell", () => ({ useStudio: () => fields }));
 mock.module("./project-brand-title", () => ({ useProjectBrandTitle: () => DEFAULT_BRAND_TITLE }));
+// The library panel lists the Workspace's files through the shared runtime; the list is seeded, never fetched.
+const libraryRuntime = createApiRuntime({ baseUrl: "https://api.test", getToken: async () => "token", fetch: (async () => new Response(null, { status: 503 })) as unknown as typeof fetch });
+const libraryScope = { userId: "user_1", workspaceId: "ws_1" };
+mock.module("../../../../../../../_components/api-provider", () => ({ useApiRuntime: () => libraryRuntime, useWorkspaceScope: () => libraryScope }));
 
 const { ReadOnlyPanelNotice } = await import("./tool-sidebar");
 const { ExportLockNotice } = await import("./studio-export-menu");
@@ -15,6 +22,8 @@ const { TextPanel, MAX_TEXT_LAYERS } = await import("./tool-panels/text-panel");
 const { showTextPanelTab } = await import("./text-panel-tab");
 const { MAX_VISUAL_BROLL } = await import("./tool-panels/generated-images-panel");
 const { studioUpgradePrompts } = await import("./studio-upgrade");
+const { LibraryPanel } = await import("./tool-panels/library-panel");
+const { TOOLS, RAIL_TOOLS } = await import("./tool-sidebar");
 
 const render = (node: React.ReactNode) =>
   renderToStaticMarkup(<ChakraProvider value={system}>{node}</ChakraProvider>);
@@ -278,5 +287,56 @@ describe("Text panel Settings", () => {
     expect(render(<TextPanel />)).toContain("250 / 280");
     fields = textPanelFields([studioTextLayerSchema.parse({ id: "short", text: "Short" })], "short");
     expect(render(<TextPanel />)).not.toContain("/ 280");
+  });
+});
+
+describe("My library", () => {
+  const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const row = (n: number, kind: "image" | "video" | "audio") => ({
+    id: uuid(n), kind, animated: false, title: `file-${n}`, contentType: kind === "video" ? "video/mp4" : kind === "audio" ? "audio/mpeg" : "image/png",
+    sizeBytes: 1, width: kind === "audio" ? null : 640, height: kind === "audio" ? null : 360, durationSec: kind === "image" ? null : 9,
+    fingerprint: "a".repeat(64), thumbnailUrl: null, createdAt: "2026-12-07T10:00:00.000Z",
+  });
+  libraryRuntime.queryClient.setQueryData(assetLibraryQueries({ transport: libraryRuntime.transport, scope: libraryScope }).media({ kind: "all", limit: 48 }).queryKey, {
+    pages: [{ items: [row(1, "image"), row(2, "video"), row(3, "audio")], nextCursor: null }],
+    pageParams: [null],
+  });
+
+  function renderLibrary(options: { writable?: boolean; uploads?: boolean; scenes?: boolean }) {
+    const prompts = studioUpgradePrompts("free", options.scenes === false ? { requiredTier: "creator" } : null, options.uploads === false ? { requiredTier: "pro" } : null);
+    fields = {
+      toolTarget: null, clearToolTarget: noop, saveIssue: null, getEditorDocument: () => ({}), documentWritable: options.writable ?? true, setStudioEdits: noop,
+      insertSceneBlock: noop, seekTo: noop, playbackClock: clock, compositeToBaseEdited: (time: number) => time, editedTimeMap: { editedDurationSec: 30 },
+      visualAssets: [], registerVisualAsset: noop, selectMusicBlock: noop, upgradePrompts: prompts,
+      sceneWriteCapabilities: options.scenes === false ? { cards: false, images: false, videos: false, templates: false } : { cards: true, images: true, videos: true, templates: true },
+      studioEdits: studioEditsSchema.parse({}), selectedMediaOverlayId: null, selectMediaOverlay: noop, retryMediaAccess: noop, endCoalesce: noop,
+    };
+    return render(
+      <QueryClientProvider client={libraryRuntime.queryClient}>
+        <LibraryPanel />
+      </QueryClientProvider>,
+    );
+  }
+  const buttons = (markup: string) => [...markup.matchAll(/<button[^>]*>/g)].map((match) => match[0]);
+
+  test("a rail tool after the media tools, titled My library", () => {
+    const ids = RAIL_TOOLS.map((tool) => tool.id);
+    expect(ids.indexOf("library")).toBe(ids.indexOf("scenes") + 1);
+    expect(TOOLS.find((tool) => tool.id === "library")).toMatchObject({ label: "My library", railLabel: "Library" });
+  });
+
+  test("no control is disabled: entitled, locked and read-only", () => {
+    for (const options of [{}, { uploads: false, scenes: false }, { writable: false }]) {
+      const markup = renderLibrary(options);
+      expect(markup).toContain("file-1");
+      expect(buttons(markup).filter((button) => / disabled(=|>| )|aria-disabled="true"/.test(button))).toEqual([]);
+    }
+  });
+
+  test("locked: the upload tile says why and opens the upgrade; read-only: no upload at all", () => {
+    const locked = renderLibrary({ uploads: false });
+    expect(locked).toContain("Adding your own files needs Pro.");
+    expect(buttons(locked).some((button) => button.includes('aria-label="Upload files (plan upgrade needed)"') && button.includes('aria-haspopup="dialog"'))).toBe(true);
+    expect(renderLibrary({ writable: false })).not.toContain("Upload files");
   });
 });

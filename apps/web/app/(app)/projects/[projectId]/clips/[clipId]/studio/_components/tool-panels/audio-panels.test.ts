@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 
 // Isolate DOM globals and Studio context mocks from the rest of the web suite.
-test("audio panels recover failed lists, accept browser MIME variants, and expose usable controls", async () => {
+test("audio panels recover failed lists, point own audio to My library, and expose usable controls", async () => {
   const child = Bun.spawn(["bun", "test", "./audio-panels.browser.fixture.tsx"], {
     cwd: import.meta.dir,
     stdout: "pipe",

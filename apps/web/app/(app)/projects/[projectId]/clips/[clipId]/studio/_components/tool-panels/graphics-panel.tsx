@@ -359,7 +359,7 @@ type FieldChange = (value: string) => boolean;
 function GraphicField({ graphicId, field, family, resolved, authored, onChange, onImage, onEnd }: { graphicId: string; field: GraphicFieldSpec; family: GraphicFamilySpec; resolved: ResolvedMotionGraphic; authored: string; onChange: FieldChange; onImage: (image: VisualAssetReference | null) => void; onEnd: () => void }) {
   if (field.kind === "image") {
     const source = graphicPlaceholderSource(family);
-    return <GraphicImageSlot label={field.label} shape={field.imageShape} initials={graphicInitials(source ? (resolved.fields[source.key]?.text ?? "") : "")} value={resolved.images[field.key] ?? null} onChange={onImage} />;
+    return <GraphicImageSlot target={`${graphicId}:${field.key}`} label={field.label} shape={field.imageShape} initials={graphicInitials(source ? (resolved.fields[source.key]?.text ?? "") : "")} value={resolved.images[field.key] ?? null} onChange={onImage} />;
   }
   return <TextualField id={`graphic-field-${graphicId}-${field.key}`} field={field} resolved={resolved} value={authored} onChange={onChange} onEnd={onEnd} />;
 }

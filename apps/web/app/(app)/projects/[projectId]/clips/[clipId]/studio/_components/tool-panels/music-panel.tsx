@@ -2,12 +2,11 @@
 
 import { useState } from "react";
 import { Box, Flex, Slider, Text } from "@chakra-ui/react";
-import { ArrowLeft, Upload, Volume2, VolumeX } from "lucide-react";
+import { ArrowRight, Volume2, VolumeX } from "lucide-react";
 import { useStudio } from "../studio-shell";
 import { usePreviewPlayer } from "./audio-library";
 import { MusicTab } from "./music-tab";
 import { SfxTab } from "./sfx-tab";
-import { UploadsTab } from "./uploads-tab";
 import { PANEL_PX, PanelTabs, SectionLabel, studioSliderCss } from "./panel-ui";
 
 type MusicPanelTab = "music" | "sfx";
@@ -18,9 +17,10 @@ const TABS: { id: MusicPanelTab; label: string }[] = [
 ];
 
 export function MusicPanel() {
-  const { studioEdits, setStudioEdits, endCoalesce } = useStudio("studioEdits", "setStudioEdits", "endCoalesce");
+  const { studioEdits, setStudioEdits, endCoalesce, openTool } = useStudio("studioEdits", "setStudioEdits", "endCoalesce", "openTool");
   const [activeTab, setActiveTab] = useState<MusicPanelTab>("music");
-  const [showUploads, setShowUploads] = useState(false);
+  // A person's own audio lives in My library; the upload buttons open it on Audio.
+  const openLibraryAudio = () => openTool({ tool: "library", tab: "audio" });
   const player = usePreviewPlayer();
   const sourceAudio = studioEdits.sourceAudio;
 
@@ -30,58 +30,42 @@ export function MusicPanel() {
       coalesceKey,
     );
 
-  const chooseTab = (tab: MusicPanelTab) => {
-    setActiveTab(tab);
-    setShowUploads(false);
-  };
-
   return (
     <Flex direction="column" minH="100%">
       {/* biome-ignore lint/a11y/useMediaCaption: private library previews contain no dialogue. */}
       <audio ref={player.audioRef} preload="metadata" style={{ display: "none" }} />
 
-      {/* No tab is current while the uploads view is open. */}
-      <PanelTabs<MusicPanelTab | "uploads">
-        ariaLabel="Music library"
-        items={TABS}
-        value={showUploads ? "uploads" : activeTab}
-        onChange={(tab) => tab !== "uploads" && chooseTab(tab)}
-      />
+      <PanelTabs<MusicPanelTab> ariaLabel="Music library" items={TABS} value={activeTab} onChange={setActiveTab} />
 
-      {showUploads ? (
-        <Box>
-          <Flex px={PANEL_PX} pt="4" align="center" justify="space-between">
-            <Flex
-              as="button"
-              align="center"
-              gap="1.5"
-              minH="24px"
-              color="studio.fgMuted"
-              fontSize="13px"
-              fontWeight="500"
-              cursor="pointer"
-              _hover={{ color: "studio.fg" }}
-              onClick={() => setShowUploads(false)}
-            >
-              <ArrowLeft size={14} /> Back to library
-            </Flex>
-            <Flex align="center" gap="1.5" color="studio.fg">
-              <Upload size={14} />
-              <Text fontSize="13px" fontWeight="500">Uploads</Text>
-            </Flex>
-          </Flex>
-          <UploadsTab />
-        </Box>
-      ) : activeTab === "music" ? (
-        <MusicTab
-          player={player}
-          onOpenUploads={() => setShowUploads(true)}
-        />
+      <Flex mx={PANEL_PX} mt="4" px="3" h="40px" gap="3" align="center" justify="space-between" bg="studio.subtle" borderRadius="10px">
+        <Text fontSize="12px" color="studio.fgMuted" truncate>
+          Your own audio is in My library
+        </Text>
+        <Flex
+          as="button"
+          align="center"
+          gap="1"
+          h="28px"
+          px="2.5"
+          flexShrink={0}
+          borderRadius="8px"
+          bg="studio.raised"
+          color="studio.fg"
+          fontSize="12px"
+          fontWeight="500"
+          cursor="pointer"
+          _hover={{ bg: "studio.borderStrong" }}
+          _focusVisible={{ outline: "2px solid", outlineColor: "studio.ring", outlineOffset: "1px" }}
+          onClick={openLibraryAudio}
+        >
+          Open My library <ArrowRight size={12} />
+        </Flex>
+      </Flex>
+
+      {activeTab === "music" ? (
+        <MusicTab player={player} onOpenUploads={openLibraryAudio} />
       ) : (
-        <SfxTab
-          player={player}
-          onOpenUploads={() => setShowUploads(true)}
-        />
+        <SfxTab player={player} onOpenUploads={openLibraryAudio} />
       )}
 
       <Box px={PANEL_PX} pb="5" pt="2">

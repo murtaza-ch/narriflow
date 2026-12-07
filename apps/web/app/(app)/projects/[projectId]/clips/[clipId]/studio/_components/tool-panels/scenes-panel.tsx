@@ -2,7 +2,7 @@
 
 import { Box, Button, Flex, Input, NativeSelect, Stack, Text, VisuallyHidden } from "@chakra-ui/react";
 import { chipProps, PanelEmpty, PanelSegmented, SectionLabel, softButtonProps, softFieldProps } from "./panel-ui";
-import { Clapperboard, Copy, Image as ImageIcon, MoveLeft, MoveRight, Palette, Play, Trash2, Type, Video } from "lucide-react";
+import { ArrowRight, Clapperboard, Copy, Image as ImageIcon, MoveLeft, MoveRight, Palette, Play, Trash2, Type, Video } from "lucide-react";
 import type { ReactNode } from "react";
 import { useMemo, useState } from "react";
 import { PLAN_CATALOG, sourceToEdited, SYSTEM_SCENE_FONT_FAMILIES, type SceneBlock, type SceneContent, type SceneMotion } from "@narriflow/validators";
@@ -63,6 +63,7 @@ export function ScenesPanel() {
     "editorDocument",
     "insertSceneBlock",
     "moveSceneBlock",
+    "openTool",
     "playbackClock",
     "replaceSceneBlock",
     "sceneBlocks",
@@ -205,6 +206,17 @@ export function ScenesPanel() {
             Upgrade to use uploads<StudioLockGem tier={uploadsLock.tier} />
           </Button>
         </Box>
+      )}
+
+      {(studio.sceneWriteCapabilities.images || studio.sceneWriteCapabilities.videos) && (
+        <Flex px="3" h="40px" gap="3" align="center" justify="space-between" bg="studio.subtle" borderRadius="10px">
+          <Text fontSize="12px" color="studio.fgMuted" truncate>
+            Add your own images and videos from My library
+          </Text>
+          <Button size="xs" {...softButtonProps} flexShrink={0} aria-label="Open My library" onClick={() => studio.openTool("library")}>
+            Open<ArrowRight size={12} />
+          </Button>
+        </Flex>
       )}
 
       {insertableAssets.length > 0 && (

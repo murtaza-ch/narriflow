@@ -7,6 +7,7 @@ import { Spinner } from "@narriflow/ui/components/spinner";
 import {
   ArrowLeft,
   Blend,
+  CloudUpload,
   Subtitles,
   LayoutGrid,
   Clapperboard,
@@ -42,6 +43,7 @@ const MusicPanel = dynamic(() => import("./tool-panels/music-panel").then((m) =>
 const BrandTemplatePanel = dynamic(() => import("./tool-panels/brand-template-panel").then((m) => m.BrandTemplatePanel), { loading: PanelPending });
 const ScenesPanel = dynamic(() => import("./tool-panels/scenes-panel").then((m) => m.ScenesPanel), { loading: PanelPending });
 const CensorPanel = dynamic(() => import("./tool-panels/censor-panel").then((m) => m.CensorPanel), { loading: PanelPending });
+const LibraryPanel = dynamic(() => import("./tool-panels/library-panel").then((m) => m.LibraryPanel), { loading: PanelPending });
 const EmojisPanel = dynamic(() => import("./tool-panels/emojis-panel").then((m) => m.EmojisPanel), { loading: PanelPending });
 
 /**
@@ -57,6 +59,7 @@ export const TOOLS: { id: ToolId; label: string; railLabel?: string; icon: React
   { id: "graphics",    label: "Motion graphics", railLabel: "Graphics", icon: <Blend size={22} strokeWidth={1.75} /> },
   { id: "music",       label: "Music",    icon: <Music size={22} strokeWidth={1.75} /> },
   { id: "scenes",      label: "Scenes",   icon: <PanelsTopLeft size={22} strokeWidth={1.75} /> },
+  { id: "library",     label: "My library", railLabel: "Library", icon: <CloudUpload size={22} strokeWidth={1.75} /> },
   { id: "censor",      label: "Auto-censor", icon: <ShieldCheck size={22} strokeWidth={1.75} />, parent: "ai" },
   { id: "emojis",      label: "Emojis",   icon: <Smile size={22} strokeWidth={1.75} />, parent: "ai" },
 ]
@@ -73,6 +76,7 @@ export const PANEL_MAP: Record<ToolId, React.ReactNode> = {
   "graphics":    <GraphicsPanel />,
   "music":       <MusicPanel />,
   "scenes":      <ScenesPanel />,
+  "library":     <LibraryPanel />,
   "censor":      <CensorPanel />,
   "emojis":      <EmojisPanel />,
 };

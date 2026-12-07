@@ -288,6 +288,7 @@ export type ToolId =
   | "graphics"
   | "music"
   | "scenes"
+  | "library"
   | "censor";
 
 export interface StudioVisualAsset {
