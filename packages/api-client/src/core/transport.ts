@@ -161,6 +161,8 @@ function createLease(tracked: TrackedRequest): { hold(): () => void; close(): vo
 }
 
 const BODY_READERS = ["arrayBuffer", "blob", "bytes", "formData", "json", "text"] as const;
+/** Statuses a Response may never carry a body with (Fetch standard). */
+const NULL_BODY_STATUSES = new Set([101, 103, 204, 205, 304]);
 
 export function createApiTransport(options: TransportOptions): ApiTransport {
   const base = normalizeBaseUrl(options.baseUrl);
@@ -282,7 +284,9 @@ export function createApiTransport(options: TransportOptions): ApiTransport {
     external: AbortSignal | undefined,
   ): Response => {
     const source = response.body;
-    if (!source) {
+    // A null-body status (a 204 delete) carries nothing to guard. Chrome still hands it an empty stream, and a
+    // Response rebuilt with that stream and status throws.
+    if (!source || NULL_BODY_STATUSES.has(response.status)) {
       tracked.release();
       return response;
     }

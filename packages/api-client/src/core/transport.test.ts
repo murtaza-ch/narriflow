@@ -152,6 +152,34 @@ describe("error mapping", () => {
     expect(error.details).toEqual({ feature: "api" });
   });
 
+  test("hc-style fetch answers a 204 whose body is an empty stream, as Chrome reports one", async () => {
+    const { transport } = setup({
+      handlers: [
+        () => {
+          const response = new Response(null, { status: 204 });
+          Object.defineProperty(response, "body", { value: new ReadableStream({ start: (c) => c.close() }) });
+          return response;
+        },
+      ],
+    });
+    // Browsers refuse a body on a null-body status (Bun does not): construct Responses by that rule.
+    const BunResponse = globalThis.Response;
+    globalThis.Response = class extends BunResponse {
+      constructor(body?: BodyInit | null, init?: ResponseInit) {
+        if (body != null && [101, 103, 204, 205, 304].includes(init?.status ?? 200)) {
+          throw new TypeError("Response with null body status cannot have body");
+        }
+        super(body, init);
+      }
+    } as typeof Response;
+    try {
+      const response = await transport.scoped(scopeA).fetch("/api/asset-library/media/x", { method: "DELETE" });
+      expect(response.status).toBe(204);
+    } finally {
+      globalThis.Response = BunResponse;
+    }
+  });
+
   test("hc-style fetch also throws ApiError for non-2xx", async () => {
     const { transport } = setup({ handlers: [() => errorResponse(404, "project_not_found")] });
     const error = (await transport

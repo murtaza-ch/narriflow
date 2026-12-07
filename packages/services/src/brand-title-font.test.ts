@@ -88,6 +88,8 @@ describe("deleting a font a brand template title uses", () => {
   test("the guard looks at the caption style and the title", async () => {
     const wheres: unknown[] = [];
     const tx = {
+      // The owner's brand lock, taken before the font is read.
+      $queryRaw: async () => [{ locked: true }],
       brandFont: { findFirst: async () => ({ id: FONT.id, profiles: [] }) },
       sceneTemplate: { findMany: async () => [] },
       brandTemplate: {
