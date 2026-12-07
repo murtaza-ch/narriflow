@@ -1159,6 +1159,18 @@ describe("delete dialog", () => {
     expectNoSilentDisabled();
   });
 
+  test("cancelling a font delete closes the dialog and keeps the page (the alert dialog focuses Cancel, not a missing close trigger)", async () => {
+    server = freshServer();
+    server.fonts = [fontRow(1)];
+    server.fontUsage[uuid(1)] = { brandKits: ["Acme"], sceneTemplates: [], brandTemplates: [] };
+    await mount();
+    await openDelete("Family 1 Regular");
+    await click(button("Cancel"));
+    await settle(4);
+    expect(dialog()).toBeNull();
+    expect(text(section("Fonts"))).toContain("Family 1");
+  });
+
   test("font used by a template: names, Close only", async () => {
     server = freshServer();
     server.fonts = [fontRow(1)];

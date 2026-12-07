@@ -12,7 +12,7 @@ import { Bone } from "@narriflow/ui/components/page-loading";
 import { toaster } from "@narriflow/ui/components/toaster";
 import { type QueryFunction, useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useId, useRef, useState } from "react";
 import { truncateFileName } from "@/lib/asset-library/format";
 import { formatBytes } from "@/lib/asset-upload/upload-messages";
 import type { FontRow, FontUsageView, LibraryCalls, MediaRow, MediaUsageView } from "./library-api";
@@ -115,6 +115,9 @@ export function DeleteDialog({
   const [replacement, setReplacement] = useState("");
   const reasonId = useId();
   const pickerId = useId();
+  /** Close or Cancel, whichever shows. An alert dialog focuses its close trigger by default; this one has none, and a
+   * missing node makes the focus trap throw and take the page down. */
+  const dismissRef = useRef<HTMLButtonElement>(null);
 
   let variant: DeleteVariant;
   if (override) variant = override;
@@ -189,6 +192,7 @@ export function DeleteDialog({
       }}
       role="alertdialog"
       placement="center"
+      initialFocusEl={() => dismissRef.current}
       finalFocusEl={() => document.getElementById(target.triggerId)}
     >
       <Portal>
@@ -279,12 +283,12 @@ export function DeleteDialog({
             </Dialog.Body>
             <Dialog.Footer px="5" pb="4" pt="0" gap="2">
               {blocking ? (
-                <Button size="sm" variant="subtle" onClick={close}>
+                <Button ref={dismissRef} size="sm" variant="subtle" onClick={close}>
                   Close
                 </Button>
               ) : (
                 <>
-                  <Button size="sm" variant="subtle" disabled={pending} onClick={close}>
+                  <Button ref={dismissRef} size="sm" variant="subtle" disabled={pending} onClick={close}>
                     Cancel
                   </Button>
                   <Button

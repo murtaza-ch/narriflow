@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { NativeSelect, Stack, Text } from "@chakra-ui/react";
 import { useMutation } from "@tanstack/react-query";
@@ -50,6 +50,7 @@ export function BrandProfileDeleteDialog({
   const router = useRouter();
   const { mutations, invalidate } = useBrandApi();
   const [replacement, setReplacement] = useState(NO_PROFILE);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const setOpen = onOpenChange;
   const usageText = describeBrandProfileUsage(usage);
 
@@ -84,6 +85,8 @@ export function BrandProfileDeleteDialog({
         onExitComplete={() => setReplacement(NO_PROFILE)}
         role="alertdialog"
         placement="center"
+        // An alert dialog focuses its close trigger by default; there is none, and a missing node crashes the page.
+        initialFocusEl={() => cancelRef.current}
       >
         <Portal>
           <Dialog.Backdrop />
@@ -125,7 +128,7 @@ export function BrandProfileDeleteDialog({
                 </Stack>
               </Dialog.Body>
               <Dialog.Footer px="5" pb="4" pt="0" gap="2">
-                <Button variant="outline" size="sm" disabled={pending} onClick={() => setOpen(false)}>Cancel</Button>
+                <Button ref={cancelRef} variant="outline" size="sm" disabled={pending} onClick={() => setOpen(false)}>Cancel</Button>
                 <Button variant="solid" size="sm" colorPalette="danger" loading={pending} onClick={() => removal.mutate()}>Delete</Button>
               </Dialog.Footer>
             </Dialog.Content>
