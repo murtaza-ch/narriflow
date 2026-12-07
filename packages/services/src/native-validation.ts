@@ -1,18 +1,25 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readExecutionAdmission, assertExecutionAdmissionOpen } from "./execution-admission";
 import { Prisma, type NativeValidationJob, type PrismaClient } from "@prisma/client";
-import { nativeValidationEvidenceSchema, nativeValidationInputSchema, validatedFontFaceSchema, type NativeValidationEvidence, type NativeValidationInput } from "@narriflow/validators/native-validation";
+import { VALIDATION_THUMBNAIL_MAX_BYTES, nativeValidationEvidenceSchema, nativeValidationInputSchema, storedContentTypesFor, validatedFontFaceSchema, type NativeValidationEvidence, type NativeValidationInput } from "@narriflow/validators/native-validation";
 import type { ExecutionDeadline, ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { appendExecutionDispatch, readExecutionDispatch } from "./execution-dispatch";
 import { assertBrandManageAllowed, assertBrandMutationAllowed, assertBrandUploadsAllowed, brandOwnerStoragePrefix, resolveBrandOwner, type BrandActorScope } from "./brand-ownership";
 import { decideFontPublication } from "./brand-font-cap";
 import { ExpectedDomainFailureError } from "./expected-domain-failure";
 import { planLimits } from "./plan-features";
+import { publishVisualAssetRow } from "./visual-asset-publication";
 import type { ExecutorArtifactCommit, ExecutorDomainControl, ExecutorMutationContext, ExecutorMutationResult, ExecutorExpiryObservation, ExecutorExpiryResult } from "./executor-domain-control";
 
 type Tx = Prisma.TransactionClient;
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const deadlineMs = 10 * 60_000;
+/** An output this attempt committed, as the job remembers it until every output is in. */
+interface PendingObject { artifactId: string; storageKey: string; sha256: string; byteLength: number }
+/** What a job keeps in `result` while it waits for its outputs. */
+interface PendingValidation { binary?: PendingObject & { contentType: string }; thumbnail?: PendingObject; evidence?: NativeValidationEvidence; probeArtifactId?: string }
+/** A converted SVG or GIF is a PNG: its title's extension says so. */
+const convertedTitle = (title: string, inputContentType: string) => title.replace(inputContentType === "image/svg+xml" ? /\.svg$/i : /\.gif$/i, ".png");
 export function nativeValidationExecutionInputHash(row: Pick<NativeValidationJob,"id"|"deploymentEpoch"|"requestFingerprint"|"inputEtag"|"inputByteLength">) { return digest(["native-validation-v1",row.id,row.deploymentEpoch,row.requestFingerprint,row.inputEtag,Number(row.inputByteLength)]); }
 export class NativeValidationError extends ExpectedDomainFailureError {
   constructor(code: "native_validation_unavailable" | "native_validation_missing" | "native_validation_conflict" | "native_validation_object_invalid", details?: { jobId?: string }) {
@@ -37,9 +44,25 @@ async function now(tx: Tx) {
   return clock.now;
 }
 
+/** The object an admission names, as the caller's storage HEAD read it before any transaction opened. */
+export interface NativeValidationObject { etag: string | null; sizeBytes: number | null; contentType: string | null }
+export type NativeValidationJobView = ReturnType<typeof publicJob>;
+
+function normalizedInput(raw: NativeValidationInput): NativeValidationInput {
+  const validated = nativeValidationInputSchema.parse(raw);
+  return { ...validated, fingerprint: validated.fingerprint.toLowerCase() };
+}
+const jobKind = (input: NativeValidationInput) => input.kind === "font" ? "brand_font" : input.kind === "audio" ? "audio_asset" : "visual_asset";
+/** Where an input's key must live: the brand owner's font or visual prefix, or the Workspace's audio prefix. */
+function inputKeyPrefix(scope: BrandActorScope, input: NativeValidationInput) {
+  return input.kind === "audio" ? `workspaces/${scope.workspaceId}/audio-assets/` : brandOwnerStoragePrefix(scope, input.kind === "font" ? "brand-fonts" : "visual-assets");
+}
+const objectMatches = (input: NativeValidationInput, object: NativeValidationObject) =>
+  object.contentType === input.contentType && object.sizeBytes === input.sizeBytes && !!object.etag && object.etag.length <= 160;
+
 function publicJob(row: NativeValidationJob) {
   return { jobId: row.id, status: row.status === "completed" ? "ready" as const : row.status === "failed" || row.status === "cancelled" ? "failed" as const : "pending" as const,
-    kind: row.kind === "brand_font" ? "font" as const : "visual" as const,
+    kind: row.kind === "brand_font" ? "font" as const : row.kind === "audio_asset" ? "audio" as const : "visual" as const,
     result: row.status === "completed" ? row.result : null, errorCode: row.errorCode, replayed: false };
 }
 
@@ -80,15 +103,14 @@ export class NativeValidationService implements ExecutorDomainControl<NativeVali
   constructor(private readonly database: PrismaClient, private readonly dependencies: NativeValidationDependencies) {}
 
   async admit(scope: BrandActorScope, raw: NativeValidationInput) {
-    const validated = nativeValidationInputSchema.parse(raw);
-    const input = { ...validated, fingerprint: validated.fingerprint.toLowerCase() };
+    const input = normalizedInput(raw);
     // Who may manage the brand is checked first. The upload entitlement is new work, so it comes after
     // replay resolution: a retry of an accepted upload still answers with its job after a downgrade.
     assertBrandManageAllowed(scope);
-    const collection = input.kind === "font" ? "brand-fonts" : "visual-assets";
-    if (!input.key.startsWith(brandOwnerStoragePrefix(scope, collection))) throw new NativeValidationError("native_validation_object_invalid");
+    // Audio is admitted only through an Asset Upload (`admitWithin`).
+    if (input.kind === "audio" || !input.key.startsWith(inputKeyPrefix(scope, input))) throw new NativeValidationError("native_validation_object_invalid");
     const requestFingerprint = digest(input);
-    const kind = input.kind === "font" ? "brand_font" : "visual_asset";
+    const kind = jobKind(input);
     const known = await this.database.nativeValidationJob.findUnique({ where: { workspaceId_kind_requestFingerprint: { workspaceId: scope.workspaceId, kind, requestFingerprint } } });
     if (known) {
       const ids = await this.database.$transaction(tx => this.registerJob(tx, known));
@@ -98,27 +120,57 @@ export class NativeValidationService implements ExecutorDomainControl<NativeVali
     // Fonts and visual uploads share the upload entitlement.
     assertBrandUploadsAllowed(scope);
     const object = await this.dependencies.head(input.key);
-    if (object.contentType !== input.contentType || object.sizeBytes !== input.sizeBytes || !object.etag || object.etag.length > 160) throw new NativeValidationError("native_validation_object_invalid");
-    const admitted = await this.database.$transaction(async tx => {
-      const epoch = await readExecutionAdmission(tx);
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`native-validation:${scope.workspaceId}:${kind}:${requestFingerprint}`},0)) IS NULL AS "locked"`;
-      const replay = await tx.nativeValidationJob.findUnique({ where: { workspaceId_kind_requestFingerprint: { workspaceId: scope.workspaceId, kind, requestFingerprint } } });
-      if (replay) return { row: replay, ids: await this.registerJob(tx, replay), replayed: true };
-      // Recheck after the storage HEAD: closure may have committed meanwhile, and its cancel sweep has already run.
-      // `FOR KEY SHARE` waits for closure's row lock; the job insert's foreign key takes the same lock anyway.
-      const [workspace] = await tx.$queryRaw<Array<{ status: string }>>`SELECT status::text AS status FROM "Workspace" WHERE id = ${scope.workspaceId}::uuid FOR KEY SHARE`;
-      if (!workspace || workspace.status === "closed") throw new NativeValidationError("native_validation_unavailable");
-      assertExecutionAdmissionOpen(epoch);
-      const clock = await now(tx); const owner = resolveBrandOwner(scope); const id = randomUUID();
-      const row = await tx.nativeValidationJob.create({ data: { id, workspaceId: scope.workspaceId, createdByUserId: scope.actorUserId,
-        ownerUserId: owner.userId, ownerWorkspaceId: owner.workspaceId, kind, requestFingerprint,
-        input: input as Prisma.InputJsonValue, inputHash: nativeValidationExecutionInputHash({id,deploymentEpoch:epoch.epoch,requestFingerprint,inputEtag:object.etag,inputByteLength:BigInt(input.sizeBytes)}),
-        inputStorageKey: input.key, inputEtag: object.etag, inputByteLength: BigInt(input.sizeBytes), deploymentEpoch: epoch.epoch,
-        createdAt: clock, operationDeadlineAt: new Date(clock.getTime() + deadlineMs) } });
-      return { row, ids: await this.registerJob(tx, row), replayed: false };
-    });
-    await this.confirm(admitted.row.id, admitted.ids);
-    return { ...publicJob(admitted.row), replayed: admitted.replayed };
+    if (!objectMatches(input, object)) throw new NativeValidationError("native_validation_object_invalid");
+    const admitted = await this.database.$transaction(tx => this.admitWithin(tx, scope, input, object));
+    await admitted.registerDispatch();
+    return admitted.job;
+  }
+
+  /**
+   * Creates the job for `input`, or finds it on replay of the same request, inside the caller's transaction.
+   * `object` is the caller's HEAD of the input, read before the transaction opened: nothing here calls storage,
+   * and nothing registers a dispatch. The caller commits, then calls `registerDispatch()`. Role and key prefix
+   * are checked; the upload entitlement is the caller's to check before it opens the transaction.
+   * Locks, in order: the execution epoch (shared), the request lock `native-validation:<ws>:<kind>:<fp>`, the
+   * Workspace row (`FOR KEY SHARE`).
+   */
+  async admitWithin(tx: Tx, scope: BrandActorScope, raw: NativeValidationInput, object: NativeValidationObject): Promise<{ job: NativeValidationJobView; registerDispatch: () => Promise<void> }> {
+    const input = normalizedInput(raw);
+    assertBrandManageAllowed(scope);
+    if (!input.key.startsWith(inputKeyPrefix(scope, input)) || !objectMatches(input, object)) throw new NativeValidationError("native_validation_object_invalid");
+    const etag = object.etag!;
+    const kind = jobKind(input); const requestFingerprint = digest(input);
+    const epoch = await readExecutionAdmission(tx);
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`native-validation:${scope.workspaceId}:${kind}:${requestFingerprint}`},0)) IS NULL AS "locked"`;
+    const replay = await tx.nativeValidationJob.findUnique({ where: { workspaceId_kind_requestFingerprint: { workspaceId: scope.workspaceId, kind, requestFingerprint } } });
+    if (replay) {
+      const ids = await this.registerJob(tx, replay);
+      return { job: { ...publicJob(replay), replayed: true }, registerDispatch: () => this.confirm(replay.id, ids) };
+    }
+    // Recheck after the storage HEAD: closure may have committed meanwhile, and its cancel sweep has already run.
+    // `FOR KEY SHARE` waits for closure's row lock; the job insert's foreign key takes the same lock anyway.
+    const [workspace] = await tx.$queryRaw<Array<{ status: string }>>`SELECT status::text AS status FROM "Workspace" WHERE id = ${scope.workspaceId}::uuid FOR KEY SHARE`;
+    if (!workspace || workspace.status === "closed") throw new NativeValidationError("native_validation_unavailable");
+    assertExecutionAdmissionOpen(epoch);
+    const clock = await now(tx); const owner = resolveBrandOwner(scope); const id = randomUUID();
+    const row = await tx.nativeValidationJob.create({ data: { id, workspaceId: scope.workspaceId, createdByUserId: scope.actorUserId,
+      ownerUserId: owner.userId, ownerWorkspaceId: owner.workspaceId, kind, requestFingerprint,
+      input: input as Prisma.InputJsonValue, inputHash: nativeValidationExecutionInputHash({id,deploymentEpoch:epoch.epoch,requestFingerprint,inputEtag:etag,inputByteLength:BigInt(input.sizeBytes)}),
+      inputStorageKey: input.key, inputEtag: etag, inputByteLength: BigInt(input.sizeBytes), deploymentEpoch: epoch.epoch,
+      createdAt: clock, operationDeadlineAt: new Date(clock.getTime() + deadlineMs) } });
+    const ids = await this.registerJob(tx, row);
+    return { job: publicJob(row), registerDispatch: () => this.confirm(row.id, ids) };
+  }
+
+  /** An admitted job again: registers its dispatch when it is not terminal (idempotent), then answers with it.
+   * The Asset Upload's `complete` calls this when its row is already bound to the job. */
+  async resume(scope: BrandActorScope, id: string): Promise<NativeValidationJobView> {
+    const owner = resolveBrandOwner(scope);
+    const row = await this.database.nativeValidationJob.findFirst({ where: { id, workspaceId: scope.workspaceId, ownerUserId: owner.userId, ownerWorkspaceId: owner.workspaceId } });
+    if (!row) throw new NativeValidationError("native_validation_missing");
+    const ids = await this.database.$transaction(tx => this.registerJob(tx, row));
+    await this.confirm(row.id, ids);
+    return { ...publicJob(row), replayed: true };
   }
 
   async get(scope: BrandActorScope, id: string) {
@@ -221,36 +273,53 @@ export class NativeValidationService implements ExecutorDomainControl<NativeVali
     const { job, clock } = await this.owned(tx, ref, context);
     const input = nativeValidationInputSchema.parse(job.input);
     if (artifact.bindingHash !== job.inputHash) throw new NativeValidationError("native_validation_object_invalid");
-    const pending = job.result && typeof job.result === "object" && !Array.isArray(job.result) ? job.result as { binary?: { artifactId: string; storageKey: string }; evidence?: NativeValidationEvidence; probeArtifactId?: string } : {};
+    const pending: PendingValidation = job.result && typeof job.result === "object" && !Array.isArray(job.result) ? job.result as PendingValidation : {};
+    const invalid = () => new NativeValidationError("native_validation_object_invalid");
+    const sealed = (): PendingObject => ({ artifactId: artifact.artifactId, storageKey: artifact.storageKey, sha256: artifact.sha256, byteLength: Number(artifact.byteLength) });
     const expectedRole = input.kind === "font" ? "validated_font" : "validated_asset";
     if (artifact.role === expectedRole) {
-      if (artifact.sha256 !== input.fingerprint || artifact.byteLength !== BigInt(input.sizeBytes) || artifact.contentType !== input.contentType) throw new NativeValidationError("native_validation_object_invalid");
+      // A font or audio file is stored as itself. A visual job may store the PNG (or GIF) an SVG or GIF converts to;
+      // only the probe says whether it did, so a visual's identity is checked once every output is in.
+      const stored = input.kind === "visual" ? storedContentTypesFor(input.contentType) : [input.contentType];
+      if (!stored.includes(artifact.contentType)) throw invalid();
+      if (input.kind !== "visual" && (artifact.sha256 !== input.fingerprint || artifact.byteLength !== BigInt(input.sizeBytes))) throw invalid();
       if (pending.binary && pending.binary.artifactId !== artifact.artifactId) throw new NativeValidationError("native_validation_conflict");
-      pending.binary = { artifactId: artifact.artifactId, storageKey: artifact.storageKey };
+      pending.binary = { ...sealed(), contentType: artifact.contentType };
+    } else if (artifact.role === "thumbnail") {
+      // Only a visual job lists the library tile.
+      if (input.kind !== "visual" || artifact.contentType !== "image/webp" || artifact.byteLength < 1n || artifact.byteLength > BigInt(VALIDATION_THUMBNAIL_MAX_BYTES)) throw invalid();
+      if (pending.thumbnail && pending.thumbnail.artifactId !== artifact.artifactId) throw new NativeValidationError("native_validation_conflict");
+      pending.thumbnail = sealed();
     } else if (artifact.role === "probe") {
       const evidence = nativeValidationEvidenceSchema.parse(artifact.evidence);
-      if (artifact.byteLength > 64n * 1024n || artifact.contentType !== "application/json" || evidence.kind !== input.kind || evidence.sha256 !== input.fingerprint || evidence.byteLength !== input.sizeBytes ||
-        (evidence.kind === "visual" && evidence.contentType !== input.contentType)) throw new NativeValidationError("native_validation_object_invalid");
+      if (artifact.byteLength > 64n * 1024n || artifact.contentType !== "application/json" || evidence.kind !== input.kind) throw invalid();
+      if (evidence.kind === "visual") {
+        if (!storedContentTypesFor(input.contentType).includes(evidence.contentType)) throw invalid();
+      } else if (evidence.sha256 !== input.fingerprint || evidence.byteLength !== input.sizeBytes) throw invalid();
       if (evidence.kind === "font") {
         const format = input.contentType === "font/woff2" ? "woff2" : input.contentType === "font/otf" ? "otf" : "ttf";
-        if (evidence.format !== format || evidence.family !== evidence.face.name || evidence.weight !== evidence.face.weight) throw new NativeValidationError("native_validation_object_invalid");
+        if (evidence.format !== format || evidence.family !== evidence.face.name || evidence.weight !== evidence.face.weight) throw invalid();
       }
+      if (evidence.kind === "audio" && evidence.contentType !== input.contentType) throw invalid();
       pending.evidence = evidence; pending.probeArtifactId = artifact.artifactId;
-    } else throw new NativeValidationError("native_validation_object_invalid");
-    if (!pending.binary || !pending.evidence || !pending.probeArtifactId) {
+    } else throw invalid();
+    // Publication waits for every output the work package lists: the binary and the probe, and for a visual its tile.
+    if (!pending.binary || !pending.evidence || !pending.probeArtifactId || (input.kind === "visual" && !pending.thumbnail)) {
       await tx.nativeValidationJob.update({ where: { id: job.id }, data: { result: pending as Prisma.InputJsonValue } });
       return undefined;
     }
-    // A reference alone is not sealed evidence. The other output must already
+    // A reference alone is not sealed evidence. The other outputs must already
     // be committed by this exact attempt/owner; the current output is committed
     // atomically by ExecutorControl immediately after this domain transition.
-    const otherId = artifact.artifactId === pending.binary.artifactId ? pending.probeArtifactId : pending.binary.artifactId;
-    const other = await tx.executionArtifact.findFirst({ where: { id: otherId, attemptToken: context.attemptToken, owner: context.owner, committedAt: { not: null } } });
-    if (!other) throw new NativeValidationError("native_validation_conflict");
+    const others = [pending.binary.artifactId, pending.probeArtifactId, ...(pending.thumbnail ? [pending.thumbnail.artifactId] : [])].filter(id => id !== artifact.artifactId);
+    for (const id of others) {
+      const other = await tx.executionArtifact.findFirst({ where: { id, attemptToken: context.attemptToken, owner: context.owner, committedAt: { not: null } } });
+      if (!other) throw new NativeValidationError("native_validation_conflict");
+    }
     const owner = { userId: job.ownerUserId, workspaceId: job.ownerWorkspaceId };
     let result: { assetId: string; fingerprint: string };
-    if (pending.evidence.kind === "font") {
-      const evidence = pending.evidence;
+    const evidence = pending.evidence;
+    if (evidence.kind === "font") {
       const existing = await tx.brandFont.findFirst({ where: { ...owner, fingerprint: evidence.sha256 } });
       // The cap counts live validated fonts once per brand owner, under this owner's lock (`lockOwner`).
       // A refusal publishes no font and settles the job as failed.
@@ -261,26 +330,43 @@ export class NativeValidationService implements ExecutorDomainControl<NativeVali
         liveValidated: liveFonts.filter((font) => validatedFontFaceSchema.safeParse(font.face).success).length,
         existing: existing ? { deleted: existing.deletedAt !== null, hasFace: Boolean(existing.face) } : null,
       });
-      if (decision === "refused") {
-        await tx.nativeValidationJob.update({ where: { id: job.id }, data: { status: "failed", result: Prisma.DbNull, errorCode: "brand_font_cap_reached", completedAt: clock, executorOwner: null, leaseExpiresAt: null } });
-        return this.wake(tx, job, clock, "validation_failed");
-      }
-      const data = { ...owner, licenseConfirmedByUserId: job.createdByUserId, family: evidence.family, style: evidence.style, weight: evidence.weight, format: evidence.format,
+      if (decision === "refused") return this.refusePublication(tx, job, clock, "brand_font_cap_reached");
+      const { storageKey, ...revived } = { ...owner, licenseConfirmedByUserId: job.createdByUserId, family: evidence.family, style: evidence.style, weight: evidence.weight, format: evidence.format,
         storageKey: pending.binary.storageKey, sizeBytes: BigInt(evidence.byteLength), fingerprint: evidence.sha256, face: evidence.face as Prisma.InputJsonValue,
         licenseConfirmedAt: clock, deletedAt: null };
-      const font = existing ? await tx.brandFont.update({ where: { id: existing.id }, data: existing.deletedAt || !existing.face ? data : {} }) : await tx.brandFont.create({ data });
+      // A revived font keeps the key it has: font objects are held while any BrandFont row names them.
+      const font = existing ? await tx.brandFont.update({ where: { id: existing.id }, data: existing.deletedAt || !existing.face ? revived : {} }) : await tx.brandFont.create({ data: { ...revived, storageKey } });
       result = { assetId: font.id, fingerprint: font.fingerprint };
-    } else {
-      const evidence = pending.evidence;
-      const existing = await tx.visualAsset.findFirst({ where: { ...owner, fingerprint: evidence.sha256 } });
-      const data = { ...owner, createdByUserId: job.createdByUserId, title: input.kind === "visual" ? input.title : "Validated asset", kind: evidence.mediaKind,
-        storageKey: pending.binary.storageKey, contentType: evidence.contentType, sizeBytes: BigInt(evidence.byteLength), width: evidence.width, height: evidence.height,
-        durationSec: evidence.durationSec, fingerprint: evidence.sha256, provenance: "uploaded" as const, deletedAt: null };
-      const asset = existing ? await tx.visualAsset.update({ where: { id: existing.id }, data: existing.deletedAt ? data : {} }) : await tx.visualAsset.create({ data });
-      result = { assetId: asset.id, fingerprint: asset.fingerprint };
-    }
+    } else if (evidence.kind === "audio" && input.kind === "audio") {
+      // Under the owner lock: a live user file of this Workspace with these bytes is the answer; a deleted one is never revived.
+      const existing = await tx.audioAsset.findFirst({ where: { workspaceId: job.workspaceId, userId: { not: null }, fingerprint: evidence.sha256, deletedAt: null }, select: { id: true } });
+      const audio = existing ?? await tx.audioAsset.create({ data: { kind: input.audioKind, userId: job.createdByUserId, workspaceId: job.workspaceId, createdByUserId: job.createdByUserId,
+        storageKey: pending.binary.storageKey, title: input.title, durationSec: evidence.durationSec, sizeBytes: BigInt(evidence.byteLength), fingerprint: evidence.sha256, contentType: evidence.contentType }, select: { id: true } });
+      result = { assetId: audio.id, fingerprint: evidence.sha256 };
+    } else if (evidence.kind === "visual" && input.kind === "visual" && pending.thumbnail) {
+      const { binary, thumbnail } = pending;
+      const tile = evidence.thumbnail;
+      if (evidence.sha256 !== binary.sha256 || evidence.byteLength !== binary.byteLength || evidence.contentType !== binary.contentType ||
+        !tile || tile.sha256 !== thumbnail.sha256 || tile.byteLength !== thumbnail.byteLength) throw invalid();
+      // An unconverted file is the upload itself; a converted one is a different file of a different type, and the
+      // row describes it.
+      const sameBytes = evidence.sha256 === input.fingerprint && evidence.byteLength === input.sizeBytes && evidence.contentType === input.contentType;
+      if (evidence.converted ? evidence.contentType === input.contentType : !sameBytes) return this.refusePublication(tx, job, clock, "asset_validation_fingerprint_mismatch");
+      const published = await publishVisualAssetRow(tx, owner, { createdByUserId: job.createdByUserId,
+        title: evidence.converted ? convertedTitle(input.title, input.contentType) : input.title, kind: evidence.mediaKind,
+        storageKey: binary.storageKey, thumbnailStorageKey: thumbnail.storageKey, contentType: evidence.contentType, sizeBytes: BigInt(evidence.byteLength),
+        width: evidence.width, height: evidence.height, durationSec: evidence.durationSec, fingerprint: evidence.sha256, provenance: "uploaded" });
+      result = { assetId: published.id, fingerprint: published.fingerprint };
+    } else throw invalid();
     await tx.nativeValidationJob.update({ where: { id: job.id }, data: { status: "completed", result, errorCode: null, completedAt: clock, executorOwner: null, leaseExpiresAt: null } });
     return this.wake(tx, job, clock, "validation_ready");
+  }
+
+  /** A deterministic refusal at publication: nothing is published and the job settles as failed. The outputs it
+   * leaves are released by the cleanup obligations admitted when they were assigned. */
+  private async refusePublication(tx: Tx, job: NativeValidationJob, clock: Date, errorCode: string) {
+    await tx.nativeValidationJob.update({ where: { id: job.id }, data: { status: "failed", result: Prisma.DbNull, errorCode, completedAt: clock, executorOwner: null, leaseExpiresAt: null } });
+    return this.wake(tx, job, clock, "validation_failed");
   }
 
   private async wake(tx: Tx, job: NativeValidationJob, clock: Date, wakeKind: string, lease?: Date) {

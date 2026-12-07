@@ -14,6 +14,7 @@ import type { ExecutionDispatchReference } from "@narriflow/validators/execution
 import type { ExecutorDomainControl, ExecutorMutationContext, ExecutorMutationResult, ExecutorExpiryObservation, ExecutorExpiryResult } from "./executor-domain-control";
 import { brandOwnerForWorkspace } from "./brand-ownership";
 import { databaseNow } from "./execution-clock";
+import { publishVisualAssetRow } from "./visual-asset-publication";
 
 type Tx = Prisma.TransactionClient;
 type ReadDb = Pick<Tx, "clipExportVariant" | "executionArtifact" | "workspace" | "workspaceMember" | "project">;
@@ -194,11 +195,9 @@ export class ThumbnailFrameExecution implements ExecutorDomainControl<ThumbnailF
     if (!await tx.executionArtifact.findFirst({ where: { id: otherId, attemptToken: context.attemptToken, owner: context.owner, committedAt: { not: null } } })) throw new ThumbnailPreparationError("thumbnail_claim_lost");
     const workspace = await tx.workspace.findUniqueOrThrow({ where: { id: job.workspaceId } });
     const owner = brandOwnerForWorkspace(workspace); const evidence = pending.evidence;
-    let asset = await tx.visualAsset.findFirst({ where: { ...owner, fingerprint: evidence.sha256 } });
-    const data = { ...owner, createdByUserId: job.createdByUserId, title: `Frame at ${(job.sourceTimeMs / 1000).toFixed(1)}s`, kind: "image" as const, contentType: "image/jpeg",
-      storageKey: pending.binary.storageKey, fingerprint: evidence.sha256, sizeBytes: BigInt(evidence.byteLength), width: evidence.width, height: evidence.height, provenance: "extracted_frame" as const, deletedAt: null };
-    if (!asset) asset = await tx.visualAsset.create({ data });
-    else if (asset.deletedAt) asset = await tx.visualAsset.update({ where: { id: asset.id }, data });
+    // Under the owner lock `locked()` took in `lockExecution`: reuse a live row or create one, never revive.
+    const asset = await publishVisualAssetRow(tx, owner, { createdByUserId: job.createdByUserId, title: `Frame at ${(job.sourceTimeMs / 1000).toFixed(1)}s`, kind: "image", contentType: "image/jpeg",
+      storageKey: pending.binary.storageKey, thumbnailStorageKey: null, fingerprint: evidence.sha256, sizeBytes: BigInt(evidence.byteLength), width: evidence.width, height: evidence.height, durationSec: null, provenance: "extracted_frame" });
     await tx.thumbnailFrameOperation.update({ where: { id: job.id }, data: { status: "completed", resultAssetId: asset.id, completedAt: now, executorOwner: null, claimExpiresAt: null, errorCode: null, validationState: Prisma.DbNull } });
     await tx.projectAnalyticsEvent.create({ data: { projectId: job.projectId, clipId: job.clipId, type: "thumbnail_prepared", metadata: { operationId: job.id, sourceKind: "extracted_frame", sourceTimeMs: job.sourceTimeMs, outcome: "completed" } } });
     return this.wake(tx, job, now, "thumbnail_ready");

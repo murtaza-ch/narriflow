@@ -42,7 +42,7 @@ const WORKSPACE = "22222222-2222-4222-8222-222222222222";
 function holdFake(delivery: { expiresAt: Date } | null) {
 	return {
 		visualAsset: { findUnique: async () => null },
-		brandFont: { findUnique: async () => null },
+		audioAsset: { findUnique: async () => null }, brandFont: { findUnique: async () => null },
 		executionArtifact: { findUnique: async () => null },
 		outboundDelivery: { findFirst: async () => delivery },
 	} as never;

@@ -220,8 +220,10 @@ export function closureStorageWorkDue(closedAt: Date | null, cutoff: Date): bool
 
 /** Rows of the closed Workspace with no key of their own, deleted in order (Autopilot rules before Recipes, Brand
  * Profiles before the fonts, assets and audio their links restrict). Each is one bulk statement. Kept: the Workspace
- * row, billing, Processing and generated-media usage, content-generation counts and the event counter. */
-async function deletePlainRows(tx: Tx, workspace: ClosedWorkspace) {
+ * row, billing, Processing and generated-media usage, content-generation counts and the event counter. An Asset
+ * Upload names a key, but under an owner prefix the listing walks and with its own cleanup obligation, so it is
+ * deleted here too. Exported for tests. */
+export async function deletePlainRows(tx: Tx, workspace: ClosedWorkspace) {
   const workspaceId = workspace.id;
   await tx.autopilotRule.deleteMany({ where: { workspaceId } });
   await tx.standingGrant.deleteMany({ where: { workspaceId } });
@@ -242,6 +244,7 @@ async function deletePlainRows(tx: Tx, workspace: ClosedWorkspace) {
   await tx.performanceGuidance.deleteMany({ where: { workspaceId } });
   await tx.reviewerOptOut.deleteMany({ where: { workspaceId } });
   await tx.audioAssetFavorite.deleteMany({ where: { workspaceId } });
+  await tx.assetUpload.deleteMany({ where: { workspaceId } });
   await tx.publicationManualDecision.deleteMany({ where: { workspaceId } });
   await tx.retentionNoticeLedger.deleteMany({ where: { workspaceId } });
   await tx.grantPauseNotificationLedger.deleteMany({ where: { workspaceId } });
@@ -257,6 +260,7 @@ async function remainingInventory(tx: Tx, workspace: ClosedWorkspace): Promise<s
     ["brand_fonts", () => tx.brandFont.count({ where: brand })],
     ["visual_assets", () => tx.visualAsset.count({ where: brand })],
     ["audio_assets", () => tx.audioAsset.count({ where: { workspaceId } })],
+    ["asset_uploads", () => tx.assetUpload.count({ where: { workspaceId } })],
     ["validation_jobs", () => tx.nativeValidationJob.count({ where: { workspaceId } })],
     ["outbound_probes", () => tx.outboundProbe.count({ where: { workspaceId } })],
     ["outbound_deliveries", () => tx.outboundDelivery.count({ where: { workspaceId } })],
@@ -315,7 +319,8 @@ interface KeyedStep {
   remove(tx: Tx, ids: string[]): Promise<unknown>;
 }
 
-const keyedSteps = {
+/** Exported for tests. */
+export const keyedSteps = {
   /** Every terminal session names its source and its thumbnail key, which follows from the session ID even when the
    * column is empty. Sessions still compensating or reconciling wait for the reconciler. */
   uploads: {
@@ -332,10 +337,11 @@ const keyedSteps = {
     },
     remove: (tx, ids) => tx.brandFont.deleteMany({ where: { id: { in: ids } } }),
   },
+  /** A visual names its file and, once validated, its thumbnail. */
   assets: {
     async select(tx, workspace, after, take) {
-      const rows = await tx.visualAsset.findMany({ where: { ...closureBrandRowsWhere(workspace), ...afterWhere(after) }, orderBy: order, take, select: { id: true, createdAt: true, storageKey: true } });
-      return rows.map((row) => ({ id: row.id, at: row.createdAt, keys: [key(row.storageKey, "owner_object")] }));
+      const rows = await tx.visualAsset.findMany({ where: { ...closureBrandRowsWhere(workspace), ...afterWhere(after) }, orderBy: order, take, select: { id: true, createdAt: true, storageKey: true, thumbnailStorageKey: true } });
+      return rows.map((row) => ({ id: row.id, at: row.createdAt, keys: [key(row.storageKey, "owner_object"), ...(row.thumbnailStorageKey ? [key(row.thumbnailStorageKey, "owner_object")] : [])] }));
     },
     remove: (tx, ids) => tx.visualAsset.deleteMany({ where: { id: { in: ids } } }),
   },

@@ -22,6 +22,8 @@ import {
 	ensureClosureKeys,
 	isClosureListingPrefix,
 	rowsWithEveryKeyConfirmed,
+	deletePlainRows,
+	keyedSteps,
 	runKeyedClosurePage,
 	subscriptionWillNotRenew,
 	type ClosureKey,
@@ -215,7 +217,7 @@ describe("hold releases for a closed owner", () => {
 	const past = new Date(now.getTime() - 86_400_000);
 	const libraryTx = (row: { userId: string | null; workspaceId: string | null }, closed: boolean, seen: unknown[]) => ({
 		visualAsset: { findUnique: async () => ({ deletedAt: null, ...row }) },
-		brandFont: { findUnique: async () => null },
+		audioAsset: { findUnique: async () => null }, brandFont: { findUnique: async () => null },
 		workspace: { findFirst: async ({ where }: { where: unknown }) => { seen.push(where); return closed ? { id: PERSONAL } : null; } },
 		executionArtifact: { findUnique: async () => null },
 	}) as never;
@@ -229,9 +231,9 @@ describe("hold releases for a closed owner", () => {
 	});
 
 	test("a validation job or probe of a closed Workspace no longer holds its outputs", async () => {
-		const artifact = { id: "artifact", storageKey: "execution/v/out.ttf", role: "other", attemptToken: "t", committedAt: past, grantExpiresAt: past, attempt: { operationDeadlineAt: past } } as unknown as ExecutionArtifact;
+		const artifact = { id: "artifact", storageKey: "execution/v/out.ttf", role: "probe", attemptToken: "t", committedAt: past, grantExpiresAt: past, attempt: { operationDeadlineAt: past } } as unknown as ExecutionArtifact;
 		const tx = (subjectKind: string, status: string) => ({
-			visualAsset: { findUnique: async () => null }, brandFont: { findUnique: async () => null },
+			visualAsset: { findUnique: async () => null }, audioAsset: { findUnique: async () => null }, brandFont: { findUnique: async () => null },
 			executionArtifact: { findUnique: async () => artifact },
 			executionAttempt: { findUniqueOrThrow: async () => ({ dispatch: { subjectKind, subjectId: uuid(7) } }) },
 			nativeValidationJob: { findUnique: async () => ({ workspaceId: TEAM }) },
@@ -308,4 +310,30 @@ describe("the ordinary-retirement guard", () => {
 			expect(result).toMatchObject({ processed: 1, next: { at: new Date(31), id: uuid(32) } });
 		});
 	}
+});
+
+describe("Asset Library rows (asset library ticket 05)", () => {
+	const team: ClosedWorkspace = { id: TEAM, personalOwnerUserId: null } as ClosedWorkspace;
+
+	test("the plain-row page deletes the closed Workspace's Asset Uploads", async () => {
+		const deleted: Array<{ table: string; where: unknown }> = [];
+		const tx = new Proxy({}, { get: (_target, table: string) => ({ deleteMany: async ({ where }: { where: unknown }) => { deleted.push({ table, where }); return { count: 0 }; } }) });
+		await deletePlainRows(tx as never, team);
+		expect(deleted).toContainEqual({ table: "assetUpload", where: { workspaceId: TEAM } });
+	});
+
+	test("a visual names its thumbnail key beside its file; one without a thumbnail names only the file", async () => {
+		const rows = [
+			{ id: uuid(1), createdAt: now, storageKey: "workspaces/t/visual-assets/a.png", thumbnailStorageKey: "execution/thumb-a.webp" },
+			{ id: uuid(2), createdAt: now, storageKey: "workspaces/t/visual-assets/b.png", thumbnailStorageKey: null },
+		];
+		let selected: Record<string, unknown> | undefined;
+		const tx = { visualAsset: { findMany: async (args: { select: Record<string, unknown> }) => { selected = args.select; return rows; } } };
+		const found = await keyedSteps.assets.select(tx as never, team, null, 16);
+		expect(selected).toMatchObject({ storageKey: true, thumbnailStorageKey: true });
+		expect(found.map((row) => row.keys.map((key) => key.objectKey))).toEqual([
+			["workspaces/t/visual-assets/a.png", "execution/thumb-a.webp"],
+			["workspaces/t/visual-assets/b.png"],
+		]);
+	});
 });

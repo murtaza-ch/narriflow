@@ -14,7 +14,6 @@ const scopeOn = (pricingTier: string): BrandActorScope => ({
 
 const face = { name: "Anton", file: "", assName: "Anton Regular", weight: 400, style: "normal", ascent: 1.4, descent: 0.3, capHeight: 0.8 };
 const fontEvidence = { kind: "font", sha256: FINGERPRINT, byteLength: 1000, format: "ttf", family: "Anton", style: "Regular", weight: 400, face };
-const visualEvidence = { kind: "visual", sha256: FINGERPRINT, byteLength: 1000, contentType: "image/png", mediaKind: "image", width: 10, height: 10, durationSec: null };
 
 describe("admission needs the upload entitlement, for fonts and for uploaded images and video", () => {
   const font = { kind: "font" as const, key: `brand-fonts/${OWNER}/a.ttf`, contentType: "font/ttf" as const, sizeBytes: 1000, fingerprint: FINGERPRINT, licenseConfirmed: true as const };
@@ -57,13 +56,11 @@ describe("admission needs the upload entitlement, for fonts and for uploaded ima
 });
 
 /** A started validation job whose binary and probe are both sealed, and the rows publication reads and writes. */
-function publishing(options: { kind: "font" | "visual"; tier?: string; liveFaces?: unknown[]; existing?: Record<string, unknown> | null }) {
+function publishing(options: { kind: "font"; tier?: string; liveFaces?: unknown[]; existing?: Record<string, unknown> | null }) {
   const log: string[] = [];
   const writes: Array<{ table: string; data: Record<string, unknown> }> = [];
-  const input = options.kind === "font"
-    ? { kind: "font", key: `brand-fonts/${OWNER}/a.ttf`, contentType: "font/ttf", sizeBytes: 1000, fingerprint: FINGERPRINT, licenseConfirmed: true }
-    : { kind: "visual", key: `visual-assets/${OWNER}/a.png`, contentType: "image/png", sizeBytes: 1000, fingerprint: FINGERPRINT, title: "Hero", provenance: "uploaded" };
-  const evidence = options.kind === "font" ? fontEvidence : visualEvidence;
+  const input = { kind: "font", key: `brand-fonts/${OWNER}/a.ttf`, contentType: "font/ttf", sizeBytes: 1000, fingerprint: FINGERPRINT, licenseConfirmed: true };
+  const evidence = fontEvidence;
   const job = {
     id: JOB, workspaceId: WORKSPACE, createdByUserId: OWNER, ownerUserId: OWNER, ownerWorkspaceId: null, status: "processing", attemptToken: "t1", executorOwner: "x",
     generation: 1, deploymentEpoch: 1, inputHash: INPUT_HASH, input, maxAttempts: 3, chargedAttempts: 1, createdAt: new Date(0), retryAt: null, operationDeadlineAt: new Date(1e13),
@@ -84,14 +81,10 @@ function publishing(options: { kind: "font" | "visual"; tier?: string; liveFaces
       create: async ({ data }: { data: Record<string, unknown> }) => { log.push("font.create"); writes.push({ table: "font", data }); return { id: "font", fingerprint: FINGERPRINT }; },
       update: async ({ data }: { data: Record<string, unknown> }) => { log.push("font.update"); writes.push({ table: "font", data }); return { id: "font", fingerprint: FINGERPRINT }; },
     },
-    visualAsset: {
-      findFirst: async () => null,
-      create: async ({ data }: { data: Record<string, unknown> }) => { log.push("asset.create"); writes.push({ table: "asset", data }); return { id: "asset", fingerprint: FINGERPRINT }; },
-    },
   };
   const service = new NativeValidationService({} as never, { head: async () => ({}) as never, register: async () => {} });
   const commit: NativeValidationCommit = {
-    artifactId: "bin", role: options.kind === "font" ? "validated_font" : "validated_asset", storageKey: "execution/out.bin",
+    artifactId: "bin", role: "validated_font", storageKey: "execution/out.bin",
     contentType: input.contentType, byteLength: 1000n, sha256: FINGERPRINT, etag: "e", bindingHash: INPUT_HASH,
   };
   const context = { attemptToken: "t1", owner: "x", reference: { deploymentEpoch: 1, generation: 1 } };
@@ -149,11 +142,92 @@ describe("publishing a validated upload", () => {
     expect(over.writes[0]!.data).toMatchObject({ status: "failed", errorCode: "brand_font_cap_reached" });
   });
 
-  test("an uploaded image is always recorded as uploaded, and no font cap applies to it", async () => {
+  test("a deleted font under the cap comes back with the key it has, never the new job's", async () => {
     stubDispatch();
-    const { run, log, writes } = publishing({ kind: "visual", tier: "pro", liveFaces: validFaces(2) });
-    await run();
-    expect(log).toEqual(["asset.create", "job.completed"]);
-    expect(writes[0]!.data).toMatchObject({ provenance: "uploaded", title: "Hero" });
+    const revived = publishing({ kind: "font", tier: "pro", liveFaces: validFaces(2), existing: { id: "font", deletedAt: new Date(0), face } });
+    await revived.run();
+    expect(revived.log).toEqual(["font.update", "job.completed"]);
+    expect(revived.writes[0]!.data).toMatchObject({ deletedAt: null, fingerprint: FINGERPRINT });
+    expect(revived.writes[0]!.data).not.toHaveProperty("storageKey");
+    const unvalidated = publishing({ kind: "font", tier: "pro", liveFaces: validFaces(2), existing: { id: "font", deletedAt: null, face: null } });
+    await unvalidated.run();
+    expect(unvalidated.writes[0]!.data).not.toHaveProperty("storageKey");
+    const created = publishing({ kind: "font", tier: "pro", liveFaces: [] });
+    await created.run();
+    expect(created.writes[0]!.data).toMatchObject({ storageKey: "execution/out.bin" });
+  });
+});
+
+describe("admitWithin: the job inside the caller's transaction", () => {
+  const spies: Array<{ mockRestore: () => void }> = [];
+  afterEach(() => { for (const spy of spies.splice(0)) spy.mockRestore(); });
+  const visual = { kind: "visual" as const, key: `visual-assets/${OWNER}/uploads/a.png`, contentType: "image/png" as const, sizeBytes: 1000, fingerprint: FINGERPRINT, title: "Hero", provenance: "uploaded" as const };
+  const object = { etag: "\"etag-1\"", sizeBytes: 1000, contentType: "image/png" };
+
+  /** A caller's transaction: records each statement, answers the epoch, the locks, the Workspace and the clock. */
+  function within(existing: Record<string, unknown> | null = null) {
+    spies.push(spyOn(dispatch, "appendExecutionDispatch").mockResolvedValue({ reference: { dispatchId: "d1" } } as never));
+    const log: string[] = [];
+    const created: Array<Record<string, unknown>> = [];
+    const tx = {
+      $queryRaw: async (strings: TemplateStringsArray) => {
+        const sql = strings.join("?");
+        if (sql.includes("ExecutionEpoch")) { log.push("epoch"); return [{ epoch: 1, admissionOpen: true }]; }
+        if (sql.includes("pg_advisory_xact_lock")) { log.push("request lock"); return [{ locked: false }]; }
+        if (sql.includes("\"Workspace\"")) { log.push("workspace"); return [{ status: "active" }]; }
+        if (sql.includes("clock_timestamp")) return [{ now: new Date(1e12) }];
+        throw new Error(`unexpected statement ${sql}`);
+      },
+      nativeValidationJob: {
+        findUnique: async () => existing,
+        create: async ({ data }: { data: Record<string, unknown> }) => { log.push("create"); created.push(data); return { ...data, status: "queued", generation: 1, result: null, errorCode: null }; },
+      },
+    };
+    const service = new NativeValidationService({} as never, {
+      head: async () => { log.push("storage"); throw new Error("storage reached"); },
+      register: async () => { log.push("register"); },
+    });
+    return { tx: tx as never, service, log, created };
+  }
+
+  test("builds the job from the object it was given, with no storage call and no registration until the caller asks", async () => {
+    const { tx, service, log, created } = within();
+    const admitted = await service.admitWithin(tx, scopeOn("pro"), visual, object);
+    expect(log).toEqual(["epoch", "request lock", "workspace", "create"]);
+    expect(created[0]).toMatchObject({ kind: "visual_asset", inputStorageKey: visual.key, inputEtag: "\"etag-1\"", inputByteLength: 1000n, workspaceId: WORKSPACE, ownerUserId: OWNER });
+    expect(admitted.job).toMatchObject({ status: "pending", replayed: false });
+    await admitted.registerDispatch();
+    expect(log.at(-1)).toBe("register");
+  });
+
+  test("a replay of the same request returns the existing job and creates nothing", async () => {
+    const existing = { id: JOB, status: "processing", kind: "visual_asset", result: null, errorCode: null, deploymentEpoch: 1, generation: 1, inputHash: INPUT_HASH, createdAt: new Date(0) };
+    const { tx, service, log } = within(existing);
+    const admitted = await service.admitWithin(tx, scopeOn("pro"), visual, object);
+    expect(admitted.job).toMatchObject({ jobId: JOB, status: "pending", replayed: true });
+    expect(log).toEqual(["epoch", "request lock"]);
+    await admitted.registerDispatch();
+    expect(log).toEqual(["epoch", "request lock", "register"]);
+  });
+
+  test("an object that does not match the input, or a key outside the owner's prefix, is refused before any statement", async () => {
+    const { tx, service, log } = within();
+    await expect(service.admitWithin(tx, scopeOn("pro"), visual, { ...object, sizeBytes: 999 })).rejects.toMatchObject({ code: "native_validation_object_invalid" });
+    await expect(service.admitWithin(tx, scopeOn("pro"), visual, { ...object, contentType: "image/jpeg" })).rejects.toMatchObject({ code: "native_validation_object_invalid" });
+    await expect(service.admitWithin(tx, scopeOn("pro"), visual, { ...object, etag: null })).rejects.toMatchObject({ code: "native_validation_object_invalid" });
+    await expect(service.admitWithin(tx, scopeOn("pro"), { ...visual, key: "visual-assets/someone-else/a.png" }, object)).rejects.toMatchObject({ code: "native_validation_object_invalid" });
+    await expect(service.admitWithin(tx, { ...scopeOn("pro"), role: "viewer" }, visual, object)).rejects.toMatchObject({ code: "brand_forbidden" });
+    expect(log).toEqual([]);
+  });
+
+  test("audio is admitted as its own kind under the Workspace's audio prefix, and only through admitWithin", async () => {
+    const audio = { kind: "audio" as const, key: `workspaces/${WORKSPACE}/audio-assets/uploads/a.mp3`, contentType: "audio/mpeg" as const, sizeBytes: 1000, fingerprint: FINGERPRINT, title: "Song", audioKind: "music" as const };
+    const { tx, service, created } = within();
+    await service.admitWithin(tx, scopeOn("pro"), audio, { ...object, contentType: "audio/mpeg" });
+    expect(created[0]).toMatchObject({ kind: "audio_asset" });
+    const lookups: string[] = [];
+    const direct = new NativeValidationService({ nativeValidationJob: { findUnique: async () => { lookups.push("replay"); return null; } } } as never, { head: async () => { throw new Error("storage reached"); }, register: async () => {} });
+    await expect(direct.admit(scopeOn("pro"), audio)).rejects.toMatchObject({ code: "native_validation_object_invalid" });
+    expect(lookups).toEqual([]);
   });
 });

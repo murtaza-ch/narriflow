@@ -17,6 +17,11 @@ export const MEDIA_CLEANUP_ORIGINS = [
   "outbound_delivery",
   "project_retention",
   "native_validation_input",
+  // An Asset Upload's PUT target, admitted at the offer for after the signed URL and any validation have ended.
+  "asset_upload_input",
+  // A deleted library file's object and thumbnail, admitted by the delete. The hold reads the row's `deletedAt`, so
+  // the obligation carries no deadline of its own (`ASSET_LIBRARY_DELETE_GRACE_MS`).
+  "asset_library_delete",
   // A closed Workspace's inventory: a key its rows name that no producer admitted, or a key found under its owner
   // prefixes (`workspace-closure-inventory.ts`).
   "workspace_closure",

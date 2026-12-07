@@ -556,11 +556,11 @@ export function buildAttachmentContentDisposition(fileName: string): string {
       ? "-"
       : character;
   }).join("");
+  // Truncated by code points: cutting a surrogate pair in half makes encodeURIComponent throw.
   const unicodeName =
-    normalizedLeaf
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 180) || "download";
+    Array.from(normalizedLeaf.replace(/\s+/g, " ").trim())
+      .slice(0, 180)
+      .join("") || "download";
   const asciiCandidate = unicodeName
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")

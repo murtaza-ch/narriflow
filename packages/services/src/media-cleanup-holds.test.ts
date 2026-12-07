@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { ExecutionArtifact, MediaCleanupObligation } from "@prisma/client";
 import { executionInputRetainUntil } from "./execution-input-retention";
 import { selectionExecutionObjectRetainUntil } from "./execution-object-cleanup";
-import { holdRevisitAt, mediaCleanupObjectRetainUntil } from "./media-cleanup-holds";
+import { ASSET_LIBRARY_DELETE_GRACE_MS, holdRevisitAt, mediaCleanupObjectRetainUntil } from "./media-cleanup-holds";
 import { PROJECT_HELD_REVISIT_MS } from "./media-cleanup-contract";
 import { publicationObjectIsHeld } from "./publication-cleanup";
 
@@ -28,10 +28,11 @@ function intent(over: Partial<MediaCleanupObligation> = {}) {
 }
 
 /** A committed artifact whose grant and operation drains have passed. */
-function assignedTx(subjectKind: string, extra: Record<string, unknown> = {}, project: ProjectRow | null = live) {
-  const artifact = { id: "artifact-1", storageKey: KEY, role: "other", attemptToken: "token", committedAt: past, grantExpiresAt: past, attempt: { operationDeadlineAt: past } } as unknown as ExecutionArtifact;
+function assignedTx(subjectKind: string, extra: Record<string, unknown> = {}, project: ProjectRow | null = live, role = "other") {
+  const artifact = { id: "artifact-1", storageKey: KEY, role, attemptToken: "token", committedAt: past, grantExpiresAt: past, attempt: { operationDeadlineAt: past } } as unknown as ExecutionArtifact;
   return {
     visualAsset: { findUnique: async () => null },
+    audioAsset: { findUnique: async () => null },
     brandFont: { findUnique: async () => null },
     executionArtifact: { findUnique: async () => artifact },
     executionAttempt: { findUniqueOrThrow: async () => ({ dispatch: { subjectKind, subjectId: OTHER_ID } }) },
@@ -62,7 +63,7 @@ describe("hold kinds", () => {
   });
 
   test("validation, probe and library holds keep the one-day check", async () => {
-    const validation = assignedTx("native_validation", { nativeValidationJob: { findUnique: async () => ({ workspaceId: OTHER_ID }) }, workspace: { findUnique: async () => ({ status: "active" }) } });
+    const validation = assignedTx("native_validation", { nativeValidationJob: { findUnique: async () => ({ workspaceId: OTHER_ID }) }, workspace: { findUnique: async () => ({ status: "active" }) } }, live, "probe");
     expect(await mediaCleanupObjectRetainUntil(validation, intent(), now)).toEqual(new Date(now.getTime() + DAY));
     const library = assignedTx("ingest_job", { visualAsset: { findUnique: async () => ({ deletedAt: null }) } });
     expect(await mediaCleanupObjectRetainUntil(library, intent(), now)).toEqual(new Date(now.getTime() + DAY));
@@ -70,13 +71,13 @@ describe("hold kinds", () => {
 
   test("an unfinished generation job keeps the one-day check; a Clip's file parks for 30 days", async () => {
     const generating = {
-      visualAsset: { findUnique: async () => null }, brandFont: { findUnique: async () => null }, executionArtifact: { findUnique: async () => null },
+      visualAsset: { findUnique: async () => null }, audioAsset: { findUnique: async () => null }, brandFont: { findUnique: async () => null }, executionArtifact: { findUnique: async () => null },
       executionAttempt: { findFirst: async () => ({ dispatch: { subjectId: OTHER_ID } }) },
       generatedMediaJob: { findUnique: async () => ({ usageStatus: "reserved", outcomeUnknown: false, status: "completed" }) },
     } as never;
     expect(await mediaCleanupObjectRetainUntil(generating, intent({ cleanupClass: "generated_asset", objectKey: "private/gen.png" }), now)).toEqual(new Date(now.getTime() + DAY));
     const clipFile = {
-      visualAsset: { findUnique: async () => null }, brandFont: { findUnique: async () => null }, executionArtifact: { findUnique: async () => null },
+      visualAsset: { findUnique: async () => null }, audioAsset: { findUnique: async () => null }, brandFont: { findUnique: async () => null }, executionArtifact: { findUnique: async () => null },
       project: projectTable(live), clip: { findUnique: async () => ({ previewStorageKey: KEY }) },
     } as never;
     expect(await mediaCleanupObjectRetainUntil(clipFile, intent({ cleanupClass: "preview_proxy", projectId: PROJECT, clipId: OTHER_ID }), now)).toEqual(new Date(now.getTime() + 30 * DAY));
@@ -130,5 +131,168 @@ describe("publication holds", () => {
     expect(await publicationObjectIsHeld(database(live), key)).toBe(true);
     expect(await publicationObjectIsHeld(database(expiredNotPurging), key)).toBe(true);
     expect(await publicationObjectIsHeld(database(purging), key)).toBe(false);
+  });
+});
+
+describe("Asset Library object lifetime", () => {
+  const HOUR = 3_600_000;
+  const LIVE_KEY = "workspaces/w1/library/live.png";
+  const DELETED_KEY = "workspaces/w1/library/deleted.png";
+  const THUMB_KEY = "workspaces/w1/library/thumb.webp";
+  const AUDIO_KEY = "workspaces/w1/library/song.mp3";
+  const FONT_KEY = "workspaces/w1/library/font.woff2";
+  const BINARY_KEY = "execution/1/validation/binary.png";
+  const PROBE_KEY = "execution/1/validation/probe.json";
+  const UPLOAD_INPUT_KEY = "workspaces/w1/uploads/input.png";
+  const WORKSPACE = "99999999-9999-4999-8999-999999999999";
+
+  type Row = { deletedAt: Date | null; userId?: string | null; workspaceId?: string | null };
+  interface Store {
+    visual?: Record<string, Row>;
+    visualThumb?: Record<string, Row>;
+    audio?: Record<string, Row>;
+    font?: Record<string, { userId?: string | null; workspaceId?: string | null }>;
+    closed?: boolean;
+    /** Committed artifacts by key: role, and the subject kind of the job that assigned it. */
+    artifacts?: Record<string, { role: string; subjectKind: string }>;
+  }
+  const at = (ms: number) => new Date(now.getTime() + ms);
+  const deletedAgo = (ms: number): Row => ({ deletedAt: at(-ms), workspaceId: WORKSPACE });
+  const liveRow: Row = { deletedAt: null, workspaceId: WORKSPACE };
+
+  /** A store that answers by key, so a hold that asks the wrong table or column gets nothing. */
+  function store(over: Store) {
+    const lookup = <T>(table: Record<string, T> | undefined) => async ({ where }: { where: Record<string, string> }) => table?.[Object.values(where)[0]!] ?? null;
+    return {
+      visualAsset: { findUnique: async (args: { where: Record<string, string> }) => ("storageKey" in args.where ? lookup(over.visual) : lookup(over.visualThumb))(args) },
+      audioAsset: { findUnique: lookup(over.audio) },
+      brandFont: { findUnique: lookup(over.font) },
+      workspace: { findFirst: async () => (over.closed ? { id: WORKSPACE } : null), findUnique: async () => ({ status: over.closed ? "closed" : "active" }) },
+      executionArtifact: { findUnique: async ({ where }: { where: { storageKey: string } }) => {
+        const artifact = over.artifacts?.[where.storageKey];
+        return artifact ? { id: `artifact-${where.storageKey}`, storageKey: where.storageKey, role: artifact.role, attemptToken: artifact.subjectKind, committedAt: past, grantExpiresAt: past, attempt: { operationDeadlineAt: past } } : null;
+      } },
+      executionAttempt: { findUniqueOrThrow: async ({ where }: { where: { attemptToken: string } }) => ({ dispatch: { subjectKind: where.attemptToken, subjectId: OTHER_ID } }) },
+      nativeValidationJob: { findUnique: async () => ({ workspaceId: WORKSPACE }) },
+      project: projectTable(live),
+    } as never;
+  }
+  const retainUntil = (tx: never, objectKey: string, over: Partial<MediaCleanupObligation> = {}, when = now) =>
+    mediaCleanupObjectRetainUntil(tx, intent({ objectKey, cleanupClass: "owner_object", ...over }), when);
+  const assigned = { cleanupClass: "assigned_artifact" } as const;
+
+  test("the grace is 24 hours", () => {
+    expect(ASSET_LIBRARY_DELETE_GRACE_MS).toBe(24 * HOUR);
+  });
+
+  test("a live visual, its thumbnail and a live user audio file hold with the daily check and no deadline", async () => {
+    const tx = store({ visual: { [LIVE_KEY]: liveRow }, visualThumb: { [THUMB_KEY]: liveRow }, audio: { [AUDIO_KEY]: { ...liveRow, userId: OTHER_ID } } });
+    for (const key of [LIVE_KEY, THUMB_KEY, AUDIO_KEY]) {
+      expect(await retainUntil(tx, key)).toEqual(at(DAY));
+      expect(await retainUntil(tx, key, {}, at(400 * DAY))).toEqual(at(401 * DAY));
+    }
+  });
+
+  test("a soft-deleted visual, thumbnail or user audio file holds until deletedAt + 24 h, then not", async () => {
+    const row = deletedAgo(HOUR);
+    const tx = store({ visual: { [DELETED_KEY]: row }, visualThumb: { [THUMB_KEY]: row }, audio: { [AUDIO_KEY]: { ...row, userId: OTHER_ID } } });
+    for (const key of [DELETED_KEY, THUMB_KEY, AUDIO_KEY]) {
+      expect(await retainUntil(tx, key)).toEqual(at(23 * HOUR));
+      expect(await retainUntil(tx, key, {}, at(23 * HOUR))).toBeNull();
+      expect(await retainUntil(tx, key, {}, at(23 * HOUR + 1000))).toBeNull();
+    }
+  });
+
+  test("curated audio belongs to the catalog and is never held here", async () => {
+    expect(await retainUntil(store({ audio: { [AUDIO_KEY]: { deletedAt: null, userId: null, workspaceId: null } } }), AUDIO_KEY)).toBeNull();
+  });
+
+  test("a font row holds whether or not it is deleted", async () => {
+    expect(await retainUntil(store({ font: { [FONT_KEY]: { workspaceId: WORKSPACE } } }), FONT_KEY)).toEqual(at(DAY));
+  });
+
+  test("the longest hold wins when more than one row names a key", async () => {
+    const older = deletedAgo(20 * HOUR);
+    const newer = deletedAgo(HOUR);
+    expect(await retainUntil(store({ visual: { [LIVE_KEY]: older }, audio: { [LIVE_KEY]: { ...newer, userId: OTHER_ID } } }), LIVE_KEY)).toEqual(at(23 * HOUR));
+    expect(await retainUntil(store({ visual: { [LIVE_KEY]: newer }, visualThumb: { [LIVE_KEY]: liveRow } }), LIVE_KEY)).toEqual(at(DAY));
+    expect(await retainUntil(store({ visual: { [LIVE_KEY]: liveRow }, font: { [LIVE_KEY]: { workspaceId: WORKSPACE } }, audio: { [LIVE_KEY]: { ...older, userId: OTHER_ID } } }), LIVE_KEY)).toEqual(at(DAY));
+  });
+
+  test("a closed Workspace's rows hold nothing, in every branch, live or deleted", async () => {
+    const tx = store({
+      closed: true,
+      visual: { [LIVE_KEY]: liveRow, [DELETED_KEY]: deletedAgo(HOUR) }, visualThumb: { [THUMB_KEY]: liveRow },
+      audio: { [AUDIO_KEY]: { ...liveRow, userId: OTHER_ID } }, font: { [FONT_KEY]: { workspaceId: WORKSPACE } },
+    });
+    for (const key of [LIVE_KEY, DELETED_KEY, THUMB_KEY, AUDIO_KEY, FONT_KEY]) expect(await retainUntil(tx, key)).toBeNull();
+  });
+
+  test("a user-owned row with no Workspace id follows that user's personal Workspace", async () => {
+    const asked: unknown[] = [];
+    const tx = store({ visual: { [LIVE_KEY]: { deletedAt: null, userId: OTHER_ID, workspaceId: null } }, closed: true }) as unknown as { workspace: { findFirst: (args: unknown) => Promise<unknown> } };
+    const original = tx.workspace.findFirst;
+    tx.workspace.findFirst = async (args) => { asked.push(args); return original(args); };
+    expect(await retainUntil(tx as never, LIVE_KEY)).toBeNull();
+    expect(asked[0]).toMatchObject({ where: { personalOwnerUserId: OTHER_ID, status: "closed" } });
+  });
+
+  test("an old assignment obligation and a fresh delete obligation are both retained for 24 h, then both released", async () => {
+    const tx = store({ visual: { [BINARY_KEY]: deletedAgo(HOUR) }, artifacts: { [BINARY_KEY]: { role: "validated_asset", subjectKind: "native_validation" } } });
+    const obligations = [{ cleanupClass: "assigned_artifact", origin: "assigned_execution_artifact" }, { cleanupClass: "owner_object", origin: "asset_library_delete" }] as const;
+    for (const obligation of obligations) {
+      expect(await retainUntil(tx, BINARY_KEY, obligation)).toEqual(at(23 * HOUR));
+      expect(await retainUntil(tx, BINARY_KEY, obligation, at(24 * HOUR - HOUR + 1000))).toBeNull();
+    }
+  });
+
+  test("a file deleted and uploaded again within the grace has two keys that do not affect each other", async () => {
+    const tx = store({ visual: { [DELETED_KEY]: deletedAgo(HOUR), [LIVE_KEY]: liveRow } });
+    expect(await retainUntil(tx, DELETED_KEY)).toEqual(at(23 * HOUR));
+    expect(await retainUntil(tx, LIVE_KEY)).toEqual(at(DAY));
+    expect(await retainUntil(tx, DELETED_KEY, {}, at(23 * HOUR + 1000))).toBeNull();
+    expect(await retainUntil(tx, LIVE_KEY, {}, at(23 * HOUR + 1000))).toEqual(at(23 * HOUR + 1000 + DAY));
+  });
+
+  test("a promoted generated row holds its object as a live library file, and the upload job's unused binary is released", async () => {
+    const tx = store({ visual: { [LIVE_KEY]: liveRow }, artifacts: { [LIVE_KEY]: { role: "validated_asset", subjectKind: "generated_media" }, [BINARY_KEY]: { role: "validated_asset", subjectKind: "native_validation" } } });
+    expect(await retainUntil(tx, LIVE_KEY, assigned)).toEqual(at(DAY));
+    expect(await retainUntil(tx, BINARY_KEY, assigned)).toBeNull();
+  });
+
+  test("a thumbnail key follows the 24 h rule after its row is deleted", async () => {
+    const live = store({ visualThumb: { [THUMB_KEY]: liveRow }, artifacts: { [THUMB_KEY]: { role: "thumbnail", subjectKind: "native_validation" } } });
+    expect(await retainUntil(live, THUMB_KEY, assigned)).toEqual(at(DAY));
+    const deleted = store({ visualThumb: { [THUMB_KEY]: deletedAgo(HOUR) }, artifacts: { [THUMB_KEY]: { role: "thumbnail", subjectKind: "native_validation" } } });
+    expect(await retainUntil(deleted, THUMB_KEY, assigned)).toEqual(at(23 * HOUR));
+    expect(await retainUntil(deleted, THUMB_KEY, assigned, at(23 * HOUR + 1000))).toBeNull();
+  });
+
+  test("a validation job holds its probe while the job exists and nothing else", async () => {
+    const tx = store({ artifacts: { [PROBE_KEY]: { role: "probe", subjectKind: "native_validation" }, [BINARY_KEY]: { role: "validated_asset", subjectKind: "native_validation" }, [THUMB_KEY]: { role: "thumbnail", subjectKind: "native_validation" }, [FONT_KEY]: { role: "validated_font", subjectKind: "native_validation" } } });
+    expect(await retainUntil(tx, PROBE_KEY, assigned)).toEqual(at(DAY));
+    for (const key of [BINARY_KEY, THUMB_KEY, FONT_KEY]) expect(await retainUntil(tx, key, assigned)).toBeNull();
+    expect(await retainUntil(store({ closed: true, artifacts: { [PROBE_KEY]: { role: "probe", subjectKind: "native_validation" } } }), PROBE_KEY, assigned)).toBeNull();
+  });
+
+  test("a job that failed with a committed binary releases it once due, not after 30 days", async () => {
+    const tx = store({ artifacts: { [BINARY_KEY]: { role: "validated_asset", subjectKind: "native_validation" } } });
+    expect(await retainUntil(tx, BINARY_KEY, assigned)).toBeNull();
+  });
+
+  test("a job that resolved to an existing live file releases its own outputs and the existing file keeps its keys", async () => {
+    const tx = store({
+      visual: { [LIVE_KEY]: liveRow }, visualThumb: { [`${LIVE_KEY}.thumb`]: liveRow },
+      artifacts: { [BINARY_KEY]: { role: "validated_asset", subjectKind: "native_validation" }, [THUMB_KEY]: { role: "thumbnail", subjectKind: "native_validation" } },
+    });
+    expect(await retainUntil(tx, BINARY_KEY, assigned)).toBeNull();
+    expect(await retainUntil(tx, THUMB_KEY, assigned)).toBeNull();
+    expect(await retainUntil(tx, LIVE_KEY, assigned)).toEqual(at(DAY));
+    expect(await retainUntil(tx, `${LIVE_KEY}.thumb`, assigned)).toEqual(at(DAY));
+  });
+
+  test("an upload input obligation is released at its notBefore while the validation job row still exists", async () => {
+    const tx = store({});
+    expect(await retainUntil(tx, UPLOAD_INPUT_KEY, { origin: "asset_upload_input", cleanupClass: "upload_source" })).toBeNull();
   });
 });

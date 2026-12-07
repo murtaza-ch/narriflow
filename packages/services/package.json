@@ -551,6 +551,22 @@
       "types": "./src/native-validation.ts",
       "default": "./src/native-validation.ts"
     },
+    "./asset-library-storage": {
+      "types": "./src/asset-library-storage.ts",
+      "default": "./src/asset-library-storage.ts"
+    },
+    "./asset-upload.service": {
+      "types": "./src/asset-upload.service.ts",
+      "default": "./src/asset-upload.service.ts"
+    },
+    "./asset-library.service": {
+      "types": "./src/asset-library.service.ts",
+      "default": "./src/asset-library.service.ts"
+    },
+    "./visual-asset-publication": {
+      "types": "./src/visual-asset-publication.ts",
+      "default": "./src/visual-asset-publication.ts"
+    },
     "./native-validation-runtime": {
       "types": "./src/native-validation-runtime.ts",
       "default": "./src/native-validation-runtime.ts"

@@ -721,3 +721,7 @@ export * from "./autopilot-maintenance";
 export * from "./zoom-execution";
 export * from "./zoom-execution-runtime";
 export * from "./zoom-rule-wakes";
+export { acquireLibraryStorageLock, libraryStorageUsage, type LibraryStorageUsage } from "./asset-library-storage";
+export { AssetUploadService, AssetUploadError, prismaAssetUploadStore, type AssetUploadFailureCode, type AssetUploadStore, type AssetUploadStorage, type AssetUploadValidation } from "./asset-upload.service";
+export { publishVisualAssetRow, type VisualAssetFacts, type VisualAssetOwner, type VisualAssetProvenance, type VisualAssetPublication } from "./visual-asset-publication";
+export { AssetLibraryService, AssetLibraryReadError, prismaAssetLibraryStore, r2AssetLibraryStorage, type AssetLibraryReadFailureCode, type AssetLibraryStore, type AssetLibraryStorage } from "./asset-library.service";

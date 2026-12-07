@@ -29,15 +29,45 @@ const byProject = (held: boolean): HoldKind | null => held ? "project" : null;
 async function workspaceClosed(tx: Tx, id: string) {
   return (await tx.workspace.findUnique({ where: { id }, select: { status: true } }))?.status === "closed";
 }
-/** A live VisualAsset or any BrandFont row holds its key, unless the row's owner Workspace is closed. The owner is
- * the row's `workspaceId`, or for a user-owned row that user's personal Workspace (`brandRowOwnerWorkspaceWhere`),
- * so a closed personal Workspace releases its owner's library the same way a team does. */
-async function libraryRowHolds(tx: Tx, key: string) {
-  const asset = await tx.visualAsset.findUnique({ where: { storageKey: key }, select: { deletedAt: true, userId: true, workspaceId: true } });
-  const row = asset?.deletedAt === null ? asset : await tx.brandFont.findUnique({ where: { storageKey: key }, select: { userId: true, workspaceId: true } });
-  if (!row) return false;
+/** How long a deleted library file keeps its object and thumbnail, so an open Studio tab, an export in flight and a
+ * mistaken delete all have time to finish. A library row never changes its keys, so the row's own `deletedAt` is the
+ * only record the deadline needs; the cleanup obligation has no stored deadline. */
+export const ASSET_LIBRARY_DELETE_GRACE_MS = 24 * 60 * 60_000;
+/** "held" has no end (a live row); a Date is the instant a deleted row stops holding; null holds nothing. */
+type LibraryHold = "held" | Date | null;
+const ownerRef = { userId: true, workspaceId: true } as const;
+/** A closed Workspace's rows hold nothing. The owner is the row's `workspaceId`, or for a user-owned row that user's
+ * personal Workspace (`brandRowOwnerWorkspaceWhere`), so a closed personal Workspace releases its owner's library the
+ * same way a team does. */
+async function ownerOpen(tx: Tx, row: { userId?: string | null; workspaceId?: string | null }) {
   const owner = brandRowOwnerWorkspaceWhere({ userId: row.userId ?? null, workspaceId: row.workspaceId ?? null });
   return !owner || !(await tx.workspace.findFirst({ where: { ...owner, status: "closed" }, select: { id: true } }));
+}
+const afterGrace = (deletedAt: Date | null): "held" | Date => deletedAt ? new Date(deletedAt.getTime() + ASSET_LIBRARY_DELETE_GRACE_MS) : "held";
+/** The rows that name `key`: a visual file or its thumbnail, a user audio file, a font. Each column is unique, so at
+ * most four rows match; the longest hold wins. A live row holds with no deadline, a deleted visual or user audio row
+ * until its deadline, and any font row holds (fonts revive in place). */
+async function libraryRowHolds(tx: Tx, key: string, now: Date): Promise<LibraryHold> {
+  const visualSelect = { deletedAt: true, ...ownerRef } as const;
+  const candidates: Array<{ hold: "held" | Date; userId?: string | null; workspaceId?: string | null }> = [];
+  for (const asset of [await tx.visualAsset.findUnique({ where: { storageKey: key }, select: visualSelect }), await tx.visualAsset.findUnique({ where: { thumbnailStorageKey: key }, select: visualSelect })]) {
+    if (asset) candidates.push({ ...asset, hold: afterGrace(asset.deletedAt) });
+  }
+  const audio = await tx.audioAsset.findUnique({ where: { storageKey: key }, select: { deletedAt: true, ...ownerRef } });
+  // Curated rows (no user) belong to the catalog, which has its own bucket and is never cleaned here.
+  if (audio?.userId) candidates.push({ ...audio, hold: afterGrace(audio.deletedAt) });
+  const font = await tx.brandFont.findUnique({ where: { storageKey: key }, select: ownerRef });
+  if (font) candidates.push({ ...font, hold: "held" });
+  let longest: LibraryHold = null;
+  const openOwners = new Map<string, boolean>();
+  for (const { hold, ...owner } of candidates) {
+    if (hold !== "held" && hold <= now) continue;
+    if (longest === "held" || (longest && hold !== "held" && hold <= longest)) continue;
+    const owned = `${owner.userId ?? ""}/${owner.workspaceId ?? ""}`;
+    if (!openOwners.has(owned)) openOwners.set(owned, await ownerOpen(tx, owner));
+    if (openOwners.get(owned)) longest = hold;
+  }
+  return longest;
 }
 const byOther = (held: boolean): HoldKind | null => held ? "other" : null;
 async function assignedReferenceHeld(tx: Tx, artifact: ExecutionArtifact, now: Date): Promise<HoldKind | null> {
@@ -78,8 +108,11 @@ async function assignedReferenceHeld(tx: Tx, artifact: ExecutionArtifact, now: D
       const job = await tx.thumbnailFrameOperation.findUnique({ where: { id }, select: { projectId: true } });
       return byProject(Boolean(job && await projectHeld(tx, job.projectId)));
     }
-    // The job or probe row holds its outputs while it exists, except in a closed Workspace (one status read each).
+    // The job holds only its probe, while it exists and its Workspace is open. A binary or thumbnail is held by the
+    // library row that names it (`libraryRowHolds`) and by nothing else: an output no row names is released once its
+    // assignment obligation is due, whether the job failed, resolved to an existing file, or lost the publication.
     case "native_validation": {
+      if (artifact.role !== "probe") return null;
       const job = await tx.nativeValidationJob.findUnique({ where: { id }, select: { workspaceId: true } });
       return byOther(Boolean(job && !await workspaceClosed(tx, job.workspaceId)));
     }
@@ -102,7 +135,6 @@ async function retiredReferenceHeld(tx: Tx, intent: Readonly<MediaCleanupObligat
   const key = intent.objectKey;
   if(intent.projectId){const project=await tx.project.findUnique({where:{id:intent.projectId},select:{purgeStartedAt:true}});if(project?.purgeStartedAt)return null;}
   if (intent.cleanupClass === "generated_asset" || intent.cleanupClass === "thumbnail_asset") {
-    if (await libraryRowHolds(tx, key)) return "other";
     // An unfinished generation job, not a Project, holds this object. Nothing wakes it.
     if (intent.cleanupClass === "generated_asset" && await generatedMediaObjectIsHeld(tx, key)) return "other";
   }
@@ -123,12 +155,12 @@ async function retiredReferenceHeld(tx: Tx, intent: Readonly<MediaCleanupObligat
  * Project-backed committed evidence is retained through its Project lifetime.
  * Private validation/probe evidence remains held until its owning row is purged. */
 export const mediaCleanupObjectRetainUntil: MediaCleanupHold = async (tx, intent, now) => {
-  if (await libraryRowHolds(tx, intent.objectKey)) return holdRevisitAt("other", now);
+  const library = await libraryRowHolds(tx, intent.objectKey, now);
+  if (library) return library === "held" ? holdRevisitAt("other", now) : library;
   const artifact = await tx.executionArtifact.findUnique({ where: { storageKey: intent.objectKey }, include: { attempt: { select: { operationDeadlineAt: true } } } });
   if (artifact) {
     const until = new Date(Math.max(artifact.grantExpiresAt.getTime(), artifact.attempt.operationDeadlineAt.getTime()) + 120_000);
     if (until > now) return until;
-    if (await libraryRowHolds(tx, intent.objectKey)) return holdRevisitAt("other", now);
     const assigned = artifact.committedAt ? await assignedReferenceHeld(tx, artifact, now) : null;
     if (assigned) return holdRevisitAt(assigned, now);
   } else if (intent.cleanupClass === "assigned_artifact") {

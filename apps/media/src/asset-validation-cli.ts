@@ -14,7 +14,7 @@ async function main() {
 }
 if (import.meta.main) main().catch((error: unknown) => {
   const errorCode = error instanceof WorkflowFailure || error instanceof BrandFontIntegrityError ? error.code
-    : error instanceof Error && /^(?:brand_font|visual_asset|asset_validation)_[a-z_]{1,80}$/.test(error.message) ? error.message : "asset_validation_invalid";
+    : error instanceof Error && /^(?:brand_font|visual_asset|audio_asset|asset_validation)_[a-z_]{1,80}$/.test(error.message) ? error.message : "asset_validation_invalid";
   console.error(JSON.stringify({ level: "error", message: "asset_validation_failed", errorCode,
     retryable: error instanceof WorkflowFailure && error.disposition === "retryable" }));
   process.exitCode = 1;

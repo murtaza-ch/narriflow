@@ -52,7 +52,8 @@ const contentTypes: Readonly<Record<string, readonly string[]>> = {
   render_variant: ["video/mp4"], render_outcome: ["application/json"], clip_preview: ["video/mp4"], preview_peaks: ["application/json"], layout_evidence: ["application/json"], probe: ["application/json", "audio/wav"],
   thumbnail: ["image/png", "image/jpeg", "image/webp"], export_bundle: ["application/zip"], dub_mix: ["audio/wav", "audio/mpeg", "audio/mp4"], selection_window: ["application/json"],
   validated_font: ["font/ttf", "font/otf", "font/woff2", "application/font-sfnt", "application/x-font-ttf", "application/x-font-opentype", "application/octet-stream"],
-  validated_asset: ["image/png", "image/jpeg", "image/webp", "video/mp4", "video/quicktime", "video/webm", "video/x-matroska"],
+  validated_asset: ["image/png", "image/jpeg", "image/webp", "image/gif", "video/mp4", "video/quicktime", "video/webm", "video/x-matroska",
+    "audio/mpeg", "audio/wav", "audio/x-wav", "audio/mp4", "audio/x-m4a"],
   outbound_receipt: ["application/json"], publication_checkpoint: ["application/octet-stream"],
 };
 const invalid = (): never => { throw new ExecutorControlError("artifact_invalid"); };

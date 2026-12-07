@@ -19,6 +19,7 @@
     "@narriflow/validators": "workspace:*",
     "archiver": "7.0.1",
     "fontkit": "2.0.4",
+    "saxes": "6.0.0",
     "sharp": "0.35.5",
     "zod": "^4.6.7",
     "ws": "8.21.3"
@@ -27,6 +28,8 @@
     "@types/archiver": "6.0.3",
     "@types/node": "26.2.0",
     "@types/fontkit": "2.0.8",
+    "@types/omggif": "1.0.5",
+    "omggif": "1.0.10",
     "standardwebhooks": "1.1.1",
     "@types/ws": "8.18.1"
   }

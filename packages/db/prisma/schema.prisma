@@ -350,6 +350,13 @@ enum AudioAssetLicense {
   cc_by_4
 }
 
+enum AssetUploadKind {
+  font
+  image
+  video
+  audio
+}
+
 enum VisualAssetKind {
   image
   video
@@ -1171,6 +1178,7 @@ model Workspace {
   processingUsage            ProcessingUsageReservation[]
   brandFonts                 BrandFont[]
   audioAssets                AudioAsset[]
+  assetUploads               AssetUpload[]
   audioAssetFavorites        AudioAssetFavorite[]
   clipExports                ClipExport[]
   campaignOperations         CampaignOperation[]
@@ -2447,6 +2455,9 @@ model VisualAsset {
   title           String
   kind            VisualAssetKind
   storageKey      String                @unique
+  /// The validation executor's WebP tile picture. Written with the row (or once, on promotion, when null) and
+  /// never replaced: a library row keeps its keys for life.
+  thumbnailStorageKey String?           @unique
   contentType     String
   sizeBytes       BigInt
   width           Int
@@ -2466,10 +2477,14 @@ model VisualAsset {
   generatedMediaJobs       GeneratedMediaJob[]
   thumbnailFrameOperations ThumbnailFrameOperation[]
 
-  @@unique([workspaceId, fingerprint])
-  @@unique([userId, fingerprint])
+  // One live row per owner and fingerprint: raw partial unique indexes (not expressible in Prisma schema — see the
+  // 20261207020000_asset_library migration) "VisualAsset_workspace_fingerprint_live_key" and
+  // "VisualAsset_user_fingerprint_live_key", both WHERE "deletedAt" IS NULL. A deleted row is never revived, so
+  // the same bytes uploaded again make a new row.
   @@index([workspaceId, deletedAt, createdAt])
   @@index([userId, deletedAt, createdAt])
+  @@index([workspaceId, provenance, deletedAt, createdAt])
+  @@index([userId, provenance, deletedAt, createdAt])
 }
 
 model GeneratedMediaJob {
@@ -2798,6 +2813,34 @@ model BrandProfileAudio {
   @@index([audioId])
 }
 
+/// An Asset Upload: one offered file, from the offer until its validation job ends. The row is the storage
+/// reservation (`reservedBytes`): open until `expiresAt` while it has no job, then until the job is terminal.
+/// `jobId` is set once, in the `complete` transaction, under the Workspace storage lock. No foreign key to the
+/// job: job retention may delete it, and a missing job reserves nothing.
+model AssetUpload {
+  id              String          @id @default(uuid()) @db.Uuid
+  workspaceId     String          @db.Uuid
+  createdByUserId String          @db.Uuid
+  kind            AssetUploadKind
+  /// The original file name, at most 255 characters.
+  filename        String
+  contentType     String
+  declaredBytes   BigInt
+  reservedBytes   BigInt
+  /// SHA-256 hex from the browser.
+  fingerprint     String
+  /// Music or sound effect; audio only.
+  audioKind       AudioAssetKind?
+  storageKey      String          @unique
+  expiresAt       DateTime
+  jobId           String?         @unique @db.Uuid
+  createdAt       DateTime        @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, expiresAt])
+}
+
 /// Music/SFX library (docs/plans/vizard-parity.md "Music/SFX library").
 /// `userId` null = a curated row managed by content operations using
 /// `packages/db/audio-library/manifest.json` as the catalog, synced by
@@ -2825,6 +2868,11 @@ model AudioAsset {
   sourceUrl       String?
   /// Curated ordering: lower comes first.
   sortOrder       Int            @default(1000)
+  /// Stored size, type and SHA-256 of an uploaded file. Null on curated rows only: the raw CHECK
+  /// "AudioAsset_user_metadata_check" requires them on every live user row.
+  sizeBytes       BigInt?
+  fingerprint     String?
+  contentType     String?
   createdAt       DateTime       @default(now())
   deletedAt       DateTime?
 

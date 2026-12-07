@@ -211,6 +211,13 @@ describe("buildAttachmentContentDisposition", () => {
     expect(value).not.toContain("../");
     expect(value).not.toContain("X-Evil:");
   }));
+
+  test("truncates on code points, never splitting a surrogate pair", bindServiceTestEnvironment(() => {
+    const name = `${"A".repeat(179)}😀tail.otf`;
+    const value = buildAttachmentContentDisposition(name);
+    expect(value).toContain(`filename*=UTF-8''${"A".repeat(179)}%F0%9F%98%80`);
+    expect(value).not.toContain("tail");
+  }));
 });
 
 describe("sanitizeObjectMetadata", () => {

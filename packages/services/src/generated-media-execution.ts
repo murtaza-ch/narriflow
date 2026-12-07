@@ -55,6 +55,7 @@ import type {
 import type { ExecutorArtifactHead } from "./executor-control";
 import { requirePlanFeature } from "./plan-features";
 import { accessibleProjectWhere } from "./project-access";
+import { publishVisualAssetRow } from "./visual-asset-publication";
 
 type Tx = Prisma.TransactionClient;
 const terminal = ["completed", "failed", "rejected", "cancelled"];
@@ -1141,30 +1142,21 @@ export class GeneratedMediaExecution
 			owner = scope.isPersonalWorkspace
 				? { userId: scope.workspaceOwnerUserId, workspaceId: null }
 				: { userId: null, workspaceId: scope.workspaceId };
-		const existing = await tx.visualAsset.findFirst({
-				where: { ...owner, fingerprint: image.sha256 },
-			}),
-			data = {
-				...owner,
-				createdByUserId: row.createdByUserId,
-				title: row.title,
-				kind: "image" as const,
-				storageKey: pending.binary.storageKey,
-				contentType: "image/png",
-				sizeBytes: BigInt(image.byteLength),
-				width: image.width,
-				height: image.height,
-				durationSec: null,
-				fingerprint: image.sha256,
-				provenance: "generated" as const,
-				deletedAt: null,
-			};
-		const asset = existing
-			? await tx.visualAsset.update({
-					where: { id: existing.id },
-					data: existing.deletedAt ? data : {},
-				})
-			: await tx.visualAsset.create({ data });
+		// Under the owner lock `ownerLocks` took in `lockExecution`: reuse a live row or create one, never revive.
+		const asset = await publishVisualAssetRow(tx, owner, {
+			createdByUserId: row.createdByUserId,
+			title: row.title,
+			kind: "image",
+			storageKey: pending.binary.storageKey,
+			thumbnailStorageKey: null,
+			contentType: "image/png",
+			sizeBytes: BigInt(image.byteLength),
+			width: image.width,
+			height: image.height,
+			durationSec: null,
+			fingerprint: image.sha256,
+			provenance: "generated",
+		});
 		const current = await tx.generatedMediaJob.findUniqueOrThrow({
 			where: { id: row.id },
 		});

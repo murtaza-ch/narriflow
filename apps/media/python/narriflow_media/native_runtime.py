@@ -185,40 +185,62 @@ async def download_assigned_source(session: ExecutorSession, package: WorkPackag
     raise NativeOperationFailure('native_source_unavailable',True)
 
 
-def _outputs(package: WorkPackage, roles: set[str]):
+def _outputs(package: WorkPackage, roles: set[str], optional: frozenset[str]=frozenset()):
     result={}
     for output in package.outputs:
-        if output['role'] in result or output['role'] not in roles or output['bindingHash']!=package.input_hash:
+        if output['role'] in result or output['role'] not in roles|optional or output['bindingHash']!=package.input_hash:
             raise NativeOperationFailure('native_assignment_invalid')
         result[output['role']]=output
-    if set(result)!=roles:
+    if not roles<=set(result):
         raise NativeOperationFailure('native_assignment_invalid')
     return result
 
 
+STILL_TYPES={'image/png','image/jpeg','image/webp'}
+VIDEO_TYPES={'video/mp4','video/quicktime'}
+AUDIO_TYPES={'audio/mpeg','audio/wav','audio/x-wav','audio/mp4','audio/x-m4a'}
+THUMBNAIL_MAX_BYTES=262144
+THUMBNAIL_MAX_SIDE=480
+
+
 def _asset_command(command):
-    if (not isinstance(command,dict) or command.get('kind') not in {'font','visual','thumbnail'} or
+    if (not isinstance(command,dict) or command.get('kind') not in {'font','visual','audio','thumbnail'} or
             set(command)!={'kind','expected'}|({'sourceTimeMs'} if command['kind']=='thumbnail' else set())):
         raise NativeOperationFailure('native_command_invalid')
-    expected=command['expected']
-    if (not isinstance(expected,dict) or set(expected)!={'contentType','byteLength','sha256'} or
+    expected=command['expected'];kind=command['kind']
+    # Visual and audio jobs name every type their stored file may have
+    # (`storedContentTypesFor`); a converted SVG or GIF stores a PNG.
+    stored=kind in {'visual','audio'}
+    if (not isinstance(expected,dict) or set(expected)!={'contentType','byteLength','sha256'}|({'storedContentTypes'} if stored else set()) or
             not isinstance(expected['contentType'],str) or not _digest(expected['sha256'])):
         raise NativeOperationFailure('native_command_invalid')
-    kind=command['kind'];limit=20*1024**2 if kind=='font' else 2*1024**3 if kind=='visual' else MAX_BYTES
+    if stored and (not isinstance(expected['storedContentTypes'],list) or not 1<=len(expected['storedContentTypes'])<=4
+            or any(not isinstance(value,str) for value in expected['storedContentTypes'])
+            or len(set(expected['storedContentTypes']))!=len(expected['storedContentTypes'])):
+        raise NativeOperationFailure('native_command_invalid')
+    limit=20*1024**2 if kind=='font' else 2*1024**3 if kind in {'visual','audio'} else MAX_BYTES
     allowed={'font':{'font/ttf','font/otf','font/woff2','application/font-sfnt'},
-        'visual':{'image/png','image/jpeg','image/webp','video/mp4','video/quicktime'},'thumbnail':{'video/mp4'}}
+        'visual':STILL_TYPES|VIDEO_TYPES|{'image/svg+xml','image/gif'},'audio':AUDIO_TYPES,'thumbnail':{'video/mp4'}}
     if (not _integer(expected['byteLength'],limit) or expected['contentType'] not in allowed[kind]
             or kind=='thumbnail' and not _integer(command['sourceTimeMs'],86400000,0)):
         raise NativeOperationFailure('native_command_invalid')
     return kind,limit
 
 
-def _evidence(value, kind, expected, size, sha):
+def _number(value, minimum, maximum):
+    return type(value) in {int,float} and math.isfinite(value) and minimum<value<=maximum
+
+
+def _evidence(value, kind, expected, size, sha, thumbnail=None):
     common={'kind','sha256','byteLength'}
-    fields={'font':{'format','family','style','weight','face'},'visual':{'contentType','mediaKind','width','height','durationSec'},
+    visual={'contentType','mediaKind','width','height','durationSec','converted'}|({'thumbnail'} if thumbnail else set())
+    if kind=='visual' and isinstance(value,dict) and value.get('contentType')=='image/gif':visual|={'frameCount'}
+    fields={'font':{'format','family','style','weight','face'},'visual':visual,'audio':{'contentType','durationSec'},
         'thumbnail':{'contentType','mediaKind','width','height','durationSec'}}
     valid=isinstance(value,dict) and set(value)==common|fields[kind] and value.get('kind')==kind and value.get('sha256')==sha and value.get('byteLength')==size
     if not valid:raise NativeOperationFailure('native_result_invalid')
+    if kind in {'visual','audio'} and value['contentType'] not in expected['storedContentTypes']:
+        raise NativeOperationFailure('native_result_invalid')
     if kind=='font':
         face=value['face'];formats={'font/ttf':'ttf','application/font-sfnt':'ttf','font/otf':'otf','font/woff2':'woff2'}
         if (value['format']!=formats[expected['contentType']] or not isinstance(value['family'],str) or not 1<=len(value['family'])<=120
@@ -229,14 +251,30 @@ def _evidence(value, kind, expected, size, sha):
                 or not _integer(face['weight'],900,100) or face['style'] not in {'normal','italic'}
                 or any(type(face[name]) not in {int,float} or not math.isfinite(face[name]) or not 0<=face[name]<=10 for name in ['ascent','descent','capHeight'])
                 or face['ascent']+face['descent']<=0):raise NativeOperationFailure('native_result_invalid')
+    elif kind=='audio':
+        if not _number(value['durationSec'],0,86400):raise NativeOperationFailure('native_result_invalid')
     else:
         if (not _integer(value['width'],16384) or not _integer(value['height'],16384) or value['width']*value['height']>40000000
                 or value['mediaKind'] not in {'image','video'}):raise NativeOperationFailure('native_result_invalid')
         duration=value['durationSec'];mime=value['contentType']
-        if (value['mediaKind']=='image' and (duration is not None or mime not in {'image/png','image/jpeg','image/webp'})
-                or value['mediaKind']=='video' and (type(duration) not in {int,float} or not math.isfinite(duration) or not 0<duration<=86400 or mime not in {'video/mp4','video/quicktime'})
-                or mime!=('image/jpeg' if kind=='thumbnail' else expected['contentType'])):raise NativeOperationFailure('native_result_invalid')
-    if kind!='thumbnail' and (sha!=expected['sha256'] or size!=expected['byteLength']):raise NativeOperationFailure('native_result_invalid')
+        animated=kind=='visual' and mime=='image/gif'
+        if (animated and (value['mediaKind']!='image' or not _number(duration,0,60) or duration<0.1 or not _integer(value['frameCount'],1000,2))
+                or not animated and value['mediaKind']=='image' and (duration is not None or mime not in STILL_TYPES)
+                or value['mediaKind']=='video' and (not _number(duration,0,86400) or mime not in VIDEO_TYPES)
+                or kind=='thumbnail' and mime!='image/jpeg'):raise NativeOperationFailure('native_result_invalid')
+        if kind=='visual':
+            # A converted result is a different file of a different type; an
+            # unconverted one is the uploaded bytes exactly.
+            converted=value['converted']
+            if type(converted) is not bool or converted and mime==expected['contentType'] or not converted and mime!=expected['contentType']:
+                raise NativeOperationFailure('native_result_invalid')
+            if thumbnail:
+                tile=value['thumbnail']
+                if (not isinstance(tile,dict) or set(tile)!={'sha256','byteLength','width','height'} or tile['sha256']!=thumbnail[1] or tile['byteLength']!=thumbnail[0]
+                        or not _integer(tile['width'],THUMBNAIL_MAX_SIDE) or not _integer(tile['height'],THUMBNAIL_MAX_SIDE)):
+                    raise NativeOperationFailure('native_result_invalid')
+    if kind!='thumbnail' and not (kind=='visual' and value['converted']) and (sha!=expected['sha256'] or size!=expected['byteLength']):
+        raise NativeOperationFailure('native_result_invalid')
     return value
 
 
@@ -246,20 +284,25 @@ async def run_asset_validation(session: ExecutorSession, package: WorkPackage, w
     package.assert_session(session)
     if package.function_name!='asset_validation':raise NativeOperationFailure('native_command_invalid')
     command=package.command;kind,input_limit=_asset_command(command);directory=_work(work)
-    binary_role={'font':'validated_font','visual':'validated_asset','thumbnail':'thumbnail'}[kind]
-    outputs=_outputs(package,{binary_role,'probe'})
+    binary_role={'font':'validated_font','visual':'validated_asset','audio':'validated_asset','thumbnail':'thumbnail'}[kind]
+    # Every listed role is uploaded; a visual job may list its library tile as `thumbnail`.
+    outputs=_outputs(package,{binary_role,'probe'},frozenset({'thumbnail'}) if kind=='visual' else frozenset())
     if outputs['probe']['contentType']!='application/json' or outputs['probe']['maxBytes']>MAX_PROBE_BYTES:
         raise NativeOperationFailure('native_assignment_invalid')
-    expected_mime='image/jpeg' if kind=='thumbnail' else command['expected']['contentType']
-    if expected_mime not in outputs[binary_role]['contentTypes'] or (kind!='thumbnail' and outputs[binary_role]['maxBytes']<command['expected']['byteLength']):
+    stored_mimes=['image/jpeg'] if kind=='thumbnail' else [command['expected']['contentType']] if kind=='font' else command['expected']['storedContentTypes']
+    if (any(mime not in outputs[binary_role]['contentTypes'] for mime in stored_mimes)
+            or (kind!='thumbnail' and outputs[binary_role]['maxBytes']<command['expected']['byteLength'])):
+        raise NativeOperationFailure('native_assignment_invalid')
+    tile_output=outputs.get('thumbnail') if kind=='visual' else None
+    if tile_output is not None and 'image/webp' not in tile_output['contentTypes']:
         raise NativeOperationFailure('native_assignment_invalid')
     source=next((value for value in package.sources if value['name']=='asset_source'),None)
     if source is None or source['byteLength']!=command['expected']['byteLength'] or source.get('sha256')!=command['expected']['sha256']:
         raise NativeOperationFailure('native_source_invalid')
     source_path=await download_assigned_source(session,package,directory,source_name='asset_source',maximum_bytes=input_limit,curl_executable=curl_executable)
-    output_path=directory/'validated.bin';probe_path=directory/'probe.json'
-    if output_path.exists() or probe_path.exists():raise NativeOperationFailure('native_scratch_invalid')
-    body=_dump({**command,'sourcePath':str(source_path),'outputPath':str(output_path)})
+    output_path=directory/'validated.bin';probe_path=directory/'probe.json';tile_path=directory/'thumbnail.webp'
+    if output_path.exists() or probe_path.exists() or tile_path.exists():raise NativeOperationFailure('native_scratch_invalid')
+    body=_dump({**command,'sourcePath':str(source_path),'outputPath':str(output_path),**({'thumbnailPath':str(tile_path)} if tile_output else {})})
     argv=list(executable) if executable is not None else ['bun',str(Path(__file__).resolve().parents[2]/'src/asset-validation-cli.ts')]
     file_limit=20*1024**2 if kind in {'font','thumbnail'} else 2*1024**3
     result=await _execute(session,argv,body,90,file_limit)
@@ -268,12 +311,15 @@ async def run_asset_validation(session: ExecutorSession, package: WorkPackage, w
         for line in reversed(result.stderr.splitlines()):
             try:
                 details=json.loads(line);candidate=details.get('errorCode')
-                if isinstance(candidate,str) and re.fullmatch(r'(?:brand_font|visual_asset|asset_validation)_[a-z_]{1,80}',candidate):
+                if isinstance(candidate,str) and re.fullmatch(r'(?:brand_font|visual_asset|audio_asset|asset_validation)_[a-z_]{1,80}',candidate):
                     code=candidate;retryable=details.get('retryable') is True;break
             except (ValueError,AttributeError):pass
         raise NativeOperationFailure(code,retryable)
+    # A listed tile must exist and an unlisted one must not.
+    if not output_path.is_file() or tile_path.is_symlink() or tile_path.exists()!=(tile_output is not None):raise NativeOperationFailure('native_result_invalid')
+    tile=await asyncio.to_thread(_file_facts,tile_path,session,min(THUMBNAIL_MAX_BYTES,tile_output['maxBytes'])) if tile_output else None
     size,sha=await asyncio.to_thread(_file_facts,output_path,session,file_limit)
-    evidence=_evidence(_json(result.stdout,MAX_PROBE_BYTES),kind,command['expected'],size,sha)
+    evidence=_evidence(_json(result.stdout,MAX_PROBE_BYTES),kind,command['expected'],size,sha,tile)
     proof=_dump(evidence)
     if len(proof)>min(MAX_PROBE_BYTES,outputs['probe']['maxBytes']):raise NativeOperationFailure('native_result_invalid')
     with probe_path.open('xb') as output:output.write(proof)
@@ -281,6 +327,9 @@ async def run_asset_validation(session: ExecutorSession, package: WorkPackage, w
     content_type=command['expected']['contentType'] if kind=='font' else evidence['contentType']
     artifacts=AssignedArtifacts(session,package)
     await artifacts.upload(outputs[binary_role]['artifactId'],output_path,content_type=content_type,byte_length=size,sha256=sha,transport=transport)
+    if tile is not None:
+        tile_path.chmod(0o400)
+        await artifacts.upload(tile_output['artifactId'],tile_path,content_type='image/webp',byte_length=tile[0],sha256=tile[1],transport=transport)
     await artifacts.upload(outputs['probe']['artifactId'],probe_path,content_type='application/json',byte_length=len(proof),sha256=hashlib.sha256(proof).hexdigest(),transport=transport)
 
 
