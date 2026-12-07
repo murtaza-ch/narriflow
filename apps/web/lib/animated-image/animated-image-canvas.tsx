@@ -24,6 +24,13 @@ export interface AnimatedImageCanvasProps {
 	mediaUs: number;
 	/** The validation thumbnail. */
 	fallbackUrl: string | null;
+	/** How the picture (and the thumbnail) fills the box, as CSS `object-fit`; stretched when absent. */
+	objectFit?: "contain" | "cover";
+	/**
+	 * Where the picture (and the thumbnail) sits in the box, e.g. a cropped overlay's full source,
+	 * larger than the box and offset; fills the box when absent. The failure note stays in the box.
+	 */
+	pictureStyle?: CSSProperties;
 	style?: CSSProperties;
 	className?: string;
 }
@@ -35,7 +42,9 @@ export function AnimatedImageCanvas(props: AnimatedImageCanvasProps) {
 
 type Phase = "loading" | "painted" | "failed";
 
-function AnimatedImageCanvasForAsset({ assetKey, url, mediaUs, fallbackUrl, style, className }: AnimatedImageCanvasProps) {
+const FILL_BOX: CSSProperties = { position: "absolute", inset: 0, width: "100%", height: "100%" };
+
+function AnimatedImageCanvasForAsset({ assetKey, url, mediaUs, fallbackUrl, objectFit, pictureStyle, style, className }: AnimatedImageCanvasProps) {
 	const host = useContext(AnimatedImageHostContext) ?? pageAnimatedImageHost();
 	const [attemptUrl, setAttemptUrl] = useState(url);
 	const [phase, setPhase] = useState<Phase>("loading");
@@ -90,26 +99,20 @@ function AnimatedImageCanvasForAsset({ assetKey, url, mediaUs, fallbackUrl, styl
 		};
 	}, [host, assetKey, attemptUrl]);
 
+	const picture: CSSProperties = { ...(pictureStyle ?? FILL_BOX), display: "block", objectFit };
 	return (
 		<div className={className} style={{ position: "relative", overflow: "hidden", ...style }}>
 			<canvas
 				ref={canvasRef}
 				role="img"
-				style={{
-					position: "absolute",
-					inset: 0,
-					width: "100%",
-					height: "100%",
-					display: "block",
-					visibility: phase === "painted" ? "visible" : "hidden",
-				}}
+				style={{ ...picture, visibility: phase === "painted" ? "visible" : "hidden" }}
 			/>
 			{phase !== "painted" && fallbackUrl ? (
 				<img
 					src={fallbackUrl}
 					alt=""
 					draggable={false}
-					style={{ position: "absolute", inset: 0, width: "100%", height: "100%", display: "block" }}
+					style={picture}
 				/>
 			) : null}
 			{phase === "failed" ? (

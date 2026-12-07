@@ -5,12 +5,12 @@ import { Box, Flex, Stack, Text } from "@chakra-ui/react";
 import { CircleAlert, CloudDownload, Gem, History, RefreshCw, Undo2 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { UpgradePrompt } from "@/app/(app)/_components/upgrade";
-import type { SaveIssue } from "./save-issue";
+import type { MissingMediaLayers, SaveIssue } from "./save-issue";
 
 /** The actions only the session can perform; the top bar supplies the rest. */
 export type SaveIssueSessionActions = Pick<
   SaveIssueActions,
-  "retry" | "loadLastSaved" | "removeBroll" | "resolveConflict"
+  "retry" | "loadLastSaved" | "removeMissingMedia" | "resolveConflict"
 >;
 
 export interface SaveIssueActions {
@@ -19,7 +19,8 @@ export interface SaveIssueActions {
   upgrade: (prompt: UpgradePrompt) => void;
   retry: () => void;
   loadLastSaved: () => void;
-  removeBroll: (placementIds: readonly string[]) => void;
+  /** Removes exactly the named layers in one undo step and saves again. */
+  removeMissingMedia: (layers: MissingMediaLayers) => void;
   resolveConflict: (choice: "cloud" | "device") => void;
   openSignIn: () => void;
   backToProject: () => void;
@@ -89,9 +90,9 @@ export function SaveIssueBody({
       if (undo) others.push({ label: "Undo last change", icon: <Undo2 size={14} />, onClick: undo });
       others.push(loadLastSaved);
       break;
-    case "deleted-broll":
-      reason = "A B-roll image was deleted.";
-      main = { label: "Remove it", onClick: () => actions.removeBroll(issue.placementIds) };
+    case "missing-media":
+      reason = issue.message;
+      main = { label: "Remove missing media", onClick: () => actions.removeMissingMedia(issue.layers) };
       break;
     case "rejected":
       reason = issue.message;

@@ -75,6 +75,14 @@ describe("userErrorMessage", () => {
     );
   });
 
+  test("missing library media names the way out: remove it from the clip", () => {
+    for (const code of ["library_media_missing", "media_overlay_asset_invalid"]) {
+      expect(hasUserErrorMessage(code)).toBe(true);
+      expect(userErrorMessage(code)).toContain("Remove it from the clip");
+      expect(userErrorMessage(code)).not.toContain("_");
+    }
+  });
+
   test("returns friendly copy for the Brand kit lock and font cap", () => {
     expect(userErrorMessage("brand_kit_locked")).toContain("default");
     expect(userErrorMessage("brand_font_cap_reached")).toContain("font limit");

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { isPlaybackSpace, keyBelongsToTarget, spaceBelongsToTarget } from "./studio-shortcut-target";
+import { isPlaybackSpace, keyBelongsToTarget, mediaOverlayKeyAction, spaceBelongsToTarget } from "./studio-shortcut-target";
 
 /** A stand-in element: its tag, input type, role and the ancestors `closest` can match. */
 function element(tagName: string, options: { type?: string; role?: string; ancestors?: string[]; editable?: boolean } = {}) {
@@ -83,4 +83,38 @@ test("modified Space, composition and other keys are not playback", () => {
 
 test("Enter still presses a native button, so keyboard users can activate controls", () => {
   expect(keyBelongsToTarget({ key: "Enter", defaultPrevented: false, target: element("BUTTON") })).toBe(true);
+});
+
+test("a selected Media Overlay: arrows nudge 1% (Shift 5%), Delete and Backspace remove, Escape deselects", () => {
+  const key = (k: string, extra: Partial<{ shiftKey: boolean; ctrlKey: boolean; metaKey: boolean; altKey: boolean }> = {}) => ({
+    key: k,
+    shiftKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    ...extra,
+  });
+  expect(mediaOverlayKeyAction(key("ArrowLeft"))).toEqual({ kind: "nudge", dxPct: -1, dyPct: 0 });
+  expect(mediaOverlayKeyAction(key("ArrowDown", { shiftKey: true }))).toEqual({ kind: "nudge", dxPct: 0, dyPct: 5 });
+  expect(mediaOverlayKeyAction(key("ArrowUp"))).toEqual({ kind: "nudge", dxPct: 0, dyPct: -1 });
+  expect(mediaOverlayKeyAction(key("ArrowRight", { shiftKey: true }))).toEqual({ kind: "nudge", dxPct: 5, dyPct: 0 });
+  expect(mediaOverlayKeyAction(key("Delete"))).toEqual({ kind: "remove" });
+  expect(mediaOverlayKeyAction(key("Backspace"))).toEqual({ kind: "remove" });
+  expect(mediaOverlayKeyAction(key("Escape"))).toEqual({ kind: "deselect" });
+  // Modified arrows and Delete keep their usual meaning; other keys are not the overlay's.
+  expect(mediaOverlayKeyAction(key("ArrowLeft", { metaKey: true }))).toBeNull();
+  expect(mediaOverlayKeyAction(key("Backspace", { metaKey: true }))).toBeNull();
+  expect(mediaOverlayKeyAction(key("d"))).toBeNull();
+  expect(mediaOverlayKeyAction(key(" "))).toBeNull();
+});
+
+test("Delete in a text field stays with the field, so a selected overlay is not removed", () => {
+  for (const target of [element("INPUT", { type: "text" }), element("TEXTAREA"), element("DIV", { editable: true })]) {
+    expect(keyBelongsToTarget({ key: "Delete", defaultPrevented: false, target })).toBe(true);
+    expect(keyBelongsToTarget({ key: "Backspace", defaultPrevented: false, target })).toBe(true);
+    expect(keyBelongsToTarget({ key: "ArrowLeft", defaultPrevented: false, target })).toBe(true);
+  }
+  // Outside a field (a timeline chip, the canvas) the Studio takes them, and the overlay's actions apply.
+  expect(keyBelongsToTarget({ key: "Delete", defaultPrevented: false, target: element("DIV", { role: "button" }) })).toBe(false);
+  expect(keyBelongsToTarget({ key: "ArrowLeft", defaultPrevented: false, target: element("BODY") })).toBe(false);
 });

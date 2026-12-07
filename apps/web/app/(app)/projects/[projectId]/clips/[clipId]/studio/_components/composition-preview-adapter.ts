@@ -16,8 +16,16 @@ import {
   type CompositionVisualLayer,
   type CompositionMotionPlan,
   type CompositionMotionState,
+  type CompositionActiveRange,
+  type CompositionMediaOverlayPlaceholder,
+  type CompositionMediaOverlayVisualLayer,
+  type MediaOverlayAvailability,
+  type MediaOverlayGeometry,
+  compositionAssetRef,
+  visualMediaKind,
 } from "@narriflow/composition-plan";
-import { duckingGainMultiplierAt } from "@narriflow/validators";
+import { animatedMediaUs, compositionUsFromSeconds } from "@narriflow/composition-plan/animated-image";
+import { duckingGainMultiplierAt, type StudioMediaOverlay } from "@narriflow/validators";
 import { LAYOUT_STATE_COPY } from "./layout/layout-menu-model";
 
 /** Keeps planner layer order intact so the first source layer remains the
@@ -654,4 +662,175 @@ export function adoptCompositionPreviewResult(
     throw new Error(`invalid_clip_composition_plan:${result.error.code}`);
   }
   return adoptCompositionPreview(result.plan, targetId, editedTimeSec);
+}
+
+// ─── Media Overlays (plan D4, "Preview (DOM), from the same numbers") ─────────────────────────────
+
+/**
+ * What the Studio knows about one visual file (the fields of `StudioVisualAsset` the preview reads).
+ * Only overlay files carry `contentType`, `width`, `height` and `animated`; the URL resolver marks `accessFailed`.
+ */
+export interface MediaOverlayPreviewAsset {
+  readonly id: string;
+  readonly kind: "image" | "video";
+  readonly fingerprint: string;
+  readonly durationSec: number | null;
+  readonly accessUrl: string | null;
+  readonly missing: boolean;
+  readonly thumbnailUrl?: string | null;
+  readonly contentType?: string | null;
+  readonly width?: number | null;
+  readonly height?: number | null;
+  readonly animated?: boolean;
+  readonly accessFailed?: boolean;
+}
+
+const wholeSide = (value: number | null | undefined): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 1;
+
+/** The ref the plan gives an overlay file's layer: one key, so the painter finds the file again. */
+export function mediaOverlayAssetRef(asset: { id: string; fingerprint: string }): string {
+  return compositionAssetRef("visual_asset", `${asset.id}:${asset.fingerprint}`);
+}
+
+/**
+ * `assets.mediaOverlays` for the plan, keyed `<assetId>:<fingerprint>`. A file still waiting for its
+ * URL is `available`: the layer paints its thumbnail until the URL arrives. A missing file keeps its
+ * size, so its placeholder sits where the overlay would. Undefined when the clip has no overlay.
+ */
+export function mediaOverlayAvailabilityForPlan(
+  overlays: readonly Pick<StudioMediaOverlay, "asset">[],
+  assets: readonly MediaOverlayPreviewAsset[],
+): Record<string, MediaOverlayAvailability> | undefined {
+  if (overlays.length === 0) return undefined;
+  const availability: Record<string, MediaOverlayAvailability> = {};
+  for (const { asset: reference } of overlays) {
+    const key = `${reference.id}:${reference.fingerprint}`;
+    if (availability[key]) continue;
+    const asset = assets.find((candidate) => candidate.id === reference.id && candidate.fingerprint === reference.fingerprint);
+    if (!asset) {
+      availability[key] = { state: "missing" };
+      continue;
+    }
+    const size = wholeSide(asset.width) && wholeSide(asset.height) ? { width: asset.width, height: asset.height } : null;
+    if (asset.missing || !size) {
+      availability[key] = { state: "missing", ...size };
+      continue;
+    }
+    availability[key] = {
+      state: "available",
+      ref: mediaOverlayAssetRef(asset),
+      kind: visualMediaKind({ kind: asset.kind, contentType: asset.contentType ?? (asset.animated ? "image/gif" : "") }),
+      width: size.width,
+      height: size.height,
+      durationSec: asset.durationSec,
+    };
+  }
+  return availability;
+}
+
+export interface MediaOverlayPreviewBox {
+  /** The cropped window as drawn, turned about its centre by `rotationDeg`; it clips the media. */
+  readonly wrapper: { readonly left: number; readonly top: number; readonly width: number; readonly height: number; readonly rotationDeg: number };
+  /** The whole picture inside the wrapper, offset so the crop window shows. */
+  readonly media: { readonly left: number; readonly top: number; readonly width: number; readonly height: number };
+}
+
+/** The plan's geometry in preview px (`scale = previewWidth / canvas.width`). Never reads the document. */
+export function mediaOverlayPreviewBox(geometry: MediaOverlayGeometry, scale: number): MediaOverlayPreviewBox {
+  const { source, crop, size, box, rotationDeg } = geometry;
+  const kx = size.width / crop.width;
+  const ky = size.height / crop.height;
+  return {
+    wrapper: {
+      left: (box.x + box.width / 2 - size.width / 2) * scale,
+      top: (box.y + box.height / 2 - size.height / 2) * scale,
+      width: size.width * scale,
+      height: size.height * scale,
+      rotationDeg,
+    },
+    media: {
+      left: -crop.x * kx * scale,
+      top: -crop.y * ky * scale,
+      width: source.width * kx * scale,
+      height: source.height * ky * scale,
+    },
+  };
+}
+
+/** A video slice's media time at composition time `timeSec`: the in-point plus the time into the slice. */
+export function mediaOverlayMediaSec(layer: Pick<CompositionMediaOverlayVisualLayer, "sourceStartSec" | "activeRange">, timeSec: number): number {
+  return layer.sourceStartSec + (timeSec - layer.activeRange.startSec);
+}
+
+/**
+ * An animated slice's media time in integer microseconds, through the one conversion the export's
+ * schedule uses. The player reduces it modulo the loop with `animatedFrameIndexAt`; nothing here does.
+ */
+export function mediaOverlayMediaUs(layer: Pick<CompositionMediaOverlayVisualLayer, "sourceStartSec" | "activeRange">, timeSec: number): number {
+  return animatedMediaUs({
+    sourceStartSec: layer.sourceStartSec,
+    activeStartSec: layer.activeRange.startSec,
+    compositionUs: compositionUsFromSeconds(timeSec),
+  });
+}
+
+/** Slices this close to the playhead are mounted (a video preloads and seeks before it shows); the rest are not. */
+export const MEDIA_OVERLAY_MOUNT_WINDOW_SEC = 1.5;
+
+/** The rule `adoptCompositionPreview` applies to visual layers: half-open, closed at the clip's end. */
+function activeAt(range: CompositionActiveRange, timeSec: number, editedDurationSec: number): boolean {
+  return (
+    timeSec >= range.startSec &&
+    (timeSec < range.endSec ||
+      (Math.abs(range.endSec - editedDurationSec) <= SCENE_CONTINUITY_EPSILON_SEC &&
+        timeSec <= range.endSec + SCENE_CONTINUITY_EPSILON_SEC))
+  );
+}
+
+const nearAt = (range: CompositionActiveRange, timeSec: number) =>
+  timeSec >= range.startSec - MEDIA_OVERLAY_MOUNT_WINDOW_SEC && timeSec < range.endSec + MEDIA_OVERLAY_MOUNT_WINDOW_SEC;
+
+export interface MediaOverlayPreviewSlice {
+  readonly key: string;
+  readonly layer: CompositionMediaOverlayVisualLayer;
+  readonly active: boolean;
+}
+
+export interface MediaOverlayPreviewPlaceholder {
+  readonly key: string;
+  readonly overlayId: string;
+  readonly geometry: MediaOverlayGeometry;
+  readonly range: CompositionActiveRange;
+  readonly active: boolean;
+}
+
+/**
+ * What the preview mounts at `timeSec`: the plan's slices and placeholder slices within
+ * `MEDIA_OVERLAY_MOUNT_WINDOW_SEC` of the playhead, in plan order, each marked active when it shows.
+ */
+export function mediaOverlayPreviewSlices(input: {
+  readonly layers: readonly CompositionMediaOverlayVisualLayer[];
+  readonly placeholders: readonly CompositionMediaOverlayPlaceholder[];
+  readonly timeSec: number;
+  readonly editedDurationSec: number;
+}): { slices: MediaOverlayPreviewSlice[]; placeholders: MediaOverlayPreviewPlaceholder[] } {
+  const { timeSec, editedDurationSec } = input;
+  const slices = input.layers
+    .filter((layer) => nearAt(layer.activeRange, timeSec))
+    .map((layer) => ({ key: layer.id, layer, active: activeAt(layer.activeRange, timeSec, editedDurationSec) }));
+  const placeholders = input.placeholders.flatMap((placeholder) =>
+    placeholder.slices.flatMap((range, index) =>
+      nearAt(range, timeSec)
+        ? [{
+            key: `placeholder:${placeholder.overlayId}:${placeholder.targetId}:${index}`,
+            overlayId: placeholder.overlayId,
+            geometry: placeholder.geometry,
+            range,
+            active: activeAt(range, timeSec, editedDurationSec),
+          }]
+        : [],
+    ),
+  );
+  return { slices, placeholders };
 }

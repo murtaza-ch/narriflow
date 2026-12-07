@@ -107,17 +107,30 @@ export async function guardLibraryReferences(
   return liveLibraryReferences(tx, scope, ids);
 }
 
-/** The layers of a document that name a file that is not live, by kind. Empty arrays are kept so details have one shape. */
+/** A Motion Graphic image slot whose file is not live: the graphic stays and loses only this slot. */
+export interface LibraryMissingGraphicSlot {
+  graphicId: string;
+  slot: string;
+}
+
+/**
+ * The layers of a document that name a file that is not live, by kind. Empty arrays are kept so details have one
+ * shape. `graphicSlots` names the exact dead slots of the graphics in `graphicIds`, so "Remove missing media"
+ * clears those and no other slot.
+ */
 export interface LibraryMissingLayers {
   overlayIds: string[];
   sceneBlockIds: string[];
   placementIds: string[];
   graphicIds: string[];
+  graphicSlots: LibraryMissingGraphicSlot[];
   musicBlockIds: string[];
   sfxIds: string[];
 }
 
-const LAYER_DETAIL_KEY: Record<LibraryMediaLayer["type"], keyof LibraryMissingLayers> = {
+type LayerIdKey = Exclude<keyof LibraryMissingLayers, "graphicSlots">;
+
+const LAYER_DETAIL_KEY: Record<LibraryMediaLayer["type"], LayerIdKey> = {
   mediaOverlay: "overlayIds",
   sceneBlock: "sceneBlockIds",
   brollPlacement: "placementIds",
@@ -127,7 +140,22 @@ const LAYER_DETAIL_KEY: Record<LibraryMediaLayer["type"], keyof LibraryMissingLa
 };
 
 function emptyMissing(): LibraryMissingLayers {
-  return { overlayIds: [], sceneBlockIds: [], placementIds: [], graphicIds: [], musicBlockIds: [], sfxIds: [] };
+  return { overlayIds: [], sceneBlockIds: [], placementIds: [], graphicIds: [], graphicSlots: [], musicBlockIds: [], sfxIds: [] };
+}
+
+const LAYER_ID_KEYS = Object.keys(emptyMissing()).filter((key): key is LayerIdKey => key !== "graphicSlots");
+
+/** Adds one dead layer to `missing`, each id and each graphic slot once. */
+function addMissingLayer(missing: LibraryMissingLayers, layer: LibraryMediaLayer): void {
+  const layerIds = missing[LAYER_DETAIL_KEY[layer.type]];
+  if (!layerIds.includes(layer.id)) layerIds.push(layer.id);
+  if (layer.type === "motionGraphic") addMissingSlot(missing, { graphicId: layer.id, slot: layer.slot });
+}
+
+function addMissingSlot(missing: LibraryMissingLayers, slot: LibraryMissingGraphicSlot): void {
+  if (!missing.graphicSlots.some((held) => held.graphicId === slot.graphicId && held.slot === slot.slot)) {
+    missing.graphicSlots.push({ graphicId: slot.graphicId, slot: slot.slot });
+  }
 }
 
 /** A save that would put a file that is not live into a document. Names the layers; `clipIds` on the bulk path. */
@@ -198,9 +226,7 @@ export function libraryDocumentCheck(current: EditorDocument, next: EditorDocume
       if (introduced.size === 0) return { document: next, removed: 0, missing: null };
       const missing = emptyMissing();
       for (const reference of dead) {
-        if (!introduced.has(referenceKey(reference))) continue;
-        const layerIds = missing[LAYER_DETAIL_KEY[reference.layer.type]];
-        if (!layerIds.includes(reference.layer.id)) layerIds.push(reference.layer.id);
+        if (introduced.has(referenceKey(reference))) addMissingLayer(missing, reference.layer);
       }
       return { document: next, removed: 0, missing };
     },
@@ -237,9 +263,10 @@ export function settleLibraryChecks(
     documents.set(clipId, settlement);
     if (!settlement.missing) continue;
     clipIds.push(clipId);
-    for (const key of Object.keys(merged) as Array<keyof LibraryMissingLayers>) {
+    for (const key of LAYER_ID_KEYS) {
       for (const id of settlement.missing[key]) if (!merged[key].includes(id)) merged[key].push(id);
     }
+    for (const slot of settlement.missing.graphicSlots) addMissingSlot(merged, slot);
   }
   return { documents, refusal: clipIds.length > 0 ? new LibraryMediaMissingError(merged, options.clipIds ? clipIds : undefined) : null };
 }

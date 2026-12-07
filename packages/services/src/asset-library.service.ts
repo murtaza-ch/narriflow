@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import {
+  ASSET_LIBRARY_ACCESS_URL_SECONDS,
   assetLibraryMediaListQuerySchema,
   assetLibraryMediaTargetSchema,
   brandPlanRequirement,
@@ -46,7 +47,6 @@ export class AssetLibraryReadError extends ExpectedDomainFailureError<AssetLibra
 
 /** A tile picture's URL outlives a page view; a download or playback URL is used at once. */
 export const ASSET_LIBRARY_THUMBNAIL_URL_SECONDS = 60 * 60;
-export const ASSET_LIBRARY_ACCESS_URL_SECONDS = 15 * 60;
 
 /** One live library file as the store reads it. `createdAt` is ISO 8601 in UTC, millisecond precision: the
  * database's own text, so the cursor never depends on a driver's time-zone handling. */

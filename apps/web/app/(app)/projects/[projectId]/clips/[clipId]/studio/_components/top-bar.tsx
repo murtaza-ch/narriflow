@@ -218,9 +218,9 @@ function SaveIssuePopover({
     },
     retry: close(actions.retry),
     loadLastSaved: close(actions.loadLastSaved),
-    removeBroll: (ids) => {
+    removeMissingMedia: (layers) => {
       setOpen(false);
-      actions.removeBroll(ids);
+      actions.removeMissingMedia(layers);
     },
     resolveConflict: (choice) => {
       setOpen(false);

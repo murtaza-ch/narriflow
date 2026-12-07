@@ -203,6 +203,9 @@ export const assetLibraryMediaTargetSchema = z.strictObject({
 });
 export type AssetLibraryMediaTarget = z.infer<typeof assetLibraryMediaTargetSchema>;
 
+/** How long an access URL (`GET /asset-library/media/:id/access`) is signed for. The Studio refreshes before then. */
+export const ASSET_LIBRARY_ACCESS_URL_SECONDS = 15 * 60;
+
 export const assetLibraryAccessSchema = z.strictObject({
   url: z.string(),
   /** ISO 8601, UTC. */

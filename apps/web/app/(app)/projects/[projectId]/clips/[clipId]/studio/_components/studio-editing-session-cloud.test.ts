@@ -975,12 +975,12 @@ test("removing dangling B-roll placements lets the next explicit save succeed", 
     details: { placementIds: [placementId] },
   });
   const blocked = await waitForSnapshot(session, (next) => next.cloud.state === "rejected");
-  expect(saveIssueFor(blocked.cloud, blocked.status)).toEqual({
-    kind: "deleted-broll",
-    placementIds: [placementId],
+  expect(saveIssueFor(blocked.cloud, blocked.status)).toMatchObject({
+    kind: "missing-media",
+    layers: { placementIds: [placementId] },
   });
 
-  // What the "Remove it" action dispatches: an ordinary edit. It clears the stopped state and waits
+  // What the "Remove missing media" action dispatches: an ordinary edit. It clears the stopped state and waits
   // on this device until a boundary (here an explicit save) commits it.
   session.dispatch({ type: "document.edit", action: withBroll([]) });
   expect(session.getSnapshot().cloud.state).toBe("pending");

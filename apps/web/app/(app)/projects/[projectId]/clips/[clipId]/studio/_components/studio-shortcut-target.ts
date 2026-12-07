@@ -44,6 +44,32 @@ export function keyBelongsToTarget(event: { key: string; defaultPrevented: boole
   return false;
 }
 
+/** One arrow-key nudge of a selected Media Overlay, percent of the frame; Shift moves five times as far. */
+export const MEDIA_OVERLAY_NUDGE_PCT = 1;
+const MEDIA_OVERLAY_SHIFT_NUDGE_PCT = 5;
+
+const OVERLAY_ARROWS: Readonly<Record<string, readonly [number, number]>> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+
+/**
+ * What a key does while a Media Overlay is selected (call it once `keyBelongsToTarget` has said the key is
+ * the Studio's, so typing in a field never removes the overlay): Delete and Backspace remove it, Escape
+ * deselects it, a plain or Shift arrow nudges it by 1% or 5%. Null: the key keeps its usual meaning.
+ */
+export function mediaOverlayKeyAction(
+  event: { key: string; shiftKey: boolean; ctrlKey: boolean; metaKey: boolean; altKey: boolean },
+): { kind: "remove" } | { kind: "deselect" } | { kind: "nudge"; dxPct: number; dyPct: number } | null {
+  const modified = event.ctrlKey || event.metaKey || event.altKey;
+  const arrow = OVERLAY_ARROWS[event.key];
+  if (arrow) {
+    if (modified) return null;
+    const step = event.shiftKey ? MEDIA_OVERLAY_SHIFT_NUDGE_PCT : MEDIA_OVERLAY_NUDGE_PCT;
+    return { kind: "nudge", dxPct: arrow[0] * step, dyPct: arrow[1] * step };
+  }
+  if (event.key === "Delete" || event.key === "Backspace") return modified ? null : { kind: "remove" };
+  if (event.key === "Escape") return { kind: "deselect" };
+  return null;
+}
+
 /** Inputs whose Space types a character. Checkboxes, radios, ranges and button inputs don't type, so Space plays. */
 const NON_TYPING_INPUT_TYPES = new Set(["checkbox", "radio", "range", "button", "submit", "reset", "file", "color", "image"]);
 /** Open pickers, where Space chooses the highlighted item. A closed picker's trigger does not keep Space. */

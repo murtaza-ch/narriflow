@@ -57,7 +57,7 @@ import {
 } from "@narriflow/validators";
 import { TopBar, displayedSaveState } from "./top-bar";
 import { anotherTabCopy, checkpointCloudWithin, saveToastFor, type CloudCheckpoint } from "./checkpoint-cloud";
-import { saveIssueFor, type SaveIssue } from "./save-issue";
+import { missingMediaToast, removedMissingMediaOf, saveIssueFor, withoutMissingMedia, type SaveIssue } from "./save-issue";
 import type { SaveIssueSessionActions } from "./save-issue-panel";
 import { TranscriptPanel } from "./transcript/transcript-panel";
 import { VideoPreview } from "./video-preview";
@@ -93,7 +93,10 @@ import { checkpointBeforeLeaving, leaveNeedsConfirmation } from "./studio-leave"
 import { splitBlock as splitMusicBlock } from "./music-blocks";
 import { createNudgeBurst, motionGraphicKeyAction, motionGraphicNudgeStep, motionGraphicOnScreen, nudgeMotionGraphic, removeMotionGraphic as removeMotionGraphicFrom, selectionAfterRemove } from "./motion-graphic-commands";
 import { showGraphicsPanelView } from "./graphics-panel-view";
-import { commitFocusedField, isPlaybackSpace, keyBelongsToTarget, takeSaveShortcut } from "./studio-shortcut-target";
+import { commitFocusedField, isPlaybackSpace, keyBelongsToTarget, mediaOverlayKeyAction, takeSaveShortcut } from "./studio-shortcut-target";
+import { nudgeMediaOverlay, removeMediaOverlay } from "./media-overlay-commands";
+import { createMediaAccessResolver, invalidateMediaAccess, settleMediaAccess, withOverlayAccessBound } from "./use-media-overlay-commands";
+import { assetLibraryQueries } from "@narriflow/api-client/asset-library";
 import { baseEditedRangeToCompositeRanges, baseEditedToComposite, compositeToBaseEdited, insertedSceneAtCompositeTime, type HistoryStep, type IntentReceipt, type StudioLayoutRead, type StudioSessionSnapshot } from "./studio-editing-session";
 import { refusedEditToast } from "./edit-refusal";
 import { resolveToolOpening, type ToolOpening, type ToolTarget } from "./tool-target";
@@ -296,6 +299,16 @@ export interface StudioVisualAsset {
   accessUrl: string | null;
 	/** The file's tile picture; null when it has none or its object is gone. */
 	thumbnailUrl?: string | null;
+	/** Size, type and kind facts a Media Overlay is drawn and timed from (bootstrap overlay rows and library tiles carry them). */
+	contentType?: string | null;
+	width?: number | null;
+	height?: number | null;
+	/** An animated GIF (or other animated image), drawn frame by frame; bootstrap overlay rows carry it. */
+	animated?: boolean;
+	/** The URL resolver could not fetch this library file's URL; "Try again" (`retryMediaAccess`) fetches a new one. */
+	accessFailed?: boolean;
+	/** When `accessUrl` stops working (epoch ms), for files the URL resolver keeps fresh; absent for other rows. */
+	accessExpiresAt?: number | null;
 	missing: boolean;
 	insertable: boolean;
 	/** "uploaded" is a person's own file: it can't be newly picked without the upload entitlement. Generated media can. */
@@ -454,6 +467,8 @@ interface StudioState {
   /** The Motion Graphic selected on the canvas, timeline or Graphics panel, or null. Joins the same
    *  single-selection rule; selecting one opens the Graphics panel on its settings. */
   selectedMotionGraphicId: string | null;
+  /** The Media Overlay selected on the canvas or timeline, or null. Joins the same single-selection rule. */
+  selectedMediaOverlayId: string | null;
   segments: readonly TimelineSegment[];
   studioEdits: StudioEdits;
   /** Current B-roll cutaway URL — lives in the editor document (undoable,
@@ -676,6 +691,14 @@ interface StudioFields extends StudioState {
   deselectMotionGraphic: () => void;
   /** Removes a Motion Graphic; removing the selected one clears the selection and shows the library. */
   removeMotionGraphic: (id: string) => void;
+  /** Selects one Media Overlay (clearing every other selection), or clears it with null. Works read-only. */
+  selectMediaOverlay: (id: string | null) => void;
+  /** This tab may change the document: it holds the write lease and no draft conflict is open. */
+  documentWritable: boolean;
+  /** The session's document now (fresher than `editorDocument` between renders). */
+  getEditorDocument: () => EditorDocument;
+  /** "Try again": forgets a library file's URL (expired or not) and its failure, so the resolver fetches a new one. */
+  retryMediaAccess: (assetId: string) => void;
   setSegments: (s: TimelineSegment[]) => void;
   setStudioEdits: (
     p: StudioEdits | ((prev: StudioEdits) => StudioEdits),
@@ -961,17 +984,29 @@ export function StudioShell({
   const [transport] = useState(() => {
     const api = requireStudioApi(studioApi);
     const tokens = createTokenSnapshot({ getToken: () => getTokenRef.current() });
+    const cloud = createStudioCloudHttp({
+      api,
+      projectId: clipInfo.projectId,
+      clipId: clipInfo.id,
+      tokens,
+      // The Project page shows each clip's revision; a stored edit makes its cached copy stale.
+      onWritten: () => void invalidateProjectClips(api.runtime.queryClient, api.scope, clipInfo.projectId),
+    });
+    // What the last reset left out because its files were deleted, for the reset notice.
+    const resetReport = { removedMissingMedia: 0 };
     return {
       tokens,
       reads: studioReads(api),
-      cloud: createStudioCloudHttp({
-        api,
-        projectId: clipInfo.projectId,
-        clipId: clipInfo.id,
-        tokens,
-        // The Project page shows each clip's revision; a stored edit makes its cached copy stale.
-        onWritten: () => void invalidateProjectClips(api.runtime.queryClient, api.scope, clipInfo.projectId),
-      }),
+      resetReport,
+      cloud: {
+        ...cloud,
+        reset: async (input: { baseRevision: number }) => {
+          const response = await cloud.reset(input);
+          resetReport.removedMissingMedia = removedMissingMediaOf(response.body);
+          return response;
+        },
+      },
+      library: assetLibraryQueries({ transport: api.runtime.transport, scope: api.scope }),
     };
   });
   // Keep an in-memory token ready for the close-time write: Clerk tokens live about
@@ -1003,6 +1038,22 @@ export function StudioShell({
 	}, []);
 	const unregisterVisualAsset = useCallback((assetId: string) => {
 		setStudioVisualAssets((current) => current.filter((candidate) => candidate.id !== assetId));
+	}, []);
+	// Library files registered without a URL (an add never waits for one) get it here, by asset id, and a URL
+	// about to expire is replaced. The answer only fills the registry entry; it never touches the document.
+	const [studioLoadedAtMs] = useState(() => Date.now());
+	const [mediaAccessResolver] = useState(() =>
+		createMediaAccessResolver({
+			fetchAccess: (id) => transport.library.mediaAccess({ id, kind: "visual" }),
+			settle: (id, result) => setStudioVisualAssets((current) => settleMediaAccess(current, id, result)),
+		}),
+	);
+	useEffect(() => {
+		mediaAccessResolver.sync(studioVisualAssets);
+	}, [mediaAccessResolver, studioVisualAssets]);
+	useEffect(() => mediaAccessResolver.dispose, [mediaAccessResolver]);
+	const retryMediaAccess = useCallback((assetId: string) => {
+		setStudioVisualAssets((current) => invalidateMediaAccess(current, assetId));
 	}, []);
 
   // React creates one clip-scoped session, then subscribes to focused
@@ -1217,6 +1268,7 @@ export function StudioShell({
   );
   const [selectedMusicBlockId, setSelectedMusicBlockId] = useState<string | null>(null);
   const [selectedMotionGraphicId, setSelectedMotionGraphicId] = useState<string | null>(null);
+  const [selectedMediaOverlayId, setSelectedMediaOverlayId] = useState<string | null>(null);
   // Choosing a segment is part of the single-selection rule too: a stale Music
   // Block selection would otherwise take the next Delete or split.
   const chooseSegment = useCallback((id: string | null) => {
@@ -1224,6 +1276,7 @@ export function StudioShell({
     if (id) {
       setSelectedMusicBlockId(null);
       setSelectedMotionGraphicId(null);
+      setSelectedMediaOverlayId(null);
     }
   }, []);
   const [exportState, setExportState] = useState<StudioExportState>("idle");
@@ -1990,6 +2043,7 @@ export function StudioShell({
   const handleReset = useCallback(async () => {
     if (resetState === "resetting" || !hasWriteOwnership) return;
     setResetState("resetting");
+    transport.resetReport.removedMissingMedia = 0;
     try {
       const result = await studioSession.perform({ type: "reset-to-original" });
       if (result.kind !== "reset-complete") {
@@ -1998,6 +2052,8 @@ export function StudioShell({
         );
       }
       suppressNavigationWarning();
+      const leftOut = missingMediaToast(transport.resetReport.removedMissingMedia);
+      if (leftOut) toaster.create({ type: "info", ...leftOut });
       onResetComplete();
     } catch {
       toaster.create({
@@ -2008,7 +2064,7 @@ export function StudioShell({
     } finally {
       setResetState((s) => (s === "resetting" ? "idle" : s));
     }
-  }, [hasWriteOwnership, resetState, studioSession, suppressNavigationWarning, onResetComplete]);
+  }, [hasWriteOwnership, resetState, studioSession, suppressNavigationWarning, onResetComplete, transport]);
 
   const handleTakeOverEditing = useCallback(() => {
     void studioSession.perform({ type: "take-over" }).then((result) => {
@@ -2049,6 +2105,7 @@ export function StudioShell({
     () => (saveState === "blocked" ? saveIssueFor(cloud, status) : null),
     [saveState, cloud, status],
   );
+  const removeMissingMediaRef = useRef(0);
   // Local edits are never discarded without an explicit choice.
   const { confirm: confirmDiscard, dialog: discardDialog } = useConfirm();
   const saveIssueActions = useMemo<SaveIssueSessionActions>(
@@ -2076,19 +2133,16 @@ export function StudioShell({
           });
         })();
       },
-      removeBroll: (placementIds) => {
-        const ids = new Set(placementIds);
-        const current = (studioSession.getSnapshot().document as EditorDocument).studioEdits;
-        studioSession.dispatch({
-          type: "document.edit",
-          action: {
-            type: "setStudioEdits",
-            studioEdits: {
-              ...current,
-              visualBroll: current.visualBroll.filter((placement) => !ids.has(placement.id)),
-            },
-          },
-        });
+      removeMissingMedia: (layers) => {
+        // Exactly the layers the refusal named, as one undo step: scene deletes and the edit share one coalesce key.
+        const document = studioSession.getSnapshot().document as EditorDocument;
+        const { sceneBlockIds, studioEdits: next } = withoutMissingMedia(document, layers);
+        const coalesceKey = `remove-missing-media:${++removeMissingMediaRef.current}`;
+        for (const id of sceneBlockIds) {
+          studioSession.dispatch({ type: "document.edit", action: { type: "deleteSceneBlock", id }, coalesceKey });
+        }
+        studioSession.dispatch({ type: "document.edit", action: { type: "setStudioEdits", studioEdits: next }, coalesceKey });
+        studioSession.dispatch({ type: "gesture.end" });
         // Removing the cause answers a stopped save, so commit now, as Retry does.
         void studioSession.perform({ type: "checkpoint-cloud" });
       },
@@ -2126,6 +2180,7 @@ export function StudioShell({
     setSelectedTextLayerId(null);
     setSelectedMusicBlockId(null);
     setSelectedMotionGraphicId(null);
+    setSelectedMediaOverlayId(null);
     // `selectedSegmentId` sits outside the caption<->text-layer
     // single-selection invariant these two setters otherwise enforce — left
     // set here, a stale segment selection survives selecting the caption
@@ -2144,6 +2199,7 @@ export function StudioShell({
     setSelectedTextLayerId(id);
     setSelectedMusicBlockId(null);
     setSelectedMotionGraphicId(null);
+    setSelectedMediaOverlayId(null);
     setCaptionSelected(false);
     // See selectCaption's comment above — same gap, same fix.
     setSelectedSegmentId(null);
@@ -2175,6 +2231,7 @@ export function StudioShell({
     setSelectedMusicBlockId(id);
     setSelectedTextLayerId(null);
     setSelectedMotionGraphicId(null);
+    setSelectedMediaOverlayId(null);
     setCaptionSelected(false);
     setSelectedSegmentId(null);
     setActiveTool("music");
@@ -2209,6 +2266,7 @@ export function StudioShell({
     setSelectedMotionGraphicId(id);
     setSelectedTextLayerId(null);
     setSelectedMusicBlockId(null);
+    setSelectedMediaOverlayId(null);
     setCaptionSelected(false);
     setSelectedSegmentId(null);
     setActiveTool("graphics");
@@ -2240,6 +2298,30 @@ export function StudioShell({
     }
   }, [motionGraphics, selectedMotionGraphicId]);
   // ─── end Motion Graphic selection ───
+
+  // ─── Media Overlay selection (asset library ticket 18) ───
+  // Selecting an overlay clears every other selection; it works read-only too (no command is offered there).
+  const selectMediaOverlay = useCallback((id: string | null) => {
+    setSelectedMediaOverlayId(id);
+    if (!id) return;
+    setSelectedTextLayerId(null);
+    setSelectedMusicBlockId(null);
+    setSelectedMotionGraphicId(null);
+    setCaptionSelected(false);
+    setSelectedSegmentId(null);
+  }, []);
+  // Undo, a cut or a removal can take the selected overlay away; a stale id would swallow the next Delete.
+  const mediaOverlays = studioEdits.mediaOverlays;
+  useEffect(() => {
+    if (selectedMediaOverlayId && !mediaOverlays.some((overlay) => overlay.id === selectedMediaOverlayId)) {
+      setSelectedMediaOverlayId(null);
+    }
+  }, [mediaOverlays, selectedMediaOverlayId]);
+  // Every file an overlay uses (loaded, restored from a draft, added, brought back by undo) gets a URL freshness bound.
+  useEffect(() => {
+    const fileIds = new Set(mediaOverlays.map((overlay) => overlay.asset.id));
+    setStudioVisualAssets((current) => withOverlayAccessBound(current, fileIds, studioLoadedAtMs));
+  }, [mediaOverlays, studioLoadedAtMs]);
 
   // D / S / Ctrl+B with a Music Block selected cut the block when the playhead
   // sits inside it; anywhere else the shortcut keeps splitting the segment.
@@ -2277,8 +2359,8 @@ export function StudioShell({
   // selection changes, so a re-subscription never forgets an open burst.
   const nudgeBurst = useMemo(() => createNudgeBurst(endCoalesce), [endCoalesce]);
   useEffect(() => {
-    nudgeBurst.follow(selectedMotionGraphicId);
-  }, [nudgeBurst, selectedMotionGraphicId]);
+    nudgeBurst.follow(selectedMotionGraphicId ?? selectedMediaOverlayId);
+  }, [nudgeBurst, selectedMotionGraphicId, selectedMediaOverlayId]);
   useEffect(() => {
     window.addEventListener("blur", nudgeBurst.end);
     return () => {
@@ -2343,6 +2425,27 @@ export function StudioShell({
       // Text entry owns every key; a focused control owns Space, Enter and arrows; a key already
       // taken (defaultPrevented) is not a shortcut (`studio-shortcut-target.ts`).
       if (keyBelongsToTarget(e)) return;
+
+      // A selected Media Overlay owns Delete, Backspace and Escape, and the arrows nudge it (one undo step per burst).
+      if (selectedMediaOverlayId) {
+        const action = mediaOverlayKeyAction(e);
+        if (action?.kind === "deselect") {
+          selectMediaOverlay(null);
+          return;
+        }
+        if (action) {
+          e.preventDefault();
+          if (!canMutate) return;
+          const id = selectedMediaOverlayId;
+          if (action.kind === "remove") {
+            setStudioEdits((prev) => removeMediaOverlay(prev, id));
+          } else {
+            nudgeBurst.begin(id);
+            setStudioEdits((prev) => nudgeMediaOverlay(prev, id, action.dxPct, action.dyPct), `media-overlay-nudge-${id}`);
+          }
+          return;
+        }
+      }
 
       // A selected Motion Graphic owns Delete and Escape, the arrows move it while it is on screen
       // (one undo step per burst, ended on key up), and D/S/Ctrl+B never cut the video under it.
@@ -2471,6 +2574,7 @@ export function StudioShell({
     };
   }, [seekTo, playbackClock, duration, splitAtPlayhead, splitSelectedMusicBlock, deleteSelectedMusicBlock, selectedMusicBlockId, deselectMusicBlock, deleteSelectedSegment, deleteSelectedTextLayer, handleUndo, handleRedo, captionSelected, deselectCaption, selectedTextLayerId, deselectTextLayer, hasWriteOwnership, sessionDraftConflict,
     selectedMotionGraphicId, deselectMotionGraphic, removeMotionGraphic, getStudioDocument, setStudioEdits, nudgeBurst,
+    selectedMediaOverlayId, selectMediaOverlay,
   ]);
 
   // The timeline's thumbnail cache and hidden scrub <video> elements
@@ -2513,7 +2617,7 @@ export function StudioShell({
   const fields: StudioFields = {
     isPlaying, playbackRate, duration, activeTool, showTimeline, timelineSnapping, aspectRatio,
     layoutTrack, showShortcuts, timelineZoom, selectedSegmentId, transcriptSelectionRange,
-    captionPreset, captionSelected, selectedTextLayerId, selectedMusicBlockId, selectedMotionGraphicId, segments, studioEdits, brollUrl,
+    captionPreset, captionSelected, selectedTextLayerId, selectedMusicBlockId, selectedMotionGraphicId, selectedMediaOverlayId, segments, studioEdits, brollUrl,
     brollPreviewAsset,
     sceneBlocks: doc.sceneBlocks, visualAssets: studioVisualAssets, brandProfileId, brandAudio, registerVisualAsset, unregisterVisualAsset, sceneFonts, sceneTemplates, sceneWriteCapabilities, generatedImagesCapability, autoCensorPolicy, upgradePrompts,
     saveState: shownSaveState, isDocDirty, exportState, compositionPlanStatus, captionLayers, captionSceneCuts,
@@ -2542,6 +2646,7 @@ export function StudioShell({
     setSelectedSegmentId: chooseSegment, setTranscriptSelectionRange, setCaptionPreset, selectCaption, deselectCaption,
     selectTextLayer, deselectTextLayer, selectMusicBlock, deselectMusicBlock, splitSelectedMusicBlock, deleteSelectedMusicBlock,
     selectMotionGraphic, deselectMotionGraphic, removeMotionGraphic,
+    selectMediaOverlay, documentWritable: hasWriteOwnership && !sessionDraftConflict, getEditorDocument: getStudioDocument, retryMediaAccess,
     setSegments, setStudioEdits, setCaptionEmphasis, setCaptionEmojis, replaceCaptionEmojis, checkpointCloud, deviceDraftDegraded, setBrollUrl, setBrollPreviewAsset, endCoalesce,
     revertDeletedRange,
     togglePlay, seekTo, splitAtPlayhead, deleteSelectedSegment, handleSave, leaveStudio, leavingStudio, handleExport,

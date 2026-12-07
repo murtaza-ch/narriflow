@@ -21,7 +21,11 @@ import {
   type CompositionInsertedSceneLayer,
   type CompositionAssetAvailability,
   type CompositionActiveRange,
+  type CompositionMediaOverlayVisualLayer,
+  visualMediaKind,
 } from "@narriflow/composition-plan";
+import { animatedMediaUs, compositionUsFromSeconds } from "@narriflow/composition-plan/animated-image";
+import { AnimatedImageCanvas } from "@/lib/animated-image/animated-image-canvas";
 import {
   Smartphone,
   Square,
@@ -60,6 +64,7 @@ import { classicCaptionLayerOf } from "./caption-cue-at";
 import { StudioTextLayers } from "./studio-text-layers";
 import { motionGraphicImageAvailability } from "./motion-graphic-images";
 import { StudioMotionGraphics } from "./motion-graphic-layer";
+import { type MediaOverlayFile, StudioMediaOverlays } from "./media-overlay-layer";
 import { PREVIEW_Z } from "./preview-stacking";
 import { MusicPreviewTrack } from "./music-preview-track";
 import { SfxPreviewTrack } from "./sfx-preview-track";
@@ -79,6 +84,9 @@ import {
   compositionInvalidText,
   compositionNoticeEntries,
   manualBrollAvailabilityForPlan,
+  mediaOverlayAssetRef,
+  mediaOverlayAvailabilityForPlan,
+  type MediaOverlayPreviewAsset,
   orderedCompositionSourceLayers,
   plannedCompositionFrameStyle,
   plannedCompositionMaskStyle,
@@ -359,7 +367,8 @@ export function VideoPreview() {
     reportCompositionPlanStatus,
     reportCaptionLayers,
     compositionPlanQaFixture,
-  } = useStudio("editorDocument", "clipInfo", "aspectRatio", "setAspectRatio", "reportLayoutTrack", "studioEdits", "mediaRef", "playbackClock", "setSourceAudioEnvelope", "sourcePurged", "reloadPlayback", "activeVideoUrl", "activeOffsetSec", "brollUrl", "brollPreviewAsset", "visualAssets", "sceneFonts", "setBrollPreviewAsset", "editedTimeMap", "compositeToBaseEdited", "deselectCaption", "deselectTextLayer", "selectedMotionGraphicId", "deselectMotionGraphic", "isPlaying", "duration", "brandLogo", "layoutEvidence", "layoutPreparing", "reportCompositionPlanStatus", "reportCaptionLayers", "compositionPlanQaFixture");
+    retryMediaAccess,
+  } = useStudio("editorDocument", "clipInfo", "aspectRatio", "setAspectRatio", "reportLayoutTrack", "studioEdits", "mediaRef", "playbackClock", "setSourceAudioEnvelope", "sourcePurged", "reloadPlayback", "activeVideoUrl", "activeOffsetSec", "brollUrl", "brollPreviewAsset", "visualAssets", "sceneFonts", "setBrollPreviewAsset", "editedTimeMap", "compositeToBaseEdited", "deselectCaption", "deselectTextLayer", "selectedMotionGraphicId", "deselectMotionGraphic", "isPlaying", "duration", "brandLogo", "layoutEvidence", "layoutPreparing", "reportCompositionPlanStatus", "reportCaptionLayers", "compositionPlanQaFixture", "retryMediaAccess");
   const audioApi = useAudioApi();
   const previewEditorDocument = useMemo(
     () => applyCompositionDocumentQaFixture(editorDocument, compositionPlanQaFixture),
@@ -694,6 +703,28 @@ export function VideoPreview() {
     () => motionGraphicImageAvailability(studioEdits.motionGraphics, visualAssets),
     [studioEdits.motionGraphics, visualAssets],
   );
+  const previewVisualAssets: readonly MediaOverlayPreviewAsset[] = visualAssets;
+  const mediaOverlayAvailability = useMemo(
+    () => mediaOverlayAvailabilityForPlan(studioEdits.mediaOverlays, previewVisualAssets),
+    [studioEdits.mediaOverlays, previewVisualAssets],
+  );
+  // The file behind each overlay layer, by the ref the plan gave it.
+  const mediaOverlayFiles = useMemo(() => {
+    const files = new Map<string, MediaOverlayFile>();
+    for (const { asset: reference } of studioEdits.mediaOverlays) {
+      const asset = previewVisualAssets.find((candidate) => candidate.id === reference.id && candidate.fingerprint === reference.fingerprint);
+      if (!asset) continue;
+      files.set(mediaOverlayAssetRef(asset), {
+        assetKey: `${asset.id}:${asset.fingerprint}`,
+        assetId: asset.id,
+        url: asset.accessUrl,
+        thumbnailUrl: asset.thumbnailUrl ?? null,
+        accessFailed: asset.accessFailed === true,
+      });
+    }
+    return files;
+  }, [studioEdits.mediaOverlays, previewVisualAssets]);
+  const mediaOverlayFileFor = useCallback((sourceRef: string) => mediaOverlayFiles.get(sourceRef) ?? null, [mediaOverlayFiles]);
   const sceneFontAvailability = useMemo(() => Object.fromEntries(
     editorDocument.sceneBlocks.flatMap((scene) => {
       if (scene.content.kind !== "text" || !scene.content.fontAsset) return [];
@@ -765,6 +796,7 @@ export function VideoPreview() {
 			sceneVisuals: sceneVisualAvailability,
 			sceneFonts: sceneFontAvailability,
         ...(graphicImageAvailability ? { motionGraphicImages: graphicImageAvailability } : {}),
+        ...(mediaOverlayAvailability ? { mediaOverlays: mediaOverlayAvailability } : {}),
         ...(visualBrollAvailability
 			? { broll: visualBrollAvailability }
 			: brollUrl
@@ -824,6 +856,7 @@ export function VideoPreview() {
 		sceneVisualAvailability,
 		sceneFontAvailability,
 		graphicImageAvailability,
+    mediaOverlayAvailability,
     compositionSourceDims,
     compositionPlanQaFixture,
   ]);
@@ -881,6 +914,17 @@ export function VideoPreview() {
     if (!target || layers.length === 0) return null;
     const inserted = insertedSceneRanges(target);
     return { layers, canvas: target.canvas, insertedScenes: inserted.length > 0 ? inserted : NO_INSERTED_SCENES };
+  }, [aspectRatio, compositionPlanResult]);
+  // Media Overlays: the target's slices and the placeholders of files the plan could not use (z 28).
+  const plannedMediaOverlayTarget = useMemo(() => {
+    if (!compositionPlanResult || compositionPlanResult.status === "invalid") return null;
+    const { plan } = compositionPlanResult;
+    const target = plan.targets.find((candidate) => candidate.id === aspectRatio);
+    if (!target) return null;
+    const layers = target.visualLayers.filter((layer): layer is CompositionMediaOverlayVisualLayer => layer.kind === "media-overlay");
+    const placeholders = plan.mediaOverlayPlaceholders.filter((placeholder) => placeholder.targetId === target.id);
+    if (layers.length === 0 && placeholders.length === 0) return null;
+    return { layers, placeholders, canvas: target.canvas, editedDurationSec: plan.editedDurationSec };
   }, [aspectRatio, compositionPlanResult]);
   const compositionPreview = useMemo(() => {
     if (compositionPlanResult?.status === "invalid") return null;
@@ -950,8 +994,14 @@ export function VideoPreview() {
     return content?.kind === "image" || content?.kind === "video" ? content.asset : null;
   })();
   const insertedSceneAsset = insertedSceneAssetReference
-    ? visualAssets.find((asset) => asset.id === insertedSceneAssetReference.id && asset.fingerprint === insertedSceneAssetReference.fingerprint)
+    ? previewVisualAssets.find((asset) => asset.id === insertedSceneAssetReference.id && asset.fingerprint === insertedSceneAssetReference.fingerprint)
     : null;
+  // An animated image Scene Block plays from media time 0 at the scene's start, as the export's scene sequence does.
+  const insertedSceneAnimated =
+    plannedInsertedScene?.content.kind === "image" &&
+    insertedSceneAsset !== null &&
+    insertedSceneAsset !== undefined &&
+    visualMediaKind({ kind: insertedSceneAsset.kind, contentType: insertedSceneAsset.contentType ?? (insertedSceneAsset.animated ? "image/gif" : "") }) === "animated-image";
   const insertedSceneFontReference = plannedInsertedScene?.content.kind === "text"
     ? plannedInsertedScene.content.fontAsset
     : null;
@@ -1720,6 +1770,15 @@ export function VideoPreview() {
                 plannedInsertedSceneText ? (
                   <Text maxW={`${plannedInsertedSceneText.maxWidthPx}px`} textAlign="center" whiteSpace="pre" fontFamily={insertedSceneFont ? sceneFontPreviewFamily(insertedSceneFont) : systemSceneFontPreviewFamily(plannedInsertedScene.content.fontFamily)} fontSize={`${plannedInsertedSceneText.fontSizePx}px`} fontWeight={insertedSceneFont?.weight ?? 700} fontStyle={insertedSceneFont?.style.toLowerCase().includes("italic") ? "italic" : "normal"} lineHeight={`${plannedInsertedSceneText.lineHeightPx}px`} color={plannedInsertedScene.content.color}>{plannedInsertedSceneText.text}</Text>
                 ) : null
+              ) : plannedInsertedScene.content.kind === "image" && insertedSceneAnimated && insertedSceneAsset && compositionPreview ? (
+                <AnimatedImageCanvas
+                  assetKey={`${insertedSceneAsset.id}:${insertedSceneAsset.fingerprint}`}
+                  url={insertedSceneAsset.accessUrl}
+                  mediaUs={animatedMediaUs({ sourceStartSec: 0, activeStartSec: compositionPreview.sceneStartSec, compositionUs: compositionUsFromSeconds(currentTime) })}
+                  fallbackUrl={insertedSceneAsset.thumbnailUrl ?? null}
+                  objectFit={plannedInsertedScene.content.fit}
+                  style={{ width: "100%", height: "100%" }}
+                />
               ) : plannedInsertedScene.content.kind === "image" && insertedSceneAsset?.accessUrl ? (
                 <img src={insertedSceneAsset.accessUrl} alt="" style={{ width: "100%", height: "100%", objectFit: plannedInsertedScene.content.fit }} />
               ) : plannedInsertedScene.content.kind === "video" && insertedSceneAsset?.accessUrl ? (
@@ -1728,6 +1787,19 @@ export function VideoPreview() {
                 </Box>
               ) : null}
             </Flex>
+          ) : null}
+
+          {plannedMediaOverlayTarget && previewWidth > 0 ? (
+            <StudioMediaOverlays
+              layers={plannedMediaOverlayTarget.layers}
+              placeholders={plannedMediaOverlayTarget.placeholders}
+              scale={previewWidth / plannedMediaOverlayTarget.canvas.width}
+              currentTime={currentTime}
+              editedDurationSec={plannedMediaOverlayTarget.editedDurationSec}
+              isPlaying={isPlaying}
+              fileFor={mediaOverlayFileFor}
+              onRetryAccess={retryMediaAccess}
+            />
           ) : null}
 
           {/* Hidden background-music preview tracks, one per planned Music

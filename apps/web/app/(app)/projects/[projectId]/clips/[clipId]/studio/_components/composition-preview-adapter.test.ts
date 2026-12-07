@@ -1091,3 +1091,259 @@ describe("composition preview adapter", () => {
     });
   });
 });
+
+// ─── Media Overlays (asset library ticket 19) ────────────────────────────────────────────────────
+
+import {
+  MEDIA_OVERLAY_PARITY_FIXTURE as overlayFixture,
+  type ClipCompositionPlan,
+  type CompositionMediaOverlayVisualLayer,
+} from "@narriflow/composition-plan";
+import {
+  type AnimatedImageInfo,
+  type FrameRate,
+  animatedFrameIndexAt,
+  animatedFrameSchedule,
+  compositionUsFromSeconds,
+  outputFrameTimeUs,
+} from "@narriflow/composition-plan/animated-image";
+import {
+  MEDIA_OVERLAY_MOUNT_WINDOW_SEC,
+  mediaOverlayAssetRef,
+  mediaOverlayAvailabilityForPlan,
+  mediaOverlayMediaSec,
+  mediaOverlayMediaUs,
+  mediaOverlayPreviewBox,
+  mediaOverlayPreviewSlices,
+} from "./composition-preview-adapter";
+
+function planOverlays(options: { clipEndSec?: number; mediaOverlays?: readonly unknown[]; assets?: Record<string, unknown> } = {}): ClipCompositionPlan {
+  const document = editorDocumentSchema.parse({
+    ...overlayFixture.document,
+    clipEndSec: options.clipEndSec ?? overlayFixture.document.clipEndSec,
+    studioEdits: studioEditsSchema.parse({
+      ...overlayFixture.document.studioEdits,
+      mediaOverlays: options.mediaOverlays ?? overlayFixture.document.studioEdits.mediaOverlays,
+    }),
+  });
+  const result = planClipComposition({
+    document,
+    source: overlayFixture.source,
+    evidence: overlayFixture.evidence,
+    assets: { ...overlayFixture.assets, ...options.assets } as never,
+    targets: overlayFixture.targets.map((target) => ({ ...target })),
+  });
+  if (result.status === "invalid") throw new Error(result.error.code);
+  return result.plan;
+}
+
+const overlayLayers = (plan: ClipCompositionPlan, targetId: string) =>
+  plan.targets
+    .find((target) => target.id === targetId)!
+    .visualLayers.filter((layer): layer is CompositionMediaOverlayVisualLayer => layer.kind === "media-overlay");
+
+/** The three-colour GIF of ticket 29's adapter test: red 100 ms, blue 100 ms, lime 30 ms (a 230 ms loop). */
+const GIF_INFO: AnimatedImageInfo = { width: 8, height: 8, frameCount: 3, startsMs: [0, 100, 200], durationMs: 230 };
+const RATES: readonly FrameRate[] = [
+  { numerator: 30, denominator: 1 },
+  { numerator: 30000, denominator: 1001 },
+  { numerator: 25, denominator: 1 },
+  { numerator: 60, denominator: 1 },
+  { numerator: 24000, denominator: 1001 },
+];
+
+describe.each(overlayFixture.targets.map((target) => [target.aspectRatio, target.id, target.width] as const))(
+  "Media Overlay preview of the parity fixture on %s",
+  (_ratio, targetId, canvasWidth) => {
+    test("the wrapper and media are the plan's geometry times p", () => {
+      const layers = overlayLayers(planOverlays(), targetId);
+      // Still and video and animated image, each sliced in two by the Scene Block.
+      expect(layers.map((layer) => layer.mediaKind)).toEqual(["image", "image", "video", "video", "animated-image", "animated-image"]);
+      for (const previewWidth of [canvasWidth, 360, 247.5]) {
+        const p = previewWidth / canvasWidth;
+        for (const layer of layers) {
+          const { source, crop, size, box, rotationDeg } = layer.geometry;
+          const preview = mediaOverlayPreviewBox(layer.geometry, p);
+          expect(preview.wrapper.left).toBeCloseTo((box.x + box.width / 2 - size.width / 2) * p, 9);
+          expect(preview.wrapper.top).toBeCloseTo((box.y + box.height / 2 - size.height / 2) * p, 9);
+          expect(preview.wrapper.width).toBeCloseTo(size.width * p, 9);
+          expect(preview.wrapper.height).toBeCloseTo(size.height * p, 9);
+          expect(preview.wrapper.rotationDeg).toBe(rotationDeg);
+          expect(preview.media.width).toBeCloseTo(source.width * (size.width / crop.width) * p, 9);
+          expect(preview.media.height).toBeCloseTo(source.height * (size.height / crop.height) * p, 9);
+          expect(preview.media.left).toBeCloseTo(-crop.x * (size.width / crop.width) * p, 9);
+          expect(preview.media.top).toBeCloseTo(-crop.y * (size.height / crop.height) * p, 9);
+        }
+      }
+    });
+
+    test("at p = 1 the wrapper is the export's overlay window: centred in the box, sized as scaled", () => {
+      for (const layer of overlayLayers(planOverlays(), targetId)) {
+        const { size, box, crop } = layer.geometry;
+        const { wrapper, media } = mediaOverlayPreviewBox(layer.geometry, 1);
+        // Unrotated, the export's overlay x:y is the box origin, and the window fills the box.
+        if (layer.geometry.rotationDeg === 0) {
+          expect([wrapper.left, wrapper.top, wrapper.width, wrapper.height]).toEqual([box.x, box.y, box.width, box.height]);
+        }
+        // The crop window's top-left source pixel lands on the wrapper's top-left corner.
+        expect(media.left + crop.x * (size.width / crop.width)).toBeCloseTo(0, 9);
+        expect(media.top + crop.y * (size.height / crop.height)).toBeCloseTo(0, 9);
+      }
+    });
+
+    test("at every output frame of each animated slice, the preview's media time picks the export's frame", () => {
+      const slices = overlayLayers(planOverlays(), targetId).filter((layer) => layer.mediaKind === "animated-image");
+      expect(slices).toHaveLength(2);
+      for (const frameRate of RATES) {
+        for (const layer of slices) {
+          const schedule = animatedFrameSchedule(GIF_INFO, {
+            activeStartSec: layer.activeRange.startSec,
+            activeEndSec: layer.activeRange.endSec,
+            sourceStartSec: layer.sourceStartSec,
+            frameRate,
+          });
+          expect(schedule.frameIndexes.length).toBeGreaterThan(0);
+          schedule.frameIndexes.forEach((exportFrame, j) => {
+            const timeUs = outputFrameTimeUs(frameRate, schedule.firstOutputFrame + j);
+            // The playhead in seconds, as the clock gives it.
+            const mediaUs = mediaOverlayMediaUs(layer, timeUs / 1e6);
+            // Ticket 29's per-link expectation, verbatim.
+            expect(mediaUs).toBe(compositionUsFromSeconds(layer.sourceStartSec) + timeUs - compositionUsFromSeconds(layer.activeRange.startSec));
+            expect(animatedFrameIndexAt(GIF_INFO, mediaUs)).toBe(exportFrame);
+          });
+        }
+      }
+    });
+
+    test("just after the Scene Block the animated and video slices continue the media time from just before it", () => {
+      const layers = overlayLayers(planOverlays(), targetId);
+      for (const kind of ["animated-image", "video"] as const) {
+        const [first, second] = layers.filter((layer) => layer.mediaKind === kind);
+        expect(second!.activeRange.startSec).toBeGreaterThan(first!.activeRange.endSec);
+        expect(mediaOverlayMediaUs(second!, second!.activeRange.startSec)).toBe(mediaOverlayMediaUs(first!, first!.activeRange.endSec));
+        expect(mediaOverlayMediaSec(second!, second!.activeRange.startSec + 0.25)).toBeCloseTo(mediaOverlayMediaSec(first!, first!.activeRange.endSec) + 0.25, 9);
+      }
+      // The video's in-point: 3.5 s at its start.
+      expect(mediaOverlayMediaSec(layers.find((layer) => layer.mediaKind === "video")!, 2)).toBeCloseTo(3.5, 9);
+    });
+  },
+);
+
+describe("Media Overlay preview", () => {
+  test("the 16:9 and 9:16 targets paint the same overlay from their own geometry", () => {
+    const plan = planOverlays();
+    const vertical = mediaOverlayPreviewBox(overlayLayers(plan, "vertical")[0]!.geometry, 360 / 1080);
+    const landscape = mediaOverlayPreviewBox(overlayLayers(plan, "landscape")[0]!.geometry, 360 / 1920);
+    expect(vertical).not.toEqual(landscape);
+  });
+
+  test("two overlays of one GIF at different phases show different frames at the same instant", () => {
+    const gifOverlay = overlayFixture.document.studioEdits.mediaOverlays[2]!;
+    const plan = planOverlays({
+      mediaOverlays: [
+        { ...gifOverlay, sourceStartSec: 0 },
+        { ...gifOverlay, id: "c0000000-0000-4000-8000-000000000009", sourceStartSec: 0.1 },
+      ],
+    });
+    const t = 2;
+    const sliceOf = (overlayId: string) =>
+      overlayLayers(plan, "vertical").find((layer) => layer.overlayId === overlayId && layer.activeRange.startSec <= t && t < layer.activeRange.endSec);
+    const a = sliceOf(gifOverlay.id);
+    const b = sliceOf("c0000000-0000-4000-8000-000000000009");
+    const frameA = animatedFrameIndexAt(GIF_INFO, mediaOverlayMediaUs(a!, t));
+    const frameB = animatedFrameIndexAt(GIF_INFO, mediaOverlayMediaUs(b!, t));
+    expect(mediaOverlayMediaUs(b!, t) - mediaOverlayMediaUs(a!, t)).toBe(100_000);
+    expect(frameA).not.toBe(frameB);
+  });
+
+  test("an overlay past the clip end after a trim is clamped or dropped, and nothing throws", () => {
+    // The clip is trimmed to 5 s: the three overlays are clamped to it, and one placed at 6–7 s is dropped.
+    const [still] = overlayFixture.document.studioEdits.mediaOverlays;
+    const late = { ...still!, id: "c0000000-0000-4000-8000-00000000000a", startSec: 6, endSec: 7 };
+    const plan = planOverlays({ clipEndSec: 5, mediaOverlays: [...overlayFixture.document.studioEdits.mediaOverlays, late] });
+    const layers = overlayLayers(plan, "vertical");
+    expect(layers.length).toBeGreaterThan(0);
+    expect(layers.every((layer) => layer.activeRange.endSec <= plan.editedDurationSec + 1e-9)).toBe(true);
+    expect(layers.some((layer) => layer.overlayId === late.id)).toBe(false);
+    expect(plan.mediaOverlayPlaceholders).toEqual([]);
+    // Past the end nothing shows, and the preview does not throw.
+    const preview = mediaOverlayPreviewSlices({ layers, placeholders: plan.mediaOverlayPlaceholders, timeSec: plan.editedDurationSec + 0.5, editedDurationSec: plan.editedDurationSec });
+    expect(preview.slices.every((slice) => !slice.active)).toBe(true);
+  });
+
+  test("only slices near the playhead are mounted; active means the plan's half-open range", () => {
+    const plan = planOverlays();
+    const layers = overlayLayers(plan, "vertical");
+    const at = (timeSec: number) => mediaOverlayPreviewSlices({ layers, placeholders: [], timeSec, editedDurationSec: plan.editedDurationSec });
+    // Inside the Scene Block (base 4 s, composite 4–5 s) no slice is active.
+    expect(at(4.5).slices.some((slice) => slice.active)).toBe(false);
+    // Just before the second slices start they are mounted but hidden.
+    expect(at(4.9).slices.filter((slice) => slice.layer.activeRange.startSec >= 5).every((slice) => !slice.active)).toBe(true);
+    expect(at(4.9).slices.filter((slice) => slice.layer.activeRange.startSec >= 5).length).toBe(3);
+    // Far past every overlay nothing is mounted.
+    const last = Math.max(...layers.map((layer) => layer.activeRange.endSec));
+    expect(at(last + MEDIA_OVERLAY_MOUNT_WINDOW_SEC + 0.01).slices).toEqual([]);
+    // At 0 s the still (from 1 s) and the GIF (from 1.09 s) are near; the video (from 2 s) is not.
+    expect(at(0).slices.map((slice) => slice.layer.mediaKind)).toEqual(["image", "animated-image"]);
+    // A slice ends exclusively.
+    const still = layers[0]!;
+    expect(at(still.activeRange.endSec).slices.find((slice) => slice.key === still.id)?.active).toBe(false);
+  });
+
+  test("placeholders are windowed per slice and keyed per slice", () => {
+    const plan = planOverlays({ assets: { mediaOverlays: { ...overlayFixture.assets.mediaOverlays, [`${overlayFixture.document.studioEdits.mediaOverlays[0]!.asset.id}:${"1".repeat(64)}`]: { state: "missing", width: 1600, height: 1200 } } } });
+    const placeholders = plan.mediaOverlayPlaceholders.filter((placeholder) => placeholder.targetId === "vertical");
+    expect(placeholders).toHaveLength(1);
+    const preview = mediaOverlayPreviewSlices({ layers: [], placeholders, timeSec: 3, editedDurationSec: plan.editedDurationSec });
+    expect(preview.placeholders.map((placeholder) => [placeholder.active, placeholder.range])).toEqual([[true, placeholders[0]!.slices[0]]]);
+    expect(preview.placeholders[0]!.geometry).toEqual(placeholders[0]!.geometry);
+  });
+});
+
+describe("mediaOverlayAvailabilityForPlan", () => {
+  const overlay = (id: string, fingerprint: string) => ({ asset: { kind: "visual_asset" as const, id, fingerprint } });
+  const base = { kind: "image" as const, durationSec: null, accessUrl: "https://r2.example/a.png", missing: false, width: 640, height: 480 };
+
+  test("no overlay, no entry", () => {
+    expect(mediaOverlayAvailabilityForPlan([], [])).toBeUndefined();
+  });
+
+  test("a file still waiting for its URL is available; a GIF is an animated image; a video keeps its duration", () => {
+    const result = mediaOverlayAvailabilityForPlan(
+      [overlay("a", "1"), overlay("b", "2"), overlay("c", "3"), overlay("a", "1")],
+      [
+        { ...base, id: "a", fingerprint: "1", accessUrl: null, contentType: "image/png" },
+        { ...base, id: "b", fingerprint: "2", contentType: "image/gif", durationSec: 1.2 },
+        { ...base, id: "c", fingerprint: "3", kind: "video", contentType: "video/mp4", durationSec: 9 },
+      ],
+    );
+    expect(result).toEqual({
+      "a:1": { state: "available", ref: mediaOverlayAssetRef({ id: "a", fingerprint: "1" }), kind: "image", width: 640, height: 480, durationSec: null },
+      "b:2": { state: "available", ref: mediaOverlayAssetRef({ id: "b", fingerprint: "2" }), kind: "animated-image", width: 640, height: 480, durationSec: 1.2 },
+      "c:3": { state: "available", ref: mediaOverlayAssetRef({ id: "c", fingerprint: "3" }), kind: "video", width: 640, height: 480, durationSec: 9 },
+    });
+  });
+
+  test("a missing file keeps its size; an unknown or other-fingerprint file is missing with none", () => {
+    const result = mediaOverlayAvailabilityForPlan(
+      [overlay("a", "1"), overlay("b", "2"), overlay("c", "3")],
+      [
+        { ...base, id: "a", fingerprint: "1", missing: true, accessUrl: null },
+        { ...base, id: "b", fingerprint: "other" },
+      ],
+    );
+    expect(result).toEqual({ "a:1": { state: "missing", width: 640, height: 480 }, "b:2": { state: "missing" }, "c:3": { state: "missing" } });
+  });
+
+  test("the plan paints an available file and places a missing one's placeholder at its size", () => {
+    const [still] = overlayFixture.document.studioEdits.mediaOverlays;
+    const availability = mediaOverlayAvailabilityForPlan(
+      [still!],
+      [{ ...base, id: still!.asset.id, fingerprint: still!.asset.fingerprint, missing: true, width: 1600, height: 1200 }],
+    );
+    const plan = planOverlays({ mediaOverlays: [still], assets: { mediaOverlays: availability } });
+    expect(overlayLayers(plan, "vertical")).toEqual([]);
+    const placeholder = plan.mediaOverlayPlaceholders.find((entry) => entry.targetId === "vertical")!;
+    expect(placeholder.geometry.source).toEqual({ width: 1600, height: 1200 });
+  });
+});

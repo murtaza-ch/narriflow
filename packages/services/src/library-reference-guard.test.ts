@@ -231,10 +231,24 @@ describe("libraryDocumentCheck", () => {
       sceneBlockIds: [ID.scene],
       placementIds: [],
       graphicIds: ["g1"],
+      graphicSlots: [{ graphicId: "g1", slot: "photo" }],
       musicBlockIds: ["m1"],
       sfxIds: ["s1"],
     });
     expect(settlement.document).toBe(next);
+  });
+
+  test("a graphic with a live and a dead slot: the refusal names only the dead slot, and clearing it saves", () => {
+    const graphic = (images: Record<string, ReturnType<typeof asset>>) =>
+      ({ id: "g1", templateId: "big-number-classic", startSec: 2, endSec: 5, images });
+    const next = doc({ motionGraphics: [graphic({ photo: asset(ID.graphicAsset), logo: asset(ID.otherAsset) })] });
+    const alive = live([ID.otherAsset]);
+    const missing = libraryDocumentCheck(doc(), next, "replace")!.settle(alive).missing;
+    expect(missing?.graphicIds).toEqual(["g1"]);
+    expect(missing?.graphicSlots).toEqual([{ graphicId: "g1", slot: "photo" }]);
+    // The Studio clears exactly that slot and saves again: nothing dead is introduced any more.
+    const cleared = doc({ motionGraphics: [graphic({ logo: asset(ID.otherAsset) })] });
+    expect(libraryDocumentCheck(doc(), cleared, "replace")!.settle(alive)).toEqual({ document: cleared, removed: 0, missing: null });
   });
 
   test("a dead file the stored document already named stays, so a draft with a Missing file saves", () => {
@@ -298,6 +312,17 @@ describe("settleLibraryChecks", () => {
     const entries = [clip("a", ID.overlayAsset)];
     expect(settleLibraryChecks(entries, { liveVisualIds: new Set([ID.overlayAsset]), liveAudioIds: new Set() }, { clipIds: true }).refusal).toBeNull();
     const single = settleLibraryChecks(entries, { liveVisualIds: new Set(), liveAudioIds: new Set() }, { clipIds: false });
-    expect(single.refusal?.details).toEqual({ overlayIds: [ID.overlay], sceneBlockIds: [], placementIds: [], graphicIds: [], musicBlockIds: [], sfxIds: [] });
+    expect(single.refusal?.details).toEqual({ overlayIds: [ID.overlay], sceneBlockIds: [], placementIds: [], graphicIds: [], graphicSlots: [], musicBlockIds: [], sfxIds: [] });
+  });
+
+  test("graphic slots are merged across clips, each slot once", () => {
+    const graphicClip = (clipId: string) => ({
+      clipId,
+      check: libraryDocumentCheck(doc(), doc({
+        motionGraphics: [{ id: "g1", templateId: "big-number-classic", startSec: 2, endSec: 5, images: { photo: asset(ID.graphicAsset) } }],
+      }), "patch_studio_edits"),
+    });
+    const { refusal } = settleLibraryChecks([graphicClip("a"), graphicClip("b")], { liveVisualIds: new Set(), liveAudioIds: new Set() }, { clipIds: true });
+    expect(refusal?.details).toMatchObject({ clipIds: ["a", "b"], graphicIds: ["g1"], graphicSlots: [{ graphicId: "g1", slot: "photo" }] });
   });
 });
