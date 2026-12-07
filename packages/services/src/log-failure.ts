@@ -36,25 +36,31 @@ function frames(stack: unknown): string[] | undefined {
   return lines.length ? lines.slice(0, MAX_FRAMES).map((line) => redactFailureText(line).slice(0, 200)) : undefined;
 }
 
-function record(value: unknown, withStack: boolean): FailureRecord {
+/** `messages: false` leaves exception text out: a route whose errors can carry storage keys or filenames logs only names, codes and frames. */
+export interface DescribeFailureOptions {
+  messages?: boolean;
+}
+
+function record(value: unknown, withStack: boolean, withMessage = true): FailureRecord {
   if (!value || typeof value !== "object") return { name: typeof value };
   const error = value as { name?: unknown; code?: unknown; message?: unknown; stack?: unknown };
   const stack = withStack ? frames(error.stack) : undefined;
   return {
     name: typeof error.name === "string" ? error.name.slice(0, 80) : "object",
     ...(typeof error.code === "string" || typeof error.code === "number" ? { code: typeof error.code === "string" ? error.code.slice(0, 80) : error.code } : {}),
-    ...(typeof error.message === "string" && error.message ? { message: redactFailureText(error.message) } : {}),
+    ...(withMessage && typeof error.message === "string" && error.message ? { message: redactFailureText(error.message) } : {}),
     ...(stack ? { stack } : {}),
   };
 }
 
 /** The failure, its cause chain, and the top stack frames. Safe to log; never for client responses. */
-export function describeFailure(cause: unknown): FailureRecord & { causes?: FailureRecord[] } {
-  const head = record(cause, true);
+export function describeFailure(cause: unknown, options: DescribeFailureOptions = {}): FailureRecord & { causes?: FailureRecord[] } {
+  const withMessage = options.messages !== false;
+  const head = record(cause, true, withMessage);
   const causes: FailureRecord[] = [];
   let next = cause && typeof cause === "object" ? (cause as { cause?: unknown }).cause : undefined;
   while (next !== undefined && next !== null && causes.length < MAX_CAUSES) {
-    causes.push(record(next, false));
+    causes.push(record(next, false, withMessage));
     next = typeof next === "object" ? (next as { cause?: unknown }).cause : undefined;
   }
   return causes.length ? { ...head, causes } : head;
@@ -65,8 +71,8 @@ export function describeFailure(cause: unknown): FailureRecord & { causes?: Fail
  * redacted message, top frames and cause chain. Callers keep their client
  * response generic; `context` is theirs to keep free of secrets.
  */
-export function logFailure(message: string, cause: unknown, context: Record<string, unknown> = {}): void {
-  const error = describeFailure(cause);
+export function logFailure(message: string, cause: unknown, context: Record<string, unknown> = {}, options: DescribeFailureOptions = {}): void {
+  const error = describeFailure(cause, options);
   console.warn(JSON.stringify({ level: "error", message, ...context, error }));
   try { reporter?.(message, error, context); } catch { /* Reporting must never break the caller. */ }
 }

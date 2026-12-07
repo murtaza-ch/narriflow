@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { ApiEnv } from "../http/env";
+import { assetLibraryAdmission } from "./asset-library/admission";
 import { automationAdmission } from "./automation/admission";
 import { billingAdmission } from "./billing/admission";
 import { brandAdmission } from "./brand/admission";
@@ -44,6 +45,7 @@ export const FIRST_PARTY_DOMAINS = [
   "exports",
   "studio",
   "brand",
+  "asset-library",
   "publishing",
   "automation",
   "reviews",
@@ -82,6 +84,7 @@ export const ADMISSION_TABLES = {
   exports: exportsAdmission,
   studio: studioAdmission,
   brand: brandAdmission,
+  assetLibrary: assetLibraryAdmission,
   publishing: publishingAdmission,
   automation: automationAdmission,
   reviews: reviewsAdmission,

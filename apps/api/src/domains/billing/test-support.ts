@@ -33,6 +33,7 @@ export function createBillingTestApp(input: {
       "exports",
       "studio",
       "brand",
+      "asset-library",
       "publishing",
       "automation",
       "reviews",

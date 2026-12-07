@@ -255,3 +255,14 @@ export function decodeAssetLibraryCursor(text: string): AssetLibraryCursor | nul
     return null;
   }
 }
+
+/** `?kind` of a read, usage or delete of one file: the table it lives in. */
+export const assetLibraryMediaKindQuerySchema = z.strictObject({ kind: assetLibraryMediaSourceSchema });
+export type AssetLibraryMediaKindQuery = z.infer<typeof assetLibraryMediaKindQuerySchema>;
+
+/** `GET /asset-library/media/:id/access`. `download=1` signs the URL to save as a named file. */
+export const assetLibraryMediaAccessQuerySchema = z.strictObject({
+  kind: assetLibraryMediaSourceSchema,
+  download: z.enum(["0", "1"]).optional(),
+});
+export type AssetLibraryMediaAccessQuery = z.infer<typeof assetLibraryMediaAccessQuerySchema>;

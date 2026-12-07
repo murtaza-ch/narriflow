@@ -155,7 +155,12 @@ export function markEnvelope(c: Context<ApiEnv>, response: Response): Response {
 }
 
 function logUnexpected(c: Context<ApiEnv>, requestId: string, cause: unknown): void {
-  logFailure("unexpected_request_failure", cause, { requestId, method: c.req.method, route: routePath(c, -1) });
+  logFailure(
+    "unexpected_request_failure",
+    cause,
+    { requestId, method: c.req.method, route: routePath(c, -1) },
+    { messages: c.get("quietFailureText") !== true },
+  );
 }
 
 function internalFailureResponse(requestId: string): Response {

@@ -13,6 +13,7 @@ export type ApiDomain =
   | "studio"
   | "exports"
   | "brand"
+  | "asset-library"
   | "publishing"
   | "automation"
   | "reviews"

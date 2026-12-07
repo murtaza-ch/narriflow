@@ -19,6 +19,8 @@ export interface ApiEnv {
     ingressRequest?: Request;
     /** Set once a response was built by the envelope helpers, so normalization skips it. */
     errorEnvelope?: boolean;
+    /** Unexpected failures of this request are logged without exception text, which can carry storage keys or filenames. */
+    quietFailureText?: boolean;
     /** Process-wide policy; installed by `installRequestPolicy`. */
     policyRuntime?: RequestPolicyRuntime;
     /** Request-local actor promises, created lazily and discarded with the request. */

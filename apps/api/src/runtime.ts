@@ -11,6 +11,8 @@ import { Hono } from "hono";
 import { createApiApp, type ApiAppDependencies } from "./app";
 import type { ApiDomainRoutes } from "./domains";
 import type { ApiConfig } from "./config";
+import { createAssetLibraryRouteDeps } from "./domains/asset-library/runtime";
+import { createAssetLibraryRoutes } from "./domains/asset-library/routes";
 import { createAutomationRouteDeps, createAutomationWebhookDeps } from "./domains/automation/runtime";
 import { createAutomationRoutes } from "./domains/automation/routes";
 import { createAutomationWebhookRoutes } from "./domains/automation/webhooks";
@@ -109,6 +111,7 @@ export function createDomainRoutes(config: ApiConfig): ApiDomainRoutes {
     exports: createExportsRoutes(createExportsRouteDeps(config)),
     studio: createStudioRoutes(createStudioRouteDeps(config)),
     brand: createBrandRoutes(createBrandRouteDeps(config)),
+    "asset-library": createAssetLibraryRoutes(createAssetLibraryRouteDeps(config)),
     publishing: createPublishingRoutes(createPublishingRouteDeps(config)),
     automation: createAutomationRoutes(createAutomationRouteDeps(config)),
     reviews: createReviewsRoutes(createReviewsRouteDeps(config)),

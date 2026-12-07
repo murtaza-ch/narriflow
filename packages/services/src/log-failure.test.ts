@@ -66,6 +66,14 @@ describe("logFailure", () => {
     expect(performance.now() - started).toBeLessThan(250);
   });
 
+  test("messages: false keeps names, codes and frames and drops the text of the error and its causes", () => {
+    const failure = Object.assign(new Error("reading uploads/k/Private Photo.png", { cause: new TypeError("key visual-assets/k.png") }), { code: "E_STORAGE" });
+    const record = describeFailure(failure, { messages: false });
+    expect(record).toMatchObject({ name: "Error", code: "E_STORAGE", causes: [{ name: "TypeError" }] });
+    expect(JSON.stringify(record)).not.toMatch(/Private Photo|visual-assets|uploads\/k/);
+    expect(record.stack?.length).toBeGreaterThan(0);
+  });
+
   test("a secret inside the first 300 characters is hidden even after a long prefix is trimmed", () => {
     const { message } = describeFailure(new Error(`${"filler ".repeat(20)}password=hunter2 ${"tail ".repeat(500)}`));
     expect(message).not.toContain("hunter2");
