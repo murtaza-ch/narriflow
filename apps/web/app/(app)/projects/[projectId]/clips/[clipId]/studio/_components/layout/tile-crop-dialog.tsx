@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useOpenAfterMount } from "@narriflow/ui/components/use-open-after-mount";
 import { Box, Dialog, Flex, Portal, Text } from "@chakra-ui/react";
 import { Button } from "@narriflow/ui/components/button";
 import { Spinner } from "@narriflow/ui/components/spinner";
@@ -131,7 +132,7 @@ export function TileCropDialog({
   };
 
   return (
-    <Dialog.Root open onOpenChange={(event) => !event.open && onClose()} placement="center">
+    <Dialog.Root open={useOpenAfterMount(true)} onOpenChange={(event) => !event.open && onClose()} placement="center">
       <Portal>
         <Dialog.Backdrop zIndex={300} />
         <Dialog.Positioner zIndex={310}>

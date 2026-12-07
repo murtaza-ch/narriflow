@@ -15,6 +15,7 @@
  */
 
 import { type CSSProperties, type PointerEvent as ReactPointerEvent, useMemo, useRef, useState } from "react";
+import { useOpenAfterMount } from "@narriflow/ui/components/use-open-after-mount";
 import { Box, Dialog, Flex, Portal, Select, Text, createListCollection } from "@chakra-ui/react";
 import { Button } from "@narriflow/ui/components/button";
 import { X } from "lucide-react";
@@ -217,7 +218,7 @@ export function MediaOverlayCropDialog({ picture, initialCrop, onApply, onClose,
 
   return (
     <Dialog.Root
-      open
+      open={useOpenAfterMount(true)}
       onOpenChange={(event) => {
         if (!event.open) onClose();
       }}

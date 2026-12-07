@@ -2,10 +2,11 @@
 
 import dynamic from "next/dynamic";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef } from "react";
+import { type RefObject, useEffect, useRef } from "react";
+import { useOpenAfterMount } from "@narriflow/ui/components/use-open-after-mount";
 import { CloseButton, Dialog, Flex, Portal } from "@chakra-ui/react";
 import { Spinner } from "@narriflow/ui/components/spinner";
-import { isAuthMode } from "@/lib/auth-entry";
+import { type AuthMode, isAuthMode } from "@/lib/auth-entry";
 
 // The form (Clerk hooks, field components) is only needed once the dialog opens,
 // so it is not part of every page's bundle.
@@ -46,7 +47,12 @@ export function AuthModal() {
     router.replace(next.size ? `/?${next}` : "/", { scroll: false });
   }
 
-  return <Dialog.Root open onOpenChange={({ open }) => { if (!open) dismiss(); }} placement="center" scrollBehavior="inside" size="sm" restoreFocus finalFocusEl={() => returnFocus.current}>
+  return <AuthDialog mode={mode} params={params} returnFocus={returnFocus} onDismiss={dismiss} />;
+}
+
+/** Mounted per open, so it can open one effect after mounting (see useOpenAfterMount). */
+function AuthDialog({ mode, params, returnFocus, onDismiss: dismiss }: { mode: AuthMode; params: URLSearchParams; returnFocus: RefObject<HTMLElement | null>; onDismiss: () => void }) {
+  return <Dialog.Root open={useOpenAfterMount(true)} onOpenChange={({ open }) => { if (!open) dismiss(); }} placement="center" scrollBehavior="inside" size="sm" restoreFocus finalFocusEl={() => returnFocus.current}>
     <Portal>
       <Dialog.Backdrop bg="blackAlpha.700" backdropFilter="blur(6px)" />
       <Dialog.Positioner p={{ base: "3", sm: "6" }}>

@@ -5,6 +5,7 @@ import { Button } from "@narriflow/ui/components/button";
 import { Checkbox } from "@narriflow/ui/components/checkbox";
 import { Dialog, Portal } from "@narriflow/ui/components/dialog";
 import { useId, useState } from "react";
+import { useOpenAfterMount } from "@narriflow/ui/components/use-open-after-mount";
 import { FileNameLine } from "@/lib/asset-library/media-tile";
 
 /** The Brand kit's licence line, word for word: a font is uploaded only once the person confirms it. */
@@ -24,7 +25,7 @@ export function FontLicenseDialog({
   const reasonId = useId();
   const many = files.length > 1;
   return (
-    <Dialog.Root open onOpenChange={(details) => (details.open ? undefined : onCancel())} placement="center">
+    <Dialog.Root open={useOpenAfterMount(true)} onOpenChange={(details) => (details.open ? undefined : onCancel())} placement="center">
       <Portal>
         <Dialog.Backdrop />
         <Dialog.Positioner px="4">

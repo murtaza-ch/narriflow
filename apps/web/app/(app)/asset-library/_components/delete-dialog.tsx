@@ -10,6 +10,7 @@ import { Button } from "@narriflow/ui/components/button";
 import { Dialog, Portal } from "@narriflow/ui/components/dialog";
 import { Bone } from "@narriflow/ui/components/page-loading";
 import { toaster } from "@narriflow/ui/components/toaster";
+import { useOpenAfterMount } from "@narriflow/ui/components/use-open-after-mount";
 import { type QueryFunction, useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { type ReactNode, useId, useRef, useState } from "react";
@@ -107,6 +108,12 @@ export function DeleteDialog({
   /** Set by a refused delete: the fresh usage the server answered with. */
   const [override, setOverride] = useState<DeleteVariant | null>(null);
   const [pending, setPending] = useState(false);
+  // The dialog closes itself and tells the page once its exit has finished. Unmounting it while open skips its
+  // cleanup and leaves the page locked (body pointer-events and scroll, the rest of the page aria-hidden).
+  const [open, setOpen] = useState(true);
+  // Mounted closed, opened one effect later: a dialog that mounts open double-registers its layer under StrictMode.
+  const shown = useOpenAfterMount(open);
+  const deletedId = useRef<string | null>(null);
   const reasonId = useId();
   /** Close or Cancel, whichever shows. An alert dialog focuses its close trigger by default; this one has none, and a
    * missing node makes the focus trap throw and take the page down. */
@@ -119,7 +126,7 @@ export function DeleteDialog({
   else variant = isFont ? fontVariant(usage.data as FontUsageView) : mediaVariant(usage.data as MediaUsageView);
 
   const close = () => {
-    if (!pending) onClose();
+    if (!pending) setOpen(false);
   };
 
   async function remove() {
@@ -128,7 +135,8 @@ export function DeleteDialog({
       if (target.kind === "media") await calls.deleteMedia(target.row);
       else await calls.deleteFont(id);
       toaster.create({ type: "success", title: "File deleted" });
-      onDeleted(id);
+      deletedId.current = id;
+      setOpen(false);
     } catch (error) {
       if (isApiError(error) && error.code === "asset_library_asset_in_use") {
         setOverride(mediaVariant(usageFromDetails(error.details)));
@@ -140,7 +148,8 @@ export function DeleteDialog({
       } else if (isApiError(error) && (error.code === "brand_font_not_found" || error.code === "asset_library_asset_not_found")) {
         // Gone already (another tab): the outcome the person asked for.
         toaster.create({ type: "success", title: "File deleted" });
-        onDeleted(id);
+        deletedId.current = id;
+        setOpen(false);
       } else {
         toaster.create({ type: "error", title: "Couldn't delete the file", description: "Try again." });
       }
@@ -169,10 +178,11 @@ export function DeleteDialog({
 
   return (
     <Dialog.Root
-      open
+      open={shown}
       onOpenChange={(details) => {
         if (!details.open) close();
       }}
+      onExitComplete={() => (deletedId.current ? onDeleted(deletedId.current) : onClose())}
       role="alertdialog"
       placement="center"
       initialFocusEl={() => dismissRef.current}

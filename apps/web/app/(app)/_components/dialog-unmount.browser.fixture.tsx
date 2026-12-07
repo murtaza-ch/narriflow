@@ -11,6 +11,10 @@ let Dialog: typeof import("@narriflow/ui/components/dialog").Dialog;
 let Portal: typeof import("@narriflow/ui/components/dialog").Portal;
 let useConfirm: typeof import("@narriflow/ui/components/confirm-dialog").useConfirm;
 let useOpenAfterMount: typeof import("@narriflow/ui/components/use-open-after-mount").useOpenAfterMount;
+let DeleteDialog: typeof import("../asset-library/_components/delete-dialog").DeleteDialog;
+let FontLicenseDialog: typeof import("../asset-library/_components/font-license-dialog").FontLicenseDialog;
+let QueryClient: typeof import("@tanstack/react-query").QueryClient;
+let QueryClientProvider: typeof import("@tanstack/react-query").QueryClientProvider;
 let root: Root | null = null;
 
 function installBrowserGlobals() {
@@ -84,6 +88,38 @@ function ConfirmHost() {
 	);
 }
 
+/** The Asset library's delete dialog, opened from a tile and closed with Cancel (it mounts per target). */
+function LibraryDeleteHost() {
+	const [client] = useState(() => new QueryClient());
+	const [open, setOpen] = useState(false);
+	const font = { id: "f1", family: "Acme", style: "Regular", sizeBytes: 1000 } as never;
+	const calls = {
+		fontUsage: (id: string) => ({ queryKey: ["usage", id], queryFn: async () => ({ brandKits: ["Kit"], sceneTemplates: [], brandTemplates: [] }) }),
+		deleteFont: async () => {},
+	} as never;
+	return (
+		<QueryClientProvider client={client}>
+			<button type="button" id="opener" onClick={() => setOpen(true)}>
+				Open
+			</button>
+			{open ? <DeleteDialog target={{ kind: "font", font, triggerId: "opener" }} calls={calls} onClose={() => setOpen(false)} onDeleted={() => setOpen(false)} /> : null}
+		</QueryClientProvider>
+	);
+}
+
+/** The Asset library's font license question, mounted for a dropped batch. */
+function FontLicenseHost() {
+	const [open, setOpen] = useState(false);
+	return (
+		<div>
+			<button type="button" id="opener" onClick={() => setOpen(true)}>
+				Open
+			</button>
+			{open ? <FontLicenseDialog files={[new File(["x"], "Brand.ttf")]} onConfirm={() => setOpen(false)} onCancel={() => setOpen(false)} /> : null}
+		</div>
+	);
+}
+
 function click(id: string): Promise<void> {
 	return act(async () => {
 		(browser.document.getElementById(id) as unknown as HTMLElement).click();
@@ -126,6 +162,9 @@ beforeAll(async () => {
 	({ Dialog, Portal } = await import("@narriflow/ui/components/dialog"));
 	({ useConfirm } = await import("@narriflow/ui/components/confirm-dialog"));
 	({ useOpenAfterMount } = await import("@narriflow/ui/components/use-open-after-mount"));
+	({ DeleteDialog } = await import("../asset-library/_components/delete-dialog"));
+	({ FontLicenseDialog } = await import("../asset-library/_components/font-license-dialog"));
+	({ QueryClient, QueryClientProvider } = await import("@tanstack/react-query"));
 });
 
 afterEach(async () => {
@@ -149,6 +188,22 @@ describe("dialogs that mount already open (StrictMode)", () => {
 		expect(browser.document.getElementById("cancel")).toBeNull();
 		expectPageUnlocked(container);
 	});
+
+	for (const [name, Host] of [["the Asset library delete dialog", () => <LibraryDeleteHost />], ["the Asset library font license dialog", () => <FontLicenseHost />]] as const) {
+		test(`${name} leaves the page clickable after Cancel`, async () => {
+			const container = await renderHost(<Host />);
+			await click("opener");
+			await settle();
+			expect(browser.document.body.style.pointerEvents).toBe("none");
+			const cancel = [...browser.document.querySelectorAll("button")].find((button) => button.textContent === "Cancel");
+			await act(async () => {
+				(cancel as unknown as HTMLElement).click();
+			});
+			await settle();
+			expect([...browser.document.querySelectorAll("button")].some((button) => button.textContent === "Cancel")).toBe(false);
+			expectPageUnlocked(container);
+		});
+	}
 
 	test("the first useConfirm question unlocks the page on Cancel", async () => {
 		const container = await renderHost(<ConfirmHost />);
