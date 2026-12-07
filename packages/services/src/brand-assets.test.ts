@@ -14,7 +14,6 @@ import {
   assertMotionGraphicImageAssetReferences,
   assertSceneVisualAssetReferences,
   assertVisualBrollAssetReferences,
-  describeVisualAssetUsage,
   visualAssetKindForContentType,
 } from "./visual-asset.service";
 import {
@@ -177,14 +176,3 @@ describe("font parsing", () => {
 
 });
 
-describe("visual asset usage description", () => {
-  test("names where an asset is used, capping long lists", () => {
-    expect(
-      describeVisualAssetUsage({
-        clips: ["Clip A", "Clip B", "Clip C", "Clip D", "Clip E"],
-        sceneTemplates: ["Hero"],
-      }),
-    ).toBe("clips Clip A, Clip B, Clip C and 2 more; scene template Hero");
-    expect(describeVisualAssetUsage({ clips: ["Solo"], sceneTemplates: [] })).toBe("clip Solo");
-  });
-});

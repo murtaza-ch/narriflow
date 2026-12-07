@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { AppUser, WorkspaceActorContext } from "@narriflow/auth";
 import { ClipActionError } from "@narriflow/services/clip.service";
 import { ClipEditorRevisionConflictError } from "@narriflow/services/clip-editor-document-persistence";
+import { createMediaOverlayReferences } from "@narriflow/services/media-overlay-references";
 import { VisualAssetService } from "@narriflow/services/visual-asset.service";
 import {
   captionPresetSchema,
@@ -192,6 +193,7 @@ function harness(
         calls.generatedInsertions.push(args);
       },
     },
+    mediaOverlayReferences: { resolveMediaOverlayReferences: read("retainedOverlays", []) },
     sceneTemplateService: { list: read("templates", []) },
     brandFontService: {
       list: read("activeFonts", []),
@@ -203,7 +205,7 @@ function harness(
         else calls.introducedFontScenes.push(args);
       },
     },
-    brandProfileService: { get: read("profile", { fonts: [] }) },
+    brandProfileService: { getFonts: read("profile", []) },
     presignDownloadUrl: async ({ key }: { key: string }) => `https://signed.test/${key}`,
     generatedImageCapability: () => ({ available: true, reason: "available", usage: "metered" }),
   } as unknown as StudioRouteDeps;
@@ -384,6 +386,7 @@ describe("Studio bootstrap", () => {
         "quietRanges",
         "retainedBroll",
         "retainedGraphicImages",
+        "retainedOverlays",
         "retainedFonts",
         "retainedSceneAssets",
         "retainedSceneFonts",
@@ -575,6 +578,125 @@ describe("Studio bootstrap", () => {
     // The snapshot fixture above may not satisfy the brand snapshot schema; the
     // contract is that the Studio never fails on it.
     expect(body).toHaveProperty("brandLogo");
+  });
+});
+
+describe("Studio bootstrap visual assets (the real services over a fake store and storage)", () => {
+  const OTHER_WORKSPACE_ID = "20000000-0000-4000-8000-000000000002";
+  const GENERATED = "71000000-0000-4000-8000-000000000001";
+  const LIVE_UPLOAD = "71000000-0000-4000-8000-000000000002";
+  const OVERLAY_LIVE = "71000000-0000-4000-8000-000000000003";
+  const OVERLAY_DELETED = "71000000-0000-4000-8000-000000000004";
+  const OVERLAY_FOREIGN = "71000000-0000-4000-8000-000000000005";
+  const fingerprint = "a".repeat(64);
+
+  type Row = Record<string, unknown> & { id: string; workspaceId: string; provenance: string; deletedAt: Date | null; storageKey: string };
+  const row = (id: string, extra: Partial<Row> = {}): Row => ({
+    id, workspaceId: WORKSPACE_ID, userId: OWNER_USER_ID, title: `file ${id.slice(-1)}`, kind: "image", contentType: "image/png", sizeBytes: 10n,
+    width: 1280, height: 720, durationSec: null, fingerprint, provenance: "uploaded", storageKey: `k/${id}`, thumbnailStorageKey: `t/${id}`,
+    deletedAt: null, createdAt: new Date(0), ...extra,
+  });
+  const unreferenced = (count: number) => Array.from({ length: count }, (_, index) => row(`unreferenced-${index}`));
+
+  const overlay = (index: number, assetId: string) => ({
+    id: `d1000000-0000-4000-8000-00000000000${index}`,
+    asset: { kind: "visual_asset", id: assetId, fingerprint },
+    startSec: 1, endSec: 3, sourceStartSec: 0, centerXPct: 50, centerYPct: 50, scale: 1, rotationDeg: 0,
+    crop: { x: 0, y: 0, width: 1, height: 1 },
+  });
+  const documentWithFiles = () => editorDocumentSchema.parse({
+    ...document(),
+    studioEdits: studioEditsSchema.parse({
+      visualBroll: [{ id: "80000000-0000-4000-8000-000000000001", asset: { kind: "visual_asset", id: LIVE_UPLOAD, fingerprint }, startSec: 1, endSec: 3, fit: "cover" }],
+      mediaOverlays: [overlay(1, OVERLAY_LIVE), overlay(2, OVERLAY_DELETED), overlay(3, OVERLAY_FOREIGN)],
+    }),
+  });
+
+  /** A store that filters the way the database would, and a storage fake that records every key it signs or probes. */
+  function studioOver(rows: Row[], options: { pricingTier?: PricingTier; noImages?: boolean } = {}) {
+    const touched: string[] = [];
+    const storage = {
+      presign: async () => "",
+      head: async (key: string) => { touched.push(key); return { contentType: null, sizeBytes: 1 }; },
+      accessUrl: async (key: string) => { touched.push(key); return `https://r2.test/${key}`; },
+    };
+    const findMany = async ({ where }: { where: { id?: { in: string[] }; workspaceId?: string; deletedAt?: null; provenance?: { in: string[] } } }) =>
+      rows.filter((candidate) =>
+        (where.workspaceId === undefined || candidate.workspaceId === where.workspaceId)
+        && (where.deletedAt !== null || candidate.deletedAt === null)
+        && (!where.provenance || where.provenance.in.includes(candidate.provenance))
+        && (!where.id || where.id.in.includes(candidate.id)));
+    const prisma = () => ({ visualAsset: { findMany } });
+    const doc = documentWithFiles();
+    const studio = harness({
+      pricingTier: options.pricingTier,
+      override: (deps) => {
+        const visual = new VisualAssetService(storage);
+        Object.assign(visual as unknown as Record<string, unknown>, { requirePrisma: prisma });
+        deps.visualAssetService.list = visual.list.bind(visual);
+        deps.visualAssetService.resolveSceneReferences = visual.resolveSceneReferences.bind(visual);
+        deps.visualAssetService.resolveVisualBrollReferences = visual.resolveVisualBrollReferences.bind(visual);
+        deps.visualAssetService.resolveMotionGraphicImageReferences = visual.resolveMotionGraphicImageReferences.bind(visual);
+        deps.mediaOverlayReferences = createMediaOverlayReferences({ prisma: prisma as never, storage });
+        (deps.clipService as { getClipEditorDocument: unknown }).getClipEditorDocument = async () => ({ revision: 7, document: doc, original: doc, layoutEvidence: null });
+        if (options.noImages) {
+          deps.generatedImageCapability = () => ({ available: false, reason: "entitlement_required", usage: "trial_metered" });
+        }
+      },
+    });
+    return { request: studio.request, touched };
+  }
+
+  type Asset = Record<string, unknown> & { id: string };
+  const assetsOf = async (studio: ReturnType<typeof studioOver>) => {
+    const response = await studio.request(`${clipPath}/studio`);
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { visualAssets: Asset[] };
+    return new Map(body.visualAssets.map((asset) => [asset.id, asset]));
+  };
+  const library = (extra: Row[] = []) => [
+    row(GENERATED, { provenance: "generated", thumbnailStorageKey: null }),
+    row(LIVE_UPLOAD),
+    row(OVERLAY_LIVE, { kind: "video", contentType: "video/mp4", durationSec: 9 }),
+    row(OVERLAY_DELETED, { deletedAt: new Date() }),
+    row(OVERLAY_FOREIGN, { workspaceId: OTHER_WORKSPACE_ID }),
+    ...extra,
+  ];
+
+  test("lists generated images and resolves the document's uploads and overlays, with the facts the plan needs", async () => {
+    const assets = await assetsOf(studioOver(library(unreferenced(200))));
+    expect([...assets.keys()].sort()).toEqual([GENERATED, LIVE_UPLOAD, OVERLAY_LIVE, OVERLAY_DELETED].sort());
+    expect(assets.get(GENERATED)).toMatchObject({ provenance: "generated", insertable: true, missing: false, thumbnailUrl: null });
+    // A retained reference to a live upload is insertable, so duplicating its scene works; copyAddsUpload still sees its provenance.
+    expect(assets.get(LIVE_UPLOAD)).toMatchObject({ provenance: "uploaded", insertable: true, missing: false, thumbnailUrl: `https://r2.test/t/${LIVE_UPLOAD}` });
+    expect(assets.get(OVERLAY_LIVE)).toMatchObject({
+      kind: "video", contentType: "video/mp4", width: 1280, height: 720, durationSec: 9, fingerprint, provenance: "uploaded", missing: false, insertable: true,
+      accessUrl: `https://r2.test/k/${OVERLAY_LIVE}`, thumbnailUrl: `https://r2.test/t/${OVERLAY_LIVE}`,
+    });
+    // A soft-deleted overlay file: missing, with its size for the placeholder, not insertable.
+    expect(assets.get(OVERLAY_DELETED)).toMatchObject({ missing: true, insertable: false, width: 1280, height: 720 });
+    // Another Workspace's file named by a corrupted document: no row, and the Studio still opens.
+    expect(assets.has(OVERLAY_FOREIGN)).toBe(false);
+  });
+
+  test("the storage calls do not grow with the upload library: none for 200 unreferenced rows", async () => {
+    const calls = async (rows: Row[]) => {
+      const studio = studioOver(rows);
+      await assetsOf(studio);
+      return studio.touched.sort();
+    };
+    const withLibrary = await calls(library(unreferenced(200)));
+    expect(withLibrary.filter((key) => key.includes("unreferenced"))).toEqual([]);
+    expect(withLibrary.some((key) => key.includes(OVERLAY_FOREIGN))).toBe(false);
+    expect(withLibrary).toEqual(await calls(library()));
+  });
+
+  test("a Workspace without the entitlements still gets its overlay files (retained files are never gated)", async () => {
+    const assets = await assetsOf(studioOver(library(unreferenced(3)), { pricingTier: "free", noImages: true }));
+    expect(assets.has(GENERATED)).toBe(false);
+    expect(assets.get(OVERLAY_LIVE)).toMatchObject({ missing: false, accessUrl: `https://r2.test/k/${OVERLAY_LIVE}` });
+    expect(assets.get(OVERLAY_DELETED)).toMatchObject({ missing: true, insertable: false });
+    expect(assets.has(OVERLAY_FOREIGN)).toBe(false);
   });
 });
 

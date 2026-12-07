@@ -417,6 +417,28 @@ async function safeAccessUrl(key: string) {
 }
 
 /** `signAccess: false` leaves the access URLs null: a stored snapshot never keeps an expiring grant. */
+/** A kit's live fonts with a valid face, in position order, each with a short-lived link (null while unreachable). */
+async function kitFontsOf(memberships: ProfileAggregate["fonts"], signAccess: boolean) {
+  return Promise.all(
+    memberships
+      .filter(({ font }) => !font.deletedAt && validatedFontFaceSchema.safeParse(font.face).success)
+      .map(async ({ font, role, position }) => {
+        const accessUrl = signAccess ? await safeAccessUrl(font.storageKey) : null;
+        return {
+          id: font.id,
+          family: font.family,
+          style: font.style,
+          weight: font.weight,
+          role,
+          position,
+          fingerprint: font.fingerprint,
+          accessUrl,
+          missing: signAccess && accessUrl === null,
+        };
+      }),
+  );
+}
+
 async function toAggregate(profile: ProfileAggregate, options: { signAccess?: boolean; editable: boolean }) {
   const signAccess = options.signAccess ?? true;
   const accessUrlOf = (key: string) => (signAccess ? safeAccessUrl(key) : Promise.resolve(null));
@@ -470,24 +492,7 @@ async function toAggregate(profile: ProfileAggregate, options: { signAccess?: bo
           };
         }),
     ),
-    fonts: await Promise.all(
-      profile.fonts
-        .filter(({ font }) => !font.deletedAt && validatedFontFaceSchema.safeParse(font.face).success)
-        .map(async ({ font, role, position }) => {
-          const accessUrl = await accessUrlOf(font.storageKey);
-          return {
-            id: font.id,
-            family: font.family,
-            style: font.style,
-            weight: font.weight,
-            role,
-            position,
-            fingerprint: font.fingerprint,
-            accessUrl,
-            missing: signAccess && accessUrl === null,
-          };
-        }),
-    ),
+    fonts: await kitFontsOf(profile.fonts, signAccess),
     audio: profile.audio.filter(({ audio }) => !audio.deletedAt).map(({ audio, position }) => ({
       id: audio.id,
       title: audio.title,
@@ -642,6 +647,20 @@ export class BrandProfileService {
   async getApplicableDefaultId(scope: BrandActorScope) {
     if (brandPlanRequirement(scope, "brand.profiles")) return null;
     return this.getDefaultId(scope);
+  }
+
+  /**
+   * Only a kit's fonts, as `get` reports them. The Studio bootstrap needs nothing else from the kit, and `get` signs
+   * every kit image too: a kit holding many library uploads would cost a storage call per image on every open.
+   */
+  async getFonts(scope: BrandActorScope, id: string) {
+    const prisma = this.requirePrisma();
+    const profile = await prisma.brandProfile.findFirst({
+      where: { id, ...brandOwnerWhere(scope), deletedAt: null },
+      select: { fonts: profileInclude.fonts },
+    });
+    if (!profile) throw new BrandProfileNotFoundError();
+    return kitFontsOf(profile.fonts, true);
   }
 
   async get(scope: BrandActorScope, id: string) {

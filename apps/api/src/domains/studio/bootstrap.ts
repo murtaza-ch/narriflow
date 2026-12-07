@@ -5,6 +5,7 @@ import { type autoCensorService } from "@narriflow/services/auto-censor.service"
 import { type brandFontService } from "@narriflow/services/brand-font.service";
 import { type brandProfileService } from "@narriflow/services/brand-profile.service";
 import { type generatedImageCapability } from "@narriflow/services/generation-usage";
+import { type mediaOverlayReferences } from "@narriflow/services/media-overlay-references";
 import { hasFeature } from "@narriflow/services/plan-features";
 import { type presignDownloadUrl } from "@narriflow/services/r2-storage";
 import { type projectService } from "@narriflow/services/project.service";
@@ -34,12 +35,13 @@ export interface StudioReadDeps {
     typeof visualAssetService,
     "list" | "resolveSceneReferences" | "resolveVisualBrollReferences" | "resolveMotionGraphicImageReferences"
   >;
+  mediaOverlayReferences: Pick<typeof mediaOverlayReferences, "resolveMediaOverlayReferences">;
   sceneTemplateService: Pick<typeof sceneTemplateService, "list">;
   brandFontService: Pick<
     typeof brandFontService,
     "list" | "resolveReferences" | "resolveSceneReferences"
   >;
-  brandProfileService: Pick<typeof brandProfileService, "get">;
+  brandProfileService: Pick<typeof brandProfileService, "getFonts">;
   presignDownloadUrl: typeof presignDownloadUrl;
   generatedImageCapability: typeof generatedImageCapability;
 }
@@ -101,7 +103,11 @@ type ActiveAssets = {
   fonts: ReturnType<StudioReadDeps["brandFontService"]["list"]>;
 };
 
-/** Starts the document-independent reads, so they overlap the project and clip reads. */
+/**
+ * Starts the document-independent reads, so they overlap the project and clip reads. The active visual list is the
+ * generated and extracted images only: uploads reach the Studio as the document's retained references or through
+ * the library panel, so opening the Studio never lists or signs the upload library.
+ */
 function startActiveAssetReads(
   deps: StudioReadDeps,
   actor: BrandActorScope,
@@ -109,7 +115,7 @@ function startActiveAssetReads(
   const scenesEntitled = scenesRequirementOf(actor) === null;
   const visualAssets =
     scenesEntitled || imagesEntitled(deps, actor)
-      ? deps.visualAssetService.list(actor)
+      ? deps.visualAssetService.list(actor, { provenance: ["generated", "extracted_frame"] })
       : Promise.resolve([]);
   const fonts = deps.brandFontService.list(actor);
   // These start before the reads that can fail first (a missing clip). Mark
@@ -135,9 +141,11 @@ function mergeById<A extends { id: string }, B extends { id: string }>(
 }
 
 /**
- * The asset facts the Studio needs for a document: retained references
- * (deleted or inactive assets a document still points at, which stay
- * resolvable but not insertable) merged under the active, insertable ones.
+ * The asset facts the Studio needs for a document: retained references (the
+ * files the document points at, deleted ones included, which stay resolvable;
+ * a live one is insertable, a deleted one is not) merged under the active,
+ * insertable generated and extracted images. Media Overlay files are never
+ * gated: a downgraded Workspace still paints the overlays it has.
  */
 async function resolveStudioAssets(
   deps: StudioReadDeps,
@@ -158,17 +166,18 @@ async function resolveStudioAssets(
   const [
     activeVisualAssets,
     activeFonts,
-    activeProfile,
+    activeProfileFonts,
     retainedSceneVisualAssets,
     retainedBrollVisualAssets,
     retainedGraphicImages,
+    retainedOverlayAssets,
     retainedSceneFonts,
     retainedFonts,
   ] = await Promise.all([
     input.active.visualAssets,
     input.active.fonts,
     scenesEntitled && input.brandProfileId
-      ? deps.brandProfileService.get(actor, input.brandProfileId).catch(() => null)
+      ? deps.brandProfileService.getFonts(actor, input.brandProfileId).catch(() => null)
       : Promise.resolve(null),
     deps.visualAssetService.resolveSceneReferences(actor, document.sceneBlocks),
     deps.visualAssetService.resolveVisualBrollReferences(
@@ -176,14 +185,20 @@ async function resolveStudioAssets(
       document.studioEdits.visualBroll,
     ),
     deps.visualAssetService.resolveMotionGraphicImageReferences(actor, document.studioEdits.motionGraphics),
+    deps.mediaOverlayReferences.resolveMediaOverlayReferences(actor, document.studioEdits.mediaOverlays),
     scenesEntitled
       ? deps.brandFontService.resolveSceneReferences(actor, document.sceneBlocks)
       : Promise.resolve([]),
     deps.brandFontService.resolveReferences(actor, fontReferences),
   ]);
 
-  const visualAssets = mergeById(
+  // An asset held in several places resolves to one row; an overlay's row (with its thumbnail) wins.
+  const retainedVisualAssets = mergeById(
     mergeById(mergeById(retainedSceneVisualAssets, retainedBrollVisualAssets), retainedGraphicImages),
+    retainedOverlayAssets.map((asset) => ({ ...asset, insertable: !asset.deleted })),
+  );
+  const visualAssets = mergeById(
+    retainedVisualAssets,
     activeVisualAssets.map((asset) => ({
       ...asset,
       missing: asset.accessUrl === null,
@@ -191,7 +206,7 @@ async function resolveStudioAssets(
     })),
   );
 
-  const activeSceneFonts = (activeProfile?.fonts ?? []).map((font) => ({
+  const activeSceneFonts = (activeProfileFonts ?? []).map((font) => ({
     id: font.id,
     family: font.family,
     style: font.style,

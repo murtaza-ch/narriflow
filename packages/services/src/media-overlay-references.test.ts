@@ -91,7 +91,7 @@ describe("assertMediaOverlayReferences", () => {
 
 describe("resolveMediaOverlayReferences", () => {
   const row = (id: string, extra: Record<string, unknown> = {}) => ({
-    id, kind: "image", storageKey: `k/${id}`, thumbnailStorageKey: `t/${id}`, contentType: "image/png", width: 640, height: 480, durationSec: null, fingerprint, deletedAt: null, ...extra,
+    id, title: `file ${id.slice(-1)}`, provenance: "uploaded", kind: "image", storageKey: `k/${id}`, thumbnailStorageKey: `t/${id}`, contentType: "image/png", width: 640, height: 480, durationSec: null, fingerprint, deletedAt: null, ...extra,
   });
 
   test("returns deleted rows too, with URLs where the object exists and missing where it does not", async () => {
@@ -118,7 +118,7 @@ describe("resolveMediaOverlayReferences", () => {
     expect(queries[0]!.where).toEqual({ id: { in: [IMAGE, GIF, VIDEO, MISSING, AUDIO] }, workspaceId: WORKSPACE });
     const byId = new Map(resolved.map((item) => [item.id, item]));
     expect(byId.get(IMAGE)).toEqual({
-      id: IMAGE, kind: "image", contentType: "image/png", width: 640, height: 480, durationSec: null, fingerprint, animated: false,
+      id: IMAGE, title: "file 1", provenance: "uploaded", kind: "image", contentType: "image/png", width: 640, height: 480, durationSec: null, fingerprint, animated: false,
       accessUrl: `https://r2.test/k/${IMAGE}`, thumbnailUrl: `https://r2.test/t/${IMAGE}`, deleted: false, missing: false,
     });
     expect(byId.get(GIF)).toMatchObject({ animated: true, missing: false });

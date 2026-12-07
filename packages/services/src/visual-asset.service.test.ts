@@ -295,3 +295,55 @@ describe("animated images cannot be drawn as B-roll or in a graphic image slot",
     await expect(service.assertVisualBrollReferences(scope, [placement])).rejects.toMatchObject({ code: "visual_broll_asset_invalid" });
   });
 });
+
+describe("Studio reads: the active list and the retained references", () => {
+  const UPLOAD = "7a000000-0000-4000-8000-000000000001";
+  const DELETED = "7a000000-0000-4000-8000-000000000002";
+  const record = (id: string, extra: Record<string, unknown> = {}) => ({
+    id, workspaceId: WORKSPACE, userId: OWNER, title: `file ${id.slice(-1)}`, kind: "image", contentType: "image/png", sizeBytes: 10n, width: 640, height: 360,
+    durationSec: null, fingerprint, provenance: "uploaded", storageKey: `k/${id}`, thumbnailStorageKey: `t/${id}`, deletedAt: null, createdAt: new Date(0), ...extra,
+  });
+  function service(rows: Array<ReturnType<typeof record>>) {
+    const queries: Array<{ where: Record<string, unknown> }> = [];
+    const signed: string[] = [];
+    const heads: string[] = [];
+    const visual = new VisualAssetService({
+      presign: async () => "",
+      head: async (key) => { heads.push(key); return { contentType: null, sizeBytes: 1 }; },
+      accessUrl: async (key) => { signed.push(key); return `https://r2.test/${key}`; },
+    });
+    Object.assign(visual as unknown as Record<string, unknown>, {
+      requirePrisma: () => ({ visualAsset: { findMany: async (args: { where: Record<string, unknown> }) => { queries.push(args); return rows; } } }),
+    });
+    return { visual, queries, signed, heads };
+  }
+
+  test("a provenance filter narrows the query itself; no filter keeps every live row (the Brand page)", async () => {
+    const env = service([record(GENERATED, { provenance: "generated", thumbnailStorageKey: null })]);
+    const rows = await env.visual.list(scope, { provenance: ["generated", "extracted_frame"] });
+    expect(env.queries[0]!.where).toEqual({ workspaceId: WORKSPACE, deletedAt: null, provenance: { in: ["generated", "extracted_frame"] } });
+    expect(rows[0]).toMatchObject({ id: GENERATED, accessUrl: `https://r2.test/k/${GENERATED}`, thumbnailUrl: null });
+    await env.visual.list(scope);
+    expect(env.queries[1]!.where).toEqual({ workspaceId: WORKSPACE, deletedAt: null });
+    expect(env.heads).toEqual([]);
+  });
+
+  test("a retained live file is insertable and a deleted one is not; both carry sizes, URL and thumbnail", async () => {
+    const env = service([record(UPLOAD), record(DELETED, { deletedAt: new Date() })]);
+    const placements = [UPLOAD, DELETED].map((id, index) => ({ id: `80000000-0000-4000-8000-00000000000${index}`, asset: { kind: "visual_asset" as const, id, fingerprint }, startSec: 0, endSec: 1, fit: "cover" as const }));
+    const rows = await env.visual.resolveVisualBrollReferences(scope, placements);
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    expect(byId.get(UPLOAD)).toMatchObject({ insertable: true, missing: false, width: 640, height: 360, provenance: "uploaded", thumbnailUrl: `https://r2.test/t/${UPLOAD}` });
+    expect(byId.get(DELETED)).toMatchObject({ insertable: false, width: 640, height: 360 });
+    // Owner-scoped, deleted rows included, only the ids asked for.
+    expect(env.queries[0]!.where).toEqual({ id: { in: [UPLOAD, DELETED] }, workspaceId: WORKSPACE });
+    expect(env.heads.sort()).toEqual([`k/${UPLOAD}`, `k/${DELETED}`]);
+  });
+
+  test("a retained file whose object is gone is missing, with no thumbnail", async () => {
+    const gone = new VisualAssetService({ presign: async () => "", head: async () => null, accessUrl: async (key) => `https://r2.test/${key}` });
+    Object.assign(gone as unknown as Record<string, unknown>, { requirePrisma: () => ({ visualAsset: { findMany: async () => [record(UPLOAD)] } }) });
+    const [row] = await gone.resolveMotionGraphicImageReferences(scope, [{ images: { logo: { kind: "visual_asset", id: UPLOAD, fingerprint } } }]);
+    expect(row).toMatchObject({ accessUrl: null, thumbnailUrl: null, missing: true, insertable: true });
+  });
+});

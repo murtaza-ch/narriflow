@@ -62,7 +62,6 @@ const visualAssetIntegrityFailureCatalog = {
   scene_visual_asset_invalid: "unprocessable",
   scene_visual_asset_range_invalid: "unprocessable",
   visual_asset_fingerprint_mismatch: "unprocessable",
-	visual_asset_in_use: "conflict",
   visual_asset_key_forbidden: "forbidden",
   visual_asset_kind_mismatch: "unprocessable",
   visual_asset_mime_mismatch: "unprocessable",
@@ -83,42 +82,6 @@ export class VisualAssetIntegrityError extends ExpectedDomainFailureError<Visual
   constructor(code: VisualAssetIntegrityFailureCode, details?: ExpectedDomainFailureDetails) {
     super({ code, kind: visualAssetIntegrityFailureCatalog[code], message: "The selected visual asset could not be verified", details });
     this.name = "VisualAssetIntegrityError";
-  }
-}
-
-/** What holds a visual asset: live clips and live Scene templates. A brand's library does not. */
-export type VisualAssetUsage = {
-  clips: readonly string[];
-  sceneTemplates: readonly string[];
-};
-
-const USAGE_NAMES_SHOWN = 3;
-
-/** "A, B, C and 2 more" - enough to find the place, short enough to read. */
-function namesWithMore(names: readonly string[]) {
-  const shown = names.slice(0, USAGE_NAMES_SHOWN).map((name) => name.length > 40 ? `${name.slice(0, 39)}…` : name).join(", ");
-  const rest = names.length - USAGE_NAMES_SHOWN;
-  return rest > 0 ? `${shown} and ${rest} more` : shown;
-}
-
-/** Where the asset is used, as one readable line: "clips A, B and 2 more; scene template Hero". */
-export function describeVisualAssetUsage(usage: VisualAssetUsage): string {
-  return [
-    usage.clips.length > 0 ? `${usage.clips.length === 1 ? "clip" : "clips"} ${namesWithMore(usage.clips)}` : null,
-    usage.sceneTemplates.length > 0 ? `${usage.sceneTemplates.length === 1 ? "scene template" : "scene templates"} ${namesWithMore(usage.sceneTemplates)}` : null,
-  ].filter((part): part is string => part !== null).join("; ");
-}
-
-export class VisualAssetReferenceError extends ExpectedDomainFailureError<"visual_asset_in_use"> {
-  constructor(usage: VisualAssetUsage) {
-    super({
-      code: "visual_asset_in_use",
-      kind: visualAssetIntegrityFailureCatalog.visual_asset_in_use,
-      message:
-        "Remove this asset from every Clip and Scene template before deleting it",
-      details: { usedIn: describeVisualAssetUsage(usage) },
-    });
-    this.name = "VisualAssetReferenceError";
   }
 }
 
@@ -244,6 +207,8 @@ const productionStorage: VisualAssetStorage = {
 };
 
 
+type VisualAssetProvenance = "uploaded" | "generated" | "extracted_frame";
+
 function toRow(asset: VisualAsset, accessUrl: string | null, replayed = false) {
   return {
     id: asset.id,
@@ -255,7 +220,7 @@ function toRow(asset: VisualAsset, accessUrl: string | null, replayed = false) {
     height: asset.height,
     durationSec: asset.durationSec,
     fingerprint: asset.fingerprint,
-    provenance: asset.provenance as "uploaded" | "generated" | "extracted_frame",
+    provenance: asset.provenance as VisualAssetProvenance,
     accessUrl,
     replayed,
     createdAt: asset.createdAt.toISOString(),
@@ -285,10 +250,20 @@ export class VisualAssetService {
     return getNativeValidationService().admit(scope, { kind: "visual", ...parsed });
   }
 
-  async list(scope: BrandActorScope) {
+  /**
+   * The owner's live files, each with a signed URL. `provenance` narrows the query itself, so the Studio can list its
+   * generated and extracted images without loading or signing the upload library.
+   */
+  async list(scope: BrandActorScope, options: { provenance?: readonly VisualAssetProvenance[] } = {}) {
     const prisma = this.requirePrisma();
-    const rows = await prisma.visualAsset.findMany({ where: { ...brandOwnerWhere(scope), deletedAt: null }, orderBy: { createdAt: "desc" } });
-    return Promise.all(rows.map(async (row) => toRow(row, await this.storage.accessUrl(row.storageKey))));
+    const rows = await prisma.visualAsset.findMany({
+      where: { ...brandOwnerWhere(scope), deletedAt: null, ...(options.provenance ? { provenance: { in: [...options.provenance] } } : {}) },
+      orderBy: { createdAt: "desc" },
+    });
+    return Promise.all(rows.map(async (row) => ({
+      ...toRow(row, await this.storage.accessUrl(row.storageKey)),
+      thumbnailUrl: row.thumbnailStorageKey ? await this.storage.accessUrl(row.thumbnailStorageKey).catch(() => null) : null,
+    })));
   }
 
 	async assertSceneReferences(scope: BrandActorScope, scenes: readonly SceneBlock[]) {
@@ -322,15 +297,7 @@ export class VisualAssetService {
 				? [scene.content.asset.id]
 				: [],
 		))];
-		if (assetIds.length === 0) return [];
-		const rows = await this.requirePrisma().visualAsset.findMany({
-			where: { id: { in: assetIds }, ...brandOwnerWhere(scope) },
-		});
-		return Promise.all(rows.map(async (row) => {
-			const exists = await this.storage.head(row.storageKey).catch(() => null);
-			const accessUrl = exists ? await this.storage.accessUrl(row.storageKey).catch(() => null) : null;
-			return { ...toRow(row, accessUrl), missing: accessUrl === null, insertable: false as const };
-		}));
+		return this.resolveRetainedVisualAssets(scope, assetIds);
 	}
 
   /**
@@ -412,6 +379,11 @@ export class VisualAssetService {
     return this.resolveRetainedVisualAssets(scope, [...new Set(placements.map((placement) => placement.asset.id))]);
   }
 
+  /**
+   * The files a document holds, deleted rows included (the document keeps them), each with a signed URL where the
+   * object exists. A live row stays `insertable` (a scene that holds it can be duplicated); a deleted one is not.
+   * Storage calls follow the ids asked for, never the size of the library.
+   */
   private async resolveRetainedVisualAssets(scope: BrandActorScope, assetIds: readonly string[]) {
     if (assetIds.length === 0) return [];
     const rows = await this.requirePrisma().visualAsset.findMany({
@@ -420,7 +392,8 @@ export class VisualAssetService {
     return Promise.all(rows.map(async (row) => {
       const exists = await this.storage.head(row.storageKey).catch(() => null);
       const accessUrl = exists ? await this.storage.accessUrl(row.storageKey).catch(() => null) : null;
-      return { ...toRow(row, accessUrl), missing: accessUrl === null, insertable: false as const };
+      const thumbnailUrl = accessUrl && row.thumbnailStorageKey ? await this.storage.accessUrl(row.thumbnailStorageKey).catch(() => null) : null;
+      return { ...toRow(row, accessUrl), thumbnailUrl, missing: accessUrl === null, insertable: row.deletedAt === null };
     }));
   }
 

@@ -294,6 +294,8 @@ export interface StudioVisualAsset {
   fingerprint: string;
   durationSec: number | null;
   accessUrl: string | null;
+	/** The file's tile picture; null when it has none or its object is gone. */
+	thumbnailUrl?: string | null;
 	missing: boolean;
 	insertable: boolean;
 	/** "uploaded" is a person's own file: it can't be newly picked without the upload entitlement. Generated media can. */

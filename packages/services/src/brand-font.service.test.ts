@@ -125,3 +125,37 @@ describe("font finalize and replay", () => {
     }
   });
 });
+
+describe("the font list", () => {
+  const fontRow = (id: string) => ({ id, family: "Acme", style: "normal", weight: 400, format: "ttf", sizeBytes: 10n, fingerprint: "a".repeat(64), storageKey: `fonts/${id}`, face, deletedAt: null, createdAt: new Date(0) });
+  function listed(rows: Array<ReturnType<typeof fontRow>>) {
+    const heads: string[] = [];
+    const signed: string[] = [];
+    const service = new BrandFontService({
+      headObject: (async (key: string) => { heads.push(key); return { contentType: null, sizeBytes: 1 }; }) as never,
+      presignDownloadUrl: (async ({ key }: { key: string }) => { signed.push(key); return `https://r2.test/${key}`; }) as never,
+      presignSingleUploadUrl: (async () => "") as never,
+      isR2Configured: () => true,
+    });
+    Object.assign(service as unknown as Record<string, unknown>, { requirePrisma: () => ({ brandFont: { findMany: async () => rows } }) });
+    return { service, heads, signed };
+  }
+
+  test("signs each font without a HEAD and reports it present", async () => {
+    const env = listed([fontRow(FONT), fontRow(REPLACEMENT)]);
+    const fonts = await env.service.list(scope);
+    expect(env.heads).toEqual([]);
+    expect(env.signed).toEqual([`fonts/${FONT}`, `fonts/${REPLACEMENT}`]);
+    expect(fonts.map((font) => [font.id, font.accessUrl, font.missing])).toEqual([
+      [FONT, `https://r2.test/fonts/${FONT}`, false],
+      [REPLACEMENT, `https://r2.test/fonts/${REPLACEMENT}`, false],
+    ]);
+  });
+
+  test("retained references still check the object, since they are bounded by one document", async () => {
+    const env = listed([fontRow(FONT)]);
+    const [font] = await env.service.resolveReferences(scope, [{ id: FONT, fingerprint: "a".repeat(64) }]);
+    expect(env.heads).toEqual([`fonts/${FONT}`]);
+    expect(font).toMatchObject({ id: FONT, missing: false });
+  });
+});

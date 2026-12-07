@@ -71,7 +71,6 @@ export {
 	visualAssetService,
 	VisualAssetService,
 	VisualAssetIntegrityError,
-	VisualAssetReferenceError,
 	assertFinalizedVisualObject,
 	assertSceneVisualAssetReferences,
 	visualAssetKindForContentType,

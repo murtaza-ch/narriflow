@@ -7,6 +7,7 @@ import { type autoCensorService } from "@narriflow/services/auto-censor.service"
 import { type brandProfileService } from "@narriflow/services/brand-profile.service";
 import { type clipService } from "@narriflow/services/clip.service";
 import { type generatedImageCapability } from "@narriflow/services/generation-usage";
+import { type mediaOverlayReferences } from "@narriflow/services/media-overlay-references";
 import { type presignDownloadUrl } from "@narriflow/services/r2-storage";
 import { type projectService } from "@narriflow/services/project.service";
 import { type sceneTemplateService } from "@narriflow/services/scene-template.service";
@@ -59,12 +60,13 @@ export interface StudioRouteDeps {
     | "assertVisualBrollReferences"
     | "recordGeneratedInsertionsBestEffort"
   >;
+  mediaOverlayReferences: Pick<typeof mediaOverlayReferences, "resolveMediaOverlayReferences">;
   sceneTemplateService: Pick<typeof sceneTemplateService, "list">;
   brandFontService: Pick<
     typeof brandFontService,
     "list" | "resolveReferences" | "resolveSceneReferences" | "assertSceneReferences"
   >;
-  brandProfileService: Pick<typeof brandProfileService, "get">;
+  brandProfileService: Pick<typeof brandProfileService, "getFonts">;
   presignDownloadUrl: typeof presignDownloadUrl;
   generatedImageCapability: typeof generatedImageCapability;
 }

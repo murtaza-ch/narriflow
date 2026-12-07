@@ -114,14 +114,19 @@ export class BrandFontService {
   private requirePrisma = requirePrisma;
   constructor(private readonly storage = { headObject, presignDownloadUrl, presignSingleUploadUrl, isR2Configured }) {}
 
-  private async row(font: BrandFont, replayed = false) {
+  /**
+   * A font as pickers and documents read it. `verifyObject` adds a `HEAD` before signing: retained references, bounded
+   * by one document, keep it; the list skips it, so its cost never grows with a storage round trip per font. A listed
+   * font whose object is really gone fails to load in the browser and falls back like any unloaded font.
+   */
+  private async row(font: BrandFont, options: { verifyObject: boolean }) {
     try {
       const face = validatedFontFaceSchema.safeParse(font.face);
-      if (!face.success) return toRow(font, null, replayed);
-      await this.storage.headObject(font.storageKey);
-      return toRow(font, await this.storage.presignDownloadUrl({ key: font.storageKey }), replayed, face.data);
+      if (!face.success) return { ...toRow(font, null), missing: true };
+      if (options.verifyObject) await this.storage.headObject(font.storageKey);
+      return { ...toRow(font, await this.storage.presignDownloadUrl({ key: font.storageKey }), false, face.data), missing: false };
     } catch {
-      return toRow(font, null, replayed);
+      return { ...toRow(font, null), missing: true };
     }
   }
 
@@ -131,7 +136,7 @@ export class BrandFontService {
     const rows = await this.requirePrisma().brandFont.findMany({ where: {
       ...brandOwnerWhere(scope), id: { in: [...new Set(references.map((ref) => ref.id))] },
     } });
-    return Promise.all(rows.filter(font => validatedFontFaceSchema.safeParse(font.face).success).filter((font) => references.some((ref) => ref.id === font.id && ref.fingerprint === font.fingerprint)).map((font) => this.row(font)));
+    return Promise.all(rows.filter(font => validatedFontFaceSchema.safeParse(font.face).success).filter((font) => references.some((ref) => ref.id === font.id && ref.fingerprint === font.fingerprint)).map((font) => this.row(font, { verifyObject: true })));
   }
 
   async assertSelection(scope: BrandActorScope, reference: { id: string; fingerprint: string } | null | undefined) {
@@ -166,7 +171,7 @@ export class BrandFontService {
   async list(scope: BrandActorScope) {
     const prisma = this.requirePrisma();
     const rows = await prisma.brandFont.findMany({ where: { ...brandOwnerWhere(scope), deletedAt: null }, orderBy: { createdAt: "desc" } });
-    return Promise.all(rows.filter(row => validatedFontFaceSchema.safeParse(row.face).success).map((row) => this.row(row)));
+    return Promise.all(rows.filter(row => validatedFontFaceSchema.safeParse(row.face).success).map((row) => this.row(row, { verifyObject: false })));
   }
 
 	async resolveSceneReferences(scope: BrandActorScope, scenes: readonly SceneBlock[]) {

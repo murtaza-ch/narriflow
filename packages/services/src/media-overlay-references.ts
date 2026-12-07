@@ -84,6 +84,8 @@ const productionStorage: MediaOverlayStorage = {
 
 export interface ResolvedMediaOverlayAsset {
   id: string;
+  title: string;
+  provenance: "uploaded" | "generated" | "extracted_frame";
   kind: "image" | "video";
   contentType: string;
   width: number;
@@ -131,6 +133,8 @@ export function createMediaOverlayReferences(deps: { prisma: () => Pick<PrismaCl
         const kind = row.kind as "image" | "video";
         return {
           id: row.id,
+          title: row.title,
+          provenance: row.provenance as ResolvedMediaOverlayAsset["provenance"],
           kind,
           contentType: row.contentType,
           width: row.width,

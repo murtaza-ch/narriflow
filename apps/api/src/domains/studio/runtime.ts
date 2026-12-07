@@ -5,6 +5,7 @@ import { brandProfileService } from "@narriflow/services/brand-profile.service";
 import { clipEditorDocumentPersistence } from "@narriflow/services/clip-editor-document-persistence";
 import { clipService } from "@narriflow/services/clip.service";
 import { generatedImageCapability } from "@narriflow/services/generation-usage";
+import { mediaOverlayReferences } from "@narriflow/services/media-overlay-references";
 import { presignDownloadUrl } from "@narriflow/services/r2-storage";
 import { projectService } from "@narriflow/services/project.service";
 import { sceneTemplateService } from "@narriflow/services/scene-template.service";
@@ -21,6 +22,7 @@ export function createStudioRouteDeps(_config: ApiConfig): StudioRouteDeps {
     projectService,
     autoCensorService,
     visualAssetService,
+    mediaOverlayReferences,
     sceneTemplateService,
     brandFontService,
     brandProfileService,
