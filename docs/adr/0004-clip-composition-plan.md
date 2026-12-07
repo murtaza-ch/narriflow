@@ -33,3 +33,7 @@ Layout Evidence transport moves to immutable private artifacts referenced by ded
 ## Amendment 2026-12-04: scene layouts
 
 [ADR 0027](0027-scene-layouts.md) supersedes the layout parts of this record. The plan stays the only composition path and the adapters still only translate it. What changed: each scene's layout is the user's scene edit or `chooseSceneLayout` over Layout Evidence and the clip's Layout Preferences, computed inside the plan; evidence holds raw subject geometry instead of framed crops, so tiles are framed in the plan; the `LayoutEvidenceLifecycle` claim queue and planner evidence requests are gone, because Clip Preparation produces the one `Clip.layoutEvidence` envelope; missing evidence gives a `layout_analyzing` notice and a Fill (or Fit) scene instead of a provisional Center plan; and the tile seam for default bottom captions applies to Split, Three, Four and ScreenShare.
+
+## Amendment 2026-12-08: picture effects
+
+[ADR 0032](0032-picture-effects.md) adds the picture-effect layers (Transitions and Animation Blocks at z 26, cover animations at z 60) to the plan, derives Seams in the plan, and replaces the clip-wide transition named above. The plan stays the only composition path.

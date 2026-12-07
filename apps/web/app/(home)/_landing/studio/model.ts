@@ -13,7 +13,7 @@ export const TOOLS: readonly { id: ToolId; label: string; railLabel: string }[] 
   { id: "captions", label: "Captions", railLabel: "Captions" },
   { id: "brand", label: "Brand template", railLabel: "Brand" },
   { id: "broll", label: "B-Roll", railLabel: "B-Roll" },
-  { id: "motion", label: "Motion", railLabel: "Motion" },
+  { id: "motion", label: "Transitions", railLabel: "Transitions" },
   { id: "text", label: "Text", railLabel: "Text" },
   { id: "graphics", label: "Motion graphics", railLabel: "Graphics" },
   { id: "music", label: "Music", railLabel: "Music" },

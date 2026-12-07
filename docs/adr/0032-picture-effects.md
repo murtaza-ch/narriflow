@@ -1,0 +1,34 @@
+# Picture effects are single-stream; Seams are keyed by source time; one effect tree serves preview and export
+
+**Status:** accepted, 2026-12-08, with the Studio Transitions tool (plan and decisions in `.scratch/opus-transitions/`). Builds on [ADR 0004](0004-clip-composition-plan.md) (the plan owns preview and render policy), [ADR 0027](0027-scene-layouts.md) (Layout Scenes) and [ADR 0008](0008-clip-editor-document-persistence.md) (server mutation of the document). It replaces the old Motion tool: one clip-wide transition and Media Motion zoom and pan. Both are gone.
+
+## Context
+
+OpusClip puts a Transition at every cut and layout change and lets the person drop zooms and fades on the timeline. Narriflow needs the same, drawn identically by the Studio preview and the FFmpeg export, with no new render pass for clips that use none.
+
+## Decision
+
+- **Every effect is single-stream.** A Transition or an Animation Block is a pose on the footage picture (scale, translate, blur) plus colour covers. There is no `xfade`, no frozen frames and no second renderer showing two framings at once. A Layout Scene is bounded by a camera cut (ADR 0027), so neither side of a Seam has handle frames to blend. A true push or cross dissolve would need frozen frames and a second scene renderer in the preview. A reference clip showed OpusClip itself shows one side at a time at layout changes, camera cuts and jump cuts, so the single-stream look matches it.
+- **A Seam is a Layout Scene boundary or an edit cut,** merged within 50 ms. Its Seam Key is the integer source millisecond of the first kept frame after it. Source time survives trims, cuts and Scene Blocks elsewhere; edited time would not. Records live in `studioEdits.transitions.seams` and match the nearest live Seam within 50 ms. A record with no Seam is dormant: ignored, kept, and revived if the Seam returns. When the 128-record list is full, dormant records are pruned first. One helper, `upsertSeamTransition`, edits records and updates a matched record in place without re-keying it, because the plan gate compares exact `sourceMs`.
+- **Auto transitions are computed in the plan, not stored.** A Seam with no record, with both sides at least 1 s and either side at least 5 s, gets the chosen style at 0.5 s. A `none` record opts a Seam out. Changing the style or the switch changes every auto-filled Seam in one write, and the document stays small. The cost is that the stored document does not show what the export will draw; the Studio reads it from the plan.
+- **A Transition's window is capped,** at the smaller of 5 s and half the shorter adjacent side, and at twice the distance to the nearest inserted Scene Block. A Seam within 100 ms of a Scene Block anchor, or inside B-roll, is blocked.
+- **Animation Blocks** (`studioEdits.animations.blocks`, at most 40) are stored in base edited seconds, so cuts rebase them as they rebase Media Overlays. Blocks are sliced around inserted Scene Blocks, never stretched across them.
+- **Auto zoom is a deterministic rule in the client** (`planAutoZoomBlocks`) over the transcript, the Clip Emphasis Words and the plan's Seams: the hook, emphasis words, figures and pauses, with a budget of about one block per 12 s and at most 8. Its blocks are stored marked `auto: true`, so a style change retypes them and switching off removes them. No server call, no model, no quota. If real clips need a model's judgement, a synchronous suggestion endpoint can replace the rule and the gate stays where it is.
+- **One effect definition, two printers.** `packages/composition-plan` holds each effect as an expression tree over progress (`picture-effects.ts`) and the frame-grid timing rule (`picture-effect-timing.ts`: frame snapping, the last-frame rule, progress clamp). The FFmpeg stage prints the trees into filter expressions, written as a filter script file because 40 blocks and 128 Seams can pass the argument size limit. The preview evaluates the same trees, from the playback clock and the render frame rate, painting imperatively. A window that runs to the clip end reaches its end progress on the last frame, so Fade out ends fully black.
+- **Layers.** Picture effects (the pose, and the Transition covers) sit at z 26: above the footage and inserted scenes, below Media Overlays, Text, Motion Graphics, captions and the logo, which stay put. Cover animations (Cross fade, Fade in, Fade out) dim the whole frame, captions and overlays included: they sit at z 60, above the logo and below the watermark badge.
+- **Gating.** `editor.transitions` (Creator and above) covers Transitions, Animation Blocks and Auto transitions. `editor.autoZoom` (Pro and above) covers turning Auto zoom on and creating blocks marked `auto`. There is no credit cost. The save gate checks the delta: adding or changing an effect needs the feature, while removing, moving, resizing, setting `none` and switching off never do, so a downgraded Workspace can clean up. Export requires `editor.transitions` whenever the document uses any effect, Auto zoom blocks included.
+
+## Alternatives rejected
+
+- **`xfade` or a two-framing canvas.** Needs handle frames Layout Scenes do not have, and restructures the scene `concat` the export relies on.
+- **Keying a Seam by edited time or Layout Scene id.** Edited time moves on every trim and cut. A scene id changes whenever evidence is re-prepared. Source time of the first kept frame moves with neither.
+- **Storing a record for every auto-filled Seam.** Up to 128 records would change on each style switch, and a cut would leave dormant ones behind.
+- **A model call for Auto zoom now.** Clip selection already paid for `emphasisWords`. A pure rule is instant, undoable in one step, free and testable. It is a hypothesis: Auto zoom ships once its output on five clips, one with no `emphasisWords`, compares well with OpusClip's.
+- **Keeping the Motion tool alongside.** The pre-production policy removes the old path in the same change: a migration strips `studioEdits.transition` and `mediaMotions` from clips, snapshots and renders, and drops the `Clip.mediaMotions` column.
+
+## Consequences
+
+- Flip, Film burn and Glitch need frozen frames or a procedural asset and are not offered. Slide fills the revealed edge with the mirrored picture, as OpusClip does, and has no motion smear.
+- Outside its window an effect costs the export nothing. The 512 KiB composition command budget still applies: one extreme schema-valid document (128 tracked Split scenes, 20 image graphics, 40 Slow push and 127 Push in) reaches 589 KB and fails up front with `composition_command_budget_exceeded`. Shrink the perspective expressions first if a real clip hits it.
+- The preview suppresses tile-crop interaction while a pose is not at rest.
+- Any new effect is one entry in `picture-effects.ts`; both printers pick it up.

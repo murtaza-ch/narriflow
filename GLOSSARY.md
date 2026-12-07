@@ -131,6 +131,30 @@ _Avoid_: Sticker, picture-in-picture, B-roll, Visual B-roll (that is a full-fram
 An animated GIF in the Asset Library: an image with a loop duration, drawn in step with the playhead in Media Overlays and image Scene Blocks by one decoder shared by validation, preview and export (`@narriflow/composition-plan/animated-image`). FFmpeg never reads the GIF; the export gets a frame sequence built from the same schedule the preview reads.
 _Avoid_: Video, sticker
 
+**Seam**:
+A point on a clip's edited timeline where the picture changes by a cut: a Layout Scene boundary or an edit cut (a transcript deletion, a Clip Cleanup cut, a manual cut). A layout boundary and an edit cut within 50 ms of each other are one Seam. A Seam can carry a Transition when each side lasts at least 1 s and no Scene Block or B-roll sits on it.
+_Avoid_: Cut point, edit point, join, scene change
+
+**Seam Key**:
+The identity of a Seam: the integer source time in milliseconds of the first kept frame after it (`sourceMs`). Because it is source time, trimming or cutting elsewhere does not move it. A stored Transition belongs to the live Seam within 50 ms of its key; a record with no such Seam is dormant, ignored, and returns if the Seam does.
+_Avoid_: Seam ID, seam timestamp, edited time
+
+**Transition**:
+A picture effect that covers one Seam, chosen from a fixed catalog (Flash black, Flash white, four Slides, Push in, Stretch, Wink, Blur, Light), with a duration of 0.2 to 5 s that never exceeds half the shorter side of the Seam (`studioEdits.transitions.seams`). A `none` record opts a Seam out of Auto transitions. Every Transition shows one side of the cut at a time; none mixes two shots.
+_Avoid_: Crossfade, xfade, wipe, clip-wide transition, Motion
+
+**Auto transitions**:
+A clip setting that gives the chosen Transition style, at 0.5 s, to every Seam without a record where both sides last at least 1 s and either side at least 5 s. The Clip Composition Plan computes it; no record is stored for an auto-filled Seam.
+_Avoid_: Default transition, transition on all cuts
+
+**Animation Block**:
+A picture animation over a stretch of the edited timeline (`studioEdits.animations.blocks`): Cross fade, Cross zoom, Zoom in, Zoom out, Fade in, Fade out, or one of the two Auto zoom styles, Punch in and Slow push. Blocks do not overlap, last at least 0.2 s and may span Seams. A Scene Block inserted inside a block splits it around the inserted scene.
+_Avoid_: Media Motion, zoom and pan, keyframe animation, Scene Block entrance or exit motion
+
+**Auto zoom**:
+A clip setting that places Punch in or Slow push Animation Blocks on the hook, emphasis words, figures and pauses of the transcript. The rule is deterministic and runs in the Studio; its blocks are stored marked as automatic, so changing the style retypes them and turning it off removes them.
+_Avoid_: Auto reframe (that is Layout), AI zoom
+
 **Title**:
 The Text Layer with `role: "title"` (the first one, where code needs one): the clip's own on-video title, seeded from the AI title on new clips in the brand template's title style. It is its own text (editing it does not rename the clip) and it stays pinned to the clip's edited time when the clip is trimmed or cut.
 _Avoid_: Headline (a Dynamic caption style), clip name, hook

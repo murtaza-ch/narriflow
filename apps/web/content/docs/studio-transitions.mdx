@@ -1,0 +1,86 @@
+---
+title: Transitions and animations
+sidebarTitle: Transitions
+description: Add a transition at every cut and layout change, let Auto transitions fill them in, and put zooms and fades on the timeline, with Auto zoom to place them for you.
+---
+
+Transitions and animations are picture effects. A **transition** covers one cut. An **animation** runs over a stretch of the timeline. Both draw on the footage. Captions, text, graphics, overlays and the logo stay where they are, except the fades, which dim the whole frame. The preview and the export use the same effects and timing, so what you see is what renders.
+
+Open **Transitions** in the Studio's tool rail. It has two tabs, **Transition** and **Animation**.
+
+## Cuts
+
+A **cut** is a point where the picture changes: a layout change, or a join where you deleted words, removed silences or filler words, or cut by hand. Cuts show as markers on the layout lane of the timeline. A layout change and a cut that fall within 50 ms of each other count as one cut.
+
+A cut can take a transition when each side lasts at least 1 s. A cut can't take one if a scene block sits on it or B-roll covers it. The marker for such a cut is muted, and the panel says why.
+
+A transition stays with its cut when you trim the clip or edit elsewhere. If you delete the cut itself, the transition is kept but unused, and it comes back if the cut returns.
+
+## Add a transition at a cut
+
+1. Select a cut marker on the layout lane, or move the playhead near one.
+2. In the **Transition** tab, pick an effect under **Custom transitions**. With no cut selected, it goes to the nearest cut to the playhead. The panel says which cut it acts on.
+3. Change the length with **Duration**. The range is 0.2 s to 5 s, in 0.1 s steps, and never more than half the shorter side of the cut.
+
+Pick **None** to clear a cut. With the cut selected, Delete or Backspace does the same.
+
+| Effects | What happens at the cut |
+| --- | --- |
+| **Flash black**, **Flash white** | The frame goes to black or white and back. |
+| **Slide left**, **Slide right**, **Slide up**, **Slide down** | The old picture slides off and the new one slides in. |
+| **Push in** | The picture zooms in to the cut, then settles back. |
+| **Stretch** | The picture stretches sideways and back. |
+| **Wink** | Black bars close from the top and bottom, then open. |
+| **Blur** | The picture blurs to the cut and back. |
+| **Light** | A warm flash. |
+
+Every transition shows one side of the cut at a time. Narriflow does not blend two shots.
+
+## Auto transitions
+
+Turn on **Auto transitions** to fill cuts for you, and choose their style next to the switch. An automatic transition lasts 0.5 s. It goes on a cut when both sides last at least 1 s and at least one side lasts 5 s, which skips bursts of fast cuts.
+
+A transition you set by hand wins over Auto transitions. A cut set to **None** stays empty. Changing the Auto style changes every cut it filled.
+
+## Apply to all and Remove all
+
+**Apply [effect] to all** puts the selected effect, at the selected duration, on every cut that can take one. It replaces whatever those cuts have now. A clip holds up to 128 transitions. If a clip has more cuts than that, Studio says how many it left out.
+
+**Remove all transitions** clears every transition and turns Auto transitions off, including unused ones left from deleted cuts.
+
+## Animations on the timeline
+
+In the **Animation** tab, pick one of the six custom animations to add it at the playhead. It lasts 1 s, or the free space if that is shorter.
+
+| Animation | What happens |
+| --- | --- |
+| **Cross fade** | The frame dips to near black and back. |
+| **Cross zoom** | A zoom in and out with a light blur at the peak. |
+| **Zoom in**, **Zoom out** | The picture zooms in to 1.5 times, or back out from it. |
+| **Fade in**, **Fade out** | Black to clear, or clear to black. Fade out at the end of the clip reaches black. |
+
+Animations appear as blocks on a lane above the layouts. Drag a block to move it, drag its edges to resize it, and press Delete or Backspace to remove it. Right-click a block to delete it; on a block Auto zoom placed, right-click also switches it between Punch in and Slow push. A block lasts at least 0.2 s, blocks can't overlap, and a clip holds up to 40.
+
+Blocks follow your edits: they shift when you cut earlier parts of the clip. If you insert a scene block inside an animation, the animation runs before the scene and again after it, and skips the scene.
+
+## Auto zoom
+
+Turn on **Auto zoom** in the Animation tab to place zooms for you. Narriflow reads the transcript and adds a block on the first sentence, on sentences with an emphasis word or a figure such as a number, price or percentage, and after pauses. It keeps them apart and clear of B-roll, your own blocks and transition windows. A clip gets about one zoom per 12 seconds, up to 8.
+
+Choose the style:
+
+- **Punch in** snaps in to 1.13 times and back, over 1 to 2 s.
+- **Slow push** pushes in slowly to 1.12 times and eases back, over 2 to 4 s.
+
+Changing the style changes every block Auto zoom placed. Turning Auto zoom off removes them. Select a block on the timeline to move, resize or delete it like any other. Blocks you add yourself are never touched.
+
+If nothing in the clip stands out, Auto zoom says so and adds nothing.
+
+## Plans
+
+| Feature | Free | Creator | Pro and Business |
+| --- | --- | --- | --- |
+| Transitions, animations and Auto transitions | No | Yes | Yes |
+| Auto zoom | No | No | Yes |
+
+There is no credit cost. Removing, moving or resizing a transition or an animation, setting a cut to None, and turning a switch off always work, on any plan. If a Workspace moves to a plan without them, existing effects stay in your clips, but an export that uses them needs the plan. Remove them in Studio to export.

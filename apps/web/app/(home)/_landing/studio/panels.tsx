@@ -356,8 +356,9 @@ function panelBody(props: ToolPanelProps): ReactNode {
       return (
         <PanelList
           rows={[
-            { icon: "motion", name: "Transitions", note: "Between cuts" },
-            { icon: "scan", name: "Media motion", note: "Zoom and pan on the footage" },
+            { icon: "motion", name: "Transitions", note: "At every cut and layout change" },
+            { icon: "scan", name: "Animations", note: "Zoom and fade on the timeline" },
+            { icon: "scan", name: "Auto zoom", note: "Punch in on the key lines", value: "On" },
           ]}
         />
       );
