@@ -5,6 +5,7 @@ import {
   Download,
   FolderOpen,
   House,
+  LibraryBig,
   PlugZap,
   Palette,
   TrendingUp,
@@ -36,5 +37,6 @@ export const NAV_ITEMS: NavItem[] = [
   { label: "Autopilot", href: "/autopilot", icon: Bot, feature: "automation.autopilot" },
   { label: "Recipes", href: "/recipes", icon: BookMarked },
   { label: "Brand kit", href: "/brand-kit", icon: Palette, feature: "brand.profiles" },
+  { label: "Asset library", href: "/asset-library", icon: LibraryBig, feature: "brand.customFonts" },
   { label: "Integrations", href: "/integrations", icon: PlugZap },
 ];
