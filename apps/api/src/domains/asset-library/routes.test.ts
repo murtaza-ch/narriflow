@@ -411,7 +411,8 @@ describe("uploads", () => {
       { ...offerBody, sizeBytes: "12" },
       { ...offerBody, audioKind: "podcast" },
       { ...offerBody, filename: "" },
-      { ...offerBody, contentType: "font/ttf", filename: "a.ttf" },
+      // The licence question is gone: the field itself is now refused.
+      { ...offerBody, contentType: "font/ttf", filename: "a.ttf", licenseConfirmed: true },
     ]) {
       const response = await request("/uploads", { method: "POST", json });
       expect({ json, status: response.status }).toEqual({ json, status: 400 });

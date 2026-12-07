@@ -286,7 +286,7 @@ describe("the happy path", () => {
     h.handlers.complete = async () => job("ready", { kind: "font" });
     const ready: ReadyEvent[] = [];
     h.engine.onReady((event) => ready.push(event), W1);
-    h.engine.addFiles([new File([new Uint8Array(4)], "Brand.ttf", { type: "" })], { section: "font", licenseConfirmed: true }, W1);
+    h.engine.addFiles([new File([new Uint8Array(4)], "Brand.ttf", { type: "" })], { section: "font" }, W1);
     await h.clock.advance(0);
     expect(h.calls).toEqual(["w1:offer:font/ttf", "w1:complete:up-f", "w1:font:asset-1", "w1:invalidate:true"]);
     expect(ready[0]?.asset).toEqual({ kind: "font", row: { id: "asset-1" } as unknown as LibraryFontRow });

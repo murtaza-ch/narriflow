@@ -12,7 +12,6 @@ let Portal: typeof import("@narriflow/ui/components/dialog").Portal;
 let useConfirm: typeof import("@narriflow/ui/components/confirm-dialog").useConfirm;
 let useOpenAfterMount: typeof import("@narriflow/ui/components/use-open-after-mount").useOpenAfterMount;
 let DeleteDialog: typeof import("../asset-library/_components/delete-dialog").DeleteDialog;
-let FontLicenseDialog: typeof import("../asset-library/_components/font-license-dialog").FontLicenseDialog;
 let QueryClient: typeof import("@tanstack/react-query").QueryClient;
 let QueryClientProvider: typeof import("@tanstack/react-query").QueryClientProvider;
 let root: Root | null = null;
@@ -107,19 +106,6 @@ function LibraryDeleteHost() {
 	);
 }
 
-/** The Asset library's font license question, mounted for a dropped batch. */
-function FontLicenseHost() {
-	const [open, setOpen] = useState(false);
-	return (
-		<div>
-			<button type="button" id="opener" onClick={() => setOpen(true)}>
-				Open
-			</button>
-			{open ? <FontLicenseDialog files={[new File(["x"], "Brand.ttf")]} onConfirm={() => setOpen(false)} onCancel={() => setOpen(false)} /> : null}
-		</div>
-	);
-}
-
 function click(id: string): Promise<void> {
 	return act(async () => {
 		(browser.document.getElementById(id) as unknown as HTMLElement).click();
@@ -163,7 +149,6 @@ beforeAll(async () => {
 	({ useConfirm } = await import("@narriflow/ui/components/confirm-dialog"));
 	({ useOpenAfterMount } = await import("@narriflow/ui/components/use-open-after-mount"));
 	({ DeleteDialog } = await import("../asset-library/_components/delete-dialog"));
-	({ FontLicenseDialog } = await import("../asset-library/_components/font-license-dialog"));
 	({ QueryClient, QueryClientProvider } = await import("@tanstack/react-query"));
 });
 
@@ -189,7 +174,7 @@ describe("dialogs that mount already open (StrictMode)", () => {
 		expectPageUnlocked(container);
 	});
 
-	for (const [name, Host] of [["the Asset library delete dialog", () => <LibraryDeleteHost />], ["the Asset library font license dialog", () => <FontLicenseHost />]] as const) {
+	for (const [name, Host] of [["the Asset library delete dialog", () => <LibraryDeleteHost />]] as const) {
 		test(`${name} leaves the page clickable after Cancel`, async () => {
 			const container = await renderHost(<Host />);
 			await click("opener");

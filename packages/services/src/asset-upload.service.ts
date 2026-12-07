@@ -156,7 +156,7 @@ type InputOf<K extends NativeValidationInput["kind"]> = Extract<NativeValidation
  * offer classified, so the job's own schema accepts it. */
 function validationInput(row: AssetUploadRow): NativeValidationInput {
   const common = { key: row.storageKey, sizeBytes: row.declaredBytes, fingerprint: row.fingerprint };
-  if (row.kind === "font") return { kind: "font", ...common, contentType: row.contentType as InputOf<"font">["contentType"], licenseConfirmed: true };
+  if (row.kind === "font") return { kind: "font", ...common, contentType: row.contentType as InputOf<"font">["contentType"] };
   if (row.kind === "audio") {
     return { kind: "audio", ...common, contentType: row.contentType as InputOf<"audio">["contentType"], title: titleFrom(row.filename), audioKind: row.audioKind ?? "music" };
   }

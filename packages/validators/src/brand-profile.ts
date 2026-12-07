@@ -159,7 +159,6 @@ export const brandFontFinalizeSchema = z
   .object({
     contentType: brandFontContentTypeSchema,
     sizeBytes: z.number().int().positive().max(20 * 1024 * 1024),
-    licenseConfirmed: z.literal(true),
     key: z.string().min(1).max(1024),
     fingerprint: fingerprintSchema,
     // Font metadata comes from the verified file, never browser form fields.

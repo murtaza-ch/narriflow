@@ -170,7 +170,7 @@ function world(options: { usedBytes?: number; fontSlots?: number } = {}) {
 }
 
 const png = (sizeBytes: number, fingerprint = FP(1)) => ({ filename: "Hero shot.png", contentType: "image/png", sizeBytes, fingerprint });
-const font = (sizeBytes = 1000) => ({ filename: "Anton.ttf", contentType: "font/ttf", sizeBytes, fingerprint: FP(9), licenseConfirmed: true });
+const font = (sizeBytes = 1000) => ({ filename: "Anton.ttf", contentType: "font/ttf", sizeBytes, fingerprint: FP(9) });
 
 let warnings: string[] = [];
 const spies: Array<{ mockRestore: () => void }> = [];
@@ -301,9 +301,9 @@ describe("offer", () => {
       expect(env.state.uploads.size).toBe(0);
     });
 
-    test("a font without licence confirmation is a validation error", async () => {
+    test("a font with a licence field is a validation error: the field is gone", async () => {
       const env = world();
-      await expect(env.service.offer(scopeOn(), { ...font(), licenseConfirmed: undefined })).rejects.toMatchObject({ name: "ZodError" });
+      await expect(env.service.offer(scopeOn(), { ...font(), licenseConfirmed: true } as never)).rejects.toMatchObject({ name: "ZodError" });
     });
 
     test("a viewer, a Creator Workspace and a team Workspace on Pro are refused before anything is read", async () => {
@@ -586,7 +586,7 @@ describe("the Prisma store", () => {
     await service.complete(scopeOn(), upload.id);
     expect(statements).toEqual(["storage lock", "row for update", "clock", "admit", "bind", "register"]);
     expect(admitted[0]).toEqual({
-      input: { kind: "font", key: upload.storageKey, sizeBytes: 1000, fingerprint: FP(9), contentType: "font/ttf", licenseConfirmed: true },
+      input: { kind: "font", key: upload.storageKey, sizeBytes: 1000, fingerprint: FP(9), contentType: "font/ttf" },
       object: { etag: "\"e\"", sizeBytes: 1000, contentType: "font/ttf" },
     });
   });

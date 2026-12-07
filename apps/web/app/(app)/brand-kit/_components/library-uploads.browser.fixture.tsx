@@ -361,20 +361,17 @@ async function uploadDisplayFont() {
   await click(button("Upload a Display font"));
   const input = browser.document.querySelector('input[type="file"][accept*=".woff2"]');
   await pick(input, "Acme.ttf");
-  // The licence comes first.
-  expect(text()).toContain("I have permission to use and embed this font in videos.");
-  expect(engine.added).toHaveLength(before);
-  await click(browser.document.querySelector('input[type="checkbox"]'));
-  await click(button("Upload font"));
+  // No licence question: the file goes straight to the engine.
+  expect(engine.added).toHaveLength(before + 1);
 }
 
 describe("a kit's font slot", () => {
-  test("asks for the licence, uploads through the engine, then puts the ready font in that slot", async () => {
+  test("uploads through the engine straight away, then puts the ready font in that slot", async () => {
     let profileId = PROFILE;
     let view = fontRoles({ profileId });
     await mount(() => view());
     await uploadDisplayFont();
-    expect(engine.added).toEqual([{ files: ["Acme.ttf"], options: { section: "font", licenseConfirmed: true } }]);
+    expect(engine.added).toEqual([{ files: ["Acme.ttf"], options: { section: "font" } }]);
     expect(engine.listeners.length).toBeGreaterThan(0);
     expect(engine.listeners.every((entry) => entry.isCurrent?.() === true)).toBe(true);
 
@@ -399,12 +396,10 @@ describe("a kit's font slot", () => {
     expect(memberships).toEqual([]);
   });
 
-  test("a file that is not a font is refused at once, without the licence question", async () => {
+  test("a file that is not a font goes to the engine too, which shows the refusal", async () => {
     await mount(fontRoles());
     await click(button("Upload a Display font"));
     await pick(browser.document.querySelector('input[type="file"][accept*=".woff2"]'), "notes.txt");
-    expect(text()).not.toContain("I have permission");
-    // Handed to the engine unconfirmed: it shows the refusal.
     expect(engine.added).toEqual([{ files: ["notes.txt"], options: { section: "font" } }]);
   });
 

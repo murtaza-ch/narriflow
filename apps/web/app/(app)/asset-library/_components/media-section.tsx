@@ -9,7 +9,6 @@ import { formatBytes } from "@/lib/asset-upload/upload-messages";
 import { DropSection } from "./drop-section";
 import { MEDIA_TABS, type MediaRow, type MediaTab } from "./library-api";
 import { Cell, InFlightTile, LibraryGrid, ListFailure, SkeletonTiles, type UploadHelp, UploadTile } from "./library-grid";
-import { EMPTY_COPY, EmptyHero } from "./library-heroes";
 import { TileMenu } from "./tile-menu";
 
 const IMAGE_ACCEPT = ".png,.jpg,.jpeg,.webp,.svg,.gif,image/png,image/jpeg,image/webp,image/svg+xml,image/gif";
@@ -151,7 +150,6 @@ export function MediaSection({
     return () => observer.disconnect();
   }, [watching, sentinel]);
 
-  const empty = status === "success" && rows.length === 0 && inFlight.length === 0;
   const failed = status === "error" || pageFailed;
   return (
     <DropSection label="Media" tint={canUpload} onFiles={onFiles}>
@@ -161,7 +159,6 @@ export function MediaSection({
         </Text>
         <MediaTabs tab={tab} onTab={onTab} />
         <Stack gap="4" role="tabpanel" aria-label={MEDIA_TABS.find((entry) => entry.value === tab)?.label} pt="1">
-          {empty ? <EmptyHero copy={EMPTY_COPY[tab]} /> : null}
           <LibraryGrid aria-label="Media">
             {canUpload ? (
               <Cell>

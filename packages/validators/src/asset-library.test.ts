@@ -62,11 +62,10 @@ describe("assetUploadOfferSchema", () => {
     expect(assetUploadOfferSchema.parse(offer)).toMatchObject({ filename: "Hero.png", fingerprint: "a".repeat(64) });
   });
 
-  test("a font needs the licence confirmation; other kinds do not", () => {
+  test("a font is offered like any file: no licence field", () => {
     const font = { ...offer, filename: "a.ttf", contentType: "font/ttf" };
-    expect(assetUploadOfferSchema.safeParse(font).success).toBe(false);
-    expect(assetUploadOfferSchema.safeParse({ ...font, licenseConfirmed: false }).success).toBe(false);
-    expect(assetUploadOfferSchema.safeParse({ ...font, licenseConfirmed: true }).success).toBe(true);
+    expect(assetUploadOfferSchema.safeParse(font).success).toBe(true);
+    expect(assetUploadOfferSchema.safeParse({ ...font, licenseConfirmed: true }).success).toBe(false);
   });
 
   test("size is left to the service so it can answer with its own codes; a bad fingerprint or a long name is refused", () => {

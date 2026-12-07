@@ -12,7 +12,7 @@ function database(input: Record<string, unknown>, inputByteLength: bigint) {
 }
 const visual = (contentType: string, over: Record<string, unknown> = {}) => ({ kind: "visual", key: "visual-assets/u/uploads/a", contentType, sizeBytes: 1000, fingerprint: SHA, title: "Hero", provenance: "uploaded", ...over });
 const audio = (contentType: string) => ({ kind: "audio", key: "workspaces/w/audio-assets/uploads/a", contentType, sizeBytes: 1000, fingerprint: SHA, title: "Song", audioKind: "music" });
-const font = { kind: "font", key: "brand-fonts/u/uploads/a", contentType: "font/ttf", sizeBytes: 1000, fingerprint: SHA, licenseConfirmed: true };
+const font = { kind: "font", key: "brand-fonts/u/uploads/a", contentType: "font/ttf", sizeBytes: 1000, fingerprint: SHA };
 
 describe("the validation work package", () => {
   test("a still image lists the binary, the probe and the WebP tile; the command names its stored types", async () => {

@@ -123,22 +123,14 @@ export function assetUploadReservedBytes(classification: { converted: boolean },
 }
 
 /** The body of `POST /asset-library/uploads`. Size, emptiness and type are judged by the service, so it can answer
- * with its own codes; a font needs the licence confirmation. */
-export const assetUploadOfferSchema = z
-  .strictObject({
-    filename: z.string().trim().min(1).max(255),
-    contentType: z.string().trim().max(255),
-    sizeBytes: z.number().int(),
-    fingerprint: z.string().regex(/^[a-fA-F0-9]{64}$/).transform((value) => value.toLowerCase()),
-    audioKind: audioAssetKindSchema.optional(),
-    licenseConfirmed: z.boolean().optional(),
-  })
-  .superRefine((value, context) => {
-    const classified = classifyAssetUpload(value);
-    if (classified.ok && classified.kind === "font" && value.licenseConfirmed !== true) {
-      context.addIssue({ code: "custom", path: ["licenseConfirmed"], message: "Confirm you may use this font" });
-    }
-  });
+ * with its own codes. A font uploads like any other file: no licence question (owner, 2026-12-08). */
+export const assetUploadOfferSchema = z.strictObject({
+  filename: z.string().trim().min(1).max(255),
+  contentType: z.string().trim().max(255),
+  sizeBytes: z.number().int(),
+  fingerprint: z.string().regex(/^[a-fA-F0-9]{64}$/).transform((value) => value.toLowerCase()),
+  audioKind: audioAssetKindSchema.optional(),
+});
 export type AssetUploadOffer = z.input<typeof assetUploadOfferSchema>;
 
 export const assetUploadIdSchema = z.string().uuid();

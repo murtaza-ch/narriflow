@@ -7,9 +7,7 @@ import Link from "next/link";
 import { IconButton } from "@narriflow/ui/components/button";
 import { Select } from "@narriflow/ui/components/select";
 import { ADD_FONTS_HREF, fontLimitNotice, pickableFonts } from "@/lib/brand-uploads";
-import { checkFile } from "@/lib/asset-upload/file-check";
 import type { UploadMessage } from "@/lib/asset-upload/upload-messages";
-import { FontLicenseDialog } from "../../asset-library/_components/font-license-dialog";
 import {
   BrandFontsProvider,
   brandFontStyle,
@@ -49,7 +47,7 @@ function RoleSample({ font, sample }: { font?: Membership; sample: string }) {
 
 /**
  * The kit's font slots. Each picks from the Workspace's one font library (the Asset library); with the upload
- * entitlement a slot also uploads a font into that library (licence first), waits for it to be ready and then puts it
+ * entitlement a slot also uploads a font into that library, waits for it to be ready and then puts it
  * in the slot. "Manage fonts" opens the Asset library, where fonts are listed and deleted.
  */
 export function ProfileFontRoles({
@@ -166,7 +164,6 @@ function FontRoleRow({
   onPick: (id: string) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
-  const [licence, setLicence] = useState<File | null>(null);
   const [limitMessage, setLimitMessage] = useState<UploadMessage | null>(null);
   // The font lands in the library whatever happens; it goes into this slot only while the slot is on screen for this kit.
   const upload = useLibraryUpload(target, (asset) => {
@@ -222,7 +219,7 @@ function FontRoleRow({
               <IconButton size="sm" variant="ghost" aria-label={`Upload a ${label} font`} disabled={upload.busy || disabled} onClick={choose}>
                 <Upload size={14} />
               </IconButton>
-              {/* A plain input: the click above opens it, and its file goes to the licence question first. */}
+              {/* A plain input: the click above opens it, and its file uploads straight away. */}
               <input
                 ref={input}
                 type="file"
@@ -233,10 +230,7 @@ function FontRoleRow({
                 onChange={(event) => {
                   const file = event.currentTarget.files?.[0];
                   event.currentTarget.value = "";
-                  if (!file) return;
-                  // A file the engine would refuse is refused now (with its message), not after a licence question.
-                  if (checkFile(file, { section: "font" }).ok) setLicence(file);
-                  else upload.start([file], { section: "font" });
+                  if (file) upload.start([file], { section: "font" });
                 }}
               />
             </>
@@ -244,16 +238,6 @@ function FontRoleRow({
         </Flex>
       </Flex>
       {limitMessage ? <UploadMessageNotice message={limitMessage} onDismiss={() => setLimitMessage(null)} /> : <LibraryUploadStatus upload={upload} />}
-      {licence ? (
-        <FontLicenseDialog
-          files={[licence]}
-          onCancel={() => setLicence(null)}
-          onConfirm={() => {
-            upload.start([licence], { section: "font", licenseConfirmed: true });
-            setLicence(null);
-          }}
-        />
-      ) : null}
     </Stack>
   );
 }

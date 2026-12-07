@@ -64,14 +64,13 @@ describe("Brand Profile contracts", () => {
     expect(visualAssetFinalizeSchema.safeParse({ ...body, provenance: "extracted_frame" }).success).toBe(false);
   });
 
-  test("requires font licensing and supports bounded font formats", () => {
-    expect(() => brandFontFinalizeSchema.parse({ key: "k", contentType: "font/ttf", sizeBytes: 1024, fingerprint, licenseConfirmed: false })).toThrow();
+  test("supports bounded font formats and carries no licence field", () => {
+    expect(() => brandFontFinalizeSchema.parse({ key: "k", contentType: "font/ttf", sizeBytes: 1024, fingerprint, licenseConfirmed: true })).toThrow();
     expect(brandFontFinalizeSchema.parse({
       key: "workspaces/4d119c8d-acde-4d95-82a4-0e61210e61db/brand-fonts/display.woff2",
       contentType: "font/woff2",
       sizeBytes: 1024,
       fingerprint,
-      licenseConfirmed: true,
     }).contentType).toBe("font/woff2");
   });
 

@@ -13,12 +13,9 @@ import { type QueryClient, type QueryKey, useInfiniteQuery, useQueries, useQuery
 import { useSearchParams } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useAssetUploads } from "@/lib/asset-upload/asset-upload-provider";
-import { checkFile } from "@/lib/asset-upload/file-check";
-import { MAX_FILES_PER_CALL } from "@/lib/asset-upload/upload-engine";
 import { MESSAGES, type UploadSection } from "@/lib/asset-upload/upload-messages";
 import { useUpgrade } from "../../_components/upgrade";
 import { DeleteDialog, type DeleteTarget } from "./delete-dialog";
-import { FontLicenseDialog } from "./font-license-dialog";
 import { FontsSection } from "./fonts-section";
 import {
   type FontRow,
@@ -131,7 +128,6 @@ export function AssetLibraryView({ api }: { api: LibraryApi }) {
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());
   const { highlighted, flash } = useHighlights();
   const [deleting, setDeleting] = useState<DeleteTarget | null>(null);
-  const [licenseFiles, setLicenseFiles] = useState<File[] | null>(null);
 
   // A finished upload or a duplicate: its row goes to the front of its grid and lights up, without loading pages to find it.
   useEffect(() => {
@@ -283,19 +279,7 @@ export function AssetLibraryView({ api }: { api: LibraryApi }) {
       }
       return;
     }
-    if (section !== "font") {
-      addFiles(files, { section });
-      return;
-    }
-    // The engine's limit applies to the whole drop, before it is split around the licence question: the first 20
-    // files, one notice. Then fonts ask for the licence first; anything that isn't a font goes straight to the engine,
-    // which refuses it with the Fonts section's message.
-    const batch = files.slice(0, MAX_FILES_PER_CALL);
-    if (files.length > MAX_FILES_PER_CALL) toaster.create({ type: "info", ...MESSAGES.tooMany });
-    const accepted = batch.filter((file) => checkFile(file, { section: "font" }).ok);
-    const refused = batch.filter((file) => !accepted.includes(file));
-    if (refused.length > 0) addFiles(refused, { section: "font" });
-    if (accepted.length > 0) setLicenseFiles(accepted);
+    addFiles(files, { section });
   };
 
   const download = async (url: () => Promise<{ url: string }>) => {
@@ -365,16 +349,6 @@ export function AssetLibraryView({ api }: { api: LibraryApi }) {
           calls={calls}
           onClose={() => setDeleting(null)}
           onDeleted={deleted}
-        />
-      ) : null}
-      {licenseFiles ? (
-        <FontLicenseDialog
-          files={licenseFiles}
-          onCancel={() => setLicenseFiles(null)}
-          onConfirm={() => {
-            addFiles(licenseFiles, { section: "font", licenseConfirmed: true });
-            setLicenseFiles(null);
-          }}
         />
       ) : null}
     </Stack>

@@ -8,7 +8,6 @@ import { DropSection } from "./drop-section";
 import { FontTile, useFontPreview } from "./font-tile";
 import type { FontRow } from "./library-api";
 import { Cell, InFlightTile, LibraryGrid, ListFailure, SkeletonTiles, type UploadHelp, UploadTile } from "./library-grid";
-import { EMPTY_COPY, EmptyHero } from "./library-heroes";
 import { TileMenu } from "./tile-menu";
 
 export const FONT_ACCEPT = ".ttf,.otf,.woff2,font/ttf,font/otf,font/woff2";
@@ -73,7 +72,6 @@ export function FontsSection({
   onDownload: (font: FontRow) => void;
   onDelete: (font: FontRow) => void;
 }) {
-  const empty = status === "success" && fonts.length === 0 && inFlight.length === 0;
   return (
     <DropSection label="Fonts" tint={canUpload} onFiles={onFiles}>
       <Stack gap="4">
@@ -87,7 +85,6 @@ export function FontsSection({
             </Text>
           ) : null}
         </Flex>
-        {empty ? <EmptyHero copy={EMPTY_COPY.fonts} /> : null}
         <LibraryGrid aria-label="Fonts">
           {canUpload ? (
             <Cell>

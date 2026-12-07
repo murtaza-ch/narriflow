@@ -125,7 +125,6 @@ export interface UploadEngineOptions {
 export interface AddFilesOptions {
   section: UploadSection;
   audioKind?: AudioAssetKind;
-  licenseConfirmed?: boolean;
 }
 
 export const MAX_FILES_PER_CALL = 20;
@@ -148,7 +147,6 @@ interface Task {
   readonly kind: AssetUploadKind;
   readonly contentType: AssetUploadContentType;
   readonly audioKind?: AudioAssetKind;
-  readonly licenseConfirmed?: boolean;
   phase: UploadPhase;
   progress: number;
   message: UploadMessage | null;
@@ -294,7 +292,6 @@ export class UploadEngine {
         kind: check.kind,
         contentType: check.contentType,
         ...(options.audioKind ? { audioKind: options.audioKind } : {}),
-        ...(options.licenseConfirmed !== undefined ? { licenseConfirmed: options.licenseConfirmed } : {}),
         phase: "preparing",
         progress: 0,
         message: null,
@@ -457,7 +454,6 @@ export class UploadEngine {
           sizeBytes: task.file.size,
           fingerprint: task.fingerprint ?? "",
           ...(task.audioKind ? { audioKind: task.audioKind } : {}),
-          ...(task.licenseConfirmed !== undefined ? { licenseConfirmed: task.licenseConfirmed } : {}),
         });
         if (!alive()) {
           // Cancelled while the offer was on its way: give the reservation straight back.

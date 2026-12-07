@@ -27,7 +27,7 @@ export interface LibraryUpload {
   /** True while the file is preparing, uploading or being checked. */
   busy: boolean;
   /** Hands files to the upload engine for this slot and answers their task ids; empty when the engine refused them all (each refusal is toasted). */
-  start(files: Iterable<File>, options: { section: UploadSection; audioKind?: AudioAssetKindInput; licenseConfirmed?: boolean }): readonly string[];
+  start(files: Iterable<File>, options: { section: UploadSection; audioKind?: AudioAssetKindInput }): readonly string[];
   retry(): void;
   /** Forgets the slot's file here and in the tray. */
   dismiss(): void;

@@ -452,15 +452,12 @@ function expectNoSilentDisabled() {
 
 // --- Tests -------------------------------------------------------------------------------------------------------
 describe("layout and empty states", () => {
-  test("the five empty states keep the upload tile; the tab lives in the URL", async () => {
+  test("an empty library shows only the upload tiles, no banner; the tab lives in the URL", async () => {
     server = freshServer();
     await mount();
     expect(browser.innerWidth).toBe(360);
     expect(text()).toContain("Asset library");
-    expect(text()).toContain("No fonts yet");
-    expect(text()).toContain("Upload a font to use it in captions, text and brand kits.");
-    expect(text()).toContain("No media yet");
-    expect(text()).toContain("Upload images, videos and audio to use in any clip.");
+    for (const banner of ["No fonts yet", "No media yet", "Upload a font to use it in captions"]) expect(text()).not.toContain(banner);
     // The upload tiles carry their name and formats in the label; the formats show as a tooltip, not text below.
     expect(button("Upload font. TTF, OTF or WOFF2, up to 20 MB.")).toBeDefined();
     expect(buttons().some((entry) => entry.getAttribute("aria-label")?.startsWith("Upload media. PNG, JPG"))).toBe(true);
@@ -473,8 +470,7 @@ describe("layout and empty states", () => {
     await click(tab("Images"));
     expect(browser.location.search).toBe("?tab=images");
     expect(tab("Images")?.getAttribute("aria-selected")).toBe("true");
-    expect(text()).toContain("No images yet");
-    expect(text()).toContain("Upload a PNG, JPG, WebP, SVG or GIF.");
+    expect(text()).not.toContain("No images yet");
     expect(buttons().some((entry) => entry.getAttribute("aria-label")?.startsWith("Upload image. "))).toBe(true);
     const accept = (section("Media").querySelector('input[type="file"]') as HTMLInputElement).getAttribute("accept") ?? "";
     expect(accept).toContain(".svg");
@@ -483,11 +479,9 @@ describe("layout and empty states", () => {
     expect(section("Media").querySelector('input[type="file"]')?.hasAttribute("multiple")).toBe(true);
     await click(tab("Videos"));
     expect(browser.location.search).toBe("?tab=videos");
-    expect(text()).toContain("No videos yet");
-    expect(text()).toContain("Upload an MP4 or MOV.");
+    expect(buttons().some((entry) => entry.getAttribute("aria-label")?.startsWith("Upload video. "))).toBe(true);
     await click(tab("Audio"));
-    expect(text()).toContain("No audio yet");
-    expect(text()).toContain("Upload an MP3, WAV or M4A.");
+    expect(buttons().some((entry) => entry.getAttribute("aria-label")?.startsWith("Upload audio. "))).toBe(true);
     expect(server.calls).toContain("GET /asset-library/media?kind=audio&limit=48");
     await click(tab("All"));
     expect(browser.location.search).toBe("");
@@ -515,12 +509,10 @@ describe("layout and empty states", () => {
     browser.history.replaceState(null, "", "/asset-library?tab=videos");
     await page.setUploads([]);
     expect(selected()).toBe("Videos");
-    expect(text()).toContain("No videos yet");
     expect(server.calls).toContain("GET /asset-library/media?kind=video&limit=48");
     browser.history.replaceState(null, "", "/asset-library");
     await page.setUploads([]);
     expect(selected()).toBe("All");
-    expect(text()).toContain("No media yet");
     // A click still moves the tab and the URL together.
     await click(buttons().find((entry) => entry.getAttribute("role") === "tab" && clean(entry) === "Audio"));
     expect(selected()).toBe("Audio");
@@ -704,53 +696,14 @@ describe("uploads", () => {
     expect(page.added).toEqual([{ files: ["a.png", "b.mp4"], options: { section: "media" } }]);
   });
 
-  test("a media file on Fonts goes to the engine as a font (and is refused there); fonts ask for the licence first", async () => {
+  test("a drop on Fonts goes straight to the engine as fonts: no licence question", async () => {
     server = freshServer();
     const page = await mount();
     await drop(section("Fonts"), [fileOf("clip.mp4")]);
     expect(page.added).toEqual([{ files: ["clip.mp4"], options: { section: "font" } }]);
+    await drop(section("Fonts"), [fileOf("Brand.ttf"), fileOf("b.otf")]);
+    expect(page.added.at(-1)).toEqual({ files: ["Brand.ttf", "b.otf"], options: { section: "font" } });
     expect(dialog()).toBeNull();
-
-    await drop(section("Fonts"), [fileOf("Brand.ttf")]);
-    expect(page.added.length).toBe(1);
-    expect(text(dialog()!)).toContain("I have permission to use and embed this font in videos.");
-    expectNoSilentDisabled();
-    const upload = button("Upload font")!;
-    expect(upload.disabled).toBe(true);
-    const checkbox = dialog()!.querySelector('input[type="checkbox"]') as HTMLInputElement;
-    await click(checkbox);
-    expect(button("Upload font")!.disabled).toBe(false);
-    await click(button("Upload font"));
-    expect(page.added.at(-1)).toEqual({ files: ["Brand.ttf"], options: { section: "font", licenseConfirmed: true } });
-  });
-
-  test("a drop on Fonts keeps the first 20 files and says so once, before the licence question", async () => {
-    server = freshServer();
-    const page = await mount();
-    const tooMany = { type: "info", title: "Add up to 20 files at a time", description: "The first 20 were added." };
-    const pictures = (count: number) => Array.from({ length: count }, (_, index) => fileOf(`p${index + 1}.png`));
-    // 20 pictures then a font: the font is the 21st file and is not added.
-    await drop(section("Fonts"), [...pictures(20), fileOf("twenty-first.ttf")]);
-    expect(toasts).toEqual([tooMany]);
-    expect(page.added).toEqual([{ files: pictures(20).map((file) => file.name), options: { section: "font" } }]);
-    expect(dialog()).toBeNull();
-
-    // Mixed: fonts inside the first 20 ask for the licence, the rest go to the engine, the 21st is dropped.
-    toasts.length = 0;
-    page.added.length = 0;
-    await drop(section("Fonts"), [fileOf("a.ttf"), ...pictures(18), fileOf("b.otf"), fileOf("c.ttf")]);
-    expect(toasts).toEqual([tooMany]);
-    expect(page.added).toEqual([{ files: pictures(18).map((file) => file.name), options: { section: "font" } }]);
-    expect(text(dialog()!)).toContain("Upload 2 fonts");
-    await click(dialog()!.querySelector('input[type="checkbox"]'));
-    await click(button("Upload fonts"));
-    expect(page.added.at(-1)).toEqual({ files: ["a.ttf", "b.otf"], options: { section: "font", licenseConfirmed: true } });
-    expect(toasts).toEqual([tooMany]);
-
-    // Twenty files or fewer: no notice.
-    toasts.length = 0;
-    await drop(section("Fonts"), pictures(20));
-    expect(toasts).toEqual([]);
   });
 
   test("a font dropped on the Images tab goes with that tab's section", async () => {
@@ -874,7 +827,6 @@ describe("uploads", () => {
     });
     await settle();
     expect(section("Fonts").querySelector('[data-highlighted], [aria-label="Family 7 Regular, font"]')).not.toBeNull();
-    expect(text(section("Fonts"))).not.toContain("No fonts yet");
   });
 });
 
@@ -983,8 +935,6 @@ describe("lists", () => {
     expect(names()).toEqual([]);
     expect(section("Fonts").querySelector('[aria-label^="Family 7"]')).toBeNull();
     expect(fontTile(1)).toBeNull();
-    expect(text(section("Fonts"))).toContain("No fonts yet");
-    expect(text(section("Media"))).toContain("No media yet");
     expect(toasts.filter((toast) => toast.type === "error")).toEqual([]);
   });
 

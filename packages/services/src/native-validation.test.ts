@@ -16,7 +16,7 @@ const face = { name: "Anton", file: "", assName: "Anton Regular", weight: 400, s
 const fontEvidence = { kind: "font", sha256: FINGERPRINT, byteLength: 1000, format: "ttf", family: "Anton", style: "Regular", weight: 400, face };
 
 describe("admission needs the upload entitlement, for fonts and for uploaded images and video", () => {
-  const font = { kind: "font" as const, key: `brand-fonts/${OWNER}/a.ttf`, contentType: "font/ttf" as const, sizeBytes: 1000, fingerprint: FINGERPRINT, licenseConfirmed: true as const };
+  const font = { kind: "font" as const, key: `brand-fonts/${OWNER}/a.ttf`, contentType: "font/ttf" as const, sizeBytes: 1000, fingerprint: FINGERPRINT };
   const visual = { kind: "visual" as const, key: `visual-assets/${OWNER}/a.png`, contentType: "image/png" as const, sizeBytes: 1000, fingerprint: FINGERPRINT, title: "Hero", provenance: "uploaded" as const };
 
   test("a Creator is refused for both after the replay lookup finds nothing, and before any storage read", async () => {
@@ -59,7 +59,7 @@ describe("admission needs the upload entitlement, for fonts and for uploaded ima
 function publishing(options: { kind: "font"; tier?: string; liveFaces?: unknown[]; existing?: Record<string, unknown> | null }) {
   const log: string[] = [];
   const writes: Array<{ table: string; data: Record<string, unknown> }> = [];
-  const input = { kind: "font", key: `brand-fonts/${OWNER}/a.ttf`, contentType: "font/ttf", sizeBytes: 1000, fingerprint: FINGERPRINT, licenseConfirmed: true };
+  const input = { kind: "font", key: `brand-fonts/${OWNER}/a.ttf`, contentType: "font/ttf", sizeBytes: 1000, fingerprint: FINGERPRINT };
   const evidence = fontEvidence;
   const job = {
     id: JOB, workspaceId: WORKSPACE, createdByUserId: OWNER, ownerUserId: OWNER, ownerWorkspaceId: null, status: "processing", attemptToken: "t1", executorOwner: "x",

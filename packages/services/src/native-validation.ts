@@ -331,6 +331,8 @@ export class NativeValidationService implements ExecutorDomainControl<NativeVali
         existing: existing ? { deleted: existing.deletedAt !== null, hasFace: Boolean(existing.face) } : null,
       });
       if (decision === "refused") return this.refusePublication(tx, job, clock, "brand_font_cap_reached");
+      // The licenseConfirmed* columns record who added the font and when: the licence question is gone (owner,
+      // 2026-12-08), and dropping or renaming them needs a migration.
       const { storageKey, ...revived } = { ...owner, licenseConfirmedByUserId: job.createdByUserId, family: evidence.family, style: evidence.style, weight: evidence.weight, format: evidence.format,
         storageKey: pending.binary.storageKey, sizeBytes: BigInt(evidence.byteLength), fingerprint: evidence.sha256, face: evidence.face as Prisma.InputJsonValue,
         licenseConfirmedAt: clock, deletedAt: null };

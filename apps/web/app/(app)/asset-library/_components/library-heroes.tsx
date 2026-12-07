@@ -4,18 +4,7 @@ import { Box, type BoxProps, Flex, Text } from "@chakra-ui/react";
 import { Button } from "@narriflow/ui/components/button";
 import { PLAN_CATALOG, type PricingTier, planUpgradeHighlight } from "@narriflow/validators";
 import { Film, Gem, Image as ImageIcon, Music, Type } from "lucide-react";
-import { FeatureHero } from "../../_components/feature-hero";
 import { UpgradeHero, useUpgrade } from "../../_components/upgrade";
-import type { MediaTab } from "./library-api";
-
-/** The five empty states, worded as plan 5.1. */
-export const EMPTY_COPY = {
-  fonts: { title: "No fonts yet", body: "Upload a font to use it in captions, text and brand kits." },
-  all: { title: "No media yet", body: "Upload images, videos and audio to use in any clip." },
-  image: { title: "No images yet", body: "Upload a PNG, JPG, WebP, SVG or GIF." },
-  video: { title: "No videos yet", body: "Upload an MP4 or MOV." },
-  audio: { title: "No audio yet", body: "Upload an MP3, WAV or M4A." },
-} as const satisfies Record<"fonts" | MediaTab, { title: string; body: string }>;
 
 export const LOCKED_BANNER =
   "Your plan no longer includes the Asset library. Your files are kept and clips that already use them keep working. Upgrade to add files or use them in new clips.";
@@ -56,11 +45,6 @@ export function LibraryVisual() {
       </Box>
     </Box>
   );
-}
-
-/** An empty section: the plan's title and line, on the soft hero. The upload tile stays in the grid below. */
-export function EmptyHero({ copy }: { copy: { title: string; body: string } }) {
-  return <FeatureHero title={copy.title} points={[copy.body]} visual={<LibraryVisual />} />;
 }
 
 /** No entitlement and nothing in the library: the upgrade hero naming the plan that includes it. */
