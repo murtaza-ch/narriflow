@@ -1,16 +1,22 @@
 "use client";
 
 import { Flex, Stack, Text } from "@chakra-ui/react";
+import { ASSET_LIBRARY_FONT_MAX_BYTES } from "@narriflow/validators";
 import type { UploadItem } from "@/lib/asset-upload/upload-engine";
+import { formatBytes } from "@/lib/asset-upload/upload-messages";
 import { DropSection } from "./drop-section";
 import { FontTile, useFontPreview } from "./font-tile";
 import type { FontRow } from "./library-api";
-import { Cell, InFlightTile, LibraryGrid, ListFailure, SkeletonTiles, UploadTile } from "./library-grid";
+import { Cell, InFlightTile, LibraryGrid, ListFailure, SkeletonTiles, type UploadHelp, UploadTile } from "./library-grid";
 import { EMPTY_COPY, EmptyHero } from "./library-heroes";
 import { TileMenu } from "./tile-menu";
 
 export const FONT_ACCEPT = ".ttf,.otf,.woff2,font/ttf,font/otf,font/woff2";
 export const FONT_HELP = "TTF, OTF or WOFF2, up to 20 MB.";
+const FONT_HELP_DETAILS: UploadHelp = {
+  rows: [{ kind: "font", formats: ["TTF", "OTF", "WOFF2"] }],
+  limits: [{ before: "Up to", value: formatBytes(ASSET_LIBRARY_FONT_MAX_BYTES), after: "each" }],
+};
 
 function LibraryFontTile({
   font,
@@ -85,7 +91,7 @@ export function FontsSection({
         <LibraryGrid aria-label="Fonts">
           {canUpload ? (
             <Cell>
-              <UploadTile label="Upload font" help={FONT_HELP} accept={FONT_ACCEPT} onFiles={onFiles} />
+              <UploadTile label="Upload font" help={FONT_HELP} details={FONT_HELP_DETAILS} accept={FONT_ACCEPT} onFiles={onFiles} />
             </Cell>
           ) : null}
           {inFlight.map((item) => (

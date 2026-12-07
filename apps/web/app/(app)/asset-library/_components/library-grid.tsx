@@ -5,7 +5,7 @@ import { Box, chakra, Flex, Grid, type GridProps, Stack, Text, Tooltip } from "@
 import { Button, IconButton } from "@narriflow/ui/components/button";
 import { Bone } from "@narriflow/ui/components/page-loading";
 import { Progress } from "@narriflow/ui/components/progress";
-import { AlertCircle, FileAudio, FileImage, FileVideo, Gem, Plus, Type, X } from "lucide-react";
+import { AlertCircle, FileAudio, FileImage, FileVideo, Gem, type LucideIcon, Music, Plus, Type, X } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import { FileNameLine, TileFrame } from "@/lib/asset-library/media-tile";
 import { useAssetUploads } from "@/lib/asset-upload/asset-upload-provider";
@@ -62,14 +62,71 @@ export const IN_FLIGHT_PHASES: ReadonlySet<UploadPhase> = new Set(["preparing", 
  * screen readers.
  * Clicking opens the file picker with `multiple` and the section's `accept`.
  */
+/** What an upload card accepts, drawn in its tooltip: one row per kind with its formats, then the size limits. */
+export interface UploadHelp {
+  rows: readonly { kind: "image" | "video" | "audio" | "font"; formats: readonly string[] }[];
+  /** "Up to 2 GB each", "GIF 50 MB": the value is drawn brighter than its words. */
+  limits: readonly { before?: string; value: string; after?: string }[];
+}
+
+const HELP_ROW: Readonly<Record<UploadHelp["rows"][number]["kind"], { label: string; icon: LucideIcon }>> = {
+  image: { label: "Images", icon: FileImage },
+  video: { label: "Videos", icon: FileVideo },
+  audio: { label: "Audio", icon: Music },
+  font: { label: "Fonts", icon: Type },
+};
+
+function UploadHelpCard({ help }: { help: UploadHelp }) {
+  return (
+    <Stack gap="0">
+      <Stack gap="1.5">
+        {help.rows.map((row) => {
+          const { label, icon: Icon } = HELP_ROW[row.kind];
+          return (
+            <Flex key={row.kind} align="center" gap="2">
+              <Flex boxSize="22px" flexShrink={0} align="center" justify="center" borderRadius="6px" bg="bg.emphasized" color="fg.muted">
+                <Icon size={12} strokeWidth={1.8} aria-hidden />
+              </Flex>
+              <Text w="12" flexShrink={0} fontSize="12px" color="fg.muted">
+                {label}
+              </Text>
+              <Flex gap="1" wrap="wrap">
+                {row.formats.map((format) => (
+                  <Text key={format} as="span" px="1.5" py="0.5" borderRadius="5px" bg="bg.emphasized" color="fg" fontFamily="mono" fontSize="10.5px" fontWeight="500" lineHeight="1.3">
+                    {format}
+                  </Text>
+                ))}
+              </Flex>
+            </Flex>
+          );
+        })}
+      </Stack>
+      <Flex mt="2.5" gap="2.5" wrap="wrap" fontSize="11.5px" color="fg.subtle">
+        {help.limits.map((limit) => (
+          <Text as="span" key={`${limit.before ?? ""}${limit.value}`}>
+            {limit.before ? `${limit.before} ` : null}
+            <Text as="span" color="fg" fontWeight="500">
+              {limit.value}
+            </Text>
+            {limit.after ? ` ${limit.after}` : null}
+          </Text>
+        ))}
+      </Flex>
+    </Stack>
+  );
+}
+
 export function UploadTile({
   label,
   help,
+  details,
   accept,
   onFiles,
 }: {
   label: string;
+  /** The same facts as one sentence, read out as part of the card's label. */
   help: string;
+  details: UploadHelp;
   accept: string;
   onFiles: (files: File[]) => void;
 }) {
@@ -125,8 +182,8 @@ export function UploadTile({
           </chakra.button>
         </Tooltip.Trigger>
         <Tooltip.Positioner>
-          <Tooltip.Content maxW="260px" bg="bg.muted" color="fg" borderRadius="8px" boxShadow="none" px="3" py="2" fontSize="12px" lineHeight="1.5">
-            {help}
+          <Tooltip.Content maxW="300px" bg="bg.muted" color="fg" borderRadius="8px" boxShadow="none" px="3" py="2.5" aria-hidden="true">
+            <UploadHelpCard help={details} />
           </Tooltip.Content>
         </Tooltip.Positioner>
       </Tooltip.Root>

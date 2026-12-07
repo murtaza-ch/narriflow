@@ -3,10 +3,12 @@
 import { Box, chakra, Flex, Stack, Text } from "@chakra-ui/react";
 import { useEffect, useRef, useState } from "react";
 import { MediaTile } from "@/lib/asset-library/media-tile";
+import { ASSET_LIBRARY_GIF_MAX_BYTES, ASSET_LIBRARY_MEDIA_MAX_BYTES, ASSET_LIBRARY_SVG_MAX_BYTES } from "@narriflow/validators";
 import type { UploadItem } from "@/lib/asset-upload/upload-engine";
+import { formatBytes } from "@/lib/asset-upload/upload-messages";
 import { DropSection } from "./drop-section";
 import { MEDIA_TABS, type MediaRow, type MediaTab } from "./library-api";
-import { Cell, InFlightTile, LibraryGrid, ListFailure, SkeletonTiles, UploadTile } from "./library-grid";
+import { Cell, InFlightTile, LibraryGrid, ListFailure, SkeletonTiles, type UploadHelp, UploadTile } from "./library-grid";
 import { EMPTY_COPY, EmptyHero } from "./library-heroes";
 import { TileMenu } from "./tile-menu";
 
@@ -30,6 +32,20 @@ export const MEDIA_UPLOAD_LABEL: Readonly<Record<MediaTab, string>> = {
 };
 
 export const MEDIA_HELP = "PNG, JPG, WebP, SVG, GIF, MP4, MOV, MP3, WAV or M4A. Up to 2 GB each (GIF 50 MB, SVG 10 MB).";
+
+const IMAGE_ROW = { kind: "image", formats: ["PNG", "JPG", "WebP", "SVG", "GIF"] } as const;
+const VIDEO_ROW = { kind: "video", formats: ["MP4", "MOV"] } as const;
+const AUDIO_ROW = { kind: "audio", formats: ["MP3", "WAV", "M4A"] } as const;
+const EACH = { before: "Up to", value: formatBytes(ASSET_LIBRARY_MEDIA_MAX_BYTES), after: "each" };
+const IMAGE_LIMITS = [EACH, { before: "GIF", value: formatBytes(ASSET_LIBRARY_GIF_MAX_BYTES) }, { before: "SVG", value: formatBytes(ASSET_LIBRARY_SVG_MAX_BYTES) }];
+
+/** The upload card's tooltip on each tab: only the kinds that tab takes. */
+export const MEDIA_HELP_DETAILS: Readonly<Record<MediaTab, UploadHelp>> = {
+  all: { rows: [IMAGE_ROW, VIDEO_ROW, AUDIO_ROW], limits: IMAGE_LIMITS },
+  image: { rows: [IMAGE_ROW], limits: IMAGE_LIMITS },
+  video: { rows: [VIDEO_ROW], limits: [EACH] },
+  audio: { rows: [AUDIO_ROW], limits: [EACH] },
+};
 
 /** How far below the viewport the next page starts loading. */
 const SENTINEL_MARGIN = "800px";
@@ -149,7 +165,7 @@ export function MediaSection({
           <LibraryGrid aria-label="Media">
             {canUpload ? (
               <Cell>
-                <UploadTile label={MEDIA_UPLOAD_LABEL[tab]} help={MEDIA_HELP} accept={MEDIA_ACCEPT[tab]} onFiles={onFiles} />
+                <UploadTile label={MEDIA_UPLOAD_LABEL[tab]} help={MEDIA_HELP} details={MEDIA_HELP_DETAILS[tab]} accept={MEDIA_ACCEPT[tab]} onFiles={onFiles} />
               </Cell>
             ) : null}
             {inFlight.map((item) => (
