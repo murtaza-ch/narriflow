@@ -21,6 +21,7 @@ import { useAuth } from "@clerk/nextjs";
 import type { StudioBootstrap } from "@narriflow/api-client/studio";
 import { type CompositionCaptionVisualLayer } from "@narriflow/composition-plan";
 import { layoutTrackEqual, type LayoutTrack } from "./layout/layout-menu-model";
+import { removeSelectedTransition, selectionAfterPlanChange } from "./transition-commands";
 import { plainDataEqual, useReportedState } from "./reported-state";
 import {
   getEffectiveClipTiming,
@@ -284,6 +285,7 @@ export type ToolId =
   | "captions"
   | "brand"
   | "broll"
+  | "transitions"
   | "text"
   | "graphics"
   | "music"
@@ -474,6 +476,8 @@ interface StudioState {
   selectedMotionGraphicId: string | null;
   /** The Media Overlay selected on the canvas or timeline, or null. Joins the same single-selection rule. */
   selectedMediaOverlayId: string | null;
+  /** The seam (cut) selected on the layout lane, by its Seam Key, or null. Joins the same single-selection rule. */
+  selectedSeamSourceMs: number | null;
   segments: readonly TimelineSegment[];
   studioEdits: StudioEdits;
   /** Current B-roll cutaway URL — lives in the editor document (undoable,
@@ -698,6 +702,8 @@ interface StudioFields extends StudioState {
   removeMotionGraphic: (id: string) => void;
   /** Selects one Media Overlay (clearing every other selection), or clears it with null. Works read-only. */
   selectMediaOverlay: (id: string | null) => void;
+  /** Selects the seam keyed `sourceMs` (null clears), deselecting everything else. It opens no tool. */
+  selectSeam: (sourceMs: number | null) => void;
   /** This tab may change the document: it holds the write lease and no draft conflict is open. */
   documentWritable: boolean;
   /** The session's document now (fresher than `editorDocument` between renders). */
@@ -1274,6 +1280,7 @@ export function StudioShell({
   const [selectedMusicBlockId, setSelectedMusicBlockId] = useState<string | null>(null);
   const [selectedMotionGraphicId, setSelectedMotionGraphicId] = useState<string | null>(null);
   const [selectedMediaOverlayId, setSelectedMediaOverlayId] = useState<string | null>(null);
+  const [selectedSeamSourceMs, setSelectedSeamSourceMs] = useState<number | null>(null);
   // Choosing a segment is part of the single-selection rule too: a stale Music
   // Block selection would otherwise take the next Delete or split.
   const chooseSegment = useCallback((id: string | null) => {
@@ -1282,6 +1289,7 @@ export function StudioShell({
       setSelectedMusicBlockId(null);
       setSelectedMotionGraphicId(null);
       setSelectedMediaOverlayId(null);
+      setSelectedSeamSourceMs(null);
     }
   }, []);
   const [exportState, setExportState] = useState<StudioExportState>("idle");
@@ -2186,6 +2194,7 @@ export function StudioShell({
     setSelectedMusicBlockId(null);
     setSelectedMotionGraphicId(null);
     setSelectedMediaOverlayId(null);
+    setSelectedSeamSourceMs(null);
     // `selectedSegmentId` sits outside the caption<->text-layer
     // single-selection invariant these two setters otherwise enforce — left
     // set here, a stale segment selection survives selecting the caption
@@ -2205,6 +2214,7 @@ export function StudioShell({
     setSelectedMusicBlockId(null);
     setSelectedMotionGraphicId(null);
     setSelectedMediaOverlayId(null);
+    setSelectedSeamSourceMs(null);
     setCaptionSelected(false);
     // See selectCaption's comment above — same gap, same fix.
     setSelectedSegmentId(null);
@@ -2237,6 +2247,7 @@ export function StudioShell({
     setSelectedTextLayerId(null);
     setSelectedMotionGraphicId(null);
     setSelectedMediaOverlayId(null);
+    setSelectedSeamSourceMs(null);
     setCaptionSelected(false);
     setSelectedSegmentId(null);
     setActiveTool("music");
@@ -2272,6 +2283,7 @@ export function StudioShell({
     setSelectedTextLayerId(null);
     setSelectedMusicBlockId(null);
     setSelectedMediaOverlayId(null);
+    setSelectedSeamSourceMs(null);
     setCaptionSelected(false);
     setSelectedSegmentId(null);
     setActiveTool("graphics");
@@ -2312,6 +2324,7 @@ export function StudioShell({
     setSelectedTextLayerId(null);
     setSelectedMusicBlockId(null);
     setSelectedMotionGraphicId(null);
+    setSelectedSeamSourceMs(null);
     setCaptionSelected(false);
     setSelectedSegmentId(null);
   }, []);
@@ -2327,6 +2340,36 @@ export function StudioShell({
     const fileIds = new Set(mediaOverlays.map((overlay) => overlay.asset.id));
     setStudioVisualAssets((current) => withOverlayAccessBound(current, fileIds, studioLoadedAtMs));
   }, [mediaOverlays, studioLoadedAtMs]);
+
+  // ─── Seam selection (transitions) ───
+  // Selecting a seam clears every other selection and opens no tool (the lane's marker opens the Transitions tool).
+  const selectSeam = useCallback((sourceMs: number | null) => {
+    setSelectedSeamSourceMs(sourceMs);
+    if (sourceMs === null) return;
+    setSelectedTextLayerId(null);
+    setSelectedMusicBlockId(null);
+    setSelectedMotionGraphicId(null);
+    setSelectedMediaOverlayId(null);
+    setCaptionSelected(false);
+    setSelectedSegmentId(null);
+  }, []);
+  // A cut, an undo or a layout change can take the seam away; a stale key would swallow the next Delete. Only a
+  // live plan decides (no track yet is not "gone"). A seam with a matched record is held by the record's key, so a
+  // boundary that shifts within the tolerance of the record keeps the selection. This sets state only when the key
+  // really changes.
+  useEffect(() => {
+    if (selectedSeamSourceMs === null || !layoutTrack) return;
+    const next = selectionAfterPlanChange(layoutTrack.seams, selectedSeamSourceMs);
+    if (next !== selectedSeamSourceMs) setSelectedSeamSourceMs(next);
+  }, [layoutTrack, selectedSeamSourceMs]);
+  // Delete or Backspace on the selected seam is None for it: the record goes, or a `none` record keeps Auto off it.
+  const deleteSelectedSeam = useCallback(() => {
+    if (selectedSeamSourceMs === null || !layoutTrack) return;
+    const current = getStudioDocument().studioEdits.transitions;
+    const edit = removeSelectedTransition({ transitions: current, seams: layoutTrack.seams, selectedKey: selectedSeamSourceMs });
+    if (edit.ok && edit.transitions !== current) setStudioEdits((prev) => ({ ...prev, transitions: edit.transitions }));
+  }, [selectedSeamSourceMs, layoutTrack, getStudioDocument, setStudioEdits]);
+  // ─── end Seam selection ───
 
   // D / S / Ctrl+B with a Music Block selected cut the block when the playhead
   // sits inside it; anywhere else the shortcut keeps splitting the segment.
@@ -2515,7 +2558,9 @@ export function StudioShell({
           // Delete could destroy a real document mutation (the segment)
           // while the user's visible selection is the text layer.
           if (!canMutate) break;
-          if (selectedTextLayerId) {
+          if (selectedSeamSourceMs !== null) {
+            deleteSelectedSeam();
+          } else if (selectedTextLayerId) {
             deleteSelectedTextLayer();
           } else if (selectedMusicBlockId) {
             deleteSelectedMusicBlock();
@@ -2564,6 +2609,7 @@ export function StudioShell({
           if (captionSelected) { deselectCaption(); break; }
           if (selectedTextLayerId) { deselectTextLayer(); break; }
           if (selectedMusicBlockId) { deselectMusicBlock(); break; }
+          if (selectedSeamSourceMs !== null) { setSelectedSeamSourceMs(null); break; }
           setShowShortcuts(false);
           break;
       }
@@ -2579,7 +2625,7 @@ export function StudioShell({
     };
   }, [seekTo, playbackClock, duration, splitAtPlayhead, splitSelectedMusicBlock, deleteSelectedMusicBlock, selectedMusicBlockId, deselectMusicBlock, deleteSelectedSegment, deleteSelectedTextLayer, handleUndo, handleRedo, captionSelected, deselectCaption, selectedTextLayerId, deselectTextLayer, hasWriteOwnership, sessionDraftConflict,
     selectedMotionGraphicId, deselectMotionGraphic, removeMotionGraphic, getStudioDocument, setStudioEdits, nudgeBurst,
-    selectedMediaOverlayId, selectMediaOverlay,
+    selectedMediaOverlayId, selectMediaOverlay, selectedSeamSourceMs, deleteSelectedSeam,
   ]);
 
   // The timeline's thumbnail cache and hidden scrub <video> elements
@@ -2622,7 +2668,7 @@ export function StudioShell({
   const fields: StudioFields = {
     isPlaying, playbackRate, duration, activeTool, showTimeline, timelineSnapping, aspectRatio,
     layoutTrack, showShortcuts, timelineZoom, selectedSegmentId, transcriptSelectionRange,
-    captionPreset, captionSelected, selectedTextLayerId, selectedMusicBlockId, selectedMotionGraphicId, selectedMediaOverlayId, segments, studioEdits, brollUrl,
+    captionPreset, captionSelected, selectedTextLayerId, selectedMusicBlockId, selectedMotionGraphicId, selectedMediaOverlayId, selectedSeamSourceMs, segments, studioEdits, brollUrl,
     brollPreviewAsset,
     sceneBlocks: doc.sceneBlocks, visualAssets: studioVisualAssets, brandProfileId, brandAudio, registerVisualAsset, unregisterVisualAsset, sceneFonts, sceneTemplates, sceneWriteCapabilities, generatedImagesCapability, autoCensorPolicy, upgradePrompts,
     saveState: shownSaveState, isDocDirty, exportState, compositionPlanStatus, captionLayers, captionSceneCuts,
@@ -2651,7 +2697,7 @@ export function StudioShell({
     setSelectedSegmentId: chooseSegment, setTranscriptSelectionRange, setCaptionPreset, selectCaption, deselectCaption,
     selectTextLayer, deselectTextLayer, selectMusicBlock, deselectMusicBlock, splitSelectedMusicBlock, deleteSelectedMusicBlock,
     selectMotionGraphic, deselectMotionGraphic, removeMotionGraphic,
-    selectMediaOverlay, documentWritable: hasWriteOwnership && !sessionDraftConflict, getEditorDocument: getStudioDocument, retryMediaAccess,
+    selectMediaOverlay, selectSeam, documentWritable: hasWriteOwnership && !sessionDraftConflict, getEditorDocument: getStudioDocument, retryMediaAccess,
     setSegments, setStudioEdits, setCaptionEmphasis, setCaptionEmojis, replaceCaptionEmojis, checkpointCloud, deviceDraftDegraded, setBrollUrl, setBrollPreviewAsset, endCoalesce,
     revertDeletedRange,
     togglePlay, seekTo, splitAtPlayhead, deleteSelectedSegment, handleSave, leaveStudio, leavingStudio, handleExport,

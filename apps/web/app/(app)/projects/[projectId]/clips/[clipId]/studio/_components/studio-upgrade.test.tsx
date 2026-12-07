@@ -17,7 +17,7 @@ const {
 describe("Studio upgrade prompts", () => {
   test("Free sees Creator locks for every plan-gated tool", () => {
     const prompts = studioUpgradePrompts("free", { requiredTier: "creator" });
-    for (const key of ["export1080p", "watermark", "motionGraphics", "scenes", "censoring"] as const) {
+    for (const key of ["export1080p", "watermark", "motionGraphics", "transitions", "scenes", "censoring"] as const) {
       expect(prompts[key]?.tier).toBe("creator");
       expect(prompts[key]?.highlight).toBeTruthy();
     }
@@ -29,6 +29,7 @@ describe("Studio upgrade prompts", () => {
       export1080p: null,
       watermark: null,
       motionGraphics: null,
+      transitions: null,
       scenes: null,
       censoring: null,
       uploads: null,
@@ -48,6 +49,12 @@ describe("Studio upgrade prompts", () => {
 
   test("Free is asked to upgrade to use motion graphics", () => {
     expect(studioUpgradePrompts("free", null).motionGraphics?.headline).toBe("Upgrade to use motion graphics");
+  });
+
+  test("Free is asked to upgrade to add transitions, and Creator already has them", () => {
+    expect(studioUpgradePrompts("free", null).transitions?.headline).toBe("Upgrade to add transitions");
+    expect(studioUpgradePrompts("free", null).transitions?.tier).toBe("creator");
+    expect(studioUpgradePrompts("creator", null).transitions).toBeNull();
   });
 
   test("scenes follow the brand scope requirement, and none means no lock", () => {

@@ -19,6 +19,8 @@ export interface StudioUpgradePrompts {
   export1080p: UpgradePrompt | null;
   watermark: UpgradePrompt | null;
   motionGraphics: UpgradePrompt | null;
+  /** Transitions, animations and Auto transitions (`editor.transitions`). */
+  transitions: UpgradePrompt | null;
   scenes: UpgradePrompt | null;
   censoring: UpgradePrompt | null;
   /**
@@ -32,6 +34,7 @@ export const NO_STUDIO_UPGRADE_PROMPTS: StudioUpgradePrompts = {
   export1080p: null,
   watermark: null,
   motionGraphics: null,
+  transitions: null,
   scenes: null,
   censoring: null,
   uploads: null,
@@ -86,6 +89,11 @@ export function studioUpgradePrompts(
       planFeatureRequirement(tier, "editor.motionGraphics"),
       "editor.motionGraphics",
       "Upgrade to use motion graphics",
+    ),
+    transitions: featurePrompt(
+      planFeatureRequirement(tier, "editor.transitions"),
+      "editor.transitions",
+      "Upgrade to add transitions",
     ),
     scenes: featurePrompt(scenesRequirement, "brand.scenes", "Upgrade to add scenes"),
     censoring: featurePrompt(planFeatureRequirement(tier, "editor.censoring"), "editor.censoring", "Upgrade to apply Auto Censor"),

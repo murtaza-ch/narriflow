@@ -72,7 +72,7 @@ import { type DropLayout, LibraryDropLayer, useLibraryDragKind, useLibraryDropSu
 import { MIN_TEXT_LAYER_DURATION_SEC, snapTextLayerMove, textChipRows, textLayerSeekTarget, textLayerSnapTargets } from "./text-layer-commands";
 import { showTextPanelTab } from "./text-panel-tab";
 import { GraphicsLane, graphicsLaneHeight } from "./graphics-lane";
-import { hasLayoutLane, LAYOUT_LANE_HEIGHT, LayoutLane } from "./layout/layout-lane";
+import { hasLayoutLane, LAYOUT_LANE_HEIGHT, LayoutLane, layoutLaneLabel } from "./layout/layout-lane";
 import { motionGraphicRows } from "./graphics-lane-model";
 import { MediaLane, mediaLaneHeight } from "./media-lane";
 import { mediaOverlayRows } from "./media-lane-model";
@@ -2884,7 +2884,7 @@ export function Timeline() {
           pointerEvents="none"
         >
           {[
-            ...(showLayoutLane ? [{ top: RULER_HEIGHT, height: LAYOUT_LANE_HEIGHT, label: "Layout", icon: <LayoutPanelTop size={11} /> }] : []),
+            ...(showLayoutLane ? [{ top: RULER_HEIGHT, height: LAYOUT_LANE_HEIGHT, label: layoutLaneLabel(layoutTrack), icon: <LayoutPanelTop size={11} /> }] : []),
             { top: videoTrackTop, height: TRACK_HEIGHT, label: "Video", icon: <Film size={13} /> },
             ...(hasSceneBlocks ? [{ top: sceneTrackTop, height: SCENE_TRACK_HEIGHT, label: "Scenes", icon: <Clapperboard size={13} /> }] : []),
             ...(hasBrollLane ? [{ top: brollTrackTop, height: BROLL_TRACK_HEIGHT, label: "B-roll", icon: <ImageIcon size={13} /> }] : []),

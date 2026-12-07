@@ -25,6 +25,7 @@ import type { ToolId } from "./studio-shell";
 import { PANEL_SCROLL_ATTRIBUTE } from "./tool-target";
 import { CaptionEmojiRunHost } from "./emoji/caption-emoji-run-host";
 import { showGraphicsPanelView, useGraphicsPanelView } from "./graphics-panel-view";
+import { SeamIcon } from "./seam-icon";
 
 // Each panel is its own chunk, fetched when its tool is first opened.
 function PanelPending() {
@@ -37,6 +38,7 @@ function PanelPending() {
 const AiToolsPanel = dynamic(() => import("./tool-panels/ai-tools-panel").then((m) => m.AiToolsPanel), { loading: PanelPending });
 const CaptionsPanel = dynamic(() => import("./tool-panels/captions-panel").then((m) => m.CaptionsPanel), { loading: PanelPending });
 const BRollPanel = dynamic(() => import("./tool-panels/broll-panel").then((m) => m.BRollPanel), { loading: PanelPending });
+const TransitionsPanel = dynamic(() => import("./tool-panels/transitions-panel").then((m) => m.TransitionsPanel), { loading: PanelPending });
 const TextPanel = dynamic(() => import("./tool-panels/text-panel").then((m) => m.TextPanel), { loading: PanelPending });
 const GraphicsPanel = dynamic(() => import("./tool-panels/graphics-panel").then((m) => m.GraphicsPanel), { loading: PanelPending });
 const MusicPanel = dynamic(() => import("./tool-panels/music-panel").then((m) => m.MusicPanel), { loading: PanelPending });
@@ -55,6 +57,7 @@ export const TOOLS: { id: ToolId; label: string; railLabel?: string; icon: React
   { id: "captions",    label: "Captions", icon: <Subtitles size={22} strokeWidth={1.75} /> },
   { id: "brand",       label: "Brand template", railLabel: "Brand", icon: <LayoutGrid size={22} strokeWidth={1.75} /> },
   { id: "broll",       label: "B-Roll",   icon: <Clapperboard size={22} strokeWidth={1.75} /> },
+  { id: "transitions", label: "Transitions", icon: <SeamIcon size={22} strokeWidth={1.75} filled={false} /> },
   { id: "text",        label: "Text",     icon: <Type size={22} strokeWidth={1.75} /> },
   { id: "graphics",    label: "Motion graphics", railLabel: "Graphics", icon: <Blend size={22} strokeWidth={1.75} /> },
   { id: "music",       label: "Music",    icon: <Music size={22} strokeWidth={1.75} /> },
@@ -72,6 +75,7 @@ export const PANEL_MAP: Record<ToolId, React.ReactNode> = {
   "captions":    <CaptionsPanel />,
   "brand":       <BrandTemplatePanel />,
   "broll":       <BRollPanel />,
+  "transitions": <TransitionsPanel />,
   "text":        <TextPanel />,
   "graphics":    <GraphicsPanel />,
   "music":       <MusicPanel />,

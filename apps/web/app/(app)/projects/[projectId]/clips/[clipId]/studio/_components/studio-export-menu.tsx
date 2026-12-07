@@ -20,9 +20,15 @@ import { resolutionAction } from "./studio-upgrade";
 import {
   canSubmitStudioExport,
   removeMotionGraphicsThenExport,
+  removeTransitionsThenExport,
   studioEditsWithoutMotionGraphics,
+  studioEditsWithoutTransitions,
+  studioExportTransitionsUse,
   studioExportBlockReason,
   studioExportMotionGraphicsLocked,
+  studioExportTransitionsLocked,
+  transitionsRemovalLabel,
+  transitionsUseNoun,
 } from "./studio-export-policy";
 import { SectionLabel, chipProps, tileProps } from "./tool-panels/panel-ui";
 import { useAudioAttributions } from "./tool-panels/audio-library";
@@ -156,6 +162,9 @@ export function StudioExportMenu() {
   const { openUpgrade } = useUpgrade();
   const motionGraphicsLocked = studioExportMotionGraphicsLocked(editorDocument, clipInfo.canUseMotionGraphics);
   const motionGraphicsPrompt = upgradePrompts.motionGraphics;
+  const transitionsLocked = studioExportTransitionsLocked(editorDocument, clipInfo.canUseTransitions);
+  const transitionsPrompt = upgradePrompts.transitions;
+  const transitionsUse = studioExportTransitionsUse(editorDocument);
   const [open, setOpen] = useState(false);
   const [removalRefusal, setRemovalRefusal] = useState<string | null>(null);
   const [selection, setSelection] = useState(() => defaultSelection(aspectRatio));
@@ -173,6 +182,7 @@ export function StudioExportMenu() {
     exportState,
     selectedVariantCount: selected.length,
     motionGraphicsLocked,
+    transitionsLocked,
   });
   // What the export would be once the graphics are gone: the remove action
   // exports only when nothing else still blocks it.
@@ -180,6 +190,13 @@ export function StudioExportMenu() {
     compositionPlanStatus,
     exportState,
     selectedVariantCount: selected.length,
+    transitionsLocked,
+  });
+  const canSubmitWithoutTransitions = canSubmitStudioExport({
+    compositionPlanStatus,
+    exportState,
+    selectedVariantCount: selected.length,
+    motionGraphicsLocked,
   });
 
   async function submit() {
@@ -201,6 +218,19 @@ export function StudioExportMenu() {
         return handleExport({ aspectRatios: selected, resolution });
       },
     });
+    if (result.outcome === "refused") setRemovalRefusal(result.message);
+  }
+
+  async function removeTransitionsAndExport() {
+    setRemovalRefusal(null);
+    const result = await removeTransitionsThenExport({
+      remove: () => setStudioEdits(studioEditsWithoutTransitions),
+      canExport: canSubmitWithoutTransitions,
+      exportNow: () => {
+        setOpen(false);
+        return handleExport({ aspectRatios: selected, resolution });
+      },
+    }, transitionsUseNoun(transitionsUse));
     if (result.outcome === "refused") setRemovalRefusal(result.message);
   }
 
@@ -230,7 +260,7 @@ export function StudioExportMenu() {
               ? "Preparing…"
               : exportState === "queued"
                 ? "Queued"
-                : blockReason || motionGraphicsLocked
+                : blockReason || motionGraphicsLocked || transitionsLocked
                   ? "Export blocked"
                   : "Export"}
           </Text>
@@ -317,6 +347,23 @@ export function StudioExportMenu() {
                     ? () => {
                         setOpen(false);
                         openUpgrade(motionGraphicsPrompt);
+                      }
+                    : null
+                }
+              />
+            ) : null}
+            {transitionsLocked ? (
+              <ExportLockNotice
+                feature={transitionsUseNoun(transitionsUse)}
+                planName={transitionsPrompt?.tier ? PLAN_CATALOG[transitionsPrompt.tier].name : null}
+                removeLabel={transitionsRemovalLabel(transitionsUse, canSubmitWithoutTransitions)}
+                refusal={removalRefusal}
+                onRemove={() => void removeTransitionsAndExport()}
+                onUpgrade={
+                  transitionsPrompt?.tier
+                    ? () => {
+                        setOpen(false);
+                        openUpgrade(transitionsPrompt);
                       }
                     : null
                 }

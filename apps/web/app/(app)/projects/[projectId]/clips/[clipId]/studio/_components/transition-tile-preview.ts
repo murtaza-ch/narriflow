@@ -1,0 +1,55 @@
+import {
+  type CompositionPictureEffectsVisualLayer,
+  PICTURE_EFFECT_CONSTANTS,
+  PICTURE_EFFECTS_Z_INDEX,
+  type PictureEffectFrameRate,
+} from "@narriflow/composition-plan";
+import type { TransitionType } from "@narriflow/validators";
+import { type CompiledPictureEffects, compilePictureEffects } from "./picture-effects-preview";
+
+/**
+ * What a Transition tile plays: the plan's own effect (`picture-effects-preview.ts` over `evaluatePictureEffect`) on one
+ * window, with the cut at its middle. The tile shows still A before the cut and still B after it. Nothing here forks the
+ * effect maths; it only builds the one window a tile compiles.
+ */
+
+/** A demo window runs slower than a real transition (0.5 s) so the effect reads at thumbnail size. */
+export const TILE_WINDOW_SEC = 1;
+export const TILE_FPS: PictureEffectFrameRate = { numerator: 30, denominator: 1 };
+/** Seconds the demo rests on the finished picture before it loops. */
+export const TILE_HOLD_SEC = 0.4;
+/** At rest a tile shows the effect a third of the way in (before the cut): the plain still, already moving off. */
+export const TILE_REST_PROGRESS = 0.3;
+export const TILE_REST_SEC = TILE_WINDOW_SEC * TILE_REST_PROGRESS;
+/** From this time the incoming still shows. */
+export const TILE_CUT_SEC = TILE_WINDOW_SEC * PICTURE_EFFECT_CONSTANTS.cutAt;
+
+const cache = new Map<TransitionType, CompiledPictureEffects>();
+
+/** The compiled demo window of a type, built once. The clip end sits well past the window so it is not a terminal one (D13). */
+export function compiledTilePreview(type: TransitionType): CompiledPictureEffects {
+  const cached = cache.get(type);
+  if (cached) return cached;
+  const layer: CompositionPictureEffectsVisualLayer = {
+    id: `tile-${type}`,
+    kind: "picture_effects",
+    zIndex: PICTURE_EFFECTS_Z_INDEX,
+    activeRange: { startSec: 0, endSec: TILE_WINDOW_SEC * 2 },
+    destination: { x: 0, y: 0, width: 1, height: 1 },
+    rotationDeg: 0,
+    opacity: 1,
+    windows: [{ effect: type, role: "transition", startSec: 0, endSec: TILE_WINDOW_SEC, pStart: 0, pEnd: 1, durationSec: TILE_WINDOW_SEC }],
+  };
+  const compiled = compilePictureEffects({ effects: layer, covers: null }, TILE_FPS, TILE_WINDOW_SEC * 2);
+  if (!compiled) throw new Error(`No tile preview for ${type}`);
+  cache.set(type, compiled);
+  return compiled;
+}
+
+/** The demo's time `elapsedSec` after the pointer arrived: it plays, holds, and loops. Always inside the window. */
+export function tileTimeAt(elapsedSec: number): number {
+  return Math.min(TILE_WINDOW_SEC, elapsedSec % (TILE_WINDOW_SEC + TILE_HOLD_SEC));
+}
+
+/** Whether the incoming still shows at tile time `t`. */
+export const tileShowsIncoming = (t: number): boolean => t >= TILE_CUT_SEC;

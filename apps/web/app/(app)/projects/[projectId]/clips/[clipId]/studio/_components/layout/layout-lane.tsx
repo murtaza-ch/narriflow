@@ -1,10 +1,15 @@
 "use client";
 
-import { memo, useSyncExternalStore } from "react";
+import { memo, useCallback, useMemo, useSyncExternalStore } from "react";
 import { Box, chakra, Text } from "@chakra-ui/react";
 import { LAYOUT_KIND_LABELS } from "@narriflow/validators";
+import type { CompositionSeam } from "@narriflow/composition-plan";
+import { SeamIcon } from "../seam-icon";
 import { useStudio } from "../studio-shell";
+import { resolveSeam, seamSelectionKey } from "../transition-commands";
+import { showTransitionsPanelTab } from "../transitions-panel-tab";
 import { LAYOUT_STATE_COPY, layoutSceneIndexAt, type LayoutTrack, type LayoutTrackScene } from "./layout-menu-model";
+import { seamMarkerColor, seamMarkerLabel, seamMarkerOffersAdd, seamMarkerState, type SeamMarkerState } from "./seam-marker-model";
 
 /**
  * The timeline's layout lane, as OpusClip's: one label per scene right above the video strip, naming the
@@ -15,9 +20,14 @@ import { LAYOUT_STATE_COPY, layoutSceneIndexAt, type LayoutTrack, type LayoutTra
 export const LAYOUT_LANE_HEIGHT = 18;
 const LABEL_MIN_WIDTH_PX = 18;
 
-/** Whether the lane has anything to show: a video target with layout scenes. */
+/** Whether the lane has anything to show: a video target with layout scenes, or seams to mark (edit cuts too). */
 export function hasLayoutLane(track: LayoutTrack | null): boolean {
-  return Boolean(track?.scenes.some((scene) => scene.layout));
+  return Boolean(track && (track.scenes.some((scene) => scene.layout) || track.seams.length > 0));
+}
+
+/** The lane's name in the track rail: it also carries the cuts of a clip with no layouts. */
+export function layoutLaneLabel(track: LayoutTrack | null): string {
+  return track?.scenes.some((scene) => scene.layout) ? "Layout" : "Cuts";
 }
 
 export const LayoutLane = memo(function LayoutLane({
@@ -31,8 +41,26 @@ export const LayoutLane = memo(function LayoutLane({
   width: number;
   pxPerSec: number;
 }) {
-  const { layoutTrack, playbackClock, seekTo } = useStudio("layoutTrack", "playbackClock", "seekTo");
+  const { layoutTrack, playbackClock, seekTo, selectedSeamSourceMs, selectSeam, openTool } = useStudio(
+    "layoutTrack",
+    "playbackClock",
+    "seekTo",
+    "selectedSeamSourceMs",
+    "selectSeam",
+    "openTool",
+  );
   const scenes = layoutTrack?.scenes ?? [];
+  const seams = layoutTrack?.seams;
+  const selectedKey = useMemo(() => (seams ? (resolveSeam(seams, selectedSeamSourceMs)?.sourceMs ?? null) : null), [seams, selectedSeamSourceMs]);
+  // A marker click selects its seam (adding nothing) and shows the Transition tab, where the effect is picked.
+  const onSelectSeam = useCallback(
+    (sourceMs: number) => {
+      selectSeam(sourceMs);
+      showTransitionsPanelTab("transition");
+      openTool("transitions");
+    },
+    [selectSeam, openTool],
+  );
   const currentIndex = useSyncExternalStore(
     playbackClock.subscribe,
     () => layoutSceneIndexAt(scenes, playbackClock.getSnapshot()),
@@ -60,9 +88,105 @@ export const LayoutLane = memo(function LayoutLane({
           />
         ) : null,
       )}
+      {seams?.map((seam) => (
+        <SeamMarker key={seam.sourceMs} seam={seam} selected={seam.sourceMs === selectedKey} pxPerSec={pxPerSec} onSelect={onSelectSeam} />
+      ))}
     </Box>
   );
 });
+
+const MARKER_WIDTH_PX = 14;
+const TICK_WIDTH_PX = 8;
+const ADD_CHIP = "[data-seam-add]";
+
+/**
+ * One seam on the lane. Memoized on the plan's seam objects (the Studio keeps them while their fields are equal), so a
+ * playhead tick or a selection elsewhere never redraws it. "+ Add transition" is CSS-only (shown on hover or keyboard
+ * focus), so pointing at a marker costs no React render.
+ */
+const SeamMarker = memo(function SeamMarker({
+  seam,
+  selected,
+  pxPerSec,
+  onSelect,
+}: {
+  seam: CompositionSeam;
+  selected: boolean;
+  pxPerSec: number;
+  onSelect: (sourceMs: number) => void;
+}) {
+  const state = seamMarkerState(seam);
+  const label = seamMarkerLabel(seam);
+  const width = state === "ineligible" ? TICK_WIDTH_PX : MARKER_WIDTH_PX;
+  return (
+    <chakra.button
+      type="button"
+      position="absolute"
+      top="0"
+      h="full"
+      style={{ left: `${seam.compositionSec * pxPerSec - width / 2}px`, width: `${width}px` }}
+      display="flex"
+      alignItems="center"
+      justifyContent="center"
+      p="0"
+      bg="transparent"
+      cursor="pointer"
+      zIndex="2"
+      color={seamMarkerColor(state, selected)}
+      aria-label={state === "empty" ? "Add transition at this cut" : `Cut: ${label}`}
+      aria-pressed={selected}
+      title={label}
+      data-seam-marker=""
+      data-seam-state={state}
+      data-seam-selected={selected ? "" : undefined}
+      _focusVisible={{ outline: "2px solid", outlineColor: "studio.accent", outlineOffset: "1px", borderRadius: "3px" }}
+      css={{ [`&:hover ${ADD_CHIP}, &:focus-visible ${ADD_CHIP}`]: { display: "flex" } }}
+      onClick={(event) => {
+        event.stopPropagation();
+        // The selection follows the seam's matched record, so a later boundary shift keeps it.
+        onSelect(seamSelectionKey(seam));
+      }}
+    >
+      <MarkerGlyph state={state} selected={selected} />
+      {seamMarkerOffersAdd(state) ? (
+        <Box
+          data-seam-add=""
+          display="none"
+          position="absolute"
+          top="0"
+          left="50%"
+          h="full"
+          px="2"
+          alignItems="center"
+          borderRadius="4px"
+          bg="studio.raised"
+          color="studio.fg"
+          fontSize="10px"
+          fontWeight="500"
+          lineHeight="1"
+          whiteSpace="nowrap"
+          pointerEvents="none"
+          zIndex="3"
+          style={{ transform: "translateX(-50%)" }}
+          aria-hidden
+        >
+          + Add transition
+        </Box>
+      ) : null}
+    </chakra.button>
+  );
+});
+
+function MarkerGlyph({ state, selected }: { state: SeamMarkerState; selected: boolean }) {
+  if (state === "ineligible") return <Box w="1px" h={selected ? "14px" : "8px"} bg="currentColor" opacity={selected ? 1 : 0.7} />;
+  // An empty seam shows only when selected (an outline: nothing is on it), a blocked one is dimmed.
+  if (state === "empty") return selected ? <SeamIcon size={12} filled={false} /> : null;
+  return (
+    <Box opacity={state === "blocked" ? 0.45 : 1} display="inline-flex">
+      <SeamIcon size={12} />
+    </Box>
+  );
+}
 
 function LayoutLabel({
   scene,
