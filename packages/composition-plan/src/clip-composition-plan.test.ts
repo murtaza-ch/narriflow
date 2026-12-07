@@ -2205,3 +2205,90 @@ describe("crop tracking between keys", () => {
     }
   });
 });
+
+describe("Media Overlays in the plan", () => {
+  const asset = { kind: "visual_asset" as const, id: "a2000000-0000-4000-8000-000000000001", fingerprint: "e".repeat(64) };
+  const otherAsset = { kind: "visual_asset" as const, id: "a2000000-0000-4000-8000-000000000002", fingerprint: "f".repeat(64) };
+  const overlay = {
+    id: "c2000000-0000-4000-8000-000000000001",
+    asset,
+    startSec: 1,
+    endSec: 5,
+    centerXPct: 40,
+    centerYPct: 60,
+    scale: 0.5,
+    rotationDeg: 10,
+    crop: { x: 0.1, y: 0, width: 0.8, height: 1 },
+  };
+  const availability = (key: { id: string; fingerprint: string }) => ({
+    [`${key.id}:${key.fingerprint}`]: { state: "available" as const, ref: `visual_asset:${key.id}`, kind: "image" as const, width: 800, height: 600, durationSec: null },
+  });
+
+  function plan(overlays: readonly Record<string, unknown>[], mediaOverlays?: Record<string, never> | ReturnType<typeof availability>) {
+    const document = editorDocumentSchema.parse({
+      ...centerDocument(),
+      clipStartSec: 0,
+      clipEndSec: 8,
+      deletedRanges: [],
+      transcriptSlice: [{
+        index: 0, speaker: 0, speakerLabel: "Speaker 1", startSec: 1, endSec: 2, text: "Hello there", confidence: 1,
+        words: [{ word: "Hello", startSec: 1, endSec: 1.5, confidence: 1 }, { word: "there", startSec: 1.5, endSec: 2, confidence: 1 }],
+      }],
+      studioEdits: studioEditsSchema.parse({
+        textLayers: [{ id: "hook", text: "Read this", startSec: 0, endSec: 4 }],
+        mediaOverlays: overlays,
+      }),
+    });
+    const result = planWithEvidence({
+      document,
+      source: { identity: "source:media-overlay-stack", kind: "video", width: 1920, height: 1080 },
+      evidence: { layout: null },
+      assets: {
+        backgroundImage: { state: "missing" },
+        logo: { state: "available", ref: "logo:brand", settings: { enabled: true, position: "top-right", center: null, scalePct: 12, opacity: 100 } },
+        ...(mediaOverlays ? { mediaOverlays } : {}),
+      },
+      targets: [{ id: "vertical", aspectRatio: "9:16", width: 1080, height: 1920 }],
+    });
+    if (result.status === "invalid") throw new Error(result.error.code);
+    return result.plan;
+  }
+
+  test("overlays sit before the first Text Layer, in document order, at z 28, and z never decreases", () => {
+    const second = { ...overlay, id: "c2000000-0000-4000-8000-000000000002", asset: otherAsset, startSec: 2, endSec: 6 };
+    const planned = plan([overlay, second], { ...availability(asset), ...availability(otherAsset) });
+    const layers = planned.targets[0]!.visualLayers;
+    expect(layers.map((layer) => layer.kind).slice(0, 3)).toEqual(["media-overlay", "media-overlay", "text"]);
+    expect(layers.slice(0, 2).map((layer) => layer.kind === "media-overlay" && layer.overlayId)).toEqual([overlay.id, second.id]);
+    expect(layers.slice(0, 2).every((layer) => layer.zIndex === 28)).toBe(true);
+    expect(layers.some((layer) => layer.kind === "caption")).toBe(true);
+    expect(layers.some((layer) => layer.kind === "logo")).toBe(true);
+    for (let index = 1; index < layers.length; index += 1) {
+      expect(layers[index]!.zIndex).toBeGreaterThanOrEqual(layers[index - 1]!.zIndex);
+    }
+  });
+
+  test("the fingerprint follows the overlay's time, placement, rotation, crop and asset", () => {
+    const reference = plan([overlay], availability(asset)).fingerprint;
+    expect(plan([overlay], availability(asset)).fingerprint).toBe(reference);
+    for (const change of [
+      { startSec: 1.5 },
+      { endSec: 4 },
+      { centerXPct: 41 },
+      { centerYPct: 59 },
+      { scale: 0.6 },
+      { rotationDeg: 11 },
+      { crop: { x: 0.2, y: 0, width: 0.7, height: 1 } },
+    ]) {
+      expect(plan([{ ...overlay, ...change }], availability(asset)).fingerprint).not.toBe(reference);
+    }
+    expect(plan([{ ...overlay, asset: otherAsset }], availability(otherAsset)).fingerprint).not.toBe(reference);
+  });
+
+  test("an overlay-free plan is the same with no overlay map or an empty one", () => {
+    const none = plan([]);
+    expect(none.mediaOverlayPlaceholders).toEqual([]);
+    expect(none.targets[0]!.visualLayers.some((layer) => layer.kind === "media-overlay")).toBe(false);
+    expect(plan([], {})).toEqual(none);
+  });
+});

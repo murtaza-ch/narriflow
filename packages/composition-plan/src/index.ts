@@ -3,6 +3,8 @@ export * from "./clip-composition-plan";
 export * from "./motion-plan";
 export * from "./layout-evidence.fixtures";
 export * from "./layout-evidence-projection";
+export * from "./media-overlay-plan";
+export * from "./media-overlay-plan.fixtures";
 export * from "./motion-plan.fixtures";
 export * from "./scene-text-plan.fixtures";
 export * from "./scene-layout-plan";

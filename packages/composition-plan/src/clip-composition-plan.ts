@@ -73,6 +73,12 @@ import {
   type CompositionMotionPlan,
 } from "./motion-plan";
 import {
+  planMediaOverlaysForTarget,
+  type CompositionMediaOverlayPlaceholder,
+  type CompositionMediaOverlayVisualLayer,
+  type MediaOverlayAvailability,
+} from "./media-overlay-plan";
+import {
   chooseSceneLayout,
   even,
   sceneLayoutCaptionSeamY,
@@ -195,6 +201,8 @@ export interface ClipCompositionPlanInput {
      * `available` is drawn as its placeholder, with a notice; a missing key counts as missing.
      */
     readonly motionGraphicImages?: Readonly<Record<string, CompositionAssetAvailability>>;
+    /** Media Overlay files, keyed `<visual asset id>:<fingerprint>`; a missing key counts as missing. */
+    readonly mediaOverlays?: Readonly<Record<string, MediaOverlayAvailability>>;
   };
   readonly targets: readonly CompositionTarget[];
 }
@@ -573,6 +581,7 @@ export interface CompositionOutputTreatmentVisualLayer {
 }
 
 export type CompositionVisualLayer =
+  | CompositionMediaOverlayVisualLayer
   | CompositionTextVisualLayer
   | CompositionMotionGraphicVisualLayer
   | CompositionCaptionVisualLayer
@@ -696,6 +705,9 @@ export interface ClipCompositionPlan {
   readonly audioSchedule: CompositionAudioSchedule;
   readonly targets: readonly CompositionTargetPlan[];
   readonly notices: readonly CompositionNotice[];
+  /** Preview only (the export ignores it): a box for each overlay whose file cannot be shown. Left out of
+   * the fingerprint, which already covers the availability it is derived from. */
+  readonly mediaOverlayPlaceholders: readonly CompositionMediaOverlayPlaceholder[];
 }
 
 export type ClipCompositionPlanResult =
@@ -1573,6 +1585,12 @@ function retimeVisualLayersForInsertedScenes(
       if (layer.kind === "caption") {
         const cue = captionCueSlice(layer, slice, id);
         if (cue) slices.push(cue);
+        return;
+      }
+      if (layer.kind === "media-overlay") {
+        // Media time runs in base edited time only, so the next slice resumes where this one stopped.
+        const sourceStartSec = layer.sourceStartSec + (slice.startSec - layer.activeRange.startSec);
+        slices.push({ ...layer, id, activeRange: slice.outputRange, sourceStartSec });
         return;
       }
       slices.push({ ...layer, id, activeRange: slice.outputRange });
@@ -3160,11 +3178,13 @@ function visualLayersForTarget(input: {
   captionLanguage: string | null;
   captionOverride?: CaptionOverride | undefined;
   motionGraphicImages?: Readonly<Record<string, CompositionAssetAvailability>> | undefined;
+  mediaOverlays: readonly CompositionMediaOverlayVisualLayer[];
 }): CompositionVisualLayer[] {
   const { document, target, editedTimeMap, logo, captionLanguage, captionOverride } = input;
   const duration = editedTimeMap.editedDurationSec;
   const destination = { x: 0, y: 0, width: target.width, height: target.height };
-  const visualLayers: CompositionVisualLayer[] = [];
+  // Media Overlays (z 28) come first: above the scene stack, below Text Layers.
+  const visualLayers: CompositionVisualLayer[] = [...input.mediaOverlays];
 
   for (const layer of document.studioEdits.textLayers) {
     const startSec = Math.max(0, Math.min(duration, layer.startSec));
@@ -3394,12 +3414,18 @@ export function planClipComposition(
         ...(input.document.studioEdits.motionGraphics.length > 0
           ? { motionGraphics: input.document.studioEdits.motionGraphics }
           : {}),
+        ...(input.document.studioEdits.mediaOverlays.length > 0
+          ? { mediaOverlays: input.document.studioEdits.mediaOverlays }
+          : {}),
       },
       ...(input.document.sceneBlocks.length > 0
         ? { sceneBlocks: input.document.sceneBlocks }
         : {}),
       ...(input.captionOverride ? { captionOverride: input.captionOverride } : {}),
-      assets: input.assets,
+      // An empty overlay map is the same input as none, so overlay-free plans keep their fingerprints.
+      assets: input.assets.mediaOverlays && Object.keys(input.assets.mediaOverlays).length === 0
+        ? { ...input.assets, mediaOverlays: undefined }
+        : input.assets,
       evidence: layoutEvidenceIdentity(input.evidence.layout),
       targets: input.targets,
     }),
@@ -3542,10 +3568,35 @@ export function planClipComposition(
 
   const totalEditedDurationSec = editedTimeMap.editedDurationSec +
     input.document.sceneBlocks.reduce((total, block) => total + block.durationSec, 0);
+  const mediaOverlayAnchors = insertedBaseAnchors(input.document.sceneBlocks);
+  const mediaOverlayPlaceholders: CompositionMediaOverlayPlaceholder[] = [];
+  const mediaOverlayNotices: CompositionNotice[] = [];
   const targets = baseTargets.map((baseTarget) => {
     const targetInput = input.targets.find(
       (candidate) => candidate.id === baseTarget.id,
     )!;
+    const mediaOverlays = planMediaOverlaysForTarget({
+      overlays: input.document.studioEdits.mediaOverlays,
+      availability: input.assets.mediaOverlays,
+      target: targetInput,
+      durationSec: editedTimeMap.editedDurationSec,
+    });
+    for (const { overlay, pending, range, geometry } of mediaOverlays.unavailable) {
+      mediaOverlayPlaceholders.push({
+        overlayId: overlay.id,
+        targetId: targetInput.id,
+        slices: sourceRangeSlicesForInsertions(range, mediaOverlayAnchors).map((slice) => slice.outputRange),
+        geometry,
+      });
+      mediaOverlayNotices.push({
+        code: "media_overlay_unavailable",
+        fidelity: pending ? "pending" : "degraded",
+        targetId: targetInput.id,
+        sceneId: null,
+        userActionPossible: true,
+        assetId: overlay.asset.id,
+      });
+    }
     const { visualLayers, captionHiddenRanges } = hideCaptionsUnderMotionGraphics(
       retimeVisualLayersForInsertedScenes(
         visualLayersForTarget({
@@ -3557,6 +3608,7 @@ export function planClipComposition(
           captionLanguage: input.captionLanguage ?? null,
           captionOverride: input.captionOverride,
           motionGraphicImages: input.assets.motionGraphicImages,
+          mediaOverlays: mediaOverlays.layers,
         }),
         input.document.sceneBlocks,
         totalEditedDurationSec,
@@ -3573,6 +3625,7 @@ export function planClipComposition(
     } satisfies CompositionTargetPlan;
     return applyTargetSceneMotion(target, input.document.sceneBlocks);
   });
+  notices.push(...mediaOverlayNotices);
 
   for (const scene of input.document.sceneBlocks) {
     if (scene.content.kind === "image" || scene.content.kind === "video") {
@@ -3718,6 +3771,7 @@ export function planClipComposition(
   }
   const plan = deepFreeze({
     ...withoutFingerprint,
+    mediaOverlayPlaceholders,
     fingerprint: hashString(serialized),
   }) as ClipCompositionPlan;
   return {
