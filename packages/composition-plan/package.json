@@ -10,6 +10,10 @@
       "types": "./src/index.ts",
       "default": "./src/index.ts"
     },
+    "./animated-image": {
+      "types": "./src/animated-image.ts",
+      "default": "./src/animated-image.ts"
+    },
     "./watermark-badge.png": "./assets/watermark-badge.png"
   },
   "scripts": {
@@ -20,6 +24,10 @@
   },
   "dependencies": {
     "@narriflow/caption-fonts": "workspace:*",
-    "@narriflow/validators": "workspace:*"
+    "@narriflow/validators": "workspace:*",
+    "omggif": "1.0.10"
+  },
+  "devDependencies": {
+    "@types/omggif": "^1.0.5"
   }
 }
