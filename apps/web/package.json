@@ -25,6 +25,7 @@
     "@narriflow/motion-graphics": "workspace:*",
     "@narriflow/ui": "workspace:*",
     "@narriflow/validators": "workspace:*",
+    "@noble/hashes": "2.4.0",
     "@tanstack/react-query": "^5.105.0",
     "framer-motion": "^12.34.3",
     "fumadocs-core": "16.17.8",

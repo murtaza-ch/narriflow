@@ -45,6 +45,8 @@ import {
 } from "@/app/_components/workspace-query-gate";
 import { upgradeBillingMode } from "@/lib/billing-view-model";
 import { CHROME_SLOT, CHROME_TOP_BAR, chromeVar, rememberChromeLayout } from "@/lib/chrome-layout-hint";
+import { AssetUploadProvider } from "@/lib/asset-upload/asset-upload-provider";
+import { UploadTray } from "@/lib/asset-upload/upload-tray";
 
 /** Everything the chrome shows of the open Workspace. Null while it opens. */
 interface ShellData {
@@ -487,13 +489,17 @@ function ShellView({ children }: { children: ReactNode }) {
       billingMode={data && billing.data ? upgradeBillingMode(billing.data.view) : "billing"}
       canManageBilling={data?.canManageBilling ?? false}
     >
-      <AppChrome data={data}>
-        {gate.status === "failed" ? (
-          <GateFailure variant="panel" title={gate.title} error={gate.error} fallback={gate.message} onRetry={gate.retry} />
-        ) : (
-          <Fragment key={pageKey}>{children}</Fragment>
-        )}
-      </AppChrome>
+      {/* Above the page key: uploads outlive navigation and fence themselves to their Workspace. */}
+      <AssetUploadProvider>
+        <AppChrome data={data}>
+          {gate.status === "failed" ? (
+            <GateFailure variant="panel" title={gate.title} error={gate.error} fallback={gate.message} onRetry={gate.retry} />
+          ) : (
+            <Fragment key={pageKey}>{children}</Fragment>
+          )}
+        </AppChrome>
+        <UploadTray />
+      </AssetUploadProvider>
     </UpgradeProvider>
   );
 }
