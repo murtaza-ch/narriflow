@@ -176,18 +176,13 @@ describe("asset library mutations", () => {
     expect(stale("summary")).toBe(false);
   });
 
-  test("complete posts once; a pending job invalidates nothing, a ready one the library", async () => {
-    let status = "pending";
-    const { api, calls } = recording(() => ({ jobId: "job", kind: "visual", status, result: null, errorCode: null, replayed: false }));
-    const pending = seeded();
-    const mutations = assetLibraryMutations({ ...api, queryClient: pending.queryClient });
-    expect(await mutations.completeUpload(UPLOAD_ID)).toMatchObject({ status: "pending" });
-    expect(calls.map(path)).toEqual([`POST /api/asset-library/uploads/${UPLOAD_ID}/complete`]);
-    expect(pending.stale("summary")).toBe(false);
-
-    status = "ready";
+  test("complete posts the browser's facts once and invalidates the library", async () => {
+    const { api, calls } = recording(() => ({ kind: "image", asset: { id: ID } }));
     const ready = seeded();
-    await assetLibraryMutations({ ...api, queryClient: ready.queryClient }).completeUpload(UPLOAD_ID);
+    const body = { width: 640, height: 480 };
+    expect(await assetLibraryMutations({ ...api, queryClient: ready.queryClient }).completeUpload(UPLOAD_ID, body)).toEqual({ kind: "image", asset: { id: ID } });
+    expect(calls.map(path)).toEqual([`POST /api/asset-library/uploads/${UPLOAD_ID}/complete`]);
+    expect(calls[0]?.body).toEqual(body);
     for (const name of ["summary", "mediaAll", "mediaAudio", "mediaItem", "usage", "brandVisuals", "brandAudio"] as const) {
       expect({ name, stale: ready.stale(name) }).toEqual({ name, stale: true });
     }
@@ -195,10 +190,10 @@ describe("asset library mutations", () => {
     expect(ready.stale("otherWorkspace")).toBe(false);
   });
 
-  test("a ready font upload also invalidates the brand font list and the reads that show fonts", async () => {
-    const { api } = recording(() => ({ jobId: "job", kind: "font", status: "ready", result: null, errorCode: null, replayed: true }));
+  test("a font upload also invalidates the brand font list and the reads that show fonts", async () => {
+    const { api } = recording(() => ({ kind: "font", asset: { id: ID } }));
     const { queryClient, stale } = seeded();
-    await assetLibraryMutations({ ...api, queryClient }).completeUpload(UPLOAD_ID);
+    await assetLibraryMutations({ ...api, queryClient }).completeUpload(UPLOAD_ID, {});
     for (const name of ["summary", "brandFonts", "brandKit", "studioEditorAssets"] as const) {
       expect({ name, stale: stale(name) }).toEqual({ name, stale: true });
     }

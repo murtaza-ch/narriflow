@@ -54,7 +54,6 @@ export const recoverProviderWaitPage = recovery("WorkflowRun", "workflow_run", P
 export const recoverRenderGroupWakePage = recovery("RenderGroup", "render_group", Prisma.sql`status IN ('queued','running') AND ${liveRunProject}`);
 export const recoverSelectionWakePage = recovery("ClipSelectionWindow", "clip_selection_window", Prisma.sql`status IN ('queued','running') AND ${liveProject(Prisma.sql`"ClipSelectionWindow"."projectId"`)}`);
 export const recoverPreparationWakePage = recovery("ClipPreparation", "clip_preparation", Prisma.sql`status IN ('queued','running') AND ${liveProject(Prisma.sql`"ClipPreparation"."projectId"`)}`);
-export const recoverNativeValidationWakePage = recovery("NativeValidationJob", "native_validation", Prisma.sql`status IN ('queued','processing')`);
 export const recoverThumbnailWakePage = recovery("ThumbnailFrameOperation", "thumbnail_frame", Prisma.sql`status IN ('queued','processing')`);
 export const recoverGeneratedMediaWakePage = recovery("GeneratedMediaJob", "generated_media", Prisma.sql`status IN ('queued','running','waiting') AND NOT "outcomeUnknown"`);
 export const recoverOutboundProbeWakePage = recovery("OutboundProbe", "outbound_probe", Prisma.sql`status IN ('queued','processing')`);

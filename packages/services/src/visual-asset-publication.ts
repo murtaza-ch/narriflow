@@ -10,7 +10,7 @@ export interface VisualAssetFacts {
   title: string;
   kind: "image" | "video";
   storageKey: string;
-  /** The validation executor's WebP tile; null when the publisher has none (generated and extracted images). */
+  /** The upload's tile; null when the publisher has none (generated and extracted images). */
   thumbnailStorageKey: string | null;
   contentType: string;
   sizeBytes: bigint;

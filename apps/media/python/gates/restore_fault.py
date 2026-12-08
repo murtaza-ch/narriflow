@@ -1,6 +1,6 @@
 """Isolated restore gate. Never register this client on a product executor.
 
-The real visual validator records process-start and completes assigned uploads.
+The real thumbnail-frame extractor records process-start and completes assigned uploads.
 This deliberately untrusted invocation then stops renewing, waits for one private
 R2 release key, and sends its exact old commit with fresh authentication. Only a
 server-side superseded reply passes. It cannot reacquire, publish, or reset a budget.
@@ -114,7 +114,7 @@ class RestoreCommitFaultClient(ExecutionControlClient):
         try:
             frozen = json.loads(json.dumps(fence, allow_nan=False))
             invocation_reference({'reference': frozen['reference'], 'attemptToken': frozen['attemptToken']}, 'asset_validation')
-            if (self._fence is not None or not _uuid(frozen['owner']) or frozen['reference']['subject']['kind'] != 'native_validation'
+            if (self._fence is not None or not _uuid(frozen['owner']) or frozen['reference']['subject']['kind'] != 'thumbnail_frame'
                     or frozen['reference']['deploymentEpoch'] != self._gate.source_epoch or not 10 < remaining_seconds <= 600):
                 raise ValueError()
             self._absolute_end = self._mono() + remaining_seconds - 5
@@ -164,7 +164,7 @@ class RestoreCommitFaultClient(ExecutionControlClient):
 
 
 async def run_restore_fault(client: RestoreCommitFaultClient, invocation: Mapping[str, Any], *, transfer_transport=None) -> dict:
-    """Run the unchanged real PNG validator, holding only its final probe commit."""
+    """Run the unchanged real frame extractor on a small MP4, holding only its final probe commit."""
     from narriflow_media.artifacts import ArtifactCommitUnconfirmed
     from narriflow_media.entrypoint import invocation_reference
     from narriflow_media.native_runtime import run_asset_validation
@@ -175,10 +175,10 @@ async def run_restore_fault(client: RestoreCommitFaultClient, invocation: Mappin
         client.arm(session.fence, remaining_seconds=session.remaining_seconds, stop_renewals=session.close)
         package = await load_work_package(session, transport=transfer_transport)
         command = package.command
-        if (package.function_name != 'asset_validation' or command.get('kind') != 'visual'
-                or command.get('expected', {}).get('contentType') != 'image/png'
+        if (package.function_name != 'asset_validation' or command.get('kind') != 'thumbnail'
+                or command.get('expected', {}).get('contentType') != 'video/mp4'
                 or type(command.get('expected', {}).get('byteLength')) is not int or not 0 < command['expected']['byteLength'] <= 1024 * 1024):
-            raise _error('png_assignment_required')
+            raise _error('frame_assignment_required')
         with tempfile.TemporaryDirectory(prefix='restore-fault-') as directory:
             try:
                 await run_asset_validation(session, package, Path(directory), transport=transfer_transport)

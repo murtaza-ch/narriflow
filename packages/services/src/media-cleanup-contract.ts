@@ -16,8 +16,7 @@ export const MEDIA_CLEANUP_ORIGINS = [
   "assigned_execution_artifact",
   "outbound_delivery",
   "project_retention",
-  "native_validation_input",
-  // An Asset Upload's PUT target, admitted at the offer for after the signed URL and any validation have ended.
+  // An Asset Upload's PUT target and thumbnail key, admitted at the offer for after the signed URL has ended.
   "asset_upload_input",
   // A deleted library file's object and thumbnail, admitted by the delete. The hold reads the row's `deletedAt`, so
   // the obligation carries no deadline of its own (`ASSET_LIBRARY_DELETE_GRACE_MS`).

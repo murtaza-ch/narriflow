@@ -8,7 +8,7 @@ export async function runModalFetchRuntimeGate() {
   const client=createModalBridgeClient({origin:"https://murtazach275--narriflow-media-bridge.us-east.modal.run",keyId:"public-runtime-probe",key:new Uint8Array(32)});
   const started=Date.now();
   try {
-    await client.command({action:"spawn",function:"asset_validation",attemptToken:id,reference:{dispatchId:id,kind:"modal_execution",subject:{kind:"native_validation",id},deploymentEpoch:1,generation:1,inputHash:"0".repeat(64)}},id);
+    await client.command({action:"spawn",function:"asset_validation",attemptToken:id,reference:{dispatchId:id,kind:"modal_execution",subject:{kind:"thumbnail_frame",id},deploymentEpoch:1,generation:1,inputHash:"0".repeat(64)}},id);
   } catch(error) {
     if(error instanceof ModalBridgeError&&error.code==="modal_bridge_refused")return {passed:true,endpointRefusedUnknownKey:true,nativeWorkStarted:false,ms:Date.now()-started};
     throw Error(`modal_fetch_runtime_gate:${error instanceof ModalBridgeError?error.code:"unexpected_failure"}`);

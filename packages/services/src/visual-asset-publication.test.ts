@@ -180,10 +180,16 @@ describe("publishVisualAssetRow", () => {
 
 describe("the three publishers share the helper and keep no find of their own", () => {
   const source = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
-  test.each(["generated-media-execution.ts", "thumbnail-frame-execution.ts", "native-validation.ts"])("%s", (file) => {
+  test.each(["generated-media-execution.ts", "thumbnail-frame-execution.ts"])("%s", (file) => {
     const text = source(file);
     expect(text).toContain("publishVisualAssetRow(");
     expect(text).not.toMatch(/visualAsset\.(findFirst|upsert|create|update)/);
+  });
+  test("asset-upload.service.ts publishes through the helper", () => {
+    const text = source("asset-upload.service.ts");
+    const publish = text.slice(text.indexOf("export async function publishAssetUploadWithin"), text.indexOf("function toRow"));
+    expect(publish).toContain("publishVisualAssetRow(");
+    expect(publish).not.toMatch(/visualAsset\.(findFirst|upsert|create|update)/);
   });
   test("the helper writes no storage key in an update and keeps no retry", () => {
     const text = source("visual-asset-publication.ts");

@@ -307,7 +307,6 @@ async function mount({ uploads = [] as UploadItem[] } = {}): Promise<Mounted> {
     },
     cancel: (id) => actions.push(`cancel:${id}`),
     retry: (id) => actions.push(`retry:${id}`),
-    checkAgain: (id) => actions.push(`check:${id}`),
     dismiss: (id) => actions.push(`dismiss:${id}`),
     onReady: (listener) => {
       ready.push(listener);
@@ -735,7 +734,6 @@ describe("uploads", () => {
       message: null,
       canCancel: false,
       canRetry: false,
-      canCheckAgain: false,
       asset: null,
       ...overrides,
     });
@@ -743,8 +741,6 @@ describe("uploads", () => {
       uploads: [
         item({ id: "hash", phase: "preparing", canCancel: true }),
         item({ id: "put", phase: "uploading", progress: 0.42, canCancel: true }),
-        item({ id: "check", phase: "checking" }),
-        item({ id: "slow", phase: "stalled", canCheckAgain: true }),
         item({ id: "net", phase: "failed", canRetry: true, message: { title: "Upload interrupted", description: "Check your connection and try again." } }),
         item({ id: "full", phase: "failed", message: { title: "Your library is full", description: "This file needs 3 GB and you have 1 GB left. Delete files or upgrade to Business for 250 GB.", upgradeTier: "business" } }),
         item({ id: "font", phase: "failed", kind: "font", section: "font", message: { title: "You've used all 3 fonts", description: "Business includes 20 fonts.", upgradeTier: "business" } }),
@@ -754,25 +750,22 @@ describe("uploads", () => {
     const media = text(section("Media"));
     expect(media).toContain("Preparing…");
     expect(media).toContain("Uploading… 42%");
-    expect(media).toContain("Checking…");
-    expect(media).toContain("Still checking…");
     expect(media).toContain("Upload interrupted");
     expect(media).toContain("Your library is full");
     expect(media).not.toContain("done.png");
     expect(text(section("Fonts"))).toContain("You've used all 3 fonts");
     expect(text(section("Fonts"))).toContain("Business includes 20 fonts.");
     await click(button("Cancel put.png"));
-    await click(button("Check again"));
     await click(button("Try again"));
     await click(button("Dismiss net.png"));
     await click(section("Fonts").querySelector("button:not([aria-label])") as HTMLElement | null);
-    expect(page.actions).toEqual(["cancel:put", "check:slow", "retry:net", "dismiss:net", "upgrade:business"]);
+    expect(page.actions).toEqual(["cancel:put", "retry:net", "dismiss:net", "upgrade:business"]);
   });
 
   test("an upload shows on its card whatever Media tab is open (this page has no tray)", async () => {
     server = freshServer();
     const scope = { userId: USER, workspaceId: WS_A };
-    const video: UploadItem = { id: "clip", name: "clip.mp4", sizeBytes: 10, kind: "video", section: "media", scope, phase: "uploading", progress: 0.3, message: null, canCancel: true, canRetry: false, canCheckAgain: false, asset: null };
+    const video: UploadItem = { id: "clip", name: "clip.mp4", sizeBytes: 10, kind: "video", section: "media", scope, phase: "uploading", progress: 0.3, message: null, canCancel: true, canRetry: false, asset: null };
     const bad: UploadItem = { ...video, id: "bad", name: "bad.mp4", phase: "failed", canCancel: false, canRetry: true, message: { title: "Upload interrupted", description: "Check your connection and try again." } };
     await mount({ uploads: [video, bad] });
     const tab = (label: string) => buttons().find((entry) => entry.getAttribute("role") === "tab" && clean(entry) === label);

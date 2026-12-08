@@ -1,6 +1,5 @@
 import * as redispatch from "./execution-redispatch-pages";
-import { redispatchNativeValidationPage,redispatchOutboundProbePage,redispatchOutboundDeliveryPage,redispatchGeneratedMediaPage } from "./execution-redispatch-pages";
-import { readExecutionDispatch } from "./execution-dispatch";
+import { redispatchOutboundProbePage,redispatchOutboundDeliveryPage,redispatchGeneratedMediaPage } from "./execution-redispatch-pages";
 import { restoreCallbacksPage,restoreWebhookSubscriptionsPage,recoverCallbacksPage,recoverWebhookSubscriptionsPage } from "./execution-notification-recovery";
 import { outboundDeliveryExecutionInputHash } from "./outbound-delivery";
 import { afterAll,beforeAll,describe,expect,test } from "bun:test";
@@ -10,10 +9,8 @@ import { assertExecutionDatabaseTestTarget } from "./execution-db-test-support";
 import { capturedExecutionSnapshotFixture } from "./execution-snapshot-test-support";
 import { ExecutionRestoreService,EXECUTION_RESTORE_PHASES } from "./execution-restore";
 import { revokeRestoredAttemptsPage } from "./execution-restore-pages";
-import { restoreNativeValidationPage,restoreOutboundProbePage,restoreGeneratedMediaPage,restoreOutboundDeliveryPage } from "./execution-native-restore";
+import { restoreOutboundProbePage,restoreGeneratedMediaPage,restoreOutboundDeliveryPage } from "./execution-native-restore";
 import { appendExecutionDispatch } from "./execution-dispatch";
-import { NativeValidationService, nativeValidationExecutionInputHash } from "./native-validation";
-import { createExecutorControl } from "./executor-control";
 import { outboundProbeExecutionInputHash } from "./outbound-probe";
 const url=process.env.SERVERLESS_TEST_DATABASE_URL;
 const suite=process.env.ALLOW_SERVERLESS_DB_TESTS==="1"&&url?describe:describe.skip;
@@ -24,12 +21,8 @@ suite("Native domain metadata restore",()=>{
  test("rebinds only revoked authority, retains native budgets and parks a started paid generation as unknown",async()=>{
   const [floor]=await db.$queryRaw<Array<{at:Date}>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS at`;
   const user=await db.user.create({data:{clerkId:`native-restore-${crypto.randomUUID()}`}}),workspace=await db.workspace.create({data:{ownerUserId:user.id,name:"Native restore"}}),project=await db.project.create({data:{workspaceId:workspace.id,title:"Native",sourceMediaUrl:"r2://test/source"}});
-  const epoch=(await db.executionEpoch.findUniqueOrThrow({where:{id:1}})).epoch,deadline=new Date(Date.now()+20*60000),nativeId=crypto.randomUUID(),probeId=crypto.randomUUID();
-  const nativeHash=nativeValidationExecutionInputHash({id:nativeId,deploymentEpoch:epoch,requestFingerprint:"a".repeat(64),inputEtag:'"source"',inputByteLength:123n});
-  const native=await db.nativeValidationJob.create({data:{id:nativeId,workspaceId:workspace.id,createdByUserId:user.id,ownerWorkspaceId:workspace.id,kind:"visual_asset",requestFingerprint:"a".repeat(64),input:{kind:"visual_asset",sizeBytes:123},inputHash:nativeHash,inputStorageKey:"brand/source.png",inputEtag:'"source"',inputByteLength:123n,deploymentEpoch:epoch,operationDeadlineAt:deadline,chargedAttempts:2,retryAt:new Date(Date.now()+60000)}});
+  const epoch=(await db.executionEpoch.findUniqueOrThrow({where:{id:1}})).epoch,deadline=new Date(Date.now()+20*60000),probeId=crypto.randomUUID();
   const probe=await db.outboundProbe.create({data:{id:probeId,workspaceId:workspace.id,createdByUserId:user.id,kind:"rss_feed",requestFingerprint:"b".repeat(64),input:{url:"https://example.com/feed.xml"},inputHash:outboundProbeExecutionInputHash({id:probeId,deploymentEpoch:epoch,requestFingerprint:"b".repeat(64)}),deploymentEpoch:epoch,operationDeadlineAt:deadline,chargedAttempts:1}});
-  const nativeRef=(await db.$transaction(tx=>appendExecutionDispatch(tx,{kind:"modal_execution",subject:{kind:"native_validation",id:native.id},deploymentEpoch:epoch,generation:1,inputHash:native.inputHash,dueAt:native.createdAt}))).reference;
-  const nativeToken=crypto.randomUUID();await db.executionAttempt.create({data:{attemptToken:nativeToken,dispatchId:nativeRef.dispatchId,deploymentEpoch:epoch,generation:1,inputHash:native.inputHash,functionName:"asset_validation",operationDeadlineAt:deadline}});
   const generated=await db.generatedMediaJob.create({data:{workspaceId:workspace.id,projectId:project.id,createdByUserId:user.id,workspaceOwnerUserId:user.id,actorRole:"owner",actorStatus:"active",pricingTier:"starter",isPersonalWorkspace:true,idempotencyKey:crypto.randomUUID(),requestFingerprint:"frozen",protectedPrompt:"A calm lake",promptFingerprint:"p".repeat(64),promptOrigin:"manual",aspectRatio:"16:9",style:"cinematic",title:"Lake",provider:"openai",providerModel:"gpt-image-1",usageReservationId:crypto.randomUUID(),promptExpiresAt:new Date(Date.now()+86400000),deploymentEpoch:epoch,operationDeadlineAt:deadline,status:"running",claimId:crypto.randomUUID(),executorOwner:crypto.randomUUID(),claimExpiresAt:new Date(Date.now()+120000),chargedAttempts:1,attempt:1,providerRef:"accepted-provider-job",resultState:{inputPlan:{storageKey:"old-input",sha256:"c".repeat(64),byteLength:1},checkpoint:"paid"}}});
   const paidRef=(await db.$transaction(tx=>appendExecutionDispatch(tx,{kind:"modal_execution",subject:{kind:"generated_media",id:generated.id},deploymentEpoch:epoch,generation:1,inputHash:"e".repeat(64),dueAt:generated.createdAt}))).reference;
   await db.executionAttempt.create({data:{attemptToken:generated.claimId!,dispatchId:paidRef.dispatchId,deploymentEpoch:epoch,generation:1,inputHash:paidRef.inputHash,functionName:"generated_image",operationDeadlineAt:deadline,status:"running",owner:generated.executorOwner,leaseExpiresAt:generated.claimExpiresAt,processStartedAt:new Date()}});
@@ -39,9 +32,7 @@ suite("Native domain metadata restore",()=>{
   const delivery=await db.outboundDelivery.create({data:{...deliveryData,inputHash:outboundDeliveryExecutionInputHash(deliveryData),encryptedUrl:"sealed",urlHost:"example.com",bodyEtag:'"body"',status:"queued",expiresAt:deadline,operationDeadlineAt:deadline,chargedAttempts:2,maxAttempts:3,retryAt:new Date(Date.now()+60000)}});
   const snapshot=await capturedExecutionSnapshotFixture(db),restore=new ExecutionRestoreService({database:db,register:async()=>{},phases:Object.fromEntries(EXECUTION_RESTORE_PHASES.map(name=>[name,async()=>({processed:0,next:null})]))});await restore.begin(snapshot);const target=snapshot.expectedEpoch+1;
   const page={snapshotEpoch:snapshot.expectedEpoch,fenceAboveEpoch:snapshot.expectedEpoch,deploymentEpoch:target,cutoff:(await db.executionEpoch.findUniqueOrThrow({where:{id:1}})).changedAt,after:{at:floor!.at,id:"00000000-0000-0000-0000-000000000000"},limit:8};
-  await expect(db.$transaction(tx=>restoreNativeValidationPage(tx,page))).rejects.toThrow();expect((await db.nativeValidationJob.findUniqueOrThrow({where:{id:native.id}})).deploymentEpoch).toBe(epoch);
   await db.$transaction(tx=>revokeRestoredAttemptsPage(tx,page));
-  expect(await db.$transaction(tx=>restoreNativeValidationPage(tx,page))).toMatchObject({processed:1,dispatchIds:[]});
   expect(await db.$transaction(tx=>restoreOutboundProbePage(tx,page))).toMatchObject({processed:1,dispatchIds:[]});
   expect(await db.$transaction(tx=>restoreGeneratedMediaPage(tx,page))).toMatchObject({processed:1,dispatchIds:[]});
   expect(await db.$transaction(tx=>restoreOutboundDeliveryPage(tx,page))).toMatchObject({processed:1,dispatchIds:[]});
@@ -49,64 +40,12 @@ suite("Native domain metadata restore",()=>{
   expect(await db.completionCallback.findUniqueOrThrow({where:{id:callback.id}})).toMatchObject({attempts:2,payload:{frozen:true},nextAttemptAt:callback.nextAttemptAt,leaseOwner:null,leaseExpiresAt:null});
   expect(await db.webhookSubscription.findUniqueOrThrow({where:{id:subscription.id}})).toMatchObject({consecutiveFailures:3,lastDeliveredSeq:17n,nextAttemptAt:subscription.nextAttemptAt,leaseOwner:null,leaseExpiresAt:null});
   const notification=await db.outboundDelivery.findUniqueOrThrow({where:{id:delivery.id}});expect(notification).toMatchObject({deploymentEpoch:target,generation:2,chargedAttempts:2,expiresAt:deadline,operationDeadlineAt:deadline,bodyEtag:delivery.bodyEtag,bodySha256:delivery.bodySha256,retryAt:delivery.retryAt});expect(notification.inputHash).toBe(outboundDeliveryExecutionInputHash(notification));
-  const rebound=await db.nativeValidationJob.findUniqueOrThrow({where:{id:native.id}});expect(rebound).toMatchObject({deploymentEpoch:target,generation:2,status:"queued",chargedAttempts:2,operationDeadlineAt:deadline,retryAt:native.retryAt,inputStorageKey:native.inputStorageKey,inputEtag:native.inputEtag});expect(rebound.inputHash).not.toBe(native.inputHash);expect(rebound.inputHash).toBe(nativeValidationExecutionInputHash(rebound));
   expect(await db.outboundProbe.findUniqueOrThrow({where:{id:probe.id}})).toMatchObject({deploymentEpoch:target,generation:2,chargedAttempts:1,operationDeadlineAt:deadline,requestFingerprint:probe.requestFingerprint});
   const unknown=await db.generatedMediaJob.findUniqueOrThrow({where:{id:generated.id}});expect(unknown).toMatchObject({deploymentEpoch:target,generation:2,status:"waiting",outcomeUnknown:true,claimId:generated.claimId,executorOwner:null,chargedAttempts:1,attempt:1,operationDeadlineAt:deadline,providerRef:"accepted-provider-job",resultState:{checkpoint:"paid"}});
   expect((await db.executionAttempt.findUniqueOrThrow({where:{attemptToken:generated.claimId!}})).processStartedAt).not.toBeNull();expect(await db.executionDispatch.count({where:{deploymentEpoch:target,kind:{not:"maintenance"}}})).toBe(0);
-  await expect(Promise.resolve(db.nativeValidationJob.update({where:{id:native.id},data:{deploymentEpoch:target+1,generation:3}}))).rejects.toThrow();
-  const nativeWakes=await db.$transaction(tx=>redispatchNativeValidationPage(tx,page));expect(nativeWakes.dispatchIds).toHaveLength(1);expect((await readExecutionDispatch(db,nativeWakes.dispatchIds![0]!))?.dueAt).toEqual(native.retryAt);
-  expect(await db.$transaction(tx=>redispatchNativeValidationPage(tx,page))).toEqual(nativeWakes);expect((await db.$transaction(tx=>redispatchOutboundProbePage(tx,page))).dispatchIds).toHaveLength(1);expect((await db.$transaction(tx=>redispatchOutboundDeliveryPage(tx,page))).dispatchIds).toHaveLength(1);expect((await db.$transaction(tx=>redispatchGeneratedMediaPage(tx,page))).processed).toBe(0);
-  for(const [name,handler] of Object.entries(redispatch)){if(name.startsWith("create")||name==="redispatchRestoredCleanupPage")continue;expect(await db.$transaction(tx=>(handler as typeof redispatchNativeValidationPage)(tx,{...page,after:{at:page.cutoff,id:"ffffffff-ffff-ffff-ffff-ffffffffffff"}}))).toEqual({processed:0,next:null,dispatchIds:[]});}
+  expect((await db.$transaction(tx=>redispatchOutboundProbePage(tx,page))).dispatchIds).toHaveLength(1);expect((await db.$transaction(tx=>redispatchOutboundDeliveryPage(tx,page))).dispatchIds).toHaveLength(1);expect((await db.$transaction(tx=>redispatchGeneratedMediaPage(tx,page))).processed).toBe(0);
+  for(const [name,handler] of Object.entries(redispatch)){if(name.startsWith("create")||name==="redispatchRestoredCleanupPage")continue;expect(await db.$transaction(tx=>(handler as typeof redispatchOutboundProbePage)(tx,{...page,after:{at:page.cutoff,id:"ffffffff-ffff-ffff-ffff-ffffffffffff"}}))).toEqual({processed:0,next:null,dispatchIds:[]});}
   const callbacks=await db.$transaction(tx=>recoverCallbacksPage(tx,page)),subscriptions=await db.$transaction(tx=>recoverWebhookSubscriptionsPage(tx,page));expect(callbacks.dispatchIds).toHaveLength(1);expect(subscriptions.dispatchIds).toHaveLength(1);
-  await db.outboundProbe.delete({where:{id:probe.id}});await db.nativeValidationJob.delete({where:{id:native.id}});await db.workspace.delete({where:{id:workspace.id}});
- });
- test("a restored partially committed visual validation completes with a new owner without erasing either actual start",async()=>{
-  await db.executionEpoch.update({where:{id:1},data:{admissionOpen:true}});
-  const user=await db.user.create({data:{clerkId:`partial-native-restore-${crypto.randomUUID()}`}});
-  const workspace=await db.workspace.create({data:{name:"Partial native restore",ownerUserId:user.id,personalOwnerUserId:user.id,pricingTier:"business"}});
-  const scope={actorUserId:user.id,workspaceId:workspace.id,workspaceOwnerUserId:user.id,isPersonalWorkspace:true,role:"owner" as const,status:"active" as const,pricingTier:"business"};
-  const registered:string[]=[];
-  const input={kind:"visual" as const,key:`visual-assets/${user.id}/restore.png`,contentType:"image/png" as const,sizeBytes:72,fingerprint:"a".repeat(64),title:"Restore gate",provenance:"uploaded" as const};
-  const evidence={kind:"visual" as const,sha256:input.fingerprint,byteLength:72,contentType:"image/png" as const,mediaKind:"image" as const,width:2,height:2,durationSec:null};
-  const service=new NativeValidationService(db,{head:async()=>({contentType:input.contentType,sizeBytes:72,etag:'"source"'}),register:async ids=>{registered.push(...ids);}});
-  const opened=await service.admit(scope,input),initial=await db.nativeValidationJob.findUniqueOrThrow({where:{id:opened.jobId}});
-  const control=createExecutorControl({database:db,subjectKind:"native_validation",domain:service,deliverWakes:async()=>{},artifacts:{
-   head:async assignment=>({etag:'"sealed"',contentType:assignment.contentType,byteLength:assignment.role==="probe"?512n:72n,sha256:assignment.role==="probe"?"b".repeat(64):input.fingerprint}),
-   prepare:async(_assignment,artifact)=>({...artifact,...(artifact.role==="probe"?{evidence}:{})}),
-  }});
-  const execute=(command:unknown)=>control.execute({command,verifiedRequest:{requestHash:crypto.randomUUID().replaceAll("-","").repeat(2),metadata:{version:1,keyId:"restore-gate",audience:"executor-control",method:"POST",canonicalTarget:"/api/execution/command",bodySha256:"0".repeat(64),timestamp:Math.floor(Date.now()/1000),deliveryId:crypto.randomUUID(),signature:"0".repeat(64)}}});
-  async function start(dispatchId:string){
-   const plan=await service.prepareExecution((await readExecutionDispatch(db,dispatchId))!.reference);
-   if(plan.kind!=="waiting")throw Error("Expected prepared restored validation");
-   const {reference,attemptToken}=plan.deadline,owner=crypto.randomUUID(),fence={reference,attemptToken,owner};
-   expect((await execute({action:"acquire",reference,attemptToken,owner,leaseSeconds:120})).disposition).toBe("acquired");
-   expect((await execute({action:"process-start",fence})).disposition).toBe("started");
-   const artifacts=await Promise.all((["validated_asset","probe"] as const).map(role=>db.executionArtifact.create({data:{attemptToken,owner,role,bindingHash:reference.inputHash,storageKey:`execution/${reference.deploymentEpoch}/${attemptToken}/${owner}/${role}`,contentType:role==="probe"?"application/json":"image/png",maxBytes:role==="probe"?65536n:72n,grantExpiresAt:new Date(Date.now()+60000)}})));
-   const commit=(index:0|1)=>({action:"commit-artifact",fence,artifact:{artifactId:artifacts[index]!.id,role:artifacts[index]!.role,bindingHash:reference.inputHash,contentType:artifacts[index]!.contentType,byteLength:index===0?72:512,sha256:index===0?input.fingerprint:"b".repeat(64),etag:'"sealed"'}});
-   return {fence,artifacts,commit};
-  }
-  const old=await start(registered[0]!);
-  expect((await execute(old.commit(0))).disposition).toBe("committed");
-  expect((await service.get(scope,opened.jobId)).status).toBe("pending");
-  const snapshot=await capturedExecutionSnapshotFixture(db),restore=new ExecutionRestoreService({database:db,register:async()=>{}});
-  await restore.begin(snapshot);
-  const page={snapshotEpoch:snapshot.expectedEpoch,fenceAboveEpoch:snapshot.expectedEpoch,deploymentEpoch:snapshot.expectedEpoch+1,cutoff:(await db.executionEpoch.findUniqueOrThrow({where:{id:1}})).changedAt,after:{at:initial.createdAt,id:"00000000-0000-0000-0000-000000000000"},limit:8};
-  await db.$transaction(tx=>revokeRestoredAttemptsPage(tx,page));
-  await db.$transaction(tx=>restoreNativeValidationPage(tx,page));
-  const rebound=await db.nativeValidationJob.findUniqueOrThrow({where:{id:opened.jobId}});
-  expect(rebound).toMatchObject({result:null,chargedAttempts:1,operationDeadlineAt:initial.operationDeadlineAt});
-  const wakes=await db.$transaction(tx=>redispatchNativeValidationPage(tx,page));
-  const current=await start(wakes.dispatchIds![0]!);
-  expect((await execute(old.commit(1))).disposition).toBe("superseded");
-  expect((await execute(current.commit(0))).disposition).toBe("committed");
-  expect((await execute(current.commit(1))).disposition).toBe("committed");
-  expect((await execute(current.commit(1))).disposition).toBe("completed");
-  expect((await service.get(scope,opened.jobId)).status).toBe("ready");
-  expect(await db.nativeValidationJob.findUniqueOrThrow({where:{id:opened.jobId}})).toMatchObject({chargedAttempts:2,operationDeadlineAt:initial.operationDeadlineAt});
-  expect(await db.visualAsset.findMany({where:{createdByUserId:user.id},select:{storageKey:true}})).toEqual([{storageKey:current.artifacts[0]!.storageKey}]);
-  expect(await db.executionAttempt.findUniqueOrThrow({where:{attemptToken:old.fence.attemptToken}})).toMatchObject({status:"superseded",owner:old.fence.owner,processStartedAt:expect.any(Date)});
-  expect(await db.executionAttempt.count({where:{dispatch:{subjectId:opened.jobId},processStartedAt:{not:null}}})).toBe(2);
-  expect(await db.executionArtifact.findUniqueOrThrow({where:{id:old.artifacts[0]!.id}})).toMatchObject({committedAt:expect.any(Date),attemptToken:old.fence.attemptToken});
-  expect((await db.executionArtifact.findUniqueOrThrow({where:{id:old.artifacts[1]!.id}})).committedAt).toBeNull();
+  await db.outboundProbe.delete({where:{id:probe.id}});await db.workspace.delete({where:{id:workspace.id}});
  });
 });

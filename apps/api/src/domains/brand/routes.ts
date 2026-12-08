@@ -1,6 +1,5 @@
 import { audioAssetService } from "@narriflow/services/audio-asset.service";
 import { brandFontService } from "@narriflow/services/brand-font.service";
-import { getNativeValidationService } from "@narriflow/services/native-validation-runtime";
 import { brandProfileService } from "@narriflow/services/brand-profile.service";
 import { brandTemplateService } from "@narriflow/services/brand-template.service";
 import { campaignOperationService } from "@narriflow/services/campaign-operation.service";
@@ -64,7 +63,6 @@ export interface BrandRouteDeps extends BrandAggregateServices {
   visualAssets: typeof visualAssetService;
   generatedMedia: typeof generatedMediaService;
   campaignOperations: typeof campaignOperationService;
-  validationStatus?: (scope: BrandActorScope, id: string) => ReturnType<ReturnType<typeof getNativeValidationService>["get"]>;
 }
 
 const INVALID_AUDIO_ASSET_ID = {
@@ -121,10 +119,6 @@ export function createBrandRoutes(deps: BrandRouteDeps) {
     createRouteApp(access)
       // --- Aggregates -------------------------------------------------------
       .get("/brand-kit", async (c) => c.json(await readBrandKit(deps, brandScope(c)), 200))
-      .get("/asset-validations/:id", uuidParams("id"), async c => {
-        c.header("Cache-Control", "no-store");
-        return c.json(await (deps.validationStatus ?? ((scope, id) => getNativeValidationService().get(scope, id)))(brandScope(c), c.req.valid("param").id), 200);
-      })
 
       // --- Brand Profiles ---------------------------------------------------
       .get("/brand-profiles", validate("query", brandProfilesPageQuerySchema), async (c) => {

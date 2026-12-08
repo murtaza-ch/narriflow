@@ -3,7 +3,7 @@ import { Prisma, type ExecutionArtifact, type MediaCleanupObligation } from "@pr
 import type { S3Client } from "@aws-sdk/client-s3";
 import type { MaintenancePage } from "./execution-maintenance";
 import { expireOutboundDeliveryPage, expireUploadSessionPage } from "./execution-ledger-retention";
-import { createPrivateRetirementPage } from "./execution-private-retention";
+import { createProbeRetirementPage } from "./execution-private-retention";
 import { mediaCleanupObjectRetainUntil } from "./media-cleanup-holds";
 import { ownerNotDeleted } from "./retirement-owner-guard";
 import { brandRowOwnerWorkspaceWhere } from "./brand-ownership";
@@ -96,7 +96,7 @@ describe("completion only when every key is confirmed", () => {
 	test("every Done-when cell and the subscription must hold in the same run", () => {
 		const done = { remaining: [], avatarStorageKey: null, prefixesEmpty: true, subscription: { cancelAtPeriodEnd: true, providerStatus: "active" } };
 		expect(closureInventoryComplete(done)).toBe(true);
-		expect(closureInventoryComplete({ ...done, remaining: ["validation_jobs"] })).toBe(false);
+		expect(closureInventoryComplete({ ...done, remaining: ["outbound_probes"] })).toBe(false);
 		expect(closureInventoryComplete({ ...done, avatarStorageKey: `workspaces/${TEAM}/avatar/a.png` })).toBe(false);
 		expect(closureInventoryComplete({ ...done, prefixesEmpty: false })).toBe(false);
 		expect(closureInventoryComplete({ ...done, subscription: { cancelAtPeriodEnd: false, providerStatus: "active" } })).toBe(false);
@@ -230,21 +230,18 @@ describe("hold releases for a closed owner", () => {
 		expect(await mediaCleanupObjectRetainUntil(libraryTx({ userId: null, workspaceId: TEAM }, false, []), intent, now)).toEqual(new Date(now.getTime() + 86_400_000));
 	});
 
-	test("a validation job or probe of a closed Workspace no longer holds its outputs", async () => {
+	test("a probe of a closed Workspace no longer holds its outputs", async () => {
 		const artifact = { id: "artifact", storageKey: "execution/v/out.ttf", role: "probe", attemptToken: "t", committedAt: past, grantExpiresAt: past, attempt: { operationDeadlineAt: past } } as unknown as ExecutionArtifact;
 		const tx = (subjectKind: string, status: string) => ({
 			visualAsset: { findUnique: async () => null }, audioAsset: { findUnique: async () => null }, brandFont: { findUnique: async () => null },
 			executionArtifact: { findUnique: async () => artifact },
 			executionAttempt: { findUniqueOrThrow: async () => ({ dispatch: { subjectKind, subjectId: uuid(7) } }) },
-			nativeValidationJob: { findUnique: async () => ({ workspaceId: TEAM }) },
 			outboundProbe: { findFirst: async () => ({ workspaceId: TEAM }) },
 			workspace: { findUnique: async () => ({ status }) },
 		}) as never;
 		const output = { objectKey: artifact.storageKey, cleanupClass: "assigned_artifact", projectId: null, clipId: null } as MediaCleanupObligation;
-		for (const kind of ["native_validation", "outbound_probe"]) {
-			expect(await mediaCleanupObjectRetainUntil(tx(kind, "closed"), output, now)).toBeNull();
-			expect(await mediaCleanupObjectRetainUntil(tx(kind, "active"), output, now)).toEqual(new Date(now.getTime() + 86_400_000));
-		}
+		expect(await mediaCleanupObjectRetainUntil(tx("outbound_probe", "closed"), output, now)).toBeNull();
+		expect(await mediaCleanupObjectRetainUntil(tx("outbound_probe", "active"), output, now)).toEqual(new Date(now.getTime() + 86_400_000));
 	});
 });
 
@@ -268,10 +265,6 @@ describe("the ordinary-retirement guard", () => {
 			},
 			$executeRaw: async (sql: Prisma.Sql) => { log.push("delete"); deleted.push(...(sql.values as string[])); return sql.values.length; },
 			executionArtifact: { findMany: async ({ where }: { where: { attempt: { dispatch: { subjectId: { in: string[] } } } } }) => { log.push("artifacts"); return where.attempt.dispatch.subjectId.in.map((id) => ({ storageKey: `out/${id}`, grantExpiresAt: cutoff, attempt: { operationDeadlineAt: cutoff } })); } },
-			nativeValidationJob: {
-				findMany: async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map((id) => ({ inputStorageKey: `in/${id}`, operationDeadlineAt: cutoff })),
-				deleteMany: async ({ where }: { where: { id: { in: string[] } } }) => { log.push("delete"); deleted.push(...where.id.in); },
-			},
 			outboundProbe: { deleteMany: async ({ where }: { where: { id: { in: string[] } } }) => { log.push("delete"); deleted.push(...where.id.in); } },
 		};
 		const admit = (async (_tx: unknown, rows: Array<{ objectKey: string }>) => { log.push("admit"); admitted.push(...rows.map((row) => row.objectKey)); return rows.length; }) as never;
@@ -280,19 +273,17 @@ describe("the ordinary-retirement guard", () => {
 
 	const shared = (column: string) => ownerNotDeleted(Prisma.raw(column)).sql;
 
-	for (const probe of [false, true]) {
-		test(`${probe ? "probe_rows" : "validation_rows"}: shared condition, lock before any write, marked rows kept, orphan retired, cursor past the page`, async () => {
-			const ids = [uuid(1), uuid(2), uuid(3), uuid(4)], marked = new Set([uuid(2), uuid(3)]), orphan = uuid(1);
-			const run = fake(ids, marked, orphan);
-			const result = await createPrivateRetirementPage(probe, run.admit)(run.tx, page(3));
-			expect(run.selections[0]).toContain(shared('d."workspaceId"'));
-			expect(run.log.slice(0, 2)).toEqual(["select", "lock"]);
-			expect(run.deleted.sort()).toEqual([uuid(1)]);
-			for (const id of marked) expect(run.admitted.some((key) => key.endsWith(id))).toBe(false);
-			expect(run.admitted).toContain(`out/${orphan}`);
-			expect(result).toMatchObject({ processed: 3, next: { at: new Date(2), id: uuid(3) } });
-		});
-	}
+	test("probe_rows: shared condition, lock before any write, marked rows kept, orphan retired, cursor past the page", async () => {
+		const ids = [uuid(1), uuid(2), uuid(3), uuid(4)], marked = new Set([uuid(2), uuid(3)]), orphan = uuid(1);
+		const run = fake(ids, marked, orphan);
+		const result = await createProbeRetirementPage(run.admit)(run.tx, page(3));
+		expect(run.selections[0]).toContain(shared('d."workspaceId"'));
+		expect(run.log.slice(0, 2)).toEqual(["select", "lock"]);
+		expect(run.deleted.sort()).toEqual([uuid(1)]);
+		for (const id of marked) expect(run.admitted.some((key) => key.endsWith(id))).toBe(false);
+		expect(run.admitted).toContain(`out/${orphan}`);
+		expect(result).toMatchObject({ processed: 3, next: { at: new Date(2), id: uuid(3) } });
+	});
 
 	for (const [name, handler, table] of [["retention_deliveries", expireOutboundDeliveryPage, "OutboundDelivery"], ["retention_uploads", expireUploadSessionPage, "UploadSession"]] as const) {
 		test(`${name}: shared condition, lock before the delete, marked rows kept, orphan retired, cursor past the page`, async () => {

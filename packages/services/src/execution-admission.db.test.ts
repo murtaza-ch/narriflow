@@ -6,8 +6,6 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { assertExecutionDatabaseTestTarget } from "./execution-db-test-support";
 import { readExecutionAdmission, assertExecutionAdmissionOpen } from "./execution-admission";
 import { ProcessingUsage } from "./processing-usage";
-import { NativeValidationService } from "./native-validation";
-import { readExecutionDispatch } from "./execution-dispatch";
 import { WorkflowRunLifecycle } from "./workflow-run-lifecycle";
 import { createDatabaseTestContext } from "@narriflow/db/testing";
 import { prismaUploadSessionPersistence, type UploadSessionRecord } from "./upload-session.service";
@@ -52,22 +50,6 @@ suite("Execution admission authority", () => {
     finish(); await inFlight; await close;
     try {
       await expect(db.$transaction(async tx => { assertExecutionAdmissionOpen(await readExecutionAdmission(tx)); })).rejects.toMatchObject({ code: "execution_admission_closed" });
-    } finally { await db.executionEpoch.update({ where: { id: 1 }, data: { admissionOpen: true } }); }
-  });
-  test("closed admission refuses a new native job but replays and prepares a previously admitted job", async () => {
-    const user = await db.user.create({ data: { clerkId: `native-admission:${crypto.randomUUID()}` } });
-    const workspace = await db.workspace.create({ data: { name: "Admission", ownerUserId: user.id, personalOwnerUserId: user.id, pricingTier: "business" } });
-    const scope = { actorUserId: user.id, workspaceId: workspace.id, workspaceOwnerUserId: user.id, isPersonalWorkspace: true, role: "owner" as const, status: "active" as const, pricingTier: "business" };
-    const ids: string[] = [];
-    const service = new NativeValidationService(db, { head: async () => ({ contentType: "font/ttf", sizeBytes: 170812, etag: '"font"' }), register: async values => { ids.push(...values); } });
-    const input = { kind: "font" as const, key: `brand-fonts/${user.id}/first.ttf`, contentType: "font/ttf" as const, sizeBytes: 170812, fingerprint: "a".repeat(64), licenseConfirmed: true as const };
-    const first = await service.admit(scope, input);
-    await db.executionEpoch.update({ where: { id: 1 }, data: { admissionOpen: false } });
-    try {
-      await expect(service.admit(scope, { ...input, key: `brand-fonts/${user.id}/second.ttf` })).rejects.toMatchObject({ code: "execution_admission_closed" });
-      expect(await db.nativeValidationJob.count({ where: { createdByUserId: user.id } })).toBe(1);
-      expect(await service.admit(scope, input)).toMatchObject({ jobId: first.jobId, replayed: true });
-      expect(await service.prepareExecution((await readExecutionDispatch(db, ids[0]!))!.reference)).toMatchObject({ kind: "waiting" });
     } finally { await db.executionEpoch.update({ where: { id: 1 }, data: { admissionOpen: true } }); }
   });
   test("a root Workflow admission remains closed even without a fresh processing reservation, while exact run replay succeeds", async () => {

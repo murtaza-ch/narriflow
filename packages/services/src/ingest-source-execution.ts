@@ -9,7 +9,7 @@ import { createTranscriptionProbe } from "./transcription-probe";
 import type { WorkflowRunLifecycle } from "./workflow-run-lifecycle";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { appendExecutionDispatch, readExecutionDispatch } from "./execution-dispatch";
-import type { NativeValidationPreparation } from "./native-validation";
+import type { NativeValidationPreparation } from "./native-validation-execution";
 import { autoRetryBackoffMs } from "./processing-retry-policy";
 import { ingestSourceMediaIdentity,resolveIngestSourceDefinition,IngestSourceDefinitionError,type IngestSourceReadPorts } from "./ingest-source-definition";
 import type { ExecutorLiveAuthority } from "./executor-control";

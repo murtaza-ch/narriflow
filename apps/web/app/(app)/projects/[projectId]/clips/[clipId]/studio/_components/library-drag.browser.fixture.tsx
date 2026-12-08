@@ -270,7 +270,6 @@ const uploads: AssetUploadContextValue = {
   addFiles: () => [],
   cancel: () => undefined,
   retry: () => undefined,
-  checkAgain: () => undefined,
   dismiss: () => undefined,
   onReady: () => () => undefined,
   openUpgrade: () => undefined,

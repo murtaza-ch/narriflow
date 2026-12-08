@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { ApiError, type WorkspaceScope } from "@narriflow/api-client";
 import {
+  type CompletedUpload,
   type CurrentScope,
   type LeaveTarget,
   type LibraryFontRow,
@@ -12,9 +13,10 @@ import {
   type Toast,
   UploadEngine,
   type UploadItem,
-  type ValidationJobView,
   xhrPut,
 } from "./upload-engine";
+import { type PreparedAsset, type PrepareOptions, PrepareRefusal } from "./prepare-asset";
+import { MESSAGES } from "./upload-messages";
 
 // --- fakes -----------------------------------------------------------------------
 
@@ -88,16 +90,9 @@ function mediaRow(id: string, contentType = "image/png"): LibraryMediaRow {
   } as LibraryMediaRow;
 }
 
-const job = (status: "pending" | "ready" | "failed", extra: Partial<ValidationJobView> = {}): ValidationJobView =>
-  ({
-    jobId: "job-1",
-    kind: "visual",
-    status,
-    result: status === "ready" ? { assetId: "asset-1", fingerprint: FINGERPRINT } : null,
-    errorCode: null,
-    replayed: false,
-    ...extra,
-  }) as ValidationJobView;
+const CHECKSUM = Buffer.from(FINGERPRINT, "hex").toString("base64");
+
+const published = (row: LibraryMediaRow = mediaRow("asset-1")): CompletedUpload => ({ kind: "image", asset: row }) as CompletedUpload;
 
 const networkError = () => new ApiError({ code: "network_error", message: "offline", status: 0 });
 const refusal = (code: string, status: number, details?: Record<string, unknown>) =>
@@ -105,7 +100,9 @@ const refusal = (code: string, status: number, details?: Record<string, unknown>
 
 interface PutCall {
   url: string;
+  body: Blob;
   contentType: string;
+  checksumSha256: string;
   onProgress(loaded: number): void;
   signal: AbortSignal;
   answer: Deferred<number>;
@@ -129,7 +126,19 @@ function harness(options: { autoHash?: boolean; autoPut?: number | null } = {}) 
   const hashes: HashCall[] = [];
   let scope: CurrentScope = { ...W1 };
   let offers = 0;
+  const completeBodies: unknown[] = [];
   const handlers = {
+    /** What preparing answers besides the bytes and the fingerprint; an SVG becomes a PNG. */
+    prepare: async (file: File, prepareOptions: PrepareOptions, fingerprint: string): Promise<PreparedAsset> => {
+      const svg = prepareOptions.contentType === "image/svg+xml";
+      return {
+        bytes: svg ? new Blob([new Uint8Array(8)], { type: "image/png" }) : file,
+        contentType: svg ? "image/png" : prepareOptions.contentType,
+        filename: svg ? file.name.replace(/\.svg$/i, ".png") : file.name,
+        fingerprint,
+        metadata: {},
+      } as PreparedAsset;
+    },
     offer: async (_scope: WorkspaceScope): Promise<OfferAnswer> => {
       offers += 1;
       return {
@@ -140,10 +149,7 @@ function harness(options: { autoHash?: boolean; autoPut?: number | null } = {}) 
         expiresAt: new Date(clock.time + 3_600_000).toISOString(),
       } as OfferAnswer;
     },
-    complete: async (_uploadId: string): Promise<ValidationJobView> => job("pending"),
-    job: async (_jobId: string): Promise<ValidationJobView> => job("ready"),
-    media: async (ref: { id: string; kind: string }): Promise<LibraryMediaRow> => mediaRow(ref.id),
-    font: async (id: string): Promise<LibraryFontRow> => ({ id }) as unknown as LibraryFontRow,
+    complete: async (_uploadId: string): Promise<CompletedUpload> => published(),
   };
   const listeners = new Map<string, Set<(event: Event) => void>>();
   const leaveTarget: LeaveTarget = {
@@ -159,32 +165,18 @@ function harness(options: { autoHash?: boolean; autoPut?: number | null } = {}) 
         calls.push(`${bound.workspaceId}:offer:${input.contentType}`);
         return handlers.offer(bound);
       },
-      complete: (uploadId) => {
+      complete: (uploadId, body) => {
         calls.push(`${bound.workspaceId}:complete:${uploadId}`);
+        completeBodies.push(body);
         return handlers.complete(uploadId);
-      },
-      job: (jobId) => {
-        calls.push(`${bound.workspaceId}:job:${jobId}`);
-        return handlers.job(jobId);
-      },
-      media: (ref) => {
-        calls.push(`${bound.workspaceId}:media:${ref.id}:${ref.kind}`);
-        return handlers.media(ref);
-      },
-      font: (id) => {
-        calls.push(`${bound.workspaceId}:font:${id}`);
-        return handlers.font(id);
-      },
-      invalidate: async ({ fonts }) => {
-        calls.push(`${bound.workspaceId}:invalidate:${fonts}`);
       },
     }),
     cancelUpload: (bound, uploadId, { keepalive }) => cancels.push({ workspaceId: bound.workspaceId, uploadId, keepalive }),
     currentScope: () => scope,
-    put: (url, _file, contentType, { onProgress, signal }) => {
+    put: (url, body, contentType, { onProgress, signal, checksumSha256 }) => {
       const answer = deferred<number>();
       signal.addEventListener("abort", () => answer.reject(new DOMException("Stopped", "AbortError")), { once: true });
-      puts.push({ url, contentType, onProgress, signal, answer });
+      puts.push({ url, body, contentType, checksumSha256, onProgress, signal, answer });
       if (autoPut !== null) {
         onProgress(5);
         onProgress(10);
@@ -201,6 +193,13 @@ function harness(options: { autoHash?: boolean; autoPut?: number | null } = {}) 
         answer.resolve(FINGERPRINT);
       }
       return answer.promise;
+    },
+    prepare: async (file, prepareOptions) => {
+      const fingerprint = await prepareOptions.hash(file, {
+        signal: prepareOptions.signal,
+        onProgress: (bytes) => prepareOptions.onProgress?.(bytes / Math.max(1, file.size)),
+      });
+      return handlers.prepare(file, prepareOptions, fingerprint);
     },
     timers: clock,
     notify: (toast) => toasts.push(toast),
@@ -221,6 +220,7 @@ function harness(options: { autoHash?: boolean; autoPut?: number | null } = {}) 
     puts,
     hashes,
     handlers,
+    completeBodies,
     snapshots,
     listeners,
     setScope(next: CurrentScope) {
@@ -242,7 +242,7 @@ const png = (name = "pic.png", size = 10) => new File([new Uint8Array(size)], na
 // --- tests -----------------------------------------------------------------------
 
 describe("the happy path", () => {
-  test("fingerprints, offers, PUTs with the server's content type, completes, polls and hands the row over", async () => {
+  test("prepares, offers, PUTs with the server's content type and the checksum, completes and hands the row over", async () => {
     const h = harness();
     const ready: ReadyEvent[] = [];
     h.engine.onReady((event) => ready.push(event), W1);
@@ -250,15 +250,13 @@ describe("the happy path", () => {
     expect(id).toBeDefined();
     await h.clock.advance(0);
     expect(h.calls).toEqual(["w1:offer:image/png", "w1:complete:up-1"]);
-    expect(h.puts.map((put) => [put.url, put.contentType])).toEqual([["https://r2.example/put-1", "image/png"]]);
-    expect(h.item(id!)?.phase).toBe("checking");
-    await h.clock.advance(1_500);
-    expect(h.calls.slice(2)).toEqual(["w1:job:job-1", "w1:media:asset-1:visual", "w1:invalidate:false"]);
+    expect(h.puts.map((put) => [put.url, put.contentType, put.checksumSha256])).toEqual([["https://r2.example/put-1", "image/png", CHECKSUM]]);
+    expect(h.completeBodies).toEqual([{}]);
     expect(h.item(id!)).toMatchObject({ phase: "ready", progress: 1 });
     expect(ready).toEqual([{ taskId: id!, section: "media", asset: { kind: "media", row: mediaRow("asset-1") }, duplicate: false }]);
   });
 
-  test("progress never goes back within a phase and is 100% before checking", async () => {
+  test("progress never goes back within a phase and is 100% before ready", async () => {
     const h = harness({ autoPut: null });
     const [id] = h.add([png("a.png", 100)]);
     await h.clock.advance(0);
@@ -276,28 +274,28 @@ describe("the happy path", () => {
     }
     const lastUploading = phases.filter(([phase]) => phase === "uploading").at(-1);
     expect(lastUploading?.[1]).toBe(1);
-    expect(h.item(id!)?.phase).toBe("checking");
+    expect(h.item(id!)?.phase).toBe("ready");
   });
 
-  test("a font is read from the font list and invalidates the fonts", async () => {
+  test("a font finishes with the font row complete answers", async () => {
     const h = harness();
     h.handlers.offer = async () =>
       ({ status: "upload", uploadId: "up-f", uploadUrl: "https://r2.example/f", contentType: "font/ttf", expiresAt: new Date(h.clock.time + 3_600_000).toISOString() }) as OfferAnswer;
-    h.handlers.complete = async () => job("ready", { kind: "font" });
+    h.handlers.complete = async () => ({ kind: "font", asset: { id: "asset-1" } }) as unknown as CompletedUpload;
     const ready: ReadyEvent[] = [];
     h.engine.onReady((event) => ready.push(event), W1);
     h.engine.addFiles([new File([new Uint8Array(4)], "Brand.ttf", { type: "" })], { section: "font" }, W1);
     await h.clock.advance(0);
-    expect(h.calls).toEqual(["w1:offer:font/ttf", "w1:complete:up-f", "w1:font:asset-1", "w1:invalidate:true"]);
+    expect(h.calls).toEqual(["w1:offer:font/ttf", "w1:complete:up-f"]);
     expect(ready[0]?.asset).toEqual({ kind: "font", row: { id: "asset-1" } as unknown as LibraryFontRow });
   });
 
-  test("an SVG stored as PNG says so once", async () => {
+  test("an SVG is offered and uploaded as the PNG it was drawn to, and says so once", async () => {
     const h = harness();
-    h.handlers.complete = async () => job("ready");
     h.add([new File(["<svg/>"], "logo.svg", { type: "image/svg+xml" })]);
     await h.clock.advance(0);
-    expect(h.calls[0]).toBe("w1:offer:image/svg+xml");
+    expect(h.calls[0]).toBe("w1:offer:image/png");
+    expect(h.puts[0]?.body.size).toBe(8);
     expect(h.toasts.filter((toast) => toast.title === "Added as PNG")).toHaveLength(1);
   });
 });
@@ -387,27 +385,28 @@ describe("duplicates and refusals", () => {
     expect(h.item(id!)).toMatchObject({ phase: "failed", message: { upgradeTier: "pro" } });
   });
 
-  test("a file that passes the browser check and fails validation shows its message without Try again", async () => {
+  test("a file the browser refuses while preparing shows its message without Try again and sends nothing", async () => {
     const h = harness();
-    h.handlers.job = async () => job("failed", { errorCode: "visual_asset_codec_unsupported" });
+    h.handlers.prepare = async () => {
+      throw new PrepareRefusal(MESSAGES.codecUnsupported);
+    };
     const [id] = h.add([new File(["x"], "clip.mov", { type: "video/quicktime" })]);
-    await h.clock.advance(1_500);
-    expect(h.item(id!)).toMatchObject({
-      phase: "failed",
-      canRetry: false,
-      message: { title: "This video can't be used" },
-    });
+    await h.clock.advance(0);
+    expect(h.item(id!)).toMatchObject({ phase: "failed", canRetry: false, message: MESSAGES.codecUnsupported });
+    expect(h.calls).toEqual([]);
   });
 
-  test("a validation deadline offers Try again, which makes a new offer", async () => {
+  test("bytes that changed on the way (checksum mismatch) offer Try again, which makes a new offer", async () => {
     const h = harness();
-    h.handlers.job = async () => job("failed", { errorCode: "asset_validation_deadline" });
+    h.handlers.complete = async () => {
+      throw refusal("asset_upload_checksum_mismatch", 422);
+    };
     const [id] = h.add([png()]);
-    await h.clock.advance(1_500);
-    expect(h.item(id!)).toMatchObject({ phase: "failed", canRetry: true, message: { title: "Checking took too long" } });
-    h.handlers.job = async () => job("ready");
+    await h.clock.advance(0);
+    expect(h.item(id!)).toMatchObject({ phase: "failed", canRetry: true, message: MESSAGES.interrupted });
+    h.handlers.complete = async () => published();
     h.engine.retry(id!);
-    await h.clock.advance(1_500);
+    await h.clock.advance(0);
     expect(h.calls.filter((call) => call.includes(":offer:"))).toHaveLength(2);
     expect(h.puts).toHaveLength(2);
     expect(h.item(id!)?.phase).toBe("ready");
@@ -434,7 +433,6 @@ describe("retry and backoff", () => {
     // Back online: the offer still has most of its hour, so it is reused.
     const ready: ReadyEvent[] = [];
     h.engine.onReady((event) => ready.push(event), W1);
-    h.handlers.complete = async () => job("ready");
     h.setPut(200);
     h.engine.retry(id!);
     await h.clock.advance(0);
@@ -494,7 +492,7 @@ describe("retry and backoff", () => {
     h.handlers.complete = async () => {
       completes += 1;
       if (completes === 1) throw networkError();
-      return job("pending");
+      return published();
     };
     const [id] = h.add([png()]);
     await h.clock.advance(0);
@@ -502,7 +500,7 @@ describe("retry and backoff", () => {
     await h.clock.advance(1_000);
     expect(completes).toBe(2);
     expect(h.puts).toHaveLength(1);
-    expect(h.item(id!)?.phase).toBe("checking");
+    expect(h.item(id!)?.phase).toBe("ready");
   });
 
   test("complete failing four times offers Try again, which sends complete again and never a second PUT", async () => {
@@ -514,10 +512,11 @@ describe("retry and backoff", () => {
     await h.clock.advance(13_000);
     expect(h.calls.filter((call) => call.includes(":complete:"))).toHaveLength(4);
     expect(h.item(id!)).toMatchObject({ phase: "failed", canRetry: true });
-    h.handlers.complete = async () => job("pending");
+    h.handlers.complete = async () => published();
     h.engine.retry(id!);
     await h.clock.advance(0);
     expect(h.calls.filter((call) => call.includes(":complete:"))).toHaveLength(5);
+    expect(h.item(id!)?.phase).toBe("ready");
     expect(h.puts).toHaveLength(1);
   });
 
@@ -527,7 +526,7 @@ describe("retry and backoff", () => {
     h.handlers.complete = async () => {
       completes += 1;
       if (completes === 1) throw refusal("asset_upload_expired", 409);
-      return job("pending");
+      return published();
     };
     const [id] = h.add([png()]);
     await h.clock.advance(0);
@@ -536,7 +535,7 @@ describe("retry and backoff", () => {
     await h.clock.advance(0);
     expect(h.calls.filter((call) => call.includes(":offer:"))).toHaveLength(2);
     expect(h.puts.map((put) => put.url)).toEqual(["https://r2.example/put-1", "https://r2.example/put-2"]);
-    expect(h.item(id!)?.phase).toBe("checking");
+    expect(h.item(id!)?.phase).toBe("ready");
   });
 
   test("expired at complete, then the replacement offer drops: Try again makes another offer and finishes", async () => {
@@ -545,7 +544,7 @@ describe("retry and backoff", () => {
     h.handlers.complete = async () => {
       completes += 1;
       if (completes === 1) throw refusal("asset_upload_expired", 409);
-      return job("pending");
+      return published();
     };
     const [id] = h.add([png()]);
     await h.clock.advance(0);
@@ -563,7 +562,7 @@ describe("retry and backoff", () => {
     await h.clock.advance(0);
     expect(h.item(id!)).toMatchObject({ phase: "failed", canRetry: true, message: { title: "Upload interrupted" } });
     h.engine.retry(id!);
-    await h.clock.advance(1_500);
+    await h.clock.advance(0);
     expect(h.item(id!)?.phase).toBe("ready");
     expect(h.calls.filter((call) => call.includes(":offer:"))).toHaveLength(3);
     expect(h.calls.filter((call) => call.includes(":complete:"))).toEqual(["w1:complete:up-1", "w1:complete:up-2"]);
@@ -580,43 +579,10 @@ describe("retry and backoff", () => {
     expect(h.item(id!)).toMatchObject({ phase: "failed", canRetry: false, message: { title: "“pic.png” couldn't be read" } });
     expect(h.calls.filter((call) => call.includes(":complete:"))).toHaveLength(1);
   });
-
-  test("validation slower than 11 minutes stalls on the same job; Check again resumes it with no second upload", async () => {
-    const h = harness();
-    h.handlers.job = async () => job("pending");
-    const [id] = h.add([png()]);
-    await h.clock.advance(11 * 60_000 - 1);
-    expect(h.item(id!)?.phase).toBe("checking");
-    await h.clock.advance(1_500);
-    expect(h.item(id!)).toMatchObject({ phase: "stalled", canCheckAgain: true, canRetry: false });
-    const polls = h.calls.filter((call) => call.includes(":job:")).length;
-    await h.clock.advance(60_000);
-    expect(h.calls.filter((call) => call.includes(":job:"))).toHaveLength(polls);
-    h.handlers.job = async () => job("ready");
-    h.engine.checkAgain(id!);
-    await h.clock.advance(1_500);
-    expect(h.item(id!)?.phase).toBe("ready");
-    expect(h.calls.filter((call) => call.includes(":job:job-1")).length).toBe(polls + 1);
-    expect(h.puts).toHaveLength(1);
-    expect(h.calls.filter((call) => call.includes(":offer:"))).toHaveLength(1);
-  });
-
-  test("a network failure while polling keeps polling", async () => {
-    const h = harness();
-    let reads = 0;
-    h.handlers.job = async () => {
-      reads += 1;
-      if (reads === 1) throw networkError();
-      return job("ready");
-    };
-    const [id] = h.add([png()]);
-    await h.clock.advance(3_000);
-    expect(h.item(id!)?.phase).toBe("ready");
-  });
 });
 
 describe("cancel", () => {
-  test("during hashing: the worker stops and the row leaves; no upload existed, so nothing to cancel", async () => {
+  test("while preparing: the worker stops and the row leaves; no upload existed, so nothing to cancel", async () => {
     const h = harness({ autoHash: false });
     const [id] = h.add([png()]);
     await h.clock.advance(0);
@@ -653,11 +619,13 @@ describe("cancel", () => {
     expect(h.puts).toHaveLength(0);
   });
 
-  test("during the PUT of a validation-deadline retry: the new reservation is given back", async () => {
+  test("during the PUT of a checksum-mismatch retry: the new reservation is given back", async () => {
     const h = harness();
-    h.handlers.job = async () => job("failed", { errorCode: "asset_validation_deadline" });
+    h.handlers.complete = async () => {
+      throw refusal("asset_upload_checksum_mismatch", 422);
+    };
     const [id] = h.add([png()]);
-    await h.clock.advance(1_500);
+    await h.clock.advance(0);
     expect(h.item(id!)).toMatchObject({ phase: "failed", canRetry: true });
     h.setPut(null);
     h.engine.retry(id!);
@@ -670,19 +638,23 @@ describe("cancel", () => {
     expect(h.items()).toEqual([]);
   });
 
-  test("is not offered once checking", async () => {
+  test("is not offered once complete is sent", async () => {
     const h = harness();
-    h.handlers.job = async () => job("pending");
+    const answer = deferred<CompletedUpload>();
+    h.handlers.complete = () => answer.promise;
     const [id] = h.add([png()]);
     await h.clock.advance(0);
-    expect(h.item(id!)).toMatchObject({ phase: "checking", canCancel: false });
+    expect(h.item(id!)).toMatchObject({ phase: "uploading", canCancel: false });
     h.engine.cancel(id!);
-    expect(h.item(id!)?.phase).toBe("checking");
+    expect(h.cancels).toEqual([]);
+    answer.resolve(published());
+    await h.clock.advance(0);
+    expect(h.item(id!)?.phase).toBe("ready");
   });
 });
 
 describe("the scope fence", () => {
-  test("a Workspace switch during hashing aborts the hash, sends nothing, and calls no listener", async () => {
+  test("a Workspace switch while preparing aborts the hash, sends nothing, and calls no listener", async () => {
     const h = harness({ autoHash: false });
     const heard: string[] = [];
     h.engine.onReady(() => heard.push("w1"), W1);
@@ -713,34 +685,35 @@ describe("the scope fence", () => {
     expect(heard).toEqual([]);
   });
 
-  test("a switch during checking drops the row, cancels nothing, and the finish reaches no listener", async () => {
+  test("a switch while complete is on its way drops the row, cancels nothing, and the finish reaches no listener", async () => {
     const h = harness();
-    const read = deferred<ValidationJobView>();
-    h.handlers.job = () => read.promise;
+    const read = deferred<CompletedUpload>();
+    h.handlers.complete = () => read.promise;
     const heard: string[] = [];
     h.engine.onReady(() => heard.push("w1"), W1);
     h.engine.onReady(() => heard.push("w2"), W2);
     h.add([png()]);
-    await h.clock.advance(1_500);
+    await h.clock.advance(0);
     h.setScope(W2);
     expect(h.items()).toEqual([]);
-    read.resolve(job("ready"));
+    read.resolve(published());
     await h.clock.advance(5_000);
     expect(h.cancels).toEqual([]);
     expect(heard).toEqual([]);
-    expect(h.calls.some((call) => call.includes(":media:"))).toBe(false);
   });
 
-  test("a switch during the PUT of a validation-deadline retry cancels the new reservation on the old Workspace", async () => {
+  test("a switch during the PUT of a checksum-mismatch retry cancels the new reservation on the old Workspace", async () => {
     const h = harness();
     const heard: string[] = [];
     h.engine.onReady(() => heard.push("w1"), W1);
     h.engine.onReady(() => heard.push("w2"), W2);
-    h.handlers.job = async () => job("failed", { errorCode: "asset_validation_deadline" });
+    h.handlers.complete = async () => {
+      throw refusal("asset_upload_checksum_mismatch", 422);
+    };
     const [id] = h.add([png()]);
-    await h.clock.advance(1_500);
+    await h.clock.advance(0);
     h.setPut(null);
-    h.handlers.job = async () => job("ready");
+    h.handlers.complete = async () => published();
     h.engine.retry(id!);
     await h.clock.advance(0);
     expect(h.puts).toHaveLength(2);
@@ -772,11 +745,13 @@ describe("the scope fence", () => {
     const heard: string[] = [];
     let open = true;
     h.engine.onReady(() => heard.push("slot"), W1, () => open);
-    h.handlers.complete = async () => job("pending");
+    const answer = deferred<CompletedUpload>();
+    h.handlers.complete = () => answer.promise;
     h.add([png()]);
     await h.clock.advance(0);
     open = false;
-    await h.clock.advance(1_500);
+    answer.resolve(published());
+    await h.clock.advance(0);
     expect(heard).toEqual([]);
   });
 
@@ -796,7 +771,6 @@ describe("the scope fence", () => {
 describe("leaving the page", () => {
   test("the leave warning is registered only while bytes move, and pagehide cancels with keepalive", async () => {
     const h = harness({ autoPut: null });
-    h.handlers.job = async () => job("pending");
     expect(h.listeners.get("beforeunload")?.size ?? 0).toBe(0);
     h.add([png()]);
     expect(h.listeners.get("beforeunload")?.size).toBe(1);
@@ -845,12 +819,23 @@ describe("xhrPut", () => {
   }
   const Request = FakeXhr as unknown as new () => XMLHttpRequest;
 
-  test("PUTs the file with only the content type and reports progress and status", async () => {
+  test("PUTs the file with the content type and the checksum, and reports progress and status", async () => {
     const progress: number[] = [];
     const file = png();
-    const done = xhrPut("https://r2.example/x", file, "image/png", { onProgress: (loaded) => progress.push(loaded), signal: new AbortController().signal }, Request);
+    const done = xhrPut(
+      "https://r2.example/x",
+      file,
+      "image/png",
+      { onProgress: (loaded) => progress.push(loaded), signal: new AbortController().signal, checksumSha256: CHECKSUM },
+      Request,
+    );
     const xhr = FakeXhr.last!;
-    expect([xhr.method, xhr.url, xhr.headers, xhr.body]).toEqual(["PUT", "https://r2.example/x", { "Content-Type": "image/png" }, file]);
+    expect([xhr.method, xhr.url, xhr.headers, xhr.body]).toEqual([
+      "PUT",
+      "https://r2.example/x",
+      { "Content-Type": "image/png", "x-amz-checksum-sha256": CHECKSUM },
+      file,
+    ]);
     xhr.upload.onprogress?.({ loaded: 4 });
     xhr.status = 200;
     xhr.onload?.();
@@ -859,48 +844,29 @@ describe("xhrPut", () => {
   });
 
   test("a network error answers 0 and an abort rejects and aborts the request", async () => {
-    const failing = xhrPut("u", png(), "image/png", { onProgress: () => {}, signal: new AbortController().signal }, Request);
+    const failing = xhrPut("u", png(), "image/png", { onProgress: () => {}, signal: new AbortController().signal, checksumSha256: CHECKSUM }, Request);
     FakeXhr.last!.onerror?.();
     expect(await failing).toBe(0);
     const controller = new AbortController();
-    const stopped = xhrPut("u", png(), "image/png", { onProgress: () => {}, signal: controller.signal }, Request);
+    const stopped = xhrPut("u", png(), "image/png", { onProgress: () => {}, signal: controller.signal, checksumSha256: CHECKSUM }, Request);
     controller.abort();
     expect(FakeXhr.last!.aborted).toBe(true);
     await expect(stopped).rejects.toThrow("Stopped");
   });
 });
 
-describe("video poster extraction and synchronous complete", () => {
-  test("extracts a video poster in parallel with the PUT and sends it to complete", async () => {
-    const completedWith: unknown[] = [];
-    let posterCalled = 0;
-    const samplePoster = { contentType: "image/webp" as const, data: "UklGRhIAAABXRUJQVlA4TAYAAAAvAAAAAAfQ//73v/+BiOh/AAA=" };
-    const clock = new FakeClock();
-    const api: UploadApi = {
-      offer: async () => ({ status: "upload", uploadId: "up-vid", uploadUrl: "https://r2.test/v.mp4", contentType: "video/mp4", expiresAt: "2030-01-01T00:00:00Z" }),
-      complete: async (uploadId, options) => {
-        completedWith.push({ uploadId, options });
-        return { jobId: "job-vid", kind: "visual", status: "ready", result: { assetId: "vid-1", fingerprint: "f".repeat(64) }, errorCode: null, replayed: false };
-      },
-      job: async () => { throw new Error("should not poll when complete returns ready"); },
-      media: async () => ({ id: "vid-1", kind: "video", animated: false, title: "clip", contentType: "video/mp4", sizeBytes: 12, width: 1280, height: 720, durationSec: 5, fingerprint: "f".repeat(64), thumbnailUrl: "https://r2.test/t.webp", createdAt: "2026-12-08T00:00:00Z" }),
-      font: async () => { throw new Error("unexpected"); },
-      invalidate: async () => {},
-    };
-    const engine = new UploadEngine({
-      api: () => api,
-      cancelUpload: () => {},
-      currentScope: () => W1,
-      fingerprint: async () => "f".repeat(64),
-      put: async (_url, _file, _ct, opts) => { opts.onProgress(12); return 200; },
-      extractPoster: async () => { posterCalled += 1; return samplePoster; },
-      timers: clock,
-    });
-    engine.start();
-    const [id] = engine.addFiles([new File([new Uint8Array(12)], "clip.mp4", { type: "video/mp4" })], { section: "media" }, W1);
-    await clock.advance(0);
-    expect(posterCalled).toBe(1);
-    expect(completedWith).toEqual([{ uploadId: "up-vid", options: { poster: samplePoster } }]);
-    expect(engine.getSnapshot().find((t) => t.id === id)?.phase).toBe("ready");
+describe("what complete carries", () => {
+  test("a video PUTs the prepared bytes and sends its metadata and tile to complete", async () => {
+    const h = harness();
+    const tile = { contentType: "image/webp", data: "UklGRg==", width: 480, height: 270 };
+    h.handlers.offer = async () =>
+      ({ status: "upload", uploadId: "up-v", uploadUrl: "https://r2.example/v", contentType: "video/mp4", expiresAt: new Date(h.clock.time + 3_600_000).toISOString() }) as OfferAnswer;
+    h.handlers.prepare = async (file, _options, fingerprint) =>
+      ({ bytes: file, contentType: "video/mp4", filename: file.name, fingerprint, metadata: { width: 1280, height: 720, durationSec: 5 }, thumbnail: tile }) as PreparedAsset;
+    const [id] = h.add([new File([new Uint8Array(12)], "clip.mp4", { type: "video/mp4" })]);
+    await h.clock.advance(0);
+    expect(h.puts[0]?.body.size).toBe(12);
+    expect(h.completeBodies).toEqual([{ width: 1280, height: 720, durationSec: 5, thumbnail: tile }]);
+    expect(h.item(id!)?.phase).toBe("ready");
   });
 });

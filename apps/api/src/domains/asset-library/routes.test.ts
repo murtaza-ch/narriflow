@@ -18,7 +18,6 @@ import { type AssetLibraryRouteDeps, createAssetLibraryRoutes } from "./routes";
 
 const ASSET_ID = "11111111-1111-4111-8111-111111111111";
 const UPLOAD_ID = "22222222-2222-4222-8222-222222222222";
-const JOB_ID = "33333333-3333-4333-8333-333333333333";
 const FONT_ID = "44444444-4444-4444-8444-444444444444";
 const WORKSPACE_ID = "workspace-a";
 const UPLOAD_URL = "https://r2.example.test/visual-assets/uploads/secret-key.png?X-Amz-Signature=abc";
@@ -85,7 +84,8 @@ const usage = {
   exporting: false,
 };
 
-const job = { jobId: JOB_ID, kind: "visual", status: "pending", result: null, errorCode: null, replayed: false };
+const published = { kind: "image" as const, assetId: ASSET_ID };
+const completeBody = { width: 640, height: 480 };
 
 const expiresAt = new Date("2026-12-07T11:00:00.000Z");
 const uploadOffer = { status: "upload" as const, uploadId: UPLOAD_ID, uploadUrl: UPLOAD_URL, contentType: "image/png" as const, expiresAt };
@@ -96,7 +96,7 @@ function stubs(): Stubs {
   return {
     uploads: {
       offer: mock(async () => uploadOffer),
-      complete: mock(async () => job),
+      complete: mock(async () => published),
       cancel: mock(async () => undefined),
     },
     library: {
@@ -189,7 +189,7 @@ const READS = [
 const WRITES: ReadonlyArray<{ path: string; method: string; json?: unknown }> = [
   { path: `/media/${ASSET_ID}?kind=visual`, method: "DELETE" },
   { path: "/uploads", method: "POST", json: offerBody },
-  { path: `/uploads/${UPLOAD_ID}/complete`, method: "POST" },
+  { path: `/uploads/${UPLOAD_ID}/complete`, method: "POST", json: completeBody },
   { path: `/uploads/${UPLOAD_ID}`, method: "DELETE" },
 ];
 
@@ -420,34 +420,25 @@ describe("uploads", () => {
     expect(services.uploads.offer).not.toHaveBeenCalled();
   });
 
-  test("complete answers 202 with the validation job; cancel answers 204 either way", async () => {
+  test("complete answers 200 with the published row as the list shows it; cancel answers 204 either way", async () => {
     const { services, request } = harness();
-    const completed = await request(`/uploads/${UPLOAD_ID}/complete`, { method: "POST" });
-    expect(completed.status).toBe(202);
-    expect(await completed.json()).toEqual(job);
-    expect(services.uploads.complete).toHaveBeenCalledWith(expect.anything(), UPLOAD_ID);
-    const posterBase64 = Buffer.from("0123456789abcdef0123456789").toString("base64");
-    const withPoster = await request(`/uploads/${UPLOAD_ID}/complete`, {
-      method: "POST",
-      json: { poster: { contentType: "image/webp", data: posterBase64 } },
-    });
-    expect(withPoster.status).toBe(202);
-    expect(services.uploads.complete).toHaveBeenLastCalledWith(
-      expect.anything(),
-      UPLOAD_ID,
-      expect.objectContaining({
-        poster: expect.objectContaining({ contentType: "image/webp", bytes: expect.any(Uint8Array) }),
-      }),
-    );
-    const badPoster = await request(`/uploads/${UPLOAD_ID}/complete`, {
-      method: "POST",
-      json: { poster: { contentType: "image/gif", data: posterBase64 } },
-    });
-    expect(badPoster.status).toBe(400);
+    const completed = await request(`/uploads/${UPLOAD_ID}/complete`, { method: "POST", json: completeBody });
+    expect(completed.status).toBe(200);
+    expect(await completed.json()).toEqual({ kind: "image", asset: mediaRow });
+    expect(services.uploads.complete).toHaveBeenCalledWith(expect.anything(), UPLOAD_ID, completeBody);
+    expect(services.library.getMedia).toHaveBeenLastCalledWith(expect.anything(), { id: ASSET_ID, kind: "visual" });
+    services.uploads.complete.mockImplementation(async () => ({ kind: "font", assetId: FONT_ID }));
+    const font = await request(`/uploads/${UPLOAD_ID}/complete`, { method: "POST", json: {} });
+    expect(await font.json()).toEqual({ kind: "font", asset: fontRow });
+    for (const json of [{ width: 0, height: 1 }, { width: 1, height: 1, extra: true }, { thumbnail: { contentType: "image/gif", base64: "AAAA" } }]) {
+      const refused = await request(`/uploads/${UPLOAD_ID}/complete`, { method: "POST", json });
+      expect({ json, status: refused.status }).toEqual({ json, status: 400 });
+    }
+    expect(services.uploads.complete).toHaveBeenCalledTimes(2);
     const cancelled = await request(`/uploads/${UPLOAD_ID}`, { method: "DELETE" });
     expect(cancelled.status).toBe(204);
     expect(services.uploads.cancel).toHaveBeenCalledWith(expect.anything(), UPLOAD_ID);
-    expect((await request("/uploads/not-a-uuid/complete", { method: "POST" })).status).toBe(400);
+    expect((await request("/uploads/not-a-uuid/complete", { method: "POST", json: completeBody })).status).toBe(400);
     // Cancel is 204 always: a malformed id reaches the service, which treats it as nothing to cancel.
     const malformed = await request("/uploads/not-a-uuid", { method: "DELETE" });
     expect(malformed.status).toBe(204);
@@ -471,6 +462,8 @@ describe("failure codes keep their code, status and details", () => {
     { name: "expired", error: new AssetUploadError("asset_upload_expired"), status: 409 },
     { name: "object missing", error: new AssetUploadError("asset_upload_object_missing"), status: 404 },
     { name: "size mismatch", error: new AssetUploadError("asset_upload_size_mismatch"), status: 422 },
+    { name: "checksum mismatch", error: new AssetUploadError("asset_upload_checksum_mismatch"), status: 422 },
+    { name: "invalid file", error: new AssetUploadError("asset_upload_invalid", { reason: "signature_mismatch" }), status: 422, details: { reason: "signature_mismatch" } },
     {
       name: "plan",
       error: new PlanRequirementError({ code: "plan_feature_required", message: "Upgrade to Pro", currentTier: "creator", requiredTier: "pro", feature: "brand.customFonts" }),
@@ -490,7 +483,7 @@ describe("failure codes keep their code, status and details", () => {
       });
       for (const response of [
         await request("/uploads", { method: "POST", json: { ...offerBody, sizeBytes: -1 } }),
-        await request(`/uploads/${UPLOAD_ID}/complete`, { method: "POST" }),
+        await request(`/uploads/${UPLOAD_ID}/complete`, { method: "POST", json: completeBody }),
       ]) {
         expect(response.status).toBe(status);
         const body = (await response.json()) as { error: string; details?: unknown };
@@ -575,7 +568,7 @@ describe("admission", () => {
     expect(services.uploads.offer).toHaveBeenCalledTimes(60);
     expect(seen).toContainEqual({ key: "asset-library-upload-offer:actor-user", limit: 60, windowSeconds: 60 });
     // Other routes are not counted against the offer.
-    expect((await request(`/uploads/${UPLOAD_ID}/complete`, { method: "POST" })).status).toBe(202);
+    expect((await request(`/uploads/${UPLOAD_ID}/complete`, { method: "POST", json: completeBody })).status).toBe(200);
   });
 });
 

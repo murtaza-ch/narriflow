@@ -6,7 +6,6 @@ import { lockWorkspaceUsage } from "./processing-usage";
 import { beginUserProjectPurge } from "./project-retention-execution";
 import { appendProgressRevocation } from "./progress-outbox";
 import { queueBillingReconciliation } from "./billing-reconciliation";
-import { cancelNativeValidationJobsForClosure } from "./native-validation";
 import { expireWorkspaceDeliveriesForClosure } from "./outbound-delivery";
 import { deleteClosedWorkspaceSocialAccounts, disconnectSocialAccountsForClosure } from "./social-oauth.service";
 import { takeExecutionDispatchIds } from "./execution-dispatch-runtime";
@@ -159,7 +158,6 @@ export async function closeWorkspace(tx: Tx, workspaceId: string): Promise<Closu
     dispatchIds.push(...(await fence(tx, workspaceId, row.now)));
     dispatchIds.push(...(await requestSubscriptionCancellation(tx, workspaceId, row.now)));
     dispatchIds.push(...(await expireOpenUploads(tx, workspaceId, row.now)));
-    await cancelNativeValidationJobsForClosure(tx, workspaceId, row.now);
     dispatchIds.push(...(await expireWorkspaceDeliveriesForClosure(tx, workspaceId, row.now)));
     console.warn(JSON.stringify({ level: "info", message: "workspace_closed", workspaceId }));
   }

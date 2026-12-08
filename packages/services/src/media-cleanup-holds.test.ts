@@ -62,9 +62,9 @@ describe("hold kinds", () => {
     expect(await mediaCleanupObjectRetainUntil(assignedTx("ingest_job", {}, null), intent(), now)).toBeNull();
   });
 
-  test("validation, probe and library holds keep the one-day check", async () => {
-    const validation = assignedTx("native_validation", { nativeValidationJob: { findUnique: async () => ({ workspaceId: OTHER_ID }) }, workspace: { findUnique: async () => ({ status: "active" }) } }, live, "probe");
-    expect(await mediaCleanupObjectRetainUntil(validation, intent(), now)).toEqual(new Date(now.getTime() + DAY));
+  test("probe and library holds keep the one-day check", async () => {
+    const probe = assignedTx("outbound_probe", { outboundProbe: { findFirst: async () => ({ workspaceId: OTHER_ID }) }, workspace: { findUnique: async () => ({ status: "active" }) } }, live, "probe");
+    expect(await mediaCleanupObjectRetainUntil(probe, intent(), now)).toEqual(new Date(now.getTime() + DAY));
     const library = assignedTx("ingest_job", { visualAsset: { findUnique: async () => ({ deletedAt: null }) } });
     expect(await mediaCleanupObjectRetainUntil(library, intent(), now)).toEqual(new Date(now.getTime() + DAY));
   });
@@ -142,7 +142,6 @@ describe("Asset Library object lifetime", () => {
   const AUDIO_KEY = "workspaces/w1/library/song.mp3";
   const FONT_KEY = "workspaces/w1/library/font.woff2";
   const BINARY_KEY = "execution/1/validation/binary.png";
-  const PROBE_KEY = "execution/1/validation/probe.json";
   const UPLOAD_INPUT_KEY = "workspaces/w1/uploads/input.png";
   const WORKSPACE = "99999999-9999-4999-8999-999999999999";
 
@@ -176,7 +175,6 @@ describe("Asset Library object lifetime", () => {
         return artifact ? { id: `artifact-${where.storageKey}`, storageKey: where.storageKey, role: artifact.role, attemptToken: artifact.subjectKind, committedAt: past, grantExpiresAt: past, attempt: { operationDeadlineAt: past } } : null;
       } },
       executionAttempt: { findUniqueOrThrow: async ({ where }: { where: { attemptToken: string } }) => ({ dispatch: { subjectKind: where.attemptToken, subjectId: OTHER_ID } }) },
-      nativeValidationJob: { findUnique: async () => ({ workspaceId: WORKSPACE }) },
       generatedMediaJob: { findUnique: async ({ select }: { select: Record<string, true> }) => {
         const row = { projectId: PROJECT, usageStatus: "finalized", outcomeUnknown: false, status: "completed", ...over.generation };
         return Object.fromEntries(Object.keys(select).map((key) => [key, row[key as keyof typeof row]]));
@@ -246,7 +244,7 @@ describe("Asset Library object lifetime", () => {
   });
 
   test("an old assignment obligation and a fresh delete obligation are both retained for 24 h, then both released", async () => {
-    const tx = store({ visual: { [BINARY_KEY]: deletedAgo(HOUR) }, artifacts: { [BINARY_KEY]: { role: "validated_asset", subjectKind: "native_validation" } } });
+    const tx = store({ visual: { [BINARY_KEY]: deletedAgo(HOUR) }, artifacts: { [BINARY_KEY]: { role: "validated_asset", subjectKind: "generated_media" } } });
     const obligations = [{ cleanupClass: "assigned_artifact", origin: "assigned_execution_artifact" }, { cleanupClass: "owner_object", origin: "asset_library_delete" }] as const;
     for (const obligation of obligations) {
       expect(await retainUntil(tx, BINARY_KEY, obligation)).toEqual(at(23 * HOUR));
@@ -262,36 +260,29 @@ describe("Asset Library object lifetime", () => {
     expect(await retainUntil(tx, LIVE_KEY, {}, at(23 * HOUR + 1000))).toEqual(at(23 * HOUR + 1000 + DAY));
   });
 
-  test("a promoted generated row holds its object as a live library file, and the upload job's unused binary is released", async () => {
-    const tx = store({ visual: { [LIVE_KEY]: liveRow }, artifacts: { [LIVE_KEY]: { role: "validated_asset", subjectKind: "generated_media" }, [BINARY_KEY]: { role: "validated_asset", subjectKind: "native_validation" } } });
+  test("a promoted generated row holds its object as a live library file, and an unadopted generated binary is released", async () => {
+    const tx = store({ visual: { [LIVE_KEY]: liveRow }, artifacts: { [LIVE_KEY]: { role: "validated_asset", subjectKind: "generated_media" }, [BINARY_KEY]: { role: "validated_asset", subjectKind: "generated_media" } } });
     expect(await retainUntil(tx, LIVE_KEY, assigned)).toEqual(at(DAY));
     expect(await retainUntil(tx, BINARY_KEY, assigned)).toBeNull();
   });
 
   test("a thumbnail key follows the 24 h rule after its row is deleted", async () => {
-    const live = store({ visualThumb: { [THUMB_KEY]: liveRow }, artifacts: { [THUMB_KEY]: { role: "thumbnail", subjectKind: "native_validation" } } });
+    const live = store({ visualThumb: { [THUMB_KEY]: liveRow }, artifacts: { [THUMB_KEY]: { role: "thumbnail", subjectKind: "thumbnail_frame" } } });
     expect(await retainUntil(live, THUMB_KEY, assigned)).toEqual(at(DAY));
-    const deleted = store({ visualThumb: { [THUMB_KEY]: deletedAgo(HOUR) }, artifacts: { [THUMB_KEY]: { role: "thumbnail", subjectKind: "native_validation" } } });
+    const deleted = store({ visualThumb: { [THUMB_KEY]: deletedAgo(HOUR) }, artifacts: { [THUMB_KEY]: { role: "thumbnail", subjectKind: "thumbnail_frame" } } });
     expect(await retainUntil(deleted, THUMB_KEY, assigned)).toEqual(at(23 * HOUR));
     expect(await retainUntil(deleted, THUMB_KEY, assigned, at(23 * HOUR + 1000))).toBeNull();
   });
 
-  test("a validation job holds its probe while the job exists and nothing else", async () => {
-    const tx = store({ artifacts: { [PROBE_KEY]: { role: "probe", subjectKind: "native_validation" }, [BINARY_KEY]: { role: "validated_asset", subjectKind: "native_validation" }, [THUMB_KEY]: { role: "thumbnail", subjectKind: "native_validation" }, [FONT_KEY]: { role: "validated_font", subjectKind: "native_validation" } } });
-    expect(await retainUntil(tx, PROBE_KEY, assigned)).toEqual(at(DAY));
-    for (const key of [BINARY_KEY, THUMB_KEY, FONT_KEY]) expect(await retainUntil(tx, key, assigned)).toBeNull();
-    expect(await retainUntil(store({ closed: true, artifacts: { [PROBE_KEY]: { role: "probe", subjectKind: "native_validation" } } }), PROBE_KEY, assigned)).toBeNull();
-  });
-
-  test("a job that failed with a committed binary releases it once due, not after 30 days", async () => {
-    const tx = store({ artifacts: { [BINARY_KEY]: { role: "validated_asset", subjectKind: "native_validation" } } });
+  test("a settled generation's unadopted binary is released once due, not after 30 days", async () => {
+    const tx = store({ artifacts: { [BINARY_KEY]: { role: "validated_asset", subjectKind: "generated_media" } } });
     expect(await retainUntil(tx, BINARY_KEY, assigned)).toBeNull();
   });
 
   test("a job that resolved to an existing live file releases its own outputs and the existing file keeps its keys", async () => {
     const tx = store({
       visual: { [LIVE_KEY]: liveRow }, visualThumb: { [`${LIVE_KEY}.thumb`]: liveRow },
-      artifacts: { [BINARY_KEY]: { role: "validated_asset", subjectKind: "native_validation" }, [THUMB_KEY]: { role: "thumbnail", subjectKind: "native_validation" } },
+      artifacts: { [BINARY_KEY]: { role: "validated_asset", subjectKind: "generated_media" }, [THUMB_KEY]: { role: "thumbnail", subjectKind: "thumbnail_frame" } },
     });
     expect(await retainUntil(tx, BINARY_KEY, assigned)).toBeNull();
     expect(await retainUntil(tx, THUMB_KEY, assigned)).toBeNull();

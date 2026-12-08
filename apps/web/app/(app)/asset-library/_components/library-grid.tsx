@@ -56,7 +56,7 @@ const VISUALLY_HIDDEN: CSSProperties = {
 };
 
 /** The phases a file shows as a tile in flight; a finished file shows as its real tile instead. */
-export const IN_FLIGHT_PHASES: ReadonlySet<UploadPhase> = new Set(["preparing", "uploading", "checking", "stalled", "failed"]);
+export const IN_FLIGHT_PHASES: ReadonlySet<UploadPhase> = new Set(["preparing", "uploading", "failed"]);
 
 /**
  * The first tile of a grid: "Add or drag files", with the formats in a tooltip on hover or focus. `label` names it for
@@ -212,9 +212,9 @@ function KindIcon({ kind }: { kind: UploadItem["kind"] }) {
   return <Icon size={20} strokeWidth={1.6} aria-hidden />;
 }
 
-/** A file on its way into the library, at the front of its grid (plan 5.1's six phases; "ready" is the real tile). */
+/** A file on its way into the library, at the front of its grid ("ready" is the real tile). */
 export function InFlightTile({ item }: { item: UploadItem }) {
-  const { cancel, retry, checkAgain, dismiss, openUpgrade } = useAssetUploads();
+  const { cancel, retry, dismiss, openUpgrade } = useAssetUploads();
   const failed = item.phase === "failed";
   const state = uploadStateText(item);
   const upgradeTier = failed ? item.message?.upgradeTier : undefined;
@@ -241,11 +241,6 @@ export function InFlightTile({ item }: { item: UploadItem }) {
             <Progress value={Math.round(item.progress * 100)} label={`${item.name}: ${state}`} />
           </Box>
         ) : null}
-        {item.phase === "checking" ? (
-          <Box position="absolute" insetX="3" bottom="2.5">
-            <Progress value={null} label={`${item.name}: checking`} />
-          </Box>
-        ) : null}
       </TileFrame>
       <Flex align="center" gap="1" mt="2" minW="0" minH="7">
         <FileNameLine name={item.name} color={failed ? "fg.muted" : "fg"} />
@@ -260,7 +255,7 @@ export function InFlightTile({ item }: { item: UploadItem }) {
           {item.message.description}
         </Text>
       ) : null}
-      {item.canRetry || item.canCheckAgain || failed ? (
+      {item.canRetry || failed ? (
         <Flex mt="2" gap="1.5" wrap="wrap">
           {upgradeTier ? (
             <Button size="xs" bg="upgrade.solid" color="upgrade.fg" _hover={{ bg: "upgrade.solidHover" }} onClick={() => openUpgrade(upgradeTier)}>
@@ -271,11 +266,6 @@ export function InFlightTile({ item }: { item: UploadItem }) {
           {item.canRetry ? (
             <Button size="xs" variant="subtle" onClick={() => retry(item.id)}>
               Try again
-            </Button>
-          ) : null}
-          {item.canCheckAgain ? (
-            <Button size="xs" variant="subtle" onClick={() => checkAgain(item.id)}>
-              Check again
             </Button>
           ) : null}
           {failed ? (

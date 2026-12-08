@@ -4,7 +4,6 @@ import { logoCenterSchema, logoPositionSchema } from "./logo-position";
 import { layoutPreferencesSchema } from "./scene-layout";
 
 const idSchema = z.string().uuid();
-const fingerprintSchema = z.string().regex(/^[a-f0-9]{64}$/i);
 const hexColorSchema = z.string().regex(/^#[0-9A-Fa-f]{6}$/);
 const boundedTermsSchema = z.array(z.string().trim().min(1).max(80)).max(50);
 
@@ -119,49 +118,10 @@ export const brandProfileListSchema = z
   })
   .strict();
 
-export const visualAssetContentTypeSchema = z.enum([
-  "image/png",
-  "image/jpeg",
-  "image/webp",
-  "video/mp4",
-  "video/quicktime",
-]);
-
-/** The visual half of a native validation request (`nativeValidationInputSchema`): what an Asset Upload hands it. */
-export const visualAssetFinalizeSchema = z
-  .object({
-    key: z.string().min(1).max(1024),
-    contentType: visualAssetContentTypeSchema,
-    sizeBytes: z.number().int().positive().max(2 * 1024 * 1024 * 1024),
-    fingerprint: fingerprintSchema,
-    title: z.string().trim().min(1).max(120),
-    // Provenance is server-owned: every upload is "uploaded"; only the generation commit writes "generated".
-    provenance: z.literal("uploaded").default("uploaded"),
-  })
-  .strict();
-
 export const presignBrandLogoSchema = z
   .object({
     contentType: brandLogoContentTypeSchema,
     sizeBytes: z.number().int().positive().max(BRAND_LOGO_MAX_BYTES),
-  })
-  .strict();
-
-export const brandFontContentTypeSchema = z.enum([
-  "font/ttf",
-  "font/otf",
-  "font/woff2",
-  "application/font-sfnt",
-]);
-
-/** The font half of a native validation request (`nativeValidationInputSchema`): what an Asset Upload hands it. */
-export const brandFontFinalizeSchema = z
-  .object({
-    contentType: brandFontContentTypeSchema,
-    sizeBytes: z.number().int().positive().max(20 * 1024 * 1024),
-    key: z.string().min(1).max(1024),
-    fingerprint: fingerprintSchema,
-    // Font metadata comes from the verified file, never browser form fields.
   })
   .strict();
 

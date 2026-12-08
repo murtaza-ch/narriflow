@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { ApiError } from "@narriflow/api-client";
 import { checkFile } from "./file-check";
-import { type FailedFile, formatBytes, jobFailureMessage, refusalMessage } from "./upload-messages";
+import { type FailedFile, formatBytes, MESSAGES, refusalMessage } from "./upload-messages";
 
 const MIB = 1024 * 1024;
 const GIB = 1024 * MIB;
@@ -17,6 +17,13 @@ describe("checkFile: plan 5.2 rows the browser can judge", () => {
     expect(checkFile(file("voice.m4a", 10, "audio/x-m4a"), { section: "audio" })).toMatchObject({ kind: "audio", contentType: "audio/mp4" });
     // No extension: the browser's type decides.
     expect(checkFile(file("photo", 10, "image/jpeg"), { section: "image" })).toMatchObject({ contentType: "image/jpeg" });
+  });
+
+  test("an SVG is taken as an image for the browser to draw as PNG, by extension or by type", () => {
+    expect(checkFile(file("logo.svg", 10), { section: "image" })).toEqual({ ok: true, kind: "image", contentType: "image/svg+xml" });
+    expect(checkFile(file("logo", 10, "image/svg+xml"), { section: "media" })).toEqual({ ok: true, kind: "image", contentType: "image/svg+xml" });
+    expect(checkFile(file("logo.svg", 0), { section: "image" })).toMatchObject({ ok: false, title: "“logo.svg” is empty" });
+    expect(checkFile(file("logo.svg", 10), { section: "font" })).toMatchObject({ ok: false });
   });
 
   test("too large, with each type's cap", () => {
@@ -140,42 +147,15 @@ describe("refusalMessage", () => {
   });
 });
 
-describe("jobFailureMessage", () => {
-  const video: FailedFile = { ...png, name: "clip.mp4", kind: "video", contentType: "video/mp4" };
-  test.each([
-    ["visual_asset_probe_failed", "“clip.mp4” couldn't be read", "The file is damaged or isn't a real video."],
-    ["visual_asset_mime_mismatch", "“clip.mp4” couldn't be read", "The file is damaged or isn't a real video."],
-    ["visual_asset_codec_unsupported", "This video can't be used", "It uses a format we can't play. Export it as an H.264 MP4 and upload that."],
-    ["visual_asset_svg_text", "This SVG has live text", "Convert the text to outlines, or export a PNG, and upload that."],
-    ["visual_asset_svg_unsupported", "This SVG couldn't be converted", "Export it as PNG and upload that."],
-    [
-      "visual_asset_gif_unsupported",
-      "This GIF can't be used",
-      "Animated GIFs can be up to 2048 px a side, 1000 frames and 60 seconds, and large ones need fewer frames. Make it smaller or shorter and upload it again.",
-    ],
-    ["asset_validation_deadline", "Checking took too long", "Try again."],
-    ["asset_validation_fingerprint_mismatch", "“clip.mp4” couldn't be read", "The file is damaged or isn't a real video."],
-  ])("%s", (code, title, description) => {
-    expect(jobFailureMessage(code, video, "pro")).toEqual({ title, description });
-  });
-
-  test("audio and font probes name their kind; the font cap is the font limit", () => {
-    expect(jobFailureMessage("audio_asset_probe_failed", { ...png, name: "a.mp3", kind: "audio" }, "pro")).toEqual({
-      title: "“a.mp3” couldn't be read",
-      description: "The file is damaged or isn't a real audio file.",
+describe("refusals at complete", () => {
+  test("a file the server could not use reads as unreadable for its kind; changed bytes read as an interruption", () => {
+    expect(refusalMessage(refusal("asset_upload_invalid", 422), png, "pro")).toEqual({
+      title: "“pic.png” couldn't be read",
+      description: "The file is damaged or isn't a real image.",
     });
-    expect(jobFailureMessage("brand_font_invalid", { ...png, name: "a.ttf", kind: "font" }, "pro")).toMatchObject({
-      description: "The file is damaged or isn't a real font.",
-    });
-    expect(jobFailureMessage("brand_font_cap_reached", { ...png, kind: "font" }, "pro")).toEqual({
-      title: "You've used all 3 fonts",
-      description: "Business includes 20 fonts.",
-      upgradeTier: "business",
-    });
-    expect(jobFailureMessage("brand_font_cap_reached", { ...png, kind: "font" }, "business")).toEqual({
-      title: "You've reached 20 fonts",
-      description: "Delete a font to add another.",
-    });
+    const font: FailedFile = { ...png, name: "a.ttf", kind: "font", contentType: "font/ttf", section: "font" };
+    expect(refusalMessage(refusal("asset_upload_invalid", 422), font, "pro")).toMatchObject({ description: "The file is damaged or isn't a real font." });
+    expect(refusalMessage(refusal("asset_upload_checksum_mismatch", 422), png, "pro")).toEqual(MESSAGES.interrupted);
   });
 });
 

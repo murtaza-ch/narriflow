@@ -19,12 +19,12 @@ export const LIBRARY_ACCEPT = {
   audio: ".mp3,.wav,.m4a,audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/x-m4a",
 } as const;
 
-const ACTIVE: ReadonlySet<UploadPhase> = new Set(["preparing", "uploading", "checking"]);
+const ACTIVE: ReadonlySet<UploadPhase> = new Set(["preparing", "uploading"]);
 
 export interface LibraryUpload {
   /** The file this slot or dialog started, as the engine and the tray see it; null when there is none (or it left the tray). */
   item: UploadItem | null;
-  /** True while the file is preparing, uploading or being checked. */
+  /** True while the file is preparing or uploading. */
   busy: boolean;
   /** Hands files to the upload engine for this slot and answers their task ids; empty when the engine refused them all (each refusal is toasted). */
   start(files: Iterable<File>, options: { section: UploadSection; audioKind?: AudioAssetKindInput }): readonly string[];
@@ -116,7 +116,7 @@ export function LibraryUploadStatus({ upload }: { upload: LibraryUpload }) {
   }
   return (
     <Flex align="center" gap="2" fontSize="12.5px" color="fg.muted" role="status" aria-live="polite" minW="0">
-      {item.phase === "stalled" ? null : <Spinner size="xs" />}
+      <Spinner size="xs" />
       <Text as="span" truncate>
         {item.name}
       </Text>

@@ -8,8 +8,7 @@
  */
 import { useAuth } from "@clerk/nextjs";
 import type { ApiRuntime, WorkspaceScope } from "@narriflow/api-client";
-import { assetLibraryMutations, assetLibraryQueries, invalidateAssetLibrary } from "@narriflow/api-client/asset-library";
-import { brandQueries } from "@narriflow/api-client/brand";
+import { assetLibraryMutations } from "@narriflow/api-client/asset-library";
 import { toaster } from "@narriflow/ui/components/toaster";
 import { planUpgradeHighlight, type PricingTier } from "@narriflow/validators";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -18,7 +17,6 @@ import { useApiRuntime, useWorkspaceScope } from "@/app/_components/api-provider
 import { createCancelUpload } from "./cancel-upload";
 import {
   type AddFilesOptions,
-  type LibraryFontRow,
   type ReadyListener,
   type UploadApi,
   UploadEngine,
@@ -32,7 +30,6 @@ export interface AssetUploadContextValue {
   addFiles(files: Iterable<File>, options: AddFilesOptions): string[];
   cancel(id: string): void;
   retry(id: string): void;
-  checkAgain(id: string): void;
   dismiss(id: string): void;
   /**
    * Runs `listener` for each file of the current Workspace that becomes ready or turns out to be in the library
@@ -52,7 +49,6 @@ export const AssetUploadContext = createContext<AssetUploadContextValue>({
   addFiles: () => [],
   cancel: noop,
   retry: noop,
-  checkAgain: noop,
   dismiss: noop,
   onReady: () => noop,
   openUpgrade: noop,
@@ -120,7 +116,6 @@ export function AssetUploadProvider({ children }: { children: ReactNode }) {
       addFiles,
       cancel: (id) => engine.cancel(id),
       retry: (id) => engine.retry(id),
-      checkAgain: (id) => engine.checkAgain(id),
       dismiss: (id) => engine.dismiss(id),
       onReady,
       openUpgrade: (tier) => openUpgradeFor(latest.current.upgrade.openUpgrade, tier),
@@ -135,21 +130,8 @@ function createEngine(runtime: ApiRuntime, latest: { readonly current: Latest })
   const { queryClient, transport } = runtime;
   const mutationsFor = (bound: WorkspaceScope) => assetLibraryMutations({ transport, scope: bound, queryClient });
   const apiFor = (bound: WorkspaceScope): UploadApi => {
-    const api = { transport, scope: bound };
     const mutations = mutationsFor(bound);
-    return {
-      offer: mutations.offerUpload,
-      complete: mutations.completeUpload,
-      job: (jobId) => queryClient.fetchQuery(brandQueries(api).validationJob(jobId)),
-      media: (ref) => queryClient.fetchQuery(assetLibraryQueries(api).mediaItem(ref)),
-      font: async (id) => {
-        const { fonts } = await queryClient.fetchQuery({ ...brandQueries(api).fonts(), staleTime: 0 });
-        const font = (fonts as LibraryFontRow[]).find((entry) => entry.id === id);
-        if (!font) throw new Error("The new font is not in the font list");
-        return font;
-      },
-      invalidate: (options) => invalidateAssetLibrary(queryClient, bound, options),
-    };
+    return { offer: mutations.offerUpload, complete: mutations.completeUpload };
   };
 
   return new UploadEngine({

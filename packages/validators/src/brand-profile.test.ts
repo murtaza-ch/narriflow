@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { DEFAULT_CAPTION_PRESET } from "./caption-preset";
 import { brandTemplateSnapshotSchema } from "./brand-template";
 import {
-  brandFontFinalizeSchema,
   brandLogoSchema,
   brandProfileSnapshotSchema,
   brandVisualIdentitySchema,
@@ -11,11 +10,8 @@ import {
   brandProfileMembershipSchema,
   brandProfileProjectApplicationSchema,
   brandProfileUpdateSchema,
-  visualAssetFinalizeSchema,
 } from "./brand-profile";
 import { DEFAULT_LAYOUT_PREFERENCES } from "./scene-layout";
-
-const fingerprint = "a".repeat(64);
 
 describe("Brand Profile contracts", () => {
   test("normalizes identity and voice guidance at creation", () => {
@@ -43,35 +39,6 @@ describe("Brand Profile contracts", () => {
   test("a profile update that omits the approval rule leaves it unset", () => {
     expect(brandProfileUpdateSchema.parse({ revision: 4, name: "New name" })).not.toHaveProperty("approvalRule");
     expect(brandProfileUpdateSchema.parse({ revision: 4, approvalRule: "approval_required" }).approvalRule).toBe("approval_required");
-  });
-
-  test("a visual validation request carries a supported type and the fingerprint", () => {
-    expect(() => visualAssetFinalizeSchema.parse({ key: "k", contentType: "image/svg+xml", sizeBytes: 2048, fingerprint, title: "Logo" })).toThrow();
-    expect(visualAssetFinalizeSchema.parse({
-      key: "workspaces/4d119c8d-acde-4d95-82a4-0e61210e61db/visual-assets/logo.webp",
-      contentType: "image/webp",
-      sizeBytes: 2048,
-      fingerprint,
-      title: "Primary logo",
-    }).fingerprint).toBe(fingerprint);
-  });
-
-  test("provenance is server-owned: a finalize defaults to uploaded, accepts the uploaded literal and refuses generated", () => {
-    const body = { key: "workspaces/w/visual-assets/a.png", contentType: "image/png", sizeBytes: 2048, fingerprint, title: "Hero" };
-    expect(visualAssetFinalizeSchema.parse(body).provenance).toBe("uploaded");
-    expect(visualAssetFinalizeSchema.parse({ ...body, provenance: "uploaded" }).provenance).toBe("uploaded");
-    expect(visualAssetFinalizeSchema.safeParse({ ...body, provenance: "generated" }).success).toBe(false);
-    expect(visualAssetFinalizeSchema.safeParse({ ...body, provenance: "extracted_frame" }).success).toBe(false);
-  });
-
-  test("supports bounded font formats and carries no licence field", () => {
-    expect(() => brandFontFinalizeSchema.parse({ key: "k", contentType: "font/ttf", sizeBytes: 1024, fingerprint, licenseConfirmed: true })).toThrow();
-    expect(brandFontFinalizeSchema.parse({
-      key: "workspaces/4d119c8d-acde-4d95-82a4-0e61210e61db/brand-fonts/display.woff2",
-      contentType: "font/woff2",
-      sizeBytes: 1024,
-      fingerprint,
-    }).contentType).toBe("font/woff2");
   });
 
   test("the identity owns one logo with the template's old bounds, and no asset-id keys", () => {

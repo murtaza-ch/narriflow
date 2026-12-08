@@ -268,7 +268,6 @@ function uploadContext(): AssetUploadContextValue {
     },
     cancel: () => undefined,
     retry: () => undefined,
-    checkAgain: () => undefined,
     dismiss: () => undefined,
     onReady: (listener, isCurrent) => {
       const entry = { listener, isCurrent };
@@ -506,7 +505,7 @@ describe("uploading", () => {
   });
 
   test("files in flight show as tiles", async () => {
-    const uploading = { id: "u1", name: "big.mov", sizeBytes: 10, kind: "video", section: "media", scope: workspaceScope, phase: "uploading", progress: 0.4, message: null, canCancel: true, canRetry: false, canCheckAgain: false, asset: null } as unknown as UploadItem;
+    const uploading = { id: "u1", name: "big.mov", sizeBytes: 10, kind: "video", section: "media", scope: workspaceScope, phase: "uploading", progress: 0.4, message: null, canCancel: true, canRetry: false, asset: null } as unknown as UploadItem;
     const font = { ...uploading, id: "u2", name: "Font.ttf", kind: "font", section: "font" } as unknown as UploadItem;
     await mountPanel([uploading, font]);
     expect(text()).toContain("big.mov");
@@ -735,7 +734,7 @@ describe("graphic image slot", () => {
   test("while uploading the slot says so; cancelled from the tray, it stops waiting", async () => {
     await mount(slot());
     await pick("face.png", "image/png");
-    engine.uploads = [{ id: "task-1", name: "face.png", sizeBytes: 1, kind: "image", section: "image", scope: workspaceScope, phase: "uploading", progress: 0.5, message: null, canCancel: true, canRetry: false, canCheckAgain: false, asset: null } as unknown as UploadItem];
+    engine.uploads = [{ id: "task-1", name: "face.png", sizeBytes: 1, kind: "image", section: "image", scope: workspaceScope, phase: "uploading", progress: 0.5, message: null, canCancel: true, canRetry: false, asset: null } as unknown as UploadItem];
     await render();
     expect(text()).toContain("Uploading… 50% face.png");
     engine.uploads = [];
@@ -750,7 +749,7 @@ describe("graphic image slot", () => {
     const onB = mock((_image: unknown) => {});
     await mount(slot());
     await pick("face.png", "image/png");
-    engine.uploads = [{ id: "task-1", name: "face.png", sizeBytes: 1, kind: "image", section: "image", scope: workspaceScope, phase: "uploading", progress: 0.5, message: null, canCancel: true, canRetry: false, canCheckAgain: false, asset: null } as unknown as UploadItem];
+    engine.uploads = [{ id: "task-1", name: "face.png", sizeBytes: 1, kind: "image", section: "image", scope: workspaceScope, phase: "uploading", progress: 0.5, message: null, canCancel: true, canRetry: false, asset: null } as unknown as UploadItem];
     await render(slot("graphic-b:photo", onB));
     expect(text()).not.toContain("face.png");
     await finishUpload("task-1", mediaRow(7, "image"));

@@ -6,7 +6,7 @@ import { decodeRenderExecutionInput, encodeRenderExecutionInput } from "./render
 import { prepareRenderArtifact, renderArtifactBindingHash } from "./render-artifact";
 import type { ClipPreparationService, ReadyClipPreparation } from "./clip-preparation";
 import { RenderGroupLifecycle } from "./render-group-lifecycle";
-import type { NativeValidationPreparation } from "./native-validation";
+import type { NativeValidationPreparation } from "./native-validation-execution";
 import { createExecutorControl, ExecutorControlError, type ExecutorArtifactHead } from "./executor-control";
 import type { ExecutorArtifactCommit } from "./executor-domain-control";
 import { createExecutionTransfer } from "./execution-transfer";

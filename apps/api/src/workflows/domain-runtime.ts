@@ -4,7 +4,6 @@ import { deliverExecutionDispatches, getExecutionDispatch } from "@narriflow/ser
 import { getPrismaClient } from "@narriflow/db/client";
 import { readExecutionDispatch, type ExecutionDispatchRecord } from "@narriflow/services/execution-dispatch";
 import type { ExecutorExpiryResult } from "@narriflow/services/executor-domain-control";
-import { getNativeValidationService } from "@narriflow/services/native-validation-runtime";
 import { getThumbnailFrameExecution } from "@narriflow/services/thumbnail-frame-preparation-runtime";
 import { getOutboundProbeService } from "@narriflow/services/outbound-probe-runtime";
 import { getOutboundDeliveryService } from "@narriflow/services/outbound-delivery-runtime";
@@ -45,7 +44,6 @@ import { isMaintenanceRuntimeSubject } from "./maintenance-subjects";
 import { isAcquisitionCheck } from "@narriflow/services/modal-dispatch";
 
 async function nativeDomain(reference: ExecutionDispatchReference, bindings: ApiWorkerBindings) {
-  if (reference.subject.kind === "native_validation") return getNativeValidationService();
   if (reference.subject.kind === "thumbnail_frame") return getThumbnailFrameExecution();
   if (reference.subject.kind === "outbound_probe") return getOutboundProbeService();
   if (reference.subject.kind === "outbound_delivery") return getOutboundDeliveryService();
@@ -317,7 +315,7 @@ export function workflowDomainRegistry(bindings: ApiWorkerBindings): WorkflowHan
   const progress = workflowDispatchRedelivery(bindings);
   return { maintenance: { maintenance, export_bundle: bundleExpiry }, project_progress: { maintenance: progress, workflow_event: progress },
     import_pipeline: { ingest_job: native }, render_run: { workflow_run: render },
-    operation_driver: { native_validation: native, thumbnail_frame: native, outbound_probe: native, outbound_delivery: native, generated_media: native, clip_preparation: native, render_group: native, ingest_job: native,
+    operation_driver: { thumbnail_frame: native, outbound_probe: native, outbound_delivery: native, generated_media: native, clip_preparation: native, render_group: native, ingest_job: native,
       workflow_run: workflow, clip_selection_window: selectionWindow, workspace_billing: billing, library_index: library, generation_finishing: finishing, notification: emailNotification, media_cleanup: cleanup, social_publication: publication, completion_callback: notification, webhook_subscription: notification,
       upload_session: maintenancePage, autopilot_rule: autopilot, zoom_notification: zoomNotification,
       workspace_event: notificationEvents, maintenance: notificationEvents } };

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import shutil
 import time
 import unittest
 from uuid import uuid4
@@ -15,7 +16,7 @@ class RestoreFaultTests(unittest.TestCase):
     def fixture(self, *, release=None, final='superseded', hold=30):
         run_id, dispatch, token, owner, artifact = [str(uuid4()) for _ in range(5)]
         nonce = 'a' * 64
-        fence = {'reference': {'kind': 'modal_execution', 'subject': {'kind': 'native_validation', 'id': str(uuid4())},
+        fence = {'reference': {'kind': 'modal_execution', 'subject': {'kind': 'thumbnail_frame', 'id': str(uuid4())},
             'dispatchId': dispatch, 'deploymentEpoch': 2, 'generation': 1, 'inputHash': 'b' * 64}, 'attemptToken': token, 'owner': owner}
         command = {'action': 'commit-artifact', 'fence': fence, 'artifact': {'artifactId': artifact, 'role': 'probe',
             'bindingHash': 'c' * 64, 'contentType': 'application/json', 'byteLength': 150, 'etag': '"measured"', 'sha256': 'd' * 64}}
@@ -111,24 +112,25 @@ class RestoreFaultTests(unittest.TestCase):
 
 
 class ActualRestoreFaultProducerTests(unittest.IsolatedAsyncioTestCase):
-    async def test_real_png_validation_uploads_measured_outputs_then_holds_only_the_final_probe(self):
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('bun'), 'native tools required')
+    async def test_real_frame_extraction_uploads_measured_outputs_then_holds_only_the_final_probe(self):
         import hashlib
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
         import os
         from pathlib import Path
         import ssl
-        import struct
         import subprocess
         import tempfile
         import threading
-        import zlib
         from apps.media.python.gates.restore_fault import run_restore_fault
         from narriflow_media.multipart import TransferResponse
-        def chunk(kind, data):
-            return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
-        payload = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 2, 2, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress((b'\0' + b'\xff\0\0' * 2) * 2)) + chunk(b'IEND', b'')
+        with tempfile.TemporaryDirectory() as made:
+            source = Path(made) / 'source.mp4'
+            subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin', '-f', 'lavfi', '-i', 'color=c=red:s=32x24:r=24:d=1',
+                '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-y', str(source)], check=True, timeout=30)
+            payload = source.read_bytes()
         digest, run_id, nonce = hashlib.sha256(payload).hexdigest(), str(uuid4()), 'a' * 64
-        roles = [('validated_asset', 'image/png'), ('probe', 'application/json')]
+        roles = [('thumbnail', 'image/jpeg'), ('probe', 'application/json')]
         outputs = [{'artifactId': str(uuid4()), 'role': role, 'contentType': mime, 'contentTypes': [mime], 'maxBytes': 65536, 'bindingHash': 'a' * 64} for role, mime in roles]
         uploaded, calls, ready, state = {}, [], [], {'started': False}
         instant = lambda value: datetime.fromtimestamp(value, timezone.utc).isoformat().replace('+00:00', 'Z')
@@ -147,7 +149,7 @@ class ActualRestoreFaultProducerTests(unittest.IsolatedAsyncioTestCase):
                 command, now = json.loads(body), time.time(); calls.append(command); action = command['action']
                 if action == 'acquire': result = {'disposition': 'acquired', 'fence': {name: command[name] for name in ['reference', 'attemptToken', 'owner']}, 'serverTime': instant(now), 'leaseExpiresAt': instant(now + 120), 'operationDeadlineAt': instant(now + 600)}
                 elif action == 'work-package': result = {'disposition': 'work_package', 'functionName': 'asset_validation', 'inputHash': 'a' * 64,
-                    'input': {'kind': 'inline', 'command': {'kind': 'visual', 'expected': {'contentType': 'image/png', 'byteLength': len(payload), 'sha256': digest}}},
+                    'input': {'kind': 'inline', 'command': {'kind': 'thumbnail', 'expected': {'contentType': 'video/mp4', 'byteLength': len(payload), 'sha256': digest}, 'sourceTimeMs': 500}},
                     'sources': [{'name': 'asset_source', 'storageKey': 'frozen/png', 'etag': '"png"', 'byteLength': len(payload), 'sha256': digest, 'url': f'https://127.0.0.1:{server.server_port}/png', 'headers': {'If-Match': '"png"'}, 'expiresAt': instant(now + 90)}], 'outputs': outputs}
                 elif action == 'process-start': state['started'] = True; result = {'disposition': 'started'}
                 elif action == 'upload-initialize': result = {'disposition': 'upload_ready', 'artifactId': command['artifactId'], 'uploadId': 'private', 'byteLength': command['byteLength'], 'partSizeBytes': 16777216, 'partCount': 1}
@@ -167,7 +169,7 @@ class ActualRestoreFaultProducerTests(unittest.IsolatedAsyncioTestCase):
             client = RestoreCommitFaultClient(gate=RestoreFaultGate(run_id, nonce, 2, 4, url), notify=notify,
                 release_read=lambda *_: json.dumps({'version': 1, 'runId': run_id, 'nonce': nonce, 'sourceEpoch': 2, 'targetEpoch': 4, 'release': True}).encode(),
                 origin='https://api.example', key_id='test', key=b'k' * 32, transport=transport, max_attempts=1)
-            invocation = {'reference': {'dispatchId': str(uuid4()), 'deploymentEpoch': 2, 'kind': 'modal_execution', 'subject': {'kind': 'native_validation', 'id': str(uuid4())}, 'generation': 1, 'inputHash': 'a' * 64}, 'attemptToken': str(uuid4())}
+            invocation = {'reference': {'dispatchId': str(uuid4()), 'deploymentEpoch': 2, 'kind': 'modal_execution', 'subject': {'kind': 'thumbnail_frame', 'id': str(uuid4())}, 'generation': 1, 'inputHash': 'a' * 64}, 'attemptToken': str(uuid4())}
             previous = os.environ.get('CURL_CA_BUNDLE'); os.environ['CURL_CA_BUNDLE'] = str(cert)
             try: report = await run_restore_fault(client, invocation, transfer_transport=Storage())
             finally:
@@ -177,8 +179,8 @@ class ActualRestoreFaultProducerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report['refusal'], 'superseded'); self.assertEqual(len(ready), 1)
         self.assertTrue(state['source_after_start']); self.assertEqual(state['source_if_match'], '"png"')
         self.assertEqual([call['action'] for call in calls].count('process-start'), 1)
-        self.assertEqual(uploaded[outputs[0]['artifactId']], payload)
-        evidence = json.loads(uploaded[outputs[1]['artifactId']]); self.assertEqual(evidence, {'kind': 'visual', 'sha256': digest, 'byteLength': len(payload), 'contentType': 'image/png', 'mediaKind': 'image', 'width': 2, 'height': 2, 'durationSec': None})
+        frame = uploaded[outputs[0]['artifactId']]; self.assertEqual(frame[:2], b'\xff\xd8')
+        evidence = json.loads(uploaded[outputs[1]['artifactId']]); self.assertEqual(evidence, {'kind': 'thumbnail', 'sha256': hashlib.sha256(frame).hexdigest(), 'byteLength': len(frame), 'contentType': 'image/jpeg', 'mediaKind': 'image', 'width': 32, 'height': 24, 'durationSec': None})
         self.assertEqual(calls[-1]['action'], 'commit-artifact'); self.assertNotIn('renew', [call['action'] for call in calls])
 
 

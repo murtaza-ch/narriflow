@@ -1,5 +1,5 @@
 import type { ExecutionDeadline, ExecutionDispatchReference } from "@narriflow/validators/execution";
-import type { NativeValidationPreparation } from "@narriflow/services/native-validation";
+import type { NativeValidationPreparation } from "@narriflow/services/native-validation-execution";
 import type { ExecutorExpiryResult } from "@narriflow/services/executor-domain-control";
 import { ExecutionDispatchPendingError, type ExecutionDispatchDeliveryResult } from "@narriflow/services/execution-dispatch";
 import type { WorkflowCommandHandler } from "./protocol";

@@ -6,7 +6,7 @@ import { createNativeOperationDriver } from "./native-operation-driver";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 
 const now = Date.parse("2026-10-31T00:00:00Z");
-const reference: ExecutionDispatchReference = { dispatchId: crypto.randomUUID(), kind: "operation_driver", subject: { kind: "native_validation", id: crypto.randomUUID() }, deploymentEpoch: 1, generation: 1, inputHash: "a".repeat(64) };
+const reference: ExecutionDispatchReference = { dispatchId: crypto.randomUUID(), kind: "operation_driver", subject: { kind: "thumbnail_frame", id: crypto.randomUUID() }, deploymentEpoch: 1, generation: 1, inputHash: "a".repeat(64) };
 const deadline = { reference: { ...reference, dispatchId: crypto.randomUUID(), kind: "modal_execution" as const }, attemptToken: crypto.randomUUID(), kind: "operation" as const, observedDeadlineAt: new Date(now + 600_000).toISOString() };
 const deliveryId = crypto.randomUUID();
 

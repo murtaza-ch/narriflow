@@ -130,7 +130,6 @@ interface HarnessOptions {
   role?: WorkspaceActorContext["role"];
   tier?: string;
   rateLimit?: () => RateLimitCheck;
-  validationStatus?: BrandRouteDeps["validationStatus"];
 }
 
 function harness(options: HarnessOptions = {}) {
@@ -159,7 +158,7 @@ function harness(options: HarnessOptions = {}) {
   firstParty.use("*", requireJsonContentType());
   firstParty.use("*", installRequestPolicy(runtime));
   firstParty.use("*", requireAdmissionDeclaration());
-  firstParty.route("/", createBrandRoutes({ ...services, validationStatus: options.validationStatus } as unknown as BrandRouteDeps));
+  firstParty.route("/", createBrandRoutes(services as unknown as BrandRouteDeps));
   const app = new Hono<ApiEnv>();
   app.use("*", apiRequestId());
   app.onError(apiErrorHandler);
@@ -255,16 +254,6 @@ describe("the old upload paths are gone", () => {
     expect((await request(`/audio-assets/${AUDIO_ID}/favorite`, { method: "PUT" })).status).toBe(200);
     expect((await request(`/audio-assets/${AUDIO_ID}/favorite`, { method: "DELETE" })).status).toBe(200);
   });
-});
-
-test("validation status reads remain workspace scoped", async () => {
-  const validationStatus = mock(async () => ({ jobId: JOB_ID, kind: "font" as const, status: "pending" as const, result: null, errorCode: null, replayed: false }));
-  const { request } = harness({ validationStatus });
-  const read = await request(`/asset-validations/${JOB_ID}`);
-  expect(read.status).toBe(200); expect(read.headers.get("Cache-Control")).toBe("no-store");
-  expect(validationStatus).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: WORKSPACE_ID, actorUserId: "actor-user" }), JOB_ID);
-  expect((await request("/asset-validations/invalid")).status).toBe(400);
-  expect((await request(`/asset-validations/${JOB_ID}`, { headers: { "x-workspace-id": "foreign" } })).status).toBe(409);
 });
 
 describe("admission", () => {

@@ -13,7 +13,7 @@ type Tx = Prisma.TransactionClient;
 /** Which kind of reference holds a row, and so how long until it is asked again.
  * "project": a live Project (or a Clip in it) references the object, so only an
  * event releases it; those producers wake their own row and the long check is a
- * backstop. "other": a library row, validation or probe row, receipt or
+ * backstop. "other": a library row, probe row, receipt or
  * publication holds it; no producer wakes those rows, so they are asked daily. */
 export type HoldKind = "project" | "other";
 export const holdRevisitAt = (kind: HoldKind, now: Date) => new Date(now.getTime() + (kind === "project" ? PROJECT_HELD_REVISIT_MS : 86_400_000));
@@ -114,14 +114,6 @@ async function assignedReferenceHeld(tx: Tx, artifact: ExecutionArtifact, now: D
       const job = await tx.thumbnailFrameOperation.findUnique({ where: { id }, select: { projectId: true } });
       return byProject(Boolean(job && await projectHeld(tx, job.projectId)));
     }
-    // The job holds only its probe, while it exists and its Workspace is open. A binary or thumbnail is held by the
-    // library row that names it (`libraryRowHolds`) and by nothing else: an output no row names is released once its
-    // assignment obligation is due, whether the job failed, resolved to an existing file, or lost the publication.
-    case "native_validation": {
-      if (artifact.role !== "probe") return null;
-      const job = await tx.nativeValidationJob.findUnique({ where: { id }, select: { workspaceId: true } });
-      return byOther(Boolean(job && !await workspaceClosed(tx, job.workspaceId)));
-    }
     case "outbound_probe": {
       const probe = await tx.outboundProbe.findFirst({ where: { id, resultStorageKey: artifact.storageKey }, select: { workspaceId: true } });
       return byOther(Boolean(probe && !await workspaceClosed(tx, probe.workspaceId)));
@@ -159,7 +151,7 @@ async function retiredReferenceHeld(tx: Tx, intent: Readonly<MediaCleanupObligat
 /** Only known exact references are read. Outstanding grants and bounded native
  * HTTP drain first; the storage adapter then aborts exact-key MPUs before delete.
  * Project-backed committed evidence is retained through its Project lifetime.
- * Private validation/probe evidence remains held until its owning row is purged. */
+ * Private probe evidence remains held until its owning row is purged. */
 export const mediaCleanupObjectRetainUntil: MediaCleanupHold = async (tx, intent, now) => {
   const library = await libraryRowHolds(tx, intent.objectKey, now);
   if (library) return library === "held" ? holdRevisitAt("other", now) : library;

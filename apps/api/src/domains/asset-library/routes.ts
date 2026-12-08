@@ -4,7 +4,6 @@ import type { AssetUploadService } from "@narriflow/services/asset-upload.servic
 import type { BrandFontService } from "@narriflow/services/brand-font.service";
 import type { BrandActorScope } from "@narriflow/services/brand-ownership";
 import { isExpectedDomainFailure } from "@narriflow/services/expected-domain-failure";
-import type { UploadPosterInput } from "@narriflow/services/worker-asset-validation";
 import {
   type AssetLibraryMediaKind,
   type AssetLibraryMediaRow,
@@ -19,25 +18,15 @@ import {
 import type { Context, MiddlewareHandler } from "hono";
 import { createRouteApp, getActor } from "../../http/admission";
 import type { ApiEnv } from "../../http/env";
-import { failureResponse, markEnvelope, requestIdOf } from "../../http/errors";
-import { validate, validationFailureHook } from "../../http/route";
+import { validate } from "../../http/route";
 import { uuidParams } from "../platform/params";
 import { assetLibraryAdmission as access } from "./admission";
-
-export interface AssetUploadCompleteOptions {
-  readonly poster?: UploadPosterInput | null;
-  readonly bindings?: { readonly bucket?: unknown; readonly images?: unknown };
-}
 
 /** Services the Asset Library routes call. `runtime.ts` supplies the production instances. */
 export interface AssetLibraryRouteDeps {
   uploads: {
     offer: AssetUploadService["offer"];
-    complete: (
-      scope: BrandActorScope,
-      uploadId: string,
-      options?: AssetUploadCompleteOptions,
-    ) => ReturnType<AssetUploadService["complete"]>;
+    complete: AssetUploadService["complete"];
     cancel: AssetUploadService["cancel"];
   };
   library: Pick<AssetLibraryService, "summary" | "listMedia" | "getMedia" | "mediaAccess" | "fontAccess">;
@@ -54,6 +43,11 @@ export type AssetUploadOfferAnswer =
   | { status: "duplicate"; kind: "font"; asset: AssetLibraryFontRow }
   | { status: "duplicate"; kind: AssetLibraryMediaKind; asset: AssetLibraryMediaRow };
 
+/** A finished upload: the library row it published, as the library list shows it. */
+export type AssetUploadCompleteAnswer =
+  | { kind: "font"; asset: AssetLibraryFontRow }
+  | { kind: AssetLibraryMediaKind; asset: AssetLibraryMediaRow };
+
 /** The service-facing slice of the admitted actor; the rest of the App User never reaches a service. */
 function libraryScope(c: Context<ApiEnv>): BrandActorScope {
   const actor = getActor(c);
@@ -68,20 +62,20 @@ function libraryScope(c: Context<ApiEnv>): BrandActorScope {
   };
 }
 
-/** The live row a duplicate offer names, or null when it was deleted after the offer found it. */
-async function duplicateRow(
+/** The live row of a file, or null when it was deleted after it was found. */
+async function libraryRow(
   deps: AssetLibraryRouteDeps,
   scope: BrandActorScope,
   kind: "font" | AssetLibraryMediaKind,
   assetId: string,
-): Promise<AssetUploadOfferAnswer | null> {
+): Promise<AssetUploadCompleteAnswer | null> {
   if (kind === "font") {
     const font = (await deps.fonts.list(scope)).find((row) => row.id === assetId);
-    return font ? { status: "duplicate", kind, asset: font } : null;
+    return font ? { kind, asset: font } : null;
   }
   try {
     const asset = await deps.library.getMedia(scope, { id: assetId, kind: kind === "audio" ? "audio" : "visual" });
-    return { status: "duplicate", kind, asset };
+    return { kind, asset };
   } catch (error) {
     if (isExpectedDomainFailure(error) && error.code === "asset_library_asset_not_found") return null;
     throw error;
@@ -100,8 +94,8 @@ async function answerOffer(
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const offer = await deps.uploads.offer(scope, body);
     if (offer.status === "upload") return { ...offer, expiresAt: offer.expiresAt.toISOString() };
-    const answer = await duplicateRow(deps, scope, offer.kind, offer.assetId);
-    if (answer) return answer;
+    const answer = await libraryRow(deps, scope, offer.kind, offer.assetId);
+    if (answer) return { status: "duplicate", ...answer } as AssetUploadOfferAnswer;
   }
   throw new AssetLibraryReadError("asset_library_asset_not_found");
 }
@@ -113,59 +107,6 @@ async function answerOffer(
 /** Storage errors can name object keys and upload filenames: an unexpected failure of these routes logs no exception text. */
 const quiet: MiddlewareHandler<ApiEnv> = async (c, next) => {
   c.set("quietFailureText", true);
-  await next();
-};
-
-const MAX_POSTER_DECODED_BYTES = 512 * 1024;
-const parsedPoster = new WeakMap<Request, UploadPosterInput | null>();
-
-/** Parses and validates the optional `{ poster }` JSON body on `POST /asset-library/uploads/:id/complete`. */
-const parseOptionalCompletePoster: MiddlewareHandler<ApiEnv> = async (c, next) => {
-  let poster: UploadPosterInput | null = null;
-  if (c.req.raw.body !== null) {
-    const text = await c.req.text();
-    if (text.trim().length > 0) {
-      let raw: unknown;
-      try {
-        raw = JSON.parse(text);
-      } catch {
-        return markEnvelope(
-          c,
-          failureResponse({
-            code: "invalid_input",
-            category: "validation",
-            status: 400,
-            message: "Check the highlighted fields and try again.",
-            requestId: requestIdOf(c),
-          }),
-        );
-      }
-      const parsed = assetUploadCompleteSchema.safeParse(raw);
-      if (!parsed.success) {
-        return validationFailureHook({ success: false, error: parsed.error }, c)!;
-      }
-      if (parsed.data.poster) {
-        const bytes = Buffer.from(parsed.data.poster.data, "base64");
-        if (bytes.byteLength < 1 || bytes.byteLength > MAX_POSTER_DECODED_BYTES) {
-          return markEnvelope(
-            c,
-            failureResponse({
-              code: "invalid_input",
-              category: "validation",
-              status: 400,
-              message: "Check the highlighted fields and try again.",
-              requestId: requestIdOf(c),
-            }),
-          );
-        }
-        poster = {
-          contentType: parsed.data.poster.contentType,
-          bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-        };
-      }
-    }
-  }
-  parsedPoster.set(c.req.raw, poster);
   await next();
 };
 
@@ -208,20 +149,13 @@ export function createAssetLibraryRoutes(deps: AssetLibraryRouteDeps) {
       .post("/asset-library/uploads", quiet, validate("json", assetUploadOfferSchema), async (c) =>
         c.json(await answerOffer(deps, libraryScope(c), c.req.valid("json")), 200),
       )
-      // Validates synchronously in the Worker when supported (`status: "ready"` or `"failed"`),
-      // or falls back to an async job (`status: "pending"`, polled at `GET /asset-validations/:id`).
-      .post("/asset-library/uploads/:id/complete", quiet, uuidParams("id"), parseOptionalCompletePoster, async (c) => {
-        const poster = parsedPoster.get(c.req.raw) ?? null;
-        const bucket = c.env?.MEDIA_BUCKET;
-        const images = c.env?.IMAGES;
-        const options: AssetUploadCompleteOptions | undefined =
-          poster || bucket || images
-            ? { ...(poster ? { poster } : {}), ...(bucket || images ? { bindings: { bucket, images } } : {}) }
-            : undefined;
-        const result = options
-          ? await deps.uploads.complete(libraryScope(c), c.req.valid("param").id, options)
-          : await deps.uploads.complete(libraryScope(c), c.req.valid("param").id);
-        return c.json(result, 202);
+      // Checks the stored object and publishes it, then answers with the row the library list shows.
+      .post("/asset-library/uploads/:id/complete", quiet, uuidParams("id"), validate("json", assetUploadCompleteSchema), async (c) => {
+        const scope = libraryScope(c);
+        const published = await deps.uploads.complete(scope, c.req.valid("param").id, c.req.valid("json"));
+        const answer = await libraryRow(deps, scope, published.kind, published.assetId);
+        if (!answer) throw new AssetLibraryReadError("asset_library_asset_not_found");
+        return c.json(answer, 200);
       })
       // 204 always (plan section 4): the service treats a malformed or unknown id as nothing to cancel.
       .delete("/asset-library/uploads/:id", quiet, async (c) => {

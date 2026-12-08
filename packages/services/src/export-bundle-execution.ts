@@ -10,7 +10,7 @@ import { admitMediaCleanupObligations } from "./media-cleanup-admission";
 import { lockPlannedExecutionObject } from "./execution-object-cleanup";
 import { encodeExportBundleInput,decodeExportBundleInput,exportBundleInputBinding } from "./export-bundle-input";
 import type { PrivateJsonObject,PrivateJsonStorage } from "./private-json-storage";
-import type { NativeValidationPreparation } from "./native-validation";
+import type { NativeValidationPreparation } from "./native-validation-execution";
 import { ExecutorControlError,createExecutorControl,type ExecutorArtifactHead } from "./executor-control";
 import { appendWorkflowEvent } from "./workflow-event-append";
 import { flushWorkspaceEvents } from "./workspace-event";

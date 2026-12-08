@@ -5,7 +5,6 @@ import { getPrismaClient } from "@narriflow/db/client";
 import { readServiceEnvironment } from "@narriflow/services/runtime-environment";
 import { createExecutionStorage } from "@narriflow/services/execution-storage";
 import { createNativeValidationExecution } from "@narriflow/services/native-validation-execution";
-import { getNativeValidationService } from "@narriflow/services/native-validation-runtime";
 import { getThumbnailFrameExecution } from "@narriflow/services/thumbnail-frame-preparation-runtime";
 import { getOutboundProbeService } from "@narriflow/services/outbound-probe-runtime";
 import { createOutboundProbeExecution } from "@narriflow/services/outbound-probe-execution";
@@ -46,7 +45,7 @@ export function createExecutionDependencies(environment: Readonly<Record<string,
  * command step's fresh database scope. No clients survive this invocation. */
 export async function createWorkerExecutor(reference: ExecutionDispatchReference, bindings?: ApiWorkerBindings) {
   if (!bindings?.MEDIA_BUCKET) throw new ExecutorControlError("storage_unavailable");
-  if (!["native_validation", "thumbnail_frame", "outbound_probe", "outbound_delivery", "generated_media", "clip_preparation", "render_group", "social_publication", "ingest_job", "workflow_run"].includes(reference.subject.kind)) throw new ExecutorControlError("scheduler_unavailable");
+  if (!["thumbnail_frame", "outbound_probe", "outbound_delivery", "generated_media", "clip_preparation", "render_group", "social_publication", "ingest_job", "workflow_run"].includes(reference.subject.kind)) throw new ExecutorControlError("scheduler_unavailable");
   const database = getPrismaClient();
   if (!database) throw new ExecutorControlError("epoch_unavailable");
   const environment = readServiceEnvironment();
@@ -68,9 +67,7 @@ export async function createWorkerExecutor(reference: ExecutionDispatchReference
   if (reference.subject.kind === "outbound_delivery") return createOutboundDeliveryExecution({ ...common, domain: getOutboundDeliveryService() });
   if (reference.subject.kind === "generated_media") return createGeneratedMediaExecution({ ...common, domain: getGeneratedMediaExecution() });
   if (reference.subject.kind === "outbound_probe") return createOutboundProbeExecution({ ...common, domain: getOutboundProbeService() });
-  const domain = reference.subject.kind === "thumbnail_frame" ? { subjectKind: "thumbnail_frame" as const, domain: getThumbnailFrameExecution() }
-    : { subjectKind: "native_validation" as const, domain: getNativeValidationService() };
-  return createNativeValidationExecution({ ...domain, ...common });
+  return createNativeValidationExecution({ ...common, domain: getThumbnailFrameExecution() });
 }
 
 export function getWorkerRenderGroupService(bucket: R2Bucket) {

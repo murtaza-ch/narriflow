@@ -46,7 +46,6 @@ function item(overrides: Partial<UploadItem> & Pick<UploadItem, "id" | "phase">)
     message: null,
     canCancel: overrides.phase === "preparing" || overrides.phase === "uploading",
     canRetry: false,
-    canCheckAgain: overrides.phase === "stalled",
     asset: null,
     ...overrides,
   };
@@ -65,7 +64,6 @@ async function mount() {
     addFiles: () => [],
     cancel: (id) => actions.push(`cancel:${id}`),
     retry: (id) => actions.push(`retry:${id}`),
-    checkAgain: (id) => actions.push(`check:${id}`),
     dismiss: (id) => actions.push(`dismiss:${id}`),
     onReady: () => () => {},
     openUpgrade: (tier) => actions.push(`upgrade:${tier}`),
@@ -117,7 +115,7 @@ describe("UploadTray", () => {
     await tray.render([
       item({ id: "a", phase: "preparing" }),
       item({ id: "b", phase: "uploading", progress: 0.42 }),
-      item({ id: "c", phase: "checking" }),
+      item({ id: "c", phase: "uploading", progress: 1, canCancel: false }),
     ]);
     const status = tray.container.querySelector('[role="status"]');
     expect(status?.textContent).toBe("Uploading 3 files");
@@ -130,7 +128,7 @@ describe("UploadTray", () => {
     expect(tray.container.querySelector("button[aria-expanded]")?.getAttribute("aria-expanded")).toBe("true");
     expect(tray.text()).toContain("Preparing…");
     expect(tray.text()).toContain("Uploading… 42%");
-    expect(tray.text()).toContain("Checking…");
+    expect(tray.text()).toContain("Uploading… 100%");
     expect(tray.button("Cancel a.png")).toBeDefined();
     expect(tray.button("Cancel b.png")).toBeDefined();
     expect(tray.button("Cancel c.png")).toBeUndefined();
@@ -139,7 +137,7 @@ describe("UploadTray", () => {
     await tray.unmount();
   });
 
-  test("failed, stalled and duplicate rows offer what can be done next", async () => {
+  test("failed and duplicate rows offer what can be done next", async () => {
     const tray = await mount();
     await tray.render([
       item({
@@ -153,20 +151,17 @@ describe("UploadTray", () => {
         canRetry: true,
         message: { title: "Upload interrupted", description: "Check your connection and try again." },
       }),
-      item({ id: "slow", phase: "stalled" }),
       item({ id: "dup", phase: "duplicate" }),
     ]);
     expect(tray.container.querySelector('[role="status"]')?.textContent).toBe("2 uploads failed");
     await tray.toggle();
     expect(tray.text()).toContain("Your library is full");
     expect(tray.text()).toContain("Delete files or upgrade.");
-    expect(tray.text()).toContain("Still checking…");
     expect(tray.text()).toContain("Already in your library");
     await tray.click("Upgrade");
     await tray.click("Try again");
-    await tray.click("Check again");
     await tray.click("Dismiss full.png");
-    expect(tray.actions).toEqual(["upgrade:business", "retry:net", "check:slow", "dismiss:full"]);
+    expect(tray.actions).toEqual(["upgrade:business", "retry:net", "dismiss:full"]);
     await tray.unmount();
   });
 

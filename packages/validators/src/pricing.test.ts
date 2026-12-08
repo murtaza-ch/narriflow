@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import {
-  ASSET_LIBRARY_CONVERTED_MAX_BYTES,
   ASSET_LIBRARY_FONT_MAX_BYTES,
   ASSET_LIBRARY_GIF_MAX_BYTES,
   ASSET_LIBRARY_MEDIA_MAX_BYTES,
@@ -122,7 +121,6 @@ describe("pricing tiers", () => {
     expect(ASSET_LIBRARY_FONT_MAX_BYTES).toBe(20 * MIB);
     expect(ASSET_LIBRARY_GIF_MAX_BYTES).toBe(50 * MIB);
     expect(ASSET_LIBRARY_SVG_MAX_BYTES).toBe(10 * MIB);
-    expect(ASSET_LIBRARY_CONVERTED_MAX_BYTES).toBe(32 * MIB);
   });
 
   test("the upload refusal names the Asset library as one thing", () => {

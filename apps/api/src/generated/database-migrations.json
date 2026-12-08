@@ -187,5 +187,6 @@
   "20261206040000_workspace_closure",
   "20261207010000_workspace_closure_completion",
   "20261207020000_asset_library",
-  "20261207100000_transitions_cutover"
+  "20261207100000_transitions_cutover",
+  "20261208010000_asset_upload_direct"
 ]

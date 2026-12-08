@@ -1,4 +1,4 @@
-import type { AssetUploadPoster } from "@narriflow/validators";
+import type { AssetUploadComplete } from "@narriflow/validators";
 import type { QueryClient } from "@tanstack/query-core";
 import { parseResponse, type InferRequestType } from "hono/client";
 import { invalidateScoped, type WorkspaceScope } from "../core";
@@ -27,10 +27,8 @@ export async function invalidateAssetLibrary(
 }
 
 /**
- * Asset Library commands. An offer and a cancel move the reservation, so the meter is read again; a `complete`
- * that answers an already ready job and a delete invalidate the library. A job that is still pending is polled at
- * `brandQueries(api).validationJob(jobId)`; when it is ready the caller runs `invalidateAssetLibrary`. Nothing here
- * retries on its own.
+ * Asset Library commands. An offer and a cancel move the reservation, so the meter is read again; a `complete` and a
+ * delete invalidate the library. Nothing here retries on its own.
  */
 export function assetLibraryMutations(api: AssetLibraryApi & { queryClient: QueryClient }) {
   const client = () => assetLibraryClientFor(api)["asset-library"];
@@ -45,19 +43,12 @@ export function assetLibraryMutations(api: AssetLibraryApi & { queryClient: Quer
       return answer;
     },
 
-    /** Starts validation once the PUT finished; idempotent. Answers the validation job. */
-    completeUpload: async (uploadId: string, options?: { poster?: AssetUploadPoster }) => {
-      const init = options?.poster
-        ? {
-            body: JSON.stringify({ poster: options.poster }),
-            headers: { "content-type": "application/json" },
-          }
-        : undefined;
-      const job = await parseResponse(
-        client().uploads[":id"].complete.$post({ param: { id: uploadId } }, init ? { init } : undefined),
-      );
-      if (job.status === "ready") await invalidateAssetLibrary(queryClient, scope, { fonts: job.kind === "font" });
-      return job;
+    /** Publishes the file once the PUT finished, with what the browser read from it; idempotent. Answers the
+     * library row, as the library list shows it. */
+    completeUpload: async (uploadId: string, body: AssetUploadComplete) => {
+      const published = await parseResponse(client().uploads[":id"].complete.$post({ param: { id: uploadId }, json: body }));
+      await invalidateAssetLibrary(queryClient, scope, { fonts: published.kind === "font" });
+      return published;
     },
 
     /** Gives an unfinished upload's reservation back. Succeeds whether or not the upload exists. */

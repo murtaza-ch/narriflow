@@ -27,7 +27,7 @@ class NativeEntrypointTests(unittest.IsolatedAsyncioTestCase):
     def fixture(self, *, duplicate=False, package_function="asset_validation"):
         state, calls = {"completed": False}, []
         invocation = {"reference": {"dispatchId": str(uuid4()), "deploymentEpoch": 1, "kind": "modal_execution",
-            "subject": {"kind": "native_validation", "id": str(uuid4())}, "generation": 1, "inputHash": "a"*64}, "attemptToken": str(uuid4())}
+            "subject": {"kind": "thumbnail_frame", "id": str(uuid4())}, "generation": 1, "inputHash": "a"*64}, "attemptToken": str(uuid4())}
         def transport(origin, target, body, headers, timeout):
             command, now = json.loads(body), time.time()
             calls.append(command)

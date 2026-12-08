@@ -10,8 +10,7 @@
     "scripts/execution-snapshot-files.ts",
     "scripts/executor-r2-transfer-gate.ts",
     "scripts/executor-r2-batched-acceptance.ts",
-    "scripts/gates/qualified-restore-candidate.ts",
-    "scripts/gates/qualified-restore-native-fixture.ts"
+    "scripts/gates/qualified-restore-candidate.ts"
   ],
   "exclude": [
     "src/**/*.test.ts"

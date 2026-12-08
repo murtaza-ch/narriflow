@@ -613,3 +613,19 @@ test("byte staging forwards write-once provider precondition", bindServiceTestEn
  try { await putObjectBytes({key:"notifications/test/body.json",bytes:new Uint8Array([1]),contentType:"application/json",ifNoneMatch:"*"});expect(writes).toBe(1); }
  finally {send.mockRestore();for(const key of ["R2_ACCOUNT_ID","R2_ACCESS_KEY_ID","R2_SECRET_ACCESS_KEY","R2_BUCKET"]){if(previous[key]===undefined)delete process.env[key];else process.env[key]=previous[key];}}
 }));
+
+test("a checksum PUT signs its type, length and SHA-256 and keeps the checksum out of the query", bindServiceTestEnvironment(async () => {
+  const previous = { ...process.env };
+  Object.assign(process.env, { R2_ACCOUNT_ID: "test-account", R2_ACCESS_KEY_ID: "test", R2_SECRET_ACCESS_KEY: "test", R2_BUCKET: "test-bucket" });
+  try {
+    const checksum = Buffer.alloc(32, 7).toString("base64");
+    const url = new URL(await presignSingleUploadUrl({ key: "users/u/visual-assets/a.png", contentType: "image/png", expiresIn: 600, contentLength: 1000, checksumSha256: checksum }));
+    const signed = url.searchParams.get("X-Amz-SignedHeaders")?.split(";") ?? [];
+    expect(signed).toEqual(expect.arrayContaining(["content-type", "content-length", "x-amz-checksum-sha256"]));
+    expect(url.searchParams.has("x-amz-checksum-sha256")).toBe(false);
+    const plain = new URL(await presignSingleUploadUrl({ key: "users/u/visual-assets/b.png", contentType: "image/png", expiresIn: 600 }));
+    expect(plain.searchParams.get("X-Amz-SignedHeaders")?.split(";")).not.toContain("x-amz-checksum-sha256");
+  } finally {
+    for (const key of ["R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET"]) { if (previous[key] === undefined) delete process.env[key]; else process.env[key] = previous[key]; }
+  }
+}));

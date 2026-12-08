@@ -30,7 +30,7 @@ import { renderArtifactBindingHash } from "./render-artifact";
 import { admitMediaCleanupObligations } from "./media-cleanup";
 import { clipPreparationObjectSchema, type ClipPreparationObject } from "@narriflow/validators/clip-preparation";
 import { lockPlannedExecutionObject } from "./execution-object-cleanup";
-import type { NativeValidationPreparation } from "./native-validation";
+import type { NativeValidationPreparation } from "./native-validation-execution";
 import { appendExecutionDispatch, appendStableExecutionDispatch, readExecutionDispatch } from "./execution-dispatch";
 import { admitRenderCapacityWithinTransaction, appendRenderCapacityWakesWithinTransaction } from "./render-capacity";
 import { lockWorkspaceUsage } from "./processing-usage";

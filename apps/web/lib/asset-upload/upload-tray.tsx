@@ -4,8 +4,7 @@
  * The upload tray (plan 5.3): bottom-right on every app page while an upload
  * is listed. Collapsed it is one line and one bar; expanded, one row per file
  * with what it is doing and what can be done about it. Finished files leave
- * 4 s after the last active one finishes; failed and stalled ones stay until
- * dismissed.
+ * 4 s after the last active one finishes; failed ones stay until dismissed.
  */
 import { Box, chakra, Flex, Stack, Text } from "@chakra-ui/react";
 import { Button, IconButton } from "@narriflow/ui/components/button";
@@ -17,7 +16,7 @@ import type { UploadItem, UploadPhase } from "./upload-engine";
 
 export const FINISHED_LINGER_MS = 4_000;
 
-const ACTIVE: ReadonlySet<UploadPhase> = new Set(["preparing", "uploading", "checking"]);
+const ACTIVE: ReadonlySet<UploadPhase> = new Set(["preparing", "uploading"]);
 const FINISHED: ReadonlySet<UploadPhase> = new Set(["ready", "duplicate"]);
 
 const files = (count: number) => `${count} file${count === 1 ? "" : "s"}`;
@@ -28,8 +27,6 @@ export function trayHeadline(uploads: readonly UploadItem[]): string {
   if (active > 0) return `Uploading ${files(active)}`;
   const failed = uploads.filter((item) => item.phase === "failed").length;
   if (failed > 0) return `${failed} upload${failed === 1 ? "" : "s"} failed`;
-  const stalled = uploads.filter((item) => item.phase === "stalled").length;
-  if (stalled > 0) return `Still checking ${files(stalled)}`;
   return "Uploads finished";
 }
 
@@ -40,10 +37,6 @@ export function uploadStateText(item: UploadItem): string {
       return "Preparing…";
     case "uploading":
       return `Uploading… ${Math.floor(item.progress * 100)}%`;
-    case "checking":
-      return "Checking…";
-    case "stalled":
-      return "Still checking…";
     case "ready":
       return "Added";
     case "duplicate":
@@ -53,12 +46,12 @@ export function uploadStateText(item: UploadItem): string {
   }
 }
 
-/** The active files' combined progress, 0 to 1: hashing is the first tenth, the bytes most of the rest. */
+/** The active files' combined progress, 0 to 1: preparing is the first tenth, the bytes the rest. */
 export function combinedProgress(uploads: readonly UploadItem[]): number {
   const active = uploads.filter((item) => ACTIVE.has(item.phase));
   if (active.length === 0) return 1;
   const share = (item: UploadItem) =>
-    item.phase === "preparing" ? 0.1 * item.progress : item.phase === "uploading" ? 0.1 + 0.85 * item.progress : 0.95;
+    item.phase === "preparing" ? 0.1 * item.progress : 0.1 + 0.9 * item.progress;
   return active.reduce((sum, item) => sum + share(item), 0) / active.length;
 }
 
@@ -68,7 +61,7 @@ function KindIcon({ kind }: { kind: UploadItem["kind"] }) {
 }
 
 function UploadRow({ item }: { item: UploadItem }) {
-  const { cancel, retry, checkAgain, dismiss, openUpgrade } = useAssetUploads();
+  const { cancel, retry, dismiss, openUpgrade } = useAssetUploads();
   const failed = item.phase === "failed";
   const upgradeTier = failed ? item.message?.upgradeTier : undefined;
   return (
@@ -109,17 +102,12 @@ function UploadRow({ item }: { item: UploadItem }) {
           <Progress value={Math.round(item.progress * 100)} label={`${item.name}: ${uploadStateText(item)}`} />
         </Box>
       ) : null}
-      {item.phase === "checking" ? (
-        <Box mt="2" ps="10.5">
-          <Progress value={null} label={`${item.name}: checking`} />
-        </Box>
-      ) : null}
       {failed && item.message?.description ? (
         <Text mt="1.5" ps="10.5" fontSize="12px" color="fg.muted" lineHeight="1.45">
           {item.message.description}
         </Text>
       ) : null}
-      {item.canRetry || item.canCheckAgain || upgradeTier ? (
+      {item.canRetry || upgradeTier ? (
         <Flex mt="2" ps="10.5" gap="2" wrap="wrap">
           {upgradeTier ? (
             <Button
@@ -136,11 +124,6 @@ function UploadRow({ item }: { item: UploadItem }) {
           {item.canRetry ? (
             <Button size="xs" variant="subtle" onClick={() => retry(item.id)}>
               Try again
-            </Button>
-          ) : null}
-          {item.canCheckAgain ? (
-            <Button size="xs" variant="subtle" onClick={() => checkAgain(item.id)}>
-              Check again
             </Button>
           ) : null}
         </Flex>

@@ -1,15 +1,8 @@
 import { z } from "zod";
 import { audioAssetKindSchema } from "./audio-asset";
-import {
-  ASSET_LIBRARY_CONVERTED_MAX_BYTES,
-  ASSET_LIBRARY_FONT_MAX_BYTES,
-  ASSET_LIBRARY_GIF_MAX_BYTES,
-  ASSET_LIBRARY_MEDIA_MAX_BYTES,
-  ASSET_LIBRARY_SVG_MAX_BYTES,
-  pricingTierSchema,
-} from "./pricing";
+import { ASSET_LIBRARY_FONT_MAX_BYTES, ASSET_LIBRARY_GIF_MAX_BYTES, ASSET_LIBRARY_MEDIA_MAX_BYTES, pricingTierSchema } from "./pricing";
 
-/** What an Asset Upload becomes once validated. */
+/** What an Asset Upload becomes once published. */
 export const assetUploadKindSchema = z.enum(["font", "image", "video", "audio"]);
 export type AssetUploadKind = z.infer<typeof assetUploadKindSchema>;
 
@@ -17,20 +10,20 @@ interface AssetUploadType {
   kind: AssetUploadKind;
   /** Largest accepted file. */
   maxBytes: number;
-  /** The stored bytes may differ from the upload (SVG, GIF): the quota holds the largest stored PNG. */
-  converted: boolean;
 }
 
-const media = (kind: AssetUploadKind): AssetUploadType => ({ kind, maxBytes: ASSET_LIBRARY_MEDIA_MAX_BYTES, converted: false });
+const media = (kind: AssetUploadKind): AssetUploadType => ({ kind, maxBytes: ASSET_LIBRARY_MEDIA_MAX_BYTES });
+const font: AssetUploadType = { kind: "font", maxBytes: ASSET_LIBRARY_FONT_MAX_BYTES };
 
-/** Every type the Asset Library knows, by canonical content type (plan D2, D3). Whether one is accepted
- * today is `ASSET_UPLOAD_ENABLED_TYPES`. */
+/**
+ * Every type an offer accepts, by canonical content type. The browser prepares a file before its offer: an SVG or a
+ * one-frame GIF is uploaded as the PNG it draws, so `image/gif` is always an animated GIF here.
+ */
 export const ASSET_UPLOAD_TYPES = {
   "image/png": media("image"),
   "image/jpeg": media("image"),
   "image/webp": media("image"),
-  "image/svg+xml": { kind: "image", maxBytes: ASSET_LIBRARY_SVG_MAX_BYTES, converted: true },
-  "image/gif": { kind: "image", maxBytes: ASSET_LIBRARY_GIF_MAX_BYTES, converted: true },
+  "image/gif": { kind: "image", maxBytes: ASSET_LIBRARY_GIF_MAX_BYTES },
   "video/mp4": media("video"),
   "video/quicktime": media("video"),
   "audio/mpeg": media("audio"),
@@ -38,32 +31,12 @@ export const ASSET_UPLOAD_TYPES = {
   "audio/x-wav": media("audio"),
   "audio/mp4": media("audio"),
   "audio/x-m4a": media("audio"),
-  "font/ttf": { kind: "font", maxBytes: ASSET_LIBRARY_FONT_MAX_BYTES, converted: false },
-  "font/otf": { kind: "font", maxBytes: ASSET_LIBRARY_FONT_MAX_BYTES, converted: false },
-  "font/woff2": { kind: "font", maxBytes: ASSET_LIBRARY_FONT_MAX_BYTES, converted: false },
-  "application/font-sfnt": { kind: "font", maxBytes: ASSET_LIBRARY_FONT_MAX_BYTES, converted: false },
+  "font/ttf": font,
+  "font/otf": font,
+  "font/woff2": font,
+  "application/font-sfnt": font,
 } as const satisfies Record<string, AssetUploadType>;
 export type AssetUploadContentType = keyof typeof ASSET_UPLOAD_TYPES;
-
-/** The types an offer accepts: everything the validation executor and publication handle. */
-export const ASSET_UPLOAD_ENABLED_TYPES: readonly AssetUploadContentType[] = [
-  "image/png",
-  "image/jpeg",
-  "image/webp",
-  "image/svg+xml",
-  "image/gif",
-  "video/mp4",
-  "video/quicktime",
-  "audio/mpeg",
-  "audio/wav",
-  "audio/x-wav",
-  "audio/mp4",
-  "audio/x-m4a",
-  "font/ttf",
-  "font/otf",
-  "font/woff2",
-  "application/font-sfnt",
-];
 
 /** Why a type is refused, so the message can name the format. */
 export const assetUploadUnsupportedReasonSchema = z.enum(["heic", "avif", "mkv", "webm", "ogg", "woff", "other"]);
@@ -95,58 +68,66 @@ function extensionOf(filename: string): string {
   return dot < 0 ? "" : filename.slice(dot + 1).trim().toLowerCase();
 }
 
-export type AssetUploadClassification =
-  | { ok: true; contentType: AssetUploadContentType; kind: AssetUploadKind; maxBytes: number; converted: boolean }
-  | { ok: false; reason: AssetUploadUnsupportedReason };
-
-/**
- * The canonical content type, kind and cap of a file, from its declared type, or from its extension when the
- * declared type is empty or generic. `application/font-sfnt` names TrueType and OpenType alike, so the extension
- * picks between them. The returned `contentType` is the one the upload must be stored with.
- */
-export function classifyAssetUpload(input: { filename: string; contentType: string }): AssetUploadClassification {
+/** The canonical type a file names: its declared type, or its extension's when the declared type is empty or generic.
+ * `application/font-sfnt` names TrueType and OpenType alike, so the extension picks between them. */
+export function assetUploadSourceType(input: { filename: string; contentType: string }): string {
   const declared = input.contentType.split(";")[0]!.trim().toLowerCase();
   const extension = extensionOf(input.filename);
-  let type = GENERIC_CONTENT_TYPES.has(declared) ? (EXTENSION_TYPES[extension] ?? "") : declared;
-  if (type === "application/font-sfnt") type = extension === "otf" ? "font/otf" : "font/ttf";
-  if (!(type in ASSET_UPLOAD_TYPES) || !ASSET_UPLOAD_ENABLED_TYPES.includes(type as AssetUploadContentType)) {
-    return { ok: false, reason: UNSUPPORTED_REASONS[type] ?? "other" };
-  }
+  const type = GENERIC_CONTENT_TYPES.has(declared) ? (EXTENSION_TYPES[extension] ?? "") : declared;
+  return type === "application/font-sfnt" ? (extension === "otf" ? "font/otf" : "font/ttf") : type;
+}
+
+export type AssetUploadClassification =
+  | { ok: true; contentType: AssetUploadContentType; kind: AssetUploadKind; maxBytes: number }
+  | { ok: false; reason: AssetUploadUnsupportedReason };
+
+/** The canonical content type, kind and cap of an offered file. The returned `contentType` is the one it is stored with. */
+export function classifyAssetUpload(input: { filename: string; contentType: string }): AssetUploadClassification {
+  const type = assetUploadSourceType(input);
+  if (!Object.hasOwn(ASSET_UPLOAD_TYPES, type)) return { ok: false, reason: UNSUPPORTED_REASONS[type] ?? "other" };
   const contentType = type as AssetUploadContentType;
   return { ok: true, contentType, ...ASSET_UPLOAD_TYPES[contentType] };
 }
 
-/** The bytes the quota holds for an upload: its size, or at least the largest stored PNG when the stored file
- * may be a conversion (plan D2). */
-export function assetUploadReservedBytes(classification: { converted: boolean }, sizeBytes: number): number {
-  return classification.converted ? Math.max(sizeBytes, ASSET_LIBRARY_CONVERTED_MAX_BYTES) : sizeBytes;
-}
+const sha256Hex = z.string().regex(/^[a-fA-F0-9]{64}$/).transform((value) => value.toLowerCase());
 
-/** The body of `POST /asset-library/uploads`. Size, emptiness and type are judged by the service, so it can answer
- * with its own codes. A font uploads like any other file: no licence question (owner, 2026-12-08). */
+/** The body of `POST /asset-library/uploads`: the prepared file (after any browser conversion). Size, emptiness and
+ * type are judged by the service, so it can answer with its own codes. */
 export const assetUploadOfferSchema = z.strictObject({
   filename: z.string().trim().min(1).max(255),
   contentType: z.string().trim().max(255),
   sizeBytes: z.number().int(),
-  fingerprint: z.string().regex(/^[a-fA-F0-9]{64}$/).transform((value) => value.toLowerCase()),
+  fingerprint: sha256Hex,
   audioKind: audioAssetKindSchema.optional(),
 });
 export type AssetUploadOffer = z.input<typeof assetUploadOfferSchema>;
 
 export const assetUploadIdSchema = z.string().uuid();
 
-/** Optional browser-extracted poster frame sent on video upload `complete` (max ~512 KiB decoded). */
-export const assetUploadPosterSchema = z.strictObject({
-  contentType: z.enum(["image/jpeg", "image/webp", "image/png"]),
-  data: z.string().min(16).max(700_000).regex(/^[A-Za-z0-9+/=]+$/),
-});
-export type AssetUploadPoster = z.infer<typeof assetUploadPosterSchema>;
+/** Largest tile a `complete` stores; also what an image or video upload reserves and counts for it. */
+export const ASSET_UPLOAD_THUMBNAIL_MAX_BYTES = 262_144;
+/** Long side of the tile the browser draws. */
+export const ASSET_UPLOAD_THUMBNAIL_MAX_SIDE_PX = 480;
 
-/** Optional JSON body of `POST /asset-library/uploads/:id/complete`. */
-export const assetUploadCompleteSchema = z.strictObject({
-  poster: assetUploadPosterSchema.optional(),
+/** The tile the browser drew: WebP, or JPEG where WebP encoding is missing. Base64 of at most 256 KB. */
+export const assetUploadThumbnailSchema = z.strictObject({
+  contentType: z.enum(["image/webp", "image/jpeg"]),
+  base64: z.string().min(16).max(Math.ceil(ASSET_UPLOAD_THUMBNAIL_MAX_BYTES / 3) * 4).regex(/^[A-Za-z0-9+/]+={0,2}$/),
 });
-export type AssetUploadCompleteInput = z.input<typeof assetUploadCompleteSchema>;
+export type AssetUploadThumbnail = z.infer<typeof assetUploadThumbnailSchema>;
+
+/**
+ * The body of `POST /asset-library/uploads/:id/complete`: what the browser read from the file. An image or video
+ * sends its size (a video and an animated GIF also their duration) and may send its tile, audio sends its duration,
+ * a font sends nothing. These are bounds-checked display facts; the bytes themselves are verified by R2.
+ */
+export const assetUploadCompleteSchema = z.strictObject({
+  width: z.number().int().min(1).max(16_384).optional(),
+  height: z.number().int().min(1).max(16_384).optional(),
+  durationSec: z.number().finite().positive().max(86_400).optional(),
+  thumbnail: assetUploadThumbnailSchema.optional(),
+});
+export type AssetUploadComplete = z.infer<typeof assetUploadCompleteSchema>;
 
 export type AssetUploadOfferResult =
   | { status: "upload"; uploadId: string; uploadUrl: string; contentType: AssetUploadContentType; expiresAt: Date }

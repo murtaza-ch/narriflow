@@ -101,12 +101,10 @@ const GIB = 1024 ** 3;
 export const ASSET_LIBRARY_MEDIA_MAX_BYTES = 2 * GIB;
 /** Largest Asset Library font file. */
 export const ASSET_LIBRARY_FONT_MAX_BYTES = 20 * MIB;
-/** Largest Asset Library GIF, animated or still. */
+/** Largest Asset Library GIF, animated or still (a still one is uploaded as PNG). */
 export const ASSET_LIBRARY_GIF_MAX_BYTES = 50 * MIB;
-/** Largest Asset Library SVG. */
+/** Largest Asset Library SVG; the browser uploads the PNG it draws. */
 export const ASSET_LIBRARY_SVG_MAX_BYTES = 10 * MIB;
-/** Largest PNG that validation stores for an SVG or a still GIF; also the least an SVG or GIF upload reserves. */
-export const ASSET_LIBRARY_CONVERTED_MAX_BYTES = 32 * MIB;
 
 const NO_FEATURES: Record<PlanFeature, boolean> = Object.fromEntries(
   planFeatureSchema.options.map((feature) => [feature, false]),

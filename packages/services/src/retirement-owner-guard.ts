@@ -2,12 +2,11 @@ import { Prisma } from "@prisma/client";
 
 type Tx = Prisma.TransactionClient;
 
-/** The four ordinary retirement pages whose rows a Workspace closure keeps as its durable inventory. */
-export type RetirementGuardTable = "NativeValidationJob" | "OutboundProbe" | "OutboundDelivery" | "UploadSession";
+/** The three ordinary retirement pages whose rows a Workspace closure keeps as its durable inventory. */
+export type RetirementGuardTable = "OutboundProbe" | "OutboundDelivery" | "UploadSession";
 
 /**
- * The one shared selection condition of `validation_rows`, `probe_rows`, `retention_deliveries` and
- * `retention_uploads`: skip a row whose Workspace has a deleted owner. That is the closure's own trigger, so it holds
+ * The one shared selection condition of `probe_rows`, `retention_deliveries` and `retention_uploads`: skip a row whose Workspace has a deleted owner. That is the closure's own trigger, so it holds
  * from the Clerk deletion on, before the daily page has set `closed`, whatever the order of the daily phases. Those
  * rows leave only through the closure inventory, and only once every key they name is confirmed deleted. A row whose
  * Workspace no longer exists matches nothing here and retires as before. `column` is the row's `workspaceId`.

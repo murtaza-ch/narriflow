@@ -547,10 +547,6 @@
       "types": "./src/brand-font-contract.ts",
       "default": "./src/brand-font-contract.ts"
     },
-    "./native-validation": {
-      "types": "./src/native-validation.ts",
-      "default": "./src/native-validation.ts"
-    },
     "./asset-library-storage": {
       "types": "./src/asset-library-storage.ts",
       "default": "./src/asset-library-storage.ts"
@@ -562,14 +558,6 @@
     "./worker-font-parser": {
       "types": "./src/worker-font-parser.ts",
       "default": "./src/worker-font-parser.ts"
-    },
-    "./worker-media-inspector": {
-      "types": "./src/worker-media-inspector.ts",
-      "default": "./src/worker-media-inspector.ts"
-    },
-    "./worker-asset-validation": {
-      "types": "./src/worker-asset-validation.ts",
-      "default": "./src/worker-asset-validation.ts"
     },
     "./asset-library.service": {
       "types": "./src/asset-library.service.ts",
@@ -590,14 +578,6 @@
     "./media-overlay-references": {
       "types": "./src/media-overlay-references.ts",
       "default": "./src/media-overlay-references.ts"
-    },
-    "./native-validation-runtime": {
-      "types": "./src/native-validation-runtime.ts",
-      "default": "./src/native-validation-runtime.ts"
-    },
-    "./native-validation-work": {
-      "types": "./src/native-validation-work.ts",
-      "default": "./src/native-validation-work.ts"
     },
     "./r2-transfer-contract": {
       "types": "./src/r2-transfer-contract.ts",

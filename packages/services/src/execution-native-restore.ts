@@ -2,11 +2,10 @@ import { Prisma } from "@prisma/client";
 import type { ExecutionRestorePage,ExecutionRestorePhaseHandler } from "./execution-restore";
 import { assertExecutionRestorePage } from "./execution-restore-pages";
 import { lockExecutionRecoveryParents } from "./execution-recovery-locks";
-import { nativeValidationExecutionInputHash } from "./native-validation";
 import { outboundProbeExecutionInputHash } from "./outbound-probe";
 import { outboundDeliveryExecutionInputHash } from "./outbound-delivery";
 type Row={id:string;at:Date;workspaceId:string;projectId?:string};
-type Table="NativeValidationJob"|"OutboundProbe"|"OutboundDelivery"|"GeneratedMediaJob"|"ThumbnailFrameOperation";
+type Table="OutboundProbe"|"OutboundDelivery"|"GeneratedMediaJob"|"ThumbnailFrameOperation";
 async function candidates(tx:Prisma.TransactionClient,page:ExecutionRestorePage,table:Table,active:Prisma.Sql){
  await assertExecutionRestorePage(tx,page);
  const project=["GeneratedMediaJob","ThumbnailFrameOperation"].includes(table)?Prisma.sql`,d."projectId"`:Prisma.empty;
@@ -23,7 +22,6 @@ function restore(table:Table,kind:string,active:Prisma.Sql,apply:(tx:Prisma.Tran
 };}
 // Partial binary/evidence pointers belong to the old owner, not to the
 // restored job. Committed artifacts and starts remain immutable history.
-export const restoreNativeValidationPage=restore("NativeValidationJob","native_validation",Prisma.sql`status IN ('queued','processing')`,async(tx,id,page)=>{const row=await tx.nativeValidationJob.findUniqueOrThrow({where:{id}});return tx.nativeValidationJob.update({where:{id},data:{deploymentEpoch:page.deploymentEpoch,generation:{increment:1},inputHash:nativeValidationExecutionInputHash({...row,deploymentEpoch:page.deploymentEpoch}),status:"queued",attemptToken:null,executorOwner:null,leaseExpiresAt:null,result:Prisma.DbNull}});});
 export const restoreOutboundProbePage=restore("OutboundProbe","outbound_probe",Prisma.sql`status IN ('queued','processing')`,async(tx,id,page)=>{const row=await tx.outboundProbe.findUniqueOrThrow({where:{id}});return tx.outboundProbe.update({where:{id},data:{deploymentEpoch:page.deploymentEpoch,generation:{increment:1},inputHash:outboundProbeExecutionInputHash({...row,deploymentEpoch:page.deploymentEpoch}),status:"queued",attemptToken:null,executorOwner:null,leaseExpiresAt:null}});});
 export const restoreOutboundDeliveryPage=restore("OutboundDelivery","outbound_delivery",Prisma.sql`status IN ('preparing','queued','processing')`,async(tx,id,page)=>{const row=await tx.outboundDelivery.findUniqueOrThrow({where:{id}});return tx.outboundDelivery.update({where:{id},data:{deploymentEpoch:page.deploymentEpoch,generation:{increment:1},inputHash:outboundDeliveryExecutionInputHash({...row,deploymentEpoch:page.deploymentEpoch}),status:row.bodyEtag?"queued":"preparing",attemptToken:null,executorOwner:null,leaseExpiresAt:null}});});
 export const restoreThumbnailPage=restore("ThumbnailFrameOperation","thumbnail_frame",Prisma.sql`status IN ('queued','processing')`,async(tx,id,page)=>tx.thumbnailFrameOperation.update({where:{id},data:{deploymentEpoch:page.deploymentEpoch,generation:{increment:1},status:"queued",claimId:null,executorOwner:null,claimExpiresAt:null,validationState:Prisma.DbNull}}));

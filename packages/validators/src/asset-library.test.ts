@@ -1,11 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  ASSET_UPLOAD_ENABLED_TYPES,
-  ASSET_UPLOAD_TYPES,
-  assetUploadOfferSchema,
-  assetUploadReservedBytes,
-  classifyAssetUpload,
-} from "./asset-library";
+import { assetUploadCompleteSchema, assetUploadOfferSchema, assetUploadSourceType, classifyAssetUpload } from "./asset-library";
 
 const MIB = 1024 ** 2;
 const GIB = 1024 ** 3;
@@ -13,7 +7,7 @@ const fingerprint = "A".repeat(64);
 
 describe("classifyAssetUpload", () => {
   test("enabled types keep their declared type, kind and cap", () => {
-    expect(classifyAssetUpload({ filename: "a.png", contentType: "image/png" })).toEqual({ ok: true, contentType: "image/png", kind: "image", maxBytes: 2 * GIB, converted: false });
+    expect(classifyAssetUpload({ filename: "a.png", contentType: "image/png" })).toEqual({ ok: true, contentType: "image/png", kind: "image", maxBytes: 2 * GIB });
     expect(classifyAssetUpload({ filename: "a.mov", contentType: "video/quicktime" })).toMatchObject({ ok: true, kind: "video", maxBytes: 2 * GIB });
     expect(classifyAssetUpload({ filename: "a.woff2", contentType: "font/woff2" })).toMatchObject({ ok: true, kind: "font", maxBytes: 20 * MIB });
   });
@@ -36,23 +30,29 @@ describe("classifyAssetUpload", () => {
     expect(classifyAssetUpload({ filename, contentType })).toEqual({ ok: false, reason });
   });
 
-  test("SVG, GIF and audio are accepted: SVG and GIF as converted images, audio as audio", () => {
-    for (const [filename, contentType, kind, converted] of [["a.svg", "image/svg+xml", "image", true], ["a.gif", "image/gif", "image", true], ["a.mp3", "audio/mpeg", "audio", false], ["a.wav", "audio/wav", "audio", false], ["a.m4a", "audio/x-m4a", "audio", false]] as const) {
-      expect(ASSET_UPLOAD_ENABLED_TYPES).toContain(contentType);
-      expect(classifyAssetUpload({ filename, contentType })).toMatchObject({ ok: true, contentType, kind, converted });
+  test("GIF and audio are accepted; SVG is not (the browser uploads its PNG) but is still recognised by name", () => {
+    for (const [filename, contentType, kind] of [["a.gif", "image/gif", "image"], ["a.mp3", "audio/mpeg", "audio"], ["a.wav", "audio/wav", "audio"], ["a.m4a", "audio/x-m4a", "audio"]] as const) {
+      expect(classifyAssetUpload({ filename, contentType })).toMatchObject({ ok: true, contentType, kind });
     }
+    expect(classifyAssetUpload({ filename: "a.gif", contentType: "image/gif" })).toMatchObject({ maxBytes: 50 * MIB });
     expect(classifyAssetUpload({ filename: "a.m4a", contentType: "" })).toMatchObject({ ok: true, contentType: "audio/mp4", kind: "audio" });
-  });
-
-  test("every type in the table is enabled", () => {
-    expect([...ASSET_UPLOAD_ENABLED_TYPES].sort()).toEqual(Object.keys(ASSET_UPLOAD_TYPES).sort());
+    expect(classifyAssetUpload({ filename: "a.svg", contentType: "image/svg+xml" })).toEqual({ ok: false, reason: "other" });
+    expect(assetUploadSourceType({ filename: "logo.svg", contentType: "" })).toBe("image/svg+xml");
+    expect(classifyAssetUpload({ filename: "toString", contentType: "toString" })).toEqual({ ok: false, reason: "other" });
   });
 });
 
-test("SVG and GIF reserve at least the largest stored PNG; everything else its size", () => {
-  expect(assetUploadReservedBytes(ASSET_UPLOAD_TYPES["image/svg+xml"], 1000)).toBe(32 * MIB);
-  expect(assetUploadReservedBytes(ASSET_UPLOAD_TYPES["image/gif"], 40 * MIB)).toBe(40 * MIB);
-  expect(assetUploadReservedBytes(ASSET_UPLOAD_TYPES["image/png"], 1000)).toBe(1000);
+describe("assetUploadCompleteSchema", () => {
+  test("bounds the browser's facts and the tile", () => {
+    expect(assetUploadCompleteSchema.safeParse({}).success).toBe(true);
+    expect(assetUploadCompleteSchema.safeParse({ width: 1920, height: 1080, durationSec: 12.5, thumbnail: { contentType: "image/webp", base64: "A".repeat(64) } }).success).toBe(true);
+    expect(assetUploadCompleteSchema.safeParse({ width: 0, height: 10 }).success).toBe(false);
+    expect(assetUploadCompleteSchema.safeParse({ width: 16_385, height: 10 }).success).toBe(false);
+    expect(assetUploadCompleteSchema.safeParse({ durationSec: Number.POSITIVE_INFINITY }).success).toBe(false);
+    expect(assetUploadCompleteSchema.safeParse({ thumbnail: { contentType: "image/png", base64: "A".repeat(64) } }).success).toBe(false);
+    expect(assetUploadCompleteSchema.safeParse({ thumbnail: { contentType: "image/webp", base64: "A".repeat(349_529) } }).success).toBe(false);
+    expect(assetUploadCompleteSchema.safeParse({ poster: {} }).success).toBe(false);
+  });
 });
 
 describe("assetUploadOfferSchema", () => {

@@ -412,7 +412,9 @@ export function isExactMissingMultipartUploadError(error: unknown) {
   );
 }
 
-export async function headObject(key: string, options?: { signal?: AbortSignal }) {
+/** The object's metadata. With `checksum`, also the SHA-256 (base64) R2 verified when the object was written with
+ * one (`presignSingleUploadUrl`'s `checksumSha256`), or null. */
+export async function headObject(key: string, options?: { signal?: AbortSignal; checksum?: boolean }) {
   await projectStorageDeadline(key);
   const client = getClient();
   const { bucket } = getR2Config();
@@ -421,6 +423,7 @@ export async function headObject(key: string, options?: { signal?: AbortSignal }
     new HeadObjectCommand({
       Bucket: bucket,
       Key: key,
+      ...(options?.checksum ? { ChecksumMode: "ENABLED" as const } : {}),
     }),
     { abortSignal: options?.signal },
   );
@@ -430,6 +433,7 @@ export async function headObject(key: string, options?: { signal?: AbortSignal }
     sizeBytes: response.ContentLength ?? null,
     etag: response.ETag ?? null,
     metadata: response.Metadata ?? {},
+    checksumSha256: response.ChecksumSHA256 ?? null,
   };
 }
 
@@ -578,10 +582,17 @@ export function buildAttachmentContentDisposition(fileName: string): string {
   return `attachment; filename="${asciiName}"; filename*=UTF-8''${encodedName}`;
 }
 
+/**
+ * A signed PUT. With `contentLength` and `checksumSha256` (base64), both are signed headers: R2 refuses a body of
+ * another length or digest, and a PUT without the `x-amz-checksum-sha256` header. The checksum is kept out of the
+ * query string (`unhoistableHeaders`) so it stays signed.
+ */
 export async function presignSingleUploadUrl(params: {
   key: string;
   contentType: string;
   expiresIn?: number;
+  contentLength?: number;
+  checksumSha256?: string;
 }): Promise<string> {
   const client = getClient();
   const { bucket } = getR2Config();
@@ -596,8 +607,15 @@ export async function presignSingleUploadUrl(params: {
       Bucket: bucket,
       Key: params.key,
       ContentType: params.contentType,
+      ...(params.contentLength !== undefined ? { ContentLength: params.contentLength } : {}),
+      ...(params.checksumSha256 ? { ChecksumSHA256: params.checksumSha256 } : {}),
     }),
-    { expiresIn },
+    // With a checksum (Asset Library uploads), the type and SHA-256 are signed headers: the PUT must carry exactly
+    // this type (the object is served with it) and exactly these bytes (R2 answers BadDigest otherwise).
+    {
+      expiresIn,
+      ...(params.checksumSha256 ? { signableHeaders: new Set(["content-type"]), unhoistableHeaders: new Set(["x-amz-checksum-sha256"]) } : {}),
+    },
   );
 }
 

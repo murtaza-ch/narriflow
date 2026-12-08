@@ -14,7 +14,7 @@ import { admitMediaCleanupObligations } from "./media-cleanup-admission";
 import { lockPlannedExecutionObject } from "./execution-object-cleanup";
 import { flushWorkspaceEvents } from "./workspace-event";
 import type { PrivateJsonObject, PrivateJsonStorage } from "./private-json-storage";
-import type { NativeValidationPreparation } from "./native-validation";
+import type { NativeValidationPreparation } from "./native-validation-execution";
 import type { DubbingExecutionInput } from "@narriflow/validators/dubbing-execution";
 import { createExecutorControl, ExecutorControlError, type ExecutorArtifactHead } from "./executor-control";
 import { createExecutionTransfer } from "./execution-transfer";

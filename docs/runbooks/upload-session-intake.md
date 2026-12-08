@@ -29,7 +29,9 @@ machine. This is a pre-production direct cutover with no compatibility mode.
 ## R2 browser contract
 
 The bucket CORS policy must allow the web origins (the browser uploads directly; the API origin is not a browser origin for R2) to issue `PUT` and `OPTIONS`,
-allow the `Content-Type` request header, and expose the `ETag` response header.
+allow the `Content-Type` and `x-amz-checksum-sha256` request headers, and expose the `ETag` response header.
+Asset Library uploads send `x-amz-checksum-sha256`: their PUT is signed with the file's SHA-256 and length, and R2
+refuses bytes that do not match.
 The signed direct PUT includes the normalized media `Content-Type`; the browser
 must send that exact value. Multipart part signatures do not authorize a
 browser-selected part number or key: the module plans parts and grants bounded
@@ -112,7 +114,7 @@ lost browser responses or provider instability.
    Redelivering the wake is safe because claims are fenced and replay is
    idempotent; the hourly maintenance chain re-drives a lost one.
 4. For CORS failures, verify the browser origin, `PUT`, allowed
-   `Content-Type`, and exposed `ETag` with the isolated R2 contract. Do not
+   `Content-Type` and `x-amz-checksum-sha256`, and exposed `ETag` with the isolated R2 contract. Do not
    loosen the bucket to public access.
 5. For an ambiguous completion, do not start a second provider upload. The
    module probes the exact object and unfinished upload before deciding between

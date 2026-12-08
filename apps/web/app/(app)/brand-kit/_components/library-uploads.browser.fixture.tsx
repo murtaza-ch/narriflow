@@ -147,7 +147,6 @@ function fakeEngine(): { engine: Engine; value: () => AssetUploadContextValue } 
     },
     cancel: (id) => state.actions.push(`cancel:${id}`),
     retry: (id) => state.actions.push(`retry:${id}`),
-    checkAgain: (id) => state.actions.push(`check:${id}`),
     dismiss: (id) => state.actions.push(`dismiss:${id}`),
     onReady: (listener, isCurrent) => {
       const entry = { listener, isCurrent };
@@ -174,7 +173,6 @@ const item = (overrides: Partial<UploadItem>): UploadItem => ({
   message: null,
   canCancel: true,
   canRetry: false,
-  canCheckAgain: false,
   asset: null,
   ...overrides,
 });
@@ -200,7 +198,6 @@ function brandApi(QueryClient: typeof import("@tanstack/react-query").QueryClien
     queries: {
       // Like the server: a curated-only request carries no user rows.
       audioAssets: (filters: { scope?: string }) => ({ queryKey: ["brand", "audio", filters], queryFn: async () => ({ assets: filters.scope === "curated" ? curatedAudio.filter((row) => row.scope !== "user") : curatedAudio, nextOffset: null }) }),
-      validationJob: (id: string) => ({ queryKey: ["brand", "job", id], queryFn: async () => null }),
     },
     library: {
       media: (filters: unknown) => ({
@@ -504,13 +501,13 @@ describe("the scene dialog's upload", () => {
     expect(input?.getAttribute("accept")).toContain(".gif");
     await pick(input, "Loop.gif");
     expect(engine.added).toEqual([{ files: ["Loop.gif"], options: { section: "image" } }]);
-    await engine.setUploads([item({ id: "task-1", name: "Loop.gif", kind: "image", section: "image", phase: "checking" })]);
-    expect(text()).toContain("Checking…");
+    await engine.setUploads([item({ id: "task-1", name: "Loop.gif", kind: "image", section: "image", phase: "uploading", progress: 0.5 })]);
+    expect(text()).toContain("Uploading… 50%");
     await engine.finish(mediaEvent("task-1", "image", MEDIA_ID));
     expect(memberships).toEqual([{ profileId: PROFILE, body: { kind: "asset", resourceId: MEDIA_ID, role: "image", position: 0 } }]);
   });
 
-  test("closed while the file is checked: the file stays in the library and nothing is selected", async () => {
+  test("closed while the file uploads: the file stays in the library and nothing is selected", async () => {
     await mount(sceneEditor());
     await pick(browser.document.querySelector('input[type="file"]'), "Still.png");
     const guards = engine.listeners.map((entry) => entry.isCurrent);
@@ -520,13 +517,13 @@ describe("the scene dialog's upload", () => {
     expect(memberships).toEqual([]);
   });
 
-  test("an older upload that stalled and finishes after a newer one never replaces the newer pick", async () => {
+  test("an older upload that failed and finishes after a newer one never replaces the newer pick", async () => {
     scenePicks.length = 0;
     sceneAssets = [];
     await mount(statefulSceneEditor());
     await pick(browser.document.querySelector('input[type="file"]'), "A.png");
-    // A stalls, which frees the Upload tile; B goes up and finishes first.
-    await engine.setUploads([item({ id: "task-1", name: "A.png", kind: "image", section: "image", phase: "stalled", canCheckAgain: true })]);
+    // A fails, which frees the Upload tile; B goes up and finishes first.
+    await engine.setUploads([item({ id: "task-1", name: "A.png", kind: "image", section: "image", phase: "failed", canCancel: false, canRetry: true })]);
     await pick(browser.document.querySelector('input[type="file"]'), "B.png");
     expect(engine.added.map((entry) => entry.files[0])).toEqual(["A.png", "B.png"]);
     await engine.finish(mediaEvent("task-2", "image", IMAGE_B));
@@ -535,7 +532,7 @@ describe("the scene dialog's upload", () => {
     await settle();
     expect(scenePicks).toEqual([IMAGE_B]);
 
-    // Check again in the tray finishes A: it still lands in the brand, but B stays picked.
+    // Try again in the tray finishes A: it still lands in the brand, but B stays picked.
     await engine.finish(mediaEvent("task-1", "image", IMAGE_A));
     sceneAssets = [sceneImage(IMAGE_B), sceneImage(IMAGE_A)];
     await rerender();
@@ -549,7 +546,7 @@ describe("the scene dialog's upload", () => {
     sceneAssets = [];
     await mount(statefulSceneEditor());
     await pick(browser.document.querySelector('input[type="file"]'), "A.png");
-    await engine.setUploads([item({ id: "task-1", name: "A.png", kind: "image", section: "image", phase: "stalled", canCheckAgain: true })]);
+    await engine.setUploads([item({ id: "task-1", name: "A.png", kind: "image", section: "image", phase: "failed", canCancel: false, canRetry: true })]);
     await pick(browser.document.querySelector('input[type="file"]'), "B.png");
     // B joins the brand, but the refresh that lists it has not arrived when A finishes.
     await engine.finish(mediaEvent("task-2", "image", IMAGE_B));

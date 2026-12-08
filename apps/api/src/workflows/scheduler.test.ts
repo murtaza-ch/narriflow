@@ -11,7 +11,7 @@ import { createExecutorWakeDelivery, createWorkerExecutionScheduler, deliverLoca
 import { canRunWhileFenced } from "./execution-fence";
 import { EXECUTION_RESTORE_PHASES } from "@narriflow/services/execution-restore";
 
-const reference: ExecutionDispatchReference = { dispatchId: crypto.randomUUID(), kind: "operation_driver", subject: { kind: "native_validation", id: crypto.randomUUID() }, deploymentEpoch: 1, generation: 1, inputHash: "a".repeat(64) };
+const reference: ExecutionDispatchReference = { dispatchId: crypto.randomUUID(), kind: "operation_driver", subject: { kind: "thumbnail_frame", id: crypto.randomUUID() }, deploymentEpoch: 1, generation: 1, inputHash: "a".repeat(64) };
 async function delivery() { return { reference, ...await executionDispatchIdentity(reference), dueAt: new Date(), mode: "wake" as const, wakeKind: "native.completed", deadlineKind: null, observedDeadlineAt: null }; }
 
 function scoped(client: PrismaClient) { return new DatabaseScope({ createClient: () => ({ client, dispose: async () => {} }) }); }

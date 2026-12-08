@@ -5,13 +5,13 @@
  */
 import { isApiError } from "@narriflow/api-client";
 import {
-  type AssetUploadContentType,
   type AssetUploadKind,
   type AssetUploadUnsupportedReason,
   PLAN_CATALOG,
   type PricingTier,
   pricingTierSchema,
 } from "@narriflow/validators";
+import type { SourceContentType } from "./file-check";
 
 export interface UploadMessage {
   title: string;
@@ -73,7 +73,6 @@ export const MESSAGES = {
     title: "Added as PNG",
     description: "SVG and still GIF files are converted to PNG so they look the same in every export.",
   },
-  deadline: { title: "Checking took too long", description: "Try again." },
   noPermission: { title: "You can't upload here", description: "Ask an owner, admin or editor." },
   rateLimited: { title: "Too many uploads at once", description: "Wait a minute and try again." },
   failed: { title: "Upload failed", description: "Something went wrong. Try again." },
@@ -87,13 +86,14 @@ export const MESSAGES = {
     description:
       "Animated GIFs can be up to 2048 px a side, 1000 frames and 60 seconds, and large ones need fewer frames. Make it smaller or shorter and upload it again.",
   },
+  imageTooLarge: { title: "This image is too large", description: "Images can be up to 16384 px on a side." },
   codecUnsupported: {
     title: "This video can't be used",
     description: "It uses a format we can't play. Export it as an H.264 MP4 and upload that.",
   },
 } as const satisfies Record<string, UploadMessage>;
 
-export function tooLargeMessage(name: string, contentType: AssetUploadContentType | null): UploadMessage {
+export function tooLargeMessage(name: string, contentType: SourceContentType | null): UploadMessage {
   let description = "Files can be up to 2 GB.";
   if (contentType === "image/gif") description = "GIFs can be up to 50 MB.";
   else if (contentType === "image/svg+xml") description = "SVGs can be up to 10 MB.";
@@ -191,7 +191,7 @@ export interface FailedFile {
   name: string;
   sizeBytes: number;
   kind: AssetUploadKind;
-  contentType: AssetUploadContentType;
+  contentType: SourceContentType;
   section: UploadSection;
 }
 
@@ -231,7 +231,10 @@ export function refusalMessage(error: unknown, file: FailedFile, currentTier: Pr
       return MESSAGES.expired;
     case "asset_upload_size_mismatch":
     case "asset_upload_object_missing":
+    case "asset_upload_invalid":
       return unreadableMessage(file.name, file.kind);
+    case "asset_upload_checksum_mismatch":
+      return MESSAGES.interrupted;
     case "capability_denied":
       return MESSAGES.noPermission;
     case "rate_limited":
@@ -240,27 +243,5 @@ export function refusalMessage(error: unknown, file: FailedFile, currentTier: Pr
       return error.status >= 400 && error.status < 500 && error.status !== 408
         ? { title: MESSAGES.failed.title, description: error.message || MESSAGES.failed.description }
         : null;
-  }
-}
-
-/** A failed validation job's code, in plan 5.2's words. */
-export function jobFailureMessage(code: string | null, file: FailedFile, currentTier: PricingTier): UploadMessage {
-  switch (code) {
-    case "visual_asset_codec_unsupported":
-      return MESSAGES.codecUnsupported;
-    case "visual_asset_svg_text":
-      return MESSAGES.svgText;
-    case "visual_asset_svg_unsupported":
-      return MESSAGES.svgUnsupported;
-    case "visual_asset_gif_unsupported":
-      return MESSAGES.gifUnsupported;
-    case "brand_font_cap_reached": {
-      const limit = PLAN_CATALOG[currentTier].limits.brandFonts;
-      return fontLimitMessage(limit, currentTier === "business" ? null : "business");
-    }
-    case "asset_validation_deadline":
-      return MESSAGES.deadline;
-    default:
-      return unreadableMessage(file.name, file.kind);
   }
 }

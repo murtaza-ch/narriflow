@@ -2824,15 +2824,17 @@ model AssetUpload {
   /// The original file name, at most 255 characters.
   filename        String
   contentType     String
+  /// The exact size the signed PUT accepts.
   declaredBytes   BigInt
-  reservedBytes   BigInt
-  /// SHA-256 hex from the browser.
+  /// SHA-256 hex from the browser; R2 checks the PUT against it.
   fingerprint     String
   /// Music or sound effect; audio only.
   audioKind       AudioAssetKind?
+  /// The final key: the library row names this object once `complete` publishes it.
   storageKey      String          @unique
   expiresAt       DateTime
-  jobId           String?         @unique @db.Uuid
+  /// The library row `complete` published (or reused); null while the upload is open.
+  publishedAssetId String?        @db.Uuid
   createdAt       DateTime        @default(now())
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
@@ -3822,43 +3824,6 @@ model ClipSelectionWindow {
   @@index([inputStorageKey, operationDeadlineAt(sort: Desc)])
   @@index([projectId, deploymentEpoch, status, id])
 }
-
-
-/// Native font/visual validation is durable; usable assets are created only by fenced commits.
-model NativeValidationJob {
-  id String @id @default(uuid()) @db.Uuid
-  workspaceId String @db.Uuid
-  createdByUserId String @db.Uuid
-  ownerUserId String? @db.Uuid
-  ownerWorkspaceId String? @db.Uuid
-  kind String @db.VarChar(24)
-  requestFingerprint String @db.Char(64)
-  input Json
-  inputHash String @db.Char(64)
-  inputStorageKey String @db.VarChar(1024)
-  inputEtag String @db.VarChar(160)
-  inputByteLength BigInt
-  status String @default("queued") @db.VarChar(24)
-  generation Int @default(1)
-  deploymentEpoch Int
-  attemptToken String? @db.Uuid
-  executorOwner String? @db.Uuid
-  leaseExpiresAt DateTime?
-  operationDeadlineAt DateTime
-  chargedAttempts Int @default(0)
-  maxAttempts Int @default(3)
-  retryAt DateTime?
-  result Json?
-  errorCode String? @db.VarChar(100)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  completedAt DateTime?
-
-  @@unique([workspaceId, kind, requestFingerprint])
-  @@index([status, retryAt, createdAt])
-  @@index([workspaceId, createdAt])
-}
-
 
 /// One frozen outbound RSS request; only a fenced native execution may adopt its private result.
 model OutboundProbe {

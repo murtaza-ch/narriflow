@@ -21,7 +21,7 @@ suite("Modal transport resolves only admitted execution references", () => {
     await db.executionDispatch.deleteMany({ where: { id: { in: ids } } });
     await db.$disconnect();
   });
-  async function fixture(subject: { kind: "native_validation" | "ingest_job"; id: string } = { kind: "native_validation", id: crypto.randomUUID() }) {
+  async function fixture(subject: { kind: "thumbnail_frame" | "ingest_job"; id: string } = { kind: "thumbnail_frame", id: crypto.randomUUID() }) {
     const epoch = await db.executionEpoch.findUniqueOrThrow({ where: { id: 1 } });
     const record = await db.$transaction(tx => appendExecutionDispatch(tx, { deploymentEpoch: epoch.epoch, generation: 1,
       kind: "modal_execution", subject, inputHash: "a".repeat(64), dueAt: new Date() }));

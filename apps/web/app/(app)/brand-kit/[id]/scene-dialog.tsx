@@ -546,7 +546,7 @@ function MediaPicker({ kind, context, selectedId, onPick, onRemoved }: { kind: S
         >
           {uploading ? <Spinner size="sm" /> : <Plus size={16} />}
           <Text as="span" px="1" textAlign="center" lineClamp={2}>
-            {uploading ? (upload.item?.phase === "checking" ? "Checking" : "Uploading") : "Upload"}
+            {uploading ? "Uploading" : "Upload"}
           </Text>
           <chakra.input
             type="file"

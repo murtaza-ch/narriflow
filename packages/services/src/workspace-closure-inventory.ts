@@ -261,7 +261,6 @@ async function remainingInventory(tx: Tx, workspace: ClosedWorkspace): Promise<s
     ["visual_assets", () => tx.visualAsset.count({ where: brand })],
     ["audio_assets", () => tx.audioAsset.count({ where: { workspaceId } })],
     ["asset_uploads", () => tx.assetUpload.count({ where: { workspaceId } })],
-    ["validation_jobs", () => tx.nativeValidationJob.count({ where: { workspaceId } })],
     ["outbound_probes", () => tx.outboundProbe.count({ where: { workspaceId } })],
     ["outbound_deliveries", () => tx.outboundDelivery.count({ where: { workspaceId } })],
     ["social_accounts", () => tx.socialAccount.count({ where: { workspaceId } })],
@@ -300,7 +299,7 @@ const drain = (grantExpiresAt: Date, operationDeadlineAt: Date) => new Date(Math
 
 /** Every artifact of every attempt of these jobs, committed or not, found through the dispatch subject exactly as the
  * 30-day pages find them, with the artifact write drain. */
-async function attemptArtifacts(tx: Tx, subjectKind: "native_validation" | "outbound_probe" | "outbound_delivery", ids: readonly string[]) {
+async function attemptArtifacts(tx: Tx, subjectKind: "outbound_probe" | "outbound_delivery", ids: readonly string[]) {
   if (!ids.length) return new Map<string, ClosureKey[]>();
   const artifacts = await tx.executionArtifact.findMany({
     where: { attempt: { dispatch: { subjectKind, subjectId: { in: [...ids] } } } },
@@ -353,16 +352,6 @@ export const keyedSteps = {
     },
     remove: (tx, ids) => tx.audioAsset.deleteMany({ where: { id: { in: ids } } }),
   },
-  /** The input key with the operation drain, and every artifact of the job's attempts. The job row stays until all are
-   * confirmed; its hold is released because the Workspace is closed. */
-  validation: {
-    async select(tx, workspace, after, take) {
-      const rows = await tx.nativeValidationJob.findMany({ where: { workspaceId: workspace.id, status: { in: TERMINAL_JOBS }, ...afterWhere(after) }, orderBy: order, take, select: { id: true, createdAt: true, inputStorageKey: true, operationDeadlineAt: true } });
-      const artifacts = await attemptArtifacts(tx, "native_validation", rows.map((row) => row.id));
-      return rows.map((row) => ({ id: row.id, at: row.createdAt, keys: [key(row.inputStorageKey, "upload_source", new Date(row.operationDeadlineAt.getTime() + 120_000)), ...(artifacts.get(row.id) ?? [])] }));
-    },
-    remove: (tx, ids) => tx.nativeValidationJob.deleteMany({ where: { id: { in: ids } } }),
-  },
   probes: {
     async select(tx, workspace, after, take) {
       const rows = await tx.outboundProbe.findMany({ where: { workspaceId: workspace.id, status: { in: TERMINAL_JOBS }, ...afterWhere(after) }, orderBy: order, take, select: { id: true, createdAt: true, resultStorageKey: true } });
@@ -383,7 +372,7 @@ export const keyedSteps = {
   },
 } satisfies Record<string, KeyedStep>;
 
-const PHASES = ["rows", "uploads", "fonts", "assets", "audio", "validation", "probes", "deliveries", "avatar", "listing"] as const;
+const PHASES = ["rows", "uploads", "fonts", "assets", "audio", "probes", "deliveries", "avatar", "listing"] as const;
 type Phase = (typeof PHASES)[number];
 type StepResult = { processed: number; next: Position | null; dispatchIds: string[] };
 
