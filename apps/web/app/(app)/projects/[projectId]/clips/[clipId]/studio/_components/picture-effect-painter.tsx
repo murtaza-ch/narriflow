@@ -21,14 +21,18 @@ import { PREVIEW_Z } from "./preview-stacking";
  * footage (z 26) and over the whole frame (z 60).
  *
  * Blur is one overlay over the stage (`backdrop-filter`, which repeats the picture's edge pixels like the export's gblur).
- * Painting is imperative: the painter subscribes to the playback clock and writes styles straight onto the boxes. No
- * React state follows the clock, and no CSS transition or WAAPI runs, so the effect is exactly the frame the export
- * prints. The only React-visible output is `atRest`, which changes only where a window starts or ends.
+ * Painting is imperative: the painter subscribes to the display clock and writes styles straight onto the boxes. No
+ * React state follows the clock, and no CSS transition or WAAPI runs. Paused, the effect is exactly the frame the
+ * export prints; playing, it moves on every display refresh with sub-pixel transforms (decisions.md D18). The only
+ * React-visible output is `atRest`, which changes only where a window starts or ends.
  */
 
-interface Clock {
+/** The display clock (`createDisplayClock`): edited time at display cadence, and whether it is advancing. A clock
+ * without `isPlaying` (the hover tiles until P6) is read as paused: progress snaps to the frame grid. */
+export interface PainterClock {
   getSnapshot: () => number;
   subscribe: (listener: () => void) => () => void;
+  isPlaying?: () => boolean;
 }
 
 /** Colour and bar covers that can show at once on one layer: a Transition's cover and an Animation's. */
@@ -38,7 +42,6 @@ export const PICTURE_COVER_POOL = 2;
 export interface StageSize {
   readonly width: number;
   readonly height: number;
-  readonly dpr: number;
 }
 
 export interface PoseStyle {
@@ -48,10 +51,8 @@ export interface PoseStyle {
   readonly willChange: string;
 }
 
-/** FFmpeg's `round()`: halves go away from zero (`Math.round` sends -25.5 to -25), so opposite slides mirror exactly. */
+/** FFmpeg's `round()`: halves go away from zero (`Math.round` sends -25.5 to -25), so opposite bars meet exactly. */
 const roundHalfAway = (value: number): number => Math.sign(value) * Math.round(Math.abs(value));
-
-const snap = (value: number, dpr: number): number => roundHalfAway(value * dpr) / dpr;
 
 const REST_POSE_STYLE: PoseStyle = { transform: "none", reflect: "none", willChange: "auto" };
 
@@ -60,6 +61,8 @@ const REST_POSE_STYLE: PoseStyle = { transform: "none", reflect: "none", willCha
  * The CSS of one pose on a canvas-sized box whose `transform-origin` is `50% 40%` (the export's anchor).
  *
  * Scale is about that origin, then translate: the order the export applies them (perspective, then the slide's crop).
+ * Translation is sub-pixel: the export's integer crop offsets differ by at most half a pixel, and rounding here made
+ * a slide step once per device pixel instead of moving with the display clock.
  * The reflection (Mirror edge fill) belongs to the translated box, so it shows the clipped and zoomed picture, as the
  * export's mirrored strip does. Blur is not here: it is one overlay over the stage (`blurSigmaPx`).
  */
@@ -67,7 +70,7 @@ export function poseStyle(pose: PreviewPose | null, size: StageSize, boxReflect:
   if (!pose) return REST_POSE_STYLE;
   const parts: string[] = [];
   if (pose.tx !== 0 || pose.ty !== 0) {
-    parts.push(`translate(${snap(pose.tx * size.width, size.dpr)}px, ${snap(pose.ty * size.height, size.dpr)}px)`);
+    parts.push(`translate(${pose.tx * size.width}px, ${pose.ty * size.height}px)`);
   }
   if (pose.sx !== 1 || pose.sy !== 1) parts.push(`scale(${pose.sx}, ${pose.sy})`);
   return {
@@ -188,10 +191,7 @@ function paintBlur(element: HTMLElement | null, sigma: number): void {
 }
 
 function paintAll(dom: PainterDom, state: PictureEffectsState, boxReflect: boolean): void {
-  const size: StageSize = {
-    ...dom.size,
-    dpr: (typeof window !== "undefined" && window.devicePixelRatio) || 1,
-  };
+  const size: StageSize = dom.size;
   paintPose(dom.outer, state.transitionPose, size, boxReflect);
   paintPose(dom.inner, state.animationPose, size, boxReflect);
   paintBlur(dom.blur, blurSigmaPx(state.transitionPose, state.animationPose, size.width));
@@ -208,7 +208,7 @@ export function usePictureEffectPainter({
   compiled,
   reducedMotion,
 }: {
-  clock: Clock;
+  clock: PainterClock;
   compiled: CompiledPictureEffects | null;
   reducedMotion: boolean;
 }): PictureEffectPainter {
@@ -245,7 +245,12 @@ export function usePictureEffectPainter({
 
   useLayoutEffect(() => {
     const boxReflect = supportsBoxReflect();
-    const paint = () => paintAll(dom, pictureEffectsStateAt(compiled, clock.getSnapshot(), { reducedMotion }), boxReflect);
+    const paint = () =>
+      paintAll(
+        dom,
+        pictureEffectsStateAt(compiled, clock.getSnapshot(), { reducedMotion, playing: clock.isPlaying?.() ?? false }),
+        boxReflect,
+      );
     paint();
     if (!compiled) return;
     dom.repaint = paint;
@@ -258,8 +263,9 @@ export function usePictureEffectPainter({
   }, [clock, compiled, dom, reducedMotion]);
 
   const select = useCallback(
-    (timeSec: number) => pictureAtRest(pictureEffectsStateAt(compiled, timeSec, { reducedMotion })),
-    [compiled, reducedMotion],
+    (timeSec: number) =>
+      pictureAtRest(pictureEffectsStateAt(compiled, timeSec, { reducedMotion, playing: clock.isPlaying?.() ?? false })),
+    [clock, compiled, reducedMotion],
   );
   const atRest = useClockSelection(clock, select);
   return useMemo(() => ({ dom, atRest }), [dom, atRest]);

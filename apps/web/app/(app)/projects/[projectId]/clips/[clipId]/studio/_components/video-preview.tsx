@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useCallback, useEffect, useMemo, useLayoutEffect } from "react";
+import { type ReactNode, useRef, useState, useCallback, useEffect, useMemo, useLayoutEffect } from "react";
 import { Box, Flex, Menu, Portal, Text } from "@chakra-ui/react";
 import { Spinner } from "@narriflow/ui/components/spinner";
 import watermarkBadge from "@narriflow/composition-plan/watermark-badge.png";
@@ -25,6 +25,7 @@ import {
   type CompositionPictureCoversVisualLayer,
   type CompositionPictureEffectsVisualLayer,
   type CompositionSeam,
+  type CompositionRect,
   visualMediaKind,
 } from "@narriflow/composition-plan";
 import { animatedMediaUs, compositionUsFromSeconds } from "@narriflow/composition-plan/animated-image";
@@ -49,11 +50,14 @@ import {
 } from "@narriflow/validators";
 import { useStudio } from "./studio-shell";
 import { fetchAudioPlayback, useAudioApi } from "./tool-panels/audio-library";
-import type { AspectRatio } from "./studio-shell";
+import type { AspectRatio, StudioSceneFont } from "./studio-shell";
 import { BackgroundMenu } from "./layout/background-menu";
 import { LayoutMenu } from "./layout/layout-menu";
 import { PREVIEW_TOOLBAR_MENU, PREVIEW_TOOLBAR_MENU_ITEM, PREVIEW_TOOLBAR_PILL } from "./preview-toolbar";
-import { layoutEvidenceStatusFromNotices, layoutTrackScenes, type LayoutEvidenceStatus, type LayoutTrack } from "./layout/layout-menu-model";
+import { layoutEvidenceStatusFromNotices, layoutSceneAt, layoutTrackScenes, type LayoutEvidenceStatus, type LayoutTrack } from "./layout/layout-menu-model";
+import { useClockSelection } from "./clock-selection";
+import { type PlaybackClock, usePlaybackTime } from "./playback-clock";
+import { STUDIO_DECK_ATTRIBUTE } from "./studio-editing-session-media-browser";
 import { TileSelection } from "./layout/tile-selection";
 import {
   sceneFontPreviewFamily,
@@ -310,6 +314,140 @@ function BrollPreviewLayer({
   );
 }
 
+// ─── Playhead readers ─────────────────────────────────────────────────────────
+
+const isStandbyDeck = (video: HTMLVideoElement): boolean => video.getAttribute(STUDIO_DECK_ATTRIBUTE) === "standby";
+
+/**
+ * Renders `children` with the playhead. Only this subtree re-renders on a clock tick, so the layers that follow the
+ * playhead continuously (captions, overlays, the cutaway) do not re-render the whole preview with them (P0 §4).
+ */
+function AtPlayhead({ clock, children }: { clock: PlaybackClock; children: (timeSec: number) => ReactNode }) {
+  const timeSec = usePlaybackTime(clock);
+  return <>{children(timeSec)}</>;
+}
+
+/** Hands the planned source-audio envelope (output fades, censors) to the session's media gain. */
+function SourceAudioEnvelope({
+  clock,
+  schedule,
+  setGain,
+}: {
+  clock: PlaybackClock;
+  schedule: Parameters<typeof plannedCompositionAudioState>[0] | null;
+  setGain: (gain: number) => void;
+}) {
+  const select = useCallback(
+    (timeSec: number) => (schedule ? plannedCompositionAudioState(schedule, timeSec).source.envelopeGain : 1),
+    [schedule],
+  );
+  const gain = useClockSelection(clock, select);
+  useEffect(() => {
+    setGain(gain);
+  }, [gain, setGain]);
+  useEffect(() => () => setGain(1), [setGain]);
+  return null;
+}
+
+type CompositionPreview = ReturnType<typeof adoptCompositionPreviewResult>;
+
+const sameItems = <T,>(left: readonly T[], right: readonly T[]): boolean =>
+  left.length === right.length && left.every((item, index) => item === right[index]);
+
+/** The preview changes only where the scene or the set of active layers changes, never within one. */
+function sameCompositionPreview(left: CompositionPreview, right: CompositionPreview): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    left.sceneId === right.sceneId &&
+    left.canvas === right.canvas &&
+    left.planFingerprint === right.planFingerprint &&
+    sameItems(left.layers, right.layers) &&
+    sameItems(left.notices, right.notices)
+  );
+}
+
+const sameRects = (left: readonly CompositionRect[], right: readonly CompositionRect[]): boolean =>
+  left.length === right.length &&
+  left.every((rect, index) => {
+    const other = right[index]!;
+    return rect === other || (rect.x === other.x && rect.y === other.y && rect.width === other.width && rect.height === other.height);
+  });
+
+/** An inserted Scene Block over the footage: its entrance and exit motion, animated image and video follow the playhead. */
+function InsertedScenePreview({
+  clock,
+  scene,
+  sceneStartSec,
+  canvas,
+  asset,
+  animated,
+  font,
+  text,
+  isPlaying,
+  reducedMotion,
+}: {
+  clock: PlaybackClock;
+  scene: CompositionInsertedSceneLayer;
+  sceneStartSec: number;
+  canvas: { readonly width: number; readonly height: number };
+  asset: MediaOverlayPreviewAsset | null;
+  animated: boolean;
+  font: StudioSceneFont | null;
+  text: ReturnType<typeof plannedSceneTextPreview> | null;
+  isPlaying: boolean;
+  reducedMotion: boolean;
+}) {
+  const currentTime = usePlaybackTime(clock);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const motionStyle = previewMotionStyle(
+    scene.motion ? adoptCompositionMotion(scene.motion, currentTime, reducedMotion) : null,
+    canvas,
+  );
+  useEffect(() => {
+    const node = videoRef.current;
+    const content = scene.content;
+    if (!node || content.kind !== "video") return;
+    const localSec = Math.max(0, currentTime - sceneStartSec);
+    const desiredSec = Math.min(content.sourceEndSec, content.sourceStartSec + localSec);
+    if (Number.isFinite(node.duration) && Math.abs(node.currentTime - desiredSec) > 0.25) {
+      node.currentTime = desiredSec;
+    }
+    node.volume = content.volume / 100;
+    node.muted = content.muted;
+    if (isPlaying) {
+      void node.play().catch(() => undefined);
+    } else {
+      node.pause();
+    }
+  }, [currentTime, isPlaying, scene, sceneStartSec]);
+  const content = scene.content;
+  return (
+    <Flex position="absolute" inset="0" zIndex={PREVIEW_Z.insertedScene} align="center" justify="center" overflow="hidden" bg={content.kind === "color" ? content.color : content.backgroundColor} style={motionStyle}>
+      {content.kind === "text" ? (
+        text ? (
+          <Text maxW={`${text.maxWidthPx}px`} textAlign="center" whiteSpace="pre" fontFamily={font ? sceneFontPreviewFamily(font) : systemSceneFontPreviewFamily(content.fontFamily)} fontSize={`${text.fontSizePx}px`} fontWeight={font?.weight ?? 700} fontStyle={font?.style.toLowerCase().includes("italic") ? "italic" : "normal"} lineHeight={`${text.lineHeightPx}px`} color={content.color}>{text.text}</Text>
+        ) : null
+      ) : content.kind === "image" && animated && asset ? (
+        <AnimatedImageCanvas
+          assetKey={`${asset.id}:${asset.fingerprint}`}
+          url={asset.accessUrl}
+          mediaUs={animatedMediaUs({ sourceStartSec: 0, activeStartSec: sceneStartSec, compositionUs: compositionUsFromSeconds(currentTime) })}
+          fallbackUrl={asset.thumbnailUrl ?? null}
+          objectFit={content.fit}
+          style={{ width: "100%", height: "100%" }}
+        />
+      ) : content.kind === "image" && asset?.accessUrl ? (
+        <img src={asset.accessUrl} alt="" style={{ width: "100%", height: "100%", objectFit: content.fit }} />
+      ) : content.kind === "video" && asset?.accessUrl ? (
+        <Box width="full" height="full">
+          <video ref={videoRef} src={asset.accessUrl} muted={content.muted} autoPlay playsInline style={{ width: "100%", height: "100%", objectFit: content.fit }} />
+        </Box>
+      ) : null}
+    </Flex>
+  );
+}
+
 // ─── Main component ───────────────────────────────────────────────────────────
 
 /** A soft-fill action on the preview placeholder card. It grows with its label
@@ -348,8 +486,9 @@ export function VideoPreview() {
     aspectRatio, setAspectRatio,
     reportLayoutTrack,
     studioEdits,
-    mediaRef,
+    mediaDeckRefs,
     playbackClock,
+    displayClock,
     setSourceAudioEnvelope,
     sourcePurged,
     reloadPlayback,
@@ -377,7 +516,7 @@ export function VideoPreview() {
     retryMediaAccess,
     selectedMediaOverlayId,
     selectMediaOverlay,
-  } = useStudio("editorDocument", "clipInfo", "aspectRatio", "setAspectRatio", "reportLayoutTrack", "studioEdits", "mediaRef", "playbackClock", "setSourceAudioEnvelope", "sourcePurged", "reloadPlayback", "activeVideoUrl", "activeOffsetSec", "brollUrl", "brollPreviewAsset", "visualAssets", "sceneFonts", "setBrollPreviewAsset", "editedTimeMap", "compositeToBaseEdited", "deselectCaption", "deselectTextLayer", "selectedMotionGraphicId", "deselectMotionGraphic", "isPlaying", "duration", "brandLogo", "layoutEvidence", "layoutPreparing", "reportCompositionPlanStatus", "reportCaptionLayers", "compositionPlanQaFixture", "retryMediaAccess", "selectedMediaOverlayId", "selectMediaOverlay");
+  } = useStudio("editorDocument", "clipInfo", "aspectRatio", "setAspectRatio", "reportLayoutTrack", "studioEdits", "mediaDeckRefs", "playbackClock", "displayClock", "setSourceAudioEnvelope", "sourcePurged", "reloadPlayback", "activeVideoUrl", "activeOffsetSec", "brollUrl", "brollPreviewAsset", "visualAssets", "sceneFonts", "setBrollPreviewAsset", "editedTimeMap", "compositeToBaseEdited", "deselectCaption", "deselectTextLayer", "selectedMotionGraphicId", "deselectMotionGraphic", "isPlaying", "duration", "brandLogo", "layoutEvidence", "layoutPreparing", "reportCompositionPlanStatus", "reportCaptionLayers", "compositionPlanQaFixture", "retryMediaAccess", "selectedMediaOverlayId", "selectMediaOverlay");
   const audioApi = useAudioApi();
   const { unreachable: unreachableOverlays, report: reportUnreachableOverlay } = useUnreachableOverlaySlices();
   const previewEditorDocument = useMemo(
@@ -407,7 +546,6 @@ export function VideoPreview() {
   const [bufferedFraction, setBufferedFraction] = useState(0);
   const [slowLoadHint, setSlowLoadHint] = useState(false);
   const [retryNonce, setRetryNonce] = useState(0);
-  const [currentTime, setCurrentTime] = useState(() => playbackClock.getSnapshot());
   const [previewWidth, setPreviewWidth] = useState(0);
   // The rendered preview height is needed to map plan destinations to CSS.
   const [previewHeight, setPreviewHeight] = useState(0);
@@ -448,13 +586,16 @@ export function VideoPreview() {
   /** Whether the current press began on the empty preview background (see the area's onClick). */
   const backgroundPressRef = useRef(false);
   const videoContainerRef = useRef<HTMLDivElement>(null);
+  // Two stacked decks on the same source; the media adapter shows the active one (decisions.md D18). Both decks share
+  // the rate, so the secondary tiles read it from the first.
   const mainVideoRef = useRef<HTMLVideoElement | null>(null);
+  const [attachDeckA, attachDeckB] = mediaDeckRefs;
   const attachMainVideo = useCallback(
     (element: HTMLVideoElement | null) => {
       mainVideoRef.current = element;
-      mediaRef(element);
+      attachDeckA(element);
     },
-    [mediaRef],
+    [attachDeckA],
   );
   // Music Blocks (vizard-parity.md "Music/SFX library"): a block's `url` for
   // an asset picked in a past session may be an expired R2 presign — the
@@ -947,36 +1088,34 @@ export function VideoPreview() {
     const covers = target.visualLayers.find((layer): layer is CompositionPictureCoversVisualLayer => layer.kind === "picture_covers") ?? null;
     return compilePictureEffects({ effects, covers }, { numerator: fpsNumerator, denominator: fpsDenominator }, plan.editedDurationSec);
   }, [aspectRatio, compositionPlanResult, fpsNumerator, fpsDenominator]);
-  const pictureEffects = usePictureEffectPainter({ clock: playbackClock, compiled: plannedPictureEffects, reducedMotion: prefersReducedMotion });
-  const compositionPreview = useMemo(() => {
-    if (compositionPlanResult?.status === "invalid") return null;
-    return adoptCompositionPreviewResult(
-      compositionPlanResult,
-      aspectRatio,
-      currentTime,
-    );
-  }, [aspectRatio, compositionPlanResult, currentTime]);
-  const plannedAudioState = useMemo(
-    () =>
-      compositionPlanResult && compositionPlanResult.status !== "invalid"
-        ? plannedCompositionAudioState(
-            compositionPlanResult.plan.audioSchedule,
-            currentTime,
-          )
-        : null,
-    [compositionPlanResult, currentTime],
+  const pictureEffects = usePictureEffectPainter({ clock: displayClock, compiled: plannedPictureEffects, reducedMotion: prefersReducedMotion });
+  // The preview reads the playhead only through narrow selections, so a clock tick re-renders it only where the scene
+  // or the set of active layers changes (P0 §4); the layers that follow time continuously read it in `AtPlayhead`.
+  const selectCompositionPreview = useCallback(
+    (timeSec: number) =>
+      compositionPlanResult?.status === "invalid"
+        ? null
+        : adoptCompositionPreviewResult(compositionPlanResult, aspectRatio, timeSec),
+    [aspectRatio, compositionPlanResult],
   );
+  const compositionPreview = useClockSelection(playbackClock, selectCompositionPreview, sameCompositionPreview);
+  const plannedAudioSchedule =
+    compositionPlanResult && compositionPlanResult.status !== "invalid"
+      ? compositionPlanResult.plan.audioSchedule
+      : null;
   const plannedSourceLayers = useMemo(
     () => orderedCompositionSourceLayers(compositionPreview?.layers ?? []),
     [compositionPreview],
   );
-  useEffect(() => {
-    setSourceAudioEnvelope(plannedAudioState?.source.envelopeGain ?? 1);
-  }, [plannedAudioState?.source.envelopeGain, setSourceAudioEnvelope]);
-  useEffect(
-    () => () => setSourceAudioEnvelope(1),
-    [setSourceAudioEnvelope],
+  // Each source layer's crop at the playhead: a crop track moves it, a static crop never re-renders the preview.
+  const selectSourceCrops = useCallback(
+    (timeSec: number) =>
+      plannedSourceLayers.map((layer) =>
+        interpolateCompositionCropTrack(layer.sourceCrop, layer.sourceCropTrack, timeSec),
+      ),
+    [plannedSourceLayers],
   );
+  const plannedSourceCrops = useClockSelection(playbackClock, selectSourceCrops, sameRects);
   const plannedBackgroundLayer = compositionPreview?.layers.find(
     (layer): layer is CompositionBackgroundLayer => layer.kind === "background",
   );
@@ -1012,6 +1151,13 @@ export function VideoPreview() {
   useLayoutEffect(() => {
     reportLayoutTrack(layoutTrack);
   }, [layoutTrack, reportLayoutTrack]);
+  // The Background and Layout menus edit the scene under the playhead: they read its start, which changes only at a
+  // scene boundary (NaN, which finds no scene, when the track has none there).
+  const selectLayoutSceneTime = useCallback(
+    (timeSec: number) => (layoutTrack ? (layoutSceneAt(layoutTrack.scenes, timeSec)?.startSec ?? Number.NaN) : 0),
+    [layoutTrack],
+  );
+  const layoutSceneTimeSec = useClockSelection(playbackClock, selectLayoutSceneTime);
   const insertedSceneAssetReference = (() => {
     const content = plannedInsertedScene?.content;
     return content?.kind === "image" || content?.kind === "video" ? content.asset : null;
@@ -1045,34 +1191,6 @@ export function VideoPreview() {
           previewWidth,
         )
       : null;
-  const insertedSceneVideoRef = useRef<HTMLVideoElement | null>(null);
-  const insertedSceneMotionStyle = previewMotionStyle(
-    plannedInsertedScene?.motion
-      ? adoptCompositionMotion(
-          plannedInsertedScene.motion,
-          currentTime,
-          prefersReducedMotion,
-        )
-      : null,
-    compositionPreview?.canvas ?? null,
-  );
-  useEffect(() => {
-    const node = insertedSceneVideoRef.current;
-    const content = plannedInsertedScene?.content;
-    if (!node || content?.kind !== "video" || !compositionPreview) return;
-    const localSec = Math.max(0, currentTime - compositionPreview.sceneStartSec);
-    const desiredSec = Math.min(content.sourceEndSec, content.sourceStartSec + localSec);
-    if (Number.isFinite(node.duration) && Math.abs(node.currentTime - desiredSec) > 0.25) {
-      node.currentTime = desiredSec;
-    }
-    node.volume = content.volume / 100;
-    node.muted = content.muted;
-    if (isPlaying) {
-      void node.play().catch(() => undefined);
-    } else {
-      node.pause();
-    }
-  }, [compositionPreview, currentTime, isPlaying, plannedInsertedScene]);
   const activeBrollWindow = plannedBrollLayer?.activeRange ?? null;
   const brollActive = Boolean(plannedBrollLayer);
   // The classic line: the one cue of a classic or Dynamic preset, or a Scene Style's untimed utterance (the scene draws the rest).
@@ -1108,7 +1226,6 @@ export function VideoPreview() {
         : [],
     );
   const backgroundActive = Boolean(plannedBackgroundLayer);
-  const hasSecondarySource = plannedSourceLayers.length > 1;
   const backgroundFill = plannedBackgroundLayer?.fill ?? null;
   const backgroundStageStyle: React.CSSProperties =
     backgroundFill?.kind === "image" && background.imageUrl
@@ -1163,14 +1280,20 @@ export function VideoPreview() {
     },
     [],
   );
-  const handleVideoError = useCallback(() => {
+  // The standby deck's own trouble is the media adapter's (it degrades a failed standby to a seek in place): the
+  // load indicators follow the deck on screen.
+  const handleVideoError = useCallback((event: React.SyntheticEvent<HTMLVideoElement>) => {
+    if (isStandbyDeck(event.currentTarget)) return;
     setLoadError(true);
     setVideoLoaded(false);
   }, []);
-  const handleVideoStalled = useCallback(() => setIsStalled(true), []);
+  const handleVideoStalled = useCallback((event: React.SyntheticEvent<HTMLVideoElement>) => {
+    if (!isStandbyDeck(event.currentTarget)) setIsStalled(true);
+  }, []);
   const handleVideoProgress = useCallback(
     (event: React.SyntheticEvent<HTMLVideoElement>) => {
       const video = event.currentTarget;
+      if (isStandbyDeck(video)) return;
       setIsStalled(false);
       if (video.duration > 0 && video.buffered.length > 0) {
         const bufferedEnd = video.buffered.end(video.buffered.length - 1);
@@ -1266,10 +1389,6 @@ export function VideoPreview() {
     });
   }, [sfxAssetIdsKey, audioApi]);
 
-  useEffect(() => playbackClock.subscribe(() => {
-    setCurrentTime(playbackClock.getSnapshot());
-  }), [playbackClock]);
-
   useEffect(() => {
     const el = videoContainerRef.current;
     if (!el) return;
@@ -1289,38 +1408,31 @@ export function VideoPreview() {
   const videoW = arConfig.w;
   const videoH = arConfig.h;
 
-  // Split packet C (reused by screen packet C): file-local seconds (the same
-  // unit `video.currentTime` reads on the main video) the secondary bottom
-  // tile should be showing right now — runs the clock's edited time back
-  // through `editedToSource` + `activeOffsetSec`, the exact reverse of what
-  // `playerRippleStartSec` above does for the clip's opening instant. Only
-  // meaningful (and only computed) while split or screen is active; the tile
-  // that consumes it doesn't otherwise exist.
-  const secondaryTileTargetTimeSec = hasSecondarySource || backgroundBlurStyle
-    ? editedToSource(editedTimeMap, compositeToBaseEdited(currentTime)) - activeOffsetSec
-    : 0;
+  // Split packet C (reused by screen packet C): file-local seconds (the same unit `video.currentTime` reads on the
+  // main video) a secondary tile should be showing at the playhead — the clock's edited time run back through
+  // `editedToSource` + `activeOffsetSec`. The tile Crop dialog's still of the source reads the same second.
+  const fileSecondsAt = useCallback(
+    (timeSec: number) => editedToSource(editedTimeMap, compositeToBaseEdited(timeSec)) - activeOffsetSec,
+    [activeOffsetSec, compositeToBaseEdited, editedTimeMap],
+  );
 
   const plannedMainSourceLayer = plannedSourceLayers[0];
+  const plannedMainCrop = plannedSourceCrops[0] ?? null;
   const autoMainCrop = useMemo(() => {
-    if (!plannedMainSourceLayer || !plannedSourceDims) return null;
-    const crop = interpolateCompositionCropTrack(
-      plannedMainSourceLayer.sourceCrop,
-      plannedMainSourceLayer.sourceCropTrack,
-      currentTime,
-    );
+    if (!plannedMainCrop || !plannedSourceDims) return null;
     return {
-      x: crop.x / plannedSourceDims.width,
-      y: crop.y / plannedSourceDims.height,
-      w: crop.width / plannedSourceDims.width,
-      h: crop.height / plannedSourceDims.height,
+      x: plannedMainCrop.x / plannedSourceDims.width,
+      y: plannedMainCrop.y / plannedSourceDims.height,
+      w: plannedMainCrop.width / plannedSourceDims.width,
+      h: plannedMainCrop.height / plannedSourceDims.height,
     };
-  }, [plannedMainSourceLayer, plannedSourceDims, currentTime]);
-  // The file-local second under the playhead, for the tile Crop dialog's still of the source.
-  const tileCropSourceTimeSec = editedToSource(editedTimeMap, compositeToBaseEdited(currentTime)) - activeOffsetSec;
+  }, [plannedMainCrop, plannedSourceDims]);
   const secondarySourceLayers = plannedSourceLayers.slice(1);
   const secondarySourceCrops = secondarySourceLayers.map(
-    (layer): SplitSecondaryTileCropRect | null => {
+    (layer, index): SplitSecondaryTileCropRect | null => {
+      const crop = plannedSourceCrops[index + 1];
       if (
+        !crop ||
         !plannedSourceDims ||
         !compositionPreview ||
         previewWidth <= 0 ||
@@ -1328,11 +1440,6 @@ export function VideoPreview() {
       ) {
         return null;
       }
-      const crop = interpolateCompositionCropTrack(
-        layer.sourceCrop,
-        layer.sourceCropTrack,
-        currentTime,
-      );
       return {
         x: crop.x / plannedSourceDims.width,
         y: crop.y / plannedSourceDims.height,
@@ -1362,9 +1469,10 @@ export function VideoPreview() {
     previewPhase === "ready",
   );
   const plannedMainVideoStyle =
-    plannedMainSourceLayer && plannedSourceDims && previewWidth > 0 && previewHeight > 0
+    plannedMainSourceLayer && plannedMainCrop && plannedSourceDims && previewWidth > 0 && previewHeight > 0
       ? plannedCompositionVideoStyle(
-          plannedMainSourceLayer,
+          // The crop at the playhead, already sampled from the layer's track.
+          { ...plannedMainSourceLayer, sourceCrop: plannedMainCrop, sourceCropTrack: undefined },
           plannedSourceDims,
           {
             width:
@@ -1377,9 +1485,16 @@ export function VideoPreview() {
                 (compositionPreview?.canvas.height ?? 1)),
           },
           previewPhase === "ready",
-          currentTime,
         )
       : null;
+  const mainVideoStyle: React.CSSProperties = plannedMainVideoStyle ?? autoMainVideoStyle ?? {
+    position: "absolute",
+    inset: 0,
+    width: "100%",
+    height: "100%",
+    objectFit: "cover",
+    display: previewPhase === "ready" ? "block" : "none",
+  };
   const plannedSourceFrameStyle =
     plannedMainSourceLayer && compositionPreview
       ? plannedCompositionFrameStyle(
@@ -1422,7 +1537,7 @@ export function VideoPreview() {
         flexShrink={0}
         position="relative"
       >
-        <BackgroundMenu track={layoutTrack} timeSec={currentTime} />
+        <BackgroundMenu track={layoutTrack} timeSec={layoutSceneTimeSec} />
 
         {/* Aspect ratio menu */}
         <Menu.Root
@@ -1468,7 +1583,7 @@ export function VideoPreview() {
           </Portal>
         </Menu.Root>
 
-        <LayoutMenu track={layoutTrack} timeSec={currentTime} />
+        <LayoutMenu track={layoutTrack} timeSec={layoutSceneTimeSec} />
       </Flex>
 
       {/* Video area */}
@@ -1633,15 +1748,19 @@ export function VideoPreview() {
               {backgroundBlurStyle && activeVideoUrl ? (
                 <>
                   <Box position="absolute" inset="0">
-                    <SplitSecondaryTile
-                      src={activeVideoUrl}
-                      isPlaying={isPlaying}
-                      targetTimeSec={secondaryTileTargetTimeSec}
-                      objectFit={BACKGROUND_BLUR_VIDEO_FIT.objectFit}
-                      objectPosition={BACKGROUND_BLUR_VIDEO_FIT.objectPosition}
-                      visible={previewPhase === "ready"}
-                      mainVideoRef={mainVideoRef}
-                    />
+                    <AtPlayhead clock={playbackClock}>
+                      {(timeSec) => (
+                        <SplitSecondaryTile
+                          src={activeVideoUrl}
+                          isPlaying={isPlaying}
+                          targetTimeSec={fileSecondsAt(timeSec)}
+                          objectFit={BACKGROUND_BLUR_VIDEO_FIT.objectFit}
+                          objectPosition={BACKGROUND_BLUR_VIDEO_FIT.objectPosition}
+                          visible={previewPhase === "ready"}
+                          mainVideoRef={mainVideoRef}
+                        />
+                      )}
+                    </AtPlayhead>
                   </Box>
                   <Box style={backgroundBlurStyle} />
                 </>
@@ -1649,10 +1768,11 @@ export function VideoPreview() {
             </Box>
           )}
 
-          {/* The first planned source layer keeps the existing media element
-              mounted so it remains the playback clock and audio source.
-              Every additional planned source layer gets a muted companion
-              using the planner's exact destination and crop. */}
+          {/* The first planned source layer holds the two media decks: the
+              active one is the playback clock, the audio and the picture, the
+              standby waits hidden on the next kept frame. Every additional
+              planned source layer gets a muted companion using the planner's
+              exact destination and crop. */}
           <Box
             style={
               plannedSourceFrameStyle ?? {
@@ -1674,26 +1794,21 @@ export function VideoPreview() {
               overflow="hidden"
               style={plannedMainMaskStyle}
             >
-              {/* biome-ignore lint/a11y/useMediaCaption: captions render via the separate interactive caption overlay; the raw video has no VTT track source to attach. */}
-              <video
-                ref={attachMainVideo}
-                style={
-                  plannedMainVideoStyle ?? autoMainVideoStyle ?? {
-                    position: "absolute",
-                    inset: 0,
-                    width: "100%",
-                    height: "100%",
-                    objectFit: "cover",
-                    display: previewPhase === "ready" ? "block" : "none",
-                  }
-                }
-                playsInline
-                preload="metadata"
-                onLoadedMetadata={handleLoadedMetadata}
-                onError={handleVideoError}
-                onStalled={handleVideoStalled}
-                onProgress={handleVideoProgress}
-              />
+              {[attachMainVideo, attachDeckB].map((attachDeck, index) => (
+                // biome-ignore lint/a11y/useMediaCaption: captions render via the separate interactive caption overlay; the raw video has no VTT track source to attach.
+                <video
+                  key={index === 0 ? "deck-a" : "deck-b"}
+                  ref={attachDeck}
+                  crossOrigin="anonymous"
+                  style={mainVideoStyle}
+                  playsInline
+                  preload="metadata"
+                  onLoadedMetadata={handleLoadedMetadata}
+                  onError={handleVideoError}
+                  onStalled={handleVideoStalled}
+                  onProgress={handleVideoProgress}
+                />
+              ))}
             </Box>
           </Box>
 
@@ -1719,16 +1834,20 @@ export function VideoPreview() {
                       overflow="hidden"
                       style={secondarySourceMaskStyles[index]}
                     >
-                      <SplitSecondaryTile
-                        src={activeVideoUrl}
-                        isPlaying={isPlaying}
-                        targetTimeSec={secondaryTileTargetTimeSec}
-                        objectFit={sourceLayer.fit}
-                        objectPosition="50% 50%"
-                        cropRect={secondarySourceCrops[index]}
-                        visible={previewPhase === "ready"}
-                        mainVideoRef={mainVideoRef}
-                      />
+                      <AtPlayhead clock={playbackClock}>
+                        {(timeSec) => (
+                          <SplitSecondaryTile
+                            src={activeVideoUrl}
+                            isPlaying={isPlaying}
+                            targetTimeSec={fileSecondsAt(timeSec)}
+                            objectFit={sourceLayer.fit}
+                            objectPosition="50% 50%"
+                            cropRect={secondarySourceCrops[index]}
+                            visible={previewPhase === "ready"}
+                            mainVideoRef={mainVideoRef}
+                          />
+                        )}
+                      </AtPlayhead>
                     </Box>
                   </Box>
                 );
@@ -1757,15 +1876,19 @@ export function VideoPreview() {
           ) : null}
 
           {brollUrl && activeBrollWindow && brollActive ? (
-            <BrollPreviewLayer
-              src={brollUrl}
-              poster={activeBrollAsset?.posterUrl ?? null}
-              window={activeBrollWindow}
-              currentTime={currentTime}
-              isPlaying={isPlaying}
-              onDuration={handleBrollDuration}
-              onAvailabilityChange={handleBrollAvailability}
-            />
+            <AtPlayhead clock={playbackClock}>
+              {(timeSec) => (
+                <BrollPreviewLayer
+                  src={brollUrl}
+                  poster={activeBrollAsset?.posterUrl ?? null}
+                  window={activeBrollWindow}
+                  currentTime={timeSec}
+                  isPlaying={isPlaying}
+                  onDuration={handleBrollDuration}
+                  onAvailabilityChange={handleBrollAvailability}
+                />
+              )}
+            </AtPlayhead>
           ) : null}
 
 			{plannedBrollLayer?.kind === "broll-image" && plannedVisualBrollAsset?.accessUrl ? (
@@ -1778,207 +1901,223 @@ export function VideoPreview() {
 				</Box>
 			) : null}
 
-          {plannedInsertedScene ? (
-            <Flex key={plannedInsertedScene.sceneBlockId} position="absolute" inset="0" zIndex={PREVIEW_Z.insertedScene} align="center" justify="center" overflow="hidden" bg={plannedInsertedScene.content.kind === "color" ? plannedInsertedScene.content.color : plannedInsertedScene.content.kind === "text" ? plannedInsertedScene.content.backgroundColor : plannedInsertedScene.content.backgroundColor} style={insertedSceneMotionStyle}>
-              {plannedInsertedScene.content.kind === "text" ? (
-                plannedInsertedSceneText ? (
-                  <Text maxW={`${plannedInsertedSceneText.maxWidthPx}px`} textAlign="center" whiteSpace="pre" fontFamily={insertedSceneFont ? sceneFontPreviewFamily(insertedSceneFont) : systemSceneFontPreviewFamily(plannedInsertedScene.content.fontFamily)} fontSize={`${plannedInsertedSceneText.fontSizePx}px`} fontWeight={insertedSceneFont?.weight ?? 700} fontStyle={insertedSceneFont?.style.toLowerCase().includes("italic") ? "italic" : "normal"} lineHeight={`${plannedInsertedSceneText.lineHeightPx}px`} color={plannedInsertedScene.content.color}>{plannedInsertedSceneText.text}</Text>
-                ) : null
-              ) : plannedInsertedScene.content.kind === "image" && insertedSceneAnimated && insertedSceneAsset && compositionPreview ? (
-                <AnimatedImageCanvas
-                  assetKey={`${insertedSceneAsset.id}:${insertedSceneAsset.fingerprint}`}
-                  url={insertedSceneAsset.accessUrl}
-                  mediaUs={animatedMediaUs({ sourceStartSec: 0, activeStartSec: compositionPreview.sceneStartSec, compositionUs: compositionUsFromSeconds(currentTime) })}
-                  fallbackUrl={insertedSceneAsset.thumbnailUrl ?? null}
-                  objectFit={plannedInsertedScene.content.fit}
-                  style={{ width: "100%", height: "100%" }}
-                />
-              ) : plannedInsertedScene.content.kind === "image" && insertedSceneAsset?.accessUrl ? (
-                <img src={insertedSceneAsset.accessUrl} alt="" style={{ width: "100%", height: "100%", objectFit: plannedInsertedScene.content.fit }} />
-              ) : plannedInsertedScene.content.kind === "video" && insertedSceneAsset?.accessUrl ? (
-                <Box width="full" height="full">
-                  <video ref={insertedSceneVideoRef} src={insertedSceneAsset.accessUrl} muted={plannedInsertedScene.content.muted} autoPlay playsInline style={{ width: "100%", height: "100%", objectFit: plannedInsertedScene.content.fit }} />
-                </Box>
-              ) : null}
-            </Flex>
+          {plannedInsertedScene && compositionPreview ? (
+            <InsertedScenePreview
+              key={plannedInsertedScene.sceneBlockId}
+              clock={playbackClock}
+              scene={plannedInsertedScene}
+              sceneStartSec={compositionPreview.sceneStartSec}
+              canvas={compositionPreview.canvas}
+              asset={insertedSceneAsset ?? null}
+              animated={insertedSceneAnimated}
+              font={insertedSceneFont ?? null}
+              text={plannedInsertedSceneText}
+              isPlaying={isPlaying}
+              reducedMotion={prefersReducedMotion}
+            />
           ) : null}
 
           </PictureEffectStage>
           <PictureEffectCovers painter={pictureEffects} footage={Boolean(plannedPictureEffects?.footage.length)} top={Boolean(plannedPictureEffects?.top.length)} />
           {compositionPreview ? (
-            <TileSelection
-              layers={plannedSourceLayers}
-              canvas={compositionPreview.canvas}
-              track={layoutTrack}
-              timeSec={currentTime}
-              sourceDims={plannedSourceDims}
-              sourceTimeSec={tileCropSourceTimeSec}
-              videoUrl={activeVideoUrl}
-              enabled={previewPhase === "ready" && layoutEvidenceState === "available" && !brollActive && !plannedInsertedScene && pictureEffects.atRest}
-            />
+            <AtPlayhead clock={playbackClock}>
+              {(timeSec) => (
+                <TileSelection
+                  layers={plannedSourceLayers}
+                  canvas={compositionPreview.canvas}
+                  track={layoutTrack}
+                  timeSec={timeSec}
+                  sourceDims={plannedSourceDims}
+                  sourceTimeSec={fileSecondsAt(timeSec)}
+                  videoUrl={activeVideoUrl}
+                  enabled={previewPhase === "ready" && layoutEvidenceState === "available" && !brollActive && !plannedInsertedScene && pictureEffects.atRest}
+                />
+              )}
+            </AtPlayhead>
           ) : null}
 
-          {plannedMediaOverlayTarget && previewWidth > 0 ? (
-            <StudioMediaOverlays
-              layers={plannedMediaOverlayTarget.layers}
-              placeholders={plannedMediaOverlayTarget.placeholders}
-              scale={previewWidth / plannedMediaOverlayTarget.canvas.width}
-              currentTime={currentTime}
-              editedDurationSec={plannedMediaOverlayTarget.editedDurationSec}
-              isPlaying={isPlaying}
-              fileFor={mediaOverlayFileFor}
-              onUnreachableChange={reportUnreachableOverlay}
-            />
-          ) : null}
-          {/* Hit areas, "Try again", selection frame, grips and Crop over the painted overlays (hit areas and
-              Try again in overlay order at the painter's z, after it; chrome at z 75). */}
-          {plannedMediaOverlayTarget && previewWidth > 0 ? (
-            <StudioMediaOverlayCanvas
-              layers={plannedMediaOverlayTarget.layers}
-              placeholders={plannedMediaOverlayTarget.placeholders}
-              canvas={plannedMediaOverlayTarget.canvas}
-              scale={previewWidth / plannedMediaOverlayTarget.canvas.width}
-              currentTime={currentTime}
-              editedDurationSec={plannedMediaOverlayTarget.editedDurationSec}
-              fileFor={mediaOverlayFileFor}
-              onRetryAccess={retryMediaAccess}
-              unreachable={unreachableOverlays}
-            />
-          ) : null}
+          {/* The layers that follow the playhead continuously, with the planned audio state at it. */}
+          <AtPlayhead clock={playbackClock}>
+            {(timeSec) => {
+              const plannedAudioState = plannedAudioSchedule
+                ? plannedCompositionAudioState(plannedAudioSchedule, timeSec)
+                : null;
+              return (
+                <>
+                      {plannedMediaOverlayTarget && previewWidth > 0 ? (
+                        <StudioMediaOverlays
+                          layers={plannedMediaOverlayTarget.layers}
+                          placeholders={plannedMediaOverlayTarget.placeholders}
+                          scale={previewWidth / plannedMediaOverlayTarget.canvas.width}
+                          currentTime={timeSec}
+                          editedDurationSec={plannedMediaOverlayTarget.editedDurationSec}
+                          isPlaying={isPlaying}
+                          fileFor={mediaOverlayFileFor}
+                          onUnreachableChange={reportUnreachableOverlay}
+                        />
+                      ) : null}
+                      {/* Hit areas, "Try again", selection frame, grips and Crop over the painted overlays (hit areas and
+                          Try again in overlay order at the painter's z, after it; chrome at z 75). */}
+                      {plannedMediaOverlayTarget && previewWidth > 0 ? (
+                        <StudioMediaOverlayCanvas
+                          layers={plannedMediaOverlayTarget.layers}
+                          placeholders={plannedMediaOverlayTarget.placeholders}
+                          canvas={plannedMediaOverlayTarget.canvas}
+                          scale={previewWidth / plannedMediaOverlayTarget.canvas.width}
+                          currentTime={timeSec}
+                          editedDurationSec={plannedMediaOverlayTarget.editedDurationSec}
+                          fileFor={mediaOverlayFileFor}
+                          onRetryAccess={retryMediaAccess}
+                          unreachable={unreachableOverlays}
+                        />
+                      ) : null}
 
-          {/* Hidden background-music preview tracks, one per planned Music
-              Block: decorative render-parity beds with no user-facing
-              controls. Play/pause, in-point seeking and volume/fade/duck
-              ramps are driven by the per-block planned state off the shared
-              playback clock. */}
-          {compositionPlanResult && compositionPlanResult.status !== "invalid"
-            ? compositionPlanResult.plan.audioSchedule.music.map((planned) => {
-                const playback = musicBlockPlayback[planned.id];
-                const block = musicBlocks.find(
-                  (candidate) => candidate.id === planned.id,
-                );
-                if (!playback?.src || !block) return null;
-                const src = playback.src;
-                return (
-                  <MusicPreviewTrack
-                    key={planned.id}
-                    src={src}
-                    planned={
-                      plannedAudioState?.music.find(
-                        (candidate) => candidate.id === planned.id,
-                      ) ?? null
-                    }
-                    isPlaying={isPlaying}
-                    onDuration={(durationSec) => {
-                      if (!block.assetId) {
-                        setMusicUrlDurations((current) =>
-                          current[src] === durationSec
-                            ? current
-                            : { ...current, [src]: durationSec },
-                        );
-                      }
-                    }}
-                    onPlaybackFailure={() => {
-                      if (block.assetId) {
-                        setMusicAssetResolutions((current) => ({
-                          ...current,
-                          [block.assetId as string]: { state: "failed" },
-                        }));
-                      } else {
-                        setFailedMusicUrls((current) => ({
-                          ...current,
-                          [src]: true,
-                        }));
-                      }
-                    }}
-                  />
-                );
-              })
-            : null}
+                      {/* Hidden background-music preview tracks, one per planned Music
+                          Block: decorative render-parity beds with no user-facing
+                          controls. Play/pause, in-point seeking and volume/fade/duck
+                          ramps are driven by the per-block planned state off the shared
+                          playback clock. */}
+                      {compositionPlanResult && compositionPlanResult.status !== "invalid"
+                        ? compositionPlanResult.plan.audioSchedule.music.map((planned) => {
+                            const playback = musicBlockPlayback[planned.id];
+                            const block = musicBlocks.find(
+                              (candidate) => candidate.id === planned.id,
+                            );
+                            if (!playback?.src || !block) return null;
+                            const src = playback.src;
+                            return (
+                              <MusicPreviewTrack
+                                key={planned.id}
+                                src={src}
+                                planned={
+                                  plannedAudioState?.music.find(
+                                    (candidate) => candidate.id === planned.id,
+                                  ) ?? null
+                                }
+                                isPlaying={isPlaying}
+                                onDuration={(durationSec) => {
+                                  if (!block.assetId) {
+                                    setMusicUrlDurations((current) =>
+                                      current[src] === durationSec
+                                        ? current
+                                        : { ...current, [src]: durationSec },
+                                    );
+                                  }
+                                }}
+                                onPlaybackFailure={() => {
+                                  if (block.assetId) {
+                                    setMusicAssetResolutions((current) => ({
+                                      ...current,
+                                      [block.assetId as string]: { state: "failed" },
+                                    }));
+                                  } else {
+                                    setFailedMusicUrls((current) => ({
+                                      ...current,
+                                      [src]: true,
+                                    }));
+                                  }
+                                }}
+                              />
+                            );
+                          })
+                        : null}
 
-          {/* One-shot SFX placements (vizard-parity.md "Music/SFX library") —
-              best-effort preview, see sfx-preview-track.tsx. Keyed on the
-              placement's own stable id (not a resolution-version suffix,
-              L7): SfxPreviewTrack's volume effect now depends on `src`
-              directly, so a newly-resolved (or re-picked) URL updates the
-              SAME mounted instance instead of needing a full remount to
-              pick up the new value. */}
-          {compositionPlanResult && compositionPlanResult.status !== "invalid"
-            ? compositionPlanResult.plan.audioSchedule.soundEffects.map((planned) => {
-                const placement = studioEdits.sfx.find(
-                  (candidate) => candidate.id === planned.id,
-                );
-                if (!placement) return null;
-                const activeState = plannedAudioState?.soundEffects.find(
-                  (candidate) => candidate.id === planned.id,
-                );
-                const sfxResolution = sfxAssetResolutions[placement.assetId];
-                return (
-                  <SfxPreviewTrack
-                    key={planned.id}
-                    placement={{
-                      startSec: planned.activeRange.startSec,
-                      endSec: planned.activeRange.endSec,
-                      volume: (activeState?.volume ?? 0) * 100,
-                    }}
-                    src={sfxResolution?.state === "available" ? sfxResolution.url : null}
-                    onPlaybackFailure={() => {
-                      setSfxAssetResolutions((current) => ({
-                        ...current,
-                        [placement.assetId]: { state: "failed" },
-                      }));
-                    }}
-                    isPlaying={isPlaying}
-                    currentTime={currentTime}
-                  />
-                );
-              })
-            : null}
+                      {/* One-shot SFX placements (vizard-parity.md "Music/SFX library") —
+                          best-effort preview, see sfx-preview-track.tsx. Keyed on the
+                          placement's own stable id (not a resolution-version suffix,
+                          L7): SfxPreviewTrack's volume effect now depends on `src`
+                          directly, so a newly-resolved (or re-picked) URL updates the
+                          SAME mounted instance instead of needing a full remount to
+                          pick up the new value. */}
+                      {compositionPlanResult && compositionPlanResult.status !== "invalid"
+                        ? compositionPlanResult.plan.audioSchedule.soundEffects.map((planned) => {
+                            const placement = studioEdits.sfx.find(
+                              (candidate) => candidate.id === planned.id,
+                            );
+                            if (!placement) return null;
+                            const activeState = plannedAudioState?.soundEffects.find(
+                              (candidate) => candidate.id === planned.id,
+                            );
+                            const sfxResolution = sfxAssetResolutions[placement.assetId];
+                            return (
+                              <SfxPreviewTrack
+                                key={planned.id}
+                                placement={{
+                                  startSec: planned.activeRange.startSec,
+                                  endSec: planned.activeRange.endSec,
+                                  volume: (activeState?.volume ?? 0) * 100,
+                                }}
+                                src={sfxResolution?.state === "available" ? sfxResolution.url : null}
+                                onPlaybackFailure={() => {
+                                  setSfxAssetResolutions((current) => ({
+                                    ...current,
+                                    [placement.assetId]: { state: "failed" },
+                                  }));
+                                }}
+                                isPlaying={isPlaying}
+                                currentTime={timeSec}
+                              />
+                            );
+                          })
+                        : null}
 
-          <CensorBeepPreviewTrack
-            beep={plannedAudioState?.beep ?? null}
-            isPlaying={isPlaying}
-          />
+                      <CensorBeepPreviewTrack
+                        beep={plannedAudioState?.beep ?? null}
+                        isPlaying={isPlaying}
+                      />
 
-          {plannedTextTarget && previewWidth > 0 ? (
-            <StudioTextLayers
-              layers={plannedTextTarget.layers}
-              canvas={plannedTextTarget.canvas}
-              scale={previewWidth / plannedTextTarget.canvas.width}
-              currentTime={currentTime}
-              boundsRef={containerRef}
-            />
-          ) : null}
+                      {plannedTextTarget && previewWidth > 0 ? (
+                        <StudioTextLayers
+                          layers={plannedTextTarget.layers}
+                          canvas={plannedTextTarget.canvas}
+                          scale={previewWidth / plannedTextTarget.canvas.width}
+                          currentTime={timeSec}
+                          boundsRef={containerRef}
+                        />
+                      ) : null}
 
-          {plannedMotionGraphicTarget && previewWidth > 0 ? (
-            <StudioMotionGraphics
-              layers={plannedMotionGraphicTarget.layers}
-              insertedScenes={plannedMotionGraphicTarget.insertedScenes}
-              canvas={plannedMotionGraphicTarget.canvas}
-              scale={previewWidth / plannedMotionGraphicTarget.canvas.width}
-              currentTime={currentTime}
-              boundsRef={containerRef}
-            />
+                      {plannedMotionGraphicTarget && previewWidth > 0 ? (
+                        <StudioMotionGraphics
+                          layers={plannedMotionGraphicTarget.layers}
+                          insertedScenes={plannedMotionGraphicTarget.insertedScenes}
+                          canvas={plannedMotionGraphicTarget.canvas}
+                          scale={previewWidth / plannedMotionGraphicTarget.canvas.width}
+                          currentTime={timeSec}
+                          boundsRef={containerRef}
+                        />
+                      ) : null}
+                </>
+              );
+            }}
+          </AtPlayhead>
+          {plannedAudioSchedule ? (
+            <SourceAudioEnvelope clock={playbackClock} schedule={plannedAudioSchedule} setGain={setSourceAudioEnvelope} />
           ) : null}
 
           {sceneCaptionLayers.length > 0 ? (
             <InteractiveSceneOverlay videoContainerRef={videoContainerRef} layers={sceneCaptionLayers} insertedScenes={plannedCaptionSceneCuts} endMs={plannedEndMs} />
           ) : null}
-          {plannedCaptionLayer ? (
-            <InteractiveCaptionOverlay
-              videoContainerRef={videoContainerRef}
-              layer={plannedCaptionLayer}
-              currentTime={currentTime}
-              emojiFollowing={plannedEmojiFollowing}
-            />
-          ) : null}
-          <HeldCueEmojis
-            layers={plannedCaptionLayers}
-            timeSec={currentTime}
-            previewWidth={previewWidth}
-            timeSource={playbackClock}
-            fps={clipInfo.renderFrameRate.numerator / clipInfo.renderFrameRate.denominator}
-          />
+          <AtPlayhead clock={playbackClock}>
+            {(timeSec) => (
+              <>
+                {plannedCaptionLayer ? (
+                  <InteractiveCaptionOverlay
+                    videoContainerRef={videoContainerRef}
+                    layer={plannedCaptionLayer}
+                    currentTime={timeSec}
+                    emojiFollowing={plannedEmojiFollowing}
+                  />
+                ) : null}
+                <HeldCueEmojis
+                  layers={plannedCaptionLayers}
+                  timeSec={timeSec}
+                  previewWidth={previewWidth}
+                  timeSource={playbackClock}
+                  fps={clipInfo.renderFrameRate.numerator / clipInfo.renderFrameRate.denominator}
+                />
+              </>
+            )}
+          </AtPlayhead>
 
           {/* The plan places the brand logo above captions and text. Wait for
               a measured preview width so the planned pixel geometry never

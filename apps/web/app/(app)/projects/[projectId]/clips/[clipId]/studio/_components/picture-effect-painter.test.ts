@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { barOffsets, blurSigmaPx, poseStyle } from "./picture-effect-painter";
 
-const SIZE = { width: 400, height: 711, dpr: 2 };
+const SIZE = { width: 400, height: 711 };
 const pose = (over: Partial<Parameters<typeof poseStyle>[0] & object> = {}) => ({ sx: 1, sy: 1, tx: 0, ty: 0, blurFraction: 0, ...over });
 
 describe("poseStyle", () => {
@@ -15,10 +15,11 @@ describe("poseStyle", () => {
     expect(poseStyle(pose({ tx: -0.25, sx: 1.2, sy: 1.2 }), SIZE, true).transform).toBe("translate(-100px, 0px) scale(1.2, 1.2)");
   });
 
-  test("translate is a canvas fraction rounded to device pixels", () => {
-    // 0.1234 * 400 = 49.36 css px = 98.72 device px -> 99 -> 49.5 css px.
-    expect(poseStyle(pose({ tx: 0.1234 }), SIZE, true).transform).toBe("translate(49.5px, 0px)");
-    expect(poseStyle(pose({ ty: -0.5 }), { ...SIZE, dpr: 1 }, true).transform).toBe("translate(0px, -356px)");
+  test("translate is a canvas fraction in sub-pixel CSS px, never rounded", () => {
+    const transform = poseStyle(pose({ tx: 0.1234 }), SIZE, true).transform;
+    const x = Number(/translate\(([-\d.e]+)px/.exec(transform)?.[1]);
+    expect(x).toBeCloseTo(49.36, 9);
+    expect(poseStyle(pose({ ty: -0.5 }), SIZE, true).transform).toBe("translate(0px, -355.5px)");
   });
 
   test("the mirror reflects on the translated box where the browser can, else the edge stays black", () => {

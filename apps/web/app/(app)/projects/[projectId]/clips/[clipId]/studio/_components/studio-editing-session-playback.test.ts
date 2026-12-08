@@ -14,6 +14,9 @@ import {
   type StudioMediaEvent,
   type StudioSessionDependencies,
 } from "./studio-editing-session";
+import { createDisplayClock, type DisplayFrameScheduler } from "./playback-clock";
+import { createBrowserStudioMediaAdapter } from "./studio-editing-session-media-browser";
+import { FakeVideoElement } from "./studio-media-deck.fixture";
 
 test("projects source lanes around an intro and a mid-roll scene", () => {
   const document = makeDocument();
@@ -45,7 +48,9 @@ function makeDocument(
 }
 
 class InMemoryMediaAdapter implements StudioMediaAdapter {
+  /** Every command but `arm`, which the standby deck tests read from `arms`. */
   readonly commands: StudioMediaCommand[] = [];
+  readonly arms: Extract<StudioMediaCommand, { type: "arm" }>[] = [];
   private listener: ((event: StudioMediaEvent) => void) | null = null;
 
   subscribe(listener: (event: StudioMediaEvent) => void): () => void {
@@ -56,7 +61,8 @@ class InMemoryMediaAdapter implements StudioMediaAdapter {
   }
 
   command(command: StudioMediaCommand): void {
-    this.commands.push(structuredClone(command));
+    if (command.type === "arm") this.arms.push(structuredClone(command));
+    else this.commands.push(structuredClone(command));
   }
 
   emit(event: StudioMediaEvent): void {
@@ -94,7 +100,7 @@ class ManualRuntime {
 }
 
 function makeSession(
-  media: InMemoryMediaAdapter,
+  media: StudioMediaAdapter,
   ownership: "writer" | "reader" = "writer",
   runtime = new ManualRuntime(),
   document = makeDocument(),
@@ -481,7 +487,7 @@ describe("StudioEditingSession playback seam", () => {
     expect(playback.state).toBe("paused");
   });
 
-  test("continuous playback skips a deleted range exactly once", async () => {
+  test("a frame inside a deleted range never seeks: the clock stands on the next kept start", async () => {
     const media = new InMemoryMediaAdapter();
     const session = makeSession(media);
     while (session.getSnapshot().status !== "ready") await Promise.resolve();
@@ -497,9 +503,25 @@ describe("StudioEditingSession playback seam", () => {
     media.emit({ type: "time", binding, mediaTimeSec: 14.5 });
 
     expect(session.getSnapshot().playback.editedTimeSec).toBe(10);
-    expect(media.commands.slice(commandsBefore)).toEqual([
-      { type: "seek", binding, mediaTimeSec: 16 },
-    ]);
+    expect(media.commands.slice(commandsBefore)).toEqual([]);
+  });
+
+  test("arms the standby on the next cut after load, seek and edit, in media seconds", async () => {
+    const media = new InMemoryMediaAdapter();
+    const session = makeSession(media);
+    while (session.getSnapshot().status !== "ready") await Promise.resolve();
+    // The proxy starts at source 6: no cut yet.
+    expect(media.arms.at(-1)?.target).toBeNull();
+    session.dispatch({
+      type: "document.edit",
+      action: { type: "deleteRange", range: { startSec: 20, endSec: 22 } },
+    });
+    const binding = session.getSnapshot().playback.mediaBinding;
+    expect(media.arms.at(-1)).toEqual({ type: "arm", binding, target: { cutAtMediaTimeSec: 14, resumeAtMediaTimeSec: 16 } });
+    session.dispatch({ type: "playback.seek", editedTimeSec: 15 });
+    expect(media.arms.at(-1)?.target).toBeNull();
+    session.dispatch({ type: "playback.seek", editedTimeSec: 1 });
+    expect(media.arms.at(-1)?.target).toEqual({ cutAtMediaTimeSec: 14, resumeAtMediaTimeSec: 16 });
   });
 
   test("continuous playback pauses source media while an inserted scene owns the shared timeline", async () => {
@@ -821,5 +843,242 @@ describe("StudioEditingSession playback seam", () => {
 
     expect(session.getSnapshot()).toBe(closed);
     expect(closed.playback.state).toBe("paused");
+  });
+});
+
+/** Animation frames the test runs one at a time. */
+class ManualFrames implements DisplayFrameScheduler {
+  private next = 1;
+  private readonly pending = new Map<number, (nowMs: number) => void>();
+  request = (callback: (nowMs: number) => void) => {
+    const id = this.next;
+    this.next += 1;
+    this.pending.set(id, callback);
+    return id;
+  };
+  cancel = (id: number) => {
+    this.pending.delete(id);
+  };
+  get scheduled() {
+    return this.pending.size;
+  }
+  run(nowMs: number) {
+    const callbacks = [...this.pending.values()];
+    this.pending.clear();
+    for (const callback of callbacks) callback(nowMs);
+  }
+}
+
+const DISPLAY_SEC = 1 / 60;
+
+/**
+ * The real session, the real two-deck browser adapter over fake `<video>` elements, and the display clock on manual
+ * frames. The proxy starts at source 6 s, so media seconds are source seconds minus 6; the clip is source 10–40 s.
+ */
+async function decks(deletedRanges: Array<{ startSec: number; endSec: number }>) {
+  const adapter = createBrowserStudioMediaAdapter();
+  const a = new FakeVideoElement();
+  const b = new FakeVideoElement();
+  adapter.attachDeck(0, a as unknown as HTMLVideoElement);
+  adapter.attachDeck(1, b as unknown as HTMLVideoElement);
+  const handoffs: number[] = [];
+  // The adapter has one listener, the session's: record hand-offs on their way to it.
+  const subscribe = adapter.subscribe.bind(adapter);
+  adapter.subscribe = (listener) =>
+    subscribe((event) => {
+      if (event.type === "handoff") handoffs.push(event.mediaTimeSec);
+      listener(event);
+    });
+  const session = makeSession(adapter, "writer", new ManualRuntime(), makeDocument(deletedRanges));
+  while (session.getSnapshot().status !== "ready") await Promise.resolve();
+  const frames = new ManualFrames();
+  const display = createDisplayClock(session, adapter, frames);
+  const stop = display.start();
+  a.loadMetadata();
+  a.settleSeek();
+  b.loadMetadata();
+  b.settleSeek();
+  let now = 0;
+  const displayed: number[] = [];
+  /** Decks that took a seek while they stayed the active deck through a display frame. */
+  const activeSeeks: number[] = [];
+  const active = () => (a.visible ? a : b);
+  const standby = () => (a.visible ? b : a);
+  const view = {
+    session,
+    adapter,
+    a,
+    b,
+    frames,
+    display,
+    displayed,
+    activeSeeks,
+    handoffs,
+    active,
+    standby,
+    stop,
+    seek(editedTimeSec: number) {
+      session.dispatch({ type: "playback.seek", editedTimeSec });
+      active().settleSeek();
+      standby().settleSeek();
+    },
+    async play() {
+      session.dispatch({ type: "playback.play" });
+      await Promise.resolve();
+    },
+    /** Plays `seconds` of display frames; the standby's park lands within the frame unless `standbyReady` is false. */
+    async run(seconds: number, { standbyReady = true } = {}) {
+      for (let elapsed = 0; elapsed < seconds - 1e-9; elapsed += DISPLAY_SEC) {
+        const deck = active();
+        const seeksBefore = deck.seeks.length;
+        deck.advance(DISPLAY_SEC, false);
+        now += DISPLAY_SEC * 1_000;
+        frames.run(now);
+        displayed.push(display.getSnapshot());
+        if (active() === deck && deck.seeks.length !== seeksBefore) activeSeeks.push(deck.seeks.at(-1)!);
+        // The element reports its time (the presented-frame cadence the session clock follows).
+        active().dispatchEvent(new Event("timeupdate"));
+        if (standbyReady) standby().settleSeek();
+        await Promise.resolve();
+      }
+    },
+  };
+  return view;
+}
+
+const nonDecreasing = (values: readonly number[]) => values.every((value, index) => index === 0 || value >= values[index - 1]! - 1e-9);
+
+describe("two decks hand playback across cuts (decisions.md D18)", () => {
+  test("one cut: the parked standby takes over on the cut frame, with no seek and no hold", async () => {
+    // Source 20–22 removed: media 14–16. Edited 9 is source 19.
+    const view = await decks([{ startSec: 20, endSec: 22 }]);
+    view.seek(9);
+    expect(view.standby().seeks.at(-1)).toBe(16);
+    await view.play();
+    expect(view.frames.scheduled).toBe(1);
+    await view.run(1.5);
+    expect(view.handoffs).toEqual([16]);
+    expect(view.active()).toBe(view.b);
+    expect(view.activeSeeks).toEqual([]);
+    expect(nonDecreasing(view.displayed)).toBe(true);
+    // The frame of the hand-off advances: no held pose across the cut.
+    const cutIndex = view.displayed.findIndex((time) => time >= 10);
+    expect(view.displayed[cutIndex]!).toBeGreaterThan(view.displayed[cutIndex - 1]!);
+    const playback = view.session.getSnapshot().playback;
+    expect(playback.state).toBe("playing");
+    expect(playback.editedTimeSec).toBeCloseTo(10.5, 1);
+    view.stop();
+  });
+
+  test("three cuts 200 ms apart alternate the decks and never seek the playing one", async () => {
+    const view = await decks([
+      { startSec: 20, endSec: 21 },
+      { startSec: 21.2, endSec: 22 },
+      { startSec: 22.2, endSec: 23 },
+    ]);
+    view.seek(9.5);
+    await view.play();
+    await view.run(1.2);
+    expect(view.handoffs).toEqual([15, 16, 17]);
+    expect(view.active()).toBe(view.b);
+    expect(view.activeSeeks).toEqual([]);
+    expect(nonDecreasing(view.displayed)).toBe(true);
+    expect(view.session.getSnapshot().playback.state).toBe("playing");
+    view.stop();
+  });
+
+  test("a standby not ready at the cut holds the last kept frame, then hands off when its seek lands", async () => {
+    const view = await decks([]);
+    view.seek(9);
+    await view.play();
+    // The cut appears ahead while playing: the standby's park on it is still seeking when playback gets there.
+    view.session.dispatch({
+      type: "document.edit",
+      action: { type: "deleteRange", range: { startSec: 20, endSec: 22 } },
+    });
+    view.active().settleSeek();
+    expect(view.b.seeking).toBe(true);
+    await view.run(1.2, { standbyReady: false });
+    expect(view.handoffs).toEqual([]);
+    expect(view.a.paused).toBe(true);
+    // The session still plays: the hold is the adapter's, not a user pause.
+    expect(view.session.getSnapshot().playback.state).toBe("playing");
+    const held = view.display.getSnapshot();
+    expect(held).toBeLessThanOrEqual(10);
+    view.b.settleSeek();
+    expect(view.handoffs).toEqual([16]);
+    expect(view.active()).toBe(view.b);
+    expect(view.b.paused).toBe(false);
+    await view.run(0.2);
+    expect(view.display.getSnapshot()).toBeGreaterThan(held);
+    expect(nonDecreasing(view.displayed)).toBe(true);
+    view.stop();
+  });
+
+  test("a user seek mid-arm re-arms from the new playhead", async () => {
+    const view = await decks([{ startSec: 20, endSec: 22 }]);
+    view.seek(9);
+    await view.play();
+    await view.run(0.3);
+    // Past the cut: no cut lies ahead, so nothing hands off.
+    view.seek(12);
+    expect(view.adapter.tick(0)).not.toBeNull();
+    await view.run(1);
+    expect(view.handoffs).toEqual([]);
+    // Back before it: the standby parks on the cut again and takes over there.
+    view.seek(9.5);
+    expect(view.standby().seeks.at(-1)).toBe(16);
+    await view.run(1);
+    expect(view.handoffs).toEqual([16]);
+    expect(view.activeSeeks).toEqual([]);
+    view.stop();
+  });
+
+  test("an edit that moves the next cut re-parks the standby on the new one", async () => {
+    const view = await decks([{ startSec: 20, endSec: 22 }]);
+    view.seek(5);
+    await view.play();
+    await view.run(0.2);
+    view.session.dispatch({
+      type: "document.edit",
+      action: { type: "deleteRange", range: { startSec: 16, endSec: 17 } },
+    });
+    view.active().settleSeek();
+    // Media 10–11 now comes first.
+    expect(view.standby().seeks.at(-1)).toBe(11);
+    await view.run(1);
+    expect(view.handoffs).toEqual([11]);
+    view.stop();
+  });
+
+  test("the end of the clip parks after the last hand-off, with a tail cut", async () => {
+    const view = await decks([
+      { startSec: 20, endSec: 22 },
+      { startSec: 24, endSec: 40 },
+    ]);
+    view.seek(9.5);
+    await view.play();
+    await view.run(3);
+    expect(view.handoffs).toEqual([16]);
+    const playback = view.session.getSnapshot().playback;
+    expect(playback.state).toBe("paused");
+    expect(playback.editedTimeSec).toBe(playback.durationSec);
+    // The display loop stopped with playback.
+    expect(view.frames.scheduled).toBe(0);
+    view.stop();
+  });
+
+  test("a standby that fails to load degrades to seeking the active deck across the cut", async () => {
+    const view = await decks([{ startSec: 20, endSec: 22 }]);
+    view.seek(9.5);
+    view.b.fail();
+    await view.play();
+    await view.run(1);
+    expect(view.handoffs).toEqual([16]);
+    expect(view.active()).toBe(view.a);
+    expect(view.a.seeks.at(-1)).toBe(16);
+    expect(view.session.getSnapshot().playback.state).toBe("playing");
+    expect(view.session.getSnapshot().playback.editedTimeSec).toBeGreaterThan(10);
+    view.stop();
   });
 });

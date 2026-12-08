@@ -171,6 +171,7 @@ function waitForVideoEvent(video: HTMLVideoElement, eventName: "loadedmetadata" 
 
 function createVideoSlot(sourcePreviewId: string, sourceVideoUrl: string): VideoSlot {
   const video = document.createElement("video");
+  video.crossOrigin = "anonymous";
   video.muted = true;
   video.preload = "metadata";
   video.playsInline = true;

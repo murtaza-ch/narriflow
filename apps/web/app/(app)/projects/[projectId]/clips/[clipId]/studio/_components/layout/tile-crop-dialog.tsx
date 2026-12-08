@@ -211,6 +211,7 @@ export function TileCropDialog({
               style={{ aspectRatio: `${frame.width} / ${frame.height}`, height: "min(46vh, 420px)", maxWidth: "100%", touchAction: "none" }}
             >
               <video
+                crossOrigin="anonymous"
                 src={videoUrl}
                 muted
                 playsInline

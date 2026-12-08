@@ -1,166 +1,392 @@
-import { expect, test } from "bun:test";
-import { createBrowserStudioMediaAdapter } from "./studio-editing-session-media-browser";
+import { describe, expect, test } from "bun:test";
+import {
+  createBrowserStudioMediaAdapter,
+  STUDIO_DECK_ATTRIBUTE,
+  type StudioBrowserMediaAdapter,
+} from "./studio-editing-session-media-browser";
 import type {
   StudioMediaBinding,
   StudioMediaEvent,
 } from "./studio-editing-session";
+import { FakeVideoElement } from "./studio-media-deck.fixture";
 
-class FakeVideoElement extends EventTarget {
-  src = "";
-  currentTime = 0;
-  playbackRate = 1;
-  muted = false;
-  volume = 1;
-  paused = true;
-  loadCount = 0;
-  playCount = 0;
-  pauseCount = 0;
+const binding: StudioMediaBinding = { sessionGeneration: 2, mediaGeneration: 4 };
 
-  load(): void {
-    this.loadCount += 1;
-  }
-
-  async play(): Promise<void> {
-    this.playCount += 1;
-    this.paused = false;
-    this.dispatchEvent(new Event("play"));
-  }
-
-  pause(): void {
-    this.pauseCount += 1;
-    this.paused = true;
-    this.dispatchEvent(new Event("pause"));
-  }
-
-  removeAttribute(name: string): void {
-    if (name === "src") this.src = "";
-  }
+function setup() {
+  const adapter = createBrowserStudioMediaAdapter();
+  const a = new FakeVideoElement();
+  const b = new FakeVideoElement();
+  const events: StudioMediaEvent[] = [];
+  adapter.subscribe((event) => events.push(event));
+  adapter.attachDeck(0, a as unknown as HTMLVideoElement);
+  adapter.attachDeck(1, b as unknown as HTMLVideoElement);
+  return { adapter, a, b, events };
 }
 
-test("browser media adapter translates commands and HTML media events", async () => {
-  const adapter = createBrowserStudioMediaAdapter();
-  const video = new FakeVideoElement();
-  const events: StudioMediaEvent[] = [];
-  const binding: StudioMediaBinding = {
-    sessionGeneration: 2,
-    mediaGeneration: 4,
-  };
-  adapter.subscribe((event) => events.push(event));
-  adapter.attach(video as unknown as HTMLVideoElement);
-
+function load(adapter: StudioBrowserMediaAdapter, over: { mediaTimeSec?: number; playing?: boolean } = {}) {
   adapter.command({
     type: "load",
     binding,
     url: "https://cdn.example.com/proxy.mp4",
-    mediaTimeSec: 7,
-    rate: 1.5,
-    playing: false,
-    muted: true,
-    volume: 0.6,
-  });
-  expect(video.src).toBe("https://cdn.example.com/proxy.mp4");
-  expect(video.loadCount).toBe(1);
-  video.dispatchEvent(new Event("loadedmetadata"));
-  expect(video.currentTime).toBe(7);
-  expect(video.playbackRate).toBe(1.5);
-  expect(video.muted).toBe(true);
-  expect(video.volume).toBe(0.6);
-
-  adapter.command({ type: "play", binding });
-  await Promise.resolve();
-  video.currentTime = 8;
-  video.dispatchEvent(new Event("timeupdate"));
-  adapter.command({ type: "seek", binding, mediaTimeSec: 11 });
-  video.dispatchEvent(new Event("seeked"));
-  adapter.command({ type: "set-rate", binding, rate: 2 });
-  adapter.command({ type: "pause", binding });
-
-  expect(events).toEqual([
-    { type: "played", binding },
-    { type: "time", binding, mediaTimeSec: 8 },
-    { type: "seeked", binding, mediaTimeSec: 11 },
-    { type: "paused", binding },
-  ]);
-  expect(video.playbackRate).toBe(2);
-});
-
-test("browser media adapter keeps commands issued while metadata loads", () => {
-  const adapter = createBrowserStudioMediaAdapter();
-  const video = new FakeVideoElement();
-  const binding: StudioMediaBinding = {
-    sessionGeneration: 3,
-    mediaGeneration: 7,
-  };
-  adapter.attach(video as unknown as HTMLVideoElement);
-
-  adapter.command({
-    type: "load",
-    binding,
-    url: "https://cdn.example.com/source.mp4",
-    mediaTimeSec: 4,
+    mediaTimeSec: over.mediaTimeSec ?? 7,
     rate: 1,
-    playing: true,
+    playing: over.playing ?? false,
     muted: false,
-    volume: 1,
+    volume: 0.8,
   });
-  adapter.command({ type: "seek", binding, mediaTimeSec: 12 });
-  adapter.command({ type: "set-rate", binding, rate: 1.75 });
-  adapter.command({ type: "set-audio", binding, muted: true, volume: 0.4 });
-  adapter.command({ type: "pause", binding });
+}
 
-  video.dispatchEvent(new Event("loadedmetadata"));
-
-  expect(video.currentTime).toBe(12);
-  expect(video.playbackRate).toBe(1.75);
-  expect(video.muted).toBe(true);
-  expect(video.volume).toBe(0.4);
-  expect(video.paused).toBe(true);
-  expect(video.playCount).toBe(0);
-});
-
-test("browser media adapter ignores a load-transition pause before a playing swap", async () => {
-  const adapter = createBrowserStudioMediaAdapter();
-  const video = new FakeVideoElement();
-  const events: StudioMediaEvent[] = [];
-  const firstBinding: StudioMediaBinding = {
-    sessionGeneration: 5,
-    mediaGeneration: 8,
-  };
-  const secondBinding: StudioMediaBinding = {
-    sessionGeneration: 5,
-    mediaGeneration: 9,
-  };
-  adapter.subscribe((event) => events.push(event));
-  adapter.attach(video as unknown as HTMLVideoElement);
-
-  adapter.command({
-    type: "load",
-    binding: firstBinding,
-    url: "https://cdn.example.com/proxy-a.mp4",
-    mediaTimeSec: 6,
-    rate: 1.25,
-    playing: true,
-    muted: false,
-    volume: 1,
-  });
-  video.dispatchEvent(new Event("pause"));
-  expect(events).toEqual([]);
-
-  adapter.command({
-    type: "load",
-    binding: secondBinding,
-    url: "https://cdn.example.com/proxy-b.mp4",
-    mediaTimeSec: 9,
-    rate: 1.25,
-    playing: true,
-    muted: false,
-    volume: 1,
-  });
-  video.dispatchEvent(new Event("loadedmetadata"));
+/** Both decks loaded, the standby parked and settled on 10 for a cut at 9, the active deck playing from 7. */
+async function playingTowardCut() {
+  const view = setup();
+  load(view.adapter);
+  view.a.loadMetadata();
+  view.a.settleSeek();
+  view.b.loadMetadata();
+  view.adapter.command({ type: "arm", binding, target: { cutAtMediaTimeSec: 9, resumeAtMediaTimeSec: 10 } });
+  view.adapter.command({ type: "play", binding });
   await Promise.resolve();
+  view.events.length = 0;
+  return view;
+}
 
-  expect(video.src).toBe("https://cdn.example.com/proxy-b.mp4");
-  expect(video.currentTime).toBe(9);
-  expect(video.playCount).toBe(1);
-  expect(events).toEqual([{ type: "played", binding: secondBinding }]);
+describe("browser media adapter", () => {
+  test("translates commands and the active deck's media events", async () => {
+    const { adapter, a, b, events } = setup();
+    adapter.command({
+      type: "load",
+      binding,
+      url: "https://cdn.example.com/proxy.mp4",
+      mediaTimeSec: 7,
+      rate: 1.5,
+      playing: false,
+      muted: true,
+      volume: 0.6,
+    });
+    expect(a.src).toBe("https://cdn.example.com/proxy.mp4");
+    expect(b.src).toBe("https://cdn.example.com/proxy.mp4");
+    a.loadMetadata();
+    b.loadMetadata();
+    expect(a.currentTime).toBe(7);
+    expect(a.playbackRate).toBe(1.5);
+    expect(b.playbackRate).toBe(1.5);
+    expect(a.muted).toBe(true);
+    expect(a.volume).toBe(0.6);
+    a.settleSeek();
+    events.length = 0;
+
+    adapter.command({ type: "play", binding });
+    await Promise.resolve();
+    a.advance(1);
+    adapter.command({ type: "seek", binding, mediaTimeSec: 11 });
+    a.settleSeek();
+    adapter.command({ type: "set-rate", binding, rate: 2 });
+    adapter.command({ type: "pause", binding });
+
+    expect(events).toEqual([
+      { type: "played", binding },
+      { type: "time", binding, mediaTimeSec: 8 },
+      { type: "seeked", binding, mediaTimeSec: 11 },
+      { type: "paused", binding },
+    ]);
+    expect(a.playbackRate).toBe(2);
+    expect(b.playbackRate).toBe(2);
+  });
+
+  test("sets anonymous CORS before the first src on both decks", () => {
+    const { adapter, a, b } = setup();
+    load(adapter);
+    expect(a.srcCorsModes).toEqual(["anonymous"]);
+    expect(b.srcCorsModes).toEqual(["anonymous"]);
+  });
+
+  test("shows the active deck and hides the standby", () => {
+    const { adapter, a, b } = setup();
+    load(adapter);
+    expect(a.visible).toBe(true);
+    expect(b.visible).toBe(false);
+    expect(a.getAttribute(STUDIO_DECK_ATTRIBUTE)).toBe("active");
+    expect(b.getAttribute(STUDIO_DECK_ATTRIBUTE)).toBe("standby");
+  });
+
+  test("keeps commands issued while metadata loads", () => {
+    const { adapter, a } = setup();
+    load(adapter, { mediaTimeSec: 4, playing: true });
+    adapter.command({ type: "seek", binding, mediaTimeSec: 12 });
+    adapter.command({ type: "set-rate", binding, rate: 1.75 });
+    adapter.command({ type: "set-audio", binding, muted: true, volume: 0.4 });
+    adapter.command({ type: "pause", binding });
+
+    a.loadMetadata();
+
+    expect(a.currentTime).toBe(12);
+    expect(a.playbackRate).toBe(1.75);
+    expect(a.muted).toBe(true);
+    expect(a.volume).toBe(0.4);
+    expect(a.paused).toBe(true);
+    expect(a.playCount).toBe(0);
+  });
+
+  test("ignores a load-transition pause before a playing swap", async () => {
+    const { adapter, a, events } = setup();
+    const secondBinding: StudioMediaBinding = { sessionGeneration: 2, mediaGeneration: 5 };
+    load(adapter, { mediaTimeSec: 6, playing: true });
+    a.paused = false;
+    a.pause();
+    expect(events).toEqual([]);
+
+    adapter.command({
+      type: "load",
+      binding: secondBinding,
+      url: "https://cdn.example.com/proxy-b.mp4",
+      mediaTimeSec: 9,
+      rate: 1.25,
+      playing: true,
+      muted: false,
+      volume: 1,
+    });
+    a.loadMetadata();
+    await Promise.resolve();
+
+    expect(a.src).toBe("https://cdn.example.com/proxy-b.mp4");
+    expect(a.currentTime).toBe(9);
+    expect(a.playCount).toBe(1);
+    expect(events).toEqual([{ type: "played", binding: secondBinding }]);
+  });
+
+  test("parks the standby on the armed resume frame, paused", () => {
+    const { adapter, b } = setup();
+    load(adapter);
+    adapter.command({ type: "arm", binding, target: { cutAtMediaTimeSec: 9, resumeAtMediaTimeSec: 10 } });
+    // No metadata yet: the park waits for it.
+    expect(b.seeks).toEqual([]);
+    b.loadMetadata();
+    expect(b.seeks).toEqual([10]);
+    expect(b.paused).toBe(true);
+    // The same target again does not seek again.
+    adapter.command({ type: "arm", binding, target: { cutAtMediaTimeSec: 9, resumeAtMediaTimeSec: 10 } });
+    expect(b.seeks).toEqual([10]);
+  });
+
+  test("the cut tick swaps decks at once, plays the standby, pauses the old deck and reports the hand-off", async () => {
+    const { adapter, a, b, events } = await playingTowardCut();
+    b.settleSeek();
+    a.advance(1.9, false);
+    // 8.9 s is not yet within one display interval of the 9 s cut.
+    expect(adapter.tick(0)).toBe(8.9);
+    expect(events).toEqual([]);
+    a.advance(0.095, false);
+    const mediaTime = adapter.tick(16);
+    expect(b.visible).toBe(true);
+    expect(a.visible).toBe(false);
+    expect(b.paused).toBe(false);
+    expect(a.paused).toBe(true);
+    expect(mediaTime).toBe(10);
+    expect(events).toEqual([
+      { type: "played", binding },
+      { type: "handoff", binding, mediaTimeSec: 10 },
+    ]);
+    // No seek ever reached the playing deck.
+    expect(a.seeks).toEqual([7]);
+    // Only the new active deck reports from now on.
+    events.length = 0;
+    a.advance(1);
+    b.advance(0.5);
+    expect(events).toEqual([{ type: "time", binding, mediaTimeSec: 10.5 }]);
+  });
+
+  test("a standby still seeking holds the active deck on its last kept frame and hands off on seeked", async () => {
+    const { adapter, a, b, events } = await playingTowardCut();
+    a.advance(1.99, false);
+    adapter.tick(0);
+    expect(a.paused).toBe(true);
+    expect(b.visible).toBe(false);
+    // The hold's pause is not a user pause.
+    expect(events).toEqual([]);
+    b.settleSeek();
+    expect(b.visible).toBe(true);
+    expect(b.paused).toBe(false);
+    expect(events.map((event) => event.type)).toEqual(["played", "handoff"]);
+  });
+
+  test("a standby that fails to load degrades to a seek of the active deck in place", async () => {
+    const { adapter, a, b, events } = await playingTowardCut();
+    b.fail();
+    a.advance(1.99, false);
+    adapter.tick(0);
+    expect(a.seeks.at(-1)).toBe(10);
+    expect(a.paused).toBe(false);
+    expect(a.visible).toBe(true);
+    expect(events).toEqual([{ type: "handoff", binding, mediaTimeSec: 10 }]);
+  });
+
+  test("a standby error during a hold releases it the same way", async () => {
+    const { adapter, a, b, events } = await playingTowardCut();
+    a.advance(1.99, false);
+    adapter.tick(0);
+    expect(a.paused).toBe(true);
+    b.fail();
+    expect(a.seeks.at(-1)).toBe(10);
+    expect(a.paused).toBe(false);
+    expect(events).toEqual([{ type: "played", binding }, { type: "handoff", binding, mediaTimeSec: 10 }]);
+  });
+
+  test("a hidden tab's media time update still crosses the cut", async () => {
+    const { a, b, events } = await playingTowardCut();
+    b.settleSeek();
+    a.advance(1.99);
+    expect(b.visible).toBe(true);
+    expect(events.map((event) => event.type)).toEqual(["time", "played", "handoff"]);
+  });
+
+  test("a user seek during a hold releases it and resumes the active deck", async () => {
+    const { adapter, a } = await playingTowardCut();
+    a.advance(1.99, false);
+    adapter.tick(0);
+    expect(a.paused).toBe(true);
+    adapter.command({ type: "seek", binding, mediaTimeSec: 3 });
+    expect(a.seeks.at(-1)).toBe(3);
+    expect(a.paused).toBe(false);
+  });
+
+  test("primes the standby inside the play gesture once, muted, and restores its audio", async () => {
+    const { adapter, a, b } = setup();
+    load(adapter);
+    a.loadMetadata();
+    b.loadMetadata();
+    adapter.command({ type: "play", binding });
+    expect(b.playCount).toBe(1);
+    expect(b.pauseCount).toBe(1);
+    expect(b.paused).toBe(true);
+    expect(b.muted).toBe(false);
+    expect(b.volume).toBe(0.8);
+    adapter.command({ type: "pause", binding });
+    adapter.command({ type: "play", binding });
+    expect(b.playCount).toBe(1);
+  });
+
+  test("between presented frames the display time stays inside the presented frame", () => {
+    const adapter = createBrowserStudioMediaAdapter();
+    const a = Object.assign(new FakeVideoElement(), {
+      callbacks: [] as ((now: number, metadata: { mediaTime: number }) => void)[],
+      requestVideoFrameCallback(callback: (now: number, metadata: { mediaTime: number }) => void) {
+        this.callbacks.push(callback);
+        return this.callbacks.length;
+      },
+      cancelVideoFrameCallback() {},
+    });
+    const events: StudioMediaEvent[] = [];
+    adapter.subscribe((event) => events.push(event));
+    adapter.attachDeck(0, a as unknown as HTMLVideoElement);
+    load(adapter, { mediaTimeSec: 1 });
+    a.loadMetadata();
+    a.settleSeek();
+    const present = (mediaTime: number) => a.callbacks.at(-1)?.(0, { mediaTime });
+    present(1);
+    present(1 + 1 / 30);
+    expect(events.at(-1)).toEqual({ type: "time", binding, mediaTimeSec: 1 + 1 / 30 });
+    a.paused = false;
+    a.advance(0.01 + 1 / 30, false);
+    expect(adapter.tick(0)).toBeCloseTo(1.01 + 1 / 30, 9);
+    // The element's clock ran past the next frame boundary before that frame was presented.
+    a.advance(0.05, false);
+    const held = adapter.tick(16);
+    expect(held).toBeLessThan(1 + 2 / 30);
+    expect(held).toBeGreaterThan(1 + 2 / 30 - 1e-5);
+  });
+
+  test("detaching decks pauses playback and clears sources before a deferred unload", async () => {
+    const { adapter, a, b } = await playingTowardCut();
+    expect(a.paused).toBe(false);
+    expect(a.src).not.toBe("");
+    expect(b.src).not.toBe("");
+
+    adapter.attachDeck(0, null);
+    adapter.attachDeck(1, null);
+
+    expect(a.paused).toBe(true);
+    expect(a.src).toBe("");
+    expect(b.paused).toBe(true);
+    expect(b.src).toBe("");
+  });
+
+  test("first incoming rVFC after hand-off keeps frame cadence and never rewinds display time", async () => {
+    const adapter = createBrowserStudioMediaAdapter();
+    const withRvfc = (el: FakeVideoElement) =>
+      Object.assign(el, {
+        callbacks: [] as ((now: number, metadata: { mediaTime: number }) => void)[],
+        requestVideoFrameCallback(callback: (now: number, metadata: { mediaTime: number }) => void) {
+          this.callbacks.push(callback);
+          return this.callbacks.length;
+        },
+        cancelVideoFrameCallback() {},
+      });
+    const a = withRvfc(new FakeVideoElement());
+    const b = withRvfc(new FakeVideoElement());
+    adapter.attachDeck(0, a as unknown as HTMLVideoElement);
+    adapter.attachDeck(1, b as unknown as HTMLVideoElement);
+    load(adapter, { mediaTimeSec: 7 });
+    a.loadMetadata();
+    a.settleSeek();
+    b.loadMetadata();
+    adapter.command({ type: "arm", binding, target: { cutAtMediaTimeSec: 9, resumeAtMediaTimeSec: 10.028333 } });
+    b.settleSeek();
+    adapter.command({ type: "play", binding });
+    await Promise.resolve();
+
+    // Establish 30 fps cadence on outgoing deck A.
+    a.callbacks.at(-1)?.(0, { mediaTime: 8.9 });
+    a.callbacks.at(-1)?.(33, { mediaTime: 8.9 + 1 / 30 });
+    a.advance(1.99, false);
+    const atCut = adapter.tick(16);
+    expect(atCut).toBeCloseTo(10.028333, 6);
+    expect(b.visible).toBe(true);
+
+    // Advance 25 ms before the first incoming rVFC arrives at 10.033333 (5 ms above resumeAt).
+    b.advance(0.025, false);
+    const beforeRvfc = adapter.tick(32);
+    expect(beforeRvfc).toBeCloseTo(10.053333, 6);
+
+    b.callbacks.at(-1)?.(35, { mediaTime: 10.033333 });
+    const afterRvfc = adapter.tick(48);
+    expect(afterRvfc).toBeGreaterThanOrEqual(beforeRvfc);
+    // Cadence must remain 30 fps (~33.3 ms), not collapse to 5 ms.
+    b.advance(0.01, false);
+    const nextTick = adapter.tick(64);
+    expect(nextTick).toBeCloseTo(10.063333, 6);
+  });
+
+  test("rejected standby play at hand-off recovers through the outgoing deck without pausing the clip", async () => {
+    const { adapter, a, b, events } = await playingTowardCut();
+    b.settleSeek();
+    b.failPlay = true;
+    a.advance(1.99, false);
+    adapter.tick(0);
+    // Simulate session re-arming a later cut synchronously on handoff.
+    adapter.command({ type: "arm", binding, target: { cutAtMediaTimeSec: 14, resumeAtMediaTimeSec: 15 } });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(a.visible).toBe(true);
+    expect(b.visible).toBe(false);
+    expect(a.paused).toBe(false);
+    expect(a.seeks.at(-1)).toBe(10);
+    expect(events.some((event) => event.type === "paused")).toBe(false);
+  });
+
+  test("rejected standby play does not restart playback if the user paused in between", async () => {
+    const { adapter, a, b, events } = await playingTowardCut();
+    b.settleSeek();
+    b.failPlay = true;
+    a.advance(1.99, false);
+    adapter.tick(0);
+    adapter.command({ type: "pause", binding });
+    events.length = 0;
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(a.paused).toBe(true);
+    expect(b.paused).toBe(true);
+    expect(events).toEqual([]);
+  });
 });

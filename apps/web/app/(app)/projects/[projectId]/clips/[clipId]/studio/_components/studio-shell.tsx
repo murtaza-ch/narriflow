@@ -67,7 +67,7 @@ import { VideoPreview } from "./video-preview";
 import { ToolSidebar } from "./tool-sidebar";
 import { Timeline } from "./timeline";
 import { KeyboardShortcutsModal } from "./keyboard-shortcuts-modal";
-import type { PlaybackClock } from "./playback-clock";
+import type { DisplayClock, PlaybackClock } from "./playback-clock";
 import { buildStudioCutPlan, buildSegmentsFromUtterances,
 } from "./edited-timeline";
 import { loadTrimTranscript } from "./trim-transcript-cache";
@@ -89,6 +89,7 @@ import {
   selectStudioStatus,
   studioPlaybackPresentationEqual,
   studioPreviewPresentationEqual,
+  type StudioMediaDeckRefs,
   useStudioEditingSession,
   useStudioSessionSelector,
 } from "./studio-editing-session-react";
@@ -549,8 +550,9 @@ interface StudioFields extends StudioState {
   isInsertedSceneTime: (timeSec: number) => boolean;
   transcript: TranscriptItem[];
   clipInfo: ClipInfo;
-  mediaRef: (element: HTMLVideoElement | null) => void;
+  mediaDeckRefs: StudioMediaDeckRefs;
   playbackClock: PlaybackClock;
+  displayClock: DisplayClock;
   setSourceAudioEnvelope: (gain: number) => void;
   sourceVideoUrl: string | null;
   sourcePreviewId: string;
@@ -1081,8 +1083,9 @@ export function StudioShell({
   // presentation consumers.
   const {
     session: studioSession,
-    mediaRef,
+    mediaDeckRefs,
     playbackClock,
+    displayClock,
     setSourceAudioEnvelope,
     suppressNavigationWarning,
     markLeaving,
@@ -2735,7 +2738,7 @@ export function StudioShell({
     baseEditedRangeToComposite: mapBaseEditedRangeToComposite,
     compositeToBaseEdited: mapCompositeToBaseEdited,
     isInsertedSceneTime,
-    transcript: derivedTranscript, clipInfo, mediaRef, playbackClock, setSourceAudioEnvelope,
+    transcript: derivedTranscript, clipInfo, mediaDeckRefs, playbackClock, displayClock, setSourceAudioEnvelope,
     sourceVideoUrl, sourcePreviewId,
     clipStartSec: effectiveClipStartSec, clipEndSec: effectiveClipEndSec, sourcePurged,
     previewVideoUrl, previewStartSec, waveformPeaksUrl, reloadPlayback,

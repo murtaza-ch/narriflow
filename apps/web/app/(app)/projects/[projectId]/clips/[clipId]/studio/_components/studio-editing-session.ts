@@ -29,7 +29,7 @@ import {
 } from "./local-editor-draft";
 import { buildStudioCutPlan } from "./edited-timeline";
 import { decidePendingEdits, NO_OTHER_WRITER, type OtherWriterProbe } from "./studio-pending-rule";
-import { stepRipple } from "./ripple-playback";
+import { nextRippleCut, stepRipple } from "./ripple-playback";
 
 type Listener = () => void;
 const PREVIEW_POLL_INITIAL_MS = 2_000;
@@ -294,6 +294,11 @@ export interface StudioEditingSession {
   /** The newest undoable step now; `{ type: "history.undo", onlyStep }` undoes it only while it is still the newest. */
   latestHistoryStep(): HistoryStep;
   perform(operation: StudioSessionOperation): Promise<StudioOperationResult>;
+  /**
+   * The composite edited time for a media second of the loaded file, read-only: the display clock maps the active
+   * deck's time through it between presented frames. Paused, or inside an inserted Scene, it is the playhead.
+   */
+  editedTimeAtMediaTime(mediaTimeSec: number): number;
 }
 
 export interface StudioSessionRoot {
@@ -398,14 +403,26 @@ export type StudioMediaCommand =
       binding: StudioMediaBinding;
       muted: boolean;
       volume: number;
-    };
+    }
+  /** Parks the standby deck on `resumeAtMediaTimeSec` so playback hands off to it at `cutAtMediaTimeSec`
+   *  (decisions.md D18); a null target means no cut lies ahead. Sent after every load, seek, map edit and hand-off. */
+  | { type: "arm"; binding: StudioMediaBinding; target: StudioMediaArmTarget | null };
+
+/** A cut ahead of the playing segment, in the loaded file's media seconds. */
+export interface StudioMediaArmTarget {
+  cutAtMediaTimeSec: number;
+  resumeAtMediaTimeSec: number;
+}
 
 export type StudioMediaEvent =
   | { type: "time"; binding: StudioMediaBinding; mediaTimeSec: number }
   | { type: "played"; binding: StudioMediaBinding }
   | { type: "paused"; binding: StudioMediaBinding }
   | { type: "ended"; binding: StudioMediaBinding }
-  | { type: "seeked"; binding: StudioMediaBinding; mediaTimeSec: number };
+  | { type: "seeked"; binding: StudioMediaBinding; mediaTimeSec: number }
+  /** Playback crossed an armed cut: the standby deck now plays from `mediaTimeSec` (the armed resume second, or the
+   *  active deck's own seek there when the standby could not load). */
+  | { type: "handoff"; binding: StudioMediaBinding; mediaTimeSec: number };
 
 export interface StudioMediaAdapter {
   subscribe(listener: (event: StudioMediaEvent) => void): () => void;
@@ -791,7 +808,6 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
   private mediaAudioFingerprint: string | null = null;
   private sourceAudioEnvelope = 1;
   private unsubscribeMedia: (() => void) | null = null;
-  private pendingMediaSeekSourceSec: number | null = null;
   private pendingCompositeSeekTimeSec: number | null = null;
   private insertedSceneTimer: number | null = null;
   private insertedSceneId: string | null = null;
@@ -2408,11 +2424,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     this.replacePlayback({ editedTimeSec: bounded });
     if (this.playback.state === "playing" && this.startInsertedSceneAt(bounded)) return;
     if (this.mediaAssetKey) {
-      this.dependencies?.media?.command({
-        type: "seek",
-        binding: this.playback.mediaBinding,
-        mediaTimeSec: this.playbackSourceTimeSec - this.mediaOffsetSec,
-      });
+      this.seekMedia();
       if (wasPlayingInsertedScene) {
         this.dependencies?.media?.command({ type: "play", binding: this.playback.mediaBinding });
       }
@@ -2508,11 +2520,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
           binding: this.playback.mediaBinding,
         });
       }
-      this.dependencies?.media?.command({
-        type: "seek",
-        binding: this.playback.mediaBinding,
-        mediaTimeSec: this.playbackSourceTimeSec - this.mediaOffsetSec,
-      });
+      this.seekMedia();
     }
     if (wasPlayingInsertedScene && !pauseForEndRelocation) this.play();
   }
@@ -2597,7 +2605,47 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       ...this.sourceAudioCommand(),
     });
     this.mediaAudioFingerprint = this.sourceAudioFingerprint();
+    this.armMedia();
   }
+
+  /** Moves the active deck to the playhead's source second and parks the standby on the next cut. */
+  private seekMedia(): void {
+    this.dependencies?.media?.command({
+      type: "seek",
+      binding: this.playback.mediaBinding,
+      mediaTimeSec: this.playbackSourceTimeSec - this.mediaOffsetSec,
+    });
+    this.armMedia();
+  }
+
+  /** Arms the standby deck from the playback map: the next cut after the playhead's source second, or none. */
+  private armMedia(): void {
+    if (!this.mediaAssetKey) return;
+    const cut = nextRippleCut(this.playbackMap, this.playbackSourceTimeSec);
+    this.dependencies?.media?.command({
+      type: "arm",
+      binding: this.playback.mediaBinding,
+      target: cut
+        ? {
+            cutAtMediaTimeSec: cut.cutAtSourceSec - this.mediaOffsetSec,
+            resumeAtMediaTimeSec: cut.resumeAtSourceSec - this.mediaOffsetSec,
+          }
+        : null,
+    });
+  }
+
+  editedTimeAtMediaTime = (mediaTimeSec: number): number => {
+    if (this.playback.state !== "playing" || this.insertedSceneId || !this.mediaAssetKey) {
+      return this.playback.editedTimeSec;
+    }
+    const step = stepRipple(this.playbackMap, mediaTimeSec + this.mediaOffsetSec);
+    if (step.atEnd) return this.playback.editedTimeSec;
+    // The presented frame's time is the floor: the display clock only ever runs ahead of it, within the frame.
+    return Math.max(
+      this.playback.editedTimeSec,
+      baseEditedToComposite(this.unified.doc.present, step.editedTime),
+    );
+  };
 
   private sourceAudioCommand(): { muted: boolean; volume: number } {
     const sourceAudio = this.unified.doc.present.studioEdits.sourceAudio;
@@ -2662,11 +2710,14 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
         this.projectMediaTime(this.playbackMap.clipEndSec - this.mediaOffsetSec, true);
         return;
       case "seeked":
-        this.pendingMediaSeekSourceSec = null;
-        this.projectMediaTime(event.mediaTimeSec);
-        return;
       case "time":
         this.projectMediaTime(event.mediaTimeSec);
+        return;
+      case "handoff":
+        if (this.insertedSceneId) return;
+        this.projectMediaTime(event.mediaTimeSec);
+        // Park the freed deck on the cut after this segment (unless the hand-off ended playback or entered a Scene).
+        if (!this.insertedSceneId && this.playback.state === "playing") this.armMedia();
         return;
     }
     this.publish();
@@ -2684,25 +2735,10 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       this.pendingCompositeSeekTimeSec = null;
       return;
     }
-    const sourceTimeSec = mediaTimeSec + this.mediaOffsetSec;
-    const step = stepRipple(this.playbackMap, sourceTimeSec);
-    if (step.skipToSourceSec !== undefined) {
-      this.playbackSourceTimeSec = step.skipToSourceSec;
-      if (
-        this.pendingMediaSeekSourceSec === null ||
-        Math.abs(this.pendingMediaSeekSourceSec - step.skipToSourceSec) >= 0.05
-      ) {
-        this.pendingMediaSeekSourceSec = step.skipToSourceSec;
-        this.dependencies?.media?.command({
-          type: "seek",
-          binding: this.playback.mediaBinding,
-          mediaTimeSec: step.skipToSourceSec - this.mediaOffsetSec,
-        });
-      }
-    } else {
-      this.pendingMediaSeekSourceSec = null;
-      this.playbackSourceTimeSec = sourceTimeSec;
-    }
+    // Cuts are crossed by the media adapter's deck hand-off, never by seeking here: a second inside a cut (a frame
+    // presented just before the hand-off lands) already reads as the next kept segment's start.
+    const step = stepRipple(this.playbackMap, mediaTimeSec + this.mediaOffsetSec);
+    this.playbackSourceTimeSec = step.sourceTimeSec;
     const pendingComposite = this.pendingCompositeSeekTimeSec;
     this.pendingCompositeSeekTimeSec = null;
     if (pendingComposite === null && this.playback.state === "playing") {
@@ -2734,18 +2770,13 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     this.clearInsertedScenePlayback();
     const editedTimeSec = this.compositeDurationFor(this.unified.doc.present);
     this.playbackSourceTimeSec = this.sourceAnchorForEditedTime(editedTimeSec);
-    this.pendingMediaSeekSourceSec = this.playbackSourceTimeSec;
     this.replacePlayback({ editedTimeSec, state: "paused" });
     if (this.mediaAssetKey) {
       this.dependencies?.media?.command({
         type: "pause",
         binding: this.playback.mediaBinding,
       });
-      this.dependencies?.media?.command({
-        type: "seek",
-        binding: this.playback.mediaBinding,
-        mediaTimeSec: this.playbackSourceTimeSec - this.mediaOffsetSec,
-      });
+      this.seekMedia();
     }
   }
 
@@ -2782,11 +2813,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     this.replacePlayback({ editedTimeSec: bounded });
     if (this.mediaAssetKey) {
       dependencies.media?.command({ type: "pause", binding: this.playback.mediaBinding });
-      dependencies.media?.command({
-        type: "seek",
-        binding: this.playback.mediaBinding,
-        mediaTimeSec: this.playbackSourceTimeSec - this.mediaOffsetSec,
-      });
+      this.seekMedia();
     }
     this.scheduleInsertedSceneTick();
     this.publish();
@@ -2839,11 +2866,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       return;
     }
     if (this.mediaAssetKey) {
-      dependencies.media?.command({
-        type: "seek",
-        binding: this.playback.mediaBinding,
-        mediaTimeSec: this.playbackSourceTimeSec - this.mediaOffsetSec,
-      });
+      this.seekMedia();
       dependencies.media?.command({ type: "play", binding: this.playback.mediaBinding });
     }
     this.publish();
@@ -3843,6 +3866,7 @@ export function createStudioEditingSession(
     dispatch: implementation.dispatch,
     latestHistoryStep: implementation.latestHistoryStep,
     perform: implementation.perform,
+    editedTimeAtMediaTime: implementation.editedTimeAtMediaTime,
   };
   return session;
 }

@@ -224,6 +224,40 @@ describe("the playhead snaps to the output frame grid", () => {
   });
 });
 
+describe("playing evaluates progress at the display clock's time", () => {
+  test("a time between frames reads intermediate progress, not the frame on screen", () => {
+    const compiled = ANIMATION_AT("zoom-in");
+    const atFrame = pictureEffectsStateAt(compiled, 10.125, { playing: true }).animationPose;
+    const between = pictureEffectsStateAt(compiled, 10.2, { playing: true }).animationPose;
+    const nextFrame = pictureEffectsStateAt(compiled, 10.25, { playing: true }).animationPose;
+    if (!atFrame || !between || !nextFrame) throw new Error("expected a zoom pose");
+    expect(between.sx).not.toBe(atFrame.sx);
+    expect(Math.min(atFrame.sx, nextFrame.sx)).toBeLessThan(between.sx);
+    expect(between.sx).toBeLessThan(Math.max(atFrame.sx, nextFrame.sx));
+    // On a frame's own time the playing and paused states agree.
+    expect(pictureEffectsStateAt(compiled, 10.125, { playing: true })).toEqual(pictureEffectsStateAt(compiled, 10.125));
+  });
+
+  test("window membership stays on the frame grid", () => {
+    // A fade cover is laid down for every frame its window holds, whatever its alpha: it shows membership directly.
+    // 10.05 s: frame 80 (centre 10.0625) is the first inside, so 10.01 s (frame 80) is inside while playing too.
+    const compiled = compile(layers({ blocks: [block("fade-out", 10.05, 11)] }));
+    for (const t of [9.99, 10.0, 10.01, 10.06, 10.1, 10.95, 10.999, 11, 11.06]) {
+      const playing = pictureEffectsStateAt(compiled, t, { playing: true });
+      const paused = pictureEffectsStateAt(compiled, t);
+      expect(playing.topCovers.length).toBe(paused.topCovers.length);
+    }
+    expect(pictureEffectsStateAt(compiled, 10.01, { playing: true }).topCovers).toHaveLength(1);
+    expect(pictureEffectsStateAt(compiled, 9.99, { playing: true }).topCovers).toHaveLength(0);
+    expect(pictureEffectsStateAt(compiled, 11.06, { playing: true }).topCovers).toHaveLength(0);
+  });
+
+  test("the last frame still holds the clip end while playing (D13)", () => {
+    const compiled = compile(layers({ blocks: [block("fade-out", 29, 30)] }), 30);
+    expect(pictureEffectsStateAt(compiled, 30, { playing: true }).topCovers).toEqual([{ kind: "color", color: "#000000", alpha: 1 }]);
+  });
+});
+
 describe("D13: the last frame of the clip", () => {
   test("Fade out reaches full black on the last frame, and holds there at t = duration", () => {
     const compiled = compile(layers({ blocks: [block("fade-out", 29, 30)] }), 30);

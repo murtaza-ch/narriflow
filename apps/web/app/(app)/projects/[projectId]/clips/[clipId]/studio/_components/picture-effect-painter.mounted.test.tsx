@@ -81,16 +81,19 @@ const planned = planPictureEffectLayers({
 
 function setup() {
   let time = 0;
+  let playing = false;
   const listeners = new Set<() => void>();
   const clock = {
     getSnapshot: () => time,
+    isPlaying: () => playing,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
   };
-  const tick = (next: number) => {
+  const tick = (next: number, nextPlaying = playing) => {
     time = next;
+    playing = nextPlaying;
     for (const listener of listeners) listener();
   };
   return { clock, tick, listeners };
@@ -159,6 +162,7 @@ async function mount(reducedMotion = false) {
     errors,
     listeners,
     move: (next: number) => flushSync(() => tick(next)),
+    play: (next: number, playing = true) => flushSync(() => tick(next, playing)),
     unmount: async () => {
       root.unmount();
       host.remove();
@@ -206,6 +210,25 @@ describe("picture effect painter", () => {
     expect(view.reflect.at(-1)).toBe("none");
     expect(prop(view.outer, "will-change")).toBe("auto");
     expect(view.errors).toEqual([]);
+    await view.unmount();
+  });
+
+  test("playing, the slide moves between output frames; paused, it snaps to the frame the export prints", async () => {
+    const view = await mount();
+    const px = (transform: string) => Number.parseFloat(transform.slice("translate(".length));
+    // 10.240 and 10.255 s share output frame 307 (10.2333 s) of 30 fps.
+    view.play(10.24);
+    const early = px(prop(view.outer, "transform"));
+    view.play(10.255);
+    const late = px(prop(view.outer, "transform"));
+    expect(late).not.toBe(early);
+    view.play(10.255, false);
+    const snapped = px(prop(view.outer, "transform"));
+    view.move(10.24);
+    expect(px(prop(view.outer, "transform"))).toBe(snapped);
+    expect(snapped).not.toBe(late);
+    // The translate is never rounded to a device pixel.
+    expect(Number.isInteger(late * 2) && Number.isInteger(early * 2)).toBe(false);
     await view.unmount();
   });
 

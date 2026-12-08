@@ -18,10 +18,11 @@ import {
  * What the Studio paints of the plan's picture effects at one playhead time (decisions.md D11, D13). A pure model:
  * no DOM and no React, so the painter (`picture-effect-painter.tsx`) only maps it to styles.
  *
- * It matches the export (`apps/media/src/picture-effect-stage.ts`) frame for frame. Window timing, the half-frame
+ * Paused, it matches the export (`apps/media/src/picture-effect-stage.ts`) frame for frame. Window timing, the half-frame
  * enable bounds, the D13 end rule and progress all come from `picture-effect-timing`, which the export prints from; the
  * preview adds only the snap of the playhead to the output frame grid, because the export evaluates on frame `k` at
- * `t = k / F`.
+ * `t = k / F`. Playing, window membership stays on that grid but progress follows the display clock's `t`
+ * continuously, so motion advances on every display refresh instead of one pose per output frame (decisions.md D18).
  */
 
 export type PreviewMirrorSide = "left" | "right" | "above" | "below";
@@ -165,16 +166,18 @@ const inside = (item: CompiledWindow, frame: number): boolean => frame >= item.t
 
 /**
  * The state at composition time `t`. The planner leaves at most one Transition and one Animation active at a time, so
- * a pose comes from the first active window of its role; every active window contributes its covers.
+ * a pose comes from the first active window of its role; every active window contributes its covers. Which windows are
+ * active is decided on the output frame grid either way; `playing` evaluates their progress at `t` itself, paused at
+ * the frame's own time.
  */
 export function pictureEffectsStateAt(
   compiled: CompiledPictureEffects | null,
   t: number,
-  options: { readonly reducedMotion?: boolean } = {},
+  options: { readonly reducedMotion?: boolean; readonly playing?: boolean } = {},
 ): PictureEffectsState {
   if (!compiled) return REST_STATE;
   const frame = pictureEffectFrameAt(compiled, t);
-  const tFrame = pictureEffectFrameSeconds(frame, compiled.fps);
+  const tFrame = options.playing ? t : pictureEffectFrameSeconds(frame, compiled.fps);
   let transitionPose: PreviewPose | null = null;
   let animationPose: PreviewPose | null = null;
   let seenTransition = false;

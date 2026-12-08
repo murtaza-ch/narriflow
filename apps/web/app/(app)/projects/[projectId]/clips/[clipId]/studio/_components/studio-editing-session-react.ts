@@ -20,7 +20,9 @@ import { createBrowserStudioSessionDependencies } from "./studio-editing-session
 import type { StudioCloudHttp } from "./studio-cloud-http";
 import { createBrowserStudioMediaAdapter } from "./studio-editing-session-media-browser";
 import {
+  createDisplayClock,
   createSessionPlaybackClock,
+  type DisplayClock,
   type PlaybackClock,
 } from "./playback-clock";
 import { createBrowserStudioSessionLifecycle } from "./studio-editing-session-lifecycle-browser";
@@ -148,12 +150,21 @@ export function useStudioSessionSelector<Selection>(
  */
 export interface StudioEditingSessionReactAdapter {
   session: StudioEditingSession;
-  mediaRef(element: HTMLVideoElement | null): void;
+  /** Ref callbacks for the two stacked `<video>` decks; the media adapter shows the active one (decisions.md D18). */
+  mediaDeckRefs: StudioMediaDeckRefs;
+  /** Presented-frame cadence: the timeline, captions and every `usePlaybackTime` consumer. */
   playbackClock: PlaybackClock;
+  /** Display cadence while playing: the picture-effect painter. */
+  displayClock: DisplayClock;
   setSourceAudioEnvelope(gain: number): void;
   suppressNavigationWarning(): void;
   markLeaving(): void;
 }
+
+export type StudioMediaDeckRefs = readonly [
+  (element: HTMLVideoElement | null) => void,
+  (element: HTMLVideoElement | null) => void,
+];
 
 export interface StudioEditingSessionReactAdapters {
   /** HTTP adapter for the clip's editor routes; the session owns every decision about it. */
@@ -199,8 +210,17 @@ export function useStudioEditingSession(
     () => createSessionPlaybackClock(session),
     [session],
   );
-  const mediaRef = useCallback(
-    (element: HTMLVideoElement | null) => media.attach(element),
+  const displayClock = useMemo(
+    () => createDisplayClock(session, media),
+    [media, session],
+  );
+  // The display loop also runs the deck hand-off, so it follows the session whether or not anything paints from it.
+  useEffect(() => displayClock.start(), [displayClock]);
+  const mediaDeckRefs = useMemo<StudioMediaDeckRefs>(
+    () => [
+      (element) => media.attachDeck(0, element),
+      (element) => media.attachDeck(1, element),
+    ],
     [media],
   );
   const suppressNavigationWarning = useCallback(
@@ -216,8 +236,9 @@ export function useStudioEditingSession(
 
   return {
     session,
-    mediaRef,
+    mediaDeckRefs,
     playbackClock,
+    displayClock,
     setSourceAudioEnvelope,
     suppressNavigationWarning,
     markLeaving,

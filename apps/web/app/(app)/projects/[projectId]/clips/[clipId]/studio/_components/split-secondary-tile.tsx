@@ -118,6 +118,9 @@ export function SplitSecondaryTile({
     const video = videoRef.current;
     if (!video) return;
     setHasError(false);
+    // Anonymous CORS before the first `src`: this tile shares the decks' signed URL, and a non-CORS response cached
+    // here would refuse the WebGL footage canvas the same URL later (decisions.md D21).
+    video.crossOrigin = "anonymous";
     video.src = src;
     video.load();
   }, [src]);
@@ -260,6 +263,7 @@ export function SplitSecondaryTile({
     // shared across both tiles.
     <video
       ref={videoRef}
+      crossOrigin="anonymous"
       muted
       playsInline
       preload="metadata"
