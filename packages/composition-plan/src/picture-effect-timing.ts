@@ -1,4 +1,5 @@
 import type { CompositionPictureEffectWindow } from "./picture-effect-plan";
+import { PICTURE_EFFECT_CONSTANTS } from "./picture-effects";
 
 /**
  * Where a picture-effect window sits on the output frame grid, and its progress at a time. One definition for the
@@ -93,4 +94,21 @@ export function pictureEffectProgressAt(
   if (pictureEffectProgressIsStep(window, timing)) return t >= timing.progressEndSec - TICK_EPSILON ? window.pEnd : window.pStart;
   const raw = window.pStart + ((t - window.startSec) / (timing.progressEndSec - window.startSec)) * (window.pEnd - window.pStart);
   return Math.max(low, Math.min(high, raw));
+}
+
+/**
+ * The first frame of the window whose progress (`pictureEffectProgressAt` at the frame's time `k / F`) is at or past
+ * `cutAt`, or null when no frame of the window reaches it. A Transition shows the incoming picture from this frame
+ * on; the FFmpeg stage splits Push in into its two pieces here.
+ */
+export function pictureEffectCutFrame(
+  window: PictureEffectTimedWindow,
+  timing: Pick<PictureEffectWindowTiming, "firstFrame" | "endFrame" | "progressEndSec">,
+  fps: PictureEffectFrameRate,
+  cutAt: number = PICTURE_EFFECT_CONSTANTS.cutAt,
+): number | null {
+  for (let frame = timing.firstFrame; frame < timing.endFrame; frame++) {
+    if (pictureEffectProgressAt(window, timing, pictureEffectFrameSeconds(frame, fps)) >= cutAt) return frame;
+  }
+  return null;
 }

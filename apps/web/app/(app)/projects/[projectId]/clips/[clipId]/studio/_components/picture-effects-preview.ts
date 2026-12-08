@@ -2,21 +2,24 @@ import {
   type CompositionPictureCoversVisualLayer,
   type CompositionPictureEffectsVisualLayer,
   type CompositionPictureEffectWindow,
-  evaluatePictureEffectExpr,
-  type PictureEffectCover,
-  type PictureEffectEdgeFill,
+  type PictureEffectCoverSample,
   type PictureEffectFrameRate,
-  type PictureEffectTrees,
+  type PictureEffectSample,
+  type PictureEffectTrack,
+  type PictureEffectTracks,
   type PictureEffectWindowTiming,
   pictureEffectDefinition,
   pictureEffectFrameSeconds,
   pictureEffectProgressAt,
   pictureEffectWindowTiming,
+  samplePictureEffectTracks,
+  trackIsConstant,
 } from "@narriflow/composition-plan";
 
 /**
- * What the Studio paints of the plan's picture effects at one playhead time (decisions.md D11, D13). A pure model:
- * no DOM and no React, so the painter (`picture-effect-painter.tsx`) only maps it to styles.
+ * What the Studio paints of the plan's picture effects at one playhead time (decisions.md D11, D13, D17). A pure model:
+ * no DOM, no WebGL and no React. The footage canvas (`footage-canvas.ts`) runs the two samples through its effect pass;
+ * the painter (`picture-effect-painter.tsx`) lays the frame-top covers and scales the DOM overlay footage.
  *
  * Paused, it matches the export (`apps/media/src/picture-effect-stage.ts`) frame for frame. Window timing, the half-frame
  * enable bounds, the D13 end rule and progress all come from `picture-effect-timing`, which the export prints from; the
@@ -25,42 +28,25 @@ import {
  * continuously, so motion advances on every display refresh instead of one pose per output frame (decisions.md D18).
  */
 
-export type PreviewMirrorSide = "left" | "right" | "above" | "below";
-
-/** A pose as the painter applies it. Translation and blur are fractions of the canvas (blur of its width). */
-export interface PreviewPose {
-  readonly sx: number;
-  readonly sy: number;
-  readonly tx: number;
-  readonly ty: number;
-  /** Gaussian sigma as a fraction of the canvas width, after scaling (the export blurs after the perspective). */
-  readonly blurFraction: number;
-  /** Where the revealed area shows the picture reflected: the Mirror edge fill, side by the translate's sign. */
-  readonly mirror?: { readonly axis: "x" | "y"; readonly side: PreviewMirrorSide };
-}
-
-export type PreviewCover =
-  | { readonly kind: "color"; readonly color: string; readonly alpha: number }
-  | { readonly kind: "bars"; readonly color: string; readonly closeFraction: number };
+export type PictureEffectCover = PictureEffectCoverSample;
 
 export interface PictureEffectsState {
-  /** Null when no window is active or the pose is at rest. */
-  readonly transitionPose: PreviewPose | null;
-  readonly animationPose: PreviewPose | null;
-  /** Colour covers and bars above the footage picture (z 26), in the export's paint order. */
-  readonly footageCovers: readonly PreviewCover[];
-  /** Cover Animations over the whole frame (z 60). */
-  readonly topCovers: readonly PreviewCover[];
+  /** The active Animation on the footage (a zoom), or null when none is active or it is at rest. */
+  readonly animationSample: PictureEffectSample | null;
+  /** The active Transition, or null when none is active or it is at rest. */
+  readonly transitionSample: PictureEffectSample | null;
+  /** Cover Animations over the whole frame (Cross fade, Fade in, Fade out; z 60), one per active window. */
+  readonly topCovers: readonly PictureEffectCover[];
 }
 
-const NO_COVERS: readonly PreviewCover[] = [];
-const REST_STATE: PictureEffectsState = { transitionPose: null, animationPose: null, footageCovers: NO_COVERS, topCovers: NO_COVERS };
+const NO_COVERS: readonly PictureEffectCover[] = [];
+const REST_STATE: PictureEffectsState = { animationSample: null, transitionSample: null, topCovers: NO_COVERS };
 
 interface CompiledWindow {
   readonly window: CompositionPictureEffectWindow;
   readonly timing: PictureEffectWindowTiming;
-  /** `trees(durationSec)`, built once: Punch in's depends on the block length. */
-  readonly trees: PictureEffectTrees;
+  /** `tracks(durationSec)`, built once: Punch in's and Slow push's depend on the block length. */
+  readonly tracks: PictureEffectTracks;
 }
 
 export interface CompiledPictureEffects {
@@ -71,7 +57,7 @@ export interface CompiledPictureEffects {
   readonly footage: readonly CompiledWindow[];
   /** The `picture_covers` windows, in the same order. */
   readonly top: readonly CompiledWindow[];
-  /** Any window moves or blurs the picture (reduced motion pauses those). */
+  /** Any window moves, scales or blurs the picture (reduced motion holds those still). */
   readonly hasPose: boolean;
 }
 
@@ -80,17 +66,25 @@ export interface PictureEffectLayerPair {
   readonly covers: CompositionPictureCoversVisualLayer | null;
 }
 
-const isRestTree = (tree: { readonly op: string; readonly value?: number }, value: number): boolean => tree.op === "const" && tree.value === value;
+/** The tracks that move, scale or blur the picture, with their rest values. Reduced motion holds exactly these. */
+const MOTION_REST = {
+  preBlurX: 0,
+  scaleX: 1,
+  scaleY: 1,
+  offsetX: 0,
+  offsetY: 0,
+  radial: 0,
+  blur: 0,
+  blurX: 0,
+  blurY: 0,
+} as const;
+const MOTION_TRACKS = Object.keys(MOTION_REST) as (keyof typeof MOTION_REST)[];
 
-function hasMovingPose(trees: PictureEffectTrees): boolean {
-  const { pose } = trees;
-  return !(
-    isRestTree(pose.scaleX, 1) &&
-    isRestTree(pose.scaleY, 1) &&
-    isRestTree(pose.translateX, 0) &&
-    isRestTree(pose.translateY, 0) &&
-    isRestTree(pose.blurFraction, 0)
-  );
+function hasMotion(tracks: PictureEffectTracks): boolean {
+  return MOTION_TRACKS.some((name) => {
+    const track: PictureEffectTrack | undefined = tracks[name];
+    return track !== undefined && !trackIsConstant(track, MOTION_REST[name]);
+  });
 }
 
 function compileWindows(windows: readonly CompositionPictureEffectWindow[], fps: PictureEffectFrameRate, clipEndSec: number): CompiledWindow[] {
@@ -99,7 +93,7 @@ function compileWindows(windows: readonly CompositionPictureEffectWindow[], fps:
     const timing = pictureEffectWindowTiming(window, fps, clipEndSec);
     // A window shorter than a frame holds no frame; the export paints nothing for it either.
     if (!timing) continue;
-    compiled.push({ window, timing, trees: pictureEffectDefinition(window.effect).trees(window.durationSec) });
+    compiled.push({ window, timing, tracks: pictureEffectDefinition(window.effect).tracks(window.durationSec) });
   }
   // Animations first, then transitions: the export's order, which is also the order its covers are laid down.
   return [...compiled.filter((item) => item.window.role === "animation"), ...compiled.filter((item) => item.window.role === "transition")];
@@ -121,7 +115,7 @@ export function compilePictureEffects(
     lastFrame: clip ? clip.endFrame - 1 : 0,
     footage,
     top,
-    hasPose: footage.some((item) => hasMovingPose(item.trees)),
+    hasPose: footage.some((item) => hasMotion(item.tracks)),
   };
 }
 
@@ -135,40 +129,36 @@ export function pictureEffectFrameAt(compiled: Pick<CompiledPictureEffects, "fps
 
 const EPSILON = 1e-9;
 
-function mirrorOf(edgeFill: PictureEffectEdgeFill | undefined, tx: number, ty: number): PreviewPose["mirror"] {
-  if (!edgeFill) return undefined;
-  if (edgeFill.axis === "x") return Math.abs(tx) < EPSILON ? undefined : { axis: "x", side: tx < 0 ? "right" : "left" };
-  return Math.abs(ty) < EPSILON ? undefined : { axis: "y", side: ty < 0 ? "below" : "above" };
+/** True when the sample moves, scales or blurs the picture (what tile selection must wait out, D11). */
+export function sampleMovesPicture(sample: PictureEffectSample): boolean {
+  return MOTION_TRACKS.some((name) => Math.abs(sample[name] - MOTION_REST[name]) > EPSILON);
 }
 
-function evaluate(item: CompiledWindow, t: number): { pose: PreviewPose | null; covers: PreviewCover[] } {
-  const p = Math.min(1, Math.max(0, pictureEffectProgressAt(item.window, item.timing, t)));
-  const { pose, covers, edgeFill } = item.trees;
-  const sx = evaluatePictureEffectExpr(pose.scaleX, p);
-  const sy = evaluatePictureEffectExpr(pose.scaleY, p);
-  const tx = evaluatePictureEffectExpr(pose.translateX, p);
-  const ty = evaluatePictureEffectExpr(pose.translateY, p);
-  const blurFraction = evaluatePictureEffectExpr(pose.blurFraction, p);
-  const atRest =
-    Math.abs(sx - 1) < EPSILON && Math.abs(sy - 1) < EPSILON && Math.abs(tx) < EPSILON && Math.abs(ty) < EPSILON && blurFraction < EPSILON;
-  const mirror = mirrorOf(edgeFill, tx, ty);
-  return {
-    pose: atRest ? null : { sx, sy, tx, ty, blurFraction, ...(mirror ? { mirror } : {}) },
-    covers: covers.map((cover: PictureEffectCover): PreviewCover =>
-      cover.kind === "color"
-        ? { kind: "color", color: cover.color, alpha: evaluatePictureEffectExpr(cover.alpha, p) }
-        : { kind: "bars", color: cover.color, closeFraction: evaluatePictureEffectExpr(cover.closeFraction, p) },
-    ),
-  };
+/** True when the sample changes nothing: no motion, the reveal open, no light, every cover clear. */
+export function sampleAtRest(sample: PictureEffectSample): boolean {
+  return (
+    !sampleMovesPicture(sample) &&
+    sample.reveal >= 1 - EPSILON &&
+    !(sample.light && sample.light.intensity > EPSILON) &&
+    sample.covers.every((cover) => cover.alpha <= EPSILON)
+  );
+}
+
+/** The sample with every motion track at rest: reduced motion keeps covers, Wink's reveal and Light. */
+export function withoutMotion(sample: PictureEffectSample): PictureEffectSample {
+  return { ...sample, ...MOTION_REST };
+}
+
+function sampleAt(item: CompiledWindow, t: number): PictureEffectSample {
+  return samplePictureEffectTracks(item.tracks, pictureEffectProgressAt(item.window, item.timing, t));
 }
 
 const inside = (item: CompiledWindow, frame: number): boolean => frame >= item.timing.firstFrame && frame < item.timing.endFrame;
 
 /**
  * The state at composition time `t`. The planner leaves at most one Transition and one Animation active at a time, so
- * a pose comes from the first active window of its role; every active window contributes its covers. Which windows are
- * active is decided on the output frame grid either way; `playing` evaluates their progress at `t` itself, paused at
- * the frame's own time.
+ * each sample comes from the first active window of its role. Which windows are active is decided on the output frame
+ * grid either way; `playing` evaluates their progress at `t` itself, paused at the frame's own time.
  */
 export function pictureEffectsStateAt(
   compiled: CompiledPictureEffects | null,
@@ -178,31 +168,31 @@ export function pictureEffectsStateAt(
   if (!compiled) return REST_STATE;
   const frame = pictureEffectFrameAt(compiled, t);
   const tFrame = options.playing ? t : pictureEffectFrameSeconds(frame, compiled.fps);
-  let transitionPose: PreviewPose | null = null;
-  let animationPose: PreviewPose | null = null;
+  let transitionSample: PictureEffectSample | null = null;
+  let animationSample: PictureEffectSample | null = null;
   let seenTransition = false;
   let seenAnimation = false;
-  const footageCovers: PreviewCover[] = [];
-  const topCovers: PreviewCover[] = [];
   for (const item of compiled.footage) {
     if (!inside(item, frame)) continue;
-    const { pose, covers } = evaluate(item, tFrame);
-    footageCovers.push(...covers);
-    if (options.reducedMotion) continue;
-    if (item.window.role === "transition") {
-      if (!seenTransition) transitionPose = pose;
-      seenTransition = true;
-    } else {
-      if (!seenAnimation) animationPose = pose;
-      seenAnimation = true;
-    }
+    const transition = item.window.role === "transition";
+    if (transition ? seenTransition : seenAnimation) continue;
+    if (transition) seenTransition = true;
+    else seenAnimation = true;
+    let sample = sampleAt(item, tFrame);
+    if (options.reducedMotion) sample = withoutMotion(sample);
+    if (sampleAtRest(sample)) continue;
+    if (transition) transitionSample = sample;
+    else animationSample = sample;
   }
+  const topCovers: PictureEffectCover[] = [];
   for (const item of compiled.top) {
-    if (inside(item, frame)) topCovers.push(...evaluate(item, tFrame).covers);
+    if (inside(item, frame)) topCovers.push(...sampleAt(item, tFrame).covers);
   }
-  if (!transitionPose && !animationPose && footageCovers.length === 0 && topCovers.length === 0) return REST_STATE;
-  return { transitionPose, animationPose, footageCovers, topCovers };
+  if (!transitionSample && !animationSample && topCovers.length === 0) return REST_STATE;
+  return { animationSample, transitionSample, topCovers };
 }
 
-/** True when nothing moves or blurs the picture, so the tile frames line up with it (D11). */
-export const pictureAtRest = (state: PictureEffectsState): boolean => state.transitionPose === null && state.animationPose === null;
+/** True when nothing moves, scales or blurs the picture, so the tile frames line up with it (D11). */
+export const pictureAtRest = (state: PictureEffectsState): boolean =>
+  !(state.transitionSample && sampleMovesPicture(state.transitionSample)) &&
+  !(state.animationSample && sampleMovesPicture(state.animationSample));

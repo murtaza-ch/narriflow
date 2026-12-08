@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { pictureEffectProgressAt, pictureEffectProgressIsStep, pictureEffectWindowTiming } from "./picture-effect-timing";
+import {
+  pictureEffectCutFrame,
+  pictureEffectFrameSeconds,
+  pictureEffectProgressAt,
+  pictureEffectProgressIsStep,
+  pictureEffectWindowTiming,
+} from "./picture-effect-timing";
 
 const FPS30 = { numerator: 30, denominator: 1 };
 const NTSC = { numerator: 30000, denominator: 1001 };
@@ -101,5 +107,45 @@ describe("progress", () => {
     const timing = pictureEffectWindowTiming(w, FPS30, 5)!;
     expect(pictureEffectProgressAt(w, timing, 1.25)).toBeCloseTo(0.75, 9);
     expect(pictureEffectProgressAt(w, timing, 3)).toBe(0);
+  });
+});
+
+describe("the cut frame", () => {
+  test("is the first frame whose progress reaches 0.5: a seam on a frame is that frame", () => {
+    // 1.0-1.6 s at 30 fps: frames 30..47, the seam at 1.3 s is frame 39 (p = 0.5 exactly).
+    const w = window(1, 1.6);
+    const timing = pictureEffectWindowTiming(w, FPS30, 3)!;
+    expect(pictureEffectCutFrame(w, timing, FPS30)).toBe(39);
+    expect(pictureEffectProgressAt(w, timing, 38 / 30)).toBeLessThan(0.5);
+    expect(pictureEffectProgressAt(w, timing, 39 / 30)).toBeGreaterThanOrEqual(0.5);
+  });
+
+  test("a seam between two frames cuts on the frame after it", () => {
+    // 1.0-1.5 s: the seam at 1.25 s lies between frames 37 (1.2333 s) and 38 (1.2667 s).
+    const w = window(1, 1.5);
+    const timing = pictureEffectWindowTiming(w, FPS30, 3)!;
+    expect(pictureEffectCutFrame(w, timing, FPS30)).toBe(38);
+  });
+
+  test("agrees with the frame-by-frame progress on the NTSC grid, for many window placements", () => {
+    for (let i = 0; i < 200; i++) {
+      const startSec = 0.5 + i * 0.0137;
+      const w = window(startSec, startSec + 0.2 + (i % 7) * 0.11);
+      const timing = pictureEffectWindowTiming(w, NTSC, 30)!;
+      const cut = pictureEffectCutFrame(w, timing, NTSC);
+      const progressOf = (frame: number) => pictureEffectProgressAt(w, timing, pictureEffectFrameSeconds(frame, NTSC));
+      expect(cut).not.toBeNull();
+      expect(progressOf(cut!)).toBeGreaterThanOrEqual(0.5);
+      if (cut! > timing.firstFrame) expect(progressOf(cut! - 1)).toBeLessThan(0.5);
+    }
+  });
+
+  test("is null when no frame of the window reaches the cut, and the first frame when every frame is past it", () => {
+    // A sliced window whose progress stays below 0.5, and one that starts past it.
+    const early = window(1, 1.5, 0, 0.4);
+    expect(pictureEffectCutFrame(early, pictureEffectWindowTiming(early, FPS30, 3)!, FPS30)).toBeNull();
+    const late = window(1, 1.5, 0.6, 1);
+    const timing = pictureEffectWindowTiming(late, FPS30, 3)!;
+    expect(pictureEffectCutFrame(late, timing, FPS30)).toBe(timing.firstFrame);
   });
 });

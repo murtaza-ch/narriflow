@@ -228,14 +228,15 @@ describe("VideoPreview and the playback clock", () => {
     await view.unmount();
   });
 
-  test("the footage canvas sits inside the picture-effect stage", async () => {
+  test("the footage canvas sits unscaled in the picture-effect stage, under the overlay footage's animation box", async () => {
     const view = await mount();
     const canvas = view.host.querySelector("canvas");
     expect(canvas).not.toBeNull();
-    // The stage nests the canvas in its viewport, outer (transition) and inner (animation) boxes.
-    const inner = canvas!.parentElement as unknown as HTMLElement;
-    expect(inner.style.transformOrigin).toBe("50% 40%");
-    expect((inner.parentElement as unknown as HTMLElement).style.transformOrigin).toBe("50% 40%");
+    // The canvas draws every effect itself: it is the stage's first child, beside (under) the animation box.
+    const stage = canvas!.parentElement as unknown as HTMLElement;
+    expect(stage.style.overflow).toBe("hidden");
+    const animationBox = canvas!.nextElementSibling as unknown as HTMLElement;
+    expect(animationBox.style.transformOrigin).toBe("50% 50%");
     expect(view.errors).toEqual([]);
     await view.unmount();
   });

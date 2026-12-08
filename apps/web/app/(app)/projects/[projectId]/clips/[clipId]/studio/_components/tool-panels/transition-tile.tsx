@@ -1,51 +1,27 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { Box, chakra, Flex, Text } from "@chakra-ui/react";
 import { Ban } from "lucide-react";
 import type { AnimationType, PricingTier } from "@narriflow/validators";
-import { PictureEffectCovers, PictureEffectStage, usePictureEffectPainter } from "../picture-effect-painter";
 import { ANIMATION_LABELS } from "../animation-commands";
 import { TRANSITION_LABELS, type TransitionChoice } from "../transition-commands";
-import { compiledTilePreview, isAnimationEffect, TILE_REST_SEC, tileShowsIncoming, tileTimeAt } from "../transition-tile-preview";
+import { isAnimationEffect, TILE_REST_SEC, type TileEffect, tileFrameAt, tileTimeAt } from "../transition-tile-preview";
+import { acquireTileRenderer, type TileRenderer } from "../transition-tile-renderer";
 import { StudioLockGem } from "../studio-lock-gem";
 import { SelectedCheck, tileProps } from "./panel-ui";
 
 /**
  * One tile of the effect grid: a live demo of the plan's own effect over two neutral stills (the clip's frames are
- * behind a seek queue, not cheap to reach). At rest it shows the effect a third of the way in; it plays while pointed
- * at or focused. Painting is imperative (rAF and direct style writes through the preview's painter), so no React state
- * follows the demo's clock.
+ * behind a seek queue, not cheap to reach), drawn by the Studio's own WebGL effect pass in the page's one shared tile
+ * context (`transition-tile-renderer.ts`) and copied into the tile's canvas. At rest it is one draw at p = 0.30; it plays
+ * at display cadence while pointed at or focused. No React state follows the demo's clock.
  */
 
-const STILL_A = {
-  background:
-    "radial-gradient(circle at 50% 38%, rgba(255,255,255,0.55) 0 14%, transparent 15%), linear-gradient(160deg, #4a5d8a, #1d2742)",
-} as const;
-const STILL_B = {
-  background:
-    "radial-gradient(ellipse at 50% 62%, rgba(255,255,255,0.5) 0 20%, transparent 21%), linear-gradient(160deg, #d19a63, #7a3b45)",
-} as const;
 const FILL = { position: "absolute", inset: 0 } as const;
-
-function createTileClock(initial: number) {
-  let time = initial;
-  const listeners = new Set<() => void>();
-  return {
-    getSnapshot: () => time,
-    subscribe(listener: () => void) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    set(next: number) {
-      if (next === time) return;
-      time = next;
-      for (const listener of [...listeners]) listener();
-    },
-  };
-}
+/** Still A in CSS, under the canvas: what a tile shows where the page has no WebGL2. */
+const STILL_FALLBACK =
+  "radial-gradient(circle at 50% 38%, rgba(255,255,255,0.55) 0 14%, transparent 15%), linear-gradient(160deg, #4a5d8a, #1d2742)";
 
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 
@@ -81,30 +57,61 @@ export function TransitionTile<Choice extends TileChoice>({
   const animation = choice !== "none" && isAnimationEffect(choice);
   const label = choice === "none" ? "None" : animation ? ANIMATION_LABELS[choice] : TRANSITION_LABELS[choice as Exclude<TransitionChoice, "none">];
   const reducedMotion = useReducedMotion();
-  const clock = useMemo(() => createTileClock(TILE_REST_SEC), []);
-  const compiled = useMemo(() => (choice === "none" ? null : compiledTilePreview(choice)), [choice]);
-  const painter = usePictureEffectPainter({ clock, compiled, reducedMotion });
-  const incoming = useRef<HTMLDivElement | null>(null);
+  const effect: TileEffect | null = choice === "none" ? null : (choice as TileEffect);
+  const canvas = useRef<HTMLCanvasElement | null>(null);
+  const renderer = useRef<TileRenderer | null>(null);
+  const size = useRef({ width: 0, height: 0 });
   const frame = useRef<number | null>(null);
+  /** Draws the demo at tile time `t` (`playing`: progress at `t` itself, at display cadence). */
+  const drawAt = useRef<(t: number) => void>(() => undefined);
 
   useLayoutEffect(() => {
-    const sync = () => {
-      if (incoming.current) incoming.current.style.visibility = !animation && tileShowsIncoming(clock.getSnapshot()) ? "visible" : "hidden";
+    const element = canvas.current;
+    if (!element) return;
+    const handle = acquireTileRenderer();
+    renderer.current = handle;
+    let time = TILE_REST_SEC;
+    const draw = (t: number) => {
+      time = t;
+      handle.draw(element, { ...tileFrameAt(effect, t, { playing: true, reducedMotion }), ...size.current });
     };
-    sync();
-    return clock.subscribe(sync);
-  }, [clock, animation]);
+    drawAt.current = draw;
+    const measure = (width: number, height: number) => {
+      const ratio = window.devicePixelRatio || 1;
+      size.current = { width: Math.round(width * ratio), height: Math.round(height * ratio) };
+    };
+    measure(element.offsetWidth, element.offsetHeight);
+    draw(time);
+    const stopRestore = handle.onRestore(() => draw(time));
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver((entries) => {
+        const entry = entries[entries.length - 1];
+        if (!entry) return;
+        measure(entry.contentRect.width, entry.contentRect.height);
+        draw(time);
+      });
+      observer.observe(element);
+    }
+    return () => {
+      observer?.disconnect();
+      stopRestore();
+      drawAt.current = () => undefined;
+      renderer.current = null;
+      handle.release();
+    };
+  }, [effect, reducedMotion]);
 
   const stop = () => {
     if (frame.current !== null) cancelAnimationFrame(frame.current);
     frame.current = null;
-    clock.set(TILE_REST_SEC);
+    drawAt.current(TILE_REST_SEC);
   };
   const play = () => {
-    if (reducedMotion || !compiled || frame.current !== null) return;
+    if (reducedMotion || !effect || !renderer.current?.available || frame.current !== null) return;
     const begin = performance.now();
     const tick = (now: number) => {
-      clock.set(tileTimeAt((now - begin) / 1000));
+      drawAt.current(tileTimeAt((now - begin) / 1000));
       frame.current = requestAnimationFrame(tick);
     };
     frame.current = requestAnimationFrame(tick);
@@ -136,12 +143,8 @@ export function TransitionTile<Choice extends TileChoice>({
       onBlur={stop}
       onClick={() => onPick(choice)}
     >
-      <Box position="relative" w="full" borderRadius="8px" overflow="hidden" style={{ aspectRatio: ratio, isolation: "isolate" }}>
-        <PictureEffectStage painter={painter}>
-          <div style={{ ...FILL, ...STILL_A }} />
-          <div ref={incoming} style={{ ...FILL, ...STILL_B, visibility: "hidden" }} />
-        </PictureEffectStage>
-        <PictureEffectCovers painter={painter} footage top={animation} />
+      <Box position="relative" w="full" borderRadius="8px" overflow="hidden" style={{ aspectRatio: ratio, isolation: "isolate", background: STILL_FALLBACK }}>
+        <canvas ref={canvas} style={{ ...FILL, width: "100%", height: "100%", display: "block" }} />
         {choice === "none" ? (
           <Flex position="absolute" inset="0" align="center" justify="center" color="whiteAlpha.800" zIndex="30" aria-hidden>
             <Ban size={22} strokeWidth={1.5} />

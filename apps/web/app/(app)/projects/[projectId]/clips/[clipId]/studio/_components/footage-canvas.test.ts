@@ -7,6 +7,16 @@ import {
   gaussianBlurPlan,
   gaussianKernel,
 } from "./footage-canvas";
+import { evaluatePictureEffect, LIGHT_FIELD_CONSTANTS, type PictureEffectSample } from "@narriflow/composition-plan";
+import {
+  AXIS_BLUR_FRAGMENT,
+  coverRgb,
+  type EffectStep,
+  effectPassSteps,
+  FINISH_FRAGMENT,
+  GEOMETRY_FRAGMENT,
+  glslFloat,
+} from "./footage-effect-pass";
 import type { FootageDrawList } from "./footage-layers";
 
 /** A WebGL2 context that records every call: constants read as their names, objects are fresh tokens. */
@@ -325,7 +335,8 @@ describe("footage canvas", () => {
     view.fake.state.lost = false;
     view.reset();
     view.canvas.fire("webglcontextrestored");
-    expect(view.count("createProgram")).toBe(2);
+    // The compose pass's two programs and the effect pass's three.
+    expect(view.count("createProgram")).toBe(5);
     expect(view.invalidations()).toBe(1);
     expect(view.footage.draw(TILE_LIST, video)).toBe(true);
     expect(view.videoUploads()).toBe(1);
@@ -335,9 +346,10 @@ describe("footage canvas", () => {
     const view = setup();
     view.footage.resize(100, 100, 1);
     view.footage.dispose();
-    expect(view.count("deleteProgram")).toBe(2);
-    expect(view.count("deleteTexture")).toBe(5);
-    expect(view.count("deleteFramebuffer")).toBe(3);
+    // Compose: 2 programs, video, image, compose and 2 scratch targets; effect pass: 3 programs and 4 targets.
+    expect(view.count("deleteProgram")).toBe(5);
+    expect(view.count("deleteTexture")).toBe(9);
+    expect(view.count("deleteFramebuffer")).toBe(7);
     expect(view.canvas.listeners.size).toBe(0);
     expect(view.footage.draw(TILE_LIST, new FakeVideo() as unknown as HTMLVideoElement)).toBe(false);
   });
@@ -374,5 +386,209 @@ describe("footage canvas", () => {
     expect(deletedPrograms).toBe(2);
     expect(createdShaders).toBe(deletedShaders);
     warn.mockRestore();
+  });
+
+  test("cleans up the effect pass's allocations when one of its programs fails during init", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => undefined);
+    // Programs 1-2 are the compose pass's; 4 is the effect pass's blur.
+    const fake = fakeGl({ failProgramAt: 4 });
+    const footage = createFootageCanvas(new FakeCanvas(fake.gl) as unknown as HTMLCanvasElement);
+    expect(footage.available).toBe(false);
+    const count = (name: string) => fake.calls.filter((call) => call.name === name).length;
+    expect(count("createProgram")).toBe(4);
+    expect(count("deleteProgram")).toBe(4);
+    expect(count("createShader")).toBe(count("deleteShader"));
+    expect(count("createTexture")).toBe(count("deleteTexture"));
+    expect(count("createFramebuffer")).toBe(count("deleteFramebuffer"));
+    expect(count("deleteVertexArray")).toBe(1);
+    warn.mockRestore();
+  });
+});
+
+// ─── The effect pass ─────────────────────────────────────────────────────────
+
+const PORTRAIT = { width: 1080, height: 1920 };
+const transitionOnly = (type: Parameters<typeof evaluatePictureEffect>[0], p: number) => ({
+  animation: null,
+  transition: evaluatePictureEffect(type, p),
+});
+const kinds = (steps: readonly EffectStep[] | null) => steps?.map((step) => step.kind) ?? null;
+const stepOf = <K extends EffectStep["kind"]>(steps: readonly EffectStep[] | null, kind: K, index = 0) =>
+  steps?.filter((step): step is Extract<EffectStep, { kind: K }> => step.kind === kind)[index];
+
+describe("effect pass uniforms, from the shared model", () => {
+  test("no effects, or samples at rest, are the identity blit", () => {
+    expect(effectPassSteps(null, PORTRAIT)).toBeNull();
+    expect(effectPassSteps({ animation: null, transition: null }, PORTRAIT)).toBeNull();
+    for (const type of ["slide-left", "push-in", "stretch", "light", "flash-black", "blur"] as const) {
+      expect(effectPassSteps(transitionOnly(type, 0), PORTRAIT)).toBeNull();
+      expect(effectPassSteps(transitionOnly(type, 1), PORTRAIT)).toBeNull();
+    }
+    // Wink's Gaussian control rests at 1, not 0 (OpusClip's template): sigma W / 1440 at its window's edges.
+    expect(stepOf(effectPassSteps(transitionOnly("wink", 0), PORTRAIT), "blur")!.sigmaPx).toEqual([0.75, 0.75]);
+  });
+
+  test("Slide moves the outgoing picture toward its name, in GL UV (v up), mirrored, then smears along its axis", () => {
+    const at = (type: "slide-left" | "slide-right" | "slide-up" | "slide-down", p: number) => effectPassSteps(transitionOnly(type, p), PORTRAIT);
+    const left = at("slide-left", 0.25);
+    expect(kinds(left)).toEqual(["geometry", "blur", "finish"]);
+    const d = evaluatePictureEffect("slide-left", 0.25).offsetX;
+    expect(d).toBeLessThan(0);
+    // The shader samples `0.5 + (uv - 0.5 - offset) / scale`: a negative u offset reads the picture from the right,
+    // so it moves left.
+    expect(stepOf(left, "geometry")).toEqual({ kind: "geometry", scale: [1, 1], offset: [d, -0], outside: "mirror", radial: 0 });
+    expect(stepOf(left, "blur")!.sigmaPx[0]).toBeCloseTo(0.029 * 1080, 9);
+    expect(stepOf(left, "blur")!.sigmaPx[1]).toBe(0);
+    expect(stepOf(at("slide-right", 0.25), "geometry")!.offset[0]).toBeCloseTo(-d, 12);
+    // Up is a negative y-down offset, so a positive v offset: the picture is read from below and moves up.
+    const up = stepOf(at("slide-up", 0.25), "geometry")!;
+    expect(up.offset[0]).toBe(0);
+    expect(up.offset[1]).toBeGreaterThan(0);
+    expect(stepOf(at("slide-down", 0.25), "geometry")!.offset[1]).toBeLessThan(0);
+    // Slide up/down smears vertically, in sigma / height.
+    const upBlur = stepOf(at("slide-up", 0.25), "blur")!;
+    expect(upBlur.sigmaPx[0]).toBe(0);
+    expect(upBlur.sigmaPx[1]).toBeCloseTo(0.0281 * 1920, 9);
+    // After the cut the incoming picture arrives from the other side.
+    expect(stepOf(at("slide-left", 0.75), "geometry")!.offset[0]).toBeGreaterThan(0);
+  });
+
+  test("Push in folds 11 radial taps into a mirrored centred scale", () => {
+    const outgoing = effectPassSteps(transitionOnly("push-in", 0.4375), PORTRAIT);
+    expect(kinds(outgoing)).toEqual(["geometry", "finish"]);
+    const sample = evaluatePictureEffect("push-in", 0.4375);
+    expect(stepOf(outgoing, "geometry")).toEqual({ kind: "geometry", scale: [sample.scaleX, sample.scaleY], offset: [0, -0], outside: "mirror", radial: sample.radial });
+    const incoming = stepOf(effectPassSteps(transitionOnly("push-in", 0.5), PORTRAIT), "geometry")!;
+    expect(incoming.scale).toEqual([0.5, 0.5]);
+    expect(incoming.radial).toBeCloseTo(0.1, 12);
+    expect(GEOMETRY_FRAGMENT).toContain("for (int k = -5; k <= 5; k++)");
+    expect(GEOMETRY_FRAGMENT).toContain("u_scale * (1.0 + u_radial * float(k) / 5.0)");
+    expect(GEOMETRY_FRAGMENT).toContain("sum / 11.0");
+  });
+
+  test("Stretch blurs horizontally before its geometry, with black outside", () => {
+    const steps = effectPassSteps(transitionOnly("stretch", 0.5), PORTRAIT);
+    expect(kinds(steps)).toEqual(["blur", "geometry", "finish"]);
+    expect(stepOf(steps, "blur")!.sigmaPx).toEqual([0.075 * 1080, 0]);
+    expect(stepOf(steps, "geometry")).toMatchObject({ scale: [3.8, 0.86], outside: "black", radial: 0 });
+    // Outside the picture the shader returns opaque black: the 7% bars above and below.
+    expect(GEOMETRY_FRAGMENT).toContain("vec4(0.0, 0.0, 0.0, 1.0)");
+  });
+
+  test("Blur and Wink blur isotropically in pixels, whatever the aspect", () => {
+    for (const size of [PORTRAIT, { width: 1920, height: 1080 }, { width: 1080, height: 1080 }]) {
+      const blur = stepOf(effectPassSteps(transitionOnly("blur", 0.5), size), "blur")!;
+      expect(blur.sigmaPx[0]).toBeCloseTo((40 / 1440) * size.width, 9);
+      expect(blur.sigmaPx[1]).toBeCloseTo(blur.sigmaPx[0], 9);
+      const wink = effectPassSteps(transitionOnly("wink", 0.5), size);
+      expect(kinds(wink)).toEqual(["blur", "finish"]);
+      expect(stepOf(wink, "blur")!.sigmaPx).toEqual([(45 / 1440) * size.width, (45 / 1440) * size.width]);
+      expect(stepOf(wink, "finish")!.reveal).toBeCloseTo(0.535, 9);
+    }
+  });
+
+  test("Light passes its intensity and tint; the shader carries OpusClip's field constants", () => {
+    const finish = stepOf(effectPassSteps(transitionOnly("light", 0.5), PORTRAIT), "finish")!;
+    expect(finish.light?.intensity).toBeCloseTo(0.75, 9);
+    expect(finish.light?.tint).toEqual([1, 0.9, 0.8]);
+    expect(finish.reveal).toBe(1);
+    // Top-right in GL UV is (0.9, 0.9): v runs up, so the brightest disc sits at the picture's top-right corner.
+    expect(FINISH_FRAGMENT).toContain("length(uv - vec2(0.9, 0.9))");
+    expect(FINISH_FRAGMENT).toContain("smoothstep(0.0, 1.414, length(uv - vec2(0.9, 0.9)))");
+    for (const radius of LIGHT_FIELD_CONSTANTS.radii) expect(FINISH_FRAGMENT).toContain(glslFloat(radius));
+    expect(FINISH_FRAGMENT).toContain("smoothstep(0.0, 0.15000000000000002");
+    expect(FINISH_FRAGMENT).toContain("mix(0.3, 1.0, n)");
+    expect(FINISH_FRAGMENT).toContain("mix(rgb, u_tint, 0.7 * lit) + 0.52 * lit * u_tint + lit * vec3(0.1, 0.05, 0.0)");
+    expect(FINISH_FRAGMENT).toContain("fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453)");
+  });
+
+  test("Wink's reveal masks and Flash's cover are in the finish pass", () => {
+    expect(FINISH_FRAGMENT).toContain("float edge = -0.03 + 1.06 * u_reveal;");
+    const flash = stepOf(effectPassSteps(transitionOnly("flash-white", 0.5), PORTRAIT), "finish")!;
+    expect(flash.covers).toEqual([{ rgb: [1, 1, 1], alpha: 1 }]);
+    expect(coverRgb("#000000")).toEqual([0, 0, 0]);
+    expect(coverRgb("#FF8000")[1]).toBeCloseTo(128 / 255, 9);
+  });
+
+  test("an Animation scales first, clipped; the Transition works on that picture", () => {
+    const animation: PictureEffectSample = evaluatePictureEffect("zoom-in", 0.5);
+    const steps = effectPassSteps({ animation, transition: evaluatePictureEffect("push-in", 0.25) }, PORTRAIT);
+    expect(kinds(steps)).toEqual(["geometry", "geometry", "finish"]);
+    expect(stepOf(steps, "geometry", 0)).toEqual({ kind: "geometry", scale: [1.25, 1.25], offset: [0, 0], outside: "clip", radial: 0 });
+    expect(stepOf(steps, "geometry", 1)!.outside).toBe("mirror");
+  });
+
+  test("blur and geometry sample mirrored with a triangle wave that handles negative and > 1 coordinates", () => {
+    const wrap = "float mirrorWrap(float x) { return 1.0 - abs(mod(abs(x), 2.0) - 1.0); }";
+    expect(GEOMETRY_FRAGMENT).toContain(wrap);
+    expect(AXIS_BLUR_FRAGMENT).toContain(wrap);
+    const mirrorWrap = (x: number) => 1 - Math.abs((Math.abs(x) % 2) - 1);
+    expect([-0.25, 0.25, 1.25, 2.25, -1.75].map(mirrorWrap)).toEqual([0.25, 0.25, 0.75, 0.25, 0.25]);
+  });
+});
+
+describe("footage canvas with effects", () => {
+  const video = new FakeVideo();
+  const uniform = (view: ReturnType<typeof setup>, name: string) =>
+    view.fake.calls.filter((call) => /^uniform/.test(call.name) && (call.args[0] as { uniform: string } | undefined)?.uniform === name).map((call) => call.args.slice(1));
+
+  test("at rest it is the single blit; a moving effect runs the passes on the composed texture", () => {
+    const view = setup();
+    view.footage.resize(324, 576, 2);
+    expect(view.footage.draw(TILE_LIST, video as unknown as HTMLVideoElement, 1, { animation: null, transition: evaluatePictureEffect("slide-left", 0) })).toBe(true);
+    // The tile and the present blit.
+    expect(view.count("drawArrays")).toBe(2);
+    view.reset();
+    const slide = evaluatePictureEffect("slide-left", 0.25);
+    expect(view.footage.draw(TILE_LIST, video as unknown as HTMLVideoElement, 1, { animation: null, transition: slide })).toBe(true);
+    // No recompose (same list and frame): geometry, the blur's copy and horizontal pass, the finish.
+    expect(view.videoUploads()).toBe(0);
+    expect(view.count("drawArrays")).toBe(4);
+    // The geometry pass, then the blur's plain copy into its scratch target.
+    expect(uniform(view, "u_offset")).toEqual([
+      [slide.offsetX, -0],
+      [0, 0],
+    ]);
+    expect(uniform(view, "u_outside")[0]).toEqual([0]);
+    // The finish pass draws into the canvas itself.
+    const binds = view.fake.calls.filter((call) => call.name === "bindFramebuffer");
+    expect(binds.at(-1)?.args[1]).toBeNull();
+  });
+
+  test("a display tick between two video frames re-runs only the effect pass; an unchanged effect draws nothing", () => {
+    const view = setup();
+    view.footage.resize(324, 576, 1);
+    const at = (p: number) => ({ animation: null, transition: evaluatePictureEffect("push-in", p) });
+    view.footage.draw(TILE_LIST, video as unknown as HTMLVideoElement, 7, at(0.2));
+    view.reset();
+    expect(view.footage.draw(TILE_LIST, video as unknown as HTMLVideoElement, 7, at(0.21))).toBe(true);
+    expect(view.videoUploads()).toBe(0);
+    // Geometry and finish only: the compose pass (tile quad) did not run.
+    expect(view.count("drawArrays")).toBe(2);
+    expect(view.count("clear")).toBe(0);
+    view.reset();
+    expect(view.footage.draw(TILE_LIST, video as unknown as HTMLVideoElement, 7, at(0.21))).toBe(false);
+    expect(view.count("drawArrays")).toBe(0);
+    // A new video frame recomposes and runs the effect again.
+    expect(view.footage.draw(TILE_LIST, video as unknown as HTMLVideoElement, 8, at(0.21))).toBe(true);
+    expect(view.videoUploads()).toBe(1);
+    expect(view.count("drawArrays")).toBe(3);
+    // Back to rest: one blit, no recompose.
+    view.reset();
+    expect(view.footage.draw(TILE_LIST, video as unknown as HTMLVideoElement, 8, null)).toBe(true);
+    expect(view.count("drawArrays")).toBe(1);
+  });
+
+  test("Light and covers set the finish uniforms", () => {
+    const view = setup();
+    view.footage.resize(100, 100, 1);
+    const light = evaluatePictureEffect("light", 0.5);
+    view.footage.draw(TILE_LIST, video as unknown as HTMLVideoElement, 1, { animation: null, transition: light });
+    expect(uniform(view, "u_lightIntensity").at(-1)![0]).toBeCloseTo(0.75, 9);
+    expect(uniform(view, "u_tint").at(-1)).toEqual([1, 0.9, 0.8]);
+    expect(uniform(view, "u_coverCount").at(-1)).toEqual([0]);
+    view.footage.draw(TILE_LIST, video as unknown as HTMLVideoElement, 1, { animation: null, transition: evaluatePictureEffect("flash-black", 0.5) });
+    expect(uniform(view, "u_coverCount").at(-1)).toEqual([1]);
+    expect(Array.from(uniform(view, "u_covers").at(-1)![0] as Float32Array).slice(0, 4)).toEqual([0, 0, 0, 1]);
   });
 });

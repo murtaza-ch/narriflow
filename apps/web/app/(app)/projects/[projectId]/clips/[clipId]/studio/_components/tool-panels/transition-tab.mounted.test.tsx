@@ -6,7 +6,7 @@ import { Window } from "happy-dom";
 /**
  * The Transition tab with real React in happy-dom: a pick writes one undo step through the editing session and selects
  * the seam it landed on, a plan without the feature opens the upgrade dialog and writes nothing, removal always writes,
- * and a tile's demo paints by direct style writes with no React render following its clock.
+ * and a tile's demo draws on its own canvas with no React render following its clock.
  */
 
 const GLOBALS = ["window", "document", "navigator", "HTMLElement", "Element", "Node", "Text", "DocumentFragment", "MutationObserver", "CSSStyleSheet", "getComputedStyle"] as const;
@@ -53,7 +53,6 @@ beforeAll(async () => {
   }
   const extra: Record<string, unknown> = {
     ResizeObserver: FakeResizeObserver,
-    CSS: { supports: () => true },
     requestAnimationFrame: (callback: (now: number) => void) => frames.push(callback),
     cancelAnimationFrame: (id: number) => {
       frames[id - 1] = () => undefined;
@@ -304,21 +303,15 @@ describe("the Transition tab, mounted", () => {
     await view.unmount();
   });
 
-  test("a tile's demo paints by style writes only: no render of the tab follows its frames", async () => {
+  test("a tile's demo draws on its own canvas: hovering renders nothing of the tab", async () => {
     const view = await mount({ can: true });
     const tile = view.tile("slide-left");
-    const outer = tile.querySelector("div > div > div") as HTMLElement;
-    const before = outer.style.getPropertyValue("transform");
+    // The demo is a canvas the shared WebGL renderer draws into (happy-dom has no WebGL: the still's CSS shows).
+    expect(tile.querySelector("canvas")).not.toBeNull();
     const rendersBefore = calls.studioRenders;
     flushSyncEvent(tile, "pointerover");
-    expect(frames.length).toBeGreaterThan(0);
-    const begin = performance.now();
-    // Half a second in: the slide is moving the picture.
-    frames[0]!(begin + 500);
-    expect(outer.style.getPropertyValue("transform")).toMatch(/translate/);
-    expect(outer.style.getPropertyValue("transform")).not.toBe(before);
+    for (const frame of [...frames]) frame(performance.now() + 500);
     flushSyncEvent(tile, "pointerout");
-    expect(outer.style.getPropertyValue("transform")).toBe(before);
     expect(calls.studioRenders).toBe(rendersBefore);
     expect(view.errors).toEqual([]);
     await view.unmount();

@@ -1,12 +1,12 @@
 import type { AnimationType, StudioAnimations, TransitionType } from "@narriflow/validators";
-import { pictureEffectDefinition, type PictureEffectType } from "./picture-effects";
+import { isFrameCoverEffect } from "./picture-effects";
 import type { CompositionSeam } from "./seams";
 
 /**
  * The picture effect windows of a plan: where on the composition clock each
  * Transition and Animation runs, as data the FFmpeg stage and the Studio
- * preview both read (decisions.md D3, D4, D8). The effect itself (pose and
- * covers over progress) is `picture-effects.ts`.
+ * preview both read (decisions.md D3, D4, D8). The effect itself (tracks over
+ * progress) is `picture-effects.ts`.
  *
  * Progress at composition time `t` inside a window is
  * `pStart + (t - startSec) / (endSec - startSec) * (pEnd - pStart)`.
@@ -66,12 +66,6 @@ export interface CompositionPictureCoversVisualLayer extends PictureEffectVisual
 export interface PictureEffectLayers {
   readonly effects: CompositionPictureEffectsVisualLayer | null;
   readonly covers: CompositionPictureCoversVisualLayer | null;
-}
-
-/** A cover Animation has no pose and only frame-top covers; everything else works on the footage. */
-function isFrameCover(type: PictureEffectType): boolean {
-  const { covers } = pictureEffectDefinition(type).trees(1);
-  return covers.length > 0 && covers.every((cover) => cover.layer === "frame-top");
 }
 
 const roundMs = (sec: number): number => Math.round(sec * 1000) / 1000;
@@ -140,8 +134,8 @@ export function planPictureEffectLayers(input: PlanPictureEffectLayersInput): Pi
         a.index - b.index,
     )
     .map(({ window }) => window);
-  const footage = ordered.filter((window) => !isFrameCover(window.effect));
-  const top = ordered.filter((window) => isFrameCover(window.effect));
+  const footage = ordered.filter((window) => !isFrameCoverEffect(window.effect));
+  const top = ordered.filter((window) => isFrameCoverEffect(window.effect));
   const destination = { x: 0, y: 0, width: input.canvas.width, height: input.canvas.height };
   const layerOf = <Kind extends "picture_effects" | "picture_covers", Z extends number>(
     kind: Kind,

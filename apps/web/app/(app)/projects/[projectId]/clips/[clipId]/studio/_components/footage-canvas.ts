@@ -1,69 +1,34 @@
+import { createEffectPass, type EffectPass, type EffectStep, effectPassSteps, type FootageEffects, sameEffectSteps } from "./footage-effect-pass";
 import { type FootageDrawList, type FootageUvRect, coverUvRect, footageUsesVideo, sameFootageDrawList } from "./footage-layers";
+import {
+  type GaussianBlurPlan,
+  type GaussianKernel,
+  MAX_BLUR_RADIUS,
+  type Program,
+  type RenderTarget,
+  type UnitQuad,
+  createRenderTarget,
+  createTexture,
+  createUnitQuad,
+  deleteRenderTarget,
+  deleteUnitQuad,
+  gaussianBlurPlan,
+  linkProgram,
+  sizeRenderTarget,
+} from "./webgl-kit";
+
+export { gaussianBlurPlan, gaussianKernel, MAX_BLUR_RADIUS, MAX_BLUR_SIGMA_PX, separableBlurPlan } from "./webgl-kit";
+export type { FootageEffects } from "./footage-effect-pass";
 
 /**
  * The Studio's source-footage canvas (parity-plan §3.2, decisions.md D19): one WebGL2 context draws the background and
  * every source tile from the active deck's current frame. The compose pass renders a `FootageDrawList` into a
- * canvas-sized framebuffer; at rest that texture is copied to the screen unchanged (P5's effect pass reads the same
- * texture). Drawing is on demand: the owner calls `draw` on a display tick or a media event, and a call with the same
- * list and the same frame does nothing, so a paused preview costs nothing.
+ * canvas-sized framebuffer; the effect pass (`footage-effect-pass.ts`) then draws the active Animation and Transition
+ * on it, and at rest that texture is copied to the screen unchanged. Drawing is on demand: the owner calls `draw` on a
+ * display tick or a media event. Composing and the effect pass are tracked apart: a 60/120 Hz tick between two video
+ * frames with a moving effect re-runs only the effect pass on the composed texture, and a call with the same list, frame
+ * and effect does nothing, so a paused preview costs nothing.
  */
-
-/** Largest Gaussian sigma, in pixels, a blur pass runs at; a larger sigma blurs a proportionally smaller copy. */
-export const MAX_BLUR_SIGMA_PX = 8;
-/** Taps on each side of the centre: three sigmas of the largest sigma. */
-export const MAX_BLUR_RADIUS = 3 * MAX_BLUR_SIGMA_PX;
-/** A sigma below this is no blur. */
-const MIN_BLUR_SIGMA_PX = 0.01;
-
-/** One axis of a separable Gaussian: `weights[i]` for the taps at ±i, normalized so the whole kernel sums to 1. */
-export interface GaussianKernel {
-  readonly radius: number;
-  /** Length `MAX_BLUR_RADIUS + 1`; entries past `radius` are 0. */
-  readonly weights: Float32Array;
-}
-
-export function gaussianKernel(sigmaPx: number): GaussianKernel {
-  const weights = new Float32Array(MAX_BLUR_RADIUS + 1);
-  if (!(sigmaPx >= MIN_BLUR_SIGMA_PX)) {
-    weights[0] = 1;
-    return { radius: 0, weights };
-  }
-  const radius = Math.min(MAX_BLUR_RADIUS, Math.ceil(3 * sigmaPx));
-  let sum = 0;
-  for (let index = 0; index <= radius; index += 1) {
-    const weight = Math.exp(-(index * index) / (2 * sigmaPx * sigmaPx));
-    weights[index] = weight;
-    sum += index === 0 ? weight : 2 * weight;
-  }
-  for (let index = 0; index <= radius; index += 1) weights[index] = weights[index]! / sum;
-  return { radius, weights };
-}
-
-/** How a separable blur of an area runs: the size of the copy it blurs and each axis's kernel in that copy's pixels. */
-export interface GaussianBlurPlan {
-  readonly width: number;
-  readonly height: number;
-  readonly horizontal: GaussianKernel;
-  readonly vertical: GaussianKernel;
-}
-
-/**
- * A blur of `sigmaPx` device pixels over an area of `size` device pixels. Past `MAX_BLUR_SIGMA_PX` the area is blurred
- * as a smaller copy (sigma scaled with it) and stretched back with linear filtering: at that sigma the copy's pixels
- * are far finer than the blur, so the result is the same Gaussian. Null when there is nothing to blur.
- */
-export function gaussianBlurPlan(sigmaPx: number, size: { readonly width: number; readonly height: number }): GaussianBlurPlan | null {
-  if (!(sigmaPx >= MIN_BLUR_SIGMA_PX) || !(size.width >= 1 && size.height >= 1)) return null;
-  const scale = Math.min(1, MAX_BLUR_SIGMA_PX / sigmaPx);
-  const width = Math.max(1, Math.round(size.width * scale));
-  const height = Math.max(1, Math.round(size.height * scale));
-  return {
-    width,
-    height,
-    horizontal: gaussianKernel((sigmaPx * width) / size.width),
-    vertical: gaussianKernel((sigmaPx * height) / size.height),
-  };
-}
 
 /** The canvas's backing store for a CSS box at a device pixel ratio: crisp at HiDPI. */
 export function canvasBackingSize(cssWidth: number, cssHeight: number, dpr: number): { width: number; height: number } {
@@ -80,9 +45,10 @@ export interface FootageCanvas {
   /**
    * Draws `list` with `video`'s current frame. Uploads the frame only when it may have changed (another element, another
    * decoded-frame serial / media time, or after `invalidateFrame`) and skips the whole draw when neither the frame nor
-   * the list changed. Returns whether it drew.
+   * the list changed. `effects` are the picture effects at the same tick (null or at rest: the composed picture as is).
+   * Returns whether it drew.
    */
-  draw(list: FootageDrawList | null, video: HTMLVideoElement | null, frameKey?: number): boolean;
+  draw(list: FootageDrawList | null, video: HTMLVideoElement | null, frameKey?: number, effects?: FootageEffects | null): boolean;
   /** The deck presented a new frame at the same media time (`seeked`, `loadeddata`): upload it on the next draw. */
   invalidateFrame(): void;
   dispose(): void;
@@ -163,27 +129,15 @@ void main() {
 
 // ─── GL resources ────────────────────────────────────────────────────────────
 
-interface Program {
-  readonly program: WebGLProgram;
-  readonly uniforms: Record<string, WebGLUniformLocation | null>;
-}
-
-interface RenderTarget {
-  readonly texture: WebGLTexture;
-  readonly framebuffer: WebGLFramebuffer;
-  width: number;
-  height: number;
-}
-
 interface Resources {
   readonly tile: Program;
   readonly blur: Program;
-  readonly quad: WebGLVertexArrayObject;
-  readonly quadBuffer: WebGLBuffer;
+  readonly quad: UnitQuad;
   readonly video: WebGLTexture;
   readonly image: WebGLTexture;
   readonly compose: RenderTarget;
   readonly scratch: readonly [RenderTarget, RenderTarget];
+  readonly effect: EffectPass;
 }
 
 const TILE_UNIFORMS = ["u_dest", "u_target", "u_uv", "u_tex", "u_half", "u_radius", "u_devicePx", "u_opacity"] as const;
@@ -192,135 +146,45 @@ const BLUR_UNIFORMS = ["u_dest", "u_target", "u_uv", "u_tex", "u_step", "u_weigh
 /** Samples a y-up framebuffer texture whole: its top row is at v = 1. */
 const FRAMEBUFFER_UV: FootageUvRect = { x: 0, y: 1, width: 1, height: -1 };
 
-function compile(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader {
-  const shader = gl.createShader(type);
-  if (!shader) throw new Error("footage_canvas_shader");
-  gl.shaderSource(shader, source);
-  gl.compileShader(shader);
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS) && !gl.isContextLost()) {
-    const log = gl.getShaderInfoLog(shader);
-    gl.deleteShader(shader);
-    throw new Error(`footage_canvas_shader: ${log ?? ""}`);
-  }
-  return shader;
-}
-
-function link(gl: WebGL2RenderingContext, fragment: string, uniforms: readonly string[]): Program {
-  const program = gl.createProgram();
-  if (!program) throw new Error("footage_canvas_program");
-  let vertexShader: WebGLShader | null = null;
-  let fragmentShader: WebGLShader | null = null;
-  try {
-    vertexShader = compile(gl, gl.VERTEX_SHADER, QUAD_VERTEX);
-    fragmentShader = compile(gl, gl.FRAGMENT_SHADER, fragment);
-    gl.attachShader(program, vertexShader);
-    gl.attachShader(program, fragmentShader);
-    gl.bindAttribLocation(program, 0, "a_unit");
-    gl.linkProgram(program);
-    gl.deleteShader(vertexShader);
-    vertexShader = null;
-    gl.deleteShader(fragmentShader);
-    fragmentShader = null;
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) {
-      const log = gl.getProgramInfoLog(program);
-      throw new Error(`footage_canvas_program: ${log ?? ""}`);
-    }
-    return { program, uniforms: Object.fromEntries(uniforms.map((name) => [name, gl.getUniformLocation(program, name)])) };
-  } catch (error) {
-    if (vertexShader) gl.deleteShader(vertexShader);
-    if (fragmentShader) gl.deleteShader(fragmentShader);
-    gl.deleteProgram(program);
-    throw error;
-  }
-}
-
-function createTexture(gl: WebGL2RenderingContext): WebGLTexture {
-  const texture = gl.createTexture();
-  if (!texture) throw new Error("footage_canvas_texture");
-  gl.bindTexture(gl.TEXTURE_2D, texture);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  return texture;
-}
-
-function createRenderTarget(gl: WebGL2RenderingContext): RenderTarget {
-  const texture = createTexture(gl);
-  const framebuffer = gl.createFramebuffer();
-  if (!framebuffer) {
-    gl.deleteTexture(texture);
-    throw new Error("footage_canvas_framebuffer");
-  }
-  return { texture, framebuffer, width: 0, height: 0 };
-}
-
-/** (Re)allocates a render target's storage when its size changes. */
-function sizeRenderTarget(gl: WebGL2RenderingContext, target: RenderTarget, width: number, height: number): void {
-  if (target.width === width && target.height === height) return;
-  target.width = width;
-  target.height = height;
-  gl.bindTexture(gl.TEXTURE_2D, target.texture);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target.texture, 0);
-}
-
 function createResources(gl: WebGL2RenderingContext): Resources {
   let tile: Program | null = null;
   let blur: Program | null = null;
-  let quad: WebGLVertexArrayObject | null = null;
-  let quadBuffer: WebGLBuffer | null = null;
+  let quad: UnitQuad | null = null;
   let video: WebGLTexture | null = null;
   let image: WebGLTexture | null = null;
   let compose: RenderTarget | null = null;
   let scratchA: RenderTarget | null = null;
   let scratchB: RenderTarget | null = null;
   try {
-    tile = link(gl, TILE_FRAGMENT, TILE_UNIFORMS);
-    blur = link(gl, BLUR_FRAGMENT, BLUR_UNIFORMS);
-    quad = gl.createVertexArray();
-    quadBuffer = gl.createBuffer();
-    if (!quad || !quadBuffer) throw new Error("footage_canvas_quad");
-    gl.bindVertexArray(quad);
-    gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    gl.bindVertexArray(null);
+    tile = linkProgram(gl, QUAD_VERTEX, TILE_FRAGMENT, TILE_UNIFORMS);
+    blur = linkProgram(gl, QUAD_VERTEX, BLUR_FRAGMENT, BLUR_UNIFORMS);
+    quad = createUnitQuad(gl);
     video = createTexture(gl);
     image = createTexture(gl);
     compose = createRenderTarget(gl);
     scratchA = createRenderTarget(gl);
     scratchB = createRenderTarget(gl);
-    return { tile, blur, quad, quadBuffer, video, image, compose, scratch: [scratchA, scratchB] };
+    const effect = createEffectPass(gl, quad.vao);
+    return { tile, blur, quad, video, image, compose, scratch: [scratchA, scratchB], effect };
   } catch (error) {
     if (tile) gl.deleteProgram(tile.program);
     if (blur) gl.deleteProgram(blur.program);
-    if (quad) gl.deleteVertexArray(quad);
-    if (quadBuffer) gl.deleteBuffer(quadBuffer);
+    if (quad) deleteUnitQuad(gl, quad);
     if (video) gl.deleteTexture(video);
     if (image) gl.deleteTexture(image);
-    for (const target of [compose, scratchA, scratchB]) {
-      if (!target) continue;
-      gl.deleteTexture(target.texture);
-      gl.deleteFramebuffer(target.framebuffer);
-    }
+    for (const target of [compose, scratchA, scratchB]) if (target) deleteRenderTarget(gl, target);
     throw error;
   }
 }
 
 function deleteResources(gl: WebGL2RenderingContext, resources: Resources): void {
+  resources.effect.dispose();
   gl.deleteProgram(resources.tile.program);
   gl.deleteProgram(resources.blur.program);
-  gl.deleteVertexArray(resources.quad);
-  gl.deleteBuffer(resources.quadBuffer);
+  deleteUnitQuad(gl, resources.quad);
   gl.deleteTexture(resources.video);
   gl.deleteTexture(resources.image);
-  for (const target of [resources.compose, ...resources.scratch]) {
-    gl.deleteTexture(target.texture);
-    gl.deleteFramebuffer(target.framebuffer);
-  }
+  for (const target of [resources.compose, ...resources.scratch]) deleteRenderTarget(gl, target);
 }
 
 // ─── Drawing ─────────────────────────────────────────────────────────────────
@@ -359,7 +223,7 @@ function drawTileQuad(gl: WebGL2RenderingContext, resources: Resources, quad: Qu
   gl.uniform1f(u.u_radius!, radius);
   gl.uniform1f(u.u_devicePx!, quad.devicePx ?? 1);
   gl.uniform1f(u.u_opacity!, Math.max(0, Math.min(1, quad.opacity ?? 1)));
-  gl.bindVertexArray(resources.quad);
+  gl.bindVertexArray(resources.quad.vao);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 }
 
@@ -390,7 +254,7 @@ function blurPass(
   gl.uniform2f(u.u_step!, step[0], step[1]);
   gl.uniform1fv(u.u_weights!, kernel.weights);
   gl.uniform1i(u.u_radius!, kernel.radius);
-  gl.bindVertexArray(resources.quad);
+  gl.bindVertexArray(resources.quad.vao);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 }
 
@@ -482,6 +346,7 @@ export function createFootageCanvas(canvas: HTMLCanvasElement, options: FootageC
   /** Something besides the list changed since the last draw (size, image, a restored context). */
   let dirty = true;
   let lastList: FootageDrawList | null = null;
+  let lastSteps: EffectStep[] | null = null;
   let frameElement: HTMLVideoElement | null = null;
   let frameTime = Number.NaN;
   let frameStale = true;
@@ -642,8 +507,16 @@ export function createFootageCanvas(canvas: HTMLCanvasElement, options: FootageC
     }
   };
 
-  /** At rest the effect pass is the identity: the composed texture is copied to the screen. */
-  const present = (active: Resources): void => {
+  /** The effect pass from the composed texture to the screen; at rest it is the identity, one blit. */
+  const present = (active: Resources, steps: readonly EffectStep[] | null): void => {
+    if (steps) {
+      active.effect.run(
+        { texture: active.compose.texture, width: active.compose.width, height: active.compose.height },
+        steps,
+        { framebuffer: null, width: canvas.width, height: canvas.height },
+      );
+      return;
+    }
     bindTarget(gl, null, canvas.width, canvas.height);
     gl.disable(gl.BLEND);
     gl.disable(gl.SCISSOR_TEST);
@@ -666,16 +539,21 @@ export function createFootageCanvas(canvas: HTMLCanvasElement, options: FootageC
       canvas.height = size.height;
       dirty = true;
     },
-    draw(list, video, frameKey) {
+    draw(list, video, frameKey, effects) {
       const active = resources;
       if (disposed || lost || !active || gl.isContextLost()) return false;
       if (!(canvas.width > 0 && canvas.height > 0)) return false;
       const uploaded = list && footageUsesVideo(list) ? uploadFrame(active, video, frameKey) : false;
-      if (!uploaded && !dirty && sameFootageDrawList(list, lastList)) return false;
-      lastList = list;
-      dirty = false;
-      compose(active, list);
-      present(active);
+      const recompose = uploaded || dirty || !sameFootageDrawList(list, lastList);
+      const steps = effectPassSteps(effects ?? null, { width: canvas.width, height: canvas.height });
+      if (!recompose && sameEffectSteps(steps, lastSteps)) return false;
+      if (recompose) {
+        lastList = list;
+        dirty = false;
+        compose(active, list);
+      }
+      lastSteps = steps;
+      present(active, steps);
       return true;
     },
     invalidateFrame() {
@@ -694,6 +572,7 @@ export function createFootageCanvas(canvas: HTMLCanvasElement, options: FootageC
       if (resources && !gl.isContextLost()) deleteResources(gl, resources);
       resources = null;
       lastList = null;
+      lastSteps = null;
       frameElement = null;
     },
   };

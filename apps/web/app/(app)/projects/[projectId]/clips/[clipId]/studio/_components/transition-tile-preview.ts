@@ -6,12 +6,15 @@ import {
   planPictureEffectLayers,
 } from "@narriflow/composition-plan";
 import { ANIMATION_TYPES, type AnimationType, type TransitionType } from "@narriflow/validators";
-import { type CompiledPictureEffects, compilePictureEffects } from "./picture-effects-preview";
+import type { FootageEffects } from "./footage-effect-pass";
+import { type CompiledPictureEffects, compilePictureEffects, pictureEffectsStateAt } from "./picture-effects-preview";
+import type { TileStill } from "./transition-tile-renderer";
 
 /**
- * What a Transition tile plays: the plan's own effect (`picture-effects-preview.ts` over `evaluatePictureEffect`) on one
- * window, with the cut at its middle. The tile shows still A before the cut and still B after it. Nothing here forks the
- * effect maths; it only builds the one window a tile compiles.
+ * What a Transition tile plays: the plan's own effect (`picture-effects-preview.ts` over the shared tracks) on one
+ * window, with the cut at its middle. The tile shows still A before the cut and still B after it, through the Studio's
+ * own effect pass (`transition-tile-renderer.ts`). Nothing here forks the effect maths; it only builds the one window a
+ * tile compiles and reads its frame.
  */
 
 /** A demo window runs slower than a real transition (0.5 s) so the effect reads at thumbnail size. */
@@ -19,7 +22,7 @@ export const TILE_WINDOW_SEC = 1;
 export const TILE_FPS: PictureEffectFrameRate = { numerator: 30, denominator: 1 };
 /** Seconds the demo rests on the finished picture before it loops. */
 export const TILE_HOLD_SEC = 0.4;
-/** At rest a tile shows the effect a third of the way in (before the cut): the plain still, already moving off. */
+/** At rest a tile shows the effect 30% of the way in (before the cut): the plain still, already moving off. */
 export const TILE_REST_PROGRESS = 0.3;
 export const TILE_REST_SEC = TILE_WINDOW_SEC * TILE_REST_PROGRESS;
 /** From this time the incoming still shows. */
@@ -81,3 +84,28 @@ export function tileTimeAt(elapsedSec: number): number {
 
 /** Whether the incoming still shows at tile time `t`. */
 export const tileShowsIncoming = (t: number): boolean => t >= TILE_CUT_SEC;
+
+/** One tile frame: which still shows and the effect drawn on it (frame-top covers go onto the tile's picture). */
+export interface TileFrameState {
+  readonly still: TileStill;
+  readonly effects: FootageEffects | null;
+}
+
+/**
+ * The frame of `type`'s demo at tile time `t` (null: the None tile, still A as is). `playing` evaluates progress at `t`
+ * itself, at display cadence; the rest frame is `t = TILE_REST_SEC` (p = 0.30) the same way.
+ */
+export function tileFrameAt(
+  type: TileEffect | null,
+  t: number,
+  options: { readonly playing?: boolean; readonly reducedMotion?: boolean } = {},
+): TileFrameState {
+  if (!type) return { still: "a", effects: null };
+  const state = pictureEffectsStateAt(compiledTilePreview(type), t, options);
+  const still: TileStill = !isAnimationEffect(type) && tileShowsIncoming(t) ? "b" : "a";
+  const effects =
+    state.animationSample || state.transitionSample || state.topCovers.length > 0
+      ? { animation: state.animationSample, transition: state.transitionSample, covers: state.topCovers }
+      : null;
+  return { still, effects };
+}

@@ -343,7 +343,11 @@
           "vflip",
           "split",
           "trim",
-          "setpts"
+          "setpts",
+          "fillborders",
+          "tmix",
+          "select",
+          "blend"
         ],
         "requiredEncoders": [
           "libx264",
@@ -573,7 +577,11 @@
           "vflip",
           "split",
           "trim",
-          "setpts"
+          "setpts",
+          "fillborders",
+          "tmix",
+          "select",
+          "blend"
         ],
         "requiredEncoders": [
           "libx264",

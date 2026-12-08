@@ -8,16 +8,14 @@
  */
 export const PREVIEW_Z = {
   /**
-   * The footage stage (background, tiles, B-roll, the inserted scene), one stacking context that the picture effects
-   * move as a whole. Everything inside it keeps the order below; everything outside sits above it.
+   * The footage stage (the source footage canvas, B-roll, the inserted scene), one stacking context. The canvas draws
+   * a Transition's flash itself; everything inside keeps the order below; everything outside sits above it.
    */
   footageStage: 1,
   /** Video B-roll (its own element over the source layers). */
   videoBroll: 3,
   imageBroll: 20,
   insertedScene: 24,
-  /** Picture effect covers above the footage picture (a Transition's flash or bars): over the scene stack, under overlays. */
-  pictureFootageCovers: 26,
   /** Media Overlays (images, videos, animated images) and their placeholders. */
   mediaOverlay: 28,
   text: 30,

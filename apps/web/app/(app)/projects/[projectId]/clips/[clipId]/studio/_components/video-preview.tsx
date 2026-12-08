@@ -76,7 +76,7 @@ import { compilePictureEffects } from "./picture-effects-preview";
 import { MusicPreviewTrack } from "./music-preview-track";
 import { SfxPreviewTrack } from "./sfx-preview-track";
 import { CensorBeepPreviewTrack } from "./censor-beep-preview-track";
-import { createFootageCanvas, type FootageCanvas } from "./footage-canvas";
+import { createFootageCanvas, type FootageCanvas, type FootageEffects } from "./footage-canvas";
 import { coverUvRect, footageDrawList, type FootageDrawList } from "./footage-layers";
 import {
   brollPreviewLocalTime,
@@ -325,13 +325,15 @@ type FootageRedraw = (frameChanged: boolean) => void;
 
 /**
  * The source footage (background, every source tile, the blurred background) on one WebGL2 canvas, drawn from the
- * active deck's frame (decisions.md D19). It subscribes to the display clock itself: a tick reads the time and the
- * active deck together, so a cut changes deck, layout and crops on the same frame, and no React render follows the
- * clock. Paused, it draws only when the playhead, the plan, the size or the frame changes.
+ * active deck's frame (decisions.md D19). It subscribes to the display clock itself: a tick reads the time, the active
+ * deck, the draw list and the picture effects together, so a cut changes deck, layout, crops and the effect's side on
+ * the same frame, and no React render follows the clock. Paused, it draws only when the playhead, the plan, the size,
+ * the frame or the effect changes.
  */
 function FootageCanvasLayer({
   clock,
   drawListAt,
+  effectsAt,
   cssWidth,
   cssHeight,
   redrawRef,
@@ -339,6 +341,8 @@ function FootageCanvasLayer({
   clock: DisplayClock;
   /** The draw list at a composition time; null draws nothing. */
   drawListAt: ((timeSec: number) => FootageDrawList | null) | null;
+  /** The Animation and Transition samples at a composition time (`usePictureEffectPainter().effectsAt`). */
+  effectsAt: (timeSec: number, playing: boolean) => FootageEffects | null;
   cssWidth: number;
   cssHeight: number;
   redrawRef: MutableRefObject<FootageRedraw | null>;
@@ -364,7 +368,13 @@ function FootageCanvasLayer({
     if (!footage?.available) return;
     footage.resize(cssWidth, cssHeight, dpr);
     const paint = () => {
-      footage.draw(drawListAt ? drawListAt(clock.getSnapshot()) : null, clock.activeVideoElement(), clock.activeVideoFrameKey?.());
+      const timeSec = clock.getSnapshot();
+      footage.draw(
+        drawListAt ? drawListAt(timeSec) : null,
+        clock.activeVideoElement(),
+        clock.activeVideoFrameKey?.(),
+        effectsAt(timeSec, clock.isPlaying()),
+      );
     };
     paintRef.current = paint;
     redrawRef.current = (frameChanged) => {
@@ -378,7 +388,7 @@ function FootageCanvasLayer({
       paintRef.current = null;
       redrawRef.current = null;
     };
-  }, [clock, cssHeight, cssWidth, dpr, drawListAt, redrawRef]);
+  }, [clock, cssHeight, cssWidth, dpr, drawListAt, effectsAt, redrawRef]);
 
   return (
     <canvas
@@ -1688,18 +1698,6 @@ export function VideoPreview() {
             </Flex>
           )}
 
-          {/* The footage (background, tiles, B-roll, the inserted scene) is the stage the picture effects move; tile
-              selection, overlays, text, captions and the logo stay outside it. */}
-          <PictureEffectStage painter={pictureEffects}>
-          {/* The source footage: background and every source tile, from the active deck's frame. */}
-          <FootageCanvasLayer
-            clock={displayClock}
-            drawListAt={footageDrawListAt}
-            cssWidth={previewWidth}
-            cssHeight={previewHeight}
-            redrawRef={footageRedrawRef}
-          />
-
           {brollUrl ? (
             <video
               key={`broll-probe:${brollUrl}`}
@@ -1721,6 +1719,22 @@ export function VideoPreview() {
             />
           ) : null}
 
+          {/* The footage stage: the source footage canvas (background and every source tile from the active deck's
+              frame, with every picture effect drawn on it), then B-roll and the inserted scene in the animation box.
+              Tile selection, overlays, text, captions and the logo stay outside it. */}
+          <PictureEffectStage
+            painter={pictureEffects}
+            footage={
+              <FootageCanvasLayer
+                clock={displayClock}
+                drawListAt={footageDrawListAt}
+                effectsAt={pictureEffects.effectsAt}
+                cssWidth={previewWidth}
+                cssHeight={previewHeight}
+                redrawRef={footageRedrawRef}
+              />
+            }
+          >
           {brollUrl && activeBrollWindow && brollActive ? (
             <AtPlayhead clock={playbackClock}>
               {(timeSec) => (
@@ -1785,7 +1799,7 @@ export function VideoPreview() {
               onProgress={handleVideoProgress}
             />
           ))}
-          <PictureEffectCovers painter={pictureEffects} footage={Boolean(plannedPictureEffects?.footage.length)} top={Boolean(plannedPictureEffects?.top.length)} />
+          {plannedPictureEffects?.top.length ? <PictureEffectCovers painter={pictureEffects} /> : null}
           {compositionPreview ? (
             <AtPlayhead clock={playbackClock}>
               {(timeSec) => (
