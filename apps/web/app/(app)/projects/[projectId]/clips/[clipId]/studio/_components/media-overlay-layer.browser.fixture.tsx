@@ -157,6 +157,29 @@ describe("stacking and windowing", () => {
     expect(visible()).toEqual([]);
   });
 
+  test("a loaded picture disappears when its block ends, though the slice stays mounted just past it", async () => {
+    // Trimmed on the timeline to 0–2 s; the playhead then moves on, still inside the mount window.
+    const trimmed = [STILL!, VIDEO!, GIF!].map((overlay) => ({ ...overlay, startSec: 0, endSec: 2, sourceStartSec: 0 }));
+    const value = plan(trimmed);
+    const at = (currentTime: number) => props({ layers: layersOf(value), placeholders: [], currentTime });
+    await render(at(1));
+    const video = container.querySelector("video")!;
+    const still = container.querySelector<HTMLElement>(`img[src="${files["visual_asset:parity-image"]!.url}"]`)!;
+    await act(async () => {
+      video.dispatchEvent(new browser.Event("loadeddata") as never);
+      still.dispatchEvent(new browser.Event("load") as never);
+    });
+    expect(visible()).toHaveLength(3);
+
+    await render(at(2 + MEDIA_OVERLAY_MOUNT_WINDOW_SEC / 2));
+    expect(wrappers()).toHaveLength(3);
+    expect(visible()).toEqual([]);
+    // A child's own `visibility: visible` would show through its hidden wrapper.
+    const forced = wrappers().flatMap((wrapper) => [...wrapper.querySelectorAll<HTMLElement>("*")]).filter((element) => element.style.visibility === "visible")
+      .map((element) => element.tagName.toLowerCase());
+    expect(forced).toEqual([]);
+  });
+
   test("only slices near the playhead are mounted: twenty video overlays are not twenty decoders", async () => {
     const many = Array.from({ length: 20 }, (_, index) => ({
       ...VIDEO!,
@@ -214,7 +237,7 @@ describe("files without a picture yet", () => {
     expect(real.style.visibility).toBe("hidden");
     await act(async () => { real.dispatchEvent(new browser.Event("load") as never); });
     expect(images().map((image) => image.getAttribute("src"))).toEqual([files["visual_asset:parity-image"]!.url]);
-    expect(images()[0]!.style.visibility).toBe("visible");
+    expect(images()[0]!.style.visibility).toBe("inherit");
     expectBox(images()[0]!, box.media);
   });
 

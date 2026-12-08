@@ -105,7 +105,7 @@ function AnimatedImageCanvasForAsset({ assetKey, url, mediaUs, fallbackUrl, obje
 			<canvas
 				ref={canvasRef}
 				role="img"
-				style={{ ...picture, visibility: phase === "painted" ? "visible" : "hidden" }}
+				style={{ ...picture, visibility: phase === "painted" ? "inherit" : "hidden" }}
 			/>
 			{phase !== "painted" && fallbackUrl ? (
 				<img

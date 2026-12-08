@@ -178,7 +178,7 @@ describe("AnimatedImageCanvas", () => {
 		expect(drawn[0]!.image.data).toBe(pixels);
 		expect([drawn[0]!.image.width, drawn[0]!.image.height, drawn[0]!.x, drawn[0]!.y]).toEqual([4, 2, 0, 0]);
 		expect(fallback()).toBeNull();
-		expect(canvas().style.visibility).toBe("visible");
+		expect(canvas().style.visibility).toBe("inherit");
 
 		await render(host, { url: "https://r2.example/a.gif", mediaUs: 3_600_000_000 });
 		expect(player.times.at(-1)).toBe(3_600_000_000);

@@ -947,7 +947,7 @@ describe("finding 10: a still's failure clears when the retried file loads", () 
   const props = (retried: string[]) => ({ overlays: [overlayOf(STILL_ID)], writable: true, live: false, painter: "real" as const, onRetryAccess: (id: string) => void retried.push(id) });
   const expectRecovered = (url: string) => {
     const picture = painted(STILL_ID)!.querySelector(`img[src="${url}"]`) as unknown as HTMLElement;
-    expect(picture.style.visibility).toBe("visible");
+    expect(picture.style.visibility).toBe("inherit");
     expect(painted(STILL_ID)!.textContent).toBe("");
     expect(painted(STILL_ID)!.lastElementChild).toBe(picture as never);
     expect(recovery(STILL_ID)).toBeNull();

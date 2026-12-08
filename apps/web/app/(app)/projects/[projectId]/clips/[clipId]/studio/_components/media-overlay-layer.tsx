@@ -343,7 +343,7 @@ function MediaOverlayImage({
           src={url}
           alt=""
           draggable={false}
-          style={{ ...style, visibility: url === loadedUrl ? "visible" : "hidden" }}
+          style={{ ...style, visibility: url === loadedUrl ? "inherit" : "hidden" }}
           onLoad={() => {
             setLoadedUrl(url);
             onLoaded();
@@ -414,7 +414,7 @@ function MediaOverlayVideo({
           playsInline
           preload="auto"
           disablePictureInPicture
-          style={{ ...style, objectFit: "fill", visibility: url === shownUrl ? "visible" : "hidden" }}
+          style={{ ...style, objectFit: "fill", visibility: url === shownUrl ? "inherit" : "hidden" }}
           onLoadedMetadata={(event) => {
             const video = event.currentTarget;
             // Metadata with no picture: the container opened but this browser has no decoder for its video.
