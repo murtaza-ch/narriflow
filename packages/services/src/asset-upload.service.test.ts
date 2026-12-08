@@ -730,14 +730,19 @@ describe("the Prisma store", () => {
       expect(deleted).toEqual([]);
     });
 
-    test("a publication later than its window adopts nothing and hands the upload to the media worker", async () => {
+    test("a publication later than its window adopts nothing, re-admits its outputs' cleanup, and hands the upload on", async () => {
       const w = world();
+      let clock: { mockRestore(): void } | null = null;
+      let planned: readonly string[] = [];
       const service = new AssetUploadService(w.store, {
         storage: w.storage,
         validation: { ...w.validation, publishDirectWithin: async () => { throw new Error("must not adopt late"); } },
         validateDirect: async (request) => {
-          // The attempt outlived the publish window (database clock).
+          // The attempt outlived the publish window, on both the database clock and the Worker clock.
           w.state.now += FAST_PATH_PUBLISH_WINDOW_MS + 1;
+          const late = Date.now() + FAST_PATH_PUBLISH_WINDOW_MS + 1;
+          clock = spyOn(Date, "now").mockReturnValue(late);
+          planned = plannedOutputKeys(request.input, request.attemptId).all;
           const keys = plannedOutputKeys(request.input, request.attemptId);
           return { mode: "validated", publishedKey: keys.publishedKey, thumbnailKey: keys.thumbnailKey, evidence: {} as never };
         },
@@ -746,8 +751,15 @@ describe("the Prisma store", () => {
       const offered = await service.offer(scopeOn(), png(2048));
       if (offered.status !== "upload") throw new Error("expected upload");
       w.put(offered.uploadId);
-      expect((await service.complete(scopeOn(), offered.uploadId)).status).toBe("pending");
+      try {
+        expect((await service.complete(scopeOn(), offered.uploadId)).status).toBe("pending");
+      } finally {
+        clock?.mockRestore();
+      }
       expect(w.admittedInputs).toHaveLength(1);
+      // A fresh obligation per output, due now: one that ran before a slow write landed would have missed it.
+      expect(planned).toHaveLength(2);
+      for (const key of planned) expect(w.state.cleanup).toContainEqual({ objectKey: key, notBefore: new Date(w.state.now) });
       expect(FAST_PATH_OUTPUT_GRACE_MS).toBeGreaterThan(FAST_PATH_PUBLISH_WINDOW_MS + FAST_PATH_WRITE_WINDOW_MS);
     });
 

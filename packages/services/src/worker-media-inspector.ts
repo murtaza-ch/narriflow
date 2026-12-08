@@ -821,7 +821,66 @@ function hevcConfigValid(buf: Uint8Array, box: BoxRange, parameterSetsRequired: 
   return !parameterSetsRequired || (seen.has(32) && seen.has(33) && seen.has(34));
 }
 
-/** True when an `mp4a` entry carries its `esds` (directly, or in QuickTime's `wave`) or an `alac` entry its `alac`
+/** The `stsd` entries really present: its declared count, each entry a box that fits, or 0 when one does not. */
+function sampleDescriptionCount(buf: Uint8Array, stsd: BoxRange): number {
+  const body = stsd.start + stsd.headerSize;
+  const end = stsd.start + stsd.size;
+  if (body + 8 > end) return 0;
+  const view = viewOf(buf);
+  const declared = view.getUint32(body + 4, false);
+  let at = body + 8;
+  for (let i = 0; i < declared; i += 1) {
+    if (at + 8 > end) return 0;
+    const size = view.getUint32(at, false);
+    if (size < 8 || at + size > end) return 0;
+    at += size;
+  }
+  return declared;
+}
+
+/** An MPEG-4 descriptor's tag, payload start and end (ISO/IEC 14496-1: a tag byte, then a 1-4 byte length). */
+function readDescriptor(buf: Uint8Array, at: number, end: number): { tag: number; body: number; end: number } | null {
+  if (at + 2 > end) return null;
+  const tag = buf[at]!;
+  let length = 0;
+  let cursor = at + 1;
+  for (let i = 0; i < 4; i += 1) {
+    if (cursor >= end) return null;
+    const byte = buf[cursor++]!;
+    length = (length << 7) | (byte & 0x7f);
+    if ((byte & 0x80) === 0) break;
+  }
+  return cursor + length <= end ? { tag, body: cursor, end: cursor + length } : null;
+}
+
+/** An `esds` payload: ES_Descriptor (3) holding a DecoderConfigDescriptor (4) for an MPEG-4 or MPEG-2 AAC stream
+ * (object type 0x40, 0x66-0x68) with a non-empty DecoderSpecificInfo (5), the AudioSpecificConfig a decoder needs. */
+function esdsValid(buf: Uint8Array, box: BoxRange): boolean {
+  const es = readDescriptor(buf, box.start + box.headerSize + 4, box.start + box.size);
+  if (!es || es.tag !== 0x03 || es.body + 3 > es.end) return false;
+  const flags = buf[es.body + 2]!;
+  let at = es.body + 3 + (flags & 0x80 ? 2 : 0);
+  if (flags & 0x40) at += 1 + (buf[at] ?? 0);
+  if (flags & 0x20) at += 2;
+  const config = readDescriptor(buf, at, es.end);
+  if (!config || config.tag !== 0x04 || config.body + 13 > config.end) return false;
+  const objectType = buf[config.body]!;
+  if (objectType !== 0x40 && (objectType < 0x66 || objectType > 0x68)) return false;
+  const specific = readDescriptor(buf, config.body + 13, config.end);
+  return Boolean(specific && specific.tag === 0x05 && specific.end > specific.body);
+}
+
+/** An `alac` cookie (Apple's ALACSpecificConfig): a frame length, a bit depth of 16, 20, 24 or 32, 1-8 channels and
+ * a sample rate, after the full box's version and flags. */
+function alacCookieValid(buf: Uint8Array, box: BoxRange): boolean {
+  const body = box.start + box.headerSize + 4;
+  if (body + 24 > box.start + box.size) return false;
+  const view = viewOf(buf);
+  return view.getUint32(body, false) > 0 && [16, 20, 24, 32].includes(buf[body + 5]!) &&
+    buf[body + 9]! >= 1 && buf[body + 9]! <= 8 && view.getUint32(body + 20, false) > 0;
+}
+
+/** True when an `mp4a` entry carries a usable `esds` (directly, or in QuickTime's `wave`) or an `alac` entry a usable
  * cookie. The child boxes start after a sound description whose length depends on its version (0, 1 or 2). */
 function audioDecoderConfigPresent(buf: Uint8Array, entryStart: number, entryEnd: number, codec: "mp4a" | "alac"): boolean {
   if (entryStart + 18 > entryEnd) return false;
@@ -832,9 +891,7 @@ function audioDecoderConfigPresent(buf: Uint8Array, entryStart: number, entryEnd
   const wave = findBox(buf, childrenAt, entryEnd, "wave");
   const found = findBox(buf, childrenAt, entryEnd, want) ?? (wave ? findBox(buf, wave.start + wave.headerSize, wave.start + wave.size, want) : null);
   if (!found) return false;
-  // An `esds` is a full box whose payload opens with an ES_Descriptor (tag 3); an `alac` cookie is 24 bytes or more.
-  const payload = found.start + found.headerSize + 4;
-  return want === "esds" ? payload < found.start + found.size && buf[payload] === 0x03 : found.size - found.headerSize >= 28;
+  return want === "esds" ? esdsValid(buf, found) : alacCookieValid(buf, found);
 }
 
 /** Validates an M4A/MP4 audio file (AAC or ALAC) via range reads. Returns `"fallback"` only if `moov` > 16 MiB or fragmented. */
@@ -868,7 +925,7 @@ export async function inspectMp4Audio(source: ByteRangeSource): Promise<{ durati
     const codec = ascii(moov, entryStart + 4, 4);
     if (codec !== "mp4a" && codec !== "alac") throw new MediaInspectionError("audio_asset_probe_failed");
     if (!audioDecoderConfigPresent(moov, entryStart, entryEnd, codec)) throw new MediaInspectionError("audio_asset_probe_failed");
-    const descriptions = viewOf(moov).getUint32(stsd.start + stsd.headerSize + 4, false);
+    const descriptions = sampleDescriptionCount(moov, stsd);
     const ticks = sampleTableTicks(moov, stbl, { mdats: top.mdats, descriptions }, "audio_asset_probe_failed");
     const mdhd = findBox(moov, mdia.start + mdia.headerSize, mdia.start + mdia.size, "mdhd");
     return { durationSec: trackSeconds(moov, { trak, mdhd, moovStart, moovEnd }, ticks, "audio_asset_probe_failed") };
@@ -957,7 +1014,7 @@ export async function inspectMp4Video(
     const config = entryStart + 86 <= entryEnd ? findBox(moov, entryStart + 86, entryEnd, codec.startsWith("avc") ? "avcC" : "hvcC") : null;
     const configured = config !== null && (codec.startsWith("avc") ? avcConfigValid(moov, config) : hevcConfigValid(moov, config, codec === "hvc1"));
     if (!configured) throw new MediaInspectionError("visual_asset_probe_failed");
-    const descriptions = view.getUint32(stsd.start + stsd.headerSize + 4, false);
+    const descriptions = sampleDescriptionCount(moov, stsd);
     const ticks = sampleTableTicks(moov, stbl, { mdats: top.mdats, descriptions }, "visual_asset_probe_failed");
     const mdhd = findBox(moov, mdia.start + mdia.headerSize, mdia.start + mdia.size, "mdhd");
     const durationSec = trackSeconds(moov, { trak, mdhd, moovStart, moovEnd }, ticks, "visual_asset_probe_failed");

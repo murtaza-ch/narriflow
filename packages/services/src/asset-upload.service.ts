@@ -308,15 +308,27 @@ export class AssetUploadService {
     if (this.deps.validateDirect && this.deps.validation.publishDirectWithin && object.etag) {
       const input = validationInput(found);
       const attemptId = randomUUID();
+      const planned = plannedOutputKeys(input, attemptId).all;
+      // Taken before the admission, so a slow admission answer shortens the write window instead of moving it.
+      const started = Date.now();
       const admittedAt = await this.store.transaction(scope, async (tx) => {
         const clock = await tx.clock();
-        await tx.admitOutputCleanup(plannedOutputKeys(input, attemptId).all, new Date(clock.getTime() + FAST_PATH_OUTPUT_GRACE_MS));
+        await tx.admitOutputCleanup(planned, new Date(clock.getTime() + FAST_PATH_OUTPUT_GRACE_MS));
         return clock;
       });
       const outcome = await this.deps.validateDirect({
         uploadId: found.id, input, etag: object.etag, poster: options?.poster ?? null, attemptId,
-        writeDeadline: Date.now() + FAST_PATH_WRITE_WINDOW_MS,
+        writeDeadline: started + FAST_PATH_WRITE_WINDOW_MS,
       });
+      // Every write has settled by now. An attempt that ran past its publish window can no longer be adopted, and its
+      // first cleanup may already have run before a slow write landed, so its outputs get a fresh obligation, due now.
+      // (The cleaner keeps whatever a library row names, so this never removes an adopted file.)
+      if (Date.now() - started > FAST_PATH_PUBLISH_WINDOW_MS) {
+        await this.store.transaction(scope, async (tx) => {
+          const clock = await tx.clock();
+          for (const key of planned) await tx.admitInputCleanup(key, clock);
+        });
+      }
       if (outcome.mode !== "fallback") {
         type DirectAdmitted = { boundJobId: string } | { late: true } | { job: NativeValidationJobView; unadoptedKeys: string[] };
         const direct = await this.store.transaction<DirectAdmitted>(scope, async (tx) => {

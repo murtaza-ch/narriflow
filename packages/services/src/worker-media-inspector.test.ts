@@ -138,6 +138,11 @@ const HVCC = concat(
   new Uint8Array([0x20, 0, 1, 0, 2, 0x40, 0x01, 0x21, 0, 1, 0, 2, 0x42, 0x01, 0x22, 0, 1, 0, 2, 0x44, 0x01]),
 );
 
+/** An ES_Descriptor holding an AAC DecoderConfigDescriptor with a 2-byte AudioSpecificConfig. */
+const ESDS = new Uint8Array([0x03, 0x19, 0, 1, 0, 0x04, 0x11, 0x40, 0x15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x05, 0x02, 0x12, 0x10, 0x06, 0x01, 0x02]);
+/** An ALACSpecificConfig: 4096-sample frames, 16-bit, mono, 44.1 kHz. */
+const ALAC_COOKIE = new Uint8Array([0, 0, 0x10, 0, 0, 16, 40, 10, 14, 1, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xac, 0x44]);
+
 /** `stts` timing one sample for `ticks`, and `stsc` putting that sample in the one chunk. */
 function timing(ticks: number): Uint8Array {
   const stts = box("stts", concat(new Uint8Array(4), u32be(1), u32be(1), u32be(ticks)));
@@ -240,7 +245,7 @@ function makeM4aAudio(options: { codec?: string; durationSec?: number; invalidOf
   new DataView(mdhdBody.buffer).setUint32(16, dur, false);
   const mdhd = box("mdhd", mdhdBody);
   const hdlr = box("hdlr", concat(new Uint8Array(8), str("soun"), new Uint8Array(12)));
-  const config = codec === "alac" ? box("alac", new Uint8Array(28)) : box("esds", concat(new Uint8Array(4), new Uint8Array([0x03]), new Uint8Array(19)));
+  const config = codec === "alac" ? box("alac", concat(new Uint8Array(4), ALAC_COOKIE)) : box("esds", concat(new Uint8Array(4), ESDS));
   const stsd = box("stsd", concat(new Uint8Array(4), u32be(1), box(codec, concat(new Uint8Array(28), config))));
   const mdat = box("mdat", new Uint8Array(128));
   const chunkOffset = invalidOffset ? 999_999 : ftyp.byteLength + 8;
@@ -424,5 +429,24 @@ describe("worker-media-inspector", () => {
     const zeroOffsets = mp4.slice();
     zeroOffsets.fill(0, stco.at + 16, stco.at + stco.size);
     await refused(zeroOffsets);
+
+    // stsd claiming 999 entries to make description 999 look valid: only one entry is really there.
+    const stsd = box("stsd");
+    const inflated = badDescription.slice();
+    new DataView(inflated.buffer).setUint32(stsd.at + 12, 999, false);
+    await refused(inflated);
+
+    // A zeroed ALAC cookie and an esds that only opens with its tag are not decoder configs.
+    const alac = fixture("alac.m4a");
+    const alacText = Buffer.from(alac).toString("latin1");
+    const cookie = alacText.lastIndexOf("alac") - 4;
+    const zeroedCookie = alac.slice();
+    zeroedCookie.fill(0, cookie + 12, cookie + new DataView(alac.buffer, alac.byteOffset).getUint32(cookie, false));
+    await expect(inspectMp4Audio(memoryByteSource(zeroedCookie))).rejects.toMatchObject({ code: "audio_asset_probe_failed" });
+    const aac = fixture("aac.m4a");
+    const esds = Buffer.from(aac).toString("latin1").indexOf("esds") - 4;
+    const hollow = aac.slice();
+    hollow.fill(0, esds + 13, esds + new DataView(aac.buffer, aac.byteOffset).getUint32(esds, false));
+    await expect(inspectMp4Audio(memoryByteSource(hollow))).rejects.toMatchObject({ code: "audio_asset_probe_failed" });
   });
 });

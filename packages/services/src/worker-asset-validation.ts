@@ -190,6 +190,14 @@ async function buildWebpThumbnail(
   throw new MediaInspectionError("visual_asset_probe_failed");
 }
 
+/** Runs writes together and returns only once every one has finished, so no write is still in flight when the
+ * attempt ends (an in-flight write could land after its cleanup ran); then throws the first failure, if any. */
+async function settleWrites(writes: readonly Promise<void>[]): Promise<void> {
+  const settled = await Promise.allSettled(writes);
+  const failed = settled.find((result) => result.status === "rejected");
+  if (failed) throw failed.reason;
+}
+
 function rejectCode(error: unknown): string | null {
   if (error instanceof BrandFontIntegrityError) return error.code;
   if (error instanceof MediaInspectionError) return error.code;
@@ -369,7 +377,7 @@ async function inspectInWorker(
           height: thumbnail.height,
         },
       });
-      await Promise.all([
+      await settleWrites([
         storage.copyObject({ sourceKey: input.key, destinationKey: publishedKey, sourceIfMatch: etag }),
         storage.putBytes(thumbnailKey, thumbnail.bytes, { contentType: "image/webp", sha256: thumbnail.sha256 }),
       ]);
@@ -425,7 +433,7 @@ async function inspectInWorker(
           height: thumbnail.height,
         },
       });
-      await Promise.all([
+      await settleWrites([
         storage.putBytes(publishedKey, bytes, { contentType: "image/gif", sha256 }),
         storage.putBytes(thumbnailKey, thumbnail.bytes, { contentType: "image/webp", sha256: thumbnail.sha256 }),
       ]);
@@ -461,7 +469,7 @@ async function inspectInWorker(
           height: thumbnail.height,
         },
       });
-      await Promise.all([
+      await settleWrites([
         storage.putBytes(publishedKey, bytes, { contentType: header.contentType, sha256 }),
         storage.putBytes(thumbnailKey, thumbnail.bytes, { contentType: "image/webp", sha256: thumbnail.sha256 }),
       ]);
