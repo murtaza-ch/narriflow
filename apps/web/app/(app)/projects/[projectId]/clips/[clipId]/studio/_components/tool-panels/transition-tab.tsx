@@ -62,9 +62,9 @@ const SLIDER_VALUE_KEYS: ReadonlySet<string> = new Set(["ArrowUp", "ArrowDown", 
 export const changesSliderValue = (key: string): boolean => SLIDER_VALUE_KEYS.has(key);
 
 /** Which cut the panel acts on, and why not when it can't take one. */
-function targetReadout(seams: readonly CompositionSeam[], seam: CompositionSeam | null): string {
+function targetReadout(seams: readonly CompositionSeam[], seam: CompositionSeam | null): string | null {
   if (seams.length === 0) return "No cuts to transition yet";
-  if (!seam) return "No cut selected. A pick goes to the nearest cut.";
+  if (!seam) return null;
   const refusal = seamRefusal(seam);
   return refusal ? SEAM_REFUSAL_COPY[refusal] : `Cut at ${formatDuration(seam.compositionSec)}`;
 }
@@ -158,6 +158,7 @@ export function TransitionTab() {
     }
   };
 
+  const readout = targetReadout(seams, seam);
   const slider = seam && canSize ? durationBounds(seam) : null;
   return (
     <Stack gap="5" px={PANEL_PX} pt="4" pb="5">
@@ -193,16 +194,18 @@ export function TransitionTab() {
         </Flex>
       </Box>
 
-      <Flex align="center" gap="2" px="3" py="2.5" bg="studio.subtle" borderRadius="10px" color="studio.fgMuted" role="status" data-seam-readout="">
-        <SeamIcon size={12} />
-        <Text fontSize="12.5px" lineHeight="1.4">
-          {targetReadout(seams, seam)}
-        </Text>
-      </Flex>
+      {readout ? (
+        <Flex align="center" gap="2" px="3" py="2.5" bg="studio.subtle" borderRadius="10px" color="studio.fgMuted" role="status" data-seam-readout="">
+          <SeamIcon size={12} />
+          <Text fontSize="12.5px" lineHeight="1.4">
+            {readout}
+          </Text>
+        </Flex>
+      ) : null}
 
       <Box>
         <SectionLabel>Custom transitions</SectionLabel>
-        <SimpleGrid columns={3} gap="2" role="group" aria-label="Transition effects">
+        <SimpleGrid columns={2} gap="2" role="group" aria-label="Transition effects">
           {TRANSITION_GRID_ORDER.map((tile) => (
             <TransitionTile key={tile} choice={tile} selected={choice === tile} lockTier={lockTier} onPick={pick} />
           ))}
@@ -244,7 +247,10 @@ export function TransitionTab() {
             textUnderlineOffset="3px"
             cursor="pointer"
             _hover={{ color: "studio.fg" }}
-            onClick={() => writeTransitions(removeAllTransitions)}
+            onClick={() => {
+              writeTransitions(removeAllTransitions);
+              selectSeam(null);
+            }}
           >
             Remove all transitions
           </Box>

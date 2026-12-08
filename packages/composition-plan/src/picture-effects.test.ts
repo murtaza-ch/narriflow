@@ -234,11 +234,14 @@ describe("samples at every template key", () => {
   test.each([
     ["slide-left", "offsetX", -1, "blurX"],
     ["slide-right", "offsetX", 1, "blurX"],
-    ["slide-up", "offsetY", -1, "blurY"],
-    ["slide-down", "offsetY", 1, "blurY"],
+    // OpusClip's Slide up leaves downward and Slide down upward (positive offset is down).
+    ["slide-up", "offsetY", 1, "blurY"],
+    ["slide-down", "offsetY", -1, "blurY"],
   ] as const)("%s: one full canvas of travel on %s, cutting on the mirrored tile", (effect, axis, toward, blur) => {
     const other = axis === "offsetX" ? "offsetY" : "offsetX";
-    const blurValues = blur === "blurX" ? [0, 0.00737, 0.029, 0.029, 0.00737, 0] : [0, 0.00711, 0.0281, 0.0281, 0.00711, 0];
+    // Sigma / width, fitted to OpusClip's rendered Slide previews; the peaks keep the template's 110 : 190 ratio.
+    const blurValues = blur === "blurX" ? [0, 0.01833, 0.072, 0.072, 0.01833, 0] : [0, 0.03143, 0.1244, 0.1244, 0.03143, 0];
+    expect(0.1244 / 0.072).toBeCloseTo(190 / 110, 2);
     expect(sample(effect, 0.3).outside).toBe("mirror");
     // Outgoing: B(.333,0,.667,0) to a quarter at p = .25, then linear to a full canvas at the cut.
     expectSample(effect, 0, { [axis]: 0, [other]: 0, [blur]: 0 });

@@ -1,7 +1,7 @@
 "use client";
 
-import { memo, useCallback, useMemo, useSyncExternalStore } from "react";
-import { Box, chakra, Text } from "@chakra-ui/react";
+import { memo, useCallback, useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { Box, chakra, Portal, Text, Tooltip } from "@chakra-ui/react";
 import { LAYOUT_KIND_LABELS } from "@narriflow/validators";
 import type { CompositionSeam } from "@narriflow/composition-plan";
 import { SeamIcon } from "../seam-icon";
@@ -97,12 +97,13 @@ export const LayoutLane = memo(function LayoutLane({
 
 const MARKER_WIDTH_PX = 14;
 const TICK_WIDTH_PX = 8;
-const ADD_CHIP = "[data-seam-add]";
+const ADD_BUTTON = "[data-seam-add]";
+const ADD_BUTTON_PX = 14;
 
 /**
  * One seam on the lane. Memoized on the plan's seam objects (the Studio keeps them while their fields are equal), so a
- * playhead tick or a selection elsewhere never redraws it. "+ Add transition" is CSS-only (shown on hover or keyboard
- * focus), so pointing at a marker costs no React render.
+ * playhead tick or a selection elsewhere never redraws it. The add button on an empty cut (the transition icon, outlined) is CSS-only (shown on hover
+ * or keyboard focus), so pointing at a marker costs no React render.
  */
 const SeamMarker = memo(function SeamMarker({
   seam,
@@ -118,7 +119,8 @@ const SeamMarker = memo(function SeamMarker({
   const state = seamMarkerState(seam);
   const label = seamMarkerLabel(seam);
   const width = state === "ineligible" ? TICK_WIDTH_PX : MARKER_WIDTH_PX;
-  return (
+  const offersAdd = seamMarkerOffersAdd(state);
+  const marker = (
     <chakra.button
       type="button"
       position="absolute"
@@ -133,14 +135,15 @@ const SeamMarker = memo(function SeamMarker({
       cursor="pointer"
       zIndex="2"
       color={seamMarkerColor(state, selected)}
-      aria-label={state === "empty" ? "Add transition at this cut" : `Cut: ${label}`}
+      aria-label={offersAdd ? "Add transition at this cut" : `Cut: ${label}`}
       aria-pressed={selected}
-      title={label}
+      // An empty cut's one tooltip is the Studio bubble below; a native title would be a second one.
+      title={offersAdd ? undefined : label}
       data-seam-marker=""
       data-seam-state={state}
       data-seam-selected={selected ? "" : undefined}
       _focusVisible={{ outline: "2px solid", outlineColor: "studio.accent", outlineOffset: "1px", borderRadius: "3px" }}
-      css={{ [`&:hover ${ADD_CHIP}, &:focus-visible ${ADD_CHIP}`]: { display: "flex" } }}
+      css={{ [`&:hover ${ADD_BUTTON}, &:focus-visible ${ADD_BUTTON}`]: { display: "flex" } }}
       onClick={(event) => {
         event.stopPropagation();
         // The selection follows the seam's matched record, so a later boundary shift keeps it.
@@ -148,39 +151,56 @@ const SeamMarker = memo(function SeamMarker({
       }}
     >
       <MarkerGlyph state={state} selected={selected} />
-      {seamMarkerOffersAdd(state) ? (
+      {offersAdd ? (
         <Box
           data-seam-add=""
           display="none"
           position="absolute"
-          top="0"
+          top="50%"
           left="50%"
-          h="full"
-          px="2"
+          w={`${ADD_BUTTON_PX}px`}
+          h={`${ADD_BUTTON_PX}px`}
           alignItems="center"
-          borderRadius="4px"
+          justifyContent="center"
+          borderRadius="full"
           bg="studio.raised"
           color="studio.fg"
-          fontSize="10px"
-          fontWeight="500"
-          lineHeight="1"
-          whiteSpace="nowrap"
           pointerEvents="none"
           zIndex="3"
-          style={{ transform: "translateX(-50%)" }}
+          style={{ transform: "translate(-50%, -50%)" }}
           aria-hidden
         >
-          + Add transition
+          <SeamIcon size={10} filled={false} strokeWidth={2} />
         </Box>
       ) : null}
     </chakra.button>
   );
+  return offersAdd ? <AddTransitionTooltip label={label}>{marker}</AddTransitionTooltip> : marker;
 });
+
+/** The empty cut's single tooltip, in the Studio's dark bubble (the same one the lane icons use). */
+function AddTransitionTooltip({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <Tooltip.Root openDelay={300} closeDelay={0} positioning={{ placement: "bottom" }}>
+      <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
+      <Portal>
+        <Tooltip.Positioner className="dark" data-theme="dark">
+          <Tooltip.Content bg="studio.raised" color="studio.fg" px="2.5" py="1.5" borderRadius="8px" fontSize="12px" fontWeight="500" boxShadow="none" css={{ "--tooltip-bg": "var(--chakra-colors-studio-raised)" }}>
+            <Tooltip.Arrow>
+              <Tooltip.ArrowTip />
+            </Tooltip.Arrow>
+            {label}
+          </Tooltip.Content>
+        </Tooltip.Positioner>
+      </Portal>
+    </Tooltip.Root>
+  );
+}
 
 function MarkerGlyph({ state, selected }: { state: SeamMarkerState; selected: boolean }) {
   if (state === "ineligible") return <Box w="1px" h={selected ? "14px" : "8px"} bg="currentColor" opacity={selected ? 1 : 0.7} />;
-  // An empty seam shows only when selected (an outline: nothing is on it), a blocked one is dimmed.
-  if (state === "empty") return selected ? <SeamIcon size={12} filled={false} /> : null;
+  // The bow-tie means a transition is here. A selected cut with none is only a thin line (nothing at rest); blocked is dimmed.
+  if (state === "empty") return selected ? <Box data-seam-line="" w="2px" h="full" bg="currentColor" /> : null;
   return (
     <Box opacity={state === "blocked" ? 0.45 : 1} display="inline-flex">
       <SeamIcon size={12} />
@@ -212,7 +232,9 @@ function LayoutLabel({
       style={{ left: `${x}px`, width: `${w}px` }}
       display="flex"
       alignItems="center"
-      px="1.5"
+      // Room either side for a seam's bow-tie, which is centred on the cut and must never touch the text.
+      pl="3.5"
+      pr="3"
       minW="0"
       overflow="hidden"
       borderRadius="4px"

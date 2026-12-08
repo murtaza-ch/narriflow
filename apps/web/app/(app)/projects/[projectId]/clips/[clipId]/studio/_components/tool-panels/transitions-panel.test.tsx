@@ -102,7 +102,8 @@ describe("the Transitions tool's Transition tab", () => {
       fields = panelFields({ can: true, seams, selected });
       return render(<TransitionsPanel />).match(/data-seam-readout.*?<p class="[^"]*">([^<]*)</s)?.[1];
     };
-    expect(readout([seam(10), seam(30)], null)).toBe("No cut selected. A pick goes to the nearest cut.");
+    // Nothing selected: no readout at all (a pick still lands on the nearest cut, silently).
+    expect(readout([seam(10), seam(30)], null)).toBeUndefined();
     expect(readout([seam(10)], 10_000)).toBe("Cut at 0:10");
     expect(readout([seam(10, { eligible: false })], 10_000)).toBe("Needs 1 s of video on each side");
     expect(readout([seam(10, { blockedBy: "broll" })], 10_000)).toBe("Covered by B-roll");

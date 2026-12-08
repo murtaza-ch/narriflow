@@ -19,7 +19,7 @@ mock.module("../studio-shell", () => ({
   }),
 }));
 
-const { LayoutLane, hasLayoutLane, layoutLaneLabel } = await import("./layout-lane");
+const { LayoutLane, LAYOUT_LANE_HEIGHT, hasLayoutLane, layoutLaneLabel } = await import("./layout-lane");
 const { seamMarkerColor, seamMarkerLabel, seamMarkerOffersAdd, seamMarkerState } = await import("./seam-marker-model");
 
 const render = (node: React.ReactNode) => renderToStaticMarkup(<ChakraProvider value={system}>{node}</ChakraProvider>);
@@ -103,17 +103,48 @@ describe("the layout lane's seam markers", () => {
     expect(markerTag(markup, 50)).toContain('data-seam-state="ineligible"');
   });
 
-  test("+ Add transition exists only on the empty marker, and an empty marker shows nothing at rest", () => {
+  test("the add button exists only on the empty marker: one affordance, no text chip, no native title, nothing drawn at rest", () => {
     track = trackOf([manual, auto, empty, blocked, ineligible]);
     selected = null;
     const markup = render(<LayoutLane left={40} top={24} width={900} pxPerSec={10} />);
-    expect(markup.match(/\+ Add transition/g)).toHaveLength(1);
+    // One add button, whose accessible name is the only "Add transition" text; the old CSS chip's copy is gone.
+    expect(markup.match(/data-seam-add=""/g)).toHaveLength(1);
+    expect(markup).not.toContain("+ Add transition");
+    expect(markup.match(/Add transition/g)).toHaveLength(1);
+    expect(markup).not.toContain('title="Add transition');
     const emptyMarker = markup.slice(markup.indexOf('data-seam-state="empty"'), markup.indexOf('data-seam-state="blocked"'));
     expect(emptyMarker).toContain('data-seam-add=""');
     expect(emptyMarker).toContain("display:none");
-    expect(emptyMarker).not.toContain("<svg");
+    // The add button is the transition icon outlined (two unfilled triangles); a filled bow-tie means a transition is set.
+    const addButton = emptyMarker.slice(emptyMarker.indexOf('data-seam-add=""'));
+    expect(addButton).toContain('d="M3 5 L12 12 L3 19 Z" fill="none"');
+    expect(emptyMarker).not.toContain("fill=\"currentColor\"");
     const otherMarkers = markup.replace(emptyMarker, "");
     expect(otherMarkers).not.toContain('data-seam-add=""');
+  });
+
+  test("the add button sits inside the lane's own height, centred on the cut", () => {
+    track = trackOf([empty]);
+    selected = null;
+    const markup = render(<LayoutLane left={40} top={24} width={900} pxPerSec={10} />);
+    expect(markerTag(markup, 30)).toContain("left:293px");
+    expect(markup).toContain("translate(-50%, -50%)");
+    expect(LAYOUT_LANE_HEIGHT).toBeGreaterThanOrEqual(14);
+  });
+
+  test("the bow-tie marks a transition: manual and auto seams have it; empty and ineligible ones do not", () => {
+    const bowTies = (seams: CompositionSeam[]) => {
+      track = trackOf(seams);
+      selected = null;
+      return (render(<LayoutLane left={40} top={24} width={900} pxPerSec={10} />).match(/fill="currentColor"/g) ?? []).length;
+    };
+    // The bow-tie is two filled triangles.
+    expect(bowTies([manual])).toBe(2);
+    expect(bowTies([auto])).toBe(2);
+    expect(bowTies([empty])).toBe(0);
+    expect(bowTies([ineligible])).toBe(0);
+    track = trackOf([empty, ineligible, manual]);
+    expect(render(<LayoutLane left={40} top={24} width={900} pxPerSec={10} />)).not.toContain("data-seam-line");
   });
 
   test("the blocked marker's tooltip is the reason; the ineligible tick has no hover affordance", () => {
@@ -133,9 +164,18 @@ describe("the layout lane's seam markers", () => {
     for (const state of ["manual", "auto", "empty", "blocked", "ineligible"] as const) expect(seamMarkerColor(state, true)).toBe("studio.accent");
     expect(seamMarkerColor("manual", false)).toBe("studio.fg");
     expect(seamMarkerColor("auto", false)).toBe("studio.fgMuted");
-    // A selected empty seam shows an outline bow-tie, since nothing else would show where it is.
-    const selectedMarker = markup.slice(markup.indexOf('data-seam-state="empty"'));
-    expect(selectedMarker).toContain("<svg");
+    selected = null;
+  });
+
+  test("a selected seam with no transition is a thin accent line, never a bow-tie", () => {
+    track = trackOf([empty]);
+    selected = 30_000;
+    const markup = render(<LayoutLane left={40} top={24} width={900} pxPerSec={10} />);
+    expect(markup).toContain("data-seam-selected");
+    // The line is a box, not an icon: the only svg is the hidden hover add button (outlined), never the filled bow-tie.
+    expect(markup.match(/data-seam-line=""/g)).toHaveLength(1);
+    expect(markup).not.toContain('fill="currentColor"');
+    expect(markup).not.toContain('fill="none" stroke="currentColor" stroke-width="1.75"');
     selected = null;
   });
 

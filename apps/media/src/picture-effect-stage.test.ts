@@ -139,7 +139,8 @@ describe("filter shapes", () => {
     const part = graphOf([{ effect: "slide-down", startSec: 1, endSec: 1.6 }]);
     expect(part).toContain("vflip,split=2");
     expect(part).toContain("vstack=inputs=3,crop=w=270:h=480:x=0:y='480-480*");
-    expect(part).toContain("gblur@composition_picture_0_piece1 sigmaV max(0.01\\\\,480*");
+    // Sigma is a share of the width on both axes.
+    expect(part).toContain("gblur@composition_picture_0_piece1 sigmaV max(0.01\\\\,270*");
     expect(part).toContain("=sigma=0:sigmaV=0.01:steps=3");
   });
 
@@ -734,7 +735,7 @@ describe.skipIf(!hasFfmpeg)("real FFmpeg: the parity fixture", () => {
     for (const k of [24, 25, 34, 35, 36]) {
       const s = modelAt(effect, k);
       const offset = axis === "x" ? s.offsetX : s.offsetY;
-      const sigma = (axis === "x" ? s.blurX : s.blurY) * size;
+      const sigma = (axis === "x" ? s.blurX : s.blurY) * CANVAS.width;
       const expected = bar + offset * size;
       const { profile, reference } = measure(frames[k]!, k, expected, sigma);
       // crop lands on even pixels (chroma subsampling).
@@ -745,7 +746,7 @@ describe.skipIf(!hasFfmpeg)("real FFmpeg: the parity fixture", () => {
     const cut = frames[30]!;
     const s = modelAt(effect, 30);
     expect(Math.abs(axis === "x" ? s.offsetX : s.offsetY)).toBe(1);
-    const sigma = (axis === "x" ? s.blurX : s.blurY) * size;
+    const sigma = (axis === "x" ? s.blurX : s.blurY) * CANVAS.width;
     const { profile: mirrored, reference } = measure(cut, 30, size - bar, sigma);
     expect(Math.abs(mirrored.centroid - (size - bar))).toBeLessThanOrEqual(1.5);
     expect(Math.abs(mirrored.std / reference.std - 1)).toBeLessThan(0.12);

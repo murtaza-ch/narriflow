@@ -438,7 +438,7 @@ const slideRecipe: Recipe = (input, label, context) => {
 	const blurFilters = blur
 		? gaussian({
 				name: context.name,
-				sigma: `${size}*${print(blur, item, stageTime(context, "T"))}`,
+				sigma: `${canvas.width}*${print(blur, item, stageTime(context, "T"))}`,
 				startSec: 0,
 				endSec: context.clock.seconds(context.frames),
 				axis: horizontal ? "x" : "y",

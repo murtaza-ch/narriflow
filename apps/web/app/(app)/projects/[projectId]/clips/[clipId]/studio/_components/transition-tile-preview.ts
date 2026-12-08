@@ -20,11 +20,9 @@ import type { TileStill } from "./transition-tile-renderer";
 /** A demo window runs slower than a real transition (0.5 s) so the effect reads at thumbnail size. */
 export const TILE_WINDOW_SEC = 1;
 export const TILE_FPS: PictureEffectFrameRate = { numerator: 30, denominator: 1 };
-/** Seconds the demo rests on the finished picture before it loops. */
+/** Seconds the demo holds the plain still before the effect starts, and on the finished picture before it loops (OpusClip's 0.2 s and 0.4 s). */
+export const TILE_LEAD_SEC = 0.2;
 export const TILE_HOLD_SEC = 0.4;
-/** At rest a tile shows the effect 30% of the way in (before the cut): the plain still, already moving off. */
-export const TILE_REST_PROGRESS = 0.3;
-export const TILE_REST_SEC = TILE_WINDOW_SEC * TILE_REST_PROGRESS;
 /** From this time the incoming still shows. */
 export const TILE_CUT_SEC = TILE_WINDOW_SEC * PICTURE_EFFECT_CONSTANTS.cutAt;
 
@@ -77,13 +75,21 @@ export function compiledTilePreview(type: TileEffect): CompiledPictureEffects {
   return compiled;
 }
 
-/** The demo's time `elapsedSec` after the pointer arrived: it plays, holds, and loops. Always inside the window. */
+/** The demo's time `elapsedSec` after the pointer arrived: it holds the still, plays, holds the end, and loops. Always inside the window. */
 export function tileTimeAt(elapsedSec: number): number {
-  return Math.min(TILE_WINDOW_SEC, elapsedSec % (TILE_WINDOW_SEC + TILE_HOLD_SEC));
+  const loop = elapsedSec % (TILE_LEAD_SEC + TILE_WINDOW_SEC + TILE_HOLD_SEC);
+  return Math.min(TILE_WINDOW_SEC, Math.max(0, loop - TILE_LEAD_SEC));
 }
 
 /** Whether the incoming still shows at tile time `t`. */
 export const tileShowsIncoming = (t: number): boolean => t >= TILE_CUT_SEC;
+
+/**
+ * Whether `type`'s demo cuts to still B. A Slide's two sides meet on the same mirrored tile, so over one still its move
+ * is seamless; over two different shots the cut snaps from one framing to the other, which reads as a jump at tile size.
+ * Animations have no cut.
+ */
+const tileCutsToB = (type: TileEffect): boolean => !isAnimationEffect(type) && !type.startsWith("slide-");
 
 /** One tile frame: which still shows and the effect drawn on it (frame-top covers go onto the tile's picture). */
 export interface TileFrameState {
@@ -92,8 +98,8 @@ export interface TileFrameState {
 }
 
 /**
- * The frame of `type`'s demo at tile time `t` (null: the None tile, still A as is). `playing` evaluates progress at `t`
- * itself, at display cadence; the rest frame is `t = TILE_REST_SEC` (p = 0.30) the same way.
+ * The frame of `type`'s demo at tile time `t` (null: still A as is, which is every tile at rest, as in OpusClip, and the
+ * None tile). `playing` evaluates progress at `t` itself, at display cadence.
  */
 export function tileFrameAt(
   type: TileEffect | null,
@@ -102,7 +108,7 @@ export function tileFrameAt(
 ): TileFrameState {
   if (!type) return { still: "a", effects: null };
   const state = pictureEffectsStateAt(compiledTilePreview(type), t, options);
-  const still: TileStill = !isAnimationEffect(type) && tileShowsIncoming(t) ? "b" : "a";
+  const still: TileStill = tileCutsToB(type) && tileShowsIncoming(t) ? "b" : "a";
   const effects =
     state.animationSample || state.transitionSample || state.topCovers.length > 0
       ? { animation: state.animationSample, transition: state.transitionSample, covers: state.topCovers }

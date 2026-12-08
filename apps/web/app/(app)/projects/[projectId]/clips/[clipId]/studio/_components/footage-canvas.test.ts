@@ -437,18 +437,18 @@ describe("effect pass uniforms, from the shared model", () => {
     // The shader samples `0.5 + (uv - 0.5 - offset) / scale`: a negative u offset reads the picture from the right,
     // so it moves left.
     expect(stepOf(left, "geometry")).toEqual({ kind: "geometry", scale: [1, 1], offset: [d, -0], outside: "mirror", radial: 0 });
-    expect(stepOf(left, "blur")!.sigmaPx[0]).toBeCloseTo(0.029 * 1080, 9);
+    expect(stepOf(left, "blur")!.sigmaPx[0]).toBeCloseTo(0.072 * 1080, 9);
     expect(stepOf(left, "blur")!.sigmaPx[1]).toBe(0);
     expect(stepOf(at("slide-right", 0.25), "geometry")!.offset[0]).toBeCloseTo(-d, 12);
-    // Up is a negative y-down offset, so a positive v offset: the picture is read from below and moves up.
+    // OpusClip's Slide up leaves downward: a positive y-down offset, so a negative v offset (read from above, moves down).
     const up = stepOf(at("slide-up", 0.25), "geometry")!;
     expect(up.offset[0]).toBe(0);
-    expect(up.offset[1]).toBeGreaterThan(0);
-    expect(stepOf(at("slide-down", 0.25), "geometry")!.offset[1]).toBeLessThan(0);
-    // Slide up/down smears vertically, in sigma / height.
+    expect(up.offset[1]).toBeLessThan(0);
+    expect(stepOf(at("slide-down", 0.25), "geometry")!.offset[1]).toBeGreaterThan(0);
+    // Slide up/down smears vertically, in sigma / width like every blur.
     const upBlur = stepOf(at("slide-up", 0.25), "blur")!;
     expect(upBlur.sigmaPx[0]).toBe(0);
-    expect(upBlur.sigmaPx[1]).toBeCloseTo(0.0281 * 1920, 9);
+    expect(upBlur.sigmaPx[1]).toBeCloseTo(0.1244 * 1080, 9);
     // After the cut the incoming picture arrives from the other side.
     expect(stepOf(at("slide-left", 0.75), "geometry")!.offset[0]).toBeGreaterThan(0);
   });

@@ -215,9 +215,13 @@ export const PICTURE_EFFECT_CONSTANTS = {
   },
   flash: { blackColor: "#000000", whiteColor: "#FFFFFF" },
   coverColor: "#000000",
-  /** Gaussian sigma / width for Slide left/right (blurX) and sigma / height for Slide up/down (blurY), by p. */
-  slideBlurX: [0, 0.00737, 0.029, 0.029, 0.00737, 0] as readonly number[],
-  slideBlurY: [0, 0.00711, 0.0281, 0.0281, 0.00711, 0] as readonly number[],
+  /**
+   * Gaussian sigma / width for Slide left/right (blurX) and Slide up/down (blurY), by p. Fitted to OpusClip's rendered
+   * Slide previews (`.scratch/opus-transitions/slide-shift/report.md`): .072 of the width horizontally and .124 of the
+   * width vertically at the peak, which keeps the template's 110 : 190 control ratio; the shoulders keep 28/110 and 48/190.
+   */
+  slideBlurX: [0, 0.01833, 0.072, 0.072, 0.01833, 0] as readonly number[],
+  slideBlurY: [0, 0.03143, 0.1244, 0.1244, 0.03143, 0] as readonly number[],
   slideBlurAt: [0, 0.125, 0.25, 0.75, 0.875, 1] as readonly number[],
   /** Blur's peak Gaussian control, at the cut. */
   blurControl: 40,
@@ -349,7 +353,8 @@ export interface PictureEffectCoverSample {
 /**
  * The picture at one progress. Blur sigmas are Gaussian standard deviations as a share of the canvas: `blur` is
  * isotropic (sigma / width on both axes, the same pixels horizontally and vertically, whatever the aspect),
- * `preBlurX` and `blurX` are horizontal-only (sigma / width), `blurY` is vertical-only (sigma / height).
+ * `preBlurX` and `blurX` are horizontal-only, `blurY` is vertical-only. All of them are sigma / width, as OpusClip's
+ * controls are, so a blur keeps its pixels whatever the aspect.
  */
 export interface PictureEffectSample {
   /** Horizontal Gaussian before geometry (Stretch). */
@@ -486,7 +491,8 @@ const SLIDE_TRAVEL: PictureEffectTrack = [
 ];
 
 /**
- * `toward` is where the outgoing picture leaves: -1 left or up, +1 right or down. The incoming picture arrives
+ * `toward` is where the outgoing picture leaves: -1 left or up, +1 right or down. OpusClip's Slide up leaves downward
+ * and its Slide down upward (its tile offset is in texture v, which points up), so those two pass the opposite sign. The incoming picture arrives
  * from the other side, so the offset jumps from `toward` to `-toward` at the cut, both on the mirrored tile.
  */
 const slide = (axis: "x" | "y", toward: 1 | -1): PictureEffectTracks => {
@@ -577,8 +583,8 @@ const DEFINITIONS: readonly PictureEffectDefinition[] = [
   transition("flash-white", flash(C.flash.whiteColor)),
   transition("slide-left", slide("x", -1)),
   transition("slide-right", slide("x", 1)),
-  transition("slide-up", slide("y", -1)),
-  transition("slide-down", slide("y", 1)),
+  transition("slide-up", slide("y", 1)),
+  transition("slide-down", slide("y", -1)),
   transition("push-in", {
     ...REST,
     outside: "mirror",

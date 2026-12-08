@@ -254,6 +254,24 @@ describe("the Transition tab, mounted", () => {
     await view.unmount();
   });
 
+  test("Remove all transitions also clears the seam selection", async () => {
+    const stored: StudioTransitions = { auto: { enabled: false, type: "blur" }, seams: [{ sourceMs: 10_000, type: "blur", durationSec: 0.5 }] };
+    const view = await mount({ can: true, selected: 10_000, transitions: stored, seams: [seam(10, { record: stored.seams[0]!, transition: { type: "blur", durationSec: 0.5, source: "manual" } })] });
+    view.click(view.findText("Remove all transitions"));
+    expect(calls.writes).toHaveLength(1);
+    expect(calls.selected).toEqual([null]);
+    await view.unmount();
+  });
+
+  test("the target readout shows only for a selected seam", async () => {
+    const none = await mount({ can: true, seams: [seam(10), seam(30)] });
+    expect(none.q("[data-seam-readout]")).toBeNull();
+    await none.unmount();
+    const picked = await mount({ can: true, selected: 10_000, seams: [seam(10), seam(30)] });
+    expect(picked.q("[data-seam-readout]")?.textContent).toContain("Cut at 0:10");
+    await picked.unmount();
+  });
+
   test("a seam that became blocked or too short still loses its transition to None and Delete, on a plan without the feature", async () => {
     const stored: StudioTransitions = { auto: { enabled: false, type: "flash-black" }, seams: [{ sourceMs: 10_000, type: "blur", durationSec: 0.5 }] };
     for (const state of [{ blockedBy: "broll" }, { eligible: false }] as const) {

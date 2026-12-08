@@ -6,22 +6,23 @@ import { Ban } from "lucide-react";
 import type { AnimationType, PricingTier } from "@narriflow/validators";
 import { ANIMATION_LABELS } from "../animation-commands";
 import { TRANSITION_LABELS, type TransitionChoice } from "../transition-commands";
-import { isAnimationEffect, TILE_REST_SEC, type TileEffect, tileFrameAt, tileTimeAt } from "../transition-tile-preview";
+import { isAnimationEffect, type TileEffect, tileFrameAt, tileTimeAt } from "../transition-tile-preview";
 import { acquireTileRenderer, type TileRenderer } from "../transition-tile-renderer";
 import { StudioLockGem } from "../studio-lock-gem";
-import { SelectedCheck, tileProps } from "./panel-ui";
+import { SelectedCheck } from "./panel-ui";
 
 /**
- * One tile of the effect grid: a live demo of the plan's own effect over two neutral stills (the clip's frames are
+ * One tile of the effect grid: a live demo of the plan's own effect over two real photo stills (the clip's frames are
  * behind a seek queue, not cheap to reach), drawn by the Studio's own WebGL effect pass in the page's one shared tile
- * context (`transition-tile-renderer.ts`) and copied into the tile's canvas. At rest it is one draw at p = 0.30; it plays
- * at display cadence while pointed at or focused. No React state follows the demo's clock.
+ * context (`transition-tile-renderer.ts`) and copied into the tile's canvas. At rest every tile shows the same plain still
+ * (OpusClip); it plays at display cadence while pointed at or focused. No React state follows the demo's clock.
  */
 
 const FILL = { position: "absolute", inset: 0 } as const;
-/** Still A in CSS, under the canvas: what a tile shows where the page has no WebGL2. */
-const STILL_FALLBACK =
-  "radial-gradient(circle at 50% 38%, rgba(255,255,255,0.55) 0 14%, transparent 15%), linear-gradient(160deg, #4a5d8a, #1d2742)";
+/** A neutral dark fill under the canvas: what a tile shows until its stills load, and where the page has no WebGL2. */
+/** OpusClip's tiles are landscape; the stills are 16:9 too, so a tile shows them uncropped. */
+const TILE_RATIO = "16 / 9";
+const TILE_FILL = "#16181d";
 
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 
@@ -43,7 +44,6 @@ export function TransitionTile<Choice extends TileChoice>({
   selected,
   lockTier,
   onPick,
-  ratio = "1 / 1",
 }: {
   choice: Choice;
   /** Omitted on a tile that acts instead of choosing (a custom animation): no check, and no pressed state. */
@@ -51,8 +51,6 @@ export function TransitionTile<Choice extends TileChoice>({
   /** The plan that unlocks the tile, when the current plan lacks transitions: the tile shows a gold gem. */
   lockTier: PricingTier | null;
   onPick: (choice: Choice) => void;
-  /** The demo box's CSS aspect ratio. */
-  ratio?: string;
 }) {
   const animation = choice !== "none" && isAnimationEffect(choice);
   const label = choice === "none" ? "None" : animation ? ANIMATION_LABELS[choice] : TRANSITION_LABELS[choice as Exclude<TransitionChoice, "none">];
@@ -62,18 +60,18 @@ export function TransitionTile<Choice extends TileChoice>({
   const renderer = useRef<TileRenderer | null>(null);
   const size = useRef({ width: 0, height: 0 });
   const frame = useRef<number | null>(null);
-  /** Draws the demo at tile time `t` (`playing`: progress at `t` itself, at display cadence). */
-  const drawAt = useRef<(t: number) => void>(() => undefined);
+  /** Draws the demo at tile time `t` (`playing`: progress at `t` itself, at display cadence), or the rest frame (null). */
+  const drawAt = useRef<(t: number | null) => void>(() => undefined);
 
   useLayoutEffect(() => {
     const element = canvas.current;
-    if (!element) return;
+    if (!element || !effect) return;
     const handle = acquireTileRenderer();
     renderer.current = handle;
-    let time = TILE_REST_SEC;
-    const draw = (t: number) => {
+    let time: number | null = null;
+    const draw = (t: number | null) => {
       time = t;
-      handle.draw(element, { ...tileFrameAt(effect, t, { playing: true, reducedMotion }), ...size.current });
+      handle.draw(element, { ...(t === null ? tileFrameAt(null, 0) : tileFrameAt(effect, t, { playing: true, reducedMotion })), ...size.current });
     };
     drawAt.current = draw;
     const measure = (width: number, height: number) => {
@@ -82,7 +80,7 @@ export function TransitionTile<Choice extends TileChoice>({
     };
     measure(element.offsetWidth, element.offsetHeight);
     draw(time);
-    const stopRestore = handle.onRestore(() => draw(time));
+    const stopRefresh = handle.onResourcesChange(() => draw(time));
     let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
       observer = new ResizeObserver((entries) => {
@@ -95,7 +93,7 @@ export function TransitionTile<Choice extends TileChoice>({
     }
     return () => {
       observer?.disconnect();
-      stopRestore();
+      stopRefresh();
       drawAt.current = () => undefined;
       renderer.current = null;
       handle.release();
@@ -105,7 +103,7 @@ export function TransitionTile<Choice extends TileChoice>({
   const stop = () => {
     if (frame.current !== null) cancelAnimationFrame(frame.current);
     frame.current = null;
-    drawAt.current(TILE_REST_SEC);
+    drawAt.current(null);
   };
   const play = () => {
     if (reducedMotion || !effect || !renderer.current?.available || frame.current !== null) return;
@@ -133,18 +131,23 @@ export function TransitionTile<Choice extends TileChoice>({
       display="block"
       w="full"
       minW="0"
-      p="1.5"
+      position="relative"
+      p="0"
       textAlign="center"
-      {...tileProps(selected ?? false)}
-      _focusVisible={{ outline: "2px solid", outlineColor: "studio.ring", outlineOffset: "1px" }}
+      bg="transparent"
+      color={selected ? "studio.accentFg" : "studio.fgMuted"}
+      cursor="pointer"
+      transition="color 120ms ease"
+      _hover={{ color: selected ? "studio.accentFg" : "studio.fg" }}
+      _focusVisible={{ outline: "2px solid", outlineColor: "studio.ring", outlineOffset: "2px", borderRadius: "8px" }}
       onPointerEnter={play}
       onPointerLeave={stop}
       onFocus={play}
       onBlur={stop}
       onClick={() => onPick(choice)}
     >
-      <Box position="relative" w="full" borderRadius="8px" overflow="hidden" style={{ aspectRatio: ratio, isolation: "isolate", background: STILL_FALLBACK }}>
-        <canvas ref={canvas} style={{ ...FILL, width: "100%", height: "100%", display: "block" }} />
+      <Box position="relative" w="full" borderRadius="6px" overflow="hidden" style={{ aspectRatio: TILE_RATIO, isolation: "isolate", background: TILE_FILL }}>
+        {effect ? <canvas ref={canvas} style={{ ...FILL, width: "100%", height: "100%", display: "block" }} /> : null}
         {choice === "none" ? (
           <Flex position="absolute" inset="0" align="center" justify="center" color="whiteAlpha.800" zIndex="30" aria-hidden>
             <Ban size={22} strokeWidth={1.5} />

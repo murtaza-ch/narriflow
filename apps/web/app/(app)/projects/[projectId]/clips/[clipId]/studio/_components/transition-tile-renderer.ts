@@ -3,10 +3,11 @@ import { createTexture, createUnitQuad, deleteUnitQuad, type UnitQuad } from "./
 
 /**
  * The hover tiles' renderer (parity-plan §1.3, decisions.md D19): one offscreen WebGL2 context shared by every tile on
- * the page (browsers cap live contexts at about 16; the Transition and Animation grids hold 19 tiles). Two procedural
- * stills are uploaded once; a tile's frame is the Studio's own effect pass (`footage-effect-pass.ts`) on one of them,
- * drawn in the shared canvas and copied into the tile's 2D canvas. Without WebGL2 (a test DOM, a blocked GPU) drawing
- * is a no-op and never throws.
+ * the page (browsers cap live contexts at about 16; the Transition and Animation grids hold 19 tiles). Two real photo
+ * stills (small WebP copies of the landing page's podcast frames, `public/studio/transition-stills/`) are loaded once
+ * and uploaded as textures; a tile's frame is the Studio's own effect pass (`footage-effect-pass.ts`) on one of them,
+ * drawn in the shared canvas and copied into the tile's 2D canvas. Until a still has loaded a draw is a no-op, so the
+ * tile keeps its neutral dark fill. Without WebGL2 (a test DOM, a blocked GPU) drawing is a no-op and never throws.
  */
 
 export type TileStill = "a" | "b";
@@ -25,79 +26,76 @@ export interface TileRenderer {
   readonly available: boolean;
   /** Draws `frame` into `target` (resizing its backing store to the frame). Returns whether it drew. */
   draw(target: HTMLCanvasElement, frame: TileFrame): boolean;
-  /** Called after a lost context is restored: every tile should draw again. */
-  onRestore(listener: () => void): () => void;
+  /** Called after a lost context is restored or a still finishes loading: every tile should draw again. */
+  onResourcesChange(listener: () => void): () => void;
   /** Gives this handle back; the last one frees the context's resources. */
   release(): void;
 }
 
-/** Each still's side, in pixels. A tile is at most about 200 device pixels wide. */
-export const TILE_STILL_SIZE = 192;
-
-type Rgb = readonly [number, number, number];
-
-const hex = (value: string): Rgb => [0, 2, 4].map((index) => Number.parseInt(value.slice(index + 1, index + 3), 16)) as unknown as Rgb;
-
-/** A still's recipe: a 160° linear gradient (CSS's direction) and a soft white ellipse. */
-const STILLS: Record<TileStill, { from: Rgb; to: Rgb; centre: readonly [number, number]; radii: readonly [number, number]; alpha: number }> = {
-  a: { from: hex("#4a5d8a"), to: hex("#1d2742"), centre: [0.5, 0.38], radii: [0.11, 0.11], alpha: 0.55 },
-  b: { from: hex("#d19a63"), to: hex("#7a3b45"), centre: [0.5, 0.62], radii: [0.16, 0.12], alpha: 0.5 },
+/**
+ * The two stills, 16:9 and 640 px wide (a tile is about 150 to 200 CSS px, so even at 3x a draw stays sharp). A is the
+ * outgoing wide two-shot, B the incoming close-up, cover-cropped slightly high so the face stays in frame. Both are
+ * derived from `public/landing/source-podcast-wide.webp` and `moment-podcast-2.webp` with `cwebp` (see the README next
+ * to them).
+ */
+export const TILE_STILL_URLS: Record<TileStill, string> = {
+  a: "/studio/transition-stills/guest-medium-a.webp",
+  b: "/studio/transition-stills/guest-close-b.webp",
 };
 
-/**
- * A still's pixels: RGBA, opaque, rows bottom to top (the GL texture's v runs up), so the texture's v = 1 is the top.
- * Pure: the stills are the same on every page and every GPU.
- */
-export function tileStillPixels(still: TileStill, size = TILE_STILL_SIZE): Uint8Array {
-  const recipe = STILLS[still];
-  const pixels = new Uint8Array(size * size * 4);
-  // CSS `linear-gradient(160deg, …)`: the gradient runs along (sin 160°, -cos 160°) in y-down coordinates.
-  const angle = (160 * Math.PI) / 180;
-  const dx = Math.sin(angle);
-  const dy = -Math.cos(angle);
-  const length = Math.abs(dx) + Math.abs(dy);
-  const feather = 1.5 / size;
-  for (let row = 0; row < size; row += 1) {
-    const y = (size - 1 - row + 0.5) / size;
-    for (let column = 0; column < size; column += 1) {
-      const x = (column + 0.5) / size;
-      const t = Math.min(1, Math.max(0, ((x - 0.5) * dx + (y - 0.5) * dy) / length + 0.5));
-      const distance = Math.hypot((x - recipe.centre[0]) / recipe.radii[0], (y - recipe.centre[1]) / recipe.radii[1]);
-      const inside = Math.min(1, Math.max(0, (1 - distance) / (feather / Math.min(...recipe.radii)) + 0.5));
-      const glow = recipe.alpha * inside;
-      const offset = (row * size + column) * 4;
-      for (let channel = 0; channel < 3; channel += 1) {
-        const base = recipe.from[channel]! + (recipe.to[channel]! - recipe.from[channel]!) * t;
-        pixels[offset + channel] = Math.round(base + (255 - base) * glow);
-      }
-      pixels[offset + 3] = 255;
-    }
-  }
-  return pixels;
-}
+/** The stills are both this shape: the cover step needs it to fit them to a tile. */
+export const TILE_STILL_ASPECT = 16 / 9;
 
-/** The cover-fit of a square still on a `width` × `height` tile: a centred scale, as the effect pass's geometry. */
-export function tileCoverStep(width: number, height: number): Extract<EffectStep, { kind: "geometry" }> {
-  const aspect = width / height;
-  return { kind: "geometry", scale: aspect >= 1 ? [1, aspect] : [1 / aspect, 1], offset: [0, 0], outside: "clip", radial: 0 };
+/** The cover-fit of a still of `stillAspect` on a `width` × `height` tile: a centred scale, as the effect pass's geometry. */
+export function tileCoverStep(width: number, height: number, stillAspect: number): Extract<EffectStep, { kind: "geometry" }> {
+  const relative = width / height / stillAspect;
+  return { kind: "geometry", scale: relative >= 1 ? [1, relative] : [1 / relative, 1], offset: [0, 0], outside: "clip", radial: 0 };
 }
 
 /** The passes of one tile frame: the still cover-fit to the tile, then the effect (or a plain copy at rest). */
-export function tileFrameSteps(frame: Pick<TileFrame, "effects" | "width" | "height">): EffectStep[] {
+export function tileFrameSteps(frame: Pick<TileFrame, "effects" | "width" | "height">, stillAspect = TILE_STILL_ASPECT): EffectStep[] {
   const effect = effectPassSteps(frame.effects, frame) ?? [{ kind: "finish", reveal: 1, light: null, covers: [] }];
-  return [tileCoverStep(frame.width, frame.height), ...effect];
+  return [tileCoverStep(frame.width, frame.height, stillAspect), ...effect];
+}
+
+interface StillTexture {
+  readonly texture: WebGLTexture;
+  readonly width: number;
+  readonly height: number;
 }
 
 interface Resources {
   readonly quad: UnitQuad;
-  readonly stills: Record<TileStill, WebGLTexture>;
+  /** A still's texture once its image has loaded and uploaded; null before. */
+  readonly stills: Record<TileStill, StillTexture | null>;
   readonly effect: EffectPass;
+}
+
+type LoadedImages = Record<TileStill, HTMLImageElement | null>;
+
+/** Uploads a decoded image as the still's texture, replacing any earlier one. Rows flip so the texture's v = 1 is the top. */
+function uploadStill(gl: WebGL2RenderingContext, resources: Resources, still: TileStill, image: HTMLImageElement): void {
+  const texture = createTexture(gl);
+  try {
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+  } catch (error) {
+    gl.deleteTexture(texture);
+    throw error;
+  }
+  const previous = resources.stills[still];
+  if (previous) gl.deleteTexture(previous.texture);
+  resources.stills[still] = { texture, width: image.naturalWidth, height: image.naturalHeight };
 }
 
 interface Shared {
   readonly canvas: HTMLCanvasElement;
   readonly gl: WebGL2RenderingContext;
   resources: Resources | null;
+  /** The stills' decoded images, kept so a restored context can upload them again. */
+  readonly images: LoadedImages;
+  disposed: boolean;
   handles: number;
   readonly listeners: Set<() => void>;
   readonly onLost: (event: Event) => void;
@@ -108,23 +106,21 @@ let shared: Shared | null = null;
 /** A context was created but its programs failed: never try again on this page (each try would cost a context). */
 let initFailed = false;
 
-function createResources(gl: WebGL2RenderingContext): Resources {
+function createResources(gl: WebGL2RenderingContext, images: LoadedImages): Resources {
   let quad: UnitQuad | null = null;
-  const textures: WebGLTexture[] = [];
+  let resources: Resources | null = null;
   try {
     quad = createUnitQuad(gl);
-    for (const still of ["a", "b"] as const) {
-      const texture = createTexture(gl);
-      textures.push(texture);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, TILE_STILL_SIZE, TILE_STILL_SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, tileStillPixels(still));
-    }
     const effect = createEffectPass(gl, quad.vao);
-    return { quad, stills: { a: textures[0]!, b: textures[1]! }, effect };
+    resources = { quad, stills: { a: null, b: null }, effect };
+    for (const still of ["a", "b"] as const) {
+      const image = images[still];
+      if (image) uploadStill(gl, resources, still, image);
+    }
+    return resources;
   } catch (error) {
-    if (quad) deleteUnitQuad(gl, quad);
-    for (const texture of textures) gl.deleteTexture(texture);
+    if (resources) deleteResources(gl, resources);
+    else if (quad) deleteUnitQuad(gl, quad);
     throw error;
   }
 }
@@ -132,8 +128,33 @@ function createResources(gl: WebGL2RenderingContext): Resources {
 function deleteResources(gl: WebGL2RenderingContext, resources: Resources): void {
   resources.effect.dispose();
   deleteUnitQuad(gl, resources.quad);
-  gl.deleteTexture(resources.stills.a);
-  gl.deleteTexture(resources.stills.b);
+  for (const still of Object.values(resources.stills)) if (still) gl.deleteTexture(still.texture);
+}
+
+/** Starts both stills loading. Same-origin files, but `crossOrigin` keeps a CDN-hosted copy usable as a texture. */
+function loadStills(state: Shared): void {
+  if (typeof Image === "undefined") return;
+  for (const still of ["a", "b"] as const) {
+    const image = new Image();
+    image.crossOrigin = "anonymous";
+    image.onload = () => {
+      if (state.disposed) return;
+      state.images[still] = image;
+      const resources = state.resources;
+      if (!resources || state.gl.isContextLost()) return;
+      try {
+        uploadStill(state.gl, resources, still, image);
+      } catch (error) {
+        console.warn(JSON.stringify({ level: "warn", message: "transition_tile_still_upload_failed", still, error: String(error) }));
+        return;
+      }
+      for (const listener of [...state.listeners]) listener();
+    };
+    image.onerror = () => {
+      console.warn(JSON.stringify({ level: "warn", message: "transition_tile_still_load_failed", still }));
+    };
+    image.src = TILE_STILL_URLS[still];
+  }
 }
 
 function loseContext(gl: WebGL2RenderingContext): void {
@@ -160,9 +181,10 @@ function createShared(): Shared | null {
   }
   if (!gl) return null;
   const context = gl;
+  const images: LoadedImages = { a: null, b: null };
   let resources: Resources;
   try {
-    resources = createResources(context);
+    resources = createResources(context, images);
   } catch (error) {
     initFailed = true;
     loseContext(context);
@@ -173,6 +195,8 @@ function createShared(): Shared | null {
     canvas,
     gl: context,
     resources,
+    images,
+    disposed: false,
     handles: 0,
     listeners: new Set(),
     onLost: (event) => {
@@ -181,7 +205,7 @@ function createShared(): Shared | null {
     },
     onRestored: () => {
       try {
-        state.resources = createResources(context);
+        state.resources = createResources(context, state.images);
       } catch {
         return;
       }
@@ -190,10 +214,12 @@ function createShared(): Shared | null {
   };
   canvas.addEventListener("webglcontextlost", state.onLost);
   canvas.addEventListener("webglcontextrestored", state.onRestored);
+  loadStills(state);
   return state;
 }
 
 function freeShared(state: Shared): void {
+  state.disposed = true;
   state.canvas.removeEventListener("webglcontextlost", state.onLost);
   state.canvas.removeEventListener("webglcontextrestored", state.onRestored);
   if (state.resources && !state.gl.isContextLost()) deleteResources(state.gl, state.resources);
@@ -201,13 +227,15 @@ function freeShared(state: Shared): void {
   state.canvas.width = 0;
   state.canvas.height = 0;
   state.resources = null;
+  state.images.a = null;
+  state.images.b = null;
   state.listeners.clear();
 }
 
 const NOOP_RENDERER: TileRenderer = {
   available: false,
   draw: () => false,
-  onRestore: () => () => undefined,
+  onResourcesChange: () => () => undefined,
   release: () => undefined,
 };
 
@@ -216,7 +244,9 @@ function drawFrame(state: Shared, target: HTMLCanvasElement, frame: TileFrame): 
   const resources = state.resources;
   const width = Math.round(frame.width);
   const height = Math.round(frame.height);
-  if (!resources || gl.isContextLost() || !(width > 0 && height > 0)) return false;
+  const still = resources?.stills[frame.still];
+  // A still that has not loaded draws nothing: the tile keeps its dark fill rather than a blank or half-drawn canvas.
+  if (!resources || !still || gl.isContextLost() || !(width > 0 && height > 0)) return false;
   let context: CanvasRenderingContext2D | null = null;
   try {
     context = target.getContext("2d");
@@ -230,8 +260,8 @@ function drawFrame(state: Shared, target: HTMLCanvasElement, frame: TileFrame): 
     canvas.height = Math.max(canvas.height, height);
   }
   resources.effect.run(
-    { texture: resources.stills[frame.still], width: TILE_STILL_SIZE, height: TILE_STILL_SIZE },
-    tileFrameSteps({ effects: frame.effects, width, height }),
+    { texture: still.texture, width: still.width, height: still.height },
+    tileFrameSteps({ effects: frame.effects, width, height }, still.width / still.height),
     { framebuffer: null, width, height },
   );
   if (target.width !== width) target.width = width;
@@ -252,7 +282,7 @@ export function acquireTileRenderer(): TileRenderer {
   return {
     available: true,
     draw: (target, frame) => (released ? false : drawFrame(state, target, frame)),
-    onRestore(listener) {
+    onResourcesChange(listener) {
       own.add(listener);
       state.listeners.add(listener);
       return () => {

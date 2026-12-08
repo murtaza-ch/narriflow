@@ -151,7 +151,7 @@ describe("every effect matches the shared evaluator at p = 0, 0.25, 0.5, 0.75 an
   });
 });
 
-describe("slides move the picture the way they are named", () => {
+describe("slides move the picture the way OpusClip moves it", () => {
   const offsetAt = (type: TransitionType, t: number) => {
     const sample = pictureEffectsStateAt(TRANSITION_AT(type), t).transitionSample!;
     return [sample.offsetX, sample.offsetY] as const;
@@ -161,10 +161,10 @@ describe("slides move the picture the way they are named", () => {
     expect(offsetAt("slide-left", 10.25)[0]).toBeLessThan(0);
     expect(offsetAt("slide-left", 10.75)[0]).toBeGreaterThan(0);
     expect(offsetAt("slide-right", 10.25)[0]).toBeGreaterThan(0);
-    // Offsets are y down: up is negative.
-    expect(offsetAt("slide-up", 10.25)[1]).toBeLessThan(0);
-    expect(offsetAt("slide-up", 10.75)[1]).toBeGreaterThan(0);
-    expect(offsetAt("slide-down", 10.25)[1]).toBeGreaterThan(0);
+    // Offsets are y down. OpusClip's Slide up leaves downward and Slide down upward.
+    expect(offsetAt("slide-up", 10.25)[1]).toBeGreaterThan(0);
+    expect(offsetAt("slide-up", 10.75)[1]).toBeLessThan(0);
+    expect(offsetAt("slide-down", 10.25)[1]).toBeLessThan(0);
     expect(offsetAt("slide-left", 10.25)[1]).toBe(0);
     expect(pictureEffectsStateAt(TRANSITION_AT("slide-left"), 10.25).transitionSample!.outside).toBe("mirror");
   });

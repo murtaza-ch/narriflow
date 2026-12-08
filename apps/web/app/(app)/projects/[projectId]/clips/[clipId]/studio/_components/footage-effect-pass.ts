@@ -114,7 +114,7 @@ export function effectPassSteps(effects: FootageEffects | null, size: { readonly
   let reveal = 1;
   let light: Extract<EffectStep, { kind: "finish" }>["light"] = null;
   if (transition) {
-    const { width, height } = size;
+    const { width } = size;
     // 2. Stretch's horizontal smear, before the geometry widens it.
     if (transition.preBlurX * width >= MIN_SIGMA_PX) steps.push({ kind: "blur", sigmaPx: [transition.preBlurX * width, 0] });
     // 3. Geometry with the radial taps.
@@ -122,10 +122,10 @@ export function effectPassSteps(effects: FootageEffects | null, size: { readonly
     if (moves(scaleX, scaleY, offsetX, offsetY, radial)) {
       steps.push({ kind: "geometry", scale: [scaleX, scaleY], offset: [offsetX, -offsetY], outside: transition.outside, radial: Math.max(0, radial) });
     }
-    // 4. Blur after geometry: `blur` is sigma / width on both axes (isotropic in pixels), `blurX` sigma / width,
-    // `blurY` sigma / height. Successive Gaussians add in quadrature.
+    // 4. Blur after geometry: `blur` (isotropic), `blurX` and `blurY` are all sigma / width. Successive Gaussians add in
+    // quadrature.
     const sigmaX = Math.hypot(transition.blur * width, transition.blurX * width);
-    const sigmaY = Math.hypot(transition.blur * width, transition.blurY * height);
+    const sigmaY = Math.hypot(transition.blur * width, transition.blurY * width);
     if (sigmaX >= MIN_SIGMA_PX || sigmaY >= MIN_SIGMA_PX) {
       steps.push({ kind: "blur", sigmaPx: [sigmaX >= MIN_SIGMA_PX ? sigmaX : 0, sigmaY >= MIN_SIGMA_PX ? sigmaY : 0] });
     }

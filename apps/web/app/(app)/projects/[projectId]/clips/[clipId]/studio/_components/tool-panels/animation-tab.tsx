@@ -21,8 +21,6 @@ import { PanelSwitch } from "./caption-controls";
 import { PANEL_PX, SectionLabel } from "./panel-ui";
 import { TransitionTile } from "./transition-tile";
 
-/** Animations are quiet wide tiles, as OpusClip's: two to a row. */
-const TILE_RATIO = "4 / 3";
 
 /**
  * The Transitions tool's Animation tab (decisions.md D6 to D8): Auto zoom (a switch and its two styles) and the six custom
@@ -146,7 +144,7 @@ export function AnimationTab() {
         </Flex>
         <SimpleGrid columns={2} gap="2" mt="2.5" role="group" aria-label="Auto zoom style">
           {AUTO_ZOOM_STYLES.map((style) => (
-            <TransitionTile key={style} choice={style} selected={autoZoom.style === style} lockTier={null} ratio={TILE_RATIO} onPick={pickStyle} />
+            <TransitionTile key={style} choice={style} selected={autoZoom.style === style} lockTier={null} onPick={pickStyle} />
           ))}
         </SimpleGrid>
       </Box>
@@ -155,7 +153,7 @@ export function AnimationTab() {
         <SectionLabel>Custom animations</SectionLabel>
         <SimpleGrid columns={2} gap="2" role="group" aria-label="Custom animations">
           {CUSTOM_ANIMATION_ORDER.map((type) => (
-            <TransitionTile key={type} choice={type} lockTier={lockTier} ratio={TILE_RATIO} onPick={insert} />
+            <TransitionTile key={type} choice={type} lockTier={lockTier} onPick={insert} />
           ))}
         </SimpleGrid>
       </Box>
