@@ -910,6 +910,7 @@ export function EditClipLengthDialog(props: {
                     {/* biome-ignore lint/a11y/useMediaCaption: the transcript IS the caption surface */}
                     <video
                       ref={videoRef}
+                      crossOrigin="anonymous"
                       src={props.sourceVideoUrl}
                       preload="metadata"
                       style={{

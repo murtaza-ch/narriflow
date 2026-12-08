@@ -29,7 +29,7 @@ OpusClip puts a Transition at every cut and layout change and lets the person dr
 ## Consequences
 
 - Flip, Film burn and Glitch remain deferred. Slide uses mirrored tiling with directional Gaussian smear; Push in pairs a 2× outgoing zoom and 0.5× mirrored incoming entry with 11-tap radial blur; Stretch applies horizontal pre-blur before a 3.8×/0.86× squeeze; Wink pairs isotropic Gaussian blur with feathered reveal masks; Light applies a spatial top-right warm glow with additive highlight bloom.
-- Outside its window an effect costs the export nothing. The 512 KiB composition command budget still applies: 128 of the largest Transition (Light) plus 40 of the largest Animation (Slow push) measure 402 KB, staying comfortably under 512 KiB.
+- Outside its window an effect costs the export nothing. The 512 KiB composition command budget still applies: 128 of the largest Transition (Light) plus 40 of the largest Animation (Slow push) measure 402 KB, staying comfortably under 512 KiB; an extreme schema-valid document that also stacks maximum Layout Scenes, Motion Graphics and overlays can still fail up front with `composition_command_budget_exceeded`.
 - Every Studio `<video>` and background image sharing a signed playback URL sets `crossOrigin="anonymous"` before its first `src` so Chrome never caches a non-CORS response before WebGL uploads it.
 - The preview suppresses tile-crop interaction while a pose is not at rest.
 - Any new effect is one entry in `picture-effects.ts`; both renderers pick it up.

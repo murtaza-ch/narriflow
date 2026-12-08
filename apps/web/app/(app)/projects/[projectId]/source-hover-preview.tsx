@@ -39,6 +39,7 @@ export function SourceHoverPreview({
       >
         <video
           ref={videoRef}
+          crossOrigin="anonymous"
           src={`${src}#t=0.5`}
           muted
           loop

@@ -366,23 +366,16 @@ export function createEffectPass(gl: WebGL2RenderingContext, quad: WebGLVertexAr
       gl.disable(gl.BLEND);
       gl.disable(gl.SCISSOR_TEST);
       let current = source;
-      steps.forEach((step, index) => {
-        const last = index === steps.length - 1;
+      for (const step of steps) {
         if (step.kind === "geometry") {
-          let next: EffectSurface;
-          if (last) {
-            bind(output.framebuffer, output.width, output.height);
-            next = current;
-          } else {
-            next = toTarget(current.texture === full0.texture ? full1 : full0, output.width, output.height);
-          }
+          const next = toTarget(current.texture === full0.texture ? full1 : full0, output.width, output.height);
           drawGeometry(current, step);
           current = next;
-          return;
+          continue;
         }
         if (step.kind === "blur") {
           const plan = separableBlurPlan(step.sigmaPx[0], step.sigmaPx[1], output);
-          if (!plan) return;
+          if (!plan) continue;
           // Copy into a blur-sized target (a shrink along a blurred axis), then blur each axis in turn.
           let from = current.texture === small0.texture ? small0 : small1;
           let to = from === small0 ? small1 : small0;
@@ -404,7 +397,7 @@ export function createEffectPass(gl: WebGL2RenderingContext, quad: WebGLVertexAr
             [from, to] = [to, from];
           }
           current = { texture: from.texture, width: plan.width, height: plan.height };
-          return;
+          continue;
         }
         bind(output.framebuffer, output.width, output.height);
         use(finish, current.texture);
@@ -420,7 +413,7 @@ export function createEffectPass(gl: WebGL2RenderingContext, quad: WebGLVertexAr
         });
         gl.uniform4fv(u.u_covers!, covers);
         drawQuad();
-      });
+      }
     },
     dispose: free,
   };

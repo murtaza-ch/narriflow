@@ -634,9 +634,9 @@ function pieceGroup(chain: Chain, items: readonly PreparedWindow[], canvas: Canv
 			return local;
 		});
 		const joined = label("o");
-		// The pieces are contiguous frames of an `fps=F` stream, so concat's timestamps are already on the grid;
-		// `fps=F` puts them back on the stage clock's own timebase (concat's is not 1/F) without a float `setpts`.
-		parts.push(`${outputs.join("")}concat=n=${pieces.length}:v=1:a=0,fps=${clock.text()}${joined}`);
+		// A one-frame piece gets zero duration from `concat`, so the next piece would share its PTS and `fps=F` would
+		// drop a frame; restamping on the exact `1/F` timebase before `fps=F` keeps every frame on its integer grid.
+		parts.push(`${outputs.join("")}concat=n=${pieces.length}:v=1:a=0,settb=${clock.den}/${clock.num},setpts=N,fps=${clock.text()}${joined}`);
 		return { parts, output: joined };
 	});
 }

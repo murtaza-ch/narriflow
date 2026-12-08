@@ -131,7 +131,7 @@ describe("filter shapes", () => {
     expect(part).toContain("sendcmd=c='0-0.6 [expr] gblur@composition_picture_0_piece1 sigma max(0.01\\\\,270*");
     expect(part).toContain("gblur@composition_picture_0_piece1=sigma=0.01:sigmaV=0:steps=3");
     expect(part).toContain("format=yuv420p,setsar=1[composition_picture_0_1_p1]");
-    expect(part).toContain("concat=n=3:v=1:a=0,fps=30[");
+    expect(part).toContain("concat=n=3:v=1:a=0,settb=1/30,setpts=N,fps=30[");
     expect(part).not.toContain("enable=");
   });
 
@@ -271,6 +271,7 @@ describe("stage clock and windows", () => {
     const push = graphOf([{ effect: "push-in", startSec: 1.001, endSec: 1.601 }], NTSC);
     expect(push).toContain("fps=330000/1001");
     expect(push).toContain("round(t*330000/1001)");
+    expect(push).toContain("concat=n=4:v=1:a=0,settb=1001/30000,setpts=N,fps=30000/1001[");
   });
 
   test("a plan with picture layers needs the frame rate", () => {
@@ -578,6 +579,29 @@ describe.skipIf(!hasFfmpeg)("real FFmpeg: every effect keeps the frame count, th
     );
     expect(ntscPlain).toHaveLength(90);
     expect(timestamps(lines)).toEqual(timestamps(ntscPlain));
+  });
+
+  test.each([
+    ["24", { numerator: 24, denominator: 1 } as FrameRate],
+    ["24000/1001", { numerator: 24000, denominator: 1001 } as FrameRate],
+  ] as const)("%s fps: one-frame concat pieces (0.2 s Push in and 1-frame head piece) drop zero frames and keep every outside frame identical", (rate, fps) => {
+    const baseline = frameCrcs(`[0:v]fps=${rate}[outv]`, testsrc(3, rate));
+    expect(baseline).toHaveLength(72);
+    // 0.2 s Push in at 1.027 s produces a 1-frame incoming piece; a 0.04..0.6 s Slide leaves a 1-frame head piece.
+    for (const window of [
+      { effect: "push-in" as const, startSec: 1.027, endSec: 1.227 },
+      { effect: "slide-left" as const, startSec: 0.04, endSec: 0.6 },
+    ]) {
+      const lines = frameCrcs(compile(planOf([window]), fps).join(";"), testsrc(3, rate));
+      expect(lines).toHaveLength(baseline.length);
+      expect(timestamps(lines)).toEqual(timestamps(baseline));
+      const timing = pictureEffectWindowTiming(windowOf(window), fps, 3)!;
+      for (let k = 0; k < baseline.length; k++) {
+        if (k < timing.firstFrame || k >= timing.endFrame) {
+          expect(lines[k]).toBe(baseline[k]!);
+        }
+      }
+    }
   });
 });
 
