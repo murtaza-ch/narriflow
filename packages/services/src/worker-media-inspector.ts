@@ -867,7 +867,12 @@ function esdsValid(buf: Uint8Array, box: BoxRange): boolean {
   const objectType = buf[config.body]!;
   if (objectType !== 0x40 && (objectType < 0x66 || objectType > 0x68)) return false;
   const specific = readDescriptor(buf, config.body + 13, config.end);
-  return Boolean(specific && specific.tag === 0x05 && specific.end > specific.body);
+  if (!specific || specific.tag !== 0x05 || specific.end - specific.body < 2) return false;
+  // AudioSpecificConfig: a 5-bit audio object type (0 is none) and a 4-bit sampling frequency index (13 and 14 are
+  // reserved; 15 means an explicit rate follows).
+  const objectTypeBits = buf[specific.body]! >> 3;
+  const frequencyIndex = ((buf[specific.body]! & 0x07) << 1) | (buf[specific.body + 1]! >> 7);
+  return objectTypeBits !== 0 && frequencyIndex !== 13 && frequencyIndex !== 14;
 }
 
 /** An `alac` cookie (Apple's ALACSpecificConfig): a frame length, a bit depth of 16, 20, 24 or 32, 1-8 channels and

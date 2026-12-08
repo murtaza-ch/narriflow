@@ -320,16 +320,18 @@ export class AssetUploadService {
         uploadId: found.id, input, etag: object.etag, poster: options?.poster ?? null, attemptId,
         writeDeadline: started + FAST_PATH_WRITE_WINDOW_MS,
       });
-      // Every write has settled by now. An attempt that ran past its publish window can no longer be adopted, and its
-      // first cleanup may already have run before a slow write landed, so its outputs get a fresh obligation, due now.
-      // (The cleaner keeps whatever a library row names, so this never removes an adopted file.)
-      if (Date.now() - started > FAST_PATH_PUBLISH_WINDOW_MS) {
+      // Every write has settled by now. An attempt that ran past its publish window on the Worker clock is not
+      // published, whatever the database clock says: its outputs get a fresh cleanup obligation, due now (its first
+      // one may have run before a slow write landed), and the media worker checks the upload. Deciding "late" once,
+      // here, keeps that due-now cleanup from ever meeting a publication.
+      const lateOnWorker = Date.now() - started > FAST_PATH_PUBLISH_WINDOW_MS;
+      if (lateOnWorker) {
         await this.store.transaction(scope, async (tx) => {
           const clock = await tx.clock();
           for (const key of planned) await tx.admitInputCleanup(key, clock);
         });
       }
-      if (outcome.mode !== "fallback") {
+      if (outcome.mode !== "fallback" && !lateOnWorker) {
         type DirectAdmitted = { boundJobId: string } | { late: true } | { job: NativeValidationJobView; unadoptedKeys: string[] };
         const direct = await this.store.transaction<DirectAdmitted>(scope, async (tx) => {
           await tx.lockStorage();

@@ -448,5 +448,10 @@ describe("worker-media-inspector", () => {
     const hollow = aac.slice();
     hollow.fill(0, esds + 13, esds + new DataView(aac.buffer, aac.byteOffset).getUint32(esds, false));
     await expect(inspectMp4Audio(memoryByteSource(hollow))).rejects.toMatchObject({ code: "audio_asset_probe_failed" });
+    // A DecoderSpecificInfo whose AudioSpecificConfig is zeroed names audio object type 0, which no decoder has.
+    const asc = aac.indexOf(0x05, esds + 12 + 20);
+    const noObjectType = aac.slice();
+    noObjectType.fill(0, asc + 2, asc + 2 + aac[asc + 1]!);
+    await expect(inspectMp4Audio(memoryByteSource(noObjectType))).rejects.toMatchObject({ code: "audio_asset_probe_failed" });
   });
 });
