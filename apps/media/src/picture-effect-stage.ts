@@ -21,7 +21,7 @@ import {
 import type { FrameRate } from "@narriflow/validators";
 
 /**
- * The picture-effects stage (decisions D2-D4, D10, D17, D20; recipes in `.scratch/opus-transitions/parity-plan.md` §4).
+ * The picture-effects stage (ADR 0032; decisions D2-D4, D10, D17, D20 in `.scratch/opus-transitions/decisions.md`).
  *
  * Every value is printed from the effect module's tracks with `printTrack`, the same tracks the Studio preview
  * evaluates; this file only decides which filter carries which track. Nothing here runs outside a window. A layer's

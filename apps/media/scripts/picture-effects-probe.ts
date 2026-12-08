@@ -11,7 +11,7 @@
  *   matrix  per effect: wall time for none / whole / enable / segment (1 and 8 windows)
  *   exact   frame-exactness: crc equality enable vs segment, frame count, A/V duration
  *
- * Findings and recipes: .scratch/opus-transitions/ffmpeg-probe.md
+ * Findings and recipes: docs/adr/0032-picture-effects.md
  * Every wall time is the minimum of RUNS runs, decoding the clip to `-f null`
  * (no encode, so the filter cost is not hidden behind x264).
  */

@@ -6,8 +6,8 @@ import type { AnimationType, TransitionType } from "@narriflow/validators";
  *
  * An effect is a set of keyframe tracks over window progress `p` (0..1), one per property of a fixed pass order
  * (`PICTURE_EFFECT_PASSES`). A track maps one-to-one onto an OpusClip template property; the constants were read
- * from OpusClip's templates and its editor engine (`.scratch/opus-transitions/parity-plan.md` §2,
- * `p0-spike-report.md` §5, decisions D17 and D21).
+ * from OpusClip's templates and its editor engine (`.scratch/opus-transitions/sol-effect-parity-audit.md`,
+ * `p0-spike-report.md` §5, decisions D17, D21 and D22; ADR 0032).
  *
  * A Transition runs on a window centred on the cut: `p = cutAt` (0.5) is the cut. For `p < cutAt` the outgoing
  * picture is on screen, for `p >= cutAt` the incoming one. A side-local key `q` sits at `p = q / 2` (outgoing) or
@@ -217,8 +217,8 @@ export const PICTURE_EFFECT_CONSTANTS = {
   coverColor: "#000000",
   /**
    * Gaussian sigma / width for Slide left/right (blurX) and Slide up/down (blurY), by p. Fitted to OpusClip's rendered
-   * Slide previews (`.scratch/opus-transitions/slide-shift/report.md`): .072 of the width horizontally and .124 of the
-   * width vertically at the peak, which keeps the template's 110 : 190 control ratio; the shoulders keep 28/110 and 48/190.
+   * Slide previews (its published hover videos, frame by frame): .072 of the width horizontally and .124 of the width
+   * vertically at the peak, which keeps the template's 110 : 190 control ratio; the shoulders keep 28/110 and 48/190.
    */
   slideBlurX: [0, 0.01833, 0.072, 0.072, 0.01833, 0] as readonly number[],
   slideBlurY: [0, 0.03143, 0.1244, 0.1244, 0.03143, 0] as readonly number[],
