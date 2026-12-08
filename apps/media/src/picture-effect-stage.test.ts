@@ -201,7 +201,10 @@ describe("filter shapes", () => {
     const names = [...part.matchAll(/gblur@([A-Za-z0-9_]+)=sigma=0\.01:steps=3:enable='/g)].map((match) => match[1]!);
     expect(names).toHaveLength(2);
     expect(new Set(names).size).toBe(2);
-    for (const name of names) expect(part).toContain(`[expr] gblur@${name} sigma max(0.01\\\\,270*`);
+    for (const name of names) {
+      expect(part).toContain(`[expr] gblur@${name} sigma max(0.01\\\\,270*`);
+      expect(part).toContain(`[expr] gblur@${name} sigmaV max(0.01\\\\,270*`);
+    }
     // The ramp reads sendcmd's frame time T.
     expect(part).toContain("sendcmd=c='0.983333-1.583333 [expr] gblur@");
     expect(part).toContain("max(0\\\\,min(1\\\\,(T-1)/0.6))");
@@ -580,8 +583,8 @@ describe.skipIf(!hasFfmpeg)("real FFmpeg: every effect keeps the frame count, th
 
 describe.skipIf(!hasFfmpeg)("real FFmpeg: rest poses", () => {
   const baseline = render(null);
-  // Light converts its piece to RGB and back (chroma resampled on testsrc2's saturated edges); Wink's control rests at 1.
-  const REST_TOLERANCE: Partial<Record<string, number>> = { light: 24, wink: 8 };
+  // Light converts its piece to RGB and back (chroma resampled on testsrc2's saturated edges); Wink's control rests at 1 on both axes.
+  const REST_TOLERANCE: Partial<Record<string, number>> = { light: 24, wink: 14 };
 
   test.each(ALL_EFFECTS.map((effect) => [effect] as const))("%s: the first frame (p = 0) and a clip-end last frame (p = 1) are at rest when the model says so", (effect) => {
     const first = render(compile(planOf([{ effect, startSec: 1, endSec: 1.6 }])))[30]!;
@@ -823,10 +826,25 @@ describe.skipIf(!hasFfmpeg)("real FFmpeg: the parity fixture", () => {
     // The slit is centred.
     expect(rowMean(cut, 240)).toBeGreaterThan(rowMean(cut, 200) + 10);
     expect(Math.abs(rowMean(cut, 225) - rowMean(cut, 254))).toBeLessThan(6);
-    // Sigma 45/1440 of the width (8.4 px) averages the 2-pixel checker away.
-    const checkerContrast = (frame: Buffer) => Math.abs(at(frame, 134, 240) - at(frame, 136, 240)) + Math.abs(at(frame, 135, 240) - at(frame, 137, 240));
-    expect(checkerContrast(baseline[30]!)).toBeGreaterThan(200);
-    expect(checkerContrast(cut)).toBeLessThan(10);
+    // Sigma 45/1440 of the width (8.4 px) averages the 2-pixel checker away on BOTH axes (horizontal and vertical).
+    const checkerContrastX = (frame: Buffer) => Math.abs(at(frame, 134, 240) - at(frame, 136, 240)) + Math.abs(at(frame, 135, 240) - at(frame, 137, 240));
+    const checkerContrastY = (frame: Buffer) => Math.abs(at(frame, 134, 238) - at(frame, 134, 240)) + Math.abs(at(frame, 135, 239) - at(frame, 135, 241));
+    expect(checkerContrastX(baseline[30]!)).toBeGreaterThan(200);
+    expect(checkerContrastY(baseline[30]!)).toBeGreaterThan(200);
+    expect(checkerContrastX(cut)).toBeLessThan(10);
+    expect(checkerContrastY(cut)).toBeLessThan(10);
+  });
+
+  test("blur: softens both horizontal and vertical bars isotropically at the cut", () => {
+    const frames = renderEffect("blur");
+    const cut = frames[30]!;
+    const s = modelAt("blur", 30);
+    const sigma = s.blur * CANVAS.width;
+    const horizBar = lineProfile(cut, "y", 150, 230, Math.round(BAR_Y - 28), Math.round(BAR_Y + 28));
+    const vertBar = lineProfile(cut, "x", 300, 440, Math.round(BAR_X - 28), Math.round(BAR_X + 28));
+    expect(sigmaOf(horizBar.std)).toBeGreaterThan(sigma * 0.55);
+    expect(sigmaOf(vertBar.std)).toBeGreaterThan(sigma * 0.55);
+    expect(Math.abs(horizBar.std / vertBar.std - 1)).toBeLessThan(0.1);
   });
 
   test("light: a warm field from the top-right, mixed then added, blooming a zero channel almost to white", () => {

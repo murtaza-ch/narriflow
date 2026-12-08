@@ -58,6 +58,8 @@ interface Deck {
   primed: boolean;
   /** Monotonic decoded-frame identity for this deck (incremented on load, metadata, data, seek, rVFC). */
   frameSerial: number;
+  /** True once a standby seek that landed on a removed-range frame was nudged forward to the first kept frame. */
+  nudgedPastRemoved: boolean;
 }
 
 function bindingsEqual(
@@ -72,7 +74,17 @@ function bindingsEqual(
 }
 
 function emptyDeck(): Deck {
-  return { element: null, unbind: null, metadata: false, parkedAt: null, seeked: false, failed: false, primed: false, frameSerial: 0 };
+  return {
+    element: null,
+    unbind: null,
+    metadata: false,
+    parkedAt: null,
+    seeked: false,
+    failed: false,
+    primed: false,
+    frameSerial: 0,
+    nudgedPastRemoved: false,
+  };
 }
 
 function disposeElement(element: HTMLVideoElement | null): void {
@@ -257,7 +269,11 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
 
   activeVideoFrameKey(): number | undefined {
     const deck = this.active();
-    return deck.element ? deck.frameSerial : undefined;
+    if (!deck.element) return undefined;
+    // Before the active deck delivers its first rVFC after a load, seek or hand-off while playing, fall back to
+    // `video.currentTime` so the WebGL canvas uploads every advancing decoded frame instead of holding the parked frame.
+    if (this.presentedMediaTime === null && !deck.element.paused) return undefined;
+    return deck.frameSerial;
   }
 
   private bumpFrameSerial(deck: Deck): void {
@@ -277,15 +293,13 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
     if (bindingsEqual(event.binding, this.binding)) this.listener?.(event);
   }
 
-  /** Marks which deck is on screen. Neither is laid out (the footage canvas draws the active one's frame); the standby is
-   * also hidden, so nothing else presents it. */
+  /** Marks which deck is active without hiding the standby (hiding throttles Chromium's video compositor on swap). */
   private showRoles(): void {
     this.decks.forEach((deck, index) => {
       const element = deck.element;
       if (!element) return;
       const active = index === this.activeIndex;
       element.setAttribute(STUDIO_DECK_ATTRIBUTE, active ? "active" : "standby");
-      if (element.style) element.style.visibility = active ? "visible" : "hidden";
     });
   }
 
@@ -335,6 +349,7 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
     if (!target) {
       deck.parkedAt = null;
       deck.seeked = false;
+      deck.nudgedPastRemoved = false;
       return;
     }
     // Without metadata the deck cannot seek yet; its `loadedmetadata` parks it on the target armed by then.
@@ -342,6 +357,7 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
     if (deck.parkedAt === target.resumeAtMediaTimeSec) return;
     deck.parkedAt = target.resumeAtMediaTimeSec;
     deck.seeked = false;
+    deck.nudgedPastRemoved = false;
     if (!element.paused) element.pause();
     element.currentTime = target.resumeAtMediaTimeSec;
   }
@@ -423,8 +439,10 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
     this.lastDisplayMediaTime = target.resumeAtMediaTimeSec;
     outgoing.parkedAt = null;
     outgoing.seeked = false;
+    outgoing.nudgedPastRemoved = false;
     incoming.parkedAt = null;
     incoming.seeked = false;
+    incoming.nudgedPastRemoved = false;
     this.showRoles();
     const element = incoming.element;
     if (element) {
@@ -489,6 +507,7 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
     deck.parkedAt = null;
     deck.seeked = false;
     deck.failed = false;
+    deck.nudgedPastRemoved = false;
     this.bumpFrameSerial(deck);
     if (!element) return;
     const binding = command.binding;
@@ -573,6 +592,12 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
           if (interval !== null) this.frameDurationSec = interval;
           this.presentedMediaTime = metadata.mediaTime;
           this.emit({ type: "time", binding, mediaTimeSec: metadata.mediaTime });
+        } else if (deck.parkedAt !== null && !deck.nudgedPastRemoved && metadata.mediaTime < deck.parkedAt - 0.001) {
+          // Seeking to a cut between frames can land on the preceding removed-range frame: step forward one frame
+          // so the parked standby holds the first kept frame before hand-off.
+          deck.nudgedPastRemoved = true;
+          deck.seeked = false;
+          element.currentTime = Math.max(deck.parkedAt + 0.001, metadata.mediaTime + this.frameDurationSec + 0.002);
         }
         frameCallbackId = element.requestVideoFrameCallback!(onFrame);
       };

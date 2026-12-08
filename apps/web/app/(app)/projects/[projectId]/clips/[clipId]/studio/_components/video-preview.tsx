@@ -291,15 +291,17 @@ function AtPlayhead({ clock, children }: { clock: PlaybackClock; children: (time
   return <>{children(timeSec)}</>;
 }
 
-/** The two decks are not laid out: the footage canvas draws the active one's frame. Never `display: none`, which stops
- * a browser decoding the element. */
+/** The two decks sit behind the opaque footage canvas (`zIndex: 0`, tiny non-zero opacity) so the user never sees
+ * them while Chromium keeps both decks' video compositors awake (avoiding the ~250 ms wakeup delay of `opacity: 0` or
+ * `visibility: hidden` on hand-off). Never `display: none`, which stops decoding. */
 const DECK_STYLE: React.CSSProperties = {
   position: "absolute",
   left: 0,
   top: 0,
-  width: "1px",
-  height: "1px",
-  opacity: 0,
+  width: "2px",
+  height: "2px",
+  opacity: 0.01,
+  zIndex: 0,
   pointerEvents: "none",
 };
 

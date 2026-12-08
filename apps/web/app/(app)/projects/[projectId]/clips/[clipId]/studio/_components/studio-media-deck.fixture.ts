@@ -107,6 +107,6 @@ export class FakeVideoElement extends EventTarget {
   }
 
   get visible(): boolean {
-    return this.style.visibility !== "hidden";
+    return this.attributes.get("data-studio-deck") === "active";
   }
 }

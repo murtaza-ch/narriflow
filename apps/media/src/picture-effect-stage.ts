@@ -284,11 +284,18 @@ function gaussian(options: {
 	axis: "both" | "x" | "y";
 	enable?: string;
 }): string[] {
-	const command = options.axis === "y" ? "sigmaV" : "sigma";
+	const expr = sendcmdArgument(`max(0.01,${options.sigma})`);
+	const interval = `${num(Math.max(0, options.startSec))}-${num(options.endSec)}`;
+	// FFmpeg `gblur` copies `sigmaV = sigma` once at init when `sigmaV < 0` and never refreshes `sigmaV` on runtime
+	// `sigma` commands, so isotropic blur must command both axes explicitly.
+	const command =
+		options.axis === "both"
+			? `[expr] gblur@${options.name} sigma ${expr}, [expr] gblur@${options.name} sigmaV ${expr}`
+			: `[expr] gblur@${options.name} ${options.axis === "y" ? "sigmaV" : "sigma"} ${expr}`;
 	const initial = options.axis === "x" ? "sigma=0.01:sigmaV=0" : options.axis === "y" ? "sigma=0:sigmaV=0.01" : "sigma=0.01";
 	// sendcmd's interval cannot start before 0 (a window at the clip start has its enable bound half a frame before it).
 	return [
-		`sendcmd=c='${num(Math.max(0, options.startSec))}-${num(options.endSec)} [expr] gblur@${options.name} ${command} ${sendcmdArgument(`max(0.01,${options.sigma})`)}'`,
+		`sendcmd=c='${interval} ${command}'`,
 		`gblur@${options.name}=${initial}:steps=3${options.enable ? `:enable='${options.enable}'` : ""}`,
 	];
 }

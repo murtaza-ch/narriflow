@@ -389,4 +389,75 @@ describe("browser media adapter", () => {
     expect(b.paused).toBe(true);
     expect(events).toEqual([]);
   });
+
+  test("after hand-off while playing, activeVideoFrameKey falls back to currentTime until the first incoming rVFC arrives", async () => {
+    const adapter = createBrowserStudioMediaAdapter();
+    const withRvfc = (el: FakeVideoElement) =>
+      Object.assign(el, {
+        callbacks: [] as ((now: number, metadata: { mediaTime: number }) => void)[],
+        requestVideoFrameCallback(callback: (now: number, metadata: { mediaTime: number }) => void) {
+          this.callbacks.push(callback);
+          return this.callbacks.length;
+        },
+        cancelVideoFrameCallback() {},
+      });
+    const a = withRvfc(new FakeVideoElement());
+    const b = withRvfc(new FakeVideoElement());
+    adapter.attachDeck(0, a as unknown as HTMLVideoElement);
+    adapter.attachDeck(1, b as unknown as HTMLVideoElement);
+    load(adapter, { mediaTimeSec: 7 });
+    a.loadMetadata();
+    a.settleSeek();
+    b.loadMetadata();
+    adapter.command({ type: "arm", binding, target: { cutAtMediaTimeSec: 9, resumeAtMediaTimeSec: 10 } });
+    b.settleSeek();
+    adapter.command({ type: "play", binding });
+    await Promise.resolve();
+    a.callbacks.at(-1)?.(0, { mediaTime: 8.9 });
+    expect(adapter.activeVideoFrameKey()).toBeTypeOf("number");
+
+    // Cross the cut: before deck B delivers its first rVFC, frameKey is undefined so WebGL uploads advancing currentTime.
+    a.advance(1.99, false);
+    adapter.tick(16);
+    expect(b.visible).toBe(true);
+    expect(adapter.activeVideoFrameKey()).toBeUndefined();
+
+    // Once deck B delivers its first rVFC, frameKey returns to its monotonic serial for 60/120 Hz dedupe.
+    b.callbacks.at(-1)?.(32, { mediaTime: 10.033 });
+    expect(adapter.activeVideoFrameKey()).toBeTypeOf("number");
+  });
+
+  test("standby deck landing on a removed-range frame before resumeAt nudges forward one frame onto the first kept frame", () => {
+    const adapter = createBrowserStudioMediaAdapter();
+    const withRvfc = (el: FakeVideoElement) =>
+      Object.assign(el, {
+        callbacks: [] as ((now: number, metadata: { mediaTime: number }) => void)[],
+        requestVideoFrameCallback(callback: (now: number, metadata: { mediaTime: number }) => void) {
+          this.callbacks.push(callback);
+          return this.callbacks.length;
+        },
+        cancelVideoFrameCallback() {},
+      });
+    const a = withRvfc(new FakeVideoElement());
+    const b = withRvfc(new FakeVideoElement());
+    adapter.attachDeck(0, a as unknown as HTMLVideoElement);
+    adapter.attachDeck(1, b as unknown as HTMLVideoElement);
+    load(adapter, { mediaTimeSec: 7 });
+    a.loadMetadata();
+    b.loadMetadata();
+    adapter.command({ type: "arm", binding, target: { cutAtMediaTimeSec: 9, resumeAtMediaTimeSec: 5125.664 } });
+    expect(b.seeks).toEqual([5125.664]);
+    b.settleSeek();
+
+    // Browser landed on PTS 5125.6535 inside the removed range [5125.434, 5125.664): adapter nudges forward 1 frame.
+    b.callbacks.at(-1)?.(16, { mediaTime: 5125.6535 });
+    expect(b.seeks).toHaveLength(2);
+    expect(b.seeks[1]!).toBeGreaterThan(5125.68);
+    expect(b.seeking).toBe(true);
+
+    // Settling the nudge lands on the first kept frame (5125.6869 >= 5125.664) and does not nudge again.
+    b.settleSeek();
+    b.callbacks.at(-1)?.(32, { mediaTime: 5125.6869 });
+    expect(b.seeks).toHaveLength(2);
+  });
 });

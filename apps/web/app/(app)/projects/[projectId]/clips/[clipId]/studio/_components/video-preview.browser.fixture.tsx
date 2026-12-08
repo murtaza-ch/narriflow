@@ -219,9 +219,9 @@ describe("VideoPreview and the playback clock", () => {
     for (const deck of decks) {
       expect(deck.getAttribute("crossorigin")).toBe("anonymous");
       const style = (deck as unknown as HTMLElement).style;
-      expect(style.width).toBe("1px");
-      expect(style.height).toBe("1px");
-      expect(style.opacity).toBe("0");
+      expect(style.width).toBe("2px");
+      expect(style.height).toBe("2px");
+      expect(style.opacity).toBe("0.01");
       expect(style.display).not.toBe("none");
     }
     expect(view.errors).toEqual([]);
