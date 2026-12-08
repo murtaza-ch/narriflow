@@ -18,6 +18,11 @@ export function createR2Client(
       accessKeyId: credentials.accessKeyId,
       secretAccessKey: credentials.secretAccessKey,
     },
+    // The SDK's default ("WHEN_SUPPORTED") asks R2 for an object's stored checksum on every GET and checks it
+    // against the body it read. A ranged GET of an object uploaded with a SHA-256 then fails ("Checksum mismatch"),
+    // because the stored checksum covers the whole object. A response checksum is checked only when the call asks
+    // for one (HeadObject/GetObject with ChecksumMode: ENABLED).
+    responseChecksumValidation: "WHEN_REQUIRED",
     ...extra,
     // The SDK's default ("WHEN_SUPPORTED") attaches a request checksum to
     // every request whose operation supports one — including PutObject/
