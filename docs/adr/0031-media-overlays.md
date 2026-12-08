@@ -1,6 +1,6 @@
 # Media Overlays share one geometry and one timing rule; animated images have one decoder; library deletes meet writers on one lock
 
-**Status:** accepted, 2026-12-07, with the Asset Library (plan and tickets in `.scratch/asset-library/`). Builds on [ADR 0004](0004-clip-composition-plan.md) (the plan owns preview and render geometry), [ADR 0008](0008-clip-editor-document-persistence.md) (server mutation of the document) and [ADR 0030](0030-asset-library.md) (the library's tables and keys).
+**Status:** accepted, 2026-12-07, with the Asset Library. Builds on [ADR 0004](0004-clip-composition-plan.md) (the plan owns preview and render geometry), [ADR 0008](0008-clip-editor-document-persistence.md) (server mutation of the document) and [ADR 0030](0030-asset-library.md) (the library's tables and keys).
 
 ## Context
 

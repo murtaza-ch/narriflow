@@ -1,6 +1,6 @@
 # The Asset Library is three tables behind one intake; storage is a sum with reservations bound to the validation job
 
-**Status:** accepted, 2026-12-07, with the Asset Library (plan and tickets in `.scratch/asset-library/`). Builds on [ADR 0010](0010-media-cleanup.md) (cleanup deletes exact keys), [ADR 0019](0019-serverless-execution.md) (validation runs as a fenced execution) and [ADR 0029](0029-brand-kit-lock.md) (the upload entitlement gates new selections only).
+**Status:** accepted, 2026-12-07, with the Asset Library. Builds on [ADR 0010](0010-media-cleanup.md) (cleanup deletes exact keys), [ADR 0019](0019-serverless-execution.md) (validation runs as a fenced execution) and [ADR 0029](0029-brand-kit-lock.md) (the upload entitlement gates new selections only).
 
 ## Context
 
