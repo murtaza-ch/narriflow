@@ -56,6 +56,8 @@ interface Deck {
   failed: boolean;
   /** Safari: the deck has had its own gesture-time play, so it may later play with sound. */
   primed: boolean;
+  /** Monotonic decoded-frame identity for this deck (incremented on load, metadata, data, seek, rVFC). */
+  frameSerial: number;
 }
 
 function bindingsEqual(
@@ -70,7 +72,7 @@ function bindingsEqual(
 }
 
 function emptyDeck(): Deck {
-  return { element: null, unbind: null, metadata: false, parkedAt: null, seeked: false, failed: false, primed: false };
+  return { element: null, unbind: null, metadata: false, parkedAt: null, seeked: false, failed: false, primed: false, frameSerial: 0 };
 }
 
 function disposeElement(element: HTMLVideoElement | null): void {
@@ -98,6 +100,8 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
   private lastDisplayMediaTime: number | null = null;
   /** Incremented on play-state/position transitions so stale async play rejections cannot override newer intents. */
   private transitionGeneration = 0;
+  /** Globally unique decoded-frame serial across both decks and reloads (Sol 6.1 P4 finding 1). */
+  private nextFrameSerial = 0;
   private frameDurationSec = DEFAULT_FRAME_DURATION_SEC;
   private displayIntervalSec = DEFAULT_DISPLAY_INTERVAL_SEC;
   private lastTickNow: number | null = null;
@@ -247,6 +251,20 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
     return display;
   }
 
+  activeVideoElement(): HTMLVideoElement | null {
+    return this.active().element;
+  }
+
+  activeVideoFrameKey(): number | undefined {
+    const deck = this.active();
+    return deck.element ? deck.frameSerial : undefined;
+  }
+
+  private bumpFrameSerial(deck: Deck): void {
+    this.nextFrameSerial += 1;
+    deck.frameSerial = this.nextFrameSerial;
+  }
+
   private active(): Deck {
     return this.decks[this.activeIndex];
   }
@@ -259,7 +277,8 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
     if (bindingsEqual(event.binding, this.binding)) this.listener?.(event);
   }
 
-  /** The active deck is visible; the standby is hidden but laid out, so its parked frame paints the moment it shows. */
+  /** Marks which deck is on screen. Neither is laid out (the footage canvas draws the active one's frame); the standby is
+   * also hidden, so nothing else presents it. */
   private showRoles(): void {
     this.decks.forEach((deck, index) => {
       const element = deck.element;
@@ -470,6 +489,7 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
     deck.parkedAt = null;
     deck.seeked = false;
     deck.failed = false;
+    this.bumpFrameSerial(deck);
     if (!element) return;
     const binding = command.binding;
     const isActive = () => this.decks[this.activeIndex] === deck;
@@ -478,6 +498,7 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
       const desired = this.latestLoad;
       if (!desired || !bindingsEqual(binding, desired.binding) || !current()) return;
       deck.metadata = true;
+      this.bumpFrameSerial(deck);
       element.playbackRate = desired.rate;
       element.muted = desired.muted;
       element.volume = desired.volume;
@@ -489,6 +510,9 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
       element.currentTime = desired.mediaTimeSec;
       if (desired.playing && !this.holding) this.playActive(binding);
       else if (!element.paused) element.pause();
+    };
+    const onLoadedData = () => {
+      if (current()) this.bumpFrameSerial(deck);
     };
     const onPlay = () => {
       if (current() && isActive()) this.emit({ type: "played", binding });
@@ -504,6 +528,7 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
     };
     const onSeeked = () => {
       if (!current()) return;
+      this.bumpFrameSerial(deck);
       if (isActive()) {
         this.emit({ type: "seeked", binding, mediaTimeSec: element.currentTime });
         return;
@@ -517,6 +542,7 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
     const onTimeUpdate = () => {
       if (!current() || !isActive()) return;
       if (!element.requestVideoFrameCallback) {
+        this.bumpFrameSerial(deck);
         this.emit({ type: "time", binding, mediaTimeSec: element.currentTime });
       }
       // The display clock's frames stop in a hidden tab; media time updates still reach the cut.
@@ -528,6 +554,7 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
       if (!isActive()) this.resolveHold();
     };
     element.addEventListener("loadedmetadata", onLoadedMetadata);
+    element.addEventListener("loadeddata", onLoadedData);
     element.addEventListener("play", onPlay);
     element.addEventListener("pause", onPause);
     element.addEventListener("ended", onEnded);
@@ -539,6 +566,7 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
     if (element.requestVideoFrameCallback) {
       const onFrame: VideoFrameCallback = (_now, metadata) => {
         if (!current()) return;
+        this.bumpFrameSerial(deck);
         if (isActive()) {
           const previous = this.presentedMediaTime;
           const interval = previous === null ? null : intervalOrNull(metadata.mediaTime - previous);
@@ -553,6 +581,7 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
     deck.unbind = () => {
       if (frameCallbackId !== 0) element.cancelVideoFrameCallback?.(frameCallbackId);
       element.removeEventListener("loadedmetadata", onLoadedMetadata);
+      element.removeEventListener("loadeddata", onLoadedData);
       element.removeEventListener("play", onPlay);
       element.removeEventListener("pause", onPause);
       element.removeEventListener("ended", onEnded);

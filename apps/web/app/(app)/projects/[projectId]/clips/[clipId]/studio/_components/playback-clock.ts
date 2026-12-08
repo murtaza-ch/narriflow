@@ -44,6 +44,10 @@ export function usePlaybackTime(clock: PlaybackClock) {
 /** The media side of a display tick: run a due deck hand-off, then the active deck's media time (null: none loaded). */
 export interface StudioDisplayMedia {
   tick(nowMs: number): number | null;
+  /** The deck on screen now: after a tick's hand-off, the incoming one. */
+  activeVideoElement(): HTMLVideoElement | null;
+  /** Monotonic decoded-frame identity for the active deck, when the adapter tracks rVFC/load/seek serials. */
+  activeVideoFrameKey?: () => number | undefined;
 }
 
 export interface DisplayFrameScheduler {
@@ -59,6 +63,13 @@ export interface DisplayFrameScheduler {
 export interface DisplayClock extends PlaybackClock {
   /** True while the clock advances at display cadence; paused it reads the playhead (effects snap to the frame grid). */
   isPlaying: () => boolean;
+  /**
+   * The active deck's element. Read inside a subscriber it is the deck of the tick just published, so the footage
+   * canvas draws the incoming deck's frame on the same tick as the hand-off.
+   */
+  activeVideoElement: () => HTMLVideoElement | null;
+  /** Monotonic decoded-frame identity for the active deck (dedupes uploads across 60/120 Hz display ticks). */
+  activeVideoFrameKey?: () => number | undefined;
 }
 
 export interface RunningDisplayClock extends DisplayClock {
@@ -133,6 +144,8 @@ export function createDisplayClock(
     getSnapshot: () => (started ? time : playback().editedTimeSec),
     getServerSnapshot: () => initialTime,
     isPlaying: () => (started ? playing : playback().state === "playing"),
+    activeVideoElement: () => media.activeVideoElement(),
+    activeVideoFrameKey: () => media.activeVideoFrameKey?.(),
     subscribe: (listener) => {
       listeners.add(listener);
       return () => {

@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import {
   MOTION_ADAPTER_FIXTURES,
   SCENE_TEXT_ADAPTER_FIXTURES,
-  compositionBackgroundBlurSigmaPx,
   planClipComposition,
   planMediaMotion,
 } from "@narriflow/composition-plan";
@@ -22,11 +21,7 @@ import {
   orderedCompositionSourceLayers,
   plannedCompositionSourceDimensions,
   plannedCompositionAudioState,
-  BACKGROUND_BLUR_VIDEO_FIT,
-  plannedCompositionBackgroundBlurStyle,
   plannedCompositionFrameStyle,
-  plannedCompositionMaskStyle,
-  plannedCompositionVideoStyle,
   plannedSceneTextPreview,
   adoptCompositionMotion,
 } from "./composition-preview-adapter";
@@ -756,157 +751,6 @@ describe("composition preview adapter", () => {
       width: "80%",
       height: "37.5%",
     });
-  });
-
-  test("scales rounded source masks from output pixels", () => {
-    const layer = centerPlan().targets[0]!.scenes[0]!.layers[0]!;
-    if (layer.kind !== "source-video") throw new Error("expected source layer");
-    expect(
-      plannedCompositionMaskStyle(
-        { ...layer, mask: { kind: "rounded", radiusPx: 20 } },
-        { width: 1080, height: 1920 },
-        { width: 270, height: 480 },
-      ),
-    ).toEqual({ borderRadius: "5px" });
-    expect(
-      plannedCompositionMaskStyle(layer, { width: 1080, height: 1920 }, { width: 270, height: 480 }),
-    ).toEqual({});
-  });
-
-  test("scales the planned background blur to the rendered canvas", () => {
-    const canvas = { width: 1080, height: 1920 };
-    const background = {
-      id: "layer:background",
-      kind: "background" as const,
-      fill: { kind: "color" as const, color: "#123456" },
-      destination: { x: 0, y: 0, ...canvas },
-      fit: "cover" as const,
-      rotationDeg: 0 as const,
-      opacity: 1 as const,
-      zIndex: 0,
-    };
-    const sigmaPx = compositionBackgroundBlurSigmaPx(30, canvas);
-    expect(sigmaPx).toBe(49);
-
-    // A 270 px preview is a quarter of the canvas: a quarter of the sigma. The
-    // blur layer covers exactly the canvas box (a backdrop blur keeps edge pixels).
-    expect(
-      plannedCompositionBackgroundBlurStyle({ ...background, fill: { kind: "blur" as const, sigmaPx } }, canvas, 270),
-    ).toEqual({
-      position: "absolute",
-      inset: "0px",
-      backdropFilter: "blur(12.25px)",
-      WebkitBackdropFilter: "blur(12.25px)",
-    });
-    expect(
-      plannedCompositionBackgroundBlurStyle({ ...background, fill: { kind: "blur" as const, sigmaPx: 0 } }, canvas, 270),
-    ).toEqual({ position: "absolute", inset: "0px", backdropFilter: "none", WebkitBackdropFilter: "none" });
-    // Colour and image backgrounds, or an unmeasured preview, draw no blur.
-    expect(plannedCompositionBackgroundBlurStyle(background, canvas, 270)).toBeNull();
-    expect(
-      plannedCompositionBackgroundBlurStyle({ ...background, fill: { kind: "blur" as const, sigmaPx } }, canvas, 0),
-    ).toBeNull();
-  });
-
-  test("the blur background frames the source as the export does, whatever the Amount", () => {
-    const canvas = { width: 1080, height: 1920 };
-    const background = {
-      id: "layer:background",
-      kind: "background" as const,
-      fill: { kind: "blur" as const, sigmaPx: 49 },
-      destination: { x: 0, y: 0, ...canvas },
-      fit: "cover" as const,
-      rotationDeg: 0 as const,
-      opacity: 1 as const,
-      zIndex: 0,
-    };
-    // Export: `scale=…:force_original_aspect_ratio=increase,crop=canvas` takes the centred canvas-shaped crop.
-    const exportPoint = (source: { width: number; height: number }, feature: { x: number; y: number }) => {
-      const scale = Math.max(canvas.width / source.width, canvas.height / source.height);
-      return {
-        x: feature.x * source.width * scale - (source.width * scale - canvas.width) / 2,
-        y: feature.y * source.height * scale - (source.height * scale - canvas.height) / 2,
-      };
-    };
-    // Preview: CSS `object-fit: cover` at `object-position` p inside the blur video's box, a canvas-sized box.
-    const previewPoint = (
-      source: { width: number; height: number },
-      box: { width: number; height: number },
-      feature: { x: number; y: number },
-    ) => {
-      expect(BACKGROUND_BLUR_VIDEO_FIT.objectFit).toBe("cover");
-      expect(BACKGROUND_BLUR_VIDEO_FIT.objectPosition).toBe("50% 50%");
-      const scale = Math.max(box.width / source.width, box.height / source.height);
-      return {
-        x: feature.x * source.width * scale - (source.width * scale - box.width) * 0.5,
-        y: feature.y * source.height * scale - (source.height * scale - box.height) * 0.5,
-      };
-    };
-    const previewWidth = 324;
-    const sources = [{ width: 1920, height: 1080 }, { width: 1080, height: 1920 }, { width: 1440, height: 1080 }];
-    const features = [{ x: 0.1, y: 0.2 }, { x: 0.5, y: 0.5 }, { x: 0.9, y: 0.75 }];
-    for (const sigmaPx of [0, 49, 163]) {
-      const style = plannedCompositionBackgroundBlurStyle({ ...background, fill: { kind: "blur", sigmaPx } }, canvas, previewWidth)!;
-      // The blur layer never resizes the video's box: Amount cannot zoom the backdrop.
-      expect(style.inset).toBe("0px");
-      const box = { width: previewWidth, height: (previewWidth * canvas.height) / canvas.width };
-      const k = previewWidth / canvas.width;
-      for (const source of sources) {
-        for (const feature of features) {
-          const expected = exportPoint(source, feature);
-          const actual = previewPoint(source, box, feature);
-          expect(actual.x).toBeCloseTo(expected.x * k, 6);
-          expect(actual.y).toBeCloseTo(expected.y * k, 6);
-        }
-      }
-    }
-  });
-
-  test("translates a cropped tile without re-deciding fit policy", () => {
-    const layer = centerPlan().targets[0]!.scenes[0]!.layers[0]!;
-    if (layer.kind !== "source-video") throw new Error("expected source layer");
-
-    expect(
-      plannedCompositionVideoStyle(
-        {
-          ...layer,
-          fit: "cover",
-          sourceCrop: { x: 480, y: 0, width: 960, height: 1080 },
-          destination: { x: 0, y: 676, width: 1080, height: 674 },
-        },
-        { width: 1920, height: 1080 },
-        { width: 540, height: 337 },
-        true,
-      ),
-    ).toEqual({
-      position: "absolute",
-      left: "-270px",
-      top: "0px",
-      width: "1080px",
-      height: "337px",
-      maxWidth: "none",
-      display: "block",
-    });
-  });
-
-  test("samples the same automatic crop track at the requested preview time", () => {
-    const layer = centerPlan().targets[0]!.scenes[0]!.layers[0]!;
-    if (layer.kind !== "source-video") throw new Error("expected source layer");
-    const style = plannedCompositionVideoStyle(
-      {
-        ...layer,
-        sourceCrop: { x: 0, y: 0, width: 960, height: 1080 },
-        sourceCropTrack: [
-          { x: 0, y: 0, width: 960, height: 1080, timeSec: 0 },
-          { x: 480, y: 0, width: 960, height: 1080, timeSec: 4 },
-        ],
-      },
-      { width: 1920, height: 1080 },
-      { width: 540, height: 607.5 },
-      true,
-      2,
-    );
-    expect(style).toMatchObject({ left: "-135px", width: "1080px" });
   });
 
   test("keeps the planner's primary source first in mixed speaker and screen layouts", () => {

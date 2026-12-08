@@ -954,10 +954,20 @@ describe("two decks hand playback across cuts (decisions.md D18)", () => {
     const view = await decks([{ startSec: 20, endSec: 22 }]);
     view.seek(9);
     expect(view.standby().seeks.at(-1)).toBe(16);
+    // What the footage canvas reads on each tick: the time and the deck on screen, together.
+    const ticks: { timeSec: number; deck: unknown }[] = [];
+    const unsubscribe = view.display.subscribe(() =>
+      ticks.push({ timeSec: view.display.getSnapshot(), deck: view.display.activeVideoElement() }),
+    );
     await view.play();
     expect(view.frames.scheduled).toBe(1);
     await view.run(1.5);
+    unsubscribe();
     expect(view.handoffs).toEqual([16]);
+    // Every tick before the cut reads the outgoing deck; the first one past it, and every later one, the incoming.
+    expect(ticks.filter((tick) => tick.timeSec < 10 - 1e-9).every((tick) => tick.deck === view.a)).toBe(true);
+    expect(ticks.filter((tick) => tick.timeSec >= 10).every((tick) => tick.deck === view.b)).toBe(true);
+    expect(ticks.some((tick) => tick.timeSec >= 10)).toBe(true);
     expect(view.active()).toBe(view.b);
     expect(view.activeSeeks).toEqual([]);
     expect(nonDecreasing(view.displayed)).toBe(true);

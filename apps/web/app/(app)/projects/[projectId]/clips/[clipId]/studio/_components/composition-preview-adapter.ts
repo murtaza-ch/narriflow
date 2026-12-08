@@ -3,7 +3,6 @@ import {
   COMPOSITION_MOTION_VERSION,
   SCENE_CONTINUITY_EPSILON_SEC,
   assertCompositionSceneTextRender,
-  interpolateCompositionCropTrack,
   sampleCompositionMotion,
   type ClipCompositionPlan,
   type ClipCompositionPlanResult,
@@ -28,8 +27,7 @@ import { animatedMediaUs, compositionUsFromSeconds } from "@narriflow/compositio
 import { duckingGainMultiplierAt, type StudioMediaOverlay } from "@narriflow/validators";
 import { LAYOUT_STATE_COPY } from "./layout/layout-menu-model";
 
-/** Keeps planner layer order intact so the first source layer remains the
- * stable, clock-driving video and every later layer becomes a companion. */
+/** The scene's source tiles in the planner's order (the primary tile first), as tile selection lists them. */
 export function orderedCompositionSourceLayers(
   layers: readonly (CompositionLayer | CompositionVisualLayer)[],
 ): CompositionSourceVideoLayer[] {
@@ -406,85 +404,6 @@ export function plannedCompositionFrameStyle(
   };
 }
 
-/** Scales the plan's output-pixel mask into the rendered preview canvas. */
-export function plannedCompositionMaskStyle(
-  layer: Extract<CompositionLayer, { kind: "source-video" }>,
-  canvas: { width: number; height: number },
-  preview: { width: number; height: number },
-) {
-  if (!layer.mask) return {};
-  const scale = Math.min(
-    preview.width / canvas.width,
-    preview.height / canvas.height,
-  );
-  return { borderRadius: `${layer.mask.radiusPx * scale}px` };
-}
-
-/** How the blur background's video fills the canvas: the export's
- * `scale=…:force_original_aspect_ratio=increase,crop=canvas`, which CSS
- * `object-fit: cover` at the centre reproduces. The video box is the canvas
- * itself, never a larger one, so Amount changes the blur and nothing else. */
-export const BACKGROUND_BLUR_VIDEO_FIT = {
-  objectFit: "cover",
-  objectPosition: "50% 50%",
-} as const;
-
-/** The preview of a blur background: a layer over the cover-fit video (above)
- * that blurs what is behind it. The plan's sigma is scaled to the rendered
- * canvas. A backdrop blur keeps the video's edge pixels as FFmpeg's gblur
- * does, where a CSS `filter` on the video would fade to transparent at its
- * edge and tempt the caller to enlarge the video to hide that. Null when the
- * layer is not a blur or the preview has no measured width yet; the stage
- * shows black instead. */
-export function plannedCompositionBackgroundBlurStyle(
-  layer: Extract<CompositionLayer, { kind: "background" }>,
-  canvas: { width: number; height: number },
-  previewWidth: number,
-) {
-  if (layer.fill.kind !== "blur" || !Number.isFinite(previewWidth) || previewWidth <= 0) {
-    return null;
-  }
-  const sigmaPx = (layer.fill.sigmaPx * previewWidth) / canvas.width;
-  const filter = sigmaPx > 0 ? `blur(${sigmaPx}px)` : "none";
-  return {
-    position: "absolute" as const,
-    inset: "0px",
-    backdropFilter: filter,
-    WebkitBackdropFilter: filter,
-  };
-}
-
-export function plannedCompositionVideoStyle(
-  layer: Extract<CompositionLayer, { kind: "source-video" }>,
-  source: { width: number; height: number },
-  destinationPixels: { width: number; height: number },
-  visible: boolean,
-  timeSec?: number,
-) {
-  const crop = interpolateCompositionCropTrack(
-    layer.sourceCrop,
-    layer.sourceCropTrack,
-    timeSec ?? layer.sourceCropTrack?.[0]?.timeSec ?? 0,
-  );
-  const normalized = {
-    x: crop.x / source.width,
-    y: crop.y / source.height,
-    width: crop.width / source.width,
-    height: crop.height / source.height,
-  };
-  const width = destinationPixels.width / normalized.width;
-  const height = destinationPixels.height / normalized.height;
-  return {
-    position: "absolute" as const,
-    left: `${-normalized.x * width}px`,
-    top: `${-normalized.y * height}px`,
-    width: `${width}px`,
-    height: `${height}px`,
-    maxWidth: "none" as const,
-    display: visible ? "block" : "none",
-  };
-}
-
 function assertFiniteRect(
   rect: { x: number; y: number; width: number; height: number },
   bounds: { width: number; height: number },
@@ -556,6 +475,20 @@ function assertVisualLayers(
   }
 }
 
+/** The scene showing at `timeSec`: half-open, the last one closed at its end. The preview and the footage canvas read the
+ * same rule, so the canvas switches layout on the frame the rest of the preview does. */
+export function compositionSceneAt<Scene extends { readonly startSec: number; readonly endSec: number }>(
+  scenes: readonly Scene[],
+  timeSec: number,
+): Scene | undefined {
+  return scenes.find(
+    (candidate, index) =>
+      timeSec >= candidate.startSec &&
+      (timeSec < candidate.endSec ||
+        (index === scenes.length - 1 && timeSec <= candidate.endSec + SCENE_CONTINUITY_EPSILON_SEC)),
+  );
+}
+
 export function adoptCompositionPreview(
   plan: ClipCompositionPlan,
   targetId: string,
@@ -605,13 +538,7 @@ export function adoptCompositionPreview(
   }
 
   const time = Math.max(0, Math.min(editedTimeSec, plan.editedDurationSec));
-  const scene = target.scenes.find(
-    (candidate, index) =>
-      time >= candidate.startSec &&
-      (time < candidate.endSec ||
-        (index === target.scenes.length - 1 &&
-          time <= candidate.endSec + SCENE_CONTINUITY_EPSILON_SEC)),
-  );
+  const scene = compositionSceneAt(target.scenes, time);
   if (!scene) throw new Error("clip_composition_scene_missing");
   const mainSource = scene.layers.find(
     (

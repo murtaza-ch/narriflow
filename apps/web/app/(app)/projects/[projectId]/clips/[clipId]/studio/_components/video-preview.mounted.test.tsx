@@ -92,6 +92,7 @@ function makeClock() {
     getSnapshot: () => time,
     getServerSnapshot: () => time,
     isPlaying: () => true,
+    activeVideoElement: () => null,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => {
@@ -210,10 +211,31 @@ async function mount() {
 }
 
 describe("VideoPreview and the playback clock", () => {
-  test("mounts two stacked decks in anonymous CORS mode", async () => {
+  test("mounts two decks in anonymous CORS mode, out of layout but never undisplayed", async () => {
     const view = await mount();
-    const decks = view.host.querySelectorAll("video[crossorigin='anonymous']");
-    expect(decks.length).toBeGreaterThanOrEqual(2);
+    const decks = [...view.host.querySelectorAll("video")];
+    // Only the two decks: no secondary tile or blurred-background element decodes the source.
+    expect(decks).toHaveLength(2);
+    for (const deck of decks) {
+      expect(deck.getAttribute("crossorigin")).toBe("anonymous");
+      const style = (deck as unknown as HTMLElement).style;
+      expect(style.width).toBe("1px");
+      expect(style.height).toBe("1px");
+      expect(style.opacity).toBe("0");
+      expect(style.display).not.toBe("none");
+    }
+    expect(view.errors).toEqual([]);
+    await view.unmount();
+  });
+
+  test("the footage canvas sits inside the picture-effect stage", async () => {
+    const view = await mount();
+    const canvas = view.host.querySelector("canvas");
+    expect(canvas).not.toBeNull();
+    // The stage nests the canvas in its viewport, outer (transition) and inner (animation) boxes.
+    const inner = canvas!.parentElement as unknown as HTMLElement;
+    expect(inner.style.transformOrigin).toBe("50% 40%");
+    expect((inner.parentElement as unknown as HTMLElement).style.transformOrigin).toBe("50% 40%");
     expect(view.errors).toEqual([]);
     await view.unmount();
   });
