@@ -31,7 +31,14 @@ import { plannedOutputKeys, type UploadPosterInput, type WorkerAssetValidationOu
 export const ASSET_UPLOAD_TTL_SECONDS = 60 * 60;
 /** The uploaded input is deleted this long after the offer's expiry: past the PUT and the 10-minute validation. */
 export const ASSET_UPLOAD_INPUT_GRACE_MS = 15 * 60_000;
-/** When a fast-path attempt's unadopted outputs become reapable: well past any Worker request that wrote them. */
+/**
+ * A fast-path attempt's three clocks. It writes outputs only within FAST_PATH_WRITE_WINDOW_MS of starting (Worker
+ * clock), its publication adopts them only within FAST_PATH_PUBLISH_WINDOW_MS of admitting their cleanup (database
+ * clock), and that cleanup falls due FAST_PATH_OUTPUT_GRACE_MS after admission. The grace is well past both windows,
+ * so the cleaner never meets an output that can still be written or adopted.
+ */
+export const FAST_PATH_WRITE_WINDOW_MS = 5 * 60_000;
+export const FAST_PATH_PUBLISH_WINDOW_MS = 10 * 60_000;
 export const FAST_PATH_OUTPUT_GRACE_MS = 30 * 60_000;
 
 const assetUploadFailures = {
@@ -301,13 +308,17 @@ export class AssetUploadService {
     if (this.deps.validateDirect && this.deps.validation.publishDirectWithin && object.etag) {
       const input = validationInput(found);
       const attemptId = randomUUID();
-      await this.store.transaction(scope, async (tx) => {
+      const admittedAt = await this.store.transaction(scope, async (tx) => {
         const clock = await tx.clock();
         await tx.admitOutputCleanup(plannedOutputKeys(input, attemptId).all, new Date(clock.getTime() + FAST_PATH_OUTPUT_GRACE_MS));
+        return clock;
       });
-      const outcome = await this.deps.validateDirect({ uploadId: found.id, input, etag: object.etag, poster: options?.poster ?? null, attemptId });
+      const outcome = await this.deps.validateDirect({
+        uploadId: found.id, input, etag: object.etag, poster: options?.poster ?? null, attemptId,
+        writeDeadline: Date.now() + FAST_PATH_WRITE_WINDOW_MS,
+      });
       if (outcome.mode !== "fallback") {
-        type DirectAdmitted = { boundJobId: string } | { job: NativeValidationJobView; unadoptedKeys: string[] };
+        type DirectAdmitted = { boundJobId: string } | { late: true } | { job: NativeValidationJobView; unadoptedKeys: string[] };
         const direct = await this.store.transaction<DirectAdmitted>(scope, async (tx) => {
           await tx.lockStorage();
           const row = await tx.lockUpload(found.id);
@@ -315,17 +326,21 @@ export class AssetUploadService {
           if (row.jobId) return { boundJobId: row.jobId };
           const clock = await tx.clock();
           if (clock.getTime() >= row.expiresAt.getTime()) throw refuse("asset_upload_expired", scope, log);
+          // Too late to adopt: the outputs are left to their cleanup and the media worker checks the upload.
+          if (clock.getTime() - admittedAt.getTime() > FAST_PATH_PUBLISH_WINDOW_MS) return { late: true };
           const published = await this.deps.validation.publishDirectWithin!(tx.client, scope, validationInput(row), object, outcome);
           await tx.bindJob(row.id, published.job.jobId);
           return published;
         });
         if ("boundJobId" in direct) return this.deps.validation.resume(scope, direct.boundJobId);
-        // Committed: the upload object and the outputs no row adopted are garbage now; removing them early is only
-        // tidiness (their cleanup is already admitted).
-        await Promise.all(
-          [found.storageKey, ...direct.unadoptedKeys].map((key) => this.deps.storage.deleteObject?.(key).catch(() => undefined)),
-        );
-        return direct.job;
+        if (!("late" in direct)) {
+          // Committed: the upload object and the outputs no row adopted are garbage now; removing them early is
+          // only tidiness (their cleanup is already admitted).
+          await Promise.all(
+            [found.storageKey, ...direct.unadoptedKeys].map((key) => this.deps.storage.deleteObject?.(key).catch(() => undefined)),
+          );
+          return direct.job;
+        }
       }
     }
 

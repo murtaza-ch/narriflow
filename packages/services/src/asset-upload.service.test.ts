@@ -8,6 +8,8 @@ import { plannedOutputKeys } from "./worker-asset-validation";
 import {
   AssetUploadService,
   FAST_PATH_OUTPUT_GRACE_MS,
+  FAST_PATH_PUBLISH_WINDOW_MS,
+  FAST_PATH_WRITE_WINDOW_MS,
   prismaAssetUploadStore,
   type AssetUploadRow,
   type AssetUploadStore,
@@ -726,6 +728,27 @@ describe("the Prisma store", () => {
       expect(planned.all).toHaveLength(2);
       expect(w.state.outputCleanup[0]!.notBefore.getTime()).toBe(T0 + FAST_PATH_OUTPUT_GRACE_MS);
       expect(deleted).toEqual([]);
+    });
+
+    test("a publication later than its window adopts nothing and hands the upload to the media worker", async () => {
+      const w = world();
+      const service = new AssetUploadService(w.store, {
+        storage: w.storage,
+        validation: { ...w.validation, publishDirectWithin: async () => { throw new Error("must not adopt late"); } },
+        validateDirect: async (request) => {
+          // The attempt outlived the publish window (database clock).
+          w.state.now += FAST_PATH_PUBLISH_WINDOW_MS + 1;
+          const keys = plannedOutputKeys(request.input, request.attemptId);
+          return { mode: "validated", publishedKey: keys.publishedKey, thumbnailKey: keys.thumbnailKey, evidence: {} as never };
+        },
+        now: () => w.state.now,
+      });
+      const offered = await service.offer(scopeOn(), png(2048));
+      if (offered.status !== "upload") throw new Error("expected upload");
+      w.put(offered.uploadId);
+      expect((await service.complete(scopeOn(), offered.uploadId)).status).toBe("pending");
+      expect(w.admittedInputs).toHaveLength(1);
+      expect(FAST_PATH_OUTPUT_GRACE_MS).toBeGreaterThan(FAST_PATH_PUBLISH_WINDOW_MS + FAST_PATH_WRITE_WINDOW_MS);
     });
 
     test("a complete whose object a concurrent complete already published answers that job", async () => {

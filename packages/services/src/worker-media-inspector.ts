@@ -562,12 +562,17 @@ function fullBoxEntries(buf: Uint8Array, box: BoxRange, entryBytes: number, fail
 /**
  * Proves one track's sample table describes media that is really in the file, and measures it.
  * Requires `stts`, `stsc`, `stsz` and exactly one of `stco`/`co64`, and checks that:
- * - every chunk's samples, laid end to end from its offset, end inside the file;
+ * - every chunk's samples, laid end to end from its offset, lie inside one `mdat` payload of the file;
+ * - every chunk names a sample description the track has;
  * - the chunks hold exactly the samples `stsz` lists, and `stts` times exactly that many.
- * Answers the media's length in `mdhd` ticks, summed from `stts`, so a duration header that was edited on its own
- * cannot change the answer.
+ * Answers the media's length in `mdhd` ticks, summed from `stts`.
  */
-function sampleTableTicks(buf: Uint8Array, stbl: BoxRange, fileSize: number, failureCode: string): number {
+function sampleTableTicks(
+  buf: Uint8Array,
+  stbl: BoxRange,
+  media: { readonly mdats: readonly MediaRange[]; readonly descriptions: number },
+  failureCode: string,
+): number {
   const body = stbl.start + stbl.headerSize;
   const end = stbl.start + stbl.size;
   const view = viewOf(buf);
@@ -601,13 +606,16 @@ function sampleTableTicks(buf: Uint8Array, stbl: BoxRange, fileSize: number, fai
     const at = runs.first + run * 12;
     const firstChunk = view.getUint32(at, false);
     const perChunk = view.getUint32(at + 4, false);
+    const description = view.getUint32(at + 8, false);
     const nextFirst = run + 1 < runs.count ? view.getUint32(at + 12, false) : offsets.count + 1;
     if (perChunk === 0 || nextFirst <= firstChunk || nextFirst > offsets.count + 1) throw new MediaInspectionError(failureCode);
+    if (description < 1 || description > media.descriptions) throw new MediaInspectionError(failureCode);
     for (let chunk = firstChunk; chunk < nextFirst; chunk += 1) {
-      let cursor = chunkOffset(chunk - 1);
+      const chunkStart = chunkOffset(chunk - 1);
+      let cursor = chunkStart;
       if (sample + perChunk > sampleCount) throw new MediaInspectionError(failureCode);
       for (let i = 0; i < perChunk; i += 1) cursor += sampleSize(sample + i);
-      if (cursor > fileSize) throw new MediaInspectionError(failureCode);
+      if (!media.mdats.some(([start, end]) => chunkStart >= start && cursor <= end)) throw new MediaInspectionError(failureCode);
       sample += perChunk;
     }
   }
@@ -661,11 +669,13 @@ function editListTicks(buf: Uint8Array, trak: BoxRange): number | null {
   return total > 0 ? total : null;
 }
 
+/** How far a container may declare more than its samples hold (rounding, edit lists): the media worker's slack. */
+const CONTAINER_SLACK_SEC = 0.1;
+
 /**
- * The track's length in seconds. `stts` ticks are what the file really holds. Players present less: the edit list
- * (or, without one, `mdhd`) leaves out encoder priming, so an AAC track's samples run about 23 ms past its length.
- * A declared length is used only while it is no longer than the samples, so a header edited on its own can shorten
- * a file's length but never stretch it.
+ * The track's length in seconds, as the media worker's packet read-back measures it: the samples' `stts` time, cut
+ * to the edit list when the track has one (so AAC priming is left out, as ffmpeg's demuxer does). A `mdhd` or edit
+ * list that declares more than the samples hold by over the slack is refused, as the media worker refuses it.
  */
 function trackSeconds(
   buf: Uint8Array,
@@ -685,12 +695,19 @@ function trackSeconds(
   const timescale = view.getUint32(at, false);
   if (timescale === 0) throw new MediaInspectionError(failureCode);
   const sampleSec = tickSeconds(ticks, timescale, failureCode);
+  // All ones means "unknown" (ISO/IEC 14496-12), which claims nothing.
+  const unknown = version === 1
+    ? view.getUint32(at + 4, false) === 0xffffffff && view.getUint32(at + 8, false) === 0xffffffff
+    : view.getUint32(at + 4, false) === 0xffffffff;
+  const headerSec = (version === 1 ? readUint64(view, at + 4) : view.getUint32(at + 4, false)) / timescale;
+  if (!unknown && Number.isFinite(headerSec) && headerSec - sampleSec > CONTAINER_SLACK_SEC) throw new MediaInspectionError(failureCode);
   const edited = editListTicks(buf, where.trak);
-  const movieScale = edited === null ? null : movieTimescale(buf, where.moovStart, where.moovEnd);
-  const declared = edited !== null && movieScale !== null
-    ? edited / movieScale
-    : (version === 1 ? readUint64(view, at + 4) : view.getUint32(at + 4, false)) / timescale;
-  return Number.isFinite(declared) && declared > 0 && declared <= sampleSec ? declared : sampleSec;
+  if (edited === null) return sampleSec;
+  const movieScale = movieTimescale(buf, where.moovStart, where.moovEnd);
+  if (movieScale === null) throw new MediaInspectionError(failureCode);
+  const editedSec = edited / movieScale;
+  if (!Number.isFinite(editedSec) || editedSec - sampleSec > CONTAINER_SLACK_SEC) throw new MediaInspectionError(failureCode);
+  return Math.min(editedSec, sampleSec);
 }
 
 /** Seconds from `stts` ticks, inside the shared duration bound. */
@@ -700,9 +717,14 @@ function tickSeconds(ticks: number, timescale: number, failureCode: string): num
   return sec;
 }
 
+/** A byte range [start, end) of the file. */
+type MediaRange = readonly [number, number];
+
 interface TopLevelIsoBoxes {
   ftyp: Uint8Array;
   moov: Uint8Array;
+  /** Each top-level `mdat` box's payload: every sample must lie inside one. */
+  mdats: MediaRange[];
   /** True when the container has an `mvex` (fragmented MP4); caller may need fallback for duration. */
   fragmented: boolean;
 }
@@ -712,6 +734,7 @@ async function readIsoTopLevel(source: ByteRangeSource, failureCode: string): Pr
   let offset = 0;
   let ftyp: Uint8Array | null = null;
   let moov: Uint8Array | null = null;
+  const mdats: MediaRange[] = [];
   let boxesSeen = 0;
 
   while (offset + 8 <= source.size && boxesSeen < 128) {
@@ -740,7 +763,7 @@ async function readIsoTopLevel(source: ByteRangeSource, failureCode: string): Pr
       if (size > MAX_MOOV_BYTES) return "moov_too_large";
       moov = await source.read(offset, size);
     }
-    if (ftyp && moov) break;
+    if (type === "mdat") mdats.push([offset + headerSize, offset + size]);
     offset += size;
   }
 
@@ -748,7 +771,54 @@ async function readIsoTopLevel(source: ByteRangeSource, failureCode: string): Pr
   const moovBox = walkBoxesInMemory(moov, 0, moov.byteLength)[0];
   if (!moovBox || moovBox.type !== "moov") throw new MediaInspectionError(failureCode);
   const fragmented = findBox(moov, moovBox.headerSize, moovBox.size, "mvex") !== null;
-  return { ftyp, moov, fragmented };
+  return { ftyp, moov, mdats, fragmented };
+}
+
+/** NAL units of an `avcC`/`hvcC` list: each a 16-bit length then that many bytes, non-empty, of the given NAL type.
+ * Answers the offset after the list, or -1 when one does not fit or has another type. */
+function nalUnits(buf: Uint8Array, at: number, end: number, count: number, typeOf: (header: number) => number, type: number): number {
+  const view = viewOf(buf);
+  for (let i = 0; i < count; i += 1) {
+    if (at + 2 > end) return -1;
+    const length = view.getUint16(at, false);
+    if (length === 0 || at + 2 + length > end || typeOf(buf[at + 2]!) !== type) return -1;
+    at += 2 + length;
+  }
+  return at;
+}
+
+/** An `avcC` (ISO/IEC 14496-15 5.3.3.1) with version 1, at least one SPS (NAL type 7) and one PPS (type 8). */
+function avcConfigValid(buf: Uint8Array, box: BoxRange): boolean {
+  const body = box.start + box.headerSize;
+  const end = box.start + box.size;
+  if (body + 7 > end || buf[body] !== 1) return false;
+  const spsCount = buf[body + 5]! & 0x1f;
+  if (spsCount === 0) return false;
+  const afterSps = nalUnits(buf, body + 6, end, spsCount, (h) => h & 0x1f, 7);
+  if (afterSps < 0 || afterSps + 1 > end) return false;
+  const ppsCount = buf[afterSps]!;
+  return ppsCount > 0 && nalUnits(buf, afterSps + 1, end, ppsCount, (h) => h & 0x1f, 8) >= 0;
+}
+
+/** An `hvcC` (ISO/IEC 14496-15 8.3.3.1) with version 1 whose arrays all parse. An `hvc1` track keeps its parameter
+ * sets here, so it must carry a VPS (32), an SPS (33) and a PPS (34); an `hev1` track may carry them in band. */
+function hevcConfigValid(buf: Uint8Array, box: BoxRange, parameterSetsRequired: boolean): boolean {
+  const body = box.start + box.headerSize;
+  const end = box.start + box.size;
+  if (body + 23 > end || buf[body] !== 1) return false;
+  const view = viewOf(buf);
+  const seen = new Set<number>();
+  let at = body + 23;
+  for (let array = 0; array < buf[body + 22]!; array += 1) {
+    if (at + 3 > end) return false;
+    const type = buf[at]! & 0x3f;
+    const count = view.getUint16(at + 1, false);
+    const next = nalUnits(buf, at + 3, end, count, (h) => (h >> 1) & 0x3f, type);
+    if (next < 0) return false;
+    if (count > 0) seen.add(type);
+    at = next;
+  }
+  return !parameterSetsRequired || (seen.has(32) && seen.has(33) && seen.has(34));
 }
 
 /** True when an `mp4a` entry carries its `esds` (directly, or in QuickTime's `wave`) or an `alac` entry its `alac`
@@ -759,9 +829,12 @@ function audioDecoderConfigPresent(buf: Uint8Array, entryStart: number, entryEnd
   const childrenAt = entryStart + (version === 0 ? 36 : version === 1 ? 52 : version === 2 ? 72 : Number.NaN);
   if (!Number.isFinite(childrenAt) || childrenAt > entryEnd) return false;
   const want = codec === "mp4a" ? "esds" : "alac";
-  if (findBox(buf, childrenAt, entryEnd, want)) return true;
   const wave = findBox(buf, childrenAt, entryEnd, "wave");
-  return Boolean(wave && findBox(buf, wave.start + wave.headerSize, wave.start + wave.size, want));
+  const found = findBox(buf, childrenAt, entryEnd, want) ?? (wave ? findBox(buf, wave.start + wave.headerSize, wave.start + wave.size, want) : null);
+  if (!found) return false;
+  // An `esds` is a full box whose payload opens with an ES_Descriptor (tag 3); an `alac` cookie is 24 bytes or more.
+  const payload = found.start + found.headerSize + 4;
+  return want === "esds" ? payload < found.start + found.size && buf[payload] === 0x03 : found.size - found.headerSize >= 28;
 }
 
 /** Validates an M4A/MP4 audio file (AAC or ALAC) via range reads. Returns `"fallback"` only if `moov` > 16 MiB or fragmented. */
@@ -795,7 +868,8 @@ export async function inspectMp4Audio(source: ByteRangeSource): Promise<{ durati
     const codec = ascii(moov, entryStart + 4, 4);
     if (codec !== "mp4a" && codec !== "alac") throw new MediaInspectionError("audio_asset_probe_failed");
     if (!audioDecoderConfigPresent(moov, entryStart, entryEnd, codec)) throw new MediaInspectionError("audio_asset_probe_failed");
-    const ticks = sampleTableTicks(moov, stbl, source.size, "audio_asset_probe_failed");
+    const descriptions = viewOf(moov).getUint32(stsd.start + stsd.headerSize + 4, false);
+    const ticks = sampleTableTicks(moov, stbl, { mdats: top.mdats, descriptions }, "audio_asset_probe_failed");
     const mdhd = findBox(moov, mdia.start + mdia.headerSize, mdia.start + mdia.size, "mdhd");
     return { durationSec: trackSeconds(moov, { trak, mdhd, moovStart, moovEnd }, ticks, "audio_asset_probe_failed") };
   }
@@ -880,11 +954,11 @@ export async function inspectMp4Video(
     const height = rotation === 90 || rotation === 270 ? scaledWidth : codedHeight;
     assertValidImageDimensions(width, height);
 
-    const config = codec.startsWith("avc") ? "avcC" : "hvcC";
-    if (entryStart + 86 > entryEnd || !findBox(moov, entryStart + 86, entryEnd, config)) {
-      throw new MediaInspectionError("visual_asset_probe_failed");
-    }
-    const ticks = sampleTableTicks(moov, stbl, source.size, "visual_asset_probe_failed");
+    const config = entryStart + 86 <= entryEnd ? findBox(moov, entryStart + 86, entryEnd, codec.startsWith("avc") ? "avcC" : "hvcC") : null;
+    const configured = config !== null && (codec.startsWith("avc") ? avcConfigValid(moov, config) : hevcConfigValid(moov, config, codec === "hvc1"));
+    if (!configured) throw new MediaInspectionError("visual_asset_probe_failed");
+    const descriptions = view.getUint32(stsd.start + stsd.headerSize + 4, false);
+    const ticks = sampleTableTicks(moov, stbl, { mdats: top.mdats, descriptions }, "visual_asset_probe_failed");
     const mdhd = findBox(moov, mdia.start + mdia.headerSize, mdia.start + mdia.size, "mdhd");
     const durationSec = trackSeconds(moov, { trak, mdhd, moovStart, moovEnd }, ticks, "visual_asset_probe_failed");
     return { contentType, width, height, durationSec };

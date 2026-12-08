@@ -96,6 +96,9 @@ export interface WorkerAssetValidationRequest {
   /** Names this attempt's outputs (`plannedOutputKeys`). The caller admits their cleanup before the call, so an
    * output written by an attempt that then fails, stops or loses its publication is still found and reaped. */
   readonly attemptId: string;
+  /** Epoch ms (Worker clock) after which the attempt writes nothing and hands the upload on: outputs are written
+   * only while their publication can still adopt them, before their cleanup is due. */
+  readonly writeDeadline: number;
 }
 
 function sha256Hex(bytes: Uint8Array): string {
@@ -223,7 +226,16 @@ async function inspectInWorker(
   deps: { storage: WorkerAssetStorage; images?: WorkerImageProcessor | null },
 ): Promise<WorkerAssetValidationOutcome> {
   const { input, etag, poster } = request;
-  const { storage, images } = deps;
+  const { images } = deps;
+  const beforeDeadline = () => {
+    if (Date.now() > request.writeDeadline) throw new Error("worker_asset_validation_write_deadline");
+  };
+  // Every write passes the deadline first; a write refused here ends the attempt as a fallback.
+  const storage: WorkerAssetStorage = {
+    ...deps.storage,
+    putBytes: async (key, bytes, options) => { beforeDeadline(); await deps.storage.putBytes(key, bytes, options); },
+    copyObject: async (copy) => { beforeDeadline(); await deps.storage.copyObject(copy); },
+  };
   const { publishedKey, thumbnailKey: visualThumbnailKey } = plannedOutputKeys(input, request.attemptId);
 
   try {

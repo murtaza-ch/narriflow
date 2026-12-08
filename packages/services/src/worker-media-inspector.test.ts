@@ -131,6 +131,13 @@ function box(type: string, body: Uint8Array): Uint8Array {
   return concat(u32be(8 + body.byteLength), str(type), body);
 }
 
+/** Minimal decoder configs: one SPS (NAL 7) and one PPS (NAL 8); for HEVC one VPS, SPS and PPS (NAL 32, 33, 34). */
+const AVCC = new Uint8Array([1, 0x64, 0, 0x1f, 0xff, 0xe1, 0, 2, 0x67, 0x64, 1, 0, 2, 0x68, 0xee]);
+const HVCC = concat(
+  new Uint8Array([1, ...new Array(21).fill(0), 3]),
+  new Uint8Array([0x20, 0, 1, 0, 2, 0x40, 0x01, 0x21, 0, 1, 0, 2, 0x42, 0x01, 0x22, 0, 1, 0, 2, 0x44, 0x01]),
+);
+
 /** `stts` timing one sample for `ticks`, and `stsc` putting that sample in the one chunk. */
 function timing(ticks: number): Uint8Array {
   const stts = box("stts", concat(new Uint8Array(4), u32be(1), u32be(1), u32be(ticks)));
@@ -193,7 +200,7 @@ function makeMp4Video(options: {
   entryView.setUint16(24, width, false);
   entryView.setUint16(26, height, false);
   const paspBox = pasp ? box("pasp", concat(u32be(pasp[0]), u32be(pasp[1]))) : new Uint8Array(0);
-  const configBox = box(codec.startsWith("avc") ? "avcC" : "hvcC", new Uint8Array(8));
+  const configBox = codec.startsWith("avc") ? box("avcC", AVCC) : box("hvcC", HVCC);
   const sampleEntry = box(codec, concat(visualEntryHeader, configBox, paspBox));
   const stsd = box("stsd", concat(new Uint8Array(4), u32be(1), sampleEntry));
 
@@ -233,7 +240,7 @@ function makeM4aAudio(options: { codec?: string; durationSec?: number; invalidOf
   new DataView(mdhdBody.buffer).setUint32(16, dur, false);
   const mdhd = box("mdhd", mdhdBody);
   const hdlr = box("hdlr", concat(new Uint8Array(8), str("soun"), new Uint8Array(12)));
-  const config = codec === "alac" ? box("alac", new Uint8Array(28)) : box("esds", new Uint8Array(24));
+  const config = codec === "alac" ? box("alac", new Uint8Array(28)) : box("esds", concat(new Uint8Array(4), new Uint8Array([0x03]), new Uint8Array(19)));
   const stsd = box("stsd", concat(new Uint8Array(4), u32be(1), box(codec, concat(new Uint8Array(28), config))));
   const mdat = box("mdat", new Uint8Array(128));
   const chunkOffset = invalidOffset ? 999_999 : ftyp.byteLength + 8;
@@ -370,7 +377,7 @@ describe("worker-media-inspector", () => {
 
     const m4a = fixture("aac.m4a");
     await expect(inspectMp4Audio(memoryByteSource(swapTag(m4a, "esds", "free")))).rejects.toMatchObject({ code: "audio_asset_probe_failed" });
-    // Every declared length (mvhd, mdhd, elst) claims an hour: the samples still say 2.52 s, so the answer stays put.
+    // A declared length (mdhd, elst) past the samples is refused, as the media worker refuses it.
     const stretched = m4a.slice();
     const view = new DataView(stretched.buffer);
     const text = Buffer.from(m4a).toString("latin1");
@@ -380,8 +387,42 @@ describe("worker-media-inspector", () => {
     }
     const elst = text.indexOf("elst") + 4 + 8;
     view.setUint32(elst, view.getUint32(elst, false) * 1440, false);
-    const answer = await inspectMp4Audio(memoryByteSource(stretched));
+    await expect(inspectMp4Audio(memoryByteSource(stretched))).rejects.toMatchObject({ code: "audio_asset_probe_failed" });
+
+    // Without an edit list a shortened mdhd changes nothing: the length is the samples', as the read-back measures.
+    const shortened = swapTag(m4a, "edts", "free");
+    new DataView(shortened.buffer).setUint32(text.indexOf("mdhd") + 4 + 16, 1, false);
+    const answer = await inspectMp4Audio(memoryByteSource(shortened));
+    if (answer === "fallback") throw new Error("expected an answer");
     expect(answer.durationSec).toBeGreaterThan(2.5);
-    expect(answer.durationSec).toBeLessThan(2.53);
+    expect(answer.durationSec).toBeLessThan(2.54);
+  });
+
+  test("refuses decoder configs, descriptions and chunk offsets FFmpeg cannot use", async () => {
+    const mp4 = fixture("h264-faststart.mp4");
+    const text = Buffer.from(mp4).toString("latin1");
+    const box = (tag: string) => {
+      const at = text.indexOf(tag) - 4;
+      return { at, size: new DataView(mp4.buffer, mp4.byteOffset).getUint32(at, false) };
+    };
+    const refused = (bytes: Uint8Array) => expect(inspectMp4Video(memoryByteSource(bytes), "video/mp4")).rejects.toMatchObject({ code: "visual_asset_probe_failed" });
+
+    // avcC present but its payload zeroed.
+    const avcc = box("avcC");
+    const zeroedConfig = mp4.slice();
+    zeroedConfig.fill(0, avcc.at + 8, avcc.at + avcc.size);
+    await refused(zeroedConfig);
+
+    // stsc naming sample description 999 of 1.
+    const stsc = box("stsc");
+    const badDescription = mp4.slice();
+    new DataView(badDescription.buffer).setUint32(stsc.at + 8 + 4 + 4 + 8, 999, false);
+    await refused(badDescription);
+
+    // Every chunk offset 0: the samples would be the container's own boxes, not media in mdat.
+    const stco = box("stco");
+    const zeroOffsets = mp4.slice();
+    zeroOffsets.fill(0, stco.at + 16, stco.at + stco.size);
+    await refused(zeroOffsets);
   });
 });

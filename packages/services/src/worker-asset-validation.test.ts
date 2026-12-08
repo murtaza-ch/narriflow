@@ -106,7 +106,7 @@ describe("validateAssetInWorker", () => {
     const storage = fakeStorage({ [key]: fontBytes });
     const outcome = await validateAssetInWorker(
       {
-        uploadId: "up-1", attemptId: ATTEMPT,
+        uploadId: "up-1", attemptId: ATTEMPT, writeDeadline: Date.now() + 60_000,
         etag: "\"e1\"",
         input: { kind: "font", key, contentType: "font/ttf", sizeBytes: fontBytes.byteLength, fingerprint: sha256(fontBytes) },
       },
@@ -126,7 +126,7 @@ describe("validateAssetInWorker", () => {
     const key = "brand-fonts/owner/uploads/up-2.otf";
     const outcome = await validateAssetInWorker(
       {
-        uploadId: "up-2", attemptId: ATTEMPT,
+        uploadId: "up-2", attemptId: ATTEMPT, writeDeadline: Date.now() + 60_000,
         etag: "\"e2\"",
         input: { kind: "font", key, contentType: "font/otf", sizeBytes: fontBytes.byteLength, fingerprint: sha256(fontBytes) },
       },
@@ -141,7 +141,7 @@ describe("validateAssetInWorker", () => {
     const storage = fakeStorage({ [key]: png });
     const outcome = await validateAssetInWorker(
       {
-        uploadId: "up-3", attemptId: ATTEMPT,
+        uploadId: "up-3", attemptId: ATTEMPT, writeDeadline: Date.now() + 60_000,
         etag: "\"e3\"",
         input: { kind: "visual", key, contentType: "image/png", sizeBytes: png.byteLength, fingerprint: sha256(png), title: "Logo", provenance: "uploaded" },
       },
@@ -159,7 +159,7 @@ describe("validateAssetInWorker", () => {
     // Two attempts for the same upload (each with its own attempt id) never collide on published/thumbnail keys.
     const second = await validateAssetInWorker(
       {
-        uploadId: "up-3", attemptId: "0d9e8f7a-6b5c-4d3e-9f2a-1b0c9d8e7f6a",
+        uploadId: "up-3", attemptId: "0d9e8f7a-6b5c-4d3e-9f2a-1b0c9d8e7f6a", writeDeadline: Date.now() + 60_000,
         etag: "\"e3\"",
         input: { kind: "visual", key, contentType: "image/png", sizeBytes: png.byteLength, fingerprint: sha256(png), title: "Logo", provenance: "uploaded" },
       },
@@ -176,7 +176,7 @@ describe("validateAssetInWorker", () => {
     const png = makeValidPng(100, 100);
     const key = "visual-assets/owner/uploads/up-4.png";
     const req = {
-      uploadId: "up-4", attemptId: ATTEMPT,
+      uploadId: "up-4", attemptId: ATTEMPT, writeDeadline: Date.now() + 60_000,
       etag: "\"e4\"",
       input: { kind: "visual" as const, key, contentType: "image/png" as const, sizeBytes: png.byteLength, fingerprint: sha256(png), title: "Bad", provenance: "uploaded" as const },
     };
@@ -200,7 +200,7 @@ describe("validateAssetInWorker", () => {
     const storage = fakeStorage({ [key]: wav });
     const outcome = await validateAssetInWorker(
       {
-        uploadId: "up-5", attemptId: ATTEMPT,
+        uploadId: "up-5", attemptId: ATTEMPT, writeDeadline: Date.now() + 60_000,
         etag: "\"e5\"",
         input: { kind: "audio", key, contentType: "audio/wav", sizeBytes: wav.byteLength, fingerprint: sha256(wav), title: "Beat", audioKind: "music" },
       },
@@ -220,11 +220,11 @@ describe("validateAssetInWorker", () => {
     const storage = fakeStorage({ [key]: mp4 });
     const input = { kind: "visual" as const, key, contentType: "video/mp4" as const, sizeBytes: mp4.byteLength, fingerprint: sha256(mp4), title: "Intro", provenance: "uploaded" as const };
 
-    const withoutPoster = await validateAssetInWorker({ uploadId: "up-6", attemptId: ATTEMPT, etag: "\"e6\"", input }, { storage, images: fakeImages });
+    const withoutPoster = await validateAssetInWorker({ uploadId: "up-6", attemptId: ATTEMPT, writeDeadline: Date.now() + 60_000, etag: "\"e6\"", input }, { storage, images: fakeImages });
     expect(withoutPoster).toEqual({ mode: "fallback" });
 
     const withPoster = await validateAssetInWorker(
-      { uploadId: "up-6", attemptId: ATTEMPT, etag: "\"e6\"", input, poster: { contentType: "image/png", bytes: poster } },
+      { uploadId: "up-6", attemptId: ATTEMPT, writeDeadline: Date.now() + 60_000, etag: "\"e6\"", input, poster: { contentType: "image/png", bytes: poster } },
       { storage, images: fakeImages },
     );
     expect(withPoster.mode).toBe("validated");
@@ -243,7 +243,7 @@ describe("validateAssetInWorker", () => {
       const key = `visual-assets/owner/uploads/${upload}.gif`;
       return validateAssetInWorker(
         {
-          uploadId: upload, attemptId: ATTEMPT, etag: "\"g\"",
+          uploadId: upload, attemptId: ATTEMPT, writeDeadline: Date.now() + 60_000, etag: "\"g\"",
           input: { kind: "visual", key, contentType: "image/gif", sizeBytes: bytes.byteLength, fingerprint: sha256(bytes), title: "Loop", provenance: "uploaded" },
         },
         { storage: fakeStorage({ [key]: bytes }), images: fakeImages },
@@ -264,12 +264,27 @@ describe("validateAssetInWorker", () => {
     expect(await run(wide, "g3")).toEqual({ mode: "fallback" });
   });
 
+  test("writes nothing once the write deadline has passed", async () => {
+    const png = makeValidPng(100, 100);
+    const key = "visual-assets/owner/uploads/up-9.png";
+    const storage = fakeStorage({ [key]: png });
+    const outcome = await validateAssetInWorker(
+      {
+        uploadId: "up-9", attemptId: ATTEMPT, writeDeadline: Date.now() - 1, etag: "\"e9\"",
+        input: { kind: "visual", key, contentType: "image/png", sizeBytes: png.byteLength, fingerprint: sha256(png), title: "Late", provenance: "uploaded" },
+      },
+      { storage, images: fakeImages },
+    );
+    expect(outcome).toEqual({ mode: "fallback" });
+    expect(storage.written.size).toBe(0);
+  });
+
   test("falls back to Modal for SVG uploads", async () => {
     const svg = str("<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100'></svg>");
     const key = "visual-assets/owner/uploads/up-7.svg";
     const outcome = await validateAssetInWorker(
       {
-        uploadId: "up-7", attemptId: ATTEMPT,
+        uploadId: "up-7", attemptId: ATTEMPT, writeDeadline: Date.now() + 60_000,
         etag: "\"e7\"",
         input: { kind: "visual", key, contentType: "image/svg+xml", sizeBytes: svg.byteLength, fingerprint: sha256(svg), title: "Icon", provenance: "uploaded" },
       },
