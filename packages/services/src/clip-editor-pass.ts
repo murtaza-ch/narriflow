@@ -35,6 +35,14 @@ const NEAR_DUPLICATE_IOU = 0.6;
 const EDGE_CLAMP_TOLERANCE_SEC = 0.5;
 export const AUDIT_TEXT_MAX_BYTES = 800;
 const DURATION_EPSILON_SEC = 1e-6;
+/** Auto's score floor. Blind judges posted about a third of the cuts the editor scored under 70, and about
+ * half of the cuts under 30 s it scored 70–74, against 9 in 10 above (rounds 4–8). The first picks ship
+ * whatever they score, so a video always gets its best few. Measured on Auto only; a preset with a
+ * preferred range is what the user asked for. */
+const SCORE_FLOOR_AFTER = 3;
+const SCORE_FLOOR = 70;
+const SHORT_CUT_SEC = 30;
+const SHORT_CUT_SCORE_FLOOR = 75;
 
 export class ClipEditorRequestTooLarge extends Error {
   constructor(candidates: number) {
@@ -64,6 +72,8 @@ export interface ClipEditorRequest {
   userPrompt: string;
   maxOutputTokens: number;
   dropped: ClipSelectionAudit["droppedCandidates"];
+  /** Auto drops weak picks after the first few; see `SCORE_FLOOR`. */
+  scoreFloor: boolean;
 }
 
 function nearestSentence(sentences: TranscriptUtterance[], timeSec: number, field: "startSec" | "endSec") {
@@ -144,6 +154,7 @@ export function buildClipEditorRequest(input: {
     userPrompt,
     maxOutputTokens: Math.max(6500, 100 * candidates.length + 400 * plan.finalClipCountTarget + 5000),
     dropped,
+    scoreFloor: input.clipLengthPreset === "auto",
   };
 }
 
@@ -277,6 +288,10 @@ export function validateClipEditorResponse(
     if (!isScore(hookScore) || !isScore(completenessScore) || !isScore(momentScore) || !isScore(overallScore)) return { reason: "invalid_scores" };
     const stored = storedBounds(span, sentences.get(payoff)!, plan, window);
     if ("reason" in stored) return stored;
+    if (request.scoreFloor && clips.length >= SCORE_FLOOR_AFTER) {
+      const floor = roundSeconds(stored.endSec - stored.startSec) < SHORT_CUT_SEC ? SHORT_CUT_SCORE_FLOOR : SCORE_FLOOR;
+      if (overallScore < floor) return { reason: "below_score_floor" };
+    }
     if (clips.length >= plan.finalClipCountTarget) return { reason: "over_requested_count" };
 
     const previous = clips.at(-1);

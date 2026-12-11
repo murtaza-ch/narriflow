@@ -316,6 +316,49 @@ describe("picks", () => {
     expect(result.outcome).toBe("full");
   });
 
+  describe("Auto score floor", () => {
+    /** Three weak picks that ship as the first three, then a 29.4 s and a 39.4 s stored cut. */
+    const weakFirstThree = [pick(1, 1, 0, 2, { overall_score: 50 }), pick(2, 2, 4, 6, { overall_score: 50 }), pick(3, 3, 8, 10, { overall_score: 50 })];
+    const answerWith = (shortScore: number, longScore: number) =>
+      [...weakFirstThree, pick(4, 4, 12, 14, { overall_score: shortScore }), pick(5, 5, 16, 19, { overall_score: longScore })];
+
+    test("keeps the first three whatever they score, then drops a short cut under 75 and a longer one under 70", () => {
+      const { plan, request } = standard({ clipCountTarget: 10 });
+      const result = validated(plan, request, answerWith(74, 69));
+      expect(result.clips.map((clip) => clip.candidateId)).toEqual([1, 2, 3]);
+      expect(result.rejected.map((r) => [r.reason, r.candidateId])).toEqual([["below_score_floor", 4], ["below_score_floor", 5]]);
+      expect(result.outcome).toBe("short_delivery");
+    });
+
+    test("ships a short cut at 75 and a longer one at 70, measured on the stored bounds", () => {
+      const { plan, request } = standard({ clipCountTarget: 10 });
+      const result = validated(plan, request, answerWith(75, 70));
+      expect(result.clips.map((clip) => [clip.candidateId, clip.endSec - clip.startSec < 30])).toEqual([[1, true], [2, true], [3, true], [4, true], [5, false]]);
+      expect(result.rejected).toEqual([]);
+    });
+
+    test("measures the stored cut, rounded to the millisecond: a 29.6 s line span padded to 30 s takes the 70 floor", () => {
+      // Lines 10.3 s apart and 9 s long: three lines span 29.6 s and store at 30 s, which plain subtraction reads as 29.99999.
+      const spaced = Array.from({ length: 40 }, (_, i) => utterance(i, [[`Line${i}`, i * 10.3, i * 10.3 + 4], [`ends${i}.`, i * 10.3 + 5, i * 10.3 + 9]]));
+      const plan = planOf(spaced, { clipCountTarget: 10 });
+      const at = (a: number, b: number): ClipEditorRawClip => ({ windowIndex: 0, clip: seed(spaced[a]!.startSec, spaced[b]!.endSec) });
+      const request = requestFor(plan, [at(0, 2), at(4, 6), at(8, 10), at(12, 14)]);
+      const result = validated(plan, request, [...weakFirstThree, pick(4, 4, 12, 14, { overall_score: 72 })]);
+      const fourth = result.clips[3]!;
+      expect(spaced[14]!.endSec - spaced[12]!.startSec).toBeLessThan(30);
+      expect(fourth.endSec - fourth.startSec).toBeLessThan(30);
+      expect(Math.round((fourth.endSec - fourth.startSec) * 1000) / 1000).toBe(30);
+      expect(result.rejected).toEqual([]);
+    });
+
+    test("does not apply to a preset with a preferred range", () => {
+      const plan = planOf(transcript(40), { clipCountTarget: 10, clipLengthPreset: "30_to_60s", minDurationSec: 25, preferredMinDurationSec: 30, preferredMaxDurationSec: 60, maxDurationSec: 70 });
+      const request = requestFor(plan, lines([0, 2], [4, 6], [8, 10], [12, 14], [16, 18], [20, 22]), "30_to_60s");
+      expect(request.scoreFloor).toBe(false);
+      expect(validated(plan, request, answerWith(60, 60)).clips).toHaveLength(5);
+    });
+  });
+
   test("ships two overlapping cuts that have their own payoffs", () => {
     const { plan, request } = standard();
     const result = validated(plan, request, [pick(1, 1, 0, 5), pick(2, 2, 3, 8)]);

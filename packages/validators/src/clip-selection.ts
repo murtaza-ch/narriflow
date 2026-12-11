@@ -52,7 +52,8 @@ export const clipEditorVerdictSchema = z.strictObject({
 });
 
 export const clipEditorRejectReasonSchema = z.enum(["invalid_item", "invalid_span", "invalid_rank_or_payoff", "crosses_unseen_transcript", "same_candidate",
-  "same_payoff_line", "near_duplicate", "duration_out_of_bounds", "empty_title", "invalid_scores", "outside_source_window", "stored_window_invalid", "over_requested_count"]);
+  "same_payoff_line", "near_duplicate", "duration_out_of_bounds", "empty_title", "invalid_scores", "outside_source_window", "stored_window_invalid", "below_score_floor",
+  "over_requested_count"]);
 
 /** Array limits that keep the encoded editor result under its 1 MiB cap. Free text is clamped by the builder. */
 export const CLIP_EDITOR_MAX_CANDIDATES = 200;
