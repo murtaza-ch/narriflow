@@ -266,6 +266,22 @@ describe("forced split at a clause mark", () => {
     expect(split(text, { 44: 0.3, 59: 0.1, 70: 0.5 })[0]).toBe(`${"あ".repeat(44)}、`);
   });
 
+  test("keeps splitting until the remainder is under the duration cap", () => {
+    // The clause split leaves えおか spanning 6–40.25 s, still over 30 s; it must
+    // be cut now, or re-splitting the stored sentences would cut it and shift ids.
+    const words = ["あ", "い", "う、", "え", "お", "か", "き。"].map((word, i) => {
+      const startSec = [0, 2, 4, 6, 8, 40, 41][i]!;
+      return { word, startSec, endSec: startSec + 0.25, confidence: 0.9 };
+    });
+    const result = splitUtterancesIntoSentences([makeTurn(words)]);
+    expect(result.map((u) => u.words.map((w) => w.word))).toEqual([
+      ["あ", "い", "う、"],
+      ["え", "お"],
+      ["か", "き。"],
+    ]);
+    expect(splitUtterancesIntoSentences(result)).toEqual(result);
+  });
+
   test("keeps the largest gap when no clause mark is past the midpoint", () => {
     const head = `${"あ".repeat(10)}、${"い".repeat(60)}経`;
     const tail = `済${"う".repeat(27)}`;

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   buildTranscriptSliceForWindow,
   expandClipToCompleteSpeech,
+  expandClipToMarketWindow,
   getEffectiveClipTiming,
   mergeCorrectedWordsIntoWindow,
   normalizeTranscriptSliceForClip,
@@ -238,6 +239,48 @@ describe("a number that closes a sentence", () => {
 
     expect(timing.endSec).toBe(2.5);
   });
+});
+
+describe("a list marker judged in timestamp order", () => {
+  // "1." opens the sentence, so the sentence ends at "step." (4.5 s). The marker
+  // must be judged after sorting and dropping invalid timings, as the splitter does.
+  const words = ["1.", "First", "step.", "Then", "left."].map((word, i) => ({
+    word,
+    startSec: i * 2,
+    endSec: i * 2 + 0.5,
+    confidence: 0.9,
+  }));
+  const turn = (turnWords: TranscriptWord[]): TranscriptUtterance => ({
+    index: 0,
+    speaker: 0,
+    speakerLabel: "Speaker 1",
+    startSec: 0,
+    endSec: 8.5,
+    text: "1. First step. Then left.",
+    confidence: 0.9,
+    words: turnWords,
+  });
+  const inputs = {
+    chronological: words,
+    reordered: [words[1]!, words[0]!, ...words.slice(2)],
+    "after an invalid-timing word": [{ word: "x", startSec: 9, endSec: 8, confidence: 0.9 }, ...words],
+  };
+
+  for (const [name, turnWords] of Object.entries(inputs)) {
+    test(`ends at the sentence end for ${name} input`, () => {
+      const input = { utterances: [turn(turnWords)], startSec: 0, endSec: 0.4, tailPadSec: 0 };
+      expect(expandClipToCompleteSpeech(input).endSec).toBe(4.5);
+      expect(
+        expandClipToMarketWindow({
+          ...input,
+          sourceDurationSec: 8.5,
+          minDurationSec: 1,
+          preferredMinDurationSec: 1,
+          preferredMaxDurationSec: 8,
+        }).endSec,
+      ).toBe(4.5);
+    });
+  }
 });
 
 describe("start pre-roll", () => {

@@ -187,8 +187,12 @@ export function splitUtterancesIntoSentences(
         continue;
       }
 
-      const bufferDurationSec = word.endSec - buffer[0]!.startSec;
-      if (bufferDurationSec >= maxDurationSec || buffer.length >= maxWords) {
+      // Split until what remains is under both caps: a clause split can leave a
+      // remainder that is still too long, and a re-split would then cut it.
+      while (
+        buffer.length > 0 &&
+        (word.endSec - buffer[0]!.startSec >= maxDurationSec || buffer.length >= maxWords)
+      ) {
         const splitAt = bestSplitIndex(buffer);
         flush(buffer.slice(0, splitAt + 1));
         buffer = buffer.slice(splitAt + 1);

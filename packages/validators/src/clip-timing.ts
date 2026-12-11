@@ -53,11 +53,15 @@ function rebuildText(words: TranscriptWord[]) {
 }
 
 /** Every word with whether it ends a sentence, judged in context as the
- *  sentence splitter judges it. */
+ *  sentence splitter judges it: reversed spans dropped and each utterance's
+ *  words in timestamp order before the previous word is read. */
 function getTimedWords(utterances: TranscriptUtterance[]) {
   return utterances.flatMap((utterance) => {
     let previousWord: string | null = null;
-    return utterance.words.map((word) => {
+    const words = utterance.words
+      .filter((word) => word.endSec >= word.startSec)
+      .sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec);
+    return words.map((word) => {
       const terminal = isTerminalWordText(word.word, { previousWord });
       previousWord = terminal ? null : word.word;
       return { utterance, word, terminal };
@@ -72,10 +76,9 @@ function getSpeechTokens(utterances: TranscriptUtterance[]): SpeechToken[] {
     terminal,
   }));
 
-  if (words.length > 0) {
-    return words
-      .filter((word) => word.endSec >= word.startSec)
-      .sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec);
+  // Input with words, even only invalid ones, never falls back to utterance spans.
+  if (utterances.some((utterance) => utterance.words.length > 0)) {
+    return words.sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec);
   }
 
   return utterances
