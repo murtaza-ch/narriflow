@@ -80,7 +80,8 @@ test("the caller's signal is the only abort, and an abort before the headers is 
   controller.abort();
   expect(await pending).toMatchObject(transportRetry);
   // Asserted here, not inside the mock, where a failed expect would be caught as a transport failure.
-  expect(signals).toEqual([controller.signal]);
+  expect(signals).toHaveLength(1);
+  expect(signals[0]).toBe(controller.signal);
   expect(await provider.generate(request({ signal: controller.signal }))).toMatchObject(transportRetry);
   expect(requests).toBe(1);
 });
@@ -126,7 +127,7 @@ test("a Retry-After is capped by the window deadline and not by how long the cal
 });
 
 /** 64 KiB chunks with no Content-Length: the bytes of `body` padded with spaces to `byteLength`, then more that nobody should pull. */
-function chunkedBody(body: string, byteLength: number, extraChunks: number) {
+function chunkedBody(body: string, byteLength: number, extraChunks: number, onCancel?: () => void) {
   const bytes = new Uint8Array(byteLength).fill(32);
   bytes.set(new TextEncoder().encode(body));
   const seen = { pulls: 0, cancelled: false };
@@ -137,7 +138,7 @@ function chunkedBody(body: string, byteLength: number, extraChunks: number) {
       else if (extraChunks-- > 0) controller.enqueue(new Uint8Array(65_536).fill(32));
       else controller.close();
     },
-    cancel() { seen.cancelled = true; },
+    cancel() { seen.cancelled = true; onCancel?.(); },
   }, { highWaterMark: 0 });
   return { stream, seen };
 }
@@ -161,4 +162,17 @@ test("a body past the bound fails permanently at the crossing chunk and is never
     // 32 chunks fill the bound; the 33rd crosses it and nothing after it is pulled.
     expect(seen).toEqual({ pulls: 33, cancelled: true });
   }
+});
+
+test("an abort raised by cancelling an oversize body leaves the failure permanent", async () => {
+  const controller = new AbortController();
+  const { stream, seen } = chunkedBody(JSON.stringify(answer()), PROVIDER_RESPONSE_MAX_BYTES + 1, 4, () => controller.abort());
+  const provider = createClipSelectionProvider({ ...config, fetch: async () => new Response(stream) });
+  const parse = spyOn(JSON, "parse");
+  try {
+    await expect(provider.generate(request({ signal: controller.signal }))).rejects.toMatchObject({ code: "openai_response_too_large", disposition: "permanent" });
+    expect(parse).not.toHaveBeenCalled();
+  } finally { parse.mockRestore(); }
+  expect(controller.signal.aborted).toBe(true);
+  expect(seen).toEqual({ pulls: 33, cancelled: true });
 });

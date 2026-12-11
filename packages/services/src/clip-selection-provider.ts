@@ -85,8 +85,9 @@ export function createClipSelectionProvider(config: { apiKey: string; model: str
         providerRequestId = response.headers.get("x-request-id")?.slice(0, 160) ?? null;
         for (const name of OBSERVED_HEADERS) { const value = response.headers.get(name); if (value !== null) rateLimitHeaders[name] = value.slice(0, 100); }
         read = await readBoundedBody(response, input.signal);
-        // An abort as the last byte or an empty body arrives is still an abort.
-        input.signal.throwIfAborted();
+        // An abort as the last byte or an empty body arrives is still an abort. An oversize body
+        // is already decided: an abort its own cancellation triggers cannot buy a paid retry.
+        if (!read.tooLarge) input.signal.throwIfAborted();
       } catch {
         // A lost connection or an abort, whatever its reason, is the same answer before and after the headers.
         return retry("openai_request_failed");
