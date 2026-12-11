@@ -198,3 +198,77 @@ describe("abbreviation-aware terminal detection", () => {
     expect(result[0]!.words).toHaveLength(7);
   });
 });
+
+describe("a 1-2 digit number with a dot", () => {
+  const splitTexts = (...sentences: string[]) => {
+    const words = makeWords([sentences.join(" ").split(" ")]);
+    const result = splitUtterancesIntoSentences([makeTurn(words)]);
+    expect(splitUtterancesIntoSentences(result)).toEqual(result);
+    return result.map((u) => u.text);
+  };
+
+  test("ends a sentence when the number closes it", () => {
+    const cases: Array<[string, string]> = [
+      ["On va de plus 13 et plus 14.", "Concrètement, rien ne change."],
+      ["He started with 21.", "Jesus, that is early."],
+      ["We were waiting for GTA 6.", "I've played the rest."],
+    ];
+    for (const [first, second] of cases) {
+      expect(splitTexts(first, second)).toEqual([first, second]);
+    }
+  });
+
+  test("stays inside the sentence after a German article or preposition", () => {
+    for (const sentence of [
+      "Im 19. Jahrhundert wurde sie gebaut.",
+      "Ende des 15. Jahrhunderts, sagt man, stand sie leer.",
+    ]) {
+      expect(splitTexts(sentence)).toEqual([sentence]);
+    }
+  });
+
+  test("is a list marker when it opens a sentence", () => {
+    expect(splitTexts("1. First step.", "2. Second step.")).toEqual([
+      "1. First step.",
+      "2. Second step.",
+    ]);
+  });
+});
+
+describe("forced split at a clause mark", () => {
+  /** One token per character, as Scribe returns Japanese, with silences after
+   *  the given token positions. */
+  function characterWords(text: string, gaps: Record<number, number>) {
+    let cursor = 0;
+    return [...text].map((word, i) => {
+      const startSec = Math.round(cursor * 1000) / 1000;
+      cursor += 0.1;
+      const endSec = Math.round(cursor * 1000) / 1000;
+      cursor += gaps[i] ?? 0;
+      return { word, startSec, endSec, confidence: 0.9 };
+    });
+  }
+  const split = (text: string, gaps: Record<number, number>) => {
+    const result = splitUtterancesIntoSentences([makeTurn(characterWords(text, gaps))]);
+    expect(splitUtterancesIntoSentences(result)).toEqual(result);
+    return result.map((u) => u.text);
+  };
+
+  test("splits after 、 rather than at a larger gap inside a word", () => {
+    const head = `${"あ".repeat(59)}、`;
+    const tail = `${"い".repeat(10)}経済産業省${"う".repeat(25)}`;
+    // The largest silence falls after 経, the 71st token.
+    expect(split(head + tail, { 70: 0.5 })).toEqual([head, tail]);
+  });
+
+  test("takes the clause mark with the largest following gap", () => {
+    const text = `${"あ".repeat(44)}、${"い".repeat(14)}、${"う".repeat(40)}`;
+    expect(split(text, { 44: 0.3, 59: 0.1, 70: 0.5 })[0]).toBe(`${"あ".repeat(44)}、`);
+  });
+
+  test("keeps the largest gap when no clause mark is past the midpoint", () => {
+    const head = `${"あ".repeat(10)}、${"い".repeat(60)}経`;
+    const tail = `済${"う".repeat(27)}`;
+    expect(split(head + tail, { 71: 0.5 })).toEqual([head, tail]);
+  });
+});

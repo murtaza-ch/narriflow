@@ -26,7 +26,7 @@ import { roundSeconds, type FinalDetectedClip, type RawDetectedClip } from "./cl
 
 /** Bump whenever the request builder, the user template or the sentence splitter changes what a
  * sentence id or candidate id means. */
-export const CLIP_EDITOR_REQUEST_VERSION = 1;
+export const CLIP_EDITOR_REQUEST_VERSION = 2;
 /** Transcript shown on each side of a candidate, so the editor can grow it into a full arc. */
 const CONTEXT_SEC = 120;
 const NEAR_DUPLICATE_IOU = 0.6;

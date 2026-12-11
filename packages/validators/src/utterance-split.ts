@@ -16,6 +16,9 @@ export const TERMINAL_PUNCTUATION_RE = new RegExp(
   "u",
 );
 const LEADING_OPENING_MARKS_RE = new RegExp(`^[${OPENING_MARKS}]+`, "u");
+const CLAUSE_MARKS = "、，,;；:：";
+const LEADING_CLAUSE_MARK_RE = new RegExp(`^[${CLAUSE_MARKS}]`, "u");
+const TRAILING_CLAUSE_MARK_RE = new RegExp(`[${CLAUSE_MARKS}]$`, "u");
 
 // Dotted tokens that end in "." without ending a sentence. Treating these as
 // terminal fragments the transcript ("Dr." became its own utterance) and lets
@@ -26,13 +29,27 @@ const NON_TERMINAL_ABBREVIATIONS = new Set([
   "no.", "approx.", "dept.", "est.", "fig.", "min.", "max.", "e.g.", "i.e.",
   "a.m.", "p.m.", "u.s.", "u.k.", "ave.", "blvd.", "rd.",
 ]);
-// Single initials ("J.") and short list markers ("1.", "12.").
+// Single initials ("J.").
 const INITIAL_RE = /^[A-Za-z]\.$/;
-const LIST_MARKER_RE = /^\d{1,2}\.$/;
+// "1.", "12.": a list marker, an ordinal or the end of a sentence.
+const SHORT_NUMBER_RE = /^\d{1,2}\.$/;
+// German writes ordinals with a dot ("im 19. Jahrhundert"), after one of these.
+// The splitter has no language code, so the list applies to every transcript.
+const GERMAN_ORDINAL_LEADS = new Set([
+  "am", "im", "vom", "zum", "zur", "beim", "ab", "bis", "seit", "dem", "den",
+  "der", "des", "das", "die",
+]);
 // Dotted acronyms not in the set above ("U.S.A.", "a.k.a.").
 const DOTTED_ACRONYM_RE = /^([A-Za-z]\.){2,}$/;
 
-export function isTerminalWordText(text: string) {
+export interface TerminalWordContext {
+  /** The word before this one in the same sentence; null when this word opens
+   *  the sentence. */
+  previousWord: string | null;
+}
+
+/** Without a context the word counts as opening its sentence. */
+export function isTerminalWordText(text: string, context?: TerminalWordContext) {
   const trimmed = text.trim();
 
   if (!TERMINAL_PUNCTUATION_RE.test(trimmed)) {
@@ -45,11 +62,16 @@ export function isTerminalWordText(text: string) {
     return false;
   }
 
-  return (
-    !INITIAL_RE.test(bare) &&
-    !LIST_MARKER_RE.test(bare) &&
-    !DOTTED_ACRONYM_RE.test(bare)
-  );
+  if (SHORT_NUMBER_RE.test(bare)) {
+    // Opening a sentence, it is a list marker.
+    const previous = context?.previousWord
+      ?.trim()
+      .replace(LEADING_OPENING_MARKS_RE, "")
+      .toLowerCase();
+    return previous !== undefined && !GERMAN_ORDINAL_LEADS.has(previous);
+  }
+
+  return !INITIAL_RE.test(bare) && !DOTTED_ACRONYM_RE.test(bare);
 }
 
 // Providers that diarize by speaker turn (Scribe) return one utterance per
@@ -86,14 +108,24 @@ function buildSentenceUtterance(
   };
 }
 
-/** Split point (index to split AFTER) at the largest inter-word silence, so a
- *  forced split of a long unpunctuated stretch lands on a natural pause
- *  instead of mid-phrase. Ties prefer the later gap. */
+/** Split point (index to split AFTER) for a forced split of a long stretch with
+ *  no sentence end: a clause mark in the second half of the stretch if there is
+ *  one, else any word boundary. Among those, the largest inter-word silence
+ *  wins, ties preferring the later one. The clause mark matters for
+ *  per-character transcripts (Japanese), which hit the word cap within seconds,
+ *  where the largest silence can fall inside a word. */
 function bestSplitIndex(words: TranscriptWord[]): number {
+  const boundaries = [...words.keys()].slice(0, -1);
+  const clauseBoundaries = boundaries.filter(
+    (i) =>
+      i + 1 >= words.length / 2 &&
+      (TRAILING_CLAUSE_MARK_RE.test(words[i]!.word.trim()) ||
+        LEADING_CLAUSE_MARK_RE.test(words[i + 1]!.word.trim())),
+  );
   let best = words.length - 1;
   let bestGap = Number.NEGATIVE_INFINITY;
 
-  for (let i = 0; i < words.length - 1; i++) {
+  for (const i of clauseBoundaries.length > 0 ? clauseBoundaries : boundaries) {
     const gap = words[i + 1]!.startSec - words[i]!.endSec;
     if (gap >= bestGap) {
       bestGap = gap;
@@ -146,9 +178,10 @@ export function splitUtterancesIntoSentences(
     };
 
     for (const word of sourceWords) {
+      const previousWord = buffer.at(-1)?.word ?? null;
       buffer.push(word);
 
-      if (isTerminalWordText(word.word)) {
+      if (isTerminalWordText(word.word, { previousWord })) {
         flush(buffer);
         buffer = [];
         continue;

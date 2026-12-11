@@ -196,7 +196,10 @@ describe("request", () => {
   });
 
   test("golden: a changed prompt needs a new request version", () => {
-    const golden: Record<number, string> = { 1: "19bd2913941345501536d8f86eef87b3f4a42d76bcba8c61f097e0f38e68ab44" };
+    const golden: Record<number, string> = {
+      1: "19bd2913941345501536d8f86eef87b3f4a42d76bcba8c61f097e0f38e68ab44",
+      2: "19bd2913941345501536d8f86eef87b3f4a42d76bcba8c61f097e0f38e68ab44",
+    };
     // One speaker turn, so the sentence splitter is part of what the golden pins.
     const turn = utterance(0, transcript(40).flatMap((u) => u.words.map((w): Word => [w.word, w.startSec, w.endSec])));
     const request = requestFor(planOf([turn]), lines([0, 2], [30, 32]));

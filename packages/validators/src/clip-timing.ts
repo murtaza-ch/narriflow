@@ -48,35 +48,29 @@ function normalizeTime(value: number) {
   return Math.max(0, Math.round(value * 1000) / 1000);
 }
 
-function wordText(word: TranscriptWord) {
-  return word.word.trim();
-}
-
 function rebuildText(words: TranscriptWord[]) {
   return joinTranscriptWords(words);
 }
 
-function isTerminalWord(word: TranscriptWord) {
-  return isTerminalWordText(wordText(word));
-}
-
-function getTimedWords(utterance: TranscriptUtterance[]) {
-  return utterance.flatMap((u) =>
-    u.words.map((word) => ({
-      utterance: u,
-      word,
-    })),
-  );
+/** Every word with whether it ends a sentence, judged in context as the
+ *  sentence splitter judges it. */
+function getTimedWords(utterances: TranscriptUtterance[]) {
+  return utterances.flatMap((utterance) => {
+    let previousWord: string | null = null;
+    return utterance.words.map((word) => {
+      const terminal = isTerminalWordText(word.word, { previousWord });
+      previousWord = terminal ? null : word.word;
+      return { utterance, word, terminal };
+    });
+  });
 }
 
 function getSpeechTokens(utterances: TranscriptUtterance[]): SpeechToken[] {
-  const words = utterances.flatMap((utterance) =>
-    utterance.words.map((word) => ({
-      startSec: word.startSec,
-      endSec: word.endSec,
-      terminal: isTerminalWord(word),
-    })),
-  );
+  const words = getTimedWords(utterances).map(({ word, terminal }) => ({
+    startSec: word.startSec,
+    endSec: word.endSec,
+    terminal,
+  }));
 
   if (words.length > 0) {
     return words
@@ -466,9 +460,7 @@ export function expandClipToCompleteSpeech(
     let sentenceEnd = last.word.endSec;
     let sentenceEndIndex = last.index;
     const remainingWords = words.slice(last.index);
-    const terminalOffset = remainingWords.findIndex((entry) =>
-      isTerminalWord(entry.word),
-    );
+    const terminalOffset = remainingWords.findIndex((entry) => entry.terminal);
 
     if (terminalOffset >= 0) {
       sentenceEnd = remainingWords[terminalOffset]!.word.endSec;

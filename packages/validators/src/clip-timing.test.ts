@@ -210,6 +210,36 @@ describe("collision-safe tail pad", () => {
   });
 });
 
+describe("a number that closes a sentence", () => {
+  test("ends the speech expansion, like any other sentence end", () => {
+    const words = ["He", "scored", "21.", "Then", "he", "left."].map((word, i) => ({
+      word,
+      startSec: i,
+      endSec: i + 0.5,
+      confidence: 0.9,
+    }));
+    const turn = {
+      index: 0,
+      speaker: 0,
+      speakerLabel: "Speaker 1",
+      startSec: 0,
+      endSec: 5.5,
+      text: "He scored 21. Then he left.",
+      confidence: 0.9,
+      words,
+    };
+
+    const timing = expandClipToCompleteSpeech({
+      utterances: [turn],
+      startSec: 0,
+      endSec: 1.2,
+      tailPadSec: 0,
+    });
+
+    expect(timing.endSec).toBe(2.5);
+  });
+});
+
 describe("start pre-roll", () => {
   test("backs off the first word by up to 0.15s into silence", () => {
     const utterances = makeSpeech({
