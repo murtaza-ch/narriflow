@@ -9,7 +9,7 @@ import { clipEditorContract, clipSelectionBytesHash, clipSelectionEditorInputHas
 import { CLIP_EDITOR_REQUEST_VERSION } from "./clip-editor-pass";
 import { buildClipSelectionPlan } from "./clip-selection-plan";
 import { CLIP_DETECTION_JSON_SCHEMA, SYSTEM_PROMPT } from "./clip-selection-policy";
-import { CLIP_SELECTION_ROLE_BUDGET, clipSelectionLineageCurrent, clipSelectionMembership, clipSelectionPhase, clipSelectionTranscriptHash, isEditorSlot, lockClipSelectionParent, lockClipSelectionWindow, registerClipSelectionWindow,
+import { CLIP_SELECTION_ROLE_BUDGET, clipSelectionLineageCurrent, clipSelectionMembership, clipSelectionPhase, isEditorSlot, lockClipSelectionParent, lockClipSelectionWindow, registerClipSelectionWindow,
   type ClipSelectionMembership, type ClipSelectionObjectReference, type ClipSelectionRole } from "./clip-selection-window";
 import { WorkflowFailure } from "./workflow-attempt-contract";
 import { clipSelectionProposerProofMatches, type ClipSelectionFinalizationProof, type ClipSelectionProposerReceipt, type ClipSelectionResultReceipt } from "./clip-selection-finalization";
@@ -155,12 +155,13 @@ export function createClipSelectionPreparation(config: { database: PrismaClient;
   async function capsule(tx: Tx, state: NonNullable<Awaited<ReturnType<typeof lockClipSelectionParent>>>, parentReference: ExecutionDispatchReference, audienceDataLine: string | null,
     aiFillers: FillerTaggingOutcome | null, emojiPicks: CaptionEmojiPick[] | null): Promise<ClipSelectionInput> {
     if (!state.run.contentPack || state.run.contentPack.draft) throw new WorkflowFailure("workflow_content_pack_invalid", "permanent", "Selection requires its committed Content Pack");
-    const pack = parseStoredContentPack(state.run.contentPack), transcript = state.transcript;
+    // The parent lock reads only lineage. The capsule is the one place that needs the words.
+    const pack = parseStoredContentPack(state.run.contentPack), transcript = await tx.transcript.findUniqueOrThrow({ where: { id: state.transcript.id }, include: { sourceAudio: true } });
     const probe = sourceProbeSchema.safeParse(state.project.sourceProbe);
     // Caption-only output is the whole source and gets no default scenes.
     const defaultScenes = pack.mode === "caption_only" ? null : await resolveDefaultSceneBlocks(tx, state.project);
     return { version: 2, parent: { id: state.run.id, projectId: state.project.id, generation: state.run.generation, deploymentEpoch: state.run.deploymentEpoch, inputHash: parentReference.inputHash },
-      transcript: { id: transcript.id, generation: transcript.selectionGeneration, attemptId: transcript.workflowAttemptId, contentHash: await clipSelectionTranscriptHash(transcript),
+      transcript: { id: transcript.id, generation: transcript.selectionGeneration, attemptId: transcript.workflowAttemptId, contentHash: transcript.selectionContentHash,
         sourceRevision: transcript.sourceRevision, sourceAudioId: transcript.sourceAudioId, sourceAudioBindingHash: transcript.sourceAudio?.bindingHash ?? null },
       planning: { projectTitle: state.project.title, contentPack: pack, sourceDurationSec: (state.project.sourceDurationSeconds ?? transcript.durationSeconds) || null,
         sourceProbeDurationSec: probe.success ? probe.data.durationSec : null, utterances: transcriptUtteranceSchema.array().parse(transcript.utterancesJson ?? []), fullText: transcript.text ?? "",
@@ -247,7 +248,7 @@ export function createClipSelectionPreparation(config: { database: PrismaClient;
     },
     async readWindow(reference: ExecutionDispatchReference) {
       return transaction(async tx => {
-        const state = await lockClipSelectionWindow(tx, reference, true, false);
+        const state = await lockClipSelectionWindow(tx, reference, true);
         if (!state?.current) return null;
         const { row } = state;
         const parentRegistration = await tx.executionDispatch.findFirstOrThrow({ where: { subjectKind: "workflow_run", subjectId: row.workflowRunId, kind: "operation_driver",
@@ -269,7 +270,7 @@ export function createClipSelectionPreparation(config: { database: PrismaClient;
         const rows = await tx.clipSelectionWindow.findMany({ where: { workflowRunId: state.run.id, workflowGeneration: state.run.generation, deploymentEpoch: state.run.deploymentEpoch }, orderBy: { windowIndex: "asc" } });
         if (!rows.length) return { kind: "not_prepared" };
         const membership = clipSelectionMembership(rows);
-        if (!await clipSelectionLineageCurrent(rows, state.transcript)) return { kind: "superseded" };
+        if (!clipSelectionLineageCurrent(rows, state.transcript)) return { kind: "superseded" };
         const phase = clipSelectionPhase(membership);
         if (phase === "failed") return { kind: "failed" };
         if (phase === "proposing" || phase === "editing") {
@@ -297,7 +298,7 @@ export function createClipSelectionPreparation(config: { database: PrismaClient;
         await tx.$queryRaw`SELECT id FROM "ClipSelectionWindow" WHERE "workflowRunId" = ${run.id}::uuid AND "workflowGeneration" = ${run.generation} ORDER BY id FOR UPDATE`;
         const rows = await tx.clipSelectionWindow.findMany({ where: { workflowRunId: run.id, workflowGeneration: run.generation, deploymentEpoch: run.deploymentEpoch }, orderBy: { windowIndex: "asc" } });
         const membership = clipSelectionMembership(rows);
-        if (!await clipSelectionLineageCurrent(rows, state.transcript)) return { kind: "superseded", dispatchIds: [] };
+        if (!clipSelectionLineageCurrent(rows, state.transcript)) return { kind: "superseded", dispatchIds: [] };
         if (membership.editor) return { kind: "exists", status: membership.editor.status, dispatchIds: (await registerSelectionChildren(tx, membership)).dispatchIds };
         if (!clipSelectionProposerProofMatches(membership.proposers, request.proof)) throw new Error("selection_finalization_proof_conflict");
         const first = membership.proposers[0]!;

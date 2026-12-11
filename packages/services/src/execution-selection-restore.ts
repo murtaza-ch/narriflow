@@ -5,7 +5,7 @@ import { assertExecutionRestorePage } from "./execution-restore-pages";
 import { lockExecutionRecoveryParents } from "./execution-recovery-locks";
 import { readWorkflowRunInputHash } from "./workflow-dispatch";
 import { buildClipSelectionPlan } from "./clip-selection-plan";
-import { CLIP_SELECTION_CAPACITY_WAIT, clipSelectionLineageCurrent, clipSelectionMembership, type ClipSelectionObjectReference } from "./clip-selection-window";
+import { CLIP_SELECTION_CAPACITY_WAIT, CLIP_SELECTION_TRANSCRIPT_LINEAGE, clipSelectionLineageCurrent, clipSelectionMembership, type ClipSelectionObjectReference } from "./clip-selection-window";
 import { decodeClipSelectionInput, decodeClipSelectionResult, decodeClipSelectionEditorResult, encodeClipSelectionInput, encodeClipSelectionResult, encodeClipSelectionEditorResult, clipEditorContractMatches, clipSelectionEditorInputHash, clipSelectionWindowInputHash, clipSelectionBytesHash } from "./clip-selection-input";
 import { SYSTEM_PROMPT, CLIP_DETECTION_JSON_SCHEMA } from "./clip-selection-policy";
 import { writeClipSelectionObject, type ClipSelectionStorage } from "./clip-selection-preparation";
@@ -30,14 +30,14 @@ async function snapshot(tx:Tx,page:ExecutionRestorePage,lock=false){
       AND r."createdAt"<=(${page.cutoff}::timestamp) ${after} ORDER BY r."createdAt",r.id LIMIT 2`;
   const target=candidates[0];if(!target)return null;
   if(lock){await lockExecutionRecoveryParents(tx,[target]);await tx.$queryRaw`SELECT id FROM "WorkflowRun" WHERE id=${target.id}::uuid FOR UPDATE`;await tx.$queryRaw`SELECT id FROM "Transcript" WHERE "projectId"=${target.projectId}::uuid FOR UPDATE`;}
-  const run=await tx.workflowRun.findUniqueOrThrow({where:{id:target.id},include:{project:{include:{transcript:{include:{sourceAudio:true}}}},contentPack:true}});
+  const run=await tx.workflowRun.findUniqueOrThrow({where:{id:target.id},include:{project:{include:{transcript:{select:{...CLIP_SELECTION_TRANSCRIPT_LINEAGE,status:true}}}},contentPack:true}});
   const project=run.project,transcript=project.transcript;
   if(run.generation<2 || !["queued","waiting"].includes(run.status) || run.attemptId || run.leaseOwner || run.leaseExpiresAt || project.purgeStartedAt || (project.expiresAt && project.expiresAt<=page.cutoff) || !transcript || transcript.status!=="completed" || !run.contentPack || run.contentPack.draft)throw invalid();
   // Held to the end of the transaction, so the rows hashed here are the rows `apply` cancels, and no cleanup lock is taken before them.
   if(lock)await tx.$queryRaw`SELECT id FROM "ClipSelectionWindow" WHERE "workflowRunId"=${run.id}::uuid AND "workflowGeneration"=${run.generation-1} AND "deploymentEpoch"<=${page.snapshotEpoch} ORDER BY id FOR UPDATE`;
   const old=await tx.clipSelectionWindow.findMany({where:{workflowRunId:run.id,workflowGeneration:run.generation-1,deploymentEpoch:{lte:page.snapshotEpoch}},orderBy:{windowIndex:"asc"},take:8});
   const first=membershipOf(old).proposers[0]!;
-  if(transcript.sourceRevision!==project.sourceRevision || !await clipSelectionLineageCurrent(old,transcript))throw invalid();
+  if(transcript.sourceRevision!==project.sourceRevision || !clipSelectionLineageCurrent(old,transcript))throw invalid();
   const base=await tx.executionDispatch.findFirst({where:{kind:"operation_driver",subjectKind:"workflow_run",subjectId:run.id,deploymentEpoch:first.deploymentEpoch,generation:first.workflowGeneration,wakeKind:null,deadlineKind:null},orderBy:{createdAt:"asc"},select:{inputHash:true}});
   if(!base)throw invalid();
   return {target,next:candidates.length>1?target:null,old,oldParent:{id:run.id,projectId:run.projectId,generation:first.workflowGeneration,deploymentEpoch:first.deploymentEpoch,inputHash:base.inputHash},

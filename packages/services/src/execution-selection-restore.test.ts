@@ -253,7 +253,7 @@ test("both locked snapshots lock the prior window rows before reading them, and 
   const database = { $transaction: async (body: (client: unknown) => unknown) => { log.push("begin"); return body(tx); } };
   const storage = { ...value.storage, write: async (_key: string, bytes: Uint8Array) => ({ etag: '"w"', byteLength: bytes.byteLength, sha256: await clipSelectionBytesHash(bytes) }) };
   const restores = [
-    spyOn(clipSelectionWindow, "clipSelectionLineageCurrent").mockImplementation(async () => true),
+    spyOn(clipSelectionWindow, "clipSelectionLineageCurrent").mockImplementation(() => true),
     spyOn(mediaCleanupAdmission, "admitMediaCleanupObligations").mockImplementation((async () => { log.push("cleanup lock"); }) as never),
     spyOn(executionObjectCleanup, "fenceRestoreObjectPut").mockImplementation(async () => {}),
     spyOn(executionObjectCleanup, "lockPlannedExecutionObject").mockImplementation(async () => { log.push("cleanup lock"); return "o"; }),

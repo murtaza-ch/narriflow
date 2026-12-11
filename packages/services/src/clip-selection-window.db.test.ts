@@ -3,7 +3,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient, type Prisma } from "@prisma/client";
 import { assertExecutionDatabaseTestTarget } from "./execution-db-test-support";
 import { appendExecutionDispatch, readExecutionDispatch } from "./execution-dispatch";
-import { clipSelectionTranscriptHash, createClipSelectionLifecycle, type ClipSelectionWindowAttempt } from "./clip-selection-window";
+import { createClipSelectionLifecycle, type ClipSelectionWindowAttempt } from "./clip-selection-window";
 import { selectionExecutionObjectRetainUntil } from "./execution-object-cleanup";
 
 const url = process.env.SERVERLESS_TEST_DATABASE_URL;
@@ -34,7 +34,7 @@ dbDescribe("Fenced clip selection provider windows", () => {
       const rows = [];
       for (let index = 0; index < count; index++) {
         const row = await tx.clipSelectionWindow.create({ data: { projectId: project.id, workflowRunId: run.id, workflowGeneration: 1, deploymentEpoch: epoch,
-          transcriptId: transcript.id, transcriptGeneration: 1, transcriptAttemptId: transcript.workflowAttemptId, transcriptContentHash: await clipSelectionTranscriptHash(transcript), sourceRevision: 1,
+          transcriptId: transcript.id, transcriptGeneration: 1, transcriptAttemptId: transcript.workflowAttemptId, transcriptContentHash: transcript.selectionContentHash, sourceRevision: 1,
           selectionHash: "b".repeat(64), windowCount: count, windowIndex: index, startSec: index * 1800, endSec: index * 1800 + 1920, inputHash: "c".repeat(64),
           inputStorageKey: `projects/${project.id}/selection/${run.id}/${crypto.randomUUID()}/${"d".repeat(64)}.json`, inputEtag: '"input"', inputChecksumSha256: "d".repeat(64), inputByteLength: 4096n,
           estimatedTokens, providerQueuedAt: new Date(Date.now() - 100_000 + ordinal++ * 10), operationDeadlineAt: new Date(Date.now() + (expired ? -1000 : 600_000)),

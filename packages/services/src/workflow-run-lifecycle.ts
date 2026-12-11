@@ -2415,7 +2415,7 @@ export class WorkflowRunLifecycle {
       const catchUp = () => queueProjectProgressCatchup(tx, project.id);
       if (!windows.length) { catchUp(); return { kind: "not_prepared", dispatchIds: [] }; }
       const membership = clipSelectionMembership(windows);
-      if (!await clipSelectionLineageCurrent(windows, transcript)) { catchUp(); return { kind: "superseded", dispatchIds: [] }; }
+      if (!clipSelectionLineageCurrent(windows, transcript)) { catchUp(); return { kind: "superseded", dispatchIds: [] }; }
       const { proposers } = membership;
       // This stable UUID correlates events. It is never an executor token or a parent lease.
       const origin = { projectId: project.id, workflowRunId: run.id, eventId: proposers[0]!.id };

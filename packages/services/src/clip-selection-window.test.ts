@@ -2,7 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import * as executionClock from "./execution-clock";
 import * as executionDispatch from "./execution-dispatch";
 import * as executionObjectCleanup from "./execution-object-cleanup";
-import { CLIP_SELECTION_ROLE_BUDGET, clipSelectionMembership, clipSelectionPhase, clipSelectionTranscriptHash, clipSelectionWindowResultKey, createClipSelectionLifecycle, isEditorSlot, providerBudget, retriesAfter, startBudget } from "./clip-selection-window";
+import { CLIP_SELECTION_ROLE_BUDGET, clipSelectionMembership, clipSelectionPhase, clipSelectionWindowResultKey, createClipSelectionLifecycle, isEditorSlot, providerBudget, retriesAfter, startBudget } from "./clip-selection-window";
 
 const row = (windowIndex: number, windowCount: number, status = "completed") => ({ windowIndex, windowCount, status, selectionHash: "a".repeat(64),
   inputStorageKey: "input", inputEtag: '"e"', inputChecksumSha256: "b".repeat(64), inputByteLength: 10n });
@@ -151,13 +151,14 @@ const id = (tail: number) => `00000000-0000-4000-8000-${String(tail).padStart(12
 const restores: Array<{ mockRestore(): void }> = [];
 afterEach(() => { for (const spy of restores.splice(0)) spy.mockRestore(); });
 
-async function settlement(overrides: Record<string, unknown>, role: "editor" | "proposer" = "editor") {
-  const transcript = { id: id(3), status: "completed", text: "Frozen", utterancesJson: [], speakerCount: 1, languageCode: "en", selectionGeneration: 1, workflowAttemptId: id(4), sourceAudioId: null, sourceRevision: 1, sourceAudio: null };
+async function settlement(overrides: Record<string, unknown>, role: "editor" | "proposer" = "editor", transcriptOverrides: Record<string, unknown> = {}) {
+  const transcript = { id: id(3), status: "completed", selectionContentHash: "e".repeat(64), selectionGeneration: 1, workflowAttemptId: id(4), sourceAudioId: null, sourceRevision: 1, sourceAudio: null,
+    ...transcriptOverrides };
   const reference = { dispatchId: id(1), deploymentEpoch: 1, kind: "operation_driver" as const, subject: { kind: "clip_selection_window" as const, id: id(2) }, generation: 1, inputHash: "a".repeat(64) };
   const row: Record<string, unknown> = { id: id(2), projectId: id(5), workflowRunId: id(6), workflowGeneration: 1, deploymentEpoch: 1, generation: 1, inputHash: reference.inputHash,
     windowCount: 1, windowIndex: role === "editor" ? 1 : 0, status: "running", attemptToken: id(7), executorOwner: id(8), attemptCount: 1, maxAttempts: CLIP_SELECTION_ROLE_BUDGET[role].maxAttempts,
     leaseExpiresAt: after(380_000), operationDeadlineAt: after(600_000), retryAt: null, errorCode: null, completedAt: null, resultStorageKey: null, estimatedTokens: 10,
-    transcriptId: transcript.id, transcriptGeneration: 1, transcriptAttemptId: transcript.workflowAttemptId, transcriptContentHash: await clipSelectionTranscriptHash(transcript),
+    transcriptId: transcript.id, transcriptGeneration: 1, transcriptAttemptId: transcript.workflowAttemptId, transcriptContentHash: "e".repeat(64),
     sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null, ...overrides };
   const clock = { now, afterCleanupLock: now };
   const attemptWrites: Array<{ where: Record<string, unknown>; data: Record<string, unknown> }> = [], rowWrites: Array<Record<string, unknown>> = [], wakes: Array<string | null | undefined> = [];
@@ -174,7 +175,9 @@ async function settlement(overrides: Record<string, unknown>, role: "editor" | "
     },
     workflowRun: { findUniqueOrThrow: async () => ({ stage: "moment_detection", status: "waiting", deploymentEpoch: 1, generation: 1, attemptId: null, leaseOwner: null, leaseExpiresAt: null }) },
     project: { findFirst: async () => ({ sourceRevision: 1 }) },
-    transcript: { findUnique: async () => transcript, findUniqueOrThrow: async () => transcript },
+    // Selection proves the content through the generated hash column. Loading the words here would be the
+    // per-admission copy that ran a shared Worker isolate out of memory.
+    transcript: { findUnique: async () => transcript, findUniqueOrThrow: async () => { throw new Error("selection loaded the full transcript"); } },
     executionAttempt: { updateMany: async (write: (typeof attemptWrites)[number]) => { attemptWrites.push(write); return { count: 1 }; } },
     executionDispatch: { findFirstOrThrow: async () => ({ inputHash: "b".repeat(64) }) },
   };
@@ -189,6 +192,15 @@ async function settlement(overrides: Record<string, unknown>, role: "editor" | "
   const service = createClipSelectionLifecycle({ database: { $transaction: async (body: (client: unknown) => unknown) => body(tx) } as never, maxInFlightRequests: 1, maxEstimatedTokens: 100 });
   return { service, reference, clock, attemptWrites, rowWrites, wakes };
 }
+
+describe("transcript content check", () => {
+  test("a replaced transcript with unchanged lineage supersedes the window from its hash column alone", async () => {
+    const { service, reference, rowWrites } = await settlement({ status: "queued", attemptToken: null, executorOwner: null, leaseExpiresAt: null, attemptCount: 0 }, "proposer", { selectionContentHash: "f".repeat(64) });
+    const result = await service.admit(reference, { owner: id(8) });
+    expect(result.kind).toBe("superseded");
+    expect(rowWrites).toEqual([{ status: "cancelled", errorCode: "selection_source_superseded", leaseExpiresAt: null, completedAt: now }]);
+  });
+});
 
 describe("failure code past the operation deadline", () => {
   // `admit` caps a lease at the deadline, so an editor admitted late loses both at once.

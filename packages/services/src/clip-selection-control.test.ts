@@ -562,7 +562,7 @@ test("the editor row is created once, with one attempt and its own ten-minute de
   const tx = { $queryRaw: async () => [], clipSelectionWindow: { findMany: async () => [...rows],
     create: async ({ data }: { data: Record<string, unknown> }) => { inserts.push(data); const row = { id: "w-1", status: "queued", ...data }; rows.push(row); return row; } } };
   restores.push(spyOn(selectionWindow, "lockClipSelectionParent").mockImplementation((async () => ({ run: { id: parent.id, generation: 1, deploymentEpoch: 1, status: "waiting" }, now: T0, transcript: {} })) as never));
-  restores.push(spyOn(selectionWindow, "clipSelectionLineageCurrent").mockImplementation((async () => true) as never));
+  restores.push(spyOn(selectionWindow, "clipSelectionLineageCurrent").mockImplementation(() => true));
   restores.push(spyOn(selectionWindow, "registerClipSelectionWindow").mockImplementation((async (_tx: unknown, row: { id: string }) => ({ dispatchId: `driver-${row.id}`, subject: { kind: "clip_selection_window", id: row.id } })) as never));
   restores.push(spyOn(executionDispatch, "appendExecutionDispatch").mockImplementation((async (_tx: unknown, input: { subject: { id: string } }) => ({ reference: { dispatchId: `deadline-${input.subject.id}` } })) as never));
   const preparation = createClipSelectionPreparation({ database: { $transaction: async (body: (client: unknown) => Promise<unknown>) => body(tx) } as never, storage: world.storage,

@@ -11,7 +11,7 @@ export { createClipSelectionControl, type ClipSelectionControlPorts, type ClipSe
 export { getClipSelectionControl } from "./clip-selection-runtime";
 export type { ClipSelectionFinalizationProof, PreparedClipSelectionFinalization, ClipSelectionFinalizationResult } from "./clip-selection-finalization";
 export { buildClipSelectionPlan, type ClipSelectionPlanInput, type ParallelClipSelectionPlan } from "./clip-selection-plan";
-export { createClipSelectionLifecycle, clipSelectionTranscriptHash, clipSelectionWindowResultKey, type ClipSelectionWindowAttempt,
+export { createClipSelectionLifecycle, clipSelectionWindowResultKey, type ClipSelectionWindowAttempt,
   type ClipSelectionWindowAdmission, type ClipSelectionWindowStart, type ClipSelectionWindowSettlement, type ClipSelectionObjectReference } from "./clip-selection-window";
 export {
 	boundedExpectedDomainFailureDetails,

@@ -30,7 +30,7 @@ dbDescribe("Clip selection durable window invariants", () => {
     const run = await db.workflowRun.create({ data: { projectId: project.id, stage: "moment_detection", status: "waiting", idempotencyKey: crypto.randomUUID(), deploymentEpoch: epoch } });
     function window(workflowRunId = run.id) {
       return { projectId: project.id, workflowRunId, workflowGeneration: 1, deploymentEpoch: epoch, generation: 1,
-        transcriptId: transcript.id, transcriptGeneration: 1, transcriptAttemptId: transcript.workflowAttemptId, transcriptContentHash: "a".repeat(64), sourceRevision: 1,
+        transcriptId: transcript.id, transcriptGeneration: 1, transcriptAttemptId: transcript.workflowAttemptId, transcriptContentHash: transcript.selectionContentHash, sourceRevision: 1,
         selectionHash: "b".repeat(64), windowCount: 2, windowIndex: 0, startSec: 0, endSec: 1920, inputHash: "c".repeat(64),
         inputStorageKey: `projects/${project.id}/selection/${workflowRunId}/window-0.json`, inputEtag: '"input"', inputChecksumSha256: "d".repeat(64), inputByteLength: 4096n,
         estimatedTokens: 40_000, operationDeadlineAt: new Date(Date.now() + 600_000) };
@@ -45,6 +45,11 @@ dbDescribe("Clip selection durable window invariants", () => {
     expect(first.id).not.toBe(second.id);
     expect(await db.clipSelectionWindow.count({ where: { transcriptId: f.transcript.id, windowIndex: 0 } })).toBe(2);
     await expect(Promise.resolve(db.clipSelectionWindow.create({ data: f.window() }))).rejects.toThrow();
+  });
+  test("a window cannot freeze a transcript hash that is not the current one", async () => {
+    const f = await fixture();
+    await expect(Promise.resolve(db.clipSelectionWindow.create({ data: { ...f.window(), transcriptContentHash: "a".repeat(64) } })))
+      .rejects.toThrow("Selection window transcript content is not current");
   });
   test("a frozen input or absolute deadline cannot be rewritten while an uncharged child retry can advance its fence", async () => {
     const f = await fixture(), row = await db.clipSelectionWindow.create({ data: f.window() });

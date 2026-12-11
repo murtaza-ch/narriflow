@@ -187,7 +187,7 @@ function finalizeFixture(options: { history?: boolean; failFirstAttempts?: numbe
     run: { id: RUN, generation: 1, deploymentEpoch: 1, status: "waiting" }, project: { id: PROJECT, workspaceId: WORKSPACE }, now: new Date(),
     transcript: { id: "t-1", selectionGeneration: 1, workflowAttemptId: "a-1", sourceRevision: 1, sourceAudioId: null, sourceAudio: null },
   })) as never));
-  restores.push(spyOn(clipSelectionWindow, "clipSelectionLineageCurrent").mockImplementation((async () => true) as never));
+  restores.push(spyOn(clipSelectionWindow, "clipSelectionLineageCurrent").mockImplementation(() => true));
   const lifecycle = base.lifecycle as unknown as Record<string, unknown>;
   for (const name of ["admitAutoRenderWorkWithinTransaction", "appendEvent", "emitFinishedOperations"]) {
     restores.push(spyOn(lifecycle as never, name as never).mockImplementation((async () => ({ id: "render-1" })) as never));
