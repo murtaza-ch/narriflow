@@ -80,7 +80,7 @@ The part a word plays in a Caption Block: `hero`, `body` or `minor`. The hero is
 _Avoid_: Emphasis style, word weight, highlight
 
 **Clip Emphasis Words**:
-Up to 8 words or 2-word units (`Clip.emphasisWords`) the clip selection call marks for emphasis. They are stored as text, only if they occur in the clip's transcript, and set once when the clip is created. They add to a word's score in the Caption Role scorer; source captions use them, dub captions do not.
+Up to 8 words or 2-word units (`Clip.emphasisWords`) clip selection's proposer marks for emphasis. They are stored as text, only if they occur in the clip's transcript, and set once when the clip is created. They add to a word's score in the Caption Role scorer; source captions use them, dub captions do not.
 _Avoid_: Keywords, highlights, LLM emphasis
 
 **Caption Block**:
@@ -269,6 +269,18 @@ _Avoid_: Pending renders, render queue, Render Group
 **Render Group**:
 One partition of a Render Work Set containing one clip and one frozen export configuration, including its requested aspect variants. Groups can execute and retry independently while belonging to the same Workflow Run.
 _Avoid_: Render Work Set, per-clip Workflow Run, render queue
+
+**Clip Candidate**:
+One moment clip selection's proposer marks in a stretch of the Transcript, with a rough span and the proposer's scores. It is raw material and never a Clip: the Editor Pass decides whether it ships, where it starts and ends, and what it is called.
+_Avoid_: Draft clip, suggestion, Proposal (a draft social post)
+
+**Editor Pass**:
+The one finishing call of a clip generation. It reads every Clip Candidate with the transcript around it and picks, re-cuts, scores, ranks and titles up to the requested number of clips. A pick that breaks a rule is dropped alone, so fewer clips than requested is a normal result. If the call fails, the generation fails; candidates never become Clips without it. A caption-only generation has none (ADR 0033).
+_Avoid_: Reranker, ranking step, review, second window
+
+**Selection Audit**:
+The record of one completed Editor Pass: the Clip Candidates it saw, its verdict on each, the accepted picks, the first 100 rejected picks with reasons and the total rejection count, the requested and delivered counts, and the prompt version and models. It is kept with the editor's result for the life of the Project. No product surface shows it.
+_Avoid_: Selection log, ranking trace
 
 **Clip Preparation**:
 One bounded execution that creates a preview, optional waveform and source layout observations for a Clip over one padded source window. It is bound to the committed source, its probe, the speech in the window and the engine (and, for an audio-only source, the baked highlight colour), not to an editor revision or document. A Render Group adopts any preparation whose window strictly contains the group's effective window under an unchanged live key, and shares its committed artifacts and typed unavailable outcomes while their parent remains unleased. An edit that stays inside the window keeps the preparation and the Clip's preview proxy; one that leaves it retires the proxy and a new window is prepared. B-roll availability gates application of source observations during rendering.

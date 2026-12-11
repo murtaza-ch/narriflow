@@ -116,12 +116,12 @@ Clip detection settings are stored in the latest content pack for each project:
 
 - Default mode: best clips.
 - Default count: 10 clips, configurable from 3 to 30.
-- Default preferred duration: 30-60 seconds.
-- Default hard duration: 15-90 seconds.
+- Default preferred duration: 30-180 seconds, with a 45-second target.
+- Default hard duration: 25-180 seconds.
 - Default platform targets: TikTok, YouTube Shorts, and Instagram Reels.
 - Clips render automatically after detection in the selected aspect ratio.
 
-Selection asks OpenAI for a larger candidate pool than the final clip count, repairs timings against word-level transcript data, deduplicates overlaps, then selects a diverse set across the source timeline. Ranking combines hook strength, emotional intensity, story completeness, pacing, duration fit, and platform scores.
+Selection asks OpenAI for a larger candidate pool than the final clip count. One editor pass then picks, re-cuts, scores, ranks and titles the clips, so a video may yield fewer than the target. See [ADR 0033](docs/adr/0033-clip-selection-editor-pass.md).
 
 ## Database setup
 

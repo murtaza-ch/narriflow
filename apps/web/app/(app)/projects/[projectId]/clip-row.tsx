@@ -839,11 +839,9 @@ export function ClipRow({
 									{formatDuration(clip.durationSec)}
 								</Box>
 							</Text>
-							{/* No out-of-preferred-range warning here: detection now sizes
-                  each clip to its story arc on purpose (durations outside
-                  30-60s are already priced into the virality score via
-                  durationOptimality), so a warning would flag healthy clips.
-                  The 30-60s duration FILTER in clips-panel.tsx remains. */}
+							{/* No out-of-range duration warning here: the editor sizes
+                  each clip to its story on purpose, so a warning would flag
+                  healthy clips. The duration FILTER in clips-panel.tsx remains. */}
 						</Box>
 
 						{/* Overflow actions — rename (manual + AI), duplicate, delete.

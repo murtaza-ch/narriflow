@@ -10,19 +10,49 @@ Evidence comes from two places:
 
 | Job | Model | Where |
 |---|---|---|
-| Clip selection | `gpt-6-luna`, medium reasoning | `packages/services/src/clip-selection-runtime.ts` |
-| Clip titles, social copy, content suite, dubbing translation | `gpt-6-luna`, no reasoning | `OPENAI_TEXT_MODEL` in `packages/services/src/openai-models.ts` |
+| Clip selection | Proposer: `gpt-6-luna`, medium reasoning. Editor: `gpt-6.1-terra`, low reasoning. [Details](#clip-selection-proposer-and-editor) | `packages/services/src/clip-selection-runtime.ts`; `OPENAI_CLIP_EDITOR` in `packages/services/src/openai-models.ts` |
+| On-demand clip title suggestions, social copy, content suite, dubbing translation | `gpt-6-luna`, no reasoning | `OPENAI_TEXT_MODEL` in `packages/services/src/openai-models.ts` |
 | Filler words (non-English) | `gpt-6-luna`, no reasoning, alone | `FILLER_TAGGING_MODELS` in `packages/services/src/clip-filler-tagging.ts` |
 | Speech-to-text | ElevenLabs `scribe_v3`; Urdu and unknown-language audio on `scribe_v2` | `scribeModelForLanguage` in `packages/validators/src/language.ts`; [ADR 0018](adr/0018-elevenlabs-scribe-transcription.md) |
 | Dubbing voice | `gpt-4o-mini-tts` (**shuts down 2027-01-06**) | `packages/services/src/dubbing.service.ts` |
 | Studio AI images (text-free B-roll) | `gpt-image-2.6-flare`, medium (switched from `gpt-image-2` on 2026-11-13) | `OPENAI_IMAGE_MODEL` / `OPENAI_IMAGE_QUALITY` Worker secrets; `apps/media/src/openai-image-provider.ts` |
 | Library search | `text-embedding-3-small` | `packages/services/src/openai-embedding-provider.ts` |
 
-`gpt-6-luna` costs $0.10 / $0.01 / $0.50. gpt-5.4-mini cost $0.75 / $0.075 / $4.50.
+`gpt-6-luna` costs $0.10 / $0.01 / $0.50. gpt-5.4-mini cost $0.75 / $0.075 / $4.50. `gpt-6.1-terra` costs $1.00 / $0.05 / $5.00.
 
 Two behaviours to know:
 - **Reasoning default.** `gpt-6-luna` defaults to *medium* reasoning, whereas gpt-5.4-mini defaulted to none (measured 2026-11-13). Every job that relied on that default now sends `reasoning: { effort: "none" }` explicitly.
-- **Overrides.** The environment variables `OPENAI_CLIP_MODEL`, `OPENAI_CONTENT_MODEL`, `OPENAI_ASSISTED_COPY_MODEL` and `OPENAI_DUB_TRANSLATION_MODEL` override the model per job. None are set on the deployed Worker.
+- **Overrides.** The environment variables `OPENAI_CLIP_MODEL`, `OPENAI_CONTENT_MODEL`, `OPENAI_ASSISTED_COPY_MODEL` and `OPENAI_DUB_TRANSLATION_MODEL` override the model per job. None are set on the deployed Worker. Within clip selection, `OPENAI_CLIP_MODEL` changes the proposer; the editor has no override. On-demand title suggestions, assisted social copy, the content suite and dubbing translation may also fall back to `OPENAI_CLIP_MODEL`. Terra writes the initial titles during detection.
+
+## Clip selection: proposer and editor
+
+The proposer marks candidate moments window by window. One editor call then picks, re-cuts, scores, ranks and titles the clips from the whole pool ([ADR 0033](adr/0033-clip-selection-editor-pass.md)).
+
+**Why this pair** (2026-12-11: 10 videos, 3 blind judges, text only; `.scratch/clip-selection-eval/v2/findings/round4-results.md`):
+
+| System | Mean overall /10 | First places | Would post | Too short |
+|---|---:|---:|---:|---:|
+| **Luna proposer + Terra-low editor** | **8.51** | 28 / 30 | 87% | 1% |
+| Luna proposer + Luna-low editor | 7.52 | 0 | 71% | 4% |
+| Previous product (formula ranking) | 5.26 | 0 | 33% | 39% |
+| OpusClip (Auto) | 4.66 | 0 | 28% | 14% |
+
+**Cost of the editor call per video** (measured):
+
+| Source length | Terra-low (in use) | Luna-low |
+|---|---:|---:|
+| 5 min | $0.023–0.027 | $0.002 |
+| 30–37 min | $0.036–0.045 | $0.0045 |
+| 87 min | $0.091 | $0.009 |
+
+The editor adds about $0.02–0.09 on top of speech-to-text (about $0.05) and the proposer (about $0.03) per project.
+
+**Where a clip's scores come from.**
+- Virality, hook strength and story completeness: the editor, on the final cut.
+- Emotional intensity: the proposer, on the candidate the clip grew from.
+- Pacing, duration fit and the platform scores: computed.
+
+**The scale is strict.** Over 154 delivered Terra clips the median virality score was 76 and the highest 86; 95 scored 75 or more and 6 scored 85 or more. The Clips tab's score filter splits at 75. Finishing's `minScore` is a literal threshold on this score, so a minimum of 85 or more usually picks nothing and Finishing ends skipped with `no_clips`.
 
 ## Deadlines
 
@@ -42,7 +72,6 @@ Run a blind A/B on our own videos: the same transcripts and windows for every mo
 |---|---|---|---|
 | `gemini-3.8-flash` (low/medium thinking) | 0.75 / 0.075 / 3.75 until 2026-12-31, then 1.50 / 0.15 / 7.50 | Best cheap creative score: LMArena creative writing 1488 (2026-11-11). Best indirect Hindi/Urdu evidence. | Needs a Gemini key and adapter; the price doubles |
 | `claude-haiku-5-5` (medium) | 0.10 / 0.01 / 0.50 up to 100K-token prompts, 5× above | Most intelligence per dollar on Artificial Analysis (36 at $0.077 blended) | Weaker creative writing (Arena 1361). Our 30-minute windows stay under 100K tokens. |
-| `gpt-6.1-terra` (low/medium) | 1.00 / 0.05 / 5.00 | OpenAI's quality step above Luna (Artificial Analysis: medium 38, low 29) | 10× Luna's price |
 | `muse-ember-1.0` (Meta) | 0.10 / 0.004 / 0.50 | Strict schema, up to 524K output tokens, no training on Standard | Released 2026-11-09; editorial quality unverified |
 
 ### Titles, hooks, social posts, content suite

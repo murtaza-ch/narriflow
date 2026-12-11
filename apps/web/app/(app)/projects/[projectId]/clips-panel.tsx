@@ -49,10 +49,13 @@ const durationItems = [
 	{ value: "long", label: "Over 60s" },
 ];
 
+// 75 is "yes, post it" in the editor's scoring rubric.
+const HIGH_SCORE = 75;
+
 const scoreItems = [
 	{ value: "all", label: "All scores" },
-	{ value: "high", label: "85+" },
-	{ value: "review", label: "Below 85" },
+	{ value: "high", label: `${HIGH_SCORE}+` },
+	{ value: "review", label: `Below ${HIGH_SCORE}` },
 ];
 
 const platformItems = [
@@ -84,7 +87,8 @@ function sortClips(clips: ProjectPageClip[], sort: SortKey): ProjectPageClip[] {
 			sorted.sort((a, b) => b.durationSec - a.durationSec || a.index - b.index);
 			break;
 		case "timeline":
-			sorted.sort((a, b) => a.index - b.index);
+			// `index` is the editor's rank, not the clip's place in the source.
+			sorted.sort((a, b) => a.startSec - b.startSec || a.index - b.index);
 			break;
 		default:
 			sorted.sort(
@@ -218,8 +222,8 @@ export function ClipsPanel({
 				}
 				if (durationFilter === "short" && clip.durationSec >= 30) return false;
 				if (durationFilter === "long" && clip.durationSec <= 60) return false;
-				if (scoreFilter === "high" && clip.viralityScore < 85) return false;
-				if (scoreFilter === "review" && clip.viralityScore >= 85) return false;
+				if (scoreFilter === "high" && clip.viralityScore < HIGH_SCORE) return false;
+				if (scoreFilter === "review" && clip.viralityScore >= HIGH_SCORE) return false;
 				return true;
 			}),
 		[categoryFilter, clips, durationFilter, platformFilter, scoreFilter],

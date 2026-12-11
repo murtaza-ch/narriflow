@@ -108,7 +108,7 @@ export const clipLengthItems: Array<{ value: ClipLengthPreset; label: string; de
   {
     value: "auto",
     label: "Auto",
-    description: "Each clip fits its moment, usually 30–60s",
+    description: "Each clip fits its moment, 25s to 3 minutes",
     icon: (
       <Box w="32px" display="flex" justifyContent="center" color="accent.fg">
         <Sparkles size={15} />

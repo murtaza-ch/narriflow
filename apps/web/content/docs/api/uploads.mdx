@@ -228,7 +228,7 @@ This works best where the transcript writes hesitations down, as it usually does
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `topClips` | required | How many of the generation's best clips to export, from 1 to 10. |
-| `minScore` | `0` | Skip clips whose virality score is below this, from 0 to 100. |
+| `minScore` | `0` | Skip clips whose virality score is below this, from 0 to 100. [Scores run strict](/docs/recipes#finishing): 85 or more usually picks nothing. |
 | `aspectRatios` | the generation's `defaultAspectRatio` | One to four of `9:16`, `1:1`, `16:9` and `4:5`. |
 | `resolution` | `1080p` | `720p` or `1080p`. The plan's own limit still applies. |
 | `copyPlatforms` | `[]` | Write assisted copy for each exported clip on these platforms. |

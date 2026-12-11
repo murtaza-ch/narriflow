@@ -51,6 +51,7 @@ When the Recipe on the import form has Finishing, a **Then** line under it says 
 - Review rounds are sent only by Autopilot rules. A Recipe that sends them ends imports started in Narriflow ready to review.
 - For a link or a Drive file, Finishing runs only when the person who started the import finishes the setup. Skipping it is kept if you leave and come back.
 - A captioned video's Finishing exports its one clip whatever the minimum score.
+- The minimum score is compared with the virality score as shown. The scale is strict: across 154 clips in our test runs the middle score was 76 and the highest 86. A minimum of 85 or more usually picks nothing, and Finishing is then skipped because no clip qualifies.
 
 ## Autopilot, the API and your assistants
 
