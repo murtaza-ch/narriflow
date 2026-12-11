@@ -38,4 +38,5 @@ Clip selection asked a cheap model for candidates, window by window, and then ra
 - The editor adds about $0.02 to $0.09 per video. Credits are charged by source minutes and do not change.
 - The audit is an object in storage, not queryable by SQL.
 - The selection transactions have no automated PostgreSQL gate. Their safety rests on the pure-function tests and on review.
-- Two limits are unverified until the dev verification run: a 9 minute Workflow step, and the deployed Worker holding a provider request open past 120 s. If the second fails, the editor call moves to a submit-and-poll form.
+- The dev verification run (2026-12-11, five generations from 5 to 131 minutes of source, French, English and Hindi-script transcripts) completed every editor call in one attempt in 42 to 63 s, the largest at 88,000 tokens. No call ran past 120 s, so two limits remain unverified: a 9 minute Workflow step, and the deployed Worker holding a provider request open past 120 s. If the second fails, the editor call moves to a submit-and-poll form.
+- On the 2 to 3 minute preset, a 30 minute video produced three clips over 120 s from 31 candidates. A 134 s trim of one exported at the revision's length.
