@@ -55,7 +55,7 @@ export function clipSelectionMembership<Row extends MembershipRow>(rows: readonl
   const first = rows[0];
   const proposers = rows.filter(row => !isEditorSlot(row)).sort((left, right) => left.windowIndex - right.windowIndex);
   const editors = rows.filter(isEditorSlot);
-  if (!first || proposers.length !== first.windowCount || proposers.some((row, index) => row.windowIndex !== index) || editors.length > 1 ||
+  if (!first || first.windowCount < 1 || first.windowCount > 6 || proposers.length !== first.windowCount || proposers.some((row, index) => row.windowIndex !== index) || editors.length > 1 ||
     (editors.length === 1 && proposers.some(row => row.status !== "completed")) ||
     rows.some(row => row.windowCount !== first.windowCount || row.selectionHash !== first.selectionHash || row.inputStorageKey !== first.inputStorageKey ||
       row.inputEtag !== first.inputEtag || row.inputChecksumSha256 !== first.inputChecksumSha256 || row.inputByteLength !== first.inputByteLength)) throw new Error("Selection membership is incomplete");
@@ -85,7 +85,8 @@ export function providerBudget(input: { startedNow: Date; leaseExpiresAt: Date; 
   const leaseAt = input.leaseExpiresAt.getTime(), deadlineAt = input.operationDeadlineAt.getTime();
   const left = Math.min(leaseAt, deadlineAt) - budget.settlementReserveMs - input.startedNow.getTime() - input.elapsedMs;
   if (left >= budget.minProviderMs) return { kind: "send", abortMs: Math.min(budget.providerMs, left) };
-  return { kind: "too_late", limit: deadlineAt < leaseAt ? "deadline" : "lease" };
+  // `admit` caps a lease at the deadline, so equal times mean the deadline binds.
+  return { kind: "too_late", limit: deadlineAt <= leaseAt ? "deadline" : "lease" };
 }
 
 async function sha256(value: string): Promise<string> {

@@ -31,6 +31,8 @@ describe("membership", () => {
       "two editors": [...proposers(2), row(2, 2), row(2, 2)],
       "editor beside a running proposer": [row(0, 2), row(1, 2, "running"), row(2, 2, "queued")],
       "editor beside a failed proposer": [row(0, 2), row(1, 2, "failed"), row(2, 2, "queued")],
+      "editor with no proposers": [row(0, 0, "queued")],
+      "seven proposers": proposers(7),
     };
     for (const [name, rows] of Object.entries(sets)) expect(() => clipSelectionMembership(rows), name).toThrow("Selection membership is incomplete");
   });
@@ -101,8 +103,8 @@ describe("providerBudget", () => {
     expect(budget(180_000)).toEqual({ kind: "send", abortMs: 60_000 });
     expect(budget(179_999)).toEqual({ kind: "too_late", limit: "lease" });
     expect(budget(380_000, { deadlineMs: 179_999 })).toEqual({ kind: "too_late", limit: "deadline" });
-    // A lease cut short at the deadline reads as the lease, as the control reads it today.
-    expect(budget(179_999, { deadlineMs: 179_999 })).toEqual({ kind: "too_late", limit: "lease" });
+    // admit caps a lease at the deadline, so a tie is the deadline binding.
+    expect(budget(179_999, { deadlineMs: 179_999 })).toEqual({ kind: "too_late", limit: "deadline" });
   });
 
   test("gives the proposer no reserve and a 90 s cap", () => {
