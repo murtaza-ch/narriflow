@@ -3,7 +3,7 @@ import type { ExecutionDispatchReference } from "@narriflow/validators/execution
 import { clipSelectionBytesHash, clipSelectionWindowInputHash, decodeClipSelectionInput, decodeClipSelectionResult, encodeClipSelectionResult } from "./clip-selection-input";
 import { buildClipSelectionPlan, finalizeClipSelectionCandidates } from "./clip-selection-plan";
 import { CLIP_DETECTION_JSON_SCHEMA, normalizeLlmClip } from "./clip-selection-policy";
-import type { ClipSelectionProviderResult } from "./clip-selection-provider";
+import type { ClipSelectionProviderRequest, ClipSelectionProviderResult } from "./clip-selection-provider";
 import { writeClipSelectionObject, type ClipSelectionStorage, type createClipSelectionPreparation } from "./clip-selection-preparation";
 import { type createClipSelectionLifecycle, type ClipSelectionWindowAdmission, type ClipSelectionWindowSettlement } from "./clip-selection-window";
 import { WorkflowFailure } from "./workflow-attempt-contract";
@@ -17,7 +17,7 @@ export interface ClipSelectionControlPorts {
   lifecycle: ReturnType<typeof createClipSelectionLifecycle>;
   storage: ClipSelectionStorage;
   deliver(dispatchIds: readonly string[]): Promise<void>;
-  provider: { generate(input: { configuration: ClipSelectionInput["provider"]; systemPrompt: string; userPrompt: string; operationDeadlineAt: Date; signal?: AbortSignal }): Promise<ClipSelectionProviderResult> };
+  provider: { generate(input: ClipSelectionProviderRequest & { configuration: ClipSelectionInput["provider"] }): Promise<ClipSelectionProviderResult> };
   observeProvider?(input: { windowId: string; providerRequestId: string | null; rateLimitHeaders: Readonly<Record<string, string>> }): void;
   now?: () => Date;
   finalization?: Pick<WorkflowRunLifecycle, "finalizeClipSelection">;
@@ -125,7 +125,8 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
         const remaining = Math.min(started.leaseExpiresAt.getTime(), started.operationDeadlineAt.getTime()) - started.now.getTime();
         const signal = AbortSignal.any([...(options.signal ? [options.signal] : []), AbortSignal.timeout(Math.max(1, Math.min(90_000, remaining)))]);
         const result = await ports.provider.generate({ configuration: capsule.provider, systemPrompt: capsule.systemPrompt, userPrompt,
-          operationDeadlineAt: new Date(Math.min(started.leaseExpiresAt.getTime(), started.operationDeadlineAt.getTime())), signal });
+          schemaName: "clip_detection", schema: CLIP_DETECTION_JSON_SCHEMA, maxOutputTokens: capsule.provider.maxOutputTokens,
+          operationDeadlineAt: started.operationDeadlineAt, signal });
         try { ports.observeProvider?.({ windowId: reference.subject.id, providerRequestId: result.providerRequestId, rateLimitHeaders: result.rateLimitHeaders }); } catch { /* Diagnostics cannot change a valid result. */ }
         if (result.kind === "retry") settlement = await ports.lifecycle.retry(admission.attempt, { code: result.code, dueAt: result.dueAt });
         else {

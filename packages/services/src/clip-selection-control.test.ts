@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { contentPackSchema, DEFAULT_CAPTION_PRESET, studioEditsSchema, type ClipSelectionInput } from "@narriflow/validators";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { createClipSelectionControl, type ClipSelectionControlPorts } from "./clip-selection-control";
+import { createClipSelectionProvider } from "./clip-selection-provider";
 import { clipSelectionBytesHash, clipSelectionWindowInputHash, encodeClipSelectionInput } from "./clip-selection-input";
 import { CLIP_DETECTION_JSON_SCHEMA, SYSTEM_PROMPT } from "./clip-selection-policy";
 
@@ -56,4 +57,29 @@ test("the response schema hash covers Clip Emphasis Words", async () => {
 test("a window frozen under the previous response schema never reaches the provider", async () => {
   expect(await runWindow(await schemaHash(previousSchema()))).toEqual(["retry:selection_input_invalid"]);
   expect(await runWindow(await schemaHash(CLIP_DETECTION_JSON_SCHEMA))).toEqual(["start"]);
+});
+
+test("a window sends its frozen output ceiling and caps a Retry-After at its deadline, not its lease", async () => {
+  const encoded = await encodeClipSelectionInput(capsule(await schemaHash(CLIP_DETECTION_JSON_SCHEMA)));
+  const input = { storageKey: "input", etag: '"e"', sha256: encoded.sha256, byteLength: encoded.byteLength };
+  const window = { selectionHash: encoded.sha256, windowIndex: 0, startSec: 0, endSec: 600 };
+  const reference = { subject: { id: "00000000-0000-4000-8000-000000000004" }, inputHash: await clipSelectionWindowInputHash(window) } as unknown as ExecutionDispatchReference;
+  const now = new Date("2026-10-31T00:00:00Z");
+  let body: unknown, failure: unknown;
+  const provider: ClipSelectionControlPorts["provider"] = { generate: request => createClipSelectionProvider({ ...request.configuration, apiKey: "test", now: () => now,
+    fetch: async (_url, init) => { body = JSON.parse(String(init?.body)); return Response.json({}, { status: 429, headers: { "retry-after": "60" } }); } }).generate(request) };
+  const ports = {
+    preparation: { readWindow: async () => ({ parent, status: "queued", ...window, input }) },
+    lifecycle: {
+      admit: async () => ({ kind: "acquired", attempt: {}, input, dispatchIds: [] }),
+      start: async () => ({ kind: "started", now, leaseExpiresAt: new Date(now.getTime() + 20_000), operationDeadlineAt: new Date(now.getTime() + 300_000) }),
+      retry: async (_attempt: unknown, value: unknown) => { failure = value; return { kind: "retried", dispatchIds: [] }; },
+    },
+    storage: { read: async () => encoded.bytes },
+    deliver: async () => {},
+    provider,
+  } as unknown as ClipSelectionControlPorts;
+  await createClipSelectionControl(ports).runWindow(reference);
+  expect(body).toMatchObject({ model: "gpt-6-luna", text: { format: { name: "clip_detection" } }, max_output_tokens: 32_000 });
+  expect(failure).toEqual({ code: "openai_request_failed", dueAt: new Date(now.getTime() + 60_000) });
 });

@@ -11,3 +11,9 @@
  */
 export const OPENAI_TEXT_MODEL = "gpt-6-luna";
 export const OPENAI_TEXT_REASONING = { effort: "none" } as const;
+
+/**
+ * The clip selection editor pass, which reviews the proposer's candidates in one
+ * call. It has no environment override.
+ */
+export const OPENAI_CLIP_EDITOR = { model: "gpt-6.1-terra", reasoningEffort: "low" } as const;

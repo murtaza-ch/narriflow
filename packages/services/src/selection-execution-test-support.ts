@@ -32,7 +32,7 @@ export async function prepareSelectionTestExecution(database: PrismaClient, runI
     if (prepared.kind !== "prepared") throw Error("Expected selection preparation");
     const control = createClipSelectionControl({ preparation, storage, lifecycle: createClipSelectionLifecycle({ database, maxInFlightRequests: 1, maxEstimatedTokens: 240000 }), finalization: workflow,
       deliver: async ids => { if (await database.executionDispatch.count({ where: { id: { in: [...ids] } } }) !== ids.length) throw Error("Selection fixture wake was not committed"); },
-      provider: { async generate() { return { kind: "completed", tokensUsed: 123, providerRequestId: "workflow-selection-fixture", rateLimitHeaders: {}, content: JSON.stringify({ clips }) }; } },
+      provider: { async generate() { return { kind: "completed", tokensUsed: 123, inputTokens: 100, outputTokens: 23, providerRequestId: "workflow-selection-fixture", rateLimitHeaders: {}, content: JSON.stringify({ clips }) }; } },
     });
     for (const window of prepared.windows) { const result = await control.runWindow(window); if (result.kind !== "complete" || result.outcome !== "completed") throw Error("Selection fixture result was not committed"); }
     return { control, reference };

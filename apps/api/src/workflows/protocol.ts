@@ -8,6 +8,9 @@ export const WORKFLOW_DISPATCH_EVENT = "dispatch";
  * or scheduler outage does not close the instance. Commands are safe to repeat:
  * each one re-reads the ledger and mutates only behind its receipt or fence. */
 export const WORKFLOW_COMMAND_STEP = { retries: { limit: 10, delay: "6 seconds", backoff: "linear" }, timeout: "2 minutes" } as const;
+/** A clip selection window command holds one provider call and its settlement. This is
+ * only a ceiling: the window's own lease and abort end the call sooner. */
+export const WORKFLOW_SELECTION_COMMAND_STEP = { ...WORKFLOW_COMMAND_STEP, timeout: "9 minutes" } as const;
 export type WorkflowKind = "import_pipeline" | "render_run" | "operation_driver" | "maintenance";
 /** Independent continuations must remain runnable after their domain's main
  * Workflow has completed. The dispatch UUID is their durable identity. */

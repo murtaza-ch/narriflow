@@ -250,7 +250,8 @@ export function createClipSelectionLifecycle(config: { database: PrismaClient; m
         }
         if (row.attemptCount >= row.maxAttempts) return { ...await finish(tx, row, now, { failureCode: "selection_attempts_exhausted" }), kind: "failed" };
         if (row.retryAt && row.retryAt > now && row.errorCode !== CLIP_SELECTION_CAPACITY_WAIT) return { kind: "wait", dueAt: row.retryAt, dispatchIds: [] };
-        if (row.estimatedTokens > config.maxEstimatedTokens) throw new RangeError("Selection token cap cannot admit this window");
+        // No amount of waiting admits a request above the cap, so the window fails now.
+        if (row.estimatedTokens > config.maxEstimatedTokens) return { ...await finish(tx, row, now, { failureCode: "selection_request_too_large" }), kind: "failed" };
         const used = await capacity(tx, row.deploymentEpoch, now);
         if (row.operationDeadlineAt <= used.now) return { ...await finish(tx, row, used.now, { failureCode: "operation_deadline_exceeded" }), kind: "failed" };
         if (used.head?.id !== row.id || used.requests >= config.maxInFlightRequests || used.tokens + row.estimatedTokens > config.maxEstimatedTokens) {
