@@ -1,4 +1,4 @@
-import { clipSelectionInputSchema, clipSelectionResultSchema, clipDetectionLlmResponseSchema, type ClipSelectionInput, type ClipSelectionParent, type ClipSelectionResultBinding } from "@narriflow/validators";
+import { clipSelectionEditorResultSchema, clipSelectionInputSchema, clipSelectionResultSchema, clipDetectionLlmResponseSchema, type ClipSelectionEditorResult, type ClipSelectionInput, type ClipSelectionParent, type ClipSelectionResultBinding } from "@narriflow/validators";
 
 /** Keys are sorted so JSONB's object order cannot change immutable byte identity. */
 function canonical(value: unknown): string {
@@ -44,5 +44,21 @@ export async function encodeClipSelectionResult(binding: ClipSelectionResultBind
 export async function decodeClipSelectionResult(bytes: Uint8Array, reference: { sha256: string; byteLength: number }, binding: ClipSelectionResultBinding) {
   const value = clipSelectionResultSchema.parse(await decode(bytes, reference, 1_048_576));
   if (value.parentId !== binding.parentId || value.parentGeneration !== binding.parentGeneration || value.selectionHash !== binding.selectionHash || value.windowIndex !== binding.windowIndex) throw new Error("Selection result lineage mismatch");
+  return value;
+}
+
+export type ClipSelectionEditorResultBinding = Pick<ClipSelectionEditorResult, "parentId" | "parentGeneration" | "selectionHash" | "proposerResultHashes" | "requestVersion">;
+
+/** `proposerResultHashes` is the proposer rows' `resultHash` in `windowIndex` order. */
+export async function clipSelectionEditorInputHash({ selectionHash, proposerResultHashes, requestVersion }: Pick<ClipSelectionEditorResultBinding, "selectionHash" | "proposerResultHashes" | "requestVersion">): Promise<string> {
+  return clipSelectionBytesHash(new TextEncoder().encode(canonical({ selectionHash, proposerResultHashes, requestVersion })));
+}
+export async function encodeClipSelectionEditorResult(result: ClipSelectionEditorResult) {
+  return encode(clipSelectionEditorResultSchema.parse(result), 1_048_576);
+}
+export async function decodeClipSelectionEditorResult(bytes: Uint8Array, reference: { sha256: string; byteLength: number }, binding: ClipSelectionEditorResultBinding): Promise<ClipSelectionEditorResult> {
+  const value = clipSelectionEditorResultSchema.parse(await decode(bytes, reference, 1_048_576));
+  if (value.parentId !== binding.parentId || value.parentGeneration !== binding.parentGeneration || value.selectionHash !== binding.selectionHash || value.requestVersion !== binding.requestVersion ||
+    value.proposerResultHashes.length !== binding.proposerResultHashes.length || value.proposerResultHashes.some((item, index) => item !== binding.proposerResultHashes[index])) throw new Error("Selection result lineage mismatch");
   return value;
 }

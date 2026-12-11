@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
-import { contentPackSchema, DEFAULT_CAPTION_PRESET, studioEditsSchema } from "@narriflow/validators";
-import { clipSelectionBytesHash, encodeClipSelectionInput, decodeClipSelectionInput, encodeClipSelectionResult, decodeClipSelectionResult } from "./clip-selection-input";
+import { contentPackSchema, DEFAULT_CAPTION_PRESET, studioEditsSchema, type ClipSelectionEditorResult } from "@narriflow/validators";
+import { clipSelectionBytesHash, encodeClipSelectionInput, decodeClipSelectionInput, encodeClipSelectionResult, decodeClipSelectionResult,
+  clipSelectionEditorInputHash, encodeClipSelectionEditorResult, decodeClipSelectionEditorResult } from "./clip-selection-input";
 
 const parent = { id: "00000000-0000-4000-8000-000000000001", projectId: "00000000-0000-4000-8000-000000000002", generation: 1, deploymentEpoch: 1, inputHash: "a".repeat(64) };
 const capsule = () => ({ version: 1 as const, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
@@ -45,4 +46,46 @@ test("window results carry Clip Emphasis Words; a missing or malformed list is s
     { tokensUsed: 1, providerRequestId: null });
   const decoded = await decodeClipSelectionResult(encoded.bytes, encoded, binding);
   expect(decoded.clips.map((entry) => entry.emphasis_words)).toEqual([["growth", "50 percent"], [], []]);
+});
+
+const editorResult = (): ClipSelectionEditorResult => ({ version: 1, parentId: parent.id, parentGeneration: 2, selectionHash: "d".repeat(64),
+  proposerResultHashes: ["1".repeat(64), "2".repeat(64), "3".repeat(64)], requestVersion: 2, inputTokens: 900, outputTokens: 100, tokensUsed: 1000, providerRequestId: "req_editor",
+  audit: { version: 1, promptVersion: "v3.3", editor: { model: "editor-model", reasoningEffort: "low" }, proposer: { model: "proposer-model", tokensUsed: 10 },
+    lengthPreset: "auto", minDurationSec: 25, maxDurationSec: 180, contextSec: 120, requested: 3, delivered: 1, outcome: "short_delivery",
+    candidates: [{ id: 1, windowIndex: 0, rawStartSec: 1, rawEndSec: 40, startSentence: 0, endSentence: 9, title: "A story", category: "story", hookStrength: 80, emotionalIntensity: 70,
+      storyCompleteness: 90, reasoning: "A complete story" }],
+    droppedCandidates: [], verdicts: [{ candidateId: 1, point: "The point", flaw: "none", duplicateOf: 0, score: 76 }],
+    clips: [{ rank: 1, editorRank: 1, candidateId: 1, startSentence: 0, endSentence: 9, payoffSentence: 8, startSec: 0.5, endSec: 40.5, title: "A story", why: "Why it works",
+      hookScore: 80, completenessScore: 90, momentScore: 70, overallScore: 76, hookMatchesOpening: true, scoreInversion: false }],
+    rejected: [], rejectedTotal: 0 } });
+
+test("an editor result round-trips and is bound to its parent, selection, request version and ordered proposer results", async () => {
+  const result = editorResult();
+  const encoded = await encodeClipSelectionEditorResult(result);
+  const { parentId, parentGeneration, selectionHash, proposerResultHashes, requestVersion } = result;
+  const binding = { parentId, parentGeneration, selectionHash, proposerResultHashes, requestVersion };
+  expect(await decodeClipSelectionEditorResult(encoded.bytes, encoded, binding)).toEqual(result);
+  const [first, second, third] = proposerResultHashes as [string, string, string];
+  for (const wrong of [
+    { parentId: parent.projectId }, { parentGeneration: 1 }, { selectionHash: "e".repeat(64) }, { requestVersion: 1 },
+    { proposerResultHashes: [second, first, third] }, { proposerResultHashes: [first, second] }, { proposerResultHashes: [first, second, "4".repeat(64)] },
+  ]) await expect(decodeClipSelectionEditorResult(encoded.bytes, encoded, { ...binding, ...wrong })).rejects.toThrow("lineage");
+  const changed = encoded.bytes.slice(); changed[changed.length - 2] = 32;
+  await expect(decodeClipSelectionEditorResult(changed, encoded, binding)).rejects.toThrow("checksum");
+});
+
+test("an editor result over 1 MiB is not encoded", async () => {
+  const result = editorResult();
+  result.audit.candidates[0]!.title = "a".repeat(1_048_576);
+  await expect(encodeClipSelectionEditorResult(result)).rejects.toThrow("byte limit");
+});
+
+test("the editor input hash covers the selection, the request version and the proposer result order", async () => {
+  const base = { selectionHash: "d".repeat(64), proposerResultHashes: ["1".repeat(64), "2".repeat(64)], requestVersion: 2 };
+  const hash = await clipSelectionEditorInputHash(base);
+  expect(hash).toMatch(/^[a-f0-9]{64}$/);
+  // A decoder binding or a result carries more fields; only the three named ones are hashed.
+  expect(await clipSelectionEditorInputHash(editorResult())).toBe(await clipSelectionEditorInputHash({ ...base, proposerResultHashes: editorResult().proposerResultHashes }));
+  for (const changed of [{ selectionHash: "e".repeat(64) }, { requestVersion: 1 }, { proposerResultHashes: ["2".repeat(64), "1".repeat(64)] }])
+    expect(await clipSelectionEditorInputHash({ ...base, ...changed })).not.toBe(hash);
 });
