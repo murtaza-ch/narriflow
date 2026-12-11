@@ -394,7 +394,8 @@ export function editedClipsToDetectedClips(
   const sentences = new Map(plan.utterances.map((sentence) => [sentence.index, sentence]));
   const context = new Set(request.contextIds);
 
-  return audit.clips.map((clip) => {
+  // A decoded audit is schema-valid in any order; persistence numbers clips by array position.
+  return [...audit.clips].sort((a, b) => a.rank - b.rank).map((clip) => {
     const candidate = candidates.get(clip.candidateId);
     if (!candidate || ![clip.startSentence, clip.endSentence, clip.payoffSentence].every((id) => context.has(id))) {
       throw new Error("Editor audit names a candidate or sentence the request does not have");
@@ -426,10 +427,11 @@ export function editedClipsToDetectedClips(
       youtubeScore: computePlatformScore(clip.overallScore, durationSec, "youtube"),
       instagramScore: computePlatformScore(clip.overallScore, durationSec, "instagram"),
       transcriptSlice,
-      // Cue times count from the clip start, which the editor may have moved off the seed's.
+      // Cue times count from the clip start, which the editor may have moved off the seed's. The
+      // source time is tested unrounded, so rounding never moves a cue across either edge.
       brollCues: seed.brollCues?.flatMap((cue) => {
-        const atSec = roundSeconds(cue.atSec + seed.startSec - startSec);
-        return atSec >= 0 && atSec < durationSec ? [{ ...cue, atSec }] : [];
+        const sourceSec = cue.atSec + seed.startSec;
+        return sourceSec >= startSec && sourceSec < endSec ? [{ ...cue, atSec: sourceSec - startSec }] : [];
       }),
       emphasisWords: seed.emphasisWords,
     };

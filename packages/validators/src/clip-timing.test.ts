@@ -457,6 +457,13 @@ describe("padSentenceWindow", () => {
     expect(fractional.endSec - fractional.startSec).toBeLessThanOrEqual(180);
   });
 
+  test("stops before a zero-duration word at the exclusive end", () => {
+    const utterances = spoken([10, 40], [40, 40], [41, 42]);
+    const padded = pad(utterances, 10, 40);
+    expect(padded).toEqual({ startSec: 9.85, endSec: 40 });
+    expect(normalizeTranscriptSliceForClip(utterances, padded.startSec, padded.endSec)[0]!.words.map((w) => w.word)).toEqual(["w0"]);
+  });
+
   test("never cuts speech to meet the cap", () => {
     expect(pad(spoken([10, 60]), 10, 60, { maxDurationSec: 40 })).toEqual({ startSec: 10, endSec: 60 });
   });

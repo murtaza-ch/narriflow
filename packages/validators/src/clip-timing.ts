@@ -554,7 +554,9 @@ export function padSentenceWindow(input: {
     if (token.startSec < input.startSec) {
       previousEndSec = Math.max(previousEndSec, token.endSec);
     }
-    if (token.endSec > input.endSec) {
+    // A token starting at the exclusive end, zero-duration ones included, belongs to the next
+    // sentence: the slicer leaves it out, so the pad must stop before it.
+    if (token.endSec > input.endSec || token.startSec >= input.endSec) {
       nextStartSec = Math.min(nextStartSec, token.startSec);
     }
   }

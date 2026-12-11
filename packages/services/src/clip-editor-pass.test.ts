@@ -556,10 +556,39 @@ describe("mapping", () => {
       emphasisWords: ["Line1"],
     });
     // The start moved 9.85 s past the seed's: the 5 s cue is gone, the 25 s one moves with the footage.
-    expect(clips[1]!.brollCues).toEqual([{ atSec: 15.15, query: "inside the cut", reason: "r" }]);
+    expect(clips[1]!.brollCues).toHaveLength(1);
+    expect(clips[1]!.brollCues![0]).toMatchObject({ query: "inside the cut", reason: "r" });
+    expect(clips[1]!.brollCues![0]!.atSec).toBeCloseTo(15.15, 9);
     expect(clips[1]!.transcriptSlice).toEqual(normalizeTranscriptSliceForClip(plan.sourceUtterances, 9.85, 39.25));
     expect(clips[1]!.payoffText).toBe(clips[1]!.transcriptSlice.at(-1)!.text);
     expect(clips[1]!.hookText).toBe(clips[1]!.transcriptSlice[0]!.text);
+  });
+
+  test("tests cue edges on unrounded source time", () => {
+    // The pick below is stored as [9.85, 39.25); its seed starts at 0.
+    const cue = (atSec: number) => ({ atSec, query: String(atSec), reason: "r" });
+    const edges: ClipEditorRawClip[] = [
+      { windowIndex: 0, clip: seed(0, 29, { brollCues: [cue(9.8496), cue(9.85), cue(39.2496), cue(39.25)] }) },
+      ...lines([4, 6]),
+    ];
+    const plan = planOf();
+    const request = requestFor(plan, edges);
+    const result = validated(plan, request, [pick(1, 1, 1, 3)]);
+    const [clip] = editedClipsToDetectedClips(audited(plan, request, result), request, plan);
+    expect(clip).toMatchObject({ startSec: 9.85, endSec: 39.25 });
+    expect(clip!.brollCues!.map((c) => c.query)).toEqual(["9.85", "39.2496"]);
+    expect(clip!.brollCues![1]!.atSec).toBeLessThan(clip!.endSec - clip!.startSec);
+  });
+
+  test("maps a schema-valid audit given in reverse rank order back into rank order", () => {
+    const plan = planOf();
+    const request = requestFor(plan, enriched);
+    const audit = audited(plan, request, validated(plan, request, [pick(1, 2, 4, 6), pick(2, 1, 1, 3, { title: "Second" })]));
+    const reversed = { clips: [...audit.clips].reverse() };
+    expect(reversed.clips.map((c) => c.rank)).toEqual([2, 1]);
+    const titles = (clips: ReturnType<typeof editedClipsToDetectedClips>) => clips.map((c) => c.title);
+    expect(titles(editedClipsToDetectedClips(reversed, request, plan))).toEqual(titles(editedClipsToDetectedClips(audit, request, plan)));
+    expect(editedClipsToDetectedClips(reversed, request, plan)[1]!.title).toBe("Second");
   });
 
   test("reads the hook from the stored slice when the first sentence is clipped away", () => {
