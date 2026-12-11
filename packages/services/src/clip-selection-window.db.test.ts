@@ -260,7 +260,7 @@ dbDescribe("Fenced clip selection provider windows", () => {
   test("a charged editor keeps its own failure code past the operation deadline, running or restored", async () => {
     const service = createClipSelectionLifecycle({ database: db, maxInFlightRequests: 1, maxEstimatedTokens: 100 });
     const operationDeadlineAt = new Date(Date.now() + 1500);
-    // Slot `windowIndex === windowCount` is the editor's; one paid attempt.
+    // Slot `windowIndex === windowCount` is the first proposer's editor; one paid attempt.
     const running = await fixture(1, 60, false, { windowIndex: 1, maxAttempts: 1, operationDeadlineAt });
     const active = await service.admit(running.windows[0]!.reference, { owner: crypto.randomUUID() });
     if (active.kind !== "acquired") throw new Error("Editor not acquired");

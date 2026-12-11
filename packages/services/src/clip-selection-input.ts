@@ -61,11 +61,12 @@ export async function decodeClipSelectionResult(bytes: Uint8Array, reference: { 
   return value;
 }
 
-export type ClipSelectionEditorResultBinding = Pick<ClipSelectionEditorResult, "parentId" | "parentGeneration" | "selectionHash" | "proposerResultHashes" | "requestVersion">;
+export type ClipSelectionEditorResultBinding = Pick<ClipSelectionEditorResult, "parentId" | "parentGeneration" | "selectionHash" | "windowIndex" | "proposerResultHash" | "requestVersion">;
 
-/** `proposerResultHashes` is the proposer rows' `resultHash` in `windowIndex` order. */
-export async function clipSelectionEditorInputHash({ selectionHash, proposerResultHashes, requestVersion }: Pick<ClipSelectionEditorResultBinding, "selectionHash" | "proposerResultHashes" | "requestVersion">): Promise<string> {
-  return clipSelectionBytesHash(new TextEncoder().encode(canonical({ selectionHash, proposerResultHashes, requestVersion })));
+/** One editor row's input: its slot (`windowCount + i`) and the `resultHash` of proposer row `i`, whose
+ * candidates are the only ones it reads. */
+export async function clipSelectionEditorInputHash({ selectionHash, windowIndex, proposerResultHash, requestVersion }: Pick<ClipSelectionEditorResultBinding, "selectionHash" | "windowIndex" | "proposerResultHash" | "requestVersion">): Promise<string> {
+  return clipSelectionBytesHash(new TextEncoder().encode(canonical({ selectionHash, windowIndex, proposerResultHash, requestVersion })));
 }
 export async function encodeClipSelectionEditorResult(result: ClipSelectionEditorResult) {
   return encode(clipSelectionEditorResultSchema.parse(result), 1_048_576);
@@ -73,6 +74,6 @@ export async function encodeClipSelectionEditorResult(result: ClipSelectionEdito
 export async function decodeClipSelectionEditorResult(bytes: Uint8Array, reference: { sha256: string; byteLength: number }, binding: ClipSelectionEditorResultBinding): Promise<ClipSelectionEditorResult> {
   const value = clipSelectionEditorResultSchema.parse(await decode(bytes, reference, 1_048_576));
   if (value.parentId !== binding.parentId || value.parentGeneration !== binding.parentGeneration || value.selectionHash !== binding.selectionHash || value.requestVersion !== binding.requestVersion ||
-    value.proposerResultHashes.length !== binding.proposerResultHashes.length || value.proposerResultHashes.some((item, index) => item !== binding.proposerResultHashes[index])) throw new Error("Selection result lineage mismatch");
+    value.windowIndex !== binding.windowIndex || value.proposerResultHash !== binding.proposerResultHash) throw new Error("Selection result lineage mismatch");
   return value;
 }

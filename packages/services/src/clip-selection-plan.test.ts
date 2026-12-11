@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { contentPackSchema, type TranscriptUtterance } from "@narriflow/validators";
 import { buildClipSelectionPlan } from "./clip-selection-plan";
+import { CLIP_SELECTION_CANDIDATES_PER_WINDOW } from "./clip-selection-policy";
 
 const pack = contentPackSchema.parse({ outputTypes: ["short_clip"], clipCountTarget: 3, clipDurationSecTarget: 45, platformPlaybookVersion: "platform-playbook-v1" });
 function utterances(seconds: number): TranscriptUtterance[] {
@@ -11,6 +12,34 @@ function utterances(seconds: number): TranscriptUtterance[] {
 const input = (seconds: number) => ({ projectTitle: "Frozen source", contentPack: pack, sourceDurationSec: seconds, sourceProbeDurationSec: seconds,
   utterances: utterances(seconds), fullText: "A completed transcript", speakerCount: 1, sourceLanguageCode: "en", audienceDataLine: null });
 
+test("windows are equal slices of at most 30 minutes, each asking for 30 candidates whatever the pack's clip count", () => {
+  expect(CLIP_SELECTION_CANDIDATES_PER_WINDOW).toBe(30);
+  const poolLine = "Return 30 candidates when this part of the transcript supports them. Cover distinct moments throughout this window";
+  for (const [minutes, count] of [[5, 1], [30, 1], [37, 2], [87, 3], [131, 5], [180, 6]] as const) {
+    const seconds = minutes * 60, slice = seconds / count;
+    for (const clipCountTarget of [3, 30]) {
+      const plan = buildClipSelectionPlan({ ...input(seconds), contentPack: { ...pack, clipCountTarget } });
+      if (plan.kind !== "selection") throw new Error("Expected selection windows");
+      expect(plan.windows.length, `${minutes} min`).toBe(count);
+      expect(slice).toBeLessThanOrEqual(1800);
+      for (const window of plan.windows) {
+        expect(window.startSec).toBeCloseTo(window.windowIndex * slice, 6);
+        // Every window but the last reads 120 s past its slice.
+        expect(window.endSec).toBeCloseTo(window.windowIndex === count - 1 ? seconds : (window.windowIndex + 1) * slice + 120, 6);
+        expect(window.userPrompt).toContain(poolLine);
+        expect(window.userPrompt).not.toContain("the system keeps the best");
+      }
+      expect(plan.windows.at(-1)!.endSec).toBe(seconds);
+      // The plan carries no clip count: the requested count changes nothing.
+      expect(Object.keys(plan).sort()).toEqual(["durationPolicy", "kind", "sourceDurationSec", "sourceUtterances", "totalDurationSec", "utterances", "windows"]);
+    }
+  }
+});
+test("a 31-minute source gets two equal windows, not a one-minute tail", () => {
+  const plan = buildClipSelectionPlan(input(31 * 60));
+  if (plan.kind !== "selection") throw new Error("Expected selection windows");
+  expect(plan.windows.map(window => [window.startSec, window.endSec])).toEqual([[0, 930 + 120], [930, 1860]]);
+});
 test("one/two/three hour sources always plan two/four/six absolute half-hour windows with the existing overlap", () => {
   for (const [seconds, count] of [[3600, 2], [7200, 4], [10800, 6]]) {
     const plan = buildClipSelectionPlan(input(seconds!));

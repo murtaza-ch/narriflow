@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { contentPackSchema, DEFAULT_CAPTION_PRESET, studioEditsSchema, type CaptionEmojiPick, type ClipSelectionInput, type FillerTaggingOutcome, type TranscriptUtterance } from "@narriflow/validators";
+import { DEFAULT_CAPTION_PRESET, selectionContentPackSchema, studioEditsSchema, type CaptionEmojiPick, type ClipSelectionInput, type FillerTaggingOutcome, type TranscriptUtterance } from "@narriflow/validators";
 import { clipSelectionBytesHash, decodeClipSelectionInput, encodeClipSelectionInput } from "./clip-selection-input";
 import { fitSelectionTags, tagSelectionEmojis, type ClipSelectionEmojiTagger } from "./clip-selection-preparation";
 
@@ -11,7 +11,7 @@ const utterances = [utterance(0, 0), utterance(1, 100), utterance(2, 200)];
 function input(over: { addEmojis?: boolean; processing?: [number | null, number | null] } = {}): ClipSelectionInput {
   const [processingStartSec, processingEndSec] = over.processing ?? [null, null];
   return { version: 2, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
-    planning: { projectTitle: "Lisbon weekend", contentPack: contentPackSchema.parse({ outputTypes: ["short_clip"], clipCountTarget: 3, clipDurationSecTarget: 45, platformPlaybookVersion: "platform-playbook-v1",
+    planning: { projectTitle: "Lisbon weekend", contentPack: selectionContentPackSchema.parse({ outputTypes: ["short_clip"], clipDurationSecTarget: 45, platformPlaybookVersion: "platform-playbook-v1",
       addEmojis: over.addEmojis ?? true, processingStartSec, processingEndSec }),
       sourceDurationSec: 300, sourceProbeDurationSec: 300, utterances, fullText: "x", speakerCount: 1, sourceLanguageCode: "ur", audienceDataLine: null },
     editor: { captionPreset: DEFAULT_CAPTION_PRESET, studioEdits: studioEditsSchema.parse({}), sourceDurationSec: 300, wholeSource: false,

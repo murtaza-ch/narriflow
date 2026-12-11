@@ -1,8 +1,8 @@
-import type { ClipSelectionAudit, ContentPack } from "@narriflow/validators";
+import type { SelectionContentPack } from "@narriflow/validators";
 import type { DetectedClipArtifactInput } from "./workflow-run-lifecycle";
-import { CLIP_EDITOR_REQUEST_VERSION } from "./clip-editor-pass";
+import { CLIP_EDITOR_REQUEST_VERSION, type ClipEditorMergeRejectReason } from "./clip-editor-pass";
 import { clipSelectionEditorInputHash } from "./clip-selection-input";
-import { isEditorSlot, type ClipSelectionMembership, type ClipSelectionObjectReference } from "./clip-selection-window";
+import { editorProposerIndex, type ClipSelectionMembership, type ClipSelectionObjectReference } from "./clip-selection-window";
 import type { ClipSelectionWindow } from "@prisma/client";
 
 /** One completed window row's result, as finalization binds it. */
@@ -14,29 +14,36 @@ export interface ClipSelectionResultReceipt {
   providerRequestId: string | null;
 }
 export type ClipSelectionProposerReceipt = ClipSelectionResultReceipt & { windowIndex: number };
+export type ClipSelectionEditorReceipt = ClipSelectionResultReceipt & { windowIndex: number; inputHash: string };
 export interface ClipSelectionFinalizationProof {
   selectionHash: string;
   input: ClipSelectionObjectReference;
   /** The proposer rows, in `windowIndex` order. */
   windows: ClipSelectionProposerReceipt[];
-  /** Present exactly when the evidence was built from a completed editor row. */
-  editor?: ClipSelectionResultReceipt & { inputHash: string };
+  /** Present exactly when the evidence was built from completed editor rows: every one, in `windowIndex` order. */
+  editors?: ClipSelectionEditorReceipt[];
 }
+/** What the editor rows and the merge did, logged once per committed run. */
 export interface ClipSelectionEditorCounts {
-  requested: number;
-  delivered: number;
+  editors: number;
   candidates: number;
+  /** Clips the rows accepted, before the merge. */
+  delivered: number;
   rejected: number;
-  outcome: ClipSelectionAudit["outcome"];
+  /** Rows that returned no valid cut. */
+  noValidCuts: number;
+  /** Clips the merge kept: the run's clips. */
+  merged: number;
+  mergeRejected: Record<ClipEditorMergeRejectReason, number>;
   editorInputTokens: number;
   editorOutputTokens: number;
 }
 /** Constructed from verified private objects outside the authority transaction. */
 export interface PreparedClipSelectionFinalization {
   proof: ClipSelectionFinalizationProof;
-  outcome: { kind: "caption_only"; clips: DetectedClipArtifactInput[]; contentPack: ContentPack }
+  outcome: { kind: "caption_only"; clips: DetectedClipArtifactInput[]; contentPack: SelectionContentPack }
     | { kind: "empty_pool" }
-    | { kind: "edited"; clips: DetectedClipArtifactInput[]; contentPack: ContentPack; counts: ClipSelectionEditorCounts }
+    | { kind: "edited"; clips: DetectedClipArtifactInput[]; contentPack: SelectionContentPack; counts: ClipSelectionEditorCounts }
     | { kind: "failure"; code: "no_clips_detected" | "selection_input_invalid" | "selection_result_invalid" | "selection_request_too_large" };
 }
 export type ClipSelectionFinalizationResult = { kind: "completed" | "failed" | "cancelled" | "superseded" | "not_prepared" | "phase_advanced"; dispatchIds: string[] }
@@ -64,9 +71,9 @@ export function clipSelectionProposerProofMatches(proposers: readonly ClipSelect
   });
 }
 
-/** The evidence was built before the editor row existed, or for an editor row that is gone. */
+/** The evidence was built before the editor rows existed, or for editor rows that are gone. */
 export function selectionProofPredatesRows(membership: ClipSelectionMembership, proof: ClipSelectionFinalizationProof): boolean {
-  return Boolean(proof.editor) !== Boolean(membership.editor);
+  return Boolean(proof.editors) !== (membership.editors.length > 0);
 }
 
 /**
@@ -75,17 +82,23 @@ export function selectionProofPredatesRows(membership: ClipSelectionMembership, 
  * receipt or outcome that disagrees within one phase is a defect and throws.
  */
 export async function assertSelectionProof(membership: ClipSelectionMembership, prepared: PreparedClipSelectionFinalization): Promise<"proved" | "phase_advanced"> {
-  const { proposers, editor } = membership, { proof, outcome } = prepared;
+  const { proposers, editors } = membership, { proof, outcome } = prepared;
   if (selectionProofPredatesRows(membership, proof)) return "phase_advanced";
   const conflict = () => new Error("selection_finalization_proof_conflict");
   if (!clipSelectionProposerProofMatches(proposers, proof)) throw conflict();
-  if (editor && proof.editor) {
-    if (!receiptMatches(editor, proof.editor) || !isEditorSlot(editor) || !inputMatches(editor, proof.input) || proof.editor.inputHash !== editor.inputHash ||
-      editor.inputHash !== await clipSelectionEditorInputHash({ selectionHash: proof.selectionHash, proposerResultHashes: proposers.map(row => row.resultHash!), requestVersion: CLIP_EDITOR_REQUEST_VERSION })) throw conflict();
+  if (proof.editors) {
+    // The set is created in one transaction and completed rows never change, so a different set is a defect.
+    if (proof.editors.length !== editors.length) throw conflict();
+    for (const [index, editor] of editors.entries()) {
+      const receipt = proof.editors[index]!, proposer = proposers[editorProposerIndex(editor)];
+      if (!proposer || !receiptMatches(editor, receipt) || receipt.windowIndex !== editor.windowIndex || !inputMatches(editor, proof.input) || receipt.inputHash !== editor.inputHash ||
+        editor.inputHash !== await clipSelectionEditorInputHash({ selectionHash: proof.selectionHash, windowIndex: editor.windowIndex, proposerResultHash: proposer.resultHash!,
+          requestVersion: CLIP_EDITOR_REQUEST_VERSION })) throw conflict();
+    }
   }
-  // Clips of a `clip` mode pack can only be committed over an editor receipt.
-  if (outcome.kind === "caption_only" && (editor || outcome.contentPack.mode !== "caption_only")) throw conflict();
-  if (outcome.kind === "empty_pool" && editor) throw conflict();
-  if (outcome.kind === "edited" && !editor) throw conflict();
+  // Clips of a `clip` mode pack can only be committed over editor receipts.
+  if (outcome.kind === "caption_only" && (editors.length || outcome.contentPack.mode !== "caption_only")) throw conflict();
+  if (outcome.kind === "empty_pool" && editors.length) throw conflict();
+  if (outcome.kind === "edited" && !editors.length) throw conflict();
   return "proved";
 }

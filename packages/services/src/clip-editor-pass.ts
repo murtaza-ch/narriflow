@@ -1,5 +1,6 @@
-/** The clip editor pass without its I/O: builds the request over the whole proposer pool, validates
- * the answer one pick at a time, records the Selection Audit and maps accepted picks to clips.
+/** The clip editor pass without its I/O: builds one editor row's request over its proposer window's
+ * candidates, validates the answer one pick at a time, records the Selection Audit, merges the rows'
+ * accepted picks into one ranked list and maps them to clips.
  *
  * Sentence ids are `utterance.index` of the full split transcript. `plan.utterances` may be a
  * processing-range subset that keeps those ids, so ids are looked up, never used as positions. */
@@ -26,7 +27,7 @@ import { roundSeconds, type FinalDetectedClip, type RawDetectedClip } from "./cl
 
 /** Bump whenever the request builder, the user template or the sentence splitter changes what a
  * sentence id or candidate id means. */
-export const CLIP_EDITOR_REQUEST_VERSION = 2;
+export const CLIP_EDITOR_REQUEST_VERSION = 3;
 /** Transcript shown on each side of a candidate, so the editor can grow it into a full arc. */
 const CONTEXT_SEC = 120;
 const NEAR_DUPLICATE_IOU = 0.6;
@@ -35,14 +36,26 @@ const NEAR_DUPLICATE_IOU = 0.6;
 const EDGE_CLAMP_TOLERANCE_SEC = 0.5;
 export const AUDIT_TEXT_MAX_BYTES = 800;
 const DURATION_EPSILON_SEC = 1e-6;
-/** Auto's score floor. Blind judges posted about a third of the cuts the editor scored under 70, and about
- * half of the cuts under 30 s it scored 70–74, against 9 in 10 above (rounds 4–8). The first picks ship
- * whatever they score, so a video always gets its best few. Measured on Auto only; a preset with a
- * preferred range is what the user asked for. */
-const SCORE_FLOOR_AFTER = 3;
-const SCORE_FLOOR = 70;
-const SHORT_CUT_SEC = 30;
-const SHORT_CUT_SCORE_FLOOR = 75;
+/** The merge's score floor, for the whole video. Blind judges posted about a third of the cuts the editor
+ * scored under 70, and about half of the cuts under 30 s it scored 70–74, against 9 in 10 above (rounds 4–8).
+ * The first kept clips ship whatever they score, so a video always gets its best few. With no clip count, 70
+ * is the only definition of "good" on every length preset; the under-30 s rule stays Auto-only, since a short
+ * preset asks for short cuts. The eval re-fits these. */
+export const SCORE_FLOOR_AFTER = 3;
+export const SCORE_FLOOR = 70;
+export const SHORT_CUT_SEC = 30;
+export const SHORT_CUT_SCORE_FLOOR = 75;
+/** The merge's floor settings. Production uses the defaults; the eval replays stored audits under others. */
+export interface ClipEditorMergePolicy {
+  /** Clips kept before the floor applies. 0 applies it to every clip. */
+  floorAfter: number;
+  scoreFloor: number;
+  /** For an Auto cut under `SHORT_CUT_SEC`. */
+  shortCutScoreFloor: number;
+}
+export const CLIP_EDITOR_MERGE_POLICY: ClipEditorMergePolicy = { floorAfter: SCORE_FLOOR_AFTER, scoreFloor: SCORE_FLOOR, shortCutScoreFloor: SHORT_CUT_SCORE_FLOOR };
+/** Against runaway runs only: no video gets more clips than this. */
+export const CLIP_SELECTION_SAFETY_CAP = 100;
 
 export class ClipEditorRequestTooLarge extends Error {
   constructor(candidates: number) {
@@ -72,8 +85,6 @@ export interface ClipEditorRequest {
   userPrompt: string;
   maxOutputTokens: number;
   dropped: ClipSelectionAudit["droppedCandidates"];
-  /** Auto drops weak picks after the first few; see `SCORE_FLOOR`. */
-  scoreFloor: boolean;
 }
 
 function nearestSentence(sentences: TranscriptUtterance[], timeSec: number, field: "startSec" | "endSec") {
@@ -86,7 +97,7 @@ function transcriptLine(sentence: TranscriptUtterance) {
 
 export function buildClipEditorRequest(input: {
   plan: ParallelClipSelectionPlan;
-  /** Every proposer clip, in `windowIndex` order and then array order. */
+  /** One proposer window's clips, in array order. */
   rawClips: ClipEditorRawClip[];
   projectTitle: string;
   sourceLanguageCode: string | null;
@@ -137,7 +148,6 @@ export function buildClipEditorRequest(input: {
   const fields: Record<string, string> = {
     TITLE: input.projectTitle,
     LANGUAGE: input.sourceLanguageCode ?? "infer from transcript",
-    N: String(plan.finalClipCountTarget),
     LENGTH_POLICY: `Hard bounds ${minDurationSec}–${maxDurationSec} seconds. ${preference}`,
     CANDIDATES: candidateList,
     TRANSCRIPT: shown.map(transcriptLine).join("\n"),
@@ -152,9 +162,8 @@ export function buildClipEditorRequest(input: {
     candidates,
     contextIds: shown.map((sentence) => sentence.index),
     userPrompt,
-    maxOutputTokens: Math.max(6500, 100 * candidates.length + 400 * plan.finalClipCountTarget + 5000),
+    maxOutputTokens: Math.max(6500, 500 * candidates.length + 5000),
     dropped,
-    scoreFloor: input.clipLengthPreset === "auto",
   };
 }
 
@@ -196,6 +205,19 @@ function isScore(value: unknown): value is number {
 
 function comparableLine(value: string) {
   return value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+}
+
+type SentenceSpan = { startSentence: number; endSentence: number; payoffSentence: number };
+/** Two cuts cannot both ship when they land the same payoff line, or when the lines they share are more
+ * than 60% of the lines the two cover together. Only the merge applies it, against clips it already kept. */
+function overlapRejection(kept: readonly SentenceSpan[], pick: SentenceSpan): "same_payoff_line" | "near_duplicate" | null {
+  if (kept.some((clip) => clip.payoffSentence === pick.payoffSentence)) return "same_payoff_line";
+  const nearDuplicate = kept.some((clip) => {
+    const shared = Math.max(0, Math.min(clip.endSentence, pick.endSentence) - Math.max(clip.startSentence, pick.startSentence) + 1);
+    const covered = Math.max(clip.endSentence, pick.endSentence) - Math.min(clip.startSentence, pick.startSentence) + 1;
+    return shared / covered > NEAR_DUPLICATE_IOU;
+  });
+  return nearDuplicate ? "near_duplicate" : null;
 }
 
 function durationFault(durationSec: number, plan: ParallelClipSelectionPlan): Rejection | null {
@@ -270,13 +292,8 @@ export function validateClipEditorResponse(
     if (pick.rank !== position || !Number.isInteger(payoff) || payoff < start || payoff > end) return { reason: "invalid_rank_or_payoff" };
     for (let id = start; id <= end; id++) if (!context.has(id)) return { reason: "crosses_unseen_transcript" };
     if (clips.some((clip) => clip.candidateId === candidate.id)) return { reason: "same_candidate" };
-    if (clips.some((clip) => clip.payoffSentence === payoff)) return { reason: "same_payoff_line" };
-    const nearDuplicate = clips.some((clip) => {
-      const shared = Math.max(0, Math.min(clip.endSentence, end) - Math.max(clip.startSentence, start) + 1);
-      const covered = Math.max(clip.endSentence, end) - Math.min(clip.startSentence, start) + 1;
-      return shared / covered > NEAR_DUPLICATE_IOU;
-    });
-    if (nearDuplicate) return { reason: "near_duplicate" };
+    // Overlapping alternates stay in the row: the merge dedupes them against kept clips only, so a cut
+    // the floor drops never suppresses a longer alternate that shares its payoff.
 
     const first = sentences.get(start)!;
     const span = { startSec: first.startSec, endSec: sentences.get(end)!.endSec };
@@ -288,11 +305,6 @@ export function validateClipEditorResponse(
     if (!isScore(hookScore) || !isScore(completenessScore) || !isScore(momentScore) || !isScore(overallScore)) return { reason: "invalid_scores" };
     const stored = storedBounds(span, sentences.get(payoff)!, plan, window);
     if ("reason" in stored) return stored;
-    if (request.scoreFloor && clips.length >= SCORE_FLOOR_AFTER) {
-      const floor = roundSeconds(stored.endSec - stored.startSec) < SHORT_CUT_SEC ? SHORT_CUT_SCORE_FLOOR : SCORE_FLOOR;
-      if (overallScore < floor) return { reason: "below_score_floor" };
-    }
-    if (clips.length >= plan.finalClipCountTarget) return { reason: "over_requested_count" };
 
     const previous = clips.at(-1);
     clips.push({
@@ -329,7 +341,7 @@ export function validateClipEditorResponse(
   }
 
   if (response.clips.length > 0 && clips.length === 0) return { kind: "invalid", reason: "no_valid_picks" };
-  const outcome = clips.length === 0 ? "no_valid_cuts" : clips.length < plan.finalClipCountTarget ? "short_delivery" : "full";
+  const outcome = clips.length === 0 ? "no_valid_cuts" : "delivered";
   return { kind: "valid", verdicts, clips, rejected, outcome };
 }
 
@@ -367,7 +379,6 @@ export function buildSelectionAudit(input: {
     minDurationSec: plan.durationPolicy.minDurationSec,
     maxDurationSec: plan.durationPolicy.maxDurationSec,
     contextSec: CONTEXT_SEC,
-    requested: plan.finalClipCountTarget,
     delivered: result.clips.length,
     outcome: result.outcome,
     candidates: request.candidates.map(({ id, windowIndex, startSentence, endSentence, seed }) => ({
@@ -398,57 +409,107 @@ export function buildSelectionAudit(input: {
   });
 }
 
-/** The audit's accepted picks as clips, in rank order. `request` is the one rebuilt from the same
- * plan and proposer results; a mismatch is a defect and throws. */
-export function editedClipsToDetectedClips(
-  audit: Pick<ClipSelectionAudit, "clips">,
-  request: ClipEditorRequest,
-  plan: ParallelClipSelectionPlan,
-): FinalDetectedClip[] {
-  const candidates = new Map(request.candidates.map((candidate) => [candidate.id, candidate]));
-  const sentences = new Map(plan.utterances.map((sentence) => [sentence.index, sentence]));
-  const context = new Set(request.contextIds);
+export type ClipEditorMergeRejectReason = "same_payoff_line" | "near_duplicate" | "below_score_floor" | "over_safety_cap";
+export type ClipEditorAuditClip = ClipSelectionAudit["clips"][number];
+/** One editor row's stored answer. `windowIndex` is the proposer window the row read. */
+export interface ClipEditorMergeRow {
+  windowIndex: number;
+  audit: Pick<ClipSelectionAudit, "clips">;
+}
+export interface ClipEditorMergedClip {
+  /** Merged order, 1 first; this becomes `Clip.index` order. */
+  rank: number;
+  windowIndex: number;
+  clip: ClipEditorAuditClip;
+}
+export interface ClipEditorMerge {
+  clips: ClipEditorMergedClip[];
+  /** In merged sort order. `rank` is the clip's rank within its row. */
+  rejected: Array<{ windowIndex: number; rank: number; candidateId: number; overallScore: number; reason: ClipEditorMergeRejectReason }>;
+}
 
-  // A decoded audit is schema-valid in any order; persistence numbers clips by array position.
-  return [...audit.clips].sort((a, b) => a.rank - b.rank).map((clip) => {
-    const candidate = candidates.get(clip.candidateId);
-    if (!candidate || ![clip.startSentence, clip.endSentence, clip.payoffSentence].every((id) => context.has(id))) {
-      throw new Error("Editor audit names a candidate or sentence the request does not have");
-    }
-    const { startSec, endSec } = clip;
-    const durationSec = roundSeconds(endSec - startSec);
-    const transcriptSlice = normalizeTranscriptSliceForClip(plan.sourceUtterances, startSec, endSec);
-    const hookText = transcriptSlice[0]?.text;
-    const payoffText = normalizeTranscriptSliceForClip([sentences.get(clip.payoffSentence)!], startSec, endSec)[0]?.text;
-    if (!hookText || !payoffText) throw new Error("Editor clip keeps no payoff text inside its bounds");
-    const { seed } = candidate;
-    return {
-      startSec,
-      endSec,
-      title: clip.title,
-      hookText,
-      payoffText,
-      reasoning: clip.why,
-      category: seed.category as ClipCategory,
-      platformFit: seed.platformFit,
-      viralityScore: clip.overallScore,
-      hookStrengthScore: clip.hookScore,
-      storyCompletenessScore: clip.completenessScore,
-      // The editor does not score emotion; this stays the proposer's score of the seed.
-      emotionalIntensityScore: Math.min(100, Math.max(1, seed.emotionalIntensity)),
-      pacingScore: computePacingScore(transcriptSlice, durationSec),
-      durationOptimalityScore: computeDurationOptimality(durationSec, plan.durationPolicy),
-      tiktokScore: computePlatformScore(clip.overallScore, durationSec, "tiktok"),
-      youtubeScore: computePlatformScore(clip.overallScore, durationSec, "youtube"),
-      instagramScore: computePlatformScore(clip.overallScore, durationSec, "instagram"),
-      transcriptSlice,
-      // Cue times count from the clip start, which the editor may have moved off the seed's. The
-      // source time is tested unrounded, so rounding never moves a cue across either edge.
-      brollCues: seed.brollCues?.flatMap((cue) => {
-        const sourceSec = cue.atSec + seed.startSec;
-        return sourceSec >= startSec && sourceSec < endSec ? [{ ...cue, atSec: sourceSec - startSec }] : [];
-      }),
-      emphasisWords: seed.emphasisWords,
-    };
-  });
+/** The editor rows' accepted clips as one ranked list. Sorted by score, then window, then the row's own
+ * rank; a clip that repeats a kept clip's payoff line or lines is dropped, the score floor applies once
+ * `policy.floorAfter` clips are kept, and nothing past `CLIP_SELECTION_SAFETY_CAP` ships. A single-window
+ * video goes through the same merge. Pure: the stored audits are its whole input. */
+export function mergeEditedClips(
+  rows: readonly ClipEditorMergeRow[],
+  lengthPreset: ClipLengthPreset,
+  policy: ClipEditorMergePolicy = CLIP_EDITOR_MERGE_POLICY,
+): ClipEditorMerge {
+  const sorted = rows
+    .flatMap(({ windowIndex, audit }) => audit.clips.map((clip) => ({ windowIndex, clip })))
+    .sort((left, right) => right.clip.overallScore - left.clip.overallScore || left.windowIndex - right.windowIndex || left.clip.rank - right.clip.rank);
+  const kept: Array<{ windowIndex: number; clip: ClipEditorAuditClip }> = [];
+  const rejected: ClipEditorMerge["rejected"] = [];
+  for (const { windowIndex, clip } of sorted) {
+    const reason = mergeRejection(kept.map((item) => item.clip), clip, lengthPreset, policy);
+    if (reason) rejected.push({ windowIndex, rank: clip.rank, candidateId: clip.candidateId, overallScore: clip.overallScore, reason });
+    else kept.push({ windowIndex, clip });
+  }
+  return { clips: kept.map((item, index) => ({ rank: index + 1, ...item })), rejected };
+}
+
+function mergeRejection(
+  kept: readonly ClipEditorAuditClip[],
+  clip: ClipEditorAuditClip,
+  lengthPreset: ClipLengthPreset,
+  policy: ClipEditorMergePolicy,
+): ClipEditorMergeRejectReason | null {
+  const overlap = overlapRejection(kept, clip);
+  if (overlap) return overlap;
+  if (kept.length >= policy.floorAfter) {
+    // The stored cut, rounded as clips store their duration.
+    const short = lengthPreset === "auto" && roundSeconds(clip.endSec - clip.startSec) < SHORT_CUT_SEC;
+    if (clip.overallScore < (short ? policy.shortCutScoreFloor : policy.scoreFloor)) return "below_score_floor";
+  }
+  // Last, so a full list still reports why a clip would have been dropped anyway.
+  if (kept.length >= CLIP_SELECTION_SAFETY_CAP) return "over_safety_cap";
+  return null;
+}
+
+/** One accepted pick as a clip. `request` is the one rebuilt from the same plan and the pick's own proposer
+ * window; a mismatch is a defect and throws. */
+export function editedClipToDetectedClip(clip: ClipEditorAuditClip, request: ClipEditorRequest, plan: ParallelClipSelectionPlan): FinalDetectedClip {
+  const candidate = request.candidates.find((item) => item.id === clip.candidateId);
+  const context = new Set(request.contextIds);
+  if (!candidate || ![clip.startSentence, clip.endSentence, clip.payoffSentence].every((id) => context.has(id))) {
+    throw new Error("Editor audit names a candidate or sentence the request does not have");
+  }
+  const payoff = plan.utterances.find((sentence) => sentence.index === clip.payoffSentence)!;
+  const { startSec, endSec } = clip;
+  const durationSec = roundSeconds(endSec - startSec);
+  const transcriptSlice = normalizeTranscriptSliceForClip(plan.sourceUtterances, startSec, endSec);
+  const hookText = transcriptSlice[0]?.text;
+  const payoffText = normalizeTranscriptSliceForClip([payoff], startSec, endSec)[0]?.text;
+  if (!hookText || !payoffText) throw new Error("Editor clip keeps no payoff text inside its bounds");
+  const { seed } = candidate;
+  return {
+    startSec,
+    endSec,
+    title: clip.title,
+    hookText,
+    payoffText,
+    reasoning: clip.why,
+    category: seed.category as ClipCategory,
+    platformFit: seed.platformFit,
+    viralityScore: clip.overallScore,
+    hookStrengthScore: clip.hookScore,
+    storyCompletenessScore: clip.completenessScore,
+    // The editor does not score emotion; this stays the proposer's score of the seed.
+    emotionalIntensityScore: Math.min(100, Math.max(1, seed.emotionalIntensity)),
+    pacingScore: computePacingScore(transcriptSlice, durationSec),
+    durationOptimalityScore: computeDurationOptimality(durationSec, plan.durationPolicy),
+    tiktokScore: computePlatformScore(clip.overallScore, durationSec, "tiktok"),
+    youtubeScore: computePlatformScore(clip.overallScore, durationSec, "youtube"),
+    instagramScore: computePlatformScore(clip.overallScore, durationSec, "instagram"),
+    transcriptSlice,
+    // Cue times count from the clip start, which the editor may have moved off the seed's. The
+    // source time is tested unrounded, so rounding never moves a cue across either edge.
+    brollCues: seed.brollCues?.flatMap((cue) => {
+      const sourceSec = cue.atSec + seed.startSec;
+      return sourceSec >= startSec && sourceSec < endSec ? [{ ...cue, atSec: sourceSec - startSec }] : [];
+    }),
+    emphasisWords: seed.emphasisWords,
+  };
 }

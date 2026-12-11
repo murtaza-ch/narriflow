@@ -194,14 +194,14 @@ dbDescribe("Frozen selection preparation", () => {
     expect(reads).toBe(0);
     expect((await db.clipSelectionWindow.findUniqueOrThrow({ where: { id: b.windows[0]!.subject.id } }))).toMatchObject({ status: "queued", attemptCount: 0, executorOwner: null });
   });
-  test("one editor pass drops the overlapping windows' duplicate and one finalization atomically publishes Clips, renders and terminal progress; replay preserves edits and repairs wakes", async () => {
+  test("one editor per window, and the merge drops the overlapping windows' duplicate; one finalization atomically publishes Clips, renders and terminal progress; replay preserves edits and repairs wakes", async () => {
     const f = await fixture(), store = storageFixture();
     const preparation = createClipSelectionPreparation({ database: db, storage: store.storage, provider, editorProvider });
     const lifecycle = createClipSelectionLifecycle({ database: db, maxInFlightRequests: 2, maxEstimatedTokens: 1_000_000 });
     const workflow = withServiceEnvironment({}, () => new WorkflowRunLifecycle({ prisma: db }));
     const delivered: string[] = [];
     let requests = 0;
-    const candidate = (start: number) => ({ title: "A complete story", start_time: start, end_time: start + 45, hook_text: "A hook", payoff_text: "A payoff", reasoning: "A complete story",
+    const candidate = (start: number) => ({ title: "A complete story", start_time: start, end_time: start + 80, hook_text: "A hook", payoff_text: "A payoff", reasoning: "A complete story",
       category: "story", platform_fit: ["tiktok"], hook_strength: 80, emotional_intensity: 80, story_completeness_score: 95, broll_cues: [] });
     const control = createClipSelectionControl({ preparation, lifecycle, finalization: workflow, storage: store.storage, async deliver(ids) { delivered.push(...ids); }, provider: { async generate(input) {
       requests++; return { kind: "completed", content: input.schemaName === "clip_editor" ? selectionEditorTestAnswer(input.userPrompt) : JSON.stringify({ clips: input.userPrompt.includes("start_sec=1800.000") && !input.userPrompt.includes("start_sec=0.000")

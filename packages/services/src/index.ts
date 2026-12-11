@@ -4,7 +4,7 @@ export { createTranscriptionAdmission, scribeConcurrencyUnits, continueScribeCap
 export { createTranscriptionControl, type TranscriptionControlPorts, type TranscriptionControlResult } from "./transcription-control";
 export { createTranscriptionProbe, type SourceLanguageProbeDescriptor, type TranscriptionProbePreparation } from "./transcription-probe";
 export { buildCaptionOnlyTranscriptSlice, buildUserPrompt, formatTimestamp, formatTranscriptForLlm,
-  normalizeLlmClip, resolveCandidateCountTarget, resolveClipCountTarget, resolveDefaultClipCountTarget } from "./clip-selection-policy";
+  normalizeLlmClip } from "./clip-selection-policy";
 export { createClipSelectionProvider, classifyOpenAiHttpFailure, type ClipSelectionProviderResult } from "./clip-selection-provider";
 export { createClipSelectionPreparation, type ClipSelectionPreparation, type ClipSelectionStorage } from "./clip-selection-preparation";
 export { createClipSelectionControl, type ClipSelectionControlPorts, type ClipSelectionControlResult } from "./clip-selection-control";

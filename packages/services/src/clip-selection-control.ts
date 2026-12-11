@@ -1,13 +1,14 @@
 import { clipDurationBounds, type ClipSelectionInput, type ClipSelectionParent } from "@narriflow/validators";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
-import { buildClipEditorRequest, buildSelectionAudit, ClipEditorRequestTooLarge, editedClipsToDetectedClips, validateClipEditorResponse, CLIP_EDITOR_REQUEST_VERSION, type ClipEditorRawClip } from "./clip-editor-pass";
+import { buildClipEditorRequest, buildSelectionAudit, ClipEditorRequestTooLarge, editedClipToDetectedClip, mergeEditedClips, validateClipEditorResponse, CLIP_EDITOR_REQUEST_VERSION,
+  type ClipEditorMergeRejectReason, type ClipEditorRawClip, type ClipEditorRequest } from "./clip-editor-pass";
 import { CLIP_EDITOR_JSON_SCHEMA } from "./clip-editor-prompt";
 import { clipEditorContractMatches, clipSelectionBytesHash, clipSelectionEditorInputHash, clipSelectionWindowInputHash, decodeClipSelectionEditorResult, decodeClipSelectionInput,
   decodeClipSelectionResult, encodeClipSelectionEditorResult, encodeClipSelectionResult } from "./clip-selection-input";
 import { buildClipSelectionPlan, type ParallelClipSelectionPlan } from "./clip-selection-plan";
 import { CLIP_DETECTION_JSON_SCHEMA, normalizeLlmClip, type FinalDetectedClip } from "./clip-selection-policy";
 import type { ClipSelectionProviderRequest, ClipSelectionProviderResult } from "./clip-selection-provider";
-import { writeClipSelectionObject, type ClipSelectionStorage, type createClipSelectionPreparation } from "./clip-selection-preparation";
+import { writeClipSelectionObject, type ClipSelectionEditorRowRequest, type ClipSelectionStorage, type createClipSelectionPreparation } from "./clip-selection-preparation";
 import { CLIP_SELECTION_ROLE_BUDGET, providerBudget, type createClipSelectionLifecycle, type ClipSelectionObjectReference, type ClipSelectionRole,
   type ClipSelectionWindowAdmission, type ClipSelectionWindowSettlement } from "./clip-selection-window";
 import { WorkflowFailure } from "./workflow-attempt-contract";
@@ -45,12 +46,12 @@ class SelectionReadFailed extends Error {
   constructor(readonly permanent: boolean) { super("Private selection evidence could not be read"); }
 }
 
-/** Every proposer clip with its window, in `windowIndex` order and then array order. */
-function proposerPool(results: Array<Awaited<ReturnType<typeof decodeClipSelectionResult>>>): ClipEditorRawClip[] {
-  return results.flatMap((result, windowIndex) => result.clips.flatMap(raw => {
+/** One proposer window's usable clips, in array order. */
+function windowPool(result: Awaited<ReturnType<typeof decodeClipSelectionResult>>): ClipEditorRawClip[] {
+  return result.clips.flatMap(raw => {
     const clip = normalizeLlmClip(raw);
-    return clip ? [{ windowIndex, clip }] : [];
-  }));
+    return clip ? [{ windowIndex: result.windowIndex, clip }] : [];
+  });
 }
 function editorRequest(capsule: ClipSelectionInput, plan: ParallelClipSelectionPlan, rawClips: ClipEditorRawClip[]) {
   return buildClipEditorRequest({ plan, rawClips, projectTitle: capsule.planning.projectTitle, sourceLanguageCode: capsule.planning.sourceLanguageCode,
@@ -107,13 +108,15 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
   async function editorCall(reference: ExecutionDispatchReference, metadata: WindowMetadata): Promise<PreparedWindowCall> {
     const capsule = await readCapsule(metadata.input, metadata.parent);
     const { editorPass } = capsule;
-    if (metadata.selectionHash !== metadata.input.sha256 || !await clipEditorContractMatches(editorPass)) throw new Error("Selection contract mismatch");
-    const results = await readProposerResults(metadata.parent, metadata.selectionHash, metadata.proposers);
+    if (metadata.selectionHash !== metadata.input.sha256 || !metadata.proposer || !await clipEditorContractMatches(editorPass)) throw new Error("Selection contract mismatch");
+    const [result] = await readProposerResults(metadata.parent, metadata.selectionHash, [metadata.proposer]);
     const plan = buildClipSelectionPlan(capsule.planning);
-    if (plan.kind !== "selection") throw new Error("Selection window mismatch");
-    const request = editorRequest(capsule, plan, proposerPool(results));
-    const proposerResultHashes = metadata.proposers.map(receipt => receipt.result.sha256);
-    if (await clipSelectionEditorInputHash({ selectionHash: metadata.selectionHash, proposerResultHashes, requestVersion: editorPass.requestVersion }) !== reference.inputHash) throw new Error("Selection window mismatch");
+    const window = plan.kind === "selection" ? plan.windows[metadata.proposer.windowIndex] : null;
+    if (plan.kind !== "selection" || !window || window.startSec !== metadata.startSec || window.endSec !== metadata.endSec) throw new Error("Selection window mismatch");
+    // Only this window's candidates; their transcript context may cross the window's edges.
+    const results = [result!], request = editorRequest(capsule, plan, windowPool(result!));
+    const proposerResultHash = metadata.proposer.result.sha256;
+    if (await clipSelectionEditorInputHash({ selectionHash: metadata.selectionHash, windowIndex: metadata.windowIndex, proposerResultHash, requestVersion: editorPass.requestVersion }) !== reference.inputHash) throw new Error("Selection window mismatch");
     return {
       request: { configuration: editorPass.provider, systemPrompt: editorPass.systemPrompt, userPrompt: request.userPrompt, schemaName: "clip_editor", schema: CLIP_EDITOR_JSON_SCHEMA,
         maxOutputTokens: request.maxOutputTokens },
@@ -127,7 +130,7 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
           const audit = buildSelectionAudit({ plan, request, result: validation, lengthPreset: capsule.planning.contentPack.clipLengthPreset, editor: editorPass.provider,
             proposer: { model: capsule.provider.model, tokensUsed: totalTokens(results) } });
           return await encodeClipSelectionEditorResult({ version: 1, parentId: metadata.parent.id, parentGeneration: metadata.parent.generation, selectionHash: metadata.selectionHash,
-            proposerResultHashes, requestVersion: editorPass.requestVersion, inputTokens: result.inputTokens, outputTokens: result.outputTokens, tokensUsed: result.tokensUsed,
+            windowIndex: metadata.windowIndex, proposerResultHash, requestVersion: editorPass.requestVersion, inputTokens: result.inputTokens, outputTokens: result.outputTokens, tokensUsed: result.tokensUsed,
             providerRequestId: result.providerRequestId, audit });
         } catch { throw invalid(); }
       },
@@ -148,43 +151,60 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
     return { capsule, results: await readProposerResults(parent, proof.selectionHash, proof.windows) };
   }
 
-  /** Every proposer is done: either the run ends on the pool alone, or the pool goes to the editor. */
+  /** Every proposer is done: either the run ends on the pool alone, or each window with candidates goes to its own editor row. */
   function judgePool({ parent, proof }: Extract<FinalizationRead, { kind: "needs_editor" }>) {
-    return overEvidence<{ evidence: PreparedClipSelectionFinalization } | { editor: Parameters<Preparation["ensureEditorWindow"]>[1] }>(proof, async () => {
+    return overEvidence<{ evidence: PreparedClipSelectionFinalization } | { editors: ClipSelectionEditorRowRequest[] }>(proof, async () => {
       const { capsule, results } = await readProposals(parent, proof);
       const plan = buildClipSelectionPlan(capsule.planning);
       if (plan.kind === "caption_only") return { evidence: { proof, outcome: { kind: "caption_only", contentPack: capsule.planning.contentPack,
         clips: clipRows(parent, capsule, plan.clips, "caption-only", totalTokens(results)) } } };
-      let request: ReturnType<typeof editorRequest>;
-      try { request = editorRequest(capsule, plan, proposerPool(results)); }
-      catch (error) {
-        if (error instanceof ClipEditorRequestTooLarge) return { evidence: { proof, outcome: { kind: "failure", code: "selection_request_too_large" } } };
-        throw error;
+      const editors: ClipSelectionEditorRowRequest[] = [];
+      for (const [index, result] of results.entries()) {
+        let request: ClipEditorRequest;
+        try { request = editorRequest(capsule, plan, windowPool(result)); }
+        catch (error) {
+          if (error instanceof ClipEditorRequestTooLarge) return { evidence: { proof, outcome: { kind: "failure", code: "selection_request_too_large" } } };
+          throw error;
+        }
+        if (!request.candidates.length) continue;
+        const windowIndex = proof.windows.length + index;
+        editors.push({ windowIndex, estimatedTokens: Math.ceil((capsule.editorPass.systemPrompt.length + request.userPrompt.length) / 4) + request.maxOutputTokens,
+          // The version the preparation recomputes. A capsule frozen under another one is refused by the editor window itself.
+          inputHash: await clipSelectionEditorInputHash({ selectionHash: proof.selectionHash, windowIndex, proposerResultHash: proof.windows[index]!.result.sha256,
+            requestVersion: CLIP_EDITOR_REQUEST_VERSION }) });
       }
-      if (!request.candidates.length) return { evidence: { proof, outcome: { kind: "empty_pool" } } };
-      return { editor: { proof, startSec: plan.windows[0]!.startSec, endSec: plan.windows.at(-1)!.endSec,
-        estimatedTokens: Math.ceil((capsule.editorPass.systemPrompt.length + request.userPrompt.length) / 4) + request.maxOutputTokens,
-        // The version the preparation recomputes. A capsule frozen under another one is refused by the editor window itself.
-        inputHash: await clipSelectionEditorInputHash({ selectionHash: proof.selectionHash, proposerResultHashes: proof.windows.map(window => window.result.sha256),
-          requestVersion: CLIP_EDITOR_REQUEST_VERSION }) } };
+      if (!editors.length) return { evidence: { proof, outcome: { kind: "empty_pool" } } };
+      return { editors };
     });
   }
-  /** The editor's stored picks as Clip rows. The request is rebuilt from the same plan and pool. */
+  /** Every editor row's stored picks, merged into one ranked list, as Clip rows. Each row's request is rebuilt from the same plan and its window's pool. */
   async function editedEvidence({ parent, proof }: Extract<FinalizationRead, { kind: "edited" }>): Promise<PreparedClipSelectionFinalization> {
     const built = await overEvidence(proof, async () => {
       const { capsule, results } = await readProposals(parent, proof);
-      const receipt = proof.editor;
-      const editor = await decodeClipSelectionEditorResult(await read(receipt.result), receipt.result, { parentId: parent.id, parentGeneration: parent.generation, selectionHash: proof.selectionHash,
-        proposerResultHashes: proof.windows.map(window => window.result.sha256), requestVersion: capsule.editorPass.requestVersion });
-      if (editor.tokensUsed !== receipt.tokensUsed || editor.providerRequestId !== receipt.providerRequestId) throw new Error("Selection result metadata mismatch");
       const plan = buildClipSelectionPlan(capsule.planning);
       if (plan.kind !== "selection") throw new Error("Selection window mismatch");
-      const clips = editedClipsToDetectedClips(editor.audit, editorRequest(capsule, plan, proposerPool(results)), plan);
-      const { audit } = editor;
+      const windowCount = proof.windows.length;
+      const rows: Array<{ windowIndex: number; editor: Awaited<ReturnType<typeof decodeClipSelectionEditorResult>>; request: ClipEditorRequest }> = [];
+      for (const receipt of proof.editors) {
+        const proposerIndex = receipt.windowIndex - windowCount, proposer = proof.windows[proposerIndex];
+        if (!proposer) throw new Error("Selection window mismatch");
+        const editor = await decodeClipSelectionEditorResult(await read(receipt.result), receipt.result, { parentId: parent.id, parentGeneration: parent.generation, selectionHash: proof.selectionHash,
+          windowIndex: receipt.windowIndex, proposerResultHash: proposer.result.sha256, requestVersion: capsule.editorPass.requestVersion });
+        if (editor.tokensUsed !== receipt.tokensUsed || editor.providerRequestId !== receipt.providerRequestId) throw new Error("Selection result metadata mismatch");
+        rows.push({ windowIndex: proposerIndex, editor, request: editorRequest(capsule, plan, windowPool(results[proposerIndex]!)) });
+      }
+      const lengthPreset = capsule.planning.contentPack.clipLengthPreset;
+      const merge = mergeEditedClips(rows.map(row => ({ windowIndex: row.windowIndex, audit: row.editor.audit })), lengthPreset);
+      const requests = new Map(rows.map(row => [row.windowIndex, row.request]));
+      const clips = merge.clips.map(item => editedClipToDetectedClip(item.clip, requests.get(item.windowIndex)!, plan));
+      const mergeRejected: Record<ClipEditorMergeRejectReason, number> = { same_payoff_line: 0, near_duplicate: 0, below_score_floor: 0, over_safety_cap: 0 };
+      for (const rejection of merge.rejected) mergeRejected[rejection.reason]++;
+      const sum = (value: (row: (typeof rows)[number]) => number) => rows.reduce((total, row) => total + value(row), 0);
       const evidence: PreparedClipSelectionFinalization = { proof, outcome: { kind: "edited", contentPack: capsule.planning.contentPack,
-        clips: clipRows(parent, capsule, clips, capsule.editorPass.provider.model, totalTokens(results) + editor.tokensUsed),
-        counts: { requested: audit.requested, delivered: audit.delivered, candidates: audit.candidates.length, rejected: audit.rejectedTotal, outcome: audit.outcome,
-          editorInputTokens: editor.inputTokens, editorOutputTokens: editor.outputTokens } } };
+        clips: clipRows(parent, capsule, clips, capsule.editorPass.provider.model, totalTokens(results) + sum(row => row.editor.tokensUsed)),
+        counts: { editors: rows.length, candidates: sum(row => row.editor.audit.candidates.length), delivered: sum(row => row.editor.audit.delivered),
+          rejected: sum(row => row.editor.audit.rejectedTotal), noValidCuts: sum(row => row.editor.audit.outcome === "no_valid_cuts" ? 1 : 0), merged: merge.clips.length, mergeRejected,
+          editorInputTokens: sum(row => row.editor.inputTokens), editorOutputTokens: sum(row => row.editor.outputTokens) } } };
       return { evidence };
     });
     return built.evidence;
@@ -218,7 +238,7 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
         if (state.kind === "needs_editor") {
           const next = await judgePool(state);
           if ("evidence" in next) return finalize(next.evidence);
-          const editor = await ports.preparation.ensureEditorWindow(reference, next.editor);
+          const editor = await ports.preparation.ensureEditorWindows(reference, { proof: state.proof, editors: next.editors });
           if (editor.kind === "superseded") return { kind: "complete", outcome: "superseded" };
           // Another invocation or a cancel ended the run: the terminal replay delivers what it committed.
           if (editor.kind === "terminal") return finalize(null);

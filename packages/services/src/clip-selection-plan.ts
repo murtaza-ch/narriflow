@@ -1,13 +1,13 @@
-import { splitUtterancesIntoSentences, wholeSourceWindow, wholeSourceWindowFault, USER_ERROR_MESSAGES, type ContentPack, type TranscriptUtterance } from "@narriflow/validators";
+import { splitUtterancesIntoSentences, wholeSourceWindow, wholeSourceWindowFault, USER_ERROR_MESSAGES, type SelectionContentPack, type TranscriptUtterance } from "@narriflow/validators";
 import { WorkflowFailure } from "./workflow-attempt-contract";
-import { buildCaptionOnlyTranscriptSlice, buildUserPrompt, resolveClipCountTarget, resolveCandidateCountTarget, resolveDurationPolicy,
+import { buildCaptionOnlyTranscriptSlice, buildUserPrompt, resolveDurationPolicy,
   formatTranscriptForLlm, CLIP_SELECTION_WINDOW_SECONDS, CLIP_SELECTION_OVERLAP_SECONDS,
   type ClipDurationPolicy, type FinalDetectedClip } from "./clip-selection-policy";
 
 /** Private-object builder input. This content never enters Workflow parameters or step results. */
 export interface ClipSelectionPlanInput {
   projectTitle: string;
-  contentPack: ContentPack;
+  contentPack: SelectionContentPack;
   sourceDurationSec: number | null;
   sourceProbeDurationSec: number | null;
   utterances: TranscriptUtterance[];
@@ -29,8 +29,6 @@ export interface ParallelClipSelectionPlan {
   sourceUtterances: TranscriptUtterance[];
   sourceDurationSec: number | null;
   totalDurationSec: number;
-  finalClipCountTarget: number;
-  candidateCountTarget: number;
   durationPolicy: ClipDurationPolicy;
   windows: PlannedClipSelectionWindow[];
 }
@@ -55,18 +53,18 @@ export function buildClipSelectionPlan(input: ClipSelectionPlanInput): ParallelC
   if (!utterances.length || !Number.isFinite(end - start) || end <= start) throw new WorkflowFailure("transcript_processing_window_empty", "permanent", "Processing window contains no transcript content");
   const totalDurationSec = end - start, count = Math.ceil(totalDurationSec / CLIP_SELECTION_WINDOW_SECONDS);
   if (count > 6) throw new WorkflowFailure("clip_selection_window_limit", "permanent", "The processing window exceeds the supported source duration");
-  const finalClipCountTarget = resolveClipCountTarget(pack.clipCountTarget, totalDurationSec);
-  const candidateCountTarget = resolveCandidateCountTarget(finalClipCountTarget, totalDurationSec), durationPolicy = resolveDurationPolicy(pack);
+  const durationPolicy = resolveDurationPolicy(pack);
+  // Equal slices of the range, each at most 30 minutes, so no window is a short tail. Every window but the
+  // last reads 120 s past its slice, so a moment across the edge stays whole in one of them.
+  const edge = (index: number) => index === count ? end : start + totalDurationSec * index / count;
   const windows: PlannedClipSelectionWindow[] = Array.from({ length: count }, (_, windowIndex) => {
-    const startSec = start + windowIndex * CLIP_SELECTION_WINDOW_SECONDS, endSec = Math.min(end, startSec + CLIP_SELECTION_WINDOW_SECONDS + CLIP_SELECTION_OVERLAP_SECONDS);
+    const startSec = edge(windowIndex), endSec = Math.min(end, edge(windowIndex + 1) + CLIP_SELECTION_OVERLAP_SECONDS);
     return { windowIndex, startSec, endSec, utterances: utterances.filter(utterance => (windowIndex === 0 ? utterance.endSec > startSec : utterance.startSec >= startSec) && utterance.startSec < endSec), userPrompt: null };
   });
-  const activeCount = windows.filter(window => window.utterances.length).length;
-  const candidatesPerWindow = activeCount > 1 ? Math.max(4, Math.ceil(candidateCountTarget / activeCount)) : candidateCountTarget;
-  for (const window of windows) if (window.utterances.length) window.userPrompt = buildUserPrompt(input.projectTitle, formatTranscriptForLlm(window.utterances), candidatesPerWindow,
-    finalClipCountTarget, pack.clipDurationSecTarget, durationPolicy, pack.platformTargets, pack.toneConstraints, input.speakerCount ?? 1, Math.round(totalDurationSec / 60), {
+  for (const window of windows) if (window.utterances.length) window.userPrompt = buildUserPrompt(input.projectTitle, formatTranscriptForLlm(window.utterances),
+    pack.clipDurationSecTarget, durationPolicy, pack.platformTargets, pack.toneConstraints, input.speakerCount ?? 1, Math.round(totalDurationSec / 60), {
       autoHook: pack.autoHook, specificMoments: pack.specificMoments, processingStartSec: pack.processingStartSec, processingEndSec: pack.processingEndSec,
       sourceLanguageCode: input.sourceLanguageCode, audienceDataLine: input.audienceDataLine,
     });
-  return { kind: "selection", utterances, sourceUtterances: all, sourceDurationSec, totalDurationSec, finalClipCountTarget, candidateCountTarget, durationPolicy, windows };
+  return { kind: "selection", utterances, sourceUtterances: all, sourceDurationSec, totalDurationSec, durationPolicy, windows };
 }

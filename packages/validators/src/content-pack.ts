@@ -42,7 +42,7 @@ const AUTO_CLIP_LENGTH = {
   maxDurationSec: 180,
 };
 
-export const contentPackSchema = z.object({
+const contentPackFieldsSchema = z.object({
   outputTypes: z.array(outputTypeSchema).min(1),
   clipGenerationMode: clipGenerationModeSchema.default("best"),
   clipCountTarget: z.number().int().min(3).max(30),
@@ -71,7 +71,9 @@ export const contentPackSchema = z.object({
   defaultAspectRatio: defaultAspectRatioSchema.default("9:16"),
   /** Set for a captioned video; stored null reads as absent. */
   captionedVideo: z.preprocess((value) => value ?? undefined, captionedVideoSettingsSchema.optional()),
-}).superRefine((data, ctx) => {
+});
+
+function refineContentPack(data: Omit<z.infer<typeof contentPackFieldsSchema>, "clipCountTarget">, ctx: z.RefinementCtx) {
   if (data.captionedVideo && data.mode !== "caption_only") {
     ctx.addIssue({
       code: "custom",
@@ -123,9 +125,22 @@ export const contentPackSchema = z.object({
       message: "processingEndSec must be greater than processingStartSec",
     });
   }
-});
+}
+
+export const contentPackSchema = contentPackFieldsSchema.superRefine(refineContentPack);
 
 export type ContentPack = z.infer<typeof contentPackSchema>;
+
+/** The Content Pack as clip selection freezes it into its input. Selection never reads a clip count,
+ * so the frozen input neither requires nor hashes one. */
+export const selectionContentPackSchema = contentPackFieldsSchema.omit({ clipCountTarget: true }).superRefine(refineContentPack);
+
+export type SelectionContentPack = z.infer<typeof selectionContentPackSchema>;
+
+/** Projects stored settings onto the fields selection freezes; anything else is dropped. */
+export function parseSelectionContentPack(row: unknown): SelectionContentPack {
+  return selectionContentPackSchema.parse(row);
+}
 
 /** Validates stored settings and projects exactly the canonical Content Pack
  * fields. Database identity, draft state, and timestamps stay with storage. */

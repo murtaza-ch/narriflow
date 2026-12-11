@@ -1,11 +1,11 @@
 import { Prisma, type ClipSelectionWindow, type PrismaClient } from "@prisma/client";
-import { parseStoredContentPack, type ClipSelectionInput, type ClipSelectionParent, type ContentPack } from "@narriflow/validators";
+import { parseSelectionContentPack, type ClipSelectionInput, type ClipSelectionParent, type SelectionContentPack } from "@narriflow/validators";
 import type { ExecutionRestorePage, ExecutionRestorePreparedPhase } from "./execution-restore";
 import { assertExecutionRestorePage } from "./execution-restore-pages";
 import { lockExecutionRecoveryParents } from "./execution-recovery-locks";
 import { readWorkflowRunInputHash } from "./workflow-dispatch";
 import { buildClipSelectionPlan } from "./clip-selection-plan";
-import { CLIP_SELECTION_CAPACITY_WAIT, CLIP_SELECTION_TRANSCRIPT_LINEAGE, clipSelectionLineageCurrent, clipSelectionMembership, type ClipSelectionObjectReference } from "./clip-selection-window";
+import { CLIP_SELECTION_CAPACITY_WAIT, CLIP_SELECTION_TRANSCRIPT_LINEAGE, clipSelectionLineageCurrent, clipSelectionMembership, editorProposerIndex, type ClipSelectionObjectReference } from "./clip-selection-window";
 import { decodeClipSelectionInput, decodeClipSelectionResult, decodeClipSelectionEditorResult, encodeClipSelectionInput, encodeClipSelectionResult, encodeClipSelectionEditorResult, clipEditorContractMatches, clipSelectionEditorInputHash, clipSelectionWindowInputHash, clipSelectionBytesHash } from "./clip-selection-input";
 import { SYSTEM_PROMPT, CLIP_DETECTION_JSON_SCHEMA } from "./clip-selection-policy";
 import { writeClipSelectionObject, type ClipSelectionStorage } from "./clip-selection-preparation";
@@ -35,14 +35,14 @@ async function snapshot(tx:Tx,page:ExecutionRestorePage,lock=false){
   if(run.generation<2 || !["queued","waiting"].includes(run.status) || run.attemptId || run.leaseOwner || run.leaseExpiresAt || project.purgeStartedAt || (project.expiresAt && project.expiresAt<=page.cutoff) || !transcript || transcript.status!=="completed" || !run.contentPack || run.contentPack.draft)throw invalid();
   // Held to the end of the transaction, so the rows hashed here are the rows `apply` cancels, and no cleanup lock is taken before them.
   if(lock)await tx.$queryRaw`SELECT id FROM "ClipSelectionWindow" WHERE "workflowRunId"=${run.id}::uuid AND "workflowGeneration"=${run.generation-1} AND "deploymentEpoch"<=${page.snapshotEpoch} ORDER BY id FOR UPDATE`;
-  const old=await tx.clipSelectionWindow.findMany({where:{workflowRunId:run.id,workflowGeneration:run.generation-1,deploymentEpoch:{lte:page.snapshotEpoch}},orderBy:{windowIndex:"asc"},take:8});
+  const old=await tx.clipSelectionWindow.findMany({where:{workflowRunId:run.id,workflowGeneration:run.generation-1,deploymentEpoch:{lte:page.snapshotEpoch}},orderBy:{windowIndex:"asc"},take:13});
   const first=membershipOf(old).proposers[0]!;
   if(transcript.sourceRevision!==project.sourceRevision || !clipSelectionLineageCurrent(old,transcript))throw invalid();
   const base=await tx.executionDispatch.findFirst({where:{kind:"operation_driver",subjectKind:"workflow_run",subjectId:run.id,deploymentEpoch:first.deploymentEpoch,generation:first.workflowGeneration,wakeKind:null,deadlineKind:null},orderBy:{createdAt:"asc"},select:{inputHash:true}});
   if(!base)throw invalid();
   return {target,next:candidates.length>1?target:null,old,oldParent:{id:run.id,projectId:run.projectId,generation:first.workflowGeneration,deploymentEpoch:first.deploymentEpoch,inputHash:base.inputHash},
     parent:{id:run.id,projectId:run.projectId,generation:run.generation,deploymentEpoch:run.deploymentEpoch,inputHash:await readWorkflowRunInputHash(tx,run,project.sourceRevision)},
-    pack:parseStoredContentPack(run.contentPack),transcriptHash:first.transcriptContentHash};
+    pack:parseSelectionContentPack(run.contentPack),transcriptHash:first.transcriptContentHash};
 }
 interface Adoption { target:{id:string;at:Date};next:{id:string;at:Date}|null;parentGeneration:number;oldHash:string;keys:string[];rows:Prisma.ClipSelectionWindowCreateManyInput[] }
 function transition(prepared:Adoption):Awaited<ReturnType<ExecutionRestorePreparedPhase>>{
@@ -58,8 +58,8 @@ function transition(prepared:Adoption):Awaited<ReturnType<ExecutionRestorePrepar
   }};
 }
 export interface SelectionRestoreState {
-  /** The prior generation's whole membership in `windowIndex` order: proposers, then the editor if one exists. */
-  old:ClipSelectionWindow[];oldParent:ClipSelectionParent;parent:ClipSelectionParent;pack:ContentPack;transcriptHash:string;
+  /** The prior generation's whole membership in `windowIndex` order: proposers, then any editors. */
+  old:ClipSelectionWindow[];oldParent:ClipSelectionParent;parent:ClipSelectionParent;pack:SelectionContentPack;transcriptHash:string;
 }
 const resultOf=(row:ClipSelectionWindow):ClipSelectionObjectReference=>{
   if(!row.resultStorageKey || !row.resultEtag || !row.resultHash || row.resultByteLength===null)throw invalid();
@@ -68,9 +68,10 @@ const resultOf=(row:ClipSelectionWindow):ClipSelectionObjectReference=>{
 /** Everything between the first snapshot and the storage writes, with no database: validate the prior
  * generation against its stored objects and rebind them to the new one. No provider is reachable. */
 export async function planSelectionRestore({state,page,storage}:{state:SelectionRestoreState;page:Pick<ExecutionRestorePage,"deploymentEpoch">;storage:Pick<ClipSelectionStorage,"read">}){
-  const {proposers,editor}=membershipOf(state.old);
-  // The editor's new binding is built from the rewritten proposer results, so they come first.
-  if(state.old.some((row,index)=>row.windowIndex!==index))throw invalid();
+  const {proposers,editors}=membershipOf(state.old);
+  // An editor's new binding is built from its rewritten proposer result, so proposers come first.
+  const ordered=[...proposers,...editors];
+  if(state.old.some((row,index)=>row!==ordered[index]))throw invalid();
   const first=proposers[0]!,prior=object(first),input=await decodeClipSelectionInput(await storage.read(prior),prior,state.oldParent);
   if(input.systemPrompt!==SYSTEM_PROMPT || input.responseSchemaHash!==await clipSelectionBytesHash(new TextEncoder().encode(JSON.stringify(CLIP_DETECTION_JSON_SCHEMA))) || !await clipEditorContractMatches(input.editorPass) ||
     (await encodeClipSelectionInput({...input,planning:{...input.planning,contentPack:state.pack}})).sha256!==first.selectionHash || input.transcript.contentHash!==state.transcriptHash)throw invalid();
@@ -96,18 +97,19 @@ export async function planSelectionRestore({state,page,storage}:{state:Selection
     }
     items.push(planned(row,inputHash,bytes));
   }
-  if(editor){
-    // An editor exists only over completed proposers, so each has a result before and after the rewrite.
-    const {requestVersion}=input.editorPass,priorHashes=proposers.map(row=>resultOf(row).sha256),proposerResultHashes=items.map(item=>item.bytes!.sha256);
-    if(editor.inputHash!==await clipSelectionEditorInputHash({selectionHash:first.selectionHash,proposerResultHashes:priorHashes,requestVersion}))throw invalid();
+  const {requestVersion}=input.editorPass;
+  for(const editor of editors){
+    // Editors exist only over completed proposers, so each reads a result before and after the rewrite.
+    const index=editorProposerIndex(editor),priorHash=resultOf(proposers[index]!).sha256,proposerResultHash=items[index]!.bytes!.sha256,{windowIndex}=editor;
+    if(editor.inputHash!==await clipSelectionEditorInputHash({selectionHash:first.selectionHash,windowIndex,proposerResultHash:priorHash,requestVersion}))throw invalid();
     let bytes:Awaited<ReturnType<typeof encodeClipSelectionEditorResult>>|null=null;
     if(editor.status==="completed"){
       const reference=resultOf(editor);
-      const result=await decodeClipSelectionEditorResult(await storage.read(reference),reference,{parentId:editor.workflowRunId,parentGeneration:editor.workflowGeneration,selectionHash:editor.selectionHash,proposerResultHashes:priorHashes,requestVersion});
+      const result=await decodeClipSelectionEditorResult(await storage.read(reference),reference,{parentId:editor.workflowRunId,parentGeneration:editor.workflowGeneration,selectionHash:editor.selectionHash,windowIndex,proposerResultHash:priorHash,requestVersion});
       if(result.tokensUsed!==editor.tokensUsed || result.providerRequestId!==editor.providerRequestId)throw invalid();
-      bytes=await encodeClipSelectionEditorResult({...result,parentId:state.parent.id,parentGeneration:state.parent.generation,selectionHash:encoded.sha256,proposerResultHashes});
+      bytes=await encodeClipSelectionEditorResult({...result,parentId:state.parent.id,parentGeneration:state.parent.generation,selectionHash:encoded.sha256,proposerResultHash});
     }
-    items.push(planned(editor,await clipSelectionEditorInputHash({selectionHash:encoded.sha256,proposerResultHashes,requestVersion}),bytes));
+    items.push(planned(editor,await clipSelectionEditorInputHash({selectionHash:encoded.sha256,windowIndex,proposerResultHash,requestVersion}),bytes));
   }
   /** `written` holds each item's stored result in item order, null where the item has none. */
   const rows=(adoptedInput:ClipSelectionObjectReference,written:ReadonlyArray<ClipSelectionObjectReference|null>)=>items.map((item,index):Prisma.ClipSelectionWindowCreateManyInput=>{
@@ -123,7 +125,7 @@ export async function planSelectionRestore({state,page,storage}:{state:Selection
   });
   return {input:encoded,inputKey,items,rows};
 }
-/** One parent / at most six proposers and one editor. Only JSON objects are rewritten; a
+/** One parent / at most six proposers and six editors. Only JSON objects are rewritten; a
  * successful paid result is never permission for another provider request. */
 export function createSelectionRestorePreparation(options:{database:PrismaClient;storage:ClipSelectionStorage}):ExecutionRestorePreparedPhase{
   return async(_reference,page)=>{

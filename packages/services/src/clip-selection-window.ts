@@ -36,40 +36,49 @@ export type ClipSelectionRole = "proposer" | "editor";
 /** Time and paid-attempt limits by role. `settlementReserveMs` is the time kept after the provider
  * call to store the result; it is a target, and the lease fences hold when it is missed. */
 export const CLIP_SELECTION_ROLE_BUDGET = {
-  proposer: { leaseMs: 120_000, providerMs: 90_000, settlementReserveMs: 0, minRemainingAtStartMs: 1, minProviderMs: 1, maxAttempts: 3 },
+  proposer: { leaseMs: 180_000, providerMs: 150_000, settlementReserveMs: 0, minRemainingAtStartMs: 1, minProviderMs: 1, maxAttempts: 3 },
   editor: { leaseMs: 380_000, providerMs: 240_000, settlementReserveMs: 120_000, minRemainingAtStartMs: 190_000, minProviderMs: 60_000, maxAttempts: 1 },
 } as const satisfies Record<ClipSelectionRole, unknown>;
 
-/** Proposers hold slots `0 … windowCount − 1`; the editor holds the slot after them. */
+/** Proposers hold slots `0 … windowCount − 1`; the editor over proposer window `i` holds slot `windowCount + i`. */
 export function isEditorSlot(row: Pick<ClipSelectionWindow, "windowIndex" | "windowCount">): boolean {
-  return row.windowIndex === row.windowCount;
+  return row.windowIndex >= row.windowCount;
+}
+/** The proposer window an editor slot reads. */
+export function editorProposerIndex(row: Pick<ClipSelectionWindow, "windowIndex" | "windowCount">): number {
+  return row.windowIndex - row.windowCount;
 }
 
 type MembershipRow = Pick<ClipSelectionWindow, "windowIndex" | "windowCount" | "status" | "selectionHash" | "inputStorageKey" | "inputEtag" | "inputChecksumSha256" | "inputByteLength">;
 export interface ClipSelectionMembership<Row extends MembershipRow = ClipSelectionWindow> {
   /** In `windowIndex` order. */
   proposers: Row[];
-  editor: Row | null;
+  /** In `windowIndex` order, so in the order of the proposer windows they read. A window whose proposer
+   * returned no usable candidate has no editor, so this can be shorter than `proposers`. */
+  editors: Row[];
 }
 
-/** One parent generation's window rows, read in any order. */
+/** One parent generation's window rows, read in any order. Editors are created together once every
+ * proposer has completed, so an editor beside an unfinished proposer is a defect. */
 export function clipSelectionMembership<Row extends MembershipRow>(rows: readonly Row[]): ClipSelectionMembership<Row> {
   const first = rows[0];
-  const proposers = rows.filter(row => !isEditorSlot(row)).sort((left, right) => left.windowIndex - right.windowIndex);
-  const editors = rows.filter(isEditorSlot);
-  if (!first || first.windowCount < 1 || first.windowCount > 6 || proposers.length !== first.windowCount || proposers.some((row, index) => row.windowIndex !== index) || editors.length > 1 ||
-    (editors.length === 1 && proposers.some(row => row.status !== "completed")) ||
+  const bySlot = (left: Row, right: Row) => left.windowIndex - right.windowIndex;
+  const proposers = rows.filter(row => !isEditorSlot(row)).sort(bySlot);
+  const editors = rows.filter(isEditorSlot).sort(bySlot);
+  if (!first || first.windowCount < 1 || first.windowCount > 6 || proposers.length !== first.windowCount || proposers.some((row, index) => row.windowIndex !== index) ||
+    editors.some((row, index) => row.windowIndex >= 2 * row.windowCount || row.windowIndex === editors[index - 1]?.windowIndex) ||
+    (editors.length > 0 && proposers.some(row => row.status !== "completed")) ||
     rows.some(row => row.windowCount !== first.windowCount || row.selectionHash !== first.selectionHash || row.inputStorageKey !== first.inputStorageKey ||
       row.inputEtag !== first.inputEtag || row.inputChecksumSha256 !== first.inputChecksumSha256 || row.inputByteLength !== first.inputByteLength)) throw new Error("Selection membership is incomplete");
-  return { proposers, editor: editors[0] ?? null };
+  return { proposers, editors };
 }
 
 export type ClipSelectionPhase = "failed" | "proposing" | "needs_editor" | "editing" | "edited";
-export function clipSelectionPhase({ proposers, editor }: ClipSelectionMembership<MembershipRow>): ClipSelectionPhase {
-  if ([...proposers, ...(editor ? [editor] : [])].some(row => row.status === "failed" || row.status === "cancelled")) return "failed";
+export function clipSelectionPhase({ proposers, editors }: ClipSelectionMembership<MembershipRow>): ClipSelectionPhase {
+  if ([...proposers, ...editors].some(row => row.status === "failed" || row.status === "cancelled")) return "failed";
   if (proposers.some(row => row.status !== "completed")) return "proposing";
-  if (!editor) return "needs_editor";
-  return editor.status === "completed" ? "edited" : "editing";
+  if (!editors.length) return "needs_editor";
+  return editors.every(row => row.status === "completed") ? "edited" : "editing";
 }
 
 export type ClipSelectionStartBudget = { kind: "start" } | { kind: "insufficient_time"; now: Date; leaseExpiresAt: Date; operationDeadlineAt: Date };

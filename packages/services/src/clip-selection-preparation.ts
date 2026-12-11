@@ -1,5 +1,5 @@
 import type { ClipSelectionWindow, Prisma, PrismaClient } from "@prisma/client";
-import { captionEmojiPicksSchema, fillerTaggingOutcomeSchema, listFillerClassifier, parseStoredContentPack, sourceProbeSchema, transcriptUtteranceSchema, type CaptionEmojiPick, type ClipSelectionInput,
+import { captionEmojiPicksSchema, fillerTaggingOutcomeSchema, listFillerClassifier, parseSelectionContentPack, sourceProbeSchema, transcriptUtteranceSchema, type CaptionEmojiPick, type ClipSelectionInput,
   type ClipSelectionParent, type FillerTaggingOutcome, type TranscriptUtterance } from "@narriflow/validators";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { appendExecutionDispatch } from "./execution-dispatch";
@@ -9,7 +9,7 @@ import { clipEditorContract, clipSelectionBytesHash, clipSelectionEditorInputHas
 import { CLIP_EDITOR_REQUEST_VERSION } from "./clip-editor-pass";
 import { buildClipSelectionPlan } from "./clip-selection-plan";
 import { CLIP_DETECTION_JSON_SCHEMA, SYSTEM_PROMPT } from "./clip-selection-policy";
-import { CLIP_SELECTION_ROLE_BUDGET, clipSelectionLineageCurrent, clipSelectionMembership, clipSelectionPhase, isEditorSlot, lockClipSelectionParent, lockClipSelectionWindow, registerClipSelectionWindow,
+import { CLIP_SELECTION_ROLE_BUDGET, clipSelectionLineageCurrent, clipSelectionMembership, clipSelectionPhase, editorProposerIndex, isEditorSlot, lockClipSelectionParent, lockClipSelectionWindow, registerClipSelectionWindow,
   type ClipSelectionMembership, type ClipSelectionObjectReference, type ClipSelectionRole } from "./clip-selection-window";
 import { WorkflowFailure } from "./workflow-attempt-contract";
 import { clipSelectionProposerProofMatches, type ClipSelectionFinalizationProof, type ClipSelectionProposerReceipt, type ClipSelectionResultReceipt } from "./clip-selection-finalization";
@@ -29,10 +29,12 @@ export type ClipSelectionFinalizationRead =
   | { kind: "superseded" | "terminal" | "not_prepared" | "failed" }
   | { kind: "proposing" | "editing"; dueWindows: ExecutionDispatchReference[] }
   | { kind: "needs_editor"; parent: ClipSelectionParent; proof: ClipSelectionFinalizationProof }
-  | { kind: "edited"; parent: ClipSelectionParent; proof: ClipSelectionFinalizationProof & Required<Pick<ClipSelectionFinalizationProof, "editor">> };
+  | { kind: "edited"; parent: ClipSelectionParent; proof: ClipSelectionFinalizationProof & Required<Pick<ClipSelectionFinalizationProof, "editors">> };
 export type ClipSelectionEditorWindow = { kind: "created"; dispatchIds: string[] }
-  | { kind: "exists"; status: string; dispatchIds: string[] }
+  | { kind: "exists"; statuses: string[]; dispatchIds: string[] }
   | { kind: "superseded" | "terminal"; dispatchIds: string[] };
+/** One editor row to create: slot `windowCount + i` over proposer window `i`. */
+export interface ClipSelectionEditorRowRequest { windowIndex: number; inputHash: string; estimatedTokens: number }
 
 const inputReferenceOf = (row: ClipSelectionWindow): ClipSelectionObjectReference =>
   ({ storageKey: row.inputStorageKey, etag: row.inputEtag, sha256: row.inputChecksumSha256, byteLength: Number(row.inputByteLength) });
@@ -42,10 +44,10 @@ const resultReceiptOf = (row: ClipSelectionWindow): ClipSelectionResultReceipt =
   tokensUsed: row.tokensUsed!, providerRequestId: row.providerRequestId });
 const proposerReceiptOf = (row: ClipSelectionWindow): ClipSelectionProposerReceipt => ({ ...resultReceiptOf(row), windowIndex: row.windowIndex });
 
-/** The stable driver and operation-deadline dispatch of every row that still has work, editor included. */
-export async function registerSelectionChildren(tx: Tx, { proposers, editor }: ClipSelectionMembership) {
+/** The stable driver and operation-deadline dispatch of every row that still has work, editors included. */
+export async function registerSelectionChildren(tx: Tx, { proposers, editors }: ClipSelectionMembership) {
   const windows: ExecutionDispatchReference[] = [], dispatchIds: string[] = [];
-  for (const row of [...proposers, ...(editor ? [editor] : [])]) if (row.status === "queued" || row.status === "running") {
+  for (const row of [...proposers, ...editors]) if (row.status === "queued" || row.status === "running") {
     const reference = await registerClipSelectionWindow(tx, row); windows.push(reference); dispatchIds.push(reference.dispatchId);
     const deadline = await appendExecutionDispatch(tx, { ...reference, subject: reference.subject, dueAt: row.operationDeadlineAt,
       wakeKind: "selection_deadline", deadlineKind: "operation", observedDeadlineAt: row.operationDeadlineAt });
@@ -156,7 +158,7 @@ export function createClipSelectionPreparation(config: { database: PrismaClient;
     aiFillers: FillerTaggingOutcome | null, emojiPicks: CaptionEmojiPick[] | null): Promise<ClipSelectionInput> {
     if (!state.run.contentPack || state.run.contentPack.draft) throw new WorkflowFailure("workflow_content_pack_invalid", "permanent", "Selection requires its committed Content Pack");
     // The parent lock reads only lineage. The capsule is the one place that needs the words.
-    const pack = parseStoredContentPack(state.run.contentPack), transcript = await tx.transcript.findUniqueOrThrow({ where: { id: state.transcript.id }, include: { sourceAudio: true } });
+    const pack = parseSelectionContentPack(state.run.contentPack), transcript = await tx.transcript.findUniqueOrThrow({ where: { id: state.transcript.id }, include: { sourceAudio: true } });
     const probe = sourceProbeSchema.safeParse(state.project.sourceProbe);
     // Caption-only output is the whole source and gets no default scenes.
     const defaultScenes = pack.mode === "caption_only" ? null : await resolveDefaultSceneBlocks(tx, state.project);
@@ -255,11 +257,12 @@ export function createClipSelectionPreparation(config: { database: PrismaClient;
           deploymentEpoch: row.deploymentEpoch, generation: row.workflowGeneration, wakeKind: null, deadlineKind: null }, orderBy: { createdAt: "asc" } });
         const parent: ClipSelectionParent = { id: row.workflowRunId, projectId: row.projectId, generation: row.workflowGeneration, deploymentEpoch: row.deploymentEpoch, inputHash: parentRegistration.inputHash };
         const role: ClipSelectionRole = isEditorSlot(row) ? "editor" : "proposer";
-        // Completed rows cannot change, so the editor's ordered inputs need no lock of their own.
-        const proposers = role === "editor" ? clipSelectionMembership(await tx.clipSelectionWindow.findMany({ where: { workflowRunId: row.workflowRunId,
-          workflowGeneration: row.workflowGeneration, deploymentEpoch: row.deploymentEpoch }, orderBy: { windowIndex: "asc" } })).proposers.map(proposerReceiptOf) : [];
+        // Completed rows cannot change, so an editor's input needs no lock of its own. An editor reads only its own window's proposer.
+        const proposer = role === "editor" ? clipSelectionMembership(await tx.clipSelectionWindow.findMany({ where: { workflowRunId: row.workflowRunId,
+          workflowGeneration: row.workflowGeneration, deploymentEpoch: row.deploymentEpoch }, orderBy: { windowIndex: "asc" } })).proposers[editorProposerIndex(row)] : undefined;
+        if (role === "editor" && proposer?.status !== "completed") throw new Error("Selection membership is incomplete");
         return { parent, status: row.status, role, selectionHash: row.selectionHash, windowIndex: row.windowIndex, startSec: row.startSec, endSec: row.endSec,
-          input: inputReferenceOf(row), proposers };
+          input: inputReferenceOf(row), proposer: proposer ? proposerReceiptOf(proposer) : null };
       });
     },
     async readFinalization(reference: ExecutionDispatchReference): Promise<ClipSelectionFinalizationRead> {
@@ -281,14 +284,14 @@ export function createClipSelectionPreparation(config: { database: PrismaClient;
         const first = membership.proposers[0]!;
         const parent: ClipSelectionParent = { id: state.run.id, projectId: state.project.id, generation: state.run.generation, deploymentEpoch: state.run.deploymentEpoch, inputHash: reference.inputHash };
         const proof: ClipSelectionFinalizationProof = { selectionHash: first.selectionHash, input: inputReferenceOf(first), windows: membership.proposers.map(proposerReceiptOf) };
-        const { editor } = membership;
-        return editor ? { kind: "edited", parent, proof: { ...proof, editor: { ...resultReceiptOf(editor), inputHash: editor.inputHash } } }
+        const { editors } = membership;
+        return editors.length ? { kind: "edited", parent, proof: { ...proof, editors: editors.map(row => ({ ...resultReceiptOf(row), windowIndex: row.windowIndex, inputHash: row.inputHash })) } }
           : { kind: "needs_editor", parent, proof };
       });
     },
-    /** Creates the one editor row of a parent generation, or reports the one there is. Parent lock,
+    /** Creates every editor row of a parent generation together, or reports the set there is. Parent lock,
      * then the generation's window rows by id, then dispatch registration. No provider or R2 I/O. */
-    async ensureEditorWindow(reference: ExecutionDispatchReference, request: { proof: ClipSelectionFinalizationProof; inputHash: string; estimatedTokens: number; startSec: number; endSec: number }): Promise<ClipSelectionEditorWindow> {
+    async ensureEditorWindows(reference: ExecutionDispatchReference, request: { proof: ClipSelectionFinalizationProof; editors: ClipSelectionEditorRowRequest[] }): Promise<ClipSelectionEditorWindow> {
       return transaction(async (tx): Promise<ClipSelectionEditorWindow> => {
         const state = await lockClipSelectionParent(tx, reference);
         if (!state) return { kind: "superseded", dispatchIds: [] };
@@ -299,19 +302,31 @@ export function createClipSelectionPreparation(config: { database: PrismaClient;
         const rows = await tx.clipSelectionWindow.findMany({ where: { workflowRunId: run.id, workflowGeneration: run.generation, deploymentEpoch: run.deploymentEpoch }, orderBy: { windowIndex: "asc" } });
         const membership = clipSelectionMembership(rows);
         if (!clipSelectionLineageCurrent(rows, state.transcript)) return { kind: "superseded", dispatchIds: [] };
-        if (membership.editor) return { kind: "exists", status: membership.editor.status, dispatchIds: (await registerSelectionChildren(tx, membership)).dispatchIds };
+        if (membership.editors.length) return { kind: "exists", statuses: membership.editors.map(row => row.status), dispatchIds: (await registerSelectionChildren(tx, membership)).dispatchIds };
         if (!clipSelectionProposerProofMatches(membership.proposers, request.proof)) throw new Error("selection_finalization_proof_conflict");
         const first = membership.proposers[0]!;
-        const inputHash = await clipSelectionEditorInputHash({ selectionHash: first.selectionHash, proposerResultHashes: membership.proposers.map(row => row.resultHash!), requestVersion: CLIP_EDITOR_REQUEST_VERSION });
-        if (inputHash !== request.inputHash) throw new Error("selection_editor_input_conflict");
-        const editor = await tx.clipSelectionWindow.create({ data: { projectId: first.projectId, workflowRunId: first.workflowRunId, workflowGeneration: first.workflowGeneration,
-          deploymentEpoch: first.deploymentEpoch, transcriptId: first.transcriptId, transcriptGeneration: first.transcriptGeneration, transcriptAttemptId: first.transcriptAttemptId,
-          transcriptContentHash: first.transcriptContentHash, sourceRevision: first.sourceRevision, sourceAudioId: first.sourceAudioId, sourceAudioBindingHash: first.sourceAudioBindingHash,
-          selectionHash: first.selectionHash, windowCount: first.windowCount, windowIndex: first.windowCount, startSec: request.startSec, endSec: request.endSec, inputHash,
-          inputStorageKey: first.inputStorageKey, inputEtag: first.inputEtag, inputChecksumSha256: first.inputChecksumSha256, inputByteLength: first.inputByteLength,
-          estimatedTokens: request.estimatedTokens, maxAttempts: CLIP_SELECTION_ROLE_BUDGET.editor.maxAttempts, operationDeadlineAt: new Date(now.getTime() + 600_000),
-          createdAt: now, providerQueuedAt: now } });
-        return { kind: "created", dispatchIds: (await registerSelectionChildren(tx, { proposers: membership.proposers, editor })).dispatchIds };
+        // One slot per proposer window with candidates, ascending; a window without any gets no row.
+        if (!request.editors.length || request.editors.some((editor, index) => !Number.isInteger(editor.windowIndex) || editor.windowIndex < first.windowCount ||
+          editor.windowIndex >= 2 * first.windowCount || editor.windowIndex <= (request.editors[index - 1]?.windowIndex ?? -1))) throw new Error("selection_editor_slot_invalid");
+        // Every row is checked before the first insert; the transaction makes the set all-or-nothing as well.
+        const planned = await Promise.all(request.editors.map(async editor => {
+          const proposer = membership.proposers[editorProposerIndex({ windowIndex: editor.windowIndex, windowCount: first.windowCount })]!;
+          const inputHash = await clipSelectionEditorInputHash({ selectionHash: first.selectionHash, windowIndex: editor.windowIndex, proposerResultHash: proposer.resultHash!,
+            requestVersion: CLIP_EDITOR_REQUEST_VERSION });
+          if (inputHash !== editor.inputHash) throw new Error("selection_editor_input_conflict");
+          return { editor, proposer, inputHash };
+        }));
+        const created: ClipSelectionWindow[] = [];
+        for (const { editor, proposer, inputHash } of planned) {
+          created.push(await tx.clipSelectionWindow.create({ data: { projectId: first.projectId, workflowRunId: first.workflowRunId, workflowGeneration: first.workflowGeneration,
+            deploymentEpoch: first.deploymentEpoch, transcriptId: first.transcriptId, transcriptGeneration: first.transcriptGeneration, transcriptAttemptId: first.transcriptAttemptId,
+            transcriptContentHash: first.transcriptContentHash, sourceRevision: first.sourceRevision, sourceAudioId: first.sourceAudioId, sourceAudioBindingHash: first.sourceAudioBindingHash,
+            selectionHash: first.selectionHash, windowCount: first.windowCount, windowIndex: editor.windowIndex, startSec: proposer.startSec, endSec: proposer.endSec, inputHash,
+            inputStorageKey: first.inputStorageKey, inputEtag: first.inputEtag, inputChecksumSha256: first.inputChecksumSha256, inputByteLength: first.inputByteLength,
+            estimatedTokens: editor.estimatedTokens, maxAttempts: CLIP_SELECTION_ROLE_BUDGET.editor.maxAttempts, operationDeadlineAt: new Date(now.getTime() + 600_000),
+            createdAt: now, providerQueuedAt: now } }));
+        }
+        return { kind: "created", dispatchIds: (await registerSelectionChildren(tx, { proposers: membership.proposers, editors: created })).dispatchIds };
       });
     },
   };

@@ -2432,7 +2432,7 @@ export class WorkflowRunLifecycle {
       if (prepared && selectionProofPredatesRows(membership, prepared.proof)) return { kind: "phase_advanced", dispatchIds: [] };
       if (phase !== "failed" && (prepared ? await assertSelectionProof(membership, prepared) === "phase_advanced" : phase === "needs_editor" || phase === "edited")) return { kind: "phase_advanced", dispatchIds: [] };
       catchUp();
-      const rows = membership.editor ? [...proposers, membership.editor] : proposers;
+      const rows = [...proposers, ...membership.editors];
       const failed = rows.find(window => window.status === "failed" || window.status === "cancelled");
       if (phase === "proposing" || phase === "editing") {
         const progress = phase === "editing" ? 75 : 20 + Math.round(proposers.filter(window => window.status === "completed").length / proposers.length * 50);
@@ -2480,7 +2480,11 @@ export class WorkflowRunLifecycle {
     const dropped = droppedLibraryMedia as { count: number; projectId: string } | null;
     if (dropped) console.warn(JSON.stringify({ level: "info", message: "generation_library_media_dropped", count: dropped.count, projectId: dropped.projectId }));
     const committed = edited as (ClipSelectionEditorCounts & { workflowRunId: string }) | null;
-    if (committed) console.warn(JSON.stringify({ level: "info", message: "clip_selection_edited", ...committed }));
+    if (committed) {
+      const { mergeRejected, ...counts } = committed;
+      console.warn(JSON.stringify({ level: "info", message: "clip_selection_edited", ...counts, mergeSamePayoffLine: mergeRejected.same_payoff_line,
+        mergeNearDuplicate: mergeRejected.near_duplicate, mergeBelowScoreFloor: mergeRejected.below_score_floor, mergeOverSafetyCap: mergeRejected.over_safety_cap }));
+    }
     return result;
   }
 

@@ -65,18 +65,24 @@ function selectionRow(windowIndex: number, over: Partial<ClipSelectionWindow> = 
     providerRequestId: `request-${windowIndex}`, inputHash: "0".repeat(64), ...over } as ClipSelectionWindow;
 }
 const receipt = (index: number) => ({ id: `window-${index}`, generation: 1, result: resultObject(index), tokensUsed: 100 + index, providerRequestId: `request-${index}` });
-const editorInputHash = await clipSelectionEditorInputHash({ selectionHash: SELECTION, proposerResultHashes: [resultObject(0).sha256, resultObject(1).sha256], requestVersion: CLIP_EDITOR_REQUEST_VERSION });
+/** The editor in slot `windowIndex` reads proposer `windowIndex - 2`'s result. */
+const editorInputHash = (windowIndex: number) =>
+  clipSelectionEditorInputHash({ selectionHash: SELECTION, windowIndex, proposerResultHash: resultObject(windowIndex - 2).sha256, requestVersion: CLIP_EDITOR_REQUEST_VERSION });
 const proposerRows = [selectionRow(0), selectionRow(1)];
-const editorRow = selectionRow(2, { inputHash: editorInputHash });
+const editorRow = selectionRow(2, { inputHash: await editorInputHash(2) });
+const secondEditorRow = selectionRow(3, { inputHash: await editorInputHash(3) });
+const editorReceipt = async (windowIndex: number) => ({ ...receipt(windowIndex), windowIndex, inputHash: await editorInputHash(windowIndex) });
 const proposerProof: ClipSelectionFinalizationProof = { selectionHash: SELECTION, input: inputObject, windows: [0, 1].map(index => ({ ...receipt(index), windowIndex: index })) };
-const editorProof: ClipSelectionFinalizationProof = { ...proposerProof, editor: { ...receipt(2), inputHash: editorInputHash } };
+const editorProof: ClipSelectionFinalizationProof = { ...proposerProof, editors: [await editorReceipt(2)] };
+const editorsProof: ClipSelectionFinalizationProof = { ...proposerProof, editors: [await editorReceipt(2), await editorReceipt(3)] };
 const seedRows = (brandProfileSnapshot: unknown, mode: "clips" | "caption_only" = "clips") => {
   const seed = prepareDetectedClipSeed({ brandSnapshot: null, brandProfileSnapshot, sourceDurationSeconds: 60 } as never, buildGenerationContentPack({}), { quietRanges: null, languageCode: "en" });
   return buildDetectedClipRows({ projectId: "project", workflowRunId: "run", seed, utterances: [], llmMeta: { provider: "openai", model: mode, totalTokensUsed: 1 }, clips: [{
     startSec: 10, endSec: 30, title: "t", hookText: "h", payoffText: null, reasoning: "r", category: "story", platformFit: ["tiktok"], hookStrengthScore: 50, emotionalIntensityScore: 50,
     storyCompletenessScore: 50, pacingScore: 50, durationOptimalityScore: 50, viralityScore: 50, tiktokScore: 50, youtubeScore: 50, instagramScore: 50, transcriptSlice: [] }] });
 };
-const counts = { requested: 3, delivered: 1, candidates: 4, rejected: 0, outcome: "ok" as never, editorInputTokens: 10, editorOutputTokens: 5 };
+const counts = { editors: 1, candidates: 4, delivered: 1, rejected: 0, noValidCuts: 0, merged: 1,
+  mergeRejected: { same_payoff_line: 0, near_duplicate: 0, below_score_floor: 0, over_safety_cap: 0 }, editorInputTokens: 10, editorOutputTokens: 5 };
 const captionPack = { ...buildGenerationContentPack({}), mode: "caption_only" as const };
 const edited = (clips = seedRows(null)): PreparedClipSelectionFinalization["outcome"] => ({ kind: "edited", contentPack: buildGenerationContentPack({}), clips, counts });
 const prove = (rows: ClipSelectionWindow[], proof: ClipSelectionFinalizationProof, outcome: PreparedClipSelectionFinalization["outcome"]) =>
@@ -84,8 +90,11 @@ const prove = (rows: ClipSelectionWindow[], proof: ClipSelectionFinalizationProo
 const conflict = "selection_finalization_proof_conflict";
 
 describe("the selection finalization proof", () => {
-  test("proves an edited outcome over the editor receipt, with and without clips", async () => {
+  test("proves an edited outcome over the editor receipts, with and without clips", async () => {
     expect(await prove([...proposerRows, editorRow], editorProof, edited())).toBe("proved");
+    expect(await prove([...proposerRows, editorRow, secondEditorRow], editorsProof, edited())).toBe("proved");
+    // Proposer 0 had no usable candidate: only slot 3 exists.
+    expect(await prove([...proposerRows, secondEditorRow], { ...proposerProof, editors: [await editorReceipt(3)] }, edited())).toBe("proved");
     expect(await prove([...proposerRows, editorRow], editorProof, edited([]))).toBe("proved");
     expect(await prove(proposerRows, proposerProof, { kind: "empty_pool" })).toBe("proved");
     expect(await prove(proposerRows, proposerProof, { kind: "caption_only", contentPack: captionPack, clips: seedRows(null, "caption_only") })).toBe("proved");
@@ -106,11 +115,15 @@ describe("the selection finalization proof", () => {
   });
 
   test("refuses an editor receipt, slot or input hash that differs from the locked row", async () => {
-    await expect(prove([...proposerRows, editorRow], { ...editorProof, editor: { ...editorProof.editor!, tokensUsed: 1 } }, edited())).rejects.toThrow(conflict);
-    await expect(prove([...proposerRows, editorRow], { ...editorProof, editor: { ...editorProof.editor!, inputHash: "9".repeat(64) } }, edited())).rejects.toThrow(conflict);
+    const [first] = editorProof.editors!;
+    for (const change of [{ tokensUsed: 1 }, { inputHash: "9".repeat(64) }, { windowIndex: 3 }])
+      await expect(prove([...proposerRows, editorRow], { ...editorProof, editors: [{ ...first!, ...change }] }, edited())).rejects.toThrow(conflict);
     // The row and the proof agree with each other, but not with the locked proposer results.
     const stale = selectionRow(2, { inputHash: "9".repeat(64) });
-    await expect(prove([...proposerRows, stale], { ...editorProof, editor: { ...editorProof.editor!, inputHash: "9".repeat(64) } }, edited())).rejects.toThrow(conflict);
+    await expect(prove([...proposerRows, stale], { ...editorProof, editors: [{ ...first!, inputHash: "9".repeat(64) }] }, edited())).rejects.toThrow(conflict);
+    // A proof that misses a row, or names one twice.
+    await expect(prove([...proposerRows, editorRow, secondEditorRow], editorProof, edited())).rejects.toThrow(conflict);
+    await expect(prove([...proposerRows, editorRow, secondEditorRow], { ...editorsProof, editors: [first!, first!] }, edited())).rejects.toThrow(conflict);
   });
 
   test("clips need their own kind of evidence", async () => {

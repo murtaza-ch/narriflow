@@ -4,7 +4,7 @@ import { BRAND_DEFAULT_CAPTION_PRESET_ID, DEFAULT_CAPTION_EMOJI_DENSITY, DEFAULT
   brandTitleOrDefault, captionPresetSchema, titleTextLayer,
   captionWordKey, captionedVideoFramingEdits, clipEmphasisWords, clipSourceEdgeSec, decodeQuietRanges, detectClipCleanupRanges, encodedQuietRangesSchema, getCaptionPresetById,
   isBrandDefaultCaptionPresetId, replaceCaptionEmojis, selectCaptionEmojiPicks, studioEditsSchema, studioLayoutSchema, studioMusicBlockSchema,
-  type BrollCue, type CaptionEmojiPick, type CaptionPreset, type ClipCategory, type ClipPlatformTarget, type ContentPack, type EncodedQuietRanges,
+  type BrollCue, type CaptionEmojiPick, type CaptionPreset, type ClipCategory, type ClipPlatformTarget, type EncodedQuietRanges, type SelectionContentPack,
   type BrandTitle, type FillerTaggingOutcome, type SourceRange, type StudioEdits, type StudioLayout, type TranscriptUtterance } from "@narriflow/validators";
 import { canonicalizeDocument, encodeClipEditorDocumentForStorage } from "./clip-editor-document-persistence";
 import { clipEmojiWords } from "./clip-emoji-suggestion";
@@ -126,7 +126,7 @@ function runCaptionStyle(brandSnapshot: unknown, captionPresetId: string | null 
 }
 
 export function prepareDetectedClipSeed(project: { brandSnapshot: unknown; brandProfileSnapshot: unknown; sourceDurationSeconds: number | null; sourceProbe?: unknown } | null,
-  contentPack: ContentPack | null, source: { quietRanges: unknown; languageCode: string | null; aiFillers?: FillerTaggingOutcome | null; emojiPicks?: CaptionEmojiPick[] | null;
+  contentPack: SelectionContentPack | null, source: { quietRanges: unknown; languageCode: string | null; aiFillers?: FillerTaggingOutcome | null; emojiPicks?: CaptionEmojiPick[] | null;
     defaultScenes?: DefaultSceneBlocks | null }): DetectedClipSeed {
     const resolvedCaptionPreset = runDefaultCaptionPreset(project?.brandSnapshot, contentPack);
     // A caption-only generation's clip is its whole source (see

@@ -163,14 +163,15 @@ const windowRow = {
   inputStorageKey: "in", inputEtag: "e", inputChecksumSha256: "s", inputByteLength: 1n, resultStorageKey: "out", resultEtag: "e2", resultHash: "h2", resultByteLength: 2n,
   tokensUsed: 1, providerRequestId: "p",
 };
-const editorInputHash = await clipSelectionEditorInputHash({ selectionHash: "sel", proposerResultHashes: ["h2"], requestVersion: CLIP_EDITOR_REQUEST_VERSION });
+const editorInputHash = await clipSelectionEditorInputHash({ selectionHash: "sel", windowIndex: 1, proposerResultHash: "h2", requestVersion: CLIP_EDITOR_REQUEST_VERSION });
 const editorRow = { ...windowRow, id: "w-2", windowIndex: 1, inputHash: editorInputHash };
 const receipt = (id: string) => ({ id, generation: 1, tokensUsed: 1, providerRequestId: "p", result: { storageKey: "out", etag: "e2", sha256: "h2", byteLength: 2 } });
 const proof = {
   selectionHash: "sel", input: { storageKey: "in", etag: "e", sha256: "s", byteLength: 1 },
-  windows: [{ ...receipt("w-1"), windowIndex: 0 }], editor: { ...receipt("w-2"), inputHash: editorInputHash },
+  windows: [{ ...receipt("w-1"), windowIndex: 0 }], editors: [{ ...receipt("w-2"), windowIndex: 1, inputHash: editorInputHash }],
 };
-const counts = { requested: 2, delivered: 2, candidates: 4, rejected: 1, outcome: "ok", editorInputTokens: 10, editorOutputTokens: 5 };
+const counts = { editors: 1, candidates: 4, delivered: 2, rejected: 1, noValidCuts: 0, merged: 2,
+  mergeRejected: { same_payoff_line: 0, near_duplicate: 1, below_score_floor: 2, over_safety_cap: 0 }, editorInputTokens: 10, editorOutputTokens: 5 };
 function finalizeFixture(options: { history?: boolean; failFirstAttempts?: number } = {}) {
   const base = fakeTx({ live: {} });
   const tx = Object.assign(base.tx, {
@@ -227,7 +228,9 @@ describe("generation log is written after commit", () => {
     expect(await fixture.finalize()).toMatchObject({ kind: "completed" });
     expect(fixture.attempts()).toBe(2);
     expect(dropLines()).toEqual([{ level: "info", message: "generation_library_media_dropped", count: 2, projectId: PROJECT }]);
-    expect(editedLines()).toEqual([{ level: "info", message: "clip_selection_edited", workflowRunId: RUN, ...counts }]);
+    const { mergeRejected: _, ...flat } = counts;
+    expect(editedLines()).toEqual([{ level: "info", message: "clip_selection_edited", workflowRunId: RUN, ...flat,
+      mergeSamePayoffLine: 0, mergeNearDuplicate: 1, mergeBelowScoreFloor: 2, mergeOverSafetyCap: 0 }]);
   });
 
   test("a clean commit with every file live logs nothing", async () => {
@@ -260,7 +263,7 @@ describe("evidence read before the editor row existed", () => {
         spyOn(clipSelectionWindow, "cancelClipSelectionWindowsWithinTransaction").mockImplementation(async () => { writes.push("cancel windows"); return []; }),
         spyOn(progressOutbox, "queueProjectProgressCatchup").mockImplementation(() => { writes.push("catch-up"); }),
       );
-      const { editor: _, ...proposerProof } = proof;
+      const { editors: _, ...proposerProof } = proof;
       for (const outcome of [{ kind: "empty_pool" }, { kind: "failure", code: "selection_request_too_large" }]) {
         expect(await fixture.lifecycle.finalizeClipSelection(finalizeReference, { proof: proposerProof, outcome } as never)).toEqual({ kind: "phase_advanced", dispatchIds: [] });
       }

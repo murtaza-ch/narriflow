@@ -2,7 +2,8 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import * as executionClock from "./execution-clock";
 import * as executionDispatch from "./execution-dispatch";
 import * as executionObjectCleanup from "./execution-object-cleanup";
-import { CLIP_SELECTION_ROLE_BUDGET, clipSelectionMembership, clipSelectionPhase, clipSelectionWindowResultKey, createClipSelectionLifecycle, isEditorSlot, providerBudget, retriesAfter, startBudget } from "./clip-selection-window";
+import { CLIP_SELECTION_ROLE_BUDGET, clipSelectionMembership, clipSelectionPhase, clipSelectionWindowResultKey, createClipSelectionLifecycle, editorProposerIndex, isEditorSlot, providerBudget, retriesAfter,
+  startBudget } from "./clip-selection-window";
 
 const row = (windowIndex: number, windowCount: number, status = "completed") => ({ windowIndex, windowCount, status, selectionHash: "a".repeat(64),
   inputStorageKey: "input", inputEtag: '"e"', inputChecksumSha256: "b".repeat(64), inputByteLength: 10n });
@@ -10,18 +11,22 @@ const proposers = (count: number, status = "completed") => Array.from({ length: 
 const phase = (rows: ReturnType<typeof row>[]) => clipSelectionPhase(clipSelectionMembership(rows));
 
 describe("membership", () => {
-  test("the editor slot is the one after the proposers", () => {
-    expect(isEditorSlot(row(3, 3))).toBe(true);
+  test("the editor over proposer window i holds slot windowCount + i", () => {
     expect(isEditorSlot(row(2, 3))).toBe(false);
+    for (const slot of [3, 4, 5]) expect(isEditorSlot(row(slot, 3))).toBe(true);
+    expect([3, 4, 5].map(slot => editorProposerIndex(row(slot, 3)))).toEqual([0, 1, 2]);
   });
 
-  test("accepts 1 to 6 proposers, with and without an editor, in any read order", () => {
+  test("accepts 1 to 6 proposers with no editors, or with up to one editor per window, in any read order", () => {
     for (let count = 1; count <= 6; count++) {
-      const windows = proposers(count), editor = row(count, count, "queued");
-      expect(clipSelectionMembership(windows)).toEqual({ proposers: windows, editor: null });
-      const read = [editor, ...[...windows].reverse()];
-      expect(clipSelectionMembership(read)).toEqual({ proposers: windows, editor });
-      expect(read[0]).toBe(editor);
+      const windows = proposers(count), editors = Array.from({ length: count }, (_, index) => row(count + index, count, "queued"));
+      expect(clipSelectionMembership(windows)).toEqual({ proposers: windows, editors: [] });
+      const read = [...[...editors].reverse(), ...[...windows].reverse()];
+      expect(clipSelectionMembership(read)).toEqual({ proposers: windows, editors });
+      expect(read[0]).toBe(editors.at(-1)!);
+      // A window that returned no candidate has no editor, so slots can be missing.
+      const sparse = editors.filter((_, index) => index % 2 === 0);
+      expect(clipSelectionMembership([...sparse, ...windows])).toEqual({ proposers: windows, editors: sparse });
     }
   });
 
@@ -31,9 +36,12 @@ describe("membership", () => {
       short: proposers(3).slice(0, 2),
       gap: [row(0, 3), row(2, 3), row(4, 3)],
       "duplicate slot": [row(0, 3), row(1, 3), row(1, 3)],
-      "two editors": [...proposers(2), row(2, 2), row(2, 2)],
+      "two editors in one slot": [...proposers(2), row(2, 2), row(2, 2)],
+      "editor past the last slot": [...proposers(2), row(4, 2, "queued")],
+      "seven editors for six windows": [...proposers(6), ...Array.from({ length: 6 }, (_, index) => row(6 + index, 6)), row(12, 6)],
       "editor beside a running proposer": [row(0, 2), row(1, 2, "running"), row(2, 2, "queued")],
-      "editor beside a failed proposer": [row(0, 2), row(1, 2, "failed"), row(2, 2, "queued")],
+      "editor beside a queued proposer it does not read": [row(0, 2), row(1, 2, "queued"), row(2, 2, "queued")],
+      "editor beside a failed proposer": [row(0, 2), row(1, 2, "failed"), row(3, 2, "queued")],
       "editor with no proposers": [row(0, 0, "queued")],
       "seven proposers": proposers(7),
     };
@@ -45,6 +53,7 @@ describe("membership", () => {
     for (const other of others) {
       expect(() => clipSelectionMembership([row(0, 2), { ...row(1, 2), ...other }]), JSON.stringify(Object.keys(other))).toThrow("incomplete");
       expect(() => clipSelectionMembership([...proposers(2), { ...row(2, 2), ...other }]), JSON.stringify(Object.keys(other))).toThrow("incomplete");
+      expect(() => clipSelectionMembership([...proposers(2), row(2, 2), { ...row(3, 2), ...other }]), JSON.stringify(Object.keys(other))).toThrow("incomplete");
     }
   });
 });
@@ -59,10 +68,26 @@ describe("phase", () => {
     expect(phase([...proposers(2), row(2, 2)])).toBe("edited");
   });
 
+  test("is editing while any of 1 to 6 editors is unfinished, and edited when every one completed", () => {
+    for (let count = 1; count <= 6; count++) {
+      const editors = (statuses: string[]) => statuses.map((status, index) => row(count + index, count, status));
+      const done = Array<string>(count).fill("completed");
+      expect(phase([...proposers(count), ...editors(done)])).toBe("edited");
+      for (const status of ["queued", "running"]) for (let index = 0; index < count; index++) {
+        expect(phase([...proposers(count), ...editors(done.map((value, at) => at === index ? status : value))])).toBe("editing");
+      }
+    }
+    // Only windows 0 and 2 had candidates.
+    expect(phase([...proposers(3), row(3, 3), row(5, 3)])).toBe("edited");
+    expect(phase([...proposers(3), row(3, 3), row(5, 3, "running")])).toBe("editing");
+  });
+
   test("a failed or cancelled row wins over every other state", () => {
     for (const status of ["failed", "cancelled"]) {
       for (const other of ["queued", "running", "completed"]) expect(phase([row(0, 2, other), row(1, 2, status)])).toBe("failed");
       expect(phase([...proposers(2), row(2, 2, status)])).toBe("failed");
+      expect(phase([...proposers(2), row(2, 2), row(3, 2, status)])).toBe("failed");
+      expect(phase([...proposers(2), row(2, 2, "running"), row(3, 2, status)])).toBe("failed");
     }
   });
 });
@@ -110,8 +135,10 @@ describe("providerBudget", () => {
     expect(budget(179_999, { deadlineMs: 179_999 })).toEqual({ kind: "too_late", limit: "deadline" });
   });
 
-  test("gives the proposer no reserve and a 90 s cap", () => {
-    expect(budget(120_000, { role: "proposer" })).toEqual({ kind: "send", abortMs: 90_000 });
+  test("gives the proposer no reserve and a 150 s cap inside its 180 s lease", () => {
+    expect(CLIP_SELECTION_ROLE_BUDGET.proposer).toMatchObject({ leaseMs: 180_000, providerMs: 150_000 });
+    expect(budget(180_000, { role: "proposer" })).toEqual({ kind: "send", abortMs: 150_000 });
+    expect(budget(120_000, { role: "proposer" })).toEqual({ kind: "send", abortMs: 120_000 });
     expect(budget(60_000, { role: "proposer", elapsedMs: 20_000 })).toEqual({ kind: "send", abortMs: 40_000 });
     expect(budget(1, { role: "proposer" })).toEqual({ kind: "send", abortMs: 1 });
     expect(budget(20_000, { role: "proposer", elapsedMs: 20_000 })).toEqual({ kind: "too_late", limit: "lease" });

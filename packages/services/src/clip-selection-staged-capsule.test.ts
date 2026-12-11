@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { contentPackSchema, DEFAULT_BRAND_TITLE, DEFAULT_CAPTION_PRESET, studioEditsSchema, type ClipSelectionInput } from "@narriflow/validators";
+import { DEFAULT_BRAND_TITLE, selectionContentPackSchema, DEFAULT_CAPTION_PRESET, studioEditsSchema, type ClipSelectionInput } from "@narriflow/validators";
 import { encodeClipSelectionInput } from "./clip-selection-input";
 import { requireStagedCapsuleCurrent } from "./clip-selection-preparation";
 import { WorkflowFailure } from "./workflow-attempt-contract";
@@ -8,7 +8,7 @@ const capsule = (title: ClipSelectionInput["editor"]["title"]): ClipSelectionInp
   version: 2,
   parent: { id: "00000000-0000-4000-8000-000000000001", projectId: "00000000-0000-4000-8000-000000000002", generation: 1, deploymentEpoch: 1, inputHash: "a".repeat(64) },
   transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
-  planning: { projectTitle: "Lisbon weekend", contentPack: contentPackSchema.parse({ outputTypes: ["short_clip"], clipCountTarget: 3, clipDurationSecTarget: 45, platformPlaybookVersion: "platform-playbook-v1" }),
+  planning: { projectTitle: "Lisbon weekend", contentPack: selectionContentPackSchema.parse({ outputTypes: ["short_clip"], clipDurationSecTarget: 45, platformPlaybookVersion: "platform-playbook-v1" }),
     sourceDurationSec: 300, sourceProbeDurationSec: 300, utterances: [], fullText: "x", speakerCount: 1, sourceLanguageCode: "en", audienceDataLine: null },
   editor: { captionPreset: DEFAULT_CAPTION_PRESET, studioEdits: studioEditsSchema.parse({}), sourceDurationSec: 300, wholeSource: false,
     cleanup: { removeSilences: false, removeFillerWords: false, quietRanges: null, languageCode: "en", aiFillers: null }, emojiPicks: null, title, defaultScenes: { intro: null, outro: null } },

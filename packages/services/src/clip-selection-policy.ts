@@ -8,8 +8,11 @@ export function buildCaptionOnlyTranscriptSlice(
   return normalizeTranscriptSliceForClip(utterances, startSec, endSec);
 }
 
-const MIN_CANDIDATE_MULTIPLIER = 3;
-const MAX_CANDIDATE_COUNT_TARGET = 90;
+/** Every proposer window asks for this many candidates. The editor keeps every one that makes a complete
+ * clip, so there is no clip count to size the pool from. */
+export const CLIP_SELECTION_CANDIDATES_PER_WINDOW = 30;
+/** The proposer's pool line: the one place its text lives. */
+const PROPOSER_POOL_LINE = `Return ${CLIP_SELECTION_CANDIDATES_PER_WINDOW} candidates when this part of the transcript supports them. Cover distinct moments throughout this window, judging each by what the speakers mean in their own language, including code-switching. Two passages that make the same point with the same payoff are one moment, even in different words. Give new moments priority over alternate cuts, and offer an alternate only when it gives the editor a substantially different setup or a fuller arc for the same point. Return fewer when there are no more worthwhile candidates.`;
 
 export interface ClipDurationPolicy {
   minDurationSec: number;
@@ -18,15 +21,11 @@ export interface ClipDurationPolicy {
   maxDurationSec: number;
 }
 
-function clamp(value: number, min: number, max: number) {
-  return Math.min(max, Math.max(min, value));
-}
-
 export function roundSeconds(value: number) {
   return Math.round(value * 1000) / 1000;
 }
 
-export function resolveDurationPolicy(contentPack: ContentPack): ClipDurationPolicy {
+export function resolveDurationPolicy(contentPack: Pick<ContentPack, keyof ClipDurationPolicy>): ClipDurationPolicy {
   const { minDurationSec, preferredMinDurationSec, preferredMaxDurationSec, maxDurationSec } = contentPack;
   return { minDurationSec, preferredMinDurationSec, preferredMaxDurationSec, maxDurationSec };
 }
@@ -122,7 +121,7 @@ Important constraints:
 // fully static) — and keeping all per-request specifics (title, duration,
 // transcript, ...) after it — lets caching cover this block on every call
 // instead of none of it.
-const CLIP_DETECTION_SELECTION_GUIDANCE = `Identify candidate clip-worthy moments in the transcript below. The system keeps the best subset after scoring.
+const CLIP_DETECTION_SELECTION_GUIDANCE = `Identify candidate clip-worthy moments in the transcript below. A later editor checks whether each candidate can become a complete, distinct clip worth posting.
 
 Selection guidance:
 - Return distinct moments from different story beats or phases of the video.
@@ -143,8 +142,6 @@ const HOOK_GUIDANCE_MANUAL =
 export function buildUserPrompt(
   title: string,
   formattedTranscript: string,
-  candidateCountTarget: number,
-  finalClipCountTarget: number,
   clipDurationSecTarget: number,
   durationPolicy: ClipDurationPolicy,
   platformTargets: ClipPlatformTarget[],
@@ -185,7 +182,7 @@ export function buildUserPrompt(
   return `${CLIP_DETECTION_SELECTION_GUIDANCE}
 ${hookGuidance}${audienceData}
 
-Return ${candidateCountTarget} candidates; the system keeps the best ${finalClipCountTarget}.
+${PROPOSER_POOL_LINE}
 
 Content title: "${title}"
 Source language: ${sourceLanguage}
@@ -243,48 +240,6 @@ export interface FinalDetectedClip {
   transcriptSlice: TranscriptUtterance[];
   brollCues?: BrollCue[];
   emphasisWords?: string[];
-}
-
-export function resolveDefaultClipCountTarget(sourceDurationSec: number) {
-  if (sourceDurationSec >= 45 * 60) {
-    return 10;
-  }
-
-  if (sourceDurationSec >= 15 * 60) {
-    return 6;
-  }
-
-  return 4;
-}
-
-export function resolveClipCountTarget(
-  requestedTarget: number | null | undefined,
-  sourceDurationSec: number,
-) {
-  if (Number.isFinite(requestedTarget)) {
-    return clamp(Math.round(requestedTarget as number), 3, 30);
-  }
-
-  return resolveDefaultClipCountTarget(sourceDurationSec);
-}
-
-export function resolveCandidateCountTarget(
-  finalClipCountTarget: number,
-  sourceDurationSec = 0,
-) {
-  const durationScaledLimit = Math.max(
-    finalClipCountTarget,
-    Math.ceil((sourceDurationSec / 60) * 0.6),
-  );
-
-  return Math.min(
-    MAX_CANDIDATE_COUNT_TARGET,
-    Math.max(
-      finalClipCountTarget + 5,
-      finalClipCountTarget * MIN_CANDIDATE_MULTIPLIER,
-      durationScaledLimit,
-    ),
-  );
 }
 
 export function normalizeLlmClip(clip: {
