@@ -30,7 +30,8 @@ COPY apps/media/runtime-lock.json apps/media/scripts/check-render-environment.ts
 # fail mid-fetch and apt's own retry aborts on it, so each pass keeps completed
 # files and fetches only what is missing. ffmpeg's libraries are pinned with it:
 # left unpinned, apt took the newer security build (7.1.6, 2026-12) and the lock
-# check failed the build.
+# check failed the build. libdbus-1-3 is pinned for the same reason (security
+# build 1.16.6-0+deb13u1, 2026-12).
 RUN set -eux; \
     case "$MEDIA_PROFILE" in render|lean) ;; *) exit 1 ;; esac; \
     media_font_packages=""; \
@@ -52,7 +53,7 @@ RUN set -eux; \
       'Components: main' \
       'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' \
       > /etc/apt/sources.list.d/debian.sources; \
-    media_packages="ffmpeg=7:7.1.5-0+deb13u1 fontconfig=2.15.0-2.3 curl=8.14.1-2+deb13u7 ca-certificates=20250419+deb13u1 python3=3.13.5-1 python3-pip=25.1.1+dfsg-1 libgssapi-krb5-2=$media_kerberos_version libk5crypto3=$media_kerberos_version libkrb5-3=$media_kerberos_version libkrb5support0=$media_kerberos_version $media_ffmpeg_libraries $media_font_packages"; \
+    media_packages="ffmpeg=7:7.1.5-0+deb13u1 fontconfig=2.15.0-2.3 curl=8.14.1-2+deb13u7 ca-certificates=20250419+deb13u1 python3=3.13.5-1 python3-pip=25.1.1+dfsg-1 libgssapi-krb5-2=$media_kerberos_version libk5crypto3=$media_kerberos_version libkrb5-3=$media_kerberos_version libkrb5support0=$media_kerberos_version libdbus-1-3=1.16.2-2 $media_ffmpeg_libraries $media_font_packages"; \
     for pass in 1 2 3 4 5 6 7 8 9 10 11 12; do \
       apt-get -o Acquire::Retries=0 update \
         && apt-get install -y --no-install-recommends --download-only -o Acquire::Retries=0 $media_packages \
