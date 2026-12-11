@@ -230,7 +230,7 @@ describe("what an import sends", () => {
 describe("Save as new recipe", () => {
   const ACCOUNT = "00000000-0000-4000-8000-0000000000d1";
   const QUEUE = recipe("00000000-0000-4000-8000-0000000000e6", {
-    contentPack: { ...SQUARE.contentPack, maxDurationSec: 75 },
+    contentPack: { ...SQUARE.contentPack, preferredMaxDurationSec: 60, maxDurationSec: 75 },
     finishing: finishingSettingsSchema.parse({ topClips: 3, delivery: "propose_to_queue", queueAccountIds: [ACCOUNT] }),
   });
   const opened = () => initialRecipeForm(context({ recipes: [QUEUE], defaultRecipeId: QUEUE.id }));

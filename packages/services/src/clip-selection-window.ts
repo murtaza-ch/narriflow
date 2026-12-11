@@ -28,7 +28,9 @@ export type ClipSelectionWindowAdmission =
   | { kind: "wait"; dueAt: Date; dispatchIds: string[] }
   | { kind: "completed" | "failed" | "cancelled" | "superseded"; dispatchIds: string[] };
 export type ClipSelectionWindowSettlement = { kind: "completed" | "retried" | "failed" | "cancelled" | "superseded"; dispatchIds: string[] };
-export type ClipSelectionWindowStart = { kind: "started" | "already_started"; now: Date; leaseExpiresAt: Date; operationDeadlineAt: Date } | { kind: "superseded" };
+export type ClipSelectionWindowStart = { kind: "started" | "already_started"; now: Date; leaseExpiresAt: Date; operationDeadlineAt: Date }
+  /** Nothing was written, so the attempt is not charged. */
+  | Extract<ClipSelectionStartBudget, { kind: "insufficient_time" }> | { kind: "superseded" };
 
 export type ClipSelectionRole = "proposer" | "editor";
 /** Time and paid-attempt limits by role. `settlementReserveMs` is the time kept after the provider
@@ -89,6 +91,19 @@ export function providerBudget(input: { startedNow: Date; leaseExpiresAt: Date; 
   return { kind: "too_late", limit: deadlineAt <= leaseAt ? "deadline" : "lease" };
 }
 
+/** Whether a settled attempt goes back to the queue. `retryAt` is the due time already capped at the
+ * deadline; the row's own `maxAttempts` is the whole one-attempt rule of the editor. */
+export function retriesAfter({ status, attemptCount, maxAttempts, retryAt, operationDeadlineAt }:
+  Pick<ClipSelectionWindow, "status" | "attemptCount" | "maxAttempts" | "retryAt" | "operationDeadlineAt">): boolean {
+  return status === "running" && retryAt !== null && retryAt < operationDeadlineAt && attemptCount < maxAttempts;
+}
+
+/** A charged editor is never sent again, so what ended its one call stays its failure code even past
+ * the operation deadline. A late admission's lease ends at that deadline, so both pass together. */
+function editorCallSpent(row: ClipSelectionWindow, now: Date): boolean {
+  return isEditorSlot(row) && row.attemptCount >= row.maxAttempts && (row.status === "queued" || row.leaseExpiresAt! <= now);
+}
+
 async function sha256(value: string): Promise<string> {
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
@@ -99,6 +114,17 @@ export function clipSelectionTranscriptHash(transcript: Pick<Transcript, "text" 
   return sha256(JSON.stringify({ text: transcript.text, utterances: transcript.utterancesJson, speakerCount: transcript.speakerCount,
     languageCode: transcript.languageCode, generation: transcript.selectionGeneration, attemptId: transcript.workflowAttemptId,
     sourceAudioId: transcript.sourceAudioId, sourceRevision: transcript.sourceRevision }));
+}
+
+type LineageRow = Pick<ClipSelectionWindow, "transcriptId" | "transcriptGeneration" | "transcriptAttemptId" | "transcriptContentHash" | "sourceRevision" | "sourceAudioId" | "sourceAudioBindingHash">;
+/** Whether a parent generation's rows were all frozen from the transcript the parent holds now. */
+export async function clipSelectionLineageCurrent(rows: readonly LineageRow[],
+  transcript: Parameters<typeof clipSelectionTranscriptHash>[0] & { id: string; sourceAudio: { bindingHash: string } | null }): Promise<boolean> {
+  const first = rows[0];
+  if (!first || rows.some(row => row.transcriptId !== transcript.id || row.transcriptGeneration !== transcript.selectionGeneration || row.transcriptAttemptId !== transcript.workflowAttemptId ||
+    row.sourceRevision !== transcript.sourceRevision || row.sourceAudioId !== transcript.sourceAudioId || row.sourceAudioBindingHash !== (transcript.sourceAudio?.bindingHash ?? null) ||
+    row.transcriptContentHash !== first.transcriptContentHash)) return false;
+  return first.transcriptContentHash === await clipSelectionTranscriptHash(transcript);
 }
 
 function sameReference(left: ExecutionDispatchReference, right: ExecutionDispatchReference): boolean {
@@ -281,7 +307,7 @@ export function createClipSelectionLifecycle(config: { database: PrismaClient; m
         data: { status: "failed", failureCode: input.failureCode, revokedAt: now, finishedAt: now } });
     }
     const retryAt = input.dueAt ? new Date(Math.min(Math.max(now.getTime(), input.dueAt.getTime()), row.operationDeadlineAt.getTime())) : null;
-    const retry = row.status === "running" && retryAt !== null && retryAt < row.operationDeadlineAt && row.attemptCount < row.maxAttempts;
+    const retry = retriesAfter({ ...row, retryAt });
     const next = await tx.clipSelectionWindow.update({ where: { id: row.id }, data: retry
       ? { status: "queued", generation: { increment: 1 }, attemptToken: null, executorOwner: null, leaseExpiresAt: null, retryAt, errorCode: input.failureCode }
       : { status: "failed", leaseExpiresAt: null, errorCode: input.failureCode, completedAt: now } });
@@ -299,7 +325,7 @@ export function createClipSelectionLifecycle(config: { database: PrismaClient; m
         if (!state.current) return { kind: "superseded", dispatchIds: await retireSupersededWindow(tx, state) };
         const { row, now } = state;
         if (["completed", "failed", "cancelled"].includes(row.status)) return { kind: row.status as "completed" | "failed" | "cancelled", dispatchIds: [await parentWake(tx, row)] };
-        if (row.operationDeadlineAt <= now) return { ...await finish(tx, row, now, { failureCode: "operation_deadline_exceeded" }), kind: "failed" };
+        if (row.operationDeadlineAt <= now && !editorCallSpent(row, now)) return { ...await finish(tx, row, now, { failureCode: "operation_deadline_exceeded" }), kind: "failed" };
         if (row.status === "running") {
           if (row.leaseExpiresAt! <= now) {
             const expired = await finish(tx, row, now, { failureCode: "executor_lease_expired", dueAt: now });
@@ -326,7 +352,8 @@ export function createClipSelectionLifecycle(config: { database: PrismaClient; m
         if (await clipSelectionTranscriptHash(transcript) !== row.transcriptContentHash) return { kind: "superseded", dispatchIds: await retireSupersededWindow(tx, state) };
         const activeNow = await databaseNow(tx);
         if (row.operationDeadlineAt <= activeNow) return { ...await finish(tx, row, activeNow, { failureCode: "operation_deadline_exceeded" }), kind: "failed" };
-        const token = crypto.randomUUID(), leaseExpiresAt = new Date(Math.min(activeNow.getTime() + 120_000, row.operationDeadlineAt.getTime()));
+        const { leaseMs } = CLIP_SELECTION_ROLE_BUDGET[isEditorSlot(row) ? "editor" : "proposer"];
+        const token = crypto.randomUUID(), leaseExpiresAt = new Date(Math.min(activeNow.getTime() + leaseMs, row.operationDeadlineAt.getTime()));
         await tx.executionAttempt.create({ data: { attemptToken: token, dispatchId: reference.dispatchId, deploymentEpoch: row.deploymentEpoch, generation: row.generation,
           inputHash: row.inputHash, functionName: "clip_selection_window", inputStorageKey: row.inputStorageKey, inputEtag: row.inputEtag, inputByteLength: row.inputByteLength,
           inputChecksumSha256: row.inputChecksumSha256, owner: invocation.owner, leaseExpiresAt, operationDeadlineAt: row.operationDeadlineAt, status: "admitted" } });
@@ -337,8 +364,10 @@ export function createClipSelectionLifecycle(config: { database: PrismaClient; m
           sha256: row.inputChecksumSha256, byteLength: Number(row.inputByteLength) }, windowIndex: row.windowIndex, operationDeadlineAt: row.operationDeadlineAt, leaseExpiresAt, dispatchIds };
       });
     },
-    /** Only a fresh started response authorizes one provider POST. */
-    async start(attempt: ClipSelectionWindowAttempt): Promise<ClipSelectionWindowStart> {
+    /** Only a fresh started response authorizes one provider POST. An attempt with less than
+     * `minRemainingMs` left is refused uncharged. The caller settles it afterwards: this holds the
+     * attempt row without the capacity lock, which `finish` takes first. */
+    async start(attempt: ClipSelectionWindowAttempt, { minRemainingMs }: { minRemainingMs: number }): Promise<ClipSelectionWindowStart> {
       return transaction(async tx => {
         const state = await lockClipSelectionWindow(tx, attempt.reference);
         if (!state?.current || state.row.status !== "running" || state.row.attemptToken !== attempt.token || state.row.executorOwner !== attempt.owner ||
@@ -351,6 +380,8 @@ export function createClipSelectionLifecycle(config: { database: PrismaClient; m
         const times = { now: activeNow, leaseExpiresAt: execution.leaseExpiresAt, operationDeadlineAt: execution.operationDeadlineAt };
         if (execution.processStartedAt) return { kind: "already_started", ...times };
         if (state.row.attemptCount >= state.row.maxAttempts) return { kind: "superseded" };
+        const budget = startBudget({ ...times, minRemainingMs });
+        if (budget.kind === "insufficient_time") return budget;
         await tx.executionAttempt.update({ where: { attemptToken: attempt.token }, data: { status: "running", processStartedAt: activeNow } });
         await tx.clipSelectionWindow.update({ where: { id: state.row.id }, data: { attemptCount: { increment: 1 } } });
         return { kind: "started", ...times };
@@ -395,9 +426,10 @@ export function createClipSelectionLifecycle(config: { database: PrismaClient; m
         if (row.status !== "running" || row.attemptToken !== attempt.token || row.executorOwner !== attempt.owner || row.leaseExpiresAt! <= now || row.operationDeadlineAt <= now) return { kind: "superseded", dispatchIds: [] };
         await capacity(tx, row.deploymentEpoch, now);
         await tx.$queryRaw`SELECT "attemptToken" FROM "ExecutionAttempt" WHERE "attemptToken" = ${attempt.token}::uuid FOR UPDATE`;
+        await lockPlannedExecutionObject(tx, { origin: "selection_execution", storageKey: result.storageKey });
+        // The commit fence follows the last lock that can wait: cleanup may hold this row past the lease.
         const commitAt = await databaseNow(tx);
         if (row.leaseExpiresAt! <= commitAt || row.operationDeadlineAt <= commitAt) return { kind: "superseded", dispatchIds: [await leaseWake(tx, row, attempt.reference)] };
-        await lockPlannedExecutionObject(tx, { origin: "selection_execution", storageKey: result.storageKey });
         const closed = await tx.executionAttempt.updateMany({ where: { attemptToken: attempt.token, owner: attempt.owner, status: "running", revokedAt: null, leaseExpiresAt: { gt: commitAt }, operationDeadlineAt: { gt: commitAt } },
           data: { status: "completed", finishedAt: commitAt } });
         if (closed.count !== 1) return { kind: "superseded", dispatchIds: [] };
@@ -422,8 +454,10 @@ export function createClipSelectionLifecycle(config: { database: PrismaClient; m
         if (!state.current) return { kind: "superseded", dispatchIds: await retireSupersededWindow(tx, state) };
         const { row, now } = state;
         if (["completed", "failed", "cancelled"].includes(row.status)) return { kind: row.status as "completed" | "failed" | "cancelled", dispatchIds: [await parentWake(tx, row)] };
-        if (row.operationDeadlineAt <= now) return { ...await finish(tx, row, now, { failureCode: "operation_deadline_exceeded" }), kind: "failed" };
+        const spent = editorCallSpent(row, now);
+        if (row.operationDeadlineAt <= now && !spent) return { ...await finish(tx, row, now, { failureCode: "operation_deadline_exceeded" }), kind: "failed" };
         if (row.status === "running" && row.leaseExpiresAt! <= now) return { kind: "superseded", dispatchIds: (await finish(tx, row, now, { failureCode: "executor_lease_expired", dueAt: now })).dispatchIds };
+        if (spent) return { ...await finish(tx, row, now, { failureCode: "selection_attempts_exhausted" }), kind: "failed" };
         return { kind: "wait", dueAt: row.leaseExpiresAt ?? row.operationDeadlineAt, dispatchIds: [] };
       });
     },

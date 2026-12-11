@@ -1,11 +1,28 @@
 import type { PrismaClient } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { buildGenerationContentPack } from "@narriflow/validators";
+import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { WorkflowRunLifecycle } from "./workflow-run-lifecycle";
 import { createClipSelectionPreparation, type ClipSelectionStorage } from "./clip-selection-preparation";
 import { createClipSelectionLifecycle } from "./clip-selection-window";
 import { createClipSelectionControl } from "./clip-selection-control";
 import { clipSelectionBytesHash } from "./clip-selection-input";
+
+/** The editor's answer for a fixture: every candidate kept on the sentences its request names. */
+export function selectionEditorTestAnswer(userPrompt: string): string {
+  const candidates = [...userPrompt.matchAll(/^C(\d+) \| #(\d+)-#(\d+) \|/gm)].map(([, id, start, end]) => ({ id: Number(id), start: Number(start), end: Number(end) }));
+  return JSON.stringify({ candidates: candidates.map(({ id }) => ({ candidate_id: id, point: "Fixture", flaw: "none", duplicate_of: 0, score: 70 })),
+    clips: candidates.map(({ id, start, end }, index) => ({ rank: index + 1, candidate_id: id, start_sentence: start, end_sentence: end, payoff_sentence: end, hook_line: "Hook", why: "Fixture",
+      title: `Story ${id}`, hook_score: 70, completeness_score: 70, moment_score: 70, overall_score: 70 })) });
+}
+
+/** After the proposer windows: creates the editor window and runs it, so the next parent command finalizes. */
+export async function runSelectionTestEditor(control: ReturnType<typeof createClipSelectionControl>, preparation: ReturnType<typeof createClipSelectionPreparation>, reference: ExecutionDispatchReference) {
+  await control.runParent(reference);
+  const prepared = await preparation.prepare(reference);
+  if (prepared.kind !== "prepared") throw Error("Selection fixture has no editor window");
+  for (const window of prepared.windows) { const result = await control.runWindow(window); if (result.kind !== "complete" || result.outcome !== "completed") throw Error("Selection fixture editor result was not committed"); }
+}
 
 /** Controlled R2/provider boundaries, with actual persisted window ownership,
  * charged starts, immutable result objects, and the real global finalizer. */
@@ -27,13 +44,16 @@ export async function prepareSelectionTestExecution(database: PrismaClient, runI
       async write(key, bytes) { objects.set(key, bytes.slice()); return { etag: '"sealed"', byteLength: bytes.byteLength, sha256: await clipSelectionBytesHash(bytes) }; },
       async read(object) { const bytes = objects.get(object.storageKey); if (!bytes || object.etag !== '"sealed"') throw Error("Changed private selection object"); return bytes.slice(); },
     };
-    const preparation = createClipSelectionPreparation({ database, storage, provider: { model: "gpt-6-luna", reasoningEffort: "medium", maxOutputTokens: 32000 } });
+    const preparation = createClipSelectionPreparation({ database, storage, provider: { model: "gpt-6-luna", reasoningEffort: "medium", maxOutputTokens: 32000 }, editorProvider: { model: "gpt-6.1-terra", reasoningEffort: "low" } });
     const prepared = await preparation.prepare(reference);
     if (prepared.kind !== "prepared") throw Error("Expected selection preparation");
     const control = createClipSelectionControl({ preparation, storage, lifecycle: createClipSelectionLifecycle({ database, maxInFlightRequests: 1, maxEstimatedTokens: 240000 }), finalization: workflow,
       deliver: async ids => { if (await database.executionDispatch.count({ where: { id: { in: [...ids] } } }) !== ids.length) throw Error("Selection fixture wake was not committed"); },
-      provider: { async generate() { return { kind: "completed", tokensUsed: 123, inputTokens: 100, outputTokens: 23, providerRequestId: "workflow-selection-fixture", rateLimitHeaders: {}, content: JSON.stringify({ clips }) }; } },
+      provider: { async generate(request) { return { kind: "completed", tokensUsed: 123, inputTokens: 100, outputTokens: 23, providerRequestId: "workflow-selection-fixture", rateLimitHeaders: {},
+        content: request.schemaName === "clip_editor" ? selectionEditorTestAnswer(request.userPrompt) : JSON.stringify({ clips }) }; } },
     });
     for (const window of prepared.windows) { const result = await control.runWindow(window); if (result.kind !== "complete" || result.outcome !== "completed") throw Error("Selection fixture result was not committed"); }
+    // An empty pool never has an editor: the caller's parent command settles it.
+    if (clips.length) await runSelectionTestEditor(control, preparation, reference);
     return { control, reference };
 }

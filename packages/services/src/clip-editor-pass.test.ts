@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import {
   clampClipTitle,
   clipSelectionEditorResultSchema,
+  clipViewSchema,
   contentPackSchema,
   DEFAULT_CAPTION_PRESET,
   EDITOR_DOCUMENT_VERSION,
@@ -27,6 +28,7 @@ import {
 } from "./clip-editor-pass";
 import { buildClipSelectionPlan, type ParallelClipSelectionPlan } from "./clip-selection-plan";
 import type { RawDetectedClip } from "./clip-selection-policy";
+import { clipView } from "./integration-commands";
 
 /** The judged Auto bounds. */
 const pack: ContentPack = {
@@ -565,6 +567,27 @@ describe("mapping", () => {
     expect(clips[1]!.transcriptSlice).toEqual(normalizeTranscriptSliceForClip(plan.sourceUtterances, 9.85, 39.25));
     expect(clips[1]!.payoffText).toBe(clips[1]!.transcriptSlice.at(-1)!.text);
     expect(clips[1]!.hookText).toBe(clips[1]!.transcriptSlice[0]!.text);
+  });
+
+  test("gives a clip view that parses, with the editor's scores beside the computed ones", () => {
+    const plan = planOf();
+    const request = requestFor(plan, enriched);
+    const result = validated(plan, request, [pick(1, 2, 4, 6, { overall_score: 83 })]);
+    const [clip] = editedClipsToDetectedClips(audited(plan, request, result), request, plan);
+    const id = "00000000-0000-4000-8000-0000000000c1";
+    const facts = {
+      ...clip!, id, projectId: id, editorRevision: 0, status: "detected" as const, durationSec: clip!.endSec - clip!.startSec,
+      hasPreview: false, transcriptExcerpt: undefined,
+    };
+    const view = clipViewSchema.parse(clipView(facts as unknown as Parameters<typeof clipView>[0], "https://app.narriflow.example"));
+    expect(view.scores).toEqual({
+      virality: 83,
+      hookStrength: clip!.hookStrengthScore,
+      emotionalIntensity: clip!.emotionalIntensityScore,
+      storyCompleteness: clip!.storyCompletenessScore,
+      pacing: clip!.pacingScore,
+      durationOptimality: clip!.durationOptimalityScore,
+    });
   });
 
   test("tests cue edges on unrounded source time", () => {

@@ -1,6 +1,14 @@
 import { bindServiceTestEnvironment } from "./runtime-test-support";
 import { describe, expect, test } from "bun:test";
+import type { ClipSelectionWindow } from "@prisma/client";
+import { buildGenerationContentPack } from "@narriflow/validators";
 import { ClipEditorDocumentPersistenceError } from "./clip-editor-document-persistence";
+import { buildDetectedClipRows, prepareDetectedClipSeed } from "./clip-detection-persistence";
+import { CLIP_EDITOR_REQUEST_VERSION } from "./clip-editor-pass";
+import { assertSelectionProof, selectionWritableClips, type ClipSelectionFinalizationProof, type PreparedClipSelectionFinalization } from "./clip-selection-finalization";
+import { clipSelectionEditorInputHash } from "./clip-selection-input";
+import { clipSelectionMembership } from "./clip-selection-window";
+import { detectedClipLibraryPlan } from "./library-document-writers";
 import {
   WorkflowFailure,
   workflowFailureFromUnknown,
@@ -42,4 +50,83 @@ describe("Workflow Failure disposition", () => {
       ).disposition,
     ).toBe("retryable");
   }));
+});
+
+/* ------------------------------ selection finalization ------------------------------ */
+
+const SELECTION = "5".repeat(64);
+const inputObject = { storageKey: "input", etag: '"i"', sha256: SELECTION, byteLength: 10 };
+const resultObject = (index: number) => ({ storageKey: `result-${index}`, etag: `"r${index}"`, sha256: String(index + 1).repeat(64), byteLength: 20 + index });
+function selectionRow(windowIndex: number, over: Partial<ClipSelectionWindow> = {}) {
+  const result = resultObject(windowIndex);
+  return { id: `window-${windowIndex}`, windowIndex, windowCount: 2, status: "completed", generation: 1, selectionHash: SELECTION,
+    inputStorageKey: inputObject.storageKey, inputEtag: inputObject.etag, inputChecksumSha256: inputObject.sha256, inputByteLength: BigInt(inputObject.byteLength),
+    resultStorageKey: result.storageKey, resultEtag: result.etag, resultHash: result.sha256, resultByteLength: BigInt(result.byteLength), tokensUsed: 100 + windowIndex,
+    providerRequestId: `request-${windowIndex}`, inputHash: "0".repeat(64), ...over } as ClipSelectionWindow;
+}
+const receipt = (index: number) => ({ id: `window-${index}`, generation: 1, result: resultObject(index), tokensUsed: 100 + index, providerRequestId: `request-${index}` });
+const editorInputHash = await clipSelectionEditorInputHash({ selectionHash: SELECTION, proposerResultHashes: [resultObject(0).sha256, resultObject(1).sha256], requestVersion: CLIP_EDITOR_REQUEST_VERSION });
+const proposerRows = [selectionRow(0), selectionRow(1)];
+const editorRow = selectionRow(2, { inputHash: editorInputHash });
+const proposerProof: ClipSelectionFinalizationProof = { selectionHash: SELECTION, input: inputObject, windows: [0, 1].map(index => ({ ...receipt(index), windowIndex: index })) };
+const editorProof: ClipSelectionFinalizationProof = { ...proposerProof, editor: { ...receipt(2), inputHash: editorInputHash } };
+const seedRows = (brandProfileSnapshot: unknown, mode: "clips" | "caption_only" = "clips") => {
+  const seed = prepareDetectedClipSeed({ brandSnapshot: null, brandProfileSnapshot, sourceDurationSeconds: 60 } as never, buildGenerationContentPack({}), { quietRanges: null, languageCode: "en" });
+  return buildDetectedClipRows({ projectId: "project", workflowRunId: "run", seed, utterances: [], llmMeta: { provider: "openai", model: mode, totalTokensUsed: 1 }, clips: [{
+    startSec: 10, endSec: 30, title: "t", hookText: "h", payoffText: null, reasoning: "r", category: "story", platformFit: ["tiktok"], hookStrengthScore: 50, emotionalIntensityScore: 50,
+    storyCompletenessScore: 50, pacingScore: 50, durationOptimalityScore: 50, viralityScore: 50, tiktokScore: 50, youtubeScore: 50, instagramScore: 50, transcriptSlice: [] }] });
+};
+const counts = { requested: 3, delivered: 1, candidates: 4, rejected: 0, outcome: "ok" as never, editorInputTokens: 10, editorOutputTokens: 5 };
+const captionPack = { ...buildGenerationContentPack({}), mode: "caption_only" as const };
+const edited = (clips = seedRows(null)): PreparedClipSelectionFinalization["outcome"] => ({ kind: "edited", contentPack: buildGenerationContentPack({}), clips, counts });
+const prove = (rows: ClipSelectionWindow[], proof: ClipSelectionFinalizationProof, outcome: PreparedClipSelectionFinalization["outcome"]) =>
+  assertSelectionProof(clipSelectionMembership(rows), { proof, outcome });
+const conflict = "selection_finalization_proof_conflict";
+
+describe("the selection finalization proof", () => {
+  test("proves an edited outcome over the editor receipt, with and without clips", async () => {
+    expect(await prove([...proposerRows, editorRow], editorProof, edited())).toBe("proved");
+    expect(await prove([...proposerRows, editorRow], editorProof, edited([]))).toBe("proved");
+    expect(await prove(proposerRows, proposerProof, { kind: "empty_pool" })).toBe("proved");
+    expect(await prove(proposerRows, proposerProof, { kind: "caption_only", contentPack: captionPack, clips: seedRows(null, "caption_only") })).toBe("proved");
+    expect(await prove([...proposerRows, editorRow], editorProof, { kind: "failure", code: "selection_result_invalid" })).toBe("proved");
+  });
+
+  test("evidence from the other phase asks for another pass instead of failing", async () => {
+    expect(await prove([...proposerRows, editorRow], proposerProof, { kind: "empty_pool" })).toBe("phase_advanced");
+    expect(await prove(proposerRows, editorProof, edited())).toBe("phase_advanced");
+  });
+
+  test("refuses reordered or changed proposer results and a changed input object", async () => {
+    const [first, second] = proposerProof.windows;
+    const reordered = { ...editorProof, windows: [{ ...first!, result: second!.result }, { ...second!, result: first!.result }] };
+    await expect(prove([...proposerRows, editorRow], reordered, edited())).rejects.toThrow(conflict);
+    await expect(prove(proposerRows, { ...proposerProof, windows: [first!] }, { kind: "empty_pool" })).rejects.toThrow(conflict);
+    await expect(prove(proposerRows, { ...proposerProof, input: { ...inputObject, etag: '"other"' } }, { kind: "empty_pool" })).rejects.toThrow(conflict);
+  });
+
+  test("refuses an editor receipt, slot or input hash that differs from the locked row", async () => {
+    await expect(prove([...proposerRows, editorRow], { ...editorProof, editor: { ...editorProof.editor!, tokensUsed: 1 } }, edited())).rejects.toThrow(conflict);
+    await expect(prove([...proposerRows, editorRow], { ...editorProof, editor: { ...editorProof.editor!, inputHash: "9".repeat(64) } }, edited())).rejects.toThrow(conflict);
+    // The row and the proof agree with each other, but not with the locked proposer results.
+    const stale = selectionRow(2, { inputHash: "9".repeat(64) });
+    await expect(prove([...proposerRows, stale], { ...editorProof, editor: { ...editorProof.editor!, inputHash: "9".repeat(64) } }, edited())).rejects.toThrow(conflict);
+  });
+
+  test("clips need their own kind of evidence", async () => {
+    await expect(prove(proposerRows, proposerProof, { kind: "caption_only", contentPack: buildGenerationContentPack({}), clips: seedRows(null) })).rejects.toThrow(conflict);
+    await expect(prove([...proposerRows, editorRow], editorProof, { kind: "caption_only", contentPack: captionPack, clips: seedRows(null) })).rejects.toThrow(conflict);
+    await expect(prove([...proposerRows, editorRow], editorProof, { kind: "empty_pool" })).rejects.toThrow(conflict);
+    await expect(prove(proposerRows, proposerProof, edited())).rejects.toThrow(conflict);
+  });
+
+  test("only caption-only and a non-empty edited outcome have clips to write, and those keep their library plan", () => {
+    const captioned = seedRows(null, "caption_only");
+    expect(selectionWritableClips({ kind: "caption_only", contentPack: captionPack, clips: captioned })).toBe(captioned);
+    const music = seedRows({ version: 1, profileId: "4d119c8d-acde-4d95-82a4-0e61210e61db", profileRevision: 3, name: "Kit", identity: {}, voice: {}, approvalRule: "none", style: null,
+      audio: { music: [{ assetId: "b1000000-0000-4000-8000-000000000001", title: "Kit track", durationSec: 120 }], sfx: [] } });
+    expect(selectionWritableClips(edited(music))).toBe(music);
+    expect(detectedClipLibraryPlan(selectionWritableClips(edited(music))!)).not.toBeNull();
+    for (const outcome of [edited([]), { kind: "empty_pool" }, { kind: "failure", code: "no_clips_detected" }] as const) expect(selectionWritableClips(outcome)).toBeNull();
+  });
 });

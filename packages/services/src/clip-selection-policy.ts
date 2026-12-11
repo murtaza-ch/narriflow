@@ -1,5 +1,4 @@
-import { computeDurationOptimality, computePacingScore, computePlatformScore, computeViralityScore } from "./clip-scoring";
-import { CLIP_EMPHASIS_WORD_MAX_LENGTH, CLIP_EMPHASIS_WORDS_LIMIT, getEffectiveClipTiming, normalizeTranscriptSliceForClip, type BrollCue, type ClipCategory, type ClipPlatformTarget, type ContentPack, type TranscriptUtterance } from "@narriflow/validators";
+import { CLIP_EMPHASIS_WORD_MAX_LENGTH, CLIP_EMPHASIS_WORDS_LIMIT, normalizeTranscriptSliceForClip, type BrollCue, type ClipCategory, type ClipPlatformTarget, type ContentPack, type TranscriptUtterance } from "@narriflow/validators";
 
 export function buildCaptionOnlyTranscriptSlice(
   utterances: TranscriptUtterance[],
@@ -8,23 +7,6 @@ export function buildCaptionOnlyTranscriptSlice(
 ): TranscriptUtterance[] {
   return normalizeTranscriptSliceForClip(utterances, startSec, endSec);
 }
-
-export const CLIP_DURATION_POLICY = {
-  minDurationSec: 15,
-  preferredMinDurationSec: 30,
-  preferredMaxDurationSec: 60,
-  maxDurationSec: 90,
-} as const;
-
-// Absolute floor a clip's duration can never fall below, regardless of what a
-// content pack's duration policy requests — production has emitted 1.43s and
-// 2.79s clips (from a 24-minute source) when the effective policy allowed it.
-// Matches the content-pack schema's own minDurationSec floor
-// (packages/validators/src/content-pack.ts, z.number().min(5)), so this only
-// changes behavior for a policy that somehow gets below that floor (a bug
-// elsewhere, stale data, or a future schema relaxation) rather than
-// second-guessing the schema's normal 5-120s range.
-const ABSOLUTE_MIN_CLIP_DURATION_SEC = 5;
 
 const MIN_CANDIDATE_MULTIPLIER = 3;
 const MAX_CANDIDATE_COUNT_TARGET = 90;
@@ -44,19 +26,9 @@ export function roundSeconds(value: number) {
   return Math.round(value * 1000) / 1000;
 }
 
-export function resolveDurationPolicy(contentPack: ContentPack | null): ClipDurationPolicy {
-  return {
-    minDurationSec:
-      contentPack?.minDurationSec ?? CLIP_DURATION_POLICY.minDurationSec,
-    preferredMinDurationSec:
-      contentPack?.preferredMinDurationSec ??
-      CLIP_DURATION_POLICY.preferredMinDurationSec,
-    preferredMaxDurationSec:
-      contentPack?.preferredMaxDurationSec ??
-      CLIP_DURATION_POLICY.preferredMaxDurationSec,
-    maxDurationSec:
-      contentPack?.maxDurationSec ?? CLIP_DURATION_POLICY.maxDurationSec,
-  };
+export function resolveDurationPolicy(contentPack: ContentPack): ClipDurationPolicy {
+  const { minDurationSec, preferredMinDurationSec, preferredMaxDurationSec, maxDurationSec } = contentPack;
+  return { minDurationSec, preferredMinDurationSec, preferredMaxDurationSec, maxDurationSec };
 }
 
 function formatSeconds(seconds: number): string {
@@ -230,47 +202,8 @@ ${formattedTranscript}
 Respond with a JSON object: { "clips": [...] }`;
 }
 
-// Rough token estimation: ~4 chars per token
-const MAX_TOKENS_PER_CHUNK = 80000;
-const CHARS_PER_TOKEN = 4;
-const MAX_CHARS_PER_CHUNK = MAX_TOKENS_PER_CHUNK * CHARS_PER_TOKEN;
 export const CLIP_SELECTION_WINDOW_SECONDS = 30 * 60;
 export const CLIP_SELECTION_OVERLAP_SECONDS = 120;
-
-export function chunkUtterances(
-  utterances: TranscriptUtterance[],
-): TranscriptUtterance[][] {
-  const formatted = formatTranscriptForLlm(utterances);
-
-  if (formatted.length <= MAX_CHARS_PER_CHUNK || utterances.length === 0) {
-    return [utterances];
-  }
-
-  // Split into ~30 minute chunks with 2 minute overlap. Iterate in ABSOLUTE
-  // time over the utterance range so a processing window that starts deep into
-  // the source (utterance times are absolute) is chunked correctly instead of
-  // collapsing/dropping content past the first chunk.
-  const chunkDuration = CLIP_SELECTION_WINDOW_SECONDS;
-  const chunks: TranscriptUtterance[][] = [];
-  const firstStart = utterances[0]!.startSec;
-  const lastEnd = utterances[utterances.length - 1]!.endSec;
-  let chunkStart = firstStart;
-
-  while (chunkStart < lastEnd) {
-    const chunkEnd = chunkStart + chunkDuration + CLIP_SELECTION_OVERLAP_SECONDS;
-    const chunk = utterances.filter(
-      (u) => u.startSec >= chunkStart && u.startSec < chunkEnd,
-    );
-
-    if (chunk.length > 0) {
-      chunks.push(chunk);
-    }
-
-    chunkStart += chunkDuration;
-  }
-
-  return chunks.length > 0 ? chunks : [utterances];
-}
 
 export interface RawDetectedClip {
   startSec: number;
@@ -310,24 +243,6 @@ export interface FinalDetectedClip {
   transcriptSlice: TranscriptUtterance[];
   brollCues?: BrollCue[];
   emphasisWords?: string[];
-}
-
-export interface ClipCandidate extends FinalDetectedClip {
-  rawStartSec: number;
-  rawEndSec: number;
-  rawDurationSec: number;
-  durationSec: number;
-  rankingScore: number;
-}
-
-export interface DroppedClipCandidate {
-  rawStartSec: number;
-  rawEndSec: number;
-  rawDurationSec: number;
-  reason: string;
-  repairedStartSec?: number;
-  repairedEndSec?: number;
-  repairedDurationSec?: number;
 }
 
 export function resolveDefaultClipCountTarget(sourceDurationSec: number) {
@@ -372,98 +287,6 @@ export function resolveCandidateCountTarget(
   );
 }
 
-export function deduplicateClipCandidates<T extends { startSec: number; endSec: number; rankingScore: number }>(
-  clips: T[],
-): T[] {
-  // Sort by ranking score descending, keep higher-scored clips.
-  const sorted = [...clips].sort((a, b) => b.rankingScore - a.rankingScore);
-  const kept: T[] = [];
-
-  for (const clip of sorted) {
-    const overlaps = kept.some((existing) => {
-      const overlapStart = Math.max(clip.startSec, existing.startSec);
-      const overlapEnd = Math.min(clip.endSec, existing.endSec);
-      const overlapDuration = Math.max(0, overlapEnd - overlapStart);
-      const shorterDuration = Math.min(
-        clip.endSec - clip.startSec,
-        existing.endSec - existing.startSec,
-      );
-      return shorterDuration > 0 && overlapDuration / shorterDuration > 0.5;
-    });
-
-    if (!overlaps) {
-      kept.push(clip);
-    }
-  }
-
-  // Sort by start time for final ordering
-  return kept.sort((a, b) => a.startSec - b.startSec);
-}
-
-export function selectDiverseClipCandidates<T extends {
-  startSec: number;
-  endSec: number;
-  rankingScore: number;
-}>(
-  candidates: T[],
-  targetCount: number,
-  sourceDurationSec: number | null,
-): T[] {
-  const ranked = [...candidates].sort((a, b) => b.rankingScore - a.rankingScore);
-  const selected: T[] = [];
-  const sourceDuration =
-    typeof sourceDurationSec === "number" && sourceDurationSec > 0
-      ? sourceDurationSec
-      : null;
-  const preferredSpacingSec = sourceDuration
-    ? Math.max(45, sourceDuration / Math.max(targetCount * 2, 1))
-    : 45;
-
-  for (const candidate of ranked) {
-    if (selected.length >= targetCount) {
-      break;
-    }
-
-    const center = (candidate.startSec + candidate.endSec) / 2;
-    const tooClose = selected.some((existing) => {
-      const existingCenter = (existing.startSec + existing.endSec) / 2;
-      return Math.abs(existingCenter - center) < preferredSpacingSec;
-    });
-
-    if (!tooClose) {
-      selected.push(candidate);
-    }
-  }
-
-  if (selected.length < targetCount) {
-    for (const candidate of ranked) {
-      if (selected.length >= targetCount) {
-        break;
-      }
-
-      if (!selected.includes(candidate)) {
-        selected.push(candidate);
-      }
-    }
-  }
-
-  return selected;
-}
-
-function getRankingScore(clip: {
-  viralityScore: number;
-  durationOptimalityScore: number;
-  hookStrengthScore: number;
-  storyCompletenessScore: number;
-}) {
-  return (
-    clip.viralityScore * 0.62 +
-    clip.storyCompletenessScore * 0.18 +
-    clip.durationOptimalityScore * 0.12 +
-    clip.hookStrengthScore * 0.08
-  );
-}
-
 export function normalizeLlmClip(clip: {
   title: string;
   start_time: number;
@@ -505,230 +328,6 @@ export function normalizeLlmClip(clip: {
       reason: c.reason,
     })),
     emphasisWords: clip.emphasis_words,
-  };
-}
-
-export function buildMarketCompliantClipCandidates(input: {
-  rawClips: RawDetectedClip[];
-  utterances: TranscriptUtterance[];
-  sourceDurationSec: number | null;
-  durationPolicy?: ClipDurationPolicy;
-}) {
-  const candidates: ClipCandidate[] = [];
-  const divergentCandidates: Array<{
-    candidate: ClipCandidate;
-    droppedEntry: DroppedClipCandidate;
-  }> = [];
-  const dropped: DroppedClipCandidate[] = [];
-  const requestedDurationPolicy = input.durationPolicy ?? CLIP_DURATION_POLICY;
-  // Clamp up to the absolute floor — never down, so a stricter caller-supplied
-  // policy is always respected as-is.
-  const durationPolicy: ClipDurationPolicy = {
-    ...requestedDurationPolicy,
-    minDurationSec: Math.max(
-      ABSOLUTE_MIN_CLIP_DURATION_SEC,
-      requestedDurationPolicy.minDurationSec,
-    ),
-    preferredMinDurationSec: Math.max(
-      ABSOLUTE_MIN_CLIP_DURATION_SEC,
-      requestedDurationPolicy.minDurationSec,
-      requestedDurationPolicy.preferredMinDurationSec,
-    ),
-  };
-
-  for (const raw of input.rawClips) {
-    const rawDurationSec = roundSeconds(raw.endSec - raw.startSec);
-
-    if (!Number.isFinite(raw.startSec) || !Number.isFinite(raw.endSec)) {
-      dropped.push({
-        rawStartSec: raw.startSec,
-        rawEndSec: raw.endSec,
-        rawDurationSec,
-        reason: "invalid_timestamp",
-      });
-      continue;
-    }
-
-    if (raw.endSec <= raw.startSec) {
-      dropped.push({
-        rawStartSec: raw.startSec,
-        rawEndSec: raw.endSec,
-        rawDurationSec,
-        reason: "non_positive_duration",
-      });
-      continue;
-    }
-
-    const effective = getEffectiveClipTiming({
-      utterances: input.utterances,
-      startSec: raw.startSec,
-      endSec: raw.endSec,
-      sourceDurationSec: input.sourceDurationSec,
-      ...durationPolicy,
-    });
-    const durationSec = effective.durationSec;
-    const clipUtterances = effective.transcriptSlice;
-
-    if (clipUtterances.length === 0) {
-      dropped.push({
-        rawStartSec: raw.startSec,
-        rawEndSec: raw.endSec,
-        rawDurationSec,
-        reason: "empty_transcript_slice",
-        repairedStartSec: effective.startSec,
-        repairedEndSec: effective.endSec,
-        repairedDurationSec: durationSec,
-      });
-      continue;
-    }
-
-    // Containment guard: the title/hook/payoff describe the RAW window the
-    // LLM picked. If timing repair kept less than half of that window, the
-    // clip would carry metadata about content it no longer contains (e.g. a
-    // title quoting a payoff that now sits outside the clip) — prefer better-
-    // anchored candidates for the slots. Measured against the smaller of the
-    // raw span and the policy max: a raw span longer than the max is always
-    // trimmed to at most maxDurationSec, and that trim alone must never read
-    // as divergence. Guarded candidates are only dropped when SOME candidate
-    // survives — an all-divergent set (e.g. an unpunctuated transcript that
-    // degrades every repair) still produces clips instead of failing the run.
-    const overlapSec =
-      Math.min(raw.endSec, effective.endSec) -
-      Math.max(raw.startSec, effective.startSec);
-    const containmentBaseSec = Math.min(
-      rawDurationSec,
-      durationPolicy.maxDurationSec,
-    );
-    const isDivergent =
-      containmentBaseSec > 0 && overlapSec / containmentBaseSec < 0.5;
-
-    if (
-      durationSec < durationPolicy.minDurationSec ||
-      durationSec > durationPolicy.maxDurationSec
-    ) {
-      dropped.push({
-        rawStartSec: raw.startSec,
-        rawEndSec: raw.endSec,
-        rawDurationSec,
-        reason: "duration_outside_market_window",
-        repairedStartSec: effective.startSec,
-        repairedEndSec: effective.endSec,
-        repairedDurationSec: durationSec,
-      });
-      continue;
-    }
-
-    const hookStrengthScore = Math.min(100, Math.max(1, raw.hookStrength));
-    const emotionalIntensityScore = Math.min(
-      100,
-      Math.max(1, raw.emotionalIntensity),
-    );
-    const storyCompletenessScore = Math.min(
-      100,
-      Math.max(1, raw.storyCompleteness),
-    );
-    const pacingScore = computePacingScore(clipUtterances, durationSec);
-    const durationOptimalityScore = computeDurationOptimality(
-      durationSec,
-      durationPolicy,
-    );
-
-    const viralityScore = computeViralityScore({
-      hookStrength: hookStrengthScore,
-      emotionalIntensity: emotionalIntensityScore,
-      storyCompleteness: storyCompletenessScore,
-      pacing: pacingScore,
-      durationOptimality: durationOptimalityScore,
-    });
-
-    const tiktokScore = computePlatformScore(
-      viralityScore,
-      durationSec,
-      "tiktok",
-    );
-    const youtubeScore = computePlatformScore(
-      viralityScore,
-      durationSec,
-      "youtube",
-    );
-    const instagramScore = computePlatformScore(
-      viralityScore,
-      durationSec,
-      "instagram",
-    );
-
-    const candidate = {
-      startSec: effective.startSec,
-      endSec: effective.endSec,
-      title: raw.title,
-      hookText: raw.hookText,
-      payoffText: raw.payoffText,
-      reasoning: raw.reasoning,
-      category: raw.category as ClipCategory,
-      platformFit: raw.platformFit,
-      hookStrengthScore,
-      emotionalIntensityScore,
-      storyCompletenessScore,
-      pacingScore,
-      durationOptimalityScore,
-      viralityScore,
-      tiktokScore,
-      youtubeScore,
-      instagramScore,
-      transcriptSlice: clipUtterances,
-      brollCues: raw.brollCues,
-      emphasisWords: raw.emphasisWords,
-      rawStartSec: raw.startSec,
-      rawEndSec: raw.endSec,
-      rawDurationSec,
-      durationSec,
-      rankingScore: 0,
-    } satisfies ClipCandidate;
-
-    const scored = {
-      ...candidate,
-      rankingScore: getRankingScore(candidate),
-    };
-
-    if (isDivergent) {
-      divergentCandidates.push({
-        candidate: scored,
-        droppedEntry: {
-          rawStartSec: raw.startSec,
-          rawEndSec: raw.endSec,
-          rawDurationSec,
-          reason: "timing_repair_divergent",
-          repairedStartSec: effective.startSec,
-          repairedEndSec: effective.endSec,
-          repairedDurationSec: durationSec,
-        },
-      });
-      continue;
-    }
-
-    candidates.push(scored);
-  }
-
-  if (candidates.length === 0 && divergentCandidates.length > 0) {
-    // Fail-open: divergent metadata beats a failed run with zero clips.
-    return {
-      candidates: divergentCandidates.map((entry) => entry.candidate),
-      dropped: [
-        ...dropped,
-        ...divergentCandidates.map((entry) => ({
-          ...entry.droppedEntry,
-          reason: "timing_repair_divergent_kept",
-        })),
-      ],
-    };
-  }
-
-  return {
-    candidates,
-    dropped: [
-      ...dropped,
-      ...divergentCandidates.map((entry) => entry.droppedEntry),
-    ],
   };
 }
 

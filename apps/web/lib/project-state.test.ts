@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  computeClipRanks,
   ingestRecoveryAction,
   ingestRecoveryLabel,
   liveIngestStageWord,
@@ -212,4 +213,11 @@ test("processing checklist ignores another run's history just as the header does
   expect(mergeStageWithLiveEvent(server, oldCompletion, FIRST_RUN_ID)).toEqual(server);
   expect(mergeStageWithLiveEvent(server, oldCompletion, null)).toEqual(server);
   expect(mergeStageWithLiveEvent(server, workflowEvent(FIRST_RUN_ID, 11), FIRST_RUN_ID)).toEqual({ status: "completed", progress: 100, errorCode: null });
+});
+
+test("a clip's rank follows its score, and editor order breaks a tie", () => {
+  const clip = (id: string, viralityScore: number, index: number) => ({ id, viralityScore, index });
+  expect([...computeClipRanks([clip("second", 80, 1), clip("first", 80, 0)])]).toEqual([["first", 1], ["second", 2]]);
+  // The editor's second pick scored higher than its first.
+  expect([...computeClipRanks([clip("first", 70, 0), clip("second", 82, 1)])]).toEqual([["second", 1], ["first", 2]]);
 });

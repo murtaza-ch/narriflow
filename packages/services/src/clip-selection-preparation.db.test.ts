@@ -13,6 +13,7 @@ import { WorkflowRunLifecycle } from "./workflow-run-lifecycle";
 import { withServiceEnvironment } from "./runtime-environment";
 import { lockWorkspaceUsage } from "./processing-usage";
 import { selectionExecutionObjectRetainUntil } from "./execution-object-cleanup";
+import { runSelectionTestEditor, selectionEditorTestAnswer } from "./selection-execution-test-support";
 
 const url = process.env.SERVERLESS_TEST_DATABASE_URL;
 const dbDescribe = process.env.ALLOW_SERVERLESS_DB_TESTS === "1" && url ? describe : describe.skip;
@@ -55,10 +56,11 @@ dbDescribe("Frozen selection preparation", () => {
     return { storage, objects };
   }
   const provider = { model: "gpt-6-luna", reasoningEffort: "medium", maxOutputTokens: 32000 };
+  const editorProvider = { model: "gpt-6.1-terra", reasoningEffort: "low" };
   test("preparation stores one private input, registers every window/deadline atomically and replays the frozen guidance without a new read", async () => {
     const f = await fixture(), store = storageFixture();
     let guidanceReads = 0;
-    const preparation = createClipSelectionPreparation({ database: db, storage: store.storage, provider, guidance: { async promptLine() { guidanceReads++; return "Frozen audience data"; } } });
+    const preparation = createClipSelectionPreparation({ database: db, storage: store.storage, provider, editorProvider, guidance: { async promptLine() { guidanceReads++; return "Frozen audience data"; } } });
     const prepared = await preparation.prepare(f.reference);
     expect(prepared.kind).toBe("prepared");
     if (prepared.kind !== "prepared") throw new Error("Selection was not prepared");
@@ -79,7 +81,7 @@ dbDescribe("Frozen selection preparation", () => {
   test("input PUT is planned before I/O and a cleanup claimant prevents adoption or future key revival", async () => {
     const f = await fixture(), store = storageFixture();
     let writes = 0;
-    const preparation = createClipSelectionPreparation({ database: db, provider, storage: { ...store.storage, async write(key, bytes) {
+    const preparation = createClipSelectionPreparation({ database: db, provider, editorProvider, storage: { ...store.storage, async write(key, bytes) {
       const plan = await db.mediaCleanupObligation.findFirst({ where: { origin: "selection_execution", objectKey: key } });
       expect(plan).not.toBeNull();
       expect(key).toMatch(new RegExp(`^projects/${f.project.id}/selection/${f.run.id}/[a-f0-9-]{36}/[a-f0-9]{64}\\.json$`));
@@ -96,7 +98,7 @@ dbDescribe("Frozen selection preparation", () => {
   test("sparse and caption-only windows persist deterministic results without a provider permit or charge", async () => {
     for (const captionOnly of [false, true]) {
       const f = await fixture(true, captionOnly), store = storageFixture();
-      const preparation = createClipSelectionPreparation({ database: db, storage: store.storage, provider });
+      const preparation = createClipSelectionPreparation({ database: db, storage: store.storage, provider, editorProvider });
       const prepared = await preparation.prepare(f.reference);
       if (prepared.kind !== "prepared") throw new Error("Selection was not prepared");
       expect(prepared.windows.length).toBe(captionOnly ? 0 : 1);
@@ -107,10 +109,10 @@ dbDescribe("Frozen selection preparation", () => {
   });
   test("failed storage and a source replacement during external I/O leave no partially prepared membership", async () => {
     const f = await fixture(), store = storageFixture();
-    const failed = createClipSelectionPreparation({ database: db, storage: { ...store.storage, async write() { throw new Error("Storage unavailable"); } }, provider });
+    const failed = createClipSelectionPreparation({ database: db, storage: { ...store.storage, async write() { throw new Error("Storage unavailable"); } }, provider, editorProvider });
     await expect(failed.prepare(f.reference)).rejects.toThrow("Storage unavailable");
     expect(await db.clipSelectionWindow.count({ where: { workflowRunId: f.run.id } })).toBe(0);
-    const raced = createClipSelectionPreparation({ database: db, provider, storage: { ...store.storage, async write(key, bytes) {
+    const raced = createClipSelectionPreparation({ database: db, provider, editorProvider, storage: { ...store.storage, async write(key, bytes) {
       await db.transcript.update({ where: { id: f.transcript.id }, data: { selectionGeneration: { increment: 1 } } });
       return store.storage.write(key, bytes);
     } } });
@@ -120,7 +122,7 @@ dbDescribe("Frozen selection preparation", () => {
   });
   test("the controller confirms watchdogs before a fresh paid start and reuses a completed private result without another POST", async () => {
     const f = await fixture(), store = storageFixture();
-    const preparation = createClipSelectionPreparation({ database: db, storage: store.storage, provider });
+    const preparation = createClipSelectionPreparation({ database: db, storage: store.storage, provider, editorProvider });
     const prepared = await preparation.prepare(f.reference);
     if (prepared.kind !== "prepared") throw new Error("Selection was not prepared");
     const lifecycle = createClipSelectionLifecycle({ database: db, maxInFlightRequests: 2, maxEstimatedTokens: 1_000_000 });
@@ -133,7 +135,7 @@ dbDescribe("Frozen selection preparation", () => {
       const current = await db.clipSelectionWindow.findUniqueOrThrow({ where: { id: prepared.windows[0]!.subject.id } });
       expect(current.attemptCount).toBe(1);
       expect((await db.executionAttempt.findUniqueOrThrow({ where: { attemptToken: current.attemptToken! } })).status).toBe("running");
-      return { kind: "completed", content: '{"clips":[]}', tokensUsed: 123, providerRequestId: "req_gate", rateLimitHeaders: {} };
+      return { kind: "completed", content: '{"clips":[]}', tokensUsed: 123, inputTokens: 100, outputTokens: 23, providerRequestId: "req_gate", rateLimitHeaders: {} };
     } } });
     expect(await control.runWindow(prepared.windows[0]!)).toEqual({ kind: "complete", outcome: "completed" });
     expect(await control.runWindow(prepared.windows[0]!)).toEqual({ kind: "complete", outcome: "completed" });
@@ -146,7 +148,7 @@ dbDescribe("Frozen selection preparation", () => {
   test("failed scheduler confirmation and corrupt private inputs spend no paid start", async () => {
     for (const corrupt of [false, true]) {
       const f = await fixture(), store = storageFixture();
-      const preparation = createClipSelectionPreparation({ database: db, storage: store.storage, provider });
+      const preparation = createClipSelectionPreparation({ database: db, storage: store.storage, provider, editorProvider });
       const prepared = await preparation.prepare(f.reference);
       if (prepared.kind !== "prepared") throw new Error("Selection was not prepared");
       const lifecycle = createClipSelectionLifecycle({ database: db, maxInFlightRequests: 2, maxEstimatedTokens: 1_000_000 });
@@ -163,7 +165,7 @@ dbDescribe("Frozen selection preparation", () => {
   });
   test("a provider 429 persists its due time, revokes the old owner and never sends a second request from an old window delivery", async () => {
     const f = await fixture(), store = storageFixture();
-    const preparation = createClipSelectionPreparation({ database: db, storage: store.storage, provider });
+    const preparation = createClipSelectionPreparation({ database: db, storage: store.storage, provider, editorProvider });
     const prepared = await preparation.prepare(f.reference);
     if (prepared.kind !== "prepared") throw new Error("Selection was not prepared");
     const lifecycle = createClipSelectionLifecycle({ database: db, maxInFlightRequests: 2, maxEstimatedTokens: 1_000_000 });
@@ -180,7 +182,7 @@ dbDescribe("Frozen selection preparation", () => {
   });
   test("a capacity waiter does not fetch or parse the private transcript while another uncharged reservation owns the slot", async () => {
     const first = await fixture(), waiting = await fixture(), store = storageFixture();
-    const preparation = createClipSelectionPreparation({ database: db, storage: store.storage, provider });
+    const preparation = createClipSelectionPreparation({ database: db, storage: store.storage, provider, editorProvider });
     const a = await preparation.prepare(first.reference), b = await preparation.prepare(waiting.reference);
     if (a.kind !== "prepared" || b.kind !== "prepared") throw new Error("Selection was not prepared");
     const lifecycle = createClipSelectionLifecycle({ database: db, maxInFlightRequests: 1, maxEstimatedTokens: 1_000_000 });
@@ -192,9 +194,9 @@ dbDescribe("Frozen selection preparation", () => {
     expect(reads).toBe(0);
     expect((await db.clipSelectionWindow.findUniqueOrThrow({ where: { id: b.windows[0]!.subject.id } }))).toMatchObject({ status: "queued", attemptCount: 0, executorOwner: null });
   });
-  test("one global finalization deduplicates overlapping windows and atomically publishes Clips, renders and terminal progress; replay preserves edits and repairs wakes", async () => {
+  test("one editor pass drops the overlapping windows' duplicate and one finalization atomically publishes Clips, renders and terminal progress; replay preserves edits and repairs wakes", async () => {
     const f = await fixture(), store = storageFixture();
-    const preparation = createClipSelectionPreparation({ database: db, storage: store.storage, provider });
+    const preparation = createClipSelectionPreparation({ database: db, storage: store.storage, provider, editorProvider });
     const lifecycle = createClipSelectionLifecycle({ database: db, maxInFlightRequests: 2, maxEstimatedTokens: 1_000_000 });
     const workflow = withServiceEnvironment({}, () => new WorkflowRunLifecycle({ prisma: db }));
     const delivered: string[] = [];
@@ -202,14 +204,15 @@ dbDescribe("Frozen selection preparation", () => {
     const candidate = (start: number) => ({ title: "A complete story", start_time: start, end_time: start + 45, hook_text: "A hook", payoff_text: "A payoff", reasoning: "A complete story",
       category: "story", platform_fit: ["tiktok"], hook_strength: 80, emotional_intensity: 80, story_completeness_score: 95, broll_cues: [] });
     const control = createClipSelectionControl({ preparation, lifecycle, finalization: workflow, storage: store.storage, async deliver(ids) { delivered.push(...ids); }, provider: { async generate(input) {
-      requests++; return { kind: "completed", content: JSON.stringify({ clips: input.userPrompt.includes("start_sec=1800.000") && !input.userPrompt.includes("start_sec=0.000")
-        ? [candidate(1800), candidate(2700)] : [candidate(0), candidate(1800)] }), tokensUsed: 100, providerRequestId: `req_${requests}`, rateLimitHeaders: {} };
+      requests++; return { kind: "completed", content: input.schemaName === "clip_editor" ? selectionEditorTestAnswer(input.userPrompt) : JSON.stringify({ clips: input.userPrompt.includes("start_sec=1800.000") && !input.userPrompt.includes("start_sec=0.000")
+        ? [candidate(1800), candidate(2700)] : [candidate(0), candidate(1800)] }), tokensUsed: 100, inputTokens: 80, outputTokens: 20, providerRequestId: `req_${requests}`, rateLimitHeaders: {} };
     } } });
     expect((await withServiceEnvironment({}, () => control.runParent(f.reference))).kind).toBe("wait");
     const prepared = await preparation.prepare(f.reference);
     if (prepared.kind !== "prepared") throw new Error("Selection was not prepared");
     for (const reference of prepared.windows) expect(await control.runWindow(reference)).toEqual({ kind: "complete", outcome: "completed" });
     expect(requests).toBe(2);
+    await withServiceEnvironment({}, () => runSelectionTestEditor(control, preparation, f.reference));
     const trigger = `selection_fail_${crypto.randomUUID().replaceAll("-", "")}`;
     await db.$executeRawUnsafe(`CREATE FUNCTION "${trigger}"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF EXISTS (SELECT 1 FROM "Clip" WHERE id=NEW."clipId" AND "projectId"='${f.project.id}'::uuid) THEN RAISE EXCEPTION 'Injected render admission failure'; END IF; RETURN NEW; END; $$`);
     await db.$executeRawUnsafe(`CREATE TRIGGER "${trigger}" BEFORE INSERT ON "ClipRender" FOR EACH ROW EXECUTE FUNCTION "${trigger}"()`);
@@ -241,7 +244,7 @@ dbDescribe("Frozen selection preparation", () => {
   test("caption-only finalization admits one whole-source export and its render driver without any model request", async () => {
     const f = await fixture(true, true), store = storageFixture();
     await db.contentPack.update({ where: { id: f.pack.id }, data: { captionedVideo: { framing: "fit", aspectRatios: ["9:16", "1:1"], resolution: "1080p", captions: { source: "none" } } } });
-    const preparation = createClipSelectionPreparation({ database: db, storage: store.storage, provider });
+    const preparation = createClipSelectionPreparation({ database: db, storage: store.storage, provider, editorProvider });
     const lifecycle = createClipSelectionLifecycle({ database: db, maxInFlightRequests: 2, maxEstimatedTokens: 1_000_000 });
     const workflow = withServiceEnvironment({}, () => new WorkflowRunLifecycle({ prisma: db }));
     const control = createClipSelectionControl({ preparation, lifecycle, finalization: workflow, storage: store.storage, async deliver() {}, provider: { async generate() { throw new Error("Caption-only cannot call the model"); } } });
@@ -259,14 +262,14 @@ dbDescribe("Frozen selection preparation", () => {
   });
   test("an exhausted window fails its unleased parent and revokes a sibling before its late result can publish", async () => {
     const f = await fixture(), store = storageFixture();
-    const preparation = createClipSelectionPreparation({ database: db, storage: store.storage, provider });
+    const preparation = createClipSelectionPreparation({ database: db, storage: store.storage, provider, editorProvider });
     const prepared = await preparation.prepare(f.reference);
     if (prepared.kind !== "prepared") throw new Error("Selection was not prepared");
     const lifecycle = createClipSelectionLifecycle({ database: db, maxInFlightRequests: 2, maxEstimatedTokens: 1_000_000 });
     const first = await lifecycle.admit(prepared.windows[0]!, { owner: crypto.randomUUID() });
     const sibling = await lifecycle.admit(prepared.windows[1]!, { owner: crypto.randomUUID() });
     if (first.kind !== "acquired" || sibling.kind !== "acquired") throw new Error("Windows were not acquired");
-    await lifecycle.start(first.attempt); await lifecycle.start(sibling.attempt);
+    await lifecycle.start(first.attempt, { minRemainingMs: 1 }); await lifecycle.start(sibling.attempt, { minRemainingMs: 1 });
     expect((await lifecycle.retry(first.attempt, { code: "openai_quota_exhausted" })).kind).toBe("failed");
     const workflow = withServiceEnvironment({}, () => new WorkflowRunLifecycle({ prisma: db }));
     const control = createClipSelectionControl({ preparation, lifecycle, finalization: workflow, storage: store.storage, async deliver() {}, provider: { async generate() { throw new Error("No new model request"); } } });
@@ -279,13 +282,13 @@ dbDescribe("Frozen selection preparation", () => {
   });
   test("source cancellation revokes active window ownership together with its unleased parent", async () => {
     const f = await fixture(), store = storageFixture();
-    const preparation = createClipSelectionPreparation({ database: db, storage: store.storage, provider });
+    const preparation = createClipSelectionPreparation({ database: db, storage: store.storage, provider, editorProvider });
     const prepared = await preparation.prepare(f.reference);
     if (prepared.kind !== "prepared") throw new Error("Selection was not prepared");
     const lifecycle = createClipSelectionLifecycle({ database: db, maxInFlightRequests: 2, maxEstimatedTokens: 1_000_000 });
     const active = await lifecycle.admit(prepared.windows[0]!, { owner: crypto.randomUUID() });
     if (active.kind !== "acquired") throw new Error("Window was not acquired");
-    await lifecycle.start(active.attempt);
+    await lifecycle.start(active.attempt, { minRemainingMs: 1 });
     const workflow = withServiceEnvironment({}, () => new WorkflowRunLifecycle({ prisma: db }));
     await withServiceEnvironment({}, () => db.$transaction(async tx => {
       await tx.$queryRaw`SELECT epoch FROM "ExecutionEpoch" WHERE id = 1 FOR SHARE`;
@@ -297,6 +300,6 @@ dbDescribe("Frozen selection preparation", () => {
     expect((await db.workflowRun.findUniqueOrThrow({ where: { id: f.run.id } })).status).toBe("cancelled");
     expect(await db.clipSelectionWindow.count({ where: { workflowRunId: f.run.id, status: "cancelled" } })).toBe(2);
     expect((await db.executionAttempt.findUniqueOrThrow({ where: { attemptToken: active.attempt.token } }))).toMatchObject({ status: "cancelled", failureCode: "source_audio_video_mismatch" });
-    expect((await lifecycle.start(active.attempt)).kind).toBe("superseded");
+    expect((await lifecycle.start(active.attempt, { minRemainingMs: 1 })).kind).toBe("superseded");
   });
 });

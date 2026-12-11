@@ -15,7 +15,7 @@ export async function runSelectionEdgeMemoryGate(storage: ClipSelectionStorage, 
     const stored = await writeClipSelectionObject(tracked, inputKey, input);
     const windows = await Promise.all(plan.windows.map(async window => ({ reference: { dispatchId: crypto.randomUUID(), deploymentEpoch: capsule.parent.deploymentEpoch, generation: 1,
       kind: "operation_driver" as const, subject: { kind: "clip_selection_window" as const, id: crypto.randomUUID() }, inputHash: await clipSelectionWindowInputHash({ selectionHash: input.sha256, windowIndex: window.windowIndex, startSec: window.startSec, endSec: window.endSec }) },
-      metadata: { parent: capsule.parent, status: "queued", selectionHash: input.sha256, windowIndex: window.windowIndex, startSec: window.startSec, endSec: window.endSec, input: stored } })));
+      metadata: { parent: capsule.parent, status: "queued", role: "proposer" as const, selectionHash: input.sha256, windowIndex: window.windowIndex, startSec: window.startSec, endSec: window.endSec, input: stored, proposers: [] } })));
     console.warn(JSON.stringify({ level: "info", message: "selection_edge_gate_fixture", projectId: capsule.parent.projectId, parentId: capsule.parent.id, inputSha256: input.sha256, windowIds: windows.map(window => window.reference.subject.id) }));
     const fixture: SelectionMemoryMetadata = { sourceSeconds: 10800, words: 28800, utterances: 960, inputBytes: input.byteLength, windows };
     const reply = syntheticSelectionProviderReply();

@@ -12,8 +12,8 @@ if (plan.kind !== "selection" || plan.windows.length !== 6) throw new Error("Fix
 const inputKey = `projects/${parent.projectId}/selection/${parent.id}/${input.sha256}.json`;
 const windows = await Promise.all(plan.windows.map(async window => ({ reference: { dispatchId: crypto.randomUUID(), deploymentEpoch: 1, generation: 1, kind: "operation_driver", subject: { kind: "clip_selection_window", id: crypto.randomUUID() },
   inputHash: await clipSelectionWindowInputHash({ selectionHash: input.sha256, windowIndex: window.windowIndex, startSec: window.startSec, endSec: window.endSec }) },
-  metadata: { parent, status: "queued", selectionHash: input.sha256, windowIndex: window.windowIndex, startSec: window.startSec, endSec: window.endSec,
-    input: { storageKey: inputKey, etag: '"synthetic-input"', sha256: input.sha256, byteLength: input.byteLength } } })));
+  metadata: { parent, status: "queued", role: "proposer", selectionHash: input.sha256, windowIndex: window.windowIndex, startSec: window.startSec, endSec: window.endSec,
+    input: { storageKey: inputKey, etag: '"synthetic-input"', sha256: input.sha256, byteLength: input.byteLength }, proposers: [] } })));
 await mkdir(directory, { recursive: true });
 await writeFile(join(directory, "input.json"), input.bytes);
 await writeFile(join(directory, "provider.json"), syntheticSelectionProviderReply());

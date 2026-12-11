@@ -1,3 +1,5 @@
+import { CLIP_EDITOR_REQUEST_VERSION } from "./clip-editor-pass";
+import { CLIP_EDITOR_JSON_SCHEMA, CLIP_EDITOR_SYSTEM_PROMPT, CLIP_EDITOR_USER_TEMPLATE } from "./clip-editor-prompt";
 import { clipSelectionEditorResultSchema, clipSelectionInputSchema, clipSelectionResultSchema, clipDetectionLlmResponseSchema, type ClipSelectionEditorResult, type ClipSelectionInput, type ClipSelectionParent, type ClipSelectionResultBinding } from "@narriflow/validators";
 
 /** Keys are sorted so JSONB's object order cannot change immutable byte identity. */
@@ -19,6 +21,18 @@ async function decode(bytes: Uint8Array, reference: { sha256: string; byteLength
   if (!bytes.byteLength || bytes.byteLength > maximum || bytes.byteLength !== reference.byteLength || await clipSelectionBytesHash(bytes) !== reference.sha256) throw new Error("Selection object checksum mismatch");
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 }
+/** What the running code would freeze into a capsule's `editorPass`, apart from the model. */
+export async function clipEditorContract(): Promise<Omit<ClipSelectionInput["editorPass"], "provider">> {
+  return { systemPrompt: CLIP_EDITOR_SYSTEM_PROMPT, userTemplate: CLIP_EDITOR_USER_TEMPLATE, requestVersion: CLIP_EDITOR_REQUEST_VERSION,
+    responseSchemaHash: await clipSelectionBytesHash(new TextEncoder().encode(JSON.stringify(CLIP_EDITOR_JSON_SCHEMA))) };
+}
+/** A capsule frozen under other prompts, schema or request builder is not answered by this code. */
+export async function clipEditorContractMatches(editorPass: ClipSelectionInput["editorPass"]): Promise<boolean> {
+  const current = await clipEditorContract();
+  return editorPass.systemPrompt === current.systemPrompt && editorPass.userTemplate === current.userTemplate &&
+    editorPass.responseSchemaHash === current.responseSchemaHash && editorPass.requestVersion === current.requestVersion;
+}
+
 export function encodeClipSelectionInput(input: ClipSelectionInput) { return encode(clipSelectionInputSchema.parse(input), 16_777_216); }
 export async function decodeClipSelectionInput(bytes: Uint8Array, reference: { sha256: string; byteLength: number }, parent: ClipSelectionParent): Promise<ClipSelectionInput> {
   const value = clipSelectionInputSchema.parse(await decode(bytes, reference, 16_777_216));

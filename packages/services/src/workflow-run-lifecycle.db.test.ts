@@ -1,4 +1,4 @@
-import { prepareSelectionTestExecution } from "./selection-execution-test-support";
+import { prepareSelectionTestExecution, runSelectionTestEditor, selectionEditorTestAnswer } from "./selection-execution-test-support";
 import { bindServiceTestEnvironment } from "./runtime-test-support";
 import { createDatabaseTestContext } from "@narriflow/db/testing";
 import { RenderFixtureLifecycle } from "./render-group-test-fixture";
@@ -1921,25 +1921,26 @@ dbDescribe("WorkflowRunLifecycle PostgreSQL invariants", () => {
       async write(key, bytes) { objects.set(key, bytes.slice()); return { etag: '"sealed"', byteLength: bytes.byteLength, sha256: await clipSelectionBytesHash(bytes) }; },
       async read(object) { const bytes = objects.get(object.storageKey); if (!bytes || object.etag !== '"sealed"') throw Error("Changed private selection object"); return bytes.slice(); },
     };
-    const preparation = createClipSelectionPreparation({ database: prisma, storage, provider: { model: "gpt-6-luna", reasoningEffort: "medium", maxOutputTokens: 32000 } });
+    const preparation = createClipSelectionPreparation({ database: prisma, storage, provider: { model: "gpt-6-luna", reasoningEffort: "medium", maxOutputTokens: 32000 }, editorProvider: { model: "gpt-6.1-terra", reasoningEffort: "low" } });
     const prepared = await preparation.prepare(reference);
     if (prepared.kind !== "prepared") throw Error("Expected actual selection preparation");
     let providerCalls = 0;
     const control = createClipSelectionControl({ preparation, storage,
       lifecycle: createClipSelectionLifecycle({ database: prisma, maxInFlightRequests: 1, maxEstimatedTokens: 240000 }), finalization: workflow,
       deliver: async ids => { expect(await prisma.executionDispatch.count({ where: { id: { in: [...ids] } } })).toBe(ids.length); },
-      provider: { async generate() { providerCalls++; return { kind: "completed", tokensUsed: 123, providerRequestId: "brand-music-fixture", rateLimitHeaders: {},
-        content: JSON.stringify({ clips: [0, 40, 80].map(start => ({ title: `Story ${start}`, start_time: start, end_time: start + 30, hook_text: "Hook", payoff_text: "Payoff", reasoning: "Fixture",
+      provider: { async generate(request) { providerCalls++; return { kind: "completed", tokensUsed: 123, inputTokens: 100, outputTokens: 23, providerRequestId: "brand-music-fixture", rateLimitHeaders: {},
+        content: request.schemaName === "clip_editor" ? selectionEditorTestAnswer(request.userPrompt) : JSON.stringify({ clips: [0, 40, 80].map(start => ({ title: `Story ${start}`, start_time: start, end_time: start + 30, hook_text: "Hook", payoff_text: "Payoff", reasoning: "Fixture",
           category: "hook", platform_fit: ["tiktok"], hook_strength: 70, emotional_intensity: 70, story_completeness_score: 70, broll_cues: [] })) }) }; } },
     });
     for (const window of prepared.windows) expect(await control.runWindow(window)).toEqual({ kind: "complete", outcome: "completed" });
+    await runSelectionTestEditor(control, preparation, reference);
     expect(await control.runParent(reference)).toEqual({ kind: "complete", outcome: "completed" });
     const clips = await prisma.clip.findMany({ where: { projectId: project.id }, orderBy: { index: "asc" } });
     expect(clips).toHaveLength(3);
     for (const clip of clips) expect(studioEditsSchema.parse(clip.studioEdits).music).toMatchObject({ assetId: trackId, title: "Theme", url: null });
     expect(await prisma.workflowRun.findFirstOrThrow({ where: { projectId: project.id, stage: "clip_rendering" } })).toMatchObject({ status: "queued", attemptId: null, leaseOwner: null, attemptCount: 0 });
     expect(await prisma.clipRender.count({ where: { clip: { projectId: project.id }, status: "pending", workflowRunId: null, workflowAttemptId: null } })).toBe(3);
-    expect(providerCalls).toBe(1);
+    expect(providerCalls).toBe(2);
     expect(await prisma.workflowRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({ status: "completed", attemptId: null, leaseOwner: null, attemptCount: 0 });
   })));
 

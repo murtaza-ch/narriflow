@@ -1,8 +1,8 @@
 import { splitUtterancesIntoSentences, wholeSourceWindow, wholeSourceWindowFault, USER_ERROR_MESSAGES, type ContentPack, type TranscriptUtterance } from "@narriflow/validators";
 import { WorkflowFailure } from "./workflow-attempt-contract";
-import { buildCaptionOnlyTranscriptSlice, buildUserPrompt, resolveClipCountTarget, resolveCandidateCountTarget, resolveDurationPolicy, buildMarketCompliantClipCandidates,
-  deduplicateClipCandidates, selectDiverseClipCandidates, formatTranscriptForLlm, CLIP_SELECTION_WINDOW_SECONDS, CLIP_SELECTION_OVERLAP_SECONDS,
-  type ClipDurationPolicy, type RawDetectedClip, type FinalDetectedClip } from "./clip-selection-policy";
+import { buildCaptionOnlyTranscriptSlice, buildUserPrompt, resolveClipCountTarget, resolveCandidateCountTarget, resolveDurationPolicy,
+  formatTranscriptForLlm, CLIP_SELECTION_WINDOW_SECONDS, CLIP_SELECTION_OVERLAP_SECONDS,
+  type ClipDurationPolicy, type FinalDetectedClip } from "./clip-selection-policy";
 
 /** Private-object builder input. This content never enters Workflow parameters or step results. */
 export interface ClipSelectionPlanInput {
@@ -69,16 +69,4 @@ export function buildClipSelectionPlan(input: ClipSelectionPlanInput): ParallelC
       sourceLanguageCode: input.sourceLanguageCode, audienceDataLine: input.audienceDataLine,
     });
   return { kind: "selection", utterances, sourceUtterances: all, sourceDurationSec, totalDurationSec, finalClipCountTarget, candidateCountTarget, durationPolicy, windows };
-}
-
-/** Called once over every committed window, never once per individual window. */
-export function finalizeClipSelectionCandidates(plan: ParallelClipSelectionPlan, rawClips: RawDetectedClip[]) {
-  if (!rawClips.length) throw new WorkflowFailure("no_clips_detected", "permanent", "LLM did not detect any valid clips");
-  const { candidates, dropped } = buildMarketCompliantClipCandidates({ rawClips, utterances: plan.utterances, sourceDurationSec: plan.sourceDurationSec, durationPolicy: plan.durationPolicy });
-  const deduped = deduplicateClipCandidates(candidates);
-  const selected = selectDiverseClipCandidates(deduped, plan.finalClipCountTarget, plan.sourceDurationSec).sort((left, right) => left.startSec - right.startSec);
-  const clips: FinalDetectedClip[] = selected.map(({ rawStartSec: _rawStartSec, rawEndSec: _rawEndSec, rawDurationSec: _rawDurationSec, durationSec: _durationSec,
-    rankingScore: _rankingScore, ...clip }) => clip);
-  if (!clips.length) throw new WorkflowFailure("no_clips_detected", "permanent", "Detected clips did not contain valid market-duration transcript ranges after timing normalization");
-  return { clips, dropped, rawClipCount: rawClips.length, repairedCandidateCount: candidates.length, dedupedCandidateCount: deduped.length };
 }

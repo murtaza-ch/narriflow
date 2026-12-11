@@ -3767,6 +3767,8 @@ model SourceRefundNeed {
 }
 
 /// Window results are stored by private-object reference, then globally finalized once.
+/// Proposer calls hold slots `0 .. windowCount - 1`; the one editor call over their pool holds
+/// slot `windowIndex = windowCount`, so `windowCount` stays the proposer count.
 model ClipSelectionWindow {
   id                       String   @id @default(uuid()) @db.Uuid
   projectId                String   @db.Uuid

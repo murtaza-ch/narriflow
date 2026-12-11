@@ -14,7 +14,7 @@ const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const positive = z.number().finite().positive();
 export const clipSelectionParentSchema = z.strictObject({ id: z.uuid(), projectId: z.uuid(), generation: z.number().int().positive(), deploymentEpoch: z.number().int().positive(), inputHash: hash });
 export const clipSelectionInputSchema = z.strictObject({
-  version: z.literal(1),
+  version: z.literal(2),
   parent: clipSelectionParentSchema,
   transcript: z.strictObject({ id: z.uuid(), generation: z.number().int().positive(), attemptId: z.uuid().nullable(), contentHash: hash,
     sourceRevision: z.number().int().positive(), sourceAudioId: z.uuid().nullable(), sourceAudioBindingHash: hash.nullable() })
@@ -33,6 +33,9 @@ export const clipSelectionInputSchema = z.strictObject({
     defaultScenes: z.strictObject({ intro: sceneBlockSchema.nullable(), outro: sceneBlockSchema.nullable() }) }),
   provider: z.strictObject({ model: z.string().min(1).max(100), reasoningEffort: z.string().min(1).max(40), maxOutputTokens: z.number().int().positive() }),
   systemPrompt: z.string().min(1), responseSchemaHash: hash,
+  /** The editor pass's settings and prompts, frozen like the proposer's. Its output ceiling depends on the pool, so it is not frozen here. */
+  editorPass: z.strictObject({ provider: z.strictObject({ model: z.string().min(1).max(100), reasoningEffort: z.string().min(1).max(40) }),
+    systemPrompt: z.string().min(1), userTemplate: z.string().min(1), responseSchemaHash: hash, requestVersion: z.number().int().positive() }),
 });
 export const clipSelectionResultBindingSchema = z.strictObject({ parentId: z.uuid(), parentGeneration: z.number().int().positive(), selectionHash: hash, windowIndex: z.number().int().min(0).max(5) });
 export const clipSelectionResultSchema = clipSelectionResultBindingSchema.extend({ version: z.literal(1), clips: clipDetectionLlmResponseSchema.shape.clips,

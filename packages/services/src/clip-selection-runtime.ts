@@ -8,7 +8,7 @@ import { createClipSelectionLifecycle } from "./clip-selection-window";
 import { createClipSelectionControl } from "./clip-selection-control";
 import { createClipSelectionProvider } from "./clip-selection-provider";
 import { createClipSelectionStorage } from "./clip-selection-storage";
-import { OPENAI_TEXT_MODEL } from "./openai-models";
+import { OPENAI_CLIP_EDITOR, OPENAI_TEXT_MODEL } from "./openai-models";
 import { FILLER_TAGGING_DEFAULTS, FILLER_TAGGING_MODELS, tagTranscriptFillers } from "./clip-filler-tagging";
 import { tagCaptionEmojis } from "./clip-emoji-tagging";
 
@@ -33,7 +33,7 @@ export function getClipSelectionControl() {
   const fillerTagger = { tag: (utterances: Parameters<typeof tagTranscriptFillers>[0], languageCode: string, deadline: number) => tagTranscriptFillers(utterances, languageCode,
     { apiKey, models: FILLER_TAGGING_MODELS, deadline, concurrency: FILLER_TAGGING_DEFAULTS.concurrency, maxOutputTokens: FILLER_TAGGING_DEFAULTS.maxOutputTokens }) };
   const emojiTagger = { tag: (input: Parameters<typeof tagCaptionEmojis>[0]) => tagCaptionEmojis(input, { apiKey }) };
-  return createClipSelectionControl({ preparation: createClipSelectionPreparation({ database, storage, provider, guidance: getPerformanceGuidance(), fillerTagger, emojiTagger,
+  return createClipSelectionControl({ preparation: createClipSelectionPreparation({ database, storage, provider, editorProvider: OPENAI_CLIP_EDITOR, guidance: getPerformanceGuidance(), fillerTagger, emojiTagger,
     fillerTaggingBudgetMs: FILLER_TAGGING_DEFAULTS.budgetMs }),
     lifecycle: createClipSelectionLifecycle({ database, maxInFlightRequests: requiredLimit(settings, "OPENAI_SELECTION_MAX_IN_FLIGHT_REQUESTS"), maxEstimatedTokens: requiredLimit(settings, "OPENAI_SELECTION_MAX_ESTIMATED_TOKENS") }),
     finalization: getWorkflowRunLifecycle(), storage, deliver: deliverExecutionDispatches,

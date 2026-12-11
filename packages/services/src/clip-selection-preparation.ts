@@ -5,12 +5,14 @@ import type { ExecutionDispatchReference } from "@narriflow/validators/execution
 import { appendExecutionDispatch } from "./execution-dispatch";
 import { prepareDetectedClipSeed } from "./clip-detection-persistence";
 import { resolveDefaultSceneBlocks } from "./clip-default-scenes";
-import { clipSelectionBytesHash, clipSelectionWindowInputHash, encodeClipSelectionInput, encodeClipSelectionResult } from "./clip-selection-input";
+import { clipEditorContract, clipSelectionBytesHash, clipSelectionEditorInputHash, clipSelectionWindowInputHash, encodeClipSelectionInput, encodeClipSelectionResult } from "./clip-selection-input";
+import { CLIP_EDITOR_REQUEST_VERSION } from "./clip-editor-pass";
 import { buildClipSelectionPlan } from "./clip-selection-plan";
 import { CLIP_DETECTION_JSON_SCHEMA, SYSTEM_PROMPT } from "./clip-selection-policy";
-import { clipSelectionTranscriptHash, lockClipSelectionParent, lockClipSelectionWindow, registerClipSelectionWindow, type ClipSelectionObjectReference } from "./clip-selection-window";
+import { CLIP_SELECTION_ROLE_BUDGET, clipSelectionLineageCurrent, clipSelectionMembership, clipSelectionPhase, clipSelectionTranscriptHash, isEditorSlot, lockClipSelectionParent, lockClipSelectionWindow, registerClipSelectionWindow,
+  type ClipSelectionMembership, type ClipSelectionObjectReference, type ClipSelectionRole } from "./clip-selection-window";
 import { WorkflowFailure } from "./workflow-attempt-contract";
-import type { ClipSelectionFinalizationProof } from "./clip-selection-finalization";
+import { clipSelectionProposerProofMatches, type ClipSelectionFinalizationProof, type ClipSelectionProposerReceipt, type ClipSelectionResultReceipt } from "./clip-selection-finalization";
 import { admitMediaCleanupObligations } from "./media-cleanup";
 import { lockPlannedExecutionObject } from "./execution-object-cleanup";
 
@@ -23,6 +25,34 @@ export interface ClipSelectionStorage {
 }
 export type ClipSelectionPreparation = { kind: "prepared"; windowCount: number; windows: ExecutionDispatchReference[]; dispatchIds: string[] }
   | { kind: "completed" | "failed" | "cancelled" | "superseded"; dispatchIds: string[] };
+export type ClipSelectionFinalizationRead =
+  | { kind: "superseded" | "terminal" | "not_prepared" | "failed" }
+  | { kind: "proposing" | "editing"; dueWindows: ExecutionDispatchReference[] }
+  | { kind: "needs_editor"; parent: ClipSelectionParent; proof: ClipSelectionFinalizationProof }
+  | { kind: "edited"; parent: ClipSelectionParent; proof: ClipSelectionFinalizationProof & Required<Pick<ClipSelectionFinalizationProof, "editor">> };
+export type ClipSelectionEditorWindow = { kind: "created"; dispatchIds: string[] }
+  | { kind: "exists"; status: string; dispatchIds: string[] }
+  | { kind: "superseded" | "terminal"; dispatchIds: string[] };
+
+const inputReferenceOf = (row: ClipSelectionWindow): ClipSelectionObjectReference =>
+  ({ storageKey: row.inputStorageKey, etag: row.inputEtag, sha256: row.inputChecksumSha256, byteLength: Number(row.inputByteLength) });
+/** A completed row's result columns, which the CHECK constraint requires together. */
+const resultReceiptOf = (row: ClipSelectionWindow): ClipSelectionResultReceipt => ({ id: row.id, generation: row.generation,
+  result: { storageKey: row.resultStorageKey!, etag: row.resultEtag!, sha256: row.resultHash!, byteLength: Number(row.resultByteLength!) },
+  tokensUsed: row.tokensUsed!, providerRequestId: row.providerRequestId });
+const proposerReceiptOf = (row: ClipSelectionWindow): ClipSelectionProposerReceipt => ({ ...resultReceiptOf(row), windowIndex: row.windowIndex });
+
+/** The stable driver and operation-deadline dispatch of every row that still has work, editor included. */
+export async function registerSelectionChildren(tx: Tx, { proposers, editor }: ClipSelectionMembership) {
+  const windows: ExecutionDispatchReference[] = [], dispatchIds: string[] = [];
+  for (const row of [...proposers, ...(editor ? [editor] : [])]) if (row.status === "queued" || row.status === "running") {
+    const reference = await registerClipSelectionWindow(tx, row); windows.push(reference); dispatchIds.push(reference.dispatchId);
+    const deadline = await appendExecutionDispatch(tx, { ...reference, subject: reference.subject, dueAt: row.operationDeadlineAt,
+      wakeKind: "selection_deadline", deadlineKind: "operation", observedDeadlineAt: row.operationDeadlineAt });
+    dispatchIds.push(deadline.reference.dispatchId);
+  }
+  return { windows, dispatchIds };
+}
 
 async function confirmWrite(storage: ClipSelectionStorage, storageKey: string, object: { bytes: Uint8Array; sha256: string; byteLength: number }): Promise<ClipSelectionObjectReference> {
   const measured = await storage.write(storageKey, object.bytes);
@@ -117,7 +147,8 @@ export function requireStagedCapsuleCurrent(stagedSha256: string, currentSha256:
   if (stagedSha256 !== currentSha256) throw new WorkflowFailure("selection_input_changed", "retryable", "Selection inputs changed while the capsule was staged");
 }
 
-export function createClipSelectionPreparation(config: { database: PrismaClient; storage: ClipSelectionStorage; provider: ClipSelectionInput["provider"]; guidance?: { promptLine(workspaceId: string): Promise<string | null> };
+export function createClipSelectionPreparation(config: { database: PrismaClient; storage: ClipSelectionStorage; provider: ClipSelectionInput["provider"];
+  editorProvider: ClipSelectionInput["editorPass"]["provider"]; guidance?: { promptLine(workspaceId: string): Promise<string | null> };
   fillerTagger?: ClipSelectionFillerTagger; emojiTagger?: ClipSelectionEmojiTagger; fillerTaggingBudgetMs?: number; now?: () => number }) {
   const transaction = <T>(body: (tx: Tx) => Promise<T>) => config.database.$transaction(body, { maxWait: 10_000, timeout: 30_000 });
   const responseSchemaHash = clipSelectionBytesHash(new TextEncoder().encode(JSON.stringify(CLIP_DETECTION_JSON_SCHEMA)));
@@ -128,24 +159,18 @@ export function createClipSelectionPreparation(config: { database: PrismaClient;
     const probe = sourceProbeSchema.safeParse(state.project.sourceProbe);
     // Caption-only output is the whole source and gets no default scenes.
     const defaultScenes = pack.mode === "caption_only" ? null : await resolveDefaultSceneBlocks(tx, state.project);
-    return { version: 1, parent: { id: state.run.id, projectId: state.project.id, generation: state.run.generation, deploymentEpoch: state.run.deploymentEpoch, inputHash: parentReference.inputHash },
+    return { version: 2, parent: { id: state.run.id, projectId: state.project.id, generation: state.run.generation, deploymentEpoch: state.run.deploymentEpoch, inputHash: parentReference.inputHash },
       transcript: { id: transcript.id, generation: transcript.selectionGeneration, attemptId: transcript.workflowAttemptId, contentHash: await clipSelectionTranscriptHash(transcript),
         sourceRevision: transcript.sourceRevision, sourceAudioId: transcript.sourceAudioId, sourceAudioBindingHash: transcript.sourceAudio?.bindingHash ?? null },
       planning: { projectTitle: state.project.title, contentPack: pack, sourceDurationSec: (state.project.sourceDurationSeconds ?? transcript.durationSeconds) || null,
         sourceProbeDurationSec: probe.success ? probe.data.durationSec : null, utterances: transcriptUtteranceSchema.array().parse(transcript.utterancesJson ?? []), fullText: transcript.text ?? "",
         speakerCount: transcript.speakerCount, sourceLanguageCode: transcript.languageCode, audienceDataLine },
-      editor: prepareDetectedClipSeed(state.project, pack, { quietRanges: transcript.sourceAudio?.quietRanges ?? null, languageCode: transcript.languageCode, aiFillers, emojiPicks, defaultScenes }), provider: config.provider, systemPrompt: SYSTEM_PROMPT, responseSchemaHash: await responseSchemaHash };
+      editor: prepareDetectedClipSeed(state.project, pack, { quietRanges: transcript.sourceAudio?.quietRanges ?? null, languageCode: transcript.languageCode, aiFillers, emojiPicks, defaultScenes }), provider: config.provider, systemPrompt: SYSTEM_PROMPT, responseSchemaHash: await responseSchemaHash,
+      editorPass: { provider: { model: config.editorProvider.model, reasoningEffort: config.editorProvider.reasoningEffort }, ...await clipEditorContract() } };
   }
   async function register(tx: Tx, rows: ClipSelectionWindow[]): Promise<ClipSelectionPreparation> {
-    if (!rows.length || rows.length !== rows[0]!.windowCount || rows.some((row, index) => row.windowIndex !== index || row.selectionHash !== rows[0]!.selectionHash || row.inputStorageKey !== rows[0]!.inputStorageKey)) throw new Error("Selection membership is incomplete");
-    const windows: ExecutionDispatchReference[] = [], dispatchIds: string[] = [];
-    for (const row of rows) if (row.status === "queued" || row.status === "running") {
-      const reference = await registerClipSelectionWindow(tx, row); windows.push(reference); dispatchIds.push(reference.dispatchId);
-      const deadline = await appendExecutionDispatch(tx, { ...reference, subject: reference.subject, dueAt: row.operationDeadlineAt,
-        wakeKind: "selection_deadline", deadlineKind: "operation", observedDeadlineAt: row.operationDeadlineAt });
-      dispatchIds.push(deadline.reference.dispatchId);
-    }
-    return { kind: "prepared", windowCount: rows.length, windows, dispatchIds };
+    const membership = clipSelectionMembership(rows);
+    return { kind: "prepared", windowCount: membership.proposers.length, ...await registerSelectionChildren(tx, membership) };
   }
   return {
     async prepare(reference: ExecutionDispatchReference): Promise<ClipSelectionPreparation> {
@@ -228,31 +253,64 @@ export function createClipSelectionPreparation(config: { database: PrismaClient;
         const parentRegistration = await tx.executionDispatch.findFirstOrThrow({ where: { subjectKind: "workflow_run", subjectId: row.workflowRunId, kind: "operation_driver",
           deploymentEpoch: row.deploymentEpoch, generation: row.workflowGeneration, wakeKind: null, deadlineKind: null }, orderBy: { createdAt: "asc" } });
         const parent: ClipSelectionParent = { id: row.workflowRunId, projectId: row.projectId, generation: row.workflowGeneration, deploymentEpoch: row.deploymentEpoch, inputHash: parentRegistration.inputHash };
-        return { parent, status: row.status, selectionHash: row.selectionHash, windowIndex: row.windowIndex, startSec: row.startSec, endSec: row.endSec,
-          input: { storageKey: row.inputStorageKey, etag: row.inputEtag, sha256: row.inputChecksumSha256, byteLength: Number(row.inputByteLength) } };
+        const role: ClipSelectionRole = isEditorSlot(row) ? "editor" : "proposer";
+        // Completed rows cannot change, so the editor's ordered inputs need no lock of their own.
+        const proposers = role === "editor" ? clipSelectionMembership(await tx.clipSelectionWindow.findMany({ where: { workflowRunId: row.workflowRunId,
+          workflowGeneration: row.workflowGeneration, deploymentEpoch: row.deploymentEpoch }, orderBy: { windowIndex: "asc" } })).proposers.map(proposerReceiptOf) : [];
+        return { parent, status: row.status, role, selectionHash: row.selectionHash, windowIndex: row.windowIndex, startSec: row.startSec, endSec: row.endSec,
+          input: inputReferenceOf(row), proposers };
       });
     },
-    async readFinalization(reference: ExecutionDispatchReference) {
-      return transaction(async tx => {
+    async readFinalization(reference: ExecutionDispatchReference): Promise<ClipSelectionFinalizationRead> {
+      return transaction(async (tx): Promise<ClipSelectionFinalizationRead> => {
         const state = await lockClipSelectionParent(tx, reference);
-        if (!state) return { kind: "superseded" as const };
-        if (["completed", "failed", "cancelled"].includes(state.run.status)) return { kind: "terminal" as const };
+        if (!state) return { kind: "superseded" };
+        if (["completed", "failed", "cancelled"].includes(state.run.status)) return { kind: "terminal" };
         const rows = await tx.clipSelectionWindow.findMany({ where: { workflowRunId: state.run.id, workflowGeneration: state.run.generation, deploymentEpoch: state.run.deploymentEpoch }, orderBy: { windowIndex: "asc" } });
-        if (!rows.length) return { kind: "not_prepared" as const };
-        if (rows.some(row => row.transcriptId !== state.transcript.id || row.transcriptContentHash !== rows[0]!.transcriptContentHash || row.selectionHash !== rows[0]!.selectionHash) ||
-          rows[0]!.transcriptContentHash !== await clipSelectionTranscriptHash(state.transcript)) return { kind: "superseded" as const };
-        if (rows.some(row => row.status !== "completed")) {
+        if (!rows.length) return { kind: "not_prepared" };
+        const membership = clipSelectionMembership(rows);
+        if (!await clipSelectionLineageCurrent(rows, state.transcript)) return { kind: "superseded" };
+        const phase = clipSelectionPhase(membership);
+        if (phase === "failed") return { kind: "failed" };
+        if (phase === "proposing" || phase === "editing") {
           const due = rows.filter(row => (row.status === "queued" && row.operationDeadlineAt <= state.now) ||
             (row.status === "running" && (row.operationDeadlineAt <= state.now || row.leaseExpiresAt! <= state.now)));
-          return { kind: "pending" as const, dueWindows: await Promise.all(due.map(row => registerClipSelectionWindow(tx, row))) };
+          return { kind: phase, dueWindows: await Promise.all(due.map(row => registerClipSelectionWindow(tx, row))) };
         }
-        const first = rows[0]!;
+        const first = membership.proposers[0]!;
         const parent: ClipSelectionParent = { id: state.run.id, projectId: state.project.id, generation: state.run.generation, deploymentEpoch: state.run.deploymentEpoch, inputHash: reference.inputHash };
-        const proof: ClipSelectionFinalizationProof = { selectionHash: first.selectionHash,
-          input: { storageKey: first.inputStorageKey, etag: first.inputEtag, sha256: first.inputChecksumSha256, byteLength: Number(first.inputByteLength) },
-          windows: rows.map(row => ({ id: row.id, generation: row.generation, windowIndex: row.windowIndex, result: { storageKey: row.resultStorageKey!, etag: row.resultEtag!, sha256: row.resultHash!, byteLength: Number(row.resultByteLength!) },
-            tokensUsed: row.tokensUsed!, providerRequestId: row.providerRequestId })) };
-        return { kind: "ready" as const, parent, proof };
+        const proof: ClipSelectionFinalizationProof = { selectionHash: first.selectionHash, input: inputReferenceOf(first), windows: membership.proposers.map(proposerReceiptOf) };
+        const { editor } = membership;
+        return editor ? { kind: "edited", parent, proof: { ...proof, editor: { ...resultReceiptOf(editor), inputHash: editor.inputHash } } }
+          : { kind: "needs_editor", parent, proof };
+      });
+    },
+    /** Creates the one editor row of a parent generation, or reports the one there is. Parent lock,
+     * then the generation's window rows by id, then dispatch registration. No provider or R2 I/O. */
+    async ensureEditorWindow(reference: ExecutionDispatchReference, request: { proof: ClipSelectionFinalizationProof; inputHash: string; estimatedTokens: number; startSec: number; endSec: number }): Promise<ClipSelectionEditorWindow> {
+      return transaction(async (tx): Promise<ClipSelectionEditorWindow> => {
+        const state = await lockClipSelectionParent(tx, reference);
+        if (!state) return { kind: "superseded", dispatchIds: [] };
+        const { run, now } = state;
+        if (["completed", "failed", "cancelled"].includes(run.status)) return { kind: "terminal", dispatchIds: [] };
+        if (run.status !== "waiting") throw new Error("selection_parent_not_waiting");
+        await tx.$queryRaw`SELECT id FROM "ClipSelectionWindow" WHERE "workflowRunId" = ${run.id}::uuid AND "workflowGeneration" = ${run.generation} ORDER BY id FOR UPDATE`;
+        const rows = await tx.clipSelectionWindow.findMany({ where: { workflowRunId: run.id, workflowGeneration: run.generation, deploymentEpoch: run.deploymentEpoch }, orderBy: { windowIndex: "asc" } });
+        const membership = clipSelectionMembership(rows);
+        if (!await clipSelectionLineageCurrent(rows, state.transcript)) return { kind: "superseded", dispatchIds: [] };
+        if (membership.editor) return { kind: "exists", status: membership.editor.status, dispatchIds: (await registerSelectionChildren(tx, membership)).dispatchIds };
+        if (!clipSelectionProposerProofMatches(membership.proposers, request.proof)) throw new Error("selection_finalization_proof_conflict");
+        const first = membership.proposers[0]!;
+        const inputHash = await clipSelectionEditorInputHash({ selectionHash: first.selectionHash, proposerResultHashes: membership.proposers.map(row => row.resultHash!), requestVersion: CLIP_EDITOR_REQUEST_VERSION });
+        if (inputHash !== request.inputHash) throw new Error("selection_editor_input_conflict");
+        const editor = await tx.clipSelectionWindow.create({ data: { projectId: first.projectId, workflowRunId: first.workflowRunId, workflowGeneration: first.workflowGeneration,
+          deploymentEpoch: first.deploymentEpoch, transcriptId: first.transcriptId, transcriptGeneration: first.transcriptGeneration, transcriptAttemptId: first.transcriptAttemptId,
+          transcriptContentHash: first.transcriptContentHash, sourceRevision: first.sourceRevision, sourceAudioId: first.sourceAudioId, sourceAudioBindingHash: first.sourceAudioBindingHash,
+          selectionHash: first.selectionHash, windowCount: first.windowCount, windowIndex: first.windowCount, startSec: request.startSec, endSec: request.endSec, inputHash,
+          inputStorageKey: first.inputStorageKey, inputEtag: first.inputEtag, inputChecksumSha256: first.inputChecksumSha256, inputByteLength: first.inputByteLength,
+          estimatedTokens: request.estimatedTokens, maxAttempts: CLIP_SELECTION_ROLE_BUDGET.editor.maxAttempts, operationDeadlineAt: new Date(now.getTime() + 600_000),
+          createdAt: now, providerQueuedAt: now } });
+        return { kind: "created", dispatchIds: (await registerSelectionChildren(tx, { proposers: membership.proposers, editor })).dispatchIds };
       });
     },
   };

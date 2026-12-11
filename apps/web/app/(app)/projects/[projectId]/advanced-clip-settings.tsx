@@ -122,8 +122,11 @@ export function AdvancedClipSettings({
 
   const clipMode = mode === "clip";
   const customLength = clipMode && clipLengthPreset === "auto";
+  // The untouched Auto range keeps Auto's own target; a moved range aims at its middle.
+  const autoPreferred =
+    preferred[0] === autoRange.preferredMinDurationSec && preferred[1] === autoRange.preferredMaxDurationSec;
   const targetSec = clamp(
-    Math.round((preferred[0] + preferred[1]) / 2),
+    autoPreferred ? autoRange.clipDurationSecTarget : Math.round((preferred[0] + preferred[1]) / 2),
     Math.max(15, allowed[0]),
     allowed[1],
   );

@@ -8,6 +8,7 @@ import { WorkflowRunLifecycle } from "@narriflow/services/workflow-run-lifecycle
 import { workflowRunExecutionInputHash } from "@narriflow/services/workflow-execution-input";
 import { appendExecutionDispatch } from "@narriflow/services/execution-dispatch";
 import { clipSelectionBytesHash, encodeClipSelectionResult } from "@narriflow/services/clip-selection-input";
+import { selectionEditorTestAnswer } from "../../../../packages/services/src/selection-execution-test-support";
 import { createSyntheticSelectionCapsule } from "./selection-fixture";
 
 /** Fixed isolated fixture only. No HTTP caller can select SQL, IDs, text or a database. */
@@ -43,12 +44,12 @@ export async function runSelectionFinalizationFixture(database: PrismaClient) {
         async write(key, bytes) { objects.set(key, bytes.slice()); return { etag: '"synthetic-sealed"', byteLength: bytes.byteLength, sha256: await clipSelectionBytesHash(bytes) }; },
         async read(object) { const bytes = objects.get(object.storageKey); if (!bytes || object.etag !== '"synthetic-sealed"') throw new Error("selection_gate_private_object_missing"); return bytes.slice(); },
       };
-      const preparation = createClipSelectionPreparation({ database, storage, provider: synthetic.provider });
+      const preparation = createClipSelectionPreparation({ database, storage, provider: synthetic.provider, editorProvider: synthetic.editorPass.provider });
       const prepareStarted = performance.now(), prepared = await preparation.prepare(reference), prepareMs = Math.round(performance.now() - prepareStarted);
       if (prepared.kind !== "prepared" || prepared.windowCount !== 6) throw new Error("selection_gate_window_count");
       const windows = await database.clipSelectionWindow.findMany({ where: { workflowRunId: run.id }, orderBy: { windowIndex: "asc" } });
-      // Synthetic completed evidence isolates finalization timing. It makes no
-      // provider call and does not claim the executor-admission gate.
+      // Synthetic completed proposer evidence isolates finalization timing. No external
+      // provider is called and this does not claim the executor-admission gate.
       for (const window of windows) {
         const clips = Array.from({ length: 8 }, (_, index) => ({ title: `Synthetic complete story ${window.windowIndex}-${index}`, start_time: window.startSec + index * 180, end_time: window.startSec + index * 180 + 45,
           hook_text: "A synthetic hook", payoff_text: "A synthetic payoff", reasoning: "A complete synthetic story", category: "story", platform_fit: ["tiktok"], hook_strength: 80, emotional_intensity: 80, story_completeness_score: 95, broll_cues: [] }));
@@ -62,8 +63,17 @@ export async function runSelectionFinalizationFixture(database: PrismaClient) {
       const control = createClipSelectionControl({ preparation, lifecycle: createClipSelectionLifecycle({ database, maxInFlightRequests: 4, maxEstimatedTokens: 200000 }), storage,
         finalization: { async finalizeClipSelection(...args) { const started = performance.now(); try { return await workflow.finalizeClipSelection(...args); } finally { authorityTransactionMs.push(Math.round(performance.now() - started)); } } },
         async deliver(ids) { if (ids.length && await database.executionDispatch.count({ where: { id: { in: [...new Set(ids)] } } }) !== new Set(ids).size) throw new Error("selection_gate_wake_missing"); },
-        provider: { async generate() { throw new Error("selection_gate_must_not_call_provider"); } },
+        provider: { async generate(request) {
+          if (request.schemaName !== "clip_editor") throw new Error("selection_gate_must_not_call_provider");
+          return { kind: "completed", content: selectionEditorTestAnswer(request.userPrompt), tokensUsed: 1000, inputTokens: 900, outputTokens: 100, providerRequestId: "synthetic-editor", rateLimitHeaders: {} };
+        } },
       });
+      // The first parent command only creates the editor window, which the synthetic provider answers.
+      const opened = await control.runParent(reference), editor = await preparation.prepare(reference);
+      if (opened.kind !== "wait" || editor.kind !== "prepared" || editor.windows.length !== 1) throw new Error("selection_gate_editor_window");
+      const edited = await control.runWindow(editor.windows[0]!);
+      if (edited.kind !== "complete" || edited.outcome !== "completed") throw new Error("selection_gate_editor_result");
+      authorityTransactionMs.length = 0;
       const finalizeStarted = performance.now(), finalized = await control.runParent(reference), finalizeMs = Math.round(performance.now() - finalizeStarted);
       const replayStarted = performance.now(), replay = await control.runParent(reference), replayMs = Math.round(performance.now() - replayStarted);
       const clips = await database.clip.count({ where: { projectId } }), renders = await database.clipRender.count({ where: { clip: { projectId } } });

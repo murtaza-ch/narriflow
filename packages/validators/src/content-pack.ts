@@ -32,15 +32,25 @@ export const defaultAspectRatioSchema = z.enum(["9:16", "1:1", "16:9", "4:5"]);
 /** Single source of truth for the playbook version stamped on new packs. */
 export const PLATFORM_PLAYBOOK_VERSION = "platform-playbook-v1";
 
+/** The Auto clip length: the one default duration policy, for the preset and
+ * for a Content Pack that names no duration fields. */
+const AUTO_CLIP_LENGTH = {
+  clipDurationSecTarget: 45,
+  minDurationSec: 25,
+  preferredMinDurationSec: 30,
+  preferredMaxDurationSec: 180,
+  maxDurationSec: 180,
+};
+
 export const contentPackSchema = z.object({
   outputTypes: z.array(outputTypeSchema).min(1),
   clipGenerationMode: clipGenerationModeSchema.default("best"),
   clipCountTarget: z.number().int().min(3).max(30),
   clipDurationSecTarget: z.number().int().min(15).max(180),
-  minDurationSec: z.number().int().min(5).max(120).default(15),
-  preferredMinDurationSec: z.number().int().min(5).max(120).default(30),
-  preferredMaxDurationSec: z.number().int().min(5).max(180).default(60),
-  maxDurationSec: z.number().int().min(10).max(180).default(90),
+  minDurationSec: z.number().int().min(5).max(120).default(AUTO_CLIP_LENGTH.minDurationSec),
+  preferredMinDurationSec: z.number().int().min(5).max(120).default(AUTO_CLIP_LENGTH.preferredMinDurationSec),
+  preferredMaxDurationSec: z.number().int().min(5).max(180).default(AUTO_CLIP_LENGTH.preferredMaxDurationSec),
+  maxDurationSec: z.number().int().min(10).max(180).default(AUTO_CLIP_LENGTH.maxDurationSec),
   platformTargets: z
     .array(clipPlatformTargetSchema)
     .min(1)
@@ -138,13 +148,7 @@ export const clipLengthPresetRanges: Record<
     maxDurationSec: number;
   }
 > = {
-  auto: {
-    clipDurationSecTarget: 45,
-    minDurationSec: 15,
-    preferredMinDurationSec: 30,
-    preferredMaxDurationSec: 60,
-    maxDurationSec: 90,
-  },
+  auto: AUTO_CLIP_LENGTH,
   under_30s: {
     clipDurationSecTarget: 25,
     minDurationSec: 10,

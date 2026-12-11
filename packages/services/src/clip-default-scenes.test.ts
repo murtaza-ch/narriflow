@@ -151,11 +151,12 @@ describe("default scenes on new clips", () => {
 describe("the selection seed hash", () => {
   const parent = { id: "00000000-0000-4000-8000-000000000001", projectId: "00000000-0000-4000-8000-000000000002", generation: 1, deploymentEpoch: 1, inputHash: hex("a") };
   const contentPack = contentPackSchema.parse({ outputTypes: ["short_clip"], clipCountTarget: 3, clipDurationSecTarget: 45, platformPlaybookVersion: "platform-playbook-v1" });
-  const capsuleHash = async (defaultScenes: DefaultSceneBlocks) => (await encodeClipSelectionInput({ version: 1, parent,
+  const capsuleHash = async (defaultScenes: DefaultSceneBlocks) => (await encodeClipSelectionInput({ version: 2, parent,
     transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: hex("b"), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
     planning: { projectTitle: "t", contentPack, sourceDurationSec: 60, sourceProbeDurationSec: 60, utterances: [], fullText: "", speakerCount: 1, sourceLanguageCode: "en", audienceDataLine: null },
     editor: prepareDetectedClipSeed(project, contentPack, { quietRanges: null, languageCode: "en", defaultScenes }),
-    provider: { model: "gpt-6-luna", reasoningEffort: "medium", maxOutputTokens: 32000 }, systemPrompt: "s", responseSchemaHash: hex("c") })).sha256;
+    provider: { model: "gpt-6-luna", reasoningEffort: "medium", maxOutputTokens: 32000 }, systemPrompt: "s", responseSchemaHash: hex("c"),
+    editorPass: { provider: { model: "gpt-6.1-terra", reasoningEffort: "low" }, systemPrompt: "e", userTemplate: "t", responseSchemaHash: hex("d"), requestVersion: 2 } })).sha256;
 
   test("is stable across a retry and changes when a default changes", async () => {
     const current = world();

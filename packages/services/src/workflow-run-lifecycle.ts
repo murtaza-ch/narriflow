@@ -48,13 +48,13 @@ import { lockWorkspaceUsage } from "./processing-usage";
 import { appendExportBundleExpiry } from "./export-bundle-expiry";
 import type { ExecutorDomainLock, ExecutorMutationContext, ExecutorMutationResult, ExecutorFailureInput, ExecutorReleaseInput, ExecutorProgressInput, ExecutorArtifactCommit, ExecutorExpiryObservation, ExecutorExpiryResult } from "./executor-domain-control";
 import { appendScribeCapacityWakesWithinTransaction } from "./transcription-admission";
-import { lockClipSelectionParent, clipSelectionTranscriptHash, cancelClipSelectionWindowsWithinTransaction } from "./clip-selection-window";
+import { lockClipSelectionParent, clipSelectionLineageCurrent, clipSelectionMembership, clipSelectionPhase, cancelClipSelectionWindowsWithinTransaction } from "./clip-selection-window";
 import { brandOwnerForWorkspace } from "./brand-ownership";
 import { acquireLibraryLockShared } from "./library-reference-guard";
 import { assertExportSnapshotFilesLive, detectedClipLibraryPlan, readExportSnapshotLibrary, stripDetectedClipRows, type LibraryWriteScope } from "./library-document-writers";
 import { admitCaptionedExportWithinTransaction, resolveClipExportOutput } from "./clip-export.service";
 import { clearProjectWatermarksWithinTransaction, type WatermarkClearanceResult } from "./watermark-clearance";
-import type { ClipSelectionFinalizationResult, PreparedClipSelectionFinalization } from "./clip-selection-finalization";
+import { assertSelectionProof, selectionProofPredatesRows, selectionWritableClips, type ClipSelectionEditorCounts, type ClipSelectionFinalizationResult, type PreparedClipSelectionFinalization } from "./clip-selection-finalization";
 /** An explicit release delays its next generation for physical process drain.
  * Ownership is already revoked; this delay never extends the old lease. */
 export const WORKFLOW_RELEASE_GRACE_MS = 30_000;
@@ -2392,12 +2392,15 @@ export class WorkflowRunLifecycle {
 
   /** Verified private results become Clips, render obligations and one terminal event together. */
   async finalizeClipSelection(reference: ExecutionDispatchReference, prepared: PreparedClipSelectionFinalization | null): Promise<ClipSelectionFinalizationResult> {
+    const writable = prepared ? selectionWritableClips(prepared.outcome) : null;
     // Rows that name no library file take no library lock and run no guard statement.
-    const libraryPlan = prepared?.outcome.kind === "clips" ? detectedClipLibraryPlan(prepared.outcome.clips) : null;
+    const libraryPlan = writable ? detectedClipLibraryPlan(writable) : null;
     // Set by the attempt that commits; every attempt starts from zero, so a failed or retried attempt leaves nothing behind.
     let droppedLibraryMedia: { count: number; projectId: string } | null = null;
+    let edited: (ClipSelectionEditorCounts & { workflowRunId: string }) | null = null;
     const result: ClipSelectionFinalizationResult = await this.transaction(async tx => {
       droppedLibraryMedia = null;
+      edited = null;
       // library lock before any asset or kit lock; see library-reference-guard.ts. It is the first lock of
       // the transaction, ahead of the epoch, Workspace usage, Project and run rows `lockClipSelectionParent` takes.
       const libraryScope = libraryPlan ? await this.libraryScopeOfRun(tx, reference) : null;
@@ -2406,53 +2409,52 @@ export class WorkflowRunLifecycle {
       if (!state) return { kind: "superseded", dispatchIds: [] };
       const { run, project, now, transcript } = state;
       if (libraryScope && libraryScope.workspaceId !== project.workspaceId) throw new Error("clip_selection_library_scope_mismatch");
-      queueProjectProgressCatchup(tx, project.id);
       await tx.$queryRaw`SELECT id FROM "ClipSelectionWindow" WHERE "workflowRunId" = ${run.id}::uuid AND "workflowGeneration" = ${run.generation} ORDER BY id FOR UPDATE`;
       const windows = await tx.clipSelectionWindow.findMany({ where: { workflowRunId: run.id, workflowGeneration: run.generation, deploymentEpoch: run.deploymentEpoch }, orderBy: { windowIndex: "asc" } });
-      if (!windows.length) return { kind: "not_prepared", dispatchIds: [] };
-      const first = windows[0]!;
-      if (windows.length !== first.windowCount || windows.some((window, index) => window.windowIndex !== index || window.selectionHash !== first.selectionHash || window.transcriptId !== transcript.id ||
-        window.transcriptGeneration !== transcript.selectionGeneration || window.transcriptAttemptId !== transcript.workflowAttemptId || window.sourceRevision !== transcript.sourceRevision || window.sourceAudioId !== transcript.sourceAudioId ||
-        window.sourceAudioBindingHash !== (transcript.sourceAudio?.bindingHash ?? null) || window.transcriptContentHash !== first.transcriptContentHash) || first.transcriptContentHash !== await clipSelectionTranscriptHash(transcript)) return { kind: "superseded", dispatchIds: [] };
+      // Every exit that commits or replays catches progress up; a `phase_advanced` answer changes nothing and queues nothing.
+      const catchUp = () => queueProjectProgressCatchup(tx, project.id);
+      if (!windows.length) { catchUp(); return { kind: "not_prepared", dispatchIds: [] }; }
+      const membership = clipSelectionMembership(windows);
+      if (!await clipSelectionLineageCurrent(windows, transcript)) { catchUp(); return { kind: "superseded", dispatchIds: [] }; }
+      const { proposers } = membership;
       // This stable UUID correlates events. It is never an executor token or a parent lease.
-      const origin = { projectId: project.id, workflowRunId: run.id, eventId: first.id };
+      const origin = { projectId: project.id, workflowRunId: run.id, eventId: proposers[0]!.id };
       const replayWakes = async () => {
         const handoff = await tx.workflowEvent.findFirst({ where: { workflowRunId: run.id, dedupeKey: { startsWith: `${run.id}:${origin.eventId}:render_handoff:` } }, orderBy: { seq: "desc" }, select: { payload: true } });
         if (!handoff) return [];
         const event = workflowStageUpdatedEventSchema.parse(handoff.payload);
         return event.followUpWorkflowRunId ? [(await this.dispatchRunWithinTransaction(tx, event.followUpWorkflowRunId)).reference.dispatchId] : [];
       };
-      if (["completed", "failed", "cancelled"].includes(run.status)) return { kind: run.status as "completed" | "failed" | "cancelled", dispatchIds: await replayWakes() };
-      const failed = windows.find(window => window.status === "failed" || window.status === "cancelled");
-      if (!failed && windows.some(window => window.status !== "completed")) {
-        const progress = 20 + Math.round(windows.filter(window => window.status === "completed").length / windows.length * 60);
+      if (["completed", "failed", "cancelled"].includes(run.status)) { catchUp(); return { kind: run.status as "completed" | "failed" | "cancelled", dispatchIds: await replayWakes() }; }
+      const phase = clipSelectionPhase(membership);
+      // Evidence read before the rows moved on says nothing about them now: the caller takes another pass.
+      // That holds for an editor that has since failed too. A failed phase carries no receipts to check.
+      if (prepared && selectionProofPredatesRows(membership, prepared.proof)) return { kind: "phase_advanced", dispatchIds: [] };
+      if (phase !== "failed" && (prepared ? await assertSelectionProof(membership, prepared) === "phase_advanced" : phase === "needs_editor" || phase === "edited")) return { kind: "phase_advanced", dispatchIds: [] };
+      catchUp();
+      const rows = membership.editor ? [...proposers, membership.editor] : proposers;
+      const failed = rows.find(window => window.status === "failed" || window.status === "cancelled");
+      if (phase === "proposing" || phase === "editing") {
+        const progress = phase === "editing" ? 75 : 20 + Math.round(proposers.filter(window => window.status === "completed").length / proposers.length * 50);
         await tx.workflowRun.update({ where: { id: run.id }, data: { progress } });
         await this.appendEvent(tx, { projectId: project.id, workflowRunId: run.id, attemptId: origin.eventId, stage: "moment_detection", status: "waiting", progress,
           errorCode: null, transition: `selection_progress:${progress}` });
-        const deadlines = windows.filter(window => window.status === "queued" || window.status === "running").map(window => window.leaseExpiresAt ?? (window.retryAt && window.retryAt > now ? window.retryAt : window.operationDeadlineAt));
+        const deadlines = rows.filter(window => window.status === "queued" || window.status === "running").map(window => window.leaseExpiresAt ?? (window.retryAt && window.retryAt > now ? window.retryAt : window.operationDeadlineAt));
         return { kind: "wait", dueAt: new Date(Math.min(...deadlines.map(deadline => deadline.getTime()))), dispatchIds: [] };
       }
-      if (!failed) {
-        if (!prepared) return { kind: "not_prepared", dispatchIds: [] };
-        const { proof } = prepared;
-        if (proof.selectionHash !== first.selectionHash || proof.windows.length !== windows.length || windows.some(window => {
-          const result = proof.windows.find(candidate => candidate.id === window.id);
-          return window.inputStorageKey !== proof.input.storageKey || window.inputEtag !== proof.input.etag || window.inputChecksumSha256 !== proof.input.sha256 || window.inputByteLength !== BigInt(proof.input.byteLength) ||
-            !result || result.generation !== window.generation || result.windowIndex !== window.windowIndex || result.result.storageKey !== window.resultStorageKey || result.result.etag !== window.resultEtag ||
-            result.result.sha256 !== window.resultHash || BigInt(result.result.byteLength) !== window.resultByteLength || result.tokensUsed !== window.tokensUsed || result.providerRequestId !== window.providerRequestId;
-        })) throw new Error("selection_finalization_proof_conflict");
-      }
-      const failureCode = failed?.errorCode ?? (prepared?.outcome.kind === "failure" ? prepared.outcome.code : null);
+      const outcome = prepared?.outcome;
+      const failureCode = failed?.errorCode ?? (outcome?.kind === "failure" ? outcome.code
+        : outcome?.kind === "empty_pool" || (outcome?.kind === "edited" && !outcome.clips.length) ? "no_clips_detected" : null);
       let generationExport: { exportId: string; clipId: string } | undefined;
       const dispatchIds: string[] = [];
       if (failed || failureCode) {
         dispatchIds.push(...await cancelClipSelectionWindowsWithinTransaction(tx, { projectId: project.id, workflowRunId: run.id, deploymentEpoch: run.deploymentEpoch,
           errorCode: failureCode ?? "selection_window_failed", now, cause: origin.eventId }));
       } else {
-        if (!prepared || prepared.outcome.kind !== "clips" || !prepared.outcome.clips.length) throw new Error("selection_finalization_clips_missing");
-        const dropped = await this.replaceDetectedClipsWithinTransaction(tx, origin, prepared.outcome.clips, libraryScope && libraryPlan ? { scope: libraryScope, plan: libraryPlan } : null);
+        if (!writable?.length || (outcome?.kind !== "caption_only" && outcome?.kind !== "edited")) throw new Error("selection_finalization_clips_missing");
+        const dropped = await this.replaceDetectedClipsWithinTransaction(tx, origin, writable, libraryScope && libraryPlan ? { scope: libraryScope, plan: libraryPlan } : null);
         if (dropped > 0) droppedLibraryMedia = { count: dropped, projectId: project.id };
-        const pack = prepared.outcome.contentPack;
+        const pack = outcome.contentPack;
         let renders: RenderArtifactInput[] = [];
         if (pack.mode === "caption_only" && pack.captionedVideo) generationExport = await admitCaptionedExportWithinTransaction(tx, origin, pack.captionedVideo);
         else {
@@ -2471,11 +2473,14 @@ export class WorkflowRunLifecycle {
       await this.appendEvent(tx, { projectId: project.id, workflowRunId: run.id, attemptId: origin.eventId, stage: "moment_detection", status, progress: 100,
         errorCode: status === "failed" ? failureCode ?? "selection_window_failed" : null, transition: `terminal:${status}`, ...(generationExport ? { generationExport } : {}) });
       await this.emitFinishedOperations(tx, { workflowRunId: run.id, projectId: project.id, stage: "moment_detection" });
+      if (!failed && outcome?.kind === "edited") edited = { workflowRunId: run.id, ...outcome.counts };
       return { kind: status, dispatchIds };
     });
     // After commit only: one line per generated run, never for a refused or retried attempt.
     const dropped = droppedLibraryMedia as { count: number; projectId: string } | null;
     if (dropped) console.warn(JSON.stringify({ level: "info", message: "generation_library_media_dropped", count: dropped.count, projectId: dropped.projectId }));
+    const committed = edited as (ClipSelectionEditorCounts & { workflowRunId: string }) | null;
+    if (committed) console.warn(JSON.stringify({ level: "info", message: "clip_selection_edited", ...committed }));
     return result;
   }
 

@@ -47,14 +47,14 @@ suite("Restore of immutable paid object results",()=>{
     const base=(await db.$transaction(tx=>appendWorkflowRunDispatch(tx,run.id))).reference;
     const objects=new Map<string,Uint8Array>();let writes=0,providerCalls=0;
     const storage:ClipSelectionStorage={async write(key,bytes){writes++;objects.set(key,bytes.slice());return {etag:'"sealed"',byteLength:bytes.byteLength,sha256:await clipSelectionBytesHash(bytes)};},async read(ref){const bytes=objects.get(ref.storageKey);if(!bytes || ref.etag!=='"sealed"')throw Error("Object precondition");return bytes.slice();}};
-    const preparation=createClipSelectionPreparation({database:db,storage,provider:{model:"gpt-6-luna",reasoningEffort:"medium",maxOutputTokens:32000},guidance:{async promptLine(){return "Frozen guidance";}}});
+    const preparation=createClipSelectionPreparation({database:db,storage,provider:{model:"gpt-6-luna",reasoningEffort:"medium",maxOutputTokens:32000},editorProvider:{model:"gpt-6.1-terra",reasoningEffort:"low"},guidance:{async promptLine(){return "Frozen guidance";}}});
     const prepared=await preparation.prepare(base);if(prepared.kind!=="prepared")throw Error("Selection not prepared");expect(prepared.windows).toHaveLength(2);
     const lifecycle=createClipSelectionLifecycle({database:db,maxInFlightRequests:2,maxEstimatedTokens:1000000});
-    const control=createClipSelectionControl({preparation,lifecycle,storage,deliver:async()=>{},provider:{async generate(){providerCalls++;return {kind:"completed",content:'{"clips":[]}',tokensUsed:117,providerRequestId:"captured-paid-request",rateLimitHeaders:{}};}}});
+    const control=createClipSelectionControl({preparation,lifecycle,storage,deliver:async()=>{},provider:{async generate(){providerCalls++;return {kind:"completed",content:'{"clips":[]}',tokensUsed:117,inputTokens:100,outputTokens:17,providerRequestId:"captured-paid-request",rateLimitHeaders:{}};}}});
     await control.runWindow(prepared.windows[0]!);
     let retryReference=prepared.windows[1]!;
     for(let i=0;i<2;i++){
-      const acquired=await lifecycle.admit(retryReference,{owner:crypto.randomUUID()});if(acquired.kind!=="acquired")throw Error("Window not admitted");await lifecycle.start(acquired.attempt);
+      const acquired=await lifecycle.admit(retryReference,{owner:crypto.randomUUID()});if(acquired.kind!=="acquired")throw Error("Window not admitted");await lifecycle.start(acquired.attempt,{minRemainingMs:1});
       const retry=await lifecycle.retry(acquired.attempt,{code:"openai_rate_limited",dueAt:new Date(0)});if(retry.kind!=="retried")throw Error("Window not retried");
       retryReference=(await readExecutionDispatch(db,retry.dispatchIds[0]!))!.reference;
     }
@@ -72,7 +72,16 @@ suite("Restore of immutable paid object results",()=>{
     const saved=objects.get(old[0]!.resultStorageKey!)!;objects.set(old[0]!.resultStorageKey!,new Uint8Array());
     await expect(restore.run(reference)).rejects.toThrow("Selection object checksum mismatch");expect(writes).toBe(writesBefore);objects.set(old[0]!.resultStorageKey!,saved);
     lose=true;
-    await expect(restore.run(reference)).rejects.toThrow("Lost transformed ACK");
+    // Interleaving 12: the locked snapshot takes the old window rows before it plans any cleanup obligation.
+    let release!:()=>void,markHeld!:(pid:number)=>void;const released=new Promise<void>(resolve=>{release=resolve;}),held=new Promise<number>(resolve=>{markHeld=resolve;});
+    const holder=db.$transaction(async tx=>{await tx.$queryRaw`SELECT id FROM "ClipSelectionWindow" WHERE id=${old[1]!.id}::uuid FOR UPDATE`;const [session]=await tx.$queryRaw<Array<{pid:number}>>`SELECT pg_backend_pid() AS pid`;markHeld(session!.pid);await released;});
+    const pid=await held,obligations=()=>db.mediaCleanupObligation.count({where:{projectId:project.id}}),planned=await obligations();
+    const restoring=expect(restore.run(reference)).rejects.toThrow("Lost transformed ACK");
+    try{
+      let blocked=false;for(let count=0;count<200&&!blocked;count++){const [activity]=await db.$queryRaw<Array<{blocked:boolean}>>`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE ${pid}::integer = ANY(pg_blocking_pids(pid))) AS blocked`;blocked=activity!.blocked;if(!blocked)await new Promise(resolve=>setTimeout(resolve,5));}
+      expect(blocked).toBe(true);expect(await obligations()).toBe(planned);
+    }finally{release();await holder;}
+    await restoring;
     const current=await db.clipSelectionWindow.findMany({where:{workflowRunId:run.id,workflowGeneration:2},orderBy:{windowIndex:"asc"}});
     expect(current).toHaveLength(2);expect(current.map(row=>row.attemptCount)).toEqual([1,2]);expect(current.map(row=>row.operationDeadlineAt)).toEqual(old.map(row=>row.operationDeadlineAt));
     expect(current[0]).toMatchObject({status:"completed",tokensUsed:117,providerRequestId:"captured-paid-request",attemptToken:null,executorOwner:null});expect(current[1]).toMatchObject({status:"queued",attemptToken:null,executorOwner:null,generation:old[1]!.generation+1});

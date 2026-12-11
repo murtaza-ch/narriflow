@@ -1,26 +1,65 @@
-import type { ClipSelectionInput } from "@narriflow/validators";
+import { clipDurationBounds, type ClipSelectionInput, type ClipSelectionParent } from "@narriflow/validators";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
-import { clipSelectionBytesHash, clipSelectionWindowInputHash, decodeClipSelectionInput, decodeClipSelectionResult, encodeClipSelectionResult } from "./clip-selection-input";
-import { buildClipSelectionPlan, finalizeClipSelectionCandidates } from "./clip-selection-plan";
-import { CLIP_DETECTION_JSON_SCHEMA, normalizeLlmClip } from "./clip-selection-policy";
+import { buildClipEditorRequest, buildSelectionAudit, ClipEditorRequestTooLarge, editedClipsToDetectedClips, validateClipEditorResponse, CLIP_EDITOR_REQUEST_VERSION, type ClipEditorRawClip } from "./clip-editor-pass";
+import { CLIP_EDITOR_JSON_SCHEMA } from "./clip-editor-prompt";
+import { clipEditorContractMatches, clipSelectionBytesHash, clipSelectionEditorInputHash, clipSelectionWindowInputHash, decodeClipSelectionEditorResult, decodeClipSelectionInput,
+  decodeClipSelectionResult, encodeClipSelectionEditorResult, encodeClipSelectionResult } from "./clip-selection-input";
+import { buildClipSelectionPlan, type ParallelClipSelectionPlan } from "./clip-selection-plan";
+import { CLIP_DETECTION_JSON_SCHEMA, normalizeLlmClip, type FinalDetectedClip } from "./clip-selection-policy";
 import type { ClipSelectionProviderRequest, ClipSelectionProviderResult } from "./clip-selection-provider";
 import { writeClipSelectionObject, type ClipSelectionStorage, type createClipSelectionPreparation } from "./clip-selection-preparation";
-import { type createClipSelectionLifecycle, type ClipSelectionWindowAdmission, type ClipSelectionWindowSettlement } from "./clip-selection-window";
+import { CLIP_SELECTION_ROLE_BUDGET, providerBudget, type createClipSelectionLifecycle, type ClipSelectionObjectReference, type ClipSelectionRole,
+  type ClipSelectionWindowAdmission, type ClipSelectionWindowSettlement } from "./clip-selection-window";
 import { WorkflowFailure } from "./workflow-attempt-contract";
 import { buildDetectedClipRows } from "./clip-detection-persistence";
 import type { WorkflowRunLifecycle } from "./workflow-run-lifecycle";
-import type { ClipSelectionFinalizationResult, PreparedClipSelectionFinalization } from "./clip-selection-finalization";
+import type { ClipSelectionFinalizationProof, ClipSelectionProposerReceipt, PreparedClipSelectionFinalization } from "./clip-selection-finalization";
 
 export type ClipSelectionControlResult = { kind: "complete"; outcome: "completed" | "failed" | "cancelled" | "superseded" | "retried" } | { kind: "wait"; dueAt: Date };
 export interface ClipSelectionControlPorts {
-  preparation: ReturnType<typeof createClipSelectionPreparation>;
+  preparation: Preparation;
   lifecycle: ReturnType<typeof createClipSelectionLifecycle>;
   storage: ClipSelectionStorage;
   deliver(dispatchIds: readonly string[]): Promise<void>;
-  provider: { generate(input: ClipSelectionProviderRequest & { configuration: ClipSelectionInput["provider"] }): Promise<ClipSelectionProviderResult> };
-  observeProvider?(input: { windowId: string; providerRequestId: string | null; rateLimitHeaders: Readonly<Record<string, string>> }): void;
+  provider: { generate(input: ClipSelectionProviderRequest & { configuration: ClipSelectionInput["editorPass"]["provider"] }): Promise<ClipSelectionProviderResult> };
+  observeProvider?(input: { windowId: string; role: ClipSelectionRole; providerRequestId: string | null; rateLimitHeaders: Readonly<Record<string, string>> }): void;
   now?: () => Date;
   finalization?: Pick<WorkflowRunLifecycle, "finalizeClipSelection">;
+}
+
+/** Phases only move forward, so a parent needs few passes; the next Workflow retry takes more. */
+const PARENT_PASSES = 4;
+
+type Preparation = ReturnType<typeof createClipSelectionPreparation>;
+type WindowMetadata = NonNullable<Awaited<ReturnType<Preparation["readWindow"]>>>;
+type FinalizationRead = Awaited<ReturnType<Preparation["readFinalization"]>>;
+type CompletedProviderResult = Extract<ClipSelectionProviderResult, { kind: "completed" }>;
+/** One role's frozen request, and how its answer becomes the row's result object. */
+interface PreparedWindowCall {
+  request: Omit<ClipSelectionProviderRequest, "operationDeadlineAt" | "signal"> & { configuration: ClipSelectionInput["editorPass"]["provider"] };
+  encode(result: CompletedProviderResult): Promise<{ bytes: Uint8Array; sha256: string; byteLength: number }>;
+}
+
+/** Keeps a storage failure apart from evidence that was read and does not decode. */
+class SelectionReadFailed extends Error {
+  constructor(readonly permanent: boolean) { super("Private selection evidence could not be read"); }
+}
+
+/** Every proposer clip with its window, in `windowIndex` order and then array order. */
+function proposerPool(results: Array<Awaited<ReturnType<typeof decodeClipSelectionResult>>>): ClipEditorRawClip[] {
+  return results.flatMap((result, windowIndex) => result.clips.flatMap(raw => {
+    const clip = normalizeLlmClip(raw);
+    return clip ? [{ windowIndex, clip }] : [];
+  }));
+}
+function editorRequest(capsule: ClipSelectionInput, plan: ParallelClipSelectionPlan, rawClips: ClipEditorRawClip[]) {
+  return buildClipEditorRequest({ plan, rawClips, projectTitle: capsule.planning.projectTitle, sourceLanguageCode: capsule.planning.sourceLanguageCode,
+    clipLengthPreset: capsule.planning.contentPack.clipLengthPreset });
+}
+const totalTokens = (results: Array<{ tokensUsed: number }>) => results.reduce((sum, result) => sum + result.tokensUsed, 0);
+function clipRows(parent: ClipSelectionParent, capsule: ClipSelectionInput, clips: FinalDetectedClip[], model: string, totalTokensUsed: number) {
+  return buildDetectedClipRows({ projectId: parent.projectId, workflowRunId: parent.id, clips, seed: capsule.editor, utterances: capsule.planning.utterances,
+    llmMeta: { provider: "openai", model, totalTokensUsed } });
 }
 
 /** Workflow steps receive only these metadata dispositions, never private input or model text. */
@@ -32,11 +71,125 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
     if (result.kind === "acquired") throw new Error("An acquired owner requires a fresh start command");
     return result.kind === "wait" ? { kind: "wait", dueAt: result.dueAt } : { kind: "complete", outcome: result.kind };
   }
-  async function parentDisposition(result: ClipSelectionFinalizationResult): Promise<ClipSelectionControlResult> {
-    if (result.dispatchIds.length) await ports.deliver(result.dispatchIds);
-    if (result.kind === "not_prepared") throw new WorkflowFailure("selection_not_prepared", "retryable", "Selection has no frozen membership");
-    return result.kind === "wait" ? { kind: "wait", dueAt: result.dueAt } : { kind: "complete", outcome: result.kind };
+  async function read(reference: ClipSelectionObjectReference): Promise<Uint8Array> {
+    try { return await ports.storage.read(reference); }
+    catch (error) { throw new SelectionReadFailed(error instanceof WorkflowFailure && error.disposition === "permanent"); }
   }
+  /** The capsule's bytes go out of scope here, before any result is read. */
+  async function readCapsule(reference: ClipSelectionObjectReference, parent: ClipSelectionParent) {
+    return decodeClipSelectionInput(await read(reference), reference, parent);
+  }
+  /** At most six bounded result objects, read together. No model text leaves the step. */
+  async function readProposerResults(parent: ClipSelectionParent, selectionHash: string, receipts: ClipSelectionProposerReceipt[]) {
+    const bytes = await Promise.all(receipts.map(receipt => read(receipt.result)));
+    return Promise.all(receipts.map(async (receipt, index) => {
+      const result = await decodeClipSelectionResult(bytes[index]!, receipt.result, { parentId: parent.id, parentGeneration: parent.generation, selectionHash, windowIndex: receipt.windowIndex });
+      if (result.tokensUsed !== receipt.tokensUsed || result.providerRequestId !== receipt.providerRequestId) throw new Error("Selection result metadata mismatch");
+      return result;
+    }));
+  }
+
+  async function proposerCall(reference: ExecutionDispatchReference, metadata: WindowMetadata): Promise<PreparedWindowCall> {
+    const capsule = await readCapsule(metadata.input, metadata.parent);
+    if (metadata.selectionHash !== metadata.input.sha256 || capsule.responseSchemaHash !== await responseSchemaHash) throw new Error("Selection contract mismatch");
+    const plan = buildClipSelectionPlan(capsule.planning);
+    const window = plan.kind === "selection" ? plan.windows[metadata.windowIndex] : null;
+    if (!window?.userPrompt || window.startSec !== metadata.startSec || window.endSec !== metadata.endSec || await clipSelectionWindowInputHash({ selectionHash: metadata.selectionHash,
+      windowIndex: metadata.windowIndex, startSec: metadata.startSec, endSec: metadata.endSec }) !== reference.inputHash) throw new Error("Selection window mismatch");
+    const binding = { parentId: metadata.parent.id, parentGeneration: metadata.parent.generation, selectionHash: metadata.selectionHash, windowIndex: metadata.windowIndex };
+    return {
+      request: { configuration: capsule.provider, systemPrompt: capsule.systemPrompt, userPrompt: window.userPrompt, schemaName: "clip_detection", schema: CLIP_DETECTION_JSON_SCHEMA,
+        maxOutputTokens: capsule.provider.maxOutputTokens },
+      encode: result => encodeClipSelectionResult(binding, result.content, result),
+    };
+  }
+
+  async function editorCall(reference: ExecutionDispatchReference, metadata: WindowMetadata): Promise<PreparedWindowCall> {
+    const capsule = await readCapsule(metadata.input, metadata.parent);
+    const { editorPass } = capsule;
+    if (metadata.selectionHash !== metadata.input.sha256 || !await clipEditorContractMatches(editorPass)) throw new Error("Selection contract mismatch");
+    const results = await readProposerResults(metadata.parent, metadata.selectionHash, metadata.proposers);
+    const plan = buildClipSelectionPlan(capsule.planning);
+    if (plan.kind !== "selection") throw new Error("Selection window mismatch");
+    const request = editorRequest(capsule, plan, proposerPool(results));
+    const proposerResultHashes = metadata.proposers.map(receipt => receipt.result.sha256);
+    if (await clipSelectionEditorInputHash({ selectionHash: metadata.selectionHash, proposerResultHashes, requestVersion: editorPass.requestVersion }) !== reference.inputHash) throw new Error("Selection window mismatch");
+    return {
+      request: { configuration: editorPass.provider, systemPrompt: editorPass.systemPrompt, userPrompt: request.userPrompt, schemaName: "clip_editor", schema: CLIP_EDITOR_JSON_SCHEMA,
+        maxOutputTokens: request.maxOutputTokens },
+      async encode(result) {
+        const invalid = () => new WorkflowFailure("selection_editor_result_invalid", "permanent", "The editor's answer could not be used");
+        const validation = validateClipEditorResponse(result.content, request, plan, { sourceUtterances: plan.sourceUtterances, processingStartSec: capsule.planning.contentPack.processingStartSec,
+          processingEndSec: capsule.planning.contentPack.processingEndSec, sourceEdgeSec: capsule.editor.sourceDurationSec, storedMaxDurationSec: clipDurationBounds(false).maxSec });
+        if (validation.kind === "invalid") throw invalid();
+        // The audit is bounded by construction, so a failure here is a defect; a second paid call would not fix it.
+        try {
+          const audit = buildSelectionAudit({ plan, request, result: validation, lengthPreset: capsule.planning.contentPack.clipLengthPreset, editor: editorPass.provider,
+            proposer: { model: capsule.provider.model, tokensUsed: totalTokens(results) } });
+          return await encodeClipSelectionEditorResult({ version: 1, parentId: metadata.parent.id, parentGeneration: metadata.parent.generation, selectionHash: metadata.selectionHash,
+            proposerResultHashes, requestVersion: editorPass.requestVersion, inputTokens: result.inputTokens, outputTokens: result.outputTokens, tokensUsed: result.tokensUsed,
+            providerRequestId: result.providerRequestId, audit });
+        } catch { throw invalid(); }
+      },
+    };
+  }
+
+  /** Evidence that was read and does not hold fails the run; a transient read retries the step. */
+  async function overEvidence<T>(proof: ClipSelectionFinalizationProof, build: () => Promise<T>): Promise<T | { evidence: PreparedClipSelectionFinalization }> {
+    try { return await build(); }
+    catch (error) {
+      if (error instanceof SelectionReadFailed && !error.permanent) throw new WorkflowFailure("selection_result_unavailable", "retryable", "Private selection evidence is unavailable");
+      return { evidence: { proof, outcome: { kind: "failure", code: "selection_result_invalid" } } };
+    }
+  }
+  async function readProposals(parent: ClipSelectionParent, proof: ClipSelectionFinalizationProof) {
+    if (proof.selectionHash !== proof.input.sha256) throw new Error("Selection input binding mismatch");
+    const capsule = await readCapsule(proof.input, parent);
+    return { capsule, results: await readProposerResults(parent, proof.selectionHash, proof.windows) };
+  }
+
+  /** Every proposer is done: either the run ends on the pool alone, or the pool goes to the editor. */
+  function judgePool({ parent, proof }: Extract<FinalizationRead, { kind: "needs_editor" }>) {
+    return overEvidence<{ evidence: PreparedClipSelectionFinalization } | { editor: Parameters<Preparation["ensureEditorWindow"]>[1] }>(proof, async () => {
+      const { capsule, results } = await readProposals(parent, proof);
+      const plan = buildClipSelectionPlan(capsule.planning);
+      if (plan.kind === "caption_only") return { evidence: { proof, outcome: { kind: "caption_only", contentPack: capsule.planning.contentPack,
+        clips: clipRows(parent, capsule, plan.clips, "caption-only", totalTokens(results)) } } };
+      let request: ReturnType<typeof editorRequest>;
+      try { request = editorRequest(capsule, plan, proposerPool(results)); }
+      catch (error) {
+        if (error instanceof ClipEditorRequestTooLarge) return { evidence: { proof, outcome: { kind: "failure", code: "selection_request_too_large" } } };
+        throw error;
+      }
+      if (!request.candidates.length) return { evidence: { proof, outcome: { kind: "empty_pool" } } };
+      return { editor: { proof, startSec: plan.windows[0]!.startSec, endSec: plan.windows.at(-1)!.endSec,
+        estimatedTokens: Math.ceil((capsule.editorPass.systemPrompt.length + request.userPrompt.length) / 4) + request.maxOutputTokens,
+        // The version the preparation recomputes. A capsule frozen under another one is refused by the editor window itself.
+        inputHash: await clipSelectionEditorInputHash({ selectionHash: proof.selectionHash, proposerResultHashes: proof.windows.map(window => window.result.sha256),
+          requestVersion: CLIP_EDITOR_REQUEST_VERSION }) } };
+    });
+  }
+  /** The editor's stored picks as Clip rows. The request is rebuilt from the same plan and pool. */
+  async function editedEvidence({ parent, proof }: Extract<FinalizationRead, { kind: "edited" }>): Promise<PreparedClipSelectionFinalization> {
+    const built = await overEvidence(proof, async () => {
+      const { capsule, results } = await readProposals(parent, proof);
+      const receipt = proof.editor;
+      const editor = await decodeClipSelectionEditorResult(await read(receipt.result), receipt.result, { parentId: parent.id, parentGeneration: parent.generation, selectionHash: proof.selectionHash,
+        proposerResultHashes: proof.windows.map(window => window.result.sha256), requestVersion: capsule.editorPass.requestVersion });
+      if (editor.tokensUsed !== receipt.tokensUsed || editor.providerRequestId !== receipt.providerRequestId) throw new Error("Selection result metadata mismatch");
+      const plan = buildClipSelectionPlan(capsule.planning);
+      if (plan.kind !== "selection") throw new Error("Selection window mismatch");
+      const clips = editedClipsToDetectedClips(editor.audit, editorRequest(capsule, plan, proposerPool(results)), plan);
+      const { audit } = editor;
+      const evidence: PreparedClipSelectionFinalization = { proof, outcome: { kind: "edited", contentPack: capsule.planning.contentPack,
+        clips: clipRows(parent, capsule, clips, capsule.editorPass.provider.model, totalTokens(results) + editor.tokensUsed),
+        counts: { requested: audit.requested, delivered: audit.delivered, candidates: audit.candidates.length, rejected: audit.rejectedTotal, outcome: audit.outcome,
+          editorInputTokens: editor.inputTokens, editorOutputTokens: editor.outputTokens } } };
+      return { evidence };
+    });
+    return built.evidence;
+  }
+
   return {
     async prepare(reference: ExecutionDispatchReference) {
       const prepared = await ports.preparation.prepare(reference);
@@ -45,49 +198,44 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
       return metadata;
     },
     async runParent(reference: ExecutionDispatchReference): Promise<ClipSelectionControlResult> {
-      if (!ports.finalization) throw new Error("Selection finalization port is required");
-      const prepared = await ports.preparation.prepare(reference);
-      if (prepared.dispatchIds.length) await ports.deliver(prepared.dispatchIds);
-      if (prepared.kind !== "prepared") return prepared.kind === "superseded" ? { kind: "complete", outcome: "superseded" }
-        : parentDisposition(await ports.finalization.finalizeClipSelection(reference, null));
-      const read = await ports.preparation.readFinalization(reference);
-      if (read.kind === "superseded") return { kind: "complete", outcome: "superseded" };
-      if (read.kind !== "ready") {
-        if (read.kind === "pending") for (const child of read.dueWindows) {
+      const { finalization } = ports;
+      if (!finalization) throw new Error("Selection finalization port is required");
+      /** Null asks for another pass: the rows moved past what this pass read. */
+      async function finalize(evidence: PreparedClipSelectionFinalization | null): Promise<ClipSelectionControlResult | null> {
+        const result = await finalization!.finalizeClipSelection(reference, evidence);
+        if (result.kind === "phase_advanced") return null;
+        if (result.dispatchIds.length) await ports.deliver(result.dispatchIds);
+        if (result.kind === "not_prepared") throw new WorkflowFailure("selection_not_prepared", "retryable", "Selection has no frozen membership");
+        return result.kind === "wait" ? { kind: "wait", dueAt: result.dueAt } : { kind: "complete", outcome: result.kind };
+      }
+      async function pass(): Promise<ClipSelectionControlResult | null> {
+        const prepared = await ports.preparation.prepare(reference);
+        if (prepared.dispatchIds.length) await ports.deliver(prepared.dispatchIds);
+        if (prepared.kind !== "prepared") return prepared.kind === "superseded" ? { kind: "complete", outcome: "superseded" } : finalize(null);
+        const state = await ports.preparation.readFinalization(reference);
+        if (state.kind === "superseded") return { kind: "complete", outcome: "superseded" };
+        if (state.kind === "edited") return finalize(await editedEvidence(state));
+        if (state.kind === "needs_editor") {
+          const next = await judgePool(state);
+          if ("evidence" in next) return finalize(next.evidence);
+          const editor = await ports.preparation.ensureEditorWindow(reference, next.editor);
+          if (editor.kind === "superseded") return { kind: "complete", outcome: "superseded" };
+          // Another invocation or a cancel ended the run: the terminal replay delivers what it committed.
+          if (editor.kind === "terminal") return finalize(null);
+          if (editor.dispatchIds.length) await ports.deliver(editor.dispatchIds);
+          return null;
+        }
+        if (state.kind === "proposing" || state.kind === "editing") for (const child of state.dueWindows) {
           const expired = await ports.lifecycle.expire(child);
           if (expired.dispatchIds.length) await ports.deliver(expired.dispatchIds);
         }
-        return parentDisposition(await ports.finalization.finalizeClipSelection(reference, null));
+        return finalize(null);
       }
-      let inputBytes: Uint8Array, resultBytes: Uint8Array[];
-      try {
-        inputBytes = await ports.storage.read(read.proof.input);
-        // Six bounded result objects at most. No model text leaves this step.
-        resultBytes = [];
-        for (const window of read.proof.windows) resultBytes.push(await ports.storage.read(window.result));
-      } catch (error) {
-        if (error instanceof WorkflowFailure && error.disposition === "permanent") return parentDisposition(await ports.finalization.finalizeClipSelection(reference,
-          { proof: read.proof, outcome: { kind: "failure", code: "selection_result_invalid" } }));
-        throw new WorkflowFailure("selection_result_unavailable", "retryable", "Private selection evidence is unavailable");
+      for (let count = 0; count < PARENT_PASSES; count++) {
+        const result = await pass();
+        if (result) return result;
       }
-      let evidence: PreparedClipSelectionFinalization;
-      try {
-        const capsule = await decodeClipSelectionInput(inputBytes, read.proof.input, read.parent);
-        if (read.proof.selectionHash !== read.proof.input.sha256) throw new Error("Selection input binding mismatch");
-        const results = await Promise.all(read.proof.windows.map(async (window, index) => {
-          const result = await decodeClipSelectionResult(resultBytes[index]!, window.result, { parentId: read.parent.id, parentGeneration: read.parent.generation, selectionHash: read.proof.selectionHash, windowIndex: window.windowIndex });
-          if (result.tokensUsed !== window.tokensUsed || result.providerRequestId !== window.providerRequestId) throw new Error("Selection result metadata mismatch");
-          return result;
-        }));
-        const plan = buildClipSelectionPlan(capsule.planning);
-        const clips = plan.kind === "caption_only" ? plan.clips : finalizeClipSelectionCandidates(plan, results.flatMap(result => result.clips.map(normalizeLlmClip).filter(clip => clip !== null))).clips;
-        evidence = { proof: read.proof, outcome: { kind: "clips", contentPack: capsule.planning.contentPack,
-          clips: buildDetectedClipRows({ projectId: read.parent.projectId, workflowRunId: read.parent.id, clips, seed: capsule.editor, utterances: capsule.planning.utterances,
-            llmMeta: { provider: "openai", model: plan.kind === "caption_only" ? "caption-only" : capsule.provider.model, totalTokensUsed: results.reduce((sum, result) => sum + result.tokensUsed, 0) } }) } };
-      } catch (error) {
-        evidence = { proof: read.proof, outcome: { kind: "failure", code: error instanceof WorkflowFailure && error.code === "no_clips_detected" ? "no_clips_detected" : "selection_result_invalid" } };
-      }
-      return parentDisposition(await ports.finalization.finalizeClipSelection(reference, evidence));
+      throw new WorkflowFailure("selection_phase_busy", "retryable", "Selection phases kept advancing");
     },
     async runWindow(reference: ExecutionDispatchReference, options: { signal?: AbortSignal } = {}): Promise<ClipSelectionControlResult> {
       options.signal?.throwIfAborted();
@@ -100,43 +248,35 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
       // lease observation, replay or absolute deadline can revoke it durably.
       if (admission.dispatchIds.length) await ports.deliver(admission.dispatchIds);
       options.signal?.throwIfAborted();
-      let bytes: Uint8Array;
-      try { bytes = await ports.storage.read(metadata.input); }
+      const { role } = metadata, budget = CLIP_SELECTION_ROLE_BUDGET[role];
+      let call: PreparedWindowCall;
+      try { call = await (role === "editor" ? editorCall : proposerCall)(reference, metadata); }
       catch (error) {
-        return disposition(await ports.lifecycle.retry(admission.attempt, { code: "selection_input_unavailable",
-          ...(error instanceof WorkflowFailure && error.disposition === "permanent" ? {} : { dueAt: new Date(now().getTime() + 30000) }) }));
+        if (error instanceof SelectionReadFailed) return disposition(await ports.lifecycle.retry(admission.attempt, { code: "selection_input_unavailable",
+          ...(error.permanent ? {} : { dueAt: new Date(now().getTime() + 30000) }) }));
+        return disposition(await ports.lifecycle.retry(admission.attempt, { code: "selection_input_invalid" }));
       }
-      let capsule: ClipSelectionInput, userPrompt: string;
-      try {
-        capsule = await decodeClipSelectionInput(bytes, metadata.input, metadata.parent);
-        if (metadata.selectionHash !== metadata.input.sha256 || capsule.responseSchemaHash !== await responseSchemaHash) throw new Error("Selection contract mismatch");
-        const plan = buildClipSelectionPlan(capsule.planning);
-        const window = plan.kind === "selection" ? plan.windows[metadata.windowIndex] : null;
-        if (!window?.userPrompt || window.startSec !== metadata.startSec || window.endSec !== metadata.endSec || await clipSelectionWindowInputHash({ selectionHash: metadata.selectionHash,
-          windowIndex: metadata.windowIndex, startSec: metadata.startSec, endSec: metadata.endSec }) !== reference.inputHash) throw new Error("Selection window mismatch");
-        userPrompt = window.userPrompt;
-      } catch { return disposition(await ports.lifecycle.retry(admission.attempt, { code: "selection_input_invalid" })); }
       options.signal?.throwIfAborted();
+      // Sampled before `start`, so the time since the database's own `now` is never understated.
       const startRequestedAt = now().getTime();
-      const started = await ports.lifecycle.start(admission.attempt);
+      const started = await ports.lifecycle.start(admission.attempt, { minRemainingMs: budget.minRemainingAtStartMs });
       if (started.kind === "superseded") return disposition(await ports.lifecycle.expire(reference));
       if (started.kind === "already_started") return { kind: "wait", dueAt: started.leaseExpiresAt };
-      // The budget is the database's start time to the earlier of lease and deadline, less however
-      // long the start reply took to reach this step. A paid request never begins past either.
-      const leaseAt = started.leaseExpiresAt.getTime(), deadlineAt = started.operationDeadlineAt.getTime();
-      const remaining = Math.min(leaseAt, deadlineAt) - started.now.getTime() - (now().getTime() - startRequestedAt);
-      if (remaining < 1) return disposition(await ports.lifecycle.retry(admission.attempt,
-        leaseAt <= deadlineAt ? { code: "executor_lease_expired", dueAt: now() } : { code: "operation_deadline_exceeded" }));
+      // Out of time before a POST. A fresh lease can help only when the lease was the shorter limit.
+      const outOfTime = async (limit: "lease" | "deadline", dueAt: Date) => disposition(await ports.lifecycle.retry(admission.attempt,
+        limit === "deadline" ? { code: "operation_deadline_exceeded" } : { code: "executor_lease_expired", dueAt }));
+      if (started.kind === "insufficient_time") return outOfTime(started.operationDeadlineAt.getTime() - started.now.getTime() < budget.minRemainingAtStartMs ? "deadline" : "lease", started.now);
+      const allowance = providerBudget({ startedNow: started.now, leaseExpiresAt: started.leaseExpiresAt, operationDeadlineAt: started.operationDeadlineAt,
+        elapsedMs: now().getTime() - startRequestedAt, role });
+      if (allowance.kind === "too_late") return outOfTime(allowance.limit, now());
       let settlement: ClipSelectionWindowSettlement;
       try {
-        const signal = AbortSignal.any([...(options.signal ? [options.signal] : []), AbortSignal.timeout(Math.min(90_000, remaining))]);
-        const result = await ports.provider.generate({ configuration: capsule.provider, systemPrompt: capsule.systemPrompt, userPrompt,
-          schemaName: "clip_detection", schema: CLIP_DETECTION_JSON_SCHEMA, maxOutputTokens: capsule.provider.maxOutputTokens,
-          operationDeadlineAt: started.operationDeadlineAt, signal });
-        try { ports.observeProvider?.({ windowId: reference.subject.id, providerRequestId: result.providerRequestId, rateLimitHeaders: result.rateLimitHeaders }); } catch { /* Diagnostics cannot change a valid result. */ }
+        const signal = AbortSignal.any([...(options.signal ? [options.signal] : []), AbortSignal.timeout(allowance.abortMs)]);
+        const result = await ports.provider.generate({ ...call.request, operationDeadlineAt: started.operationDeadlineAt, signal });
+        try { ports.observeProvider?.({ windowId: reference.subject.id, role, providerRequestId: result.providerRequestId, rateLimitHeaders: result.rateLimitHeaders }); } catch { /* Diagnostics cannot change a valid result. */ }
         if (result.kind === "retry") settlement = await ports.lifecycle.retry(admission.attempt, { code: result.code, dueAt: result.dueAt });
         else {
-          const encoded = await encodeClipSelectionResult({ parentId: metadata.parent.id, parentGeneration: metadata.parent.generation, selectionHash: metadata.selectionHash, windowIndex: metadata.windowIndex }, result.content, result);
+          const encoded = await call.encode(result);
           const planned = await ports.lifecycle.planResultWrite(admission.attempt, encoded.sha256);
           const stored = await writeClipSelectionObject(ports.storage, planned.storageKey, encoded);
           settlement = await ports.lifecycle.complete(admission.attempt, { ...stored, tokensUsed: result.tokensUsed, providerRequestId: result.providerRequestId });

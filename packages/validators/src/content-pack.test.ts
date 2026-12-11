@@ -52,6 +52,17 @@ describe("contentPackSchema", () => {
     }
   });
 
+  test("Auto is 25 to 180 seconds, and a pack that names no duration fields gets the same numbers", () => {
+    expect(clipLengthPresetRanges.auto).toEqual({
+      clipDurationSecTarget: 45,
+      minDurationSec: 25,
+      preferredMinDurationSec: 30,
+      preferredMaxDurationSec: 180,
+      maxDurationSec: 180,
+    });
+    expect(contentPackSchema.parse({ ...baseContentPack, clipDurationSecTarget: 45 })).toMatchObject(clipLengthPresetRanges.auto);
+  });
+
   test("rejects processing windows whose end is not after start", () => {
     const parsed = contentPackSchema.safeParse({
       ...baseContentPack,

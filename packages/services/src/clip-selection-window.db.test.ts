@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient, type Prisma } from "@prisma/client";
 import { assertExecutionDatabaseTestTarget } from "./execution-db-test-support";
 import { appendExecutionDispatch, readExecutionDispatch } from "./execution-dispatch";
 import { clipSelectionTranscriptHash, createClipSelectionLifecycle, type ClipSelectionWindowAttempt } from "./clip-selection-window";
@@ -22,7 +22,7 @@ dbDescribe("Fenced clip selection provider windows", () => {
     await db.user.deleteMany({ where: { id: { in: users } } });
     await db.$disconnect();
   });
-  async function fixture(count = 1, estimatedTokens = 60, expired = false) {
+  async function fixture(count = 1, estimatedTokens = 60, expired = false, overrides: Partial<Prisma.ClipSelectionWindowUncheckedCreateInput> = {}) {
     const user = await db.user.create({ data: { clerkId: `selection-owner-gate:${crypto.randomUUID()}` } }); users.push(user.id);
     const workspace = await db.workspace.create({ data: { ownerUserId: user.id, name: "Selection owner gate" } });
     const project = await db.project.create({ data: { workspaceId: workspace.id, title: "Selection owner gate", sourceMediaUrl: "r2://gate/source", ingestStatus: "ready" } });
@@ -38,7 +38,7 @@ dbDescribe("Fenced clip selection provider windows", () => {
           selectionHash: "b".repeat(64), windowCount: count, windowIndex: index, startSec: index * 1800, endSec: index * 1800 + 1920, inputHash: "c".repeat(64),
           inputStorageKey: `projects/${project.id}/selection/${run.id}/${crypto.randomUUID()}/${"d".repeat(64)}.json`, inputEtag: '"input"', inputChecksumSha256: "d".repeat(64), inputByteLength: 4096n,
           estimatedTokens, providerQueuedAt: new Date(Date.now() - 100_000 + ordinal++ * 10), operationDeadlineAt: new Date(Date.now() + (expired ? -1000 : 600_000)),
-          ...(expired ? { createdAt: new Date(Date.now() - 601_000) } : {}) } });
+          ...(expired ? { createdAt: new Date(Date.now() - 601_000) } : {}), ...overrides } });
         const dispatch = await appendExecutionDispatch(tx, { deploymentEpoch: epoch, generation: 1, kind: "operation_driver", subject: { kind: "clip_selection_window", id: row.id }, inputHash: row.inputHash, dueAt: row.createdAt });
         rows.push({ row, reference: dispatch.reference });
       }
@@ -57,7 +57,7 @@ dbDescribe("Fenced clip selection provider windows", () => {
   }
   async function admitStarted(service: ReturnType<typeof createClipSelectionLifecycle>, reference: Parameters<ReturnType<typeof createClipSelectionLifecycle>["admit"]>[0], invocation: { owner: string }) {
     const acquired = await service.admit(reference, invocation);
-    if (acquired.kind === "acquired") { expect((await service.start(acquired.attempt)).kind).toBe("started"); await result(service, acquired.attempt); }
+    if (acquired.kind === "acquired") { expect((await service.start(acquired.attempt, { minRemainingMs: 1 })).kind).toBe("started"); await result(service, acquired.attempt); }
     return acquired;
   }
   test("result PUT plans a unique cleanup key before I/O and deletion authority prevents later adoption", async () => {
@@ -85,15 +85,15 @@ dbDescribe("Fenced clip selection provider windows", () => {
     expect(responses.find(response => response.kind === "wait")!.dispatchIds).toEqual(begun.dispatchIds);
     expect((await db.workflowRun.findUniqueOrThrow({ where: { id: f.run.id } }))).toMatchObject({ status: "waiting", attemptId: null, leaseOwner: null, leaseExpiresAt: null, attemptCount: 0 });
     expect((await db.clipSelectionWindow.findUniqueOrThrow({ where: { id: reference.subject.id } })).attemptCount).toBe(0);
-    expect(await service.start(begun.attempt)).toMatchObject({ kind: "started", leaseExpiresAt: begun.leaseExpiresAt, operationDeadlineAt: begun.operationDeadlineAt });
-    expect((await service.start(begun.attempt)).kind).toBe("already_started");
+    expect(await service.start(begun.attempt, { minRemainingMs: 1 })).toMatchObject({ kind: "started", leaseExpiresAt: begun.leaseExpiresAt, operationDeadlineAt: begun.operationDeadlineAt });
+    expect((await service.start(begun.attempt, { minRemainingMs: 1 })).kind).toBe("already_started");
     expect((await db.clipSelectionWindow.findUniqueOrThrow({ where: { id: reference.subject.id } })).attemptCount).toBe(1);
     const completed = await service.complete(begun.attempt, (await result(service, begun.attempt)));
     expect(completed.kind).toBe("completed");
     expect((await selectionExecutionObjectRetainUntil(db, (await result(service, begun.attempt)).storageKey))!.getTime()).toBeGreaterThan(begun.operationDeadlineAt.getTime());
     expect(await service.complete(begun.attempt, (await result(service, begun.attempt)))).toEqual(completed);
     expect((await db.executionAttempt.findUniqueOrThrow({ where: { attemptToken: begun.attempt.token } }))).toMatchObject({ status: "completed", leaseExpiresAt: begun.leaseExpiresAt });
-    expect((await service.start(begun.attempt)).kind).toBe("superseded");
+    expect((await service.start(begun.attempt, { minRemainingMs: 1 })).kind).toBe("superseded");
     await expect(service.complete(begun.attempt, { ...(await result(service, begun.attempt)), etag: '"different"' })).rejects.toThrow("receipt conflict");
   });
   test("a later Project gets the next provider turn and a release admits it before its observed capacity deadline", async () => {
@@ -180,7 +180,7 @@ dbDescribe("Fenced clip selection provider windows", () => {
     const active = await service.admit(f.windows[0]!.reference, { owner: crypto.randomUUID() });
     if (active.kind !== "acquired") throw new Error("Window not acquired");
     await db.transcript.update({ where: { id: f.transcript.id }, data: { selectionGeneration: { increment: 1 }, text: "Replacement" } });
-    expect((await service.start(active.attempt)).kind).toBe("superseded");
+    expect((await service.start(active.attempt, { minRemainingMs: 1 })).kind).toBe("superseded");
     expect((await service.expire(active.attempt.reference)).kind).toBe("superseded");
     expect((await db.clipSelectionWindow.findUniqueOrThrow({ where: { id: f.windows[0]!.row.id } }))).toMatchObject({ status: "cancelled", attemptCount: 0 });
     expect((await db.executionAttempt.findUniqueOrThrow({ where: { attemptToken: active.attempt.token } }))).toMatchObject({ status: "superseded", failureCode: "selection_source_superseded", processStartedAt: null });
@@ -224,5 +224,56 @@ dbDescribe("Fenced clip selection provider windows", () => {
     expect((await db.clipSelectionWindow.findUniqueOrThrow({ where: { id: f.windows[0]!.row.id } })).resultStorageKey).toBeNull();
     expect((await service.expire(active.attempt.reference)).kind).toBe("superseded");
     expect((await db.clipSelectionWindow.findUniqueOrThrow({ where: { id: f.windows[0]!.row.id } }))).toMatchObject({ status: "queued", generation: 2, attemptCount: 1 });
+    await db.project.update({ where: { id: f.project.id }, data: { ingestStatus: "failed" } });
+  });
+  test("completion rechecks the database lease after waiting for the cleanup obligation", async () => {
+    const f = await fixture(), service = createClipSelectionLifecycle({ database: db, maxInFlightRequests: 1, maxEstimatedTokens: 100 });
+    const active = await admitStarted(service, f.windows[0]!.reference, { owner: crypto.randomUUID() });
+    if (active.kind !== "acquired") throw new Error("Window not acquired");
+    const receipt = await result(service, active.attempt);
+    const leaseExpiresAt = new Date(Date.now() + 1500);
+    await db.clipSelectionWindow.update({ where: { id: f.windows[0]!.row.id }, data: { leaseExpiresAt } });
+    await db.executionAttempt.update({ where: { attemptToken: active.attempt.token }, data: { leaseExpiresAt } });
+    let release!: () => void, markHeld!: (pid: number) => void;
+    const released = new Promise<void>(resolve => { release = resolve; }), held = new Promise<number>(resolve => { markHeld = resolve; });
+    const holder = db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "MediaCleanupObligation" WHERE "objectKey" = ${receipt.storageKey} FOR UPDATE`;
+      const [session] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      markHeld(session!.pid); await released;
+    });
+    const pid = await held, completing = service.complete(active.attempt, receipt);
+    try {
+      let blocked = false;
+      for (let count = 0; count < 100 && !blocked; count++) {
+        const [activity] = await db.$queryRaw<Array<{ blocked: boolean }>>`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE ${pid}::integer = ANY(pg_blocking_pids(pid))) AS blocked`;
+        blocked = activity!.blocked; if (!blocked) await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      expect(blocked).toBe(true);
+      expect(Date.now()).toBeLessThan(leaseExpiresAt.getTime());
+      await new Promise(resolve => setTimeout(resolve, Math.max(0, leaseExpiresAt.getTime() - Date.now() + 30)));
+    } finally { release(); await holder; }
+    expect((await completing).kind).toBe("superseded");
+    expect((await db.clipSelectionWindow.findUniqueOrThrow({ where: { id: f.windows[0]!.row.id } }))).toMatchObject({ status: "running", resultStorageKey: null });
+    expect((await db.executionAttempt.findUniqueOrThrow({ where: { attemptToken: active.attempt.token } }))).toMatchObject({ status: "running" });
+    await db.project.update({ where: { id: f.project.id }, data: { ingestStatus: "failed" } });
+  });
+  test("a charged editor keeps its own failure code past the operation deadline, running or restored", async () => {
+    const service = createClipSelectionLifecycle({ database: db, maxInFlightRequests: 1, maxEstimatedTokens: 100 });
+    const operationDeadlineAt = new Date(Date.now() + 1500);
+    // Slot `windowIndex === windowCount` is the editor's; one paid attempt.
+    const running = await fixture(1, 60, false, { windowIndex: 1, maxAttempts: 1, operationDeadlineAt });
+    const active = await service.admit(running.windows[0]!.reference, { owner: crypto.randomUUID() });
+    if (active.kind !== "acquired") throw new Error("Editor not acquired");
+    expect(active.leaseExpiresAt).toEqual(operationDeadlineAt);
+    expect((await service.start(active.attempt, { minRemainingMs: 1 })).kind).toBe("started");
+    await new Promise(resolve => setTimeout(resolve, Math.max(0, operationDeadlineAt.getTime() - Date.now() + 30)));
+    expect((await service.expire(active.attempt.reference)).kind).toBe("superseded");
+    expect((await db.clipSelectionWindow.findUniqueOrThrow({ where: { id: running.windows[0]!.row.id } }))).toMatchObject({ status: "failed", errorCode: "executor_lease_expired", attemptCount: 1 });
+    for (const command of ["admit", "expire"] as const) {
+      const restored = await fixture(1, 60, true, { windowIndex: 1, maxAttempts: 1, attemptCount: 1 });
+      const reference = restored.windows[0]!.reference;
+      expect((await (command === "admit" ? service.admit(reference, { owner: crypto.randomUUID() }) : service.expire(reference))).kind).toBe("failed");
+      expect((await db.clipSelectionWindow.findUniqueOrThrow({ where: { id: restored.windows[0]!.row.id } }))).toMatchObject({ status: "failed", errorCode: "selection_attempts_exhausted" });
+    }
   });
 });

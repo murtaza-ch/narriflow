@@ -4,12 +4,13 @@ import { clipSelectionBytesHash, encodeClipSelectionInput, decodeClipSelectionIn
   clipSelectionEditorInputHash, encodeClipSelectionEditorResult, decodeClipSelectionEditorResult } from "./clip-selection-input";
 
 const parent = { id: "00000000-0000-4000-8000-000000000001", projectId: "00000000-0000-4000-8000-000000000002", generation: 1, deploymentEpoch: 1, inputHash: "a".repeat(64) };
-const capsule = () => ({ version: 1 as const, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
+const capsule = () => ({ version: 2 as const, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
   planning: { projectTitle: "Frozen title", contentPack: contentPackSchema.parse({ outputTypes: ["short_clip"], clipCountTarget: 3, clipDurationSecTarget: 45, platformPlaybookVersion: "platform-playbook-v1" }),
     sourceDurationSec: 3600, sourceProbeDurationSec: 3600, utterances: [], fullText: "private transcript", speakerCount: 1, sourceLanguageCode: "en", audienceDataLine: "Frozen audience data" },
   editor: { captionPreset: DEFAULT_CAPTION_PRESET, studioEdits: studioEditsSchema.parse({}), sourceDurationSec: 3600, wholeSource: false,
     cleanup: { removeSilences: false, removeFillerWords: false, quietRanges: null, languageCode: "en", aiFillers: null }, emojiPicks: null, title: null, defaultScenes: { intro: null, outro: null } },
-  provider: { model: "gpt-6-luna", reasoningEffort: "medium", maxOutputTokens: 32000 }, systemPrompt: "Frozen system prompt", responseSchemaHash: "c".repeat(64) });
+  provider: { model: "gpt-6-luna", reasoningEffort: "medium", maxOutputTokens: 32000 }, systemPrompt: "Frozen system prompt", responseSchemaHash: "c".repeat(64),
+  editorPass: { provider: { model: "gpt-6.1-terra", reasoningEffort: "low" }, systemPrompt: "e", userTemplate: "t", responseSchemaHash: "d".repeat(64), requestVersion: 2 } });
 test("private selection input canonical bytes bind the frozen Transcript, settings, guidance and editor seed", async () => {
   const input = await encodeClipSelectionInput(capsule());
   expect(input.byteLength).toBe(input.bytes.byteLength);
@@ -19,6 +20,12 @@ test("private selection input canonical bytes bind the frozen Transcript, settin
   await expect(decodeClipSelectionInput(input.bytes, input, { ...parent, generation: 2 })).rejects.toThrow("lineage");
   const reordered = { ...capsule(), editor: { ...capsule().editor }, parent: { inputHash: parent.inputHash, deploymentEpoch: 1, generation: 1, projectId: parent.projectId, id: parent.id } };
   expect((await encodeClipSelectionInput(reordered)).sha256).toBe(input.sha256);
+});
+test("a version-1 capsule, as the encoder before the editor pass wrote it, no longer decodes", async () => {
+  const bytes = new Uint8Array(await Bun.file(new URL("./clip-selection-input-v1.fixture.json", import.meta.url)).arrayBuffer());
+  const reference = { sha256: "e9dc779499e5dea9ef021c80d280464248b5f100cb48db6dc4f421cede184920", byteLength: bytes.byteLength };
+  expect(await clipSelectionBytesHash(bytes)).toBe(reference.sha256);
+  await expect(decodeClipSelectionInput(bytes, reference, parent)).rejects.toThrow(/expected 2/);
 });
 test("a capsule frozen before emoji picks existed decodes with no picks, so finalization keeps its paid window results", async () => {
   const { emojiPicks: _omitted, ...editor } = capsule().editor;
