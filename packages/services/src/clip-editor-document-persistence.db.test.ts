@@ -236,19 +236,19 @@ dbDescribe("Clip Editor Document Persistence PostgreSQL invariants", () => {
       expect(await prisma.clip.findUniqueOrThrow({ where: { id: clip.id } })).toMatchObject({ startSec: 0, endSec: 180, editorRevision: 0 });
     }));
 
-    test("detected clips keep 10 to 120 seconds on every path", scopedDatabase.bind(async () => {
+    test("detected clips keep 10 to 180 seconds on every path", scopedDatabase.bind(async () => {
       const f = await fixture();
       const persistence = persistenceFor();
       const scope = fixtureActorScope(f);
-      for (const endSec of [8, 130, 180]) {
+      for (const endSec of [8, 181, 190]) {
         await expect(addClip(f, endSec, window(endSec)), `${endSec}s`).rejects.toMatchObject({ code: "editor_boundaries_invalid" });
       }
-      for (const [startSec, endSec] of [[0, 8], [0, 130], [10, 19.5]] as const) {
+      for (const [startSec, endSec] of [[0, 8], [0, 181], [10, 19.5]] as const) {
         await expect(persistence.mutateDocument({ ...scope, projectId: f.project.id, clipId: f.clip.id, intent: { kind: "set_boundaries", startSec, endSec } }),
           `${startSec}-${endSec}`).rejects.toMatchObject({ code: "editor_boundaries_invalid" });
       }
-      const accepted = await persistence.mutateDocument({ ...scope, projectId: f.project.id, clipId: f.clip.id, intent: { kind: "set_boundaries", startSec: 0, endSec: 120 } });
-      expect(accepted.document.clipEndSec).toBe(120);
+      const accepted = await persistence.mutateDocument({ ...scope, projectId: f.project.id, clipId: f.clip.id, intent: { kind: "set_boundaries", startSec: 0, endSec: 180 } });
+      expect(accepted.document.clipEndSec).toBe(180);
       expect(await prisma.clip.findUniqueOrThrow({ where: { id: f.clip.id } })).toMatchObject({ wholeSource: false });
     }));
 

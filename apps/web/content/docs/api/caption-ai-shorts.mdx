@@ -120,5 +120,5 @@ Fill covers the frame. In each scene the crop follows the main subject Narriflow
 
 - A video longer than 3 minutes fails with `whole_source_too_long` before it uses any credits. A video that rounds to 3 minutes, such as 3:00.4, still counts as 3 minutes. One shorter than a second fails with `whole_source_too_short`.
 - The export ends at the video's length rounded to the nearest second when that is shorter than the video itself, so a video of 8.4 seconds exports as 8, and up to half a second of the end can be missing.
-- The Studio opens the clip like any other. Its trim handles allow 1 to 180 seconds for a captioned video, where clips found in a long video stay at 10 to 120 seconds.
+- The Studio opens the clip like any other. Its trim handles allow 1 to 180 seconds for a captioned video, where clips found in a long video stay at 10 to 180 seconds.
 - For a ready-made n8n workflow, see [n8n: caption an AI short](/docs/api/n8n#caption-an-ai-short).

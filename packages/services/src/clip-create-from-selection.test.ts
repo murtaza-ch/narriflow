@@ -159,14 +159,30 @@ describe("planCreateClipFromSelection", () => {
     }
   });
 
+  test("a selection up to the maximum is created at its own length", () => {
+    // 600 words * 0.4s = 240s total.
+    const transcript = makeTranscript(600, 0.4);
+    for (const endSec of [150, 180]) {
+      const plan = planCreateClipFromSelection({
+        rawUtterances: transcript,
+        sourceDurationSec: 240,
+        startSec: 0,
+        endSec,
+      });
+
+      expect(plan.durationSec).toBeCloseTo(endSec, 2);
+      expect(plan.endSec).toBeCloseTo(endSec, 2);
+    }
+  });
+
   test("a selection longer than the maximum is trimmed back from the end, word-snapped, to the ceiling", () => {
-    // 400 words * 0.4s = 160s total; select the first 150s (> 120s max).
-    const transcript = makeTranscript(400, 0.4);
+    // 600 words * 0.4s = 240s total; select the first 200s (> 180s max).
+    const transcript = makeTranscript(600, 0.4);
     const plan = planCreateClipFromSelection({
       rawUtterances: transcript,
-      sourceDurationSec: 160,
+      sourceDurationSec: 240,
       startSec: 0,
-      endSec: 150,
+      endSec: 200,
     });
 
     expect(plan.durationSec).toBeLessThanOrEqual(CLIP_MAX_DURATION_SEC);

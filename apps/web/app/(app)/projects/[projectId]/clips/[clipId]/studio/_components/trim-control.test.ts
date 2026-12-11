@@ -13,8 +13,8 @@ test("start trimming respects source zero, minimum duration, and maximum duratio
     candidateSec: -10, sourceDurationSec: 200, wholeSource: false })).toBe(0);
   expect(resolveTrimPosition({ side: "start", startSec: 20, endSec: 50,
     candidateSec: 49, sourceDurationSec: 200, wholeSource: false })).toBe(40);
-  expect(resolveTrimPosition({ side: "start", startSec: 100, endSec: 150,
-    candidateSec: 0, sourceDurationSec: 200, wholeSource: false })).toBe(30);
+  expect(resolveTrimPosition({ side: "start", startSec: 200, endSec: 250,
+    candidateSec: 0, sourceDurationSec: 300, wholeSource: false })).toBe(70);
 });
 
 test("word snapping cannot move a trim outside its allowed window", () => {
@@ -24,24 +24,26 @@ test("word snapping cannot move a trim outside its allowed window", () => {
   })).toBe(40);
 });
 
-test("a whole-source clip trims between 1 and 180 seconds; a detected clip keeps 10 to 120", () => {
+test("a whole-source clip trims between 1 and 180 seconds; a detected clip keeps 10 to 180", () => {
   const trim = (wholeSource: boolean, side: "start" | "end", candidateSec: number, startSec = 20, endSec = 28) =>
     resolveTrimPosition({ side, startSec, endSec, candidateSec, sourceDurationSec: 300, wholeSource });
   // An 8-second whole-source clip can shrink to 1 second but a detected clip can't go under 10.
   expect(trim(true, "end", 20.2)).toBe(21);
   expect(trim(true, "start", 27.5)).toBe(27);
   expect(trim(false, "end", 20.2, 20, 40)).toBe(30);
-  // A 3-minute window is reachable only for a whole-source clip.
+  // Only a whole-source clip gets the rounding slack past 3 minutes.
   expect(trim(true, "end", 400, 0, 5)).toBeCloseTo(180.499, 3);
-  expect(trim(false, "end", 400, 0, 50)).toBe(120);
+  expect(trim(false, "end", 150, 0, 50)).toBe(150);
+  expect(trim(false, "end", 400, 0, 50)).toBe(180);
   expect(trim(true, "start", -5, 100, 280)).toBeCloseTo(99.501, 3);
-  expect(trim(false, "start", -5, 100, 220)).toBe(100);
+  expect(trim(false, "start", 100, 200, 250)).toBe(100);
+  expect(trim(false, "start", -5, 100, 280)).toBe(100);
 });
 
 test("the handles' accessible range is the same limit", () => {
   expect(trimLimits({ side: "end", startSec: 0, endSec: 8, sourceDurationSec: 8, wholeSource: true })).toEqual({ minimum: 1, maximum: 8 });
   expect(trimLimits({ side: "start", startSec: 0, endSec: 180, sourceDurationSec: 180, wholeSource: true })).toEqual({ minimum: 0, maximum: 179 });
-  expect(trimLimits({ side: "end", startSec: 0, endSec: 60, sourceDurationSec: 300, wholeSource: false })).toEqual({ minimum: 10, maximum: 120 });
+  expect(trimLimits({ side: "end", startSec: 0, endSec: 60, sourceDurationSec: 300, wholeSource: false })).toEqual({ minimum: 10, maximum: 180 });
 });
 
 test("a whole-source clip's handles reach the exact end of its source", () => {

@@ -230,7 +230,7 @@ export const clipSnapshotSchema = z.object({
 });
 
 /** The duration a clip's [startSec, endSec) window may have. Detected clips are
- *  10 to 120 seconds. A whole-source clip (a caption-only generation, such as a
+ *  10 to 180 seconds. A whole-source clip (a caption-only generation, such as a
  *  captioned video) is the entire source, so it may be 1 to 180 seconds.
  *
  *  This is the one boundary policy. The persistence codec checks it on encode
@@ -238,7 +238,7 @@ export const clipSnapshotSchema = z.object({
  *  clamp to it, so they can never disagree about how short or long a clip may
  *  get. `Clip.wholeSource` selects the policy; a caller never chooses it. */
 export const CLIP_MIN_DURATION_SEC = 10;
-export const CLIP_MAX_DURATION_SEC = 120;
+export const CLIP_MAX_DURATION_SEC = 180;
 export const WHOLE_SOURCE_CLIP_MIN_DURATION_SEC = 1;
 export const WHOLE_SOURCE_CLIP_MAX_DURATION_SEC = 180;
 

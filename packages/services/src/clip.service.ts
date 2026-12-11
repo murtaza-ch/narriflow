@@ -258,7 +258,7 @@ function parseCaptionDiagnostics(value: Prisma.JsonValue | undefined): ClipRende
   return parsed.data.omittedCodePoints.length > 0 ? parsed.data : null;
 }
 
-function toClipSnapshot(clip: ClipWithRenders): ClipSnapshot {
+export function toClipSnapshot(clip: ClipWithRenders): ClipSnapshot {
   const sourceEdgeSec = clip.project ? clipSourceEdgeSec(clip.project) : null;
   const editorDocument = decodeClipEditorDocumentFromStorage(clip, {
     durationSec: sourceEdgeSec,

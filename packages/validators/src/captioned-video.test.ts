@@ -131,8 +131,8 @@ describe("framing notices", () => {
 });
 
 describe("the clip boundary policy", () => {
-  test("detected clips keep 10 to 120 seconds; whole-source clips are 1 to 180", () => {
-    expect(clipDurationBounds(false)).toEqual({ minSec: 10, maxSec: 120 });
+  test("detected clips keep 10 to 180 seconds; whole-source clips are 1 to 180", () => {
+    expect(clipDurationBounds(false)).toEqual({ minSec: 10, maxSec: 180 });
     expect(clipDurationBounds(true)).toEqual({ minSec: 1, maxSec: 180 });
   });
 
@@ -163,8 +163,9 @@ describe("the clip boundary policy", () => {
     expect(clipDurationWithinBounds(180.4, true)).toBe(true);
     expect(clipDurationWithinBounds(180.5, true)).toBe(false);
     expect(clipDurationWithinBounds(0.9, true)).toBe(false);
-    expect(clipDurationWithinBounds(120, false)).toBe(true);
-    expect(clipDurationWithinBounds(120.4, false)).toBe(false);
+    expect(clipDurationWithinBounds(150, false)).toBe(true);
+    expect(clipDurationWithinBounds(180, false)).toBe(true);
+    expect(clipDurationWithinBounds(180.4, false)).toBe(false);
   });
 
   test("a clip's source edge is the probed duration when known, else the rounded one", () => {

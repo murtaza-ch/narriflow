@@ -6,6 +6,7 @@ import {
   mergeCorrectedWordsIntoWindow,
   normalizeTranscriptSliceForClip,
   padSentenceWindow,
+  resolveClipRenderTiming,
 } from "./clip-timing";
 import type { TranscriptUtterance, TranscriptWord } from "./transcript";
 import { splitUtterancesIntoSentences } from "./utterance-split";
@@ -481,4 +482,43 @@ describe("normalizeTranscriptSliceForClip at the exclusive end", () => {
     expect(slice[0]!.text).toBe("w0");
     expect(normalizeTranscriptSliceForClip(slice, 0, 50)).toEqual(slice);
   });
+});
+
+describe("stored windows up to the 180 s cap are not re-cut", () => {
+  /** A sentence cut whose padded window is `durationSec` long, with a word on
+   *  either side of it in the source. */
+  function paddedCut(durationSec: number, lastWord: string) {
+    const lastEndSec = durationSec + 9.6;
+    const utterances = spoken([9, 9.5], [10, 12], [12.5, lastEndSec], [lastEndSec + 1, lastEndSec + 2]);
+    utterances[0]!.words[2]!.word = lastWord;
+    const window = padSentenceWindow({ utterances, startSec: 10, endSec: lastEndSec, minStartSec: 0, maxEndSec: 1000, maxDurationSec: 180 });
+    return { window, slice: normalizeTranscriptSliceForClip(utterances, window.startSec, window.endSec) };
+  }
+
+  for (const durationSec of [30, 150, 180]) {
+    for (const [ending, lastWord] of [["a terminal mark", "done."], ["no terminal mark", "done"]] as const) {
+      test(`render timing keeps a ${durationSec} s window whose last sentence has ${ending}`, () => {
+        const { window, slice } = paddedCut(durationSec, lastWord);
+        expect(window.endSec - window.startSec).toBeCloseTo(durationSec, 3);
+
+        const timing = resolveClipRenderTiming({ llmModel: "gpt", ...window, utterances: slice });
+
+        expect(Math.abs(timing.startSec - window.startSec)).toBeLessThanOrEqual(0.001);
+        expect(Math.abs(timing.endSec - window.endSec)).toBeLessThanOrEqual(0.001);
+        expect(timing.transcriptSlice).toEqual(slice);
+      });
+    }
+  }
+
+  // The call `toClipSnapshot` and the Studio bootstrap make.
+  for (const durationSec of [150, 180]) {
+    test(`a snapshot read reports a stored ${durationSec} s window unchanged`, () => {
+      const { window, slice } = paddedCut(durationSec, "done.");
+
+      const timing = getEffectiveClipTiming({ utterances: slice, ...window, sourceDurationSec: 600, tailPadSec: 0 });
+
+      expect(timing).toMatchObject(window);
+      expect(timing.durationSec).toBeCloseTo(durationSec, 3);
+    });
+  }
 });

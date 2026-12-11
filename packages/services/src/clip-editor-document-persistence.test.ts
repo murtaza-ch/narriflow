@@ -193,10 +193,32 @@ describe("Clip Editor Document Persistence", () => {
     expect(() => encodeClipEditorDocumentForStorage(whole(180.5), { durationSec: 180.5, wholeSource: true })).toThrow(
       expect.objectContaining({ code: "editor_boundaries_invalid" }),
     );
-    // A detected clip gets no slack: 120.4 seconds is over its 120 second limit.
-    expect(() => encodeClipEditorDocumentForStorage(document({ clipStartSec: 0, clipEndSec: 120.4, transcriptSlice: [] }), { durationSec: 300, wholeSource: false })).toThrow(
+  });
+
+  test("a detected clip may run to 180 seconds, with no rounding slack", () => {
+    const source = { durationSec: 300, wholeSource: false };
+    const detected = (endSec: number) => document({ clipStartSec: 0, clipEndSec: endSec, transcriptSlice: [] });
+    for (const endSec of [150, 180]) {
+      const encoded = encodeClipEditorDocumentForStorage(detected(endSec), source);
+      expect(encoded).toMatchObject({ startSec: 0, endSec });
+      expect(decodeClipEditorDocumentFromStorage(encoded, source)).toEqual(detected(endSec));
+    }
+    expect(() => encodeClipEditorDocumentForStorage(detected(180.4), source)).toThrow(
       expect.objectContaining({ code: "editor_boundaries_invalid" }),
     );
+  });
+
+  test("a boundary save on a 150 second clip keeps 150 seconds", async () => {
+    // One word a second, each ending its own sentence.
+    const sourceTranscript = Array.from({ length: 200 }, (_, i) => utterance(`w${i}.`, 10 + i));
+    const { persistence, scope } = setup(stored({
+      document: document({ clipStartSec: 10, clipEndSec: 160 }),
+      sourceTranscript,
+    }));
+
+    const result = await persistence.mutateDocument({ ...scope, intent: { kind: "set_boundaries", startSec: 20, endSec: 170 } });
+
+    expect(result.document).toMatchObject({ clipStartSec: 20, clipEndSec: 170 });
   });
 
   test("a frozen snapshot without a wholeSource flag is corrupt, not a detected clip", () => {
@@ -969,7 +991,7 @@ describe("Clip Editor Document Persistence", () => {
     [-1, 20],
     [20, 10],
     [10, 14],
-    [10, 131],
+    [10, 191],
     [290, 310],
   ])("boundary validation rejects %p to %p without mutation", async (startSec, endSec) => {
     const { persistence, scope, store } = setup();

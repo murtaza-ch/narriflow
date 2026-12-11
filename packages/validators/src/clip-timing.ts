@@ -1,3 +1,4 @@
+import { CLIP_MAX_DURATION_SEC } from "./clip";
 import type { TranscriptUtterance, TranscriptWord } from "./transcript";
 import { joinTranscriptWords } from "./text-script";
 import { isTerminalWordText, splitUtterancesIntoSentences } from "./utterance-split";
@@ -21,7 +22,7 @@ export interface EffectiveClipTiming {
 }
 
 const DEFAULT_TAIL_PAD_SEC = 0.25;
-const DEFAULT_MAX_DURATION_SEC = 120;
+const DEFAULT_MAX_DURATION_SEC = CLIP_MAX_DURATION_SEC;
 const MIN_WORD_DURATION_SEC = 0.01;
 // The tail pad must never swallow the start of the next word: when speech
 // continues immediately after the chosen sentence end, the clip has to end
