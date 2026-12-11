@@ -48,7 +48,7 @@ Session carrying the same Content Pack, finished with `POST /uploads/{id}/finali
 MCP has `narriflow_create_captioned_video` for links.
 
 - **Whole-source clip.** `Clip.wholeSource` selects `clipDurationBounds(true)`,
-  1 to 180 seconds, instead of the detected-clip 10 to 120. The persistence
+  1 to 180 seconds, instead of the detected-clip 10 to 180. The persistence
   codec (encode and decode), the boundaries request, the ingest handoff, the
   detection stage, and the Studio's trim handles all read it. The frozen export
   snapshot carries it so the render worker decodes the same window.

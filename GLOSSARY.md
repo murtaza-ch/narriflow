@@ -326,7 +326,7 @@ A finished short, such as an AI-generated one, that Narriflow captions, frames, 
 _Avoid_: Finish job, caption-only upload
 
 **Whole-source Clip**:
-The one clip of a caption-only generation: its processing window, or the entire source. `Clip.wholeSource` gives it the 1 to 180 second duration bounds in `clipDurationBounds`, where a detected clip stays at 10 to 120 seconds. The bounds apply wherever a clip window is checked: persistence encode and decode, the boundaries request, the ingest handoff, detection, and the Studio's trim handles.
+The one clip of a caption-only generation: its processing window, or the entire source. `Clip.wholeSource` gives it the 1 to 180 second duration bounds in `clipDurationBounds`, where a detected clip stays at 10 to 180 seconds. The bounds apply wherever a clip window is checked: persistence encode and decode, the boundaries request, the ingest handoff, detection, and the Studio's trim handles.
 _Avoid_: Full-length clip, source clip
 
 **Operation Receipt**:

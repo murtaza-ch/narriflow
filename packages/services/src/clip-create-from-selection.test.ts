@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import {
-  CLIP_MAX_DURATION_SEC,
   CLIP_MIN_DURATION_SEC,
   DEFAULT_LAYOUT_PREFERENCES,
   brandProfileSnapshotSchema,
@@ -185,9 +184,7 @@ describe("planCreateClipFromSelection", () => {
       endSec: 200,
     });
 
-    expect(plan.durationSec).toBeLessThanOrEqual(CLIP_MAX_DURATION_SEC);
-    expect(plan.durationSec).toBeGreaterThan(CLIP_MAX_DURATION_SEC - 1);
-    expect(plan.startSec).toBeCloseTo(0, 2);
+    expect(plan).toMatchObject({ startSec: 0, endSec: 180, durationSec: 180 });
   });
 
   test("clamps the selection into [0, sourceDurationSec]", () => {

@@ -1721,7 +1721,7 @@ model Clip {
   studioEdits     Json?
   /// The clip is its whole source (a caption-only generation, such as a
   /// captioned video). Selects clipDurationBounds(true): 1 to 180 seconds
-  /// instead of the detected-clip 10 to 120.
+  /// instead of the detected-clip 10 to 180.
   wholeSource     Boolean      @default(false)
 
   // Studio editor document (docs/plans/vizard-parity.md Phase A): optimistic-

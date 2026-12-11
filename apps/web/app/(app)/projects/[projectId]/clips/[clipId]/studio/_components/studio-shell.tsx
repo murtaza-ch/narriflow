@@ -414,7 +414,7 @@ export interface ClipInfo {
   captionLanguage: string | null;
   sourceKind: "video" | "audio";
   /** The clip is its whole source (a caption-only video), so its trim bounds are
-   *  `clipDurationBounds(true)`, not the detected-clip 10 to 120 seconds. */
+   *  `clipDurationBounds(true)`, not the detected-clip 10 to 180 seconds. */
   wholeSource: boolean;
   /** Where the source ends: its probed duration, exact, else the rounded one. A
    *  whole-source clip's trim handles stop here. */
