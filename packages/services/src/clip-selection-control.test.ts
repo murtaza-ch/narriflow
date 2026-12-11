@@ -83,3 +83,34 @@ test("a window sends its frozen output ceiling and caps a Retry-After at its dea
   expect(body).toMatchObject({ model: "gpt-6-luna", text: { format: { name: "clip_detection" } }, max_output_tokens: 32_000 });
   expect(failure).toEqual({ code: "openai_request_failed", dueAt: new Date(now.getTime() + 60_000) });
 });
+
+test("a start reply that arrives after the lease ends sends no paid request", async () => {
+  const encoded = await encodeClipSelectionInput(capsule(await schemaHash(CLIP_DETECTION_JSON_SCHEMA)));
+  const input = { storageKey: "input", etag: '"e"', sha256: encoded.sha256, byteLength: encoded.byteLength };
+  const window = { selectionHash: encoded.sha256, windowIndex: 0, startSec: 0, endSec: 600 };
+  const reference = { subject: { id: "00000000-0000-4000-8000-000000000004" }, inputHash: await clipSelectionWindowInputHash(window) } as unknown as ExecutionDispatchReference;
+  const startedAt = new Date("2026-10-31T00:00:00Z");
+  for (const [leaseMs, deadlineMs, expected] of [
+    [20_000, 300_000, { code: "executor_lease_expired", dueAt: new Date(startedAt.getTime() + 25_000) }],
+    [300_000, 20_000, { code: "operation_deadline_exceeded" }],
+  ] as const) {
+    let clock = startedAt.getTime(), requests = 0, failure: unknown;
+    const ports = {
+      preparation: { readWindow: async () => ({ parent, status: "queued", ...window, input }) },
+      lifecycle: {
+        admit: async () => ({ kind: "acquired", attempt: {}, input, dispatchIds: [] }),
+        // The database stamps the start, then its reply takes 25 s to arrive: past a 20 s budget.
+        start: async () => { clock += 25_000; return { kind: "started", now: startedAt, leaseExpiresAt: new Date(startedAt.getTime() + leaseMs),
+          operationDeadlineAt: new Date(startedAt.getTime() + deadlineMs) }; },
+        retry: async (_attempt: unknown, value: unknown) => { failure = value; return { kind: "retried", dispatchIds: [] }; },
+      },
+      storage: { read: async () => encoded.bytes },
+      deliver: async () => {},
+      provider: { generate: async () => { requests++; throw new Error("unused"); } },
+      now: () => new Date(clock),
+    } as unknown as ClipSelectionControlPorts;
+    expect(await createClipSelectionControl(ports).runWindow(reference)).toEqual({ kind: "complete", outcome: "retried" });
+    expect(requests).toBe(0);
+    expect(failure).toEqual(expected);
+  }
+});

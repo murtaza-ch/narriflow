@@ -1,6 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import { CLIP_DETECTION_JSON_SCHEMA } from "./clip-selection-policy";
 import { createClipSelectionProvider, PROVIDER_RESPONSE_MAX_BYTES, type ClipSelectionProviderRequest } from "./clip-selection-provider";
+import { WorkflowFailure } from "./workflow-attempt-contract";
 
 const now = new Date("2026-10-31T00:00:00Z"), deadline = new Date("2026-10-31T00:10:00Z");
 const config = { apiKey: "test-secret", model: "gpt-6-luna", reasoningEffort: "medium", now: () => now };
@@ -69,16 +70,37 @@ test("the caller names the schema and output ceiling, and the token split comes 
 test("the caller's signal is the only abort, and an abort before the headers is a retry", async () => {
   const controller = new AbortController();
   let requests = 0;
+  const signals: (AbortSignal | null | undefined)[] = [];
   const provider = createClipSelectionProvider({ ...config, fetch: (_url, init) => {
     requests++;
-    expect(init?.signal).toBe(controller.signal);
+    signals.push(init?.signal);
     return new Promise<Response>((_resolve, reject) => { init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason)); });
   } });
   const pending = provider.generate(request({ signal: controller.signal }));
   controller.abort();
   expect(await pending).toMatchObject(transportRetry);
+  // Asserted here, not inside the mock, where a failed expect would be caught as a transport failure.
+  expect(signals).toEqual([controller.signal]);
   expect(await provider.generate(request({ signal: controller.signal }))).toMatchObject(transportRetry);
   expect(requests).toBe(1);
+});
+
+test("an abort with a WorkflowFailure as its reason is still the transport retry", async () => {
+  const controller = new AbortController();
+  const provider = createClipSelectionProvider({ ...config, fetch: (_url, init) =>
+    new Promise<Response>((_resolve, reject) => { init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason)); }) });
+  const pending = provider.generate(request({ signal: controller.signal }));
+  controller.abort(new WorkflowFailure("caller_cancelled", "permanent", "The caller stopped"));
+  expect(await pending).toMatchObject(transportRetry);
+});
+
+test("an abort as a bodyless response arrives is the transport retry, not a provider answer", async () => {
+  const controller = new AbortController();
+  const provider = createClipSelectionProvider({ ...config, fetch: async () => {
+    controller.abort();
+    return new Response(null, { status: 204 });
+  } });
+  expect(await provider.generate(request({ signal: controller.signal }))).toMatchObject(transportRetry);
 });
 
 test("an abort or a lost connection during the body read is the same retry", async () => {

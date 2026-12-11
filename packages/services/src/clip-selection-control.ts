@@ -117,13 +117,19 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
         userPrompt = window.userPrompt;
       } catch { return disposition(await ports.lifecycle.retry(admission.attempt, { code: "selection_input_invalid" })); }
       options.signal?.throwIfAborted();
+      const startRequestedAt = now().getTime();
       const started = await ports.lifecycle.start(admission.attempt);
       if (started.kind === "superseded") return disposition(await ports.lifecycle.expire(reference));
       if (started.kind === "already_started") return { kind: "wait", dueAt: started.leaseExpiresAt };
+      // The budget is the database's start time to the earlier of lease and deadline, less however
+      // long the start reply took to reach this step. A paid request never begins past either.
+      const leaseAt = started.leaseExpiresAt.getTime(), deadlineAt = started.operationDeadlineAt.getTime();
+      const remaining = Math.min(leaseAt, deadlineAt) - started.now.getTime() - (now().getTime() - startRequestedAt);
+      if (remaining < 1) return disposition(await ports.lifecycle.retry(admission.attempt,
+        leaseAt <= deadlineAt ? { code: "executor_lease_expired", dueAt: now() } : { code: "operation_deadline_exceeded" }));
       let settlement: ClipSelectionWindowSettlement;
       try {
-        const remaining = Math.min(started.leaseExpiresAt.getTime(), started.operationDeadlineAt.getTime()) - started.now.getTime();
-        const signal = AbortSignal.any([...(options.signal ? [options.signal] : []), AbortSignal.timeout(Math.max(1, Math.min(90_000, remaining)))]);
+        const signal = AbortSignal.any([...(options.signal ? [options.signal] : []), AbortSignal.timeout(Math.min(90_000, remaining))]);
         const result = await ports.provider.generate({ configuration: capsule.provider, systemPrompt: capsule.systemPrompt, userPrompt,
           schemaName: "clip_detection", schema: CLIP_DETECTION_JSON_SCHEMA, maxOutputTokens: capsule.provider.maxOutputTokens,
           operationDeadlineAt: started.operationDeadlineAt, signal });

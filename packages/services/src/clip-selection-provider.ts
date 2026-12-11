@@ -31,9 +31,13 @@ export type ClipSelectionProviderResult =
   | { kind: "completed"; content: string; tokensUsed: number; inputTokens: number; outputTokens: number; providerRequestId: string | null; rateLimitHeaders: Readonly<Record<string, string>> }
   | { kind: "retry"; dueAt: Date; code: string; providerRequestId: string | null; rateLimitHeaders: Readonly<Record<string, string>> };
 
-/** Counts the body as it arrives and decodes it only once all of it is inside the bound. */
-async function readBoundedBody(response: Response, signal: AbortSignal): Promise<string> {
-  if (!response.body) return "";
+/** Counts the body as it arrives and decodes it only once all of it is inside the bound.
+ *  An oversize body is a result, not a throw, so no transport catch can mistake it for a retry. */
+async function readBoundedBody(response: Response, signal: AbortSignal): Promise<{ tooLarge: true } | { tooLarge: false; text: string }> {
+  if (!response.body) {
+    signal.throwIfAborted();
+    return { tooLarge: false, text: "" };
+  }
   const reader = response.body.getReader();
   const cancel = () => { void reader.cancel().catch(() => {}); };
   signal.addEventListener("abort", cancel, { once: true });
@@ -47,14 +51,14 @@ async function readBoundedBody(response: Response, signal: AbortSignal): Promise
       byteLength += value.byteLength;
       if (byteLength > PROVIDER_RESPONSE_MAX_BYTES) {
         cancel();
-        throw new WorkflowFailure("openai_response_too_large", "permanent", "OpenAI response exceeded the size limit");
+        return { tooLarge: true };
       }
       chunks.push(new Uint8Array(value));
     }
     // A cancelled stream reads as a finished one. A partial body is not an answer.
     signal.throwIfAborted();
   } finally { signal.removeEventListener("abort", cancel); }
-  return new Blob(chunks).text();
+  return { tooLarge: false, text: await new Blob(chunks).text() };
 }
 
 /** Known-origin one-shot I/O. Workflows persist a due time instead of sleeping here. */
@@ -71,7 +75,7 @@ export function createClipSelectionProvider(config: { apiKey: string; model: str
       const rateLimitHeaders: Record<string, string> = {};
       const retry = (code: string, waitMs: number | null = null): ClipSelectionProviderResult => ({ kind: "retry",
         dueAt: new Date(Math.min(clock().getTime() + (waitMs ?? 30_000), input.operationDeadlineAt.getTime())), code, providerRequestId, rateLimitHeaders });
-      let response: Response, body: string;
+      let response: Response, read: Awaited<ReturnType<typeof readBoundedBody>>;
       try {
         input.signal.throwIfAborted();
         response = await fetchImpl("https://api.openai.com/v1/responses", { method: "POST", headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" },
@@ -80,12 +84,15 @@ export function createClipSelectionProvider(config: { apiKey: string; model: str
           signal: input.signal });
         providerRequestId = response.headers.get("x-request-id")?.slice(0, 160) ?? null;
         for (const name of OBSERVED_HEADERS) { const value = response.headers.get(name); if (value !== null) rateLimitHeaders[name] = value.slice(0, 100); }
-        body = await readBoundedBody(response, input.signal);
-      } catch (error) {
-        // A lost connection or an abort is the same answer before and after the headers.
-        if (error instanceof WorkflowFailure) throw error;
+        read = await readBoundedBody(response, input.signal);
+        // An abort as the last byte or an empty body arrives is still an abort.
+        input.signal.throwIfAborted();
+      } catch {
+        // A lost connection or an abort, whatever its reason, is the same answer before and after the headers.
         return retry("openai_request_failed");
       }
+      if (read.tooLarge) throw new WorkflowFailure("openai_response_too_large", "permanent", "OpenAI response exceeded the size limit");
+      const body = read.text;
       let payload: (ErrorPayload & { status?: string; incomplete_details?: { reason?: string };
         usage?: { total_tokens?: number; input_tokens?: number; output_tokens?: number } }) | null;
       try { payload = JSON.parse(body); } catch { payload = null; }
