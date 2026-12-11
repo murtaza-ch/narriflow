@@ -4,6 +4,8 @@ import {
   expandClipToCompleteSpeech,
   getEffectiveClipTiming,
   mergeCorrectedWordsIntoWindow,
+  normalizeTranscriptSliceForClip,
+  padSentenceWindow,
 } from "./clip-timing";
 import type { TranscriptUtterance, TranscriptWord } from "./transcript";
 import { splitUtterancesIntoSentences } from "./utterance-split";
@@ -407,5 +409,69 @@ describe("mergeCorrectedWordsIntoWindow (Phase B closing review finding 1: commi
     // Untouched utterances keep their original raw text.
     expect(merged[1]!.text).toBe(rawSlice[1]!.text);
     expect(merged[2]!.text).toBe(rawSlice[2]!.text);
+  });
+});
+
+function spoken(...words: [number, number][]): TranscriptUtterance[] {
+  return [
+    {
+      index: 0,
+      speaker: 0,
+      speakerLabel: "Speaker 1",
+      startSec: words[0]![0],
+      endSec: words.at(-1)![1],
+      text: "words",
+      confidence: null,
+      words: words.map(([startSec, endSec], i) => ({ word: `w${i}`, startSec, endSec, confidence: null })),
+    },
+  ];
+}
+
+describe("padSentenceWindow", () => {
+  const open = { minStartSec: 0, maxEndSec: 1000, maxDurationSec: 180 };
+  const pad = (utterances: TranscriptUtterance[], startSec: number, endSec: number, bounds: Partial<typeof open> = {}) =>
+    padSentenceWindow({ utterances, startSec, endSec, ...open, ...bounds });
+
+  test("adds the pre-roll and tail pad when both sides are free", () => {
+    expect(pad(spoken([10, 20]), 10, 20)).toEqual({ startSec: 9.85, endSec: 20.25 });
+  });
+
+  test("stops short of the words on either side", () => {
+    expect(pad(spoken([9, 9.95], [10, 20], [20.1, 21]), 10, 20)).toEqual({ startSec: 9.97, endSec: 20.06 });
+    expect(pad(spoken([9, 10], [10, 20], [20, 21]), 10, 20)).toEqual({ startSec: 10, endSec: 20 });
+  });
+
+  test("stays inside the given bounds", () => {
+    expect(pad(spoken([10, 20]), 10, 20, { minStartSec: 9.9, maxEndSec: 20.1 })).toEqual({ startSec: 9.9, endSec: 20.1 });
+  });
+
+  test("a neighbour outside a processing range still limits the pad", () => {
+    expect(pad(spoken([10, 20], [20.12, 21]), 10, 20, { maxEndSec: 20.12 })).toEqual({ startSec: 9.85, endSec: 20.08 });
+  });
+
+  test("gives up the tail pad first, then the pre-roll, at the duration cap", () => {
+    expect(pad(spoken([10, 189.9]), 10, 189.9)).toEqual({ startSec: 9.9, endSec: 189.9 });
+    expect(pad(spoken([10, 189.8]), 10, 189.8)).toEqual({ startSec: 9.85, endSec: 189.85 });
+    expect(pad(spoken([10, 190]), 10, 190)).toEqual({ startSec: 10, endSec: 190 });
+    const fractional = pad(spoken([10.0005, 190.0005]), 10.0005, 190.0005);
+    expect(fractional.endSec - fractional.startSec).toBeLessThanOrEqual(180);
+  });
+
+  test("never cuts speech to meet the cap", () => {
+    expect(pad(spoken([10, 60]), 10, 60, { maxDurationSec: 40 })).toEqual({ startSec: 10, endSec: 60 });
+  });
+
+  test("rounds inward at a bound", () => {
+    expect(pad(spoken([50, 100.3]), 50, 100.0006, { maxEndSec: 100.0006 }).endSec).toBe(100);
+    expect(pad(spoken([12.4, 40]), 12.4, 40, { minStartSec: 12.3454 }).startSec).toBe(12.346);
+  });
+});
+
+describe("normalizeTranscriptSliceForClip at the exclusive end", () => {
+  test("drops a word whose rounded start reaches the end, so slicing again changes nothing", () => {
+    const slice = normalizeTranscriptSliceForClip(spoken([1, 49], [49.9996, 49.9996]), 0, 50);
+    expect(slice[0]!.words.map((word) => word.word)).toEqual(["w0"]);
+    expect(slice[0]!.text).toBe("w0");
+    expect(normalizeTranscriptSliceForClip(slice, 0, 50)).toEqual(slice);
   });
 });

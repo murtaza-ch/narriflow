@@ -527,6 +527,75 @@ export function expandClipToCompleteSpeech(
   };
 }
 
+/**
+ * Pads a window whose edges are already final speech boundaries: the pre-roll
+ * and tail pad of the market-window path, without ever moving an edge to
+ * another word. `utterances` is the full transcript, so a neighbour outside a
+ * processing range still limits its pad. The result is in milliseconds and
+ * stays inside [minStartSec, maxEndSec] when the given window does. Past
+ * `maxDurationSec` the tail pad gives way first, then the pre-roll.
+ */
+export function padSentenceWindow(input: {
+  utterances: TranscriptUtterance[];
+  startSec: number;
+  endSec: number;
+  minStartSec: number;
+  maxEndSec: number;
+  maxDurationSec: number;
+}): { startSec: number; endSec: number } {
+  const tokens = input.utterances.flatMap<Pick<TranscriptWord, "startSec" | "endSec">>((utterance) =>
+    utterance.words.length > 0 ? utterance.words : [utterance],
+  );
+  let previousEndSec = Number.NEGATIVE_INFINITY;
+  let nextStartSec = Number.POSITIVE_INFINITY;
+
+  for (const token of tokens) {
+    if (token.endSec < token.startSec) continue;
+    if (token.startSec < input.startSec) {
+      previousEndSec = Math.max(previousEndSec, token.endSec);
+    }
+    if (token.endSec > input.endSec) {
+      nextStartSec = Math.min(nextStartSec, token.startSec);
+    }
+  }
+
+  let startSec = Math.min(
+    input.startSec,
+    Math.max(
+      input.startSec - START_PRE_ROLL_SEC,
+      previousEndSec + PRE_ROLL_MIN_GAP_SEC,
+      input.minStartSec,
+    ),
+  );
+  let endSec = Math.min(
+    input.maxEndSec,
+    Math.max(
+      input.endSec,
+      Math.min(input.endSec + DEFAULT_TAIL_PAD_SEC, nextStartSec - SPEECH_COLLISION_GAP_SEC),
+    ),
+  );
+
+  if (endSec - startSec > input.maxDurationSec) {
+    endSec = Math.max(input.endSec, startSec + input.maxDurationSec);
+  }
+  if (endSec - startSec > input.maxDurationSec) {
+    startSec = Math.min(input.startSec, endSec - input.maxDurationSec);
+  }
+
+  // Round inward at a bound: nearest-millisecond rounding can step past an
+  // exact probe edge by half a millisecond.
+  let roundedStart = normalizeTime(startSec);
+  if (roundedStart < input.minStartSec) roundedStart = Math.ceil(startSec * 1000) / 1000;
+  let roundedEnd = normalizeTime(endSec);
+  if (roundedEnd > input.maxEndSec) roundedEnd = Math.floor(endSec * 1000) / 1000;
+  // Rounding the two edges apart must not push a window over a cap its speech fits.
+  if (input.endSec - input.startSec <= input.maxDurationSec && roundedEnd - roundedStart > input.maxDurationSec + 1e-9) {
+    roundedEnd = Math.floor((roundedStart + input.maxDurationSec) * 1000) / 1000;
+  }
+
+  return { startSec: roundedStart, endSec: roundedEnd };
+}
+
 export function normalizeTranscriptSliceForClip(
   utterances: TranscriptUtterance[],
   startSec: number,
@@ -551,6 +620,10 @@ export function normalizeTranscriptSliceForClip(
         .flatMap((word) => {
           const clampedWordStart = normalizeTime(Math.max(word.startSec, startSec));
           const clampedWordEnd = normalizeTime(Math.min(word.endSec, endSec));
+          // Rounding can move a start onto the exclusive end. Slicing the
+          // result again would drop that word, so drop it now: persistence
+          // re-slices, and the stored transcript must not change when it does.
+          if (clampedWordStart >= endSec) return [];
           const clamped =
             word.startSec < startSec || word.endSec > endSec;
           if (clamped && clampedWordEnd - clampedWordStart < MIN_WORD_DURATION_SEC) {

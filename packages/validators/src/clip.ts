@@ -333,6 +333,15 @@ export const createClipFromSelectionSchema = z
  *  on a single line of text, not a platform limit. */
 export const CLIP_TITLE_MAX_LENGTH = 120;
 
+/** Trims a generated title and shortens it to the title limit with an ellipsis. */
+export function clampClipTitle(title: string): string {
+  const trimmed = title.trim();
+  if (trimmed.length <= CLIP_TITLE_MAX_LENGTH) return trimmed;
+  // A cut inside a surrogate pair would leave half a character, which JSONB rejects.
+  const head = trimmed.slice(0, CLIP_TITLE_MAX_LENGTH - 1).replace(/[\uD800-\uDBFF]$/, "");
+  return `${head.trimEnd()}…`;
+}
+
 export const updateClipTitleSchema = z.object({
   // Trimmed before length checks so " " isn't a valid title. Never nullable:
   // clearing a title back to null would drop the row header to the raw hook

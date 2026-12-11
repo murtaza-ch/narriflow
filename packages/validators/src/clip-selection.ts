@@ -3,8 +3,8 @@ import { captionPresetSchema } from "./caption-preset";
 import { encodedQuietRangesSchema } from "./clip-cleanup";
 import { captionEmojiPicksSchema } from "./emoji-tagging";
 import { fillerTaggingOutcomeSchema } from "./filler-tagging";
-import { clipDetectionLlmResponseSchema } from "./clip";
-import { contentPackSchema } from "./content-pack";
+import { clipCategorySchema, clipDetectionLlmResponseSchema } from "./clip";
+import { clipLengthPresetSchema, contentPackSchema } from "./content-pack";
 import { studioEditsSchema } from "./studio-edits";
 import { brandTitleSchema } from "./text-layer";
 import { sceneBlockSchema } from "./timed-edits";
@@ -37,6 +37,67 @@ export const clipSelectionInputSchema = z.strictObject({
 export const clipSelectionResultBindingSchema = z.strictObject({ parentId: z.uuid(), parentGeneration: z.number().int().positive(), selectionHash: hash, windowIndex: z.number().int().min(0).max(5) });
 export const clipSelectionResultSchema = clipSelectionResultBindingSchema.extend({ version: z.literal(1), clips: clipDetectionLlmResponseSchema.shape.clips,
   tokensUsed: z.number().int().nonnegative(), providerRequestId: z.string().max(160).nullable() }).strict();
+/* The editor pass reads the proposer pool and picks, re-cuts, scores, ranks and titles the clips. */
+
+/** One `candidates` item of the editor's answer, as the provider returns it. */
+export const clipEditorVerdictSchema = z.strictObject({
+  candidate_id: z.number().int().min(1),
+  point: z.string().min(1),
+  flaw: z.enum(["none", "opening_needs_context", "payoff_missing", "runs_past_payoff", "corrected_later", "housekeeping", "weak_moment", "wrong_length"]),
+  duplicate_of: z.number().int().min(0),
+  score: z.number().int().min(1).max(100),
+});
+
+export const clipEditorRejectReasonSchema = z.enum(["invalid_item", "invalid_span", "invalid_rank_or_payoff", "crosses_unseen_transcript", "same_candidate",
+  "same_payoff_line", "near_duplicate", "duration_out_of_bounds", "empty_title", "invalid_scores", "outside_source_window", "stored_window_invalid", "over_requested_count"]);
+
+/** Array limits that keep the encoded editor result under its 1 MiB cap. Free text is clamped by the builder. */
+export const CLIP_EDITOR_MAX_CANDIDATES = 200;
+export const CLIP_EDITOR_MAX_CLIPS = 30;
+export const CLIP_EDITOR_AUDIT_REJECTED_MAX = 100;
+
+const count = z.number().int().nonnegative();
+const score = z.number().int().min(1).max(100);
+const seconds = z.number().finite().nonnegative();
+
+/** What the editor was shown and what it answered: the one stored form of the answer. */
+export const clipSelectionAuditSchema = z.strictObject({
+  version: z.literal(1),
+  promptVersion: z.string().min(1).max(20),
+  editor: z.strictObject({ model: z.string().min(1).max(100), reasoningEffort: z.string().min(1).max(40) }),
+  proposer: z.strictObject({ model: z.string().min(1).max(100), tokensUsed: count }),
+  lengthPreset: clipLengthPresetSchema, minDurationSec: positive, maxDurationSec: positive, contextSec: seconds,
+  requested: z.number().int().min(1).max(CLIP_EDITOR_MAX_CLIPS), delivered: z.number().int().min(0).max(CLIP_EDITOR_MAX_CLIPS),
+  outcome: z.enum(["full", "short_delivery", "no_valid_cuts"]),
+  candidates: z.array(z.strictObject({ id: z.number().int().min(1), windowIndex: z.number().int().min(0).max(5), rawStartSec: seconds, rawEndSec: seconds,
+    startSentence: count, endSentence: count, title: z.string(), category: clipCategorySchema, hookStrength: score, emotionalIntensity: score,
+    storyCompleteness: score, reasoning: z.string() })).max(CLIP_EDITOR_MAX_CANDIDATES),
+  droppedCandidates: z.array(z.strictObject({ rawStartSec: seconds, rawEndSec: seconds, reason: z.literal("invalid_span") })).max(CLIP_EDITOR_MAX_CANDIDATES),
+  verdicts: z.array(z.strictObject({ candidateId: z.number().int().min(1), point: z.string(), flaw: clipEditorVerdictSchema.shape.flaw,
+    duplicateOf: count, score })).max(CLIP_EDITOR_MAX_CANDIDATES),
+  clips: z.array(z.strictObject({ rank: z.number().int().min(1), editorRank: z.number().int().min(1), candidateId: z.number().int().min(1),
+    startSentence: count, endSentence: count, payoffSentence: count, startSec: seconds, endSec: seconds, title: z.string().min(1), why: z.string(),
+    hookScore: score, completenessScore: score, momentScore: score, overallScore: score, hookMatchesOpening: z.boolean(), scoreInversion: z.boolean() })).max(CLIP_EDITOR_MAX_CLIPS),
+  rejected: z.array(z.strictObject({ position: z.number().int().min(1), editorRank: z.number().int().min(1).nullable(), candidateId: z.number().int().min(1).nullable(),
+    reason: clipEditorRejectReasonSchema, durationSec: z.number().finite().nullable() })).max(CLIP_EDITOR_AUDIT_REJECTED_MAX),
+  /** Every rejected pick, including those past the stored list. */
+  rejectedTotal: count,
+}).refine(value => value.candidates.length + value.droppedCandidates.length <= CLIP_EDITOR_MAX_CANDIDATES, "Too many editor candidates");
+
+export const clipSelectionEditorResultSchema = z.strictObject({
+  version: z.literal(1),
+  parentId: z.uuid(), parentGeneration: z.number().int().positive(), selectionHash: hash,
+  /** The proposer rows' `resultHash`, in `windowIndex` order. */
+  proposerResultHashes: z.array(hash).min(1).max(6),
+  requestVersion: z.number().int().positive(),
+  inputTokens: count, outputTokens: count, tokensUsed: count, providerRequestId: z.string().max(160).nullable(),
+  audit: clipSelectionAuditSchema,
+});
+
+export type ClipEditorVerdict = z.infer<typeof clipEditorVerdictSchema>;
+export type ClipEditorRejectReason = z.infer<typeof clipEditorRejectReasonSchema>;
+export type ClipSelectionAudit = z.infer<typeof clipSelectionAuditSchema>;
+export type ClipSelectionEditorResult = z.infer<typeof clipSelectionEditorResultSchema>;
 export type ClipSelectionInput = z.infer<typeof clipSelectionInputSchema>;
 export type ClipSelectionParent = z.infer<typeof clipSelectionParentSchema>;
 export type ClipSelectionResultBinding = z.infer<typeof clipSelectionResultBindingSchema>;

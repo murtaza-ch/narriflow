@@ -25,6 +25,8 @@ export interface PlannedClipSelectionWindow {
 export interface ParallelClipSelectionPlan {
   kind: "selection";
   utterances: TranscriptUtterance[];
+  /** The whole split transcript. `utterances` keeps these ids but may be a processing-range subset. */
+  sourceUtterances: TranscriptUtterance[];
   sourceDurationSec: number | null;
   totalDurationSec: number;
   finalClipCountTarget: number;
@@ -66,7 +68,7 @@ export function buildClipSelectionPlan(input: ClipSelectionPlanInput): ParallelC
       autoHook: pack.autoHook, specificMoments: pack.specificMoments, processingStartSec: pack.processingStartSec, processingEndSec: pack.processingEndSec,
       sourceLanguageCode: input.sourceLanguageCode, audienceDataLine: input.audienceDataLine,
     });
-  return { kind: "selection", utterances, sourceDurationSec, totalDurationSec, finalClipCountTarget, candidateCountTarget, durationPolicy, windows };
+  return { kind: "selection", utterances, sourceUtterances: all, sourceDurationSec, totalDurationSec, finalClipCountTarget, candidateCountTarget, durationPolicy, windows };
 }
 
 /** Called once over every committed window, never once per individual window. */

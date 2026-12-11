@@ -24,6 +24,7 @@ import {
   CLIP_TITLE_SUGGESTION_COUNT,
   brollCuesArraySchema,
   buildTranscriptSliceForWindow,
+  clampClipTitle,
   type ClipRenderCaptionDiagnostics,
   clipAspectRatioDbSchema,
   clipAspectRatioFromDb,
@@ -468,11 +469,7 @@ function deriveTitleAndHookFromSlice(
   if (words.length > CREATE_FROM_SELECTION_TITLE_WORD_COUNT) {
     title += "…";
   }
-  if (title.length > CLIP_TITLE_MAX_LENGTH) {
-    title = `${title.slice(0, CLIP_TITLE_MAX_LENGTH - 1).trimEnd()}…`;
-  }
-
-  return { title, hookText: fullText };
+  return { title: clampClipTitle(title), hookText: fullText };
 }
 
 /**
