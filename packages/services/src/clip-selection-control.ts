@@ -206,8 +206,7 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
         if (editor.tokensUsed !== receipt.tokensUsed || editor.providerRequestId !== receipt.providerRequestId) throw new Error("Selection result metadata mismatch");
         rows.push({ windowIndex: proposerIndex, editor, request: editorRequest(capsule, plan, windowPool(results[proposerIndex]!)) });
       }
-      const lengthPreset = capsule.planning.contentPack.clipLengthPreset;
-      const merge = mergeEditedClips(rows.map(row => ({ windowIndex: row.windowIndex, audit: row.editor.audit })), lengthPreset);
+      const merge = mergeEditedClips(rows.map(row => ({ windowIndex: row.windowIndex, audit: row.editor.audit })));
       const requests = new Map(rows.map(row => [row.windowIndex, row.request]));
       const clips = merge.clips.map(item => editedClipToDetectedClip(item.clip, requests.get(item.windowIndex)!, plan));
       const mergeRejected: Record<ClipEditorMergeRejectReason, number> = { same_payoff_line: 0, near_duplicate: 0, below_score_floor: 0, over_safety_cap: 0 };

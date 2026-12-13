@@ -36,24 +36,20 @@ const NEAR_DUPLICATE_IOU = 0.6;
 const EDGE_CLAMP_TOLERANCE_SEC = 0.5;
 export const AUDIT_TEXT_MAX_BYTES = 800;
 const DURATION_EPSILON_SEC = 1e-6;
-/** The merge's score floor, for the whole video. Blind judges posted about a third of the cuts the editor
- * scored under 70, and about half of the cuts under 30 s it scored 70–74, against 9 in 10 above (rounds 4–8).
- * The first kept clips ship whatever they score, so a video always gets its best few. With no clip count, 70
- * is the only definition of "good" on every length preset; the under-30 s rule stays Auto-only, since a short
- * preset asks for short cuts. The eval re-fits these. */
+/** The merge's score floor, for the whole video. It applies once 3 clips are kept, so a video always gets its
+ * best few whatever they score. After that, a clip the editor scored under 63 is dropped, at any length and on
+ * every length preset. 63 was fitted on 2026-12-14 to editor prompt v4.1 from blind votes on the live re-test
+ * and the eval pairs (`.scratch/clip-selection-eval/v2/live-test-2026-12-13/retest/floor-test/DECISION.md`).
+ * Any change to the editor prompt must refit it. */
 export const SCORE_FLOOR_AFTER = 3;
-export const SCORE_FLOOR = 70;
-export const SHORT_CUT_SEC = 30;
-export const SHORT_CUT_SCORE_FLOOR = 75;
+export const SCORE_FLOOR = 63;
 /** The merge's floor settings. Production uses the defaults; the eval replays stored audits under others. */
 export interface ClipEditorMergePolicy {
   /** Clips kept before the floor applies. 0 applies it to every clip. */
   floorAfter: number;
   scoreFloor: number;
-  /** For an Auto cut under `SHORT_CUT_SEC`. */
-  shortCutScoreFloor: number;
 }
-export const CLIP_EDITOR_MERGE_POLICY: ClipEditorMergePolicy = { floorAfter: SCORE_FLOOR_AFTER, scoreFloor: SCORE_FLOOR, shortCutScoreFloor: SHORT_CUT_SCORE_FLOOR };
+export const CLIP_EDITOR_MERGE_POLICY: ClipEditorMergePolicy = { floorAfter: SCORE_FLOOR_AFTER, scoreFloor: SCORE_FLOOR };
 /** Against runaway runs only: no video gets more clips than this. */
 export const CLIP_SELECTION_SAFETY_CAP = 100;
 
@@ -434,7 +430,6 @@ export interface ClipEditorMerge {
  * video goes through the same merge. Pure: the stored audits are its whole input. */
 export function mergeEditedClips(
   rows: readonly ClipEditorMergeRow[],
-  lengthPreset: ClipLengthPreset,
   policy: ClipEditorMergePolicy = CLIP_EDITOR_MERGE_POLICY,
 ): ClipEditorMerge {
   const sorted = rows
@@ -443,7 +438,7 @@ export function mergeEditedClips(
   const kept: Array<{ windowIndex: number; clip: ClipEditorAuditClip }> = [];
   const rejected: ClipEditorMerge["rejected"] = [];
   for (const { windowIndex, clip } of sorted) {
-    const reason = mergeRejection(kept.map((item) => item.clip), clip, lengthPreset, policy);
+    const reason = mergeRejection(kept.map((item) => item.clip), clip, policy);
     if (reason) rejected.push({ windowIndex, rank: clip.rank, candidateId: clip.candidateId, overallScore: clip.overallScore, reason });
     else kept.push({ windowIndex, clip });
   }
@@ -453,16 +448,11 @@ export function mergeEditedClips(
 function mergeRejection(
   kept: readonly ClipEditorAuditClip[],
   clip: ClipEditorAuditClip,
-  lengthPreset: ClipLengthPreset,
   policy: ClipEditorMergePolicy,
 ): ClipEditorMergeRejectReason | null {
   const overlap = overlapRejection(kept, clip);
   if (overlap) return overlap;
-  if (kept.length >= policy.floorAfter) {
-    // The stored cut, rounded as clips store their duration.
-    const short = lengthPreset === "auto" && roundSeconds(clip.endSec - clip.startSec) < SHORT_CUT_SEC;
-    if (clip.overallScore < (short ? policy.shortCutScoreFloor : policy.scoreFloor)) return "below_score_floor";
-  }
+  if (kept.length >= policy.floorAfter && clip.overallScore < policy.scoreFloor) return "below_score_floor";
   // Last, so a full list still reports why a clip would have been dropped anyway.
   if (kept.length >= CLIP_SELECTION_SAFETY_CAP) return "over_safety_cap";
   return null;

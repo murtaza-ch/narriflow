@@ -650,16 +650,16 @@ describe("merge", () => {
     const merge = mergeEditedClips([
       row(1, kept(1, 80, [40, 43]), kept(2, 90, [50, 53])),
       row(0, kept(1, 80, [0, 3]), kept(2, 80, [10, 13]), kept(3, 85, [20, 23])),
-    ], "auto");
+    ]);
     expect(shape(merge)).toEqual([[1, 1, 2, 90], [2, 0, 3, 85], [3, 0, 1, 80], [4, 0, 2, 80], [5, 1, 1, 80]]);
     expect(merge.rejected).toEqual([]);
   });
 
   test("a single row passes through the same merge", () => {
-    const merge = mergeEditedClips([row(0, kept(1, 88, [0, 3]), kept(2, 92, [10, 13]))], "auto");
+    const merge = mergeEditedClips([row(0, kept(1, 88, [0, 3]), kept(2, 92, [10, 13]))]);
     expect(shape(merge)).toEqual([[1, 0, 2, 92], [2, 0, 1, 88]]);
-    expect(mergeEditedClips([], "auto")).toEqual({ clips: [], rejected: [] });
-    expect(mergeEditedClips([row(0), row(1)], "auto")).toEqual({ clips: [], rejected: [] });
+    expect(mergeEditedClips([])).toEqual({ clips: [], rejected: [] });
+    expect(mergeEditedClips([row(0), row(1)])).toEqual({ clips: [], rejected: [] });
   });
 
   test("drops a cross-window repeat of a kept clip's payoff line or lines, and keeps the higher-scored one", () => {
@@ -667,91 +667,65 @@ describe("merge", () => {
     const merge = mergeEditedClips([
       row(0, kept(1, 85, [60, 64])),
       row(1, kept(1, 90, [58, 64]), kept(2, 80, [59, 65]), kept(3, 78, [62, 67]), kept(4, 76, [80, 83], { candidateId: 1 })),
-    ], "auto");
+    ]);
     expect(shape(merge)).toEqual([[1, 1, 1, 90], [2, 1, 3, 78], [3, 1, 4, 76]]);
     expect(merge.rejected.map((r) => [r.windowIndex, r.rank, r.reason])).toEqual([[0, 1, "same_payoff_line"], [1, 2, "near_duplicate"]]);
   });
 
   test("keeps an IoU of 0.60 across windows and drops one above it", () => {
-    const atLimit = mergeEditedClips([row(0, kept(1, 90, [0, 3])), row(1, kept(1, 80, [1, 4]))], "auto");
+    const atLimit = mergeEditedClips([row(0, kept(1, 90, [0, 3])), row(1, kept(1, 80, [1, 4]))]);
     expect(atLimit.clips).toHaveLength(2);
-    const above = mergeEditedClips([row(0, kept(1, 90, [0, 9])), row(1, kept(1, 80, [2, 12]))], "auto");
+    const above = mergeEditedClips([row(0, kept(1, 90, [0, 9])), row(1, kept(1, 80, [2, 12]))]);
     expect(above.rejected.map((r) => r.reason)).toEqual(["near_duplicate"]);
   });
 
-  test.each(["auto", "under_30s", "30_to_60s", "60_to_120s", "120_to_180s"] as const)("on %s, the three best ship whatever they score and a longer cut needs 70 after them", (preset) => {
+  test("the three best ship whatever they score, and after them a clip needs 63", () => {
     const merge = mergeEditedClips([
       row(0, kept(1, 50, [0, 3]), kept(2, 40, [10, 13])),
-      row(1, kept(1, 30, [40, 43]), kept(2, 69, [50, 53]), kept(3, 70, [60, 63])),
-    ], preset);
-    // Sorted 70, 69, 50, 40, 30: the first three kept are exempt, then 40 and 30 fall under the floor.
-    expect(shape(merge)).toEqual([[1, 1, 3, 70], [2, 1, 2, 69], [3, 0, 1, 50]]);
+      row(1, kept(1, 30, [40, 43]), kept(2, 62, [50, 53]), kept(3, 63, [60, 63])),
+    ]);
+    // Sorted 63, 62, 50, 40, 30: the first three kept are exempt, then 40 and 30 fall under the floor.
+    expect(shape(merge)).toEqual([[1, 1, 3, 63], [2, 1, 2, 62], [3, 0, 1, 50]]);
     expect(merge.rejected.map((r) => [r.overallScore, r.reason])).toEqual([[40, "below_score_floor"], [30, "below_score_floor"]]);
+  });
+
+  test("once three clips are kept, 63 is kept and 62 is rejected", () => {
+    const merge = mergeEditedClips([row(0, kept(1, 90, [0, 3]), kept(2, 90, [10, 13]), kept(3, 90, [20, 23]), kept(4, 63, [30, 33]), kept(5, 62, [40, 43]))]);
+    expect(merge.clips.map((item) => item.clip.overallScore)).toEqual([90, 90, 90, 63]);
+    expect(merge.rejected.map((r) => [r.overallScore, r.reason])).toEqual([[62, "below_score_floor"]]);
+  });
+
+  test("a cut under 30 s takes the same floor: 63 is kept and 62 is rejected", () => {
+    // Lines a..a+2 store as 29 s.
+    const merge = mergeEditedClips([row(0, kept(1, 90, [0, 3]), kept(2, 90, [10, 13]), kept(3, 90, [20, 23]), kept(4, 63, [30, 32]), kept(5, 62, [40, 42]))]);
+    expect(merge.clips.map((item) => [item.clip.overallScore, item.clip.endSec - item.clip.startSec])).toEqual([[90, 39], [90, 39], [90, 39], [63, 29]]);
+    expect(merge.rejected.map((r) => [r.overallScore, r.reason])).toEqual([[62, "below_score_floor"]]);
   });
 
   test("a replay policy can apply the floor to every clip", () => {
     const rows = [row(0, kept(1, 72, [0, 3]), kept(2, 61, [10, 13])), row(1, kept(1, 59, [40, 43]), kept(2, 66, [50, 53]))];
-    const merge = mergeEditedClips(rows, "auto", { floorAfter: 0, scoreFloor: 60, shortCutScoreFloor: 60 });
+    const merge = mergeEditedClips(rows, { floorAfter: 0, scoreFloor: 60 });
     expect(merge.clips.map((item) => item.clip.overallScore)).toEqual([72, 66, 61]);
     expect(merge.rejected.map((r) => [r.overallScore, r.reason])).toEqual([[59, "below_score_floor"]]);
-    expect(mergeEditedClips(rows, "auto", CLIP_EDITOR_MERGE_POLICY)).toEqual(mergeEditedClips(rows, "auto"));
+    expect(mergeEditedClips(rows, CLIP_EDITOR_MERGE_POLICY)).toEqual(mergeEditedClips(rows));
   });
 
   test("a dropped repeat does not count toward the three that are exempt", () => {
-    const merge = mergeEditedClips([row(0, kept(1, 60, [0, 3]), kept(2, 55, [10, 13])), row(1, kept(1, 59, [0, 3], { payoffSentence: 3 }), kept(2, 50, [20, 23]))], "auto");
+    const merge = mergeEditedClips([row(0, kept(1, 60, [0, 3]), kept(2, 55, [10, 13])), row(1, kept(1, 59, [0, 3], { payoffSentence: 3 }), kept(2, 50, [20, 23]))]);
     expect(shape(merge)).toEqual([[1, 0, 1, 60], [2, 0, 2, 55], [3, 1, 2, 50]]);
     expect(merge.rejected.map((r) => r.reason)).toEqual(["same_payoff_line"]);
   });
 
-  test("on Auto only, a stored cut under 30 s needs 75 after the first three", () => {
-    const clips = (preset: ContentPack["clipLengthPreset"]) => mergeEditedClips([
-      row(0, kept(1, 90, [0, 3]), kept(2, 90, [10, 13]), kept(3, 90, [20, 23])),
-      row(1, kept(1, 75, [30, 32]), kept(2, 74, [40, 42]), kept(3, 70, [50, 53])),
-    ], preset);
-    const auto = clips("auto");
-    expect(auto.clips.map((item) => [item.clip.overallScore, item.clip.endSec - item.clip.startSec])).toEqual([[90, 39], [90, 39], [90, 39], [75, 29], [70, 39]]);
-    expect(auto.rejected.map((r) => [r.overallScore, r.reason])).toEqual([[74, "below_score_floor"]]);
-    expect(clips("under_30s").clips.map((item) => item.clip.overallScore)).toEqual([90, 90, 90, 75, 74, 70]);
-  });
-
-  test("measures the stored cut rounded to the millisecond: a 29.6 s line span padded to 30 s takes the 70 floor", () => {
-    // Lines 10.3 s apart and 9 s long: three lines span 29.6 s and store at 30 s, which plain subtraction reads as 29.99999.
-    const spaced = Array.from({ length: 40 }, (_, i) => utterance(i, [[`Line${i}`, i * 10.3, i * 10.3 + 4], [`ends${i}.`, i * 10.3 + 5, i * 10.3 + 9]]));
-    const plan = planOf(spaced);
-    const at = (a: number, b: number): ClipEditorRawClip => ({ windowIndex: 0, clip: seed(spaced[a]!.startSec, spaced[b]!.endSec) });
-    const request = requestFor(plan, [at(0, 2), at(4, 6), at(8, 10), at(12, 14)]);
-    const result = validated(plan, request, [pick(1, 1, 0, 2, { overall_score: 90 }), pick(2, 2, 4, 6, { overall_score: 90 }), pick(3, 3, 8, 10, { overall_score: 90 }),
-      pick(4, 4, 12, 14, { overall_score: 72 })]);
-    const fourth = result.clips[3]!;
-    expect(spaced[14]!.endSec - spaced[12]!.startSec).toBeLessThan(30);
-    expect(fourth.endSec - fourth.startSec).toBeLessThan(30);
-    expect(Math.round((fourth.endSec - fourth.startSec) * 1000) / 1000).toBe(30);
-    expect(mergeEditedClips([row(0, ...result.clips)], "auto").clips).toHaveLength(4);
-  });
-
-  test("a below-floor cut never suppresses the longer alternate the same row offered", () => {
-    // Three 90s, then a 29 s Auto cut at 74 and a 39 s cut at 72 landing the same payoff line, in one row.
-    const plan = planOf();
-    const request = requestFor(plan, lines([0, 3], [10, 13], [20, 23], [30, 33], [30, 33]));
-    const result = validated(plan, request, [pick(1, 1, 0, 3, { overall_score: 90 }), pick(2, 2, 10, 13, { overall_score: 90 }), pick(3, 3, 20, 23, { overall_score: 90 }),
-      pick(4, 4, 31, 33, { overall_score: 74 }), pick(5, 5, 30, 33, { overall_score: 72 })]);
-    expect(result.rejected).toEqual([]);
-    expect(result.clips.slice(3).map((clip) => [clip.overallScore, clip.payoffSentence, Math.round(clip.endSec - clip.startSec)])).toEqual([[74, 33, 29], [72, 33, 39]]);
-    const merge = mergeEditedClips([row(0, ...audited(plan, request, result).clips)], "auto");
-    expect(merge.clips.map((item) => item.clip.overallScore)).toEqual([90, 90, 90, 72]);
-    expect(merge.rejected.map((r) => [r.overallScore, r.reason])).toEqual([[74, "below_score_floor"]]);
-  });
-
   test("a full list still reports a repeat and a below-floor cut by their own reasons", () => {
     const full = Array.from({ length: CLIP_SELECTION_SAFETY_CAP }, (_, i) => kept(i + 1, 90, [i * 5, i * 5 + 3]));
-    const merge = mergeEditedClips([row(0, ...full), row(1, kept(1, 89, [1, 3]), kept(2, 60, [600, 603]), kept(3, 90, [700, 703]))], "auto");
+    const merge = mergeEditedClips([row(0, ...full), row(1, kept(1, 89, [1, 3]), kept(2, 60, [600, 603]), kept(3, 90, [700, 703]))]);
     expect(merge.clips).toHaveLength(CLIP_SELECTION_SAFETY_CAP);
     expect(merge.rejected.map((r) => [r.windowIndex, r.rank, r.reason])).toEqual([[1, 3, "over_safety_cap"], [1, 1, "same_payoff_line"], [1, 2, "below_score_floor"]]);
   });
 
   test(`stops at ${CLIP_SELECTION_SAFETY_CAP} clips`, () => {
     const many = Array.from({ length: CLIP_SELECTION_SAFETY_CAP + 5 }, (_, i) => kept(i + 1, 90, [i * 5, i * 5 + 3]));
-    const merge = mergeEditedClips([row(0, ...many.slice(0, 50)), row(1, ...many.slice(50))], "auto");
+    const merge = mergeEditedClips([row(0, ...many.slice(0, 50)), row(1, ...many.slice(50))]);
     expect(merge.clips).toHaveLength(CLIP_SELECTION_SAFETY_CAP);
     expect(merge.clips.map((item) => item.rank)).toEqual(Array.from({ length: CLIP_SELECTION_SAFETY_CAP }, (_, i) => i + 1));
     expect(merge.rejected.map((r) => [r.windowIndex, r.rank, r.reason])).toEqual([101, 102, 103, 104, 105].map((rank) => [1, rank, "over_safety_cap"]));
