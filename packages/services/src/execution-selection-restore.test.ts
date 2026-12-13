@@ -156,7 +156,7 @@ describe("an editor-bearing generation", () => {
     expect(clipSelectionPhase(clipSelectionMembership(rows as ClipSelectionWindow[]))).toBe("edited");
   });
 
-  test("re-queues an unfinished editor with its attempt count, so a charged row can never be sent again", async () => {
+  test("re-queues an unfinished editor with its attempt count, so a restore never grants another paid attempt", async () => {
     for (const [status, attemptCount] of [["queued", 0], ["running", 0], ["running", 1]] as const) {
       const value = await world({ editor: { status, attemptCount, retryAt: status === "queued" ? at(7_000) : null, lastProviderStartedAt: attemptCount ? at(8_000) : null,
         ...(status === "running" ? { attemptToken: "t", executorOwner: "o", leaseExpiresAt: at(9_000) } : {}) } });

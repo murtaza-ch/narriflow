@@ -61,7 +61,7 @@ dbDescribe("Fenced clip selection provider windows", () => {
     return acquired;
   }
   test("result PUT plans a unique cleanup key before I/O and deletion authority prevents later adoption", async () => {
-    const f = await fixture(), service = createClipSelectionLifecycle({ database: db, maxInFlightRequests: 1, maxEstimatedTokens: 100 });
+    const f = await fixture(), service = createClipSelectionLifecycle({ database: () => db, maxInFlightRequests: 1, maxEstimatedTokens: 100 });
     const active = await admitStarted(service, f.windows[0]!.reference, { owner: crypto.randomUUID() });
     if (active.kind !== "acquired") throw new Error("Expected live selection owner");
     try {
@@ -77,7 +77,7 @@ dbDescribe("Fenced clip selection provider windows", () => {
   });
   test("racing invocations start one paid request and immutable completion replay preserves its receipt", async () => {
     const f = await fixture(), reference = f.windows[0]!.reference;
-    const service = createClipSelectionLifecycle({ database: db, maxInFlightRequests: 1, maxEstimatedTokens: 100 });
+    const service = createClipSelectionLifecycle({ database: () => db, maxInFlightRequests: 1, maxEstimatedTokens: 100 });
     const responses = await Promise.all([service.admit(reference, { owner: crypto.randomUUID() }), service.admit(reference, { owner: crypto.randomUUID() })]);
     const begun = responses.find(response => response.kind === "acquired");
     expect(responses.map(response => response.kind).sort()).toEqual(["acquired", "wait"]);
@@ -98,7 +98,7 @@ dbDescribe("Fenced clip selection provider windows", () => {
   });
   test("a later Project gets the next provider turn and a release admits it before its observed capacity deadline", async () => {
     const first = await fixture(2), second = await fixture();
-    const service = createClipSelectionLifecycle({ database: db, maxInFlightRequests: 1, maxEstimatedTokens: 100 });
+    const service = createClipSelectionLifecycle({ database: () => db, maxInFlightRequests: 1, maxEstimatedTokens: 100 });
     const begun = await admitStarted(service, first.windows[0]!.reference, { owner: crypto.randomUUID() });
     expect(begun.kind).toBe("acquired");
     if (begun.kind !== "acquired") throw new Error("No admitted window");
@@ -117,7 +117,7 @@ dbDescribe("Fenced clip selection provider windows", () => {
   });
   test("weighted admission reserves the fair head rather than starving it with smaller requests", async () => {
     const first = await fixture(1, 80), large = await fixture(1, 80), small = await fixture(1, 20);
-    const service = createClipSelectionLifecycle({ database: db, maxInFlightRequests: 3, maxEstimatedTokens: 100 });
+    const service = createClipSelectionLifecycle({ database: () => db, maxInFlightRequests: 3, maxEstimatedTokens: 100 });
     const active = await admitStarted(service, first.windows[0]!.reference, { owner: crypto.randomUUID() });
     if (active.kind !== "acquired") throw new Error("First request was not admitted");
     expect((await admitStarted(service, large.windows[0]!.reference, { owner: crypto.randomUUID() })).kind).toBe("wait");
@@ -132,7 +132,7 @@ dbDescribe("Fenced clip selection provider windows", () => {
     if (admittedSmall.kind === "acquired") await service.complete(admittedSmall.attempt, (await result(service, admittedSmall.attempt)));
   });
   test("three charged retries keep one immutable deadline and revoke each previous executor before redispatch", async () => {
-    const f = await fixture(), service = createClipSelectionLifecycle({ database: db, maxInFlightRequests: 1, maxEstimatedTokens: 100 });
+    const f = await fixture(), service = createClipSelectionLifecycle({ database: () => db, maxInFlightRequests: 1, maxEstimatedTokens: 100 });
     let reference = f.windows[0]!.reference;
     const attempts: ClipSelectionWindowAttempt[] = [];
     for (let index = 0; index < 3; index++) {
@@ -159,7 +159,7 @@ dbDescribe("Fenced clip selection provider windows", () => {
   });
   test("expired queued work spends no attempt and a changed Transcript or forged ledger tuple cannot choose private inputs", async () => {
     const expired = await fixture(1, 60, true), current = await fixture();
-    const service = createClipSelectionLifecycle({ database: db, maxInFlightRequests: 1, maxEstimatedTokens: 100 });
+    const service = createClipSelectionLifecycle({ database: () => db, maxInFlightRequests: 1, maxEstimatedTokens: 100 });
     expect((await service.expire(expired.windows[0]!.reference)).kind).toBe("failed");
     expect((await db.clipSelectionWindow.findUniqueOrThrow({ where: { id: expired.windows[0]!.row.id } })).attemptCount).toBe(0);
     expect((await admitStarted(service, { ...current.windows[0]!.reference, inputHash: "f".repeat(64) }, { owner: crypto.randomUUID() })).kind).toBe("superseded");
@@ -170,13 +170,13 @@ dbDescribe("Fenced clip selection provider windows", () => {
   test("a superseded transcript at the front of the queue cannot block another Project", async () => {
     const stale = await fixture(), fresh = await fixture();
     await db.transcript.update({ where: { id: stale.transcript.id }, data: { selectionGeneration: { increment: 1 } } });
-    const service = createClipSelectionLifecycle({ database: db, maxInFlightRequests: 1, maxEstimatedTokens: 100 });
+    const service = createClipSelectionLifecycle({ database: () => db, maxInFlightRequests: 1, maxEstimatedTokens: 100 });
     const admitted = await admitStarted(service, fresh.windows[0]!.reference, { owner: crypto.randomUUID() });
     expect(admitted.kind).toBe("acquired");
     if (admitted.kind === "acquired") await service.complete(admitted.attempt, (await result(service, admitted.attempt)));
   });
   test("source replacement revokes an unstarted historical owner without charging when its exact watchdog is observed", async () => {
-    const f = await fixture(), service = createClipSelectionLifecycle({ database: db, maxInFlightRequests: 1, maxEstimatedTokens: 100 });
+    const f = await fixture(), service = createClipSelectionLifecycle({ database: () => db, maxInFlightRequests: 1, maxEstimatedTokens: 100 });
     const active = await service.admit(f.windows[0]!.reference, { owner: crypto.randomUUID() });
     if (active.kind !== "acquired") throw new Error("Window not acquired");
     await db.transcript.update({ where: { id: f.transcript.id }, data: { selectionGeneration: { increment: 1 }, text: "Replacement" } });
@@ -188,7 +188,7 @@ dbDescribe("Fenced clip selection provider windows", () => {
   test("changed contents cannot consume a permit or strand the fair queue even if a writer failed to advance its Transcript generation", async () => {
     const stale = await fixture(), fresh = await fixture();
     await db.transcript.update({ where: { id: stale.transcript.id }, data: { text: "Changed contents" } });
-    const service = createClipSelectionLifecycle({ database: db, maxInFlightRequests: 1, maxEstimatedTokens: 100 });
+    const service = createClipSelectionLifecycle({ database: () => db, maxInFlightRequests: 1, maxEstimatedTokens: 100 });
     expect((await service.admit(stale.windows[0]!.reference, { owner: crypto.randomUUID() })).kind).toBe("superseded");
     expect((await db.clipSelectionWindow.findUniqueOrThrow({ where: { id: stale.windows[0]!.row.id } }))).toMatchObject({ status: "cancelled", attemptCount: 0, executorOwner: null });
     const admitted = await admitStarted(service, fresh.windows[0]!.reference, { owner: crypto.randomUUID() });
@@ -196,7 +196,7 @@ dbDescribe("Fenced clip selection provider windows", () => {
     if (admitted.kind === "acquired") await service.complete(admitted.attempt, (await result(service, admitted.attempt)));
   });
   test("completion rechecks the database lease after waiting for the account lock", async () => {
-    const f = await fixture(), service = createClipSelectionLifecycle({ database: db, maxInFlightRequests: 1, maxEstimatedTokens: 100 });
+    const f = await fixture(), service = createClipSelectionLifecycle({ database: () => db, maxInFlightRequests: 1, maxEstimatedTokens: 100 });
     const active = await admitStarted(service, f.windows[0]!.reference, { owner: crypto.randomUUID() });
     if (active.kind !== "acquired") throw new Error("Window not acquired");
     const leaseExpiresAt = new Date(Date.now() + 1500);
@@ -227,7 +227,7 @@ dbDescribe("Fenced clip selection provider windows", () => {
     await db.project.update({ where: { id: f.project.id }, data: { ingestStatus: "failed" } });
   });
   test("completion rechecks the database lease after waiting for the cleanup obligation", async () => {
-    const f = await fixture(), service = createClipSelectionLifecycle({ database: db, maxInFlightRequests: 1, maxEstimatedTokens: 100 });
+    const f = await fixture(), service = createClipSelectionLifecycle({ database: () => db, maxInFlightRequests: 1, maxEstimatedTokens: 100 });
     const active = await admitStarted(service, f.windows[0]!.reference, { owner: crypto.randomUUID() });
     if (active.kind !== "acquired") throw new Error("Window not acquired");
     const receipt = await result(service, active.attempt);
@@ -257,10 +257,10 @@ dbDescribe("Fenced clip selection provider windows", () => {
     expect((await db.executionAttempt.findUniqueOrThrow({ where: { attemptToken: active.attempt.token } }))).toMatchObject({ status: "running" });
     await db.project.update({ where: { id: f.project.id }, data: { ingestStatus: "failed" } });
   });
-  test("a charged editor keeps its own failure code past the operation deadline, running or restored", async () => {
-    const service = createClipSelectionLifecycle({ database: db, maxInFlightRequests: 1, maxEstimatedTokens: 100 });
+  test("an editor charged for every attempt keeps its own failure code past the operation deadline, running or restored", async () => {
+    const service = createClipSelectionLifecycle({ database: () => db, maxInFlightRequests: 1, maxEstimatedTokens: 100 });
     const operationDeadlineAt = new Date(Date.now() + 1500);
-    // Slot `windowIndex === windowCount` is the first proposer's editor; one paid attempt.
+    // Slot `windowIndex === windowCount` is the first proposer's editor. A one-attempt row is charged for every attempt after one start.
     const running = await fixture(1, 60, false, { windowIndex: 1, maxAttempts: 1, operationDeadlineAt });
     const active = await service.admit(running.windows[0]!.reference, { owner: crypto.randomUUID() });
     if (active.kind !== "acquired") throw new Error("Editor not acquired");

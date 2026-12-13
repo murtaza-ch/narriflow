@@ -20,11 +20,13 @@ export interface ClipSelectionFinalizationProof {
   input: ClipSelectionObjectReference;
   /** The proposer rows, in `windowIndex` order. */
   windows: ClipSelectionProposerReceipt[];
-  /** Present exactly when the evidence was built from completed editor rows: every one, in `windowIndex` order. */
+  /** Present exactly when the evidence was built after every editor row ended: each completed one, in
+   * `windowIndex` order. A failed editor lost only its own window and has no receipt. */
   editors?: ClipSelectionEditorReceipt[];
 }
 /** What the editor rows and the merge did, logged once per committed run. */
 export interface ClipSelectionEditorCounts {
+  /** Completed editor rows, whose picks were merged. */
   editors: number;
   candidates: number;
   /** Clips the rows accepted, before the merge. */
@@ -77,7 +79,7 @@ export function selectionProofPredatesRows(membership: ClipSelectionMembership, 
 }
 
 /**
- * Evidence against the locked rows of a run that has no failed or cancelled row. `phase_advanced`
+ * Evidence against the locked rows of a run that has not failed (`clipSelectionPhase`). `phase_advanced`
  * means the evidence was built for another phase: it is never applied and is never an error. A
  * receipt or outcome that disagrees within one phase is a defect and throws.
  */
@@ -86,10 +88,11 @@ export async function assertSelectionProof(membership: ClipSelectionMembership, 
   if (selectionProofPredatesRows(membership, proof)) return "phase_advanced";
   const conflict = () => new Error("selection_finalization_proof_conflict");
   if (!clipSelectionProposerProofMatches(proposers, proof)) throw conflict();
+  const completed = editors.filter(editor => editor.status === "completed");
   if (proof.editors) {
-    // The set is created in one transaction and completed rows never change, so a different set is a defect.
-    if (proof.editors.length !== editors.length) throw conflict();
-    for (const [index, editor] of editors.entries()) {
+    // The set is created in one transaction and ended rows never change, so a live row or a different set is a defect.
+    if (editors.some(editor => editor.status !== "completed" && editor.status !== "failed") || proof.editors.length !== completed.length) throw conflict();
+    for (const [index, editor] of completed.entries()) {
       const receipt = proof.editors[index]!, proposer = proposers[editorProposerIndex(editor)];
       if (!proposer || !receiptMatches(editor, receipt) || receipt.windowIndex !== editor.windowIndex || !inputMatches(editor, proof.input) || receipt.inputHash !== editor.inputHash ||
         editor.inputHash !== await clipSelectionEditorInputHash({ selectionHash: proof.selectionHash, windowIndex: editor.windowIndex, proposerResultHash: proposer.resultHash!,
@@ -99,6 +102,6 @@ export async function assertSelectionProof(membership: ClipSelectionMembership, 
   // Clips of a `clip` mode pack can only be committed over editor receipts.
   if (outcome.kind === "caption_only" && (editors.length || outcome.contentPack.mode !== "caption_only")) throw conflict();
   if (outcome.kind === "empty_pool" && editors.length) throw conflict();
-  if (outcome.kind === "edited" && !editors.length) throw conflict();
+  if (outcome.kind === "edited" && !completed.length) throw conflict();
   return "proved";
 }

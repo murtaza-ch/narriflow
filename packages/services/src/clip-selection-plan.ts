@@ -19,8 +19,6 @@ export interface ClipSelectionPlanInput {
 export interface PlannedClipSelectionWindow {
   windowIndex: number; startSec: number; endSec: number;
   utterances: TranscriptUtterance[];
-  /** Null means a deterministic empty result, requiring no provider permit. */
-  userPrompt: string | null;
 }
 export interface ParallelClipSelectionPlan {
   kind: "selection";
@@ -59,12 +57,19 @@ export function buildClipSelectionPlan(input: ClipSelectionPlanInput): ParallelC
   const edge = (index: number) => index === count ? end : start + totalDurationSec * index / count;
   const windows: PlannedClipSelectionWindow[] = Array.from({ length: count }, (_, windowIndex) => {
     const startSec = edge(windowIndex), endSec = Math.min(end, edge(windowIndex + 1) + CLIP_SELECTION_OVERLAP_SECONDS);
-    return { windowIndex, startSec, endSec, utterances: utterances.filter(utterance => (windowIndex === 0 ? utterance.endSec > startSec : utterance.startSec >= startSec) && utterance.startSec < endSec), userPrompt: null };
+    return { windowIndex, startSec, endSec, utterances: utterances.filter(utterance => (windowIndex === 0 ? utterance.endSec > startSec : utterance.startSec >= startSec) && utterance.startSec < endSec) };
   });
-  for (const window of windows) if (window.utterances.length) window.userPrompt = buildUserPrompt(input.projectTitle, formatTranscriptForLlm(window.utterances),
-    pack.clipDurationSecTarget, durationPolicy, pack.platformTargets, pack.toneConstraints, input.speakerCount ?? 1, Math.round(totalDurationSec / 60), {
+  return { kind: "selection", utterances, sourceUtterances: all, sourceDurationSec, totalDurationSec, durationPolicy, windows };
+}
+
+/** One window's proposer prompt. Null means a deterministic empty result, requiring no provider permit.
+ * Built only where it is sent or measured, so no other step holds every window's transcript text. */
+export function clipSelectionWindowPrompt(input: ClipSelectionPlanInput, plan: ParallelClipSelectionPlan, window: PlannedClipSelectionWindow): string | null {
+  if (!window.utterances.length) return null;
+  const pack = input.contentPack;
+  return buildUserPrompt(input.projectTitle, formatTranscriptForLlm(window.utterances), pack.clipDurationSecTarget, plan.durationPolicy, pack.platformTargets, pack.toneConstraints,
+    input.speakerCount ?? 1, Math.round(plan.totalDurationSec / 60), {
       autoHook: pack.autoHook, specificMoments: pack.specificMoments, processingStartSec: pack.processingStartSec, processingEndSec: pack.processingEndSec,
       sourceLanguageCode: input.sourceLanguageCode, audienceDataLine: input.audienceDataLine,
     });
-  return { kind: "selection", utterances, sourceUtterances: all, sourceDurationSec, totalDurationSec, durationPolicy, windows };
 }

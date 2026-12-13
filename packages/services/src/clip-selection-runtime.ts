@@ -1,4 +1,4 @@
-import { getPrismaClient } from "@narriflow/db/client";
+import { getPrismaClient, releaseDatabaseClient } from "@narriflow/db/client";
 import { readServiceEnvironment } from "./runtime-environment";
 import { getWorkflowRunLifecycle } from "./workflow-run-lifecycle";
 import { getPerformanceGuidance } from "./performance-guidance-runtime";
@@ -19,10 +19,15 @@ function requiredLimit(settings: Record<string, string | undefined>, name: strin
   return value;
 }
 
-/** Fresh invocation services. No provider key, database client or capsule crosses a sleep. */
+/** Fresh invocation services. No provider key, database client or capsule crosses a sleep. Every port reads
+ * the invocation's client when it runs and keeps no reference, so `releaseDatabase` leaves none reachable. */
 export function getClipSelectionControl() {
-  const database = getPrismaClient();
-  if (!database) throw new Error("Selection requires a database scope");
+  const database = () => {
+    const client = getPrismaClient();
+    if (!client) throw new Error("Selection requires a database scope");
+    return client;
+  };
+  database();
   const settings = readServiceEnvironment();
   const storage = createClipSelectionStorage({ accountId: settings.R2_ACCOUNT_ID ?? "", bucket: settings.R2_BUCKET ?? "", accessKeyId: settings.R2_ACCESS_KEY_ID ?? "", secretAccessKey: settings.R2_SECRET_ACCESS_KEY ?? "" });
   const configuredOutputTokens = Number(settings.OPENAI_CLIP_MAX_OUTPUT_TOKENS);
@@ -33,10 +38,11 @@ export function getClipSelectionControl() {
   const fillerTagger = { tag: (utterances: Parameters<typeof tagTranscriptFillers>[0], languageCode: string, deadline: number) => tagTranscriptFillers(utterances, languageCode,
     { apiKey, models: FILLER_TAGGING_MODELS, deadline, concurrency: FILLER_TAGGING_DEFAULTS.concurrency, maxOutputTokens: FILLER_TAGGING_DEFAULTS.maxOutputTokens }) };
   const emojiTagger = { tag: (input: Parameters<typeof tagCaptionEmojis>[0]) => tagCaptionEmojis(input, { apiKey }) };
-  return createClipSelectionControl({ preparation: createClipSelectionPreparation({ database, storage, provider, editorProvider: OPENAI_CLIP_EDITOR, guidance: getPerformanceGuidance(), fillerTagger, emojiTagger,
-    fillerTaggingBudgetMs: FILLER_TAGGING_DEFAULTS.budgetMs }),
+  return createClipSelectionControl({ preparation: createClipSelectionPreparation({ database, storage, provider, editorProvider: OPENAI_CLIP_EDITOR,
+    guidance: { promptLine: workspaceId => getPerformanceGuidance().promptLine(workspaceId) }, fillerTagger, emojiTagger, fillerTaggingBudgetMs: FILLER_TAGGING_DEFAULTS.budgetMs }),
     lifecycle: createClipSelectionLifecycle({ database, maxInFlightRequests: requiredLimit(settings, "OPENAI_SELECTION_MAX_IN_FLIGHT_REQUESTS"), maxEstimatedTokens: requiredLimit(settings, "OPENAI_SELECTION_MAX_ESTIMATED_TOKENS") }),
-    finalization: getWorkflowRunLifecycle(), storage, deliver: deliverExecutionDispatches,
+    finalization: { finalizeClipSelection: (reference, prepared) => getWorkflowRunLifecycle().finalizeClipSelection(reference, prepared) },
+    storage, deliver: deliverExecutionDispatches, releaseDatabase: releaseDatabaseClient,
     provider: { generate: input => createClipSelectionProvider({ ...input.configuration, apiKey }).generate(input) },
     observeProvider: input => console.warn(JSON.stringify({ level: "info", message: "clip_selection_provider_limits", ...input })),
   });

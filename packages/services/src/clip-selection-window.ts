@@ -33,11 +33,18 @@ export type ClipSelectionWindowStart = { kind: "started" | "already_started"; no
   | Extract<ClipSelectionStartBudget, { kind: "insufficient_time" }> | { kind: "superseded" };
 
 export type ClipSelectionRole = "proposer" | "editor";
+/** A dead editor holds its capacity slot until its lease ends, so the lease is short: editor calls took
+ * 33 s at p50 and 105 s at p99 (2026-12-13), well inside the 150 s call. */
+const EDITOR_LEASE_MS = 240_000, EDITOR_ATTEMPTS = 2;
 /** Time and paid-attempt limits by role. `settlementReserveMs` is the time kept after the provider
- * call to store the result; it is a target, and the lease fences hold when it is missed. */
+ * call to store the result; it is a target, and the lease fences hold when it is missed.
+ * `minRemainingAtStartMs` is the smallest useful call plus that reserve plus 10 s for the start reply.
+ * `operationMs` is the row's whole life from creation. */
 export const CLIP_SELECTION_ROLE_BUDGET = {
-  proposer: { leaseMs: 180_000, providerMs: 150_000, settlementReserveMs: 0, minRemainingAtStartMs: 1, minProviderMs: 1, maxAttempts: 3 },
-  editor: { leaseMs: 380_000, providerMs: 240_000, settlementReserveMs: 120_000, minRemainingAtStartMs: 190_000, minProviderMs: 60_000, maxAttempts: 1 },
+  proposer: { leaseMs: 180_000, providerMs: 150_000, settlementReserveMs: 0, minRemainingAtStartMs: 1, minProviderMs: 1, maxAttempts: 3, operationMs: 600_000 },
+  editor: { leaseMs: EDITOR_LEASE_MS, providerMs: 150_000, settlementReserveMs: 60_000, minRemainingAtStartMs: 130_000, minProviderMs: 60_000, maxAttempts: EDITOR_ATTEMPTS,
+    /** Each attempt may first wait up to one lease for a slot a dead attempt still holds, then run for one lease. */
+    operationMs: EDITOR_ATTEMPTS * 2 * EDITOR_LEASE_MS },
 } as const satisfies Record<ClipSelectionRole, unknown>;
 
 /** Proposers hold slots `0 … windowCount − 1`; the editor over proposer window `i` holds slot `windowCount + i`. */
@@ -74,11 +81,15 @@ export function clipSelectionMembership<Row extends MembershipRow>(rows: readonl
 }
 
 export type ClipSelectionPhase = "failed" | "proposing" | "needs_editor" | "editing" | "edited";
+/** A failed or cancelled proposer and a cancelled editor fail the run. An editor that failed after its
+ * attempts loses only its own window: the run is `edited` once every editor has ended and at least one
+ * completed, and `failed` when none did. */
 export function clipSelectionPhase({ proposers, editors }: ClipSelectionMembership<MembershipRow>): ClipSelectionPhase {
-  if ([...proposers, ...editors].some(row => row.status === "failed" || row.status === "cancelled")) return "failed";
+  if (proposers.some(row => row.status === "failed" || row.status === "cancelled") || editors.some(row => row.status === "cancelled")) return "failed";
   if (proposers.some(row => row.status !== "completed")) return "proposing";
   if (!editors.length) return "needs_editor";
-  return editors.every(row => row.status === "completed") ? "edited" : "editing";
+  if (editors.some(row => row.status === "queued" || row.status === "running")) return "editing";
+  return editors.some(row => row.status === "completed") ? "edited" : "failed";
 }
 
 export type ClipSelectionStartBudget = { kind: "start" } | { kind: "insufficient_time"; now: Date; leaseExpiresAt: Date; operationDeadlineAt: Date };
@@ -101,14 +112,14 @@ export function providerBudget(input: { startedNow: Date; leaseExpiresAt: Date; 
 }
 
 /** Whether a settled attempt goes back to the queue. `retryAt` is the due time already capped at the
- * deadline; the row's own `maxAttempts` is the whole one-attempt rule of the editor. */
+ * deadline; the row's own `maxAttempts` is the editor's whole two-attempt rule. */
 export function retriesAfter({ status, attemptCount, maxAttempts, retryAt, operationDeadlineAt }:
   Pick<ClipSelectionWindow, "status" | "attemptCount" | "maxAttempts" | "retryAt" | "operationDeadlineAt">): boolean {
   return status === "running" && retryAt !== null && retryAt < operationDeadlineAt && attemptCount < maxAttempts;
 }
 
-/** A charged editor is never sent again, so what ended its one call stays its failure code even past
- * the operation deadline. A late admission's lease ends at that deadline, so both pass together. */
+/** An editor charged for every attempt is never sent again, so what ended its last call stays its failure
+ * code even past the operation deadline. A late admission's lease ends at that deadline, so both pass together. */
 function editorCallSpent(row: ClipSelectionWindow, now: Date): boolean {
   return isEditorSlot(row) && row.attemptCount >= row.maxAttempts && (row.status === "queued" || row.leaseExpiresAt! <= now);
 }
@@ -293,10 +304,11 @@ export function clipSelectionWindowResultKey(attempt: ClipSelectionWindowAttempt
   return `execution/${attempt.reference.deploymentEpoch}/clip_selection_window/${attempt.reference.subject.id}/${attempt.reference.generation}/${attempt.token}/${attempt.owner}/selection_window/${nonce}/${sha}.json`;
 }
 
-/** Short authoritative commands. Provider and storage I/O never run under locks. */
-export function createClipSelectionLifecycle(config: { database: PrismaClient; maxInFlightRequests: number; maxEstimatedTokens: number }) {
+/** Short authoritative commands. Provider and storage I/O never run under locks. `database` is read for
+ * each command, so a step that released its client between commands holds no reference to it. */
+export function createClipSelectionLifecycle(config: { database: () => PrismaClient; maxInFlightRequests: number; maxEstimatedTokens: number }) {
   if (!Number.isSafeInteger(config.maxInFlightRequests) || config.maxInFlightRequests <= 0 || !Number.isSafeInteger(config.maxEstimatedTokens) || config.maxEstimatedTokens <= 0) throw new RangeError("Explicit selection provider request and token limits are required");
-  const transaction = <T>(body: (tx: Tx) => Promise<T>) => config.database.$transaction(body, { maxWait: 10_000, timeout: 30_000 });
+  const transaction = <T>(body: (tx: Tx) => Promise<T>) => config.database().$transaction(body, { maxWait: 10_000, timeout: 30_000 });
 
   async function finish(tx: Tx, row: ClipSelectionWindow, observedAt: Date, input: { failureCode: string; dueAt?: Date; requireLiveOwner?: boolean }): Promise<ClipSelectionWindowSettlement> {
     await capacity(tx, row.deploymentEpoch, observedAt);

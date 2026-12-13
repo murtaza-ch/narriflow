@@ -44,7 +44,7 @@ export async function runSelectionFinalizationFixture(database: PrismaClient) {
         async write(key, bytes) { objects.set(key, bytes.slice()); return { etag: '"synthetic-sealed"', byteLength: bytes.byteLength, sha256: await clipSelectionBytesHash(bytes) }; },
         async read(object) { const bytes = objects.get(object.storageKey); if (!bytes || object.etag !== '"synthetic-sealed"') throw new Error("selection_gate_private_object_missing"); return bytes.slice(); },
       };
-      const preparation = createClipSelectionPreparation({ database, storage, provider: synthetic.provider, editorProvider: synthetic.editorPass.provider });
+      const preparation = createClipSelectionPreparation({ database: () => database, storage, provider: synthetic.provider, editorProvider: synthetic.editorPass.provider });
       const prepareStarted = performance.now(), prepared = await preparation.prepare(reference), prepareMs = Math.round(performance.now() - prepareStarted);
       if (prepared.kind !== "prepared" || prepared.windowCount !== 6) throw new Error("selection_gate_window_count");
       const windows = await database.clipSelectionWindow.findMany({ where: { workflowRunId: run.id }, orderBy: { windowIndex: "asc" } });
@@ -60,9 +60,10 @@ export async function runSelectionFinalizationFixture(database: PrismaClient) {
           resultHash: result.sha256, resultByteLength: BigInt(result.byteLength), tokensUsed: 1000, providerRequestId: `synthetic-${window.windowIndex}` } });
       }
       const workflow = new WorkflowRunLifecycle({ prisma: database }), authorityTransactionMs: number[] = [];
-      const control = createClipSelectionControl({ preparation, lifecycle: createClipSelectionLifecycle({ database, maxInFlightRequests: 4, maxEstimatedTokens: 200000 }), storage,
+      const control = createClipSelectionControl({ preparation, lifecycle: createClipSelectionLifecycle({ database: () => database, maxInFlightRequests: 4, maxEstimatedTokens: 200000 }), storage,
         finalization: { async finalizeClipSelection(...args) { const started = performance.now(); try { return await workflow.finalizeClipSelection(...args); } finally { authorityTransactionMs.push(Math.round(performance.now() - started)); } } },
         async deliver(ids) { if (ids.length && await database.executionDispatch.count({ where: { id: { in: [...new Set(ids)] } } }) !== new Set(ids).size) throw new Error("selection_gate_wake_missing"); },
+        async releaseDatabase() {},
         provider: { async generate(request) {
           if (request.schemaName !== "clip_editor") throw new Error("selection_gate_must_not_call_provider");
           return { kind: "completed", content: selectionEditorTestAnswer(request.userPrompt), tokensUsed: 1000, inputTokens: 900, outputTokens: 100, providerRequestId: "synthetic-editor", rateLimitHeaders: {} };

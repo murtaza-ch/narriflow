@@ -82,57 +82,86 @@ describe("phase", () => {
     expect(phase([...proposers(3), row(3, 3), row(5, 3, "running")])).toBe("editing");
   });
 
-  test("a failed or cancelled row wins over every other state", () => {
+  test("a failed or cancelled proposer, or a cancelled editor, fails the run whatever else is running", () => {
     for (const status of ["failed", "cancelled"]) {
       for (const other of ["queued", "running", "completed"]) expect(phase([row(0, 2, other), row(1, 2, status)])).toBe("failed");
-      expect(phase([...proposers(2), row(2, 2, status)])).toBe("failed");
-      expect(phase([...proposers(2), row(2, 2), row(3, 2, status)])).toBe("failed");
-      expect(phase([...proposers(2), row(2, 2, "running"), row(3, 2, status)])).toBe("failed");
     }
+    expect(phase([...proposers(2), row(2, 2, "cancelled")])).toBe("failed");
+    expect(phase([...proposers(2), row(2, 2), row(3, 2, "cancelled")])).toBe("failed");
+    expect(phase([...proposers(2), row(2, 2, "running"), row(3, 2, "cancelled")])).toBe("failed");
+    expect(phase([...proposers(2), row(2, 2, "failed"), row(3, 2, "cancelled")])).toBe("failed");
+  });
+
+  test("a failed editor loses only its window: the run waits for the others and is edited when one completed", () => {
+    for (const other of ["queued", "running"]) expect(phase([...proposers(2), row(2, 2, "failed"), row(3, 2, other)])).toBe("editing");
+    expect(phase([...proposers(2), row(2, 2, "failed"), row(3, 2)])).toBe("edited");
+    expect(phase([...proposers(3), row(3, 3), row(4, 3, "failed"), row(5, 3, "failed")])).toBe("edited");
+  });
+
+  test("the run fails when every editor failed", () => {
+    expect(phase([...proposers(1), row(1, 1, "failed")])).toBe("failed");
+    expect(phase([...proposers(3), row(3, 3, "failed"), row(5, 3, "failed")])).toBe("failed");
   });
 });
 
 const now = new Date("2026-01-01T00:00:00Z");
 const after = (ms: number) => new Date(now.getTime() + ms);
 
+describe("the editor budget", () => {
+  const { editor } = CLIP_SELECTION_ROLE_BUDGET;
+
+  test("a 240 s lease holds a 150 s call, the settlement reserve and a slow start reply", () => {
+    expect(editor).toMatchObject({ leaseMs: 240_000, providerMs: 150_000, settlementReserveMs: 60_000, minProviderMs: 60_000, minRemainingAtStartMs: 130_000, maxAttempts: 2 });
+    // Ten seconds of slack, so an attempt that just passes `start` still has its smallest useful call.
+    expect(editor.leaseMs).toBeGreaterThanOrEqual(editor.providerMs + editor.settlementReserveMs + 10_000);
+    expect(editor.minRemainingAtStartMs).toBe(editor.minProviderMs + editor.settlementReserveMs + 10_000);
+  });
+
+  test("the deadline gives each attempt one lease of capacity wait and one lease of work", () => {
+    expect(editor.operationMs).toBe(editor.maxAttempts * 2 * editor.leaseMs);
+    expect(editor.operationMs).toBe(960_000);
+    expect(CLIP_SELECTION_ROLE_BUDGET.proposer.operationMs).toBe(600_000);
+  });
+});
+
 describe("startBudget", () => {
   const minRemainingMs = CLIP_SELECTION_ROLE_BUDGET.editor.minRemainingAtStartMs;
 
   test("refuses one millisecond short of the minimum and starts at it", () => {
-    expect(minRemainingMs).toBe(190_000);
-    const times = { now, leaseExpiresAt: after(189_999), operationDeadlineAt: after(600_000) };
+    const times = { now, leaseExpiresAt: after(129_999), operationDeadlineAt: after(960_000) };
     expect(startBudget({ ...times, minRemainingMs })).toEqual({ kind: "insufficient_time", ...times });
-    expect(startBudget({ ...times, leaseExpiresAt: after(190_000), minRemainingMs })).toEqual({ kind: "start" });
+    expect(startBudget({ ...times, leaseExpiresAt: after(130_000), minRemainingMs })).toEqual({ kind: "start" });
   });
 
   test("measures the nearer of lease and deadline", () => {
-    expect(startBudget({ now, leaseExpiresAt: after(380_000), operationDeadlineAt: after(189_999), minRemainingMs }).kind).toBe("insufficient_time");
-    expect(startBudget({ now, leaseExpiresAt: after(380_000), operationDeadlineAt: after(190_000), minRemainingMs }).kind).toBe("start");
+    expect(startBudget({ now, leaseExpiresAt: after(240_000), operationDeadlineAt: after(129_999), minRemainingMs }).kind).toBe("insufficient_time");
+    expect(startBudget({ now, leaseExpiresAt: after(240_000), operationDeadlineAt: after(130_000), minRemainingMs }).kind).toBe("start");
   });
 });
 
 describe("providerBudget", () => {
   const budget = (leaseMs: number, options: { deadlineMs?: number; elapsedMs?: number; role?: "proposer" | "editor" } = {}) =>
-    providerBudget({ startedNow: now, leaseExpiresAt: after(leaseMs), operationDeadlineAt: after(options.deadlineMs ?? 600_000), elapsedMs: options.elapsedMs ?? 0, role: options.role ?? "editor" });
+    providerBudget({ startedNow: now, leaseExpiresAt: after(leaseMs), operationDeadlineAt: after(options.deadlineMs ?? 960_000), elapsedMs: options.elapsedMs ?? 0, role: options.role ?? "editor" });
 
   test("keeps the editor's settlement reserve and caps its call", () => {
-    expect(budget(300_000)).toEqual({ kind: "send", abortMs: 180_000 });
-    expect(budget(400_000)).toEqual({ kind: "send", abortMs: 240_000 });
-    expect(budget(380_000, { deadlineMs: 300_000 })).toEqual({ kind: "send", abortMs: 180_000 });
+    expect(budget(240_000)).toEqual({ kind: "send", abortMs: 150_000 });
+    expect(budget(200_000)).toEqual({ kind: "send", abortMs: 140_000 });
+    expect(budget(240_000, { deadlineMs: 180_000 })).toEqual({ kind: "send", abortMs: 120_000 });
   });
 
   test("subtracts the elapsed time one for one", () => {
-    expect(budget(300_000, { elapsedMs: 30_000 })).toEqual({ kind: "send", abortMs: 150_000 });
-    expect(budget(300_000, { elapsedMs: 120_000 })).toEqual({ kind: "send", abortMs: 60_000 });
-    expect(budget(300_000, { elapsedMs: 120_001 })).toEqual({ kind: "too_late", limit: "lease" });
+    expect(budget(240_000, { elapsedMs: 30_000 })).toEqual({ kind: "send", abortMs: 150_000 });
+    expect(budget(240_000, { elapsedMs: 40_000 })).toEqual({ kind: "send", abortMs: 140_000 });
+    expect(budget(240_000, { elapsedMs: 120_000 })).toEqual({ kind: "send", abortMs: 60_000 });
+    expect(budget(240_000, { elapsedMs: 120_001 })).toEqual({ kind: "too_late", limit: "lease" });
   });
 
   test("sends nothing under the smallest useful budget and names the nearer limit", () => {
-    expect(budget(180_000)).toEqual({ kind: "send", abortMs: 60_000 });
-    expect(budget(179_999)).toEqual({ kind: "too_late", limit: "lease" });
-    expect(budget(380_000, { deadlineMs: 179_999 })).toEqual({ kind: "too_late", limit: "deadline" });
+    expect(budget(120_000)).toEqual({ kind: "send", abortMs: 60_000 });
+    expect(budget(119_999)).toEqual({ kind: "too_late", limit: "lease" });
+    expect(budget(240_000, { deadlineMs: 119_999 })).toEqual({ kind: "too_late", limit: "deadline" });
     // admit caps a lease at the deadline, so a tie is the deadline binding.
-    expect(budget(179_999, { deadlineMs: 179_999 })).toEqual({ kind: "too_late", limit: "deadline" });
+    expect(budget(119_999, { deadlineMs: 119_999 })).toEqual({ kind: "too_late", limit: "deadline" });
   });
 
   test("gives the proposer no reserve and a 150 s cap inside its 180 s lease", () => {
@@ -145,22 +174,26 @@ describe("providerBudget", () => {
   });
 });
 
-describe("the one-attempt rule", () => {
-  const now = new Date("2026-12-11T00:00:00Z"), operationDeadlineAt = new Date(now.getTime() + 600_000);
+describe("the attempt rule", () => {
+  const now = new Date("2026-12-11T00:00:00Z"), operationDeadlineAt = new Date(now.getTime() + 960_000);
   const dueTimes = [now, new Date(now.getTime() + 30_000), new Date(operationDeadlineAt.getTime() - 1)];
   const decide = (attemptCount: number, maxAttempts: number, retryAt: Date | null, status = "running") =>
     retriesAfter({ status, attemptCount, maxAttempts, retryAt, operationDeadlineAt });
   const { editor, proposer } = CLIP_SELECTION_ROLE_BUDGET;
 
-  test("an editor row that was charged never queues again, whatever the due time", () => {
-    expect(editor.maxAttempts).toBe(1);
-    for (const retryAt of dueTimes) expect(decide(1, editor.maxAttempts, retryAt)).toBe(false);
-  });
-
-  test("an editor row that was never charged queues again, and so does a proposer at 1 of 3", () => {
+  test("an editor gets a second paid attempt, never a third", () => {
+    expect(editor.maxAttempts).toBe(2);
     for (const retryAt of dueTimes) {
       expect(decide(0, editor.maxAttempts, retryAt)).toBe(true);
-      expect(decide(1, proposer.maxAttempts, retryAt)).toBe(true);
+      expect(decide(1, editor.maxAttempts, retryAt)).toBe(true);
+      expect(decide(2, editor.maxAttempts, retryAt)).toBe(false);
+    }
+  });
+
+  test("a proposer queues again until its third attempt", () => {
+    for (const retryAt of dueTimes) {
+      expect(decide(2, proposer.maxAttempts, retryAt)).toBe(true);
+      expect(decide(3, proposer.maxAttempts, retryAt)).toBe(false);
     }
   });
 
@@ -216,7 +249,7 @@ async function settlement(overrides: Record<string, unknown>, role: "editor" | "
     spyOn(executionDispatch, "appendStableExecutionDispatch").mockImplementation(appended as never),
     spyOn(executionObjectCleanup, "lockPlannedExecutionObject").mockImplementation(async () => { clock.now = clock.afterCleanupLock; return id(30); }),
   );
-  const service = createClipSelectionLifecycle({ database: { $transaction: async (body: (client: unknown) => unknown) => body(tx) } as never, maxInFlightRequests: 1, maxEstimatedTokens: 100 });
+  const service = createClipSelectionLifecycle({ database: () => ({ $transaction: async (body: (client: unknown) => unknown) => body(tx) }) as never, maxInFlightRequests: 1, maxEstimatedTokens: 100 });
   return { service, reference, clock, attemptWrites, rowWrites, wakes };
 }
 
@@ -234,15 +267,16 @@ describe("failure code past the operation deadline", () => {
   const expired = { leaseExpiresAt: after(-1), operationDeadlineAt: after(-1) };
   const queued = { status: "queued", attemptToken: null, executorOwner: null, leaseExpiresAt: null };
   const cases = [
-    { name: "a charged editor whose lease ended", role: "editor", row: expired, code: "executor_lease_expired", kind: "superseded" },
-    { name: "a charged editor restored as queued", role: "editor", row: { ...queued, operationDeadlineAt: after(-1) }, code: "selection_attempts_exhausted", kind: "failed" },
+    { name: "an editor whose last paid call's lease ended", role: "editor", row: { ...expired, attemptCount: 2 }, code: "executor_lease_expired", kind: "superseded" },
+    { name: "an editor charged for every attempt, restored as queued", role: "editor", row: { ...queued, attemptCount: 2, operationDeadlineAt: after(-1) }, code: "selection_attempts_exhausted", kind: "failed" },
+    { name: "an editor with an attempt left", role: "editor", row: { ...expired, attemptCount: 1 }, code: "operation_deadline_exceeded", kind: "failed" },
     { name: "an uncharged running editor", role: "editor", row: { ...expired, attemptCount: 0 }, code: "operation_deadline_exceeded", kind: "failed" },
     { name: "an uncharged queued editor", role: "editor", row: { ...queued, attemptCount: 0, operationDeadlineAt: after(-1) }, code: "operation_deadline_exceeded", kind: "failed" },
     { name: "a proposer with its last lease ended", role: "proposer", row: { ...expired, attemptCount: 3 }, code: "operation_deadline_exceeded", kind: "failed" },
     { name: "an exhausted queued proposer", role: "proposer", row: { ...queued, attemptCount: 3, operationDeadlineAt: after(-1) }, code: "operation_deadline_exceeded", kind: "failed" },
   ] as const;
 
-  for (const command of ["admit", "expire"] as const) test(`${command} keeps what ended a charged editor's call`, async () => {
+  for (const command of ["admit", "expire"] as const) test(`${command} keeps what ended an editor's last paid call`, async () => {
     for (const value of cases) {
       const { service, reference, rowWrites } = await settlement(value.row, value.role);
       const result = await (command === "admit" ? service.admit(reference, { owner: id(8) }) : service.expire(reference));
@@ -252,11 +286,17 @@ describe("failure code past the operation deadline", () => {
     }
   });
 
-  test("before the deadline a charged editor fails the same way and a live one is left alone", async () => {
-    const dead = await settlement({ leaseExpiresAt: after(-1) });
-    expect((await dead.service.expire(dead.reference)).kind).toBe("superseded");
-    expect(dead.rowWrites).toMatchObject([{ status: "failed", errorCode: "executor_lease_expired" }]);
-    for (const spy of restores.splice(0)) spy.mockRestore();
+  test("before the deadline a dead first attempt queues the second at once, a dead second fails, and a live one is left alone", async () => {
+    for (const command of ["admit", "expire"] as const) {
+      const first = await settlement({ leaseExpiresAt: after(-1) });
+      expect((await (command === "admit" ? first.service.admit(first.reference, { owner: id(8) }) : first.service.expire(first.reference))).kind).toBe("superseded");
+      expect(first.rowWrites).toEqual([{ status: "queued", generation: { increment: 1 }, attemptToken: null, executorOwner: null, leaseExpiresAt: null, retryAt: now, errorCode: "executor_lease_expired" }]);
+      for (const spy of restores.splice(0)) spy.mockRestore();
+      const second = await settlement({ leaseExpiresAt: after(-1), attemptCount: 2 });
+      expect((await second.service.expire(second.reference)).kind).toBe("superseded");
+      expect(second.rowWrites).toEqual([{ status: "failed", leaseExpiresAt: null, errorCode: "executor_lease_expired", completedAt: now }]);
+      for (const spy of restores.splice(0)) spy.mockRestore();
+    }
     const live = await settlement({});
     expect(await live.service.expire(live.reference)).toMatchObject({ kind: "wait", dueAt: after(380_000) });
     expect(live.rowWrites).toEqual([]);

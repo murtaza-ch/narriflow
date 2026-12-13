@@ -7,7 +7,7 @@ import { prepareDetectedClipSeed } from "./clip-detection-persistence";
 import { resolveDefaultSceneBlocks } from "./clip-default-scenes";
 import { clipEditorContract, clipSelectionBytesHash, clipSelectionEditorInputHash, clipSelectionWindowInputHash, encodeClipSelectionInput, encodeClipSelectionResult } from "./clip-selection-input";
 import { CLIP_EDITOR_REQUEST_VERSION } from "./clip-editor-pass";
-import { buildClipSelectionPlan } from "./clip-selection-plan";
+import { buildClipSelectionPlan, clipSelectionWindowPrompt } from "./clip-selection-plan";
 import { CLIP_DETECTION_JSON_SCHEMA, SYSTEM_PROMPT } from "./clip-selection-policy";
 import { CLIP_SELECTION_ROLE_BUDGET, clipSelectionLineageCurrent, clipSelectionMembership, clipSelectionPhase, editorProposerIndex, isEditorSlot, lockClipSelectionParent, lockClipSelectionWindow, registerClipSelectionWindow,
   type ClipSelectionMembership, type ClipSelectionObjectReference, type ClipSelectionRole } from "./clip-selection-window";
@@ -149,10 +149,11 @@ export function requireStagedCapsuleCurrent(stagedSha256: string, currentSha256:
   if (stagedSha256 !== currentSha256) throw new WorkflowFailure("selection_input_changed", "retryable", "Selection inputs changed while the capsule was staged");
 }
 
-export function createClipSelectionPreparation(config: { database: PrismaClient; storage: ClipSelectionStorage; provider: ClipSelectionInput["provider"];
+/** `database` is read for each command, like the lifecycle's. */
+export function createClipSelectionPreparation(config: { database: () => PrismaClient; storage: ClipSelectionStorage; provider: ClipSelectionInput["provider"];
   editorProvider: ClipSelectionInput["editorPass"]["provider"]; guidance?: { promptLine(workspaceId: string): Promise<string | null> };
   fillerTagger?: ClipSelectionFillerTagger; emojiTagger?: ClipSelectionEmojiTagger; fillerTaggingBudgetMs?: number; now?: () => number }) {
-  const transaction = <T>(body: (tx: Tx) => Promise<T>) => config.database.$transaction(body, { maxWait: 10_000, timeout: 30_000 });
+  const transaction = <T>(body: (tx: Tx) => Promise<T>) => config.database().$transaction(body, { maxWait: 10_000, timeout: 30_000 });
   const responseSchemaHash = clipSelectionBytesHash(new TextEncoder().encode(JSON.stringify(CLIP_DETECTION_JSON_SCHEMA)));
   async function capsule(tx: Tx, state: NonNullable<Awaited<ReturnType<typeof lockClipSelectionParent>>>, parentReference: ExecutionDispatchReference, audienceDataLine: string | null,
     aiFillers: FillerTaggingOutcome | null, emojiPicks: CaptionEmojiPick[] | null): Promise<ClipSelectionInput> {
@@ -206,7 +207,8 @@ export function createClipSelectionPreparation(config: { database: PrismaClient;
       // The final check below reuses this choice of tags.
       const { aiFillers, emojiPicks, encoded } = await fitSelectionTags(withTags, tagged, taggedEmojis), input = withTags(aiFillers, emojiPicks), plan = buildClipSelectionPlan(input.planning);
       const inputKey = `projects/${input.parent.projectId}/selection/${input.parent.id}/${crypto.randomUUID()}/${encoded.sha256}.json`;
-      const planned = plan.kind === "selection" ? plan.windows : [{ windowIndex: 0, startSec: plan.clips[0]!.startSec, endSec: plan.clips[0]!.endSec, userPrompt: null }];
+      const planned = plan.kind === "selection" ? plan.windows.map(window => ({ ...window, userPrompt: clipSelectionWindowPrompt(input.planning, plan, window) }))
+        : [{ windowIndex: 0, startSec: plan.clips[0]!.startSec, endSec: plan.clips[0]!.endSec, userPrompt: null }];
       const staged = await Promise.all(planned.map(async window => {
         const id = crypto.randomUUID(), inputHash = await clipSelectionWindowInputHash({ selectionHash: encoded.sha256, windowIndex: window.windowIndex, startSec: window.startSec, endSec: window.endSec });
         const empty = window.userPrompt === null ? await encodeClipSelectionResult({ parentId: input.parent.id, parentGeneration: input.parent.generation, selectionHash: encoded.sha256, windowIndex: window.windowIndex }, '{"clips":[]}', { tokensUsed: 0, providerRequestId: null }) : null;
@@ -241,7 +243,7 @@ export function createClipSelectionPreparation(config: { database: PrismaClient;
           sourceAudioId: input.transcript.sourceAudioId, sourceAudioBindingHash: input.transcript.sourceAudioBindingHash, selectionHash: encoded.sha256,
           windowCount: proposed.length, windowIndex: item.window.windowIndex, startSec: item.window.startSec, endSec: item.window.endSec, inputHash: item.inputHash,
           inputStorageKey: inputReference.storageKey, inputEtag: inputReference.etag, inputChecksumSha256: inputReference.sha256, inputByteLength: BigInt(inputReference.byteLength), estimatedTokens: item.estimatedTokens,
-          operationDeadlineAt: new Date(state.now.getTime() + 600_000), createdAt: state.now, providerQueuedAt: state.now,
+          operationDeadlineAt: new Date(state.now.getTime() + CLIP_SELECTION_ROLE_BUDGET.proposer.operationMs), createdAt: state.now, providerQueuedAt: state.now,
           ...(item.result ? { status: "completed", completedAt: state.now, resultStorageKey: item.result.storageKey, resultEtag: item.result.etag, resultHash: item.result.sha256,
             resultByteLength: BigInt(item.result.byteLength), tokensUsed: 0 } : {}) } }));
         await tx.workflowRun.update({ where: { id: state.run.id }, data: { status: "waiting", attemptId: null, leaseOwner: null, leaseExpiresAt: null, heartbeatAt: null, nextAttemptAt: null } });
@@ -284,8 +286,9 @@ export function createClipSelectionPreparation(config: { database: PrismaClient;
         const first = membership.proposers[0]!;
         const parent: ClipSelectionParent = { id: state.run.id, projectId: state.project.id, generation: state.run.generation, deploymentEpoch: state.run.deploymentEpoch, inputHash: reference.inputHash };
         const proof: ClipSelectionFinalizationProof = { selectionHash: first.selectionHash, input: inputReferenceOf(first), windows: membership.proposers.map(proposerReceiptOf) };
-        const { editors } = membership;
-        return editors.length ? { kind: "edited", parent, proof: { ...proof, editors: editors.map(row => ({ ...resultReceiptOf(row), windowIndex: row.windowIndex, inputHash: row.inputHash })) } }
+        // Edited: every editor has ended. A failed one lost only its own window and has no receipt to bind.
+        const editors = membership.editors.filter(row => row.status === "completed");
+        return phase === "edited" ? { kind: "edited", parent, proof: { ...proof, editors: editors.map(row => ({ ...resultReceiptOf(row), windowIndex: row.windowIndex, inputHash: row.inputHash })) } }
           : { kind: "needs_editor", parent, proof };
       });
     },
@@ -323,7 +326,7 @@ export function createClipSelectionPreparation(config: { database: PrismaClient;
             transcriptContentHash: first.transcriptContentHash, sourceRevision: first.sourceRevision, sourceAudioId: first.sourceAudioId, sourceAudioBindingHash: first.sourceAudioBindingHash,
             selectionHash: first.selectionHash, windowCount: first.windowCount, windowIndex: editor.windowIndex, startSec: proposer.startSec, endSec: proposer.endSec, inputHash,
             inputStorageKey: first.inputStorageKey, inputEtag: first.inputEtag, inputChecksumSha256: first.inputChecksumSha256, inputByteLength: first.inputByteLength,
-            estimatedTokens: editor.estimatedTokens, maxAttempts: CLIP_SELECTION_ROLE_BUDGET.editor.maxAttempts, operationDeadlineAt: new Date(now.getTime() + 600_000),
+            estimatedTokens: editor.estimatedTokens, maxAttempts: CLIP_SELECTION_ROLE_BUDGET.editor.maxAttempts, operationDeadlineAt: new Date(now.getTime() + CLIP_SELECTION_ROLE_BUDGET.editor.operationMs),
             createdAt: now, providerQueuedAt: now } }));
         }
         return { kind: "created", dispatchIds: (await registerSelectionChildren(tx, { proposers: membership.proposers, editors: created })).dispatchIds };

@@ -5,7 +5,7 @@ import { buildClipEditorRequest, buildSelectionAudit, ClipEditorRequestTooLarge,
 import { CLIP_EDITOR_JSON_SCHEMA } from "./clip-editor-prompt";
 import { clipEditorContractMatches, clipSelectionBytesHash, clipSelectionEditorInputHash, clipSelectionWindowInputHash, decodeClipSelectionEditorResult, decodeClipSelectionInput,
   decodeClipSelectionResult, encodeClipSelectionEditorResult, encodeClipSelectionResult } from "./clip-selection-input";
-import { buildClipSelectionPlan, type ParallelClipSelectionPlan } from "./clip-selection-plan";
+import { buildClipSelectionPlan, clipSelectionWindowPrompt, type ParallelClipSelectionPlan } from "./clip-selection-plan";
 import { CLIP_DETECTION_JSON_SCHEMA, normalizeLlmClip, type FinalDetectedClip } from "./clip-selection-policy";
 import type { ClipSelectionProviderRequest, ClipSelectionProviderResult } from "./clip-selection-provider";
 import { writeClipSelectionObject, type ClipSelectionEditorRowRequest, type ClipSelectionStorage, type createClipSelectionPreparation } from "./clip-selection-preparation";
@@ -22,6 +22,8 @@ export interface ClipSelectionControlPorts {
   lifecycle: ReturnType<typeof createClipSelectionLifecycle>;
   storage: ClipSelectionStorage;
   deliver(dispatchIds: readonly string[]): Promise<void>;
+  /** Disposes the invocation's database client before a provider call; the next command opens a fresh one. */
+  releaseDatabase(): Promise<void>;
   provider: { generate(input: ClipSelectionProviderRequest & { configuration: ClipSelectionInput["editorPass"]["provider"] }): Promise<ClipSelectionProviderResult> };
   observeProvider?(input: { windowId: string; role: ClipSelectionRole; providerRequestId: string | null; rateLimitHeaders: Readonly<Record<string, string>> }): void;
   now?: () => Date;
@@ -35,7 +37,8 @@ type Preparation = ReturnType<typeof createClipSelectionPreparation>;
 type WindowMetadata = NonNullable<Awaited<ReturnType<Preparation["readWindow"]>>>;
 type FinalizationRead = Awaited<ReturnType<Preparation["readFinalization"]>>;
 type CompletedProviderResult = Extract<ClipSelectionProviderResult, { kind: "completed" }>;
-/** One role's frozen request, and how its answer becomes the row's result object. */
+/** One role's frozen request, and how its answer becomes the row's result object. It is held across the
+ * provider call, so it keeps the request and small bindings only, never the capsule or the plan. */
 interface PreparedWindowCall {
   request: Omit<ClipSelectionProviderRequest, "operationDeadlineAt" | "signal"> & { configuration: ClipSelectionInput["editorPass"]["provider"] };
   encode(result: CompletedProviderResult): Promise<{ bytes: Uint8Array; sha256: string; byteLength: number }>;
@@ -95,42 +98,52 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
     if (metadata.selectionHash !== metadata.input.sha256 || capsule.responseSchemaHash !== await responseSchemaHash) throw new Error("Selection contract mismatch");
     const plan = buildClipSelectionPlan(capsule.planning);
     const window = plan.kind === "selection" ? plan.windows[metadata.windowIndex] : null;
-    if (!window?.userPrompt || window.startSec !== metadata.startSec || window.endSec !== metadata.endSec || await clipSelectionWindowInputHash({ selectionHash: metadata.selectionHash,
+    const userPrompt = plan.kind === "selection" && window ? clipSelectionWindowPrompt(capsule.planning, plan, window) : null;
+    if (!window || !userPrompt || window.startSec !== metadata.startSec || window.endSec !== metadata.endSec || await clipSelectionWindowInputHash({ selectionHash: metadata.selectionHash,
       windowIndex: metadata.windowIndex, startSec: metadata.startSec, endSec: metadata.endSec }) !== reference.inputHash) throw new Error("Selection window mismatch");
     const binding = { parentId: metadata.parent.id, parentGeneration: metadata.parent.generation, selectionHash: metadata.selectionHash, windowIndex: metadata.windowIndex };
     return {
-      request: { configuration: capsule.provider, systemPrompt: capsule.systemPrompt, userPrompt: window.userPrompt, schemaName: "clip_detection", schema: CLIP_DETECTION_JSON_SCHEMA,
+      request: { configuration: capsule.provider, systemPrompt: capsule.systemPrompt, userPrompt, schemaName: "clip_detection", schema: CLIP_DETECTION_JSON_SCHEMA,
         maxOutputTokens: capsule.provider.maxOutputTokens },
       encode: result => encodeClipSelectionResult(binding, result.content, result),
     };
   }
 
-  async function editorCall(reference: ExecutionDispatchReference, metadata: WindowMetadata): Promise<PreparedWindowCall> {
+  /** Everything an editor call is built from, read and checked. The editor reads it once for the request and
+   * again for the answer, so the capsule, plan and candidates are not held during the call. Both reads see
+   * the same immutable, hash-checked objects. */
+  async function editorInput(reference: ExecutionDispatchReference, metadata: WindowMetadata) {
     const capsule = await readCapsule(metadata.input, metadata.parent);
-    const { editorPass } = capsule;
-    if (metadata.selectionHash !== metadata.input.sha256 || !metadata.proposer || !await clipEditorContractMatches(editorPass)) throw new Error("Selection contract mismatch");
-    const [result] = await readProposerResults(metadata.parent, metadata.selectionHash, [metadata.proposer]);
+    if (metadata.selectionHash !== metadata.input.sha256 || !metadata.proposer || !await clipEditorContractMatches(capsule.editorPass)) throw new Error("Selection contract mismatch");
+    const [proposer] = await readProposerResults(metadata.parent, metadata.selectionHash, [metadata.proposer]);
     const plan = buildClipSelectionPlan(capsule.planning);
     const window = plan.kind === "selection" ? plan.windows[metadata.proposer.windowIndex] : null;
     if (plan.kind !== "selection" || !window || window.startSec !== metadata.startSec || window.endSec !== metadata.endSec) throw new Error("Selection window mismatch");
     // Only this window's candidates; their transcript context may cross the window's edges.
-    const results = [result!], request = editorRequest(capsule, plan, windowPool(result!));
+    const request = editorRequest(capsule, plan, windowPool(proposer!));
     const proposerResultHash = metadata.proposer.result.sha256;
-    if (await clipSelectionEditorInputHash({ selectionHash: metadata.selectionHash, windowIndex: metadata.windowIndex, proposerResultHash, requestVersion: editorPass.requestVersion }) !== reference.inputHash) throw new Error("Selection window mismatch");
+    if (await clipSelectionEditorInputHash({ selectionHash: metadata.selectionHash, windowIndex: metadata.windowIndex, proposerResultHash,
+      requestVersion: capsule.editorPass.requestVersion }) !== reference.inputHash) throw new Error("Selection window mismatch");
+    return { capsule, plan, request, proposer: proposer!, proposerResultHash };
+  }
+
+  async function editorCall(reference: ExecutionDispatchReference, metadata: WindowMetadata): Promise<PreparedWindowCall> {
+    const { capsule: { editorPass }, request: { userPrompt, maxOutputTokens } } = await editorInput(reference, metadata);
     return {
-      request: { configuration: editorPass.provider, systemPrompt: editorPass.systemPrompt, userPrompt: request.userPrompt, schemaName: "clip_editor", schema: CLIP_EDITOR_JSON_SCHEMA,
-        maxOutputTokens: request.maxOutputTokens },
+      request: { configuration: editorPass.provider, systemPrompt: editorPass.systemPrompt, userPrompt, schemaName: "clip_editor", schema: CLIP_EDITOR_JSON_SCHEMA, maxOutputTokens },
       async encode(result) {
-        const invalid = () => new WorkflowFailure("selection_editor_result_invalid", "permanent", "The editor's answer could not be used");
+        const { capsule, plan, request, proposer, proposerResultHash } = await editorInput(reference, metadata);
+        if (request.userPrompt !== userPrompt) throw new Error("Selection window mismatch");
+        // An answer that cannot be used gets the row's second attempt, as a failed call does.
+        const invalid = () => new WorkflowFailure("selection_editor_result_invalid", "retryable", "The editor's answer could not be used");
         const validation = validateClipEditorResponse(result.content, request, plan, { sourceUtterances: plan.sourceUtterances, processingStartSec: capsule.planning.contentPack.processingStartSec,
           processingEndSec: capsule.planning.contentPack.processingEndSec, sourceEdgeSec: capsule.editor.sourceDurationSec, storedMaxDurationSec: clipDurationBounds(false).maxSec });
         if (validation.kind === "invalid") throw invalid();
-        // The audit is bounded by construction, so a failure here is a defect; a second paid call would not fix it.
         try {
-          const audit = buildSelectionAudit({ plan, request, result: validation, lengthPreset: capsule.planning.contentPack.clipLengthPreset, editor: editorPass.provider,
-            proposer: { model: capsule.provider.model, tokensUsed: totalTokens(results) } });
+          const audit = buildSelectionAudit({ plan, request, result: validation, lengthPreset: capsule.planning.contentPack.clipLengthPreset, editor: capsule.editorPass.provider,
+            proposer: { model: capsule.provider.model, tokensUsed: proposer.tokensUsed } });
           return await encodeClipSelectionEditorResult({ version: 1, parentId: metadata.parent.id, parentGeneration: metadata.parent.generation, selectionHash: metadata.selectionHash,
-            windowIndex: metadata.windowIndex, proposerResultHash, requestVersion: editorPass.requestVersion, inputTokens: result.inputTokens, outputTokens: result.outputTokens, tokensUsed: result.tokensUsed,
+            windowIndex: metadata.windowIndex, proposerResultHash, requestVersion: capsule.editorPass.requestVersion, inputTokens: result.inputTokens, outputTokens: result.outputTokens, tokensUsed: result.tokensUsed,
             providerRequestId: result.providerRequestId, audit });
         } catch { throw invalid(); }
       },
@@ -286,6 +299,8 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
       const outOfTime = async (limit: "lease" | "deadline", dueAt: Date) => disposition(await ports.lifecycle.retry(admission.attempt,
         limit === "deadline" ? { code: "operation_deadline_exceeded" } : { code: "executor_lease_expired", dueAt }));
       if (started.kind === "insufficient_time") return outOfTime(started.operationDeadlineAt.getTime() - started.now.getTime() < budget.minRemainingAtStartMs ? "deadline" : "lease", started.now);
+      // A database client is about 21 MB, and up to six editors wait at once. The settlement below opens a fresh one.
+      await ports.releaseDatabase();
       const allowance = providerBudget({ startedNow: started.now, leaseExpiresAt: started.leaseExpiresAt, operationDeadlineAt: started.operationDeadlineAt,
         elapsedMs: now().getTime() - startRequestedAt, role });
       if (allowance.kind === "too_late") return outOfTime(allowance.limit, now());

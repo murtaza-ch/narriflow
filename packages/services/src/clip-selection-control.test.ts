@@ -64,6 +64,7 @@ async function runWindow(responseSchemaHash: string) {
     },
     storage: { read: async () => encoded.bytes, write: async () => { throw new Error("unused"); } },
     deliver: async () => {},
+    releaseDatabase: async () => {},
     provider: { generate: async () => { throw new Error("unused"); } },
   } as unknown as ClipSelectionControlPorts;
   await createClipSelectionControl(ports).runWindow(reference);
@@ -93,6 +94,7 @@ test("a window sends its frozen output ceiling and caps a Retry-After at its dea
     },
     storage: { read: async () => encoded.bytes },
     deliver: async () => {},
+    releaseDatabase: async () => {},
     provider,
   } as unknown as ClipSelectionControlPorts;
   await createClipSelectionControl(ports).runWindow(reference);
@@ -116,6 +118,7 @@ test("a proposer's call ends 150 s after it starts, or with its lease when the s
       },
       storage: { read: async () => encoded.bytes },
       deliver: async () => {},
+      releaseDatabase: async () => {},
       provider: { generate: async () => ({ kind: "retry", code: "openai_request_failed", dueAt: at(1), providerRequestId: null, rateLimitHeaders: {} }) },
       now: () => new Date(clock),
     } as unknown as ClipSelectionControlPorts;
@@ -123,6 +126,25 @@ test("a proposer's call ends 150 s after it starts, or with its lease when the s
     expect(timeouts.mock.calls).toEqual([[abortMs]]);
     timeouts.mockRestore();
   }
+});
+
+test("a proposer releases its database client after the start and before the call, and settles on a fresh one", async () => {
+  const { encoded, input, reference, metadata } = await proposerFixture();
+  const events: string[] = [];
+  const ports = {
+    preparation: { readWindow: async () => { events.push("read"); return metadata; } },
+    lifecycle: {
+      admit: async () => { events.push("admit"); return { kind: "acquired", attempt: {}, input, dispatchIds: [] }; },
+      start: async () => { events.push("start"); return { kind: "started", now: T0, leaseExpiresAt: at(180_000), operationDeadlineAt: at(600_000) }; },
+      retry: async () => { events.push("retry"); return { kind: "retried", dispatchIds: [] }; },
+    },
+    storage: { read: async () => { events.push("storage read"); return encoded.bytes; } },
+    deliver: async () => {},
+    releaseDatabase: async () => { events.push("release"); },
+    provider: { generate: async () => { events.push("generate"); return { kind: "retry", code: "openai_request_failed", dueAt: at(1), providerRequestId: null, rateLimitHeaders: {} }; } },
+  } as unknown as ClipSelectionControlPorts;
+  await createClipSelectionControl(ports).runWindow(reference);
+  expect(events).toEqual(["read", "admit", "storage read", "start", "release", "generate", "retry"]);
 });
 
 test("a start reply that arrives after the lease ends sends no paid request", async () => {
@@ -144,6 +166,7 @@ test("a start reply that arrives after the lease ends sends no paid request", as
       },
       storage: { read: async () => encoded.bytes },
       deliver: async () => {},
+      releaseDatabase: async () => {},
       provider: { generate: async () => { requests++; throw new Error("unused"); } },
       now: () => new Date(clock),
     } as unknown as ClipSelectionControlPorts;
@@ -224,23 +247,27 @@ interface EditorScript {
   retry?: unknown;
 }
 function editorWindow(world: World, script: EditorScript = {}) {
-  const log = { starts: [] as unknown[], requests: [] as Parameters<ClipSelectionControlPorts["provider"]["generate"]>[0][], retries: [] as unknown[], completes: [] as unknown[], roles: [] as string[] };
+  const log = { starts: [] as unknown[], requests: [] as Parameters<ClipSelectionControlPorts["provider"]["generate"]>[0][], retries: [] as unknown[], completes: [] as unknown[], roles: [] as string[],
+    events: [] as string[] };
   let clock = T0.getTime();
+  const planResultWrite = script.planResultWrite ?? (async () => { clock += script.settleMs ?? 0; return { storageKey: "editor-result" }; });
   const ports = {
     preparation: { readWindow: async () => ({ parent, status: "queued", role: "editor", selectionHash: world.input.sha256, windowIndex: 1, startSec: 0, endSec: 400, input: world.input,
       proposer: world.proof.windows[0] }) },
     lifecycle: {
       admit: async () => script.admit ?? { kind: "acquired", attempt: {}, dispatchIds: [] },
       expire: async () => ({ kind: "superseded", dispatchIds: [] }),
-      start: async (_attempt: unknown, options: unknown) => { log.starts.push(options); clock += script.delayMs ?? 0;
-        return script.start ?? { kind: "started", now: T0, leaseExpiresAt: at(380_000), operationDeadlineAt: at(600_000) }; },
-      retry: async (_attempt: unknown, value: unknown) => { log.retries.push(value); return script.retry ?? { kind: "retried", dispatchIds: [] }; },
-      planResultWrite: script.planResultWrite ?? (async () => { clock += script.settleMs ?? 0; return { storageKey: "editor-result" }; }),
-      complete: async (_attempt: unknown, value: unknown) => { log.completes.push(value); return script.complete ?? { kind: "completed", dispatchIds: [] }; },
+      start: async (_attempt: unknown, options: unknown) => { log.events.push("start"); log.starts.push(options); clock += script.delayMs ?? 0;
+        return script.start ?? { kind: "started", now: T0, leaseExpiresAt: at(240_000), operationDeadlineAt: at(960_000) }; },
+      retry: async (_attempt: unknown, value: unknown) => { log.events.push("retry"); log.retries.push(value); return script.retry ?? { kind: "retried", dispatchIds: [] }; },
+      planResultWrite: async () => { log.events.push("plan write"); return planResultWrite(); },
+      complete: async (_attempt: unknown, value: unknown) => { log.events.push("complete"); log.completes.push(value); return script.complete ?? { kind: "completed", dispatchIds: [] }; },
     },
-    storage: world.storage,
+    storage: { ...world.storage, read: async (reference: Parameters<World["storage"]["read"]>[0]) => { log.events.push(`read ${reference.storageKey}`); return world.storage.read(reference); } },
     deliver: async () => {},
-    provider: { generate: async (request: Parameters<ClipSelectionControlPorts["provider"]["generate"]>[0]) => { log.requests.push(request); return script.generate ? script.generate(request) : completed(twoPicks); } },
+    releaseDatabase: async () => { log.events.push("release"); },
+    provider: { generate: async (request: Parameters<ClipSelectionControlPorts["provider"]["generate"]>[0]) => { log.events.push("generate"); log.requests.push(request);
+      return script.generate ? script.generate(request) : completed(twoPicks); } },
     observeProvider: ({ role }: { role: string }) => { log.roles.push(role); },
     now: () => new Date(clock),
   } as unknown as ClipSelectionControlPorts;
@@ -252,10 +279,10 @@ describe("the editor window", () => {
     const world = await selectionWorld();
     const { log, run } = editorWindow(world);
     expect(await run()).toEqual({ kind: "complete", outcome: "completed" });
-    expect(log.starts).toEqual([{ minRemainingMs: 190_000 }]);
+    expect(log.starts).toEqual([{ minRemainingMs: 130_000 }]);
     expect(log.requests).toHaveLength(1);
     expect(log.requests[0]).toMatchObject({ configuration: { model: "gpt-6.1-terra", reasoningEffort: "low" }, systemPrompt: CLIP_EDITOR_SYSTEM_PROMPT, userPrompt: world.request().userPrompt,
-      schemaName: "clip_editor", schema: CLIP_EDITOR_JSON_SCHEMA, maxOutputTokens: world.request().maxOutputTokens, operationDeadlineAt: at(600_000) });
+      schemaName: "clip_editor", schema: CLIP_EDITOR_JSON_SCHEMA, maxOutputTokens: world.request().maxOutputTokens, operationDeadlineAt: at(960_000) });
     expect(log.roles).toEqual(["editor"]);
     expect(log.completes[0]).toMatchObject({ storageKey: "editor-result", tokensUsed: 70, providerRequestId: "req-e" });
     const stored = world.objects.get("editor-result")!;
@@ -265,10 +292,17 @@ describe("the editor window", () => {
     expect(result.audit.proposer).toEqual({ model: "gpt-6-luna", tokensUsed: 100 });
   });
 
-  test("ends the call 240 s after the start, or 120 s before a nearer lease or deadline, less a slow start reply", async () => {
+  test("holds nothing but its request during the call: the database is released first, and the capsule and proposer result are read again for the answer", async () => {
     const world = await selectionWorld();
-    for (const [leaseMs, deadlineMs, delayMs, abortMs] of [[380_000, 600_000, 0, 240_000], [360_000, 600_000, 0, 240_000], [300_000, 600_000, 0, 180_000],
-      [380_000, 250_000, 0, 130_000], [300_000, 600_000, 30_000, 150_000]] as const) {
+    const { log, run } = editorWindow(world);
+    expect(await run()).toEqual({ kind: "complete", outcome: "completed" });
+    expect(log.events).toEqual(["read input", "read result-0", "start", "release", "generate", "read input", "read result-0", "plan write", "complete"]);
+  });
+
+  test("ends the call 150 s after the start, or 60 s before a nearer lease or deadline, less a slow start reply", async () => {
+    const world = await selectionWorld();
+    for (const [leaseMs, deadlineMs, delayMs, abortMs] of [[240_000, 960_000, 0, 150_000], [220_000, 960_000, 0, 150_000], [180_000, 960_000, 0, 120_000],
+      [240_000, 190_000, 0, 130_000], [240_000, 960_000, 40_000, 140_000]] as const) {
       const timeouts = spyOn(AbortSignal, "timeout");
       restores.push(timeouts);
       await editorWindow(world, { delayMs, start: { kind: "started", now: T0, leaseExpiresAt: at(leaseMs), operationDeadlineAt: at(deadlineMs) } }).run();
@@ -280,8 +314,8 @@ describe("the editor window", () => {
   test("sends nothing when under 60 s is left before the cutoff", async () => {
     const world = await selectionWorld();
     for (const [leaseMs, deadlineMs, expected] of [
-      [300_000, 600_000, { code: "executor_lease_expired", dueAt: at(121_000) }],
-      [380_000, 300_000, { code: "operation_deadline_exceeded" }],
+      [240_000, 960_000, { code: "executor_lease_expired", dueAt: at(121_000) }],
+      [240_000, 180_000, { code: "operation_deadline_exceeded" }],
     ] as const) {
       const { log, run } = editorWindow(world, { delayMs: 121_000, start: { kind: "started", now: T0, leaseExpiresAt: at(leaseMs), operationDeadlineAt: at(deadlineMs) } });
       await run();
@@ -305,8 +339,8 @@ describe("the editor window", () => {
 
   test("a replayed start waits for the lease, and a refused admission neither starts nor calls the provider", async () => {
     const world = await selectionWorld();
-    const replay = editorWindow(world, { start: { kind: "already_started", now: T0, leaseExpiresAt: at(380_000), operationDeadlineAt: at(600_000) } });
-    expect(await replay.run()).toEqual({ kind: "wait", dueAt: at(380_000) });
+    const replay = editorWindow(world, { start: { kind: "already_started", now: T0, leaseExpiresAt: at(240_000), operationDeadlineAt: at(960_000) } });
+    expect(await replay.run()).toEqual({ kind: "wait", dueAt: at(240_000) });
     expect(replay.log.requests).toHaveLength(0);
     for (const kind of ["failed", "superseded"]) {
       const { log, run } = editorWindow(world, { admit: { kind, dispatchIds: [] } });
@@ -316,7 +350,7 @@ describe("the editor window", () => {
     }
   });
 
-  test("a slow settlement completes, and a lost owner ends superseded after the one call", async () => {
+  test("a slow settlement completes, and a lost owner ends superseded after the call", async () => {
     const world = await selectionWorld();
     expect(await editorWindow(world, { settleMs: 100_000 }).run()).toEqual({ kind: "complete", outcome: "completed" });
     for (const script of [
@@ -338,17 +372,17 @@ describe("the editor window", () => {
     expect(log.completes).toHaveLength(0);
   });
 
-  test("an unusable answer or an oversize body fails the one attempt with no due time", async () => {
+  test("an unusable answer asks for the second attempt in 30 s, and an oversize body settles with the provider's code", async () => {
     const world = await selectionWorld();
     const envelope = editorWindow(world, { generate: async () => completed("{}") });
     await envelope.run();
-    expect(envelope.log.retries).toEqual([{ code: "selection_editor_result_invalid" }]);
+    expect(envelope.log.retries).toEqual([{ code: "selection_editor_result_invalid", dueAt: at(30_000) }]);
 
     const overflow = spyOn(selectionInput, "encodeClipSelectionEditorResult").mockRejectedValue(new Error("Selection object exceeds its bound"));
     restores.push(overflow);
     const encoder = editorWindow(world);
     await encoder.run();
-    expect(encoder.log.retries).toEqual([{ code: "selection_editor_result_invalid" }]);
+    expect(encoder.log.retries).toEqual([{ code: "selection_editor_result_invalid", dueAt: at(30_000) }]);
     expect(encoder.log.requests).toHaveLength(1);
     overflow.mockRestore();
 
@@ -356,6 +390,20 @@ describe("the editor window", () => {
       fetch: async () => new Response("x".repeat(PROVIDER_RESPONSE_MAX_BYTES + 1)) }).generate(request) });
     await oversize.run();
     expect(oversize.log.retries).toEqual([{ code: "openai_response_too_large" }]);
+  });
+
+  test("a call that fails is settled for a retry, and the next attempt sends the same request and completes", async () => {
+    const world = await selectionWorld();
+    for (const generate of [async () => { throw new Error("socket closed"); }, async () => completed("{}")]) {
+      const first = editorWindow(world, { generate });
+      expect(await first.run()).toEqual({ kind: "complete", outcome: "retried" });
+      expect(first.log.retries).toMatchObject([{ dueAt: at(30_000) }]);
+      expect(first.log.completes).toHaveLength(0);
+      const second = editorWindow(world);
+      expect(await second.run()).toEqual({ kind: "complete", outcome: "completed" });
+      expect(second.log.requests[0]!.userPrompt).toBe(first.log.requests[0]!.userPrompt);
+      expect(second.log.completes).toHaveLength(1);
+    }
   });
 
   test("an answer that picks nothing completes", async () => {
@@ -401,6 +449,7 @@ function parentRun(script: { storage?: ClipSelectionControlPorts["storage"]; pre
     finalization: { finalizeClipSelection: async (_reference: unknown, evidence: PreparedClipSelectionFinalization | null) => { log.finals.push(evidence); return next(finals, "finalizeClipSelection"); } },
     storage: script.storage,
     deliver: script.deliver ?? (async (ids: readonly string[]) => { log.delivered.push([...ids]); }),
+    releaseDatabase: async () => {},
     provider: { generate: async () => { throw new Error("The parent never calls the provider"); } },
   } as unknown as ClipSelectionControlPorts;
   const control = createClipSelectionControl(ports);
@@ -592,12 +641,12 @@ function editorCreation(world: World) {
   restores.push(spyOn(selectionWindow, "clipSelectionLineageCurrent").mockImplementation(() => true));
   restores.push(spyOn(selectionWindow, "registerClipSelectionWindow").mockImplementation((async (_tx: unknown, row: { id: string }) => ({ dispatchId: `driver-${row.id}`, subject: { kind: "clip_selection_window", id: row.id } })) as never));
   restores.push(spyOn(executionDispatch, "appendExecutionDispatch").mockImplementation((async (_tx: unknown, input: { subject: { id: string } }) => ({ reference: { dispatchId: `deadline-${input.subject.id}` } })) as never));
-  const preparation = createClipSelectionPreparation({ database: { $transaction: async (body: (client: unknown) => Promise<unknown>) => body(tx) } as never, storage: world.storage,
+  const preparation = createClipSelectionPreparation({ database: () => ({ $transaction: async (body: (client: unknown) => Promise<unknown>) => body(tx) }) as never, storage: world.storage,
     provider: world.frozen.provider, editorProvider: editorPass.provider });
   return { preparation, inserts };
 }
 
-test("the editor row is created once, with one attempt and its own ten-minute deadline", async () => {
+test("the editor row is created once, with two attempts and its own 16-minute deadline", async () => {
   const world = await selectionWorld();
   const { preparation, inserts } = editorCreation(world);
   const request = { proof: world.proof, editors: [{ windowIndex: 1, inputHash: world.inputHash, estimatedTokens: 1234 }] };
@@ -605,8 +654,8 @@ test("the editor row is created once, with one attempt and its own ten-minute de
   expect(await preparation.ensureEditorWindows(parentReference, request)).toEqual({ kind: "created", dispatchIds: ["driver-w-1", "deadline-w-1"] });
   expect(await preparation.ensureEditorWindows(parentReference, request)).toEqual({ kind: "exists", statuses: ["queued"], dispatchIds: ["driver-w-1", "deadline-w-1"] });
   expect(inserts).toHaveLength(1);
-  expect(inserts[0]).toMatchObject({ windowIndex: 1, windowCount: 1, maxAttempts: 1, inputHash: world.inputHash, estimatedTokens: 1234, startSec: 0, endSec: 400,
-    selectionHash: world.input.sha256, inputStorageKey: "input", operationDeadlineAt: at(600_000), createdAt: T0, providerQueuedAt: T0 });
+  expect(inserts[0]).toMatchObject({ windowIndex: 1, windowCount: 1, maxAttempts: 2, inputHash: world.inputHash, estimatedTokens: 1234, startSec: 0, endSec: 400,
+    selectionHash: world.input.sha256, inputStorageKey: "input", operationDeadlineAt: at(960_000), createdAt: T0, providerQueuedAt: T0 });
 });
 
 /* ---------------------------------- several windows ---------------------------------- */
@@ -665,12 +714,12 @@ describe("one editor row per window with candidates", () => {
           input: world.input, proposer: editor.proposer }) },
         lifecycle: {
           admit: async () => ({ kind: "acquired", attempt: {}, dispatchIds: [] }),
-          start: async () => ({ kind: "started", now: T0, leaseExpiresAt: at(380_000), operationDeadlineAt: at(600_000) }),
+          start: async () => ({ kind: "started", now: T0, leaseExpiresAt: at(240_000), operationDeadlineAt: at(960_000) }),
           planResultWrite: async () => ({ storageKey: `editor-${editor.windowIndex}` }),
           complete: async () => ({ kind: "completed", dispatchIds: [] }),
           retry: async (_attempt: unknown, value: unknown) => { throw new Error(`Unexpected retry ${JSON.stringify(value)}`); },
         },
-        storage: world.storage, deliver: async () => {},
+        storage: world.storage, deliver: async () => {}, releaseDatabase: async () => {},
         provider: { generate: async (value: typeof request) => { request = value; return completed(answer); } },
       } as unknown as ClipSelectionControlPorts;
       const reference = { subject: { id: `w-${editor.windowIndex}` }, inputHash: editor.inputHash } as unknown as ExecutionDispatchReference;
@@ -751,7 +800,7 @@ function stagedEditorCreation(world: World) {
       tx.release();
     }
   } };
-  const preparation = createClipSelectionPreparation({ database: database as never, storage: world.storage, provider: world.frozen.provider, editorProvider: editorPass.provider });
+  const preparation = createClipSelectionPreparation({ database: () => database as never, storage: world.storage, provider: world.frozen.provider, editorProvider: editorPass.provider });
   const editors = () => committed.rows.filter(row => row.windowIndex as number >= (row.windowCount as number)).map(row => row.id);
   return { db, preparation, editors };
 }

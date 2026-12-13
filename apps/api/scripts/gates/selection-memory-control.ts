@@ -19,7 +19,7 @@ export function createSelectionMemoryControl(fixture: SelectionMemoryMetadata, s
     async complete() { return { kind: "completed", dispatchIds: [] }; },
     async retry() { return { kind: "failed", dispatchIds: [] }; }, async rejectInput() { return { kind: "failed", dispatchIds: [] }; },
   } as unknown as ReturnType<typeof createClipSelectionLifecycle>;
-  const control = createClipSelectionControl({ preparation, lifecycle, storage, async deliver() {}, provider: { generate: input => createClipSelectionProvider({ ...input.configuration, apiKey: "synthetic-memory-fixture",
+  const control = createClipSelectionControl({ preparation, lifecycle, storage, async deliver() {}, async releaseDatabase() {}, provider: { generate: input => createClipSelectionProvider({ ...input.configuration, apiKey: "synthetic-memory-fixture",
     fetch: async (url, init) => { if (String(url) !== "https://api.openai.com/v1/responses") throw new Error("Unexpected provider endpoint"); calls++; return providerFetch(init); },
   }).generate(input) } });
   return { control, calls: () => calls };

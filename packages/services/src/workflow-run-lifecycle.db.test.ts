@@ -1921,13 +1921,13 @@ dbDescribe("WorkflowRunLifecycle PostgreSQL invariants", () => {
       async write(key, bytes) { objects.set(key, bytes.slice()); return { etag: '"sealed"', byteLength: bytes.byteLength, sha256: await clipSelectionBytesHash(bytes) }; },
       async read(object) { const bytes = objects.get(object.storageKey); if (!bytes || object.etag !== '"sealed"') throw Error("Changed private selection object"); return bytes.slice(); },
     };
-    const preparation = createClipSelectionPreparation({ database: prisma, storage, provider: { model: "gpt-6-luna", reasoningEffort: "medium", maxOutputTokens: 32000 }, editorProvider: { model: "gpt-6.1-terra", reasoningEffort: "low" } });
+    const preparation = createClipSelectionPreparation({ database: () => prisma, storage, provider: { model: "gpt-6-luna", reasoningEffort: "medium", maxOutputTokens: 32000 }, editorProvider: { model: "gpt-6.1-terra", reasoningEffort: "low" } });
     const prepared = await preparation.prepare(reference);
     if (prepared.kind !== "prepared") throw Error("Expected actual selection preparation");
     let providerCalls = 0;
     const control = createClipSelectionControl({ preparation, storage,
-      lifecycle: createClipSelectionLifecycle({ database: prisma, maxInFlightRequests: 1, maxEstimatedTokens: 240000 }), finalization: workflow,
-      deliver: async ids => { expect(await prisma.executionDispatch.count({ where: { id: { in: [...ids] } } })).toBe(ids.length); },
+      lifecycle: createClipSelectionLifecycle({ database: () => prisma, maxInFlightRequests: 1, maxEstimatedTokens: 240000 }), finalization: workflow,
+      deliver: async ids => { expect(await prisma.executionDispatch.count({ where: { id: { in: [...ids] } } })).toBe(ids.length); }, releaseDatabase: async () => {},
       provider: { async generate(request) { providerCalls++; return { kind: "completed", tokensUsed: 123, inputTokens: 100, outputTokens: 23, providerRequestId: "brand-music-fixture", rateLimitHeaders: {},
         content: request.schemaName === "clip_editor" ? selectionEditorTestAnswer(request.userPrompt) : JSON.stringify({ clips: [0, 40, 80].map(start => ({ title: `Story ${start}`, start_time: start, end_time: start + 30, hook_text: "Hook", payoff_text: "Payoff", reasoning: "Fixture",
           category: "hook", platform_fit: ["tiktok"], hook_strength: 70, emotional_intensity: 70, story_completeness_score: 70, broll_cues: [] })) }) }; } },

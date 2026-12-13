@@ -2397,7 +2397,7 @@ export class WorkflowRunLifecycle {
     const libraryPlan = writable ? detectedClipLibraryPlan(writable) : null;
     // Set by the attempt that commits; every attempt starts from zero, so a failed or retried attempt leaves nothing behind.
     let droppedLibraryMedia: { count: number; projectId: string } | null = null;
-    let edited: (ClipSelectionEditorCounts & { workflowRunId: string }) | null = null;
+    let edited: (ClipSelectionEditorCounts & { workflowRunId: string; failedEditors: number }) | null = null;
     const result: ClipSelectionFinalizationResult = await this.transaction(async tx => {
       droppedLibraryMedia = null;
       edited = null;
@@ -2433,7 +2433,8 @@ export class WorkflowRunLifecycle {
       if (phase !== "failed" && (prepared ? await assertSelectionProof(membership, prepared) === "phase_advanced" : phase === "needs_editor" || phase === "edited")) return { kind: "phase_advanced", dispatchIds: [] };
       catchUp();
       const rows = [...proposers, ...membership.editors];
-      const failed = rows.find(window => window.status === "failed" || window.status === "cancelled");
+      // An editor that failed beside a completed one lost only its own window; the run fails only in the failed phase.
+      const failed = phase === "failed" ? rows.find(window => window.status === "failed" || window.status === "cancelled") : undefined;
       if (phase === "proposing" || phase === "editing") {
         const progress = phase === "editing" ? 75 : 20 + Math.round(proposers.filter(window => window.status === "completed").length / proposers.length * 50);
         await tx.workflowRun.update({ where: { id: run.id }, data: { progress } });
@@ -2473,13 +2474,13 @@ export class WorkflowRunLifecycle {
       await this.appendEvent(tx, { projectId: project.id, workflowRunId: run.id, attemptId: origin.eventId, stage: "moment_detection", status, progress: 100,
         errorCode: status === "failed" ? failureCode ?? "selection_window_failed" : null, transition: `terminal:${status}`, ...(generationExport ? { generationExport } : {}) });
       await this.emitFinishedOperations(tx, { workflowRunId: run.id, projectId: project.id, stage: "moment_detection" });
-      if (!failed && outcome?.kind === "edited") edited = { workflowRunId: run.id, ...outcome.counts };
+      if (!failed && outcome?.kind === "edited") edited = { workflowRunId: run.id, ...outcome.counts, failedEditors: membership.editors.filter(window => window.status === "failed").length };
       return { kind: status, dispatchIds };
     });
     // After commit only: one line per generated run, never for a refused or retried attempt.
     const dropped = droppedLibraryMedia as { count: number; projectId: string } | null;
     if (dropped) console.warn(JSON.stringify({ level: "info", message: "generation_library_media_dropped", count: dropped.count, projectId: dropped.projectId }));
-    const committed = edited as (ClipSelectionEditorCounts & { workflowRunId: string }) | null;
+    const committed = edited as (ClipSelectionEditorCounts & { workflowRunId: string; failedEditors: number }) | null;
     if (committed) {
       const { mergeRejected, ...counts } = committed;
       console.warn(JSON.stringify({ level: "info", message: "clip_selection_edited", ...counts, mergeSamePayoffLine: mergeRejected.same_payoff_line,

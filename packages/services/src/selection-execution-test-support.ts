@@ -44,11 +44,13 @@ export async function prepareSelectionTestExecution(database: PrismaClient, runI
       async write(key, bytes) { objects.set(key, bytes.slice()); return { etag: '"sealed"', byteLength: bytes.byteLength, sha256: await clipSelectionBytesHash(bytes) }; },
       async read(object) { const bytes = objects.get(object.storageKey); if (!bytes || object.etag !== '"sealed"') throw Error("Changed private selection object"); return bytes.slice(); },
     };
-    const preparation = createClipSelectionPreparation({ database, storage, provider: { model: "gpt-6-luna", reasoningEffort: "medium", maxOutputTokens: 32000 }, editorProvider: { model: "gpt-6.1-terra", reasoningEffort: "low" } });
+    const preparation = createClipSelectionPreparation({ database: () => database, storage, provider: { model: "gpt-6-luna", reasoningEffort: "medium", maxOutputTokens: 32000 }, editorProvider: { model: "gpt-6.1-terra", reasoningEffort: "low" } });
     const prepared = await preparation.prepare(reference);
     if (prepared.kind !== "prepared") throw Error("Expected selection preparation");
-    const control = createClipSelectionControl({ preparation, storage, lifecycle: createClipSelectionLifecycle({ database, maxInFlightRequests: 1, maxEstimatedTokens: 240000 }), finalization: workflow,
+    const control = createClipSelectionControl({ preparation, storage, lifecycle: createClipSelectionLifecycle({ database: () => database, maxInFlightRequests: 1, maxEstimatedTokens: 240000 }), finalization: workflow,
       deliver: async ids => { if (await database.executionDispatch.count({ where: { id: { in: [...ids] } } }) !== ids.length) throw Error("Selection fixture wake was not committed"); },
+      // The suite's client is shared, so it is never released.
+      releaseDatabase: async () => {},
       provider: { async generate(request) { return { kind: "completed", tokensUsed: 123, inputTokens: 100, outputTokens: 23, providerRequestId: "workflow-selection-fixture", rateLimitHeaders: {},
         content: request.schemaName === "clip_editor" ? selectionEditorTestAnswer(request.userPrompt) : JSON.stringify({ clips }) }; } },
     });

@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { createDatabaseScope, getPrismaClient, withDatabaseScope } from "./client";
+import { createDatabaseScope, getPrismaClient, releaseDatabaseClient, withDatabaseScope } from "./client";
 
 test("a request that does not use the database creates no client", async () => {
   let created = false;
@@ -71,6 +71,46 @@ test("a failing disposal neither replaces a successful result nor hides the orig
   try {
     expect(await withDatabaseScope(failingScope(), async () => { getPrismaClient(); return "committed"; })).toBe("committed");
     await expect(withDatabaseScope(failingScope(), async () => { getPrismaClient(); throw new Error("the real failure"); })).rejects.toThrow("the real failure");
+    expect(warn.mock.calls.length).toBe(2);
+  } finally { warn.mockRestore(); }
+});
+
+test("releasing disposes the current client once, and the next read opens a fresh one", async () => {
+  const events: string[] = [];
+  let made = 0;
+  const scope = createDatabaseScope({
+    createClient: () => {
+      const name = `client-${++made}`;
+      events.push(`open ${name}`);
+      return { client: { name } as unknown as import("@prisma/client").PrismaClient, dispose: async () => { events.push(`dispose ${name}`); } };
+    },
+  });
+  await withDatabaseScope(scope, async () => {
+    // Nothing open yet: releasing opens nothing.
+    await releaseDatabaseClient();
+    const first = getPrismaClient();
+    await releaseDatabaseClient();
+    await releaseDatabaseClient();
+    const second = getPrismaClient();
+    expect(second).not.toBe(first);
+    expect(getPrismaClient()).toBe(second);
+  });
+  expect(events).toEqual(["open client-1", "dispose client-1", "open client-2", "dispose client-2"]);
+  // Outside any scope it does nothing.
+  await releaseDatabaseClient();
+});
+
+test("a failing release disposal is logged and leaves the scope usable", async () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  let made = 0;
+  try {
+    const scope = createDatabaseScope({ createClient: () => ({ client: { n: ++made } as unknown as import("@prisma/client").PrismaClient,
+      dispose: async () => { throw new Error("pool already closed"); } }) });
+    await withDatabaseScope(scope, async () => {
+      getPrismaClient();
+      await releaseDatabaseClient();
+      expect(getPrismaClient()).toEqual({ n: 2 } as never);
+    });
     expect(warn.mock.calls.length).toBe(2);
   } finally { warn.mockRestore(); }
 });

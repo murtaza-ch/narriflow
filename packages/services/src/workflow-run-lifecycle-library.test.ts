@@ -172,11 +172,11 @@ const proof = {
 };
 const counts = { editors: 1, candidates: 4, delivered: 2, rejected: 1, noValidCuts: 0, merged: 2,
   mergeRejected: { same_payoff_line: 0, near_duplicate: 1, below_score_floor: 2, over_safety_cap: 0 }, editorInputTokens: 10, editorOutputTokens: 5 };
-function finalizeFixture(options: { history?: boolean; failFirstAttempts?: number } = {}) {
+function finalizeFixture(options: { history?: boolean; failFirstAttempts?: number; windows?: unknown[]; proof?: unknown } = {}) {
   const base = fakeTx({ live: {} });
   const tx = Object.assign(base.tx, {
     clipExport: { findFirst: async () => (options.history ? { id: "export-1" } : null) },
-    clipSelectionWindow: { findMany: async () => [windowRow, editorRow] },
+    clipSelectionWindow: { findMany: async () => options.windows ?? [windowRow, editorRow] },
     workspace: { findUniqueOrThrow: async () => ({ pricingTier: "pro" }) },
     workflowRun: {
       findUnique: async () => ({ project: { workspaceId: WORKSPACE, workspace: { personalOwnerUserId: null } } }),
@@ -205,7 +205,7 @@ function finalizeFixture(options: { history?: boolean; failFirstAttempts?: numbe
     }
   }) as never));
   const prepared = rows(2);
-  const input = { proof, outcome: { kind: "edited", contentPack: { mode: "clips", defaultAspectRatio: "9:16" }, clips: prepared, counts } };
+  const input = { proof: options.proof ?? proof, outcome: { kind: "edited", contentPack: { mode: "clips", defaultAspectRatio: "9:16" }, clips: prepared, counts } };
   return { ...base, finalize: () => base.lifecycle.finalizeClipSelection(finalizeReference, input as never), attempts: () => attempts };
 }
 const lines = (message: string) => warnings.map((line) => JSON.parse(line)).filter((line) => line.message === message);
@@ -229,7 +229,7 @@ describe("generation log is written after commit", () => {
     expect(fixture.attempts()).toBe(2);
     expect(dropLines()).toEqual([{ level: "info", message: "generation_library_media_dropped", count: 2, projectId: PROJECT }]);
     const { mergeRejected: _, ...flat } = counts;
-    expect(editedLines()).toEqual([{ level: "info", message: "clip_selection_edited", workflowRunId: RUN, ...flat,
+    expect(editedLines()).toEqual([{ level: "info", message: "clip_selection_edited", workflowRunId: RUN, ...flat, failedEditors: 0,
       mergeSamePayoffLine: 0, mergeNearDuplicate: 1, mergeBelowScoreFloor: 2, mergeOverSafetyCap: 0 }]);
   });
 
@@ -273,6 +273,60 @@ describe("evidence read before the editor row existed", () => {
       expect(writes).toEqual(["catch-up", "cancel windows", "run update", "appendEvent", "emitFinishedOperations"]);
     });
   }
+});
+
+/* Two proposer windows; the editor over window 0 completed and the one over window 1 failed after its attempts. */
+const twoWindowRows = [{ ...windowRow, windowCount: 2 }, { ...windowRow, id: "w-1b", windowIndex: 1, windowCount: 2 }];
+const slotHash = (windowIndex: number) => clipSelectionEditorInputHash({ selectionHash: "sel", windowIndex, proposerResultHash: "h2", requestVersion: CLIP_EDITOR_REQUEST_VERSION });
+const doneEditor = { ...windowRow, id: "w-e2", windowIndex: 2, windowCount: 2, inputHash: await slotHash(2) };
+const failedEditor = (windowIndex: number) => ({ ...windowRow, id: `w-e${windowIndex}`, windowIndex, windowCount: 2, inputHash: "0".repeat(64), status: "failed",
+  errorCode: "executor_lease_expired", resultStorageKey: null, resultEtag: null, resultHash: null, resultByteLength: null, tokensUsed: null, providerRequestId: null });
+const partialProof = { ...proof, windows: [{ ...receipt("w-1"), windowIndex: 0 }, { ...receipt("w-1b"), windowIndex: 1 }],
+  editors: [{ ...receipt("w-e2"), windowIndex: 2, inputHash: doneEditor.inputHash }] };
+
+describe("an editor window that failed after its attempts", () => {
+  function observe(fixture: ReturnType<typeof finalizeFixture>) {
+    const runWrites: Array<Record<string, unknown>> = [], cancels: string[] = [];
+    (fixture.tx.workflowRun as Record<string, unknown>).update = async ({ data }: { data: Record<string, unknown> }) => { runWrites.push(data); return {}; };
+    restores.push(spyOn(clipSelectionWindow, "cancelClipSelectionWindowsWithinTransaction").mockImplementation(async (_tx, input) => { cancels.push(input.errorCode); return []; }));
+    return { runWrites, cancels };
+  }
+
+  test("does not fail the run: the completed windows' clips commit and the log counts the failed window", async () => {
+    captureWarnings();
+    const fixture = finalizeFixture({ windows: [...twoWindowRows, doneEditor, failedEditor(3)], proof: partialProof });
+    const { runWrites, cancels } = observe(fixture);
+    expect(await fixture.finalize()).toMatchObject({ kind: "completed" });
+    expect(runWrites).toMatchObject([{ status: "completed", errorCode: null }]);
+    expect(cancels).toEqual([]);
+    expect(fixture.created).toHaveLength(2);
+    expect(editedLines()).toMatchObject([{ editors: 1, failedEditors: 1 }]);
+  });
+
+  test("fails the run when every editor failed, with the first failed window's code", async () => {
+    captureWarnings();
+    const fixture = finalizeFixture({ windows: [...twoWindowRows, failedEditor(2), failedEditor(3)] });
+    const { runWrites, cancels } = observe(fixture);
+    expect(await fixture.lifecycle.finalizeClipSelection(finalizeReference, null)).toMatchObject({ kind: "failed" });
+    expect(runWrites).toMatchObject([{ status: "failed", errorCode: "executor_lease_expired" }]);
+    expect(cancels).toEqual(["executor_lease_expired"]);
+    expect(fixture.created).toHaveLength(0);
+    expect(editedLines()).toEqual([]);
+  });
+
+  test("waits while another editor is still running, and a cancelled editor still fails the run", async () => {
+    const running = finalizeFixture({ windows: [...twoWindowRows, failedEditor(2), { ...doneEditor, id: "w-e3", windowIndex: 3, status: "running", leaseExpiresAt: new Date(Date.now() + 60_000) }] });
+    const live = observe(running);
+    expect(await running.lifecycle.finalizeClipSelection(finalizeReference, null)).toMatchObject({ kind: "wait" });
+    expect(live.runWrites).toMatchObject([{ progress: 75 }]);
+    expect(live.cancels).toEqual([]);
+    for (const spy of restores.splice(0)) spy.mockRestore();
+
+    const cancelled = finalizeFixture({ windows: [...twoWindowRows, doneEditor, { ...failedEditor(3), status: "cancelled", errorCode: "workflow_cancelled" }] });
+    const ended = observe(cancelled);
+    expect(await cancelled.lifecycle.finalizeClipSelection(finalizeReference, null)).toMatchObject({ kind: "failed" });
+    expect(ended.runWrites).toMatchObject([{ status: "failed", errorCode: "workflow_cancelled" }]);
+  });
 });
 
 /* ---------------------------------- retry ---------------------------------- */

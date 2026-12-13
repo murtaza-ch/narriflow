@@ -126,6 +126,22 @@ describe("the selection finalization proof", () => {
     await expect(prove([...proposerRows, editorRow, secondEditorRow], { ...editorsProof, editors: [first!, first!] }, edited())).rejects.toThrow(conflict);
   });
 
+  test("edited evidence binds the completed editors only: a failed editor lost its window and has no receipt", async () => {
+    const failed = (windowIndex: number) => selectionRow(windowIndex, { status: "failed", inputHash: editorRow.windowIndex === windowIndex ? editorRow.inputHash : secondEditorRow.inputHash,
+      resultStorageKey: null, resultEtag: null, resultHash: null, resultByteLength: null, tokensUsed: null, providerRequestId: null, errorCode: "executor_lease_expired" });
+    expect(await prove([...proposerRows, editorRow, failed(3)], editorProof, edited())).toBe("proved");
+    expect(await prove([...proposerRows, failed(2), secondEditorRow], { ...proposerProof, editors: [await editorReceipt(3)] }, edited())).toBe("proved");
+    // Naming the failed row, or leaving out the completed one, is a defect.
+    await expect(prove([...proposerRows, editorRow, failed(3)], editorsProof, edited())).rejects.toThrow(conflict);
+    await expect(prove([...proposerRows, editorRow, failed(3)], { ...proposerProof, editors: [] }, edited())).rejects.toThrow(conflict);
+    // Edited evidence needs at least one completed editor, and every editor ended.
+    await expect(prove([...proposerRows, failed(2), failed(3)], { ...proposerProof, editors: [] }, edited())).rejects.toThrow(conflict);
+    for (const status of ["queued", "running"] as const) {
+      const live = selectionRow(3, { status, inputHash: secondEditorRow.inputHash, resultStorageKey: null, resultEtag: null, resultHash: null, resultByteLength: null, tokensUsed: null });
+      await expect(prove([...proposerRows, editorRow, live], editorProof, edited())).rejects.toThrow(conflict);
+    }
+  });
+
   test("clips need their own kind of evidence", async () => {
     await expect(prove(proposerRows, proposerProof, { kind: "caption_only", contentPack: buildGenerationContentPack({}), clips: seedRows(null) })).rejects.toThrow(conflict);
     await expect(prove([...proposerRows, editorRow], editorProof, { kind: "caption_only", contentPack: captionPack, clips: seedRows(null) })).rejects.toThrow(conflict);

@@ -69,6 +69,15 @@ function createClientResource(options: DatabaseScopeOptions): DatabaseClientReso
   return { client, dispose: () => client.$disconnect() };
 }
 
+async function disposeResource(resource: DatabaseClientResource | undefined): Promise<void> {
+  // Cleanup must not replace the operation's result or its original error.
+  try {
+    await resource?.dispose();
+  } catch (error) {
+    console.warn(JSON.stringify({ level: "warn", message: "database_scope_dispose_failed", errorName: error instanceof Error ? error.name : typeof error }));
+  }
+}
+
 /** One request, Workflow step or CLI command. A scope cannot be reopened. */
 export class DatabaseScope {
   private resource: DatabaseClientResource | undefined;
@@ -83,6 +92,14 @@ export class DatabaseScope {
     return this.resource.client;
   }
 
+  /** Disposes the current client; the next `client()` opens a fresh one. For a step that waits on slow
+   * I/O outside any transaction: a client is about 21 MB of heap, and a waiting step needs none. */
+  async release(): Promise<void> {
+    const resource = this.resource;
+    this.resource = undefined;
+    await disposeResource(resource);
+  }
+
   async run<T>(operation: () => T | Promise<T>): Promise<T> {
     if (this.started) throw new Error("Database scope can only run once");
     this.started = true;
@@ -91,14 +108,7 @@ export class DatabaseScope {
         return await operation();
       } finally {
         this.closed = true;
-        const resource = this.resource;
-        this.resource = undefined;
-        // Cleanup must not replace the operation's result or its original error.
-        try {
-          await resource?.dispose();
-        } catch (error) {
-          console.warn(JSON.stringify({ level: "warn", message: "database_scope_dispose_failed", errorName: error instanceof Error ? error.name : typeof error }));
-        }
+        await this.release();
       }
     });
   }
@@ -119,4 +129,10 @@ export function withDatabaseScope<T>(scope: DatabaseScope, operation: () => T | 
 /** Reads only the injected invocation scope. There is no process-env fallback. */
 export function getPrismaClient(): PrismaClient | null {
   return currentDatabaseScope.getStore()?.client() ?? null;
+}
+
+/** Releases the invocation scope's client, if it has one. A caller must hold no reference to the old
+ * client across this, or its memory stays reachable; read `getPrismaClient()` again afterwards. */
+export async function releaseDatabaseClient(): Promise<void> {
+  await currentDatabaseScope.getStore()?.release();
 }
