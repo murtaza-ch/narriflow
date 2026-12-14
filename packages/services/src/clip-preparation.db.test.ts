@@ -100,6 +100,14 @@ suite("Clip Preparation authority and publication", () => {
       await afterWrite?.();
       return { etag: '"input"', byteLength: bytes.byteLength, sha256: createHash("sha256").update(bytes).digest("hex") };
     } } });
+    // Production admits render capacity (`prepareInputDeadline`) before preparation admission, which never writes the
+    // group deadline. Direct calls here seed that already-admitted deadline unless the test froze its own first.
+    const admitForGroup = service.admitForGroup.bind(service);
+    service.admitForGroup = async (reference) => {
+      await db.renderGroup.updateMany({ where: { id: reference.subject.id, operationDeadlineAt: null, status: { in: ["queued", "running"] } },
+        data: { operationDeadlineAt: new Date(Date.now() + 45 * 60_000) } });
+      return admitForGroup(reference);
+    };
     return { user, workspace, project, run, clip, source, references, service, objects, confirmed, writes: () => writes, afterWrite: (action: () => Promise<void>) => { afterWrite = action; } };
   }
 

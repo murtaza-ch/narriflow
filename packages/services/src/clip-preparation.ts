@@ -6,7 +6,7 @@ import { Prisma, type PrismaClient, type ClipPreparation, type ExecutionArtifact
 import { executionDispatchReferenceSchema, sourceVideoBindingSchema, type ExecutionDispatchReference, type ExecutionDeadline } from "@narriflow/validators/execution";
 import { clipPreparationInputFields, clipPreparationResultSchema, clipPreparationReadyObjectsSchema, type ClipPreparationInput, type ClipPreparationResult, type ClipPreparationObject } from "@narriflow/validators/clip-preparation";
 import { compositionAssetRef } from "@narriflow/composition-plan";
-import { transcriptUtteranceSchema, type EditorDocument } from "@narriflow/validators";
+import { transcriptUtteranceSchema, type EditorDocument, type TranscriptUtterance } from "@narriflow/validators";
 import { clipPreparationBinding, encodeClipPreparationInput } from "./clip-preparation-input";
 import { decodeClipEditorDocumentFromStorage, decodeFrozenClipEditorDocument } from "./clip-editor-document-codec";
 import { appendExecutionDispatch, appendExecutionDispatches, readExecutionDispatch } from "./execution-dispatch";
@@ -15,10 +15,10 @@ import { lockWorkspaceUsage } from "./processing-usage";
 import { uuidV5 } from "./uuid-v5";
 import { admitMediaCleanupObligations } from "./media-cleanup";
 import { lockPlannedExecutionObject } from "./execution-object-cleanup";
-import { resolveDisplayGeometry } from "./clip-preparation-policy";
-import { preparationAudiogramColor, preparationNeed, preparationWindow, previewWindowOf } from "./clip-preparation-window";
+import { clipPreparationSpeech, resolveDisplayGeometry, type ClipPreviewWindow } from "./clip-preparation-policy";
+import { preparationAudiogramColor, preparationNeed, preparationWindow, previewWindowOf, type MsWindow } from "./clip-preparation-window";
 import { linkedPreparationAdmission, preparationBindingHash, preparationKey, preparationLiveInput, preparationPublication, preparationServes, preparationUnusable, rebuildPreparationInput,
-  RUN_ENDED_STATUSES, selectPreparationAdoption, stalePreparationWakeKind, type PreparationGroupNeed, type PreparationLiveFacts, type PreparationRowKey } from "./clip-preparation-authority";
+  rowWindow, RUN_ENDED_STATUSES, selectPreparationAdoption, stalePreparationWakeKind, type PreparationGroupNeed, type PreparationLiveFacts, type PreparationRowKey } from "./clip-preparation-authority";
 import { FENCE_RUN_ROUNDS, eligibleAdmittingRunsSql } from "./clip-preparation-runs";
 import type { ExecutorArtifactCommit, ExecutorDomainLock, ExecutorMutationContext, ExecutorMutationResult, ExecutorFailureInput, ExecutorReleaseInput, ExecutorProgressInput, ExecutorExpiryObservation, ExecutorExpiryResult } from "./executor-domain-control";
 import { derivePeaksStorageKey } from "./clip-preview-storage";
@@ -140,11 +140,65 @@ export async function projectHasLiveSource(db: Pick<Tx, "project" | "executionAr
   return liveSourceOf(project, source) !== null;
 }
 
-/** The project transcript's utterances, or null when the stored transcript is malformed. */
-async function readUtterances(tx: Tx, projectId: string) {
-  const transcript = await tx.transcript.findUnique({ where: { projectId }, select: { utterancesJson: true } });
-  const parsed = transcriptUtteranceSchema.array().safeParse(transcript?.utterancesJson ?? []);
-  return parsed.success ? parsed.data : null;
+/** One `readSpeechWindow` row: the stored value's JSON shape, and one array element in stored order.
+ * With nothing in the window, one sentinel row carries the shape and a null `ord`. */
+export interface SpeechWindowRow { shape: string | null; ord: bigint | number | null; utterance: unknown }
+
+/**
+ * The transcript speech over a padded preview window, reading only that window's utterances. SQL is a
+ * superset prefilter: it keeps every element whose times overlap the window with 1 s of margin on both
+ * sides, and every element whose times are not both JSON numbers (casts run only on numbers). JS stays the
+ * authority: Zod parses the returned elements in stored order, then `clipPreparationSpeech` applies the
+ * strict window. Null when the stored value is not an array, null or absent, or a returned element is invalid.
+ * An invalid element outside the margin with numeric times no longer refuses this window.
+ */
+export async function readSpeechWindow(tx: Pick<Tx, "$queryRaw">, projectId: string, window: Pick<ClipPreviewWindow, "startSec" | "endSec">): Promise<TranscriptUtterance[] | null> {
+  const rows = await tx.$queryRaw<SpeechWindowRow[]>`
+    SELECT jsonb_typeof(t."utterancesJson") AS shape, e.ord, e.value AS utterance
+    FROM "Transcript" t
+    LEFT JOIN LATERAL jsonb_array_elements(
+        CASE WHEN jsonb_typeof(t."utterancesJson") = 'array' THEN t."utterancesJson" ELSE '[]'::jsonb END
+      ) WITH ORDINALITY AS e(value, ord)
+      ON CASE WHEN jsonb_typeof(e.value -> 'startSec') = 'number' AND jsonb_typeof(e.value -> 'endSec') = 'number'
+              THEN (e.value -> 'startSec')::numeric < ${window.endSec + 1}::numeric
+               AND (e.value -> 'endSec')::numeric > ${window.startSec - 1}::numeric
+              ELSE true END
+    WHERE t."projectId" = ${projectId}::uuid
+    ORDER BY e.ord`;
+  return speechOfWindowRows(rows, window);
+}
+
+/** The JS half of `readSpeechWindow`. Keeps the returned order and never sorts before `clipPreparationSpeech`. */
+export function speechOfWindowRows(rows: readonly SpeechWindowRow[], window: Pick<ClipPreviewWindow, "startSec" | "endSec">): TranscriptUtterance[] | null {
+  const shape = rows[0]?.shape ?? null;
+  // No Transcript row, SQL NULL or JSON null read as an empty transcript, as `utterancesJson ?? []` did.
+  if (shape !== null && shape !== "null" && shape !== "array") return null;
+  const parsed = transcriptUtteranceSchema.array().safeParse(rows.filter(row => row.ord !== null).map(row => row.utterance));
+  return parsed.success ? clipPreparationSpeech(parsed.data, window) : null;
+}
+
+/** A memoised `PreparationLiveFacts.speech` for one transaction: each distinct window is read once. */
+export function transcriptSpeechReader(tx: Pick<Tx, "$queryRaw">, projectId: string): PreparationLiveFacts["speech"] {
+  const read = new Map<string, Promise<TranscriptUtterance[] | null>>();
+  return (window: MsWindow) => {
+    const key = `${window.startMs}:${window.endMs}`;
+    const cached = read.get(key);
+    if (cached) return cached;
+    const speech = readSpeechWindow(tx, projectId, previewWindowOf(window));
+    read.set(key, speech);
+    return speech;
+  };
+}
+
+/**
+ * A render group's preparation deadline. A deadline holds a render slot, so only render-capacity admission
+ * writes one; a group without one is refused here (production admits capacity first). Restore only
+ * validates: it computes the deadline a fresh admission would get and writes nothing.
+ */
+export function groupDeadlineFor(group: { operationDeadlineAt: Date | null }, clock: Date, options: { readOnly?: boolean } = {}): Date {
+  if (group.operationDeadlineAt) return group.operationDeadlineAt;
+  if (!options.readOnly) throw new ClipPreparationError("clip_preparation_input_invalid");
+  return new Date(clock.getTime() + deadlineMs);
 }
 
 const rowKey = (row: ClipPreparation): PreparationRowKey => row;
@@ -188,7 +242,9 @@ export class ClipPreparationService {
     if (!initial) throw new ClipPreparationError("clip_preparation_input_invalid");
     if (!locked) {
       const run = await tx.workflowRun.findUniqueOrThrow({ where: { id: initial.workflowRunId }, include: { project: true } });
-      await lockWorkspaceUsage(tx, run.project.workspaceId);
+      // Shared: group preparation admission writes no ledger, capacity input or access, and never asks for
+      // exclusive later in this transaction. Billing and closure still exclude it (ADR 0012).
+      await lockWorkspaceUsage(tx, run.project.workspaceId, "shared");
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${run.projectId}, 0)) IS NULL AS locked`;
       await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${run.projectId}::uuid FOR UPDATE`;
     }
@@ -272,18 +328,14 @@ export class ClipPreparationService {
       return !snapshot || snapshot.editorRevision !== configuration[2] || snapshot.wholeSource !== wholeSource || snapshot.llmModel !== llmModel ||
         digest(decodeFrozenClipEditorDocument(snapshot, probe.durationSec)) !== digest(document);
     })) throw new ClipPreparationError("clip_preparation_input_invalid");
-    // Speech shares describe the whole analysed range, so they read the source transcript, not the clip's caption slice.
-    const utterances = await readUtterances(tx, project.id);
-    if (!utterances) throw new ClipPreparationError("clip_preparation_input_invalid");
     if ((group.status === "running" && group.preparationId === null)) throw new ClipPreparationError("clip_preparation_input_invalid");
-    // A linked preparation must already have the deadline frozen by admission.
-    // Never upgrade its shared group lock to initialize authority during a grant.
-    if (locked && !group.operationDeadlineAt) throw new ClipPreparationError("clip_preparation_input_invalid");
-    const groupDeadlineAt = group.operationDeadlineAt ?? new Date(clock.getTime() + deadlineMs);
-    // A deadline holds a render slot, so restore only reads: it must not admit a waiting group.
-    if (!group.operationDeadlineAt && !options.readOnly) await tx.renderGroup.update({ where: { id: group.id }, data: { operationDeadlineAt: groupDeadlineAt } });
+    // A linked preparation must already have the deadline frozen by admission, and an unlinked one by render
+    // capacity: this transaction never writes it, so it cannot take a render slot or upgrade a shared lock.
+    const groupDeadlineAt = groupDeadlineFor(group, clock, { readOnly: options.readOnly && !locked });
+    // Speech shares describe the whole analysed range, so they read the source transcript, not the clip's caption slice.
+    // The reader reads only the windows a caller asks for; each caller maps malformed speech to its own outcome.
     const live: PreparationLiveFacts = { projectId: project.id, clipId: clip.id, sourceRevision: project.sourceRevision, source: liveSource.source, sourceProbe: probe,
-      utterances, toolchainFingerprint: this.dependencies.toolchainFingerprint, engineHash: this.dependencies.engineHash };
+      speech: transcriptSpeechReader(tx, project.id), toolchainFingerprint: this.dependencies.toolchainFingerprint, engineHash: this.dependencies.engineHash };
     return { groupId: group.id, projectId: project.id, clipId: clip.id, groupStatus: group.status, linkedPreparationId: group.preparationId, deploymentEpoch: epoch.epoch, clock, groupDeadlineAt,
       permissionExpiresAt: project.expiresAt ?? undefined, clipPreviewStorageKey: snapshot.previewStorageKey, live,
       edit: { editorRevision: configuration[2] as number, wholeSource, llmModel, document } };
@@ -333,11 +385,13 @@ export class ClipPreparationService {
   private async linkedAdmission(tx: Tx, state: ClipPreparationGroupState): Promise<ClipPreparationAdmission> {
     const row = await tx.clipPreparation.findUnique({ where: { id: state.linkedPreparationId! } });
     if (!row || row.projectId !== state.projectId || row.clipId !== state.clipId || row.deploymentEpoch !== state.deploymentEpoch) throw new ClipPreparationError("clip_preparation_input_invalid");
-    const decision = await linkedPreparationAdmission(row, () => this.servesGroup(row, state));
+    const decision = await linkedPreparationAdmission(row, state.live, () => this.servesGroup(row, state));
+    if (decision.kind === "input_invalid") throw new ClipPreparationError("clip_preparation_input_invalid");
     if (decision.kind === "failed") return { kind: "failed", code: decision.code, preparationId: row.id, bindingHash: row.bindingHash, dueAt: row.operationDeadlineAt, dispatchIds: [] };
     const admitted = await this.admission(tx, row, state.groupId);
     if (decision.kind === "admit") return admitted;
-    const liveHash = await preparationBindingHash(state.live, { startMs: row.windowStartMs, endMs: row.windowEndMs }, row.audiogramColor);
+    const liveHash = await preparationBindingHash(state.live, rowWindow(row), row.audiogramColor);
+    if (!liveHash) throw new ClipPreparationError("clip_preparation_input_invalid");
     // The identity is subject, epoch, generation and wake kind; `dueAt` is immutable, so a repeat appends the same row.
     const wake = await appendExecutionDispatch(tx, { deploymentEpoch: row.deploymentEpoch, kind: "operation_driver", subject: { kind: "clip_preparation", id: row.id }, generation: row.generation,
       inputHash: row.inputHash, dueAt: row.createdAt, wakeKind: stalePreparationWakeKind(liveHash) });
@@ -349,7 +403,9 @@ export class ClipPreparationService {
     const need = preparationNeed(state.edit.document, state.edit.llmModel);
     const window = preparationWindow(need, state.live.sourceProbe.durationSec);
     const audiogramColor = preparationAudiogramColor(state.edit.document, state.live.sourceProbe);
+    // The group's own window decides whether its input is valid; candidates with malformed speech in theirs only fail to serve.
     const exactBindingHash = await preparationBindingHash(state.live, window, audiogramColor);
+    if (!exactBindingHash) throw new ClipPreparationError("clip_preparation_input_invalid");
     const scope = { projectId: state.projectId, clipId: state.clipId, deploymentEpoch: state.deploymentEpoch };
     const inFlight = { status: { in: ["queued", "running"] } };
     const adoption = await selectPreparationAdoption<ClipPreparation>({
@@ -428,7 +484,8 @@ export class ClipPreparationService {
   }
 
   private async newInput(state: ClipPreparationGroupState, window: { startMs: number; endMs: number }, audiogramColor: string | null): Promise<ClipPreparationInput> {
-    const preparationId = clipPreparationAdmissionId(state.deploymentEpoch, state.groupId), base = preparationKey(state.live, window, audiogramColor);
+    const preparationId = clipPreparationAdmissionId(state.deploymentEpoch, state.groupId), base = await preparationKey(state.live, window, audiogramColor);
+    if (!base) throw new ClipPreparationError("clip_preparation_input_invalid");
     return { ...base, preparationId, bindingHash: await clipPreparationBinding({ ...base, preparationId }) };
   }
 
@@ -509,9 +566,9 @@ export class ClipPreparationService {
       if (live) {
         const source = liveSourceOf({ id: job.projectId, sourceStorageKey: live.sourceStorageKey, sourceSizeBytes: live.sourceSizeBytes, sourceRevision: live.sourceRevision, sourceProbe: live.sourceProbe },
           { role: live.sourceRole, committedAt: live.sourceCommittedAt, byteLength: live.sourceByteLength, etag: live.sourceEtag, checksumSha256: live.sourceChecksumSha256, sourceVideoBinding: live.sourceVideoBinding });
-        const utterances = source ? await readUtterances(tx, job.projectId) : null;
-        if (source && utterances) facts = { projectId: job.projectId, clipId: job.clipId, sourceRevision: live.sourceRevision, source: source.source, sourceProbe: source.sourceProbe, utterances,
-          toolchainFingerprint: this.dependencies.toolchainFingerprint, engineHash: this.dependencies.engineHash };
+        // Malformed speech in the row's window rebuilds to null, so the job is superseded.
+        if (source) facts = { projectId: job.projectId, clipId: job.clipId, sourceRevision: live.sourceRevision, source: source.source, sourceProbe: source.sourceProbe,
+          speech: transcriptSpeechReader(tx, job.projectId), toolchainFingerprint: this.dependencies.toolchainFingerprint, engineHash: this.dependencies.engineHash };
       }
       const input = await preparationLiveInput({ job: rowKey(job), clipInProject: live?.clipExists ?? false, runStatuses,
         project: live ? { ingestReady: live.ingestStatus === "ready", workspaceActive: live.workspaceActive, live: facts } : null });
@@ -528,14 +585,14 @@ export class ClipPreparationService {
     return preparationUnusable({ ...rowKey(row), status: row.status }, live);
   }
 
-  /** Live source, probe and transcript from plain reads; null when the project's source is not a valid ready one. */
+  /** Live source, probe and a transcript speech reader from plain reads; null when the project's source is not a valid ready one.
+   * The caller's rebuild reads speech only over the row's own window, and malformed speech there makes the row unusable. */
   private async readLiveFacts(tx: Tx, projectId: string, clipId: string): Promise<PreparationLiveFacts | null> {
     const project = await tx.project.findUnique({ where: { id: projectId }, select: { id: true, sourceStorageKey: true, sourceSizeBytes: true, sourceRevision: true, sourceProbe: true, ingestStatus: true } });
     if (!project || project.ingestStatus !== "ready" || !project.sourceStorageKey) return null;
     const artifact = await tx.executionArtifact.findUnique({ where: { storageKey: project.sourceStorageKey } });
     const source = liveSourceOf(project, artifact);
-    const utterances = source ? await readUtterances(tx, projectId) : null;
-    return source && utterances ? { projectId, clipId, sourceRevision: project.sourceRevision, source: source.source, sourceProbe: source.sourceProbe, utterances,
+    return source ? { projectId, clipId, sourceRevision: project.sourceRevision, source: source.source, sourceProbe: source.sourceProbe, speech: transcriptSpeechReader(tx, projectId),
       toolchainFingerprint: this.dependencies.toolchainFingerprint, engineHash: this.dependencies.engineHash } : null;
   }
 
@@ -742,6 +799,8 @@ export class ClipPreparationService {
       const state = await this.inputForGroup(tx, executionDispatchReferenceSchema.parse(reference));
       if (!state.linkedPreparationId) return null;
       const job = await tx.clipPreparation.findUnique({ where: { id: state.linkedPreparationId } });
+      // Malformed speech in the linked row's window refuses the group whatever the row's status, as a whole-transcript check did.
+      if (job && await state.live.speech(rowWindow(job)) === null) throw new ClipPreparationError("clip_preparation_input_invalid");
       if (!job || job.status !== "completed" || job.result === null) return null;
       if (job.projectId !== state.projectId || job.clipId !== state.clipId || job.deploymentEpoch !== state.deploymentEpoch) throw new ClipPreparationError("clip_preparation_input_invalid");
       const preparation = await this.servesGroup(job, state) ? await this.rebuildInput(job, state) : null;

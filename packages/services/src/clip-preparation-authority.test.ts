@@ -7,7 +7,7 @@ import { executionDispatchIdentity } from "./execution-dispatch";
 import { validateClipPreparationManifest } from "./clip-preparation";
 import {
   linkedPreparationAdmission, preparationBindingHash, preparationKey, preparationLiveInput, preparationPublication, preparationServes, preparationUnusable,
-  rebuildPreparationInput, selectPreparationAdoption, stalePreparationWakeKind,
+  rebuildPreparationInput, selectPreparationAdoption, speechOfUtterances, stalePreparationWakeKind,
   type PreparationCandidateStore, type PreparationGroupNeed, type PreparationLiveFacts, type PreparationRowKey,
 } from "./clip-preparation-authority";
 import { clipPreparationBinding } from "./clip-preparation-input";
@@ -20,8 +20,8 @@ const probe = (over: Record<string, unknown> = {}) => ({ durationSec: 30, audio:
   facts: { format: { name: "fixture", startTimeSec: 0, durationSec: 30, sizeBytes: 1000, bitRate: null }, attachedPictureCount: 0, videos: [], audios: [] }, ...over }) as PreparationLiveFacts["sourceProbe"];
 const said = (index: number, startSec: number, endSec: number, text = "w"): TranscriptUtterance =>
   ({ index, speaker: 0, speakerLabel: "A", startSec, endSec, text, confidence: 1, words: [] });
-const facts = (over: Partial<PreparationLiveFacts> = {}): PreparationLiveFacts => ({
-  projectId: ids.project, clipId: ids.clip, sourceRevision: 3, source, sourceProbe: probe(), utterances: [said(0, 8, 12), said(1, 23, 26)],
+const facts = ({ utterances = [said(0, 8, 12), said(1, 23, 26)], ...over }: Partial<PreparationLiveFacts> & { utterances?: TranscriptUtterance[] } = {}): PreparationLiveFacts => ({
+  projectId: ids.project, clipId: ids.clip, sourceRevision: 3, source, sourceProbe: probe(), speech: speechOfUtterances(utterances),
   toolchainFingerprint: "b".repeat(64), engineHash: "e".repeat(64), ...over });
 const baseDocument = documents.cases["solo-auto-vertical"].document;
 const document = (over: Record<string, unknown> = {}) => editorDocumentSchema.parse({ ...baseDocument, clipStartSec: 10, clipEndSec: 20, transcriptSlice: [], ...over });
@@ -49,7 +49,7 @@ describe("the preparation key", () => {
   });
 
   test("every key component changes the binding hash", async () => {
-    const window = { startMs: 6000, endMs: 24_000 }, live = facts(), hash = (over: Partial<PreparationLiveFacts>, w = window, color: string | null = null) => preparationBindingHash({ ...live, ...over }, w, color);
+    const window = { startMs: 6000, endMs: 24_000 }, hash = (over: Parameters<typeof facts>[0], w = window, color: string | null = null) => preparationBindingHash(facts(over), w, color);
     const base = await hash({});
     const changed = await Promise.all([
       hash({ clipId: "7b0e2f6a-4a3d-4a53-8f55-1d3f6b0f7a99" }), hash({ projectId: "46b818df-487f-4429-ab59-53be156ab532" }), hash({ sourceRevision: 4 }),
@@ -66,7 +66,7 @@ describe("the preparation key", () => {
 
   test("the hash is stable under nested key reorder and ignores the preparation id", async () => {
     const live = facts(), window = { startMs: 6000, endMs: 24_000 };
-    const key = preparationKey(live, window, null);
+    const key = (await preparationKey(live, window, null))!;
     const reorder = (value: unknown): unknown => Array.isArray(value) ? value.map(reorder)
       : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).reverse().map(([k, v]) => [k, reorder(v)])) : value;
     const a = await clipPreparationBinding({ ...key, preparationId: ids.preparation }), b = await clipPreparationBinding({ ...(reorder(key) as typeof key), preparationId: "0b5a1c3e-0a53-4a0e-8d50-a3d0a1c2e3f4" });
@@ -76,13 +76,13 @@ describe("the preparation key", () => {
 
   test("the audio-only colour refine holds both ways", async () => {
     const window = { startMs: 6000, endMs: 24_000 };
-    const withVideo = { ...preparationKey(facts(), window, null), preparationId: ids.preparation, bindingHash: "a".repeat(64) };
+    const withVideo = { ...(await preparationKey(facts(), window, null))!, preparationId: ids.preparation, bindingHash: "a".repeat(64) };
     const audioOnlyLive = facts({ sourceProbe: probe({ video: null }) });
-    const audioOnly = (color: string | null) => ({ ...preparationKey(audioOnlyLive, window, color), preparationId: ids.preparation, bindingHash: "a".repeat(64) });
+    const audioOnly = async (color: string | null) => ({ ...(await preparationKey(audioOnlyLive, window, color))!, preparationId: ids.preparation, bindingHash: "a".repeat(64) });
     expect(clipPreparationInputSchema.safeParse(withVideo).success).toBe(true);
     expect(clipPreparationInputSchema.safeParse({ ...withVideo, audiogramColor: "#ffffff" }).success).toBe(false);
-    expect(clipPreparationInputSchema.safeParse(audioOnly("#ffffff")).success).toBe(true);
-    expect(clipPreparationInputSchema.safeParse(audioOnly(null)).success).toBe(false);
+    expect(clipPreparationInputSchema.safeParse(await audioOnly("#ffffff")).success).toBe(true);
+    expect(clipPreparationInputSchema.safeParse(await audioOnly(null)).success).toBe(false);
     expect(preparationAudiogramColor(document(), { video })).toBeNull();
     expect(preparationAudiogramColor(document(), { video: null })).toBe(document().captionPreset.highlightColor);
   });
@@ -143,7 +143,7 @@ describe("serves and the live input", () => {
     ["a replaced source object", live => ({ ...live, source: { ...live.source, etag: '"other"' } })],
     ["a new source revision", live => ({ ...live, sourceRevision: 4 })],
     ["a changed probe", live => ({ ...live, sourceProbe: probe({ durationSec: 31 }) })],
-    ["new speech in the window", live => ({ ...live, utterances: [said(0, 8, 12, "replaced"), said(1, 23, 26)] })],
+    ["new speech in the window", live => ({ ...live, speech: speechOfUtterances([said(0, 8, 12, "replaced"), said(1, 23, 26)]) })],
     ["another engine", live => ({ ...live, engineHash: "f".repeat(64) })],
   ])("%s breaks the live key: not served, unusable once completed", async (_name, change) => {
     const live = facts(), queued = await row(live, window), broken = change(live);
@@ -176,7 +176,7 @@ describe("serves and the live input", () => {
     const input = await run();
     expect(input).not.toBeNull();
     // The rebuilt input is byte-identical to the one sealed at admission.
-    const sealed = { ...preparationKey(live, window, null), preparationId: job.id };
+    const sealed = { ...(await preparationKey(live, window, null))!, preparationId: job.id };
     expect(input).toEqual({ ...sealed, bindingHash: job.bindingHash });
     for (const status of ["queued", "waiting", "running", "completed"]) expect(await run({ runStatuses: [status] })).not.toBeNull();
     expect(await run({ runStatuses: ["cancelled", "failed", "waiting"] })).not.toBeNull();
@@ -197,7 +197,7 @@ describe("candidate search", () => {
     covering: async window => { calls.push("covering"); return rows.filter(r => ["queued", "running"].includes(r.status) && r.windowStartMs <= window.startMs && r.windowEndMs >= window.endMs).slice(0, 8); },
   });
   const serves = (candidate: PreparationRowKey) => preparationServes(candidate, { ...group(), document: document({ clipStartSec: 8, clipEndSec: 22 }) }, live);
-  const search = async (rows: Parameters<typeof store>[0], logged: unknown[] = []) => selectPreparationAdoption({ store: store(rows), need: wanted, exactBindingHash: await preparationBindingHash(live, exactWindow, null),
+  const search = async (rows: Parameters<typeof store>[0], logged: unknown[] = []) => selectPreparationAdoption({ store: store(rows), need: wanted, exactBindingHash: (await preparationBindingHash(live, exactWindow, null))!,
     serves, onBrokenInvariant: found => logged.push(found) });
   const make = (index: number, over: Record<string, unknown> = {}) => row(live, exactWindow, { id: crypto.randomUUID(), ...over }).then(value => ({ ...value, ...over, index })) as Promise<Awaited<ReturnType<typeof row>> & { proxyCurrent?: boolean; analysisUnavailable?: boolean }>;
 
@@ -242,18 +242,20 @@ describe("candidate search", () => {
 
 describe("linked rows", () => {
   const unreachable = () => { throw new Error("serves must not be evaluated"); };
+  const live = facts();
+  const linked = (status: string) => ({ status, windowStartMs: 6000, windowEndMs: 24_000 });
   test.each(["failed", "superseded"])("a %s linked row fails before `serves` is evaluated", async status => {
     let called = 0;
-    expect(await linkedPreparationAdmission({ status }, async () => { called++; return true; })).toEqual({ kind: "failed", code: "clip_preparation_failed" });
+    expect(await linkedPreparationAdmission(linked(status), live, async () => { called++; return true; })).toEqual({ kind: "failed", code: "clip_preparation_failed" });
     expect(called).toBe(0);
-    await expect(linkedPreparationAdmission({ status }, unreachable as never)).resolves.toMatchObject({ kind: "failed" });
+    await expect(linkedPreparationAdmission(linked(status), live, unreachable as never)).resolves.toMatchObject({ kind: "failed" });
   });
 
   test("a usable row is admitted; an in-flight row whose key broke waits with the stale wake; a completed one is stale", async () => {
-    expect(await linkedPreparationAdmission({ status: "queued" }, async () => true)).toEqual({ kind: "admit" });
-    expect(await linkedPreparationAdmission({ status: "completed" }, async () => true)).toEqual({ kind: "admit" });
-    for (const status of ["queued", "running"]) expect(await linkedPreparationAdmission({ status }, async () => false)).toEqual({ kind: "wait_with_stale_wake" });
-    expect(await linkedPreparationAdmission({ status: "completed" }, async () => false)).toEqual({ kind: "failed", code: "clip_preparation_stale" });
+    expect(await linkedPreparationAdmission(linked("queued"), live, async () => true)).toEqual({ kind: "admit" });
+    expect(await linkedPreparationAdmission(linked("completed"), live, async () => true)).toEqual({ kind: "admit" });
+    for (const status of ["queued", "running"]) expect(await linkedPreparationAdmission(linked(status), live, async () => false)).toEqual({ kind: "wait_with_stale_wake" });
+    expect(await linkedPreparationAdmission(linked("completed"), live, async () => false)).toEqual({ kind: "failed", code: "clip_preparation_stale" });
   });
 });
 
@@ -276,7 +278,7 @@ describe("the dedicated stale wake", () => {
     let live = original, status = "queued";
     const store = dispatchStore(), statuses: string[] = [];
     const admit = async () => {
-      const decision = await linkedPreparationAdmission({ status }, () => preparationServes(job, group(), live));
+      const decision = await linkedPreparationAdmission({ ...job, status }, live, () => preparationServes(job, group(), live));
       if (decision.kind !== "wait_with_stale_wake") return decision;
       const subject = { kind: "clip_preparation" as const, id: job.id }, common = { deploymentEpoch: 1, kind: "operation_driver" as const, subject, generation: 1 };
       const registration = await store.append({ ...common, dueAt: createdAt, wakeKind: null });
@@ -357,7 +359,7 @@ describe("publication", () => {
 
   test("a manifest is still validated against the sealed window", async () => {
     const live = facts(), window = { startMs: 6000, endMs: 24_000 };
-    const sealed = { ...preparationKey(live, window, null), preparationId: ids.preparation, bindingHash: await preparationBindingHash(live, window, null) } as ClipPreparationInput;
+    const sealed = { ...(await preparationKey(live, window, null))!, preparationId: ids.preparation, bindingHash: await preparationBindingHash(live, window, null) } as ClipPreparationInput;
     expect(() => validateClipPreparationManifest(sealed, { ...manifestFor(6, 24), bindingHash: sealed.bindingHash })).not.toThrow();
     expect(() => validateClipPreparationManifest(sealed, { ...manifestFor(8, 24), bindingHash: sealed.bindingHash })).toThrow("clip_preparation_input_invalid");
   });

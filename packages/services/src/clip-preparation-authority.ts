@@ -20,8 +20,12 @@ export interface PreparationLiveFacts {
   sourceRevision: number;
   source: ClipPreparationObject;
   sourceProbe: ClipPreparationInput["sourceProbe"];
-  /** The project transcript's utterances; speech in a window is derived from them. */
-  utterances: readonly TranscriptUtterance[];
+  /**
+   * The transcript speech a preparation over `window` reads (`clipPreparationSpeech` over its padded
+   * preview window), or null when the stored transcript is malformed where this window can see it.
+   * Reads only that window's utterances, memoised per window for the transaction that built the facts.
+   */
+  speech(window: MsWindow): Promise<TranscriptUtterance[] | null>;
   toolchainFingerprint: string;
   engineHash: string;
 }
@@ -42,25 +46,37 @@ export interface PreparationRowKey {
 
 export type PreparationKeyBase = Omit<ClipPreparationInput, "preparationId" | "bindingHash">;
 
-/** The key of a preparation over `window` (and `audiogramColor`) under the live facts. */
-export function preparationKey(live: PreparationLiveFacts, window: MsWindow, audiogramColor: string | null): PreparationKeyBase {
+/** In-memory `speech` over a whole parsed utterance array: the rule `readSpeechWindow` must equal. */
+export const speechOfUtterances = (utterances: readonly TranscriptUtterance[]): PreparationLiveFacts["speech"] =>
+  async window => clipPreparationSpeech(utterances, previewWindowOf(window));
+
+/** The key of a preparation over `window` (and `audiogramColor`) under the live facts; null when that window's speech is malformed. */
+export async function preparationKey(live: PreparationLiveFacts, window: MsWindow, audiogramColor: string | null): Promise<PreparationKeyBase | null> {
+  const speech = await live.speech(window);
+  if (!speech) return null;
   return { version: 2, kind: "prepare_clip", projectId: live.projectId, clipId: live.clipId, sourceRevision: live.sourceRevision,
     toolchainFingerprint: live.toolchainFingerprint, engineHash: live.engineHash, source: live.source, sourceProbe: live.sourceProbe,
-    window: { startMs: window.startMs, endMs: window.endMs }, speech: clipPreparationSpeech(live.utterances, previewWindowOf(window)), audiogramColor };
+    window: { startMs: window.startMs, endMs: window.endMs }, speech, audiogramColor };
 }
 
-export const preparationBindingHash = async (live: PreparationLiveFacts, window: MsWindow, audiogramColor: string | null): Promise<string> =>
-  clipPreparationBinding({ ...preparationKey(live, window, audiogramColor), preparationId: "00000000-0000-0000-0000-000000000000" });
+/** Null when the window's speech is malformed. */
+export async function preparationBindingHash(live: PreparationLiveFacts, window: MsWindow, audiogramColor: string | null): Promise<string | null> {
+  const key = await preparationKey(live, window, audiogramColor);
+  return key ? clipPreparationBinding({ ...key, preparationId: "00000000-0000-0000-0000-000000000000" }) : null;
+}
 
-const rowWindow = (row: Pick<PreparationRowKey, "windowStartMs" | "windowEndMs">): MsWindow => ({ startMs: row.windowStartMs, endMs: row.windowEndMs });
+/** A stored row's own window: speech and keys of an existing preparation are always read over it. */
+export const rowWindow = (row: Pick<PreparationRowKey, "windowStartMs" | "windowEndMs">): MsWindow => ({ startMs: row.windowStartMs, endMs: row.windowEndMs });
 
 /**
  * The sealed input a row's key rebuilds to under the live facts, or null when
- * the live key is no longer the row's. Needs no stored copy of the input.
+ * the live key is no longer the row's (malformed speech in its window included).
+ * Needs no stored copy of the input.
  */
 export async function rebuildPreparationInput(row: PreparationRowKey, live: PreparationLiveFacts): Promise<ClipPreparationInput | null> {
   if (row.projectId !== live.projectId || row.clipId !== live.clipId || row.sourceRevision !== live.sourceRevision || row.engineHash !== live.engineHash) return null;
-  const base = preparationKey(live, rowWindow(row), row.audiogramColor);
+  const base = await preparationKey(live, rowWindow(row), row.audiogramColor);
+  if (!base) return null;
   const bindingHash = await clipPreparationBinding({ ...base, preparationId: row.id });
   return bindingHash === row.bindingHash ? { ...base, preparationId: row.id, bindingHash } : null;
 }
@@ -119,18 +135,23 @@ export async function preparationLiveInput(facts: PreparationLiveInputFacts): Pr
 }
 
 export type LinkedPreparationDecision =
+  /** The transcript is malformed inside the row's own window: the group's input is invalid, as when the whole transcript was checked. */
+  | { kind: "input_invalid" }
   | { kind: "failed"; code: "clip_preparation_failed" | "clip_preparation_stale" }
   | { kind: "admit" }
   /** In flight with a broken live key: wait, and wake the preparation so it supersedes itself. */
   | { kind: "wait_with_stale_wake" };
 
 /**
- * What a group already linked to P may do (§3.4 steps 2-5). An ended row fails before `serves`
- * is evaluated; a usable row is admitted; an in-flight row whose live key broke waits for its
- * own supersession; a completed row whose live key broke is stale. Never ready on a stale read,
- * never silently unlinked.
+ * What a group already linked to P may do (§3.4 steps 2-5). The row's own window is checked first: speech
+ * malformed there is `input_invalid` whatever the row's status, which keeps the outcome a whole-transcript
+ * check gave. Then an ended row fails before `serves` is evaluated; a usable row is admitted; an in-flight
+ * row whose live key broke waits for its own supersession; a completed row whose live key broke is stale.
+ * Never ready on a stale read, never silently unlinked.
  */
-export async function linkedPreparationAdmission(row: { status: string }, serves: () => Promise<boolean>): Promise<LinkedPreparationDecision> {
+export async function linkedPreparationAdmission(row: Pick<PreparationRowKey, "windowStartMs" | "windowEndMs"> & { status: string }, live: Pick<PreparationLiveFacts, "speech">,
+  serves: () => Promise<boolean>): Promise<LinkedPreparationDecision> {
+  if (await live.speech(rowWindow(row)) === null) return { kind: "input_invalid" };
   if (row.status === "failed" || row.status === "superseded") return { kind: "failed", code: "clip_preparation_failed" };
   if (await serves()) return { kind: "admit" };
   return row.status === "completed" ? { kind: "failed", code: "clip_preparation_stale" } : { kind: "wait_with_stale_wake" };
@@ -153,6 +174,8 @@ export type PreparationAdoption<Row> =
 /**
  * The fixed adoption order (§3.2). Only the exact-key read proves the absence an insert needs;
  * the bounded covering read is an efficiency step, so a miss there can never cause a duplicate key.
+ * The caller has already proved the group's own window readable (`exactBindingHash`). A candidate whose
+ * own stored window has malformed speech cannot rebuild its key, so it does not serve and is skipped.
  */
 export async function selectPreparationAdoption<Row extends PreparationRowKey>(options: {
   store: PreparationCandidateStore<Row>;
