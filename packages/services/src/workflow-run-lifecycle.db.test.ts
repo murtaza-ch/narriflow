@@ -1940,7 +1940,7 @@ dbDescribe("WorkflowRunLifecycle PostgreSQL invariants", () => {
     for (const clip of clips) expect(studioEditsSchema.parse(clip.studioEdits).music).toMatchObject({ assetId: trackId, title: "Theme", url: null });
     expect(await prisma.workflowRun.findFirstOrThrow({ where: { projectId: project.id, stage: "clip_rendering" } })).toMatchObject({ status: "queued", attemptId: null, leaseOwner: null, attemptCount: 0 });
     expect(await prisma.clipRender.count({ where: { clip: { projectId: project.id }, status: "pending", workflowRunId: null, workflowAttemptId: null } })).toBe(3);
-    expect(providerCalls).toBe(2);
+    expect(providerCalls).toBe(10); // five proposer passes over the one plan window, then one editor per nonempty pool
     expect(await prisma.workflowRun.findUniqueOrThrow({ where: { id: run.id } })).toMatchObject({ status: "completed", attemptId: null, leaseOwner: null, attemptCount: 0 });
   })));
 

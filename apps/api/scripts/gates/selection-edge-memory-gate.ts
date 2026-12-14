@@ -1,6 +1,7 @@
 import type { ClipSelectionStorage } from "@narriflow/services/clip-selection-preparation";
 import { encodeClipSelectionInput, clipSelectionWindowInputHash } from "@narriflow/services/clip-selection-input";
 import { buildClipSelectionPlan } from "@narriflow/services/clip-selection-plan";
+import { CLIP_SELECTION_PASSES } from "@narriflow/validators";
 import { writeClipSelectionObject } from "@narriflow/services/clip-selection-preparation";
 import { createSyntheticSelectionCapsule, syntheticSelectionProviderReply } from "./selection-fixture";
 import { createSelectionMemoryControl, type SelectionMemoryMetadata } from "./selection-memory-control";
@@ -15,7 +16,7 @@ export async function runSelectionEdgeMemoryGate(storage: ClipSelectionStorage, 
     const stored = await writeClipSelectionObject(tracked, inputKey, input);
     const windows = await Promise.all(plan.windows.map(async window => ({ reference: { dispatchId: crypto.randomUUID(), deploymentEpoch: capsule.parent.deploymentEpoch, generation: 1,
       kind: "operation_driver" as const, subject: { kind: "clip_selection_window" as const, id: crypto.randomUUID() }, inputHash: await clipSelectionWindowInputHash({ selectionHash: input.sha256, windowIndex: window.windowIndex, startSec: window.startSec, endSec: window.endSec }) },
-      metadata: { parent: capsule.parent, status: "queued", role: "proposer" as const, selectionHash: input.sha256, windowIndex: window.windowIndex, startSec: window.startSec, endSec: window.endSec, input: stored, proposers: [] } })));
+      metadata: { parent: capsule.parent, status: "queued", role: "proposer" as const, selectionHash: input.sha256, windowCount: CLIP_SELECTION_PASSES * plan.windows.length, windowIndex: window.windowIndex, startSec: window.startSec, endSec: window.endSec, input: stored, proposer: null, proposers: [] } })));
     console.warn(JSON.stringify({ level: "info", message: "selection_edge_gate_fixture", projectId: capsule.parent.projectId, parentId: capsule.parent.id, inputSha256: input.sha256, windowIds: windows.map(window => window.reference.subject.id) }));
     const fixture: SelectionMemoryMetadata = { sourceSeconds: 10800, words: 28800, utterances: 960, inputBytes: input.byteLength, windows };
     const reply = syntheticSelectionProviderReply();
