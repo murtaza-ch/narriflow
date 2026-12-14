@@ -2,7 +2,7 @@ import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from 
 import { createFetchR2Client } from "./r2-fetch-client";
 import type { ExecutionStorageConfig } from "./execution-storage";
 import type { ClipSelectionStorage } from "./clip-selection-preparation";
-import type { ClipSelectionObjectReference } from "./clip-selection-window";
+import { CLIP_SELECTION_STORAGE_REQUEST_MS, type ClipSelectionObjectReference } from "./clip-selection-window";
 import { clipSelectionBytesHash } from "./clip-selection-input";
 import { WorkflowFailure } from "./workflow-attempt-contract";
 
@@ -25,7 +25,7 @@ function quotedEtag(etag: unknown): etag is string { return typeof etag === "str
 /** Workers-safe private JSON I/O. No caller-selected URLs or native transfer code. */
 export function createClipSelectionStorage(config: ExecutionStorageConfig, options: { client?: S3Client } = {}): ClipSelectionStorage {
   if (!/^[a-f0-9]{32}$/.test(config.accountId) || !config.bucket || !config.accessKeyId || !config.secretAccessKey) throw new Error("selection_storage_configuration_invalid");
-  const client = options.client ?? createFetchR2Client(config, { requestTimeoutMs: 10_000, maxAttempts: 3 });
+  const client = options.client ?? createFetchR2Client(config, { requestTimeoutMs: CLIP_SELECTION_STORAGE_REQUEST_MS, maxAttempts: 3 });
   async function provider<T>(operation: () => Promise<T>): Promise<T> {
     try { return await operation(); } catch (error) {
       if (error instanceof WorkflowFailure) throw error;
@@ -37,7 +37,7 @@ export function createClipSelectionStorage(config: ExecutionStorageConfig, optio
     const expected = key(reference.storageKey);
     if (!quotedEtag(reference.etag) || expected.sha256 !== reference.sha256 || !Number.isSafeInteger(reference.byteLength) || reference.byteLength < 1 || reference.byteLength > expected.maximum) throw failure("selection_storage_reference_invalid");
     return provider(async () => {
-      const response = await client.send(new GetObjectCommand({ Bucket: config.bucket, Key: reference.storageKey, IfMatch: reference.etag, Range: `bytes=0-${reference.byteLength - 1}` }), { abortSignal: AbortSignal.timeout(10_000) });
+      const response = await client.send(new GetObjectCommand({ Bucket: config.bucket, Key: reference.storageKey, IfMatch: reference.etag, Range: `bytes=0-${reference.byteLength - 1}` }), { abortSignal: AbortSignal.timeout(CLIP_SELECTION_STORAGE_REQUEST_MS) });
       if (!response.Body) throw failure("selection_storage_changed");
       const stream = response.Body.transformToWebStream();
       if (response.ETag !== reference.etag || response.ContentLength !== reference.byteLength || response.ContentType !== "application/json" || response.Metadata?.["selection-sha256"] !== reference.sha256) {
@@ -69,13 +69,13 @@ export function createClipSelectionStorage(config: ExecutionStorageConfig, optio
         let existing = false, putEtag: string | undefined;
         try {
           const written = await client.send(new PutObjectCommand({ Bucket: config.bucket, Key: storageKey, Body: bytes, ContentLength: bytes.byteLength, ContentType: "application/json",
-            IfNoneMatch: "*", Metadata: { "selection-sha256": sha256 } }), { abortSignal: AbortSignal.timeout(10_000) });
+            IfNoneMatch: "*", Metadata: { "selection-sha256": sha256 } }), { abortSignal: AbortSignal.timeout(CLIP_SELECTION_STORAGE_REQUEST_MS) });
           putEtag = written.ETag;
         } catch (error) {
           if (status(error) !== 412 && (error as { name?: string } | null)?.name !== "PreconditionFailed") throw error;
           existing = true;
         }
-        const head = await client.send(new HeadObjectCommand({ Bucket: config.bucket, Key: storageKey }), { abortSignal: AbortSignal.timeout(10_000) });
+        const head = await client.send(new HeadObjectCommand({ Bucket: config.bucket, Key: storageKey }), { abortSignal: AbortSignal.timeout(CLIP_SELECTION_STORAGE_REQUEST_MS) });
         if (!quotedEtag(head.ETag) || head.ContentLength !== bytes.byteLength || head.ContentType !== "application/json" || head.Metadata?.["selection-sha256"] !== sha256 || (!existing && head.ETag !== putEtag)) throw failure("selection_storage_changed");
         if (existing) await read({ storageKey, etag: head.ETag, byteLength: bytes.byteLength, sha256 });
         return { etag: head.ETag, byteLength: bytes.byteLength, sha256 };

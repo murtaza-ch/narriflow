@@ -8,6 +8,7 @@ import { admitMediaCleanupObligations } from "./media-cleanup";
 import { lockPlannedExecutionObject } from "./execution-object-cleanup";
 import { databaseNow } from "./execution-clock";
 import { CLIP_SELECTION_MAX_PROPOSER_ROWS } from "@narriflow/validators";
+import { DATABASE_CLIENT_WAIT_MS } from "@narriflow/db/client";
 
 type Tx = Prisma.TransactionClient;
 const CAPACITY_LOCK = "provider_capacity:openai:clip_selection";
@@ -37,21 +38,24 @@ export type ClipSelectionRole = "proposer" | "editor";
 /** A dead editor holds its capacity slot until its lease ends, so the lease is short: editor calls took
  * 33 s at p50 and 105 s at p99 (2026-12-13), well inside the 150 s call. */
 const EDITOR_LEASE_MS = 240_000, EDITOR_ATTEMPTS = 2;
-const PROPOSER_LEASE_MS = 180_000, PROPOSER_ATTEMPTS = 3;
+const PROPOSER_LEASE_MS = 200_000, PROPOSER_ATTEMPTS = 3;
 /** A row's queue-plus-execution bound from its creation (2026-12-14 overload). One proposer holds a slot
  * ~110 s (a ~95 s call plus admit, start and settle); 65 of them drain in ~10 min at 12 slots, so 60 min
  * covers ~6× that backlog queued ahead of a row. Editors are created after their run's proposers end;
  * ≤ 65 of them at ~95 s drain in ~9 min, so 30 min covers ~3.5× that. Leases and paid attempts still bind. */
 export const CLIP_SELECTION_PROPOSER_OPERATION_MS = 3_600_000;
 export const CLIP_SELECTION_EDITOR_OPERATION_MS = 1_800_000;
+/** One storage request's timeout; the result write makes at most three (PUT, HEAD, and a GET after a lost PUT reply). */
+export const CLIP_SELECTION_STORAGE_REQUEST_MS = 10_000;
+/** The longest settlement after a provider call: a reopened database client may wait for a Database Slot, then the
+ * result write's storage requests, then two short transactions. */
+const CLIP_SELECTION_SETTLEMENT_MS = DATABASE_CLIENT_WAIT_MS.request + 3 * CLIP_SELECTION_STORAGE_REQUEST_MS + 6_000;
 /** Time and paid-attempt limits by role. `settlementReserveMs` is the time kept after the provider
  * call to store the result; it is a target, and the lease fences hold when it is missed.
  * `minRemainingAtStartMs` is the smallest useful call plus that reserve plus 10 s for the start reply.
  * `operationMs` is the row's whole life from creation: queue time plus every attempt. */
 export const CLIP_SELECTION_ROLE_BUDGET = {
-  /** The settlement reopens a database client, which may wait up to `DATABASE_CLIENT_WAIT_MS.request`
-   * for a Database Slot before it writes; the reserve keeps that wait inside the lease. */
-  proposer: { leaseMs: PROPOSER_LEASE_MS, providerMs: 150_000, settlementReserveMs: 10_000, minRemainingAtStartMs: 1, minProviderMs: 1, maxAttempts: PROPOSER_ATTEMPTS,
+  proposer: { leaseMs: PROPOSER_LEASE_MS, providerMs: 150_000, settlementReserveMs: CLIP_SELECTION_SETTLEMENT_MS, minRemainingAtStartMs: CLIP_SELECTION_SETTLEMENT_MS + 10_001, minProviderMs: 1, maxAttempts: PROPOSER_ATTEMPTS,
     /** Queue plus execution; see CLIP_SELECTION_PROPOSER_OPERATION_MS. */
     operationMs: CLIP_SELECTION_PROPOSER_OPERATION_MS },
   editor: { leaseMs: EDITOR_LEASE_MS, providerMs: 150_000, settlementReserveMs: 60_000, minRemainingAtStartMs: 130_000, minProviderMs: 60_000, maxAttempts: EDITOR_ATTEMPTS,

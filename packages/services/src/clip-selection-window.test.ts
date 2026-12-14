@@ -3,7 +3,7 @@ import * as executionClock from "./execution-clock";
 import * as executionDispatch from "./execution-dispatch";
 import * as executionObjectCleanup from "./execution-object-cleanup";
 import { DATABASE_CLIENT_WAIT_MS } from "@narriflow/db/client";
-import { CLIP_SELECTION_ROLE_BUDGET, clipSelectionMembership, clipSelectionPhase, clipSelectionWindowResultKey, createClipSelectionLifecycle, editorProposerIndex, isEditorSlot, lockClipSelectionParent,
+import { CLIP_SELECTION_ROLE_BUDGET, CLIP_SELECTION_STORAGE_REQUEST_MS, clipSelectionMembership, clipSelectionPhase, clipSelectionWindowResultKey, createClipSelectionLifecycle, editorProposerIndex, isEditorSlot, lockClipSelectionParent,
   lockClipSelectionWindow, passOf, planWindowOf, providerBudget, retriesAfter, selectionParentDueAt, startBudget } from "./clip-selection-window";
 
 const row = (windowIndex: number, windowCount: number, status = "completed") => ({ windowIndex, windowCount, status, selectionHash: "a".repeat(64),
@@ -134,10 +134,12 @@ describe("the editor budget", () => {
     expect(editor.minRemainingAtStartMs).toBe(editor.minProviderMs + editor.settlementReserveMs + 10_000);
   });
 
-  test("each role's settlement reserve covers a Database Slot wait plus the settling writes", () => {
+  test("each role's settlement reserve covers a Database Slot wait and every storage request of the result write", () => {
     for (const role of [CLIP_SELECTION_ROLE_BUDGET.proposer, editor]) {
-      expect(role.settlementReserveMs).toBeGreaterThanOrEqual(DATABASE_CLIENT_WAIT_MS.request + 5_000);
+      expect(role.settlementReserveMs).toBeGreaterThanOrEqual(DATABASE_CLIENT_WAIT_MS.request + 3 * CLIP_SELECTION_STORAGE_REQUEST_MS + 5_000);
       expect(role.leaseMs).toBeGreaterThanOrEqual(role.providerMs + role.settlementReserveMs + 10_000);
+      // A start that cannot leave the smallest call its reserve is refused before it counts an attempt.
+      expect(role.minRemainingAtStartMs).toBe(role.minProviderMs + role.settlementReserveMs + 10_000);
     }
   });
 
@@ -190,14 +192,13 @@ describe("providerBudget", () => {
     expect(budget(119_999, { deadlineMs: 119_999 })).toEqual({ kind: "too_late", limit: "deadline" });
   });
 
-  test("gives the proposer a 10 s settlement reserve and a 150 s cap inside its 180 s lease", () => {
-    expect(CLIP_SELECTION_ROLE_BUDGET.proposer).toMatchObject({ leaseMs: 180_000, providerMs: 150_000, settlementReserveMs: 10_000 });
-    expect(budget(180_000, { role: "proposer" })).toEqual({ kind: "send", abortMs: 150_000 });
-    expect(budget(120_000, { role: "proposer" })).toEqual({ kind: "send", abortMs: 110_000 });
-    expect(budget(60_000, { role: "proposer", elapsedMs: 20_000 })).toEqual({ kind: "send", abortMs: 30_000 });
-    expect(budget(10_001, { role: "proposer" })).toEqual({ kind: "send", abortMs: 1 });
-    expect(budget(10_000, { role: "proposer" })).toEqual({ kind: "too_late", limit: "lease" });
-    expect(budget(30_000, { role: "proposer", elapsedMs: 20_000 })).toEqual({ kind: "too_late", limit: "lease" });
+  test("gives the proposer a 40 s settlement reserve and a 150 s cap inside its 200 s lease", () => {
+    expect(CLIP_SELECTION_ROLE_BUDGET.proposer).toMatchObject({ leaseMs: 200_000, providerMs: 150_000, settlementReserveMs: 40_000, minRemainingAtStartMs: 50_001 });
+    expect(budget(200_000, { role: "proposer" })).toEqual({ kind: "send", abortMs: 150_000 });
+    expect(budget(120_000, { role: "proposer" })).toEqual({ kind: "send", abortMs: 80_000 });
+    expect(budget(100_000, { role: "proposer", elapsedMs: 20_000 })).toEqual({ kind: "send", abortMs: 40_000 });
+    expect(budget(40_001, { role: "proposer" })).toEqual({ kind: "send", abortMs: 1 });
+    expect(budget(40_000, { role: "proposer" })).toEqual({ kind: "too_late", limit: "lease" });
   });
 });
 

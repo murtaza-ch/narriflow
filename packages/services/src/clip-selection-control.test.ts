@@ -100,7 +100,7 @@ test("a window sends its frozen output ceiling and caps a Retry-After at its dea
     preparation: { readWindow: async () => metadata },
     lifecycle: {
       admit: async () => ({ kind: "acquired", attempt: {}, input, dispatchIds: [] }),
-      start: async (_attempt: unknown, options: unknown) => { startOptions = options; return { kind: "started", now: T0, leaseExpiresAt: at(20_000), operationDeadlineAt: at(300_000) }; },
+      start: async (_attempt: unknown, options: unknown) => { startOptions = options; return { kind: "started", now: T0, leaseExpiresAt: at(100_000), operationDeadlineAt: at(300_000) }; },
       retry: async (_attempt: unknown, value: unknown) => { failure = value; return { kind: "retried", dispatchIds: [] }; },
     },
     storage: { read: async () => encoded.bytes },
@@ -111,12 +111,12 @@ test("a window sends its frozen output ceiling and caps a Retry-After at its dea
   await createClipSelectionControl(ports).runWindow(reference);
   expect(body).toMatchObject({ model: "gpt-6-luna", text: { format: { name: "clip_detection" } }, max_output_tokens: 32_000 });
   expect(failure).toEqual({ code: "openai_request_failed", dueAt: at(60_000) });
-  expect(startOptions).toEqual({ minRemainingMs: 1 });
+  expect(startOptions).toEqual({ minRemainingMs: 50_001 });
 });
 
-test("a proposer's call ends 150 s after it starts, or 10 s before its lease when the start reply is slow", async () => {
+test("a proposer's call ends 150 s after it starts, or 40 s before its lease when the start reply is slow", async () => {
   const { encoded, input, reference, metadata } = await proposerFixture();
-  for (const [leaseMs, delayMs, abortMs] of [[180_000, 0, 150_000], [60_000, 20_000, 30_000]] as const) {
+  for (const [leaseMs, delayMs, abortMs] of [[200_000, 0, 150_000], [100_000, 20_000, 40_000]] as const) {
     let clock = T0.getTime();
     const timeouts = spyOn(AbortSignal, "timeout");
     restores.push(timeouts);
