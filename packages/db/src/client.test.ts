@@ -195,17 +195,21 @@ async function quietly<T>(run: (lines: () => unknown[][]) => Promise<T>): Promis
   try { return await run(() => warn.mock.calls); } finally { warn.mockRestore(); error.mockRestore(); }
 }
 
-/** A fake clock whose sleeps resolve only when time advances. `kill` drops the pending sleeps, as an
- * ended invocation's timers never fire. */
+/** A fake clock whose sleeps resolve only when time advances, in the order they were made. Sleeps made
+ * inside `as(name, …)` belong to that waiter: `kill` drops them, as an ended invocation's timers never
+ * fire, and `stall` delays its pending poll, as a busy invocation resumes late. */
 function fakeTime() {
   let now = 0;
-  const pending = new Set<{ at: number; resolve: () => void }>();
+  const owner = new AsyncLocalStorage<string>();
+  const pending = new Set<{ at: number; who: string | undefined; resolve: () => void }>();
   const flush = () => new Promise((resolve) => setImmediate(resolve));
   return {
     clock: () => now,
-    sleep: (ms: number) => new Promise<void>((resolve) => { pending.add({ at: now + ms, resolve }); }),
-    kill() { pending.clear(); },
-    /** Advances in 25 ms steps, letting woken waiters run between steps. */
+    sleep: (ms: number) => new Promise<void>((resolve) => { pending.add({ at: now + ms, who: owner.getStore(), resolve }); }),
+    as: <T>(who: string, run: () => T) => owner.run(who, run),
+    kill(who?: string) { for (const sleeper of [...pending]) if (who === undefined || sleeper.who === who) pending.delete(sleeper); },
+    stall(who: string, until: number) { for (const sleeper of pending) if (sleeper.who === who) sleeper.at = until; },
+    /** Advances in steps of at most 25 ms, letting woken waiters run between steps. */
     async advance(ms: number) {
       const end = now + ms;
       await flush();
@@ -353,6 +357,81 @@ test("ended waiters do not pile up while every slot stays held", async () => {
     expect(slots.queued).toBe(0);
     slots.release(held);
   });
+});
+
+test("a waiter never takes a slot after its deadline, even one that frees at its last poll", async () => {
+  await quietly(async () => {
+    const time = fakeTime();
+    const slots = fakeSlots(time);
+    const held = await slots.acquire("background");
+    const request = outcome(slots.acquire("request"));
+    await time.advance(3_990);
+    slots.release(held);
+    await time.advance(10);
+    expect(await request).toMatchObject({ name: "DatabaseBusyError", waitedMs: 4_000 });
+    expect(slots.live).toBe(0);
+  });
+});
+
+test("an expired head whose invocation ended does not keep a live waiter behind it from a free slot", async () => {
+  await quietly(async () => {
+    const time = fakeTime();
+    const slots = fakeSlots(time);
+    const held = await slots.acquire("background");
+    void outcome(time.as("ended", () => slots.acquire("request")));
+    await time.advance(25);
+    const live = outcome(time.as("live", () => slots.acquire("request")));
+    await time.advance(3_950);
+    time.kill("ended");
+    slots.release(held);
+    await time.advance(25);
+    expect(await live).toBe("granted");
+  });
+});
+
+test("a live waiter pruned while slow to resume rejoins at its original place", async () => {
+  await quietly(async () => {
+    const time = fakeTime();
+    const slots = fakeSlots(time);
+    const held = await slots.acquire("background");
+    const order: string[] = [];
+    const first = time.as("first", () => slots.acquire("request")).then((permit) => { order.push("first"); return permit; });
+    const second = time.as("second", () => slots.acquire("request")).then((permit) => { order.push("second"); return permit; });
+    time.stall("first", 600);
+    await time.advance(500);
+    expect(slots.queued).toBe(1);
+    await time.advance(100);
+    expect(slots.queued).toBe(2);
+    slots.release(held);
+    await time.advance(25);
+    expect(order).toEqual(["first"]);
+    slots.release(await first);
+    await time.advance(25);
+    slots.release(await second);
+    expect(order).toEqual(["first", "second"]);
+  });
+});
+
+test("with several slots free, only the head takes one, so a step or cron cannot pass a request that has not polled yet", async () => {
+  const time = fakeTime();
+  const slots = fakeSlots(time, 3);
+  const holders = [await slots.acquire("background"), await slots.acquire("background"), await slots.acquire("background")];
+  let stepGranted = false;
+  void slots.acquire("background").then((permit) => { stepGranted = true; slots.release(permit); });
+  await time.advance(10);
+  const request = slots.acquire("request");
+  slots.release(holders[0]!);
+  slots.release(holders[1]!);
+  await time.advance(15);
+  expect(stepGranted).toBe(false);
+  const cron = slots.take();
+  await time.advance(10);
+  const permit = await request;
+  expect(slots.live).toBe(3);
+  expect(stepGranted).toBe(false);
+  for (const each of [permit, cron, holders[2]!]) slots.release(each);
+  await time.advance(25);
+  expect(stepGranted).toBe(true);
 });
 
 test("a permit held 150 s is reclaimed only when another scope would wait, and its late release changes nothing", async () => {

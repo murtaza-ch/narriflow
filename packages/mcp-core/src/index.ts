@@ -1,4 +1,5 @@
 import type { McpRequestScope } from "./mcp-server";
+import { databaseBusy } from "@narriflow/db/client";
 export type { McpRequestScope } from "./mcp-server";
 import { readServiceEnvironment } from "@narriflow/services/runtime-environment";
 import { acceptedContent, inputRequired, inputResponse, type InputRequiredResult, type ToolAnnotations, type ClientCapabilities } from "@modelcontextprotocol/server";
@@ -89,8 +90,9 @@ export function buildNarriflowMcpServer(principal: NarriflowMcpPrincipal, option
       recordMcpDiagnostic({ event: "tool", outcome: "success", tool, durationMs: Date.now() - started, transport: options.authenticatePrincipal ? "stdio" : "http", operationId: (result._meta?.["narriflow/operation"] as {domainId?:string}|undefined)?.domainId });
       return { content: [{ type: "text" as const, text: JSON.stringify(data) }], structuredContent: { data }, ttlMs: 0, cacheScope: "private" as const, _meta: result._meta };
     } catch (error) {
-      // Expected refusals are the tool's answer; anything else is a defect the client is told nothing about.
-      if (!isExpectedDomainFailure(error)) logFailure("mcp_tool_failed", error, { tool });
+      // Expected refusals and a busy database (already logged as `db_slot_timeout`) are the tool's answer;
+      // anything else is a defect the client is told nothing about.
+      if (!isExpectedDomainFailure(error) && !databaseBusy(error)) logFailure("mcp_tool_failed", error, { tool });
       const result = mcpToolFailure(error);
       recordMcpDiagnostic({ event: "tool", outcome: "failure", tool, durationMs: Date.now() - started, transport: options.authenticatePrincipal ? "stdio" : "http" });
       return { ...result, ttlMs: 0, cacheScope: "private" as const };

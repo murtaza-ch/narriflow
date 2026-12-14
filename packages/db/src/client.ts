@@ -61,8 +61,9 @@ export const DATABASE_SLOT_RECLAIM_MS = 150_000;
 /** How often a waiter checks for a free slot. Each waiter takes its own permit from its own invocation,
  * so a slot is never handed to an invocation that has ended. */
 export const DATABASE_SLOT_POLL_MS = 25;
-/** A waiter not seen for this long belongs to an ended invocation (its timers died with it). */
-export const DATABASE_SLOT_STALE_WAITER_MS = 1_000;
+/** A waiter not seen for this long belongs to an ended invocation (its timers died with it). A live
+ * waiter pruned while slow to resume rejoins at its original place, so this can stay short. */
+export const DATABASE_SLOT_STALE_WAITER_MS = 250;
 
 /** Who is asking: a fetch is served before a Workflow step. Cron never waits. */
 export type DatabaseSlotPriority = "request" | "background" | "cron";
@@ -126,6 +127,8 @@ export interface DatabaseSlotPermit {
 
 interface Waiter {
   readonly priority: WaitingPriority;
+  /** Arrival order; Workers clocks stand still within a turn, so timestamps tie. */
+  readonly sequence: number;
   readonly enqueuedAt: number;
   seenAt: number;
 }
@@ -141,9 +144,10 @@ interface DatabaseClientSlotsOptions {
 }
 
 /** The isolate's Database Slots: at most `capacity` connected clients, apart from logged overdrafts.
- * Waiters queue request class first, then FIFO, and each takes its own permit when its turn and a free
- * slot meet. Nothing is granted across invocations: a waiter whose invocation ended stops checking in
- * and is pruned, and a waiter whose wait ran out refuses itself. */
+ * Waiters queue request class first, then by arrival, and only the head takes a free slot, so neither
+ * a later waiter nor a bypass (nested, reopen, cron) can pass one that has not yet polled. Nothing is
+ * granted across invocations: a waiter whose invocation ended stops checking in and is pruned, and a
+ * waiter whose wait ran out refuses itself, never taking a slot after its deadline. */
 export class DatabaseClientSlots {
   readonly capacity: number;
   private readonly held = new Set<DatabaseSlotPermit>();
@@ -154,6 +158,7 @@ export class DatabaseClientSlots {
   private readonly staleWaiterMs: number;
   private readonly clock: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
+  private arrivals = 0;
 
   constructor(options: DatabaseClientSlotsOptions = {}) {
     this.capacity = options.capacity ?? DATABASE_CLIENTS_PER_ISOLATE;
@@ -175,23 +180,25 @@ export class DatabaseClientSlots {
   /** Waits for a slot, or rejects with `DatabaseBusyError` once this priority's wait runs out. */
   async acquire(priority: WaitingPriority): Promise<DatabaseSlotPermit> {
     const queue = this.queues[priority];
-    const waiter: Waiter = { priority, enqueuedAt: this.clock(), seenAt: this.clock() };
+    const waiter: Waiter = { priority, sequence: this.arrivals++, enqueuedAt: this.clock(), seenAt: this.clock() };
     queue.push(waiter);
     try {
       for (;;) {
         const now = this.clock();
         waiter.seenAt = now;
-        // Pruned as stale while this invocation was slow to resume: rejoin, keeping the original deadline.
-        if (!queue.includes(waiter)) queue.push(waiter);
-        this.prune(now);
-        if (this.held.size >= this.capacity) this.reclaim(now);
-        const turn = [...this.queues.request, ...this.queues.background].indexOf(waiter);
-        if (turn < this.capacity - this.held.size) return this.take();
         const waitedMs = now - waiter.enqueuedAt;
         if (waitedMs >= this.waitMs[priority]) {
-          log("warn", "db_slot_timeout", { priority, waitedMs: Math.round(waitedMs), queued: this.queued - 1, live: this.held.size });
+          log("warn", "db_slot_timeout", { priority, waitedMs: Math.round(waitedMs), queued: this.queued - (queue.includes(waiter) ? 1 : 0), live: this.held.size });
           throw new DatabaseBusyError(priority, Math.round(waitedMs));
         }
+        // Pruned as stale while this invocation was slow to resume: rejoin at the original place.
+        if (!queue.includes(waiter)) {
+          const after = queue.findIndex((other) => other.sequence > waiter.sequence);
+          queue.splice(after < 0 ? queue.length : after, 0, waiter);
+        }
+        this.prune(now);
+        if (this.held.size >= this.capacity) this.reclaim(now);
+        if (this.held.size < this.capacity && (this.queues.request[0] ?? this.queues.background[0]) === waiter) return this.take();
         await this.sleep(Math.min(this.pollMs, this.waitMs[priority] - waitedMs));
       }
     } finally {
@@ -212,11 +219,13 @@ export class DatabaseClientSlots {
     this.held.delete(permit);
   }
 
-  /** Drops waiters of ended invocations, so they neither block the queue nor pile up. */
+  /** Drops waiters of ended invocations and waiters past their deadline, so they neither hold the
+   * head nor pile up. A live one pruned this way rejoins or refuses itself at its next poll. */
   private prune(now: number) {
     for (const queue of [this.queues.request, this.queues.background]) {
       for (let index = queue.length - 1; index >= 0; index--) {
-        if (now - queue[index]!.seenAt > this.staleWaiterMs) queue.splice(index, 1);
+        const waiter = queue[index]!;
+        if (now - waiter.seenAt > this.staleWaiterMs || now - waiter.enqueuedAt >= this.waitMs[waiter.priority]) queue.splice(index, 1);
       }
     }
   }

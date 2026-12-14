@@ -12,6 +12,7 @@ import { workspaceService, type WorkspaceActorContext } from "@narriflow/service
 
 import { INTEGRATION_COMMANDS } from "@narriflow/services/integration-admission";
 import { SCRIBE_LANGUAGE_CODES } from "@narriflow/validators";
+import { DatabaseBusyError } from "@narriflow/db/client";
 import { buildNarriflowMcpServer, MCP_TOOL_COMMANDS, type NarriflowMcpPrincipal, type NarriflowMcpToolName } from "./index";
 
 const clients: Client[] = [];
@@ -468,6 +469,18 @@ describe("MCP registered tool admission and failures", () => {
       expect(result.structuredContent).toEqual({ data: { error: "narriflow_tool_failed", message: "Narriflow tool failed without exposing internal details" } });
       expect(JSON.stringify(result)).not.toContain("password=private");
     } finally { actorSpy.mockRestore(); usageSpy.mockRestore(); }
+  }));
+
+  test("a busy database is a retryable answer, not a logged tool fault", bindServiceTestEnvironment(async () => {
+    const actorSpy = spyOn(workspaceService, "requireActor").mockResolvedValue(currentActor);
+    const usageSpy = spyOn(projectService, "getUsageSummary").mockRejectedValue(new Error("query", { cause: new DatabaseBusyError("request", 4_000) }));
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const client = await connect(identityPrincipal);
+      const result = await client.callTool({ name: "narriflow_get_workspace_usage", arguments: { workspaceId: WORKSPACE_ID } });
+      expect(result.structuredContent).toMatchObject({ data: { error: "database_busy", kind: "unavailable", retryGuidance: "retry_later", retryAfterSeconds: 2 } });
+      expect(warn.mock.calls.some(([line]) => String(line).includes("mcp_tool_failed"))).toBe(false);
+    } finally { actorSpy.mockRestore(); usageSpy.mockRestore(); warn.mockRestore(); }
   }));
 });
 
