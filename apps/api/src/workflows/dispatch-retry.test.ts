@@ -26,7 +26,6 @@ test("a busy database stays a plain retryable step failure, not a sleep, and is 
   await expect(runWorkflowCommand(async () => { throw busy; })).rejects.toBe(busy);
   expect(busy.name).not.toBe("NonRetryableError");
   expect(workflowCommandFault(busy)).toBe(false);
-  expect(workflowCommandFault({ code: "P2010", meta: { driverAdapterError: { cause: { originalCode: "55P03" } } } })).toBe(false);
   expect(workflowCommandFault(new ExecutionDispatchPendingError(new Date()))).toBe(false);
   expect(workflowCommandFault(Error("database_unavailable"))).toBe(true);
 });

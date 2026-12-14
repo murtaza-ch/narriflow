@@ -96,7 +96,7 @@ export function failureResponse(
   return new Response(JSON.stringify(body), { status, headers });
 }
 
-/** The database refused for load (no Database Slot, or a lock wait ran out). Retrying soon can succeed. */
+/** The database refused for load (no Database Slot in time). Retrying soon can succeed. */
 export function databaseBusyResponse(requestId: string, extraHeaders?: Record<string, string>): Response {
   const response = failureResponse({
     code: "database_busy",

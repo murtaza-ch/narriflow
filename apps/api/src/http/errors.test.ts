@@ -319,7 +319,6 @@ describe("API error handling", () => {
 
   test.each([
     ["a slot timeout", () => new DatabaseBusyError("request", 4_000)],
-    ["a lock timeout", () => Object.assign(new Error("lock timeout"), { code: "P2010", meta: { driverAdapterError: { cause: { originalCode: "55P03" } } } })],
     ["a busy cause inside admission", () => new AuthenticatedRequestUnexpectedError("request-1", new DatabaseBusyError("request", 4_000))],
   ])("answers %s as a retryable 503 database_busy without logging a fault", async (_name, failure) => {
     const warn = spyOn(console, "warn").mockImplementation(() => {});

@@ -55,8 +55,12 @@ export const DATABASE_CLIENTS_PER_ISOLATE = 3;
 /** How long a scope waits for a Database Slot before `DatabaseBusyError`. A fetch answers within an
  * executor's 20 s attempt; a Workflow step stays below Prisma's 10 s `maxWait`. */
 export const DATABASE_CLIENT_WAIT_MS = { request: 4_000, background: 8_000 } as const;
-/** A permit held this long was leaked by a cancelled invocation; it is reclaimed on contention. */
+/** A permit held this long was leaked by an invocation cancelled mid-scope; it is reclaimed on contention.
+ * Accepted trade-off: a live scope held longer is no longer counted (`db_slot_reclaimed` shows it). */
 export const DATABASE_SLOT_RECLAIM_MS = 150_000;
+/** A granted permit its waiter has not taken up within this time was handed to an invocation that has
+ * ended: Workers drops a continuation whose context is gone, so nothing would ever release it. */
+export const DATABASE_SLOT_HANDOFF_MS = 2_000;
 
 /** Who is asking: a fetch is served before a Workflow step. Cron never waits. */
 export type DatabaseSlotPriority = "request" | "background" | "cron";
@@ -101,17 +105,14 @@ export class DatabaseBusyError extends Error {
   }
 }
 
-/** PostgreSQL's lock_not_available, raised when `lock_timeout` ends a lock wait. */
-const LOCK_NOT_AVAILABLE = "55P03";
-
-/** The database refused for load, not for the request: no Database Slot, or a lock wait ran out.
+/** No Database Slot freed up in time: load, not a fault of the request.
  * Walks the cause chain and Prisma's adapter error, as `transactionConflict` does. */
 export function databaseBusy(error: unknown): boolean {
   let current = error;
   for (let depth = 0; depth < 5 && current && typeof current === "object"; depth++) {
     if (current instanceof DatabaseBusyError) return true;
-    const detail = current as { name?: unknown; code?: unknown; originalCode?: unknown; cause?: unknown; meta?: { driverAdapterError?: unknown } };
-    if (detail.name === "DatabaseBusyError" || detail.code === LOCK_NOT_AVAILABLE || detail.originalCode === LOCK_NOT_AVAILABLE) return true;
+    const detail = current as { name?: unknown; cause?: unknown; meta?: { driverAdapterError?: unknown } };
+    if (detail.name === "DatabaseBusyError") return true;
     current = detail.meta?.driverAdapterError ?? detail.cause;
   }
   return false;
@@ -125,6 +126,7 @@ interface Waiter {
   readonly priority: WaitingPriority;
   readonly enqueuedAt: number;
   readonly grant: (permit: DatabaseSlotPermit) => void;
+  reject?: (error: Error) => void;
   timer?: unknown;
 }
 
@@ -132,18 +134,23 @@ interface DatabaseClientSlotsOptions {
   capacity?: number;
   waitMs?: Readonly<Record<WaitingPriority, number>>;
   reclaimMs?: number;
+  handoffMs?: number;
   clock?: () => number;
   timers?: { set(callback: () => void, ms: number): unknown; clear(handle: unknown): void };
 }
 
 /** The isolate's Database Slots: at most `capacity` connected clients. Waiters are served request
- * class first, then FIFO. A waiter that times out leaves the queue and is never granted later. */
+ * class first, then FIFO. A waiter whose wait has run out is never granted. A grant counts as held
+ * at once, but the waiter must take it up; one never taken up is reclaimed after the handoff time. */
 export class DatabaseClientSlots {
   readonly capacity: number;
   private readonly held = new Set<DatabaseSlotPermit>();
+  /** Granted permits whose waiter has not resumed yet, by grant time. */
+  private readonly unclaimed = new Map<DatabaseSlotPermit, number>();
   private readonly queues: Record<WaitingPriority, Waiter[]> = { request: [], background: [] };
   private readonly waitMs: Readonly<Record<WaitingPriority, number>>;
   private readonly reclaimMs: number;
+  private readonly handoffMs: number;
   private readonly clock: () => number;
   private readonly timers: NonNullable<DatabaseClientSlotsOptions["timers"]>;
 
@@ -151,6 +158,7 @@ export class DatabaseClientSlots {
     this.capacity = options.capacity ?? DATABASE_CLIENTS_PER_ISOLATE;
     this.waitMs = options.waitMs ?? DATABASE_CLIENT_WAIT_MS;
     this.reclaimMs = options.reclaimMs ?? DATABASE_SLOT_RECLAIM_MS;
+    this.handoffMs = options.handoffMs ?? DATABASE_SLOT_HANDOFF_MS;
     this.clock = options.clock ?? (() => performance.now());
     this.timers = options.timers ?? { set: (callback, ms) => setTimeout(callback, ms), clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>) };
   }
@@ -159,10 +167,12 @@ export class DatabaseClientSlots {
   get live(): number { return this.held.size; }
   get queued(): number { return this.queues.request.length + this.queues.background.length; }
   now(): number { return this.clock(); }
+  /** Whether this permit still counts: false once released or reclaimed. */
+  holds(permit: DatabaseSlotPermit): boolean { return this.held.has(permit); }
 
   /** Waits for a slot, or rejects with `DatabaseBusyError` once this priority's wait runs out. */
   acquire(priority: WaitingPriority): Promise<DatabaseSlotPermit> {
-    return new Promise((resolve, reject) => {
+    const granted = new Promise<DatabaseSlotPermit>((resolve, reject) => {
       const waiter: Waiter = { priority, enqueuedAt: this.clock(), grant: resolve };
       this.queues[priority].push(waiter);
       if (this.held.size >= this.capacity) this.reclaim();
@@ -177,7 +187,18 @@ export class DatabaseClientSlots {
         log("warn", "db_slot_timeout", { priority, waitedMs, queued: this.queued, live: this.held.size });
         reject(new DatabaseBusyError(priority, waitedMs));
       }, this.waitMs[priority]);
+      waiter.reject = reject;
     });
+    // This continuation runs in the waiter's own invocation, so it runs only if that invocation is alive.
+    return granted.then((permit) => this.claim(permit));
+  }
+
+  /** The waiter took up its grant. Protected so a test can model an ended invocation that never does. */
+  protected claim(permit: DatabaseSlotPermit): DatabaseSlotPermit {
+    this.unclaimed.delete(permit);
+    // Reclaimed as abandoned while this invocation was slow to resume: count it again.
+    if (!this.held.has(permit)) this.held.add(permit);
+    return permit;
   }
 
   /** Takes a slot without waiting, over the cap if need be. */
@@ -189,6 +210,7 @@ export class DatabaseClientSlots {
 
   /** Returns a permit. Idempotent; a reclaimed permit is already gone. */
   release(permit: DatabaseSlotPermit): void {
+    this.unclaimed.delete(permit);
     if (this.held.delete(permit)) this.pump();
   }
 
@@ -197,17 +219,32 @@ export class DatabaseClientSlots {
       const waiter = this.queues.request.shift() ?? this.queues.background.shift();
       if (!waiter) return;
       if (waiter.timer !== undefined) this.timers.clear(waiter.timer);
-      waiter.grant(this.take());
+      // Its timer belongs to its invocation and may never fire if that invocation ended.
+      const waitedMs = this.clock() - waiter.enqueuedAt;
+      if (waitedMs >= this.waitMs[waiter.priority]) {
+        log("warn", "db_slot_timeout", { priority: waiter.priority, waitedMs: Math.round(waitedMs), queued: this.queued, live: this.held.size });
+        waiter.reject?.(new DatabaseBusyError(waiter.priority, Math.round(waitedMs)));
+        continue;
+      }
+      const permit = this.take();
+      this.unclaimed.set(permit, this.clock());
+      waiter.grant(permit);
     }
   }
 
   private reclaim() {
     const now = this.clock();
+    for (const [permit, grantedAt] of this.unclaimed) {
+      if (now - grantedAt < this.handoffMs) continue;
+      this.unclaimed.delete(permit);
+      this.held.delete(permit);
+      log("warn", "db_slot_reclaimed", { reason: "handoff", heldMs: Math.round(now - grantedAt), live: this.held.size });
+    }
     for (const permit of this.held) {
       const heldMs = now - permit.acquiredAt;
       if (heldMs < this.reclaimMs) continue;
       this.held.delete(permit);
-      log("warn", "db_slot_reclaimed", { heldMs: Math.round(heldMs), live: this.held.size });
+      log("warn", "db_slot_reclaimed", { reason: "age", heldMs: Math.round(heldMs), live: this.held.size });
     }
   }
 }
@@ -252,7 +289,8 @@ async function disposeResource(resource: ScopeResource | undefined): Promise<boo
     // instance; the Worker bundle audit checks that only one is emitted.
     clearLogs();
   }
-  // Only after `$disconnect` settled, so the compiler is freed before its slot is reused.
+  // Only after `$disconnect` settled. A rejected disconnect can leave the compiler unfreed (Prisma frees it
+  // only after the executor disconnects); the slot still returns, so the cap counts scopes, not freed memory.
   return resource.releaseSlot?.() ?? false;
 }
 
@@ -318,7 +356,7 @@ export class DatabaseScope {
     return {
       client,
       dispose: () => client.$disconnect(),
-      holdsSlot: () => permit !== undefined,
+      holdsSlot: () => permit !== undefined && slots.holds(permit),
       releaseSlot: () => {
         if (!permit) return false;
         const held = permit;

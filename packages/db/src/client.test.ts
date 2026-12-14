@@ -6,6 +6,7 @@ import {
   DatabaseBusyError,
   databaseBusy,
   DatabaseClientSlots,
+  type DatabaseSlotPermit,
   type DatabaseSlotPriority,
   databaseIsolateId,
   getPrismaClient,
@@ -205,6 +206,8 @@ function fakeTime() {
       set: (callback: () => void, ms: number) => { pending.set(++id, { at: now + ms, callback }); return id; },
       clear: (handle: unknown) => { pending.delete(handle as number); },
     },
+    /** Moves the clock without firing timers: an ended invocation's timers never fire. */
+    tick(ms: number) { now += ms; },
     advance(ms: number) {
       now += ms;
       for (const [key, timer] of [...pending]) if (timer.at <= now) { pending.delete(key); timer.callback(); }
@@ -322,10 +325,105 @@ test("a permit held 150 s is reclaimed only when another scope would wait, and i
     const next = await slots.acquire("request");
     expect(logged(calls(), "db_slot_reclaimed")).toMatchObject([{ heldMs: 157_999, live: 0 }]);
     expect(slots.live).toBe(1);
+    expect(slots.holds(leaked)).toBe(false);
     slots.release(leaked);
     expect(slots.live).toBe(1);
     slots.release(next);
     expect(slots.live).toBe(0);
+  });
+});
+
+/** Models a waiter whose invocation ended: Workers drops its continuation, so it never takes up a grant. */
+class AbandonedSlots extends DatabaseClientSlots {
+  abandon = false;
+  protected override claim(permit: DatabaseSlotPermit): DatabaseSlotPermit {
+    return this.abandon ? permit : super.claim(permit);
+  }
+}
+
+test("a grant its waiter never takes up is reclaimed after the handoff time, not after 150 s", async () => {
+  await quietly(async (calls) => {
+    const time = fakeTime();
+    const slots = new AbandonedSlots({ capacity: 1, clock: time.clock, timers: time.timers });
+    const held = await slots.acquire("background");
+    slots.abandon = true;
+    void slots.acquire("request");
+    slots.release(held);
+    await settled();
+    expect(slots.live).toBe(1);
+    slots.abandon = false;
+    time.tick(1_999);
+    const early = slots.acquire("background").then(() => "granted", (error: unknown) => error);
+    time.advance(8_000);
+    expect(await early).toBeInstanceOf(DatabaseBusyError);
+    expect(logged(calls(), "db_slot_reclaimed")).toEqual([]);
+    const next = await slots.acquire("background");
+    expect(logged(calls(), "db_slot_reclaimed")).toMatchObject([{ reason: "handoff", live: 0 }]);
+    expect(slots.live).toBe(1);
+    slots.release(next);
+    expect(slots.live).toBe(0);
+  });
+});
+
+test("a grant that a live waiter takes up late is counted again", async () => {
+  await quietly(async () => {
+    const time = fakeTime();
+    const slots = new AbandonedSlots({ capacity: 1, clock: time.clock, timers: time.timers });
+    const held = await slots.acquire("background");
+    slots.abandon = true;
+    const slow = slots.acquire("request");
+    slots.release(held);
+    const permit = await slow;
+    time.tick(2_000);
+    const other = slots.acquire("background");
+    const reclaimed = await other;
+    expect(slots.holds(permit)).toBe(false);
+    slots.abandon = false;
+    (slots as unknown as { claim(permit: DatabaseSlotPermit): void }).claim(permit);
+    expect(slots.holds(permit)).toBe(true);
+    expect(slots.live).toBe(2);
+    slots.release(permit);
+    slots.release(reclaimed);
+    expect(slots.live).toBe(0);
+  });
+});
+
+test("a waiter whose wait ran out is refused at grant time even if its timer never fired", async () => {
+  await quietly(async (calls) => {
+    const time = fakeTime();
+    const slots = new DatabaseClientSlots({ capacity: 1, clock: time.clock, timers: time.timers });
+    const held = await slots.acquire("background");
+    const stale = slots.acquire("request").then(() => "granted", (error: unknown) => error);
+    time.tick(4_000);
+    slots.release(held);
+    expect(await stale).toMatchObject({ name: "DatabaseBusyError", priority: "request", waitedMs: 4_000 });
+    expect(slots.live).toBe(0);
+    expect(logged(calls(), "db_slot_timeout")).toMatchObject([{ priority: "request", waitedMs: 4_000 }]);
+  });
+});
+
+test("a connect failure after the grant keeps the one permit until scope end, and a disconnect and reconnect takes no second", async () => {
+  await quietly(async (calls) => {
+    const slots = new DatabaseClientSlots({ capacity: 1, waitMs: { request: 1_000, background: 1_000 } });
+    const base = emptyPgAdapter();
+    let connects = 0;
+    const flaky = { provider: base.provider, adapterName: base.adapterName, connect: async () => {
+      connects += 1;
+      if (connects === 1) throw new Error("connect refused");
+      return base.connect();
+    } };
+    await withDatabaseScope(gated(slots, "background", flaky), async () => {
+      const first = await query().then(() => "ok", (error: unknown) => error);
+      expect(slots.live).toBe(1);
+      if (first !== "ok") await query();
+      await getPrismaClient()!.$disconnect();
+      await query();
+      expect(slots.live).toBe(1);
+    });
+    expect(connects).toBeGreaterThanOrEqual(3);
+    expect(slots.live).toBe(0);
+    expect(logged(calls(), "db_client_open").length).toBe(1);
+    expect(logged(calls(), "db_client_close").length).toBe(1);
   });
 });
 
@@ -466,11 +564,11 @@ test("injected client resources take no slot and log nothing", async () => {
   });
 });
 
-test("databaseBusy recognizes a slot timeout and a lock timeout however Prisma wraps them", () => {
+test("databaseBusy recognizes a slot timeout however it is wrapped, and nothing else", () => {
   expect(databaseBusy(new DatabaseBusyError("request", 4_000))).toBe(true);
   expect(databaseBusy(new Error("wrapped", { cause: new DatabaseBusyError("background", 8_000) }))).toBe(true);
-  expect(databaseBusy({ code: "55P03" })).toBe(true);
-  expect(databaseBusy({ code: "P2010", meta: { driverAdapterError: { cause: { originalCode: "55P03", kind: "postgres" } } } })).toBe(true);
+  expect(databaseBusy({ code: "P2010", meta: { driverAdapterError: { cause: new DatabaseBusyError("request", 4_000) } } })).toBe(true);
+  expect(databaseBusy({ code: "55P03" })).toBe(false);
   expect(databaseBusy({ code: "P2010", meta: { driverAdapterError: { cause: { originalCode: "40001" } } } })).toBe(false);
   expect(databaseBusy(new Error("database_unavailable"))).toBe(false);
   expect(databaseBusy(null)).toBe(false);

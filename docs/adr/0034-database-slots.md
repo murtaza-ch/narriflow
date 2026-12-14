@@ -12,8 +12,9 @@ Every fetch, Workflow step and cron run opens its own Prisma client. Each connec
 - **The wait sits inside the driver adapter's `connect()`.** `getPrismaClient()` stays synchronous; Prisma awaits `connect()` before it builds the compiler, so a scope waits inside its first query and a scope that never queries takes no slot. One permit covers a client's transactions and reconnects, and returns only after `$disconnect` settles.
 - **Bounded, prioritized waits.** A fetch waits at most 4 s and is served first; a Workflow step waits at most 8 s. A timeout throws `DatabaseBusyError`: a fetch answers 503 `database_busy` with `Retry-After: 2`, and a step fails retryably so the Workflow retries it with its input and wake intact. A timed-out waiter leaves the queue.
 - **Three cases never wait**, to rule out deadlock and lost work: a scope nested in one that holds a slot (the MCP tool callback), a scope reopening after `release()` (selection settling after a paid provider call), and cron (each window is read once). Over the cap they log `db_client_overdraft`.
-- **A permit older than 150 s is reclaimed** when another scope would wait. Only a cancelled invocation that never ran its cleanup holds one that long.
-- **The Workspace usage lock sets `lock_timeout` to 5 s** for its transaction. The cap bounds memory, not the Postgres lock queue: without it a waiter outlives its caller's 20 s attempt, and every retry queues another.
+- **A grant must be taken up.** A waiter whose invocation ended never resumes (Workers drops the continuation), so a grant not taken up within 2 s is reclaimed. A waiter whose wait ran out is refused at grant time, because its own timer dies with its invocation.
+- **A permit older than 150 s is reclaimed** when another scope would wait, for invocations cancelled mid-scope. Accepted trade-off: a live scope held longer than that is no longer counted, and `db_slot_reclaimed` shows it.
+- **No `lock_timeout` on the Workspace usage lock.** A 55P03 in the middle of selection settlement, billing or ingest handoff is read as a domain failure there, and could discard a paid result. The lock queue is bounded first by the cap and by fewer admitted render groups; a server-side bound needs those callers to tell contention from failure first.
 - `RENDER_MAX_ADMITTED_GROUPS` is sized to the database (20), not to Modal's container limit.
 
 ## Alternatives
@@ -24,6 +25,6 @@ Every fetch, Workflow step and cron run opens its own Prisma client. Each connec
 
 ## Consequences
 
-- Under contention a browser sees a 503 after 4 s, and a lock waiter fails after 5 s, instead of waiting up to 30 s.
+- Under contention a browser sees a 503 after 4 s instead of waiting up to 30 s.
 - A step that holds its client across slow I/O blocks a third of its isolate. `heldMs` on `db_client_close` finds it; the fix is `releaseDatabaseClient()`.
 - Live gates: no `exceededMemory`; `live` at most 3, or 4 with an overdraft line; slot timeouts under 1% of fetch and 2% of background scopes.

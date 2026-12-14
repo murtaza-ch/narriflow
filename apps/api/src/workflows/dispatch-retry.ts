@@ -14,7 +14,7 @@ export async function runWorkflowCommand(operation:()=>Promise<WorkflowDirective
 
 /** A pending delivery is a planned retry, a domain refusal is an answer, a lost attempt is the fence
  * stopping a stale owner, and a busy database is load that the step's ordinary retry rides out (its
- * `db_slot_timeout` or `workspace_usage_lock_timeout` line counts it). None is a fault. */
+ * `db_slot_timeout` line counts it). None is a fault. */
 export function workflowCommandFault(failure:unknown):boolean{
  return !(failure instanceof ExecutionDispatchPendingError)&&!(failure instanceof WorkflowAttemptLost)&&!isExpectedDomainFailure(failure)&&!databaseBusy(failure);
 }
