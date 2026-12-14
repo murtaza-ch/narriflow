@@ -37,8 +37,21 @@ const nativeServiceModules = [...emitted.keys()].flatMap((path) => {
 });
 const obsoleteModules = [...emitted.keys()].filter((path) =>
   path.includes("/apps/worker/") || /@prisma\/client\/runtime\/(?:binary|library)/.test(path));
-const passed = forbiddenPackages.length === 0 && nativeServiceModules.length === 0 && obsoleteModules.length === 0;
-const report = { passed, forbiddenPackages, nativeServiceModules, obsoleteModules };
+// `client.ts` clears Prisma's debug history with `clearLogs()`. That only frees a failed query's
+// error if it is the same module instance the adapter logs to, so both must resolve to one emitted copy.
+const debugModule = /\/@prisma\/debug\/dist\/index\.m?js$/;
+const importsOf = (path: string | undefined) => (path ? metadata.inputs[path]?.imports ?? [] : []).map((entry) => entry.path);
+const inputMatching = (pattern: RegExp) => Object.keys(metadata.inputs).find((path) => pattern.test(path));
+const clientDebug = importsOf(inputMatching(/\/packages\/db\/src\/client\.ts$/)).filter((path) => debugModule.test(path));
+const adapterUtils = importsOf(inputMatching(/\/@prisma\/adapter-pg\/dist\/index\.m?js$/))
+  .filter((path) => /\/@prisma\/driver-adapter-utils\/dist\/index\.m?js$/.test(path));
+const adapterDebug = [...new Set(adapterUtils.flatMap((path) => importsOf(path).filter((imported) => debugModule.test(imported))))];
+const emittedDebug = [...emitted.keys()].filter((path) => debugModule.test(path));
+const prismaDebug = { clientDebug, adapterDebug, emittedDebug };
+const prismaDebugShared = clientDebug.length === 1 && adapterDebug.length === 1 && clientDebug[0] === adapterDebug[0]
+  && emittedDebug.length === 1 && emittedDebug[0] === clientDebug[0];
+const passed = forbiddenPackages.length === 0 && nativeServiceModules.length === 0 && obsoleteModules.length === 0 && prismaDebugShared;
+const report = { passed, forbiddenPackages, nativeServiceModules, obsoleteModules, prismaDebugShared, prismaDebug };
 const reportIndex = process.argv.indexOf("--report");
 if (reportIndex >= 0) {
   const reportPath = process.argv[reportIndex + 1];
