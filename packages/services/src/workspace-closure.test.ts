@@ -420,10 +420,11 @@ describe("closure locks: the usage lock, then the Workspace row", () => {
 	test("takes the usage lock, then the Workspace row FOR UPDATE, and no membership lock", async () => {
 		const { tx, statements } = lockTx(owner);
 		expect(await lockWorkspaceForClosure(tx, WORKSPACE)).toEqual(owner);
-		expect(statements).toHaveLength(2);
-		expect(statements[0]).toContain("pg_advisory_xact_lock(");
-		expect(statements[1]).toContain('FROM "Workspace" w');
-		expect(statements[1]).toContain("FOR UPDATE OF w");
+		expect(statements).toHaveLength(3);
+		expect(statements[0]).toContain("set_config('lock_timeout'");
+		expect(statements[1]).toContain("pg_advisory_xact_lock(");
+		expect(statements[2]).toContain('FROM "Workspace" w');
+		expect(statements[2]).toContain("FOR UPDATE OF w");
 		expect(statements.some((sql) => sql.includes("WorkspaceMember"))).toBe(false);
 	});
 
@@ -432,7 +433,9 @@ describe("closure locks: the usage lock, then the Workspace row", () => {
 		const noRows = new Proxy({}, { get: () => async () => [] });
 		const full = Object.assign(tx, { socialAccount: noRows, socialOAuthState: noRows, project: { count: async () => 1 } });
 		await closeWorkspace(full, WORKSPACE);
-		expect(statements.slice(0, 2).map((sql) => (sql.includes("advisory") ? "usage" : "workspace"))).toEqual(["usage", "workspace"]);
+		const locks = statements.filter((sql) => !sql.includes("set_config"));
+		expect(statements[0]).toContain("set_config('lock_timeout'");
+		expect(locks.slice(0, 2).map((sql) => (sql.includes("advisory") ? "usage" : "workspace"))).toEqual(["usage", "workspace"]);
 	});
 
 	test("an owner who is not deleted closes nothing", async () => {

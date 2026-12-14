@@ -1,3 +1,4 @@
+import { databaseBusy } from "@narriflow/db/client";
 import { logFailure } from "@narriflow/services/log-failure";
 import { boundedExpectedDomainFailureDetails, type ExpectedDomainFailure, type ExpectedDomainFailureKind, isExpectedDomainFailure } from "@narriflow/services/expected-domain-failure";
 import type { ApiErrorBody } from "@narriflow/validators/api/errors";
@@ -93,6 +94,20 @@ export function failureResponse(
   });
   if (retryAfterSeconds) headers.set("Retry-After", String(retryAfterSeconds));
   return new Response(JSON.stringify(body), { status, headers });
+}
+
+/** The database refused for load (no Database Slot, or a lock wait ran out). Retrying soon can succeed. */
+export function databaseBusyResponse(requestId: string, extraHeaders?: Record<string, string>): Response {
+  const response = failureResponse({
+    code: "database_busy",
+    category: "unavailable",
+    status: 503,
+    message: "The service is busy. Try again in a moment.",
+    retryAfterSeconds: 2,
+    requestId,
+  });
+  for (const [name, value] of Object.entries(extraHeaders ?? {})) response.headers.set(name, value);
+  return response;
 }
 
 /** Common refusals every route class can produce, with stable codes. */
@@ -197,6 +212,8 @@ export function apiErrorHandler(error: Error, c: Context<ApiEnv>): Response {
 
 function envelopeFor(error: Error, c: Context<ApiEnv>): Response {
   const requestId = requestIdOf(c);
+  // Before the unexpected-failure branches: admission may wrap it, and the cause chain is walked.
+  if (databaseBusy(error)) return databaseBusyResponse(requestId);
   if (error instanceof AuthenticatedRequestUnexpectedError) {
     logUnexpected(c, requestId, error.cause);
     return internalFailureResponse(requestId);

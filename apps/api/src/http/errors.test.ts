@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import { DatabaseBusyError } from "@narriflow/db/client";
 import { ExpectedDomainFailureError } from "@narriflow/services/expected-domain-failure";
 import { Hono } from "hono";
 import { requestId } from "hono/request-id";
@@ -12,7 +13,7 @@ import {
   normalizeErrorResponse,
   requestFailureFromDomain,
 } from "./errors";
-import { AuthenticatedRequestFailure } from "./request-policy";
+import { AuthenticatedRequestFailure, AuthenticatedRequestUnexpectedError } from "./request-policy";
 
 describe("API error envelope", () => {
   test.each([
@@ -314,6 +315,24 @@ describe("API error handling", () => {
       error: "mutations_unavailable",
       retryAfterSeconds: 5,
     });
+  });
+
+  test.each([
+    ["a slot timeout", () => new DatabaseBusyError("request", 4_000)],
+    ["a lock timeout", () => Object.assign(new Error("lock timeout"), { code: "P2010", meta: { driverAdapterError: { cause: { originalCode: "55P03" } } } })],
+    ["a busy cause inside admission", () => new AuthenticatedRequestUnexpectedError("request-1", new DatabaseBusyError("request", 4_000))],
+  ])("answers %s as a retryable 503 database_busy without logging a fault", async (_name, failure) => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const app = envelopeApp((a) => { a.get("/busy", () => { throw failure(); }); });
+      const response = await app.request("/busy");
+      expect(response.status).toBe(503);
+      expect(response.headers.get("retry-after")).toBe("2");
+      const body = await response.json();
+      expect(body).toMatchObject({ error: "database_busy", retryAfterSeconds: 2 });
+      expect(body.requestId).toBe(response.headers.get("x-request-id"));
+      expect(warn.mock.calls.some(([line]) => String(line).includes("unexpected_request_failure"))).toBe(false);
+    } finally { warn.mockRestore(); }
   });
 
   test("normalizes a literal handler failure through the envelope middleware", async () => {

@@ -1,7 +1,8 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { NarriflowMcpServer } from "@narriflow/mcp-core/server";
-import { createDatabaseScope, getPrismaClient } from "@narriflow/db/client";
+import { createDatabaseScope, DatabaseClientSlots, getPrismaClient } from "@narriflow/db/client";
+import { emptyPgAdapter } from "@narriflow/db/testing";
 import { readServiceEnvironment } from "@narriflow/services/runtime-environment";
 import { z } from "zod";
 import { createApiWorker } from "./worker";
@@ -46,4 +47,37 @@ test("an MCP tool finishes in its own DB scope after the HTTP stream opens", asy
   expect(created).toBe(1);
   expect(closed).toBe(1);
   expect(getPrismaClient()).toBeNull();
+});
+
+test("an MCP tool callback inside a request that holds the last Database Slot borrows instead of deadlocking", async () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const slots = new DatabaseClientSlots({ capacity: 1, waitMs: { request: 1_000, background: 1_000 } });
+    const worker = createApiWorker({
+      createScope: (_connectionString, priority) => createDatabaseScope({ adapter: emptyPgAdapter(), slots, priority }),
+      createApp: (_environment, runInRequestScope) => {
+        const handler = createMcpHandler(() => {
+          const server = new NarriflowMcpServer({ name: "scope-gate", version: "1" }, undefined, runInRequestScope);
+          server.registerTool("query", { inputSchema: z.strictObject({}) }, async () => {
+            await getPrismaClient()!.$queryRaw`SELECT 1`;
+            return { content: [{ type: "text", text: `live:${slots.live}` }] };
+          });
+          return server;
+        }, { responseMode: "json" });
+        return { fetch: async (request) => {
+          // The request's own scope takes the only slot (admission or auth reads), then runs the tool.
+          await getPrismaClient()!.$queryRaw`SELECT 1`;
+          return handler.fetch(request);
+        } };
+      },
+    });
+    const response = await worker.fetch(new Request("https://api.test/mcp", {
+      method: "POST", headers: { "Content-Type": "application/json", "MCP-Protocol-Version": "2026-07-28", "MCP-Method": "tools/call", "MCP-Name": "query" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "query", arguments: {}, _meta: meta } }),
+    }), bindings, context);
+    expect(await response.text()).toContain("live:2");
+    expect(slots.live).toBe(0);
+    const borrowed = warn.mock.calls.flatMap(([line]) => String(line).includes('"db_client_overdraft"') ? [JSON.parse(String(line))] : []);
+    expect(borrowed).toMatchObject([{ reason: "nested", live: 2, priority: "request" }]);
+  } finally { warn.mockRestore(); }
 });

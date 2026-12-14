@@ -1,5 +1,5 @@
 import { withServiceEnvironment } from "@narriflow/services/runtime-environment";
-import { createDatabaseScope, type DatabaseScope, withDatabaseScope } from "@narriflow/db/client";
+import { createDatabaseScope, databaseBusy, type DatabaseScope, type DatabaseSlotPriority, withDatabaseScope } from "@narriflow/db/client";
 import { type ServiceEnvironment } from "@narriflow/services/runtime-environment";
 import { withWorkerServices, workerServiceEnvironment } from "./worker-services";
 export { workerServiceEnvironment } from "./worker-services";
@@ -9,7 +9,7 @@ import { executionRegistrationReceipt, ExecutionRegistrationPendingError, settle
 import { continuesAcceptedWork, drainingResponse } from "./http/drain";
 import { firstPartyRefusalHeaders } from "./http/cors";
 import { loadCorsAllowedOrigins } from "./config";
-import { GENERIC_SERVER_MESSAGE, jsonError } from "./http/errors";
+import { databaseBusyResponse, GENERIC_SERVER_MESSAGE, jsonError } from "./http/errors";
 import { logFailure } from "@narriflow/services/log-failure";
 import { readExecutionRegistrationReceipt, executionRegistrationFailureResponse } from "./http/execution-registration";
 
@@ -21,7 +21,7 @@ export type WorkerInvocation = <T>(operation: () => Promise<T>) => Promise<T>;
 
 export interface ApiWorkerDependencies {
   createApp(environment: ServiceEnvironment, runInvocation: WorkerInvocation): WorkerApiApp;
-  createScope?(connectionString: string): DatabaseScope;
+  createScope?(connectionString: string, priority: DatabaseSlotPriority): DatabaseScope;
 }
 
 /** The first-party CORS headers for an allowed origin, so a browser can still read a refusal. Invalid origin settings send none. */
@@ -52,7 +52,7 @@ export function createApiWorker(dependencies: ApiWorkerDependencies) {
         // MCP callbacks can continue after fetch returns an SSE Response. Capture
         // settings and a factory, never a Prisma client or an open socket.
         const invoke = <T>(operation: () => Promise<T>, independent: boolean): Promise<T> => withWorkerServices(bindings, environment, () => withDatabaseScope(
-          (dependencies.createScope ?? ((connectionString) => createDatabaseScope({ connectionString })))(bindings.HYPERDRIVE.connectionString), async () => {
+          (dependencies.createScope ?? ((connectionString, priority) => createDatabaseScope({ connectionString, priority })))(bindings.HYPERDRIVE.connectionString, "request"), async () => {
             let result: T | undefined, returned = false;
             try {
               return await withExecutionDispatches(async () => { result = await operation(); returned = true; return result; }, { independent, deliver: settleExecutionDispatches });
@@ -78,6 +78,7 @@ export function createApiWorker(dependencies: ApiWorkerDependencies) {
       } catch (error) {
         // Nothing below this line answered. Without this the runtime returns an opaque 1101 with no log.
         const requestId = crypto.randomUUID();
+        if (databaseBusy(error)) return databaseBusyResponse(requestId, refusalHeaders(bindings, request));
         // Outside the invocation scope, so the reporter needs its settings restored.
         withServiceEnvironment(workerServiceEnvironment(bindings), () => logFailure("worker_unhandled_failure", error, { requestId, method: request.method }));
         return jsonError(500, "internal_error", GENERIC_SERVER_MESSAGE, requestId, refusalHeaders(bindings, request));

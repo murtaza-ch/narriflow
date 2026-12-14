@@ -1,10 +1,13 @@
 import { expect, spyOn, test } from "bun:test";
 import { Hono } from "hono";
-import { getPrismaClient, createDatabaseScope } from "@narriflow/db/client";
+import { getPrismaClient, createDatabaseScope, DatabaseBusyError, DatabaseClientSlots } from "@narriflow/db/client";
+import { emptyPgAdapter } from "@narriflow/db/testing";
 import { readServiceEnvironment } from "@narriflow/services/runtime-environment";
 import { createApiWorker } from "./worker";
 import type { ApiWorkerBindings } from "./worker-bindings";
 import { createExecutionRoutes } from "./domains/execution/routes";
+import { apiErrorHandler } from "./http/errors";
+import type { ApiEnv } from "./http/env";
 
 const bindings = (key: string) => ({ HYPERDRIVE: { connectionString: key }, OPENAI_API_KEY: key }) as unknown as ApiWorkerBindings;
 const context = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
@@ -175,5 +178,50 @@ test("a crash while building or running the app is logged and answered as a gene
     expect(response.headers.get("X-Request-ID")).toBe(body.requestId);
     const line = warn.mock.calls.map(([text]) => JSON.parse(String(text))).find((entry) => entry.message === "worker_unhandled_failure");
     expect(line).toMatchObject({ requestId: body.requestId, error: { message: "config exploded", causes: [{ code: "ECONNREFUSED" }] } });
+  } finally { warn.mockRestore(); }
+});
+
+test("a fetch waits as a request for a Database Slot, and a full gate answers 503 database_busy with Retry-After", async () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  const error = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const slots = new DatabaseClientSlots({ capacity: 0, waitMs: { request: 20, background: 20 } });
+    const priorities: string[] = [];
+    const worker = createApiWorker({
+      createScope: (_connectionString, priority) => { priorities.push(priority); return createDatabaseScope({ adapter: emptyPgAdapter(), slots, priority }); },
+      createApp: () => new Hono<ApiEnv>().onError(apiErrorHandler).get("/api/projects", async (c) => {
+        await getPrismaClient()!.$queryRaw`SELECT 1`;
+        return c.json({ ok: true });
+      }),
+    });
+    const response = await worker.fetch(new Request("https://api.test/api/projects"), bindings("unused"), context);
+    expect(priorities).toEqual(["request"]);
+    expect(response.status).toBe(503);
+    expect(response.headers.get("Retry-After")).toBe("2");
+    expect(await response.json()).toMatchObject({ error: "database_busy" });
+    expect(slots.live).toBe(0);
+  } finally { warn.mockRestore(); error.mockRestore(); }
+});
+
+test("a busy failure outside Hono is a 503 with refusal headers, and a preflight never needs a slot", async () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const web = "https://web.test";
+    const slots = new DatabaseClientSlots({ capacity: 0, waitMs: { request: 20, background: 20 } });
+    const busy = createApiWorker({ createApp: () => { throw new DatabaseBusyError("request", 4_000); } });
+    const response = await busy.fetch(new Request("https://api.test/api/session/bootstrap", { method: "POST", headers: { Origin: web } }),
+      { ...bindings("unused"), CORS_ALLOWED_ORIGINS: web } as unknown as ApiWorkerBindings, context);
+    expect(response.status).toBe(503);
+    expect(response.headers.get("Retry-After")).toBe("2");
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe(web);
+    expect((await response.json()).error).toBe("database_busy");
+    expect(warn.mock.calls.some(([line]) => String(line).includes("worker_unhandled_failure"))).toBe(false);
+
+    const preflight = createApiWorker({
+      createScope: (_connectionString, priority) => createDatabaseScope({ adapter: emptyPgAdapter(), slots, priority }),
+      createApp: () => new Hono().options("*", (c) => c.body(null, 204)),
+    });
+    expect((await preflight.fetch(new Request("https://api.test/api/session/bootstrap", { method: "OPTIONS" }), bindings("unused"), context)).status).toBe(204);
+    expect(slots.live).toBe(0);
   } finally { warn.mockRestore(); }
 });

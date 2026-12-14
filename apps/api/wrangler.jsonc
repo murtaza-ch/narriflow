@@ -36,6 +36,8 @@
     { "binding": "MEDIA_BUCKET", "bucket_name": "narriflow-dev" }
   ],
   // PostgreSQL admission is reopened only after migrations and runtime wiring.
-  // RENDER_MAX_ADMITTED_GROUPS plus publication and lean containers must fit the Modal plan's limit.
-  "vars": { "ADMISSION_STATE": "open", "APP_ENV": "development", "TRUSTED_CLIENT_IP_HEADER": "cf-connecting-ip", "RENDER_MAX_ADMITTED_GROUPS": "60", "AUDIO_LIBRARY_PUBLIC_ORIGIN": "https://pub-2d1f824c186146b8ade40a818acfee53.r2.dev" }
+  // RENDER_MAX_ADMITTED_GROUPS is sized to the database: every admitted group's commands take the
+  // Workspace lock over Hyperdrive's 30 origin connections. The Modal plan's container limit (with
+  // publication and lean containers) is only the ceiling.
+  "vars": { "ADMISSION_STATE": "open", "APP_ENV": "development", "TRUSTED_CLIENT_IP_HEADER": "cf-connecting-ip", "RENDER_MAX_ADMITTED_GROUPS": "20", "AUDIO_LIBRARY_PUBLIC_ORIGIN": "https://pub-2d1f824c186146b8ade40a818acfee53.r2.dev" }
 }

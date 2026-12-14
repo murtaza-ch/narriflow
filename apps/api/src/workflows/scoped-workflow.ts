@@ -1,8 +1,5 @@
-import { ExecutionDispatchPendingError } from "@narriflow/services/execution-dispatch";
-import { isExpectedDomainFailure } from "@narriflow/services/expected-domain-failure";
 import { logFailure } from "@narriflow/services/log-failure";
-import { WorkflowAttemptLost } from "@narriflow/services/workflow-attempt-contract";
-import {runWorkflowCommand} from "./dispatch-retry";
+import {runWorkflowCommand, workflowCommandFault} from "./dispatch-retry";
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
 import { createDatabaseScope, withDatabaseScope, type DatabaseScope } from "@narriflow/db/client";
@@ -47,9 +44,9 @@ export abstract class ScopedDomainWorkflow extends WorkflowEntrypoint<ApiWorkerB
             try { assertMetadataBound(output); return workflowDirectiveSchema.parse(output); }
             catch { throw new NonRetryableError("invalid_workflow_directive"); }
           } catch (failure) {
-            // A pending delivery is a planned retry, a domain refusal is an answer, and a lost
-            // attempt is the fence stopping a stale owner. None is a fault; the health check sees stuck work.
-            if (!(failure instanceof ExecutionDispatchPendingError) && !(failure instanceof WorkflowAttemptLost) && !isExpectedDomainFailure(failure)) logFailure("workflow_command_failed", failure, { kind: reference.kind, subjectKind: reference.subject.kind });
+            // Non-faults are rethrown unlogged; the health check sees stuck work. A busy database stays a
+            // plain retryable failure: a sleep directive would replace a dispatch wake with a timer wake.
+            if (workflowCommandFault(failure)) logFailure("workflow_command_failed", failure, { kind: reference.kind, subjectKind: reference.subject.kind });
             throw failure;
           }
         })))),

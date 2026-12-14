@@ -1,4 +1,4 @@
-import { createDatabaseScope, type DatabaseScope, withDatabaseScope } from "@narriflow/db/client";
+import { createDatabaseScope, type DatabaseScope, type DatabaseSlotPriority, withDatabaseScope } from "@narriflow/db/client";
 import type { createExecutionMaintenanceRuntime } from "@narriflow/services/execution-maintenance-runtime";
 import { withExecutionDispatches } from "@narriflow/services/execution-dispatch-runtime";
 import { logFailure } from "@narriflow/services/log-failure";
@@ -12,7 +12,7 @@ interface ScheduledDependencies {
   checkHealth?(): Promise<void>;
   /** Hourly even after a failed run, because each window is read only once. */
   forwardEvents?(scheduledAt: Date): Promise<void>;
-  createScope?(connectionString: string): DatabaseScope;
+  createScope?(connectionString: string, priority: DatabaseSlotPriority): DatabaseScope;
 }
 
 /** Cron only registers the first bounded metadata page. The Workflow owns all
@@ -27,7 +27,8 @@ export function createMaintenanceScheduledHandler(dependencies: ScheduledDepende
     const scheduledAt = new Date(controller.scheduledTime);
     if (!Number.isFinite(scheduledAt.getTime())) throw Error("maintenance_schedule_invalid");
     await withWorkerServices(bindings, workerServiceEnvironment(bindings), () => withDatabaseScope(
-      (dependencies.createScope ?? (connectionString => createDatabaseScope({ connectionString })))(bindings.HYPERDRIVE.connectionString),
+      // Cron never waits for a Database Slot: a refused run is not retried, and each hourly window is read once.
+      (dependencies.createScope ?? ((connectionString, priority) => createDatabaseScope({ connectionString, priority })))(bindings.HYPERDRIVE.connectionString, "cron"),
       async () => {
         const hourly = cadence === "hourly";
         try {

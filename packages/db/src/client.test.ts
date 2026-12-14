@@ -1,8 +1,20 @@
 import { expect, spyOn, test } from "bun:test";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { Debug, getLogs } from "@prisma/debug";
-import { createDatabaseScope, databaseIsolateId, getPrismaClient, releaseDatabaseClient, withDatabaseScope } from "./client";
+import {
+  createDatabaseScope,
+  DatabaseBusyError,
+  databaseBusy,
+  DatabaseClientSlots,
+  type DatabaseSlotPriority,
+  databaseIsolateId,
+  getPrismaClient,
+  releaseDatabaseClient,
+  withDatabaseScope,
+} from "./client";
+import { emptyPgAdapter } from "./testing";
 
-type Logged = { message?: string; isolate?: string; live?: number };
+type Logged = { message?: string; isolate?: string; live?: number; priority?: string; waitedMs?: number; heldMs?: number; borrowed?: boolean; overdraft?: string; reason?: string; queued?: number };
 function logged(calls: unknown[][], message: string): Logged[] {
   return calls.flatMap(([line]) => {
     if (typeof line !== "string") return [];
@@ -164,38 +176,307 @@ test("a refused query's adapter error stays in the adapter's debug history until
   } finally { warn.mockRestore(); }
 });
 
-test("every client open and close logs this isolate's id and live count; the count falls only after disposal settles", async () => {
+function gated(slots: DatabaseClientSlots, priority?: DatabaseSlotPriority, adapter = emptyPgAdapter()) {
+  return createDatabaseScope({ adapter, slots, ...(priority ? { priority } : {}) });
+}
+const query = () => getPrismaClient()!.$queryRaw`SELECT 1`;
+const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+/** Logs are captured; Prisma's own `prisma:error` lines are silenced. */
+async function quietly<T>(run: (lines: () => unknown[][]) => Promise<T>): Promise<T> {
   const warn = spyOn(console, "warn").mockImplementation(() => {});
-  try {
-    let finishDispose!: () => void;
-    const disposing = new Promise<void>((resolve) => { finishDispose = resolve; });
-    const slow = createDatabaseScope({ createClient: () => ({ client: {} as never, dispose: () => disposing }) });
-    const quick = createDatabaseScope({ createClient: () => ({ client: {} as never, dispose: async () => {} }) });
-    let slowEnded!: Promise<void>;
-    await withDatabaseScope(quick, async () => {
-      getPrismaClient();
-      slowEnded = withDatabaseScope(slow, () => { getPrismaClient(); });
-      await Promise.resolve();
+  const error = spyOn(console, "error").mockImplementation(() => {});
+  try { return await run(() => warn.mock.calls); } finally { warn.mockRestore(); error.mockRestore(); }
+}
+
+function fakeTime() {
+  let now = 0;
+  let id = 0;
+  const pending = new Map<number, { at: number; callback: () => void }>();
+  return {
+    clock: () => now,
+    timers: {
+      set: (callback: () => void, ms: number) => { pending.set(++id, { at: now + ms, callback }); return id; },
+      clear: (handle: unknown) => { pending.delete(handle as number); },
+    },
+    advance(ms: number) {
+      now += ms;
+      for (const [key, timer] of [...pending]) if (timer.at <= now) { pending.delete(key); timer.callback(); }
+    },
+  };
+}
+
+test("a real Prisma client waits for a Database Slot inside its first query, and one permit covers its transactions and reconnects", async () => {
+  await quietly(async (calls) => {
+    const slots = new DatabaseClientSlots({ capacity: 1, waitMs: { request: 1_000, background: 1_000 } });
+    const events: string[] = [];
+    const firstMayEnd = deferred();
+    const first = withDatabaseScope(gated(slots), async () => {
+      await query();
+      events.push("first queried");
+      await firstMayEnd.promise;
     });
-    const opens = logged(warn.mock.calls, "db_client_open");
-    const closes = logged(warn.mock.calls, "db_client_close");
-    expect(opens.length).toBe(2);
-    expect(opens[1]!.live).toBe(opens[0]!.live! + 1);
-    // The quick scope closed while the slow one was still disposing.
-    expect(closes.length).toBe(1);
-    expect(closes[0]!.live).toBe(opens[0]!.live);
-    finishDispose();
-    await slowEnded;
-    const after = logged(warn.mock.calls, "db_client_close");
-    expect(after.length).toBe(2);
-    expect(after[1]!.live).toBe(opens[0]!.live! - 1);
-    const ids = new Set([...opens, ...after].map((line) => line.isolate));
-    expect(ids).toEqual(new Set([databaseIsolateId()]));
-    expect(databaseIsolateId()).toMatch(/^[0-9a-f]{8}$/);
-  } finally { warn.mockRestore(); }
+    await settled();
+    expect(slots.live).toBe(1);
+    const second = withDatabaseScope(gated(slots), async () => {
+      await query();
+      events.push("second queried");
+      expect(slots.live).toBe(1);
+      await getPrismaClient()!.$transaction(async (tx) => { await tx.$queryRaw`SELECT 2`; });
+      await getPrismaClient()!.$transaction([getPrismaClient()!.$queryRaw`SELECT 3`]);
+      await query();
+      expect(slots.live).toBe(1);
+    });
+    await settled();
+    expect(events).toEqual(["first queried"]);
+    expect(slots.queued).toBe(1);
+    firstMayEnd.resolve();
+    await first;
+    events.push("first ended");
+    await second;
+    expect(events).toEqual(["first queried", "first ended", "second queried"]);
+    expect(slots.live).toBe(0);
+    expect(logged(calls(), "db_client_open").length).toBe(2);
+    expect(logged(calls(), "db_client_close").length).toBe(2);
+  });
 });
 
-test("importing the client module makes no isolate id; the first scope does, and later scopes reuse it", () => {
+test("a timed-out wait reaches the caller as a busy error through Prisma, and the same client reconnects once a slot frees", async () => {
+  await quietly(async (calls) => {
+    const slots = new DatabaseClientSlots({ capacity: 1, waitMs: { request: 20, background: 20 } });
+    const holderMayEnd = deferred();
+    const holder = withDatabaseScope(gated(slots), async () => { await query(); await holderMayEnd.promise; });
+    await settled();
+    await withDatabaseScope(gated(slots, "request"), async () => {
+      const failure = await query().then(() => undefined, (error: unknown) => error);
+      expect(failure).toBeInstanceOf(DatabaseBusyError);
+      expect(databaseBusy(failure)).toBe(true);
+      expect(slots.live).toBe(1);
+      holderMayEnd.resolve();
+      await holder;
+      await query();
+      expect(slots.live).toBe(1);
+    });
+    expect(slots.live).toBe(0);
+    expect(logged(calls(), "db_slot_timeout")).toMatchObject([{ priority: "request", queued: 0, live: 1 }]);
+    expect(logged(calls(), "db_client_open").map((line) => line.live)).toEqual([1, 1]);
+  });
+});
+
+test("slots serve the request class first, then arrival order", async () => {
+  const time = fakeTime();
+  const slots = new DatabaseClientSlots({ capacity: 1, clock: time.clock, timers: time.timers });
+  const order: string[] = [];
+  const held = await slots.acquire("background");
+  const waiting = (["background-1", "background-2", "request-1", "request-2"] as const).map((name) =>
+    slots.acquire(name.startsWith("request") ? "request" : "background").then((permit) => { order.push(name); slots.release(permit); }));
+  expect(slots.queued).toBe(4);
+  slots.release(held);
+  await Promise.all(waiting);
+  expect(order).toEqual(["request-1", "request-2", "background-1", "background-2"]);
+  expect(slots.live).toBe(0);
+});
+
+test("a waiter that timed out leaves the queue and is never granted; release is idempotent", async () => {
+  await quietly(async (calls) => {
+    const time = fakeTime();
+    const slots = new DatabaseClientSlots({ capacity: 1, clock: time.clock, timers: time.timers });
+    const held = await slots.acquire("background");
+    const request = slots.acquire("request").then(() => "granted", (error: unknown) => error);
+    const background = slots.acquire("background").then(() => "granted", (error: unknown) => error);
+    time.advance(4_000);
+    const refused = await request;
+    expect(refused).toBeInstanceOf(DatabaseBusyError);
+    expect(refused).toMatchObject({ priority: "request", waitedMs: 4_000 });
+    expect(slots.queued).toBe(1);
+    time.advance(4_000);
+    expect(await background).toMatchObject({ priority: "background", waitedMs: 8_000 });
+    expect(logged(calls(), "db_slot_timeout")).toMatchObject([{ priority: "request", waitedMs: 4_000, queued: 1 }, { priority: "background", waitedMs: 8_000, queued: 0 }]);
+    slots.release(held);
+    slots.release(held);
+    expect(slots.live).toBe(0);
+    expect(slots.queued).toBe(0);
+    const next = await slots.acquire("background");
+    expect(slots.live).toBe(1);
+    slots.release(next);
+    expect(slots.live).toBe(0);
+  });
+});
+
+test("a permit held 150 s is reclaimed only when another scope would wait, and its late release changes nothing", async () => {
+  await quietly(async (calls) => {
+    const time = fakeTime();
+    const slots = new DatabaseClientSlots({ capacity: 1, clock: time.clock, timers: time.timers });
+    const leaked = await slots.acquire("background");
+    time.advance(149_999);
+    const early = slots.acquire("background").then(() => "granted", (error: unknown) => error);
+    time.advance(8_000);
+    expect(await early).toBeInstanceOf(DatabaseBusyError);
+    expect(logged(calls(), "db_slot_reclaimed")).toEqual([]);
+    const next = await slots.acquire("request");
+    expect(logged(calls(), "db_slot_reclaimed")).toMatchObject([{ heldMs: 157_999, live: 0 }]);
+    expect(slots.live).toBe(1);
+    slots.release(leaked);
+    expect(slots.live).toBe(1);
+    slots.release(next);
+    expect(slots.live).toBe(0);
+  });
+});
+
+test("a scope that never queries takes no slot", async () => {
+  await quietly(async (calls) => {
+    const slots = new DatabaseClientSlots({ capacity: 1 });
+    await withDatabaseScope(gated(slots), async () => { getPrismaClient(); await settled(); });
+    expect(slots.live).toBe(0);
+    expect(logged(calls(), "db_client_open")).toEqual([]);
+  });
+});
+
+test("a scope nested in one that holds a slot borrows instead of waiting; a sibling still waits", async () => {
+  await quietly(async (calls) => {
+    const slots = new DatabaseClientSlots({ capacity: 1, waitMs: { request: 1_000, background: 1_000 } });
+    const outerMayEnd = deferred();
+    let nestedDone = false;
+    const outer = withDatabaseScope(gated(slots, "request"), async () => {
+      await query();
+      await withDatabaseScope(gated(slots, "request"), async () => { await query(); expect(slots.live).toBe(2); });
+      nestedDone = true;
+      await outerMayEnd.promise;
+    });
+    while (!nestedDone) await settled();
+    let siblingDone = false;
+    const sibling = withDatabaseScope(gated(slots, "request"), async () => { await query(); siblingDone = true; });
+    await settled();
+    expect(siblingDone).toBe(false);
+    outerMayEnd.resolve();
+    await Promise.all([outer, sibling]);
+    expect(slots.live).toBe(0);
+    expect(logged(calls(), "db_client_overdraft")).toMatchObject([{ reason: "nested", live: 2 }]);
+    const opens = logged(calls(), "db_client_open");
+    expect(opens).toMatchObject([{ live: 1 }, { live: 2, borrowed: true, overdraft: "nested" }, { live: 1 }]);
+    expect(opens[2]!.borrowed).toBeUndefined();
+  });
+});
+
+test("a scope opened from the context of a closed scope waits like a top-level scope", async () => {
+  await quietly(async () => {
+    const slots = new DatabaseClientSlots({ capacity: 1, waitMs: { request: 20, background: 20 } });
+    let later!: () => Promise<unknown>;
+    await withDatabaseScope(gated(slots), async () => {
+      await query();
+      later = AsyncLocalStorage.bind(() => withDatabaseScope(gated(slots), query));
+    });
+    const holderMayEnd = deferred();
+    const holder = withDatabaseScope(gated(slots), async () => { await query(); await holderMayEnd.promise; });
+    await settled();
+    const failure = await later().then(() => undefined, (error: unknown) => error);
+    expect(failure).toBeInstanceOf(DatabaseBusyError);
+    holderMayEnd.resolve();
+    await holder;
+    expect(slots.live).toBe(0);
+  });
+});
+
+test("reading the client again after release never waits, and over the cap it is an overdraft", async () => {
+  await quietly(async (calls) => {
+    const slots = new DatabaseClientSlots({ capacity: 1, waitMs: { request: 20, background: 20 } });
+    const otherMayEnd = deferred();
+    let other!: Promise<unknown>;
+    await withDatabaseScope(gated(slots), async () => {
+      await query();
+      await releaseDatabaseClient();
+      expect(slots.live).toBe(0);
+      other = withDatabaseScope(createDatabaseScope({ adapter: emptyPgAdapter(), slots }), async () => { await query(); await otherMayEnd.promise; });
+      await settled();
+      expect(slots.live).toBe(1);
+      await query();
+      expect(slots.live).toBe(2);
+    });
+    otherMayEnd.resolve();
+    await other;
+    expect(slots.live).toBe(0);
+    expect(logged(calls(), "db_client_overdraft")).toMatchObject([{ reason: "reopen", live: 2 }]);
+    expect(logged(calls(), "db_client_close").length).toBe(3);
+  });
+});
+
+test("cron never waits for a slot", async () => {
+  await quietly(async (calls) => {
+    const slots = new DatabaseClientSlots({ capacity: 1, waitMs: { request: 20, background: 20 } });
+    const holderMayEnd = deferred();
+    const holder = withDatabaseScope(gated(slots), async () => { await query(); await holderMayEnd.promise; });
+    await settled();
+    await withDatabaseScope(gated(slots, "cron"), query);
+    holderMayEnd.resolve();
+    await holder;
+    expect(logged(calls(), "db_client_overdraft")).toMatchObject([{ reason: "cron", live: 2, priority: "cron" }]);
+    expect(slots.live).toBe(0);
+  });
+});
+
+test("the slot comes back only after disposal settles, also when disposal fails", async () => {
+  await quietly(async (calls) => {
+    const slots = new DatabaseClientSlots({ capacity: 1 });
+    const real = emptyPgAdapter();
+    let failDispose!: (error: Error) => void;
+    const disposing = new Promise<void>((_resolve, reject) => { failDispose = reject; });
+    const adapter = {
+      provider: real.provider,
+      adapterName: real.adapterName,
+      connect: async () => Object.assign(await real.connect(), { dispose: () => disposing }),
+    };
+    const ended = withDatabaseScope(createDatabaseScope({ adapter, slots }), query);
+    while (logged(calls(), "db_client_open").length === 0) await settled();
+    await settled();
+    expect(slots.live).toBe(1);
+    failDispose(new Error("pool already closed"));
+    await ended;
+    expect(slots.live).toBe(0);
+    expect(logged(calls(), "database_scope_dispose_failed").length).toBe(1);
+    expect(logged(calls(), "db_client_close")).toMatchObject([{ live: 0 }]);
+    expect(typeof logged(calls(), "db_client_close")[0]!.heldMs).toBe("number");
+  });
+});
+
+test("every client open and close logs this isolate's id and live count", async () => {
+  await quietly(async (calls) => {
+    const slots = new DatabaseClientSlots();
+    await withDatabaseScope(gated(slots, "request"), query);
+    const [open] = logged(calls(), "db_client_open");
+    const [close] = logged(calls(), "db_client_close");
+    expect(open).toMatchObject({ isolate: databaseIsolateId(), live: 1, priority: "request" });
+    expect(typeof open!.waitedMs).toBe("number");
+    expect(close).toMatchObject({ isolate: databaseIsolateId(), live: 0, priority: "request" });
+    expect(databaseIsolateId()).toMatch(/^[0-9a-f]{8}$/);
+  });
+});
+
+test("injected client resources take no slot and log nothing", async () => {
+  await quietly(async (calls) => {
+    const slots = new DatabaseClientSlots({ capacity: 0 });
+    await withDatabaseScope(createDatabaseScope({ createClient: () => ({ client: {} as never, dispose: async () => {} }) }), () => { getPrismaClient(); });
+    expect(slots.live).toBe(0);
+    expect(logged(calls(), "db_client_open")).toEqual([]);
+  });
+});
+
+test("databaseBusy recognizes a slot timeout and a lock timeout however Prisma wraps them", () => {
+  expect(databaseBusy(new DatabaseBusyError("request", 4_000))).toBe(true);
+  expect(databaseBusy(new Error("wrapped", { cause: new DatabaseBusyError("background", 8_000) }))).toBe(true);
+  expect(databaseBusy({ code: "55P03" })).toBe(true);
+  expect(databaseBusy({ code: "P2010", meta: { driverAdapterError: { cause: { originalCode: "55P03", kind: "postgres" } } } })).toBe(true);
+  expect(databaseBusy({ code: "P2010", meta: { driverAdapterError: { cause: { originalCode: "40001" } } } })).toBe(false);
+  expect(databaseBusy(new Error("database_unavailable"))).toBe(false);
+  expect(databaseBusy(null)).toBe(false);
+});
+
+test("importing the client module makes no isolate id; the first client does, and later clients reuse it", () => {
   // A fresh process: workerd's crypto.randomUUID() fails at module load, so the import must not call it.
   const script = `
     let calls = 0;
@@ -205,13 +486,15 @@ test("importing the client module makes no isolate id; the first scope does, and
     console.warn = (line) => lines.push(JSON.parse(line));
     const client = await import(${JSON.stringify(new URL("./client.ts", import.meta.url).pathname)});
     const afterImport = calls;
-    const scope = () => client.createDatabaseScope({ createClient: () => ({ client: {}, dispose: async () => {} }) });
-    await client.withDatabaseScope(scope(), () => { client.getPrismaClient(); });
-    await client.withDatabaseScope(scope(), () => { client.getPrismaClient(); });
+    const { emptyPgAdapter } = await import(${JSON.stringify(new URL("./testing.ts", import.meta.url).pathname)});
+    const scope = () => client.createDatabaseScope({ adapter: emptyPgAdapter() });
+    await client.withDatabaseScope(scope(), () => client.getPrismaClient().$queryRaw\`SELECT 1\`);
+    await client.withDatabaseScope(scope(), () => client.getPrismaClient().$queryRaw\`SELECT 1\`);
     const opens = lines.filter((line) => line.message === "db_client_open");
     process.stdout.write(JSON.stringify({ afterImport, calls, isolates: opens.map((line) => line.isolate) }));
   `;
   const result = Bun.spawnSync([process.execPath, "-e", script], { cwd: new URL("..", import.meta.url).pathname });
+  expect(result.stderr.toString()).toBe("");
   expect(result.exitCode).toBe(0);
   const { afterImport, calls, isolates } = JSON.parse(result.stdout.toString()) as { afterImport: number; calls: number; isolates: string[] };
   expect(afterImport).toBe(0);

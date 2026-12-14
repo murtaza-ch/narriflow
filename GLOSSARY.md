@@ -24,6 +24,10 @@ _Avoid_: Active-workspace cookie, current workspace
 The immutable request fact set whose actor user ID always names the signed-in person and whose Workspace ID, Workspace owner user ID, role, status, tier, and personal-Workspace state are separately named.
 _Avoid_: Workspace user, effective user, owner-as-user
 
+**Database Slot**:
+One of the three connected database clients an API Worker isolate may hold at a time (ADR 0034). A scope takes a slot at its first query, not when it opens, and returns it after the client disconnects. A fetch waits up to 4 s and a Workflow step up to 8 s; a scope still waiting is refused as busy (503 `database_busy`, or a retried step). A scope nested in one that holds a slot, a scope reopening after release, and cron never wait.
+_Avoid_: Connection (Hyperdrive owns connections), pool slot
+
 ## Editing
 
 **Studio Editing Session**:

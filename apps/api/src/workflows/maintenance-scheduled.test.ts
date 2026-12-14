@@ -1,5 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
-import { createDatabaseScope, getPrismaClient } from "@narriflow/db/client";
+import { createDatabaseScope, DatabaseClientSlots, getPrismaClient } from "@narriflow/db/client";
+import { emptyPgAdapter } from "@narriflow/db/testing";
 import { installFailureReporter } from "@narriflow/services/log-failure";
 import { readServiceEnvironment } from "@narriflow/services/runtime-environment";
 import type { ApiWorkerBindings } from "../worker-bindings";
@@ -105,4 +106,22 @@ test("an unknown schedule or missing admission configuration cannot start mainte
   await expect(scheduled(event("* * * * *"), { ADMISSION_STATE: "open" } as ApiWorkerBindings, context)).rejects.toThrow("maintenance_schedule_invalid");
   await expect(scheduled(event("0 * * * *"), {} as ApiWorkerBindings, context)).rejects.toThrow("maintenance_admission_configuration_invalid");
   expect(constructions).toBe(0);
+});
+
+test("Cron takes a Database Slot without waiting when the gate is full", async () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const slots = new DatabaseClientSlots({ capacity: 0, waitMs: { request: 1, background: 1 } });
+    const priorities: string[] = [];
+    let ran = false;
+    const scheduled = createMaintenanceScheduledHandler({
+      createScope: (_connectionString, priority) => { priorities.push(priority); return createDatabaseScope({ adapter: emptyPgAdapter(), slots, priority }); },
+      createRuntime: async () => ({ scheduled: async () => { await getPrismaClient()!.$queryRaw`SELECT 1`; ran = true; } }),
+    });
+    await scheduled(event("0 0 * * *", Date.parse("2026-10-31T00:00:00.000Z")), { ADMISSION_STATE: "open", HYPERDRIVE: { connectionString: "unused" } } as unknown as ApiWorkerBindings, context);
+    expect(priorities).toEqual(["cron"]);
+    expect(ran).toBe(true);
+    expect(slots.live).toBe(0);
+    expect(warn.mock.calls.some(([line]) => String(line).includes('"reason":"cron"'))).toBe(true);
+  } finally { warn.mockRestore(); }
 });

@@ -1,4 +1,4 @@
-import { databaseIsolateId } from "@narriflow/db/client";
+import { databaseBusy, databaseIsolateId } from "@narriflow/db/client";
 import {
   Prisma,
   type PrismaClient,
@@ -287,6 +287,9 @@ export interface ProcessingUsageDependencies {
  */
 /** A usage-lock wait at least this long is logged. */
 export const WORKSPACE_USAGE_LOCK_WAIT_LOG_MS = 500;
+/** The longest this transaction waits for any lock. Below the executor's 20 s attempt, so a waiter
+ * answers before its caller retries and queues a second waiter for the same command. */
+export const WORKSPACE_USAGE_LOCK_TIMEOUT_MS = 5_000;
 
 /**
  * Takes the transaction-scoped Workspace usage lock. Lock order: this lock,
@@ -298,8 +301,11 @@ export const WORKSPACE_USAGE_LOCK_WAIT_LOG_MS = 500;
  * A transaction that took shared must never later request exclusive on the
  * same key: that is a lock upgrade, and two such transactions deadlock.
  *
- * A wait of 500 ms or more is logged as `workspace_usage_lock_wait`. A waiter
- * killed mid-wait leaves no line.
+ * Every lock wait in the transaction, this one and later ones, is bounded by
+ * `lock_timeout`; PostgreSQL then aborts the transaction with 55P03, logged as
+ * `workspace_usage_lock_timeout` and rethrown (`databaseBusy`, not a conflict to
+ * retry in place). A wait of 500 ms or more is logged as
+ * `workspace_usage_lock_wait`. A waiter killed mid-wait leaves no line.
  */
 export async function lockWorkspaceUsage(
   tx: Tx,
@@ -310,9 +316,17 @@ export async function lockWorkspaceUsage(
   // A distinct key namespace from the Project generation lock, which hashes
   // the bare Project ID.
   const key = `processing_usage:${workspaceId}`;
+  // A separate statement: the evaluation order of one SELECT's target list is not guaranteed.
+  // Transaction-local, so it is safe with Hyperdrive's transaction pooling.
+  await tx.$queryRaw`SELECT set_config('lock_timeout', ${String(WORKSPACE_USAGE_LOCK_TIMEOUT_MS)}, true)`;
   const startedAt = clock();
-  if (mode === "shared") await tx.$queryRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${key}, 0)) IS NULL AS "locked"`;
-  else await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0)) IS NULL AS "locked"`;
+  try {
+    if (mode === "shared") await tx.$queryRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${key}, 0)) IS NULL AS "locked"`;
+    else await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0)) IS NULL AS "locked"`;
+  } catch (error) {
+    if (databaseBusy(error)) console.warn(JSON.stringify({ level: "warn", message: "workspace_usage_lock_timeout", mode, workspaceId, isolate: databaseIsolateId() }));
+    throw error;
+  }
   const elapsedMs = clock() - startedAt;
   if (elapsedMs >= WORKSPACE_USAGE_LOCK_WAIT_LOG_MS) {
     console.warn(JSON.stringify({ level: "warn", message: "workspace_usage_lock_wait", mode, waitedMs: Math.round(elapsedMs), workspaceId, isolate: databaseIsolateId() }));
