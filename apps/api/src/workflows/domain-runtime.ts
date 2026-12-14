@@ -36,7 +36,7 @@ import { createWorkerExecutor, getWorkerRenderGroupService, getWorkerWorkflowRun
 import { createWorkerExecutionScheduler, createWorkerModalDispatch } from "./scheduler";
 import type { WorkflowCommandHandler, WorkflowDirective, WorkflowHandlerRegistry } from "./protocol";
 import { createNativeOperationDriver } from "./native-operation-driver";
-import { nativeStepPhases } from "./native-step-phases";
+import { type NativeStepPhases, withNativeStepPhases } from "./native-step-phases";
 import { createPublicationDriver } from "./publication-driver";
 import { createRenderRunDriver } from "./render-run-driver";
 import { createZoomRuleWakes, isZoomRuleWakeReference } from "@narriflow/services/zoom-rule-wakes";
@@ -130,16 +130,8 @@ export function workflowDomainRegistry(bindings: ApiWorkerBindings): WorkflowHan
       kind: record.deadlineKind, observedDeadlineAt: record.observedDeadlineAt.toISOString() });
     return (await createWorkerExecutor(target.reference, bindings)).control.expireDeadline({ deadline, deliveryId: record.reference.dispatchId });
   };
-  const native: WorkflowCommandHandler = async command => {
-    const phases = command.reference.kind === "import_pipeline" ? nativeStepPhases(command.reference.dispatchId) : null;
-    try {
-      return await nativeStep(command, phases);
-    } finally {
-      phases?.mark("returned");
-      phases?.end();
-    }
-  };
-  const nativeStep = async (command: Parameters<WorkflowCommandHandler>[0], phases: ReturnType<typeof nativeStepPhases> | null): Promise<WorkflowDirective> => {
+  const native: WorkflowCommandHandler = command => withNativeStepPhases(command.reference, phases => nativeStep(command, phases));
+  const nativeStep = async (command: Parameters<WorkflowCommandHandler>[0], phases: NativeStepPhases | null): Promise<WorkflowDirective> => {
     const database = getPrismaClient();
     if (!database) throw new Error("Native driver requires a database scope");
     const record = await readExecutionDispatch(database, command.reference.dispatchId);

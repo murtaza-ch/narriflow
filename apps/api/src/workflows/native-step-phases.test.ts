@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { nativeStepPhases } from "./native-step-phases";
+import { ExecutionDispatchPendingError } from "@narriflow/services/execution-dispatch";
+import { collectExecutionDispatch } from "@narriflow/services/execution-dispatch-runtime";
+import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
+import type { Prisma, PrismaClient } from "@prisma/client";
+import { nativeStepPhases, withNativeStepPhases } from "./native-step-phases";
 
 test("an import step logs each phase start once with its isolate, then one summary", () => {
   let now = 0;
@@ -20,17 +24,45 @@ test("an import step logs each phase start once with its isolate, then one summa
   expect(typeof lines[0]!.isolate).toBe("string");
 });
 
-test("handoff delivery and the handler return have their own markers, so a stall is attributable", () => {
-  let now = 0;
+const importReference = { kind: "import_pipeline", dispatchId: "dispatch-2" } as ExecutionDispatchReference;
+const committedDatabase = { executionDispatch: { findMany: async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map(id => ({ id })) } } as unknown as PrismaClient;
+
+test("an import step marks its flush start and logs the summary only after the flush settles", async () => {
+  let now = 0, settle!: () => void;
+  const lines: Array<Record<string, unknown>> = [], delivered: string[][] = [];
+  const held = new Promise<void>(resolve => { settle = resolve; });
+  const step = withNativeStepPhases(importReference, async phases => {
+    phases!.mark("handoff");
+    now = 5;
+    phases!.mark("handoff_deliver");
+    collectExecutionDispatch({} as Prisma.TransactionClient, "dispatch-a");
+    now = 9;
+    return "directive";
+  }, { now: () => now, log: line => lines.push(JSON.parse(line)), dispatches: { database: committedDatabase, deliver: async ids => { delivered.push([...ids]); await held; } } });
+  await Bun.sleep(0);
+  // Killed here, the step's last line is the flush marker and no summary exists.
+  expect(lines.map(line => line.phase ?? line.message)).toEqual(["handoff", "handoff_deliver", "flush"]);
+  expect(lines.at(-1)).toMatchObject({ phase: "flush", elapsedMs: 9 });
+  expect(delivered).toEqual([["dispatch-a"]]);
+  now = 30;
+  settle();
+  expect(await step).toBe("directive");
+  expect(lines.at(-1)).toMatchObject({ message: "native_step_phases", phases: { handoff: 0, handoff_deliver: 5, flush: 9 }, elapsedMs: 30 });
+});
+
+test("a pending dispatch skips the flush but still logs the summary", async () => {
   const lines: Array<Record<string, unknown>> = [];
-  const phases = nativeStepPhases("dispatch-2", () => now, line => lines.push(JSON.parse(line)));
-  phases.mark("handoff");
-  now = 5;
-  phases.mark("handoff_deliver");
-  // A step killed here ends on handoff_deliver, not handoff.
-  expect(lines.at(-1)).toMatchObject({ phase: "handoff_deliver", elapsedMs: 5 });
-  now = 9;
-  phases.mark("returned");
-  phases.end();
-  expect(lines.map(line => line.phase ?? line.message)).toEqual(["handoff", "handoff_deliver", "returned", "native_step_phases"]);
+  const pending = new ExecutionDispatchPendingError(new Date(Date.now() + 1_000));
+  await expect(withNativeStepPhases(importReference, async () => {
+    collectExecutionDispatch({} as Prisma.TransactionClient, "dispatch-b");
+    throw pending;
+  }, { log: line => lines.push(JSON.parse(line)), dispatches: { database: committedDatabase, deliver: async () => { throw Error("must not flush"); } } })).rejects.toBe(pending);
+  expect(lines.map(line => line.phase ?? line.message)).toEqual(["native_step_phases"]);
+});
+
+test("other steps log nothing and keep the command's dispatch scope", async () => {
+  const lines: string[] = [];
+  const result = await withNativeStepPhases({ ...importReference, kind: "operation_driver" }, async phases => phases, { log: line => lines.push(line) });
+  expect(result).toBeNull();
+  expect(lines).toEqual([]);
 });

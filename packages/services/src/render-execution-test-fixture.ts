@@ -150,7 +150,7 @@ export async function acquireFixtureRenderGroup(db: PrismaClient, reference: Exe
   const group = await db.renderGroup.findUniqueOrThrow({ where: { id: reference.subject.id }, include: { workflowRun: true } });
   await prepareFixtureSource(db, group.workflowRun.projectId);
   // Production admits render capacity (and stamps the group deadline) before preparation admission.
-  const admitted = await new RenderGroupLifecycle({ prisma: db }).prepareInputDeadline(reference);
+  const admitted = await new RenderGroupLifecycle({ prisma: db, maxAdmittedGroups: 1_000 }).prepareInputDeadline(reference);
   if (admitted.kind !== "ready") throw Error(`Fixture render capacity not admitted: ${admitted.kind}`);
   const preparation = await preparationForGroup(db, reference);
   const service = new RenderGroupExecutionService(db, { maxAdmittedGroups: 1_000, toolchainFingerprint: fingerprint, preparation: preparation.service, inputStorage: preparation.storage,

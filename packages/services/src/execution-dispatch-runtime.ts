@@ -31,6 +31,8 @@ export interface ExecutionDispatchScopeOptions {
   deliver(ids: readonly string[]): Promise<void>;
   /** An actual RPC can outlive its outer HTTP response and must flush its own work. */
   independent?: boolean;
+  /** Called once, when a flush of committed obligations begins. */
+  onFlush?: () => void;
 }
 
 export interface ExecutionRegistrationReceipt {
@@ -123,6 +125,7 @@ export async function withExecutionDispatches<T>(operation: () => Promise<T>, op
     // DO-only invocations must retain the database scope's lazy construction.
     const database = ids.length ? (options?.database ?? getPrismaClient()) : null;
     if (ids.length && !database) throw new Error("Execution dispatch requires a database scope");
+    if (ids.length) options?.onFlush?.();
     for (let offset = 0; offset < ids.length; offset += 128) {
       // A rolled-back transaction may have collected a tentative UUID. It
       // never escaped into PostgreSQL and cannot be scheduled here.
