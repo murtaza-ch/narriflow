@@ -114,9 +114,9 @@ test("a window sends its frozen output ceiling and caps a Retry-After at its dea
   expect(startOptions).toEqual({ minRemainingMs: 1 });
 });
 
-test("a proposer's call ends 150 s after it starts, or with its lease when the start reply is slow", async () => {
+test("a proposer's call ends 150 s after it starts, or 10 s before its lease when the start reply is slow", async () => {
   const { encoded, input, reference, metadata } = await proposerFixture();
-  for (const [leaseMs, delayMs, abortMs] of [[180_000, 0, 150_000], [60_000, 20_000, 40_000]] as const) {
+  for (const [leaseMs, delayMs, abortMs] of [[180_000, 0, 150_000], [60_000, 20_000, 30_000]] as const) {
     let clock = T0.getTime();
     const timeouts = spyOn(AbortSignal, "timeout");
     restores.push(timeouts);

@@ -49,7 +49,9 @@ export const CLIP_SELECTION_EDITOR_OPERATION_MS = 1_800_000;
  * `minRemainingAtStartMs` is the smallest useful call plus that reserve plus 10 s for the start reply.
  * `operationMs` is the row's whole life from creation: queue time plus every attempt. */
 export const CLIP_SELECTION_ROLE_BUDGET = {
-  proposer: { leaseMs: PROPOSER_LEASE_MS, providerMs: 150_000, settlementReserveMs: 0, minRemainingAtStartMs: 1, minProviderMs: 1, maxAttempts: PROPOSER_ATTEMPTS,
+  /** The settlement reopens a database client, which may wait up to `DATABASE_CLIENT_WAIT_MS.request`
+   * for a Database Slot before it writes; the reserve keeps that wait inside the lease. */
+  proposer: { leaseMs: PROPOSER_LEASE_MS, providerMs: 150_000, settlementReserveMs: 10_000, minRemainingAtStartMs: 1, minProviderMs: 1, maxAttempts: PROPOSER_ATTEMPTS,
     /** Queue plus execution; see CLIP_SELECTION_PROPOSER_OPERATION_MS. */
     operationMs: CLIP_SELECTION_PROPOSER_OPERATION_MS },
   editor: { leaseMs: EDITOR_LEASE_MS, providerMs: 150_000, settlementReserveMs: 60_000, minRemainingAtStartMs: 130_000, minProviderMs: 60_000, maxAttempts: EDITOR_ATTEMPTS,

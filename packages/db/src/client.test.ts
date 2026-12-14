@@ -613,6 +613,24 @@ test("a waiter pruned as stale and resuming on a lagging clock still refuses at 
   });
 });
 
+test("cron queues for a full gate and takes a slot that frees in time, with no overdraft", async () => {
+  await quietly(async (calls) => {
+    const slots = new DatabaseClientSlots({ capacity: 1, waitMs: { request: 1_000, background: 1_000 } });
+    const holderMayEnd = deferred();
+    const holder = withDatabaseScope(gated(slots), async () => { await query(); await holderMayEnd.promise; });
+    await settled();
+    const cron = withDatabaseScope(gated(slots, "cron"), query);
+    for (let tries = 0; tries < 100 && slots.queued === 0 && slots.live === 1; tries++) await settled();
+    expect(slots.queued).toBe(1);
+    expect(slots.live).toBe(1);
+    holderMayEnd.resolve();
+    await holder;
+    await cron;
+    expect(logged(calls(), "db_client_overdraft")).toEqual([]);
+    expect(slots.live).toBe(0);
+  });
+});
+
 test("cron waits out its budget, then takes a slot over the cap instead of failing", async () => {
   await quietly(async (calls) => {
     const slots = new DatabaseClientSlots({ capacity: 1, waitMs: { request: 20, background: 20 } });
