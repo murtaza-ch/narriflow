@@ -6,7 +6,6 @@ import {
   DatabaseBusyError,
   databaseBusy,
   DatabaseClientSlots,
-  type DatabaseSlotPermit,
   type DatabaseSlotPriority,
   databaseIsolateId,
   getPrismaClient,
@@ -196,24 +195,31 @@ async function quietly<T>(run: (lines: () => unknown[][]) => Promise<T>): Promis
   try { return await run(() => warn.mock.calls); } finally { warn.mockRestore(); error.mockRestore(); }
 }
 
+/** A fake clock whose sleeps resolve only when time advances. `kill` drops the pending sleeps, as an
+ * ended invocation's timers never fire. */
 function fakeTime() {
   let now = 0;
-  let id = 0;
-  const pending = new Map<number, { at: number; callback: () => void }>();
+  const pending = new Set<{ at: number; resolve: () => void }>();
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
   return {
     clock: () => now,
-    timers: {
-      set: (callback: () => void, ms: number) => { pending.set(++id, { at: now + ms, callback }); return id; },
-      clear: (handle: unknown) => { pending.delete(handle as number); },
-    },
-    /** Moves the clock without firing timers: an ended invocation's timers never fire. */
-    tick(ms: number) { now += ms; },
-    advance(ms: number) {
-      now += ms;
-      for (const [key, timer] of [...pending]) if (timer.at <= now) { pending.delete(key); timer.callback(); }
+    sleep: (ms: number) => new Promise<void>((resolve) => { pending.add({ at: now + ms, resolve }); }),
+    kill() { pending.clear(); },
+    /** Advances in 25 ms steps, letting woken waiters run between steps. */
+    async advance(ms: number) {
+      const end = now + ms;
+      await flush();
+      while (now < end) {
+        // With nobody sleeping, nothing can happen until the end.
+        now = pending.size ? Math.min(end, now + 25) : end;
+        for (const sleeper of [...pending]) if (sleeper.at <= now) { pending.delete(sleeper); sleeper.resolve(); }
+        await flush();
+      }
     },
   };
 }
+const fakeSlots = (time: ReturnType<typeof fakeTime>, capacity = 1) => new DatabaseClientSlots({ capacity, clock: time.clock, sleep: time.sleep });
+const outcome = (promise: Promise<unknown>) => promise.then(() => "granted", (error: unknown) => error);
 
 test("a real Prisma client waits for a Database Slot inside its first query, and one permit covers its transactions and reconnects", async () => {
   await quietly(async (calls) => {
@@ -274,31 +280,30 @@ test("a timed-out wait reaches the caller as a busy error through Prisma, and th
 
 test("slots serve the request class first, then arrival order", async () => {
   const time = fakeTime();
-  const slots = new DatabaseClientSlots({ capacity: 1, clock: time.clock, timers: time.timers });
+  const slots = fakeSlots(time);
   const order: string[] = [];
   const held = await slots.acquire("background");
   const waiting = (["background-1", "background-2", "request-1", "request-2"] as const).map((name) =>
     slots.acquire(name.startsWith("request") ? "request" : "background").then((permit) => { order.push(name); slots.release(permit); }));
   expect(slots.queued).toBe(4);
   slots.release(held);
+  await time.advance(200);
   await Promise.all(waiting);
   expect(order).toEqual(["request-1", "request-2", "background-1", "background-2"]);
   expect(slots.live).toBe(0);
 });
 
-test("a waiter that timed out leaves the queue and is never granted; release is idempotent", async () => {
+test("a waiter refuses itself when its wait runs out, leaves the queue, and release is idempotent", async () => {
   await quietly(async (calls) => {
     const time = fakeTime();
-    const slots = new DatabaseClientSlots({ capacity: 1, clock: time.clock, timers: time.timers });
+    const slots = fakeSlots(time);
     const held = await slots.acquire("background");
-    const request = slots.acquire("request").then(() => "granted", (error: unknown) => error);
-    const background = slots.acquire("background").then(() => "granted", (error: unknown) => error);
-    time.advance(4_000);
-    const refused = await request;
-    expect(refused).toBeInstanceOf(DatabaseBusyError);
-    expect(refused).toMatchObject({ priority: "request", waitedMs: 4_000 });
+    const request = outcome(slots.acquire("request"));
+    const background = outcome(slots.acquire("background"));
+    await time.advance(4_000);
+    expect(await request).toMatchObject({ name: "DatabaseBusyError", priority: "request", waitedMs: 4_000 });
     expect(slots.queued).toBe(1);
-    time.advance(4_000);
+    await time.advance(4_000);
     expect(await background).toMatchObject({ priority: "background", waitedMs: 8_000 });
     expect(logged(calls(), "db_slot_timeout")).toMatchObject([{ priority: "request", waitedMs: 4_000, queued: 1 }, { priority: "background", waitedMs: 8_000, queued: 0 }]);
     slots.release(held);
@@ -308,97 +313,67 @@ test("a waiter that timed out leaves the queue and is never granted; release is 
     const next = await slots.acquire("background");
     expect(slots.live).toBe(1);
     slots.release(next);
+  });
+});
+
+test("a waiter whose invocation ended is pruned and never takes a slot; the live waiter behind it does", async () => {
+  await quietly(async () => {
+    const time = fakeTime();
+    const slots = fakeSlots(time);
+    const held = await slots.acquire("background");
+    void outcome(slots.acquire("request"));
+    await time.advance(25);
+    time.kill();
+    const live = slots.acquire("background");
+    expect(slots.queued).toBe(2);
+    await time.advance(1_100);
+    expect(slots.queued).toBe(1);
+    slots.release(held);
+    await time.advance(50);
+    const permit = await live;
+    expect(slots.live).toBe(1);
+    slots.release(permit);
     expect(slots.live).toBe(0);
+  });
+});
+
+test("ended waiters do not pile up while every slot stays held", async () => {
+  await quietly(async () => {
+    const time = fakeTime();
+    const slots = fakeSlots(time);
+    const held = await slots.acquire("background");
+    for (let index = 0; index < 50; index++) void outcome(slots.acquire("request"));
+    time.kill();
+    expect(slots.queued).toBe(50);
+    const live = outcome(slots.acquire("background"));
+    await time.advance(1_100);
+    expect(slots.queued).toBe(1);
+    await time.advance(8_000);
+    expect(await live).toMatchObject({ name: "DatabaseBusyError" });
+    expect(slots.queued).toBe(0);
+    slots.release(held);
   });
 });
 
 test("a permit held 150 s is reclaimed only when another scope would wait, and its late release changes nothing", async () => {
   await quietly(async (calls) => {
     const time = fakeTime();
-    const slots = new DatabaseClientSlots({ capacity: 1, clock: time.clock, timers: time.timers });
+    const slots = fakeSlots(time);
     const leaked = await slots.acquire("background");
-    time.advance(149_999);
-    const early = slots.acquire("background").then(() => "granted", (error: unknown) => error);
-    time.advance(8_000);
+    await time.advance(100_000);
+    const early = outcome(slots.acquire("background"));
+    await time.advance(8_000);
     expect(await early).toBeInstanceOf(DatabaseBusyError);
     expect(logged(calls(), "db_slot_reclaimed")).toEqual([]);
+    await time.advance(42_000);
     const next = await slots.acquire("request");
-    expect(logged(calls(), "db_slot_reclaimed")).toMatchObject([{ heldMs: 157_999, live: 0 }]);
+    expect(logged(calls(), "db_slot_reclaimed")).toMatchObject([{ live: 0 }]);
     expect(slots.live).toBe(1);
     expect(slots.holds(leaked)).toBe(false);
     slots.release(leaked);
     expect(slots.live).toBe(1);
     slots.release(next);
     expect(slots.live).toBe(0);
-  });
-});
-
-/** Models a waiter whose invocation ended: Workers drops its continuation, so it never takes up a grant. */
-class AbandonedSlots extends DatabaseClientSlots {
-  abandon = false;
-  protected override claim(permit: DatabaseSlotPermit): DatabaseSlotPermit {
-    return this.abandon ? permit : super.claim(permit);
-  }
-}
-
-test("a grant its waiter never takes up is reclaimed after the handoff time, not after 150 s", async () => {
-  await quietly(async (calls) => {
-    const time = fakeTime();
-    const slots = new AbandonedSlots({ capacity: 1, clock: time.clock, timers: time.timers });
-    const held = await slots.acquire("background");
-    slots.abandon = true;
-    void slots.acquire("request");
-    slots.release(held);
-    await settled();
-    expect(slots.live).toBe(1);
-    slots.abandon = false;
-    time.tick(1_999);
-    const early = slots.acquire("background").then(() => "granted", (error: unknown) => error);
-    time.advance(8_000);
-    expect(await early).toBeInstanceOf(DatabaseBusyError);
-    expect(logged(calls(), "db_slot_reclaimed")).toEqual([]);
-    const next = await slots.acquire("background");
-    expect(logged(calls(), "db_slot_reclaimed")).toMatchObject([{ reason: "handoff", live: 0 }]);
-    expect(slots.live).toBe(1);
-    slots.release(next);
-    expect(slots.live).toBe(0);
-  });
-});
-
-test("a grant that a live waiter takes up late is counted again", async () => {
-  await quietly(async () => {
-    const time = fakeTime();
-    const slots = new AbandonedSlots({ capacity: 1, clock: time.clock, timers: time.timers });
-    const held = await slots.acquire("background");
-    slots.abandon = true;
-    const slow = slots.acquire("request");
-    slots.release(held);
-    const permit = await slow;
-    time.tick(2_000);
-    const other = slots.acquire("background");
-    const reclaimed = await other;
-    expect(slots.holds(permit)).toBe(false);
-    slots.abandon = false;
-    (slots as unknown as { claim(permit: DatabaseSlotPermit): void }).claim(permit);
-    expect(slots.holds(permit)).toBe(true);
-    expect(slots.live).toBe(2);
-    slots.release(permit);
-    slots.release(reclaimed);
-    expect(slots.live).toBe(0);
-  });
-});
-
-test("a waiter whose wait ran out is refused at grant time even if its timer never fired", async () => {
-  await quietly(async (calls) => {
-    const time = fakeTime();
-    const slots = new DatabaseClientSlots({ capacity: 1, clock: time.clock, timers: time.timers });
-    const held = await slots.acquire("background");
-    const stale = slots.acquire("request").then(() => "granted", (error: unknown) => error);
-    time.tick(4_000);
-    slots.release(held);
-    expect(await stale).toMatchObject({ name: "DatabaseBusyError", priority: "request", waitedMs: 4_000 });
-    expect(slots.live).toBe(0);
-    expect(logged(calls(), "db_slot_timeout")).toMatchObject([{ priority: "request", waitedMs: 4_000 }]);
   });
 });
 

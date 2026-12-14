@@ -58,9 +58,11 @@ export const DATABASE_CLIENT_WAIT_MS = { request: 4_000, background: 8_000 } as 
 /** A permit held this long was leaked by an invocation cancelled mid-scope; it is reclaimed on contention.
  * Accepted trade-off: a live scope held longer is no longer counted (`db_slot_reclaimed` shows it). */
 export const DATABASE_SLOT_RECLAIM_MS = 150_000;
-/** A granted permit its waiter has not taken up within this time was handed to an invocation that has
- * ended: Workers drops a continuation whose context is gone, so nothing would ever release it. */
-export const DATABASE_SLOT_HANDOFF_MS = 2_000;
+/** How often a waiter checks for a free slot. Each waiter takes its own permit from its own invocation,
+ * so a slot is never handed to an invocation that has ended. */
+export const DATABASE_SLOT_POLL_MS = 25;
+/** A waiter not seen for this long belongs to an ended invocation (its timers died with it). */
+export const DATABASE_SLOT_STALE_WAITER_MS = 1_000;
 
 /** Who is asking: a fetch is served before a Workflow step. Cron never waits. */
 export type DatabaseSlotPriority = "request" | "background" | "cron";
@@ -125,42 +127,42 @@ export interface DatabaseSlotPermit {
 interface Waiter {
   readonly priority: WaitingPriority;
   readonly enqueuedAt: number;
-  readonly grant: (permit: DatabaseSlotPermit) => void;
-  reject?: (error: Error) => void;
-  timer?: unknown;
+  seenAt: number;
 }
 
 interface DatabaseClientSlotsOptions {
   capacity?: number;
   waitMs?: Readonly<Record<WaitingPriority, number>>;
   reclaimMs?: number;
-  handoffMs?: number;
+  pollMs?: number;
+  staleWaiterMs?: number;
   clock?: () => number;
-  timers?: { set(callback: () => void, ms: number): unknown; clear(handle: unknown): void };
+  sleep?: (ms: number) => Promise<void>;
 }
 
-/** The isolate's Database Slots: at most `capacity` connected clients. Waiters are served request
- * class first, then FIFO. A waiter whose wait has run out is never granted. A grant counts as held
- * at once, but the waiter must take it up; one never taken up is reclaimed after the handoff time. */
+/** The isolate's Database Slots: at most `capacity` connected clients, apart from logged overdrafts.
+ * Waiters queue request class first, then FIFO, and each takes its own permit when its turn and a free
+ * slot meet. Nothing is granted across invocations: a waiter whose invocation ended stops checking in
+ * and is pruned, and a waiter whose wait ran out refuses itself. */
 export class DatabaseClientSlots {
   readonly capacity: number;
   private readonly held = new Set<DatabaseSlotPermit>();
-  /** Granted permits whose waiter has not resumed yet, by grant time. */
-  private readonly unclaimed = new Map<DatabaseSlotPermit, number>();
   private readonly queues: Record<WaitingPriority, Waiter[]> = { request: [], background: [] };
   private readonly waitMs: Readonly<Record<WaitingPriority, number>>;
   private readonly reclaimMs: number;
-  private readonly handoffMs: number;
+  private readonly pollMs: number;
+  private readonly staleWaiterMs: number;
   private readonly clock: () => number;
-  private readonly timers: NonNullable<DatabaseClientSlotsOptions["timers"]>;
+  private readonly sleep: (ms: number) => Promise<void>;
 
   constructor(options: DatabaseClientSlotsOptions = {}) {
     this.capacity = options.capacity ?? DATABASE_CLIENTS_PER_ISOLATE;
     this.waitMs = options.waitMs ?? DATABASE_CLIENT_WAIT_MS;
     this.reclaimMs = options.reclaimMs ?? DATABASE_SLOT_RECLAIM_MS;
-    this.handoffMs = options.handoffMs ?? DATABASE_SLOT_HANDOFF_MS;
+    this.pollMs = options.pollMs ?? DATABASE_SLOT_POLL_MS;
+    this.staleWaiterMs = options.staleWaiterMs ?? DATABASE_SLOT_STALE_WAITER_MS;
     this.clock = options.clock ?? (() => performance.now());
-    this.timers = options.timers ?? { set: (callback, ms) => setTimeout(callback, ms), clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>) };
+    this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   }
 
   /** Held permits, including any taken over the cap. */
@@ -171,34 +173,31 @@ export class DatabaseClientSlots {
   holds(permit: DatabaseSlotPermit): boolean { return this.held.has(permit); }
 
   /** Waits for a slot, or rejects with `DatabaseBusyError` once this priority's wait runs out. */
-  acquire(priority: WaitingPriority): Promise<DatabaseSlotPermit> {
-    const granted = new Promise<DatabaseSlotPermit>((resolve, reject) => {
-      const waiter: Waiter = { priority, enqueuedAt: this.clock(), grant: resolve };
-      this.queues[priority].push(waiter);
-      if (this.held.size >= this.capacity) this.reclaim();
-      this.pump();
-      if (!this.queues[priority].includes(waiter)) return;
-      waiter.timer = this.timers.set(() => {
-        const queue = this.queues[priority];
-        const index = queue.indexOf(waiter);
-        if (index < 0) return;
-        queue.splice(index, 1);
-        const waitedMs = Math.round(this.clock() - waiter.enqueuedAt);
-        log("warn", "db_slot_timeout", { priority, waitedMs, queued: this.queued, live: this.held.size });
-        reject(new DatabaseBusyError(priority, waitedMs));
-      }, this.waitMs[priority]);
-      waiter.reject = reject;
-    });
-    // This continuation runs in the waiter's own invocation, so it runs only if that invocation is alive.
-    return granted.then((permit) => this.claim(permit));
-  }
-
-  /** The waiter took up its grant. Protected so a test can model an ended invocation that never does. */
-  protected claim(permit: DatabaseSlotPermit): DatabaseSlotPermit {
-    this.unclaimed.delete(permit);
-    // Reclaimed as abandoned while this invocation was slow to resume: count it again.
-    if (!this.held.has(permit)) this.held.add(permit);
-    return permit;
+  async acquire(priority: WaitingPriority): Promise<DatabaseSlotPermit> {
+    const queue = this.queues[priority];
+    const waiter: Waiter = { priority, enqueuedAt: this.clock(), seenAt: this.clock() };
+    queue.push(waiter);
+    try {
+      for (;;) {
+        const now = this.clock();
+        waiter.seenAt = now;
+        // Pruned as stale while this invocation was slow to resume: rejoin, keeping the original deadline.
+        if (!queue.includes(waiter)) queue.push(waiter);
+        this.prune(now);
+        if (this.held.size >= this.capacity) this.reclaim(now);
+        const turn = [...this.queues.request, ...this.queues.background].indexOf(waiter);
+        if (turn < this.capacity - this.held.size) return this.take();
+        const waitedMs = now - waiter.enqueuedAt;
+        if (waitedMs >= this.waitMs[priority]) {
+          log("warn", "db_slot_timeout", { priority, waitedMs: Math.round(waitedMs), queued: this.queued - 1, live: this.held.size });
+          throw new DatabaseBusyError(priority, Math.round(waitedMs));
+        }
+        await this.sleep(Math.min(this.pollMs, this.waitMs[priority] - waitedMs));
+      }
+    } finally {
+      const index = queue.indexOf(waiter);
+      if (index >= 0) queue.splice(index, 1);
+    }
   }
 
   /** Takes a slot without waiting, over the cap if need be. */
@@ -210,41 +209,24 @@ export class DatabaseClientSlots {
 
   /** Returns a permit. Idempotent; a reclaimed permit is already gone. */
   release(permit: DatabaseSlotPermit): void {
-    this.unclaimed.delete(permit);
-    if (this.held.delete(permit)) this.pump();
+    this.held.delete(permit);
   }
 
-  private pump() {
-    while (this.held.size < this.capacity) {
-      const waiter = this.queues.request.shift() ?? this.queues.background.shift();
-      if (!waiter) return;
-      if (waiter.timer !== undefined) this.timers.clear(waiter.timer);
-      // Its timer belongs to its invocation and may never fire if that invocation ended.
-      const waitedMs = this.clock() - waiter.enqueuedAt;
-      if (waitedMs >= this.waitMs[waiter.priority]) {
-        log("warn", "db_slot_timeout", { priority: waiter.priority, waitedMs: Math.round(waitedMs), queued: this.queued, live: this.held.size });
-        waiter.reject?.(new DatabaseBusyError(waiter.priority, Math.round(waitedMs)));
-        continue;
+  /** Drops waiters of ended invocations, so they neither block the queue nor pile up. */
+  private prune(now: number) {
+    for (const queue of [this.queues.request, this.queues.background]) {
+      for (let index = queue.length - 1; index >= 0; index--) {
+        if (now - queue[index]!.seenAt > this.staleWaiterMs) queue.splice(index, 1);
       }
-      const permit = this.take();
-      this.unclaimed.set(permit, this.clock());
-      waiter.grant(permit);
     }
   }
 
-  private reclaim() {
-    const now = this.clock();
-    for (const [permit, grantedAt] of this.unclaimed) {
-      if (now - grantedAt < this.handoffMs) continue;
-      this.unclaimed.delete(permit);
-      this.held.delete(permit);
-      log("warn", "db_slot_reclaimed", { reason: "handoff", heldMs: Math.round(now - grantedAt), live: this.held.size });
-    }
+  private reclaim(now: number) {
     for (const permit of this.held) {
       const heldMs = now - permit.acquiredAt;
       if (heldMs < this.reclaimMs) continue;
       this.held.delete(permit);
-      log("warn", "db_slot_reclaimed", { reason: "age", heldMs: Math.round(heldMs), live: this.held.size });
+      log("warn", "db_slot_reclaimed", { heldMs: Math.round(heldMs), live: this.held.size });
     }
   }
 }

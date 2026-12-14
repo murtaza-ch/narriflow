@@ -1,3 +1,4 @@
+import { databaseBusy } from "@narriflow/db/client";
 import { boundedExpectedDomainFailureDetails, isExpectedDomainFailure, type ExpectedDomainFailureKind } from "@narriflow/services/expected-domain-failure";
 import { hasFeature } from "@narriflow/services/plan-features";
 import { INTEGRATION_ACCESS_MESSAGES, INTEGRATION_COMMANDS, IntegrationAdmission, operationReadScope, type IntegrationCommand, type IntegrationPrincipal } from "@narriflow/services/integration-admission";
@@ -137,7 +138,9 @@ export function mcpToolFailure(error: unknown) {
     ? { error: error.code, kind: error.kind, message: mcpFailureMessage(error), retryGuidance: failureRetryGuidance[error.kind],
         ...(details ? { details } : {}),
         ...(error.retryAfterSeconds ? { retryAfterSeconds: error.retryAfterSeconds } : {}) }
-    : { error: "narriflow_tool_failed", message: "Narriflow tool failed without exposing internal details" };
+    : databaseBusy(error)
+      ? { error: "database_busy", kind: "unavailable", message: "Narriflow is busy. Retry this call in a few seconds.", retryGuidance: failureRetryGuidance.unavailable, retryAfterSeconds: 2 }
+      : { error: "narriflow_tool_failed", message: "Narriflow tool failed without exposing internal details" };
   return { isError: true as const, content: [{ type: "text" as const, text: JSON.stringify(payload) }],
     structuredContent: { data: payload } };
 }

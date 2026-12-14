@@ -5,6 +5,7 @@ import { SocialPublicationRecoveryError } from "@narriflow/services/social-publi
 import { WorkspaceOperationError, type WorkspaceActorContext } from "@narriflow/services/workspace.service";
 import { workspaceAllowsCapability, type WorkspaceCapability } from "@narriflow/validators";
 import { INTEGRATION_COMMANDS } from "@narriflow/services/integration-admission";
+import { DatabaseBusyError } from "@narriflow/db/client";
 import { MCP_TOOL_COMMANDS, McpToolAdmission, mcpToolFailure, type NarriflowMcpPrincipal, type NarriflowMcpToolName } from "./mcp-tool-admission";
 
 const USER_ID = "00000000-0000-4000-8000-000000000001";
@@ -187,4 +188,11 @@ describe("MCP expected failure translation", () => {
     expect(result.structuredContent.data).toEqual({ error: "narriflow_tool_failed", message: "Narriflow tool failed without exposing internal details" });
     expect(result.content[0]!.text).not.toContain("secret");
   }));
+
+  test("a busy database is a retryable failure with retry guidance, however it is wrapped", () => {
+    for (const error of [new DatabaseBusyError("request", 4_000), new Error("tool", { cause: new DatabaseBusyError("background", 8_000) })]) {
+      expect(mcpToolFailure(error).structuredContent.data).toEqual({ error: "database_busy", kind: "unavailable",
+        message: "Narriflow is busy. Retry this call in a few seconds.", retryGuidance: "retry_later", retryAfterSeconds: 2 });
+    }
+  });
 });
