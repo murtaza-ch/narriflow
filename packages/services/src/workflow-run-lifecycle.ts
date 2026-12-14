@@ -2435,10 +2435,11 @@ export class WorkflowRunLifecycle {
       const rows = [...proposers, ...membership.editors];
       // A failed proposer or editor beside a completed one lost only its own row; the run fails only in the failed phase,
       // with the code of the row that decided it: a cancelled row, else the first failed proposer when none completed,
-      // else the first failed editor.
+      // else the first failed editor. Membership and the phase guarantee that row exists; its absence is a defect, never
+      // attributed to an unrelated row.
       const failed = phase !== "failed" ? undefined : rows.find(window => window.status === "cancelled")
-        ?? (proposers.some(window => window.status === "completed") ? membership.editors.find(window => window.status === "failed") : proposers.find(window => window.status === "failed"))
-        ?? rows.find(window => window.status === "failed");
+        ?? (proposers.some(window => window.status === "completed") ? membership.editors.find(window => window.status === "failed") : proposers.find(window => window.status === "failed"));
+      if (phase === "failed" && !failed) throw new Error("selection_failed_row_missing");
       if (phase === "proposing" || phase === "editing") {
         const progress = phase === "editing" ? 75 : 20 + Math.round(proposers.filter(window => window.status !== "queued" && window.status !== "running").length / proposers.length * 50);
         await tx.workflowRun.update({ where: { id: run.id }, data: { progress } });

@@ -177,6 +177,8 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
     return overEvidence<{ evidence: PreparedClipSelectionFinalization } | { editors: ClipSelectionEditorRowRequest[] }>(proof, async () => {
       const { capsule, results } = await readProposals(parent, proof);
       const plan = buildClipSelectionPlan(capsule.planning);
+      // The plan's proposer count, checked before either outcome as restore checks it: a caption-only plan stages one placeholder row.
+      if ((plan.kind === "selection" ? CLIP_SELECTION_PASSES * plan.windows.length : 1) !== proof.windowCount) throw new Error("Selection window mismatch");
       if (plan.kind === "caption_only") return { evidence: { proof, outcome: { kind: "caption_only", contentPack: capsule.planning.contentPack,
         clips: clipRows(parent, capsule, plan.clips, "caption-only", totalTokens(results)) } } };
       const editors: ClipSelectionEditorRowRequest[] = [];

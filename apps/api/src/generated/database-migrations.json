@@ -191,5 +191,6 @@
   "20261208010000_asset_upload_direct",
   "20261211010000_clip_selection_editor_slot",
   "20261211200000_transcript_selection_content_hash",
-  "20261212010000_clip_selection_editor_slots"
+  "20261212010000_clip_selection_editor_slots",
+  "20261214010000_clip_selection_passes"
 ]

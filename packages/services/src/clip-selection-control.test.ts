@@ -12,6 +12,8 @@ import { createClipSelectionProvider, PROVIDER_RESPONSE_MAX_BYTES } from "./clip
 import { CLIP_DETECTION_JSON_SCHEMA, normalizeLlmClip, SYSTEM_PROMPT } from "./clip-selection-policy";
 import * as selectionWindow from "./clip-selection-window";
 import * as executionDispatch from "./execution-dispatch";
+import * as executionObjectCleanup from "./execution-object-cleanup";
+import * as mediaCleanup from "./media-cleanup";
 import { WorkflowFailure } from "./workflow-attempt-contract";
 
 const { clipSelectionBytesHash, clipSelectionWindowInputHash, encodeClipSelectionInput } = selectionInput;
@@ -599,6 +601,15 @@ describe("the parent loop", () => {
     }
   });
 
+  test("a caption-only pool whose proof names other than one proposer row fails the run instead of finalizing", async () => {
+    const world = await selectionWorld({ clips: [], contentPack: { mode: "caption_only" } });
+    const proof = { ...world.proof, windowCount: CLIP_SELECTION_PASSES };
+    const { log, run } = parentRun({ storage: world.storage, reads: [{ kind: "needs_editor", parent, proof }], finals: [{ kind: "failed", dispatchIds: [] }] });
+    await run();
+    expect(log.ensures).toEqual([]);
+    expect(log.finals[0]).toEqual({ proof, outcome: { kind: "failure", code: "selection_result_invalid" } });
+  });
+
   test("a failed proposer and an oversized pool lose only their own editor rows", async () => {
     const oversized = Array.from({ length: 201 }, () => raw(0, 49));
     const world = await selectionWorld({ failedSlots: [1], slotPools: { 3: oversized } });
@@ -820,11 +831,50 @@ test("two plan windows stage ten proposer rows, pass-major, each with its own in
   expect(plannedProposerRows(captioned.frozen.planning).map(row => [row.windowIndex, row.userPrompt])).toEqual([[0, null]]);
 });
 
-test("a kept clip maps back through its own pass's request when two passes share a plan window and a candidate id", async () => {
-  // One 1500 s plan window. Pass 1's proposer found other moments than pass 0's, under the same candidate ids.
-  const world = await selectionWorld({ durationSec: 1500, slotPools: { 1: [raw(1200, 1249), raw(1320, 1369)] } });
+test("preparation persists K × W proposer rows, each carrying windowCount K × W, and registers each one's driver and deadline", async () => {
+  // A 2400 s source is two plan windows.
+  const rows: Array<Record<string, unknown>> = [];
+  const objects = new Map<string, Uint8Array>();
+  const tx = { $queryRaw: async () => [], workflowRun: { update: async () => ({}) }, mediaCleanupObligation: { updateMany: async () => ({ count: 0 }) },
+    transcript: { findUniqueOrThrow: async () => ({ id: "00000000-0000-4000-8000-000000000003", selectionGeneration: 1, workflowAttemptId: null, selectionContentHash: "b".repeat(64), sourceRevision: 1,
+      sourceAudioId: null, sourceAudio: null, durationSeconds: 2400, utterancesJson: sentences.slice(0, 240), text: "transcript", speakerCount: 1, languageCode: "en" }) },
+    clipSelectionWindow: { findMany: async () => [...rows], create: async ({ data }: { data: Record<string, unknown> }) => { const row = { status: "queued", generation: 1, retryAt: null, ...data }; rows.push(row); return row; } } };
+  const base = capsule(await schemaHash(CLIP_DETECTION_JSON_SCHEMA));
+  restores.push(spyOn(selectionWindow, "lockClipSelectionParent").mockImplementation((async () => ({ now: T0, transcript: { id: base.transcript.id },
+    run: { id: parent.id, generation: 1, deploymentEpoch: 1, status: "queued", contentPack: { ...base.planning.contentPack, draft: false } },
+    project: { id: parent.projectId, workspaceId: "workspace", title: "Title", sourceDurationSeconds: 2400, sourceProbe: null, brandSnapshot: null, brandProfileSnapshot: null, brandProfileId: null } })) as never));
+  restores.push(spyOn(mediaCleanup, "admitMediaCleanupObligations").mockImplementation((async () => {}) as never));
+  restores.push(spyOn(executionObjectCleanup, "lockPlannedExecutionObject").mockImplementation((async () => {}) as never));
+  restores.push(spyOn(selectionWindow, "registerClipSelectionWindow").mockImplementation((async (_tx: unknown, row: { id: string }) => ({ dispatchId: `driver-${row.id}`, subject: { kind: "clip_selection_window", id: row.id } })) as never));
+  restores.push(spyOn(executionDispatch, "appendExecutionDispatch").mockImplementation((async (_tx: unknown, input: { subject: { id: string } }) => ({ reference: { dispatchId: `deadline-${input.subject.id}` } })) as never));
+  const storage: ClipSelectionControlPorts["storage"] = {
+    read: async reference => objects.get(reference.storageKey)!,
+    write: async (key, bytes) => { objects.set(key, bytes); return { etag: '"w"', byteLength: bytes.byteLength, sha256: await clipSelectionBytesHash(bytes) }; },
+  };
+  const preparation = createClipSelectionPreparation({ database: () => ({ $transaction: async (body: (client: unknown) => Promise<unknown>) => body(tx) }) as never, storage,
+    provider: base.provider, editorProvider: editorPass.provider });
+  const prepared = await preparation.prepare(parentReference);
+  if (prepared.kind !== "prepared") throw new Error(`Expected prepared, got ${prepared.kind}`);
+  const count = CLIP_SELECTION_PASSES * 2;
+  expect(prepared.windowCount).toBe(count);
+  expect(rows.map(row => [row.windowIndex, row.windowCount])).toEqual(Array.from({ length: count }, (_, slot) => [slot, count]));
+  expect(rows.map(row => row.startSec)).toEqual(Array.from({ length: count }, (_, slot) => rows[slot % 2]!.startSec));
+  expect(prepared.dispatchIds).toHaveLength(2 * count);
+  expect(new Set(rows.map(row => row.inputHash)).size).toBe(count);
+});
+
+test("a kept clip takes its own pass's seed when two passes share a plan window, a candidate id and the cut's context", async () => {
+  // One 400 s plan window. Pass 1's candidate 1 is another moment with another category and emotional intensity, and its
+  // cut lies inside pass 0's context too, so only the pass tells the two seeds apart.
+  const world = await selectionWorld({ slotPools: { 1: [{ ...raw(60, 109), category: "story", emotional_intensity: 90 }, raw(120, 169)] } });
+  for (const slot of [0, 1]) {
+    const request = world.request(slot);
+    expect(request.candidates.map(candidate => candidate.id)).toContain(1);
+    expect(request.contextIds).toEqual(expect.arrayContaining([0, 4, 6, 10]));
+  }
+  expect(world.request(0).candidates.find(candidate => candidate.id === 1)!.seed).toMatchObject({ category: "insight", emotionalIntensity: 50 });
   const stored: Array<{ slot: number; storageKey: string; sha256: string; byteLength: number }> = [];
-  for (const [slot, answer] of [[0, editorAnswer([pick(1, 1, 0, 4, "Pass zero")])], [1, editorAnswer([pick(1, 1, 120, 124, "Pass one")])]] as const) {
+  for (const [slot, answer] of [[0, editorAnswer([pick(1, 1, 0, 4, "Pass zero")])], [1, editorAnswer([pick(1, 1, 6, 10, "Pass one")])]] as const) {
     const editor = await world.editorOf(slot);
     const ports = {
       preparation: { readWindow: async () => ({ parent, status: "queued", role: "editor", selectionHash: world.input.sha256, windowCount: world.windowCount, windowIndex: editor.windowIndex,
@@ -850,8 +900,8 @@ test("a kept clip maps back through its own pass's request when two passes share
   }));
   const outcome = await finalizeEdited(world, { kind: "edited", parent, proof: { ...world.proof, editors } });
   if (outcome.kind !== "edited") throw new Error(`Expected edited, got ${JSON.stringify(outcome)}`);
-  // Equal score, window and row rank: the earlier pass first. Pass one's cut keeps its own seed's bounds.
-  expect(outcome.clips.map(clip => [clip.title, Math.floor(clip.startSec / 100)])).toEqual([["Pass zero", 0], ["Pass one", 11]]);
+  // Equal score, window and row rank: the earlier pass first. Each clip carries its own pass's seed metadata.
+  expect(outcome.clips.map(clip => [clip.title, Math.round(clip.startSec), clip.category, clip.emotionalIntensityScore])).toEqual([["Pass zero", 0, "insight", 50], ["Pass one", 60, "story", 90]]);
   expect(outcome.counts).toMatchObject({ editors: 2, passes: 5, merged: 2, uncoveredWindows: [] });
 });
 
@@ -943,6 +993,20 @@ describe("the editor set under a staging transaction", () => {
       expect([...db.committed.dispatches]).toEqual(dispatchIds);
       for (const spy of restores.splice(0)) spy.mockRestore();
     }
+  });
+
+  test("an early request for an editor beside a running proposer is refused before any insert", async () => {
+    // One plan window, five proposer slots: slot 0 completed, slot 1 still running, the rest failed. The proof binds slot 0 alone and matches.
+    const world = await selectionWorld({ failedSlots: [1, 2, 3, 4] });
+    const { db, preparation, editors } = stagedEditorCreation(world);
+    db.committed.rows[1]!.status = "running";
+    const editor = await world.editorOf(0);
+    expect(editor.windowIndex).toBe(5);
+    await expect(preparation.ensureEditorWindows(parentReference, { proof: world.proof, editors: [{ windowIndex: 5, inputHash: editor.inputHash, estimatedTokens: 1000 }] }))
+      .rejects.toThrow("selection_editor_phase_invalid");
+    expect(db.inserts).toBe(0);
+    expect(editors()).toEqual([]);
+    expect([...db.committed.dispatches]).toEqual([]);
   });
 
   test("two parents racing over a multi-editor set create it once; the parent lock is held until commit", async () => {

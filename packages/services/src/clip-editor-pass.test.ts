@@ -208,7 +208,7 @@ describe("request", () => {
     expect(() => requestFor(plan, [...Array(141).fill(good), ...Array(60).fill(inverted)])).toThrow(ClipEditorRequestTooLarge);
   });
 
-  test("golden: a changed prompt needs a new request version", () => {
+  test("golden: the user prompt bytes are pinned for each request version", () => {
     const golden: Record<number, string> = {
       1: "19bd2913941345501536d8f86eef87b3f4a42d76bcba8c61f097e0f38e68ab44",
       2: "19bd2913941345501536d8f86eef87b3f4a42d76bcba8c61f097e0f38e68ab44",
@@ -221,7 +221,7 @@ describe("request", () => {
     const request = requestFor(planOf([turn]), lines([0, 2], [30, 32]));
     expect(
       createHash("sha256").update(request.userPrompt).digest("hex"),
-      "The editor prompt changed: bump CLIP_EDITOR_REQUEST_VERSION and record the new hash here",
+      "The editor user prompt changed. Bump CLIP_EDITOR_REQUEST_VERSION only if a sentence id or candidate id changed meaning; for a wording-only change, update this version's hash",
     ).toBe(golden[CLIP_EDITOR_REQUEST_VERSION]!);
   });
 });

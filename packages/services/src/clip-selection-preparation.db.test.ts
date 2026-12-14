@@ -7,7 +7,7 @@ import { appendExecutionDispatch } from "./execution-dispatch";
 import { workflowRunExecutionInputHash } from "./workflow-execution-input";
 import { clipSelectionBytesHash, decodeClipSelectionInput } from "./clip-selection-input";
 import { createClipSelectionPreparation, type ClipSelectionStorage } from "./clip-selection-preparation";
-import { createClipSelectionLifecycle, clipSelectionWindowResultKey } from "./clip-selection-window";
+import { createClipSelectionLifecycle } from "./clip-selection-window";
 import { createClipSelectionControl } from "./clip-selection-control";
 import { WorkflowRunLifecycle } from "./workflow-run-lifecycle";
 import { withServiceEnvironment } from "./runtime-environment";
@@ -64,8 +64,9 @@ dbDescribe("Frozen selection preparation", () => {
     const prepared = await preparation.prepare(f.reference);
     expect(prepared.kind).toBe("prepared");
     if (prepared.kind !== "prepared") throw new Error("Selection was not prepared");
-    expect(prepared.windows).toHaveLength(2);
-    expect(prepared.dispatchIds).toHaveLength(4);
+    // Two plan windows under five passes: ten proposer rows, each with a driver and a deadline dispatch.
+    expect(prepared.windows).toHaveLength(10);
+    expect(prepared.dispatchIds).toHaveLength(20);
     expect(JSON.stringify(prepared).length).toBeLessThan(65536);
     expect(store.objects.size).toBe(1);
     expect(await preparation.prepare(f.reference)).toEqual(prepared);
@@ -211,7 +212,7 @@ dbDescribe("Frozen selection preparation", () => {
     const prepared = await preparation.prepare(f.reference);
     if (prepared.kind !== "prepared") throw new Error("Selection was not prepared");
     for (const reference of prepared.windows) expect(await control.runWindow(reference)).toEqual({ kind: "complete", outcome: "completed" });
-    expect(requests).toBe(2);
+    expect(requests).toBe(10);
     await withServiceEnvironment({}, () => runSelectionTestEditor(control, preparation, f.reference));
     const trigger = `selection_fail_${crypto.randomUUID().replaceAll("-", "")}`;
     await db.$executeRawUnsafe(`CREATE FUNCTION "${trigger}"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF EXISTS (SELECT 1 FROM "Clip" WHERE id=NEW."clipId" AND "projectId"='${f.project.id}'::uuid) THEN RAISE EXCEPTION 'Injected render admission failure'; END IF; RETURN NEW; END; $$`);
@@ -260,7 +261,7 @@ dbDescribe("Frozen selection preparation", () => {
     expect(await db.clipExport.count({ where: { projectId: f.project.id } })).toBe(1);
     expect(await db.clip.count({ where: { projectId: f.project.id } })).toBe(1);
   });
-  test("an exhausted window fails its unleased parent and revokes a sibling before its late result can publish", async () => {
+  test("an exhausted proposer loses only its own row: the parent waits and its running sibling still completes", async () => {
     const f = await fixture(), store = storageFixture();
     const preparation = createClipSelectionPreparation({ database: () => db, storage: store.storage, provider, editorProvider });
     const prepared = await preparation.prepare(f.reference);
@@ -273,12 +274,12 @@ dbDescribe("Frozen selection preparation", () => {
     expect((await lifecycle.retry(first.attempt, { code: "openai_quota_exhausted" })).kind).toBe("failed");
     const workflow = withServiceEnvironment({}, () => new WorkflowRunLifecycle({ prisma: db }));
     const control = createClipSelectionControl({ preparation, lifecycle, finalization: workflow, storage: store.storage, async deliver() {}, provider: { async generate() { throw new Error("No new model request"); } } });
-    expect(await withServiceEnvironment({}, () => control.runParent(f.reference))).toEqual({ kind: "complete", outcome: "failed" });
-    expect((await db.clipSelectionWindow.findUniqueOrThrow({ where: { id: prepared.windows[1]!.subject.id } })).status).toBe("cancelled");
-    expect((await db.executionAttempt.findUniqueOrThrow({ where: { attemptToken: sibling.attempt.token } }))).toMatchObject({ status: "cancelled", failureCode: "openai_quota_exhausted" });
-    expect((await lifecycle.complete(sibling.attempt, { storageKey: clipSelectionWindowResultKey(sibling.attempt, "f".repeat(64), crypto.randomUUID()), etag: '"late"', sha256: "f".repeat(64), byteLength: 100, tokensUsed: 100, providerRequestId: "req_late" })).kind).toBe("superseded");
+    expect((await withServiceEnvironment({}, () => control.runParent(f.reference))).kind).toBe("wait");
+    expect((await db.clipSelectionWindow.findUniqueOrThrow({ where: { id: prepared.windows[0]!.subject.id } }))).toMatchObject({ status: "failed", errorCode: "openai_quota_exhausted" });
+    expect((await db.clipSelectionWindow.findUniqueOrThrow({ where: { id: prepared.windows[1]!.subject.id } })).status).toBe("running");
+    expect((await db.executionAttempt.findUniqueOrThrow({ where: { attemptToken: sibling.attempt.token } }))).toMatchObject({ status: "running", revokedAt: null });
     expect(await db.clip.count({ where: { projectId: f.project.id } })).toBe(0);
-    expect((await db.workflowRun.findUniqueOrThrow({ where: { id: f.run.id } }))).toMatchObject({ status: "failed", errorCode: "openai_quota_exhausted", attemptId: null });
+    expect((await db.workflowRun.findUniqueOrThrow({ where: { id: f.run.id } }))).toMatchObject({ status: "waiting", errorCode: null, attemptId: null });
   });
   test("source cancellation revokes active window ownership together with its unleased parent", async () => {
     const f = await fixture(), store = storageFixture();
@@ -298,7 +299,7 @@ dbDescribe("Frozen selection preparation", () => {
       return workflow.cancelSourceExecutionsWithinTransaction(tx, { projectId: f.project.id, deploymentEpoch: f.reference.deploymentEpoch, errorCode: "source_audio_video_mismatch", now: new Date() });
     }));
     expect((await db.workflowRun.findUniqueOrThrow({ where: { id: f.run.id } })).status).toBe("cancelled");
-    expect(await db.clipSelectionWindow.count({ where: { workflowRunId: f.run.id, status: "cancelled" } })).toBe(2);
+    expect(await db.clipSelectionWindow.count({ where: { workflowRunId: f.run.id, status: "cancelled" } })).toBe(10);
     expect((await db.executionAttempt.findUniqueOrThrow({ where: { attemptToken: active.attempt.token } }))).toMatchObject({ status: "cancelled", failureCode: "source_audio_video_mismatch" });
     expect((await lifecycle.start(active.attempt, { minRemainingMs: 1 })).kind).toBe("superseded");
   });

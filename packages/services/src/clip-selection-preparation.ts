@@ -319,6 +319,8 @@ export function createClipSelectionPreparation(config: { database: () => PrismaC
         const membership = clipSelectionMembership(rows);
         if (!clipSelectionLineageCurrent(rows, state.transcript)) return { kind: "superseded", dispatchIds: [] };
         if (membership.editors.length) return { kind: "exists", statuses: membership.editors.map(row => row.status), dispatchIds: (await registerSelectionChildren(tx, membership)).dispatchIds };
+        // Editors are created only once every proposer has ended. The proof binds completed rows alone, so it cannot enforce this.
+        if (clipSelectionPhase(membership) !== "needs_editor") throw new Error("selection_editor_phase_invalid");
         if (!clipSelectionProposerProofMatches(membership.proposers, request.proof)) throw new Error("selection_finalization_proof_conflict");
         const first = membership.proposers[0]!;
         // One slot per completed proposer with a usable pool, ascending; a failed proposer, an empty pool or an oversized one gets no row.
