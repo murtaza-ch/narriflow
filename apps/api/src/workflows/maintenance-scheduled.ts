@@ -27,7 +27,7 @@ export function createMaintenanceScheduledHandler(dependencies: ScheduledDepende
     const scheduledAt = new Date(controller.scheduledTime);
     if (!Number.isFinite(scheduledAt.getTime())) throw Error("maintenance_schedule_invalid");
     await withWorkerServices(bindings, workerServiceEnvironment(bindings), () => withDatabaseScope(
-      // Cron never waits for a Database Slot: a refused run is not retried, and each hourly window is read once.
+      // Cron is never refused a Database Slot (it waits, then overdrafts): a refused run is not retried, and each hourly window is read once.
       (dependencies.createScope ?? ((connectionString, priority) => createDatabaseScope({ connectionString, priority })))(bindings.HYPERDRIVE.connectionString, "cron"),
       async () => {
         const hourly = cadence === "hourly";

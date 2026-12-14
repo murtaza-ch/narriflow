@@ -430,7 +430,7 @@ test("a stalled waiter keeps its own slot free but does not idle the others", as
   slots.release(holders[2]!);
 });
 
-test("a waiter a peer found past its deadline refuses itself, even when its own clock lags", async () => {
+test("a waiter whose clock lags behind a peer's refuses itself at the deadline the isolate has seen", async () => {
   await quietly(async () => {
     const time = fakeTime();
     const slots = fakeSlots(time);
@@ -547,7 +547,7 @@ test("a scope opened from the context of a closed scope waits like a top-level s
   });
 });
 
-test("reading the client again after release never waits, and over the cap it is an overdraft", async () => {
+test("reading the client again after release waits out its budget, then takes a slot over the cap", async () => {
   await quietly(async (calls) => {
     const slots = new DatabaseClientSlots({ capacity: 1, waitMs: { request: 20, background: 20 } });
     const otherMayEnd = deferred();
@@ -570,7 +570,50 @@ test("reading the client again after release never waits, and over the cap it is
   });
 });
 
-test("cron never waits for a slot", async () => {
+test("a reopen that a slot frees for in time takes it with no overdraft", async () => {
+  await quietly(async (calls) => {
+    const slots = new DatabaseClientSlots({ capacity: 1, waitMs: { request: 1_000, background: 1_000 } });
+    const otherMayEnd = deferred();
+    let other!: Promise<unknown>;
+    await withDatabaseScope(gated(slots), async () => {
+      await query();
+      await releaseDatabaseClient();
+      other = withDatabaseScope(gated(slots), async () => { await query(); await otherMayEnd.promise; });
+      await settled();
+      const reopened = query().then(() => undefined); // a Prisma query runs only once awaited
+      for (let tries = 0; tries < 100 && slots.queued === 0 && slots.live === 1; tries++) await settled();
+      expect(slots.queued).toBe(1);
+      expect(slots.live).toBe(1);
+      otherMayEnd.resolve();
+      await other;
+      await reopened;
+      expect(slots.live).toBe(1);
+    });
+    expect(logged(calls(), "db_client_overdraft")).toEqual([]);
+    expect(slots.live).toBe(0);
+  });
+});
+
+test("a waiter pruned as stale and resuming on a lagging clock still refuses at the isolate's deadline", async () => {
+  await quietly(async () => {
+    const time = fakeTime();
+    const slots = fakeSlots(time);
+    const held = await slots.acquire("background");
+    const request = outcome(time.as("request", () => slots.acquire("request")));
+    const step = outcome(time.as("step", () => slots.acquire("background")));
+    await time.advance(3_700);
+    time.stall("request", 4_010);
+    time.lag("request", 285);
+    await time.advance(300);
+    expect(slots.queued).toBe(1);
+    slots.release(held);
+    await time.advance(25);
+    expect(await request).toBeInstanceOf(DatabaseBusyError);
+    expect(await step).toBe("granted");
+  });
+});
+
+test("cron waits out its budget, then takes a slot over the cap instead of failing", async () => {
   await quietly(async (calls) => {
     const slots = new DatabaseClientSlots({ capacity: 1, waitMs: { request: 20, background: 20 } });
     const holderMayEnd = deferred();

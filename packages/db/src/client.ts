@@ -65,7 +65,7 @@ export const DATABASE_SLOT_POLL_MS = 25;
  * waiter pruned while slow to resume rejoins at its original place, so this can stay short. */
 export const DATABASE_SLOT_STALE_WAITER_MS = 250;
 
-/** Who is asking: a fetch is served before a Workflow step. Cron never waits. */
+/** Who is asking: a fetch is served before a Workflow step. Cron is never refused. */
 export type DatabaseSlotPriority = "request" | "background" | "cron";
 type WaitingPriority = Exclude<DatabaseSlotPriority, "cron">;
 
@@ -131,8 +131,6 @@ interface Waiter {
   readonly sequence: number;
   readonly enqueuedAt: number;
   seenAt: number;
-  /** Set when a peer finds this waiter past its deadline. Final: invocation clocks can lag one another. */
-  expired?: true;
 }
 
 interface DatabaseClientSlotsOptions {
@@ -149,9 +147,11 @@ interface DatabaseClientSlotsOptions {
  * Waiters queue request class first, then by arrival; a waiter takes a slot when fewer waiters are ahead
  * of it than slots are free, so a slow head never idles the others. Nothing is granted across
  * invocations: a waiter whose invocation ended stops checking in and is pruned, and a waiter whose wait
- * ran out refuses itself, never taking a slot after its deadline. Accepted: a no-wait path (nested,
- * reopen, cron) may take a free slot a waiter was about to take, and a live waiter silent for the stale
- * window is indistinguishable from an ended one; either way the waiter keeps its place and budget. */
+ * ran out refuses itself, never taking a slot after its deadline. Time is the latest any invocation in
+ * the isolate has seen, because invocation clocks can lag one another. Accepted: a nested borrow, or a
+ * reopen or cron that waited out its budget, may take a free slot a waiter was about to take, and a live
+ * waiter silent for the stale window is indistinguishable from an ended one; either way the waiter keeps
+ * its place and budget. */
 export class DatabaseClientSlots {
   readonly capacity: number;
   private readonly held = new Set<DatabaseSlotPermit>();
@@ -163,6 +163,7 @@ export class DatabaseClientSlots {
   private readonly clock: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
   private arrivals = 0;
+  private latest = Number.NEGATIVE_INFINITY;
 
   constructor(options: DatabaseClientSlotsOptions = {}) {
     this.capacity = options.capacity ?? DATABASE_CLIENTS_PER_ISOLATE;
@@ -177,21 +178,29 @@ export class DatabaseClientSlots {
   /** Held permits, including any taken over the cap. */
   get live(): number { return this.held.size; }
   get queued(): number { return this.queues.request.length + this.queues.background.length; }
-  now(): number { return this.clock(); }
+  /** The latest time any invocation in this isolate has seen. */
+  now(): number {
+    const time = this.clock();
+    if (time > this.latest) this.latest = time;
+    return this.latest;
+  }
   /** Whether this permit still counts: false once released or reclaimed. */
   holds(permit: DatabaseSlotPermit): boolean { return this.held.has(permit); }
 
-  /** Waits for a slot, or rejects with `DatabaseBusyError` once this priority's wait runs out. */
-  async acquire(priority: WaitingPriority): Promise<DatabaseSlotPermit> {
+  /** Waits for a slot. Once this priority's wait runs out it rejects with `DatabaseBusyError`, or, for a
+   * caller that must not fail (`overdraft`), takes a slot over the cap. */
+  async acquire(priority: WaitingPriority, onTimeout: "refuse" | "overdraft" = "refuse"): Promise<DatabaseSlotPermit> {
     const queue = this.queues[priority];
-    const waiter: Waiter = { priority, sequence: this.arrivals++, enqueuedAt: this.clock(), seenAt: this.clock() };
+    const enqueuedAt = this.now();
+    const waiter: Waiter = { priority, sequence: this.arrivals++, enqueuedAt, seenAt: enqueuedAt };
     queue.push(waiter);
     try {
       for (;;) {
-        const now = this.clock();
+        const now = this.now();
         waiter.seenAt = now;
         const waitedMs = now - waiter.enqueuedAt;
-        if (waiter.expired || waitedMs >= this.waitMs[priority]) {
+        if (waitedMs >= this.waitMs[priority]) {
+          if (onTimeout === "overdraft") return this.take();
           log("warn", "db_slot_timeout", { priority, waitedMs: Math.round(waitedMs), queued: this.queued - (queue.includes(waiter) ? 1 : 0), live: this.held.size });
           throw new DatabaseBusyError(priority, Math.round(waitedMs));
         }
@@ -214,7 +223,7 @@ export class DatabaseClientSlots {
 
   /** Takes a slot without waiting, over the cap if need be. */
   take(): DatabaseSlotPermit {
-    const permit = { acquiredAt: this.clock() };
+    const permit = { acquiredAt: this.now() };
     this.held.add(permit);
     return permit;
   }
@@ -230,8 +239,7 @@ export class DatabaseClientSlots {
     for (const queue of [this.queues.request, this.queues.background]) {
       for (let index = queue.length - 1; index >= 0; index--) {
         const waiter = queue[index]!;
-        if (now - waiter.enqueuedAt >= this.waitMs[waiter.priority]) waiter.expired = true;
-        if (waiter.expired || now - waiter.seenAt > this.staleWaiterMs) queue.splice(index, 1);
+        if (now - waiter.enqueuedAt >= this.waitMs[waiter.priority] || now - waiter.seenAt > this.staleWaiterMs) queue.splice(index, 1);
       }
     }
   }
@@ -297,7 +305,7 @@ export class DatabaseScope {
   private started = false;
   private closed = false;
   private parent: DatabaseScope | undefined;
-  /** A released client held a slot. Reopening never waits: selection releases before a paid
+  /** A released client held a slot. Reopening is never refused: selection releases before a paid
    * provider call and must be able to settle its result. */
   private reopening = false;
 
@@ -365,11 +373,15 @@ export class DatabaseScope {
     };
   }
 
-  /** A scope nested in one that holds a slot, a reopened scope and cron take a slot without waiting. */
+  /** A scope nested in one that holds a slot borrows without waiting, which rules out deadlock. A reopened
+   * scope (settling after a paid call) and cron (each window read once) must not fail: they wait at request
+   * priority, then take a slot over the cap. Everyone else waits and may be refused. */
   private async admit(slots: DatabaseClientSlots, priority: DatabaseSlotPriority): Promise<DatabaseSlotPermit> {
     const reason = priority === "cron" ? "cron" : this.parent?.holdsSlot() ? "nested" : this.reopening ? "reopen" : undefined;
     const startedAt = slots.now();
-    const permit = reason ? slots.take() : await slots.acquire(priority as WaitingPriority);
+    const permit = reason === "nested" ? slots.take()
+      : reason ? await slots.acquire("request", "overdraft")
+      : await slots.acquire(priority as WaitingPriority);
     const overdraft = reason !== undefined && slots.live > slots.capacity;
     if (overdraft) log("warn", "db_client_overdraft", { reason, live: slots.live, priority });
     log("info", "db_client_open", {
