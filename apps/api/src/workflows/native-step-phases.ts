@@ -1,8 +1,9 @@
 import { databaseIsolateId } from "@narriflow/db/client";
 
-type NativeStepPhase = "handoff" | "prepare" | "deliver" | "watch";
+type NativeStepPhase = "handoff" | "handoff_deliver" | "prepare" | "deliver" | "watch" | "returned";
 /** Phase-start markers for an import step: a step killed mid-phase leaves its last phase in the logs.
- * At most one line per phase plus one summary, with no payload content. */
+ * `returned` marks the handler's return; a step killed after it died in the enclosing dispatch flush.
+ * At most one line per phase (six) plus one summary, with no payload content. */
 export function nativeStepPhases(dispatchId: string, now: () => number = () => performance.now(), log: (line: string) => void = line => console.warn(line)) {
   const startedAt = now(), started = new Map<NativeStepPhase, number>();
   return {

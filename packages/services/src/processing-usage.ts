@@ -313,9 +313,9 @@ export async function lockWorkspaceUsage(
   const startedAt = clock();
   if (mode === "shared") await tx.$queryRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${key}, 0)) IS NULL AS "locked"`;
   else await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0)) IS NULL AS "locked"`;
-  const waitedMs = Math.round(clock() - startedAt);
-  if (waitedMs >= WORKSPACE_USAGE_LOCK_WAIT_LOG_MS) {
-    console.warn(JSON.stringify({ level: "warn", message: "workspace_usage_lock_wait", mode, waitedMs, workspaceId, isolate: databaseIsolateId() }));
+  const elapsedMs = clock() - startedAt;
+  if (elapsedMs >= WORKSPACE_USAGE_LOCK_WAIT_LOG_MS) {
+    console.warn(JSON.stringify({ level: "warn", message: "workspace_usage_lock_wait", mode, waitedMs: Math.round(elapsedMs), workspaceId, isolate: databaseIsolateId() }));
   }
 }
 

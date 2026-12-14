@@ -135,6 +135,7 @@ export function workflowDomainRegistry(bindings: ApiWorkerBindings): WorkflowHan
     try {
       return await nativeStep(command, phases);
     } finally {
+      phases?.mark("returned");
       phases?.end();
     }
   };
@@ -146,6 +147,7 @@ export function workflowDomainRegistry(bindings: ApiWorkerBindings): WorkflowHan
     if (command.reference.kind === "import_pipeline" && command.reference.subject.kind === "ingest_job") {
       phases?.mark("handoff");
       const handoff = await getIngestJobLifecycle().handoffGeneration(command.reference);
+      phases?.mark("handoff_deliver");
       await deliverExecutionDispatches(handoff.dispatchIds);
       if (handoff.kind === "deferred") {
         if (!handoff.retryAt) throw new Error("ingest_handoff_retry_missing");

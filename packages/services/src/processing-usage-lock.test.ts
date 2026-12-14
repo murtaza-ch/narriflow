@@ -44,3 +44,15 @@ test("a short usage-lock wait logs nothing", async () => {
     expect(lock.statements[0]).not.toContain("_shared");
   } finally { warn.mockRestore(); }
 });
+
+test("the wait log compares the raw wait, so 499.9 ms is quiet and 500 ms logs", async () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const below = fakeLock(499.9);
+    await lockWorkspaceUsage(below.tx, "workspace-1", "shared", below.clock);
+    expect(waitLines(warn.mock.calls)).toHaveLength(0);
+    const at = fakeLock(500);
+    await lockWorkspaceUsage(at.tx, "workspace-1", "shared", at.clock);
+    expect(waitLines(warn.mock.calls)).toMatchObject([{ waitedMs: 500 }]);
+  } finally { warn.mockRestore(); }
+});
