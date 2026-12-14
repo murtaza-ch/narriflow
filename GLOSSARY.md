@@ -275,11 +275,15 @@ One moment clip selection's proposer marks in a stretch of the Transcript, with 
 _Avoid_: Draft clip, suggestion, Proposal (a draft social post)
 
 **Editor Pass**:
-The one finishing call of a clip generation. It reads every Clip Candidate with the transcript around it and picks, re-cuts, scores, ranks and titles up to the requested number of clips. A pick that breaks a rule is dropped alone, so fewer clips than requested is a normal result. If the call fails, the generation fails; candidates never become Clips without it. A caption-only generation has none (ADR 0033).
+One finishing call per proposer window and Selection Pass. It reads that proposer's Clip Candidates with the transcript around them and picks, re-cuts, scores, ranks and titles the clips worth posting. A pick that breaks a rule is dropped alone. A failed call loses only its own clips; if every call fails, the generation fails. Candidates never become Clips without it. A caption-only generation has none (ADR 0033).
 _Avoid_: Reranker, ranking step, review, second window
 
+**Selection Pass**:
+One independent proposer-plus-editor sample of the whole source. A generation runs five and merges them into one ranked list, deduplicated across passes (ADR 0033).
+_Avoid_: Round, replicate
+
 **Selection Audit**:
-The record of one completed Editor Pass: the Clip Candidates it saw, its verdict on each, the accepted picks, the first 100 rejected picks with reasons and the total rejection count, the requested and delivered counts, and the prompt version and models. It is kept with the editor's result for the life of the Project. No product surface shows it.
+The record of one completed Editor Pass: the Clip Candidates it saw, its verdict on each, the accepted picks, the first 100 rejected picks with reasons and the total rejection count, the delivered count, and the prompt version and models. It is kept with the editor's result for the life of the Project. No product surface shows it.
 _Avoid_: Selection log, ranking trace
 
 **Clip Preparation**:
