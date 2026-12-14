@@ -36,6 +36,7 @@ import { createWorkerExecutor, getWorkerRenderGroupService, getWorkerWorkflowRun
 import { createWorkerExecutionScheduler, createWorkerModalDispatch } from "./scheduler";
 import type { WorkflowCommandHandler, WorkflowDirective, WorkflowHandlerRegistry } from "./protocol";
 import { createNativeOperationDriver } from "./native-operation-driver";
+import { nativeStepPhases } from "./native-step-phases";
 import { createPublicationDriver } from "./publication-driver";
 import { createRenderRunDriver } from "./render-run-driver";
 import { createZoomRuleWakes, isZoomRuleWakeReference } from "@narriflow/services/zoom-rule-wakes";
@@ -130,11 +131,20 @@ export function workflowDomainRegistry(bindings: ApiWorkerBindings): WorkflowHan
     return (await createWorkerExecutor(target.reference, bindings)).control.expireDeadline({ deadline, deliveryId: record.reference.dispatchId });
   };
   const native: WorkflowCommandHandler = async command => {
+    const phases = command.reference.kind === "import_pipeline" ? nativeStepPhases(command.reference.dispatchId) : null;
+    try {
+      return await nativeStep(command, phases);
+    } finally {
+      phases?.end();
+    }
+  };
+  const nativeStep = async (command: Parameters<WorkflowCommandHandler>[0], phases: ReturnType<typeof nativeStepPhases> | null): Promise<WorkflowDirective> => {
     const database = getPrismaClient();
     if (!database) throw new Error("Native driver requires a database scope");
     const record = await readExecutionDispatch(database, command.reference.dispatchId);
     if (!record || JSON.stringify(record.reference) !== JSON.stringify(command.reference)) return { type: "complete", disposition: "superseded" };
     if (command.reference.kind === "import_pipeline" && command.reference.subject.kind === "ingest_job") {
+      phases?.mark("handoff");
       const handoff = await getIngestJobLifecycle().handoffGeneration(command.reference);
       await deliverExecutionDispatches(handoff.dispatchIds);
       if (handoff.kind === "deferred") {
@@ -149,6 +159,7 @@ export function workflowDomainRegistry(bindings: ApiWorkerBindings): WorkflowHan
         : { type: "complete", disposition: outcome.kind === "superseded" ? "superseded" : "terminal" };
     }
     return createNativeOperationDriver({ now: Date.now, prepare: async reference => {
+      phases?.mark("prepare");
       if (reference.subject.kind !== "ingest_job") return (await nativeDomain(reference, bindings)).prepareExecution(reference);
       const job = await database.ingestJob.findUnique({ where: { id: reference.subject.id }, select: { jobType: true, payload: true } });
       if (!job) return { kind: "superseded" };
@@ -158,8 +169,8 @@ export function workflowDomainRegistry(bindings: ApiWorkerBindings): WorkflowHan
       return prepareIngestSourceExecution({ database, domain: getIngestJobLifecycle(), reference, toolchainFingerprint, executionKind: local ? "local_fetch" : "modal_execution" });
     },
       expire: async (deadline, deliveryId) => (await createWorkerExecutor(deadline.reference, bindings)).control.expireDeadline({ deadline, deliveryId }),
-      deliver: ids => Promise.all(ids.map(id => getExecutionDispatch().deliver(id))),
-      watchAcquisition,
+      deliver: ids => { phases?.mark("deliver"); return Promise.all(ids.map(id => getExecutionDispatch().deliver(id))); },
+      watchAcquisition: deadline => { phases?.mark("watch"); return watchAcquisition(deadline); },
     })(command);
   };
   const render: WorkflowCommandHandler = command => createRenderRunDriver({ now: Date.now,
@@ -176,20 +187,24 @@ export function workflowDomainRegistry(bindings: ApiWorkerBindings): WorkflowHan
     },
   })(command);
   const workflow: WorkflowCommandHandler = async ({ reference }) => {
-    const database = getPrismaClient();
-    if (!database) throw new Error("Operation driver requires a database scope");
-    const record = await readExecutionDispatch(database, reference.dispatchId);
+    // Resolved at each use: selection preparation releases the client mid-pass, so no local may keep it reachable.
+    const requireDatabase = () => {
+      const database = getPrismaClient();
+      if (!database) throw new Error("Operation driver requires a database scope");
+      return database;
+    };
+    const record = await readExecutionDispatch(requireDatabase(), reference.dispatchId);
     if (!record || JSON.stringify(record.reference) !== JSON.stringify(reference)) return { type: "complete", disposition: "superseded" };
     if (/^cancel_[a-f0-9]{32}$/.test(record.wakeKind ?? "")) {
       await deliverExecutionDispatches((await getWorkflowRunLifecycle().continueSourceCancellation(reference)).dispatchIds);
       return { type: "complete", disposition: "terminal" };
     }
     if (/^stt_[a-f0-9]{32}$/.test(record.wakeKind ?? "")) {
-      await deliverExecutionDispatches((await continueScribeCapacityRelease(database, reference)).dispatchIds);
+      await deliverExecutionDispatches((await continueScribeCapacityRelease(requireDatabase(), reference)).dispatchIds);
       return { type: "complete", disposition: "terminal" };
     }
     if (record.deadlineKind && record.observedDeadlineAt && record.observedDeadlineAt.getTime() > Date.now()) return { type: "sleep", until: record.observedDeadlineAt.toISOString() };
-    const run = await database.workflowRun.findUnique({ where: { id: reference.subject.id } });
+    const run = await requireDatabase().workflowRun.findUnique({ where: { id: reference.subject.id } });
     if (!run || run.deploymentEpoch !== reference.deploymentEpoch || run.generation !== reference.generation) return { type: "complete", disposition: "superseded" };
     if (run.stage === "export_bundle" || run.stage === "dubbing") return native({ reference, wake: { type: "start" } });
     // Completed selection replays also repair the committed render/progress wakes.
@@ -199,7 +214,7 @@ export function workflowDomainRegistry(bindings: ApiWorkerBindings): WorkflowHan
         : { type: "complete", disposition: result.outcome === "superseded" ? "superseded" : "terminal" };
     }
     if (run.stage === "stt" && run.status === "completed") {
-      await deliverExecutionDispatches(await database.$transaction(tx => getWorkflowRunLifecycle().readCompletedTranscriptionWakesWithinTransaction(tx, reference)));
+      await deliverExecutionDispatches(await requireDatabase().$transaction(tx => getWorkflowRunLifecycle().readCompletedTranscriptionWakesWithinTransaction(tx, reference)));
       return { type: "complete", disposition: "terminal" };
     }
     if (["completed", "cancelled", "failed"].includes(run.status)) return { type: "complete", disposition: "terminal" };
