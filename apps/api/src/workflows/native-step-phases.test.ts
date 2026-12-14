@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { ExecutionDispatchPendingError } from "@narriflow/services/execution-dispatch";
-import { collectExecutionDispatch } from "@narriflow/services/execution-dispatch-runtime";
+import { collectExecutionDispatch, withExecutionDispatches } from "@narriflow/services/execution-dispatch-runtime";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { nativeStepPhases, withNativeStepPhases } from "./native-step-phases";
+import { handOffImport, nativeStepPhases, withNativeStepPhases } from "./native-step-phases";
 
 test("an import step logs each phase start once with its isolate, then one summary", () => {
   let now = 0;
@@ -26,43 +26,71 @@ test("an import step logs each phase start once with its isolate, then one summa
 
 const importReference = { kind: "import_pipeline", dispatchId: "dispatch-2" } as ExecutionDispatchReference;
 const committedDatabase = { executionDispatch: { findMany: async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map(id => ({ id })) } } as unknown as PrismaClient;
+const collect = (id: string) => collectExecutionDispatch({} as Prisma.TransactionClient, id);
+function recorder() {
+  const lines: Array<Record<string, unknown>> = [];
+  return { lines, log: (line: string) => lines.push(JSON.parse(line)), trail: () => lines.map(line => line.phase ?? line.message) };
+}
 
-test("an import step marks its flush start and logs the summary only after the flush settles", async () => {
-  let now = 0, settle!: () => void;
-  const lines: Array<Record<string, unknown>> = [], delivered: string[][] = [];
-  const held = new Promise<void>(resolve => { settle = resolve; });
-  const step = withNativeStepPhases(importReference, async phases => {
-    phases!.mark("handoff");
-    now = 5;
-    phases!.mark("handoff_deliver");
-    collectExecutionDispatch({} as Prisma.TransactionClient, "dispatch-a");
+test("the handoff marker precedes its own delivery", async () => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const { log, trail } = recorder();
+  const phases = nativeStepPhases("dispatch-h", () => 0, log);
+  const handoff = handOffImport(phases, async () => ({ kind: "ready", dispatchIds: ["dispatch-x"] }), () => held);
+  await Bun.sleep(0);
+  // Killed while the handoff delivers, the step's last line is handoff_deliver.
+  expect(trail()).toEqual(["handoff", "handoff_deliver"]);
+  release();
+  expect(await handoff).toEqual({ kind: "ready", dispatchIds: ["dispatch-x"] });
+});
+
+test("an import step marks the command's flush and logs its summary only after the flush settles", async () => {
+  let now = 0, release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const delivered: string[][] = [];
+  const { lines, log, trail } = recorder();
+  const command = withExecutionDispatches(() => withNativeStepPhases(importReference, async phases => {
+    phases!.mark("prepare");
+    collect("dispatch-a");
     now = 9;
     return "directive";
-  }, { now: () => now, log: line => lines.push(JSON.parse(line)), dispatches: { database: committedDatabase, deliver: async ids => { delivered.push([...ids]); await held; } } });
+  }, { now: () => now, log }), { database: committedDatabase, deliver: async ids => { delivered.push([...ids]); await held; } });
   await Bun.sleep(0);
-  // Killed here, the step's last line is the flush marker and no summary exists.
-  expect(lines.map(line => line.phase ?? line.message)).toEqual(["handoff", "handoff_deliver", "flush"]);
-  expect(lines.at(-1)).toMatchObject({ phase: "flush", elapsedMs: 9 });
+  // Killed in the flush, the last line is the flush marker and no summary exists.
+  expect(trail()).toEqual(["prepare", "flush"]);
   expect(delivered).toEqual([["dispatch-a"]]);
   now = 30;
-  settle();
-  expect(await step).toBe("directive");
-  expect(lines.at(-1)).toMatchObject({ message: "native_step_phases", phases: { handoff: 0, handoff_deliver: 5, flush: 9 }, elapsedMs: 30 });
+  release();
+  expect(await command).toBe("directive");
+  expect(lines.at(-1)).toMatchObject({ message: "native_step_phases", phases: { prepare: 0, flush: 9 }, elapsedMs: 30 });
+});
+
+test("the command boundary sees a handler failure before the flush can replace it", async () => {
+  const boom = Error("boom"), pending = new ExecutionDispatchPendingError(new Date(Date.now() + 1_000));
+  const seen: unknown[] = [];
+  const { trail, log } = recorder();
+  await expect(withExecutionDispatches(async () => {
+    try {
+      return await withNativeStepPhases(importReference, async () => { collect("dispatch-c"); throw boom; }, { log });
+    } catch (failure) { seen.push(failure); throw failure; }
+  }, { database: committedDatabase, deliver: async () => { throw pending; } })).rejects.toBe(pending);
+  expect(seen).toEqual([boom]);
+  expect(trail()).toEqual(["flush", "native_step_phases"]);
 });
 
 test("a pending dispatch skips the flush but still logs the summary", async () => {
-  const lines: Array<Record<string, unknown>> = [];
+  const { trail, log } = recorder();
   const pending = new ExecutionDispatchPendingError(new Date(Date.now() + 1_000));
-  await expect(withNativeStepPhases(importReference, async () => {
-    collectExecutionDispatch({} as Prisma.TransactionClient, "dispatch-b");
-    throw pending;
-  }, { log: line => lines.push(JSON.parse(line)), dispatches: { database: committedDatabase, deliver: async () => { throw Error("must not flush"); } } })).rejects.toBe(pending);
-  expect(lines.map(line => line.phase ?? line.message)).toEqual(["native_step_phases"]);
+  await expect(withExecutionDispatches(() => withNativeStepPhases(importReference, async () => { collect("dispatch-b"); throw pending; }, { log }),
+    { database: committedDatabase, deliver: async () => { throw Error("must not flush"); } })).rejects.toBe(pending);
+  expect(trail()).toEqual(["native_step_phases"]);
 });
 
-test("other steps log nothing and keep the command's dispatch scope", async () => {
-  const lines: string[] = [];
-  const result = await withNativeStepPhases({ ...importReference, kind: "operation_driver" }, async phases => phases, { log: line => lines.push(line) });
-  expect(result).toBeNull();
-  expect(lines).toEqual([]);
+test("without a collector the summary follows the step; other steps log nothing", async () => {
+  const imported = recorder(), other = recorder();
+  expect(await withNativeStepPhases(importReference, async () => "done", { log: imported.log })).toBe("done");
+  expect(imported.trail()).toEqual(["native_step_phases"]);
+  expect(await withNativeStepPhases({ ...importReference, kind: "operation_driver" }, async phases => phases, { log: other.log })).toBeNull();
+  expect(other.lines).toEqual([]);
 });

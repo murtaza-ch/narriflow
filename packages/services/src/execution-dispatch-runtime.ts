@@ -8,6 +8,17 @@ type Tx = Prisma.TransactionClient;
 
 const invocation = new AsyncLocalStorage<Set<string>>();
 const transactionIds = new WeakMap<Tx, Set<string>>();
+const flushObservers = new WeakMap<Set<string>, ExecutionDispatchFlushObserver>();
+
+/** Sees the current invocation's flush: `flush` when delivery of collected IDs begins, `settled` once the invocation finishes. */
+export interface ExecutionDispatchFlushObserver { flush(): void; settled(): void }
+/** Observes the flush of the invocation this call runs in. Returns false when no invocation collects dispatches. */
+export function observeExecutionDispatchFlush(observer: ExecutionDispatchFlushObserver): boolean {
+  const ids = invocation.getStore();
+  if (!ids) return false;
+  flushObservers.set(ids, observer);
+  return true;
+}
 
 /** An invocation owns its aftercommit flush and the resulting safe receipt. */
 export function hasExecutionDispatchCollector(): boolean { return invocation.getStore() !== undefined; }
@@ -31,8 +42,6 @@ export interface ExecutionDispatchScopeOptions {
   deliver(ids: readonly string[]): Promise<void>;
   /** An actual RPC can outlive its outer HTTP response and must flush its own work. */
   independent?: boolean;
-  /** Called once, when a flush of committed obligations begins. */
-  onFlush?: () => void;
 }
 
 export interface ExecutionRegistrationReceipt {
@@ -112,29 +121,38 @@ export class ExecutionRegistrationPendingError extends Error {
 export async function withExecutionDispatches<T>(operation: () => Promise<T>, options?: Partial<ExecutionDispatchScopeOptions>): Promise<T> {
   if (invocation.getStore() && !options?.independent) return operation();
   const deliver = options?.deliver ?? deliverExecutionDispatches;
-  return invocation.run(new Set(), async () => {
-    let result: T | undefined;
-    let failed = false;
-    let failure: unknown;
-    try { result = await operation(); } catch (error) { failed = true; failure = error; }
-    // The current Workflow must register its prerequisite before dependent
-    // work. Replaying the command after this persisted retry repairs the same
-    // committed IDs; an automatic flush cannot bypass that prerequisite.
-    if(failed&&failure instanceof ExecutionDispatchPendingError)throw failure;
-    const ids = [...invocation.getStore()!];
-    // DO-only invocations must retain the database scope's lazy construction.
-    const database = ids.length ? (options?.database ?? getPrismaClient()) : null;
-    if (ids.length && !database) throw new Error("Execution dispatch requires a database scope");
-    if (ids.length) options?.onFlush?.();
-    for (let offset = 0; offset < ids.length; offset += 128) {
-      // A rolled-back transaction may have collected a tentative UUID. It
-      // never escaped into PostgreSQL and cannot be scheduled here.
-      const committed = await database!.executionDispatch.findMany({ where: { id: { in: ids.slice(offset, offset + 128) } }, select: { id: true } });
-      if (committed.length) await deliver(committed.map(row => row.id));
+  const collected = new Set<string>();
+  return invocation.run(collected, async () => {
+    try {
+      return await flushAfter(operation, collected, deliver, options?.database);
+    } finally {
+      flushObservers.get(collected)?.settled();
     }
-    if (failed) throw failure;
-    return result as T;
   });
+}
+
+async function flushAfter<T>(operation: () => Promise<T>, collected: Set<string>, deliver: (ids: readonly string[]) => Promise<void>, configured: PrismaClient | undefined): Promise<T> {
+  let result: T | undefined;
+  let failed = false;
+  let failure: unknown;
+  try { result = await operation(); } catch (error) { failed = true; failure = error; }
+  // The current Workflow must register its prerequisite before dependent
+  // work. Replaying the command after this persisted retry repairs the same
+  // committed IDs; an automatic flush cannot bypass that prerequisite.
+  if(failed&&failure instanceof ExecutionDispatchPendingError)throw failure;
+  const ids = [...collected];
+  // DO-only invocations must retain the database scope's lazy construction.
+  const database = ids.length ? (configured ?? getPrismaClient()) : null;
+  if (ids.length && !database) throw new Error("Execution dispatch requires a database scope");
+  if (ids.length) flushObservers.get(collected)?.flush();
+  for (let offset = 0; offset < ids.length; offset += 128) {
+    // A rolled-back transaction may have collected a tentative UUID. It
+    // never escaped into PostgreSQL and cannot be scheduled here.
+    const committed = await database!.executionDispatch.findMany({ where: { id: { in: ids.slice(offset, offset + 128) } }, select: { id: true } });
+    if (committed.length) await deliver(committed.map(row => row.id));
+  }
+  if (failed) throw failure;
+  return result as T;
 }
 
 

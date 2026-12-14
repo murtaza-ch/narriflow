@@ -1,5 +1,5 @@
 import { databaseIsolateId } from "@narriflow/db/client";
-import { type ExecutionDispatchScopeOptions, withExecutionDispatches } from "@narriflow/services/execution-dispatch-runtime";
+import { observeExecutionDispatchFlush } from "@narriflow/services/execution-dispatch-runtime";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 
 type NativeStepPhase = "handoff" | "handoff_deliver" | "prepare" | "deliver" | "watch" | "flush";
@@ -22,17 +22,26 @@ export function nativeStepPhases(dispatchId: string, now: () => number = () => p
   };
 }
 
-/** Runs an import step in its own dispatch scope, so its flush happens between its markers:
- * `flush` marks the flush's start and the summary follows its settlement. A step whose last line is
- * `flush` died in the flush; one with a summary but no `db_client_close` died in database disposal.
- * Other steps run unchanged under the command's dispatch scope. */
+/** Times an import step through the command's own dispatch flush: `flush` marks the flush's start, and the
+ * summary follows the command's settlement, before database disposal. A step whose last line is `flush`
+ * died in the flush; one with a summary but no `db_client_close` died in disposal. Other steps log nothing. */
 export async function withNativeStepPhases<T>(reference: ExecutionDispatchReference, step: (phases: NativeStepPhases | null) => Promise<T>,
-  options: { now?: () => number; log?: (line: string) => void; dispatches?: Partial<ExecutionDispatchScopeOptions> } = {}): Promise<T> {
+  options: { now?: () => number; log?: (line: string) => void } = {}): Promise<T> {
   if (reference.kind !== "import_pipeline") return step(null);
   const phases = nativeStepPhases(reference.dispatchId, options.now, options.log);
+  if (observeExecutionDispatchFlush({ flush: () => phases.mark("flush"), settled: () => phases.end() })) return step(phases);
   try {
-    return await withExecutionDispatches(() => step(phases), { ...options.dispatches, independent: true, onFlush: () => phases.mark("flush") });
+    return await step(phases);
   } finally {
     phases.end();
   }
+}
+
+/** The import handoff: `handoff_deliver` is logged before its own delivery starts. */
+export async function handOffImport<T extends { dispatchIds: string[] }>(phases: NativeStepPhases | null, handoff: () => Promise<T>, deliver: (ids: string[]) => Promise<void>): Promise<T> {
+  phases?.mark("handoff");
+  const result = await handoff();
+  phases?.mark("handoff_deliver");
+  await deliver(result.dispatchIds);
+  return result;
 }

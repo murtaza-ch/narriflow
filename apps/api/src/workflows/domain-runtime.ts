@@ -36,7 +36,7 @@ import { createWorkerExecutor, getWorkerRenderGroupService, getWorkerWorkflowRun
 import { createWorkerExecutionScheduler, createWorkerModalDispatch } from "./scheduler";
 import type { WorkflowCommandHandler, WorkflowDirective, WorkflowHandlerRegistry } from "./protocol";
 import { createNativeOperationDriver } from "./native-operation-driver";
-import { type NativeStepPhases, withNativeStepPhases } from "./native-step-phases";
+import { handOffImport, type NativeStepPhases, withNativeStepPhases } from "./native-step-phases";
 import { createPublicationDriver } from "./publication-driver";
 import { createRenderRunDriver } from "./render-run-driver";
 import { createZoomRuleWakes, isZoomRuleWakeReference } from "@narriflow/services/zoom-rule-wakes";
@@ -137,10 +137,7 @@ export function workflowDomainRegistry(bindings: ApiWorkerBindings): WorkflowHan
     const record = await readExecutionDispatch(database, command.reference.dispatchId);
     if (!record || JSON.stringify(record.reference) !== JSON.stringify(command.reference)) return { type: "complete", disposition: "superseded" };
     if (command.reference.kind === "import_pipeline" && command.reference.subject.kind === "ingest_job") {
-      phases?.mark("handoff");
-      const handoff = await getIngestJobLifecycle().handoffGeneration(command.reference);
-      phases?.mark("handoff_deliver");
-      await deliverExecutionDispatches(handoff.dispatchIds);
+      const handoff = await handOffImport(phases, () => getIngestJobLifecycle().handoffGeneration(command.reference), deliverExecutionDispatches);
       if (handoff.kind === "deferred") {
         if (!handoff.retryAt) throw new Error("ingest_handoff_retry_missing");
         return { type: "sleep", until: handoff.retryAt.toISOString() };
