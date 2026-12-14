@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { CLIP_SELECTION_PASSES } from "@narriflow/validators";
 import { createDatabaseScope, getPrismaClient, withDatabaseScope } from "@narriflow/db/client";
 import { withServiceEnvironment } from "@narriflow/services/runtime-environment";
 import { createClipSelectionPreparation, type ClipSelectionStorage } from "@narriflow/services/clip-selection-preparation";
@@ -10,6 +11,12 @@ import { appendExecutionDispatch } from "@narriflow/services/execution-dispatch"
 import { clipSelectionBytesHash, encodeClipSelectionResult } from "@narriflow/services/clip-selection-input";
 import { selectionEditorTestAnswer } from "../../../../packages/services/src/selection-execution-test-support";
 import { createSyntheticSelectionCapsule } from "./selection-fixture";
+
+/** The synthetic source: six 30-minute plan windows, each read by every pass. */
+const PLAN_WINDOWS = 6, PROPOSER_ROWS = CLIP_SELECTION_PASSES * PLAN_WINDOWS;
+/** Each proposer row holds eight distinct cuts of its plan window and the editor keeps all eight at score 70. The other
+ * passes over a plan window repeat the same cuts, so the merge drops them as the same payoff line: 8 × 6 clips. */
+const EXPECTED_CLIPS = 8 * PLAN_WINDOWS;
 
 /** Fixed isolated fixture only. No HTTP caller can select SQL, IDs, text or a database. */
 export async function runSelectionHyperdriveGate(connectionString: string) {
@@ -46,7 +53,7 @@ export async function runSelectionFinalizationFixture(database: PrismaClient) {
       };
       const preparation = createClipSelectionPreparation({ database: () => database, storage, provider: synthetic.provider, editorProvider: synthetic.editorPass.provider });
       const prepareStarted = performance.now(), prepared = await preparation.prepare(reference), prepareMs = Math.round(performance.now() - prepareStarted);
-      if (prepared.kind !== "prepared" || prepared.windowCount !== 6) throw new Error("selection_gate_window_count");
+      if (prepared.kind !== "prepared" || prepared.windowCount !== PROPOSER_ROWS) throw new Error("selection_gate_window_count");
       const windows = await database.clipSelectionWindow.findMany({ where: { workflowRunId: run.id }, orderBy: { windowIndex: "asc" } });
       // Synthetic completed proposer evidence isolates finalization timing. No external
       // provider is called and this does not claim the executor-admission gate.
@@ -69,11 +76,13 @@ export async function runSelectionFinalizationFixture(database: PrismaClient) {
           return { kind: "completed", content: selectionEditorTestAnswer(request.userPrompt), tokensUsed: 1000, inputTokens: 900, outputTokens: 100, providerRequestId: "synthetic-editor", rateLimitHeaders: {} };
         } },
       });
-      // The first parent command only creates the editor window, which the synthetic provider answers.
+      // The first parent command only creates the editor rows, one per proposer row with a nonempty pool, which the synthetic provider answers.
       const opened = await control.runParent(reference), editor = await preparation.prepare(reference);
-      if (opened.kind !== "wait" || editor.kind !== "prepared" || editor.windows.length !== 1) throw new Error("selection_gate_editor_window");
-      const edited = await control.runWindow(editor.windows[0]!);
-      if (edited.kind !== "complete" || edited.outcome !== "completed") throw new Error("selection_gate_editor_result");
+      if (opened.kind !== "wait" || editor.kind !== "prepared" || editor.windows.length !== PROPOSER_ROWS) throw new Error("selection_gate_editor_window");
+      for (const window of editor.windows) {
+        const edited = await control.runWindow(window);
+        if (edited.kind !== "complete" || edited.outcome !== "completed") throw new Error("selection_gate_editor_result");
+      }
       authorityTransactionMs.length = 0;
       const finalizeStarted = performance.now(), finalized = await control.runParent(reference), finalizeMs = Math.round(performance.now() - finalizeStarted);
       const replayStarted = performance.now(), replay = await control.runParent(reference), replayMs = Math.round(performance.now() - replayStarted);
@@ -81,8 +90,8 @@ export async function runSelectionFinalizationFixture(database: PrismaClient) {
       const renderRuns = await database.workflowRun.count({ where: { projectId, stage: "clip_rendering" } });
       const terminalEvents = await database.workflowEvent.count({ where: { workflowRunId: run.id, status: "completed" } });
       const parent = await database.workflowRun.findUniqueOrThrow({ where: { id: run.id } });
-      if (finalized.kind !== "complete" || finalized.outcome !== "completed" || replay.kind !== "complete" || replay.outcome !== "completed" || clips !== 30 || renders !== 30 || renderRuns !== 1 || terminalEvents !== 1 || parent.attemptId || parent.leaseOwner || parent.leaseExpiresAt || parent.attemptCount !== 0 || finalizeMs >= 120000) throw new Error("selection_gate_finalization_invariant_failed");
-      return { passed: true, sourceSeconds: 10800, words: 28800, windowCount: 6, clips, renders, renderRuns, terminalEvents, parentUnleased: true, prepareMs, finalizeMs, authorityTransactionMs, replayMs,
+      if (finalized.kind !== "complete" || finalized.outcome !== "completed" || replay.kind !== "complete" || replay.outcome !== "completed" || clips !== EXPECTED_CLIPS || renders !== EXPECTED_CLIPS || renderRuns !== 1 || terminalEvents !== 1 || parent.attemptId || parent.leaseOwner || parent.leaseExpiresAt || parent.attemptCount !== 0 || finalizeMs >= 120000) throw new Error("selection_gate_finalization_invariant_failed");
+      return { passed: true, sourceSeconds: 10800, words: 28800, planWindows: PLAN_WINDOWS, windowCount: PROPOSER_ROWS, editors: editor.windows.length, clips, renders, renderRuns, terminalEvents, parentUnleased: true, prepareMs, finalizeMs, authorityTransactionMs, replayMs,
         providerRequests: 0, privateStorageSynthetic: true, schedulerConfirmationSynthetic: true, database: "isolated-platform-gates", completedAt: new Date().toISOString() };
     } finally {
       if (projectId) {

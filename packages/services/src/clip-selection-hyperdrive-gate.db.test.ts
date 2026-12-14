@@ -23,7 +23,7 @@ dbDescribe("Fixed deployed selection finalization fixture", () => {
     let result;
     try { result = await runSelectionFinalizationFixture(database); }
     finally { await database.executionEpoch.update({ where: { id: 1 }, data: { admissionOpen: true } }); }
-    expect(result).toMatchObject({ passed: true, sourceSeconds: 10800, words: 28800, windowCount: 6, clips: 30, renders: 30, renderRuns: 1, terminalEvents: 1, parentUnleased: true, providerRequests: 0 });
+    expect(result).toMatchObject({ passed: true, sourceSeconds: 10800, words: 28800, planWindows: 6, windowCount: 30, editors: 30, clips: 48, renders: 48, renderRuns: 1, terminalEvents: 1, parentUnleased: true, providerRequests: 0 });
     expect(result.finalizeMs).toBeLessThan(120000);
     expect(result.authorityTransactionMs).toHaveLength(2);
     expect(await database.user.count()).toBe(before);

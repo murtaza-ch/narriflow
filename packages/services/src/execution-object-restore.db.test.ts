@@ -37,10 +37,11 @@ suite("Restore of immutable paid object results",()=>{
   test("a paid selection sibling is validated and rebound without provider replay; unfinished siblings retain charges and absolute deadline",async()=>{
     const [floor]=await db.$queryRaw<Array<{at:Date}>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS at`;
     const user=await db.user.create({data:{clerkId:`restore-object-${crypto.randomUUID()}`}}),workspace=await db.workspace.create({data:{ownerUserId:user.id,name:"Frozen results"}});
-    const project=await db.project.create({data:{workspaceId:workspace.id,title:"Original frozen title",sourceMediaUrl:"r2://gate/source",sourceDurationSeconds:3600,ingestStatus:"ready"}});
+    const project=await db.project.create({data:{workspaceId:workspace.id,title:"Original frozen title",sourceMediaUrl:"r2://gate/source",sourceDurationSeconds:1800,ingestStatus:"ready"}});
     const settings=contentPackSchema.parse({outputTypes:["short_clip"],clipCountTarget:3,clipDurationSecTarget:45,platformPlaybookVersion:"platform-playbook-v1"});
     const pack=await db.contentPack.create({data:{projectId:project.id,outputTypes:["short_clip"],clipCountTarget:3,clipDurationSecTarget:45,platformPlaybookVersion:"platform-playbook-v1",toneConstraints:settings.toneConstraints,captionPreset:settings.captionPreset,mode:settings.mode}});
-    const utterances=Array.from({length:60},(_,index)=>({index,speaker:0,speakerLabel:"Speaker 1",startSec:index*60,endSec:index*60+20,text:"A complete story.",confidence:null,words:[{word:"story.",startSec:index*60,endSec:index*60+20,confidence:null}]}));
+    // One 30-minute plan window under five passes: five speech-bearing proposer rows, slots 0-4.
+    const utterances=Array.from({length:30},(_,index)=>({index,speaker:0,speakerLabel:"Speaker 1",startSec:index*60,endSec:index*60+20,text:"A complete story.",confidence:null,words:[{word:"story.",startSec:index*60,endSec:index*60+20,confidence:null}]}));
     await db.transcript.create({data:{projectId:project.id,status:"completed",workflowAttemptId:crypto.randomUUID(),sourceRevision:1,text:"A completed frozen transcript",utterancesJson:utterances,speakerCount:1,languageCode:"en"}});
     const epoch=(await db.executionEpoch.findUniqueOrThrow({where:{id:1}})).epoch;
     const run=await db.workflowRun.create({data:{projectId:project.id,contentPackId:pack.id,stage:"moment_detection",status:"queued",idempotencyKey:crypto.randomUUID(),deploymentEpoch:epoch}});
@@ -48,17 +49,18 @@ suite("Restore of immutable paid object results",()=>{
     const objects=new Map<string,Uint8Array>();let writes=0,providerCalls=0;
     const storage:ClipSelectionStorage={async write(key,bytes){writes++;objects.set(key,bytes.slice());return {etag:'"sealed"',byteLength:bytes.byteLength,sha256:await clipSelectionBytesHash(bytes)};},async read(ref){const bytes=objects.get(ref.storageKey);if(!bytes || ref.etag!=='"sealed"')throw Error("Object precondition");return bytes.slice();}};
     const preparation=createClipSelectionPreparation({database: () => db,storage,provider:{model:"gpt-6-luna",reasoningEffort:"medium",maxOutputTokens:32000},editorProvider:{model:"gpt-6.1-terra",reasoningEffort:"low"},guidance:{async promptLine(){return "Frozen guidance";}}});
-    const prepared=await preparation.prepare(base);if(prepared.kind!=="prepared")throw Error("Selection not prepared");expect(prepared.windows).toHaveLength(2);
+    const prepared=await preparation.prepare(base);if(prepared.kind!=="prepared")throw Error("Selection not prepared");expect(prepared.windows).toHaveLength(5);
     const lifecycle=createClipSelectionLifecycle({database: () => db,maxInFlightRequests:2,maxEstimatedTokens:1000000});
-    const control=createClipSelectionControl({preparation,lifecycle,storage,deliver:async()=>{},provider:{async generate(){providerCalls++;return {kind:"completed",content:'{"clips":[]}',tokensUsed:117,inputTokens:100,outputTokens:17,providerRequestId:"captured-paid-request",rateLimitHeaders:{}};}}});
+    const control=createClipSelectionControl({preparation,lifecycle,storage,deliver:async()=>{},releaseDatabase:async()=>{},provider:{async generate(){providerCalls++;return {kind:"completed",content:'{"clips":[]}',tokensUsed:117,inputTokens:100,outputTokens:17,providerRequestId:"captured-paid-request",rateLimitHeaders:{}};}}});
     await control.runWindow(prepared.windows[0]!);
+    // Slot 0 is the one paid result; slot 1 is retried twice; slots 2-4 stay queued and never reach the provider.
     let retryReference=prepared.windows[1]!;
     for(let i=0;i<2;i++){
       const acquired=await lifecycle.admit(retryReference,{owner:crypto.randomUUID()});if(acquired.kind!=="acquired")throw Error("Window not admitted");await lifecycle.start(acquired.attempt,{minRemainingMs:1});
       const retry=await lifecycle.retry(acquired.attempt,{code:"openai_rate_limited",dueAt:new Date(0)});if(retry.kind!=="retried")throw Error("Window not retried");
       retryReference=(await readExecutionDispatch(db,retry.dispatchIds[0]!))!.reference;
     }
-    const old=await db.clipSelectionWindow.findMany({where:{workflowRunId:run.id},orderBy:{windowIndex:"asc"}});expect(old.map(row=>row.attemptCount)).toEqual([1,2]);
+    const old=await db.clipSelectionWindow.findMany({where:{workflowRunId:run.id},orderBy:{windowIndex:"asc"}});expect(old.map(row=>row.attemptCount)).toEqual([1,2,0,0,0]);
     await db.project.update({where:{id:project.id},data:{title:"A later display title"}});
     const captured=await capturedExecutionSnapshotFixture(db);let lose=false;const registrations:string[][]=[];
     const restore=new ExecutionRestoreService({database:db,register:async ids=>{registrations.push([...ids]);if(lose)throw Error("Lost transformed ACK");},
@@ -83,8 +85,9 @@ suite("Restore of immutable paid object results",()=>{
     }finally{release();await holder;}
     await restoring;
     const current=await db.clipSelectionWindow.findMany({where:{workflowRunId:run.id,workflowGeneration:2},orderBy:{windowIndex:"asc"}});
-    expect(current).toHaveLength(2);expect(current.map(row=>row.attemptCount)).toEqual([1,2]);expect(current.map(row=>row.operationDeadlineAt)).toEqual(old.map(row=>row.operationDeadlineAt));
+    expect(current).toHaveLength(5);expect(current.map(row=>row.attemptCount)).toEqual([1,2,0,0,0]);expect(current.map(row=>row.operationDeadlineAt)).toEqual(old.map(row=>row.operationDeadlineAt));
     expect(current[0]).toMatchObject({status:"completed",tokensUsed:117,providerRequestId:"captured-paid-request",attemptToken:null,executorOwner:null});expect(current[1]).toMatchObject({status:"queued",attemptToken:null,executorOwner:null,generation:old[1]!.generation+1});
+    for(const [index,row] of current.slice(2).entries())expect(row).toMatchObject({status:"queued",attemptToken:null,executorOwner:null,tokensUsed:null,resultStorageKey:null,generation:old[index+2]!.generation+1});
     expect(current[0]!.resultHash).not.toBe(old[0]!.resultHash);expect(current[0]!.resultStorageKey).not.toBe(old[0]!.resultStorageKey);
     expect(await db.clipSelectionWindow.findUniqueOrThrow({where:{id:old[0]!.id}})).toEqual(old[0]!);
     expect(await db.executionAttempt.count({where:{dispatch:{subjectId:{in:current.map(row=>row.id)}}}})).toBe(0);
@@ -95,7 +98,9 @@ suite("Restore of immutable paid object results",()=>{
     expect(await decodeClipSelectionResult(await storage.read(resultRef),resultRef,{parentId:run.id,parentGeneration:2,selectionHash:row.selectionHash,windowIndex:0})).toMatchObject({tokensUsed:117,providerRequestId:"captured-paid-request",clips:[]});
     expect(writes-writesBefore).toBe(2);lose=false;await restore.run(reference);expect(writes-writesBefore).toBe(2);expect(providerCalls).toBe(1);expect(registrations.at(-1)).toEqual(registrations.at(-2));
     expect(await db.executionDispatch.count({where:{deploymentEpoch:parent.deploymentEpoch,kind:{not:"maintenance"}}})).toBe(0);
-    const finalPage={snapshotEpoch:captured.expectedEpoch,fenceAboveEpoch:captured.expectedEpoch,deploymentEpoch:parent.deploymentEpoch,cutoff:(await db.executionEpoch.findUniqueOrThrow({where:{id:1}})).changedAt,after:{at:floor!.at,id:"00000000-0000-0000-0000-000000000000"},limit:8};await db.$transaction(tx=>redispatchWorkflowPage(tx,finalPage));const windows=await db.$transaction(tx=>redispatchSelectionPage(tx,finalPage));expect(windows.dispatchIds).toHaveLength(2);expect(providerCalls).toBe(1);
+    const finalPage={snapshotEpoch:captured.expectedEpoch,fenceAboveEpoch:captured.expectedEpoch,deploymentEpoch:parent.deploymentEpoch,cutoff:(await db.executionEpoch.findUniqueOrThrow({where:{id:1}})).changedAt,after:{at:floor!.at,id:"00000000-0000-0000-0000-000000000000"},limit:8};await db.$transaction(tx=>redispatchWorkflowPage(tx,finalPage));const windows=await db.$transaction(tx=>redispatchSelectionPage(tx,finalPage));
+    // The four queued rows, a driver and an operation-deadline dispatch each, fit one page of eight rows.
+    expect(windows.dispatchIds).toHaveLength(8);expect(windows.next).toBeNull();expect(providerCalls).toBe(1);
     await db.workspace.delete({where:{id:workspace.id}});
   });
   test("a completed preparation rebinds verified outputs without inventing a native execution or resetting its charge",async()=>{
