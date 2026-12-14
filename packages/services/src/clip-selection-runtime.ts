@@ -39,7 +39,8 @@ export function getClipSelectionControl() {
     { apiKey, models: FILLER_TAGGING_MODELS, deadline, concurrency: FILLER_TAGGING_DEFAULTS.concurrency, maxOutputTokens: FILLER_TAGGING_DEFAULTS.maxOutputTokens }) };
   const emojiTagger = { tag: (input: Parameters<typeof tagCaptionEmojis>[0]) => tagCaptionEmojis(input, { apiKey }) };
   return createClipSelectionControl({ preparation: createClipSelectionPreparation({ database, storage, provider, editorProvider: OPENAI_CLIP_EDITOR,
-    guidance: { promptLine: workspaceId => getPerformanceGuidance().promptLine(workspaceId) }, fillerTagger, emojiTagger, fillerTaggingBudgetMs: FILLER_TAGGING_DEFAULTS.budgetMs }),
+    guidance: { promptLine: workspaceId => getPerformanceGuidance().promptLine(workspaceId) }, fillerTagger, emojiTagger, fillerTaggingBudgetMs: FILLER_TAGGING_DEFAULTS.budgetMs,
+    releaseDatabase: releaseDatabaseClient }),
     lifecycle: createClipSelectionLifecycle({ database, maxInFlightRequests: requiredLimit(settings, "OPENAI_SELECTION_MAX_IN_FLIGHT_REQUESTS"), maxEstimatedTokens: requiredLimit(settings, "OPENAI_SELECTION_MAX_ESTIMATED_TOKENS") }),
     finalization: { finalizeClipSelection: (reference, prepared) => getWorkflowRunLifecycle().finalizeClipSelection(reference, prepared) },
     storage, deliver: deliverExecutionDispatches, releaseDatabase: releaseDatabaseClient,

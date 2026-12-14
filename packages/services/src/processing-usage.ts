@@ -1,3 +1,4 @@
+import { databaseIsolateId } from "@narriflow/db/client";
 import {
   Prisma,
   type PrismaClient,
@@ -284,19 +285,38 @@ export interface ProcessingUsageDependencies {
  * debit as whole credits in seconds (multiples of 60); per-video duration caps
  * compare the source's real seconds before rounding.
  */
+/** A usage-lock wait at least this long is logged. */
+export const WORKSPACE_USAGE_LOCK_WAIT_LOG_MS = 500;
+
 /**
- * Takes the transaction-scoped Workspace usage lock. Every ledger mutation
- * takes it first, and Workspace Billing takes it before committing an access
- * projection change, so an admission cannot interleave with a restriction.
- * Lock order: this lock, then any Project generation lock, then row locks.
+ * Takes the transaction-scoped Workspace usage lock. Lock order: this lock,
+ * then any Project generation lock, then row locks.
+ *
+ * Exclusive is for a transaction that reads then writes the ledger, derives
+ * capacity for an admission, or changes Workspace access. Every other
+ * execution transaction that must not interleave with those takes shared.
+ * A transaction that took shared must never later request exclusive on the
+ * same key: that is a lock upgrade, and two such transactions deadlock.
+ *
+ * A wait of 500 ms or more is logged as `workspace_usage_lock_wait`. A waiter
+ * killed mid-wait leaves no line.
  */
-export async function lockWorkspaceUsage(tx: Tx, workspaceId: string, mode: "exclusive" | "shared" = "exclusive") {
-  // Shared holders only validate access and must never mutate usage or billing.
+export async function lockWorkspaceUsage(
+  tx: Tx,
+  workspaceId: string,
+  mode: "exclusive" | "shared" = "exclusive",
+  clock: () => number = () => performance.now(),
+) {
   // A distinct key namespace from the Project generation lock, which hashes
   // the bare Project ID.
   const key = `processing_usage:${workspaceId}`;
+  const startedAt = clock();
   if (mode === "shared") await tx.$queryRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${key}, 0)) IS NULL AS "locked"`;
   else await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0)) IS NULL AS "locked"`;
+  const waitedMs = Math.round(clock() - startedAt);
+  if (waitedMs >= WORKSPACE_USAGE_LOCK_WAIT_LOG_MS) {
+    console.warn(JSON.stringify({ level: "warn", message: "workspace_usage_lock_wait", mode, waitedMs, workspaceId, isolate: databaseIsolateId() }));
+  }
 }
 
 export class ProcessingUsage {

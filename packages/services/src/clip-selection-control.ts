@@ -321,7 +321,7 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
       const outOfTime = async (limit: "lease" | "deadline", dueAt: Date) => disposition(await ports.lifecycle.retry(admission.attempt,
         limit === "deadline" ? { code: "operation_deadline_exceeded" } : { code: "executor_lease_expired", dueAt }));
       if (started.kind === "insufficient_time") return outOfTime(started.operationDeadlineAt.getTime() - started.now.getTime() < budget.minRemainingAtStartMs ? "deadline" : "lease", started.now);
-      // A database client is about 21 MB, and a run's rows can wait by the dozen. The settlement below opens a fresh one.
+      // A live database client is about 22 MB, and a run's rows can wait by the dozen. The settlement below opens a fresh one.
       await ports.releaseDatabase();
       const allowance = providerBudget({ startedNow: started.now, leaseExpiresAt: started.leaseExpiresAt, operationDeadlineAt: started.operationDeadlineAt,
         elapsedMs: now().getTime() - startRequestedAt, role });

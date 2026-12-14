@@ -161,10 +161,29 @@ export function plannedProposerRows(planning: ClipSelectionInput["planning"]): A
   return Array.from({ length: CLIP_SELECTION_PASSES }, (_, pass) => prompted.map(window => ({ ...window, windowIndex: pass * prompted.length + window.windowIndex }))).flat();
 }
 
+/** The guidance line, then the client released, then filler and emoji tagging, which may spend up to
+ * `deadline` on provider I/O with no transaction open. A live client is ~22 MB of heap, so it is released
+ * first. Guidance is a database read, so it now runs before tagging instead of beside it: a slow read
+ * spends the shared tagging budget, and a tagger that finds the deadline passed skips its optional
+ * enrichment (accepted 2026-12-14; the 2-minute command timeout is unchanged). A failed guidance read
+ * gives `null` and the release still happens. */
+export async function tagSelection(input: { capsule: ClipSelectionInput; workspaceId: string; guidance?: { promptLine(workspaceId: string): Promise<string | null> };
+  releaseDatabase?: () => Promise<void>; fillerTagger?: ClipSelectionFillerTagger; emojiTagger?: ClipSelectionEmojiTagger; deadline: number }) {
+  const audienceDataLine = await (input.guidance?.promptLine(input.workspaceId).catch(() => null) ?? Promise.resolve(null));
+  await input.releaseDatabase?.();
+  const [tagged, taggedEmojis] = await Promise.all([
+    tagSelectionFillers(input.capsule, input.fillerTagger, input.deadline),
+    tagSelectionEmojis(input.capsule, input.emojiTagger, input.deadline),
+  ]);
+  return { audienceDataLine, tagged, taggedEmojis };
+}
+
 /** `database` is read for each command, like the lifecycle's. */
 export function createClipSelectionPreparation(config: { database: () => PrismaClient; storage: ClipSelectionStorage; provider: ClipSelectionInput["provider"];
   editorProvider: ClipSelectionInput["editorPass"]["provider"]; guidance?: { promptLine(workspaceId: string): Promise<string | null> };
-  fillerTagger?: ClipSelectionFillerTagger; emojiTagger?: ClipSelectionEmojiTagger; fillerTaggingBudgetMs?: number; now?: () => number }) {
+  fillerTagger?: ClipSelectionFillerTagger; emojiTagger?: ClipSelectionEmojiTagger; fillerTaggingBudgetMs?: number; now?: () => number;
+  /** Disposes the invocation's client before tagging; every later transaction reads `database()` afresh. */
+  releaseDatabase?: () => Promise<void> }) {
   const transaction = <T>(body: (tx: Tx) => Promise<T>) => config.database().$transaction(body, { maxWait: 10_000, timeout: 30_000 });
   const responseSchemaHash = clipSelectionBytesHash(new TextEncoder().encode(JSON.stringify(CLIP_DETECTION_JSON_SCHEMA)));
   async function capsule(tx: Tx, state: NonNullable<Awaited<ReturnType<typeof lockClipSelectionParent>>>, parentReference: ExecutionDispatchReference, audienceDataLine: string | null,
@@ -209,11 +228,8 @@ export function createClipSelectionPreparation(config: { database: () => PrismaC
       // about $0.84 each for a 3-hour source (emoji tagging adds about $0.12
       // when the pack adds emojis). The first committed capsule wins
       // and losers reuse its windows below; once windows exist, nothing tags.
-      const [audienceDataLine, tagged, taggedEmojis] = await Promise.all([
-        config.guidance?.promptLine(initial.state.project.workspaceId).catch(() => null) ?? Promise.resolve(null),
-        tagSelectionFillers(initial.capsule, config.fillerTagger, taggingDeadline),
-        tagSelectionEmojis(initial.capsule, config.emojiTagger, taggingDeadline),
-      ]);
+      const { audienceDataLine, tagged, taggedEmojis } = await tagSelection({ capsule: initial.capsule, workspaceId: initial.state.project.workspaceId, guidance: config.guidance,
+        releaseDatabase: config.releaseDatabase, fillerTagger: config.fillerTagger, emojiTagger: config.emojiTagger, deadline: taggingDeadline });
       const withTags = (aiFillers: FillerTaggingOutcome | null, emojiPicks: CaptionEmojiPick[] | null): ClipSelectionInput => ({ ...initial.capsule, planning: { ...initial.capsule.planning, audienceDataLine },
         editor: { ...initial.capsule.editor, cleanup: { ...initial.capsule.editor.cleanup, aiFillers }, emojiPicks } });
       // The final check below reuses this choice of tags.

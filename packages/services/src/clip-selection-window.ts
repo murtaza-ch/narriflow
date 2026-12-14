@@ -38,17 +38,23 @@ export type ClipSelectionRole = "proposer" | "editor";
  * 33 s at p50 and 105 s at p99 (2026-12-13), well inside the 150 s call. */
 const EDITOR_LEASE_MS = 240_000, EDITOR_ATTEMPTS = 2;
 const PROPOSER_LEASE_MS = 180_000, PROPOSER_ATTEMPTS = 3;
+/** A row's queue-plus-execution bound from its creation (2026-12-14 overload). One proposer holds a slot
+ * ~110 s (a ~95 s call plus admit, start and settle); 65 of them drain in ~10 min at 12 slots, so 60 min
+ * covers ~6× that backlog queued ahead of a row. Editors are created after their run's proposers end;
+ * ≤ 65 of them at ~95 s drain in ~9 min, so 30 min covers ~3.5× that. Leases and paid attempts still bind. */
+export const CLIP_SELECTION_PROPOSER_OPERATION_MS = 3_600_000;
+export const CLIP_SELECTION_EDITOR_OPERATION_MS = 1_800_000;
 /** Time and paid-attempt limits by role. `settlementReserveMs` is the time kept after the provider
  * call to store the result; it is a target, and the lease fences hold when it is missed.
  * `minRemainingAtStartMs` is the smallest useful call plus that reserve plus 10 s for the start reply.
- * `operationMs` is the row's whole life from creation. */
+ * `operationMs` is the row's whole life from creation: queue time plus every attempt. */
 export const CLIP_SELECTION_ROLE_BUDGET = {
   proposer: { leaseMs: PROPOSER_LEASE_MS, providerMs: 150_000, settlementReserveMs: 0, minRemainingAtStartMs: 1, minProviderMs: 1, maxAttempts: PROPOSER_ATTEMPTS,
-    /** The editor's rule: five passes queue five times the rows, so each attempt may wait a lease too. */
-    operationMs: PROPOSER_ATTEMPTS * 2 * PROPOSER_LEASE_MS },
+    /** Queue plus execution; see CLIP_SELECTION_PROPOSER_OPERATION_MS. */
+    operationMs: CLIP_SELECTION_PROPOSER_OPERATION_MS },
   editor: { leaseMs: EDITOR_LEASE_MS, providerMs: 150_000, settlementReserveMs: 60_000, minRemainingAtStartMs: 130_000, minProviderMs: 60_000, maxAttempts: EDITOR_ATTEMPTS,
-    /** Each attempt may first wait up to one lease for a slot a dead attempt still holds, then run for one lease. */
-    operationMs: EDITOR_ATTEMPTS * 2 * EDITOR_LEASE_MS },
+    /** Queue plus execution; see CLIP_SELECTION_EDITOR_OPERATION_MS. */
+    operationMs: CLIP_SELECTION_EDITOR_OPERATION_MS },
 } as const satisfies Record<ClipSelectionRole, unknown>;
 
 /** Proposers hold slots `0 … windowCount − 1`, pass-major: pass `p` over plan window `i` holds `p × W + i`, where `W` is the
@@ -107,6 +113,16 @@ export function clipSelectionPhase({ proposers, editors }: ClipSelectionMembersh
   if (!editors.length) return "needs_editor";
   if (editors.some(live)) return "editing";
   return editors.some(row => row.status === "completed") ? "edited" : "failed";
+}
+
+type ParentClockRow = Pick<ClipSelectionWindow, "status" | "leaseExpiresAt" | "retryAt" | "operationDeadlineAt">;
+/** When a selection parent next looks at its live rows: the earliest running lease, future retry time or
+ * deadline. A capacity wait's `retryAt` is the earliest running lease, so the parent wakes with the
+ * account's next free slot and re-offers its pending child registrations then (Stage 1b may change this). */
+export function selectionParentDueAt(rows: readonly ParentClockRow[], now: Date): Date | null {
+  const due = rows.filter(row => row.status === "queued" || row.status === "running")
+    .map(row => (row.leaseExpiresAt ?? (row.retryAt && row.retryAt > now ? row.retryAt : row.operationDeadlineAt)).getTime());
+  return due.length ? new Date(Math.min(...due)) : null;
 }
 
 export type ClipSelectionStartBudget = { kind: "start" } | { kind: "insufficient_time"; now: Date; leaseExpiresAt: Date; operationDeadlineAt: Date };
@@ -173,7 +189,9 @@ export async function lockClipSelectionWindow(tx: Tx, value: ExecutionDispatchRe
   if (epoch?.epoch !== value.deploymentEpoch || !registered || !sameReference(registered.reference, value)) return null;
   const initial = await tx.clipSelectionWindow.findUnique({ where: { id: value.subject.id }, include: { workflowRun: { include: { project: { select: { workspaceId: true } } } } } });
   if (!initial) return null;
-  await lockWorkspaceUsage(tx, initial.workflowRun.project.workspaceId);
+  // Shared: a window command never touches the ledger, capacity inputs or Workspace access, and it never
+  // later asks for exclusive on this key. Billing and closure still exclude it (ADR 0012).
+  await lockWorkspaceUsage(tx, initial.workflowRun.project.workspaceId, "shared");
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${initial.projectId}, 0)) IS NULL AS "locked"`;
   await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${initial.projectId}::uuid FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM "WorkflowRun" WHERE id = ${initial.workflowRunId}::uuid FOR UPDATE`;

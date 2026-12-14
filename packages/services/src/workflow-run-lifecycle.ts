@@ -48,7 +48,7 @@ import { lockWorkspaceUsage } from "./processing-usage";
 import { appendExportBundleExpiry } from "./export-bundle-expiry";
 import type { ExecutorDomainLock, ExecutorMutationContext, ExecutorMutationResult, ExecutorFailureInput, ExecutorReleaseInput, ExecutorProgressInput, ExecutorArtifactCommit, ExecutorExpiryObservation, ExecutorExpiryResult } from "./executor-domain-control";
 import { appendScribeCapacityWakesWithinTransaction } from "./transcription-admission";
-import { lockClipSelectionParent, clipSelectionLineageCurrent, clipSelectionMembership, clipSelectionPhase, cancelClipSelectionWindowsWithinTransaction } from "./clip-selection-window";
+import { lockClipSelectionParent, clipSelectionLineageCurrent, clipSelectionMembership, clipSelectionPhase, cancelClipSelectionWindowsWithinTransaction, selectionParentDueAt } from "./clip-selection-window";
 import { brandOwnerForWorkspace } from "./brand-ownership";
 import { acquireLibraryLockShared } from "./library-reference-guard";
 import { assertExportSnapshotFilesLive, detectedClipLibraryPlan, readExportSnapshotLibrary, stripDetectedClipRows, type LibraryWriteScope } from "./library-document-writers";
@@ -2445,8 +2445,8 @@ export class WorkflowRunLifecycle {
         await tx.workflowRun.update({ where: { id: run.id }, data: { progress } });
         await this.appendEvent(tx, { projectId: project.id, workflowRunId: run.id, attemptId: origin.eventId, stage: "moment_detection", status: "waiting", progress,
           errorCode: null, transition: `selection_progress:${progress}` });
-        const deadlines = rows.filter(window => window.status === "queued" || window.status === "running").map(window => window.leaseExpiresAt ?? (window.retryAt && window.retryAt > now ? window.retryAt : window.operationDeadlineAt));
-        return { kind: "wait", dueAt: new Date(Math.min(...deadlines.map(deadline => deadline.getTime()))), dispatchIds: [] };
+        // A proposing or editing phase has a live row, so a due time exists.
+        return { kind: "wait", dueAt: selectionParentDueAt(rows, now)!, dispatchIds: [] };
       }
       const outcome = prepared?.outcome;
       const failureCode = failed?.errorCode ?? (outcome?.kind === "failure" ? outcome.code

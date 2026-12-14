@@ -2,8 +2,8 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import * as executionClock from "./execution-clock";
 import * as executionDispatch from "./execution-dispatch";
 import * as executionObjectCleanup from "./execution-object-cleanup";
-import { CLIP_SELECTION_ROLE_BUDGET, clipSelectionMembership, clipSelectionPhase, clipSelectionWindowResultKey, createClipSelectionLifecycle, editorProposerIndex, isEditorSlot, passOf, planWindowOf,
-  providerBudget, retriesAfter, startBudget } from "./clip-selection-window";
+import { CLIP_SELECTION_ROLE_BUDGET, clipSelectionMembership, clipSelectionPhase, clipSelectionWindowResultKey, createClipSelectionLifecycle, editorProposerIndex, isEditorSlot, lockClipSelectionParent,
+  lockClipSelectionWindow, passOf, planWindowOf, providerBudget, retriesAfter, selectionParentDueAt, startBudget } from "./clip-selection-window";
 
 const row = (windowIndex: number, windowCount: number, status = "completed") => ({ windowIndex, windowCount, status, selectionHash: "a".repeat(64),
   inputStorageKey: "input", inputEtag: '"e"', inputChecksumSha256: "b".repeat(64), inputByteLength: 10n });
@@ -133,12 +133,12 @@ describe("the editor budget", () => {
     expect(editor.minRemainingAtStartMs).toBe(editor.minProviderMs + editor.settlementReserveMs + 10_000);
   });
 
-  test("the deadline gives each attempt one lease of capacity wait and one lease of work, for both roles", () => {
-    expect(editor.operationMs).toBe(editor.maxAttempts * 2 * editor.leaseMs);
-    expect(editor.operationMs).toBe(960_000);
+  test("the deadline bounds queue plus execution from creation, and still covers a capacity wait and a lease per attempt", () => {
     const { proposer } = CLIP_SELECTION_ROLE_BUDGET;
-    expect(proposer.operationMs).toBe(proposer.maxAttempts * 2 * proposer.leaseMs);
-    expect(proposer.operationMs).toBe(1_080_000);
+    expect(proposer.operationMs).toBe(3_600_000);
+    expect(editor.operationMs).toBe(1_800_000);
+    expect(proposer.operationMs).toBeGreaterThanOrEqual(proposer.maxAttempts * 2 * proposer.leaseMs);
+    expect(editor.operationMs).toBeGreaterThanOrEqual(editor.maxAttempts * 2 * editor.leaseMs);
   });
 });
 
@@ -229,7 +229,8 @@ const id = (tail: number) => `00000000-0000-4000-8000-${String(tail).padStart(12
 const restores: Array<{ mockRestore(): void }> = [];
 afterEach(() => { for (const spy of restores.splice(0)) spy.mockRestore(); });
 
-async function settlement(overrides: Record<string, unknown>, role: "editor" | "proposer" = "editor", transcriptOverrides: Record<string, unknown> = {}) {
+async function settlement(overrides: Record<string, unknown>, role: "editor" | "proposer" = "editor", transcriptOverrides: Record<string, unknown> = {},
+  capacityState: { usage: { requests: number; tokens: number; dueAt: Date | null }; head?: { id: string; operationDeadlineAt: Date } } = { usage: { requests: 0, tokens: 0, dueAt: null } }) {
   const transcript = { id: id(3), status: "completed", selectionContentHash: "e".repeat(64), selectionGeneration: 1, workflowAttemptId: id(4), sourceAudioId: null, sourceRevision: 1, sourceAudio: null,
     ...transcriptOverrides };
   const reference = { dispatchId: id(1), deploymentEpoch: 1, kind: "operation_driver" as const, subject: { kind: "clip_selection_window" as const, id: id(2) }, generation: 1, inputHash: "a".repeat(64) };
@@ -244,7 +245,8 @@ async function settlement(overrides: Record<string, unknown>, role: "editor" | "
     $queryRaw: async (query: TemplateStringsArray | { sql: string }) => {
       const sql = Array.isArray(query) ? query.join("?") : (query as { sql: string }).sql;
       if (sql.includes('FROM "ExecutionEpoch"')) return [{ epoch: 1 }];
-      return sql.includes("COUNT(*)") ? [{ requests: 0, tokens: 0, dueAt: null }] : [];
+      if (sql.includes("COUNT(*)")) return [capacityState.usage];
+      return sql.includes("ORDER BY (SELECT MAX(turn") && capacityState.head ? [capacityState.head] : [];
     },
     clipSelectionWindow: {
       findUnique: async () => ({ ...row, workflowRun: { project: { workspaceId: id(9) } } }),
@@ -347,5 +349,68 @@ describe("completion fences after the cleanup lock", () => {
     expect(result.kind).toBe("completed");
     expect(attemptWrites).toMatchObject([{ where: { leaseExpiresAt: { gt: commitAt }, operationDeadlineAt: { gt: commitAt } }, data: { status: "completed", finishedAt: commitAt } }]);
     expect(rowWrites).toMatchObject([{ status: "completed", completedAt: commitAt }]);
+  });
+});
+
+describe("lock modes", () => {
+  function recordingTx(subject: Record<string, unknown>) {
+    const statements: Array<{ sql: string; values: unknown[] }> = [];
+    const stop = new Error("stop after the locks");
+    const tx = {
+      $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const sql = strings.join("?");
+        statements.push({ sql, values });
+        return sql.includes('"ExecutionEpoch"') ? [{ epoch: 1 }] : [];
+      },
+      clipSelectionWindow: { findUnique: async () => subject, findUniqueOrThrow: async () => { throw stop; } },
+      workflowRun: { findUnique: async () => subject, findUniqueOrThrow: async () => { throw stop; } },
+    };
+    return { tx: tx as never, statements, stop };
+  }
+  const advisory = (statements: Array<{ sql: string; values: unknown[] }>) => statements.filter(({ sql }) => sql.includes("pg_advisory_xact_lock"))
+    .map(({ sql, values }) => `${sql.includes("_shared") ? "shared" : "exclusive"} ${String(values[0]).startsWith("processing_usage:") ? "usage" : "project"}`);
+
+  test("a window command takes the Workspace usage lock shared, then the Project lock exclusive", async () => {
+    const reference = { dispatchId: id(1), deploymentEpoch: 1, kind: "operation_driver" as const, subject: { kind: "clip_selection_window" as const, id: id(2) }, generation: 1, inputHash: "a".repeat(64) };
+    restores.push(spyOn(executionDispatch, "readExecutionDispatch").mockImplementation((async () => ({ reference })) as never));
+    const { tx, statements, stop } = recordingTx({ id: id(2), projectId: id(5), workflowRunId: id(6), workflowRun: { project: { workspaceId: id(9) } } });
+    await expect(lockClipSelectionWindow(tx, reference)).rejects.toBe(stop);
+    expect(advisory(statements)).toEqual(["shared usage", "exclusive project"]);
+  });
+
+  test("a parent pass keeps the Workspace usage lock exclusive", async () => {
+    const reference = { dispatchId: id(1), deploymentEpoch: 1, kind: "operation_driver" as const, subject: { kind: "workflow_run" as const, id: id(6) }, generation: 1, inputHash: "a".repeat(64) };
+    restores.push(spyOn(executionDispatch, "readExecutionDispatch").mockImplementation((async () => ({ reference })) as never));
+    const { tx, statements, stop } = recordingTx({ id: id(6), projectId: id(5), project: { workspaceId: id(9) } });
+    await expect(lockClipSelectionParent(tx, reference)).rejects.toBe(stop);
+    expect(advisory(statements)).toEqual(["exclusive usage", "exclusive project"]);
+  });
+});
+
+describe("capacity wait clocks (kept in Stage 1a)", () => {
+  test("a head editor waiting on a full account re-checks at the earliest running lease, not a slower timer", async () => {
+    // Sol v5 B2: 200 s left, the account full, the earliest lease 35 s away. Re-checking then leaves 165 s,
+    // above the editor's 130 s minimum at start; a re-check capped at the deadline would lose the row.
+    const queued = { status: "queued", attemptToken: null, executorOwner: null, leaseExpiresAt: null, attemptCount: 0, operationDeadlineAt: after(200_000) };
+    const { service, reference, rowWrites } = await settlement(queued, "editor", {}, { usage: { requests: 1, tokens: 10, dueAt: after(35_000) }, head: { id: id(2), operationDeadlineAt: after(200_000) } });
+    expect(await service.admit(reference, { owner: id(8) })).toEqual({ kind: "wait", dueAt: after(35_000), dispatchIds: [] });
+    expect(rowWrites).toEqual([{ errorCode: "selection_capacity_wait", retryAt: after(35_000) }]);
+    expect(after(200_000).getTime() - after(35_000).getTime()).toBeGreaterThanOrEqual(CLIP_SELECTION_ROLE_BUDGET.editor.minRemainingAtStartMs);
+  });
+
+  test("the re-check never passes the row's deadline", async () => {
+    const queued = { status: "queued", attemptToken: null, executorOwner: null, leaseExpiresAt: null, attemptCount: 0, operationDeadlineAt: after(20_000) };
+    const { service, reference } = await settlement(queued, "editor", {}, { usage: { requests: 1, tokens: 10, dueAt: after(35_000) }, head: { id: id(2), operationDeadlineAt: after(20_000) } });
+    expect(await service.admit(reference, { owner: id(8) })).toMatchObject({ kind: "wait", dueAt: after(20_000) });
+  });
+
+  test("the parent wakes at a capacity wait's retry time, so it re-offers a pending child registration with the next free slot", () => {
+    const queued = { status: "queued", leaseExpiresAt: null, retryAt: after(35_000), operationDeadlineAt: after(3_600_000) };
+    const running = { status: "running", leaseExpiresAt: after(90_000), retryAt: null, operationDeadlineAt: after(3_600_000) };
+    expect(selectionParentDueAt([running, queued], now)).toEqual(after(35_000));
+    // A retry time already passed falls back to the deadline; a running row contributes its lease.
+    expect(selectionParentDueAt([{ ...queued, retryAt: now }, running], now)).toEqual(after(90_000));
+    expect(selectionParentDueAt([{ ...queued, retryAt: null }], now)).toEqual(after(3_600_000));
+    expect(selectionParentDueAt([{ ...running, status: "completed" }], now)).toBeNull();
   });
 });
