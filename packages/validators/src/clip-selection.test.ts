@@ -34,6 +34,8 @@ test("an editor result names its own slot and the one proposer result it read", 
   const result = { version: 1, parentId: "00000000-0000-4000-8000-000000000001", parentGeneration: 1, selectionHash: "a".repeat(64), windowIndex: 7, proposerResultHash: "b".repeat(64),
     requestVersion: 3, inputTokens: 1, outputTokens: 1, tokensUsed: 2, providerRequestId: null, audit: audit(1, 1) };
   expect(clipSelectionEditorResultSchema.safeParse(result).success).toBe(true);
-  for (const windowIndex of [0, 12]) expect(clipSelectionEditorResultSchema.safeParse({ ...result, windowIndex }).success).toBe(false);
+  // Five passes over at most six plan windows: 30 proposer slots, so editor slots run 1..59.
+  expect(clipSelectionEditorResultSchema.safeParse({ ...result, windowIndex: 59 }).success).toBe(true);
+  for (const windowIndex of [0, 60]) expect(clipSelectionEditorResultSchema.safeParse({ ...result, windowIndex }).success).toBe(false);
   expect(clipSelectionEditorResultSchema.safeParse({ ...result, proposerResultHashes: ["b".repeat(64)] }).success).toBe(false);
 });

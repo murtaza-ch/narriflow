@@ -11,8 +11,9 @@ export function buildCaptionOnlyTranscriptSlice(
 /** Every proposer window asks for this many candidates. The editor keeps every one that makes a complete
  * clip, so there is no clip count to size the pool from. */
 export const CLIP_SELECTION_CANDIDATES_PER_WINDOW = 30;
-/** The proposer's pool line: the one place its text lives. */
-const PROPOSER_POOL_LINE = `Return ${CLIP_SELECTION_CANDIDATES_PER_WINDOW} candidates when this part of the transcript supports them. Cover distinct moments throughout this window, judging each by what the speakers mean in their own language, including code-switching. Two passages that make the same point with the same payoff are one moment, even in different words. Give new moments priority over alternate cuts, and offer an alternate only when it gives the editor a substantially different setup or a fuller arc for the same point. Return fewer when there are no more worthwhile candidates.`;
+/** The proposer's pool line: the one place its text lives. It is the a63 line R4 measured
+ * (`prompts/arms/proposer-a63.pool-line.md`, sha256 `4e9475ae…`); `clip-selection-plan.test.ts` pins its hash. */
+const PROPOSER_POOL_LINE = `Search the whole window. Return ${CLIP_SELECTION_CANDIDATES_PER_WINDOW} candidates when there are that many worthwhile moments. For each discussion, look both for the full story and for exchanges inside it that would make separate posts. Give the story and each such exchange separate candidates when they deliver different points with different payoffs, even if the passages overlap. Judge by meaning across languages and code-switches. Treat rewordings of the same point with the same payoff as one moment. Choose the strongest distinct moments first. Offer an alternate setup for the same payoff only if it could rescue an otherwise difficult cut. Stop when worthwhile candidates run out.`;
 
 export interface ClipDurationPolicy {
   minDurationSec: number;

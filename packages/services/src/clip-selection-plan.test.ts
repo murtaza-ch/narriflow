@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { contentPackSchema, type TranscriptUtterance } from "@narriflow/validators";
 import { buildClipSelectionPlan, clipSelectionWindowPrompt, type ClipSelectionPlanInput } from "./clip-selection-plan";
 import { CLIP_SELECTION_CANDIDATES_PER_WINDOW } from "./clip-selection-policy";
@@ -20,7 +21,7 @@ function planned(value: ClipSelectionPlanInput) {
 
 test("windows are equal slices of at most 30 minutes, each asking for 30 candidates whatever the pack's clip count", () => {
   expect(CLIP_SELECTION_CANDIDATES_PER_WINDOW).toBe(30);
-  const poolLine = "Return 30 candidates when this part of the transcript supports them. Cover distinct moments throughout this window";
+  const poolLine = "Search the whole window. Return 30 candidates when there are that many worthwhile moments.";
   for (const [minutes, count] of [[5, 1], [30, 1], [37, 2], [87, 3], [131, 5], [180, 6]] as const) {
     const seconds = minutes * 60, slice = seconds / count;
     for (const clipCountTarget of [3, 30]) {
@@ -32,6 +33,9 @@ test("windows are equal slices of at most 30 minutes, each asking for 30 candida
         // Every window but the last reads 120 s past its slice.
         expect(window.endSec).toBeCloseTo(window.windowIndex === count - 1 ? seconds : (window.windowIndex + 1) * slice + 120, 6);
         expect(window.userPrompt).toContain(poolLine);
+        // The a63 line R4 measured, byte for byte (`prompts/arms/proposer-a63.pool-line.md`).
+        const rendered = window.userPrompt.split("\n").find(line => line.startsWith("Search the whole window."))!;
+        expect(createHash("sha256").update(rendered).digest("hex")).toBe("4e9475ae0547bf1f87b44b7c45af5b02bc5dcf52ab3ed19188390a3b412843eb");
         expect(window.userPrompt).not.toContain("the system keeps the best");
       }
       expect(plan.windows.at(-1)!.endSec).toBe(seconds);

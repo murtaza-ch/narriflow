@@ -2433,10 +2433,14 @@ export class WorkflowRunLifecycle {
       if (phase !== "failed" && (prepared ? await assertSelectionProof(membership, prepared) === "phase_advanced" : phase === "needs_editor" || phase === "edited")) return { kind: "phase_advanced", dispatchIds: [] };
       catchUp();
       const rows = [...proposers, ...membership.editors];
-      // An editor that failed beside a completed one lost only its own window; the run fails only in the failed phase.
-      const failed = phase === "failed" ? rows.find(window => window.status === "failed" || window.status === "cancelled") : undefined;
+      // A failed proposer or editor beside a completed one lost only its own row; the run fails only in the failed phase,
+      // with the code of the row that decided it: a cancelled row, else the first failed proposer when none completed,
+      // else the first failed editor.
+      const failed = phase !== "failed" ? undefined : rows.find(window => window.status === "cancelled")
+        ?? (proposers.some(window => window.status === "completed") ? membership.editors.find(window => window.status === "failed") : proposers.find(window => window.status === "failed"))
+        ?? rows.find(window => window.status === "failed");
       if (phase === "proposing" || phase === "editing") {
-        const progress = phase === "editing" ? 75 : 20 + Math.round(proposers.filter(window => window.status === "completed").length / proposers.length * 50);
+        const progress = phase === "editing" ? 75 : 20 + Math.round(proposers.filter(window => window.status !== "queued" && window.status !== "running").length / proposers.length * 50);
         await tx.workflowRun.update({ where: { id: run.id }, data: { progress } });
         await this.appendEvent(tx, { projectId: project.id, workflowRunId: run.id, attemptId: origin.eventId, stage: "moment_detection", status: "waiting", progress,
           errorCode: null, transition: `selection_progress:${progress}` });

@@ -7,6 +7,7 @@ import { prepareDetectedClipSeed } from "./clip-detection-persistence";
 import { resolveDefaultSceneBlocks } from "./clip-default-scenes";
 import { clipEditorContract, clipSelectionBytesHash, clipSelectionEditorInputHash, clipSelectionWindowInputHash, encodeClipSelectionInput, encodeClipSelectionResult } from "./clip-selection-input";
 import { CLIP_EDITOR_REQUEST_VERSION } from "./clip-editor-pass";
+import { CLIP_SELECTION_PASSES } from "@narriflow/validators";
 import { buildClipSelectionPlan, clipSelectionWindowPrompt } from "./clip-selection-plan";
 import { CLIP_DETECTION_JSON_SCHEMA, SYSTEM_PROMPT } from "./clip-selection-policy";
 import { CLIP_SELECTION_ROLE_BUDGET, clipSelectionLineageCurrent, clipSelectionMembership, clipSelectionPhase, editorProposerIndex, isEditorSlot, lockClipSelectionParent, lockClipSelectionWindow, registerClipSelectionWindow,
@@ -23,6 +24,7 @@ export interface ClipSelectionStorage {
   /** If-Match and a bounded body read are required. The codec rechecks SHA and length. */
   read(reference: ClipSelectionObjectReference): Promise<Uint8Array>;
 }
+/** `windowCount` is the run's proposer-row count, `CLIP_SELECTION_PASSES × plan windows` (1 for caption-only). */
 export type ClipSelectionPreparation = { kind: "prepared"; windowCount: number; windows: ExecutionDispatchReference[]; dispatchIds: string[] }
   | { kind: "completed" | "failed" | "cancelled" | "superseded"; dispatchIds: string[] };
 export type ClipSelectionFinalizationRead =
@@ -33,7 +35,7 @@ export type ClipSelectionFinalizationRead =
 export type ClipSelectionEditorWindow = { kind: "created"; dispatchIds: string[] }
   | { kind: "exists"; statuses: string[]; dispatchIds: string[] }
   | { kind: "superseded" | "terminal"; dispatchIds: string[] };
-/** One editor row to create: slot `windowCount + i` over proposer window `i`. */
+/** One editor row to create: slot `windowCount + s` over the completed proposer in slot `s`. */
 export interface ClipSelectionEditorRowRequest { windowIndex: number; inputHash: string; estimatedTokens: number }
 
 const inputReferenceOf = (row: ClipSelectionWindow): ClipSelectionObjectReference =>
@@ -149,6 +151,16 @@ export function requireStagedCapsuleCurrent(stagedSha256: string, currentSha256:
   if (stagedSha256 !== currentSha256) throw new WorkflowFailure("selection_input_changed", "retryable", "Selection inputs changed while the capsule was staged");
 }
 
+/** The proposer rows a run stages, in slot order. Each plan window's prompt is built once and every pass sends it
+ * unchanged, so each call is an independent sample. Pass `p` over plan window `i` takes slot `p × W + i`: pass-major,
+ * so a crowded queue loses late passes, not whole windows. A caption-only plan stages one placeholder row. */
+export function plannedProposerRows(planning: ClipSelectionInput["planning"]): Array<{ windowIndex: number; startSec: number; endSec: number; userPrompt: string | null }> {
+  const plan = buildClipSelectionPlan(planning);
+  if (plan.kind !== "selection") return [{ windowIndex: 0, startSec: plan.clips[0]!.startSec, endSec: plan.clips[0]!.endSec, userPrompt: null }];
+  const prompted = plan.windows.map(window => ({ windowIndex: window.windowIndex, startSec: window.startSec, endSec: window.endSec, userPrompt: clipSelectionWindowPrompt(planning, plan, window) }));
+  return Array.from({ length: CLIP_SELECTION_PASSES }, (_, pass) => prompted.map(window => ({ ...window, windowIndex: pass * prompted.length + window.windowIndex }))).flat();
+}
+
 /** `database` is read for each command, like the lifecycle's. */
 export function createClipSelectionPreparation(config: { database: () => PrismaClient; storage: ClipSelectionStorage; provider: ClipSelectionInput["provider"];
   editorProvider: ClipSelectionInput["editorPass"]["provider"]; guidance?: { promptLine(workspaceId: string): Promise<string | null> };
@@ -205,10 +217,9 @@ export function createClipSelectionPreparation(config: { database: () => PrismaC
       const withTags = (aiFillers: FillerTaggingOutcome | null, emojiPicks: CaptionEmojiPick[] | null): ClipSelectionInput => ({ ...initial.capsule, planning: { ...initial.capsule.planning, audienceDataLine },
         editor: { ...initial.capsule.editor, cleanup: { ...initial.capsule.editor.cleanup, aiFillers }, emojiPicks } });
       // The final check below reuses this choice of tags.
-      const { aiFillers, emojiPicks, encoded } = await fitSelectionTags(withTags, tagged, taggedEmojis), input = withTags(aiFillers, emojiPicks), plan = buildClipSelectionPlan(input.planning);
+      const { aiFillers, emojiPicks, encoded } = await fitSelectionTags(withTags, tagged, taggedEmojis), input = withTags(aiFillers, emojiPicks);
       const inputKey = `projects/${input.parent.projectId}/selection/${input.parent.id}/${crypto.randomUUID()}/${encoded.sha256}.json`;
-      const planned = plan.kind === "selection" ? plan.windows.map(window => ({ ...window, userPrompt: clipSelectionWindowPrompt(input.planning, plan, window) }))
-        : [{ windowIndex: 0, startSec: plan.clips[0]!.startSec, endSec: plan.clips[0]!.endSec, userPrompt: null }];
+      const planned = plannedProposerRows(input.planning);
       const staged = await Promise.all(planned.map(async window => {
         const id = crypto.randomUUID(), inputHash = await clipSelectionWindowInputHash({ selectionHash: encoded.sha256, windowIndex: window.windowIndex, startSec: window.startSec, endSec: window.endSec });
         const empty = window.userPrompt === null ? await encodeClipSelectionResult({ parentId: input.parent.id, parentGeneration: input.parent.generation, selectionHash: encoded.sha256, windowIndex: window.windowIndex }, '{"clips":[]}', { tokensUsed: 0, providerRequestId: null }) : null;
@@ -263,7 +274,7 @@ export function createClipSelectionPreparation(config: { database: () => PrismaC
         const proposer = role === "editor" ? clipSelectionMembership(await tx.clipSelectionWindow.findMany({ where: { workflowRunId: row.workflowRunId,
           workflowGeneration: row.workflowGeneration, deploymentEpoch: row.deploymentEpoch }, orderBy: { windowIndex: "asc" } })).proposers[editorProposerIndex(row)] : undefined;
         if (role === "editor" && proposer?.status !== "completed") throw new Error("Selection membership is incomplete");
-        return { parent, status: row.status, role, selectionHash: row.selectionHash, windowIndex: row.windowIndex, startSec: row.startSec, endSec: row.endSec,
+        return { parent, status: row.status, role, selectionHash: row.selectionHash, windowCount: row.windowCount, windowIndex: row.windowIndex, startSec: row.startSec, endSec: row.endSec,
           input: inputReferenceOf(row), proposer: proposer ? proposerReceiptOf(proposer) : null };
       });
     },
@@ -285,8 +296,10 @@ export function createClipSelectionPreparation(config: { database: () => PrismaC
         }
         const first = membership.proposers[0]!;
         const parent: ClipSelectionParent = { id: state.run.id, projectId: state.project.id, generation: state.run.generation, deploymentEpoch: state.run.deploymentEpoch, inputHash: reference.inputHash };
-        const proof: ClipSelectionFinalizationProof = { selectionHash: first.selectionHash, input: inputReferenceOf(first), windows: membership.proposers.map(proposerReceiptOf) };
-        // Edited: every editor has ended. A failed one lost only its own window and has no receipt to bind.
+        // A failed proposer lost only its own row and has no receipt to bind.
+        const proof: ClipSelectionFinalizationProof = { selectionHash: first.selectionHash, input: inputReferenceOf(first), windowCount: first.windowCount,
+          windows: membership.proposers.filter(row => row.status === "completed").map(proposerReceiptOf) };
+        // Edited: every editor has ended. A failed one lost only its own row and has no receipt to bind.
         const editors = membership.editors.filter(row => row.status === "completed");
         return phase === "edited" ? { kind: "edited", parent, proof: { ...proof, editors: editors.map(row => ({ ...resultReceiptOf(row), windowIndex: row.windowIndex, inputHash: row.inputHash })) } }
           : { kind: "needs_editor", parent, proof };
@@ -308,12 +321,14 @@ export function createClipSelectionPreparation(config: { database: () => PrismaC
         if (membership.editors.length) return { kind: "exists", statuses: membership.editors.map(row => row.status), dispatchIds: (await registerSelectionChildren(tx, membership)).dispatchIds };
         if (!clipSelectionProposerProofMatches(membership.proposers, request.proof)) throw new Error("selection_finalization_proof_conflict");
         const first = membership.proposers[0]!;
-        // One slot per proposer window with candidates, ascending; a window without any gets no row.
+        // One slot per completed proposer with a usable pool, ascending; a failed proposer, an empty pool or an oversized one gets no row.
+        const proposerOf = (windowIndex: number) => membership.proposers[editorProposerIndex({ windowIndex, windowCount: first.windowCount })];
         if (!request.editors.length || request.editors.some((editor, index) => !Number.isInteger(editor.windowIndex) || editor.windowIndex < first.windowCount ||
-          editor.windowIndex >= 2 * first.windowCount || editor.windowIndex <= (request.editors[index - 1]?.windowIndex ?? -1))) throw new Error("selection_editor_slot_invalid");
+          editor.windowIndex >= 2 * first.windowCount || editor.windowIndex <= (request.editors[index - 1]?.windowIndex ?? -1) ||
+          proposerOf(editor.windowIndex)?.status !== "completed")) throw new Error("selection_editor_slot_invalid");
         // Every row is checked before the first insert; the transaction makes the set all-or-nothing as well.
         const planned = await Promise.all(request.editors.map(async editor => {
-          const proposer = membership.proposers[editorProposerIndex({ windowIndex: editor.windowIndex, windowCount: first.windowCount })]!;
+          const proposer = proposerOf(editor.windowIndex)!;
           const inputHash = await clipSelectionEditorInputHash({ selectionHash: first.selectionHash, windowIndex: editor.windowIndex, proposerResultHash: proposer.resultHash!,
             requestVersion: CLIP_EDITOR_REQUEST_VERSION });
           if (inputHash !== editor.inputHash) throw new Error("selection_editor_input_conflict");

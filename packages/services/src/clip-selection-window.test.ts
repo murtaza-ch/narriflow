@@ -2,8 +2,8 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import * as executionClock from "./execution-clock";
 import * as executionDispatch from "./execution-dispatch";
 import * as executionObjectCleanup from "./execution-object-cleanup";
-import { CLIP_SELECTION_ROLE_BUDGET, clipSelectionMembership, clipSelectionPhase, clipSelectionWindowResultKey, createClipSelectionLifecycle, editorProposerIndex, isEditorSlot, providerBudget, retriesAfter,
-  startBudget } from "./clip-selection-window";
+import { CLIP_SELECTION_ROLE_BUDGET, clipSelectionMembership, clipSelectionPhase, clipSelectionWindowResultKey, createClipSelectionLifecycle, editorProposerIndex, isEditorSlot, passOf, planWindowOf,
+  providerBudget, retriesAfter, startBudget } from "./clip-selection-window";
 
 const row = (windowIndex: number, windowCount: number, status = "completed") => ({ windowIndex, windowCount, status, selectionHash: "a".repeat(64),
   inputStorageKey: "input", inputEtag: '"e"', inputChecksumSha256: "b".repeat(64), inputByteLength: 10n });
@@ -11,14 +11,20 @@ const proposers = (count: number, status = "completed") => Array.from({ length: 
 const phase = (rows: ReturnType<typeof row>[]) => clipSelectionPhase(clipSelectionMembership(rows));
 
 describe("membership", () => {
-  test("the editor over proposer window i holds slot windowCount + i", () => {
+  test("the editor over proposer slot s holds slot windowCount + s", () => {
     expect(isEditorSlot(row(2, 3))).toBe(false);
     for (const slot of [3, 4, 5]) expect(isEditorSlot(row(slot, 3))).toBe(true);
     expect([3, 4, 5].map(slot => editorProposerIndex(row(slot, 3)))).toEqual([0, 1, 2]);
   });
 
-  test("accepts 1 to 6 proposers with no editors, or with up to one editor per window, in any read order", () => {
-    for (let count = 1; count <= 6; count++) {
+  test("proposer slots are pass-major: pass p over plan window i holds p × W + i", () => {
+    // Three plan windows, five passes: 15 proposer slots.
+    expect(Array.from({ length: 15 }, (_, slot) => [passOf(slot, 3), planWindowOf(slot, 3)])).toEqual([0, 1, 2, 3, 4].flatMap(pass => [0, 1, 2].map(window => [pass, window])));
+    expect(editorProposerIndex(row(15 + 7, 15))).toBe(7);
+  });
+
+  test("accepts caption-only's one row and 5, 15 or 30 proposers with no editors, or with up to one editor per proposer, in any read order", () => {
+    for (const count of [1, 5, 15, 30]) {
       const windows = proposers(count), editors = Array.from({ length: count }, (_, index) => row(count + index, count, "queued"));
       expect(clipSelectionMembership(windows)).toEqual({ proposers: windows, editors: [] });
       const read = [...[...editors].reverse(), ...[...windows].reverse()];
@@ -38,14 +44,17 @@ describe("membership", () => {
       "duplicate slot": [row(0, 3), row(1, 3), row(1, 3)],
       "two editors in one slot": [...proposers(2), row(2, 2), row(2, 2)],
       "editor past the last slot": [...proposers(2), row(4, 2, "queued")],
-      "seven editors for six windows": [...proposers(6), ...Array.from({ length: 6 }, (_, index) => row(6 + index, 6)), row(12, 6)],
+      "seven editors for six proposers": [...proposers(6), ...Array.from({ length: 6 }, (_, index) => row(6 + index, 6)), row(12, 6)],
       "editor beside a running proposer": [row(0, 2), row(1, 2, "running"), row(2, 2, "queued")],
       "editor beside a queued proposer it does not read": [row(0, 2), row(1, 2, "queued"), row(2, 2, "queued")],
-      "editor beside a failed proposer": [row(0, 2), row(1, 2, "failed"), row(3, 2, "queued")],
+      "editor over a failed proposer": [row(0, 2), row(1, 2, "failed"), row(3, 2, "queued")],
+      "editor over a cancelled proposer": [row(0, 2), row(1, 2, "cancelled"), row(3, 2, "queued")],
       "editor with no proposers": [row(0, 0, "queued")],
-      "seven proposers": proposers(7),
+      "31 proposers": proposers(31),
     };
     for (const [name, rows] of Object.entries(sets)) expect(() => clipSelectionMembership(rows), name).toThrow("Selection membership is incomplete");
+    // A failed proposer may sit beside editors, never under one.
+    expect(clipSelectionMembership([row(0, 2), row(1, 2, "failed"), row(2, 2, "queued")]).editors).toHaveLength(1);
   });
 
   test("rejects a row from another capsule, proposer or editor", () => {
@@ -82,14 +91,21 @@ describe("phase", () => {
     expect(phase([...proposers(3), row(3, 3), row(5, 3, "running")])).toBe("editing");
   });
 
-  test("a failed or cancelled proposer, or a cancelled editor, fails the run whatever else is running", () => {
-    for (const status of ["failed", "cancelled"]) {
-      for (const other of ["queued", "running", "completed"]) expect(phase([row(0, 2, other), row(1, 2, status)])).toBe("failed");
-    }
+  test("a cancelled proposer or a cancelled editor fails the run whatever else is running", () => {
+    for (const other of ["queued", "running", "completed", "failed"]) expect(phase([row(0, 2, other), row(1, 2, "cancelled")])).toBe("failed");
     expect(phase([...proposers(2), row(2, 2, "cancelled")])).toBe("failed");
     expect(phase([...proposers(2), row(2, 2), row(3, 2, "cancelled")])).toBe("failed");
     expect(phase([...proposers(2), row(2, 2, "running"), row(3, 2, "cancelled")])).toBe("failed");
     expect(phase([...proposers(2), row(2, 2, "failed"), row(3, 2, "cancelled")])).toBe("failed");
+  });
+
+  test("a failed proposer loses only its own row: the run waits for the others, and fails only when none completed", () => {
+    for (const other of ["queued", "running"]) expect(phase([row(0, 5, other), row(1, 5, "failed"), row(2, 5), row(3, 5), row(4, 5)])).toBe("proposing");
+    // One failed proposer of five: the others go to their editors.
+    expect(phase([row(0, 5), row(1, 5, "failed"), row(2, 5), row(3, 5), row(4, 5)])).toBe("needs_editor");
+    expect(phase([row(0, 5), row(1, 5, "failed"), row(2, 5), row(3, 5), row(4, 5), row(5, 5, "queued")])).toBe("editing");
+    expect(phase([row(0, 5), row(1, 5, "failed"), row(2, 5), row(3, 5), row(4, 5), row(5, 5)])).toBe("edited");
+    expect(phase(proposers(5, "failed"))).toBe("failed");
   });
 
   test("a failed editor loses only its window: the run waits for the others and is edited when one completed", () => {
@@ -117,10 +133,12 @@ describe("the editor budget", () => {
     expect(editor.minRemainingAtStartMs).toBe(editor.minProviderMs + editor.settlementReserveMs + 10_000);
   });
 
-  test("the deadline gives each attempt one lease of capacity wait and one lease of work", () => {
+  test("the deadline gives each attempt one lease of capacity wait and one lease of work, for both roles", () => {
     expect(editor.operationMs).toBe(editor.maxAttempts * 2 * editor.leaseMs);
     expect(editor.operationMs).toBe(960_000);
-    expect(CLIP_SELECTION_ROLE_BUDGET.proposer.operationMs).toBe(600_000);
+    const { proposer } = CLIP_SELECTION_ROLE_BUDGET;
+    expect(proposer.operationMs).toBe(proposer.maxAttempts * 2 * proposer.leaseMs);
+    expect(proposer.operationMs).toBe(1_080_000);
   });
 });
 

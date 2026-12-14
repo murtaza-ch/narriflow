@@ -37,7 +37,15 @@ export const clipSelectionInputSchema = z.strictObject({
   editorPass: z.strictObject({ provider: z.strictObject({ model: z.string().min(1).max(100), reasoningEffort: z.string().min(1).max(40) }),
     systemPrompt: z.string().min(1), userTemplate: z.string().min(1), responseSchemaHash: hash, requestVersion: z.number().int().positive() }),
 });
-export const clipSelectionResultBindingSchema = z.strictObject({ parentId: z.uuid(), parentGeneration: z.number().int().positive(), selectionHash: hash, windowIndex: z.number().int().min(0).max(5) });
+/** Independent proposer-plus-editor samples of the whole source, merged at finalization (ADR 0033). */
+export const CLIP_SELECTION_PASSES = 5;
+/** Plan windows of at most 30 minutes: a source of up to 3 hours. */
+export const CLIP_SELECTION_MAX_WINDOWS = 6;
+/** Proposer rows of one run: `CLIP_SELECTION_PASSES` per plan window. A row's `windowCount` is this count. */
+export const CLIP_SELECTION_MAX_PROPOSER_ROWS = CLIP_SELECTION_PASSES * CLIP_SELECTION_MAX_WINDOWS;
+/** A proposer result binds its row's slot, `pass × plan windows + plan window`. */
+export const clipSelectionResultBindingSchema = z.strictObject({ parentId: z.uuid(), parentGeneration: z.number().int().positive(), selectionHash: hash,
+  windowIndex: z.number().int().min(0).max(CLIP_SELECTION_MAX_PROPOSER_ROWS - 1) });
 export const clipSelectionResultSchema = clipSelectionResultBindingSchema.extend({ version: z.literal(1), clips: clipDetectionLlmResponseSchema.shape.clips,
   tokensUsed: z.number().int().nonnegative(), providerRequestId: z.string().max(160).nullable() }).strict();
 /* The editor pass reads the proposer pool and picks, re-cuts, scores, ranks and titles the clips. */
@@ -73,7 +81,7 @@ export const clipSelectionAuditSchema = z.strictObject({
   lengthPreset: clipLengthPresetSchema, minDurationSec: positive, maxDurationSec: positive, contextSec: seconds,
   delivered: z.number().int().min(0).max(CLIP_EDITOR_MAX_CANDIDATES),
   outcome: z.enum(["delivered", "no_valid_cuts"]),
-  candidates: z.array(z.strictObject({ id: z.number().int().min(1), windowIndex: z.number().int().min(0).max(5), rawStartSec: seconds, rawEndSec: seconds,
+  candidates: z.array(z.strictObject({ id: z.number().int().min(1), windowIndex: z.number().int().min(0).max(CLIP_SELECTION_MAX_WINDOWS - 1), rawStartSec: seconds, rawEndSec: seconds,
     startSentence: count, endSentence: count, title: z.string(), category: clipCategorySchema, hookStrength: score, emotionalIntensity: score,
     storyCompleteness: score, reasoning: z.string() })).max(CLIP_EDITOR_MAX_CANDIDATES),
   droppedCandidates: z.array(z.strictObject({ rawStartSec: seconds, rawEndSec: seconds, reason: z.literal("invalid_span") })).max(CLIP_EDITOR_MAX_CANDIDATES),
@@ -93,8 +101,8 @@ export const clipSelectionAuditSchema = z.strictObject({
 export const clipSelectionEditorResultSchema = z.strictObject({
   version: z.literal(1),
   parentId: z.uuid(), parentGeneration: z.number().int().positive(), selectionHash: hash,
-  /** The editor row's slot, `windowCount + i` for proposer window `i`. */
-  windowIndex: z.number().int().min(1).max(11),
+  /** The editor row's slot, `windowCount + s` for proposer slot `s`. */
+  windowIndex: z.number().int().min(1).max(2 * CLIP_SELECTION_MAX_PROPOSER_ROWS - 1),
   /** The `resultHash` of the proposer row this editor row reads. */
   proposerResultHash: hash,
   requestVersion: z.number().int().positive(),

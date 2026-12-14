@@ -72,7 +72,7 @@ const proposerRows = [selectionRow(0), selectionRow(1)];
 const editorRow = selectionRow(2, { inputHash: await editorInputHash(2) });
 const secondEditorRow = selectionRow(3, { inputHash: await editorInputHash(3) });
 const editorReceipt = async (windowIndex: number) => ({ ...receipt(windowIndex), windowIndex, inputHash: await editorInputHash(windowIndex) });
-const proposerProof: ClipSelectionFinalizationProof = { selectionHash: SELECTION, input: inputObject, windows: [0, 1].map(index => ({ ...receipt(index), windowIndex: index })) };
+const proposerProof: ClipSelectionFinalizationProof = { selectionHash: SELECTION, input: inputObject, windowCount: 2, windows: [0, 1].map(index => ({ ...receipt(index), windowIndex: index })) };
 const editorProof: ClipSelectionFinalizationProof = { ...proposerProof, editors: [await editorReceipt(2)] };
 const editorsProof: ClipSelectionFinalizationProof = { ...proposerProof, editors: [await editorReceipt(2), await editorReceipt(3)] };
 const seedRows = (brandProfileSnapshot: unknown, mode: "clips" | "caption_only" = "clips") => {
@@ -81,7 +81,7 @@ const seedRows = (brandProfileSnapshot: unknown, mode: "clips" | "caption_only" 
     startSec: 10, endSec: 30, title: "t", hookText: "h", payoffText: null, reasoning: "r", category: "story", platformFit: ["tiktok"], hookStrengthScore: 50, emotionalIntensityScore: 50,
     storyCompletenessScore: 50, pacingScore: 50, durationOptimalityScore: 50, viralityScore: 50, tiktokScore: 50, youtubeScore: 50, instagramScore: 50, transcriptSlice: [] }] });
 };
-const counts = { editors: 1, candidates: 4, delivered: 1, rejected: 0, noValidCuts: 0, merged: 1,
+const counts = { passes: 1, editors: 1, failedProposers: 0, oversizedPools: 0, uncoveredWindows: [], screened: 0, candidates: 4, delivered: 1, rejected: 0, noValidCuts: 0, merged: 1,
   mergeRejected: { same_payoff_line: 0, near_duplicate: 0, below_score_floor: 0, over_safety_cap: 0 }, editorInputTokens: 10, editorOutputTokens: 5 };
 const captionPack = { ...buildGenerationContentPack({}), mode: "caption_only" as const };
 const edited = (clips = seedRows(null)): PreparedClipSelectionFinalization["outcome"] => ({ kind: "edited", contentPack: buildGenerationContentPack({}), clips, counts });

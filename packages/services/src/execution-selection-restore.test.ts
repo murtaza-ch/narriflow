@@ -1,6 +1,6 @@
 import type { ClipSelectionWindow } from "@prisma/client";
 import { describe, expect, spyOn, test } from "bun:test";
-import { DEFAULT_CAPTION_PRESET, selectionContentPackSchema, studioEditsSchema, type ClipSelectionEditorResult, type ClipSelectionInput } from "@narriflow/validators";
+import { CLIP_SELECTION_PASSES, DEFAULT_CAPTION_PRESET, selectionContentPackSchema, studioEditsSchema, type ClipSelectionEditorResult, type ClipSelectionInput } from "@narriflow/validators";
 import * as selectionInput from "./clip-selection-input";
 import { buildClipSelectionPlan } from "./clip-selection-plan";
 import { CLIP_DETECTION_JSON_SCHEMA, SYSTEM_PROMPT } from "./clip-selection-policy";
@@ -20,7 +20,7 @@ const T0 = new Date("2026-10-31T00:00:00Z");
 const at = (ms: number) => new Date(T0.getTime() + ms);
 const RESTORE_REFUSED = "restore_selection_input_unavailable";
 
-/** A 90-minute source: three proposer windows; 180 minutes gives six. */
+/** A 90-minute source: three plan windows, so 15 proposer rows; 180 minutes gives six windows and 30 rows. */
 async function capsule(editorPass: Partial<ClipSelectionInput["editorPass"]> = {}, minutes = 90): Promise<ClipSelectionInput> {
   const durationSec = minutes * 60;
   const utterances = Array.from({ length: minutes }, (_, index) => ({ index, speaker: 0, speakerLabel: "Speaker 1", startSec: index * 60, endSec: index * 60 + 20, text: "A complete story.",
@@ -57,26 +57,28 @@ async function world(options: { editor?: EditorOption; editors?: EditorOption[];
   if (plan.kind !== "selection") throw new Error("Expected a selection plan");
   const base = { projectId: oldParent.projectId, workflowRunId: oldParent.id, workflowGeneration: 1, deploymentEpoch: 1, generation: 1, transcriptId: transcript.id, transcriptGeneration: 1,
     transcriptAttemptId: null, transcriptContentHash: transcript.contentHash, sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null, selectionHash: encoded.sha256,
-    windowCount: plan.windows.length, inputStorageKey: "input", inputEtag: '"i"', inputChecksumSha256: encoded.sha256, inputByteLength: BigInt(encoded.byteLength), attemptToken: null,
+    windowCount: CLIP_SELECTION_PASSES * plan.windows.length, inputStorageKey: "input", inputEtag: '"i"', inputChecksumSha256: encoded.sha256, inputByteLength: BigInt(encoded.byteLength), attemptToken: null,
     executorOwner: null, leaseExpiresAt: null, retryAt: null, errorCode: null, updatedAt: T0 };
   const stored = (storageKey: string, object: { bytes: Uint8Array; sha256: string; byteLength: number }) => {
     objects.set(storageKey, object.bytes);
     return { resultStorageKey: storageKey, resultEtag: '"r"', resultHash: object.sha256, resultByteLength: BigInt(object.byteLength), completedAt: at(5_000) };
   };
   const rows: ClipSelectionWindow[] = [];
-  for (const window of plan.windows) {
-    const result = await selectionInput.encodeClipSelectionResult({ parentId: oldParent.id, parentGeneration: 1, selectionHash: encoded.sha256, windowIndex: window.windowIndex }, '{"clips":[]}',
-      { tokensUsed: 101, providerRequestId: `req-${window.windowIndex}` });
-    rows.push({ ...base, id: `00000000-0000-4000-8000-0000000000a${window.windowIndex}`, windowIndex: window.windowIndex, startSec: window.startSec, endSec: window.endSec,
-      inputHash: await clipSelectionWindowInputHash({ selectionHash: encoded.sha256, windowIndex: window.windowIndex, startSec: window.startSec, endSec: window.endSec }), estimatedTokens: 32_000 + window.windowIndex,
+  // Pass-major: slot `s` covers plan window `s mod W`.
+  for (let slot = 0; slot < base.windowCount; slot++) {
+    const window = plan.windows[slot % plan.windows.length]!;
+    const result = await selectionInput.encodeClipSelectionResult({ parentId: oldParent.id, parentGeneration: 1, selectionHash: encoded.sha256, windowIndex: slot }, '{"clips":[]}',
+      { tokensUsed: 101, providerRequestId: `req-${slot}` });
+    rows.push({ ...base, id: `00000000-0000-4000-8000-${(0xa000 + slot).toString(16).padStart(12, "0")}`, windowIndex: slot, startSec: window.startSec, endSec: window.endSec,
+      inputHash: await clipSelectionWindowInputHash({ selectionHash: encoded.sha256, windowIndex: slot, startSec: window.startSec, endSec: window.endSec }), estimatedTokens: 32_000 + slot,
       status: "completed", operationDeadlineAt: at(600_000), attemptCount: 2, maxAttempts: 3, providerQueuedAt: at(1_000), lastProviderStartedAt: at(2_000), createdAt: T0,
-      tokensUsed: 101, providerRequestId: `req-${window.windowIndex}`, ...stored(`result-${window.windowIndex}`, result) });
+      tokensUsed: 101, providerRequestId: `req-${slot}`, ...stored(`result-${slot}`, result) });
   }
   const requestVersion = frozen.editorPass.requestVersion, proposers = [...rows];
   for (const { over = 0, ...option } of options.editors ?? (options.editor ? [options.editor] : [])) {
     const proposer = proposers[over]!, windowIndex = proposers.length + over;
     const binding = { parentId: oldParent.id, parentGeneration: 1, selectionHash: encoded.sha256, windowIndex, proposerResultHash: proposer.resultHash!, requestVersion };
-    let editor: ClipSelectionWindow = { ...base, id: `00000000-0000-4000-8000-0000000000e${over}`, windowIndex, startSec: proposer.startSec, endSec: proposer.endSec,
+    let editor: ClipSelectionWindow = { ...base, id: `00000000-0000-4000-8000-${(0xe000 + over).toString(16).padStart(12, "0")}`, windowIndex, startSec: proposer.startSec, endSec: proposer.endSec,
       inputHash: await clipSelectionEditorInputHash(binding),
       estimatedTokens: 90_000, status: "queued", operationDeadlineAt: at(900_000), attemptCount: 0, maxAttempts: 1, providerQueuedAt: at(6_000), lastProviderStartedAt: null, createdAt: at(6_000),
       tokensUsed: null, providerRequestId: null, resultStorageKey: null, resultEtag: null, resultHash: null, resultByteLength: null, completedAt: null, ...option };
@@ -89,7 +91,7 @@ async function world(options: { editor?: EditorOption; editors?: EditorOption[];
   }
   const state: SelectionRestoreState = { old: rows, oldParent, parent, pack: frozen.planning.contentPack, transcriptHash: transcript.contentHash };
   const storage = { read: async (reference: ClipSelectionObjectReference) => { const bytes = objects.get(reference.storageKey); if (!bytes) throw new Error("missing"); return bytes; } };
-  return { frozen, encoded, objects, state, storage, requestVersion };
+  return { frozen, encoded, objects, state, storage, requestVersion, plan, proposerCount: base.windowCount };
 }
 type World = Awaited<ReturnType<typeof world>>;
 const run = (value: World, state: SelectionRestoreState = value.state) => planSelectionRestore({ state, page, storage: value.storage });
@@ -119,11 +121,12 @@ describe("proposers only", () => {
     expect((await selectionInput.decodeClipSelectionInput(plan.input.bytes, plan.input, parent)).planning).toEqual(value.frozen.planning);
     const common = async (old: ClipSelectionWindow) => ({ id: restoredId(old.windowIndex), projectId: old.projectId, workflowRunId: old.workflowRunId, workflowGeneration: 2, deploymentEpoch: 2, generation: 2,
       transcriptId: old.transcriptId, transcriptGeneration: 1, transcriptAttemptId: null, transcriptContentHash: old.transcriptContentHash, sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null,
-      selectionHash: plan.input.sha256, windowCount: 3, windowIndex: old.windowIndex, startSec: old.startSec, endSec: old.endSec,
+      selectionHash: plan.input.sha256, windowCount: 15, windowIndex: old.windowIndex, startSec: old.startSec, endSec: old.endSec,
       inputHash: await clipSelectionWindowInputHash({ selectionHash: plan.input.sha256, windowIndex: old.windowIndex, startSec: old.startSec, endSec: old.endSec }),
       inputStorageKey: input.storageKey, inputEtag: input.etag, inputChecksumSha256: input.sha256, inputByteLength: BigInt(input.byteLength), estimatedTokens: old.estimatedTokens,
       operationDeadlineAt: at(600_000), attemptCount: 2, maxAttempts: 3, providerQueuedAt: at(1_000), lastProviderStartedAt: at(2_000), createdAt: T0 });
-    expect(rows).toEqual([
+    expect(rows).toHaveLength(15);
+    expect(rows.slice(0, 3)).toEqual([
       { ...await common(completed), status: "completed", providerRequestId: "req-0", retryAt: null, errorCode: null, completedAt: at(5_000),
         resultStorageKey: written[0]!.storageKey, resultEtag: '"w"', resultHash: written[0]!.sha256, resultByteLength: BigInt(written[0]!.byteLength), tokensUsed: 101 },
       { ...await common(running), status: "queued", providerRequestId: null, retryAt: at(8_000), errorCode: null, completedAt: null },
@@ -138,21 +141,21 @@ describe("proposers only", () => {
 describe("an editor-bearing generation", () => {
   test("rebinds a completed editor to the rewritten proposers without changing its audit", async () => {
     const value = await world({ editor: { status: "completed" } });
-    const old = value.state.old[3]!;
+    const old = value.state.old[15]!;
     const { plan, written, rows } = await adopt(value);
     const proposerResultHash = written[0]!.sha256;
     expect(proposerResultHash).not.toEqual(value.state.old[0]!.resultHash);
-    const binding = { parentId: parent.id, parentGeneration: 2, selectionHash: plan.input.sha256, windowIndex: 3, proposerResultHash, requestVersion: value.requestVersion };
-    const next = value.objects.get(written[3]!.storageKey)!;
-    const result = await selectionInput.decodeClipSelectionEditorResult(next, written[3]!, binding);
+    const binding = { parentId: parent.id, parentGeneration: 2, selectionHash: plan.input.sha256, windowIndex: 15, proposerResultHash, requestVersion: value.requestVersion };
+    const next = value.objects.get(written[15]!.storageKey)!;
+    const result = await selectionInput.decodeClipSelectionEditorResult(next, written[15]!, binding);
     expect(result).toMatchObject({ inputTokens: 900, outputTokens: 100, tokensUsed: 1000, providerRequestId: "req-editor-0" });
     // Both objects are canonical, so equal text is equal bytes.
     const auditText = (bytes: Uint8Array) => JSON.stringify(JSON.parse(new TextDecoder().decode(bytes)).audit);
     expect(auditText(next)).toBe(auditText(value.objects.get("result-editor-0")!));
-    expect(rows[3]).toMatchObject({ id: restoredId(3), windowIndex: 3, windowCount: 3, startSec: old.startSec, endSec: old.endSec, status: "completed", generation: 2, maxAttempts: 1, attemptCount: 1,
+    expect(rows[15]).toMatchObject({ id: restoredId(15), windowIndex: 15, windowCount: 15, startSec: old.startSec, endSec: old.endSec, status: "completed", generation: 2, maxAttempts: 1, attemptCount: 1,
       inputHash: await clipSelectionEditorInputHash(binding), selectionHash: plan.input.sha256, estimatedTokens: 90_000, tokensUsed: 1000, providerRequestId: "req-editor-0",
-      resultHash: written[3]!.sha256, completedAt: old.completedAt, createdAt: old.createdAt });
-    expect(rows[3]!.inputHash).not.toBe(old.inputHash);
+      resultHash: written[15]!.sha256, completedAt: old.completedAt, createdAt: old.createdAt });
+    expect(rows[15]!.inputHash).not.toBe(old.inputHash);
     expect(clipSelectionPhase(clipSelectionMembership(rows as ClipSelectionWindow[]))).toBe("edited");
   });
 
@@ -160,57 +163,65 @@ describe("an editor-bearing generation", () => {
     for (const [status, attemptCount] of [["queued", 0], ["running", 0], ["running", 1]] as const) {
       const value = await world({ editor: { status, attemptCount, retryAt: status === "queued" ? at(7_000) : null, lastProviderStartedAt: attemptCount ? at(8_000) : null,
         ...(status === "running" ? { attemptToken: "t", executorOwner: "o", leaseExpiresAt: at(9_000) } : {}) } });
-      const old = value.state.old[3]!;
+      const old = value.state.old[15]!;
       const { plan, written, rows } = await adopt(value);
-      expect(written[3]).toBeNull();
-      expect(rows[3]).toMatchObject({ status: "queued", generation: 2, attemptCount, maxAttempts: 1, retryAt: old.retryAt, operationDeadlineAt: at(900_000), estimatedTokens: 90_000,
+      expect(written[15]).toBeNull();
+      expect(rows[15]).toMatchObject({ status: "queued", generation: 2, attemptCount, maxAttempts: 1, retryAt: old.retryAt, operationDeadlineAt: at(900_000), estimatedTokens: 90_000,
         providerQueuedAt: at(6_000), lastProviderStartedAt: old.lastProviderStartedAt, errorCode: null, completedAt: null,
-        inputHash: await clipSelectionEditorInputHash({ selectionHash: plan.input.sha256, windowIndex: 3, proposerResultHash: written[0]!.sha256, requestVersion: value.requestVersion }) });
-      for (const field of ["attemptToken", "executorOwner", "leaseExpiresAt", "resultHash"]) expect(rows[3]).not.toHaveProperty(field);
+        inputHash: await clipSelectionEditorInputHash({ selectionHash: plan.input.sha256, windowIndex: 15, proposerResultHash: written[0]!.sha256, requestVersion: value.requestVersion }) });
+      for (const field of ["attemptToken", "executorOwner", "leaseExpiresAt", "resultHash"]) expect(rows[15]).not.toHaveProperty(field);
       expect(clipSelectionPhase(clipSelectionMembership(rows as ClipSelectionWindow[]))).toBe("editing");
     }
   });
 
   test("keeps a capacity-waiting editor's marker with its due time, so admission may take it earlier", async () => {
     const value = await world({ editor: { status: "queued", retryAt: at(500_000), errorCode: "selection_capacity_wait" } });
-    expect((await adopt(value)).rows[3]).toMatchObject({ status: "queued", attemptCount: 0, retryAt: at(500_000), errorCode: "selection_capacity_wait", completedAt: null });
+    expect((await adopt(value)).rows[15]).toMatchObject({ status: "queued", attemptCount: 0, retryAt: at(500_000), errorCode: "selection_capacity_wait", completedAt: null });
     const delayed = await world({ editor: { status: "queued", retryAt: at(500_000), errorCode: "executor_lease_expired" } });
-    expect((await adopt(delayed)).rows[3]).toMatchObject({ status: "queued", retryAt: at(500_000), errorCode: null });
+    expect((await adopt(delayed)).rows[15]).toMatchObject({ status: "queued", retryAt: at(500_000), errorCode: null });
   });
 
   test("carries a failed or cancelled editor over terminal with its code", async () => {
     for (const [status, errorCode] of [["failed", "selection_editor_result_invalid"], ["cancelled", "workflow_cancelled"]] as const) {
       const value = await world({ editor: { status, errorCode, attemptCount: 1, completedAt: at(7_000) } });
       const { written, rows } = await adopt(value);
-      expect(written[3]).toBeNull();
-      expect(rows[3]).toMatchObject({ status, errorCode, attemptCount: 1, completedAt: at(7_000) });
+      expect(written[15]).toBeNull();
+      expect(rows[15]).toMatchObject({ status, errorCode, attemptCount: 1, completedAt: at(7_000) });
     }
   });
 });
 
-describe("six proposers and six editors", () => {
-  test("restores all twelve rows, each editor rebound to its own rewritten proposer", async () => {
-    const value = await world({ minutes: 180, editors: [0, 1, 2, 3, 4, 5].map(over => ({ over, status: over % 2 ? "queued" as const : "completed" as const })) });
-    expect(value.state.old).toHaveLength(12);
+describe("five passes over six plan windows", () => {
+  test("restores all 60 rows, each proposer over plan window slot mod 6 and each editor rebound to its own rewritten proposer", async () => {
+    const slots = Array.from({ length: 30 }, (_, slot) => slot);
+    const value = await world({ minutes: 180, editors: slots.map(over => ({ over, status: over % 2 ? "queued" as const : "completed" as const })) });
+    expect(value.state.old).toHaveLength(60);
     const { plan, written, rows } = await adopt(value);
-    expect(rows).toHaveLength(12);
-    for (let over = 0; over < 6; over += 1) {
-      const row = rows[6 + over]!, binding = { parentId: parent.id, parentGeneration: 2, selectionHash: plan.input.sha256, windowIndex: 6 + over, proposerResultHash: written[over]!.sha256,
+    expect(rows).toHaveLength(60);
+    for (const over of slots) {
+      const window = value.plan.windows[over % 6]!;
+      expect(rows[over]).toMatchObject({ windowIndex: over, windowCount: 30, startSec: window.startSec, endSec: window.endSec });
+      const row = rows[30 + over]!, binding = { parentId: parent.id, parentGeneration: 2, selectionHash: plan.input.sha256, windowIndex: 30 + over, proposerResultHash: written[over]!.sha256,
         requestVersion: value.requestVersion };
-      expect(row).toMatchObject({ id: restoredId(6 + over), windowIndex: 6 + over, windowCount: 6, startSec: rows[over]!.startSec, endSec: rows[over]!.endSec,
+      expect(row).toMatchObject({ id: restoredId(30 + over), windowIndex: 30 + over, windowCount: 30, startSec: window.startSec, endSec: window.endSec,
         status: over % 2 ? "queued" : "completed", inputHash: await clipSelectionEditorInputHash(binding) });
-      if (over % 2) expect(written[6 + over]).toBeNull();
-      else expect(await selectionInput.decodeClipSelectionEditorResult(value.objects.get(written[6 + over]!.storageKey)!, written[6 + over]!, binding))
+      if (over % 2) expect(written[30 + over]).toBeNull();
+      else expect(await selectionInput.decodeClipSelectionEditorResult(value.objects.get(written[30 + over]!.storageKey)!, written[30 + over]!, binding))
         .toMatchObject({ providerRequestId: `req-editor-${over}` });
     }
     expect(clipSelectionPhase(clipSelectionMembership(rows as ClipSelectionWindow[]))).toBe("editing");
   });
 
-  test("restores editors over only some proposers, in slot order", async () => {
-    const value = await world({ minutes: 180, editors: [1, 4].map(over => ({ over, status: "completed" as const })) });
+  test("restores editors over only some proposers, in slot order, beside a failed proposer", async () => {
+    const value = await world({ minutes: 180, editors: [1, 22].map(over => ({ over, status: "completed" as const })) });
+    const failed = value.state.old[7]!;
+    value.state.old[7] = { ...failed, status: "failed", errorCode: "operation_deadline_exceeded", tokensUsed: null, providerRequestId: null, resultStorageKey: null, resultEtag: null, resultHash: null,
+      resultByteLength: null, completedAt: at(7_000) };
     const { written, rows } = await adopt(value);
-    expect(rows.map(row => row.windowIndex)).toEqual([0, 1, 2, 3, 4, 5, 7, 10]);
-    expect(rows.slice(6).map(row => row.inputHash)).toEqual(await Promise.all([1, 4].map(over => clipSelectionEditorInputHash({ selectionHash: rows[0]!.selectionHash, windowIndex: 6 + over,
+    expect(rows.map(row => row.windowIndex)).toEqual([...Array.from({ length: 30 }, (_, slot) => slot), 31, 52]);
+    expect(rows[7]).toMatchObject({ status: "failed", errorCode: "operation_deadline_exceeded" });
+    expect(written[7]).toBeNull();
+    expect(rows.slice(30).map(row => row.inputHash)).toEqual(await Promise.all([1, 22].map(over => clipSelectionEditorInputHash({ selectionHash: rows[0]!.selectionHash, windowIndex: 30 + over,
       proposerResultHash: written[over]!.sha256, requestVersion: value.requestVersion }))));
     expect(clipSelectionPhase(clipSelectionMembership(rows as ClipSelectionWindow[]))).toBe("edited");
   });
@@ -222,7 +233,7 @@ describe("refusals, before anything is written", () => {
   });
 
   test("an editor result bound to another proposer's result or slot, or that disagrees with its row", async () => {
-    for (const editorResult of [(result: ClipSelectionEditorResult) => ({ ...result, proposerResultHash: "f".repeat(64) }), (result: ClipSelectionEditorResult) => ({ ...result, windowIndex: 4 })])
+    for (const editorResult of [(result: ClipSelectionEditorResult) => ({ ...result, proposerResultHash: "f".repeat(64) }), (result: ClipSelectionEditorResult) => ({ ...result, windowIndex: 16 })])
       await expect(run(await world({ editor: { status: "completed" }, editorResult }))).rejects.toThrow("lineage");
     for (const receipt of [{ tokensUsed: 999 }, { providerRequestId: "another" }]) await expect(run(await world({ editor: { status: "completed", ...receipt } }))).rejects.toThrow(RESTORE_REFUSED);
   });
@@ -234,16 +245,21 @@ describe("refusals, before anything is written", () => {
 
   test("a plan whose proposer count or bounds differ from the rows", async () => {
     const value = await world({ editor: { status: "queued" } });
-    const [first, second, , editor] = value.state.old as ClipSelectionWindow[];
-    const fewer = [first!, second!, editor!].map(row => ({ ...row, windowCount: 2, windowIndex: row === editor ? 2 : row.windowIndex }));
-    await expect(run(value, { ...value.state, old: fewer })).rejects.toThrow(RESTORE_REFUSED);
-    await expect(run(value, { ...value.state, old: value.state.old.map(row => row === second ? { ...row, endSec: row.endSec - 1 } : row) })).rejects.toThrow(RESTORE_REFUSED);
+    const proposers = value.state.old.slice(0, 15), editor = value.state.old[15]!;
+    // A single-pass layout (one row per plan window), and one pass short: neither is five passes over three windows.
+    for (const count of [3, 14]) {
+      const fewer = [...proposers.slice(0, count), editor].map(row => ({ ...row, windowCount: count, windowIndex: row === editor ? count : row.windowIndex }));
+      await expect(run(value, { ...value.state, old: fewer })).rejects.toThrow(RESTORE_REFUSED);
+    }
+    // Slot 4 covers plan window 1 (4 mod 3).
+    await expect(run(value, { ...value.state, old: value.state.old.map(row => row === proposers[4] ? { ...row, endSec: row.endSec - 1 } : row) })).rejects.toThrow(RESTORE_REFUSED);
   });
 
   test("a membership that does not classify, or is out of order", async () => {
     const value = await world({ editor: { status: "queued" } });
-    const [first, second, third, editor] = value.state.old as [ClipSelectionWindow, ClipSelectionWindow, ClipSelectionWindow, ClipSelectionWindow];
-    for (const old of [[first, second, editor], [first, second, { ...third, status: "running" }, editor], [first, second, third, editor, editor], [editor, first, second, third], [second, first, third, editor]])
+    const proposers = value.state.old.slice(0, 15), editor = value.state.old[15]!, [first, second] = proposers as [ClipSelectionWindow, ClipSelectionWindow];
+    for (const old of [[...proposers.slice(0, 14), editor], [...proposers.slice(0, 14), { ...proposers[14]!, status: "running" }, editor], [...proposers, editor, editor], [editor, ...proposers],
+      [second, first, ...proposers.slice(2), editor]])
       await expect(run(value, { ...value.state, old })).rejects.toThrow(RESTORE_REFUSED);
   });
 });
@@ -253,7 +269,7 @@ test("the row hash covers every column adoption carries, so a change between pre
   const before = await selectionRestoreRowsHash(value.state.old);
   expect(await selectionRestoreRowsHash(value.state.old.map(row => ({ ...row })))).toBe(before);
   for (const change of [{ retryAt: at(1) }, { errorCode: "openai_rate_limited" }, { lastProviderStartedAt: at(1) }, { providerQueuedAt: at(1) }])
-    expect(await selectionRestoreRowsHash(value.state.old.map((row, index) => index === 3 ? { ...row, ...change } : row))).not.toBe(before);
+    expect(await selectionRestoreRowsHash(value.state.old.map((row, index) => index === 15 ? { ...row, ...change } : row))).not.toBe(before);
 });
 
 /* The statement order of the two locked snapshots, over a fake transaction. The row locks themselves
@@ -302,8 +318,8 @@ test("both locked snapshots lock the prior window rows before reading them, and 
     expect(log.slice(0, 7)).toEqual(["begin", "read windows", "begin", "lock windows", "read windows", "cleanup lock", "begin"]);
     log.length = 0;
     await prepared.apply(tx as never, restorePage as never);
-    // The input and the three completed proposer results.
-    expect(log).toEqual(["lock windows", "read windows", "cleanup lock", "cleanup lock", "cleanup lock", "cleanup lock", "insert windows", "cancel windows"]);
+    // The input and the 15 completed proposer results.
+    expect(log).toEqual(["lock windows", "read windows", ...Array<string>(16).fill("cleanup lock"), "insert windows", "cancel windows"]);
     expect(lockValues).toEqual([[parent.id, 1, 1], [parent.id, 1, 1]]);
   } finally { for (const spy of restores) spy.mockRestore(); }
 });

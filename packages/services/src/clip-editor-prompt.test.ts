@@ -4,12 +4,12 @@ import { CLIP_EDITOR_JSON_SCHEMA, CLIP_EDITOR_SYSTEM_PROMPT, CLIP_EDITOR_USER_TE
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 
-test("the system prompt is the v4.1 file, byte for byte", () => {
-  expect(sha256(CLIP_EDITOR_SYSTEM_PROMPT)).toBe("7fb9e1a03b37f89f4894d6f6fe55a4f5c35fea5b1b62a23f6a4c23ca686c47d5");
+test("the system prompt is the v4.1-E file, byte for byte", () => {
+  expect(sha256(CLIP_EDITOR_SYSTEM_PROMPT)).toBe("5b9616fe0feeb0ccf3cc113224cf97f8d77e8fb574a8de1dead2ed2d90a3ea9f");
 });
 
-test("the user template is the v4.1 file, byte for byte", () => {
-  expect(sha256(CLIP_EDITOR_USER_TEMPLATE)).toBe("11af3a45ab004741d7f643e75f9323f6a1d9fcff5cd92b6d064363cf30b2fa48");
+test("the user template is the v4.1-E file, byte for byte", () => {
+  expect(sha256(CLIP_EDITOR_USER_TEMPLATE)).toBe("59d48278ec8f969ed4349924e08fc3c8db5d953abfccec5ce47c2004d8364efc");
 });
 
 test("the response schema is the judged one, key order included", () => {

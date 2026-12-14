@@ -18,7 +18,10 @@ export type ClipSelectionEditorReceipt = ClipSelectionResultReceipt & { windowIn
 export interface ClipSelectionFinalizationProof {
   selectionHash: string;
   input: ClipSelectionObjectReference;
-  /** The proposer rows, in `windowIndex` order. */
+  /** The rows' proposer count, `CLIP_SELECTION_PASSES × plan windows`; editor slots start here. */
+  windowCount: number;
+  /** The completed proposer rows, in slot (`windowIndex`) order. A failed proposer lost only its own row and has no
+   * receipt, so a receipt's place in this list is not its slot. */
   windows: ClipSelectionProposerReceipt[];
   /** Present exactly when the evidence was built after every editor row ended: each completed one, in
    * `windowIndex` order. A failed editor lost only its own window and has no receipt. */
@@ -28,6 +31,16 @@ export interface ClipSelectionFinalizationProof {
 export interface ClipSelectionEditorCounts {
   /** Completed editor rows, whose picks were merged. */
   editors: number;
+  /** Selection passes the run planned. */
+  passes: number;
+  /** Proposer rows that failed: their passes lost that plan window. */
+  failedProposers: number;
+  /** Completed proposer pools over `CLIP_EDITOR_MAX_CANDIDATES`, which got no editor. */
+  oversizedPools: number;
+  /** Plan windows no completed editor row covered, in order: every pass lost them. */
+  uncoveredWindows: number[];
+  /** Cuts E's delivery screen removed before the merge. */
+  screened: number;
   candidates: number;
   /** Clips the rows accepted, before the merge. */
   delivered: number;
@@ -65,12 +78,15 @@ function inputMatches(row: ClipSelectionWindow, input: ClipSelectionObjectRefere
   return row.inputStorageKey === input.storageKey && row.inputEtag === input.etag && row.inputChecksumSha256 === input.sha256 && row.inputByteLength === BigInt(input.byteLength);
 }
 
-/** The proof names exactly these proposer rows, in order, over the same frozen input. */
+/** The proof names exactly the completed ones of these proposer rows, in order, over the same frozen input, and their
+ * proposer count. */
 export function clipSelectionProposerProofMatches(proposers: readonly ClipSelectionWindow[], proof: ClipSelectionFinalizationProof): boolean {
-  return proof.windows.length === proposers.length && proposers.every((row, index) => {
-    const receipt = proof.windows[index]!;
-    return row.selectionHash === proof.selectionHash && inputMatches(row, proof.input) && receipt.windowIndex === row.windowIndex && receiptMatches(row, receipt);
-  });
+  const completed = proposers.filter(row => row.status === "completed");
+  return proposers.every(row => row.windowCount === proof.windowCount && row.selectionHash === proof.selectionHash && inputMatches(row, proof.input)) &&
+    proof.windows.length === completed.length && completed.every((row, index) => {
+      const receipt = proof.windows[index]!;
+      return receipt.windowIndex === row.windowIndex && receiptMatches(row, receipt);
+    });
 }
 
 /** The evidence was built before the editor rows existed, or for editor rows that are gone. */
@@ -93,8 +109,8 @@ export async function assertSelectionProof(membership: ClipSelectionMembership, 
     // The set is created in one transaction and ended rows never change, so a live row or a different set is a defect.
     if (editors.some(editor => editor.status !== "completed" && editor.status !== "failed") || proof.editors.length !== completed.length) throw conflict();
     for (const [index, editor] of completed.entries()) {
-      const receipt = proof.editors[index]!, proposer = proposers[editorProposerIndex(editor)];
-      if (!proposer || !receiptMatches(editor, receipt) || receipt.windowIndex !== editor.windowIndex || !inputMatches(editor, proof.input) || receipt.inputHash !== editor.inputHash ||
+      const receipt = proof.editors[index]!, proposer = proposers.find(row => row.windowIndex === editorProposerIndex(editor));
+      if (!proposer || proposer.status !== "completed" || !receiptMatches(editor, receipt) || receipt.windowIndex !== editor.windowIndex || !inputMatches(editor, proof.input) || receipt.inputHash !== editor.inputHash ||
         editor.inputHash !== await clipSelectionEditorInputHash({ selectionHash: proof.selectionHash, windowIndex: editor.windowIndex, proposerResultHash: proposer.resultHash!,
           requestVersion: CLIP_EDITOR_REQUEST_VERSION })) throw conflict();
     }

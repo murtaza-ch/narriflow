@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { DEFAULT_CAPTION_PRESET, selectionContentPackSchema, studioEditsSchema, type ClipSelectionInput, type SelectionContentPack, type TranscriptUtterance } from "@narriflow/validators";
+import { CLIP_SELECTION_PASSES, DEFAULT_CAPTION_PRESET, selectionContentPackSchema, studioEditsSchema, type ClipSelectionInput, type SelectionContentPack, type TranscriptUtterance } from "@narriflow/validators";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { buildClipEditorRequest, CLIP_EDITOR_REQUEST_VERSION } from "./clip-editor-pass";
 import { CLIP_EDITOR_JSON_SCHEMA, CLIP_EDITOR_SYSTEM_PROMPT } from "./clip-editor-prompt";
@@ -7,7 +7,7 @@ import { createClipSelectionControl, type ClipSelectionControlPorts } from "./cl
 import type { PreparedClipSelectionFinalization } from "./clip-selection-finalization";
 import * as selectionInput from "./clip-selection-input";
 import { buildClipSelectionPlan } from "./clip-selection-plan";
-import { createClipSelectionPreparation } from "./clip-selection-preparation";
+import { createClipSelectionPreparation, plannedProposerRows } from "./clip-selection-preparation";
 import { createClipSelectionProvider, PROVIDER_RESPONSE_MAX_BYTES } from "./clip-selection-provider";
 import { CLIP_DETECTION_JSON_SCHEMA, normalizeLlmClip, SYSTEM_PROMPT } from "./clip-selection-policy";
 import * as selectionWindow from "./clip-selection-window";
@@ -48,11 +48,13 @@ async function proposerFixture(responseSchemaHash?: string) {
   const input = { storageKey: "input", etag: '"e"', sha256: encoded.sha256, byteLength: encoded.byteLength };
   const window = { selectionHash: encoded.sha256, windowIndex: 0, startSec: 0, endSec: 600 };
   const reference = { subject: { id: "00000000-0000-4000-8000-000000000004" }, inputHash: await clipSelectionWindowInputHash(window) } as unknown as ExecutionDispatchReference;
-  return { encoded, input, reference, metadata: { parent, status: "queued", role: "proposer", ...window, input, proposer: null } };
+  // A 600 s source is one plan window, so the run holds one proposer row per pass.
+  return { encoded, input, reference, metadata: { parent, status: "queued", role: "proposer", windowCount: CLIP_SELECTION_PASSES, ...window, input, proposer: null } };
 }
 
-async function runWindow(responseSchemaHash: string) {
-  const { encoded, input, reference, metadata } = await proposerFixture(responseSchemaHash);
+async function runWindow(responseSchemaHash: string, overrides: Record<string, unknown> = {}) {
+  const fixture = await proposerFixture(responseSchemaHash);
+  const { encoded, input, reference } = fixture, metadata = { ...fixture.metadata, ...overrides };
   const calls: string[] = [];
   const ports = {
     preparation: { readWindow: async () => metadata },
@@ -78,6 +80,13 @@ test("the response schema hash covers Clip Emphasis Words", async () => {
 test("a window frozen under the previous response schema never reaches the provider", async () => {
   expect(await runWindow(await schemaHash(previousSchema()))).toEqual(["retry:selection_input_invalid"]);
   expect(await runWindow(await schemaHash(CLIP_DETECTION_JSON_SCHEMA))).toEqual(["start"]);
+});
+
+test("a proposer row whose own proposer count is not the plan's passes × windows never reaches the provider", async () => {
+  const hash = await schemaHash(CLIP_DETECTION_JSON_SCHEMA);
+  // A single-pass row, and a row that claims a sixth pass, over the same one-window plan.
+  for (const windowCount of [1, CLIP_SELECTION_PASSES + 1]) expect(await runWindow(hash, { windowCount })).toEqual(["retry:selection_input_invalid"]);
+  expect(await runWindow(hash, { windowCount: CLIP_SELECTION_PASSES })).toEqual(["start"]);
 });
 
 test("a window sends its frozen output ceiling and caps a Retry-After at its deadline, not its lease", async () => {
@@ -190,8 +199,10 @@ const editorAnswer = (clips: unknown[], candidates = 2) => JSON.stringify({ cand
 const twoPicks = editorAnswer([pick(1, 2, 12, 16, "Ranked first"), pick(2, 1, 0, 4, "Ranked second")]);
 const completed = (content: string) => ({ kind: "completed" as const, content, tokensUsed: 70, inputTokens: 50, outputTokens: 20, providerRequestId: "req-e", rateLimitHeaders: {} });
 
-/** `windows` gives each proposer window's raw clips; the default is one 400 s window with two candidates. */
-async function selectionWorld(options: { clips?: unknown[]; windows?: unknown[][]; durationSec?: number; contentPack?: Partial<SelectionContentPack>; editorPass?: Partial<ClipSelectionInput["editorPass"]> } = {}) {
+/** `windows` gives each plan window's raw clips, and every pass's proposer returned them unless `slotPools` overrides a
+ * slot; the default is one 400 s window with two candidates. A slot in `failedSlots` is a proposer that failed. */
+async function selectionWorld(options: { clips?: unknown[]; windows?: unknown[][]; slotPools?: Record<number, unknown[]>; failedSlots?: number[]; durationSec?: number;
+  contentPack?: Partial<SelectionContentPack>; editorPass?: Partial<ClipSelectionInput["editorPass"]> } = {}) {
   const base = capsule(await schemaHash(CLIP_DETECTION_JSON_SCHEMA));
   // A Captioned Video is the whole source and at most three minutes long.
   const captioned = options.contentPack?.mode === "caption_only", durationSec = options.durationSec ?? (captioned ? 150 : 400);
@@ -201,16 +212,20 @@ async function selectionWorld(options: { clips?: unknown[]; windows?: unknown[][
     editor: { ...base.editor, sourceDurationSec: durationSec, wholeSource: captioned } };
   const encoded = await encodeClipSelectionInput(frozen);
   const input = { storageKey: "input", etag: '"e"', sha256: encoded.sha256, byteLength: encoded.byteLength };
-  const pools = options.windows ?? [options.clips ?? [raw(0, 49), raw(120, 169)]];
+  const planWindows = options.windows ?? [options.clips ?? [raw(0, 49), raw(120, 169)]];
+  const windowCount = captioned ? 1 : CLIP_SELECTION_PASSES * planWindows.length;
+  const pool = (slot: number) => options.slotPools?.[slot] ?? planWindows[slot % planWindows.length]!;
+  const failed = new Set(options.failedSlots ?? []);
   const objects = new Map<string, Uint8Array>([["input", encoded.bytes]]);
-  const windows = await Promise.all(pools.map(async (clips, windowIndex) => {
+  const slots = Array.from({ length: windowCount }, (_, slot) => slot);
+  const windows = await Promise.all(slots.filter(slot => !failed.has(slot)).map(async windowIndex => {
     const result = await selectionInput.encodeClipSelectionResult({ parentId: parent.id, parentGeneration: 1, selectionHash: input.sha256, windowIndex },
-      JSON.stringify({ clips }), { tokensUsed: 100, providerRequestId: `req-p${windowIndex}` });
+      JSON.stringify({ clips: pool(windowIndex) }), { tokensUsed: 100, providerRequestId: `req-p${windowIndex}` });
     objects.set(`result-${windowIndex}`, result.bytes);
     return { id: `w-${windowIndex}`, generation: 1, windowIndex, tokensUsed: 100, providerRequestId: `req-p${windowIndex}`,
       result: { storageKey: `result-${windowIndex}`, etag: '"r"', sha256: result.sha256, byteLength: result.byteLength } };
   }));
-  const proof = { selectionHash: input.sha256, input, windows };
+  const proof = { selectionHash: input.sha256, input, windowCount, windows };
   const storage: ClipSelectionControlPorts["storage"] = {
     read: async reference => { const bytes = objects.get(reference.storageKey); if (!bytes) throw new Error("missing"); return bytes; },
     write: async (key, bytes) => { objects.set(key, bytes); return { etag: '"w"', byteLength: bytes.byteLength, sha256: await clipSelectionBytesHash(bytes) }; },
@@ -220,18 +235,20 @@ async function selectionWorld(options: { clips?: unknown[]; windows?: unknown[][
     if (value.kind !== "selection") throw new Error("Expected a selection plan");
     return value;
   };
-  /** The editor row over proposer window `index`: its slot, input hash and request. */
-  const editorOf = async (index: number) => {
-    const windowIndex = pools.length + index, window = plan().windows[index]!;
-    return { windowIndex, startSec: window.startSec, endSec: window.endSec, proposer: windows[index]!,
-      inputHash: await selectionInput.clipSelectionEditorInputHash({ selectionHash: input.sha256, windowIndex, proposerResultHash: windows[index]!.result.sha256, requestVersion: CLIP_EDITOR_REQUEST_VERSION }) };
+  const receiptOf = (slot: number) => windows.find(receipt => receipt.windowIndex === slot)!;
+  /** The editor row over proposer slot `slot`: its slot, input hash and request. */
+  const editorOf = async (slot: number) => {
+    const windowIndex = windowCount + slot, window = plan().windows[slot % planWindows.length]!;
+    return { windowIndex, startSec: window.startSec, endSec: window.endSec, proposer: receiptOf(slot),
+      inputHash: await selectionInput.clipSelectionEditorInputHash({ selectionHash: input.sha256, windowIndex, proposerResultHash: receiptOf(slot).result.sha256, requestVersion: CLIP_EDITOR_REQUEST_VERSION }) };
   };
-  const request = (index = 0) => buildClipEditorRequest({ plan: plan(), rawClips: pools[index]!.map(clip => ({ windowIndex: index, clip: normalizeLlmClip(clip as never)! })),
+  /** The editor request over proposer slot `slot`; its candidates carry the plan window. */
+  const request = (slot = 0) => buildClipEditorRequest({ plan: plan(), rawClips: pool(slot).map(clip => ({ windowIndex: slot % planWindows.length, clip: normalizeLlmClip(clip as never)! })),
     projectTitle: "Title", sourceLanguageCode: "en", clipLengthPreset: frozen.planning.contentPack.clipLengthPreset });
-  // A Captioned Video has no editor row.
-  const inputHash = captioned ? "" : (await editorOf(0)).inputHash;
-  return { frozen, input, objects, storage, proof, editorOf, inputHash, request,
-    reference: { subject: { id: `w-${pools.length}` }, inputHash } as unknown as ExecutionDispatchReference };
+  // A Captioned Video has no editor row; the default editor reads the first completed proposer.
+  const inputHash = captioned || !windows.length ? "" : (await editorOf(windows[0]!.windowIndex)).inputHash;
+  return { frozen, input, objects, storage, proof, windowCount, slots, failed, editorOf, inputHash, request,
+    reference: { subject: { id: `w-${windowCount}` }, inputHash } as unknown as ExecutionDispatchReference };
 }
 type World = Awaited<ReturnType<typeof selectionWorld>>;
 
@@ -245,6 +262,8 @@ interface EditorScript {
   planResultWrite?: () => Promise<{ storageKey: string }>;
   complete?: unknown;
   retry?: unknown;
+  /** The row's own proposer count, when it is not the world's. */
+  windowCount?: number;
 }
 function editorWindow(world: World, script: EditorScript = {}) {
   const log = { starts: [] as unknown[], requests: [] as Parameters<ClipSelectionControlPorts["provider"]["generate"]>[0][], retries: [] as unknown[], completes: [] as unknown[], roles: [] as string[],
@@ -252,8 +271,8 @@ function editorWindow(world: World, script: EditorScript = {}) {
   let clock = T0.getTime();
   const planResultWrite = script.planResultWrite ?? (async () => { clock += script.settleMs ?? 0; return { storageKey: "editor-result" }; });
   const ports = {
-    preparation: { readWindow: async () => ({ parent, status: "queued", role: "editor", selectionHash: world.input.sha256, windowIndex: 1, startSec: 0, endSec: 400, input: world.input,
-      proposer: world.proof.windows[0] }) },
+    preparation: { readWindow: async () => ({ parent, status: "queued", role: "editor", selectionHash: world.input.sha256, windowCount: script.windowCount ?? world.windowCount,
+      windowIndex: world.windowCount, startSec: 0, endSec: 400, input: world.input, proposer: world.proof.windows[0] }) },
     lifecycle: {
       admit: async () => script.admit ?? { kind: "acquired", attempt: {}, dispatchIds: [] },
       expire: async () => ({ kind: "superseded", dispatchIds: [] }),
@@ -287,7 +306,7 @@ describe("the editor window", () => {
     expect(log.completes[0]).toMatchObject({ storageKey: "editor-result", tokensUsed: 70, providerRequestId: "req-e" });
     const stored = world.objects.get("editor-result")!;
     const result = await selectionInput.decodeClipSelectionEditorResult(stored, { sha256: await clipSelectionBytesHash(stored), byteLength: stored.byteLength },
-      { parentId: parent.id, parentGeneration: 1, selectionHash: world.input.sha256, windowIndex: 1, proposerResultHash: world.proof.windows[0]!.result.sha256, requestVersion: 3 });
+      { parentId: parent.id, parentGeneration: 1, selectionHash: world.input.sha256, windowIndex: world.windowCount, proposerResultHash: world.proof.windows[0]!.result.sha256, requestVersion: 3 });
     expect(result).toMatchObject({ inputTokens: 50, outputTokens: 20, tokensUsed: 70 });
     expect(result.audit.proposer).toEqual({ model: "gpt-6-luna", tokensUsed: 100 });
   });
@@ -413,6 +432,17 @@ describe("the editor window", () => {
     expect(log.retries).toHaveLength(0);
   });
 
+  test("an editor row whose own proposer count is not the plan's passes × windows is refused before the start", async () => {
+    const world = await selectionWorld();
+    for (const windowCount of [1, world.windowCount + 1]) {
+      const { log, run } = editorWindow(world, { windowCount });
+      await run();
+      expect(log.retries).toEqual([{ code: "selection_input_invalid" }]);
+      expect(log.starts).toHaveLength(0);
+      expect(log.requests).toHaveLength(0);
+    }
+  });
+
   test("a changed frozen template or another input hash is refused before the start", async () => {
     const changed = await selectionWorld({ editorPass: { userTemplate: "changed" } });
     const world = await selectionWorld();
@@ -473,9 +503,11 @@ describe("the parent loop", () => {
     expect(log.finals).toEqual([null, null]);
     // `phase_advanced` carries nothing to deliver.
     expect(log.delivered).toEqual([["editor-driver", "editor-deadline"]]);
-    const request = world.request();
-    expect(log.ensures).toEqual([{ proof: world.proof, editors: [{ windowIndex: 1, inputHash: world.inputHash,
-      estimatedTokens: Math.ceil((CLIP_EDITOR_SYSTEM_PROMPT.length + request.userPrompt.length) / 4) + request.maxOutputTokens }] }]);
+    // One editor per pass over the one plan window, each in its proposer's slot plus the proposer count.
+    const editors = await Promise.all(world.slots.map(world.editorOf));
+    expect(log.ensures).toEqual([{ proof: world.proof, editors: editors.map((editor, slot) => ({ windowIndex: editor.windowIndex, inputHash: editor.inputHash,
+      estimatedTokens: Math.ceil((CLIP_EDITOR_SYSTEM_PROMPT.length + world.request(slot).userPrompt.length) / 4) + world.request(slot).maxOutputTokens })) }]);
+    expect(editors.map(editor => editor.windowIndex)).toEqual([5, 6, 7, 8, 9]);
   });
 
   test("two parents that both saw the finished pool make one editor row", async () => {
@@ -567,6 +599,23 @@ describe("the parent loop", () => {
     }
   });
 
+  test("a failed proposer and an oversized pool lose only their own editor rows", async () => {
+    const oversized = Array.from({ length: 201 }, () => raw(0, 49));
+    const world = await selectionWorld({ failedSlots: [1], slotPools: { 3: oversized } });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    restores.push(warn);
+    const { log, run } = parentRun({ storage: world.storage, reads: [needsEditor(world), editing], ensures: [created], finals: [waiting] });
+    await run();
+    expect(world.proof.windows.map(receipt => receipt.windowIndex)).toEqual([0, 2, 3, 4]);
+    expect((log.ensures[0]!.editors as Array<{ windowIndex: number }>).map(editor => editor.windowIndex)).toEqual([5, 7, 9]);
+    expect(warn.mock.calls.map(([line]) => JSON.parse(String(line)))).toContainEqual({ level: "warn", message: "clip_selection_oversized_pools", workflowRunId: parent.id, oversizedPools: 1 });
+    // Only when no editor can be made does an oversized pool fail the run.
+    const allOversized = await selectionWorld({ failedSlots: [0, 1, 2], slotPools: { 3: oversized, 4: oversized } });
+    const failing = parentRun({ storage: allOversized.storage, reads: [needsEditor(allOversized)], finals: [{ kind: "failed", dispatchIds: [] }] });
+    await failing.run();
+    expect(failing.log.finals[0]!.outcome).toEqual({ kind: "failure", code: "selection_request_too_large" });
+  });
+
   test("evidence that cannot be read fails the run only when the loss is permanent", async () => {
     const world = await selectionWorld();
     const failing = (error: Error): ClipSelectionControlPorts["storage"] => ({ ...world.storage, read: async () => { throw error; } });
@@ -584,7 +633,7 @@ describe("the parent loop", () => {
     const window = editorWindow(world, { generate: async () => completed(answer) });
     await window.run();
     const stored = world.objects.get("editor-result")!;
-    const editor = { id: "w-1", generation: 1, windowIndex: 1, inputHash: world.inputHash, tokensUsed: 70, providerRequestId: "req-e",
+    const editor = { id: `w-${world.windowCount}`, generation: 1, windowIndex: world.windowCount, inputHash: world.inputHash, tokensUsed: 70, providerRequestId: "req-e",
       result: { storageKey: "editor-result", etag: '"w"', sha256: await clipSelectionBytesHash(stored), byteLength: stored.byteLength } };
     return { world, state: { kind: "edited", parent, proof: { ...world.proof, editors: [editor] } } };
   }
@@ -594,9 +643,10 @@ describe("the parent loop", () => {
     const outcome = await finalizeEdited(world, state);
     if (outcome.kind !== "edited") throw new Error(`Expected edited, got ${outcome.kind}`);
     expect(outcome.clips.map(clip => clip.title)).toEqual(["Ranked first", "Ranked second"]);
-    for (const clip of outcome.clips) expect(clip).toMatchObject({ llmProvider: "openai", llmModel: "gpt-6.1-terra", llmTokensUsed: 170 });
-    expect(outcome.counts).toEqual({ editors: 1, candidates: 2, delivered: 2, rejected: 0, noValidCuts: 0, merged: 2,
-      mergeRejected: { same_payoff_line: 0, near_duplicate: 0, below_score_floor: 0, over_safety_cap: 0 }, editorInputTokens: 50, editorOutputTokens: 20 });
+    // Five proposers at 100 tokens each, and the one editor.
+    for (const clip of outcome.clips) expect(clip).toMatchObject({ llmProvider: "openai", llmModel: "gpt-6.1-terra", llmTokensUsed: 570 });
+    expect(outcome.counts).toEqual({ editors: 1, passes: 5, failedProposers: 0, oversizedPools: 0, uncoveredWindows: [], screened: 0, candidates: 2, delivered: 2, rejected: 0,
+      noValidCuts: 0, merged: 2, mergeRejected: { same_payoff_line: 0, near_duplicate: 0, below_score_floor: 0, over_safety_cap: 0 }, editorInputTokens: 50, editorOutputTokens: 20 });
   });
 
   test("an editor that picked nothing finalizes with no rows", async () => {
@@ -617,17 +667,18 @@ describe("the parent loop", () => {
 
 /* ------------------------------- the editor rows' creation ------------------------------- */
 
-/** The world's completed proposer rows, as the database holds them. */
+/** The world's proposer rows, as the database holds them: completed ones with their results, failed ones without. */
 function proposerRows(world: World): Array<Record<string, unknown>> {
-  return world.proof.windows.map((receipt, index) => {
-    const window = buildClipSelectionPlan(world.frozen.planning);
-    if (window.kind !== "selection") throw new Error("Expected a selection plan");
-    return { id: receipt.id, generation: receipt.generation, projectId: parent.projectId, workflowRunId: parent.id, workflowGeneration: 1, deploymentEpoch: 1, windowIndex: index,
-      windowCount: world.proof.windows.length, startSec: window.windows[index]!.startSec, endSec: window.windows[index]!.endSec, status: "completed", selectionHash: world.input.sha256,
+  const plan = buildClipSelectionPlan(world.frozen.planning);
+  if (plan.kind !== "selection") throw new Error("Expected a selection plan");
+  return world.slots.map(slot => {
+    const receipt = world.proof.windows.find(item => item.windowIndex === slot), window = plan.windows[slot % plan.windows.length]!;
+    return { id: receipt?.id ?? `w-${slot}`, generation: 1, projectId: parent.projectId, workflowRunId: parent.id, workflowGeneration: 1, deploymentEpoch: 1, windowIndex: slot,
+      windowCount: world.windowCount, startSec: window.startSec, endSec: window.endSec, status: receipt ? "completed" : "failed", selectionHash: world.input.sha256,
       transcriptId: "t", transcriptGeneration: 1, transcriptAttemptId: null, transcriptContentHash: "c", sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null,
       inputStorageKey: world.input.storageKey, inputEtag: world.input.etag, inputChecksumSha256: world.input.sha256, inputByteLength: BigInt(world.input.byteLength),
-      resultStorageKey: receipt.result.storageKey, resultEtag: receipt.result.etag, resultHash: receipt.result.sha256, resultByteLength: BigInt(receipt.result.byteLength),
-      tokensUsed: receipt.tokensUsed, providerRequestId: receipt.providerRequestId };
+      resultStorageKey: receipt?.result.storageKey ?? null, resultEtag: receipt?.result.etag ?? null, resultHash: receipt?.result.sha256 ?? null,
+      resultByteLength: receipt ? BigInt(receipt.result.byteLength) : null, tokensUsed: receipt?.tokensUsed ?? null, providerRequestId: receipt?.providerRequestId ?? null };
   });
 }
 
@@ -649,32 +700,34 @@ function editorCreation(world: World) {
 test("the editor row is created once, with two attempts and its own 16-minute deadline", async () => {
   const world = await selectionWorld();
   const { preparation, inserts } = editorCreation(world);
-  const request = { proof: world.proof, editors: [{ windowIndex: 1, inputHash: world.inputHash, estimatedTokens: 1234 }] };
+  const request = { proof: world.proof, editors: [{ windowIndex: 5, inputHash: world.inputHash, estimatedTokens: 1234 }] };
 
-  expect(await preparation.ensureEditorWindows(parentReference, request)).toEqual({ kind: "created", dispatchIds: ["driver-w-1", "deadline-w-1"] });
-  expect(await preparation.ensureEditorWindows(parentReference, request)).toEqual({ kind: "exists", statuses: ["queued"], dispatchIds: ["driver-w-1", "deadline-w-1"] });
+  expect(await preparation.ensureEditorWindows(parentReference, request)).toEqual({ kind: "created", dispatchIds: ["driver-w-5", "deadline-w-5"] });
+  expect(await preparation.ensureEditorWindows(parentReference, request)).toEqual({ kind: "exists", statuses: ["queued"], dispatchIds: ["driver-w-5", "deadline-w-5"] });
   expect(inserts).toHaveLength(1);
-  expect(inserts[0]).toMatchObject({ windowIndex: 1, windowCount: 1, maxAttempts: 2, inputHash: world.inputHash, estimatedTokens: 1234, startSec: 0, endSec: 400,
+  expect(inserts[0]).toMatchObject({ windowIndex: 5, windowCount: 5, maxAttempts: 2, inputHash: world.inputHash, estimatedTokens: 1234, startSec: 0, endSec: 400,
     selectionHash: world.input.sha256, inputStorageKey: "input", operationDeadlineAt: at(960_000), createdAt: T0, providerQueuedAt: T0 });
 });
 
 /* ---------------------------------- several windows ---------------------------------- */
 
-/** Three 1240 s windows; the middle one returned no usable candidate. */
-const threeWindows = () => selectionWorld({ durationSec: 3720, windows: [[raw(0, 49), raw(120, 169)], [], [raw(2600, 2649), raw(2700, 2749)]] });
+/** Three 1240 s plan windows, so 15 proposer rows; in every pass the middle window returned no usable candidate. */
+const threeWindows = (options: { failedSlots?: number[] } = {}) => selectionWorld({ durationSec: 3720, windows: [[raw(0, 49), raw(120, 169)], [], [raw(2600, 2649), raw(2700, 2749)]], ...options });
 
-describe("one editor row per window with candidates", () => {
-  test("the parent asks for slots 3 and 5 only, each bound to its own proposer result", async () => {
+describe("one editor row per proposer row with candidates", () => {
+  test("the parent asks for the slots of windows 0 and 2 in every pass, each bound to its own proposer result", async () => {
     const world = await threeWindows();
     const { log, run } = parentRun({ storage: world.storage, reads: [needsEditor(world), editing], ensures: [created], finals: [waiting] });
     await run();
-    const editors = await Promise.all([0, 2].map(world.editorOf));
+    const slots = world.slots.filter(slot => slot % 3 !== 1), editors = await Promise.all(slots.map(world.editorOf));
     expect(log.ensures).toEqual([{ proof: world.proof, editors: editors.map((editor, index) => ({ windowIndex: editor.windowIndex, inputHash: editor.inputHash,
-      estimatedTokens: Math.ceil((CLIP_EDITOR_SYSTEM_PROMPT.length + world.request([0, 2][index]).userPrompt.length) / 4) + world.request([0, 2][index]).maxOutputTokens })) }]);
-    expect(editors.map(editor => editor.windowIndex)).toEqual([3, 5]);
-    expect(new Set(editors.map(editor => editor.inputHash)).size).toBe(2);
-    // Each request holds its own window's candidates; context may reach past the window's edge.
+      estimatedTokens: Math.ceil((CLIP_EDITOR_SYSTEM_PROMPT.length + world.request(slots[index]).userPrompt.length) / 4) + world.request(slots[index]).maxOutputTokens })) }]);
+    expect(editors.map(editor => editor.windowIndex)).toEqual([15, 17, 18, 20, 21, 23, 24, 26, 27, 29]);
+    // Five passes send the same prompt over a window, but each editor binds its own proposer's result.
+    expect(new Set(editors.map(editor => editor.inputHash)).size).toBe(10);
+    // Each request holds its own proposer row's candidates, marked with the plan window; context may reach past the window's edge.
     expect(world.request(2).candidates.map(candidate => candidate.windowIndex)).toEqual([2, 2]);
+    expect(world.request(14).candidates.map(candidate => candidate.windowIndex)).toEqual([2, 2]);
     expect(world.request(0).userPrompt).not.toContain("#260 ");
   });
 
@@ -682,23 +735,27 @@ describe("one editor row per window with candidates", () => {
     const world = await threeWindows();
     const editors = await Promise.all([0, 2].map(world.editorOf));
     const request = { proof: world.proof, editors: editors.map(editor => ({ windowIndex: editor.windowIndex, inputHash: editor.inputHash, estimatedTokens: 1000 })) };
+    // Slot 2 failed in this world, so no editor may sit over it.
+    const gap = await threeWindows({ failedSlots: [2] });
     for (const wrong of [
       { editors: [request.editors[0]!, { ...request.editors[1]!, inputHash: "9".repeat(64) }], error: "selection_editor_input_conflict" },
       { editors: [request.editors[1]!, request.editors[0]!], error: "selection_editor_slot_invalid" },
-      { editors: [request.editors[0]!, { ...request.editors[1]!, windowIndex: 6 }], error: "selection_editor_slot_invalid" },
+      { editors: [request.editors[0]!, { ...request.editors[1]!, windowIndex: 30 }], error: "selection_editor_slot_invalid" },
       { editors: [{ ...request.editors[0]!, windowIndex: 2 }], error: "selection_editor_slot_invalid" },
       { editors: [], error: "selection_editor_slot_invalid" },
+      { target: gap, editors: [{ windowIndex: 17, inputHash: "9".repeat(64), estimatedTokens: 1000 }], error: "selection_editor_slot_invalid" },
     ]) {
-      const { preparation, inserts } = editorCreation(world);
-      await expect(preparation.ensureEditorWindows(parentReference, { proof: world.proof, editors: wrong.editors })).rejects.toThrow(wrong.error);
+      const target = wrong.target ?? world;
+      const { preparation, inserts } = editorCreation(target);
+      await expect(preparation.ensureEditorWindows(parentReference, { proof: target.proof, editors: wrong.editors })).rejects.toThrow(wrong.error);
       expect(inserts).toEqual([]);
       for (const spy of restores.splice(0)) spy.mockRestore();
     }
     const { preparation, inserts } = editorCreation(world);
-    expect(await preparation.ensureEditorWindows(parentReference, request)).toEqual({ kind: "created", dispatchIds: ["driver-w-3", "deadline-w-3", "driver-w-5", "deadline-w-5"] });
-    expect(inserts.map(row => [row.windowIndex, row.windowCount, row.startSec, row.endSec, row.inputHash])).toEqual(editors.map(editor => [editor.windowIndex, 3, editor.startSec, editor.endSec, editor.inputHash]));
+    expect(await preparation.ensureEditorWindows(parentReference, request)).toEqual({ kind: "created", dispatchIds: ["driver-w-15", "deadline-w-15", "driver-w-17", "deadline-w-17"] });
+    expect(inserts.map(row => [row.windowIndex, row.windowCount, row.startSec, row.endSec, row.inputHash])).toEqual(editors.map(editor => [editor.windowIndex, 15, editor.startSec, editor.endSec, editor.inputHash]));
     expect(await preparation.ensureEditorWindows(parentReference, request)).toEqual({ kind: "exists", statuses: ["queued", "queued"],
-      dispatchIds: ["driver-w-3", "deadline-w-3", "driver-w-5", "deadline-w-5"] });
+      dispatchIds: ["driver-w-15", "deadline-w-15", "driver-w-17", "deadline-w-17"] });
     expect(inserts).toHaveLength(2);
   });
 
@@ -710,7 +767,8 @@ describe("one editor row per window with candidates", () => {
       const editor = await world.editorOf(index);
       let request: Parameters<ClipSelectionControlPorts["provider"]["generate"]>[0] | undefined;
       const ports = {
-        preparation: { readWindow: async () => ({ parent, status: "queued", role: "editor", selectionHash: world.input.sha256, windowIndex: editor.windowIndex, startSec: editor.startSec, endSec: editor.endSec,
+        preparation: { readWindow: async () => ({ parent, status: "queued", role: "editor", selectionHash: world.input.sha256, windowCount: world.windowCount, windowIndex: editor.windowIndex,
+          startSec: editor.startSec, endSec: editor.endSec,
           input: world.input, proposer: editor.proposer }) },
         lifecycle: {
           admit: async () => ({ kind: "acquired", attempt: {}, dispatchIds: [] }),
@@ -737,9 +795,64 @@ describe("one editor row per window with candidates", () => {
     if (outcome.kind !== "edited") throw new Error(`Expected edited, got ${outcome.kind}`);
     // Scores 79, 78 in each row: sorted by score, then window.
     expect(outcome.clips.map(clip => clip.title)).toEqual(["Window zero", "Window two", "Window zero again", "Window two again"]);
-    expect(outcome.counts).toMatchObject({ editors: 2, candidates: 4, delivered: 4, merged: 4, editorInputTokens: 100, editorOutputTokens: 40 });
-    expect(outcome.clips[0]).toMatchObject({ llmTokensUsed: 300 + 140 });
+    // Window 1 had no candidate in any pass, so no editor row covered it.
+    expect(outcome.counts).toMatchObject({ editors: 2, passes: 5, failedProposers: 0, uncoveredWindows: [1], candidates: 4, delivered: 4, merged: 4, editorInputTokens: 100, editorOutputTokens: 40 });
+    expect(outcome.clips[0]).toMatchObject({ llmTokensUsed: 1500 + 140 });
   });
+});
+
+test("two plan windows stage ten proposer rows, pass-major, each with its own input hash and its plan window's prompt", async () => {
+  const world = await selectionWorld({ durationSec: 2400, windows: [[], []] });
+  const rows = plannedProposerRows(world.frozen.planning);
+  const plan = buildClipSelectionPlan(world.frozen.planning);
+  if (plan.kind !== "selection") throw new Error("Expected a selection plan");
+  expect(plan.windows).toHaveLength(2);
+  expect(rows.map(row => row.windowIndex)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  for (const row of rows) {
+    const window = plan.windows[row.windowIndex % 2]!;
+    expect([row.startSec, row.endSec, row.userPrompt]).toEqual([window.startSec, window.endSec, rows[row.windowIndex % 2]!.userPrompt]);
+  }
+  expect(rows[0]!.userPrompt).not.toBe(rows[1]!.userPrompt);
+  const hashes = await Promise.all(rows.map(row => clipSelectionWindowInputHash({ selectionHash: world.input.sha256, windowIndex: row.windowIndex, startSec: row.startSec, endSec: row.endSec })));
+  expect(new Set(hashes).size).toBe(10);
+  // A Captioned Video stages its one placeholder row.
+  const captioned = await selectionWorld({ contentPack: { mode: "caption_only" } });
+  expect(plannedProposerRows(captioned.frozen.planning).map(row => [row.windowIndex, row.userPrompt])).toEqual([[0, null]]);
+});
+
+test("a kept clip maps back through its own pass's request when two passes share a plan window and a candidate id", async () => {
+  // One 1500 s plan window. Pass 1's proposer found other moments than pass 0's, under the same candidate ids.
+  const world = await selectionWorld({ durationSec: 1500, slotPools: { 1: [raw(1200, 1249), raw(1320, 1369)] } });
+  const stored: Array<{ slot: number; storageKey: string; sha256: string; byteLength: number }> = [];
+  for (const [slot, answer] of [[0, editorAnswer([pick(1, 1, 0, 4, "Pass zero")])], [1, editorAnswer([pick(1, 1, 120, 124, "Pass one")])]] as const) {
+    const editor = await world.editorOf(slot);
+    const ports = {
+      preparation: { readWindow: async () => ({ parent, status: "queued", role: "editor", selectionHash: world.input.sha256, windowCount: world.windowCount, windowIndex: editor.windowIndex,
+        startSec: editor.startSec, endSec: editor.endSec, input: world.input, proposer: editor.proposer }) },
+      lifecycle: {
+        admit: async () => ({ kind: "acquired", attempt: {}, dispatchIds: [] }),
+        start: async () => ({ kind: "started", now: T0, leaseExpiresAt: at(240_000), operationDeadlineAt: at(960_000) }),
+        planResultWrite: async () => ({ storageKey: `editor-${editor.windowIndex}` }),
+        complete: async () => ({ kind: "completed", dispatchIds: [] }),
+        retry: async (_attempt: unknown, value: unknown) => { throw new Error(`Unexpected retry ${JSON.stringify(value)}`); },
+      },
+      storage: world.storage, deliver: async () => {}, releaseDatabase: async () => {},
+      provider: { generate: async () => completed(answer) },
+    } as unknown as ClipSelectionControlPorts;
+    expect(await createClipSelectionControl(ports).runWindow({ subject: { id: `w-${editor.windowIndex}` }, inputHash: editor.inputHash } as unknown as ExecutionDispatchReference))
+      .toEqual({ kind: "complete", outcome: "completed" });
+    const bytes = world.objects.get(`editor-${editor.windowIndex}`)!;
+    stored.push({ slot, storageKey: `editor-${editor.windowIndex}`, sha256: await clipSelectionBytesHash(bytes), byteLength: bytes.byteLength });
+  }
+  const editors = await Promise.all(stored.map(async ({ slot, ...result }) => {
+    const editor = await world.editorOf(slot);
+    return { id: `w-${editor.windowIndex}`, generation: 1, windowIndex: editor.windowIndex, inputHash: editor.inputHash, tokensUsed: 70, providerRequestId: "req-e", result: { ...result, etag: '"w"' } };
+  }));
+  const outcome = await finalizeEdited(world, { kind: "edited", parent, proof: { ...world.proof, editors } });
+  if (outcome.kind !== "edited") throw new Error(`Expected edited, got ${JSON.stringify(outcome)}`);
+  // Equal score, window and row rank: the earlier pass first. Pass one's cut keeps its own seed's bounds.
+  expect(outcome.clips.map(clip => [clip.title, Math.floor(clip.startSec / 100)])).toEqual([["Pass zero", 0], ["Pass one", 11]]);
+  expect(outcome.counts).toMatchObject({ editors: 2, passes: 5, merged: 2, uncoveredWindows: [] });
 });
 
 /* ------------------------- the editor set under a staging transaction ------------------------- */
@@ -824,9 +937,9 @@ describe("the editor set under a staging transaction", () => {
       expect([...db.committed.dispatches]).toEqual([]);
 
       db.fault = null;
-      const dispatchIds = ["driver-w-3-t2", "deadline-w-3-t2", "driver-w-5-t2", "deadline-w-5-t2"];
+      const dispatchIds = ["driver-w-15-t2", "deadline-w-15-t2", "driver-w-17-t2", "deadline-w-17-t2"];
       expect(await preparation.ensureEditorWindows(parentReference, request)).toEqual({ kind: "created", dispatchIds });
-      expect(editors()).toEqual(["w-3-t2", "w-5-t2"]);
+      expect(editors()).toEqual(["w-15-t2", "w-17-t2"]);
       expect([...db.committed.dispatches]).toEqual(dispatchIds);
       for (const spy of restores.splice(0)) spy.mockRestore();
     }
@@ -839,8 +952,8 @@ describe("the editor set under a staging transaction", () => {
     const results = await Promise.all([preparation.ensureEditorWindows(parentReference, request), preparation.ensureEditorWindows(parentReference, request)]);
     expect(results.map(result => result.kind).sort()).toEqual(["created", "exists"]);
     expect(db.inserts).toBe(2);
-    expect(editors()).toEqual(["w-3-t1", "w-5-t1"]);
+    expect(editors()).toEqual(["w-15-t1", "w-17-t1"]);
     const exists = results.find(result => result.kind === "exists")!;
-    expect(exists).toEqual({ kind: "exists", statuses: ["queued", "queued"], dispatchIds: ["driver-w-3-t1", "deadline-w-3-t1", "driver-w-5-t1", "deadline-w-5-t1"] });
+    expect(exists).toEqual({ kind: "exists", statuses: ["queued", "queued"], dispatchIds: ["driver-w-15-t1", "deadline-w-15-t1", "driver-w-17-t1", "deadline-w-17-t1"] });
   });
 });

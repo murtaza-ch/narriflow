@@ -1,5 +1,5 @@
 import { Prisma, type ClipSelectionWindow, type PrismaClient } from "@prisma/client";
-import { parseSelectionContentPack, type ClipSelectionInput, type ClipSelectionParent, type SelectionContentPack } from "@narriflow/validators";
+import { CLIP_SELECTION_MAX_PROPOSER_ROWS, CLIP_SELECTION_PASSES, parseSelectionContentPack, type ClipSelectionInput, type ClipSelectionParent, type SelectionContentPack } from "@narriflow/validators";
 import type { ExecutionRestorePage, ExecutionRestorePreparedPhase } from "./execution-restore";
 import { assertExecutionRestorePage } from "./execution-restore-pages";
 import { lockExecutionRecoveryParents } from "./execution-recovery-locks";
@@ -17,6 +17,8 @@ type Tx=Prisma.TransactionClient;
 const namespace="b9ea2d1a-8e5b-542a-8afb-b4896937355a";
 const invalid=()=>new Error("restore_selection_input_unavailable");
 const object=(row:ClipSelectionWindow):ClipSelectionObjectReference=>({storageKey:row.inputStorageKey,etag:row.inputEtag,sha256:row.inputChecksumSha256,byteLength:Number(row.inputByteLength)});
+/** Every proposer and editor row of one generation, plus one, so an oversized set fails membership instead of truncating. */
+const RESTORE_ROW_LIMIT=2*CLIP_SELECTION_MAX_PROPOSER_ROWS+1;
 const hash=(value:unknown)=>clipSelectionBytesHash(new TextEncoder().encode(JSON.stringify(value)));
 function immutable(row:ClipSelectionWindow){return [row.id,row.workflowRunId,row.workflowGeneration,row.deploymentEpoch,row.generation,row.transcriptId,row.transcriptGeneration,row.transcriptAttemptId,row.transcriptContentHash,row.sourceRevision,row.sourceAudioId,row.sourceAudioBindingHash,row.selectionHash,row.windowCount,row.windowIndex,row.startSec,row.endSec,row.inputHash,row.inputStorageKey,row.inputEtag,row.inputChecksumSha256,Number(row.inputByteLength),row.estimatedTokens,row.status,row.attemptToken,row.executorOwner,row.leaseExpiresAt?.toISOString(),row.operationDeadlineAt.toISOString(),row.attemptCount,row.maxAttempts,row.resultStorageKey,row.resultEtag,row.resultHash,row.resultByteLength===null?null:Number(row.resultByteLength),row.tokensUsed,row.providerRequestId,row.completedAt?.toISOString(),row.retryAt?.toISOString(),row.errorCode,row.lastProviderStartedAt?.toISOString(),row.providerQueuedAt.toISOString()];}
 /** Covers everything a new generation carries over, so a change between prepare and apply is caught. */
@@ -35,7 +37,7 @@ async function snapshot(tx:Tx,page:ExecutionRestorePage,lock=false){
   if(run.generation<2 || !["queued","waiting"].includes(run.status) || run.attemptId || run.leaseOwner || run.leaseExpiresAt || project.purgeStartedAt || (project.expiresAt && project.expiresAt<=page.cutoff) || !transcript || transcript.status!=="completed" || !run.contentPack || run.contentPack.draft)throw invalid();
   // Held to the end of the transaction, so the rows hashed here are the rows `apply` cancels, and no cleanup lock is taken before them.
   if(lock)await tx.$queryRaw`SELECT id FROM "ClipSelectionWindow" WHERE "workflowRunId"=${run.id}::uuid AND "workflowGeneration"=${run.generation-1} AND "deploymentEpoch"<=${page.snapshotEpoch} ORDER BY id FOR UPDATE`;
-  const old=await tx.clipSelectionWindow.findMany({where:{workflowRunId:run.id,workflowGeneration:run.generation-1,deploymentEpoch:{lte:page.snapshotEpoch}},orderBy:{windowIndex:"asc"},take:13});
+  const old=await tx.clipSelectionWindow.findMany({where:{workflowRunId:run.id,workflowGeneration:run.generation-1,deploymentEpoch:{lte:page.snapshotEpoch}},orderBy:{windowIndex:"asc"},take:RESTORE_ROW_LIMIT});
   const first=membershipOf(old).proposers[0]!;
   if(transcript.sourceRevision!==project.sourceRevision || !clipSelectionLineageCurrent(old,transcript))throw invalid();
   const base=await tx.executionDispatch.findFirst({where:{kind:"operation_driver",subjectKind:"workflow_run",subjectId:run.id,deploymentEpoch:first.deploymentEpoch,generation:first.workflowGeneration,wakeKind:null,deadlineKind:null},orderBy:{createdAt:"asc"},select:{inputHash:true}});
@@ -77,7 +79,8 @@ export async function planSelectionRestore({state,page,storage}:{state:Selection
     (await encodeClipSelectionInput({...input,planning:{...input.planning,contentPack:state.pack}})).sha256!==first.selectionHash || input.transcript.contentHash!==state.transcriptHash)throw invalid();
   if(input.transcript.id!==first.transcriptId || input.transcript.generation!==first.transcriptGeneration || input.transcript.attemptId!==first.transcriptAttemptId || input.transcript.sourceRevision!==first.sourceRevision || input.transcript.sourceAudioId!==first.sourceAudioId || input.transcript.sourceAudioBindingHash!==first.sourceAudioBindingHash)throw invalid();
   const selection=buildClipSelectionPlan(input.planning),windows=selection.kind==="selection"?selection.windows:[{windowIndex:0,startSec:selection.clips[0]!.startSec,endSec:selection.clips[0]!.endSec}];
-  if(windows.length!==proposers.length || proposers.some((row,index)=>row.windowIndex!==windows[index]!.windowIndex || row.startSec!==windows[index]!.startSec || row.endSec!==windows[index]!.endSec))throw invalid();
+  // Proposer slot `s` covers plan window `s mod W`, one row per pass.
+  if((selection.kind==="selection"?CLIP_SELECTION_PASSES*windows.length:1)!==first.windowCount || proposers.some(row=>{const window=windows[row.windowIndex%windows.length]!;return row.startSec!==window.startSec || row.endSec!==window.endSec;}))throw invalid();
   // Caption/mode/prompt/guidance stay exactly as admitted in the capsule;
   // mutable Project summaries or brand defaults cannot rewrite them on replay.
   const encoded=await encodeClipSelectionInput({...input,parent:state.parent} as ClipSelectionInput),inputKey=`projects/${state.parent.projectId}/selection/${state.parent.id}/${crypto.randomUUID()}/${encoded.sha256}.json`;
@@ -99,7 +102,8 @@ export async function planSelectionRestore({state,page,storage}:{state:Selection
   }
   const {requestVersion}=input.editorPass;
   for(const editor of editors){
-    // Editors exist only over completed proposers, so each reads a result before and after the rewrite.
+    // Editors exist only over completed proposers, so each reads a result before and after the rewrite. Proposers are
+    // dense by slot, so the editor's proposer slot is its index in `proposers` and in `items`.
     const index=editorProposerIndex(editor),priorHash=resultOf(proposers[index]!).sha256,proposerResultHash=items[index]!.bytes!.sha256,{windowIndex}=editor;
     if(editor.inputHash!==await clipSelectionEditorInputHash({selectionHash:first.selectionHash,windowIndex,proposerResultHash:priorHash,requestVersion}))throw invalid();
     let bytes:Awaited<ReturnType<typeof encodeClipSelectionEditorResult>>|null=null;
@@ -125,7 +129,7 @@ export async function planSelectionRestore({state,page,storage}:{state:Selection
   });
   return {input:encoded,inputKey,items,rows};
 }
-/** One parent / at most six proposers and six editors. Only JSON objects are rewritten; a
+/** One parent / at most 30 proposers and 30 editors (five passes over six plan windows). Only JSON objects are rewritten; a
  * successful paid result is never permission for another provider request. */
 export function createSelectionRestorePreparation(options:{database:PrismaClient;storage:ClipSelectionStorage}):ExecutionRestorePreparedPhase{
   return async(_reference,page)=>{

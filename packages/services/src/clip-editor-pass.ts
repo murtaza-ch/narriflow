@@ -36,20 +36,22 @@ const NEAR_DUPLICATE_IOU = 0.6;
 const EDGE_CLAMP_TOLERANCE_SEC = 0.5;
 export const AUDIT_TEXT_MAX_BYTES = 800;
 const DURATION_EPSILON_SEC = 1e-6;
-/** The merge's score floor, for the whole video. It applies once 3 clips are kept, so a video always gets its
- * best few whatever they score. After that, a clip the editor scored under 63 is dropped, at any length and on
- * every length preset. 63 was fitted on 2026-12-14 to editor prompt v4.1 from blind votes on the live re-test
- * and the eval pairs (`.scratch/clip-selection-eval/v2/live-test-2026-12-13/retest/floor-test/DECISION.md`).
- * Any change to the editor prompt must refit it. */
-export const SCORE_FLOOR_AFTER = 3;
-export const SCORE_FLOOR = 63;
-/** The merge's floor settings. Production uses the defaults; the eval replays stored audits under others. */
+/** The merge's floor settings. Production uses `CLIP_EDITOR_MERGE_POLICY`; the eval replays stored audits under others. */
 export interface ClipEditorMergePolicy {
   /** Clips kept before the floor applies. 0 applies it to every clip. */
   floorAfter: number;
   scoreFloor: number;
 }
-export const CLIP_EDITOR_MERGE_POLICY: ClipEditorMergePolicy = { floorAfter: SCORE_FLOOR_AFTER, scoreFloor: SCORE_FLOOR };
+/** The merge's score floor, for the whole video, over every pass's rows. The best 3 clips ship whatever they score, so a
+ * run with a valid cut always delivers one; after that, a clip the editor scored under 60 is dropped, at any length and
+ * on every length preset. 60 comes from R4 (`.scratch/clip-selection-eval/v2/max-clips/RESULTS-R4.md`): five passes at
+ * floor 60 gave 91 postable clips of 131 against OpusClip's 56 of 158, and the owner kept the top-3 exemption
+ * (2026-12-14), which adds one clip on R4. It is fitted to editor prompt v4.1-E at five passes: a change to the editor
+ * prompt or to `CLIP_SELECTION_PASSES` must refit it. It replaces the single-pass floor of 63 and does not stack on it. */
+export const CLIP_EDITOR_MERGE_POLICY: ClipEditorMergePolicy = { floorAfter: 3, scoreFloor: 60 };
+/** E's delivery screen, as R4 ran it before the merge: a cut whose hook scored under 40 or whose completeness scored
+ * under 60 never ships, whatever its overall score. Fixed with the v4.1-E prompt; not a policy. */
+const MIN_HOOK_SCORE = 40, MIN_COMPLETENESS_SCORE = 60;
 /** Against runaway runs only: no video gets more clips than this. */
 export const CLIP_SELECTION_SAFETY_CAP = 100;
 
@@ -407,42 +409,59 @@ export function buildSelectionAudit(input: {
 
 export type ClipEditorMergeRejectReason = "same_payoff_line" | "near_duplicate" | "below_score_floor" | "over_safety_cap";
 export type ClipEditorAuditClip = ClipSelectionAudit["clips"][number];
-/** One editor row's stored answer. `windowIndex` is the proposer window the row read. */
+/** One editor row's stored answer. `windowIndex` is the plan window the row's proposer read, never a row slot;
+ * `pass` is the selection pass the row belongs to. */
 export interface ClipEditorMergeRow {
   windowIndex: number;
+  pass: number;
   audit: Pick<ClipSelectionAudit, "clips">;
 }
 export interface ClipEditorMergedClip {
   /** Merged order, 1 first; this becomes `Clip.index` order. */
   rank: number;
   windowIndex: number;
+  pass: number;
   clip: ClipEditorAuditClip;
 }
 export interface ClipEditorMerge {
   clips: ClipEditorMergedClip[];
   /** In merged sort order. `rank` is the clip's rank within its row. */
-  rejected: Array<{ windowIndex: number; rank: number; candidateId: number; overallScore: number; reason: ClipEditorMergeRejectReason }>;
+  rejected: Array<{ windowIndex: number; pass: number; rank: number; candidateId: number; overallScore: number; reason: ClipEditorMergeRejectReason }>;
+  /** Cuts E's delivery screen removed before the merge; they are in no other list. */
+  screened: number;
 }
 
-/** The editor rows' accepted clips as one ranked list. Sorted by score, then window, then the row's own
- * rank; a clip that repeats a kept clip's payoff line or lines is dropped, the score floor applies once
- * `policy.floorAfter` clips are kept, and nothing past `CLIP_SELECTION_SAFETY_CAP` ships. A single-window
- * video goes through the same merge. Pure: the stored audits are its whole input. */
+/** Whether a cut passes E's delivery screen. */
+export function clipPassesDeliveryScreen(clip: Pick<ClipEditorAuditClip, "hookScore" | "completenessScore">): boolean {
+  return clip.hookScore >= MIN_HOOK_SCORE && clip.completenessScore >= MIN_COMPLETENESS_SCORE;
+}
+
+/** Every pass's editor rows' accepted clips as one ranked list. E's delivery screen first removes cuts with a weak hook
+ * or an incomplete arc, so they never suppress an alternate; kept cuts keep their row ranks. The rest sort by score, then
+ * plan window, then the row's own rank, then pass; a clip that repeats a kept clip's payoff line or lines is dropped,
+ * across passes too, since every pass reads the same sentence ids. The score floor applies once `policy.floorAfter`
+ * clips are kept, and nothing past `CLIP_SELECTION_SAFETY_CAP` ships. Pure: the stored audits are its whole input. */
 export function mergeEditedClips(
   rows: readonly ClipEditorMergeRow[],
   policy: ClipEditorMergePolicy = CLIP_EDITOR_MERGE_POLICY,
 ): ClipEditorMerge {
+  let screened = 0;
   const sorted = rows
-    .flatMap(({ windowIndex, audit }) => audit.clips.map((clip) => ({ windowIndex, clip })))
-    .sort((left, right) => right.clip.overallScore - left.clip.overallScore || left.windowIndex - right.windowIndex || left.clip.rank - right.clip.rank);
-  const kept: Array<{ windowIndex: number; clip: ClipEditorAuditClip }> = [];
+    .flatMap(({ windowIndex, pass, audit }) => audit.clips.flatMap((clip) => {
+      if (clipPassesDeliveryScreen(clip)) return [{ windowIndex, pass, clip }];
+      screened++;
+      return [];
+    }))
+    .sort((left, right) => right.clip.overallScore - left.clip.overallScore || left.windowIndex - right.windowIndex || left.clip.rank - right.clip.rank
+      || left.pass - right.pass);
+  const kept: Array<{ windowIndex: number; pass: number; clip: ClipEditorAuditClip }> = [];
   const rejected: ClipEditorMerge["rejected"] = [];
-  for (const { windowIndex, clip } of sorted) {
+  for (const { windowIndex, pass, clip } of sorted) {
     const reason = mergeRejection(kept.map((item) => item.clip), clip, policy);
-    if (reason) rejected.push({ windowIndex, rank: clip.rank, candidateId: clip.candidateId, overallScore: clip.overallScore, reason });
-    else kept.push({ windowIndex, clip });
+    if (reason) rejected.push({ windowIndex, pass, rank: clip.rank, candidateId: clip.candidateId, overallScore: clip.overallScore, reason });
+    else kept.push({ windowIndex, pass, clip });
   }
-  return { clips: kept.map((item, index) => ({ rank: index + 1, ...item })), rejected };
+  return { clips: kept.map((item, index) => ({ rank: index + 1, ...item })), rejected, screened };
 }
 
 function mergeRejection(
@@ -458,8 +477,8 @@ function mergeRejection(
   return null;
 }
 
-/** One accepted pick as a clip. `request` is the one rebuilt from the same plan and the pick's own proposer
- * window; a mismatch is a defect and throws. */
+/** One accepted pick as a clip. `request` is the one rebuilt from the same plan and the pick's own proposer row (its
+ * pass and plan window); a mismatch is a defect and throws. */
 export function editedClipToDetectedClip(clip: ClipEditorAuditClip, request: ClipEditorRequest, plan: ParallelClipSelectionPlan): FinalDetectedClip {
   const candidate = request.candidates.find((item) => item.id === clip.candidateId);
   const context = new Set(request.contextIds);

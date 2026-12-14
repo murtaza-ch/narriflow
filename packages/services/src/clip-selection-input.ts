@@ -63,8 +63,8 @@ export async function decodeClipSelectionResult(bytes: Uint8Array, reference: { 
 
 export type ClipSelectionEditorResultBinding = Pick<ClipSelectionEditorResult, "parentId" | "parentGeneration" | "selectionHash" | "windowIndex" | "proposerResultHash" | "requestVersion">;
 
-/** One editor row's input: its slot (`windowCount + i`) and the `resultHash` of proposer row `i`, whose
- * candidates are the only ones it reads. */
+/** One editor row's input: its slot (`windowCount + s`) and the `resultHash` of the proposer row in slot `s`,
+ * whose candidates are the only ones it reads. */
 export async function clipSelectionEditorInputHash({ selectionHash, windowIndex, proposerResultHash, requestVersion }: Pick<ClipSelectionEditorResultBinding, "selectionHash" | "windowIndex" | "proposerResultHash" | "requestVersion">): Promise<string> {
   return clipSelectionBytesHash(new TextEncoder().encode(canonical({ selectionHash, windowIndex, proposerResultHash, requestVersion })));
 }

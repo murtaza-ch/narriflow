@@ -167,10 +167,10 @@ const editorInputHash = await clipSelectionEditorInputHash({ selectionHash: "sel
 const editorRow = { ...windowRow, id: "w-2", windowIndex: 1, inputHash: editorInputHash };
 const receipt = (id: string) => ({ id, generation: 1, tokensUsed: 1, providerRequestId: "p", result: { storageKey: "out", etag: "e2", sha256: "h2", byteLength: 2 } });
 const proof = {
-  selectionHash: "sel", input: { storageKey: "in", etag: "e", sha256: "s", byteLength: 1 },
+  selectionHash: "sel", input: { storageKey: "in", etag: "e", sha256: "s", byteLength: 1 }, windowCount: 1,
   windows: [{ ...receipt("w-1"), windowIndex: 0 }], editors: [{ ...receipt("w-2"), windowIndex: 1, inputHash: editorInputHash }],
 };
-const counts = { editors: 1, candidates: 4, delivered: 2, rejected: 1, noValidCuts: 0, merged: 2,
+const counts = { editors: 1, passes: 5, failedProposers: 1, oversizedPools: 0, uncoveredWindows: [2], screened: 1, candidates: 4, delivered: 2, rejected: 1, noValidCuts: 0, merged: 2,
   mergeRejected: { same_payoff_line: 0, near_duplicate: 1, below_score_floor: 2, over_safety_cap: 0 }, editorInputTokens: 10, editorOutputTokens: 5 };
 function finalizeFixture(options: { history?: boolean; failFirstAttempts?: number; windows?: unknown[]; proof?: unknown } = {}) {
   const base = fakeTx({ live: {} });
@@ -281,7 +281,7 @@ const slotHash = (windowIndex: number) => clipSelectionEditorInputHash({ selecti
 const doneEditor = { ...windowRow, id: "w-e2", windowIndex: 2, windowCount: 2, inputHash: await slotHash(2) };
 const failedEditor = (windowIndex: number) => ({ ...windowRow, id: `w-e${windowIndex}`, windowIndex, windowCount: 2, inputHash: "0".repeat(64), status: "failed",
   errorCode: "executor_lease_expired", resultStorageKey: null, resultEtag: null, resultHash: null, resultByteLength: null, tokensUsed: null, providerRequestId: null });
-const partialProof = { ...proof, windows: [{ ...receipt("w-1"), windowIndex: 0 }, { ...receipt("w-1b"), windowIndex: 1 }],
+const partialProof = { ...proof, windowCount: 2, windows: [{ ...receipt("w-1"), windowIndex: 0 }, { ...receipt("w-1b"), windowIndex: 1 }],
   editors: [{ ...receipt("w-e2"), windowIndex: 2, inputHash: doneEditor.inputHash }] };
 
 describe("an editor window that failed after its attempts", () => {
@@ -326,6 +326,50 @@ describe("an editor window that failed after its attempts", () => {
     const ended = observe(cancelled);
     expect(await cancelled.lifecycle.finalizeClipSelection(finalizeReference, null)).toMatchObject({ kind: "failed" });
     expect(ended.runWrites).toMatchObject([{ status: "failed", errorCode: "workflow_cancelled" }]);
+  });
+});
+
+/* A failed proposer loses only its own row; a failed run reports the row that decided it. */
+const failedProposer = (windowIndex: number, errorCode: string) => ({ ...windowRow, id: `w-p${windowIndex}`, windowIndex, windowCount: 2, status: "failed", errorCode,
+  resultStorageKey: null, resultEtag: null, resultHash: null, resultByteLength: null, tokensUsed: null, providerRequestId: null });
+
+describe("a proposer that failed after its attempts", () => {
+  function observe(fixture: ReturnType<typeof finalizeFixture>) {
+    const runWrites: Array<Record<string, unknown>> = [];
+    (fixture.tx.workflowRun as Record<string, unknown>).update = async ({ data }: { data: Record<string, unknown> }) => { runWrites.push(data); return {}; };
+    restores.push(spyOn(clipSelectionWindow, "cancelClipSelectionWindowsWithinTransaction").mockImplementation(async () => []));
+    return runWrites;
+  }
+
+  test("does not fail the run: the other proposer's editor commits, and the log carries the pass counts", async () => {
+    captureWarnings();
+    const fixture = finalizeFixture({ windows: [twoWindowRows[0], failedProposer(1, "operation_deadline_exceeded"), doneEditor],
+      proof: { ...partialProof, windows: [{ ...receipt("w-1"), windowIndex: 0 }] } });
+    const runWrites = observe(fixture);
+    expect(await fixture.finalize()).toMatchObject({ kind: "completed" });
+    expect(runWrites).toMatchObject([{ status: "completed", errorCode: null }]);
+    expect(editedLines()).toMatchObject([{ editors: 1, passes: 5, failedProposers: 1, oversizedPools: 0, uncoveredWindows: [2], screened: 1, failedEditors: 0 }]);
+  });
+
+  test("progress counts every ended proposer, failed ones included", async () => {
+    const fixture = finalizeFixture({ windows: [failedProposer(0, "operation_deadline_exceeded"), { ...twoWindowRows[1], status: "running", leaseExpiresAt: new Date(Date.now() + 60_000) }] });
+    const runWrites = observe(fixture);
+    expect(await fixture.lifecycle.finalizeClipSelection(finalizeReference, null)).toMatchObject({ kind: "wait" });
+    expect(runWrites).toMatchObject([{ progress: 45 }]);
+  });
+
+  test("a failed run takes the deciding row's code: the editors' when a proposer completed, the first proposer's when none did", async () => {
+    // Proposer 0 failed first by slot, but proposer 1 completed, so its editor's failure decided the run.
+    const editorsFailed = finalizeFixture({ windows: [failedProposer(0, "operation_deadline_exceeded"), twoWindowRows[1], failedEditor(3)] });
+    const editorWrites = observe(editorsFailed);
+    expect(await editorsFailed.lifecycle.finalizeClipSelection(finalizeReference, null)).toMatchObject({ kind: "failed" });
+    expect(editorWrites).toMatchObject([{ status: "failed", errorCode: "executor_lease_expired" }]);
+    for (const spy of restores.splice(0)) spy.mockRestore();
+
+    const proposersFailed = finalizeFixture({ windows: [failedProposer(0, "selection_attempts_exhausted"), failedProposer(1, "operation_deadline_exceeded")] });
+    const writes = observe(proposersFailed);
+    expect(await proposersFailed.lifecycle.finalizeClipSelection(finalizeReference, null)).toMatchObject({ kind: "failed" });
+    expect(writes).toMatchObject([{ status: "failed", errorCode: "selection_attempts_exhausted" }]);
   });
 });
 

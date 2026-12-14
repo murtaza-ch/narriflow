@@ -7,6 +7,7 @@ import { workflowRunExecutionInputHash } from "./workflow-execution-input";
 import { admitMediaCleanupObligations } from "./media-cleanup";
 import { lockPlannedExecutionObject } from "./execution-object-cleanup";
 import { databaseNow } from "./execution-clock";
+import { CLIP_SELECTION_MAX_PROPOSER_ROWS } from "@narriflow/validators";
 
 type Tx = Prisma.TransactionClient;
 const CAPACITY_LOCK = "provider_capacity:openai:clip_selection";
@@ -36,59 +37,75 @@ export type ClipSelectionRole = "proposer" | "editor";
 /** A dead editor holds its capacity slot until its lease ends, so the lease is short: editor calls took
  * 33 s at p50 and 105 s at p99 (2026-12-13), well inside the 150 s call. */
 const EDITOR_LEASE_MS = 240_000, EDITOR_ATTEMPTS = 2;
+const PROPOSER_LEASE_MS = 180_000, PROPOSER_ATTEMPTS = 3;
 /** Time and paid-attempt limits by role. `settlementReserveMs` is the time kept after the provider
  * call to store the result; it is a target, and the lease fences hold when it is missed.
  * `minRemainingAtStartMs` is the smallest useful call plus that reserve plus 10 s for the start reply.
  * `operationMs` is the row's whole life from creation. */
 export const CLIP_SELECTION_ROLE_BUDGET = {
-  proposer: { leaseMs: 180_000, providerMs: 150_000, settlementReserveMs: 0, minRemainingAtStartMs: 1, minProviderMs: 1, maxAttempts: 3, operationMs: 600_000 },
+  proposer: { leaseMs: PROPOSER_LEASE_MS, providerMs: 150_000, settlementReserveMs: 0, minRemainingAtStartMs: 1, minProviderMs: 1, maxAttempts: PROPOSER_ATTEMPTS,
+    /** The editor's rule: five passes queue five times the rows, so each attempt may wait a lease too. */
+    operationMs: PROPOSER_ATTEMPTS * 2 * PROPOSER_LEASE_MS },
   editor: { leaseMs: EDITOR_LEASE_MS, providerMs: 150_000, settlementReserveMs: 60_000, minRemainingAtStartMs: 130_000, minProviderMs: 60_000, maxAttempts: EDITOR_ATTEMPTS,
     /** Each attempt may first wait up to one lease for a slot a dead attempt still holds, then run for one lease. */
     operationMs: EDITOR_ATTEMPTS * 2 * EDITOR_LEASE_MS },
 } as const satisfies Record<ClipSelectionRole, unknown>;
 
-/** Proposers hold slots `0 … windowCount − 1`; the editor over proposer window `i` holds slot `windowCount + i`. */
+/** Proposers hold slots `0 … windowCount − 1`, pass-major: pass `p` over plan window `i` holds `p × W + i`, where `W` is the
+ * plan's window count and `windowCount` is `CLIP_SELECTION_PASSES × W`. The editor over proposer slot `s` holds `windowCount + s`. */
 export function isEditorSlot(row: Pick<ClipSelectionWindow, "windowIndex" | "windowCount">): boolean {
   return row.windowIndex >= row.windowCount;
 }
-/** The proposer window an editor slot reads. */
+/** The proposer slot an editor slot reads. */
 export function editorProposerIndex(row: Pick<ClipSelectionWindow, "windowIndex" | "windowCount">): number {
   return row.windowIndex - row.windowCount;
+}
+
+/** The plan window a proposer slot covers, given the plan's window count `W`. Only code that built the plan knows `W`. */
+export function planWindowOf(slot: number, planWindows: number): number {
+  return slot % planWindows;
+}
+/** The selection pass a proposer slot belongs to. */
+export function passOf(slot: number, planWindows: number): number {
+  return Math.floor(slot / planWindows);
 }
 
 type MembershipRow = Pick<ClipSelectionWindow, "windowIndex" | "windowCount" | "status" | "selectionHash" | "inputStorageKey" | "inputEtag" | "inputChecksumSha256" | "inputByteLength">;
 export interface ClipSelectionMembership<Row extends MembershipRow = ClipSelectionWindow> {
   /** In `windowIndex` order. */
   proposers: Row[];
-  /** In `windowIndex` order, so in the order of the proposer windows they read. A window whose proposer
-   * returned no usable candidate has no editor, so this can be shorter than `proposers`. */
+  /** In `windowIndex` order, so in the order of the proposer slots they read. A proposer that failed or returned no
+   * usable candidate has no editor, so this can be shorter than `proposers`. */
   editors: Row[];
 }
 
-/** One parent generation's window rows, read in any order. Editors are created together once every
- * proposer has completed, so an editor beside an unfinished proposer is a defect. */
+/** One parent generation's window rows, read in any order. Editors are created together once every proposer has
+ * ended, and only over completed ones: an editor beside a live proposer, or over one that did not complete, is a defect. */
 export function clipSelectionMembership<Row extends MembershipRow>(rows: readonly Row[]): ClipSelectionMembership<Row> {
   const first = rows[0];
   const bySlot = (left: Row, right: Row) => left.windowIndex - right.windowIndex;
   const proposers = rows.filter(row => !isEditorSlot(row)).sort(bySlot);
   const editors = rows.filter(isEditorSlot).sort(bySlot);
-  if (!first || first.windowCount < 1 || first.windowCount > 6 || proposers.length !== first.windowCount || proposers.some((row, index) => row.windowIndex !== index) ||
-    editors.some((row, index) => row.windowIndex >= 2 * row.windowCount || row.windowIndex === editors[index - 1]?.windowIndex) ||
-    (editors.length > 0 && proposers.some(row => row.status !== "completed")) ||
+  if (!first || first.windowCount < 1 || first.windowCount > CLIP_SELECTION_MAX_PROPOSER_ROWS || proposers.length !== first.windowCount || proposers.some((row, index) => row.windowIndex !== index) ||
+    editors.some((row, index) => row.windowIndex >= 2 * row.windowCount || row.windowIndex === editors[index - 1]?.windowIndex ||
+      proposers[editorProposerIndex(row)]?.status !== "completed") ||
+    (editors.length > 0 && proposers.some(row => row.status === "queued" || row.status === "running")) ||
     rows.some(row => row.windowCount !== first.windowCount || row.selectionHash !== first.selectionHash || row.inputStorageKey !== first.inputStorageKey ||
       row.inputEtag !== first.inputEtag || row.inputChecksumSha256 !== first.inputChecksumSha256 || row.inputByteLength !== first.inputByteLength)) throw new Error("Selection membership is incomplete");
   return { proposers, editors };
 }
 
 export type ClipSelectionPhase = "failed" | "proposing" | "needs_editor" | "editing" | "edited";
-/** A failed or cancelled proposer and a cancelled editor fail the run. An editor that failed after its
- * attempts loses only its own window: the run is `edited` once every editor has ended and at least one
- * completed, and `failed` when none did. */
+const live = (row: MembershipRow) => row.status === "queued" || row.status === "running";
+/** A cancelled row (supersession or a user cancel) fails the run. A proposer or an editor that failed after its
+ * attempts loses only its own row: the run waits for every live proposer, fails when none completed, waits for every
+ * live editor, and is `edited` when at least one editor completed and `failed` when none did. */
 export function clipSelectionPhase({ proposers, editors }: ClipSelectionMembership<MembershipRow>): ClipSelectionPhase {
-  if (proposers.some(row => row.status === "failed" || row.status === "cancelled") || editors.some(row => row.status === "cancelled")) return "failed";
-  if (proposers.some(row => row.status !== "completed")) return "proposing";
+  if (proposers.some(row => row.status === "cancelled") || editors.some(row => row.status === "cancelled")) return "failed";
+  if (proposers.some(live)) return "proposing";
+  if (!proposers.some(row => row.status === "completed")) return "failed";
   if (!editors.length) return "needs_editor";
-  if (editors.some(row => row.status === "queued" || row.status === "running")) return "editing";
+  if (editors.some(live)) return "editing";
   return editors.some(row => row.status === "completed") ? "edited" : "failed";
 }
 

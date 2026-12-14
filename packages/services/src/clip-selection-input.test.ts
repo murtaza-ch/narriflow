@@ -104,3 +104,17 @@ test("the editor input hash covers the selection, the request version, the edito
   for (const changed of [{ selectionHash: "e".repeat(64) }, { requestVersion: 2 }, { windowIndex: 5 }, { proposerResultHash: "1".repeat(64) }])
     expect(await clipSelectionEditorInputHash({ ...base, ...changed })).not.toBe(hash);
 });
+
+test("five passes over six plan windows bound the slots: a proposer binds 0..29, an editor 1..59, and an audit candidate keeps its plan window 0..5", async () => {
+  const binding = { parentId: parent.id, parentGeneration: 1, selectionHash: "d".repeat(64) };
+  for (const windowIndex of [0, 29]) {
+    const encoded = await encodeClipSelectionResult({ ...binding, windowIndex }, JSON.stringify({ clips: [] }), { tokensUsed: 1, providerRequestId: null });
+    expect(await decodeClipSelectionResult(encoded.bytes, encoded, { ...binding, windowIndex })).toMatchObject({ windowIndex });
+  }
+  await expect(encodeClipSelectionResult({ ...binding, windowIndex: 30 }, JSON.stringify({ clips: [] }), { tokensUsed: 1, providerRequestId: null })).rejects.toThrow();
+  for (const windowIndex of [1, 59]) await expect(encodeClipSelectionEditorResult({ ...editorResult(), windowIndex })).resolves.toMatchObject({ byteLength: expect.any(Number) });
+  for (const windowIndex of [0, 60]) await expect(encodeClipSelectionEditorResult({ ...editorResult(), windowIndex })).rejects.toThrow();
+  const withWindow = (windowIndex: number) => { const result = editorResult(); result.audit.candidates[0]!.windowIndex = windowIndex; return result; };
+  await expect(encodeClipSelectionEditorResult(withWindow(5))).resolves.toMatchObject({ byteLength: expect.any(Number) });
+  await expect(encodeClipSelectionEditorResult(withWindow(6))).rejects.toThrow();
+});
