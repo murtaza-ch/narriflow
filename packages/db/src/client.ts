@@ -131,6 +131,8 @@ interface Waiter {
   readonly sequence: number;
   readonly enqueuedAt: number;
   seenAt: number;
+  /** Set when a peer finds this waiter past its deadline. Final: invocation clocks can lag one another. */
+  expired?: true;
 }
 
 interface DatabaseClientSlotsOptions {
@@ -144,10 +146,12 @@ interface DatabaseClientSlotsOptions {
 }
 
 /** The isolate's Database Slots: at most `capacity` connected clients, apart from logged overdrafts.
- * Waiters queue request class first, then by arrival, and only the head takes a free slot, so neither
- * a later waiter nor a bypass (nested, reopen, cron) can pass one that has not yet polled. Nothing is
- * granted across invocations: a waiter whose invocation ended stops checking in and is pruned, and a
- * waiter whose wait ran out refuses itself, never taking a slot after its deadline. */
+ * Waiters queue request class first, then by arrival; a waiter takes a slot when fewer waiters are ahead
+ * of it than slots are free, so a slow head never idles the others. Nothing is granted across
+ * invocations: a waiter whose invocation ended stops checking in and is pruned, and a waiter whose wait
+ * ran out refuses itself, never taking a slot after its deadline. Accepted: a no-wait path (nested,
+ * reopen, cron) may take a free slot a waiter was about to take, and a live waiter silent for the stale
+ * window is indistinguishable from an ended one; either way the waiter keeps its place and budget. */
 export class DatabaseClientSlots {
   readonly capacity: number;
   private readonly held = new Set<DatabaseSlotPermit>();
@@ -187,7 +191,7 @@ export class DatabaseClientSlots {
         const now = this.clock();
         waiter.seenAt = now;
         const waitedMs = now - waiter.enqueuedAt;
-        if (waitedMs >= this.waitMs[priority]) {
+        if (waiter.expired || waitedMs >= this.waitMs[priority]) {
           log("warn", "db_slot_timeout", { priority, waitedMs: Math.round(waitedMs), queued: this.queued - (queue.includes(waiter) ? 1 : 0), live: this.held.size });
           throw new DatabaseBusyError(priority, Math.round(waitedMs));
         }
@@ -198,7 +202,8 @@ export class DatabaseClientSlots {
         }
         this.prune(now);
         if (this.held.size >= this.capacity) this.reclaim(now);
-        if (this.held.size < this.capacity && (this.queues.request[0] ?? this.queues.background[0]) === waiter) return this.take();
+        const ahead = [...this.queues.request, ...this.queues.background].indexOf(waiter);
+        if (ahead < this.capacity - this.held.size) return this.take();
         await this.sleep(Math.min(this.pollMs, this.waitMs[priority] - waitedMs));
       }
     } finally {
@@ -219,13 +224,14 @@ export class DatabaseClientSlots {
     this.held.delete(permit);
   }
 
-  /** Drops waiters of ended invocations and waiters past their deadline, so they neither hold the
-   * head nor pile up. A live one pruned this way rejoins or refuses itself at its next poll. */
+  /** Drops waiters of ended invocations and waiters past their deadline, so they neither hold a place
+   * nor pile up. A live stale one rejoins at its next poll; an expired one refuses itself. */
   private prune(now: number) {
     for (const queue of [this.queues.request, this.queues.background]) {
       for (let index = queue.length - 1; index >= 0; index--) {
         const waiter = queue[index]!;
-        if (now - waiter.seenAt > this.staleWaiterMs || now - waiter.enqueuedAt >= this.waitMs[waiter.priority]) queue.splice(index, 1);
+        if (now - waiter.enqueuedAt >= this.waitMs[waiter.priority]) waiter.expired = true;
+        if (waiter.expired || now - waiter.seenAt > this.staleWaiterMs) queue.splice(index, 1);
       }
     }
   }

@@ -195,16 +195,19 @@ async function quietly<T>(run: (lines: () => unknown[][]) => Promise<T>): Promis
   try { return await run(() => warn.mock.calls); } finally { warn.mockRestore(); error.mockRestore(); }
 }
 
-/** A fake clock whose sleeps resolve only when time advances, in the order they were made. Sleeps made
- * inside `as(name, …)` belong to that waiter: `kill` drops them, as an ended invocation's timers never
- * fire, and `stall` delays its pending poll, as a busy invocation resumes late. */
+/** A fake clock whose sleeps resolve only when time advances, in the order they were made. Sleeps and
+ * clock reads inside `as(name, …)` belong to that waiter: `kill` drops its sleeps, as an ended
+ * invocation's timers never fire; `stall` delays its pending poll, as a busy invocation resumes late;
+ * `lag` makes its clock read behind, as Workers clocks differ between invocations. */
 function fakeTime() {
   let now = 0;
   const owner = new AsyncLocalStorage<string>();
   const pending = new Set<{ at: number; who: string | undefined; resolve: () => void }>();
+  const lags = new Map<string, number>();
   const flush = () => new Promise((resolve) => setImmediate(resolve));
   return {
-    clock: () => now,
+    clock: () => now - (lags.get(owner.getStore() ?? "") ?? 0),
+    lag(who: string, ms: number) { lags.set(who, ms); },
     sleep: (ms: number) => new Promise<void>((resolve) => { pending.add({ at: now + ms, who: owner.getStore(), resolve }); }),
     as: <T>(who: string, run: () => T) => owner.run(who, run),
     kill(who?: string) { for (const sleeper of [...pending]) if (who === undefined || sleeper.who === who) pending.delete(sleeper); },
@@ -412,26 +415,35 @@ test("a live waiter pruned while slow to resume rejoins at its original place", 
   });
 });
 
-test("with several slots free, only the head takes one, so a step or cron cannot pass a request that has not polled yet", async () => {
+test("a stalled waiter keeps its own slot free but does not idle the others", async () => {
   const time = fakeTime();
   const slots = fakeSlots(time, 3);
   const holders = [await slots.acquire("background"), await slots.acquire("background"), await slots.acquire("background")];
-  let stepGranted = false;
-  void slots.acquire("background").then((permit) => { stepGranted = true; slots.release(permit); });
-  await time.advance(10);
-  const request = slots.acquire("request");
+  void time.as("stalled", () => slots.acquire("request"));
+  const step = time.as("step", () => slots.acquire("background"));
+  time.stall("stalled", 10_000);
   slots.release(holders[0]!);
   slots.release(holders[1]!);
-  await time.advance(15);
-  expect(stepGranted).toBe(false);
-  const cron = slots.take();
-  await time.advance(10);
-  const permit = await request;
-  expect(slots.live).toBe(3);
-  expect(stepGranted).toBe(false);
-  for (const each of [permit, cron, holders[2]!]) slots.release(each);
   await time.advance(25);
-  expect(stepGranted).toBe(true);
+  slots.release(await step);
+  expect(slots.live).toBe(1);
+  slots.release(holders[2]!);
+});
+
+test("a waiter a peer found past its deadline refuses itself, even when its own clock lags", async () => {
+  await quietly(async () => {
+    const time = fakeTime();
+    const slots = fakeSlots(time);
+    const held = await slots.acquire("background");
+    const step = outcome(time.as("step", () => slots.acquire("background")));
+    const lagging = outcome(time.as("lagging", () => slots.acquire("request")));
+    time.lag("lagging", 40);
+    await time.advance(4_000);
+    slots.release(held);
+    await time.advance(25);
+    expect(await lagging).toBeInstanceOf(DatabaseBusyError);
+    expect(await step).toBe("granted");
+  });
 });
 
 test("a permit held 150 s is reclaimed only when another scope would wait, and its late release changes nothing", async () => {
