@@ -94,3 +94,18 @@ test("without a collector the summary follows the step; other steps log nothing"
   expect(await withNativeStepPhases({ ...importReference, kind: "operation_driver" }, async phases => phases, { log: other.log })).toBeNull();
   expect(other.lines).toEqual([]);
 });
+
+test("a throwing observer never changes the command's result or its delivery", async () => {
+  const delivered: string[][] = [];
+  const result = await withExecutionDispatches(() => withNativeStepPhases(importReference, async () => { collect("dispatch-d"); return "directive"; },
+    { log: () => { throw Error("log sink down"); } }), { database: committedDatabase, deliver: async ids => { delivered.push([...ids]); } });
+  expect(result).toBe("directive");
+  expect(delivered).toEqual([["dispatch-d"]]);
+});
+
+test("the collector reads its database lazily, only when it flushes", async () => {
+  let reads = 0;
+  const options = { deliver: async () => {}, get database() { reads++; throw Error("no database"); } };
+  expect(await withExecutionDispatches(async () => "nothing collected", options)).toBe("nothing collected");
+  expect(reads).toBe(0);
+});

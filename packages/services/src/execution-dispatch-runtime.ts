@@ -124,14 +124,19 @@ export async function withExecutionDispatches<T>(operation: () => Promise<T>, op
   const collected = new Set<string>();
   return invocation.run(collected, async () => {
     try {
-      return await flushAfter(operation, collected, deliver, options?.database);
+      return await flushAfter(operation, collected, deliver, options);
     } finally {
-      flushObservers.get(collected)?.settled();
+      notify(collected, "settled");
     }
   });
 }
 
-async function flushAfter<T>(operation: () => Promise<T>, collected: Set<string>, deliver: (ids: readonly string[]) => Promise<void>, configured: PrismaClient | undefined): Promise<T> {
+/** An observer only logs: its failure never changes the command's result or its delivery. */
+function notify(collected: Set<string>, event: keyof ExecutionDispatchFlushObserver): void {
+  try { flushObservers.get(collected)?.[event](); } catch { /* observation is best effort */ }
+}
+
+async function flushAfter<T>(operation: () => Promise<T>, collected: Set<string>, deliver: (ids: readonly string[]) => Promise<void>, options: Partial<ExecutionDispatchScopeOptions> | undefined): Promise<T> {
   let result: T | undefined;
   let failed = false;
   let failure: unknown;
@@ -142,9 +147,9 @@ async function flushAfter<T>(operation: () => Promise<T>, collected: Set<string>
   if(failed&&failure instanceof ExecutionDispatchPendingError)throw failure;
   const ids = [...collected];
   // DO-only invocations must retain the database scope's lazy construction.
-  const database = ids.length ? (configured ?? getPrismaClient()) : null;
+  const database = ids.length ? (options?.database ?? getPrismaClient()) : null;
   if (ids.length && !database) throw new Error("Execution dispatch requires a database scope");
-  if (ids.length) flushObservers.get(collected)?.flush();
+  if (ids.length) notify(collected, "flush");
   for (let offset = 0; offset < ids.length; offset += 128) {
     // A rolled-back transaction may have collected a tentative UUID. It
     // never escaped into PostgreSQL and cannot be scheduled here.
