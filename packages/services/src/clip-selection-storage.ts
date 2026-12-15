@@ -66,18 +66,22 @@ export function createClipSelectionStorage(config: ExecutionStorageConfig, optio
       const expected = key(storageKey), sha256 = await clipSelectionBytesHash(bytes);
       if (!bytes.byteLength || bytes.byteLength > expected.maximum || expected.sha256 !== sha256) throw failure("selection_storage_reference_invalid");
       return provider(async () => {
-        let existing = false, putEtag: string | undefined;
+        let existing = false, unanswered = false, putEtag: string | undefined;
         try {
           const written = await client.send(new PutObjectCommand({ Bucket: config.bucket, Key: storageKey, Body: bytes, ContentLength: bytes.byteLength, ContentType: "application/json",
             IfNoneMatch: "*", Metadata: { "selection-sha256": sha256 } }), { abortSignal: AbortSignal.timeout(CLIP_SELECTION_STORAGE_REQUEST_MS) });
           putEtag = written.ETag;
         } catch (error) {
-          if (status(error) !== 412 && (error as { name?: string } | null)?.name !== "PreconditionFailed") throw error;
-          existing = true;
+          // A PUT that timed out or failed on the server may still have stored the object. Its key names these bytes, so look before giving the work up.
+          existing = status(error) === 412 || (error as { name?: string } | null)?.name === "PreconditionFailed";
+          unanswered = !existing && (status(error) ?? 500) >= 500;
+          if (!existing && !unanswered) throw error;
         }
-        const head = await client.send(new HeadObjectCommand({ Bucket: config.bucket, Key: storageKey }), { abortSignal: AbortSignal.timeout(CLIP_SELECTION_STORAGE_REQUEST_MS) });
-        if (!quotedEtag(head.ETag) || head.ContentLength !== bytes.byteLength || head.ContentType !== "application/json" || head.Metadata?.["selection-sha256"] !== sha256 || (!existing && head.ETag !== putEtag)) throw failure("selection_storage_changed");
-        if (existing) await read({ storageKey, etag: head.ETag, byteLength: bytes.byteLength, sha256 });
+        const head = await client.send(new HeadObjectCommand({ Bucket: config.bucket, Key: storageKey }), { abortSignal: AbortSignal.timeout(CLIP_SELECTION_STORAGE_REQUEST_MS) })
+          // Not there: the PUT failed, which a later attempt can repair. Without this a 404 reads as a changed object, which is permanent.
+          .catch((error: unknown) => { throw unanswered ? failure("selection_storage_unavailable") : error; });
+        if (!quotedEtag(head.ETag) || head.ContentLength !== bytes.byteLength || head.ContentType !== "application/json" || head.Metadata?.["selection-sha256"] !== sha256 || (!existing && !unanswered && head.ETag !== putEtag)) throw failure("selection_storage_changed");
+        if (existing || unanswered) await read({ storageKey, etag: head.ETag, byteLength: bytes.byteLength, sha256 });
         return { etag: head.ETag, byteLength: bytes.byteLength, sha256 };
       });
     },

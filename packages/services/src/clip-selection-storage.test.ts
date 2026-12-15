@@ -42,3 +42,29 @@ test("a changed body or overlong stream cannot be accepted even when its reporte
     expect(cancelled).toBe(oversized);
   }
 });
+test("a PUT without an answer keeps an object that was stored, and stays retryable when it was not", async () => {
+  const bytes = new TextEncoder().encode('{"frozen":true}'), sha256 = await clipSelectionBytesHash(bytes);
+  const key = `projects/${crypto.randomUUID()}/selection/${crypto.randomUUID()}/${crypto.randomUUID()}/${sha256}.json`;
+  const lost = [{ name: "TimeoutError" }, { name: "AbortError" }, { name: "InternalError", $metadata: { httpStatusCode: 500 } }];
+  const write = (error: unknown, stored: Uint8Array | null) => {
+    const signals: AbortSignal[] = [];
+    const client = { async send(command: unknown, options: { abortSignal: AbortSignal }) {
+      signals.push(options.abortSignal);
+      if (command instanceof PutObjectCommand) throw error;
+      if (!stored) throw { name: "NotFound", $metadata: { httpStatusCode: 404 } };
+      return { ETag: '"sealed"', ContentLength: bytes.length, ContentType: "application/json", Metadata: { "selection-sha256": sha256 },
+        Body: { transformToWebStream: () => new ReadableStream({ start(controller) { controller.enqueue(stored); controller.close(); } }) } };
+    } } as unknown as S3Client;
+    return { signals, result: createClipSelectionStorage(config, { client }).write(key, bytes) };
+  };
+  for (const error of lost) {
+    const found = write(error, bytes);
+    expect(await found.result).toEqual({ etag: '"sealed"', byteLength: bytes.length, sha256 });
+    expect(new Set(found.signals).size).toBe(3);
+    await expect(write(error, null).result).rejects.toMatchObject({ code: "selection_storage_unavailable" });
+    await expect(write(error, new Uint8Array(bytes.length)).result).rejects.toThrow("changed");
+  }
+  const refused = write({ name: "AccessDenied", $metadata: { httpStatusCode: 403 } }, bytes);
+  await expect(refused.result).rejects.toMatchObject({ code: "selection_storage_unavailable" });
+  expect(refused.signals).toHaveLength(1);
+});
