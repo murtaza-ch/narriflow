@@ -326,7 +326,7 @@ describe("StudioEditingSession preview eligibility seam", () => {
         preview: {
           sourceUrl: "https://cdn.example.com/source.mp4",
           sourcePurged: false,
-          proxy: null,
+          proxy: { url: "https://cdn.example.com/proxy.mp4", startSec: 6, durationSec: 38, waveformPeaksUrl: null },
           layoutEvidence: makeLayoutEvidence(),
         },
       },
@@ -888,42 +888,45 @@ describe("StudioEditingSession preview eligibility seam", () => {
     expect(session.getSnapshot().preview.proxy).toBeNull();
   });
 
-  describe("a long clip's proxy that is ready after twelve minutes", () => {
-    const READY = { previewUrl: "https://cdn.example.com/late.mp4", previewStartSec: 6, previewDurationSec: 38, waveformPeaksUrl: "/preview-peaks?v=late" };
-    const NOT_READY = { previewUrl: null, previewStartSec: 0, previewDurationSec: null, waveformPeaksUrl: null };
-    const flush = async () => {
-      for (let tick = 0; tick < 12; tick += 1) await Promise.resolve();
-    };
-    async function open() {
-      const cloud = makeDocument();
-      const runtime = new ManualRuntime();
-      const server = { proxyReady: false, evidenceReady: false, preparing: true, proxyReads: 0 };
-      const session = createStudioEditingSession(
-        {
-          userId: "user", projectId: "project", clipId: "clip", cloudRevision: 3, document: cloud, segments: [],
-          preview: { sourceUrl: "https://cdn.example.com/source.mp4", sourcePurged: false, proxy: null, layoutEvidence: null },
-        },
-        makeDeterministicDependencies(cloud, {
-          runtime,
-          preview: {
-            fetchProxyStatus: async () => {
-              server.proxyReads += 1;
-              return server.proxyReady ? READY : NOT_READY;
-            },
-            fetchLayout: async () => ({ evidence: server.evidenceReady ? makeLayoutEvidence() : null, preparing: server.preparing }),
+  const READY = { previewUrl: "https://cdn.example.com/late.mp4", previewStartSec: 6, previewDurationSec: 38, waveformPeaksUrl: "/preview-peaks?v=late" };
+  const NOT_READY = { previewUrl: null, previewStartSec: 0, previewDurationSec: null, waveformPeaksUrl: null };
+  const flush = async () => {
+    for (let tick = 0; tick < 12; tick += 1) await Promise.resolve();
+  };
+  async function open(preview: { layoutEvidence?: ReturnType<typeof makeLayoutEvidence>; sourcePurged?: boolean } = {}) {
+    const cloud = makeDocument();
+    const runtime = new ManualRuntime();
+    const server = { proxyReady: false, evidenceReady: false, preparing: true, proxyReads: 0, layoutReads: 0 };
+    const session = createStudioEditingSession(
+      {
+        userId: "user", projectId: "project", clipId: "clip", cloudRevision: 3, document: cloud, segments: [],
+        preview: { sourceUrl: "https://cdn.example.com/source.mp4", sourcePurged: false, proxy: null, layoutEvidence: null, ...preview },
+      },
+      makeDeterministicDependencies(cloud, {
+        runtime,
+        preview: {
+          fetchProxyStatus: async () => {
+            server.proxyReads += 1;
+            return server.proxyReady ? READY : NOT_READY;
           },
-        }),
-      );
-      await waitForSnapshot(session, (snapshot) => snapshot.status === "ready");
-      const run = async (ms: number) => {
-        for (let elapsed = 0; elapsed < ms; elapsed += 1_000) {
-          runtime.advance(1_000);
-          await flush();
-        }
-      };
-      return { session, server, run };
-    }
+          fetchLayout: async () => {
+            server.layoutReads += 1;
+            return { evidence: server.evidenceReady ? makeLayoutEvidence() : null, preparing: server.preparing };
+          },
+        },
+      }),
+    );
+    await waitForSnapshot(session, (snapshot) => snapshot.status === "ready");
+    const run = async (ms: number) => {
+      for (let elapsed = 0; elapsed < ms; elapsed += 1_000) {
+        runtime.advance(1_000);
+        await flush();
+      }
+    };
+    return { session, server, run };
+  }
 
+  describe("a long clip's proxy that is ready after twelve minutes", () => {
     test("is adopted with the layout evidence, while the render that needed both still runs", async () => {
       const { session, server, run } = await open();
       await run(12 * 60_000);
@@ -967,6 +970,30 @@ describe("StudioEditingSession preview eligibility seam", () => {
       server.proxyReady = true;
       await run(10_000);
       expect(session.getSnapshot().preview.proxy?.url).toBe(READY.previewUrl);
+    });
+  });
+
+  describe("the poll that says when a preparation starts", () => {
+    test("goes on while a clip with evidence needs its proxy, and stops once the proxy is adopted", async () => {
+      const { session, server, run } = await open({ layoutEvidence: makeLayoutEvidence() });
+      server.preparing = false;
+      server.evidenceReady = true;
+      await run(60 * 60_000);
+      // Another session starts a preparation, and its proxy is ready twelve minutes later, before the render ends.
+      server.preparing = true;
+      await run(12 * 60_000);
+      server.proxyReady = true;
+      await run(31_000);
+      expect(session.getSnapshot().preview.proxy?.url).toBe(READY.previewUrl);
+      const reads = [server.proxyReads, server.layoutReads];
+      await run(10 * 60_000);
+      expect([server.proxyReads, server.layoutReads]).toEqual(reads);
+    });
+
+    test("never runs for a clip whose source is gone", async () => {
+      const { server, run } = await open({ sourcePurged: true });
+      await run(60 * 60_000);
+      expect([server.proxyReads, server.layoutReads]).toEqual([0, 0]);
     });
   });
 

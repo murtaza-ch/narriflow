@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { CAPTION_PRESETS, captionPresetSchema, editorDocumentSchema, studioEditsSchema, type EditorDocument } from "@narriflow/validators";
 import { planClipComposition, type CaptionOverride } from "./clip-composition-plan";
 
-// A 15-minute clip at four words a second, the densest speech measured, in the caption style with the largest plan.
+// A 15-minute clip at four words a second, the densest speech measured, in the caption style with the largest plan and
+// one word on screen at a time.
 const DURATION_SEC = 900;
 const WORDS_PER_SEC = 4;
 const FORMATS = [
@@ -15,7 +16,7 @@ const FORMATS = [
 function denseDocument(wordText: (index: number) => string): EditorDocument {
   const perLine = 12;
   return editorDocumentSchema.parse({
-    version: 1, clipStartSec: 0, clipEndSec: DURATION_SEC, captionPreset: captionPresetSchema.parse(CAPTION_PRESETS.find((style) => style.id === "broadway")!.preset),
+    version: 1, clipStartSec: 0, clipEndSec: DURATION_SEC, captionPreset: captionPresetSchema.parse({ ...CAPTION_PRESETS.find((style) => style.id === "broadway")!.preset, wordsPerCue: 1 }),
     transcriptSlice: Array.from({ length: (DURATION_SEC * WORDS_PER_SEC) / perLine }, (_, line) => {
       const words = Array.from({ length: perLine }, (_, at) => {
         const index = line * perLine + at;

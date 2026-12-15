@@ -794,6 +794,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
   private proxyPollDelayMs = PREVIEW_POLL_INITIAL_MS;
   private proxyPollGeneration = 0;
   private proxyPollRunning = false;
+  private proxyRead: Promise<StudioProxyStatus> | null = null;
   private proxyRefetchQueued = false;
   private layoutEvidencePollTimer: number | null = null;
   private layoutEvidencePollTarget: string | null = null;
@@ -2898,21 +2899,21 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     }
   }
 
+  /** Whether the saved clip has no preview that covers it, and one can still be made. */
+  private needsProxy(): boolean {
+    const document = this.unified.doc.present;
+    return (
+      Boolean(this.dependencies?.preview?.fetchProxyStatus) &&
+      !this.sourcePurged &&
+      !(this.retainedProxy && proxyCoversDocument(this.retainedProxy, document, this.audioOnly)) &&
+      this.fingerprintOf(document) === this.fingerprintOf(this.cloudDocument)
+    );
+  }
+
   private reconcileProxyPolling(): void {
     const dependencies = this.dependencies;
-    const document = this.unified.doc.present;
-    const target = this.fingerprintOf(document);
-    const cloudTarget = this.fingerprintOf(this.cloudDocument);
-    const proxyIsEligible = Boolean(
-      this.retainedProxy && proxyCoversDocument(this.retainedProxy, document, this.audioOnly),
-    );
-    const shouldPoll =
-      Boolean(dependencies?.preview?.fetchProxyStatus) &&
-      !this.sourcePurged &&
-      this.projection.status === "ready" &&
-      !proxyIsEligible &&
-      target === cloudTarget;
-    if (!shouldPoll) {
+    const target = this.fingerprintOf(this.unified.doc.present);
+    if (this.projection.status !== "ready" || !this.needsProxy()) {
       if (this.proxyPollTarget !== null) this.clearProxyPolling();
       return;
     }
@@ -2947,14 +2948,8 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
   /** One immediate read of proxy readiness when a render/export starts or settles, or the layout evidence arrives. */
   private requestProxyRead(): void {
     const dependencies = this.dependencies;
-    if (!dependencies?.preview?.fetchProxyStatus || this.sourcePurged) return;
-    const document = this.unified.doc.present;
-    const target = this.fingerprintOf(document);
-    const cloudTarget = this.fingerprintOf(this.cloudDocument);
-    const proxyIsEligible = Boolean(
-      this.retainedProxy && proxyCoversDocument(this.retainedProxy, document, this.audioOnly),
-    );
-    if (proxyIsEligible || target !== cloudTarget) return;
+    if (!dependencies || !this.needsProxy()) return;
+    const target = this.fingerprintOf(this.unified.doc.present);
     this.proxyPollDelayMs = PREVIEW_POLL_INITIAL_MS;
     this.proxyPollAttempts = 0;
     if (this.proxyPollRunning && this.proxyPollTarget === target) {
@@ -2983,10 +2978,15 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     this.proxyPollAttempts += 1;
     let status: StudioProxyStatus | null = null;
     try {
-      status = await dependencies.preview.fetchProxyStatus();
+      // The API client joins a read to one already running, so a read for an earlier window ends before this one starts.
+      while (this.proxyRead) await this.proxyRead.catch(() => null);
+      if (this.proxyPollGeneration !== pollGeneration || this.sessionGeneration !== expectedSessionGeneration) return;
+      this.proxyRead = dependencies.preview.fetchProxyStatus();
+      status = await this.proxyRead;
     } catch {
       // Readiness is eventually consistent; a later bounded poll may succeed.
     }
+    this.proxyRead = null;
     if (
       this.proxyPollGeneration !== pollGeneration ||
       this.sessionGeneration !== expectedSessionGeneration ||
@@ -3039,8 +3039,10 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
   private reconcileLayoutEvidencePolling(): void {
     const dependencies = this.dependencies;
     const document = this.unified.doc.present;
-    // Evidence is source-time and survives every edit, so one poll serves the whole session: it runs only while
-    // the clip has none, and never stops before it does (a render may be queued behind others, or start later).
+    // Evidence is source-time and survives every edit, so one poll serves the whole session: it runs while the clip
+    // has none (a render may be queued behind others, or start later). It also says when a preparation starts, so it
+    // goes on at the slow rate while the clip still needs its proxy. A purged source can bring neither, and an
+    // audio-only one has no evidence to wait for.
     const target = LAYOUT_EVIDENCE_POLL_TARGET;
     const layoutEvidenceIsSettled = Boolean(
       this.retainedLayoutEvidence &&
@@ -3049,10 +3051,11 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
           document,
         ),
     );
+    const needsEvidence = !layoutEvidenceIsSettled && !this.sourcePurged && !this.audioOnly;
     const shouldPoll =
       Boolean(dependencies?.preview?.fetchLayout) &&
       this.projection.status === "ready" &&
-      !layoutEvidenceIsSettled;
+      (needsEvidence || this.needsProxy());
     if (!shouldPoll) {
       if (this.layoutEvidencePollTarget !== null) {
         this.clearLayoutEvidencePolling();
@@ -3069,7 +3072,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     if (this.layoutEvidencePollTimer !== null || this.layoutEvidenceFetching) {
       return;
     }
-    const slow = nowMs >= this.layoutEvidencePollSlowAt;
+    const slow = !needsEvidence || nowMs >= this.layoutEvidencePollSlowAt;
     const delayMs = slow
       ? LAYOUT_EVIDENCE_POLL_SLOW_MS
       : this.layoutEvidencePollDelayMs;
