@@ -211,6 +211,19 @@ test("adding waits on its own row, then takes the moment off the list and says i
 	expect(reads).toBeGreaterThan(1);
 });
 
+test("two presses before the page can answer the first ask once", async () => {
+	serve();
+	await mount();
+	const [button] = addButtons();
+	await act(async () => {
+		button?.click();
+		button?.click();
+	});
+	await settle();
+	expect(adds).toEqual([FIRST]);
+	expect(toasts).toHaveLength(1);
+});
+
 test("a keyboard user stays in the section after adding", async () => {
 	serve();
 	await mount();

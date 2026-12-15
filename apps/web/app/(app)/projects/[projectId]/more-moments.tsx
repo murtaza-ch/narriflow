@@ -154,6 +154,8 @@ function MomentRow({
 	trigger: RefObject<HTMLElement | null>;
 }) {
 	const row = useRef<HTMLLIElement>(null);
+	// Set at once, where `isPending` waits for a render: two presses in between must not ask twice.
+	const asking = useRef(false);
 	const title = moment.title || moment.firstLine;
 	useFocusHandoff(row, trigger);
 
@@ -181,6 +183,7 @@ function MomentRow({
 			void invalidateAfterClipChange(bound.queryClient, bound.scope, projectId);
 		},
 		onError: (failure) => {
+			asking.current = false;
 			if (!api) return;
 			if (isApiError(failure) && failure.code === "spare_moment_unavailable") {
 				takeOffList(api);
@@ -219,7 +222,9 @@ function MomentRow({
 						// Not `loading`, which disables the button and so drops the keyboard focus.
 						aria-disabled={add.isPending || undefined}
 						onClick={() => {
-							if (!add.isPending) add.mutate();
+							if (asking.current) return;
+							asking.current = true;
+							add.mutate();
 						}}
 					>
 						{add.isPending ? <Spinner size="xs" aria-hidden /> : add.isError ? null : <Plus size={14} aria-hidden />}

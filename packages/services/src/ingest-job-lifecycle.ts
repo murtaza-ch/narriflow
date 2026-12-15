@@ -913,9 +913,11 @@ export class IngestJobLifecycle {
         const existing = await this.acknowledgeGenerationForPack(tx, job, pack.id, epoch);
         if (existing) return existing;
         const probe = sourceProbeSchema.safeParse(project.sourceProbe).data;
-        const measuredDuration = audio?.durationSeconds ?? probe?.durationSec ?? null;
+        const measuredDuration = probe?.durationSec ?? audio?.durationSeconds ?? null;
         const fault = pack.mode === "caption_only" && pack.captionedVideo !== null && measuredDuration !== null
           ? wholeSourceWindowFault(wholeSourceWindow(pack, { durationSec: measuredDuration, probeDurationSec: measuredDuration })) : null;
+        // An accepted video's length can differ a little from its audio's, and the video's decides. Its acceptance hands off again.
+        if (fault && project.ingestStatus !== "ready") return { kind: "not_ready", dispatchIds: [] };
         if (fault) {
           await this.failHandoff(tx, job, fault, USER_ERROR_MESSAGES[fault]!);
           return { kind: "refused", dispatchIds: [] };
@@ -928,7 +930,8 @@ export class IngestJobLifecycle {
           return { kind: "refused", dispatchIds: [] };
         }
         const language = sourceLanguageCodeSchema.safeParse(project.languageCode);
-        const admitted = await this.deps.workflow.admitWithHandoff({ projectId: project.id, idempotencyKey: autoTriggerIdempotencyKey(project.id, pack.id), stage: "stt", contentPackId: pack.id }, async (tx, run) => {
+        const retried = await tx.workflowRun.findFirst({ where: { projectId: project.id, stage: "stt", contentPackId: pack.id, ingestHandoffs: { some: { id: { not: job.id } } } }, select: { id: true } });
+        const admitted = await this.deps.workflow.admitWithHandoff({ projectId: project.id, idempotencyKey: autoTriggerIdempotencyKey(project.id, pack.id, retried ? job.id : null), stage: "stt", contentPackId: pack.id }, async (tx, run) => {
           await freezePackFinishing(tx, project, pack, run.id);
           await this.acknowledgeHandoff(tx, job, run.id);
           if (run.created) await tx.transcript.upsert({ where: { projectId: project.id },
@@ -1094,9 +1097,11 @@ export class IngestJobLifecycle {
     contentPackId: string,
   ): Promise<boolean | null> {
     // The earliest run for this committed pack is the generation the intake
-    // started; a later regeneration must not become this intake's lineage.
+    // started; a later regeneration must not become this intake's lineage. Nor
+    // must an earlier intake's: only a failed intake is retried, and its
+    // failure cancelled the generation it had handed off to.
     const existing = await tx.workflowRun.findFirst({
-      where: { projectId: job.projectId, stage: "stt", contentPackId },
+      where: { projectId: job.projectId, stage: "stt", contentPackId, ingestHandoffs: { none: { id: { not: job.id } } } },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       select: { id: true },
     });

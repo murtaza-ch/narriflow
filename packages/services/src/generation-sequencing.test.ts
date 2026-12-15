@@ -23,6 +23,10 @@ describe("autoTriggerIdempotencyKey", () => {
       autoTriggerIdempotencyKey("proj-1", "pack-2"),
     );
   });
+
+  test("differs per retried intake, whose first generation was cancelled", () => {
+    expect(autoTriggerIdempotencyKey("proj-1", "pack-1", "job-2")).toBe("auto:proj-1:pack-1:job-2");
+  });
 });
 
 describe("selectActionablePack (draft semantics)", () => {

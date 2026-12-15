@@ -13,12 +13,15 @@
  * throwing.
  */
 
-/** Deterministic idempotency key for the automatic post-setup run claim. */
+/** Deterministic idempotency key for the automatic post-setup run claim. A
+ * retried intake names its own job: the generation its failed predecessor
+ * started was cancelled with it. */
 export function autoTriggerIdempotencyKey(
   projectId: string,
   contentPackId: string,
+  retryJobId: string | null = null,
 ): string {
-  return `auto:${projectId}:${contentPackId}`;
+  return `auto:${projectId}:${contentPackId}${retryJobId ? `:${retryJobId}` : ""}`;
 }
 
 export interface ActionablePackCandidate {
