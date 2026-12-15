@@ -48,8 +48,9 @@ function capsule(responseSchemaHash: string): ClipSelectionInput {
     provider: { model: "gpt-6-luna", reasoningEffort: "medium", maxOutputTokens: 32000 }, systemPrompt: autoContract.systemPrompt, responseSchemaHash, editorPass };
 }
 
-async function proposerFixture(responseSchemaHash?: string) {
-  const encoded = await encodeClipSelectionInput(capsule(responseSchemaHash ?? await schemaHash(CLIP_DETECTION_JSON_SCHEMA)));
+async function proposerFixture(responseSchemaHash?: string, utterances?: ClipSelectionInput["planning"]["utterances"]) {
+  const frozen = capsule(responseSchemaHash ?? await schemaHash(CLIP_DETECTION_JSON_SCHEMA));
+  const encoded = await encodeClipSelectionInput(utterances ? { ...frozen, planning: { ...frozen.planning, utterances } } : frozen);
   const input = { storageKey: "input", etag: '"e"', sha256: encoded.sha256, byteLength: encoded.byteLength };
   const window = { selectionHash: encoded.sha256, windowIndex: 0, startSec: 0, endSec: 700 };
   const reference = { subject: { id: "00000000-0000-4000-8000-000000000004" }, inputHash: await clipSelectionWindowInputHash(window) } as unknown as ExecutionDispatchReference;
@@ -471,18 +472,19 @@ const advanced = { kind: "phase_advanced", dispatchIds: [] };
 const proposing = { kind: "proposing", dueWindows: [] };
 const editing = { kind: "editing", dueWindows: [] };
 
-function parentRun(script: { storage?: ClipSelectionControlPorts["storage"]; prepare?: unknown[]; reads?: unknown[]; ensures?: unknown[]; finals?: unknown[]; deliver?: (ids: readonly string[]) => Promise<void> }) {
-  const log = { delivered: [] as string[][], finals: [] as Array<PreparedClipSelectionFinalization | null>, ensures: [] as Array<Record<string, unknown>> };
-  const prepare = [...script.prepare ?? []], reads = [...script.reads ?? []], ensures = [...script.ensures ?? []], finals = [...script.finals ?? []];
+function parentRun(script: { storage?: ClipSelectionControlPorts["storage"]; prepare?: unknown[]; refusals?: unknown[]; reads?: unknown[]; ensures?: unknown[]; finals?: unknown[]; deliver?: (ids: readonly string[]) => Promise<void> }) {
+  const log = { delivered: [] as string[][], refused: [] as string[], finals: [] as Array<PreparedClipSelectionFinalization | null>, ensures: [] as Array<Record<string, unknown>> };
+  const prepare = [...script.prepare ?? []], reads = [...script.reads ?? []], ensures = [...script.ensures ?? []], finals = [...script.finals ?? []], refusals = [...script.refusals ?? []];
   const next = (queue: unknown[], name: string) => { if (!queue.length) throw new Error(`Unexpected ${name}`); return queue.shift(); };
   const ports = {
     preparation: {
-      prepare: async () => prepare.shift() ?? prepared,
+      prepare: async () => { const step = prepare.shift() ?? prepared; if (step instanceof Error) throw step; return step; },
       readFinalization: async () => next(reads, "readFinalization"),
       ensureEditorWindows: async (_reference: unknown, request: Record<string, unknown>) => { log.ensures.push(request); return next(ensures, "ensureEditorWindows"); },
     },
     lifecycle: { expire: async () => ({ kind: "superseded", dispatchIds: [] }) },
-    finalization: { finalizeClipSelection: async (_reference: unknown, evidence: PreparedClipSelectionFinalization | null) => { log.finals.push(evidence); return next(finals, "finalizeClipSelection"); } },
+    finalization: { finalizeClipSelection: async (_reference: unknown, evidence: PreparedClipSelectionFinalization | null) => { log.finals.push(evidence); return next(finals, "finalizeClipSelection"); },
+      refuseClipSelection: async (_reference: unknown, code: string) => { log.refused.push(code); return next(refusals, "refuseClipSelection"); } },
     storage: script.storage,
     deliver: script.deliver ?? (async (ids: readonly string[]) => { log.delivered.push([...ids]); }),
     releaseDatabase: async () => {},
@@ -578,6 +580,25 @@ describe("the parent loop", () => {
     const replay = parentRun({ prepare: [{ kind: "completed", dispatchIds: [] }], finals: [{ kind: "completed", dispatchIds: ["render"] }] });
     expect(await replay.run()).toEqual({ kind: "complete", outcome: "completed" });
     expect(replay.log.delivered).toEqual([["render"]]);
+  });
+
+  test("a source or setting that can never be searched ends the run with its reason", async () => {
+    for (const code of ["clip_length_exceeds_source", "source_has_no_speech"]) {
+      const { log, run } = parentRun({ prepare: [new WorkflowFailure(code, "permanent", "no")], refusals: [{ kind: "failed", dispatchIds: [] }] });
+      expect(await run()).toEqual({ kind: "complete", outcome: "failed" });
+      expect(log).toEqual({ delivered: [], refused: [code], finals: [], ensures: [] });
+    }
+  });
+
+  test("a refusal that finds rows takes another pass, and a failure worth retrying is not a refusal", async () => {
+    const raced = parentRun({ prepare: [new WorkflowFailure("source_has_no_speech", "permanent", "no")], refusals: [advanced], reads: [proposing], finals: [waiting] });
+    expect(await raced.run()).toEqual({ kind: "wait", dueAt: at(60_000) });
+    expect(raced.log.finals).toEqual([null]);
+    for (const error of [new WorkflowFailure("selection_input_changed", "retryable", "again"), new Error("connection reset")]) {
+      const { log, run } = parentRun({ prepare: [error] });
+      await expect(run()).rejects.toBe(error);
+      expect(log.refused).toEqual([]);
+    }
   });
 
   test("a fifth pass is left to the step retry", async () => {
@@ -1036,8 +1057,8 @@ describe("plan windows the run could not vouch for", () => {
 });
 
 describe("the proposer's answer", () => {
-  async function settle(content: string) {
-    const { encoded, input, reference, metadata } = await proposerFixture();
+  async function settle(content: string, utterances?: ClipSelectionInput["planning"]["utterances"]) {
+    const { encoded, input, reference, metadata } = await proposerFixture(undefined, utterances);
     const settled: unknown[] = [];
     const ports = {
       preparation: { readWindow: async () => metadata },
@@ -1061,6 +1082,16 @@ describe("the proposer's answer", () => {
     expect(await settle(JSON.stringify({ clips: [raw(0, 49), { title: "Broken" }] }))).toEqual(["completed"]);
     for (const content of ["{}", "nonsense", JSON.stringify({ clips: [{ title: "Broken" }] }), JSON.stringify({ clips: [raw(49, 0)] })])
       expect(await settle(content)).toEqual([{ code: "selection_proposer_result_invalid", dueAt: at(30_000) }]);
+  });
+
+  test("an answer whose every moment fits no sentence run is tried again, since the editor would get nothing", async () => {
+    const spoken = (index: number, startSec: number, endSec: number) => ({ index, speaker: 0, speakerLabel: "Speaker 1", startSec, endSec, text: "We grew fast.", confidence: null, words: [] });
+    const gap = [spoken(0, 1, 20), spoken(1, 100, 119)];
+    // In the silence the nearest start is the second sentence's and the nearest end is the first's.
+    const silent = raw(62, 69);
+    expect(await settle(JSON.stringify({ clips: [silent] }), gap)).toEqual([{ code: "selection_proposer_result_invalid", dueAt: at(30_000) }]);
+    expect(await settle(JSON.stringify({ clips: [silent, raw(1, 20)] }), gap)).toEqual(["completed"]);
+    expect(await settle(JSON.stringify({ clips: [silent] }), gap.slice(0, 1))).toEqual(["completed"]);
   });
 });
 

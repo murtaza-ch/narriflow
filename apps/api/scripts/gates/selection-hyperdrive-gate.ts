@@ -68,7 +68,8 @@ export async function runSelectionFinalizationFixture(database: PrismaClient) {
       }
       const workflow = new WorkflowRunLifecycle({ prisma: database }), authorityTransactionMs: number[] = [];
       const control = createClipSelectionControl({ preparation, lifecycle: createClipSelectionLifecycle({ database: () => database, maxInFlightRequests: 4, maxEstimatedTokens: 200000 }), storage,
-        finalization: { async finalizeClipSelection(...args) { const started = performance.now(); try { return await workflow.finalizeClipSelection(...args); } finally { authorityTransactionMs.push(Math.round(performance.now() - started)); } } },
+        finalization: { async finalizeClipSelection(...args) { const started = performance.now(); try { return await workflow.finalizeClipSelection(...args); } finally { authorityTransactionMs.push(Math.round(performance.now() - started)); } },
+          refuseClipSelection: (...args) => workflow.refuseClipSelection(...args) },
         async deliver(ids) { if (ids.length && await database.executionDispatch.count({ where: { id: { in: [...new Set(ids)] } } }) !== new Set(ids).size) throw new Error("selection_gate_wake_missing"); },
         async releaseDatabase() {},
         provider: { async generate(request) {

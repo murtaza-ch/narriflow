@@ -229,7 +229,7 @@ describe("five passes over six plan windows", () => {
 
 describe("runs of fewer passes, and of chosen lengths", () => {
   test("restores two and three passes over the rows their own plan names", async () => {
-    for (const [minutes, pack, passes] of [[90, { maxClips: 3 }, 2], [90, { maxClips: 10 }, 3], [9, {}, 3], [90, { maxClips: 1, clipLengthRanges: ["under_30s", "60_to_89s"] }, 2]] as const) {
+    for (const [minutes, pack, passes] of [[90, { maxClips: 3 }, 2], [90, { maxClips: 10 }, 3], [9, {}, 3], [180, { maxClips: 3 }, 2], [180, { maxClips: 10 }, 3], [90, { maxClips: 1, clipLengthRanges: ["under_30s", "60_to_89s"] }, 2]] as const) {
       const value = await world({ minutes, pack: pack as Partial<ContentPack>, editors: [{ over: 0, status: "completed" }] });
       const count = passes * value.plan.windows.length;
       expect(value.state.old).toHaveLength(count + 1);
@@ -237,6 +237,12 @@ describe("runs of fewer passes, and of chosen lengths", () => {
       expect(rows.map(row => [row.windowIndex, row.windowCount])).toEqual(Array.from({ length: count + 1 }, (_, slot) => [slot, count]));
       expect(clipSelectionPhase(clipSelectionMembership(rows as ClipSelectionWindow[]))).toBe("edited");
     }
+  });
+
+  test("refuses a run whose clip limit or lengths are not the capsule's", async () => {
+    const value = await world({ pack: { maxClips: 10 } });
+    for (const change of [{ maxClips: 9 }, { maxClips: null }, { clipLengthRanges: ["under_30s"] }] satisfies Array<Partial<ContentPack>>)
+      await expect(run(value, { ...value.state, pack: { ...value.state.pack, ...change } })).rejects.toThrow(RESTORE_REFUSED);
   });
 
   test("refuses a chosen-length capsule frozen under Auto's prompts", async () => {

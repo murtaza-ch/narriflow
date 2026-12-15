@@ -2394,6 +2394,23 @@ export class WorkflowRunLifecycle {
     return (await this.dispatchRunWithinTransaction(tx, child.id)).reference.dispatchId;
   }
 
+  /** Ends a run whose source or settings can never be searched, such as a video shorter than every chosen length. It is
+   * decided before any window row exists; once rows exist they decide the run. */
+  async refuseClipSelection(reference: ExecutionDispatchReference, errorCode: string): Promise<ClipSelectionFinalizationResult> {
+    return this.transaction(async tx => {
+      const state = await lockClipSelectionParent(tx, reference);
+      if (!state) return { kind: "superseded", dispatchIds: [] };
+      const { run, project } = state;
+      if (["completed", "failed", "cancelled"].includes(run.status)) return { kind: run.status as "completed" | "failed" | "cancelled", dispatchIds: [] };
+      if (await tx.clipSelectionWindow.count({ where: { workflowRunId: run.id, workflowGeneration: run.generation, deploymentEpoch: run.deploymentEpoch } })) return { kind: "phase_advanced", dispatchIds: [] };
+      queueProjectProgressCatchup(tx, project.id);
+      await tx.workflowRun.update({ where: { id: run.id }, data: { status: "failed", progress: 100, errorCode, selectionSummary: Prisma.DbNull, nextAttemptAt: null, nextPollAt: null } });
+      await this.appendEvent(tx, { projectId: project.id, workflowRunId: run.id, attemptId: run.id, stage: "moment_detection", status: "failed", progress: 100, errorCode, transition: "terminal:failed" });
+      await this.emitFinishedOperations(tx, { workflowRunId: run.id, projectId: project.id, stage: "moment_detection" });
+      return { kind: "failed", dispatchIds: [] };
+    });
+  }
+
   /** Verified private results become Clips, render obligations and one terminal event together. */
   async finalizeClipSelection(reference: ExecutionDispatchReference, prepared: PreparedClipSelectionFinalization | null): Promise<ClipSelectionFinalizationResult> {
     const writable = prepared ? selectionWritableClips(prepared.outcome) : null;
@@ -2417,7 +2434,11 @@ export class WorkflowRunLifecycle {
       const windows = await tx.clipSelectionWindow.findMany({ where: { workflowRunId: run.id, workflowGeneration: run.generation, deploymentEpoch: run.deploymentEpoch }, orderBy: { windowIndex: "asc" } });
       // Every exit that commits or replays catches progress up; a `phase_advanced` answer changes nothing and queues nothing.
       const catchUp = () => queueProjectProgressCatchup(tx, project.id);
-      if (!windows.length) { catchUp(); return { kind: "not_prepared", dispatchIds: [] }; }
+      if (!windows.length) {
+        catchUp();
+        // A refused run ended before any row existed.
+        return { kind: ["completed", "failed", "cancelled"].includes(run.status) ? run.status as "completed" | "failed" | "cancelled" : "not_prepared", dispatchIds: [] };
+      }
       const membership = clipSelectionMembership(windows);
       if (!clipSelectionLineageCurrent(windows, transcript)) { catchUp(); return { kind: "superseded", dispatchIds: [] }; }
       const { proposers } = membership;

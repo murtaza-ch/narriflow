@@ -103,6 +103,13 @@ function nearestSentence(sentences: TranscriptUtterance[], timeSec: number, fiel
   return sentences.reduce((best, sentence) => (Math.abs(sentence[field] - timeSec) < Math.abs(best[field] - timeSec) ? sentence : best));
 }
 
+/** The sentences a proposed moment snaps to, or null when no sentence run fits it. */
+export function momentSentences(sentences: TranscriptUtterance[], clip: Pick<RawDetectedClip, "startSec" | "endSec">): { startSentence: number; endSentence: number } | null {
+  const startSentence = nearestSentence(sentences, clip.startSec, "startSec").index;
+  const endSentence = nearestSentence(sentences, clip.endSec, "endSec").index;
+  return startSentence > endSentence ? null : { startSentence, endSentence };
+}
+
 function transcriptLine(sentence: TranscriptUtterance) {
   return `#${sentence.index} ${sentence.startSec}-${sentence.endSec} ${sentence.speakerLabel.replace(/^Speaker\s+/i, "S")}: ${sentence.text}`;
 }
@@ -123,10 +130,9 @@ export function buildClipEditorRequest(input: {
   const candidates: ClipEditorCandidate[] = [];
   const dropped: ClipEditorRequest["dropped"] = [];
   for (const { windowIndex, clip } of sorted) {
-    const startSentence = nearestSentence(sentences, clip.startSec, "startSec").index;
-    const endSentence = nearestSentence(sentences, clip.endSec, "endSec").index;
-    if (startSentence > endSentence) dropped.push({ rawStartSec: clip.startSec, rawEndSec: clip.endSec, reason: "invalid_span" });
-    else candidates.push({ id: candidates.length + 1, windowIndex, seed: clip, startSentence, endSentence });
+    const span = momentSentences(sentences, clip);
+    if (!span) dropped.push({ rawStartSec: clip.startSec, rawEndSec: clip.endSec, reason: "invalid_span" });
+    else candidates.push({ id: candidates.length + 1, windowIndex, seed: clip, ...span });
   }
 
   const context = new Set<number>();

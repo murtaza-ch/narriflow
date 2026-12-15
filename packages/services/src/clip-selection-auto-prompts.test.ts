@@ -5,6 +5,7 @@ import { buildClipEditorRequest, type ClipEditorRawClip } from "./clip-editor-pa
 import fixture from "./clip-selection-auto-prompts.fixture.json";
 import { clipSelectionContract } from "./clip-selection-input";
 import { buildClipSelectionPlan, clipSelectionWindowPrompt, type ClipSelectionPlanInput } from "./clip-selection-plan";
+import { plannedProposerRows } from "./clip-selection-preparation";
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
@@ -16,7 +17,7 @@ async function promptsFor(clipLengthRanges: ClipLengthRange[]) {
   const plan = buildClipSelectionPlan(input);
   if (plan.kind !== "selection") throw new Error("Expected a selection plan");
   const contract = await clipSelectionContract(clipLengthRanges);
-  return { passes: plan.passes, proposerSystem: contract.systemPrompt, proposerUser: plan.windows.map((window) => clipSelectionWindowPrompt(input, plan, window)),
+  return { rows: plannedProposerRows(input, plan), proposerSystem: contract.systemPrompt, proposerUser: plan.windows.map((window) => clipSelectionWindowPrompt(input, plan, window)),
     editorSystem: contract.editorPass.systemPrompt, editorUser: buildClipEditorRequest({ plan, rawClips: fixture.rawClips as ClipEditorRawClip[], projectTitle, sourceLanguageCode }).userPrompt };
 }
 
@@ -27,7 +28,8 @@ test("Auto with no limit sends the prompts the judged Auto sent, byte for byte, 
   expect(auto.proposerUser).toEqual(fixture.expected.proposerUser);
   expect(sha256(auto.editorSystem)).toBe(fixture.expected.editorSystemSha256);
   expect(auto.editorUser).toBe(fixture.expected.editorUser);
-  expect(auto.passes).toBe(5);
+  // What is sent is the planned rows: the same window prompts, five times.
+  expect(auto.rows.map((row) => [row.windowIndex, row.userPrompt])).toEqual(Array.from({ length: 5 }, () => fixture.expected.proposerUser).flat().map((prompt, slot) => [slot, prompt]));
 });
 
 test("chosen lengths change the length rules of the four prompts and nothing else: two ranges with a gap between them", async () => {

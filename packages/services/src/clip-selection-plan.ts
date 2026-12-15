@@ -70,7 +70,9 @@ export function buildClipSelectionPlan(input: ClipSelectionPlanInput): ParallelC
     const startSec = edge(windowIndex), endSec = Math.min(end, edge(windowIndex + 1) + CLIP_SELECTION_OVERLAP_SECONDS);
     return { windowIndex, startSec, endSec, utterances: utterances.filter(utterance => (windowIndex === 0 ? utterance.endSec > startSec : utterance.startSec >= startSec) && utterance.startSec < endSec) };
   });
-  return { kind: "selection", utterances, sourceUtterances: all, sourceDurationSec, totalDurationSec, lengthPolicy: clipLengthPolicy(pack.clipLengthRanges), windows, passes: selectionPassCount(pack, totalDurationSec) };
+  // A chosen end can lie past the source, and only real footage decides the passes. The prompts keep the range as chosen.
+  const footageEndSec = knownDurationSec === null ? end : wholeSourceWindow(pack, { durationSec: knownDurationSec, probeDurationSec: input.sourceProbeDurationSec }).endSec;
+  return { kind: "selection", utterances, sourceUtterances: all, sourceDurationSec, totalDurationSec, lengthPolicy: clipLengthPolicy(pack.clipLengthRanges), windows, passes: selectionPassCount(pack, Math.min(end, footageEndSec) - start) };
 }
 
 /** One window's proposer prompt. Null means a deterministic empty result, requiring no provider permit.

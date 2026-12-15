@@ -1,6 +1,6 @@
 import { clipDurationBounds, CLIP_EDITOR_MAX_CANDIDATES, type ClipSelectionInput, type ClipSelectionParent } from "@narriflow/validators";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
-import { buildClipEditorRequest, buildSelectionAudit, ClipEditorRequestTooLarge, deliverMergedClips, editedClipToDetectedClip, mergeEditedClips, validateClipEditorResponse, CLIP_EDITOR_REQUEST_VERSION,
+import { buildClipEditorRequest, buildSelectionAudit, ClipEditorRequestTooLarge, deliverMergedClips, editedClipToDetectedClip, mergeEditedClips, momentSentences, validateClipEditorResponse, CLIP_EDITOR_REQUEST_VERSION,
   type ClipEditorMergeRejectReason, type ClipEditorRawClip, type ClipEditorRequest } from "./clip-editor-pass";
 import { CLIP_EDITOR_JSON_SCHEMA } from "./clip-editor-prompt";
 import { clipSelectionContractMatches, clipSelectionEditorInputHash, clipSelectionWindowInputHash, decodeClipSelectionEditorResult, decodeClipSelectionInput,
@@ -14,7 +14,7 @@ import { CLIP_SELECTION_ROLE_BUDGET, passOf, planWindowOf, providerBudget, type 
 import { WorkflowFailure } from "./workflow-attempt-contract";
 import { buildDetectedClipRows } from "./clip-detection-persistence";
 import type { WorkflowRunLifecycle } from "./workflow-run-lifecycle";
-import type { ClipSelectionFinalizationProof, ClipSelectionProposerReceipt, PreparedClipSelectionFinalization } from "./clip-selection-finalization";
+import type { ClipSelectionFinalizationProof, ClipSelectionFinalizationResult, ClipSelectionProposerReceipt, PreparedClipSelectionFinalization } from "./clip-selection-finalization";
 
 export type ClipSelectionControlResult = { kind: "complete"; outcome: "completed" | "failed" | "cancelled" | "superseded" | "retried" } | { kind: "wait"; dueAt: Date };
 export interface ClipSelectionControlPorts {
@@ -27,7 +27,7 @@ export interface ClipSelectionControlPorts {
   provider: { generate(input: ClipSelectionProviderRequest & { configuration: ClipSelectionInput["editorPass"]["provider"] }): Promise<ClipSelectionProviderResult> };
   observeProvider?(input: { windowId: string; role: ClipSelectionRole; providerRequestId: string | null; rateLimitHeaders: Readonly<Record<string, string>> }): void;
   now?: () => Date;
-  finalization?: Pick<WorkflowRunLifecycle, "finalizeClipSelection">;
+  finalization?: Pick<WorkflowRunLifecycle, "finalizeClipSelection" | "refuseClipSelection">;
 }
 
 /** Phases only move forward, so a parent needs few passes; the next Workflow retry takes more. */
@@ -115,11 +115,13 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
     const userPrompt = plan.kind === "selection" && window ? clipSelectionWindowPrompt(capsule.planning, plan, window) : null;
     if (!window || !userPrompt || window.startSec !== metadata.startSec || window.endSec !== metadata.endSec || await clipSelectionWindowInputHash({ selectionHash: metadata.selectionHash,
       windowIndex: metadata.windowIndex, startSec: metadata.startSec, endSec: metadata.endSec }) !== reference.inputHash) throw new Error("Selection window mismatch");
+    // Edges only: the closure is held across the provider call, and the transcript's words are not.
+    const sentences = plan.kind === "selection" ? plan.utterances.map(sentence => ({ ...sentence, text: "", words: [] })) : [];
     const binding = { parentId: metadata.parent.id, parentGeneration: metadata.parent.generation, selectionHash: metadata.selectionHash, windowIndex: metadata.windowIndex };
     return {
       request: { configuration: capsule.provider, systemPrompt: capsule.systemPrompt, userPrompt, schemaName: "clip_detection", schema: CLIP_DETECTION_JSON_SCHEMA,
         maxOutputTokens: capsule.provider.maxOutputTokens },
-      encode: result => encodeClipSelectionResult(binding, result.content, result),
+      encode: result => encodeClipSelectionResult(binding, result.content, result, clip => momentSentences(sentences, clip) !== null),
     };
   }
 
@@ -269,14 +271,22 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
       if (!finalization) throw new Error("Selection finalization port is required");
       /** Null asks for another pass: the rows moved past what this pass read. */
       async function finalize(evidence: PreparedClipSelectionFinalization | null): Promise<ClipSelectionControlResult | null> {
-        const result = await finalization!.finalizeClipSelection(reference, evidence);
+        return settle(await finalization!.finalizeClipSelection(reference, evidence));
+      }
+      async function settle(result: ClipSelectionFinalizationResult): Promise<ClipSelectionControlResult | null> {
         if (result.kind === "phase_advanced") return null;
         if (result.dispatchIds.length) await ports.deliver(result.dispatchIds);
         if (result.kind === "not_prepared") throw new WorkflowFailure("selection_not_prepared", "retryable", "Selection has no frozen membership");
         return result.kind === "wait" ? { kind: "wait", dueAt: result.dueAt } : { kind: "complete", outcome: result.kind };
       }
       async function pass(): Promise<ClipSelectionControlResult | null> {
-        const prepared = await ports.preparation.prepare(reference);
+        let prepared: Awaited<ReturnType<Preparation["prepare"]>>;
+        try { prepared = await ports.preparation.prepare(reference); }
+        catch (error) {
+          // No retry changes what the source or its settings are, so the run ends with that reason.
+          if (error instanceof WorkflowFailure && error.disposition === "permanent") return settle(await finalization!.refuseClipSelection(reference, error.code));
+          throw error;
+        }
         if (prepared.dispatchIds.length) await ports.deliver(prepared.dispatchIds);
         if (prepared.kind !== "prepared") return prepared.kind === "superseded" ? { kind: "complete", outcome: "superseded" } : finalize(null);
         const state = await ports.preparation.readFinalization(reference);

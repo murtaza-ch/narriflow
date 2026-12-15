@@ -22,7 +22,7 @@ Migration `20261215020000_workflow_run_selection_summary` goes out in the same f
 
 ## Query: must return zero rows
 
-Read only. Run it against the confirmed shared database after the fence is in place, and again just before migrating. The migration repeats the same checks under the execution lock and fails without changing anything if a row appeared in between.
+Read only. Run it against the confirmed shared database 5 minutes after the fence is in place, and again just before migrating. The migration repeats the same checks under the execution lock and fails without changing anything if a row appeared in between.
 
 ```sql
 SELECT CASE WHEN "errorCode" = 'execution_restore_selection_pending' THEN 'restore_pending_selection' ELSE 'selection_run' END AS "blocker",
@@ -60,7 +60,7 @@ To clear a row, reopen the old Worker and let the work finish:
 
 1. Stop new work, local APIs and scripts that use the shared database. Let running work finish. Wait 10 minutes after the last MCP upload tool call.
 2. Fence the deployed revision and check `GET ${API_ORIGIN}/api/health`, as in steps 2 to 4 of the [transcript selection hash rollout](transcript-selection-hash-rollout.md).
-3. Run the query. Any row stops the rollout: redeploy the old revision `open`, clear it, and start again.
+3. Wait 5 minutes after the fence is confirmed. The old Worker may still be finishing a Recipe save or an upload it accepted before the fence, and one that commits after the query is missed. Then run the query. Any row stops the rollout: redeploy the old revision `open`, clear it, and start again.
 4. Apply both migrations: `bun run --cwd packages/db prisma:migrate:deploy`.
 5. Deploy the new revision fenced. Deploy web from the same revision, then open the API. The API refuses the old fields from an open tab or an old MCP upload card, and saves nothing: reload the tab, or ask the assistant for a new upload card.
 6. Update the published Zapier and Make apps and any running copy of the n8n template. They send the old fields until then, and the API refuses them.

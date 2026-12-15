@@ -1,6 +1,6 @@
 import { CLIP_EDITOR_REQUEST_VERSION, clipEditorSystemPrompt } from "./clip-editor-pass";
 import { CLIP_EDITOR_JSON_SCHEMA, CLIP_EDITOR_USER_TEMPLATE } from "./clip-editor-prompt";
-import { CLIP_DETECTION_JSON_SCHEMA, normalizeLlmClip, proposerSystemPrompt } from "./clip-selection-policy";
+import { CLIP_DETECTION_JSON_SCHEMA, normalizeLlmClip, proposerSystemPrompt, type RawDetectedClip } from "./clip-selection-policy";
 import { WorkflowFailure } from "./workflow-attempt-contract";
 import { clipLengthPolicy, clipSelectionEditorResultSchema, clipSelectionInputSchema, clipSelectionResultSchema, clipDetectionLlmResponseSchema, type ClipLengthRange, type ClipSelectionEditorResult, type ClipSelectionInput, type ClipSelectionParent, type ClipSelectionResultBinding } from "@narriflow/validators";
 
@@ -53,8 +53,10 @@ export async function clipSelectionWindowInputHash(input: { selectionHash: strin
 }
 
 /** Preserve the detector's individual-clip salvage and lenient raw cue contract. Only an explicitly empty list says the
- * window holds nothing: an answer without a list, or whose items are all unusable, is a failed attempt. */
-export async function encodeClipSelectionResult(binding: ClipSelectionResultBinding, content: string, metadata: { tokensUsed: number; providerRequestId: string | null }) {
+ * window holds nothing: an answer without a list, or whose items are all unusable, is a failed attempt. `usable` adds what
+ * only the transcript can tell about a moment. */
+export async function encodeClipSelectionResult(binding: ClipSelectionResultBinding, content: string, metadata: { tokensUsed: number; providerRequestId: string | null },
+  usable: (clip: RawDetectedClip) => boolean = () => true) {
   let parsed: unknown;
   try { parsed = JSON.parse(content); } catch { throw invalidProposerResult(); }
   const items = parsed && typeof parsed === "object" && "clips" in parsed ? parsed.clips : null;
@@ -63,7 +65,7 @@ export async function encodeClipSelectionResult(binding: ClipSelectionResultBind
     const clip = clipDetectionLlmResponseSchema.shape.clips.element.safeParse(raw);
     return clip.success ? [clip.data] : [];
   });
-  if (items.length && !clips.some(clip => normalizeLlmClip(clip))) throw invalidProposerResult();
+  if (items.length && !clips.some(raw => { const clip = normalizeLlmClip(raw); return clip !== null && usable(clip); })) throw invalidProposerResult();
   return encode(clipSelectionResultSchema.parse({ version: 1, ...binding, tokensUsed: metadata.tokensUsed, providerRequestId: metadata.providerRequestId, clips }), 1_048_576);
 }
 export async function decodeClipSelectionResult(bytes: Uint8Array, reference: { sha256: string; byteLength: number }, binding: ClipSelectionResultBinding) {

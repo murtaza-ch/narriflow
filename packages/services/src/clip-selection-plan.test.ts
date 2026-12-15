@@ -96,6 +96,11 @@ test("few clips or a short range need fewer passes: the first rule that matches 
   // The range the run processes decides, not the source.
   const part = buildClipSelectionPlan({ ...input(3600), contentPack: { ...pack, maxClips: null, processingStartSec: 1000, processingEndSec: 1600 } });
   expect(part.kind === "selection" && part.passes).toBe(3);
+  // A chosen end past the source adds no footage, so it adds no passes; the prompt still names the range as chosen.
+  const past = buildClipSelectionPlan({ ...input(590), contentPack: { ...pack, maxClips: null, processingStartSec: 0, processingEndSec: 610 } });
+  expect(past.kind === "selection" && [past.passes, past.totalDurationSec]).toEqual([3, 610]);
+  const long = buildClipSelectionPlan({ ...input(601), contentPack: { ...pack, maxClips: null, processingStartSec: 0, processingEndSec: 610 } });
+  expect(long.kind === "selection" && long.passes).toBe(5);
 });
 
 describe("a source shorter than every chosen length", () => {
