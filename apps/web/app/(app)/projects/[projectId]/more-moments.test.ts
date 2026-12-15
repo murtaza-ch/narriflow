@@ -15,6 +15,11 @@ describe("what a run says it found", () => {
 		expect(selectionNotes({ ...selection, clipsDelivered: 1, belowFloor: true, uncheckedWindows: 1 })).toEqual(["Found 1 clip (you asked for up to 10).", BELOW, UNCHECKED]);
 	});
 
+	test("a limit that was met needs no note", () => {
+		expect(selectionNotes({ ...selection, clipsDelivered: 10 })).toEqual([]);
+		expect(selectionNotes({ ...selection, clipsDelivered: 10, uncheckedWindows: 1 })).toEqual([UNCHECKED]);
+	});
+
 	test("Auto asked for no number, so only a reason is worth a note", () => {
 		expect(selectionNotes({ ...selection, maxClips: null })).toEqual([]);
 		expect(selectionNotes({ ...selection, maxClips: null, clipsDelivered: 1, belowFloor: true })).toEqual([BELOW]);

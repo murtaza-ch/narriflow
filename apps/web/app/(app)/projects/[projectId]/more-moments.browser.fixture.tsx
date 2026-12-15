@@ -120,7 +120,7 @@ function serve(count: 1 | 2 = 2) {
 test("the section starts closed with its count, and each row shows its title, length, score and first line", async () => {
 	serve();
 	await mount({ open: false });
-	expect(host.textContent).toContain("Found 3 clips (you asked for up to 3).");
+	expect(host.textContent).not.toContain("you asked for up to");
 	expect(trigger()?.textContent).toBe("More moments found (2)");
 	expect(trigger()?.getAttribute("aria-expanded")).toBe("false");
 	expect(host.textContent).not.toContain("Why pricing is hard");

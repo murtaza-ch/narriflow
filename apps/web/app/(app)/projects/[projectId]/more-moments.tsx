@@ -21,12 +21,12 @@ import { clipActionErrorCopy, failureNeedsStateRefetch } from "./clip-action-err
 
 type SpareMoment = SpareMomentsData["spareMoments"][number];
 
-/** What a run found, in the order a person needs it: the count they asked about, then why it may look thin. */
+/** What a run found, in the order a person needs it: a count short of the limit, then why it may look thin. */
 export function selectionNotes(selection: SpareMomentsData["selection"]): string[] {
 	if (!selection) return [];
 	const { maxClips, clipsDelivered, belowFloor, uncheckedWindows } = selection;
 	return [
-		maxClips === null ? null : `Found ${clipsDelivered} clip${clipsDelivered === 1 ? "" : "s"} (you asked for up to ${maxClips}).`,
+		maxClips === null || clipsDelivered >= maxClips ? null : `Found ${clipsDelivered} clip${clipsDelivered === 1 ? "" : "s"} (you asked for up to ${maxClips}).`,
 		belowFloor ? "This is the best moment we found, but it is below our usual quality bar." : null,
 		uncheckedWindows > 0 ? "Part of the video could not be checked." : null,
 	].filter((note) => note !== null);
