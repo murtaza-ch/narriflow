@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
 import { Box, Flex, Stack, Text } from "@chakra-ui/react";
 import { AlertTriangle, Info } from "lucide-react";
 import { lowestTierWithFeature, hasFeature } from "@narriflow/validators";
@@ -48,7 +48,9 @@ export function ProjectClipsTab({
 	canManageBilling: boolean;
 }) {
 	const { clips } = detail;
-	const moreMoments = <MoreMoments projectId={projectId} canAdd={view.canEdit} />;
+	// Stays mounted while the clips and the moments under it come and go, so it can hold the keyboard focus for them.
+	const area = useRef<HTMLDivElement>(null);
+	const moreMoments = <MoreMoments projectId={projectId} canAdd={view.canEdit} area={area} firstClip={clips.length === 0} />;
 	const durationSec = project.sourceDurationSeconds;
 	const timecode = typeof durationSec === "number" && durationSec > 0 ? formatDuration(durationSec) : undefined;
 
@@ -159,7 +161,9 @@ export function ProjectClipsTab({
 
 	if (clips.length === 0) {
 		return (
-			<Stack gap="8">
+			<Stack gap="8" ref={area} tabIndex={-1} role="region" aria-label="Clips" outline="none">
+				{/* What the run found still holds after its clips are deleted. */}
+				{view.generationMode === "clip" ? <SelectionNotice projectId={projectId} /> : null}
 				<SetupCard
 					projectId={projectId}
 					kind="detection"
@@ -184,7 +188,7 @@ export function ProjectClipsTab({
 
 	const isFreeTier = !hasFeature(view.pricingTier, "export.noWatermark");
 	return (
-		<Stack gap="5">
+		<Stack gap="5" ref={area} tabIndex={-1} role="region" aria-label="Clips" outline="none">
 			{/* No "Regenerate clips" affordance once a clip set exists — market-aligned
 			    with Vizard's one-shot clipping model. Failed and zero-clip runs still
 			    expose Retry/Re-run detection in the processing panel, and the first

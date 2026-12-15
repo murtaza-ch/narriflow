@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef } from "react";
+import { type RefObject, useRef } from "react";
 import { Box, Collapsible, Flex, Stack, Text } from "@chakra-ui/react";
 import { isApiError } from "@narriflow/api-client";
 import {
@@ -66,10 +66,16 @@ export function SelectionNotice({ projectId }: { projectId: string }) {
 export function MoreMoments({
 	projectId,
 	canAdd,
+	area,
+	firstClip,
 }: {
 	projectId: string;
 	/** Otherwise the list is only for reading; the page already says why nothing can change. */
 	canAdd: boolean;
+	/** The clips area around this section, which outlives it. */
+	area: RefObject<HTMLElement | null>;
+	/** No clip exists yet, so an added one swaps the whole layout, this section included. */
+	firstClip: boolean;
 }) {
 	const api = useClipApi();
 	const moments = useSpareMoments(api, projectId)?.spareMoments ?? [];
@@ -112,7 +118,7 @@ export function MoreMoments({
 							projectId={projectId}
 							moment={moment}
 							canAdd={canAdd}
-							onGone={() => trigger.current?.focus({ preventScroll: true })}
+							onGone={() => (firstClip || moments.length === 1 ? area : trigger).current?.focus({ preventScroll: true })}
 						/>
 					))}
 				</Stack>

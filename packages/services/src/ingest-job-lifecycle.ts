@@ -417,6 +417,9 @@ export class IngestJobLifecycle {
         durationSeconds: binding.durationSeconds, audioStartTimeSec: binding.audioStartTimeSec, probeVersion: binding.probeVersion, toolchainFingerprint: binding.toolchainFingerprint,
         // SQL NULL (not JSON null, which the array check rejects): not measured.
         quietRanges: artifact.quietRanges ?? Prisma.DbNull } });
+      // A feed or Drive only states a length, and selection can start on the audio alone. The measured one
+      // replaces it here, so a wrong statement never cuts the search short; the video's probe replaces both.
+      await tx.project.updateMany({ where: { id: ref.projectId, sourceProbe: { equals: Prisma.DbNull } }, data: { sourceDurationSeconds: Math.ceil(binding.durationSeconds) } });
       const wakes = await this.executionWakes(tx, ref, context.reference.inputHash, "audio_ready");
       // Video can commit first. Only this invocation's sealed evidence is eligible.
       const pending = await tx.executionArtifact.findMany({ where: { attemptToken: context.attemptToken, owner: context.owner, role: "source_video",

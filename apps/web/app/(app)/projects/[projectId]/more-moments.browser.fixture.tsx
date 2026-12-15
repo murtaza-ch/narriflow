@@ -37,6 +37,7 @@ const fakeFetch = (async (input: RequestInfo | URL) => {
 }) as unknown as typeof fetch;
 
 let runtime: ApiRuntime;
+mock.module("next/navigation", () => ({ useRouter: () => ({ refresh() {}, push() {} }), usePathname: () => "/projects/p1", useSearchParams: () => new URLSearchParams() }));
 mock.module("@/app/_components/api-provider", () => ({ useApiRuntime: () => runtime, useWorkspaceScope: () => scope }));
 mock.module("@narriflow/ui/components/toaster", () => ({ toaster: { create: (toast: (typeof toasts)[number]) => toasts.push(toast) } }));
 
@@ -47,7 +48,7 @@ beforeAll(async () => {
 	Object.assign(globalThis, {
 		window: browser, document: browser.document, navigator: browser.navigator, HTMLElement: browser.HTMLElement,
 		Element: browser.Element, Node: browser.Node, Event: browser.Event, MutationObserver: browser.MutationObserver,
-		ResizeObserver: browser.ResizeObserver, getComputedStyle: browser.getComputedStyle.bind(browser),
+		ResizeObserver: browser.ResizeObserver, IntersectionObserver: browser.IntersectionObserver, getComputedStyle: browser.getComputedStyle.bind(browser),
 		requestAnimationFrame: (callback: FrameRequestCallback) => browser.setTimeout(() => callback(0), 0),
 		cancelAnimationFrame: (id: number) => browser.clearTimeout(id), IS_REACT_ACT_ENVIRONMENT: true,
 	});
@@ -71,7 +72,7 @@ afterAll(() => browser.close());
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
 const buttons = () => [...host.querySelectorAll("button")] as HTMLButtonElement[];
 const trigger = () => buttons().find((button) => button.textContent?.startsWith("More moments found"));
-const addButtons = () => buttons().filter((button) => button.getAttribute("aria-label")?.includes(": "));
+const addButtons = () => buttons().filter((button) => /^(Add clip|Try again): /.test(button.getAttribute("aria-label") ?? ""));
 const press = async (button: HTMLButtonElement | undefined) => {
 	if (!button) throw new Error("nothing to press");
 	await act(async () => {
@@ -81,12 +82,41 @@ const press = async (button: HTMLButtonElement | undefined) => {
 	await settle();
 };
 
-async function mount({ canAdd = true, open = true } = {}) {
+async function mount({ canAdd = true, open = true, noClips = false } = {}) {
 	const { createRoot } = await import("react-dom/client");
 	const { ChakraProvider } = await import("@chakra-ui/react");
 	const { system } = await import("@narriflow/ui/theme");
 	const { QueryClientProvider } = await import("@tanstack/react-query");
+	const { createRef } = await import("react");
 	const { MoreMoments, SelectionNotice } = await import("./more-moments");
+	const { ProjectClipsTab } = await import("./project-clips-tab");
+	const { UpgradeProvider } = await import("../../_components/upgrade");
+	type Tab = Parameters<typeof ProjectClipsTab>[0];
+	const area = createRef<HTMLDivElement>();
+	const section = (
+		<div ref={area} tabIndex={-1} data-area>
+			<SelectionNotice projectId={PROJECT} />
+			<MoreMoments projectId={PROJECT} canAdd={canAdd} area={area} firstClip={false} />
+		</div>
+	);
+	// The real tab, once every clip has been deleted.
+	const view = {
+		isDraftPack: false, showProcessingPanel: false, transcriptReady: true, detectionInFlight: false, generationMode: "clip", pricingTier: "pro", canEdit: canAdd,
+		advancedSettings: { sourceDurationSec: 600, sourceFrames: [], defaultProcessingStartSec: null, defaultProcessingEndSec: null, defaultCaptionPreset: "brand_default" },
+	} as unknown as Tab["view"];
+	const tab = (
+		<UpgradeProvider currentTier="pro" billingMode="change_plan" canManageBilling={false}>
+			<ProjectClipsTab
+				projectId={PROJECT}
+				detail={{ clips: [] } as unknown as Tab["detail"]}
+				project={{ id: PROJECT, title: "Show", ingestStatus: "ready", sourceDurationSeconds: 600, languageCode: "en" } as unknown as Tab["project"]}
+				view={view}
+				campaign={{} as Tab["campaign"]}
+				sourceVideoUrl={null}
+				canManageBilling={false}
+			/>
+		</UpgradeProvider>
+	);
 	host = browser.document.createElement("div") as unknown as HTMLElement;
 	browser.document.body.append(host as never);
 	root = createRoot(host);
@@ -94,8 +124,7 @@ async function mount({ canAdd = true, open = true } = {}) {
 		root?.render(
 			<QueryClientProvider client={runtime.queryClient}>
 				<ChakraProvider value={system}>
-					<SelectionNotice projectId={PROJECT} />
-					<MoreMoments projectId={PROJECT} canAdd={canAdd} />
+					{noClips ? tab : section}
 				</ChakraProvider>
 			</QueryClientProvider>,
 		),
@@ -178,6 +207,34 @@ test("a keyboard user stays in the section after adding", async () => {
 	await mount();
 	await press(addButtons()[0]);
 	expect(browser.document.activeElement as unknown).toBe(trigger());
+});
+
+test("the last moment hands the keyboard to the clips area, which outlives the section", async () => {
+	for (const outcome of ["added", "gone"]) {
+		serve(1);
+		if (outcome === "gone")
+			answerAdd = async () => {
+				listed = { ...listed, spareMoments: [] };
+				return refusal("spare_moment_unavailable", 404);
+			};
+		await mount();
+		await press(addButtons()[0]);
+		expect(trigger()).toBeUndefined();
+		expect(browser.document.activeElement as unknown).toBe(host.querySelector("[data-area]"));
+		await act(async () => root?.unmount());
+		runtime.queryClient.clear();
+	}
+});
+
+test("with every clip deleted, the run's notes stay, and adding a moment keeps the keyboard in the clips area", async () => {
+	serve();
+	listed = { ...listed, selection: { maxClips: 10, clipsDelivered: 1, belowFloor: false, uncheckedWindows: 1 } };
+	await mount({ noClips: true });
+	expect(host.textContent).toContain("Found 1 clip (you asked for up to 10).");
+	expect(host.textContent).toContain("Part of the video could not be checked.");
+	await press(addButtons()[0]);
+	expect(trigger()?.textContent).toBe("More moments found (1)");
+	expect(browser.document.activeElement as unknown).toBe(host.querySelector('[role="region"][aria-label="Clips"]'));
 });
 
 test("a moment another member added first is a success, and the last one takes the section with it", async () => {
