@@ -1,6 +1,6 @@
 import {
-  CLIP_LENGTH_INTERVALS,
   type ClipLengthRange,
+  clipLengthsExceedSource,
   type ContentPack,
   EXPLICIT_CLIP_LENGTH_RANGES,
   type ExplicitClipLengthRange,
@@ -44,13 +44,20 @@ export function processedSeconds(
   sourceDurationSec: number | null,
   range: { processingStartSec: number | null; processingEndSec: number | null },
 ): number | null {
-  const end = range.processingEndSec ?? sourceDurationSec;
-  return end === null ? null : end - (range.processingStartSec ?? 0);
+  if (sourceDurationSec === null && range.processingEndSec === null) return null;
+  const end = Math.min(range.processingEndSec ?? Number.POSITIVE_INFINITY, sourceDurationSec ?? Number.POSITIVE_INFINITY);
+  return end - (range.processingStartSec ?? 0);
 }
 
 /** The lengths offered for a video: those it is long enough for, and any already chosen, so a choice is never hidden. */
 export function offeredClipLengths(chosen: readonly ClipLengthRange[], videoSec: number | null): ExplicitClipLengthRange[] {
   return EXPLICIT_CLIP_LENGTH_RANGES.filter(
-    (range) => chosen.includes(range) || videoSec === null || CLIP_LENGTH_INTERVALS[range].startMs <= videoSec * 1000,
+    (range) =>
+      chosen.includes(range) ||
+      videoSec === null ||
+      !clipLengthsExceedSource(
+        { clipLengthRanges: [range], processingStartSec: null, processingEndSec: null },
+        { durationSec: videoSec, probeDurationSec: null },
+      ),
   );
 }

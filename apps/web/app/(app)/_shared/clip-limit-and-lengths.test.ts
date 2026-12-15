@@ -25,6 +25,7 @@ describe("clip lengths", () => {
     expect(processedSeconds(null, whole)).toBeNull();
     expect(processedSeconds(600, whole)).toBe(600);
     expect(processedSeconds(null, { processingStartSec: 20, processingEndSec: 65 })).toBe(45);
+    expect(processedSeconds(50, { processingStartSec: 20, processingEndSec: 65 })).toBe(30);
   });
 
   test("labels say what will be made", () => {
