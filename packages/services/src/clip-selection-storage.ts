@@ -72,7 +72,7 @@ export function createClipSelectionStorage(config: ExecutionStorageConfig, optio
             IfNoneMatch: "*", Metadata: { "selection-sha256": sha256 } }), { abortSignal: AbortSignal.timeout(CLIP_SELECTION_STORAGE_REQUEST_MS) });
           putEtag = written.ETag;
         } catch (error) {
-          // A PUT that timed out or failed on the server may still have stored the object. Its key names these bytes, so look before giving the work up.
+          // A PUT that timed out or failed on the server may still have stored the object. Its key names these bytes, so the HEAD every write makes decides.
           existing = status(error) === 412 || (error as { name?: string } | null)?.name === "PreconditionFailed";
           unanswered = !existing && (status(error) ?? 500) >= 500;
           if (!existing && !unanswered) throw error;
@@ -81,7 +81,7 @@ export function createClipSelectionStorage(config: ExecutionStorageConfig, optio
           // Not there: the PUT failed, which a later attempt can repair. Without this a 404 reads as a changed object, which is permanent.
           .catch((error: unknown) => { throw unanswered ? failure("selection_storage_unavailable") : error; });
         if (!quotedEtag(head.ETag) || head.ContentLength !== bytes.byteLength || head.ContentType !== "application/json" || head.Metadata?.["selection-sha256"] !== sha256 || (!existing && !unanswered && head.ETag !== putEtag)) throw failure("selection_storage_changed");
-        if (existing || unanswered) await read({ storageKey, etag: head.ETag, byteLength: bytes.byteLength, sha256 });
+        if (existing) await read({ storageKey, etag: head.ETag, byteLength: bytes.byteLength, sha256 });
         return { etag: head.ETag, byteLength: bytes.byteLength, sha256 };
       });
     },
