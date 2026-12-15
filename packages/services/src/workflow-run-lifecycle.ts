@@ -1206,6 +1206,8 @@ export class WorkflowRunLifecycle {
     }
     // A render that never reached a group, or waits for a drain, has no other owner.
     await failUnfinishedRendersWithinTransaction(tx, { clip: { projectId: input.projectId } }, input.errorCode, input.now);
+    // Nor can a spare moment be rendered without the source.
+    await tx.spareMoment.deleteMany({ where: { projectId: input.projectId } });
     const capacityDispatchIds: string[] = [...selectionCapacityDispatchIds];
     if (runs.some(run => run.stage === "stt")) {
       const event = runs.find(run => run.stage === "stt")!;

@@ -25,7 +25,7 @@ dbDescribe("Fenced clip selection provider windows", () => {
   async function fixture(count = 1, estimatedTokens = 60, expired = false, overrides: Partial<Prisma.ClipSelectionWindowUncheckedCreateInput> = {}) {
     const user = await db.user.create({ data: { clerkId: `selection-owner-gate:${crypto.randomUUID()}` } }); users.push(user.id);
     const workspace = await db.workspace.create({ data: { ownerUserId: user.id, name: "Selection owner gate" } });
-    const project = await db.project.create({ data: { workspaceId: workspace.id, title: "Selection owner gate", sourceMediaUrl: "r2://gate/source", ingestStatus: "ready" } });
+    const project = await db.project.create({ data: { workspaceId: workspace.id, title: "Selection owner gate", sourceMediaUrl: "r2://gate/source", sourceStorageKey: "gate/source", ingestStatus: "ready" } });
     const transcript = await db.transcript.create({ data: { projectId: project.id, status: "completed", workflowAttemptId: crypto.randomUUID(), sourceRevision: 1, text: "Frozen transcript" } });
     const epoch = (await db.executionEpoch.findUniqueOrThrow({ where: { id: 1 } })).epoch;
     const run = await db.workflowRun.create({ data: { projectId: project.id, stage: "moment_detection", status: "waiting", idempotencyKey: crypto.randomUUID(), deploymentEpoch: epoch } });

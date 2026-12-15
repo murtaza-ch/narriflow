@@ -34,7 +34,7 @@ dbDescribe("Frozen selection preparation", () => {
   async function fixture(sparse = false, captionOnly = false) {
     const user = await db.user.create({ data: { clerkId: `selection-preparation:${crypto.randomUUID()}` } }); users.push(user.id);
     const workspace = await db.workspace.create({ data: { ownerUserId: user.id, name: "Selection preparation" } });
-    const project = await db.project.create({ data: { workspaceId: workspace.id, title: "Frozen source", sourceMediaUrl: "r2://gate/source", sourceDurationSeconds: captionOnly ? 120 : 3600, ingestStatus: "ready" } });
+    const project = await db.project.create({ data: { workspaceId: workspace.id, title: "Frozen source", sourceMediaUrl: "r2://gate/source", sourceStorageKey: "gate/source", sourceDurationSeconds: captionOnly ? 120 : 3600, ingestStatus: "ready" } });
     const settings = contentPackSchema.parse({ outputTypes: ["short_clip"], maxClips: 3, platformPlaybookVersion: "platform-playbook-v1", ...(captionOnly ? { mode: "caption_only" } : {}) });
     const pack = await db.contentPack.create({ data: { projectId: project.id, outputTypes: ["short_clip"], maxClips: 3, platformPlaybookVersion: "platform-playbook-v1",
       toneConstraints: settings.toneConstraints, captionPreset: settings.captionPreset, mode: settings.mode } });

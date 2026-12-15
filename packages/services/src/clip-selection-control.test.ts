@@ -864,7 +864,7 @@ test("two plan windows stage ten proposer rows, pass-major, each with its own in
 });
 
 /** A preparation of a new run over the first `durationSec` of the source, with every port observed. */
-async function freshPreparation(options: { contentPack?: Partial<ContentPack>; durationSec: number; probeDurationSec?: number; ingestStatus?: string; write?: () => void }) {
+async function freshPreparation(options: { contentPack?: Partial<ContentPack>; durationSec: number; probeDurationSec?: number; ingestStatus?: string; sourceStorageKey?: string | null; write?: () => void }) {
   const rows: Array<Record<string, unknown>> = [], events: string[] = [];
   const objects = new Map<string, Uint8Array>();
   const tx = { $queryRaw: async () => [], workflowRun: { update: async () => ({}) }, mediaCleanupObligation: { updateMany: async () => ({ count: 0 }) },
@@ -874,7 +874,7 @@ async function freshPreparation(options: { contentPack?: Partial<ContentPack>; d
   const base = capsule(await schemaHash(CLIP_DETECTION_JSON_SCHEMA));
   restores.push(spyOn(selectionWindow, "lockClipSelectionParent").mockImplementation((async () => ({ now: T0, transcript: { id: base.transcript.id },
     run: { id: parent.id, generation: 1, deploymentEpoch: 1, status: "queued", contentPack: { ...base.planning.contentPack, addEmojis: true, ...options.contentPack, draft: false } },
-    project: { id: parent.projectId, workspaceId: "workspace", title: "Title", ingestStatus: options.ingestStatus ?? "ready", sourceDurationSeconds: options.durationSec,
+    project: { id: parent.projectId, workspaceId: "workspace", title: "Title", ingestStatus: options.ingestStatus ?? "ready", sourceStorageKey: options.sourceStorageKey === undefined ? "source" : options.sourceStorageKey, sourceDurationSeconds: options.durationSec,
       sourceProbe: options.probeDurationSec === undefined ? null : { durationSec: options.probeDurationSec, video: null, audio: null }, brandSnapshot: null, brandProfileSnapshot: null, brandProfileId: null } })) as never));
   restores.push(spyOn(mediaCleanup, "admitMediaCleanupObligations").mockImplementation((async () => {}) as never));
   restores.push(spyOn(executionObjectCleanup, "lockPlannedExecutionObject").mockImplementation((async () => {}) as never));
@@ -942,20 +942,29 @@ test("a stored object that fails its check is an error to retry, never a refusal
   expect(rows).toEqual([]);
 });
 
-test("a chosen length near the audio's length waits for the video, and nothing else does", async () => {
-  const outcome = async (durationSec: number, options: { ingestStatus?: string; probeDurationSec?: number; clipLengthRanges?: ContentPack["clipLengthRanges"] }) => {
-    const { events, prepare } = await freshPreparation({ durationSec, ingestStatus: options.ingestStatus ?? "downloading", probeDurationSec: options.probeDurationSec, contentPack: { clipLengthRanges: options.clipLengthRanges ?? ["30_to_59s"] } });
+test("settings that do not fit wait for the video before they are refused, however far off the length known so far is", async () => {
+  const outcome = async (durationSec: number, options: Partial<Parameters<typeof freshPreparation>[0]>) => {
+    const { events, rows, prepare } = await freshPreparation({ durationSec, ingestStatus: "downloading", contentPack: { clipLengthRanges: ["30_to_59s"] }, ...options });
     const prepared = await prepare();
-    if (prepared.kind === "wait") expect([prepared.dueAt, events]).toEqual([at(15_000), []]);
+    if (prepared.kind !== "prepared") expect([events, rows]).toEqual([[], []]);
     for (const spy of restores.splice(0)) spy.mockRestore();
-    return prepared.kind;
+    return prepared;
   };
-  // 29 s of audio can belong to a 30.1 s video, and 31 s of audio to one of 29.9 s.
-  expect([await outcome(29, {}), await outcome(31, {})]).toEqual(["wait", "wait"]);
-  expect([await outcome(27, {}), await outcome(32, {})]).toEqual(["refused", "prepared"]);
-  expect(await outcome(29, { probeDurationSec: 30.1 })).toBe("prepared");
-  expect(await outcome(29, { ingestStatus: "ready" })).toBe("refused");
-  expect(await outcome(29, { clipLengthRanges: ["auto"] })).toBe("prepared");
+  const wait = { kind: "wait" as const, dueAt: at(15_000), dispatchIds: [] }, refused = { kind: "refused" as const, errorCode: "clip_length_exceeds_source", dispatchIds: [] };
+  // A feed can say 12 s for a 31 s video.
+  for (const durationSec of [29, 12]) expect(await outcome(durationSec, {})).toEqual(wait);
+  expect(await outcome(12, { ingestStatus: "ready", probeDurationSec: 12 })).toEqual(refused);
+  expect(await outcome(12, { ingestStatus: "ready" })).toEqual(refused);
+  expect((await outcome(31, { ingestStatus: "ready", probeDurationSec: 30.1 })).kind).toBe("prepared");
+  // What already fits does not wait.
+  expect((await outcome(31, {})).kind).toBe("prepared");
+  expect((await outcome(29, { contentPack: {} })).kind).toBe("prepared");
+});
+
+test("a project whose original video was removed is refused before its clips are touched", async () => {
+  const { events, rows, prepare } = await freshPreparation({ durationSec: 700, sourceStorageKey: null });
+  expect(await prepare()).toEqual({ kind: "refused", errorCode: "source_video_unavailable", dispatchIds: [] });
+  expect([events, rows]).toEqual([[], []]);
 });
 
 /** Runs the real editor window over each of these proposer slots, then returns what `readFinalization` reports. A slot

@@ -7,7 +7,7 @@ import { prepareDetectedClipSeed } from "./clip-detection-persistence";
 import { resolveDefaultSceneBlocks } from "./clip-default-scenes";
 import { clipSelectionContract, clipSelectionEditorInputHash, clipSelectionWindowInputHash, encodeClipSelectionInput, encodeClipSelectionResult } from "./clip-selection-input";
 import { CLIP_EDITOR_REQUEST_VERSION } from "./clip-editor-pass";
-import { buildClipSelectionPlan, clipLengthFitPending, clipSelectionWindowPrompt } from "./clip-selection-plan";
+import { buildClipSelectionPlan, clipSelectionWindowPrompt } from "./clip-selection-plan";
 import { CLIP_SELECTION_ROLE_BUDGET, clipSelectionLineageCurrent, clipSelectionMembership, clipSelectionPhase, editorProposerIndex, isEditorSlot, lockClipSelectionParent, lockClipSelectionWindow, registerClipSelectionWindow,
   type ClipSelectionMembership, type ClipSelectionObjectReference, type ClipSelectionRole } from "./clip-selection-window";
 import { WorkflowFailure } from "./workflow-attempt-contract";
@@ -27,7 +27,7 @@ export type ClipSelectionPreparation = { kind: "prepared"; windowCount: number; 
   | { kind: "completed" | "failed" | "cancelled" | "superseded"; dispatchIds: string[] }
   /** The source or its settings can never be searched, so no retry helps. Nothing was stored or spent. */
   | { kind: "refused"; errorCode: string; dispatchIds: string[] }
-  /** The video's exact length decides whether a chosen length fits, and it has not arrived yet. */
+  /** The settings do not fit the length known so far, and the video that decides has not arrived yet. */
   | { kind: "wait"; dueAt: Date; dispatchIds: string[] };
 export type ClipSelectionFinalizationRead =
   | { kind: "superseded" | "terminal" | "not_prepared" | "failed" }
@@ -179,7 +179,7 @@ export async function tagSelection(input: { capsule: ClipSelectionInput; workspa
   return { audienceDataLine, tagged, taggedEmojis };
 }
 
-/** How soon a run that needs the video's exact length looks again. A video that never arrives cancels the run. */
+/** How soon a run that needs the video's own length looks again. A video that never arrives cancels the run. */
 const SOURCE_EDGE_WAIT_MS = 15_000;
 
 /** `database` is read for each command, like the lifecycle's. */
@@ -226,13 +226,16 @@ export function createClipSelectionPreparation(config: { database: () => PrismaC
       });
       if (initial.kind !== "new") return initial;
       const { project } = initial.state;
-      if (project.ingestStatus !== "ready" && clipLengthFitPending(initial.capsule.planning)) return { kind: "wait", dueAt: new Date(initial.state.now.getTime() + SOURCE_EDGE_WAIT_MS), dispatchIds: [] };
+      // The original was removed to save space, so nothing selected here could ever be rendered.
+      if (project.ingestStatus === "ready" && !project.sourceStorageKey) return { kind: "refused", errorCode: "source_video_unavailable", dispatchIds: [] };
       // Before tagging, so a run no plan exists for ends with nothing spent and no window rows. Tags and guidance do not change the plan.
       let plan: ReturnType<typeof buildClipSelectionPlan>;
       try { plan = buildClipSelectionPlan(initial.capsule.planning); }
       catch (error) {
-        if (error instanceof WorkflowFailure && error.disposition === "permanent") return { kind: "refused", errorCode: error.code, dispatchIds: [] };
-        throw error;
+        if (!(error instanceof WorkflowFailure) || error.disposition !== "permanent") throw error;
+        // Until the video is in, its length is what a feed or the audio said, which can be wrong by any amount.
+        return project.ingestStatus === "ready" ? { kind: "refused", errorCode: error.code, dispatchIds: [] }
+          : { kind: "wait", dueAt: new Date(initial.state.now.getTime() + SOURCE_EDGE_WAIT_MS), dispatchIds: [] };
       }
       // A failed optional guidance read keeps the current product's degradation.
       // Tagging is frozen here once. Spend policy (accepted): until the windows

@@ -62,7 +62,7 @@ To clear a row, reopen the old Worker and let the work finish:
 
 ## Finishing that has not picked its clips
 
-These rows do not block the migration, and the migration does not check them. On the new Worker each one ends as `skipped` with the reason `no_clips`. Let them finish on the old Worker before the fence, or accept the skip.
+These rows do not block the migration, and the migration does not check them. On the new Worker each one that reaches clip selection ends as `skipped` with the reason `no_clips`. Run the query before the migration: after it, newer runs match too. Let them finish on the old Worker before the fence, or accept the skip.
 
 ```sql
 SELECT finishing."id"::text AS "id", finishing."state", finishing."createdAt"
@@ -81,7 +81,7 @@ ORDER BY finishing."createdAt";
 1. Stop new work, local APIs and scripts that use the shared database. Let running work finish. Wait 10 minutes after the last MCP upload tool call.
 2. Fence the deployed revision and check `GET ${API_ORIGIN}/api/health`, as in steps 2 to 4 of the [transcript selection hash rollout](transcript-selection-hash-rollout.md).
 3. Run the query. Any row stops the rollout: redeploy the old revision `open`, clear it, and start again.
-4. Apply the three migrations: `bun run --cwd packages/db prisma:migrate:deploy`.
+4. Apply the three migrations: `bun run --cwd packages/db prisma:migrate:deploy`. If the first one stops on a blocker, or with `could not obtain lock`, it changed nothing. Let the save or the work end, mark it with `bunx prisma migrate resolve --rolled-back 20261215010000_clip_limit_and_length_ranges` in `packages/db`, and run the command again.
 5. Deploy the new revision fenced. Deploy web from the same revision, then open the API. The API refuses the old fields from an open tab or an old MCP upload card, and saves nothing: reload the tab, or ask the assistant for a new upload card.
 6. Update the published Zapier and Make apps and any running copy of the n8n template. They send the old fields until then, and the API refuses them.
 7. Smoke test: open a Recipe that had a length preset and check its lengths, then run one import to finished clips. Give a long video a clip limit of 1: `GET /api/projects/:id/spare-moments` should list the moments past the limit.

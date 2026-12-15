@@ -99,6 +99,8 @@ export const USER_ERROR_MESSAGES: Record<string, string> = {
 		"We couldn't find any speech in this video, so there is nothing to pick clips from. Try Caption only, or upload a video with audio.",
 	clip_length_exceeds_source:
 		"This video is shorter than the clip lengths you chose.",
+	source_video_unavailable:
+		"The original video isn't available, so we can't make clips from it. Upload the video again to make more.",
 	whole_source_too_long:
 		"Caption-only videos can be up to 3 minutes. Trim the video and try again.",
 	whole_source_too_short:

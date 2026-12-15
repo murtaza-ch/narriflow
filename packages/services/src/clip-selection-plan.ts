@@ -39,15 +39,6 @@ export function selectionPassCount({ maxClips }: Pick<ContentPack, "maxClips">, 
   return totalDurationSec <= 600 ? 3 : CLIP_SELECTION_MAX_PASSES;
 }
 
-/** Speech is measured before the video is: the audio's length is cut to whole seconds, and the video may differ from it by
- * about one more. Within that margin of a chosen length, only the video's own edge can tell whether the length fits. */
-const SOURCE_EDGE_MARGIN_SEC = 2;
-export function clipLengthFitPending({ contentPack: pack, sourceDurationSec, sourceProbeDurationSec }: Pick<ClipSelectionPlanInput, "contentPack" | "sourceDurationSec" | "sourceProbeDurationSec">): boolean {
-  if (pack.mode === "caption_only" || sourceDurationSec === null || sourceProbeDurationSec !== null) return false;
-  const exceeds = (marginSec: number) => clipLengthsExceedSource(pack, { durationSec: sourceDurationSec + marginSec, probeDurationSec: null });
-  return exceeds(-SOURCE_EDGE_MARGIN_SEC) && !exceeds(SOURCE_EDGE_MARGIN_SEC);
-}
-
 export function buildClipSelectionPlan(input: ClipSelectionPlanInput): ParallelClipSelectionPlan | { kind: "caption_only"; clips: FinalDetectedClip[] } {
   const pack = input.contentPack, all = splitUtterancesIntoSentences(input.utterances);
   const measuredEnd = all.reduce((end, utterance) => Math.max(end, utterance.endSec), 0);
@@ -70,7 +61,9 @@ export function buildClipSelectionPlan(input: ClipSelectionPlanInput): ParallelC
   const utterances = pack.processingStartSec !== null || pack.processingEndSec !== null ? all.filter(utterance =>
     (pack.processingStartSec === null || utterance.endSec > pack.processingStartSec) && (pack.processingEndSec === null || utterance.startSec < pack.processingEndSec)) : all;
   // A chosen end can lie past the source. Only real footage makes windows and passes; the prompts keep the range as chosen.
-  const end = knownDurationSec === null ? chosenEnd : Math.min(chosenEnd, wholeSourceWindow(pack, { durationSec: knownDurationSec, probeDurationSec: input.sourceProbeDurationSec }).endSec);
+  // The stored whole second bounds it, so a whole-source run keeps the windows it was measured with. Before the video is
+  // probed that length is only what a feed or the audio said, and it cuts nothing.
+  const end = input.sourceProbeDurationSec === null ? chosenEnd : Math.min(chosenEnd, knownDurationSec!);
   if (!utterances.length || !Number.isFinite(end - start) || end <= start) throw new WorkflowFailure("transcript_processing_window_empty", "permanent", "Processing window contains no transcript content");
   const searchedSec = end - start, count = Math.ceil(searchedSec / CLIP_SELECTION_WINDOW_SECONDS);
   if (count > CLIP_SELECTION_MAX_WINDOWS) throw new WorkflowFailure("clip_selection_window_limit", "permanent", "The processing window exceeds the supported source duration");

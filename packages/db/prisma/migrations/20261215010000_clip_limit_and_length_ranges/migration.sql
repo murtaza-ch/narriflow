@@ -17,6 +17,9 @@
 -- could put an old pack back after the conversion. The two constraints refuse it.
 BEGIN;
 LOCK TABLE "ExecutionEpoch" IN EXCLUSIVE MODE;
+-- Taken before any row here, and never waited for: a save still open on either table would deadlock with
+-- the conversion. The migration then fails with nothing changed, and is run again once that save ends.
+LOCK TABLE "Recipe", "UploadSession" IN ACCESS EXCLUSIVE MODE NOWAIT;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM "WorkflowRun" WHERE "stage" = 'moment_detection' AND "status" NOT IN ('completed', 'partial', 'failed', 'cancelled'))
