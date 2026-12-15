@@ -47,6 +47,9 @@ test("a format the platform accepts is posted before one whose file is too large
 		exported("ready", { variants: [variant("tall", "9:16", first), variant("square", "1:1", second)] as ClipExportSnapshot["variants"] });
 	const chosen = (first: number, second: number) => currentPublicationExport(clip, "instagram_reels", [both(first, second)])?.variant.id;
 	expect([chosen(301_000_000, 280_000_000), chosen(280_000_000, 280_000_000), chosen(301_000_000, 301_000_000)]).toEqual(["square", "tall", "tall"]);
+	// The accepted file can be in an older export of the same revision.
+	const single = (id: string, sizeBytes: number) => exported("ready", { id: `export-${id}`, variants: [variant(id, "9:16", sizeBytes)] as ClipExportSnapshot["variants"] });
+	expect(currentPublicationExport(clip, "instagram_reels", [single("new", 301_000_000), single("old", 280_000_000)])).toMatchObject({ export: { id: "export-old" }, variant: { id: "old" } });
 });
 
 describe("clip render state", () => {

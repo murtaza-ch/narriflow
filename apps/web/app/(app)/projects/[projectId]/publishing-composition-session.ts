@@ -350,6 +350,14 @@ export function createPublishingCompositionSession(dependencies: {
 			maxDurationSec: input.options[pair.account.id]?.maximumDurationSec,
 		});
 		if (mediaIssue) result.push(mediaIssue);
+		if (
+			draft.deliveryMode === "direct" &&
+			draft.thumbnail?.source === "extracted_frame" &&
+			draft.thumbnailVariantId &&
+			media &&
+			draft.thumbnailVariantId !== media.variant.id
+		)
+			result.push("The cover is from another version of this video. Choose it again or remove it.");
 		if (draft.deliveryMode === "direct" && !draft.caption.trim())
 			result.push("Write a description.");
 		if (socialCaptionLength(pair.account.platform, draft.caption.trim()) > SOCIAL_PROVIDER_CAPABILITIES[pair.account.platform].textLimit)

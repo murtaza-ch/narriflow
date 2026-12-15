@@ -13,6 +13,8 @@ export const publishingDraftSchema = z.object({
 	deliveryMode: socialDeliveryModeSchema,
 	settings: z.record(z.string(), z.unknown()),
 	thumbnail: socialThumbnailSelectionSchema.nullable(),
+	/** The export variant a frame cover was taken from. It can only go out with that file. */
+	thumbnailVariantId: z.string().nullish(),
 	revision: z.number().int().nonnegative(),
 	edited: z.boolean(),
 	generated: z.boolean(),

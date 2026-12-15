@@ -1528,7 +1528,7 @@ minH="220px" p="4" lineHeight="1.8"
 					variant={coverMedia.variant}
 					canUpload={config.canUploadVisualAssets}
 					onChoose={(value) => {
-						update(coverPair.key, { thumbnail: value });
+						update(coverPair.key, { thumbnail: value, thumbnailVariantId: coverMedia.variant.id });
 						setCoverAccount(null);
 					}}
 					onClose={() => setCoverAccount(null)}

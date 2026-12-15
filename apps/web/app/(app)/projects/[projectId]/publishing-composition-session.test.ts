@@ -643,3 +643,17 @@ test("a post names the platform limit its video breaks, by the finished file whe
 	// Cuts made the file shorter than the clip's window.
 	expect(issues({ durationSec: 55, sizeBytes: 1_000 }).some((issue) => issue.includes("up to"))).toBe(false);
 });
+
+test("a frame cover goes out only with the file it was taken from", () => {
+	const state = session();
+	state.open([clip.id], facts);
+	const refusal = "The cover is from another version of this video. Choose it again or remove it.";
+	const frame: ThumbnailSelectionInput = { ...cover, source: "extracted_frame", sourceTimeMs: 1_000 };
+	state.updateDraft(draftKey, { thumbnail: frame, thumbnailVariantId: id(41) });
+	expect(state.issues(draftKey, submissionFacts)).not.toContain(refusal);
+	state.updateDraft(draftKey, { thumbnailVariantId: id(42) });
+	expect(state.issues(draftKey, submissionFacts)).toContain(refusal);
+	// An uploaded cover fits any file.
+	state.updateDraft(draftKey, { thumbnail: cover });
+	expect(state.issues(draftKey, submissionFacts)).not.toContain(refusal);
+});

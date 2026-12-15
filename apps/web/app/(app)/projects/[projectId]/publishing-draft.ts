@@ -93,22 +93,25 @@ export function currentPublicationExport(
 			(a, b) =>
 				Number(b.id === preferredExportId) - Number(a.id === preferredExportId),
 		);
-	for (const item of candidates) {
-		const finished = item.variants.filter(
-			(v) =>
-				v.hasAsset &&
-				SOCIAL_PROVIDER_CAPABILITIES[platform].aspectRatios.some(
-					(r) => r === v.aspectRatio,
-				),
-		);
-		// One format's file can be too large where another's is not. With none accepted, the composer says why for the first.
-		const variant =
-			finished.find(
+	const finished = candidates.flatMap((item) =>
+		item.variants
+			.filter(
 				(v) =>
-					v.durationSec === null ||
-					!socialProviderMediaIssue({ platform, durationSec: v.durationSec, sizeBytes: v.sizeBytes }),
-			) ?? finished[0];
-		if (variant) return { export: item, variant };
-	}
-	return null;
+					v.hasAsset &&
+					SOCIAL_PROVIDER_CAPABILITIES[platform].aspectRatios.some(
+						(r) => r === v.aspectRatio,
+					),
+			)
+			.map((variant) => ({ export: item, variant })),
+	);
+	// One file can be too large where another format or export is not. With none accepted, the composer says why for the first.
+	return (
+		finished.find(
+			({ variant }) =>
+				variant.durationSec === null ||
+				!socialProviderMediaIssue({ platform, durationSec: variant.durationSec, sizeBytes: variant.sizeBytes }),
+		) ??
+		finished[0] ??
+		null
+	);
 }
