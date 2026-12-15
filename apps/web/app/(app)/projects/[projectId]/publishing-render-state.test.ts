@@ -54,6 +54,9 @@ test("a format the platform accepts is posted before one whose file is too large
 	const tall = [both(280_000_000, 280_000_000)];
 	expect(currentPublicationExport(clip, "instagram_reels", tall, undefined, { coverVariantId: "square" })?.variant.id).toBe("square");
 	expect(currentPublicationExport(clip, "instagram_reels", [both(280_000_000, 301_000_000)], undefined, { coverVariantId: "square" })?.variant.id).toBe("tall");
+	const pages = [single("a", 280_000_000), single("b", 270_000_000)];
+	expect(currentPublicationExport(clip, "instagram_reels", pages, "export-b")?.variant.id).toBe("b");
+	expect(currentPublicationExport(clip, "instagram_reels", pages, "export-b", { coverVariantId: "a" })?.variant.id).toBe("a");
 	const timed = (id: string, durationSec: number) => exported("ready", { id: `export-${id}`, variants: [{ ...variant(id, "9:16", 1), durationSec }] as ClipExportSnapshot["variants"] });
 	expect(currentPublicationExport(clip, "tiktok", [timed("new", 60.033333), timed("old", 60)], undefined, { maxDurationSec: 60 })?.variant.id).toBe("old");
 });
@@ -65,6 +68,11 @@ test("a refused file leaves the retry of another format open", () => {
 	expect(state("partial_ready", [tooLarge, variant("1:1", "failed", 0)])).toBe("failed");
 	expect(state("rendering", [tooLarge, variant("1:1", "rendering", 0)])).toBe("rendering");
 	expect(state("ready", [tooLarge])).toBe("ready");
+	// YouTube takes the finished file, so only a format Instagram takes is worth a retry.
+	const failed = (id: string, aspectRatio: string, createdAt: string) =>
+		exported("failed", { id, createdAt, variants: [variant(aspectRatio, "failed", 0)] as ClipExportSnapshot["variants"] });
+	expect(clipRenderState(clip, [exported("ready", { id: "done", createdAt: "2026-01-01", variants: [tooLarge] as ClipExportSnapshot["variants"] }),
+		failed("square", "1:1", "2026-01-02"), failed("wide", "16:9", "2026-01-03")], ["youtube_shorts", "instagram_reels"])).toEqual({ kind: "failed", exportId: "square" });
 });
 
 describe("clip render state", () => {

@@ -45,14 +45,16 @@ export function clipRenderState(
 		.filter((item) => item.clipId === clip.id && item.editorRevision === clip.editorRevision && !item.isOlderVersion)
 		.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 	const media = platforms.map((platform) => ({ platform, file: currentPublicationExport(clip, platform, current, options.preferredExportId) }));
+	const waiting = media.filter(({ platform, file }) => !file || !publicationMediaAccepted(platform, file));
 	const usable = platforms.length
-		? media.every(({ platform, file }) => file && publicationMediaAccepted(platform, file))
+		? !waiting.length
 		: current.some((item) => item.variants.some((variant) => variant.hasAsset));
 	if (usable) return { kind: "ready" };
 
+	// Only a platform still without its video can use another render.
 	const fits = (aspectRatio: string) =>
 		!platforms.length ||
-		platforms.some((platform) => SOCIAL_PROVIDER_CAPABILITIES[platform].aspectRatios.some((ratio) => ratio === aspectRatio));
+		waiting.some(({ platform }) => SOCIAL_PROVIDER_CAPABILITIES[platform].aspectRatios.some((ratio) => ratio === aspectRatio));
 	const relevant = current.filter((item) => item.variants.some((variant) => fits(variant.aspectRatio)));
 	if (relevant.some((item) => item.status === "rendering")) return { kind: "rendering" };
 	if (options.requested || relevant.some((item) => item.status === "queued")) return { kind: "queued" };

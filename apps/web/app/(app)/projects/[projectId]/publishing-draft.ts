@@ -85,8 +85,8 @@ export function publicationMediaAccepted(platform: SocialPlatform, { variant }: 
 	);
 }
 
-/** The finished file a post goes out with: one the platform and the account accept, then one of the preferred export,
- * then the one the draft's frame cover came from, then the newest. With none accepted, the composer says why for this one. */
+/** The finished file a post goes out with: one the platform and the account accept, then the one the draft's frame
+ * cover came from, then one of the preferred export, then the newest. With none accepted, the composer says why for this one. */
 export function currentPublicationExport(
 	clip: ProjectPageClip,
 	platform: SocialPlatform,
@@ -96,8 +96,8 @@ export function currentPublicationExport(
 ): PublicationMedia | null {
 	const rank = (media: PublicationMedia) =>
 		Number(publicationMediaAccepted(platform, media, draft.maxDurationSec)) * 4 +
-		Number(media.export.id === preferredExportId) * 2 +
-		Number(media.variant.id === draft.coverVariantId);
+		Number(media.variant.id === draft.coverVariantId) * 2 +
+		Number(media.export.id === preferredExportId);
 	return (
 		exports
 			.filter(
