@@ -47,7 +47,7 @@ function matches(row: Row, where: Row = {}): boolean {
 /** One Project over in-memory tables. A transaction that throws leaves them as they were, like PostgreSQL. */
 function fixture(options: { music?: boolean; live?: boolean } = {}) {
   const state = {
-    epochOpen: true, accessible: true, log: [] as string[], wakes: [] as string[],
+    epochOpen: true, accessible: true, log: [] as string[], wakes: [] as string[], isolation: [] as Array<string | null>,
     clip: [{ id: "00000000-0000-4000-8000-0000000000c1", projectId: PROJECT, workflowRunId: DETECTION, index: 4 }] as Row[],
     clipRender: [] as Row[], operationReceipt: [] as Row[],
     spareMoment: [{ id: SPARE, projectId: PROJECT, workflowRunId: DETECTION, rank: 0, clip: stored(options) }] as Row[],
@@ -96,7 +96,8 @@ function fixture(options: { music?: boolean; live?: boolean } = {}) {
       if (sql.includes('FROM "SpareMoment"')) return state.spareMoment.map(({ id, clip }) => ({ id, title: clip.title, firstLine: clip.hookText, score: clip.viralityScore, startSec: clip.startSec, endSec: clip.endSec, deletedRanges: clip.deletedRanges, sceneBlocks: clip.sceneBlocks }));
       return [];
     },
-    $transaction: async (run: (tx: unknown) => Promise<unknown>) => {
+    $transaction: async (run: (tx: unknown) => Promise<unknown>, settings?: { isolationLevel?: string }) => {
+      state.isolation.push(settings?.isolationLevel ?? null);
       const before = structuredClone(state);
       try { return await run({ ...client }); } catch (error) { Object.assign(state, before, { log: state.log }); throw error; }
     },
@@ -242,6 +243,15 @@ describe("adding a spare moment", () => {
     expect((await f.add()).clip.index).toBe(5);
   });
 
+  test("that PostgreSQL aborts for a deadlock is a retryable conflict too, and keeps the spare", async () => {
+    const f = fixture(), aggregate = f.client.clip.aggregate;
+    f.client.clip.aggregate = async () => { throw new Prisma.PrismaClientKnownRequestError("deadlock", { code: "P2034", clientVersion: "test" }); };
+    await expect(f.add()).rejects.toMatchObject({ code: "spare_moment_conflict", kind: "conflict" });
+    expect([f.state.spareMoment.length, f.state.clip.length, f.state.operationReceipt.length]).toEqual([1, 1, 0]);
+    f.client.clip.aggregate = aggregate;
+    expect((await f.add()).clip.id).toBe(SPARE);
+  });
+
   test("that is gone, whose Clip was deleted, or whose Project is not accessible is refused with a typed error", async () => {
     const f = fixture();
     await expect(f.add(ana, crypto.randomUUID())).rejects.toMatchObject({ code: "spare_moment_unavailable", kind: "missing" });
@@ -264,6 +274,8 @@ describe("reading spare moments", () => {
       selection: { maxClips: 3, clipsDelivered: 1, belowFloor: true, uncheckedWindows: 2 },
     });
     f.state.accessible = false;
+    // One snapshot: a run installed between the reads cannot pair its notes with the moments it replaced.
+    expect(f.state.isolation).toEqual(["RepeatableRead"]);
     await expect(f.list()).rejects.toMatchObject({ code: "project_not_found" });
   });
   test("the clip list counts the ones still there", async () => {

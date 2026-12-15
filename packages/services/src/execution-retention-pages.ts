@@ -82,6 +82,8 @@ export const retireSourceMediaPage:MaintenancePhaseHandler=async(tx,page)=>{
   const artifact=await tx.executionArtifact.findUnique({where:{storageKey:project.sourceStorageKey},include:{attempt:{include:{dispatch:true}}}});
   if(!artifact?.committedAt||artifact.role!=="source_video"||artifact.attempt.dispatch.subjectKind!=="ingest_job"||!await tx.ingestJob.findFirst({where:{id:artifact.attempt.dispatch.subjectId,projectId:project.id},select:{id:true}}))throw Error("source_retention_binding_unavailable");
   await tx.project.update({where:{id:project.id},data:{sourceStorageKey:null}});
+  // A spare moment can only ever be rendered from this video, so it goes with it.
+  await tx.spareMoment.deleteMany({where:{projectId:project.id}});
   await admitMediaCleanupObligations(tx,[{origin:"assigned_execution_artifact",cleanupClass:"assigned_artifact",objectKey:artifact.storageKey,projectId:project.id,notBefore:new Date(Math.max(artifact.grantExpiresAt.getTime(),artifact.attempt.operationDeadlineAt.getTime())+120000)}]);
   const intent=await tx.mediaCleanupObligation.findUniqueOrThrow({where:{origin_cleanupClass_objectKey:{origin:"assigned_execution_artifact",cleanupClass:"assigned_artifact",objectKey:artifact.storageKey}}});
   dispatchIds.push(...(await queueMediaCleanupBatchWithinTransaction(tx,[intent.id])).map(row=>row.dispatchId));

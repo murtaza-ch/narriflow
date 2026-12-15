@@ -123,6 +123,7 @@ import { resolveBrandOwner, type BrandOwner } from "./brand-ownership";
 import { detectedClipLibraryPlan, libraryIdsOfDocuments, stripDetectedClipRows, stripMissingLibraryMedia, type LibraryWriteScope } from "./library-document-writers";
 import { acquireLibraryLockShared } from "./library-reference-guard";
 import { decodeSpareMoment, readSpareMomentFacts, type SpareMomentFacts } from "./spare-moment";
+import { transactionConflict } from "./transaction-conflict";
 
 export {
   computeDurationOptimality,
@@ -2210,15 +2211,16 @@ export class ClipService {
   /** The Project's More moments: good moments past the Clip Limit, and what the installed detection run delivered. */
   async listSpareMoments(scope: ActorScope, projectId: string): Promise<ProjectSpareMoments> {
     await this.authorizeActor(scope, "content.view");
-    const prisma = requirePrisma();
-    const project = await prisma.project.findFirst({ where: { id: projectId, workspaceId: scope.workspaceId, ...accessibleProjectWhere() }, select: { id: true } });
-    if (!project) throw new ClipActionError("project_not_found");
-    const [spareMoments, installed] = await Promise.all([
-      readSpareMomentFacts(prisma, projectId),
+    // One snapshot, so a run installed between the reads cannot pair its notes with the moments it replaced.
+    const { spareMoments, installed } = await requirePrisma().$transaction(async (tx) => {
+      const project = await tx.project.findFirst({ where: { id: projectId, workspaceId: scope.workspaceId, ...accessibleProjectWhere() }, select: { id: true } });
+      if (!project) throw new ClipActionError("project_not_found");
+      const spareMoments = await readSpareMomentFacts(tx, projectId);
       // A detection run completes in the transaction that installs its clips, so the last one to complete is the installed one.
-      prisma.workflowRun.findFirst({ where: { projectId, stage: "moment_detection", status: "completed" }, orderBy: { updatedAt: "desc" },
-        select: { selectionSummary: true, contentPack: { select: { maxClips: true } } } }),
-    ]);
+      const installed = await tx.workflowRun.findFirst({ where: { projectId, stage: "moment_detection", status: "completed" }, orderBy: { updatedAt: "desc" },
+        select: { selectionSummary: true, contentPack: { select: { maxClips: true } } } });
+      return { spareMoments, installed };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
     const summary = installed?.selectionSummary ? clipSelectionSummarySchema.parse(installed.selectionSummary) : null;
     return { spareMoments, selection: summary && { maxClips: installed?.contentPack?.maxClips ?? null, clipsDelivered: summary.clipsDelivered,
       belowFloor: summary.belowFloor, uncheckedWindows: summary.uncheckedWindows } };
@@ -2270,9 +2272,9 @@ export class ClipService {
           aspectRatios: normalizeAspectRatios(run.contentPack ? [defaultAspectRatioSchema.parse(run.contentPack.defaultAspectRatio)] : undefined) });
       },
     }).catch((error: unknown) => {
-      // The executor has already looked for this command's receipt, so a unique clash left here is another write, such
-      // as a clip made by hand that took the same index. The transaction rolled back and the spare is still there.
-      throw error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002" ? new ClipActionError("spare_moment_conflict") : error;
+      // The executor has already looked for this command's receipt, so a unique clash or deadlock left here is another
+      // write, such as a clip made by hand that took the same index. The transaction rolled back and the spare is still there.
+      throw transactionConflict(error) || error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002" ? new ClipActionError("spare_moment_conflict") : error;
     });
     // A replay can outlive its Clip: it was deleted, or a new detection run replaced it.
     const clip = await requirePrisma().clip.findFirst({ where: { id: spareId, projectId, project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() } }, select: clipSnapshotReadSelect });
