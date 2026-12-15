@@ -98,7 +98,9 @@ import {
 
 export const CLIP_COMPOSITION_PLAN_VERSION = 1 as const;
 export const CLIP_COMPOSITION_MAX_TARGETS = 4;
-export const CLIP_COMPOSITION_MAX_SERIALIZED_BYTES = 1024 * 1024;
+/** Per target of the plan. A dense 15-minute word-by-word clip measured 1.24 MB for one format, and each format
+ * repeats its caption layers. */
+export const CLIP_COMPOSITION_MAX_SERIALIZED_BYTES_PER_TARGET = 2 * 1024 * 1024;
 export const CLIP_AUDIO_FADE_IN_SEC = 0.04;
 export const CLIP_AUDIO_FADE_OUT_SEC = 0.12;
 export const SCENE_CONTINUITY_EPSILON_SEC = 0.075;
@@ -3817,7 +3819,7 @@ export function planClipComposition(
   const serialized = JSON.stringify(withoutFingerprint);
   if (
     new TextEncoder().encode(serialized).byteLength >
-    CLIP_COMPOSITION_MAX_SERIALIZED_BYTES
+    CLIP_COMPOSITION_MAX_SERIALIZED_BYTES_PER_TARGET * targets.length
   ) {
     return { status: "invalid", error: { code: "plan_size_exceeded" } };
   }
