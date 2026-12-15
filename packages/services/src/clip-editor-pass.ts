@@ -328,6 +328,22 @@ function storedBounds(
   return stored;
 }
 
+/** Time a closing word needs to be heard whole. */
+const CLOSING_WORD_SEC = 0.1;
+/** How far past the editor's ending a clean one may be. */
+const LATER_ENDING_SEC = 10;
+/** A statement that ends: not a question, a trailing-off or a broken-off line. */
+const FINISHED_LINE = /(?<!\.)[.!。！।۔]["'”’)\s]*$/u;
+
+/** Where speakers talk over each other, a provider can give a line's last words no time of their own, at the instant the
+ * next speaker starts. A cut that ends there stops in mid-sentence. Marks alone are never heard, so they never count. */
+function closesWhole(line: TranscriptUtterance, endSec: number): boolean {
+  const spoken = line.words.filter((word) => /[\p{L}\p{N}]/u.test(word.word));
+  let untimed = 0;
+  while (untimed < spoken.length && spoken.at(-1 - untimed)!.endSec <= spoken.at(-1 - untimed)!.startSec) untimed += 1;
+  return untimed === 0 || endSec - spoken.at(-1)!.startSec >= untimed * CLOSING_WORD_SEC;
+}
+
 export function validateClipEditorResponse(
   content: string,
   request: ClipEditorRequest,
@@ -373,16 +389,32 @@ export function validateClipEditorResponse(
     // the floor drops never suppresses a longer alternate that shares its payoff.
 
     const first = sentences.get(start)!;
-    const span = { startSec: first.startSec, endSec: sentences.get(end)!.endSec, closingIndex: end };
+    const spanTo = (id: number) => ({ startSec: first.startSec, endSec: sentences.get(id)!.endSec, closingIndex: id });
     // Chosen lengths are checked on the clamped span only.
-    const fault = lengthPolicy.kind === "auto" ? autoDurationFault(span, lengthPolicy) : null;
+    const faultAt = (id: number) => (lengthPolicy.kind === "auto" ? autoDurationFault(spanTo(id), lengthPolicy) : null);
+    const fault = faultAt(end);
     if (fault) return fault;
     const title = typeof pick.title === "string" ? clampClipTitle(pick.title) : "";
     if (!title) return { reason: "empty_title" };
     const { hook_score: hookScore, completeness_score: completenessScore, moment_score: momentScore, overall_score: overallScore } = pick;
     if (!isScore(hookScore) || !isScore(completenessScore) || !isScore(momentScore) || !isScore(overallScore)) return { reason: "invalid_scores" };
-    const stored = storedBounds(span, sentences.get(payoff)!, lengthPolicy, window);
+    const storedAt = (id: number) => faultAt(id) ?? storedBounds(spanTo(id), sentences.get(payoff)!, lengthPolicy, window);
+    let stored = storedAt(end), closing = end;
     if ("reason" in stored) return stored;
+    if (!closesWhole(sentences.get(end)!, stored.endSec)) {
+      // The nearest line that ends whole: an earlier one that keeps the payoff, or a finished one soon after. With
+      // neither, the pick stays as it is.
+      const latestSec = sentences.get(end)!.endSec + LATER_ENDING_SEC;
+      const later = (line: TranscriptUtterance) => line.index > end && line.endSec <= latestSec && FINISHED_LINE.test(line.text);
+      const lines = plan.utterances.filter((line) => context.has(line.index));
+      for (const line of [...lines.filter(({ index }) => index >= payoff && index < end).reverse(), ...lines.filter(later)]) {
+        const moved = storedAt(line.index);
+        if ("reason" in moved || !closesWhole(line, moved.endSec)) continue;
+        stored = moved;
+        closing = line.index;
+        break;
+      }
+    }
 
     const previous = clips.at(-1);
     clips.push({
@@ -390,7 +422,7 @@ export function validateClipEditorResponse(
       editorRank: position,
       candidateId: candidate.id,
       startSentence: start,
-      endSentence: end,
+      endSentence: closing,
       payoffSentence: payoff,
       startSec: stored.startSec,
       endSec: stored.endSec,

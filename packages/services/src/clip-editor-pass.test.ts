@@ -476,6 +476,37 @@ describe("stored window", () => {
   });
 });
 
+describe("a closing line whose last words have no time", () => {
+  /** Line 2 (20-29 s) ends on `lost` words at 29 s, and line 3 starts at that instant. */
+  function cut(payoff: number, options: { lost?: string[]; after?: string; overrides?: Partial<ContentPack> } = {}) {
+    const utterances = transcript(40), { lost = ["to", "be."], after = "ends3." } = options;
+    utterances[2] = utterance(2, [["Line2", 20, 24], ["wherever", 25, 29], ...lost.map((word): Word => [word, 29, 29])]);
+    utterances[3] = utterance(3, [["Line3", 29, 31], [after, 32, 34]]);
+    const plan = planOf(utterances, options.overrides), request = requestFor(plan, lines([0, 2]));
+    const clip = validated(plan, request, [pick(1, 1, 0, 2, { payoff_sentence: payoff })]).clips[0]!;
+    return [clip.endSentence, clip.endSec, editedClipToDetectedClip(clip, request, plan).transcriptSlice.at(-1)!.text];
+  }
+
+  test("ends on the line before when that keeps the payoff", () => {
+    expect(cut(1, { overrides: { clipLengthRanges: ["under_30s"] } })).toEqual([1, 19.25, "Line1 ends1."]);
+  });
+
+  test("ends on the next finished line when the payoff is the closing line", () => {
+    expect(cut(2)).toEqual([3, 34.25, "Line3 ends3."]);
+  });
+
+  test("stays where the editor put it when no line close by ends whole", () => {
+    // The next line is a question, and the one after it ends more than 10 s on.
+    expect(cut(2, { after: "ends3?" })).toEqual([2, 29, "Line2 wherever"]);
+    // 34 s is over the one chosen length.
+    expect(cut(2, { overrides: { clipLengthRanges: ["under_30s"] } })).toEqual([2, 29, "Line2 wherever"]);
+  });
+
+  test("a mark alone is never a lost word", () => {
+    expect(cut(1, { lost: ["。"] })).toEqual([2, 29, "Line2 wherever"]);
+  });
+});
+
 describe("chosen clip lengths", () => {
   type Ranges = ContentPack["clipLengthRanges"];
   /** One sentence over these seconds, with a second one long after it, picked whole. */
