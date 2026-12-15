@@ -70,6 +70,7 @@ test("a cleanup that finishes before the purge has listed the Project's files do
   value.rows.push(last);
   await value.run(last);
   expect(value.deleted()).toBe(false);
+  expect(value.rows.filter((row) => row.wakeKind === null && row.reference.subject.id.endsWith(".await"))).toHaveLength(1);
   // A later wake needs only the Project row: the ledger may have dropped the old wait by then.
   value.rows.splice(0, value.rows.length, wake);
   await value.run(wake);
