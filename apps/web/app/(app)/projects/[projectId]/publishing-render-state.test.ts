@@ -41,6 +41,14 @@ describe("exports a plan may post", () => {
 	});
 });
 
+test("a format the platform accepts is posted before one whose file is too large", () => {
+	const variant = (id: string, aspectRatio: string, sizeBytes: number) => ({ id, aspectRatio, sizeBytes, durationSec: 600, hasAsset: true, status: "completed" });
+	const both = (first: number, second: number) =>
+		exported("ready", { variants: [variant("tall", "9:16", first), variant("square", "1:1", second)] as ClipExportSnapshot["variants"] });
+	const chosen = (first: number, second: number) => currentPublicationExport(clip, "instagram_reels", [both(first, second)])?.variant.id;
+	expect([chosen(301_000_000, 280_000_000), chosen(280_000_000, 280_000_000), chosen(301_000_000, 301_000_000)]).toEqual(["square", "tall", "tall"]);
+});
+
 describe("clip render state", () => {
 	test("maps each export status for a chosen platform", () => {
 		expect(clipRenderState(clip, [], ["tiktok"])).toEqual({ kind: "none" });

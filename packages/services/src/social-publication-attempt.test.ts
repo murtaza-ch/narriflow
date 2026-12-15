@@ -157,6 +157,17 @@ describe("Social Publication Attempt", () => {
 		expect(seed.frozen.scheduledFor).toEqual(new Date("2026-08-28T10:00:00Z"));
 	});
 
+	test("a file over the platform's size fails for good on an account, and still goes to a webhook", async () => {
+		const run = async (socialAccountId: string | null, sizeBytes: number) => {
+			const accountSeed: PublicationAttemptSeed = { ...seed, frozen: { ...seed.frozen, platform: "instagram_reels", durationSec: 600, socialAccountId, sizeBytes } };
+			const { attempt } = createAttemptHarness(undefined, accountSeed, 12, {}, async () => ({ id: "account-1", platform: "instagram_reels" }) as PublishSocialAccount);
+			return attempt.execute({ attempt: { attemptId: "attempt-1", claimId: "claim-1" }, signal: new AbortController().signal });
+		};
+		expect((await run("account-1", 300_000_000)).kind).toBe("posted");
+		expect(await run("account-1", 300_000_001)).toMatchObject({ kind: "failed" });
+		expect((await run(null, 300_000_001)).kind).toBe("posted");
+	});
+
 	test.each([
 		null,
 		"social_account_expired",

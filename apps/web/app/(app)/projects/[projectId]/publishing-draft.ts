@@ -6,6 +6,7 @@ import {
 	type SocialPlatform,
 	SOCIAL_PROVIDER_CAPABILITIES,
 	hasFeature,
+	socialProviderMediaIssue,
 } from "@narriflow/validators";
 
 // Access storage only when the client session opens, never during rendering.
@@ -93,13 +94,20 @@ export function currentPublicationExport(
 				Number(b.id === preferredExportId) - Number(a.id === preferredExportId),
 		);
 	for (const item of candidates) {
-		const variant = item.variants.find(
+		const finished = item.variants.filter(
 			(v) =>
 				v.hasAsset &&
 				SOCIAL_PROVIDER_CAPABILITIES[platform].aspectRatios.some(
 					(r) => r === v.aspectRatio,
 				),
 		);
+		// One format's file can be too large where another's is not. With none accepted, the composer says why for the first.
+		const variant =
+			finished.find(
+				(v) =>
+					v.durationSec === null ||
+					!socialProviderMediaIssue({ platform, durationSec: v.durationSec, sizeBytes: v.sizeBytes }),
+			) ?? finished[0];
 		if (variant) return { export: item, variant };
 	}
 	return null;

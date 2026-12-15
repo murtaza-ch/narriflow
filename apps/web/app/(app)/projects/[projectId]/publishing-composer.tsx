@@ -51,6 +51,7 @@ import {
 	socialClipHistoryResponseSchema,
 	socialCaptionLength,
 	planFeatureRequirement,
+	userErrorMessage,
 	type BulkSocialScheduleOutcome,
 	type PublishingDraft,
 	type ProjectPageClip,
@@ -1168,6 +1169,8 @@ minH="220px" p="4" lineHeight="1.8"
 																			{reconnectMessage(account.platform)}{" "}
 																			<Link href={accountsHref}>Reconnect</Link>
 																		</>
+																	) : i.errorCode === "publication_video_not_accepted" ? (
+																		userErrorMessage("publication_media_capability_mismatch")
 																	) : (
 																		<>
 																			This post needs attention.{" "}

@@ -611,7 +611,9 @@ export function createSocialPublicationAttempt(dependencies: {
 			try {
 				if (input.signal.aborted)
 					throw new DOMException("Aborted", "AbortError");
+				// A webhook post has no platform limits, as when it was scheduled.
 				if (
+					platformInput.account &&
 					!socialProviderAcceptsMedia({
 						platform: platformInput.platform,
 						aspectRatio: platformInput.media.aspectRatio,
@@ -879,6 +881,14 @@ export function createSocialPublicationAttempt(dependencies: {
 					platform.capabilities.recovery !== "none" &&
 					lastCheckpointOperation !== null &&
 					platform.reconcile !== undefined;
+				// The frozen file never changes, so a retry would meet the same refusal.
+				const failureDisposition =
+					error instanceof PublicationProviderCallBudgetError ||
+					(error instanceof PublicationPlatformExecutionError &&
+						(error.code === "publication_frozen_media_missing" ||
+							error.code === "publication_media_capability_mismatch"))
+						? ("permanent" as const)
+						: ("safe_retry" as const);
 				const settled = submissionCheckpointed
 					? await dependencies.store.settleUnknown({
 							owned: input.attempt,
@@ -899,12 +909,7 @@ export function createSocialPublicationAttempt(dependencies: {
 							owned: input.attempt,
 							code,
 							phase,
-							disposition:
-								error instanceof PublicationProviderCallBudgetError ||
-								(error instanceof PublicationPlatformExecutionError &&
-									error.code === "publication_frozen_media_missing")
-									? "permanent"
-									: "safe_retry",
+							disposition: failureDisposition,
 							retryAfterMs: null,
 							submissionMayHaveStarted: false,
 							now,
@@ -919,11 +924,7 @@ export function createSocialPublicationAttempt(dependencies: {
 					outcome: settled.kind,
 					disposition: submissionCheckpointed
 						? "attention"
-						: error instanceof PublicationProviderCallBudgetError ||
-								(error instanceof PublicationPlatformExecutionError &&
-									error.code === "publication_frozen_media_missing")
-							? "permanent"
-							: "safe_retry",
+						: failureDisposition,
 					errorCode: code,
 					operation: lastCheckpointOperation?.kind ?? "publish",
 					retryAt:
