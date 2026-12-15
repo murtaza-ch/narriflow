@@ -536,30 +536,36 @@ export function expandClipToCompleteSpeech(
  * processing range still limits its pad. The result is in milliseconds and
  * stays inside [minStartSec, maxEndSec] when the given window does. Past
  * `maxDurationSec` the tail pad gives way first, then the pre-roll.
+ * `closingIndex` names the window's last sentence. Providers give a closing mark or word no duration, and at the
+ * window's end it would read as the next sentence's first word.
  */
 export function padSentenceWindow(input: {
   utterances: TranscriptUtterance[];
+  closingIndex: number;
   startSec: number;
   endSec: number;
   minStartSec: number;
   maxEndSec: number;
   maxDurationSec: number;
 }): { startSec: number; endSec: number } {
-  const tokens = input.utterances.flatMap<Pick<TranscriptWord, "startSec" | "endSec">>((utterance) =>
-    utterance.words.length > 0 ? utterance.words : [utterance],
-  );
   let previousEndSec = Number.NEGATIVE_INFINITY;
   let nextStartSec = Number.POSITIVE_INFINITY;
 
-  for (const token of tokens) {
-    if (token.endSec < token.startSec) continue;
-    if (token.startSec < input.startSec) {
-      previousEndSec = Math.max(previousEndSec, token.endSec);
-    }
-    // A token starting at the exclusive end, zero-duration ones included, belongs to the next
-    // sentence: the slicer leaves it out, so the pad must stop before it.
-    if (token.endSec > input.endSec || token.startSec >= input.endSec) {
-      nextStartSec = Math.min(nextStartSec, token.startSec);
+  let closesOnEmptyWord = false;
+
+  for (const utterance of input.utterances) {
+    const closing = utterance.index === input.closingIndex;
+    for (const token of utterance.words.length > 0 ? utterance.words : [utterance]) {
+      if (token.endSec < token.startSec) continue;
+      if (token.startSec < input.startSec) {
+        previousEndSec = Math.max(previousEndSec, token.endSec);
+      }
+      // A token starting at the exclusive end, zero-duration ones included, belongs to the next
+      // sentence: the slicer leaves it out, so the pad must stop before it.
+      if (token.endSec > input.endSec || token.startSec >= input.endSec) {
+        if (closing && token.endSec <= input.endSec) closesOnEmptyWord = true;
+        else nextStartSec = Math.min(nextStartSec, token.startSec);
+      }
     }
   }
 
@@ -571,10 +577,12 @@ export function padSentenceWindow(input: {
       input.minStartSec,
     ),
   );
+  // The slicer keeps a word of no duration only when the window ends after it.
+  const speechEndSec = closesOnEmptyWord && nextStartSec > input.endSec + 0.001 ? input.endSec + 0.001 : input.endSec;
   let endSec = Math.min(
     input.maxEndSec,
     Math.max(
-      input.endSec,
+      speechEndSec,
       Math.min(input.endSec + DEFAULT_TAIL_PAD_SEC, nextStartSec - SPEECH_COLLISION_GAP_SEC),
     ),
   );

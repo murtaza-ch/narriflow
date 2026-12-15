@@ -504,7 +504,7 @@ function spoken(...words: [number, number][]): TranscriptUtterance[] {
 describe("padSentenceWindow", () => {
   const open = { minStartSec: 0, maxEndSec: 1000, maxDurationSec: 180 };
   const pad = (utterances: TranscriptUtterance[], startSec: number, endSec: number, bounds: Partial<typeof open> = {}) =>
-    padSentenceWindow({ utterances, startSec, endSec, ...open, ...bounds });
+    padSentenceWindow({ utterances, closingIndex: -1, startSec, endSec, ...open, ...bounds });
 
   test("adds the pre-roll and tail pad when both sides are free", () => {
     expect(pad(spoken([10, 20]), 10, 20)).toEqual({ startSec: 9.85, endSec: 20.25 });
@@ -538,6 +538,24 @@ describe("padSentenceWindow", () => {
     expect(normalizeTranscriptSliceForClip(utterances, padded.startSec, padded.endSec)[0]!.words.map((w) => w.word)).toEqual(["w0"]);
   });
 
+  test("keeps the closing sentence's own words of no duration", () => {
+    const said = (closing: [number, number][], next: [number, number][]) => {
+      const utterances = [spoken(...closing)[0]!, { ...spoken(...next)[0]!, index: 1 }];
+      const padded = padSentenceWindow({ utterances, closingIndex: 0, startSec: 10, endSec: 40, ...open });
+      const slice = normalizeTranscriptSliceForClip(utterances, padded.startSec, padded.endSec);
+      expect(normalizeTranscriptSliceForClip(slice, padded.startSec, padded.endSec)).toEqual(slice);
+      expect(resolveClipRenderTiming({ llmModel: "gpt", ...padded, utterances: slice }).transcriptSlice).toEqual(slice);
+      return { endSec: padded.endSec, words: slice.map((line) => line.words.length) };
+    };
+    const closing: [number, number][] = [[10, 40], [40, 40], [40, 40]];
+    // A normal tail when the next sentence leaves room, a millisecond when it leaves almost none.
+    expect(said(closing, [[41, 42]])).toEqual({ endSec: 40.25, words: [3] });
+    expect(said(closing, [[40.02, 42]])).toEqual({ endSec: 40.001, words: [3] });
+    // The next sentence starts at the same instant: nothing tells the two apart by time.
+    expect(said(closing, [[40, 42]])).toEqual({ endSec: 40, words: [1] });
+    expect(said(closing, [[40, 40], [40.5, 42]])).toEqual({ endSec: 40, words: [1] });
+  });
+
   test("never cuts speech to meet the cap", () => {
     expect(pad(spoken([10, 60]), 10, 60, { maxDurationSec: 40 })).toEqual({ startSec: 10, endSec: 60 });
   });
@@ -564,7 +582,7 @@ describe("stored windows up to the 180 s cap are not re-cut", () => {
     const lastEndSec = durationSec + 9.6;
     const utterances = spoken([9, 9.5], [10, 12], [12.5, lastEndSec], [lastEndSec + 1, lastEndSec + 2]);
     utterances[0]!.words[2]!.word = lastWord;
-    const window = padSentenceWindow({ utterances, startSec: 10, endSec: lastEndSec, minStartSec: 0, maxEndSec: 1000, maxDurationSec: 180 });
+    const window = padSentenceWindow({ utterances, closingIndex: 0, startSec: 10, endSec: lastEndSec, minStartSec: 0, maxEndSec: 1000, maxDurationSec: 180 });
     return { window, slice: normalizeTranscriptSliceForClip(utterances, window.startSec, window.endSec) };
   }
 

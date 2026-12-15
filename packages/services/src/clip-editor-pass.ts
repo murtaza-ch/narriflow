@@ -265,6 +265,7 @@ function overlapRejection(kept: readonly MergeCut[], pick: MergeCut): "same_payo
 }
 
 type Bounds = { startSec: number; endSec: number };
+type CutSpan = Bounds & { closingIndex: number };
 type AutoLengthPolicy = Extract<ClipLengthPolicy, { kind: "auto" }>;
 
 function autoDurationFault({ startSec, endSec }: Bounds, { minSec, maxSec }: AutoLengthPolicy): Rejection | null {
@@ -280,7 +281,7 @@ export function clipLengthMs({ startSec, endSec }: Bounds): number {
 
 /** The clamped speech span of a pick, padded, when the user chose the lengths. Every length is a difference of whole
  * milliseconds, so a cut can never be on the wrong side of a limit by rounding. */
-function explicitStoredBounds(span: Bounds, intervals: readonly ClipLengthInterval[], window: ClipEditorStoredWindow, low: number, high: number): Rejection | Bounds {
+function explicitStoredBounds(span: CutSpan, intervals: readonly ClipLengthInterval[], window: ClipEditorStoredWindow, low: number, high: number): Rejection | Bounds {
   const startMs = Math.max(Math.round(span.startSec * 1000), millisecondInside(low, "start"));
   const endMs = Math.min(Math.round(span.endSec * 1000), millisecondInside(high, "end"));
   const interval = intervals.find((item) => clipLengthInInterval(endMs - startMs, item));
@@ -301,7 +302,7 @@ function explicitStoredBounds(span: Bounds, intervals: readonly ClipLengthInterv
 
 /** The bounds a pick is stored with: clamped to the source, padded, and still holding its payoff. */
 function storedBounds(
-  span: Bounds,
+  span: CutSpan,
   payoff: TranscriptUtterance,
   policy: ClipLengthPolicy,
   window: ClipEditorStoredWindow,
@@ -310,7 +311,7 @@ function storedBounds(
   const high = Math.min(window.processingEndSec ?? Number.POSITIVE_INFINITY, window.sourceEdgeSec ?? Number.POSITIVE_INFINITY);
   if (span.startSec < low - EDGE_CLAMP_TOLERANCE_SEC || span.endSec > high + EDGE_CLAMP_TOLERANCE_SEC) return { reason: "outside_source_window" };
 
-  const clamped = { startSec: Math.max(span.startSec, low), endSec: Math.min(span.endSec, high) };
+  const clamped = { ...span, startSec: Math.max(span.startSec, low), endSec: Math.min(span.endSec, high) };
   const stored = policy.kind === "explicit"
     ? explicitStoredBounds(clamped, policy.intervals, window, low, high)
     : autoDurationFault(clamped, policy)
@@ -372,7 +373,7 @@ export function validateClipEditorResponse(
     // the floor drops never suppresses a longer alternate that shares its payoff.
 
     const first = sentences.get(start)!;
-    const span = { startSec: first.startSec, endSec: sentences.get(end)!.endSec };
+    const span = { startSec: first.startSec, endSec: sentences.get(end)!.endSec, closingIndex: end };
     // Chosen lengths are checked on the clamped span only.
     const fault = lengthPolicy.kind === "auto" ? autoDurationFault(span, lengthPolicy) : null;
     if (fault) return fault;
