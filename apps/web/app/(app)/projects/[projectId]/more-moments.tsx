@@ -122,6 +122,10 @@ function MomentsSection({ projectId, canAdd, area, api, moments }: MoreMomentsPr
 				</Collapsible.Indicator>
 			</Collapsible.Trigger>
 			<Collapsible.Content>
+				{/* `retireSourceMediaPage` deletes both together. */}
+				<Text fontSize="13px" color="fg.muted" px="4" pt="3" pb="1">
+					Add the ones you want to keep. We may remove the original video 90 days after import, and unused moments go with it.
+				</Text>
 				<Stack as="ul" listStyleType="none" gap="2" pt="2">
 					{moments.map((moment) => (
 						<MomentRow
