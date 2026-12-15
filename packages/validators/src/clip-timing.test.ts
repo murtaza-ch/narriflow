@@ -595,3 +595,18 @@ describe("stored windows up to the 180 s cap are not re-cut", () => {
     });
   }
 });
+
+describe("the ceiling of a window that names none", () => {
+  /** One sentence from 10 s to 220 s, then another. */
+  const long = spoken([10, 40], [41, 184], [184.5, 220]);
+  long[0]!.words[2]!.word = "done.";
+
+  // Written by the build whose longest clip was 180 s.
+  test("a window of three minutes or less still grows to the end of its sentence, and never past 180 s", () => {
+    expect(getEffectiveClipTiming({ utterances: long, startSec: 10, endSec: 100 })).toMatchObject({ startSec: 10, endSec: 190, durationSec: 180 });
+    expect(getEffectiveClipTiming({ utterances: long, startSec: 10, endSec: 185 })).toMatchObject({ startSec: 10, endSec: 190, durationSec: 180 });
+    expect(getEffectiveClipTiming({ utterances: long, startSec: 10.1, endSec: 190.1 })).toMatchObject({ startSec: 10, endSec: 190, durationSec: 180 });
+    expect(resolveClipRenderTiming({ llmModel: "gpt", utterances: long, startSec: 10, endSec: 185 })).toMatchObject({ startSec: 10, endSec: 190, durationSec: 180 });
+    expect(getEffectiveClipTiming({ utterances: long, startSec: 41, endSec: 185 })).toMatchObject({ startSec: 41, endSec: 220.25 });
+  });
+});
