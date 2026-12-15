@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
-import { workspaceAllowsCapability, type ClipAspectRatio, type ClipRenderResolution, type SocialPlatform, type SocialDeliveryMode, type SocialPostStatus } from "@narriflow/validators";
+import { socialProviderMediaIssue, workspaceAllowsCapability, type ClipAspectRatio, type ClipRenderResolution, type SocialPlatform, type SocialDeliveryMode, type SocialPostStatus } from "@narriflow/validators";
 import type { BrandActorScope } from "./brand-ownership";
 import { ThumbnailPreparationError, validateThumbnailSelection, validateProviderThumbnailAsset, type ThumbnailSelection } from "./thumbnail-frame-preparation";
 import type { ReviewApprovalPrincipal, ReviewApprovalResult } from "./review-approval-gate";
@@ -205,7 +205,7 @@ const publicationIntentFailureCatalog = {
 	social_provider_publishing_disabled: "unavailable",
 	social_account_scope_missing: "unavailable",
 	tiktok_creator_settings_changed: "invalid",
-	tiktok_video_too_long: "invalid",
+	publication_video_not_accepted: "invalid",
 } as const satisfies ExpectedDomainFailureCatalog<string>;
 
 export class PublicationIntentConflictError extends ExpectedDomainFailureError<"publication_intent_conflict"> {
@@ -376,6 +376,7 @@ async function freezePublication(
 	})) {
 		throw new ThumbnailPreparationError("thumbnail_export_mismatch", "The frame does not belong to the selected export revision");
 	}
+	let maxDurationSec: number | undefined;
 	if (input.platform === "tiktok" && input.accountId) {
 		const options = await ports.tiktokOptions({ workspaceId: input.workspaceId, accountId: input.accountId });
 		const inbox = deliveryMode === "tiktok_inbox";
@@ -388,9 +389,12 @@ async function freezePublication(
 			(options.stitchDisabled && providerSettings.disableStitch !== true))) {
 			throw new PublicationIntentStateError("tiktok_creator_settings_changed", "TikTok settings changed. Reload the account settings and review this post.");
 		}
-		if (variant.durationSec && variant.durationSec > options.maximumDurationSec) {
-			throw new PublicationIntentStateError("tiktok_video_too_long", "This video exceeds the account's duration limit.");
-		}
+		maxDurationSec = options.maximumDurationSec;
+	}
+	// A webhook post has no platform limits. A video still rendering is checked again before the platform is called.
+	if (input.accountId && variant.durationSec !== null) {
+		const issue = socialProviderMediaIssue({ platform: input.platform, durationSec: variant.durationSec, sizeBytes: variant.sizeBytes, maxDurationSec });
+		if (issue) throw new PublicationIntentStateError("publication_video_not_accepted", issue);
 	}
 	const state: FrozenPublicationState = {
 		deliveryMode, clipExportId: exported.id, clipExportVariantId: variant.id,

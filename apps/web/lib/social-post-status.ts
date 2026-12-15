@@ -10,20 +10,14 @@
  */
 
 import {
+	SOCIAL_PLATFORM_LABELS,
 	USER_ERROR_MESSAGES,
 	type SocialPlatform,
 	type SocialPostSnapshot,
 } from "@narriflow/validators";
 import { formatDateTime } from "./format";
 
-export const SOCIAL_PLATFORM_LABELS: Record<SocialPlatform, string> = {
-	tiktok: "TikTok",
-	youtube_shorts: "YouTube Shorts",
-	instagram_reels: "Instagram Reels",
-	facebook_reels: "Facebook Reels",
-	linkedin: "LinkedIn",
-	x: "X",
-};
+export { SOCIAL_PLATFORM_LABELS };
 
 export const SOCIAL_POST_STATUS_LABELS: Record<
 	SocialPostSnapshot["status"],

@@ -616,6 +616,7 @@ export function createSocialPublicationAttempt(dependencies: {
 						platform: platformInput.platform,
 						aspectRatio: platformInput.media.aspectRatio,
 						durationSec: platformInput.media.durationSec,
+						sizeBytes: platformInput.media.sizeBytes,
 					})
 				) {
 					throw new PublicationPlatformExecutionError(

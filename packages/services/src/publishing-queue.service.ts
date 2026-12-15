@@ -10,7 +10,7 @@ import {
 	postingScheduleSchema,
 	SOCIAL_PROVIDER_CAPABILITIES,
 	socialCaptionLength,
-	socialProviderAcceptsMedia,
+	socialProviderMediaIssue,
 	sortedPostingSchedule,
 	type AcceptSocialPostProposalInput,
 	type ClipRenderResolution,
@@ -261,14 +261,16 @@ export const publishingQueue = {
 				}
 				// The first format the platform lists that this export finished.
 				const capability = SOCIAL_PROVIDER_CAPABILITIES[account.platform];
-				let variant: (typeof exported.variants)[number] | undefined;
+				let variant: (typeof exported.variants)[number] | undefined, issue: string | null = null;
 				for (const ratio of capability.aspectRatios) {
-					variant = exported.variants.find((candidate) =>
-						clipAspectRatioFromDb[candidate.aspectRatio] === ratio && candidate.status === "completed" && candidate.storageKey && candidate.sizeBytes !== null
-						&& candidate.durationSec !== null && socialProviderAcceptsMedia({ platform: account.platform, aspectRatio: ratio, durationSec: candidate.durationSec }));
-					if (variant) break;
+					const finished = exported.variants.find((candidate) =>
+						clipAspectRatioFromDb[candidate.aspectRatio] === ratio && candidate.status === "completed" && candidate.storageKey && candidate.sizeBytes !== null && candidate.durationSec !== null);
+					if (!finished) continue;
+					const refused = socialProviderMediaIssue({ platform: account.platform, durationSec: finished.durationSec!, sizeBytes: Number(finished.sizeBytes) });
+					if (!refused) { variant = finished; break; }
+					issue ??= refused;
 				}
-				if (!variant) throw new PublishingQueueError("social_proposal_variant_unavailable", "This export has no finished format that this platform accepts. Wait for the export to finish, or export another format.");
+				if (!variant) throw new PublishingQueueError("social_proposal_variant_unavailable", issue ?? "This export has no finished format that this platform accepts. Wait for the export to finish, or export another format.");
 
 				const copy = input.caption === undefined
 					? await tx.assistedCopyVariant.findFirst({

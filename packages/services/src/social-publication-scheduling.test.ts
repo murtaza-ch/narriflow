@@ -527,10 +527,21 @@ describe("publication freeze policy through admission", () => {
 		{ code: "social_account_scope_missing", options: { directEnabled: false } },
 		{ code: "tiktok_creator_settings_changed", options: { privacyOptions: [] } },
 		{ code: "tiktok_creator_settings_changed", options: { commentDisabled: true } },
-		{ code: "tiktok_video_too_long", options: { maximumDurationSec: 20 } },
+		{ code: "publication_video_not_accepted", options: { maximumDurationSec: 20 } },
 	])("applies current TikTok creator policy for $code", async ({ code, options }) => {
 		const h = policyHarness({ readAccount: async () => ({ workspaceId: actor.workspaceId, platform: "tiktok", status: "active", expiresAt: null, canRefresh: false }), tiktokOptions: async () => ({ inboxEnabled: true, directEnabled: true, privacyOptions: ["PUBLIC"], commentDisabled: false, duetDisabled: false, stitchDisabled: false, maximumDurationSec: 60, ...options }) });
 		await expect(h.module.schedule({ ...baseInput, platform: "tiktok", providerSettings: { tiktokPrivacyLevel: "PUBLIC" } })).rejects.toMatchObject({ code });
+	});
+
+	test("a finished video over the platform's length or size is refused with both numbers; a webhook post has no such limit", async () => {
+		const media = (durationSec: number, sizeBytes: number) => ({ readExport: async () => ({ ...readyExport, variants: readyExport.variants.map((variant) => ({ ...variant, durationSec, sizeBytes })) }) });
+		const account = (platform: "facebook_reels" | "instagram_reels") => ({ readAccount: async () => ({ workspaceId: actor.workspaceId, platform, status: "active", expiresAt: null, canRefresh: false }) });
+		const h = policyHarness({ ...account("facebook_reels"), ...media(240, 1000) });
+		await expect(h.module.schedule({ ...baseInput, platform: "facebook_reels" })).rejects.toMatchObject({ code: "publication_video_not_accepted", message: "Facebook Reels takes videos of up to 1:00, and this one is 4:00." });
+		expect(await h.store.count()).toBe(0);
+		await expect(policyHarness({ ...account("instagram_reels"), ...media(600, 300_000_001) }).module.schedule({ ...baseInput, platform: "instagram_reels" })).rejects.toMatchObject({ code: "publication_video_not_accepted" });
+		expect((await policyHarness({ ...account("instagram_reels"), ...media(600, 300_000_000) }).module.schedule({ ...baseInput, platform: "instagram_reels" })).frozen.durationSec).toBe(600);
+		expect((await policyHarness(media(240, 1000)).module.schedule({ ...baseInput, accountId: null, platform: "facebook_reels" })).frozen.durationSec).toBe(240);
 	});
 
 	test("inbox delivery uses upload scope without direct privacy requirements", async () => {

@@ -627,3 +627,19 @@ test("a saved pending request is replayed exactly, whatever the history now says
 	);
 	expect(replayed).toEqual([saved as BulkSocialScheduleRequest]);
 });
+
+test("a post names the platform limit its video breaks, by the finished file where one exists", () => {
+	const facebook = { ...account, platform: "facebook_reels" } as SocialAccountSnapshot;
+	const long = { ...clip, durationSec: 240 };
+	const state = session();
+	state.open([long.id], { ...facts, clips: [long], accounts: [facebook] });
+	const issues = (variant: object | null) => state.issues(draftKey, {
+		...submissionFacts,
+		exports: variant ? submissionFacts.exports.map((item) => ({ ...item, variants: [{ ...item.variants[0]!, ...variant }] }) as ClipExportSnapshot) : [],
+	});
+	const refusal = "Facebook Reels takes videos of up to 1:00, and this one is 4:00.";
+	expect(issues(null)).toContain(refusal);
+	expect(issues({ durationSec: 240, sizeBytes: 1_000 })).toContain(refusal);
+	// Cuts made the file shorter than the clip's window.
+	expect(issues({ durationSec: 55, sizeBytes: 1_000 }).some((issue) => issue.includes("up to"))).toBe(false);
+});

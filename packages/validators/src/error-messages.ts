@@ -328,6 +328,8 @@ export const USER_ERROR_MESSAGES: Record<string, string> = {
 		"Resolve the project's live or uncertain social publication before deleting it.",
 	publication_frozen_media_missing:
 		"The exact video frozen for this post is unavailable. Create a new scheduled post.",
+	publication_media_capability_mismatch:
+		"This video is longer, shorter or larger than the platform allows. Edit the clip, then schedule it again.",
 	publication_media_preparation_failed:
 		"The exact video for this post could not be prepared. Review the clip export and create a new scheduled post.",
 	tiktok_daily_post_limit:

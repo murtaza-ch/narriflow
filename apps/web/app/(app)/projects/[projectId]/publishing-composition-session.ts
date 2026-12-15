@@ -7,6 +7,7 @@ import {
 	savedPublishingGenerationRequestsSchema,
 	SOCIAL_PROVIDER_CAPABILITIES,
 	socialCaptionLength,
+	socialProviderMediaIssue,
 	type BulkSocialScheduleRequest,
 	type BulkSocialScheduleOutcome,
 	type ClipExportSnapshot,
@@ -334,15 +335,21 @@ export function createPublishingCompositionSession(dependencies: {
 		const result: string[] = [];
 		if (draft.reviewedRevision !== pair.clip.editorRevision)
 			result.push("Review this clip's updated video before submitting.");
-		if (
-			!currentPublicationExport(
-				pair.clip,
-				pair.account.platform,
-				input.exports,
-				input.preferredExportId,
-			)
-		)
-			result.push(VIDEO_REQUIRED_ISSUE);
+		const media = currentPublicationExport(
+			pair.clip,
+			pair.account.platform,
+			input.exports,
+			input.preferredExportId,
+		);
+		if (!media) result.push(VIDEO_REQUIRED_ISSUE);
+		// The finished file counts, since scenes and cuts change its length. Until one exists, the clip's own length does.
+		const mediaIssue = socialProviderMediaIssue({
+			platform: pair.account.platform,
+			durationSec: media?.variant.durationSec ?? pair.clip.durationSec,
+			sizeBytes: media?.variant.sizeBytes ?? null,
+			maxDurationSec: input.options[pair.account.id]?.maximumDurationSec,
+		});
+		if (mediaIssue) result.push(mediaIssue);
 		if (draft.deliveryMode === "direct" && !draft.caption.trim())
 			result.push("Write a description.");
 		if (socialCaptionLength(pair.account.platform, draft.caption.trim()) > SOCIAL_PROVIDER_CAPABILITIES[pair.account.platform].textLimit)
@@ -358,8 +365,6 @@ export function createPublishingCompositionSession(dependencies: {
 				if (!options.directEnabled) result.push("Reconnect TikTok to allow direct publication.");
 				if (!options.privacyOptions.includes(String(draft.settings.tiktokPrivacyLevel ?? "")))
 					result.push("Choose visibility.");
-				if (pair.clip.durationSec > options.maximumDurationSec)
-					result.push("This video exceeds the account's duration limit.");
 			}
 		}
 		return result;

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { socialCaptionLength, xWeightedLength } from "./social-provider-capabilities";
+import { SOCIAL_PROVIDER_CAPABILITIES, socialCaptionLength, socialProviderAcceptsMedia, socialProviderMediaIssue, xWeightedLength } from "./social-provider-capabilities";
 
 describe("X weighted caption length", () => {
 	test("counts Latin as 1, CJK and emoji as 2, and every link as 23", () => {
@@ -40,5 +40,25 @@ describe("X weighted caption length", () => {
 		xWeightedLength("a.".repeat(100_000));
 		xWeightedLength(`https://example.com/${")".repeat(100_000)}`);
 		expect(performance.now() - started).toBeLessThan(500);
+	});
+});
+
+describe("a finished video against a platform's length and size", () => {
+	const issue = (platform: keyof typeof SOCIAL_PROVIDER_CAPABILITIES, durationSec: number, sizeBytes: number | null = 1_000, maxDurationSec?: number) =>
+		socialProviderMediaIssue({ platform, durationSec, sizeBytes, maxDurationSec });
+	test("every platform takes a video exactly at its limits, and none one frame or one byte over", () => {
+		for (const platform of Object.keys(SOCIAL_PROVIDER_CAPABILITIES) as Array<keyof typeof SOCIAL_PROVIDER_CAPABILITIES>) {
+			const { durationSec, maxBytes, aspectRatios } = SOCIAL_PROVIDER_CAPABILITIES[platform];
+			expect([issue(platform, durationSec.max, maxBytes), issue(platform, durationSec.min, null)]).toEqual([null, null]);
+			expect(issue(platform, durationSec.max + 1 / 30)).toContain("up to");
+			expect(issue(platform, durationSec.min - 1 / 30)).toContain("at least");
+			if (maxBytes !== null) expect(socialProviderAcceptsMedia({ platform, aspectRatio: aspectRatios[0], durationSec: durationSec.max, sizeBytes: maxBytes + 1 })).toBe(false);
+		}
+	});
+	test("the message names the platform and both numbers, which never read as equal", () => {
+		expect(issue("instagram_reels", 900.03)).toBe("Instagram Reels takes videos of up to 15:00, and this one is 15:01.");
+		expect(issue("instagram_reels", 700, 300_000_001)).toBe("Instagram Reels takes files of up to 300 MB, and this one is 301 MB.");
+		expect(issue("tiktok", 200, 1_000, 180)).toBe("TikTok takes videos of up to 3:00, and this one is 3:20.");
+		expect(issue("tiktok", 700, 1_000, 3_600)).toBe("TikTok takes videos of up to 10:00, and this one is 11:40.");
 	});
 });
