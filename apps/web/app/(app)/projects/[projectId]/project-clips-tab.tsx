@@ -48,8 +48,7 @@ export function ProjectClipsTab({
 	canManageBilling: boolean;
 }) {
 	const { clips } = detail;
-	// Without the original video an added clip could never render; the page header says it is gone.
-	const moreMoments = <MoreMoments projectId={projectId} canAdd={view.canEdit && !view.isSourceExpired} />;
+	const moreMoments = <MoreMoments projectId={projectId} canAdd={view.canEdit} />;
 	const durationSec = project.sourceDurationSeconds;
 	const timecode = typeof durationSec === "number" && durationSec > 0 ? formatDuration(durationSec) : undefined;
 
