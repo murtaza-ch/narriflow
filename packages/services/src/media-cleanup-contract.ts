@@ -12,6 +12,7 @@ export const MEDIA_CLEANUP_ORIGINS = [
   "export_bundle_input",
   "dubbing_input",
   "selection_execution",
+  "transcript_replacement",
   "publication_execution",
   "assigned_execution_artifact",
   "outbound_delivery",

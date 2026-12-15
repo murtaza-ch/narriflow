@@ -29,6 +29,7 @@ import { accessibleProjectWhere } from "./project-access";
 import { syncClipExportAggregates } from "./clip-export-aggregates";
 import {
   admitRetiredClipMediaCleanup,
+  admitMediaCleanupObligations,
 } from "./media-cleanup";
 import { queueExportsFinishedByRun, queueFinishedGenerations } from "./operation-finished";
 import { flushWorkspaceEvents } from "./workspace-event";
@@ -2297,7 +2298,7 @@ export class WorkflowRunLifecycle {
 
     const currentTranscript = await tx.transcript.findUnique({
       where: { projectId: attempt.projectId },
-      select: { workflowAttemptId: true, providerJobId: true, providerModel: true },
+      select: { workflowAttemptId: true, providerJobId: true, providerModel: true, rawStorageKey: true },
     });
     if (
       currentTranscript?.workflowAttemptId !== attempt.attemptId ||
@@ -2335,6 +2336,10 @@ export class WorkflowRunLifecycle {
       create: { projectId: attempt.projectId, ...completedFields },
       update: { ...completedFields, selectionGeneration: { increment: 1 } },
     });
+    // Only this column names the raw result, so a project's deletion could never find the one replaced here.
+    const replacedKey = currentTranscript.rawStorageKey;
+    if (replacedKey && replacedKey !== input.rawStorageKey)
+      await admitMediaCleanupObligations(tx, [{ origin: "transcript_replacement", cleanupClass: "transcript_raw", projectId: attempt.projectId, objectKey: replacedKey }]);
     await queueLibraryIndex(tx, completedTranscript.id);
     if (input.durationSeconds && input.durationSeconds > 0) {
       await tx.project.updateMany({
