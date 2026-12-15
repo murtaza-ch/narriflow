@@ -317,7 +317,9 @@ function storedBounds(
       ?? padSentenceWindow({ utterances: window.sourceUtterances, ...clamped, minStartSec: low, maxEndSec: high, maxDurationSec: policy.maxSec });
   if ("reason" in stored) return stored;
   const durationSec = stored.endSec - stored.startSec;
-  if (!clipDurationWithinBounds(durationSec, false) || stored.startSec < low || stored.endSec > high) {
+  // A speech span of exactly Auto's limit can round to a cut 1 ms over it. Auto refuses that cut, as it was measured.
+  const overAuto = policy.kind === "auto" && durationSec > policy.maxSec + 0.001;
+  if (overAuto || !clipDurationWithinBounds(durationSec, false) || stored.startSec < low || stored.endSec > high) {
     return { reason: "stored_window_invalid" };
   }
   // The slicer that builds the Clip's transcript decides whether the payoff is in the cut.

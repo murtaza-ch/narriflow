@@ -92,7 +92,7 @@ export function ClipLengthField({
   videoSec?: number | null;
   disabled?: boolean;
 }) {
-  const ranges: ClipLengthRange[] = ["auto", ...offeredClipLengths(value, videoSec)];
+  const ranges: ClipLengthRange[] = ["auto", ...offeredClipLengths(videoSec)];
   return (
     <Box>
       <Text fontSize="13px" fontWeight="500" color="fg" mb="2">

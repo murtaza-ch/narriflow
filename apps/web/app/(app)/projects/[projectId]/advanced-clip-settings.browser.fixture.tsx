@@ -65,7 +65,7 @@ test("a source that only rounds up to 30 seconds is not offered 30–59s", async
 	expect(chips()).toEqual(["Auto", "<30s", "30–59s"]);
 });
 
-test("the lengths follow the timeframe as it moves, and a chosen one stays until it is cleared", async () => {
+test("the lengths follow the timeframe as it moves, and a chosen one comes back when it fits again", async () => {
 	await mount({ sourceDurationSec: 61, sourceEdgeSec: 60.4 });
 	expect(chips()).toEqual(["Auto", "<30s", "30–59s", "60–89s"]);
 	expect([submitted("processingStartSec"), submitted("processingEndSec")]).toEqual([[], []]);
@@ -76,16 +76,14 @@ test("the lengths follow the timeframe as it moves, and a chosen one stays until
 	// 59.4 seconds are left.
 	expect(submitted("processingStartSec")).toEqual(["1"]);
 	expect(submitted("processingEndSec")).toEqual([]);
-	expect(chips()).toEqual(["Auto", "<30s", "30–59s", "60–89s"]);
-	expect(form.textContent).toContain(TOO_SHORT);
-
-	await act(async () => chip("60–89s")?.click());
 	expect(chips()).toEqual(["Auto", "<30s", "30–59s"]);
-	expect(form.textContent).not.toContain(TOO_SHORT);
+	expect(form.textContent).toContain(TOO_SHORT);
 
 	await key("Start time", "ArrowLeft");
 	await settle();
 	expect(chips()).toEqual(["Auto", "<30s", "30–59s", "60–89s"]);
+	expect(chip("60–89s")?.getAttribute("aria-pressed")).toBe("true");
+	expect(form.textContent).not.toContain(TOO_SHORT);
 	expect(submitted("processingStartSec")).toEqual([]);
 });
 

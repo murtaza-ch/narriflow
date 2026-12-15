@@ -508,6 +508,11 @@ describe("chosen clip lengths", () => {
     for (const lengthMs of [shortest - 1, longest + 1]) expect(cut([range], 100, (100_000 + lengthMs) / 1000)).toBeNull();
   });
 
+  test("Auto refuses a cut that rounding takes past its limit, and keeps one at the limit", () => {
+    expect(cut(["auto"], 64.0674996, 244.0675004)).toBeNull();
+    expect(cut(["auto"], 64, 244)?.lengthMs).toBe(180_000);
+  });
+
   test("a length is a difference of whole milliseconds, never a rounded difference of seconds", () => {
     // 10.00049 to 39.99951 is 29.99902 s, but the stored edges are 10.000 and 40.000: 30 s.
     expect(cut(["under_30s"], 10.00049, 39.99951)).toBeNull();
