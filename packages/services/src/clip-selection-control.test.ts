@@ -584,21 +584,28 @@ describe("the parent loop", () => {
 
   test("a source or setting that can never be searched ends the run with its reason", async () => {
     for (const code of ["clip_length_exceeds_source", "source_has_no_speech"]) {
-      const { log, run } = parentRun({ prepare: [new WorkflowFailure(code, "permanent", "no")], refusals: [{ kind: "failed", dispatchIds: [] }] });
+      const { log, run } = parentRun({ prepare: [{ kind: "refused", errorCode: code, dispatchIds: [] }], refusals: [{ kind: "failed", dispatchIds: [] }] });
       expect(await run()).toEqual({ kind: "complete", outcome: "failed" });
       expect(log).toEqual({ delivered: [], refused: [code], finals: [], ensures: [] });
     }
   });
 
-  test("a refusal that finds rows takes another pass, and a failure worth retrying is not a refusal", async () => {
-    const raced = parentRun({ prepare: [new WorkflowFailure("source_has_no_speech", "permanent", "no")], refusals: [advanced], reads: [proposing], finals: [waiting] });
+  test("a refusal that finds rows takes another pass, and a thrown failure is left to the step retry", async () => {
+    const raced = parentRun({ prepare: [{ kind: "refused", errorCode: "source_has_no_speech", dispatchIds: [] }], refusals: [advanced], reads: [proposing], finals: [waiting] });
     expect(await raced.run()).toEqual({ kind: "wait", dueAt: at(60_000) });
     expect(raced.log.finals).toEqual([null]);
-    for (const error of [new WorkflowFailure("selection_input_changed", "retryable", "again"), new Error("connection reset")]) {
+    // A new object that failed its check is stored again under a fresh key, even though that one object is lost for good.
+    for (const error of [new WorkflowFailure("selection_input_changed", "retryable", "again"), new WorkflowFailure("selection_storage_changed", "permanent", "gone"), new Error("connection reset")]) {
       const { log, run } = parentRun({ prepare: [error] });
       await expect(run()).rejects.toBe(error);
       expect(log.refused).toEqual([]);
     }
+  });
+
+  test("a run whose length waits for the video sleeps, and reads nothing else", async () => {
+    const { log, run } = parentRun({ prepare: [{ kind: "wait", dueAt: at(15_000), dispatchIds: [] }] });
+    expect(await run()).toEqual({ kind: "wait", dueAt: at(15_000) });
+    expect(log).toEqual({ delivered: [], refused: [], finals: [], ensures: [] });
   });
 
   test("a fifth pass is left to the step retry", async () => {
@@ -857,7 +864,7 @@ test("two plan windows stage ten proposer rows, pass-major, each with its own in
 });
 
 /** A preparation of a new run over the first `durationSec` of the source, with every port observed. */
-async function freshPreparation(options: { contentPack?: Partial<ContentPack>; durationSec: number; probeDurationSec?: number }) {
+async function freshPreparation(options: { contentPack?: Partial<ContentPack>; durationSec: number; probeDurationSec?: number; ingestStatus?: string; write?: () => void }) {
   const rows: Array<Record<string, unknown>> = [], events: string[] = [];
   const objects = new Map<string, Uint8Array>();
   const tx = { $queryRaw: async () => [], workflowRun: { update: async () => ({}) }, mediaCleanupObligation: { updateMany: async () => ({ count: 0 }) },
@@ -867,7 +874,7 @@ async function freshPreparation(options: { contentPack?: Partial<ContentPack>; d
   const base = capsule(await schemaHash(CLIP_DETECTION_JSON_SCHEMA));
   restores.push(spyOn(selectionWindow, "lockClipSelectionParent").mockImplementation((async () => ({ now: T0, transcript: { id: base.transcript.id },
     run: { id: parent.id, generation: 1, deploymentEpoch: 1, status: "queued", contentPack: { ...base.planning.contentPack, addEmojis: true, ...options.contentPack, draft: false } },
-    project: { id: parent.projectId, workspaceId: "workspace", title: "Title", sourceDurationSeconds: options.durationSec,
+    project: { id: parent.projectId, workspaceId: "workspace", title: "Title", ingestStatus: options.ingestStatus ?? "ready", sourceDurationSeconds: options.durationSec,
       sourceProbe: options.probeDurationSec === undefined ? null : { durationSec: options.probeDurationSec, video: null, audio: null }, brandSnapshot: null, brandProfileSnapshot: null, brandProfileId: null } })) as never));
   restores.push(spyOn(mediaCleanup, "admitMediaCleanupObligations").mockImplementation((async () => {}) as never));
   restores.push(spyOn(executionObjectCleanup, "lockPlannedExecutionObject").mockImplementation((async () => {}) as never));
@@ -876,7 +883,7 @@ async function freshPreparation(options: { contentPack?: Partial<ContentPack>; d
   restores.push(spyOn(console, "warn").mockImplementation(() => {}));
   const storage: ClipSelectionControlPorts["storage"] = {
     read: async reference => objects.get(reference.storageKey)!,
-    write: async (key, bytes) => { events.push("write"); objects.set(key, bytes); return { etag: '"w"', byteLength: bytes.byteLength, sha256: await clipSelectionBytesHash(bytes) }; },
+    write: async (key, bytes) => { events.push("write"); options.write?.(); objects.set(key, bytes); return { etag: '"w"', byteLength: bytes.byteLength, sha256: await clipSelectionBytesHash(bytes) }; },
   };
   const preparation = createClipSelectionPreparation({ database: () => ({ $transaction: async (body: (client: unknown) => Promise<unknown>) => body(tx) }) as never, storage,
     provider: base.provider, editorProvider: editorPass.provider, guidance: { promptLine: async () => { events.push("guidance"); return null; } },
@@ -918,7 +925,7 @@ test("preparation freezes the prompts of the chosen clip lengths, and the contra
 test("a source shorter than every chosen length fails before anything is tagged, stored or inserted", async () => {
   const contentPack: Partial<ContentPack> = { clipLengthRanges: ["30_to_59s"] };
   const short = await freshPreparation({ durationSec: 30, probeDurationSec: 29.999, contentPack });
-  await expect(short.prepare()).rejects.toMatchObject({ code: "clip_length_exceeds_source", disposition: "permanent" });
+  expect(await short.prepare()).toEqual({ kind: "refused", errorCode: "clip_length_exceeds_source", dispatchIds: [] });
   expect([short.events, short.rows]).toEqual([[], []]);
   for (const spy of restores.splice(0)) spy.mockRestore();
 
@@ -926,6 +933,29 @@ test("a source shorter than every chosen length fails before anything is tagged,
   expect(await long.prepare()).toMatchObject({ kind: "prepared", windowCount: 3 });
   expect(long.events).toEqual(["guidance", "tag", "write"]);
   expect(long.rows).toHaveLength(3);
+});
+
+test("a stored object that fails its check is an error to retry, never a refusal of the source", async () => {
+  const lost = new WorkflowFailure("selection_storage_changed", "permanent", "gone");
+  const { rows, prepare } = await freshPreparation({ durationSec: 700, write: () => { throw lost; } });
+  await expect(prepare()).rejects.toBe(lost);
+  expect(rows).toEqual([]);
+});
+
+test("a chosen length near the audio's length waits for the video, and nothing else does", async () => {
+  const outcome = async (durationSec: number, options: { ingestStatus?: string; probeDurationSec?: number; clipLengthRanges?: ContentPack["clipLengthRanges"] }) => {
+    const { events, prepare } = await freshPreparation({ durationSec, ingestStatus: options.ingestStatus ?? "downloading", probeDurationSec: options.probeDurationSec, contentPack: { clipLengthRanges: options.clipLengthRanges ?? ["30_to_59s"] } });
+    const prepared = await prepare();
+    if (prepared.kind === "wait") expect([prepared.dueAt, events]).toEqual([at(15_000), []]);
+    for (const spy of restores.splice(0)) spy.mockRestore();
+    return prepared.kind;
+  };
+  // 29 s of audio can belong to a 30.1 s video, and 31 s of audio to one of 29.9 s.
+  expect([await outcome(29, {}), await outcome(31, {})]).toEqual(["wait", "wait"]);
+  expect([await outcome(27, {}), await outcome(32, {})]).toEqual(["refused", "prepared"]);
+  expect(await outcome(29, { probeDurationSec: 30.1 })).toBe("prepared");
+  expect(await outcome(29, { ingestStatus: "ready" })).toBe("refused");
+  expect(await outcome(29, { clipLengthRanges: ["auto"] })).toBe("prepared");
 });
 
 /** Runs the real editor window over each of these proposer slots, then returns what `readFinalization` reports. A slot

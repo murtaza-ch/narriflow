@@ -39,11 +39,20 @@ export function selectionPassCount({ maxClips }: Pick<ContentPack, "maxClips">, 
   return totalDurationSec <= 600 ? 3 : CLIP_SELECTION_MAX_PASSES;
 }
 
+/** Speech is measured before the video is: the audio's length is cut to whole seconds, and the video may differ from it by
+ * about one more. Within that margin of a chosen length, only the video's own edge can tell whether the length fits. */
+const SOURCE_EDGE_MARGIN_SEC = 2;
+export function clipLengthFitPending({ contentPack: pack, sourceDurationSec, sourceProbeDurationSec }: Pick<ClipSelectionPlanInput, "contentPack" | "sourceDurationSec" | "sourceProbeDurationSec">): boolean {
+  if (pack.mode === "caption_only" || sourceDurationSec === null || sourceProbeDurationSec !== null) return false;
+  const exceeds = (marginSec: number) => clipLengthsExceedSource(pack, { durationSec: sourceDurationSec + marginSec, probeDurationSec: null });
+  return exceeds(-SOURCE_EDGE_MARGIN_SEC) && !exceeds(SOURCE_EDGE_MARGIN_SEC);
+}
+
 export function buildClipSelectionPlan(input: ClipSelectionPlanInput): ParallelClipSelectionPlan | { kind: "caption_only"; clips: FinalDetectedClip[] } {
   const pack = input.contentPack, all = splitUtterancesIntoSentences(input.utterances);
   const measuredEnd = all.reduce((end, utterance) => Math.max(end, utterance.endSec), 0);
   const sourceDurationSec = input.sourceDurationSec || measuredEnd || null;
-  const start = pack.processingStartSec ?? 0, end = pack.processingEndSec ?? sourceDurationSec ?? 0;
+  const start = pack.processingStartSec ?? 0, chosenEnd = pack.processingEndSec ?? sourceDurationSec ?? 0;
   if (pack.mode === "caption_only") {
     const window = wholeSourceWindow(pack, { durationSec: Math.max(1, sourceDurationSec ?? measuredEnd), probeDurationSec: input.sourceProbeDurationSec });
     const fault = wholeSourceWindowFault(window);
@@ -60,19 +69,19 @@ export function buildClipSelectionPlan(input: ClipSelectionPlanInput): ParallelC
   if (!all.length && !input.fullText.length) throw new WorkflowFailure("source_has_no_speech", "permanent", USER_ERROR_MESSAGES.source_has_no_speech!);
   const utterances = pack.processingStartSec !== null || pack.processingEndSec !== null ? all.filter(utterance =>
     (pack.processingStartSec === null || utterance.endSec > pack.processingStartSec) && (pack.processingEndSec === null || utterance.startSec < pack.processingEndSec)) : all;
+  // A chosen end can lie past the source. Only real footage makes windows and passes; the prompts keep the range as chosen.
+  const end = knownDurationSec === null ? chosenEnd : Math.min(chosenEnd, wholeSourceWindow(pack, { durationSec: knownDurationSec, probeDurationSec: input.sourceProbeDurationSec }).endSec);
   if (!utterances.length || !Number.isFinite(end - start) || end <= start) throw new WorkflowFailure("transcript_processing_window_empty", "permanent", "Processing window contains no transcript content");
-  const totalDurationSec = end - start, count = Math.ceil(totalDurationSec / CLIP_SELECTION_WINDOW_SECONDS);
+  const searchedSec = end - start, count = Math.ceil(searchedSec / CLIP_SELECTION_WINDOW_SECONDS);
   if (count > CLIP_SELECTION_MAX_WINDOWS) throw new WorkflowFailure("clip_selection_window_limit", "permanent", "The processing window exceeds the supported source duration");
   // Equal slices of the range, each at most 30 minutes, so no window is a short tail. Every window but the
   // last reads 120 s past its slice, so a moment across the edge stays whole in one of them.
-  const edge = (index: number) => index === count ? end : start + totalDurationSec * index / count;
+  const edge = (index: number) => index === count ? end : start + searchedSec * index / count;
   const windows: PlannedClipSelectionWindow[] = Array.from({ length: count }, (_, windowIndex) => {
     const startSec = edge(windowIndex), endSec = Math.min(end, edge(windowIndex + 1) + CLIP_SELECTION_OVERLAP_SECONDS);
     return { windowIndex, startSec, endSec, utterances: utterances.filter(utterance => (windowIndex === 0 ? utterance.endSec > startSec : utterance.startSec >= startSec) && utterance.startSec < endSec) };
   });
-  // A chosen end can lie past the source, and only real footage decides the passes. The prompts keep the range as chosen.
-  const footageEndSec = knownDurationSec === null ? end : wholeSourceWindow(pack, { durationSec: knownDurationSec, probeDurationSec: input.sourceProbeDurationSec }).endSec;
-  return { kind: "selection", utterances, sourceUtterances: all, sourceDurationSec, totalDurationSec, lengthPolicy: clipLengthPolicy(pack.clipLengthRanges), windows, passes: selectionPassCount(pack, Math.min(end, footageEndSec) - start) };
+  return { kind: "selection", utterances, sourceUtterances: all, sourceDurationSec, totalDurationSec: chosenEnd - start, lengthPolicy: clipLengthPolicy(pack.clipLengthRanges), windows, passes: selectionPassCount(pack, searchedSec) };
 }
 
 /** One window's proposer prompt. Null means a deterministic empty result, requiring no provider permit.

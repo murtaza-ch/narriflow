@@ -12,6 +12,9 @@
 -- The EXCLUSIVE lock waits out every writer that freezes a pack (each reads ExecutionEpoch FOR
 -- SHARE). The check below then repeats the runbook's query under that lock, so a request the old
 -- Worker accepted just before its fence cannot land between the query and this conversion.
+--
+-- Recipes and upload settings are whole JSON documents, so a write the old Worker still had in hand
+-- could put an old pack back after the conversion. The two constraints refuse it.
 BEGIN;
 LOCK TABLE "ExecutionEpoch" IN EXCLUSIVE MODE;
 DO $$
@@ -74,6 +77,13 @@ UPDATE "OperationReceipt"
 SET "result" = jsonb_set("result", '{contentPack}', pg_temp.converted_content_pack("result" -> 'contentPack'))
 WHERE "command" IN ('create_recipe', 'duplicate_recipe')
   AND jsonb_typeof("result" -> 'contentPack') = 'object';
+
+ALTER TABLE "Recipe" ADD CONSTRAINT "Recipe_contentPack_current_fields" CHECK (
+  NOT ("contentPack" ?| ARRAY['clipCountTarget', 'clipLengthPreset', 'clipDurationSecTarget', 'minDurationSec',
+                              'preferredMinDurationSec', 'preferredMaxDurationSec', 'maxDurationSec']));
+ALTER TABLE "UploadSession" ADD CONSTRAINT "UploadSession_contentPack_current_fields" CHECK (
+  NOT (("generationSettings" -> 'contentPack') ?| ARRAY['clipCountTarget', 'clipLengthPreset', 'clipDurationSecTarget', 'minDurationSec',
+                                                        'preferredMinDurationSec', 'preferredMaxDurationSec', 'maxDurationSec']));
 
 DROP FUNCTION pg_temp.converted_content_pack(JSONB);
 DROP FUNCTION pg_temp.clip_length_ranges(TEXT);

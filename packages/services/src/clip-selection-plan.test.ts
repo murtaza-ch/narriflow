@@ -99,6 +99,10 @@ test("few clips or a short range need fewer passes: the first rule that matches 
   // A chosen end past the source adds no footage, so it adds no passes; the prompt still names the range as chosen.
   const past = buildClipSelectionPlan({ ...input(590), contentPack: { ...pack, maxClips: null, processingStartSec: 0, processingEndSec: 610 } });
   expect(past.kind === "selection" && [past.passes, past.totalDurationSec]).toEqual([3, 610]);
+  expect(past.kind === "selection" && past.windows.map((window) => [window.startSec, window.endSec])).toEqual([[0, 590]]);
+  // An end far past the source neither adds windows nor trips the window limit.
+  const far = buildClipSelectionPlan({ ...input(590), contentPack: { ...pack, maxClips: null, processingStartSec: 0, processingEndSec: 10_801 } });
+  expect(far.kind === "selection" && [far.passes, far.windows.length, far.totalDurationSec]).toEqual([3, 1, 10_801]);
   const long = buildClipSelectionPlan({ ...input(601), contentPack: { ...pack, maxClips: null, processingStartSec: 0, processingEndSec: 610 } });
   expect(long.kind === "selection" && long.passes).toBe(5);
 });

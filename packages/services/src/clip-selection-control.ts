@@ -280,13 +280,9 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
         return result.kind === "wait" ? { kind: "wait", dueAt: result.dueAt } : { kind: "complete", outcome: result.kind };
       }
       async function pass(): Promise<ClipSelectionControlResult | null> {
-        let prepared: Awaited<ReturnType<Preparation["prepare"]>>;
-        try { prepared = await ports.preparation.prepare(reference); }
-        catch (error) {
-          // No retry changes what the source or its settings are, so the run ends with that reason.
-          if (error instanceof WorkflowFailure && error.disposition === "permanent") return settle(await finalization!.refuseClipSelection(reference, error.code));
-          throw error;
-        }
+        const prepared = await ports.preparation.prepare(reference);
+        if (prepared.kind === "refused") return settle(await finalization!.refuseClipSelection(reference, prepared.errorCode));
+        if (prepared.kind === "wait") return { kind: "wait", dueAt: prepared.dueAt };
         if (prepared.dispatchIds.length) await ports.deliver(prepared.dispatchIds);
         if (prepared.kind !== "prepared") return prepared.kind === "superseded" ? { kind: "complete", outcome: "superseded" } : finalize(null);
         const state = await ports.preparation.readFinalization(reference);

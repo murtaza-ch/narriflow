@@ -7,7 +7,7 @@ import { prepareDetectedClipSeed } from "./clip-detection-persistence";
 import { resolveDefaultSceneBlocks } from "./clip-default-scenes";
 import { clipSelectionContract, clipSelectionEditorInputHash, clipSelectionWindowInputHash, encodeClipSelectionInput, encodeClipSelectionResult } from "./clip-selection-input";
 import { CLIP_EDITOR_REQUEST_VERSION } from "./clip-editor-pass";
-import { buildClipSelectionPlan, clipSelectionWindowPrompt } from "./clip-selection-plan";
+import { buildClipSelectionPlan, clipLengthFitPending, clipSelectionWindowPrompt } from "./clip-selection-plan";
 import { CLIP_SELECTION_ROLE_BUDGET, clipSelectionLineageCurrent, clipSelectionMembership, clipSelectionPhase, editorProposerIndex, isEditorSlot, lockClipSelectionParent, lockClipSelectionWindow, registerClipSelectionWindow,
   type ClipSelectionMembership, type ClipSelectionObjectReference, type ClipSelectionRole } from "./clip-selection-window";
 import { WorkflowFailure } from "./workflow-attempt-contract";
@@ -24,7 +24,11 @@ export interface ClipSelectionStorage {
 }
 /** `windowCount` is the run's proposer-row count, the plan's passes × windows (1 for caption-only). */
 export type ClipSelectionPreparation = { kind: "prepared"; windowCount: number; windows: ExecutionDispatchReference[]; dispatchIds: string[] }
-  | { kind: "completed" | "failed" | "cancelled" | "superseded"; dispatchIds: string[] };
+  | { kind: "completed" | "failed" | "cancelled" | "superseded"; dispatchIds: string[] }
+  /** The source or its settings can never be searched, so no retry helps. Nothing was stored or spent. */
+  | { kind: "refused"; errorCode: string; dispatchIds: string[] }
+  /** The video's exact length decides whether a chosen length fits, and it has not arrived yet. */
+  | { kind: "wait"; dueAt: Date; dispatchIds: string[] };
 export type ClipSelectionFinalizationRead =
   | { kind: "superseded" | "terminal" | "not_prepared" | "failed" }
   | { kind: "proposing" | "editing"; dueWindows: ExecutionDispatchReference[] }
@@ -175,6 +179,9 @@ export async function tagSelection(input: { capsule: ClipSelectionInput; workspa
   return { audienceDataLine, tagged, taggedEmojis };
 }
 
+/** How soon a run that needs the video's exact length looks again. A video that never arrives cancels the run. */
+const SOURCE_EDGE_WAIT_MS = 15_000;
+
 /** `database` is read for each command, like the lifecycle's. */
 export function createClipSelectionPreparation(config: { database: () => PrismaClient; storage: ClipSelectionStorage; provider: ClipSelectionInput["provider"];
   editorProvider: ClipSelectionInput["editorPass"]["provider"]; guidance?: { promptLine(workspaceId: string): Promise<string | null> };
@@ -218,8 +225,15 @@ export function createClipSelectionPreparation(config: { database: () => PrismaC
         return { kind: "new" as const, state, capsule: await capsule(tx, state, reference, null, null, null) };
       });
       if (initial.kind !== "new") return initial;
-      // Before tagging, so a run no plan exists for fails with nothing spent and no window rows. Tags and guidance do not change the plan.
-      const plan = buildClipSelectionPlan(initial.capsule.planning);
+      const { project } = initial.state;
+      if (project.ingestStatus !== "ready" && clipLengthFitPending(initial.capsule.planning)) return { kind: "wait", dueAt: new Date(initial.state.now.getTime() + SOURCE_EDGE_WAIT_MS), dispatchIds: [] };
+      // Before tagging, so a run no plan exists for ends with nothing spent and no window rows. Tags and guidance do not change the plan.
+      let plan: ReturnType<typeof buildClipSelectionPlan>;
+      try { plan = buildClipSelectionPlan(initial.capsule.planning); }
+      catch (error) {
+        if (error instanceof WorkflowFailure && error.disposition === "permanent") return { kind: "refused", errorCode: error.code, dispatchIds: [] };
+        throw error;
+      }
       // A failed optional guidance read keeps the current product's degradation.
       // Tagging is frozen here once. Spend policy (accepted): until the windows
       // commit, a failed command attempt or a concurrent preparation may tag
