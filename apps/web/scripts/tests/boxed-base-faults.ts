@@ -208,6 +208,8 @@ function basePlugin(): string {
   const overrides: Record<string, string> = {};
   for (const [file, text] of baseFiles) {
     let model = file.endsWith("clip-composition-plan.ts") ? looseImports(text) + BASE_SHIM : text;
+    // The base has this helper too, but private; this checkout's modules import it.
+    if (file.endsWith("edit-ranges.ts")) model = model.replace(/^function roundMs\(/m, "export function roundMs(");
     for (const { stem, copy } of siblings) model = model.replaceAll(`"${stem}"`, JSON.stringify(copy));
     overrides[join(ROOT, file)] = model;
   }

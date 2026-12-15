@@ -2186,9 +2186,9 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
   // each hands off to the next one to start.
   const timed = (cues: Omit<GroupedCaptionCues, "limits">) => joinShortCues(shareTiedCues(orderCaptionCues({ ...cues, limits: cueLimits }), cueLimits), cueLimits);
   // A word keeps its side of every hard boundary: its window ends at the first one after its start,
-  // unless it is spoken across it.
+  // unless it is spoken across it. The clip end cuts it for good: there is no video after it to pad into.
   const windowEnd = (startSec: number, endSec: number, padded: number) =>
-    Math.min(padded, ...hardBoundaries(cueLimits).filter((at) => at > startSec + 1e-9 && at >= endSec - 1e-9));
+    Math.max(startSec, Math.min(padded, cueLimits.endSec, ...hardBoundaries(cueLimits).filter((at) => at > startSec + 1e-9 && at >= endSec - 1e-9)));
   // A cue lasts 0.1 s or to its last word's end, within its words' windows. When a hard boundary inside
   // it comes before its last word, that word cannot borrow time from the other side: the cue runs to
   // the end of its window.
@@ -2746,7 +2746,7 @@ function repairCueOrder(grouped: GroupedCaptionCues): GroupedCaptionCues {
 
 /**
  * A cue as drawn: up to the clip end, each piece between scenes (on the composition clock, so measured
- * by length), with the words it shows and whether it lasts. A piece the clip end cuts short lasts.
+ * by length), with the words it shows and whether it lasts.
  */
 function drawnPieces(layer: CompositionCaptionVisualLayer, limits: CaptionCueLimits) {
   const drawn = { startSec: layer.activeRange.startSec, endSec: Math.min(layer.activeRange.endSec, limits.endSec) };
@@ -2755,8 +2755,7 @@ function drawnPieces(layer: CompositionCaptionVisualLayer, limits: CaptionCueLim
     const cue = captionCueSlice(layer, slice, `${layer.id}:piece:${index}`);
     if (!cue) return [];
     const range = captionCueVisibleRange(cue, Number.POSITIVE_INFINITY);
-    const cutByClipEnd = slice.endSec >= limits.endSec - 1e-9 && range.endSec >= slice.outputRange.endSec - 1e-9;
-    const lasts = range.endSec - range.startSec >= MIN_CAPTION_CUE_SEC - 1e-9 || cutByClipEnd;
+    const lasts = range.endSec - range.startSec >= MIN_CAPTION_CUE_SEC - 1e-9;
     // Where it is drawn, on the base clock: from its first word, to its last word's end.
     const drawnStart = range.startSec - slice.shiftSec;
     const drawnEnd = range.endSec - slice.shiftSec;
@@ -2784,7 +2783,8 @@ function strandedWords(layer: CompositionCaptionVisualLayer, pieces: ReturnType<
  * all that, the cue after it joins the one before it when it goes on that cue's speech (another speaker
  * cut in), or it joins the half on its side of a cut that parts it, or the next cue, from the cue beside
  * it, when its words then last and no other cue loses time. Otherwise it stays as it is: a word between two hard
- * boundaries closer than MIN_CAPTION_CUE_SEC may then stay short. A cue the clip end cuts short stays too.
+ * boundaries closer than MIN_CAPTION_CUE_SEC may then stay short. The clip end is no exception: a word
+ * spoken in its last milliseconds takes free time before it, or shows with the cue before.
  *
  * Settling is a loop, not one pass: each change moves a neighbour's drawn bounds (a cue is drawn until
  * the next one starts, and a backward stretch or a join starts a cue sooner), so a cue settled earlier
@@ -3083,12 +3083,15 @@ function boundCaptionCues(layers: CompositionCaptionVisualLayer[], limits: Capti
     // utterance's onset. Reserve its minimum display window before that
     // handoff instead of dropping the word or painting two cues together;
     // never across a scene or a cut it follows, so it keeps its side.
+    // Nor does a word start in the clip's last MIN_CAPTION_CUE_SEC, after the last frame of the video: a
+    // style that shows each word as it is spoken would never paint it.
     const words = [...layer.words];
     for (let at = words.length - 1; at >= 0; at--) {
       const word = words[at]!;
-      if (word.startSec >= before) {
+      const latest = Math.min(word.startSec >= before ? before - 0.05 : word.startSec, limits.endSec - MIN_CAPTION_CUE_SEC);
+      if (latest < word.startSec) {
         const side = Math.max(...hardBoundaries(limits).filter((boundary) => boundary <= word.startSec + 1e-9), Number.NEGATIVE_INFINITY);
-        words[at] = { ...word, startSec: Math.max(layer.activeRange.startSec, side, before - 0.05) };
+        words[at] = { ...word, startSec: Math.max(layer.activeRange.startSec, side, latest) };
       }
       before = words[at]!.startSec;
     }

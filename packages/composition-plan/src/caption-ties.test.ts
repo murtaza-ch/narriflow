@@ -60,10 +60,9 @@ function expectEveryWord(document: EditorDocument, words: Word[][]) {
   for (const [word] of words.flat()) expect(srt).toContain(word);
   for (const layer of burned) expect(layer.activeRange.endSec).toBeGreaterThan(layer.activeRange.startSec);
   for (const cue of cues) expect(cue.endSec).toBeGreaterThan(cue.startSec);
-  // Each word is in a cue of at least MIN_CAPTION_CUE_SEC, or one the clip end cuts short.
-  const end = Math.max(...cues.map((cue) => cue.endSec));
+  // Each word is in a cue of at least MIN_CAPTION_CUE_SEC.
   for (const [word] of words.flat()) {
-    expect([word, cues.some((cue) => cue.text.split(" ").includes(word) && (cue.endSec - cue.startSec >= MIN_CAPTION_CUE_SEC - 1e-9 || cue.endSec === end))]).toEqual([word, true]);
+    expect([word, cues.some((cue) => cue.text.split(" ").includes(word) && cue.endSec - cue.startSec >= MIN_CAPTION_CUE_SEC - 1e-9)]).toEqual([word, true]);
   }
   return { burned, cues };
 }
@@ -173,16 +172,17 @@ describe("tied words in captions", () => {
   });
 
   test("tied cues with no time around them share one cue, listed in a row per utterance", () => {
-    // "so" fills the time before the tie, and one millisecond before the clip end is less than a millisecond each.
+    // "so" fills the time before the tie, and the clip ends one millisecond after it: no frame is left for
+    // the tied words, so they show with "so".
     const words: Word[][] = [[["so", 7.9, 8]], [["Yeah", 8, 8]], [["Go", 8, 8]]];
     const document = documentOf(words, { wordsPerCue: 1, clipEndSec: 8.001 });
     const { cues } = expectEveryWord(document, words);
-    expect(cues.map((cue) => [cue.text, cue.startSec, cue.endSec])).toEqual([["so", 7.9, 8], ["Yeah Go", 8, 8.001]]);
+    expect(cues.map((cue) => [cue.text, cue.startSec, cue.endSec])).toEqual([["so Yeah Go", 7.9, 8.001]]);
     // The Studio lists each utterance's words in its own row, over the one cue's time.
     expect(deriveCaptionLines(document).map((line) => [line.utterance, line.words, line.text, line.startSec, line.endSec])).toEqual([
-      [0, [0], "so", 7.9, 8],
-      [1, [0], "Yeah", 8, 8.001],
-      [2, [0], "Go", 8, 8.001],
+      [0, [0], "so", 7.9, 8.001],
+      [1, [0], "Yeah", 7.9, 8.001],
+      [2, [0], "Go", 7.9, 8.001],
     ]);
   });
 });
