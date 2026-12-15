@@ -283,8 +283,20 @@ One finishing call per proposer window and Selection Pass. It reads that propose
 _Avoid_: Reranker, ranking step, review, second window
 
 **Selection Pass**:
-One independent proposer-plus-editor sample of the whole source. A generation runs five and merges them into one ranked list, deduplicated across passes (ADR 0033).
+One independent proposer-plus-editor sample of the whole source. A generation runs two, three or five, by its Clip Limit and the length of the processed range, and merges them into one ranked list, deduplicated across passes (ADR 0033).
 _Avoid_: Round, replicate
+
+**Clip Limit**:
+The most Clips a generation delivers, from 1 to 100, or Auto for every good one found. A generation never pads to reach it, so it can deliver fewer. Screens call it "Number of clips" and write a limit as "Up to 10".
+_Avoid_: Clip count, target count, requested clips
+
+**Clip Length Range**:
+One of the fixed length bands a user can choose for a generation: under 30 seconds, 30 to 59, 60 to 89, or 90 seconds to 3 minutes. Several can be chosen together, and every delivered Clip then fits one of them as selected, before Clip Cleanup and edits. Auto means no choice: the moment decides its own length.
+_Avoid_: Length preset, target duration, preferred duration
+
+**Spare Moment**:
+A finished selection a generation ranked past its Clip Limit. It is kept with the Project and not rendered until someone adds it, which turns it into a Clip at no credit cost. The next generation that installs clips replaces the whole set. Screens call them "More moments".
+_Avoid_: Extra clip, hidden clip, draft clip, Clip Candidate
 
 **Selection Audit**:
 The record of one completed Editor Pass: the Clip Candidates it saw, its verdict on each, the accepted picks, the first 100 rejected picks with reasons and the total rejection count, the delivered count, and the prompt version and models. It is kept with the editor's result for the life of the Project. No product surface shows it.
