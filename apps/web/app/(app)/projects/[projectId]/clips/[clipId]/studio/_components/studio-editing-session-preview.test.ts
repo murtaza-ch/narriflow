@@ -870,13 +870,104 @@ describe("StudioEditingSession preview eligibility seam", () => {
     );
     await waitForSnapshot(session, (snapshot) => snapshot.status === "ready");
 
-    for (let attempt = 0; attempt < 50; attempt += 1) {
-      runtime.advance(8_000);
+    for (let attempt = 0; attempt < 45; attempt += 1) {
+      runtime.advance(5_000);
       await Promise.resolve();
     }
-
     expect(polls).toBe(45);
+
+    // Then one read every 30 s for as long as a preparation may run (45 minutes), and no more.
+    runtime.advance(5_000);
+    await Promise.resolve();
+    expect(polls).toBe(45);
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      runtime.advance(30_000);
+      await Promise.resolve();
+    }
+    expect(polls).toBe(45 + 90);
     expect(session.getSnapshot().preview.proxy).toBeNull();
+  });
+
+  describe("a long clip's proxy that is ready after twelve minutes", () => {
+    const READY = { previewUrl: "https://cdn.example.com/late.mp4", previewStartSec: 6, previewDurationSec: 38, waveformPeaksUrl: "/preview-peaks?v=late" };
+    const NOT_READY = { previewUrl: null, previewStartSec: 0, previewDurationSec: null, waveformPeaksUrl: null };
+    const flush = async () => {
+      for (let tick = 0; tick < 12; tick += 1) await Promise.resolve();
+    };
+    async function open() {
+      const cloud = makeDocument();
+      const runtime = new ManualRuntime();
+      const server = { proxyReady: false, evidenceReady: false, preparing: true, proxyReads: 0 };
+      const session = createStudioEditingSession(
+        {
+          userId: "user", projectId: "project", clipId: "clip", cloudRevision: 3, document: cloud, segments: [],
+          preview: { sourceUrl: "https://cdn.example.com/source.mp4", sourcePurged: false, proxy: null, layoutEvidence: null },
+        },
+        makeDeterministicDependencies(cloud, {
+          runtime,
+          preview: {
+            fetchProxyStatus: async () => {
+              server.proxyReads += 1;
+              return server.proxyReady ? READY : NOT_READY;
+            },
+            fetchLayout: async () => ({ evidence: server.evidenceReady ? makeLayoutEvidence() : null, preparing: server.preparing }),
+          },
+        }),
+      );
+      await waitForSnapshot(session, (snapshot) => snapshot.status === "ready");
+      const run = async (ms: number) => {
+        for (let elapsed = 0; elapsed < ms; elapsed += 1_000) {
+          runtime.advance(1_000);
+          await flush();
+        }
+      };
+      return { session, server, run };
+    }
+
+    test("is adopted with the layout evidence, while the render that needed both still runs", async () => {
+      const { session, server, run } = await open();
+      await run(12 * 60_000);
+      expect(session.getSnapshot().preview.proxy).toBeNull();
+      server.proxyReady = server.evidenceReady = true;
+      session.dispatch({ type: "preview.refresh-layout-evidence" });
+      await flush();
+      expect(session.getSnapshot().preview.proxy?.url).toBe(READY.previewUrl);
+    });
+
+    test("is adopted within 30 s when no evidence comes with it", async () => {
+      const { session, server, run } = await open();
+      await run(12 * 60_000);
+      server.proxyReady = true;
+      await run(31_000);
+      expect(session.getSnapshot().preview.proxy?.url).toBe(READY.previewUrl);
+    });
+
+    test("is read once when the preparation settles", async () => {
+      const { server, run, session } = await open();
+      await run(12 * 60_000);
+      const before = server.proxyReads;
+      server.preparing = false;
+      session.dispatch({ type: "preview.refresh-layout-evidence" });
+      await flush();
+      expect(server.proxyReads).toBe(before + 1);
+    });
+
+    test("a new preparation starts over a poll that had stopped", async () => {
+      const { session, server, run } = await open();
+      server.preparing = false;
+      await run(60 * 60_000);
+      const stopped = server.proxyReads;
+      await run(5 * 60_000);
+      expect(server.proxyReads).toBe(stopped);
+
+      server.preparing = true;
+      session.dispatch({ type: "preview.refresh-layout-evidence" });
+      await run(10_000);
+      expect(server.proxyReads).toBeGreaterThan(stopped);
+      server.proxyReady = true;
+      await run(10_000);
+      expect(session.getSnapshot().preview.proxy?.url).toBe(READY.previewUrl);
+    });
   });
 
   test("ignores a proxy response from a closed session generation", async () => {

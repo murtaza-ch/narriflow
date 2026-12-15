@@ -37,6 +37,9 @@ const PREVIEW_POLL_MAX_MS = 5_000;
 /** While no render or export is preparing this clip, check slowly instead of hammering preview-source. */
 const PREVIEW_POLL_SLOW_MS = 30_000;
 const PREVIEW_POLL_MAX_ATTEMPTS = 45;
+/** While one is, reads go on at the slow rate past those, for as long as a preparation may run (45 minutes): a
+ * 15-minute clip's preview takes about twelve. */
+const PREVIEW_POLL_SLOW_ATTEMPTS = 90;
 const LAYOUT_EVIDENCE_POLL_INITIAL_MS = 2_000;
 const LAYOUT_EVIDENCE_POLL_TARGET = "layout-evidence";
 /** While evidence is pending, it can land at most this long before the Studio looks for it. */
@@ -782,6 +785,8 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
   private retainedLayoutEvidence: ClipLayoutEvidenceOutcome | null;
   /** Whether a render of the clip is queued or running. Unknown until the first read, which reads as true. */
   private layoutPreparing = true;
+  /** Whether a read said so: until then `layoutPreparing` is only assumed. */
+  private layoutPreparingSeen = false;
   private proxyPollTimer: number | null = null;
   private readonly audioOnly: boolean;
   private proxyPollTarget: StudioDocumentWindowFingerprint | null = null;
@@ -2920,12 +2925,13 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       !dependencies?.preview?.fetchProxyStatus ||
       this.proxyPollTimer !== null ||
       this.proxyPollRunning ||
-      this.proxyPollAttempts >= PREVIEW_POLL_MAX_ATTEMPTS
+      this.proxyPollAttempts >= PREVIEW_POLL_MAX_ATTEMPTS + (this.layoutPreparing ? PREVIEW_POLL_SLOW_ATTEMPTS : 0)
     ) {
       return;
     }
-    const delayMs = this.layoutPreparing ? this.proxyPollDelayMs : PREVIEW_POLL_SLOW_MS;
-    if (this.layoutPreparing) {
+    const fast = this.layoutPreparing && this.proxyPollAttempts < PREVIEW_POLL_MAX_ATTEMPTS;
+    const delayMs = fast ? this.proxyPollDelayMs : PREVIEW_POLL_SLOW_MS;
+    if (fast) {
       this.proxyPollDelayMs = Math.min(
         PREVIEW_POLL_MAX_MS,
         Math.round(delayMs * 1.7),
@@ -2938,7 +2944,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     }, delayMs);
   }
 
-  /** One immediate read of proxy readiness when a render/export starts or settles. */
+  /** One immediate read of proxy readiness when a render/export starts or settles, or the layout evidence arrives. */
   private requestProxyRead(): void {
     const dependencies = this.dependencies;
     if (!dependencies?.preview?.fetchProxyStatus || this.sourcePurged) return;
@@ -3105,24 +3111,30 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     if (this.sessionGeneration !== expectedSessionGeneration) return;
     this.layoutEvidenceFetching = false;
     let changed = this.adoptLayoutEvidence(outcome);
+    // The server publishes the preview proxy with the evidence, while the render that needed them still runs.
+    // Evidence also ends this poll, so a read that brings it may be the last sign that the proxy is ready.
+    let proxyMayBeReady = changed;
     if (preparing !== null && preparing !== this.layoutPreparing) {
-      const becamePreparing = preparing && !this.layoutPreparing;
       this.layoutPreparing = preparing;
       changed = true;
-      if (becamePreparing && this.proxyPollTimer !== null) {
-        dependencies.runtime.clearTimeout(this.proxyPollTimer);
+      if (!preparing) proxyMayBeReady ||= this.layoutPreparingSeen;
+      else {
+        // A new preparation: the proxy poll starts over, even one that had stopped.
+        if (this.proxyPollTimer !== null) dependencies.runtime.clearTimeout(this.proxyPollTimer);
         this.proxyPollTimer = null;
         this.proxyPollDelayMs = PREVIEW_POLL_INITIAL_MS;
+        this.proxyPollAttempts = 0;
       }
     }
+    if (preparing !== null) this.layoutPreparingSeen = preparing;
+    if (changed) this.publish();
+    if (proxyMayBeReady) this.requestProxyRead();
     if (this.layoutEvidenceRefetchQueued) {
       this.layoutEvidenceRefetchQueued = false;
-      if (changed) this.publish();
       void this.readLayoutEvidence();
       return;
     }
-    if (changed) this.publish();
-    else this.reconcileLayoutEvidencePolling();
+    if (!changed) this.reconcileLayoutEvidencePolling();
   }
 
   /** Keeps what a read returned when it is evidence for this clip; true when the retained evidence changed. */
