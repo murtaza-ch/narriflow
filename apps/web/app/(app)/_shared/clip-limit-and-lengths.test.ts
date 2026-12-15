@@ -22,9 +22,11 @@ describe("clip lengths", () => {
   });
 
   test("a known video length leaves out the lengths it has no room for, but never a chosen one", () => {
-    const all = ["under_30s", "30_to_59s", "60_to_89s", "90s_to_3m"] as const;
-    expect(offeredClipLengths(["auto"], null)).toEqual([...all]);
-    expect(offeredClipLengths(["auto"], 90)).toEqual([...all]);
+    const short = ["under_30s", "30_to_59s", "60_to_89s", "90s_to_3m"] as const;
+    expect(offeredClipLengths(["auto"], null)).toEqual([...short, "3_to_5m", "5_to_10m", "10_to_15m"]);
+    expect(offeredClipLengths(["auto"], 90)).toEqual([...short]);
+    // A long length needs a video twice its shortest clip.
+    expect([359, 360, 600, 1200].map((sec) => offeredClipLengths(["auto"], sec).slice(short.length))).toEqual([[], ["3_to_5m"], ["3_to_5m", "5_to_10m"], ["3_to_5m", "5_to_10m", "10_to_15m"]]);
     expect(offeredClipLengths(["auto"], 89)).toEqual(["under_30s", "30_to_59s", "60_to_89s"]);
     expect(offeredClipLengths(["auto"], 29)).toEqual(["under_30s"]);
     expect(offeredClipLengths(["90s_to_3m"], 45)).toEqual(["under_30s", "30_to_59s", "90s_to_3m"]);

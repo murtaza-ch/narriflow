@@ -14,6 +14,9 @@ export const CLIP_LENGTH_LABELS: Record<ClipLengthRange, string> = {
   "30_to_59s": "30–59s",
   "60_to_89s": "60–89s",
   "90s_to_3m": "90s–3m",
+  "3_to_5m": "3–5m",
+  "5_to_10m": "5–10m",
+  "10_to_15m": "10–15m",
 };
 
 /** "up to 10 clips" inside a sentence; Auto has no number, so it reads "all good clips". */

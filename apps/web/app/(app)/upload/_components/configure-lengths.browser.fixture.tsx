@@ -136,7 +136,7 @@ const importReady = (edgeSec: number) =>
     emit({ event: "workflow.stage.updated", projectId: PROJECT, workflowRunId: PROJECT, seq: 9, stage: "ingest_ready", status: "completed", progress: 100, errorCode: null, emittedAt: "2026-12-15T00:00:00.000Z" } as unknown as WorkflowStageUpdatedEvent);
   });
 
-const ALL = ["Auto", "<30s", "30–59s", "60–89s", "90s–3m"];
+const ALL = ["Auto", "<30s", "30–59s", "60–89s", "90s–3m", "3–5m", "5–10m", "10–15m"];
 
 test("a resumed import of unknown length offers every length until the import has measured it", async () => {
   await mount({ resumed: { sourceDurationSec: null } });
@@ -154,7 +154,7 @@ test("a resumed import starts from the length the server knows, inside the part 
   await mount({ resumed: { sourceDurationSec: 75, processingEndSec: 40, clipLengthRanges: ["90s_to_3m"] } });
   // The saved choice can't fit, but it is never taken away.
   expect(chips()).toEqual(["Auto", "<30s", "30–59s", "90s–3m"]);
-  expect(browser.document.body.textContent).toContain("This video is shorter than the clip lengths you chose.");
+  expect(browser.document.body.textContent).toContain("This video is too short for the clip lengths you chose.");
 });
 
 test("a Drive import opens Configure with the length Drive states", async () => {

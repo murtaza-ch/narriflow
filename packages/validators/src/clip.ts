@@ -7,7 +7,7 @@ export {
 } from "./caption-preset";
 import { brollCuesArraySchema } from "./broll";
 import { captionPresetSchema } from "./caption-preset";
-import { clipLengthPolicy, contentPackInputSchema, clipPlatformTargetSchema, type ClipLengthRange } from "./content-pack";
+import { CLIP_LENGTH_INTERVALS, clipLengthFamily, contentPackInputSchema, clipPlatformTargetSchema, type ClipLengthRange } from "./content-pack";
 import { sourceRangeSchema } from "./edit-ranges";
 import { studioEditsSchema } from "./studio-edits";
 import { transcriptUtteranceSchema } from "./transcript";
@@ -230,7 +230,7 @@ export const clipSnapshotSchema = z.object({
 });
 
 /** The duration a clip's [startSec, endSec) window may have. Detected clips are
- *  10 to 180 seconds. A whole-source clip (a caption-only generation, such as a
+ *  10 to 900 seconds. A whole-source clip (a caption-only generation, such as a
  *  captioned video) is the entire source, so it may be 1 to 180 seconds.
  *
  *  This is the one boundary policy. The persistence codec checks it on encode
@@ -238,7 +238,7 @@ export const clipSnapshotSchema = z.object({
  *  clamp to it, so they can never disagree about how short or long a clip may
  *  get. `Clip.wholeSource` selects the policy; a caller never chooses it. */
 export const CLIP_MIN_DURATION_SEC = 10;
-export const CLIP_MAX_DURATION_SEC = 180;
+export const CLIP_MAX_DURATION_SEC = 900;
 export const WHOLE_SOURCE_CLIP_MIN_DURATION_SEC = 1;
 export const WHOLE_SOURCE_CLIP_MAX_DURATION_SEC = 180;
 
@@ -296,16 +296,27 @@ export function wholeSourceWindowFault(window: { startSec: number; endSec: numbe
   return clipDurationWithinBounds(durationSec, true, 0) ? null : "whole_source_too_long";
 }
 
-/** Whether the processed part of a source is shorter than every clip length chosen, so no cut of it can be valid. It is
- *  measured as a cut is: in whole milliseconds, rounded inward at the source edge. Auto is never too long. */
-export function clipLengthsExceedSource(
-  pack: { clipLengthRanges: readonly ClipLengthRange[]; processingStartSec: number | null; processingEndSec: number | null },
-  source: { durationSec: number; probeDurationSec: number | null },
-): boolean {
-  const policy = clipLengthPolicy(pack.clipLengthRanges);
-  if (policy.kind === "auto") return false;
+/** Whether a clip length is offered for a source whose processed part is this long. A short range needs room for its
+ *  shortest clip. A long one needs twice that, or one clip would be most of the video. Auto is always offered. */
+export function clipLengthOffered(range: ClipLengthRange, processedMs: number): boolean {
+  if (range === "auto") return true;
+  const { startMs } = CLIP_LENGTH_INTERVALS[range];
+  return processedMs >= (clipLengthFamily(range) === "long" ? 2 * startMs : startMs);
+}
+
+type ClipLengthSettings = { clipLengthRanges: readonly ClipLengthRange[]; processingStartSec: number | null; processingEndSec: number | null };
+
+/** The chosen clip lengths that are offered for the processed part of a source. It is measured as a cut is: in whole
+ *  milliseconds, rounded inward at the source edge. */
+export function offeredClipLengthRanges(pack: ClipLengthSettings, source: { durationSec: number; probeDurationSec: number | null }): ClipLengthRange[] {
   const { startSec, endSec } = wholeSourceWindow(pack, source);
-  return millisecondInside(endSec, "end") - millisecondInside(startSec, "start") < policy.intervals[0]!.startMs;
+  const processedMs = millisecondInside(endSec, "end") - millisecondInside(startSec, "start");
+  return pack.clipLengthRanges.filter((range) => clipLengthOffered(range, processedMs));
+}
+
+/** Whether none of the clip lengths chosen is offered for the processed part of a source, so a run can't start. */
+export function clipLengthsExceedSource(pack: ClipLengthSettings, source: { durationSec: number; probeDurationSec: number | null }): boolean {
+  return offeredClipLengthRanges(pack, source).length === 0;
 }
 
 /** The nearest whole millisecond to a hard edge that is not outside it. */

@@ -609,4 +609,12 @@ describe("the ceiling of a window that names none", () => {
     expect(resolveClipRenderTiming({ llmModel: "gpt", utterances: long, startSec: 10, endSec: 185 })).toMatchObject({ startSec: 10, endSec: 190, durationSec: 180 });
     expect(getEffectiveClipTiming({ utterances: long, startSec: 41, endSec: 185 })).toMatchObject({ startSec: 41, endSec: 220.25 });
   });
+
+  test("a longer window may grow to fifteen minutes, and no further", () => {
+    const talk = spoken([10, 400], [401, 905], [905.5, 1200]);
+    talk[0]!.words[2]!.word = "done.";
+    expect(getEffectiveClipTiming({ utterances: long, startSec: 10, endSec: 190.001 })).toMatchObject({ startSec: 10, endSec: 220.25 });
+    expect(resolveClipRenderTiming({ llmModel: "gpt", utterances: long, startSec: 10, endSec: 200 })).toMatchObject({ startSec: 10, endSec: 220 });
+    expect(getEffectiveClipTiming({ utterances: talk, startSec: 10, endSec: 850 })).toMatchObject({ startSec: 10, endSec: 910, durationSec: 900 });
+  });
 });

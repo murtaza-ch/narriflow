@@ -1,4 +1,5 @@
 import { CLIP_MAX_DURATION_SEC } from "./clip";
+import { SHORT_CLIP_MAX_MS } from "./content-pack";
 import type { TranscriptUtterance, TranscriptWord } from "./transcript";
 import { joinTranscriptWords } from "./text-script";
 import { isTerminalWordText, splitUtterancesIntoSentences } from "./utterance-split";
@@ -22,7 +23,6 @@ export interface EffectiveClipTiming {
 }
 
 const DEFAULT_TAIL_PAD_SEC = 0.25;
-const DEFAULT_MAX_DURATION_SEC = CLIP_MAX_DURATION_SEC;
 const MIN_WORD_DURATION_SEC = 0.01;
 // The tail pad must never swallow the start of the next word: when speech
 // continues immediately after the chosen sentence end, the clip has to end
@@ -46,6 +46,12 @@ function clamp(value: number, min: number, max: number) {
 
 function normalizeTime(value: number) {
   return Math.max(0, Math.round(value * 1000) / 1000);
+}
+
+/** How far a window with no ceiling of its own may grow to finish its sentence. One of three minutes or less stops at
+ *  three minutes, so a short clip's timing never depends on how long the longest clip may be. */
+function defaultMaxDurationSec({ startSec, endSec }: Pick<ClipTimingInput, "startSec" | "endSec">) {
+  return Math.round((endSec - startSec) * 1000) <= SHORT_CLIP_MAX_MS ? SHORT_CLIP_MAX_MS / 1000 : CLIP_MAX_DURATION_SEC;
 }
 
 function rebuildText(words: TranscriptWord[]) {
@@ -317,7 +323,7 @@ export function expandClipToMarketWindow(
     typeof input.sourceDurationSec === "number" && input.sourceDurationSec > 0
       ? input.sourceDurationSec
       : Number.POSITIVE_INFINITY;
-  const maxDurationSec = input.maxDurationSec ?? DEFAULT_MAX_DURATION_SEC;
+  const maxDurationSec = input.maxDurationSec ?? defaultMaxDurationSec(input);
   const tailPadSec = input.tailPadSec ?? DEFAULT_TAIL_PAD_SEC;
   const tokens = getSpeechTokens(input.utterances);
 
@@ -436,7 +442,7 @@ export function expandClipToCompleteSpeech(
     typeof input.sourceDurationSec === "number" && input.sourceDurationSec > 0
       ? input.sourceDurationSec
       : Number.POSITIVE_INFINITY;
-  const maxDurationSec = input.maxDurationSec ?? DEFAULT_MAX_DURATION_SEC;
+  const maxDurationSec = input.maxDurationSec ?? defaultMaxDurationSec(input);
   const tailPadSec = input.tailPadSec ?? DEFAULT_TAIL_PAD_SEC;
   const startLimit = Math.min(sourceDurationSec, Math.max(0, input.startSec));
   const endLimit = Math.min(sourceDurationSec, Math.max(startLimit, input.endSec));

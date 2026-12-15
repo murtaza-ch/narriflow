@@ -373,6 +373,8 @@ function planBoundaries(
     startSec: requested.data.startSec,
     endSec: requested.data.endSec,
     sourceDurationSec: state.sourceDurationSec,
+    // A whole-source clip keeps its own ceiling: the codec refuses one that grew past it.
+    ...(state.wholeSource ? { maxDurationSec: bounds.maxSec } : {}),
   });
   // The same reducer the Studio uses, so Scenes, text, SFX, and whole-clip
   // motion move with the footage instead of being left behind.

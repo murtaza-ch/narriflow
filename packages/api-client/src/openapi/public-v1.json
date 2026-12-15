@@ -287,11 +287,14 @@
                     "under_30s",
                     "30_to_59s",
                     "60_to_89s",
-                    "90s_to_3m"
+                    "90s_to_3m",
+                    "3_to_5m",
+                    "5_to_10m",
+                    "10_to_15m"
                   ]
                 },
                 "minItems": 1,
-                "maxItems": 4,
+                "maxItems": 7,
                 "default": [
                   "auto"
                 ],
@@ -1000,11 +1003,14 @@
                 "under_30s",
                 "30_to_59s",
                 "60_to_89s",
-                "90s_to_3m"
+                "90s_to_3m",
+                "3_to_5m",
+                "5_to_10m",
+                "10_to_15m"
               ]
             },
             "minItems": 1,
-            "maxItems": 4,
+            "maxItems": 7,
             "default": [
               "auto"
             ],

@@ -195,17 +195,31 @@ describe("Clip Editor Document Persistence", () => {
     );
   });
 
-  test("a detected clip may run to 180 seconds, with no rounding slack", () => {
-    const source = { durationSec: 300, wholeSource: false };
+  test("a detected clip may run to 900 seconds, with no rounding slack", () => {
+    const source = { durationSec: 1000, wholeSource: false };
     const detected = (endSec: number) => document({ clipStartSec: 0, clipEndSec: endSec, transcriptSlice: [] });
-    for (const endSec of [150, 180]) {
+    for (const endSec of [150, 180, 900]) {
       const encoded = encodeClipEditorDocumentForStorage(detected(endSec), source);
       expect(encoded).toMatchObject({ startSec: 0, endSec });
       expect(decodeClipEditorDocumentFromStorage(encoded, source)).toEqual(detected(endSec));
     }
-    expect(() => encodeClipEditorDocumentForStorage(detected(180.4), source)).toThrow(
+    expect(() => encodeClipEditorDocumentForStorage(detected(900.4), source)).toThrow(
       expect.objectContaining({ code: "editor_boundaries_invalid" }),
     );
+  });
+
+  test("a boundary save never grows a clip past its family's ceiling: three minutes for a short or whole-source clip", async () => {
+    // One sentence of 400 words, one a second, so every save wants to grow to its end.
+    const words = Array.from({ length: 400 }, (_, i) => ({ ...utterance("w", i).words[0]!, word: "w", startSec: i, endSec: i + 1 }));
+    const sourceTranscript = [{ ...utterance("w", 0), text: words.map((word) => word.word).join(" "), startSec: 0, endSec: 400, words }];
+    const saved = async (wholeSource: boolean, startSec: number, endSec: number, sourceDurationSec = 400) => {
+      const { persistence, scope } = setup(stored({ wholeSource, sourceDurationSec, sourceTranscript, document: document({ clipStartSec: 0, clipEndSec: 60, transcriptSlice: [] }) }));
+      const { document: next } = await persistence.mutateDocument({ ...scope, intent: { kind: "set_boundaries", startSec, endSec } });
+      return next.clipEndSec - next.clipStartSec;
+    };
+    expect(await saved(true, 0, 180.4, 180.4)).toBeCloseTo(180, 3);
+    expect(await saved(false, 0, 180)).toBeLessThanOrEqual(180);
+    expect(await saved(false, 0, 200)).toBeGreaterThan(180);
   });
 
   test("a boundary save on a 150 second clip keeps 150 seconds", async () => {
@@ -991,7 +1005,7 @@ describe("Clip Editor Document Persistence", () => {
     [-1, 20],
     [20, 10],
     [10, 14],
-    [10, 191],
+    [10, 911],
     [290, 310],
   ])("boundary validation rejects %p to %p without mutation", async (startSec, endSec) => {
     const { persistence, scope, store } = setup();

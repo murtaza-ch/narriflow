@@ -15,7 +15,7 @@ export const clipPlatformTargetSchema = z.enum([
 export const generationModeSchema = z.enum(["clip", "caption_only"]);
 
 /** The clip lengths a person can choose, shortest first. This order is the canonical one. */
-export const EXPLICIT_CLIP_LENGTH_RANGES = ["under_30s", "30_to_59s", "60_to_89s", "90s_to_3m"] as const;
+export const EXPLICIT_CLIP_LENGTH_RANGES = ["under_30s", "30_to_59s", "60_to_89s", "90s_to_3m", "3_to_5m", "5_to_10m", "10_to_15m"] as const;
 export type ExplicitClipLengthRange = (typeof EXPLICIT_CLIP_LENGTH_RANGES)[number];
 
 export const clipLengthRangeSchema = z.enum(["auto", ...EXPLICIT_CLIP_LENGTH_RANGES]);
@@ -124,7 +124,26 @@ export const CLIP_LENGTH_INTERVALS: Record<ExplicitClipLengthRange, ClipLengthIn
   "30_to_59s": { startMs: 30_000, endMs: 60_000, endInclusive: false },
   "60_to_89s": { startMs: 60_000, endMs: 90_000, endInclusive: false },
   "90s_to_3m": { startMs: 90_000, endMs: 180_000, endInclusive: true },
+  "3_to_5m": { startMs: 180_000, endMs: 300_000, endInclusive: false },
+  "5_to_10m": { startMs: 300_000, endMs: 600_000, endInclusive: false },
+  "10_to_15m": { startMs: 600_000, endMs: 900_000, endInclusive: true },
 };
+
+/** The longest clip of the short family, 180 s. A longer clip needs its own search, prompts and repeat rule. */
+export const SHORT_CLIP_MAX_MS = CLIP_LENGTH_INTERVALS["90s_to_3m"].endMs;
+
+/** Lengths one search can look for together: `short` is Auto and the ranges up to 3 minutes, `long` the ranges from 3 minutes. */
+export type ClipLengthFamily = "short" | "long";
+
+export function clipLengthFamily(range: ClipLengthRange): ClipLengthFamily {
+  return range !== "auto" && CLIP_LENGTH_INTERVALS[range].startMs >= SHORT_CLIP_MAX_MS ? "long" : "short";
+}
+
+/** A range list split into the families it uses, in search order. No family is ever empty. */
+export function clipLengthFamilies(ranges: readonly ClipLengthRange[]): { family: ClipLengthFamily; ranges: ClipLengthRange[] }[] {
+  return (["short", "long"] as const).map((family) => ({ family, ranges: ranges.filter((range) => clipLengthFamily(range) === family) }))
+    .filter((entry) => entry.ranges.length > 0);
+}
 
 /** Whether a clip of this whole-millisecond length is in the interval. */
 export function clipLengthInInterval(lengthMs: number, { startMs, endMs, endInclusive }: ClipLengthInterval): boolean {
@@ -139,8 +158,9 @@ export type ClipLengthPolicy =
   /** The chosen ranges, ascending, with adjacent ones merged into one interval. */
   | { kind: "explicit"; intervals: ClipLengthInterval[] };
 
-/** The durations a clip may have. The range list is the only stored length setting; this is derived from it. */
+/** The durations a clip of one family may have. The range list is the only stored length setting; this is derived from it. */
 export function clipLengthPolicy(ranges: readonly ClipLengthRange[]): ClipLengthPolicy {
+  if (clipLengthFamilies(ranges).length > 1) throw new Error("A clip length policy covers one family of lengths");
   const chosen = new Set(ranges);
   if (chosen.has("auto")) return AUTO_CLIP_LENGTH;
   const intervals: ClipLengthInterval[] = [];

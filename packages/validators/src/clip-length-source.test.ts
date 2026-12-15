@@ -1,11 +1,22 @@
 import { describe, expect, test } from "bun:test";
-import { CLIP_LENGTH_INTERVALS, clipLengthInInterval, clipLengthsExceedSource, millisecondInside, type ClipLengthRange } from ".";
+import { CLIP_LENGTH_INTERVALS, EXPLICIT_CLIP_LENGTH_RANGES, clipDurationWithinBounds, clipLengthInInterval, clipLengthOffered, clipLengthsExceedSource, millisecondInside, offeredClipLengthRanges, type ClipLengthRange } from ".";
 
 describe("a clip length in an interval", () => {
-  test("every boundary belongs to exactly one of two neighbouring ranges, and three minutes is the last length", () => {
-    const ranges = (ms: number) => Object.entries(CLIP_LENGTH_INTERVALS).filter(([, interval]) => clipLengthInInterval(ms, interval)).map(([range]) => range);
-    expect([9_999, 10_000, 29_999, 30_000, 59_999, 60_000, 89_999, 90_000, 180_000, 180_001].map(ranges)).toEqual([[], ["under_30s"], ["under_30s"], ["30_to_59s"], ["30_to_59s"],
-      ["60_to_89s"], ["60_to_89s"], ["90s_to_3m"], ["90s_to_3m"], []]);
+  const ranges = (ms: number) => Object.entries(CLIP_LENGTH_INTERVALS).filter(([, interval]) => clipLengthInInterval(ms, interval)).map(([range]) => range);
+
+  test("every short boundary belongs to exactly one of two neighbouring ranges", () => {
+    expect([9_999, 10_000, 29_999, 30_000, 59_999, 60_000, 89_999, 90_000, 179_999].map(ranges)).toEqual([[], ["under_30s"], ["under_30s"], ["30_to_59s"], ["30_to_59s"],
+      ["60_to_89s"], ["60_to_89s"], ["90s_to_3m"], ["90s_to_3m"]]);
+  });
+
+  test("exactly three minutes fits both families, every other long boundary one range, and fifteen minutes is the last length", () => {
+    expect([180_000, 180_001, 299_999, 300_000, 300_001, 599_999, 600_000, 600_001, 899_999, 900_000, 900_001].map(ranges)).toEqual([["90s_to_3m", "3_to_5m"], ["3_to_5m"], ["3_to_5m"],
+      ["5_to_10m"], ["5_to_10m"], ["5_to_10m"], ["10_to_15m"], ["10_to_15m"], ["10_to_15m"], ["10_to_15m"], []]);
+  });
+
+  test("the window policy allows fifteen minutes for a detected clip and three for a whole-source one", () => {
+    expect([900, 900.002].map((sec) => clipDurationWithinBounds(sec, false))).toEqual([true, false]);
+    expect([180.499, 180.5].map((sec) => clipDurationWithinBounds(sec, true))).toEqual([true, false]);
   });
 });
 
@@ -22,6 +33,24 @@ describe("lengths a source is too short for", () => {
     expect(exceeds(["auto"], 5)).toBe(false);
     expect([exceeds(["under_30s"], 9.999), exceeds(["under_30s"], 10)]).toEqual([true, false]);
     expect([exceeds(["30_to_59s", "90s_to_3m"], 30), exceeds(["60_to_89s", "90s_to_3m"], 30)]).toEqual([false, true]);
+  });
+
+  test("a short length is offered from its minimum, a long one from twice its minimum", () => {
+    const offered = (ms: number) => EXPLICIT_CLIP_LENGTH_RANGES.filter((range) => clipLengthOffered(range, ms));
+    const short: ClipLengthRange[] = ["under_30s", "30_to_59s", "60_to_89s", "90s_to_3m"];
+    expect([9_999, 10_000, 89_999, 90_000].map((ms) => offered(ms).length)).toEqual([0, 1, 3, 4]);
+    expect([359_999, 360_000, 599_999, 600_000, 1_199_999, 1_200_000].map(offered)).toEqual([[...short], [...short, "3_to_5m"], [...short, "3_to_5m"], [...short, "3_to_5m", "5_to_10m"],
+      [...short, "3_to_5m", "5_to_10m"], [...EXPLICIT_CLIP_LENGTH_RANGES]]);
+    expect(clipLengthOffered("auto", 1)).toBe(true);
+  });
+
+  test("keeps the chosen lengths that are offered, and exceeds the source only when none is left", () => {
+    const offered = (clipLengthRanges: ClipLengthRange[], processingEndSec: number) =>
+      offeredClipLengthRanges({ clipLengthRanges, processingStartSec: 60, processingEndSec }, { durationSec: 3600, probeDurationSec: null });
+    expect(offered(["90s_to_3m", "3_to_5m", "10_to_15m"], 660)).toEqual(["90s_to_3m", "3_to_5m"]);
+    expect(offered(["5_to_10m", "10_to_15m"], 659.999)).toEqual([]);
+    expect([exceeds(["3_to_5m"], 359.999), exceeds(["3_to_5m"], 360), exceeds(["under_30s", "10_to_15m"], 30)]).toEqual([true, false, false]);
+    expect([exceeds(["5_to_10m", "10_to_15m"], 599.999), exceeds(["5_to_10m", "10_to_15m"], 600)]).toEqual([true, false]);
   });
 
   test("measures the processed part, inside the source's exact end", () => {

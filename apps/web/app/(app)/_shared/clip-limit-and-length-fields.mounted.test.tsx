@@ -107,7 +107,7 @@ test("a short video offers only the lengths it has room for", async () => {
 });
 
 test("lengths the video can't hold stay removable, say so, and leave once cleared", async () => {
-  const tooShort = "This video is shorter than the clip lengths you chose.";
+  const tooShort = "This video is too short for the clip lengths you chose.";
   const view = await mountFields({ maxClips: null, clipLengthRanges: ["60_to_89s", "90s_to_3m"] }, 45);
   expect(view.chips()).toEqual(["Auto", "<30s", "30–59s", "60–89s", "90s–3m"]);
   expect(view.text()).toContain(tooShort);

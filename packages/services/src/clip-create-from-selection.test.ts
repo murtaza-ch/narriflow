@@ -175,16 +175,16 @@ describe("planCreateClipFromSelection", () => {
   });
 
   test("a selection longer than the maximum is trimmed back from the end, word-snapped, to the ceiling", () => {
-    // 600 words * 0.4s = 240s total; select the first 200s (> 180s max).
-    const transcript = makeTranscript(600, 0.4);
+    // 2500 words * 0.4s = 1000s total; select the first 950s (> 900s max).
+    const transcript = makeTranscript(2500, 0.4);
     const plan = planCreateClipFromSelection({
       rawUtterances: transcript,
-      sourceDurationSec: 240,
+      sourceDurationSec: 1000,
       startSec: 0,
-      endSec: 200,
+      endSec: 950,
     });
 
-    expect(plan).toMatchObject({ startSec: 0, endSec: 180, durationSec: 180 });
+    expect(plan).toMatchObject({ startSec: 0, endSec: 900, durationSec: 900 });
   });
 
   test("clamps the selection into [0, sourceDurationSec]", () => {
