@@ -1364,7 +1364,7 @@ export function EditClipLengthDialog(props: {
               <Box minW="0">
                 {flat && !durationValid ? (
                   <Text fontSize="12px" color="danger.fg">
-                    {`Clips must be ${MIN_DURATION_SEC}–${MAX_DURATION_SEC} seconds (currently ${durationSec.toFixed(1)}s).`}
+                    {`Clips must be ${formatClock(MIN_DURATION_SEC)}–${formatClock(MAX_DURATION_SEC)} long (currently ${formatClock(durationSec)}).`}
                   </Text>
                 ) : flat ? (
                   <Text fontSize="13px" color="fg.muted">
