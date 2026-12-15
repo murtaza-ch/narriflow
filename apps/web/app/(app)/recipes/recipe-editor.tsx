@@ -381,17 +381,15 @@ export function RecipeEditor(props: RecipeEditorProps) {
           onEnabled={() => setExpanded((current) => new Set([...current, "finish", "deliver"]))}
         />
       ),
-      notice: finishingAvailable ? null : <FinishUpgradeNotice />,
-      body: (
-        <Stack gap="4">
-          <FinishFields idPrefix="recipe-finish" draft={draft.finishing} format={draft.defaultAspectRatio} onChange={(finishing) => set({ finishing })} disabled={locked} />
-          {topClipsNote ? (
-            <Text fontSize="12.5px" color="fg.muted">
-              {topClipsNote}
-            </Text>
-          ) : null}
-        </Stack>
-      ),
+      // Shown with the step closed too: the limit that causes it is set in another step.
+      notice: !finishingAvailable ? (
+        <FinishUpgradeNotice />
+      ) : topClipsNote ? (
+        <Text role="status" fontSize="12.5px" color="fg.muted">
+          {topClipsNote}
+        </Text>
+      ) : null,
+      body: <FinishFields idPrefix="recipe-finish" draft={draft.finishing} format={draft.defaultAspectRatio} onChange={(finishing) => set({ finishing })} disabled={locked} />,
     },
     {
       key: "deliver",

@@ -18,7 +18,7 @@ import {
 } from "@narriflow/validators";
 import { AlertTriangle, Ban, ChevronDown } from "lucide-react";
 import { useApiRuntime } from "@/app/_components/api-provider";
-import { clipLengthsLabel, clipLimitLabel } from "../../_shared/clip-limit-and-lengths";
+import { generationLabel } from "../../_shared/clip-limit-and-lengths";
 import { LANGUAGE_OPTIONS } from "../../_shared/languages";
 import { useWorkspaceBootstrap } from "../../_components/usage";
 import { describeRecipeWarnings, type ParsedRecipeInput } from "../../recipes/recipe-form";
@@ -65,11 +65,7 @@ function languageName(code: string | null) {
 /** What a Recipe makes, in one line: "Up to 10 clips · 30–59s · 9:16 · Finishes top 3". */
 export function recipeLine(recipe: Pick<RecipeSnapshot, "languageCode" | "contentPack"> & { finishing: { topClips: number } | null }): string {
   const pack = recipe.contentPack;
-  const makes =
-    pack.mode === "caption_only"
-      ? ["Captions only"]
-      : [clipLimitLabel(pack.maxClips), clipLengthsLabel(pack.clipLengthRanges)];
-  return [languageName(recipe.languageCode), ...makes, pack.defaultAspectRatio, recipe.finishing ? `Finishes top ${recipe.finishing.topClips}` : null]
+  return [languageName(recipe.languageCode), generationLabel(pack), pack.defaultAspectRatio, recipe.finishing ? `Finishes top ${recipe.finishing.topClips}` : null]
     .filter(Boolean)
     .join(" · ");
 }

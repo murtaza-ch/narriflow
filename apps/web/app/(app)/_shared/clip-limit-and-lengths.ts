@@ -32,6 +32,12 @@ export function clipLengthsLabel(ranges: readonly ClipLengthRange[]): string | n
   return ranges.includes("auto") ? null : ranges.map((range) => CLIP_LENGTH_LABELS[range]).join(", ");
 }
 
+/** What a generation makes, in a line: "Up to 10 clips · 30–59s", or "Captions only". */
+export function generationLabel(pack: Pick<ContentPack, "mode" | "maxClips" | "clipLengthRanges">): string {
+  if (pack.mode === "caption_only") return "Captions only";
+  return [clipLimitLabel(pack.maxClips), clipLengthsLabel(pack.clipLengthRanges)].filter(Boolean).join(" · ");
+}
+
 /** The chosen lengths after one chip is pressed: a length turns Auto off, and clearing the last one turns it back on. */
 export function toggleClipLength(ranges: readonly ClipLengthRange[], pressed: ClipLengthRange): ClipLengthRange[] {
   if (pressed === "auto") return ["auto"];
@@ -49,15 +55,18 @@ export function processedSeconds(
   return end - (range.processingStartSec ?? 0);
 }
 
+/** Whether a video of this length is too short for every one of these clip lengths. Auto always fits, and so does a video of unknown length. */
+export function clipLengthsTooLong(ranges: readonly ClipLengthRange[], videoSec: number | null): boolean {
+  return (
+    videoSec !== null &&
+    clipLengthsExceedSource(
+      { clipLengthRanges: ranges, processingStartSec: null, processingEndSec: null },
+      { durationSec: videoSec, probeDurationSec: null },
+    )
+  );
+}
+
 /** The lengths offered for a video: those it is long enough for, and any already chosen, so a choice is never hidden. */
 export function offeredClipLengths(chosen: readonly ClipLengthRange[], videoSec: number | null): ExplicitClipLengthRange[] {
-  return EXPLICIT_CLIP_LENGTH_RANGES.filter(
-    (range) =>
-      chosen.includes(range) ||
-      videoSec === null ||
-      !clipLengthsExceedSource(
-        { clipLengthRanges: [range], processingStartSec: null, processingEndSec: null },
-        { durationSec: videoSec, probeDurationSec: null },
-      ),
-  );
+  return EXPLICIT_CLIP_LENGTH_RANGES.filter((range) => chosen.includes(range) || !clipLengthsTooLong([range], videoSec));
 }

@@ -152,7 +152,7 @@ describe("Autopilot panel ownership and Recipe", () => {
   });
 
   test("the Recipe picker lists the Recipes, and a Workspace with none is sent to create one", () => {
-    const pick = (recipes: Array<Pick<RecipeSnapshot, "id" | "name">>) =>
+    const pick = (recipes: Parameters<typeof RecipeSelect>[0]["recipes"]) =>
       renderToStaticMarkup(
         <ChakraProvider value={system}>
           <RecipeSelect recipes={recipes} value={RECIPE_ID} onChange={() => {}} />
@@ -161,6 +161,12 @@ describe("Autopilot panel ownership and Recipe", () => {
     const chosen = pick([recipe(), recipe({ id: "00000000-0000-4000-8000-0000000000e2", name: "Shorts" })]);
     expect(chosen).toContain("Weekly show");
     expect(chosen).toContain("Manage Recipes");
+    const cards = pick([
+      recipe({ contentPack: buildGenerationContentPack({ maxClips: 5, clipLengthRanges: ["30_to_59s", "60_to_89s"] }) }),
+      recipe({ id: "00000000-0000-4000-8000-0000000000e3", contentPack: buildGenerationContentPack({ mode: "caption_only" }) }),
+    ]);
+    expect(cards).toContain("Up to 5 clips · 30–59s, 60–89s · 9:16");
+    expect(cards).toContain("Captions only · 9:16");
     // Nothing is chosen for the person: with no value the picker asks for one.
     const unchosen = renderToStaticMarkup(
       <ChakraProvider value={system}>

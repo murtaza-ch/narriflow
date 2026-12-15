@@ -4,9 +4,9 @@ import { useState } from "react";
 import { Box, Flex, Text } from "@chakra-ui/react";
 import { NumberInput } from "@narriflow/ui/components/number-input";
 import { Select } from "@narriflow/ui/components/select";
-import { type ClipLengthRange, type ContentPack, MAX_CLIPS_LIMIT } from "@narriflow/validators";
+import { type ClipLengthRange, type ContentPack, MAX_CLIPS_LIMIT, userErrorMessage } from "@narriflow/validators";
 import { ChoiceChip } from "./choice-chip";
-import { CLIP_LENGTH_LABELS, offeredClipLengths, toggleClipLength } from "./clip-limit-and-lengths";
+import { CLIP_LENGTH_LABELS, clipLengthsTooLong, offeredClipLengths, toggleClipLength } from "./clip-limit-and-lengths";
 import { InlineLabel } from "./settings-fields";
 
 const LIMIT_PRESETS = [3, 5, 10, 20, 40];
@@ -105,6 +105,12 @@ export function ClipLengthField({
           </ChoiceChip>
         ))}
       </Flex>
+      {clipLengthsTooLong(value, videoSec) ? (
+        // A run with these settings would be refused with the same words.
+        <Text role="status" fontSize="12px" color="warning.fg" mt="2">
+          {userErrorMessage("clip_length_exceeds_source")}
+        </Text>
+      ) : null}
       <Text fontSize="12px" color="fg.muted" mt="2">
         Applies before silence removal and your edits.
       </Text>

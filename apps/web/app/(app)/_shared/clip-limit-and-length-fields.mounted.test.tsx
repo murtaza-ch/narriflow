@@ -66,6 +66,7 @@ async function mountFields(initial: Pick<ContentPack, "maxClips" | "clipLengthRa
   return {
     current,
     input,
+    text: () => host.textContent,
     chips: () => chips().map((chip) => chip.textContent),
     pressed: () => chips().filter((chip) => chip.getAttribute("aria-pressed") === "true").map((chip) => chip.textContent),
     press: (label: string) => act(async () => chips().find((chip) => chip.textContent === label)!.click()),
@@ -102,6 +103,20 @@ test("picking lengths turns Auto off, and clearing the last one turns it back on
 test("a short video offers only the lengths it has room for", async () => {
   const view = await mountFields({ maxClips: null, clipLengthRanges: ["auto"] }, 75);
   expect(view.chips()).toEqual(["Auto", "<30s", "30–59s", "60–89s"]);
+  await view.unmount();
+});
+
+test("lengths the video can't hold stay removable, say so, and leave once cleared", async () => {
+  const tooShort = "This video is shorter than the clip lengths you chose.";
+  const view = await mountFields({ maxClips: null, clipLengthRanges: ["60_to_89s", "90s_to_3m"] }, 45);
+  expect(view.chips()).toEqual(["Auto", "<30s", "30–59s", "60–89s", "90s–3m"]);
+  expect(view.text()).toContain(tooShort);
+  await view.press("30–59s");
+  expect(view.text()).not.toContain(tooShort);
+  await view.press("60–89s");
+  await view.press("90s–3m");
+  expect(view.chips()).toEqual(["Auto", "<30s", "30–59s"]);
+  expect(view.current.clipLengthRanges).toEqual(["30_to_59s"]);
   await view.unmount();
 });
 

@@ -130,6 +130,25 @@ describe("Recipe editor", () => {
     expect(html).toContain("Exports top 3 clips · 9:16");
   });
 
+  test("asking to finish more clips than the Recipe makes is noted on the Finish step, open or closed, and still saves", () => {
+    const note = "Finishing takes the top 5, but this Recipe makes up to 3 clips.";
+    const finishing = finishingSettingsSchema.parse({ topClips: 5 });
+    const limited = buildGenerationContentPack({ maxClips: 3 });
+    for (const open of [[], ["finish"]] satisfies EditorStepKey[][]) {
+      const html = render({ kind: "edit", recipe: recipe({ contentPack: limited, finishing }) }, { open });
+      expect(html.split(note)).toHaveLength(2);
+      expect(html).toContain("Update recipe");
+    }
+    const quiet = [
+      recipe({ contentPack: limited, finishing: finishingSettingsSchema.parse({ topClips: 3 }) }),
+      recipe({ contentPack: buildGenerationContentPack(), finishing }),
+      recipe({ contentPack: limited, finishing: null }),
+      recipe({ contentPack: { ...limited, mode: "caption_only" }, finishing }),
+    ];
+    for (const saved of quiet) expect(render({ kind: "edit", recipe: saved }, { open: ["finish"] })).not.toContain("Finishing takes the top");
+    expect(render({ kind: "edit", recipe: recipe({ contentPack: limited, finishing }) }, { finishingAvailable: false })).not.toContain("Finishing takes the top");
+  });
+
   test("below Pro the Finish step stays off and says why; the Recipe still saves", () => {
     const finishing = finishingSettingsSchema.parse({ topClips: 3 });
     const html = render({ kind: "edit", recipe: recipe({ finishing }) }, { finishingAvailable: false, open: ["finish", "deliver"] });
