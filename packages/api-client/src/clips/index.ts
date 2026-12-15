@@ -25,5 +25,6 @@ export {
   type ClipListData,
   type ClipPreviewsData,
   type EditorActionCatalogData,
+  type SpareMomentsData,
   type ThumbnailFrameData,
 } from "./queries";

@@ -13,6 +13,7 @@ import { formatDuration } from "@/lib/format";
 import { AdvancedClipSettings } from "./advanced-clip-settings";
 import type { deriveCampaignActionPlan } from "./campaign-command-state";
 import { ClipsPanel } from "./clips-panel";
+import { MoreMoments, SelectionNotice } from "./more-moments";
 import { ProcessingPanel } from "./processing-panel";
 import type { ProjectDetailData, ProjectRecord, ProjectView } from "./project-view-model";
 import { RenderStatusNotice } from "./render-status-notice";
@@ -47,6 +48,8 @@ export function ProjectClipsTab({
 	canManageBilling: boolean;
 }) {
 	const { clips } = detail;
+	// Without the original video an added clip could never render; the page header says it is gone.
+	const moreMoments = <MoreMoments projectId={projectId} canAdd={view.canEdit && !view.isSourceExpired} />;
 	const durationSec = project.sourceDurationSeconds;
 	const timecode = typeof durationSec === "number" && durationSec > 0 ? formatDuration(durationSec) : undefined;
 
@@ -157,22 +160,26 @@ export function ProjectClipsTab({
 
 	if (clips.length === 0) {
 		return (
-			<SetupCard
-				projectId={projectId}
-				kind="detection"
-				title="AI Clip Detection"
-				description="Detect clip-worthy moments and score them for virality."
-				actionLabel={view.detectionInFlight ? "Detecting…" : "Detect clips"}
-				disabled={view.detectionInFlight}
-				canEdit={view.canEdit}
-				settings={
-					<AdvancedClipSettings
-						{...view.advancedSettings}
-						sourceLanguageEditable={false}
-						defaultSourceLanguageCode={project.languageCode}
-					/>
-				}
-			/>
+			<Stack gap="8">
+				<SetupCard
+					projectId={projectId}
+					kind="detection"
+					title="AI Clip Detection"
+					description="Detect clip-worthy moments and score them for virality."
+					actionLabel={view.detectionInFlight ? "Detecting…" : "Detect clips"}
+					disabled={view.detectionInFlight}
+					canEdit={view.canEdit}
+					settings={
+						<AdvancedClipSettings
+							{...view.advancedSettings}
+							sourceLanguageEditable={false}
+							defaultSourceLanguageCode={project.languageCode}
+						/>
+					}
+				/>
+				{/* A run's clips can all be deleted while its other moments are still here. */}
+				{view.generationMode === "clip" ? moreMoments : null}
+			</Stack>
 		);
 	}
 
@@ -191,6 +198,7 @@ export function ProjectClipsTab({
 				/>
 			)}
 			<RenderStatusNotice projectId={projectId} status={view.renderStatus} canEdit={view.canEdit} />
+			{view.generationMode === "clip" ? <SelectionNotice projectId={projectId} /> : null}
 			{/* Ranked-row results. The view's single solid button — "Render selected" —
 			    lives in this panel's toolbar. */}
 			<ClipsPanel
@@ -204,6 +212,7 @@ export function ProjectClipsTab({
 				actionAvailability={campaign.availability}
 				upgradePrompts={campaign.upgradePrompts}
 				canEdit={view.canEdit}
+				moreMoments={moreMoments}
 			/>
 		</Stack>
 	);

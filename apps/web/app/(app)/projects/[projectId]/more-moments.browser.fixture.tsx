@@ -1,0 +1,242 @@
+import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test";
+import { Window } from "happy-dom";
+import { act } from "react";
+import type { Root } from "react-dom/client";
+import type { ApiRuntime } from "@narriflow/api-client";
+import type { SpareMomentsData } from "@narriflow/api-client/clips";
+
+const browser = new Window({ url: "http://localhost:3000/projects/p1" });
+const scope = { userId: "user_test", workspaceId: "11111111-1111-4111-8111-111111111111" };
+const PROJECT = "22222222-2222-4222-8222-222222222222";
+const FIRST = "33333333-3333-4333-8333-333333333331";
+const SECOND = "33333333-3333-4333-8333-333333333332";
+
+const toasts: Array<{ type: string; title: string; description?: string }> = [];
+/** The server: what it lists, and how it answers an add. */
+let listed: SpareMomentsData;
+let answerAdd: (spareId: string) => Promise<Response>;
+let reads = 0;
+const adds: string[] = [];
+
+const json = (body: unknown, status = 200) =>
+	new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "X-Workspace-Id": scope.workspaceId } });
+const refusal = (code: string, status: number) => json({ error: code, message: "server wording", requestId: "req_1" }, status);
+
+const fakeFetch = (async (input: RequestInfo | URL) => {
+	const { pathname } = new URL(input instanceof Request ? input.url : String(input));
+	const spareId = pathname.match(/spare-moments\/([^/]+)\/add$/)?.[1];
+	if (spareId) {
+		adds.push(spareId);
+		return answerAdd(spareId);
+	}
+	if (pathname.endsWith("/spare-moments")) {
+		reads += 1;
+		return json(listed);
+	}
+	throw new Error(`unexpected request: ${pathname}`);
+}) as unknown as typeof fetch;
+
+let runtime: ApiRuntime;
+mock.module("@/app/_components/api-provider", () => ({ useApiRuntime: () => runtime, useWorkspaceScope: () => scope }));
+mock.module("@narriflow/ui/components/toaster", () => ({ toaster: { create: (toast: (typeof toasts)[number]) => toasts.push(toast) } }));
+
+let root: Root | null = null;
+let host: HTMLElement;
+
+beforeAll(async () => {
+	Object.assign(globalThis, {
+		window: browser, document: browser.document, navigator: browser.navigator, HTMLElement: browser.HTMLElement,
+		Element: browser.Element, Node: browser.Node, Event: browser.Event, MutationObserver: browser.MutationObserver,
+		ResizeObserver: browser.ResizeObserver, getComputedStyle: browser.getComputedStyle.bind(browser),
+		requestAnimationFrame: (callback: FrameRequestCallback) => browser.setTimeout(() => callback(0), 0),
+		cancelAnimationFrame: (id: number) => browser.clearTimeout(id), IS_REACT_ACT_ENVIRONMENT: true,
+	});
+	const { createApiRuntime } = await import("@narriflow/api-client");
+	runtime = createApiRuntime({ baseUrl: "http://api.test", getToken: async () => "token", fetch: fakeFetch });
+	runtime.setIdentity(scope.userId);
+	runtime.selectWorkspace(scope.workspaceId);
+});
+
+afterEach(async () => {
+	await act(async () => root?.unmount());
+	root = null;
+	browser.document.body.replaceChildren();
+	runtime.queryClient.clear();
+	toasts.length = 0;
+	adds.length = 0;
+	reads = 0;
+});
+afterAll(() => browser.close());
+
+const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
+const buttons = () => [...host.querySelectorAll("button")] as HTMLButtonElement[];
+const trigger = () => buttons().find((button) => button.textContent?.startsWith("More moments found"));
+const addButtons = () => buttons().filter((button) => button.getAttribute("aria-label")?.includes(": "));
+const press = async (button: HTMLButtonElement | undefined) => {
+	if (!button) throw new Error("nothing to press");
+	await act(async () => {
+		button.focus();
+		button.click();
+	});
+	await settle();
+};
+
+async function mount({ canAdd = true, open = true } = {}) {
+	const { createRoot } = await import("react-dom/client");
+	const { ChakraProvider } = await import("@chakra-ui/react");
+	const { system } = await import("@narriflow/ui/theme");
+	const { QueryClientProvider } = await import("@tanstack/react-query");
+	const { MoreMoments, SelectionNotice } = await import("./more-moments");
+	host = browser.document.createElement("div") as unknown as HTMLElement;
+	browser.document.body.append(host as never);
+	root = createRoot(host);
+	await act(async () =>
+		root?.render(
+			<QueryClientProvider client={runtime.queryClient}>
+				<ChakraProvider value={system}>
+					<SelectionNotice projectId={PROJECT} />
+					<MoreMoments projectId={PROJECT} canAdd={canAdd} />
+				</ChakraProvider>
+			</QueryClientProvider>,
+		),
+	);
+	await settle();
+	if (open) await press(trigger());
+}
+
+function serve(count: 1 | 2 = 2) {
+	const moments = [
+		{ id: FIRST, title: "Why pricing is hard", durationSec: 42.4, score: 78, firstLine: "Nobody tells you this about pricing." },
+		{ id: SECOND, title: null, durationSec: 95, score: 64, firstLine: "We almost shut the company down." },
+	];
+	listed = { spareMoments: moments.slice(0, count), selection: { maxClips: 3, clipsDelivered: 3, belowFloor: false, uncheckedWindows: 0 } };
+	// Accepting an add takes the moment off the list, as the server does.
+	answerAdd = async (spareId) => {
+		listed = { ...listed, spareMoments: listed.spareMoments.filter(({ id }) => id !== spareId) };
+		return json({ clip: { id: spareId }, workflowRunId: "44444444-4444-4444-8444-444444444444" }, 201);
+	};
+}
+
+test("the section starts closed with its count, and each row shows its title, length, score and first line", async () => {
+	serve();
+	await mount({ open: false });
+	expect(host.textContent).toContain("Found 3 clips (you asked for up to 3).");
+	expect(trigger()?.textContent).toBe("More moments found (2)");
+	expect(trigger()?.getAttribute("aria-expanded")).toBe("false");
+	expect(host.textContent).not.toContain("Why pricing is hard");
+
+	await press(trigger());
+	expect(trigger()?.getAttribute("aria-expanded")).toBe("true");
+	const [first, second] = [...host.querySelectorAll("li")].map((row) => row.textContent);
+	expect(first).toContain("Why pricing is hard");
+	expect(first).toContain("Nobody tells you this about pricing.");
+	expect(first).toContain("0:42 · Virality 78");
+	// An untitled moment is named by its first line, once.
+	expect(second?.split("We almost shut the company down.")).toHaveLength(2);
+	expect(addButtons().map((button) => button.textContent)).toEqual(["Add clip", "Add clip"]);
+});
+
+test("nothing is shown while the moments load or when there are none", async () => {
+	listed = { spareMoments: [], selection: null };
+	await mount({ open: false });
+	expect(reads).toBe(1);
+	expect(host.textContent).toBe("");
+});
+
+test("adding waits on its own row, then takes the moment off the list and says it is rendering", async () => {
+	serve();
+	const accept = answerAdd;
+	let release = () => {};
+	answerAdd = async (spareId) => {
+		await new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		return accept(spareId);
+	};
+	await mount();
+	await press(addButtons()[0]);
+	expect(addButtons()[0]?.textContent).toContain("Adding…");
+	expect(addButtons()[0]?.disabled).toBe(true);
+	expect(addButtons()[1]?.disabled).toBe(false);
+
+	// Closing and opening the list keeps the row waiting.
+	await press(trigger());
+	await press(trigger());
+	expect(addButtons()[0]?.disabled).toBe(true);
+
+	await act(async () => release());
+	await settle();
+	expect(adds).toEqual([FIRST]);
+	expect(trigger()?.textContent).toBe("More moments found (1)");
+	expect(host.textContent).not.toContain("Why pricing is hard");
+	expect(toasts).toEqual([{ type: "success", title: "Clip added", description: "It is rendering now." }]);
+	expect(reads).toBeGreaterThan(1);
+});
+
+test("a keyboard user stays in the section after adding", async () => {
+	serve();
+	await mount();
+	await press(addButtons()[0]);
+	expect(browser.document.activeElement as unknown).toBe(trigger());
+});
+
+test("a moment another member added first is a success, and the last one takes the section with it", async () => {
+	serve(1);
+	answerAdd = async (spareId) => {
+		listed = { ...listed, spareMoments: [] };
+		return json({ clip: { id: spareId }, workflowRunId: null }, 201);
+	};
+	await mount();
+	await press(addButtons()[0]);
+	expect(toasts).toEqual([{ type: "success", title: "Clip added", description: "It was already in this project." }]);
+	expect(trigger()).toBeUndefined();
+});
+
+test("a moment that is gone leaves the list without asking for a page refresh", async () => {
+	serve();
+	answerAdd = async () => {
+		listed = { ...listed, spareMoments: listed.spareMoments.slice(1) };
+		return refusal("spare_moment_unavailable", 404);
+	};
+	await mount();
+	const before = reads;
+	await press(addButtons()[0]);
+	expect(trigger()?.textContent).toBe("More moments found (1)");
+	expect(toasts).toMatchObject([{ type: "info", title: "That moment is no longer available" }]);
+	expect(reads).toBeGreaterThan(before);
+});
+
+test("a conflict explains itself on the row, and Try again adds it", async () => {
+	serve();
+	const accept = answerAdd;
+	answerAdd = async () => refusal("spare_moment_conflict", 409);
+	await mount();
+	const before = reads;
+	await press(addButtons()[0]);
+	expect(host.querySelector('[role="alert"]')?.textContent).toBe("This project's clips changed while we were adding that moment. Please try again.");
+	expect(addButtons().map((button) => button.textContent)).toEqual(["Try again", "Add clip"]);
+	expect(reads).toBeGreaterThan(before);
+
+	answerAdd = accept;
+	await press(addButtons()[0]);
+	expect(host.querySelector('[role="alert"]')).toBeNull();
+	expect(trigger()?.textContent).toBe("More moments found (1)");
+});
+
+test("a lost connection keeps the moment with a plain reason", async () => {
+	serve();
+	answerAdd = async () => {
+		throw new TypeError("network down");
+	};
+	await mount();
+	await press(addButtons()[0]);
+	expect(host.querySelector('[role="alert"]')?.textContent).toBe("Could not add this clip. Please try again.");
+	expect(trigger()?.textContent).toBe("More moments found (2)");
+});
+
+test("someone who can't change the project reads the moments without a button that would be refused", async () => {
+	serve();
+	await mount({ canAdd: false });
+	expect(host.textContent).toContain("Why pricing is hard");
+	expect(addButtons()).toEqual([]);
+});

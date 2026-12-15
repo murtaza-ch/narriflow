@@ -1,7 +1,7 @@
 "use client";
 import { usePublishing } from "./publishing-provider";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import type {
 	ClipAspectRatio,
@@ -109,6 +109,7 @@ export function ClipsPanel({
 	actionAvailability,
 	upgradePrompts,
 	canEdit,
+	moreMoments,
 }: {
 	clips: ProjectPageClip[];
 	projectId: string;
@@ -133,6 +134,8 @@ export function ClipsPanel({
 	upgradePrompts: CampaignUpgradePrompts;
 	/** Role and workspace status allow changes; otherwise selection and batch actions are hidden. */
 	canEdit: boolean;
+	/** The section under the list, for AI clips only: a caption-only run leaves no other moments. */
+	moreMoments?: ReactNode;
 }) {
 	const [categoryFilter, setCategoryFilter] = useState("all");
 	const [durationFilter, setDurationFilter] = useState("all");
@@ -351,7 +354,8 @@ export function ClipsPanel({
 	}
 
 	return (
-		<Box>
+		// While clips are selected, leave room for the floating selection bar.
+		<Box pb={selectedIds.size > 0 ? { base: "20", md: "24" } : undefined}>
 			<Box>
 				{/* Toolbar */}
 				<Flex
@@ -603,8 +607,7 @@ export function ClipsPanel({
 						</Box>
 
 						{/* Ranked clip cards. */}
-						{/* While clips are selected, leave room for the floating selection bar. */}
-						<Stack data-clip-list gap="0" pb={selectedIds.size > 0 ? { base: "20", md: "24" } : undefined}>
+						<Stack data-clip-list gap="0">
 							{sortedClips.map((clip) => (
 								<Box
 									key={clip.id}
@@ -631,6 +634,7 @@ export function ClipsPanel({
 					</Grid>
 				)}
 			</Box>
+			{moreMoments ? <Box pt="6">{moreMoments}</Box> : null}
 		</Box>
 	);
 }
