@@ -195,8 +195,6 @@ dbDescribe("Targeted Ingest execution", () => {
     expect(first.outputs.map(value => value.role).sort()).toEqual(["source_audio", "source_video"]);
     expect(await db.ingestJob.findUniqueOrThrow({ where: { id: f.job.id } })).toMatchObject({ attemptCount: 0, startedAt: null });
     await factory.control.execute({ command: { action: "process-start", fence }, verifiedRequest: f.verified() });
-    // A feed or Drive stated this length; no video has been probed yet.
-    await db.project.update({ where: { id: f.project.id }, data: { sourceDurationSeconds: 45 } });
     const output = first.outputs.find(value => value.role === "source_audio")!;
     const assigned = await db.executionArtifact.findUniqueOrThrow({ where: { id: output.artifactId } });
     const binding = { ...measuredBindings(f, assigned.storageKey).audio, sourceAudioId: f.token, probeVersion: "normalized-probe-v1" };
@@ -206,7 +204,6 @@ dbDescribe("Targeted Ingest execution", () => {
     expect(await db.sourceAudio.count({ where: { projectId: f.project.id } })).toBe(0);
     expect((await factory.control.execute({ command: { action: "commit-artifact", fence, artifact }, verifiedRequest: f.verified() })).disposition).toBe("committed");
     expect(await db.sourceAudio.findUniqueOrThrow({ where: { id: f.token } })).toMatchObject({ mediaId: "dQw4w9WgXcQ", storageKey: assigned.storageKey, durationSeconds: 120.25 });
-    expect((await db.project.findUniqueOrThrow({ where: { id: f.project.id } })).sourceDurationSeconds).toBe(121);
     await expect(Promise.resolve(db.ingestJob.update({ where: { id: f.job.id }, data: { payload: { provider: "youtube", url: "https://youtu.be/abcdefghijk" } } }))).rejects.toThrow();
   }, 60_000);
 

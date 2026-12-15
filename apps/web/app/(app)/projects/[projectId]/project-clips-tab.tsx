@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { type ReactNode, useRef } from "react";
+import { type ReactNode, type RefObject, useRef } from "react";
 import { Box, Flex, Stack, Text } from "@chakra-ui/react";
 import { AlertTriangle, Info } from "lucide-react";
 import { lowestTierWithFeature, hasFeature } from "@narriflow/validators";
@@ -30,15 +30,24 @@ type CampaignPlan = ReturnType<typeof deriveCampaignActionPlan>;
  * while a run or ingest is in flight, and otherwise the setup cards (transcribe,
  * then detect) give way to the ranked clips once any exist.
  */
-export function ProjectClipsTab({
-	projectId,
-	detail,
-	project,
-	view,
-	campaign,
-	sourceVideoUrl,
-	canManageBilling,
-}: {
+export function ProjectClipsTab(props: ProjectClipsTabProps) {
+	// Outlives every layout inside it, so it can hold the keyboard focus when a layout takes the focused control away.
+	const area = useRef<HTMLDivElement>(null);
+	return (
+		<Box
+			ref={area}
+			role="region"
+			aria-label="Clips"
+			tabIndex={-1}
+			borderRadius="l2"
+			_focusVisible={{ outline: "2px solid", outlineColor: "accent.focusRing", outlineOffset: "4px" }}
+		>
+			<ClipsTabLayout {...props} area={area} />
+		</Box>
+	);
+}
+
+interface ProjectClipsTabProps {
 	projectId: string;
 	detail: ProjectDetailData;
 	project: ProjectRecord;
@@ -46,11 +55,21 @@ export function ProjectClipsTab({
 	campaign: CampaignPlan;
 	sourceVideoUrl: string | null;
 	canManageBilling: boolean;
-}) {
+}
+
+function ClipsTabLayout({
+	projectId,
+	detail,
+	project,
+	view,
+	campaign,
+	sourceVideoUrl,
+	canManageBilling,
+	area,
+}: ProjectClipsTabProps & { area: RefObject<HTMLDivElement | null> }) {
 	const { clips } = detail;
-	// Stays mounted while the clips and the moments under it come and go, so it can hold the keyboard focus for them.
-	const area = useRef<HTMLDivElement>(null);
 	const moreMoments = <MoreMoments projectId={projectId} canAdd={view.canEdit} area={area} firstClip={clips.length === 0} />;
+	const selectionNotice = view.generationMode === "clip" ? <SelectionNotice projectId={projectId} /> : null;
 	const durationSec = project.sourceDurationSeconds;
 	const timecode = typeof durationSec === "number" && durationSec > 0 ? formatDuration(durationSec) : undefined;
 
@@ -81,7 +100,7 @@ export function ProjectClipsTab({
 	}
 
 	if (view.showProcessingPanel) {
-		return (
+		const panel = (
 			<ProcessingPanel
 				projectId={projectId}
 				mediaWell={
@@ -116,6 +135,16 @@ export function ProjectClipsTab({
 				defaultSourceLanguageCode={project.languageCode}
 				canEdit={view.canEdit}
 			/>
+		);
+		// Once clips render, their run's answer is in, and it outlives the clips. An earlier stage belongs to a run with none yet.
+		if (view.activeRun?.stage !== "clip_rendering" || view.generationMode !== "clip") return panel;
+		return (
+			<Stack gap="5">
+				{selectionNotice}
+				{panel}
+				{/* With every clip deleted, a failed render must not hide the moments that can still be added. */}
+				{clips.length === 0 ? moreMoments : null}
+			</Stack>
 		);
 	}
 
@@ -161,9 +190,9 @@ export function ProjectClipsTab({
 
 	if (clips.length === 0) {
 		return (
-			<Stack gap="8" ref={area} tabIndex={-1} role="region" aria-label="Clips" outline="none">
+			<Stack gap="8">
 				{/* What the run found still holds after its clips are deleted. */}
-				{view.generationMode === "clip" ? <SelectionNotice projectId={projectId} /> : null}
+				{selectionNotice}
 				<SetupCard
 					projectId={projectId}
 					kind="detection"
@@ -188,7 +217,7 @@ export function ProjectClipsTab({
 
 	const isFreeTier = !hasFeature(view.pricingTier, "export.noWatermark");
 	return (
-		<Stack gap="5" ref={area} tabIndex={-1} role="region" aria-label="Clips" outline="none">
+		<Stack gap="5">
 			{/* No "Regenerate clips" affordance once a clip set exists — market-aligned
 			    with Vizard's one-shot clipping model. Failed and zero-clip runs still
 			    expose Retry/Re-run detection in the processing panel, and the first
@@ -201,7 +230,7 @@ export function ProjectClipsTab({
 				/>
 			)}
 			<RenderStatusNotice projectId={projectId} status={view.renderStatus} canEdit={view.canEdit} />
-			{view.generationMode === "clip" ? <SelectionNotice projectId={projectId} /> : null}
+			{selectionNotice}
 			{/* Ranked-row results. The view's single solid button — "Render selected" —
 			    lives in this panel's toolbar. */}
 			<ClipsPanel

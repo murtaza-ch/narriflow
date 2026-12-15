@@ -39,6 +39,7 @@ const fakeFetch = (async (input: RequestInfo | URL) => {
 let runtime: ApiRuntime;
 mock.module("next/navigation", () => ({ useRouter: () => ({ refresh() {}, push() {} }), usePathname: () => "/projects/p1", useSearchParams: () => new URLSearchParams() }));
 mock.module("@/app/_components/api-provider", () => ({ useApiRuntime: () => runtime, useWorkspaceScope: () => scope }));
+mock.module("./processing-panel", () => ({ ProcessingPanel: () => <p>Processing</p> }));
 mock.module("@narriflow/ui/components/toaster", () => ({ toaster: { create: (toast: (typeof toasts)[number]) => toasts.push(toast) } }));
 
 let root: Root | null = null;
@@ -82,7 +83,11 @@ const press = async (button: HTMLButtonElement | undefined) => {
 	await settle();
 };
 
-async function mount({ canAdd = true, open = true, noClips = false } = {}) {
+/** The tab's state: no clips left, or a render run that may have failed, before or after its clips were deleted. */
+type TabState = { clips: number; rendering: boolean };
+let show: (state: TabState) => Promise<void>;
+
+async function mount({ canAdd = true, open = true, tab = null }: { canAdd?: boolean; open?: boolean; tab?: TabState | null } = {}) {
 	const { createRoot } = await import("react-dom/client");
 	const { ChakraProvider } = await import("@chakra-ui/react");
 	const { system } = await import("@narriflow/ui/theme");
@@ -99,18 +104,17 @@ async function mount({ canAdd = true, open = true, noClips = false } = {}) {
 			<MoreMoments projectId={PROJECT} canAdd={canAdd} area={area} firstClip={false} />
 		</div>
 	);
-	// The real tab, once every clip has been deleted.
-	const view = {
-		isDraftPack: false, showProcessingPanel: false, transcriptReady: true, detectionInFlight: false, generationMode: "clip", pricingTier: "pro", canEdit: canAdd,
-		advancedSettings: { sourceDurationSec: 600, sourceFrames: [], defaultProcessingStartSec: null, defaultProcessingEndSec: null, defaultCaptionPreset: "brand_default" },
-	} as unknown as Tab["view"];
-	const tab = (
+	const realTab = ({ clips, rendering }: TabState) => (
 		<UpgradeProvider currentTier="pro" billingMode="change_plan" canManageBilling={false}>
 			<ProjectClipsTab
 				projectId={PROJECT}
-				detail={{ clips: [] } as unknown as Tab["detail"]}
+				detail={{ clips: Array.from({ length: clips }, (_, index) => ({ id: `clip-${index}` })) } as unknown as Tab["detail"]}
 				project={{ id: PROJECT, title: "Show", ingestStatus: "ready", sourceDurationSeconds: 600, languageCode: "en" } as unknown as Tab["project"]}
-				view={view}
+				view={{
+					isDraftPack: false, showProcessingPanel: rendering, activeRun: rendering ? { stage: "clip_rendering" } : null, transcriptReady: true, detectionInFlight: false,
+					generationMode: "clip", pricingTier: "pro", canEdit: canAdd,
+					advancedSettings: { sourceDurationSec: 600, sourceFrames: [], defaultProcessingStartSec: null, defaultProcessingEndSec: null, defaultCaptionPreset: "brand_default" },
+				} as unknown as Tab["view"]}
 				campaign={{} as Tab["campaign"]}
 				sourceVideoUrl={null}
 				canManageBilling={false}
@@ -120,16 +124,18 @@ async function mount({ canAdd = true, open = true, noClips = false } = {}) {
 	host = browser.document.createElement("div") as unknown as HTMLElement;
 	browser.document.body.append(host as never);
 	root = createRoot(host);
-	await act(async () =>
-		root?.render(
-			<QueryClientProvider client={runtime.queryClient}>
-				<ChakraProvider value={system}>
-					{noClips ? tab : section}
-				</ChakraProvider>
-			</QueryClientProvider>,
-		),
-	);
-	await settle();
+	const render = async (content: React.ReactNode) => {
+		await act(async () =>
+			root?.render(
+				<QueryClientProvider client={runtime.queryClient}>
+					<ChakraProvider value={system}>{content}</ChakraProvider>
+				</QueryClientProvider>,
+			),
+		);
+		await settle();
+	};
+	show = (state) => render(realTab(state));
+	await render(tab ? realTab(tab) : section);
 	if (open) await press(trigger());
 }
 
@@ -226,15 +232,49 @@ test("the last moment hands the keyboard to the clips area, which outlives the s
 	}
 });
 
-test("with every clip deleted, the run's notes stay, and adding a moment keeps the keyboard in the clips area", async () => {
+test("two adds that end together leave the keyboard in the clips area", async () => {
 	serve();
-	listed = { ...listed, selection: { maxClips: 10, clipsDelivered: 1, belowFloor: false, uncheckedWindows: 1 } };
-	await mount({ noClips: true });
-	expect(host.textContent).toContain("Found 1 clip (you asked for up to 10).");
-	expect(host.textContent).toContain("Part of the video could not be checked.");
+	const accept = answerAdd;
+	const release: Array<() => void> = [];
+	answerAdd = async (spareId) => {
+		await new Promise<void>((resolve) => release.push(resolve));
+		return accept(spareId);
+	};
+	await mount();
 	await press(addButtons()[0]);
-	expect(trigger()?.textContent).toBe("More moments found (1)");
-	expect(browser.document.activeElement as unknown).toBe(host.querySelector('[role="region"][aria-label="Clips"]'));
+	await press(addButtons()[1]);
+	await act(async () => {
+		for (const answer of release) answer();
+	});
+	await settle();
+	expect(trigger()).toBeUndefined();
+	expect(browser.document.activeElement as unknown).toBe(host.querySelector("[data-area]"));
+});
+
+test("with every clip deleted, the run's notes and moments stay, also after a failed render", async () => {
+	for (const rendering of [false, true]) {
+		serve();
+		listed = { ...listed, selection: { maxClips: 10, clipsDelivered: 1, belowFloor: false, uncheckedWindows: 1 } };
+		await mount({ open: false, tab: { clips: 0, rendering } });
+		expect(host.textContent?.includes("Processing")).toBe(rendering);
+		expect(host.textContent).toContain("Found 1 clip (you asked for up to 10).");
+		expect(host.textContent).toContain("Part of the video could not be checked.");
+		expect(trigger()?.textContent).toBe("More moments found (2)");
+		await act(async () => root?.unmount());
+		runtime.queryClient.clear();
+	}
+});
+
+test("adding the first clip keeps the keyboard in the clips area while the page turns to its render", async () => {
+	serve();
+	const area = () => host.querySelector('[role="region"][aria-label="Clips"]');
+	await mount({ tab: { clips: 0, rendering: false } });
+	await press(addButtons()[0]);
+	expect(browser.document.activeElement as unknown).toBe(area());
+	await show({ clips: 1, rendering: true });
+	expect(host.textContent).toContain("Processing");
+	expect(trigger()).toBeUndefined();
+	expect(browser.document.activeElement as unknown).toBe(area());
 });
 
 test("a moment another member added first is a success, and the last one takes the section with it", async () => {

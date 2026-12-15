@@ -864,12 +864,12 @@ test("two plan windows stage ten proposer rows, pass-major, each with its own in
 });
 
 /** A preparation of a new run over the first `durationSec` of the source, with every port observed. */
-async function freshPreparation(options: { contentPack?: Partial<ContentPack>; durationSec: number; probeDurationSec?: number; ingestStatus?: string; sourceStorageKey?: string | null; write?: () => void }) {
+async function freshPreparation(options: { contentPack?: Partial<ContentPack>; durationSec: number; probeDurationSec?: number; audioSec?: number; ingestStatus?: string; sourceStorageKey?: string | null; write?: () => void }) {
   const rows: Array<Record<string, unknown>> = [], events: string[] = [];
   const objects = new Map<string, Uint8Array>();
   const tx = { $queryRaw: async () => [], workflowRun: { update: async () => ({}) }, mediaCleanupObligation: { updateMany: async () => ({ count: 0 }) },
     transcript: { findUniqueOrThrow: async () => ({ id: "00000000-0000-4000-8000-000000000003", selectionGeneration: 1, workflowAttemptId: null, selectionContentHash: "b".repeat(64), sourceRevision: 1,
-      sourceAudioId: null, sourceAudio: null, durationSeconds: options.durationSec, utterancesJson: sentences.slice(0, Math.floor(options.durationSec / 10)), text: "transcript", speakerCount: 1, languageCode: "en" }) },
+      sourceAudioId: options.audioSec ? "00000000-0000-4000-8000-000000000004" : null, sourceAudio: options.audioSec ? { durationSeconds: options.audioSec, quietRanges: null, bindingHash: "c".repeat(64) } : null, durationSeconds: options.durationSec, utterancesJson: sentences.slice(0, Math.floor((options.audioSec ?? options.durationSec) / 10)), text: "transcript", speakerCount: 1, languageCode: "en" }) },
     clipSelectionWindow: { findMany: async () => [...rows], create: async ({ data }: { data: Record<string, unknown> }) => { const row = { status: "queued", generation: 1, retryAt: null, ...data }; rows.push(row); return row; } } };
   const base = capsule(await schemaHash(CLIP_DETECTION_JSON_SCHEMA));
   restores.push(spyOn(selectionWindow, "lockClipSelectionParent").mockImplementation((async () => ({ now: T0, transcript: { id: base.transcript.id },
@@ -959,6 +959,28 @@ test("settings that do not fit wait for the video before they are refused, howev
   // What already fits does not wait.
   expect((await outcome(31, {})).kind).toBe("prepared");
   expect((await outcome(29, { contentPack: {} })).kind).toBe("prepared");
+});
+
+test("until the video is probed, the verified audio is the length searched, not the one a feed or Drive stated", async () => {
+  const ingestStatus = "downloading", contentPack: Partial<ContentPack> = { clipLengthRanges: ["30_to_59s"] };
+  // Drive said 45 s for a 700 s video.
+  const early = await freshPreparation({ durationSec: 45, audioSec: 699.98, ingestStatus, contentPack });
+  expect((await early.prepare()).kind).toBe("prepared");
+  expect(early.rows.map(row => [row.startSec, row.endSec])).toEqual(early.rows.map(() => [0, 700]));
+  const bytes = early.objects.get(early.rows[0]!.inputStorageKey as string)!;
+  const frozen = await selectionInput.decodeClipSelectionInput(bytes, { sha256: await clipSelectionBytesHash(bytes), byteLength: bytes.byteLength }, { ...parent });
+  expect([frozen.planning.sourceDurationSec, frozen.planning.sourceProbeDurationSec, frozen.editor.sourceDurationSec]).toEqual([700, 699.98, 699.98]);
+  for (const spy of restores.splice(0)) spy.mockRestore();
+
+  // Audio that only just holds the chosen length can belong to a video that does not.
+  for (const [audioSec, kind] of [[29.999, "wait"], [30.5, "wait"], [31, "prepared"]] as const) {
+    const { prepare } = await freshPreparation({ durationSec: 700, audioSec, ingestStatus, contentPack });
+    expect([audioSec, (await prepare()).kind]).toEqual([audioSec, kind]);
+    for (const spy of restores.splice(0)) spy.mockRestore();
+  }
+  // The probe decides once it is here.
+  const probed = await freshPreparation({ durationSec: 30, probeDurationSec: 30, audioSec: 29.9, contentPack });
+  expect((await probed.prepare()).kind).toBe("prepared");
 });
 
 test("a project whose original video was removed is refused before its clips are touched", async () => {
