@@ -1,4 +1,4 @@
-import { CLIP_EMPHASIS_WORD_MAX_LENGTH, CLIP_EMPHASIS_WORDS_LIMIT, normalizeTranscriptSliceForClip, type BrollCue, type ClipCategory, type ClipLengthInterval, type ClipLengthPolicy, type ClipPlatformTarget, type TranscriptUtterance } from "@narriflow/validators";
+import { CLIP_EMPHASIS_WORD_MAX_LENGTH, CLIP_EMPHASIS_WORDS_LIMIT, normalizeTranscriptSliceForClip, type BrollCue, type ClipCategory, type ClipLengthFamily, type ClipLengthInterval, type ClipLengthPolicy, type ClipPlatformTarget, type TranscriptUtterance } from "@narriflow/validators";
 
 export function buildCaptionOnlyTranscriptSlice(
   utterances: TranscriptUtterance[],
@@ -8,12 +8,14 @@ export function buildCaptionOnlyTranscriptSlice(
   return normalizeTranscriptSliceForClip(utterances, startSec, endSec);
 }
 
-/** Every proposer window asks for this many candidates. The editor keeps every one that makes a complete
+/** Every short proposer window asks for this many candidates. The editor keeps every one that makes a complete
  * clip, so there is no clip count to size the pool from. */
 export const CLIP_SELECTION_CANDIDATES_PER_WINDOW = 30;
-/** The proposer's pool line: the one place its text lives. It is the a63 line R4 measured
+/** The short search's pool line: the one place its text lives. It is the a63 line R4 measured
  * (`prompts/arms/proposer-a63.pool-line.md`, sha256 `4e9475ae…`); `clip-selection-plan.test.ts` pins its hash. */
-const PROPOSER_POOL_LINE = `Search the whole window. Return ${CLIP_SELECTION_CANDIDATES_PER_WINDOW} candidates when there are that many worthwhile moments. For each discussion, look both for the full story and for exchanges inside it that would make separate posts. Give the story and each such exchange separate candidates when they deliver different points with different payoffs, even if the passages overlap. Judge by meaning across languages and code-switches. Treat rewordings of the same point with the same payoff as one moment. Choose the strongest distinct moments first. Offer an alternate setup for the same payoff only if it could rescue an otherwise difficult cut. Stop when worthwhile candidates run out.`;
+const SHORT_POOL_LINE = `Search the whole window. Return ${CLIP_SELECTION_CANDIDATES_PER_WINDOW} candidates when there are that many worthwhile moments. For each discussion, look both for the full story and for exchanges inside it that would make separate posts. Give the story and each such exchange separate candidates when they deliver different points with different payoffs, even if the passages overlap. Judge by meaning across languages and code-switches. Treat rewordings of the same point with the same payoff as one moment. Choose the strongest distinct moments first. Offer an alternate setup for the same payoff only if it could rescue an otherwise difficult cut. Stop when worthwhile candidates run out.`;
+/** The long pool line asks for fewer candidates: a window holds few complete segments. */
+const LONG_POOL_LINE = "Search the whole window. Return up to 12 candidates, and fewer when there are fewer complete segments. Where a long segment contains a shorter complete one with its own subject and conclusion, and both fit an allowed duration, give each its own candidate. Do not offer the same segment twice with different edges. Do not propose a segment that the first or the last line of this transcript cuts off. Judge by meaning across languages and code-switches. Choose the strongest distinct segments first. Stop when complete segments run out.";
 
 export function roundSeconds(value: number) {
   return Math.round(value * 1000) / 1000;
@@ -51,7 +53,13 @@ export function formatTranscriptForLlm(
     .join("\n");
 }
 
-const systemPrompt = (lengthRules: string) => `You are an expert content strategist and viral clip identifier. You analyze podcast and video transcripts to find the most engaging, clip-worthy moments that will perform well on social media platforms (TikTok, YouTube Shorts, Instagram Reels).
+/** What one selection search looks for: clips of one family, within this length policy. */
+export interface ClipSelectionTarget {
+  family: ClipLengthFamily;
+  lengthPolicy: ClipLengthPolicy;
+}
+
+const SHORT_PROPOSER_ROLE = `You are an expert content strategist and viral clip identifier. You analyze podcast and video transcripts to find the most engaging, clip-worthy moments that will perform well on social media platforms (TikTok, YouTube Shorts, Instagram Reels).
 
 Your task is to identify the best moments that would make compelling short clips. Focus on:
 - Strong opening hooks (first sentence grabs attention)
@@ -59,7 +67,19 @@ Your task is to identify the best moments that would make compelling short clips
 - Practical advice or insights people want to share
 - Quotable statements or provocative opinions
 - Story climaxes or revealing moments
-- Question/answer exchanges with strong payoffs
+- Question/answer exchanges with strong payoffs`;
+
+/** The long family's texts are `.scratch/clip-selection-eval/v2/long-lengths/design-fable.md`, appendix A and B, word for word. */
+const LONG_PROPOSER_ROLE = `You are an expert video editor who cuts long recordings into standalone videos of several minutes. You analyze podcast and video transcripts to find the self-contained segments a viewer would choose to watch on their own, by title, without having seen the rest.
+
+Your task is to identify the segments that would make complete long clips. A segment is one subject, from the line where the speakers open it to the line where they settle it. Look for:
+- A question or problem worked through to its answer
+- A story told from its first beat to its outcome
+- A how-to or demonstration, from the goal to the result
+- An argument or debate carried to its verdict
+- A topic the speakers open, develop in several steps and close`;
+
+const systemPrompt = (role: string, lengthRules: string, closingRules: string) => `${role}
 
 For each clip, provide:
 - A concise title for the clip
@@ -105,14 +125,19 @@ ${lengthRules}
 - Use the transcript's start_sec and end_sec values as absolute seconds.
 - Clips should have natural start and end points (complete thoughts).
 - Avoid starting mid-sentence.
-- Prioritize quality over quantity, but return the requested number of candidates when the transcript contains enough distinct moments.`;
+${closingRules}`;
 
-const AUTO_SYSTEM_PROMPT = systemPrompt(`- Each returned clip must stay within the request's required duration window.
-- Prefer complete clips within the request's preferred duration window unless a longer story arc within the required window is clearly stronger.`);
-const EXPLICIT_SYSTEM_PROMPT = systemPrompt("- The duration of each returned clip must be one of the request's allowed clip durations.");
-/** The proposer's system prompt. Only its length rules depend on the length policy. */
-export function proposerSystemPrompt(policy: ClipLengthPolicy): string {
-  return policy.kind === "auto" ? AUTO_SYSTEM_PROMPT : EXPLICIT_SYSTEM_PROMPT;
+const SHORT_CLOSING_RULES = "- Prioritize quality over quantity, but return the requested number of candidates when the transcript contains enough distinct moments.";
+const EXPLICIT_LENGTH_RULES = "- The duration of each returned clip must be one of the request's allowed clip durations.";
+const AUTO_SYSTEM_PROMPT = systemPrompt(SHORT_PROPOSER_ROLE, `- Each returned clip must stay within the request's required duration window.
+- Prefer complete clips within the request's preferred duration window unless a longer story arc within the required window is clearly stronger.`, SHORT_CLOSING_RULES);
+const EXPLICIT_SYSTEM_PROMPT = systemPrompt(SHORT_PROPOSER_ROLE, EXPLICIT_LENGTH_RULES, SHORT_CLOSING_RULES);
+const LONG_SYSTEM_PROMPT = systemPrompt(LONG_PROPOSER_ROLE, EXPLICIT_LENGTH_RULES, `- A segment starts where its subject starts and ends where it is settled. Never set an edge by the clock.
+- Prioritize quality over quantity. Return fewer segments, or none, when the transcript does not hold them.`);
+/** The proposer's system prompt. The long family has its own; a short one's length rules depend on the length policy. */
+export function proposerSystemPrompt({ family, lengthPolicy }: ClipSelectionTarget): string {
+  if (family === "long") return LONG_SYSTEM_PROMPT;
+  return lengthPolicy.kind === "auto" ? AUTO_SYSTEM_PROMPT : EXPLICIT_SYSTEM_PROMPT;
 }
 
 // Byte-identical across every call regardless of video/content-pack, and
@@ -123,21 +148,38 @@ export function proposerSystemPrompt(policy: ClipLengthPolicy): string {
 // fully static) — and keeping all per-request specifics (title, duration,
 // transcript, ...) after it — lets caching cover this block on every call
 // instead of none of it.
-const CLIP_DETECTION_SELECTION_GUIDANCE = `Identify candidate clip-worthy moments in the transcript below. A later editor checks whether each candidate can become a complete, distinct clip worth posting.
+const SHARED_GUIDANCE = `- For each clip, platform_fit must include every target platform this moment fits naturally.
+- No target language is supplied. Keep title, hook_text, payoff_text, and reasoning in the transcript's source language.
+- Preserve the source script, proper and product names, numbers, quotations, and intentional code-switching exactly where meaning requires it.
+- When the source language is unknown, infer it from the transcript and use it consistently across every user-facing field.`;
+const SHORT_GUIDANCE = `Identify candidate clip-worthy moments in the transcript below. A later editor checks whether each candidate can become a complete, distinct clip worth posting.
 
 Selection guidance:
 - Return distinct moments from different story beats or phases of the video.
 - Prefer a complete mini-story: setup, escalation, payoff, and clean ending.
 - Avoid near-duplicates and avoid clips that only make sense after watching earlier clips.
-- For each clip, platform_fit must include every target platform this moment fits naturally.
-- No target language is supplied. Keep title, hook_text, payoff_text, and reasoning in the transcript's source language.
-- Preserve the source script, proper and product names, numbers, quotations, and intentional code-switching exactly where meaning requires it.
-- When the source language is unknown, infer it from the transcript and use it consistently across every user-facing field.`;
+${SHARED_GUIDANCE}`;
+const LONG_GUIDANCE = `Identify candidate long clips in the transcript below: self-contained segments of several minutes. A later editor checks whether each candidate can become a complete, distinct clip worth publishing.
+
+Selection guidance:
+- Each segment covers one subject, from the line that opens it to the line that settles it. Name that subject in the title.
+- Start on the question, claim, problem or first story beat that opens the subject. End after its conclusion and before the next subject begins.
+- Leave out a segment that needs an earlier part of the video to make sense, and a segment broken by a sponsor read, housekeeping or an unrelated tangent of about a minute or more.
+- Do not join two subjects to reach a length, and do not divide the transcript into equal parts. Most of a video is usually not a clip.
+${SHARED_GUIDANCE}`;
 
 const HOOK_GUIDANCE_AUTO =
   "- The first 3 seconds must work as a hook without extra context.";
 const HOOK_GUIDANCE_MANUAL =
   "- A strong opening hook is preferred but NOT required. Favor clips with high story_completeness_score (full setup/escalation/payoff arc) over clips with the strongest hook.";
+
+/** The three blocks of the proposer's request that a family words for itself. */
+const PROPOSER_BLOCKS: Record<ClipLengthFamily, { guidance: string; hook: { auto: string; manual: string }; pool: string }> = {
+  short: { guidance: SHORT_GUIDANCE, hook: { auto: HOOK_GUIDANCE_AUTO, manual: HOOK_GUIDANCE_MANUAL }, pool: SHORT_POOL_LINE },
+  long: { guidance: LONG_GUIDANCE, pool: LONG_POOL_LINE, hook: {
+    auto: "- The first 20 seconds must tell a new viewer what the segment is about and give a reason to keep watching.",
+    manual: "- A strong opening is preferred but NOT required. Favor segments with a complete arc over segments with the strongest opening." } },
+};
 
 function durationLines(policy: ClipLengthPolicy): string {
   if (policy.kind === "auto") return `Target clip duration: ~${policy.targetSec} seconds
@@ -152,7 +194,7 @@ Propose only moments whose natural length fits one of these. Do not stretch a sh
 export function buildUserPrompt(
   title: string,
   formattedTranscript: string,
-  lengthPolicy: ClipLengthPolicy,
+  { family, lengthPolicy }: ClipSelectionTarget,
   platformTargets: ClipPlatformTarget[],
   toneConstraints: string[],
   speakerCount: number,
@@ -176,7 +218,8 @@ export function buildUserPrompt(
       ? `\nProcessing window: ${options.processingStartSec ?? 0}s to ${options.processingEndSec ?? "end"}s. Only return clips inside this window.`
       : "";
 
-  const hookGuidance = options.autoHook ? HOOK_GUIDANCE_AUTO : HOOK_GUIDANCE_MANUAL;
+  const { guidance, hook, pool } = PROPOSER_BLOCKS[family];
+  const hookGuidance = options.autoHook ? hook.auto : hook.manual;
 
   const userPriorities = options.specificMoments.trim()
     ? `\n\nUSER-SPECIFIED PRIORITIES (boost moments matching this guidance):\n${options.specificMoments.trim()}`
@@ -188,10 +231,10 @@ export function buildUserPrompt(
 
   const audienceData = options.audienceDataLine ? `\n${options.audienceDataLine}` : "";
 
-  return `${CLIP_DETECTION_SELECTION_GUIDANCE}
+  return `${guidance}
 ${hookGuidance}${audienceData}
 
-${PROPOSER_POOL_LINE}
+${pool}
 
 Content title: "${title}"
 Source language: ${sourceLanguage}
@@ -207,6 +250,7 @@ Respond with a JSON object: { "clips": [...] }`;
 }
 
 export const CLIP_SELECTION_WINDOW_SECONDS = 30 * 60;
+/** How far a short search reads past its slice. A long one reads its longest clip. */
 export const CLIP_SELECTION_OVERLAP_SECONDS = 120;
 
 export interface RawDetectedClip {

@@ -1,13 +1,13 @@
 import type { ClipSelectionWindow, Prisma, PrismaClient } from "@prisma/client";
-import { captionEmojiPicksSchema, fillerTaggingOutcomeSchema, listFillerClassifier, parseStoredContentPack, sourceProbeSchema, transcriptUtteranceSchema, type CaptionEmojiPick, type ClipSelectionInput,
+import { captionEmojiPicksSchema, fillerTaggingOutcomeSchema, listFillerClassifier, parseStoredContentPack, sourceProbeSchema, transcriptUtteranceSchema, type CaptionEmojiPick, type ClipLengthFamily, type ClipSelectionInput,
   type ClipSelectionParent, type FillerTaggingOutcome, type TranscriptUtterance } from "@narriflow/validators";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { appendExecutionDispatch } from "./execution-dispatch";
 import { prepareDetectedClipSeed } from "./clip-detection-persistence";
 import { resolveDefaultSceneBlocks } from "./clip-default-scenes";
-import { clipSelectionContract, clipSelectionEditorInputHash, clipSelectionWindowInputHash, encodeClipSelectionInput, encodeClipSelectionResult } from "./clip-selection-input";
+import { clipSelectionContract, clipSelectionEditorInputHash, clipSelectionPrompts, clipSelectionWindowInputHash, encodeClipSelectionInput, encodeClipSelectionResult } from "./clip-selection-input";
 import { CLIP_EDITOR_REQUEST_VERSION } from "./clip-editor-pass";
-import { buildClipSelectionPlan, clipSelectionWindowPrompt } from "./clip-selection-plan";
+import { buildClipSelectionPlan, clipSelectionSlots, clipSelectionWindowPrompt } from "./clip-selection-plan";
 import { CLIP_SELECTION_ROLE_BUDGET, clipSelectionLineageCurrent, clipSelectionMembership, clipSelectionPhase, editorProposerIndex, isEditorSlot, lockClipSelectionParent, lockClipSelectionWindow, registerClipSelectionWindow,
   type ClipSelectionMembership, type ClipSelectionObjectReference, type ClipSelectionRole } from "./clip-selection-window";
 import { WorkflowFailure } from "./workflow-attempt-contract";
@@ -153,13 +153,15 @@ export function requireStagedCapsuleCurrent(stagedSha256: string, currentSha256:
   if (stagedSha256 !== currentSha256) throw new WorkflowFailure("selection_input_changed", "retryable", "Selection inputs changed while the capsule was staged");
 }
 
-/** The proposer rows a run stages, in slot order. Each plan window's prompt is built once and every pass sends it
- * unchanged, so each call is an independent sample. Pass `p` over plan window `i` takes slot `p × W + i`: pass-major,
- * so a crowded queue loses late passes, not whole windows. A caption-only plan stages one placeholder row. */
-export function plannedProposerRows(planning: ClipSelectionInput["planning"], plan: ReturnType<typeof buildClipSelectionPlan>): Array<{ windowIndex: number; startSec: number; endSec: number; userPrompt: string | null }> {
-  if (plan.kind !== "selection") return [{ windowIndex: 0, startSec: plan.clips[0]!.startSec, endSec: plan.clips[0]!.endSec, userPrompt: null }];
-  const prompted = plan.windows.map(window => ({ windowIndex: window.windowIndex, startSec: window.startSec, endSec: window.endSec, userPrompt: clipSelectionWindowPrompt(planning, plan, window) }));
-  return Array.from({ length: plan.passes }, (_, pass) => prompted.map(window => ({ ...window, windowIndex: pass * prompted.length + window.windowIndex }))).flat();
+export interface PlannedProposerRow { windowIndex: number; family: ClipLengthFamily | null; startSec: number; endSec: number; userPrompt: string | null }
+/** The proposer rows a run stages, in slot order (`clipSelectionSlots`). Each search's prompt for a window is built once
+ * and every pass of it sends that prompt unchanged, so each call is an independent sample. A caption-only plan stages one
+ * placeholder row, which no family searches. */
+export function plannedProposerRows(planning: ClipSelectionInput["planning"], plan: ReturnType<typeof buildClipSelectionPlan>): PlannedProposerRow[] {
+  if (plan.kind !== "selection") return [{ windowIndex: 0, family: null, startSec: plan.clips[0]!.startSec, endSec: plan.clips[0]!.endSec, userPrompt: null }];
+  const prompts = new Map(plan.searches.map(search => [search, search.windows.map(window => clipSelectionWindowPrompt(planning, plan, search, window))]));
+  return clipSelectionSlots(plan).map(({ search, window, planWindow }, windowIndex) => ({ windowIndex, family: search.family, startSec: window.startSec, endSec: window.endSec,
+    userPrompt: prompts.get(search)![planWindow]! }));
 }
 
 /** The guidance line, then the client released, then filler and emoji tagging, which may spend up to
@@ -200,7 +202,7 @@ export function createClipSelectionPreparation(config: { database: () => PrismaC
     // Caption-only output is the whole source and gets no default scenes.
     const defaultScenes = pack.mode === "caption_only" ? null : await resolveDefaultSceneBlocks(tx, state.project);
     const contract = await clipSelectionContract(pack.clipLengthRanges);
-    return { version: 4, parent: { id: state.run.id, projectId: state.project.id, generation: state.run.generation, deploymentEpoch: state.run.deploymentEpoch, inputHash: parentReference.inputHash },
+    return { version: 5, parent: { id: state.run.id, projectId: state.project.id, generation: state.run.generation, deploymentEpoch: state.run.deploymentEpoch, inputHash: parentReference.inputHash },
       transcript: { id: transcript.id, generation: transcript.selectionGeneration, attemptId: transcript.workflowAttemptId, contentHash: transcript.selectionContentHash,
         sourceRevision: transcript.sourceRevision, sourceAudioId: transcript.sourceAudioId, sourceAudioBindingHash: transcript.sourceAudio?.bindingHash ?? null },
       planning: { projectTitle: state.project.title, contentPack: pack, sourceDurationSec: (state.project.sourceDurationSeconds ?? transcript.durationSeconds) || null,
@@ -256,7 +258,7 @@ export function createClipSelectionPreparation(config: { database: () => PrismaC
         const id = crypto.randomUUID(), inputHash = await clipSelectionWindowInputHash({ selectionHash: encoded.sha256, windowIndex: window.windowIndex, startSec: window.startSec, endSec: window.endSec });
         const empty = window.userPrompt === null ? await encodeClipSelectionResult({ parentId: input.parent.id, parentGeneration: input.parent.generation, selectionHash: encoded.sha256, windowIndex: window.windowIndex }, '{"clips":[]}', { tokensUsed: 0, providerRequestId: null }) : null;
         const resultKey = empty ? `execution/${input.parent.deploymentEpoch}/clip_selection_window/${id}/1/server/selection_window/${crypto.randomUUID()}/${empty.sha256}.json` : null;
-        return { id, window, inputHash, empty, resultKey, estimatedTokens: Math.max(1, Math.ceil(((window.userPrompt?.length ?? 0) + input.systemPrompt.length) / 4) + input.provider.maxOutputTokens) };
+        return { id, window, inputHash, empty, resultKey, estimatedTokens: Math.max(1, Math.ceil(((window.userPrompt?.length ?? 0) + (window.family ? clipSelectionPrompts(input, window.family).proposer.length : 0)) / 4) + input.provider.maxOutputTokens) };
       }));
       const objectKeys = [inputKey, ...staged.flatMap(item => item.resultKey ? [item.resultKey] : [])];
       const intent = await transaction(async tx => {

@@ -16,9 +16,11 @@ async function promptsFor(clipLengthRanges: ClipLengthRange[]) {
     contentPack: { ...buildGenerationContentPack(), clipLengthRanges }, utterances: fixture.planning.utterances as TranscriptUtterance[] };
   const plan = buildClipSelectionPlan(input);
   if (plan.kind !== "selection") throw new Error("Expected a selection plan");
-  const contract = await clipSelectionContract(clipLengthRanges);
-  return { rows: plannedProposerRows(input, plan), proposerSystem: contract.systemPrompt, proposerUser: plan.windows.map((window) => clipSelectionWindowPrompt(input, plan, window)),
-    editorSystem: contract.editorPass.systemPrompt, editorUser: buildClipEditorRequest({ plan, rawClips: fixture.rawClips as ClipEditorRawClip[], projectTitle, sourceLanguageCode }).userPrompt };
+  const { systemPrompts } = await clipSelectionContract(clipLengthRanges), search = plan.searches[0]!;
+  expect(plan.searches).toHaveLength(1);
+  expect(Object.keys(systemPrompts)).toEqual(["short"]);
+  return { rows: plannedProposerRows(input, plan), proposerSystem: systemPrompts.short!.proposer, proposerUser: search.windows.map((window) => clipSelectionWindowPrompt(input, plan, search, window)),
+    editorSystem: systemPrompts.short!.editor, editorUser: buildClipEditorRequest({ plan, search, rawClips: fixture.rawClips as ClipEditorRawClip[], projectTitle, sourceLanguageCode }).userPrompt };
 }
 
 /** The fixture was written by the build before clip limits and clip lengths, from the default Auto settings. */

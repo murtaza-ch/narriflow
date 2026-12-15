@@ -2,7 +2,7 @@ import type { ClipSelectionWindow } from "@prisma/client";
 import { describe, expect, spyOn, test } from "bun:test";
 import { DEFAULT_CAPTION_PRESET, contentPackSchema, studioEditsSchema, type ClipSelectionEditorResult, type ClipSelectionInput, type ContentPack } from "@narriflow/validators";
 import * as selectionInput from "./clip-selection-input";
-import { buildClipSelectionPlan } from "./clip-selection-plan";
+import { buildClipSelectionPlan, clipSelectionSlots } from "./clip-selection-plan";
 import { clipSelectionMembership, clipSelectionPhase, type ClipSelectionObjectReference } from "./clip-selection-window";
 import * as clipSelectionWindow from "./clip-selection-window";
 import * as executionObjectCleanup from "./execution-object-cleanup";
@@ -26,7 +26,7 @@ async function capsule(editorPass: Partial<ClipSelectionInput["editorPass"]> = {
   const contract = await selectionInput.clipSelectionContract(contentPack.clipLengthRanges);
   const utterances = Array.from({ length: minutes }, (_, index) => ({ index, speaker: 0, speakerLabel: "Speaker 1", startSec: index * 60, endSec: index * 60 + 20, text: "A complete story.",
     confidence: null, words: [{ word: "story.", startSec: index * 60, endSec: index * 60 + 20, confidence: null }] }));
-  return { version: 4, parent: oldParent, transcript,
+  return { version: 5, parent: oldParent, transcript,
     planning: { projectTitle: "Frozen title", contentPack,
       sourceDurationSec: durationSec, sourceProbeDurationSec: durationSec, utterances, fullText: "transcript", speakerCount: 1, sourceLanguageCode: "en", audienceDataLine: "Frozen guidance" },
     editor: { captionPreset: DEFAULT_CAPTION_PRESET, studioEdits: studioEditsSchema.parse({}), sourceDurationSec: durationSec, wholeSource: false,
@@ -57,16 +57,14 @@ async function world(options: { editor?: EditorOption; editors?: EditorOption[];
   if (plan.kind !== "selection") throw new Error("Expected a selection plan");
   const base = { projectId: oldParent.projectId, workflowRunId: oldParent.id, workflowGeneration: 1, deploymentEpoch: 1, generation: 1, transcriptId: transcript.id, transcriptGeneration: 1,
     transcriptAttemptId: null, transcriptContentHash: transcript.contentHash, sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null, selectionHash: encoded.sha256,
-    windowCount: plan.passes * plan.windows.length, inputStorageKey: "input", inputEtag: '"i"', inputChecksumSha256: encoded.sha256, inputByteLength: BigInt(encoded.byteLength), attemptToken: null,
+    windowCount: clipSelectionSlots(plan).length, inputStorageKey: "input", inputEtag: '"i"', inputChecksumSha256: encoded.sha256, inputByteLength: BigInt(encoded.byteLength), attemptToken: null,
     executorOwner: null, leaseExpiresAt: null, retryAt: null, errorCode: null, updatedAt: T0 };
   const stored = (storageKey: string, object: { bytes: Uint8Array; sha256: string; byteLength: number }) => {
     objects.set(storageKey, object.bytes);
     return { resultStorageKey: storageKey, resultEtag: '"r"', resultHash: object.sha256, resultByteLength: BigInt(object.byteLength), completedAt: at(5_000) };
   };
   const rows: ClipSelectionWindow[] = [];
-  // Pass-major: slot `s` covers plan window `s mod W`.
-  for (let slot = 0; slot < base.windowCount; slot++) {
-    const window = plan.windows[slot % plan.windows.length]!;
+  for (const [slot, { window }] of clipSelectionSlots(plan).entries()) {
     const result = await selectionInput.encodeClipSelectionResult({ parentId: oldParent.id, parentGeneration: 1, selectionHash: encoded.sha256, windowIndex: slot }, '{"clips":[]}',
       { tokensUsed: 101, providerRequestId: `req-${slot}` });
     rows.push({ ...base, id: `00000000-0000-4000-8000-${(0xa000 + slot).toString(16).padStart(12, "0")}`, windowIndex: slot, startSec: window.startSec, endSec: window.endSec,
@@ -199,7 +197,7 @@ describe("five passes over six plan windows", () => {
     const { plan, written, rows } = await adopt(value);
     expect(rows).toHaveLength(60);
     for (const over of slots) {
-      const window = value.plan.windows[over % 6]!;
+      const window = value.plan.searches[0]!.windows[over % 6]!;
       expect(rows[over]).toMatchObject({ windowIndex: over, windowCount: 30, startSec: window.startSec, endSec: window.endSec });
       const row = rows[30 + over]!, binding = { parentId: parent.id, parentGeneration: 2, selectionHash: plan.input.sha256, windowIndex: 30 + over, proposerResultHash: written[over]!.sha256,
         requestVersion: value.requestVersion };
@@ -231,12 +229,24 @@ describe("runs of fewer passes, and of chosen lengths", () => {
   test("restores two and three passes over the rows their own plan names", async () => {
     for (const [minutes, pack, passes] of [[90, { maxClips: 3 }, 2], [90, { maxClips: 10 }, 3], [9, {}, 3], [180, { maxClips: 3 }, 2], [180, { maxClips: 10 }, 3], [90, { maxClips: 1, clipLengthRanges: ["under_30s", "60_to_89s"] }, 2]] as const) {
       const value = await world({ minutes, pack: pack as Partial<ContentPack>, editors: [{ over: 0, status: "completed" }] });
-      const count = passes * value.plan.windows.length;
+      const count = passes * value.plan.searches[0]!.windows.length;
       expect(value.state.old).toHaveLength(count + 1);
       const { rows } = await adopt(value);
       expect(rows.map(row => [row.windowIndex, row.windowCount])).toEqual(Array.from({ length: count + 1 }, (_, slot) => [slot, count]));
       expect(clipSelectionPhase(clipSelectionMembership(rows as ClipSelectionWindow[]))).toBe("edited");
     }
+  });
+
+  test("restores a run of both families, each row over its own search's window", async () => {
+    const value = await world({ pack: { clipLengthRanges: ["30_to_59s", "5_to_10m"] }, editors: [{ over: 0, status: "completed" }, { over: 14 }] });
+    // Three windows: three short passes that read 120 s past the slice, then two long ones that read 600 s past it.
+    expect(value.proposerCount).toBe(15);
+    expect(value.state.old.slice(0, 15).map(row => row.endSec)).toEqual([...Array(3).fill([1920, 3720, 5400]), ...Array(2).fill([2400, 4200, 5400])].flat());
+    const { rows } = await adopt(value);
+    expect(rows.map(row => [row.windowIndex, row.startSec, row.endSec])).toEqual(value.state.old.map(row => [row.windowIndex, row.startSec, row.endSec]));
+    // A long row with a short row's bounds is another plan's.
+    value.state.old[9] = { ...value.state.old[9]!, endSec: 1920 };
+    await expect(run(value)).rejects.toThrow(RESTORE_REFUSED);
   });
 
   test("refuses a run whose clip limit or lengths are not the capsule's", async () => {
@@ -247,9 +257,10 @@ describe("runs of fewer passes, and of chosen lengths", () => {
 
   test("refuses a chosen-length capsule frozen under Auto's prompts", async () => {
     const auto = await selectionInput.clipSelectionContract(["auto"]);
-    const value = await world({ pack: { clipLengthRanges: ["under_30s"] }, change: { systemPrompt: auto.systemPrompt } });
+    const value = await world({ pack: { clipLengthRanges: ["under_30s"] }, change: { systemPrompts: auto.systemPrompts } });
     await expect(run(value)).rejects.toThrow(RESTORE_REFUSED);
-    await expect(run(await world({ pack: { clipLengthRanges: ["under_30s"] }, editorPass: auto.editorPass }))).rejects.toThrow(RESTORE_REFUSED);
+    const { short } = (await selectionInput.clipSelectionContract(["under_30s"])).systemPrompts;
+    await expect(run(await world({ pack: { clipLengthRanges: ["under_30s"] }, change: { systemPrompts: { short: { ...short!, editor: auto.systemPrompts.short!.editor } } } }))).rejects.toThrow(RESTORE_REFUSED);
   });
 });
 
@@ -265,8 +276,9 @@ describe("refusals, before anything is written", () => {
   });
 
   test("a capsule frozen under another prompt, template, schema or request version", async () => {
-    for (const change of [{ systemPrompt: "changed" }, { responseSchemaHash: "d".repeat(64) }]) await expect(run(await world({ change }))).rejects.toThrow(RESTORE_REFUSED);
-    for (const editorPass of [{ systemPrompt: "changed" }, { userTemplate: "changed" }, { responseSchemaHash: "d".repeat(64) }, { requestVersion: 2 }])
+    const { short } = (await selectionInput.clipSelectionContract(["auto"])).systemPrompts;
+    for (const change of [{ systemPrompts: { short: { ...short!, proposer: "changed" } } }, { systemPrompts: { short: { ...short!, editor: "changed" } } }, { systemPrompts: { short, long: short } }, { responseSchemaHash: "d".repeat(64) }]) await expect(run(await world({ change }))).rejects.toThrow(RESTORE_REFUSED);
+    for (const editorPass of [{ userTemplate: "changed" }, { responseSchemaHash: "d".repeat(64) }, { requestVersion: 2 }])
       await expect(run(await world({ editorPass }))).rejects.toThrow(RESTORE_REFUSED);
   });
 

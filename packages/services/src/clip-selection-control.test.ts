@@ -6,7 +6,7 @@ import { CLIP_EDITOR_JSON_SCHEMA, CLIP_EDITOR_SYSTEM_PROMPT } from "./clip-edito
 import { createClipSelectionControl, type ClipSelectionControlPorts } from "./clip-selection-control";
 import type { PreparedClipSelectionFinalization } from "./clip-selection-finalization";
 import * as selectionInput from "./clip-selection-input";
-import { buildClipSelectionPlan } from "./clip-selection-plan";
+import { buildClipSelectionPlan, clipSelectionSlots } from "./clip-selection-plan";
 import { createClipSelectionPreparation, plannedProposerRows } from "./clip-selection-preparation";
 import { createClipSelectionProvider, PROVIDER_RESPONSE_MAX_BYTES } from "./clip-selection-provider";
 import { CLIP_DETECTION_JSON_SCHEMA, normalizeLlmClip } from "./clip-selection-policy";
@@ -39,13 +39,13 @@ function previousSchema() {
 }
 
 function capsule(responseSchemaHash: string): ClipSelectionInput {
-  return { version: 4, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
+  return { version: 5, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
     planning: { projectTitle: "Title", contentPack: contentPackSchema.parse({ outputTypes: ["short_clip"], platformPlaybookVersion: "platform-playbook-v1" }),
       sourceDurationSec: 700, sourceProbeDurationSec: 700, fullText: "We grew fast.", speakerCount: 1, sourceLanguageCode: "en", audienceDataLine: null,
       utterances: [{ index: 0, speaker: 0, speakerLabel: "Speaker 1", startSec: 1, endSec: 4, text: "We grew fast.", confidence: null, words: [] }] },
     editor: { captionPreset: DEFAULT_CAPTION_PRESET, studioEdits: studioEditsSchema.parse({}), sourceDurationSec: 700, wholeSource: false,
       cleanup: { removeSilences: false, removeFillerWords: false, quietRanges: null, languageCode: "en", aiFillers: null }, emojiPicks: null, defaultScenes: { intro: null, outro: null } },
-    provider: { model: "gpt-6-luna", reasoningEffort: "medium", maxOutputTokens: 32000 }, systemPrompt: autoContract.systemPrompt, responseSchemaHash, editorPass };
+    provider: { model: "gpt-6-luna", reasoningEffort: "medium", maxOutputTokens: 32000 }, systemPrompts: autoContract.systemPrompts, responseSchemaHash, editorPass };
 }
 
 async function proposerFixture(responseSchemaHash?: string, utterances?: ClipSelectionInput["planning"]["utterances"]) {
@@ -245,12 +245,12 @@ async function selectionWorld(options: { clips?: unknown[]; windows?: unknown[][
   const receiptOf = (slot: number) => windows.find(receipt => receipt.windowIndex === slot)!;
   /** The editor row over proposer slot `slot`: its slot, input hash and request. */
   const editorOf = async (slot: number) => {
-    const windowIndex = windowCount + slot, window = plan().windows[slot % planWindows.length]!;
+    const windowIndex = windowCount + slot, { window } = clipSelectionSlots(plan())[slot]!;
     return { windowIndex, startSec: window.startSec, endSec: window.endSec, proposer: receiptOf(slot),
       inputHash: await selectionInput.clipSelectionEditorInputHash({ selectionHash: input.sha256, windowIndex, proposerResultHash: receiptOf(slot).result.sha256, requestVersion: CLIP_EDITOR_REQUEST_VERSION }) };
   };
   /** The editor request over proposer slot `slot`; its candidates carry the plan window. */
-  const request = (slot = 0) => buildClipEditorRequest({ plan: plan(), rawClips: pool(slot).map(clip => ({ windowIndex: slot % planWindows.length, clip: normalizeLlmClip(clip as never)! })),
+  const request = (slot = 0) => buildClipEditorRequest({ plan: plan(), search: clipSelectionSlots(plan())[slot]!.search, rawClips: pool(slot).map(clip => ({ windowIndex: slot % planWindows.length, clip: normalizeLlmClip(clip as never)! })),
     projectTitle: "Title", sourceLanguageCode: "en" });
   // A Captioned Video has no editor row; the default editor reads the first completed proposer.
   const inputHash = captioned || !windows.length ? "" : (await editorOf(windows[0]!.windowIndex)).inputHash;
@@ -715,7 +715,7 @@ function proposerRows(world: World): Array<Record<string, unknown>> {
   const plan = buildClipSelectionPlan(world.frozen.planning);
   if (plan.kind !== "selection") throw new Error("Expected a selection plan");
   return world.slots.map(slot => {
-    const receipt = world.proof.windows.find(item => item.windowIndex === slot), window = plan.windows[slot % plan.windows.length]!;
+    const receipt = world.proof.windows.find(item => item.windowIndex === slot), { window } = clipSelectionSlots(plan)[slot]!;
     return { id: receipt?.id ?? `w-${slot}`, generation: 1, projectId: parent.projectId, workflowRunId: parent.id, workflowGeneration: 1, deploymentEpoch: 1, windowIndex: slot,
       windowCount: world.windowCount, startSec: window.startSec, endSec: window.endSec, status: receipt ? "completed" : "failed", selectionHash: world.input.sha256,
       transcriptId: "t", transcriptGeneration: 1, transcriptAttemptId: null, transcriptContentHash: "c", sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null,
@@ -849,10 +849,11 @@ test("two plan windows stage ten proposer rows, pass-major, each with its own in
   const plan = buildClipSelectionPlan(world.frozen.planning);
   if (plan.kind !== "selection") throw new Error("Expected a selection plan");
   const rows = plannedProposerRows(world.frozen.planning, plan);
-  expect(plan.windows).toHaveLength(2);
+  const { windows } = plan.searches[0]!;
+  expect(windows).toHaveLength(2);
   expect(rows.map(row => row.windowIndex)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
   for (const row of rows) {
-    const window = plan.windows[row.windowIndex % 2]!;
+    const window = windows[row.windowIndex % 2]!;
     expect([row.startSec, row.endSec, row.userPrompt]).toEqual([window.startSec, window.endSec, rows[row.windowIndex % 2]!.userPrompt]);
   }
   expect(rows[0]!.userPrompt).not.toBe(rows[1]!.userPrompt);
@@ -915,7 +916,7 @@ test("preparation freezes the prompts of the chosen clip lengths, and the contra
     const bytes = objects.get(rows[0]!.inputStorageKey as string)!;
     const frozen = await selectionInput.decodeClipSelectionInput(bytes, { sha256: await clipSelectionBytesHash(bytes), byteLength: bytes.byteLength }, { ...parent });
     const contract = await selectionInput.clipSelectionContract(clipLengthRanges);
-    expect(frozen).toMatchObject({ version: 4, systemPrompt: contract.systemPrompt, editorPass: contract.editorPass });
+    expect(frozen).toMatchObject({ version: 5, systemPrompts: contract.systemPrompts, editorPass: contract.editorPass });
     expect(await selectionInput.clipSelectionContractMatches(frozen)).toBe(true);
     const other: ContentPack["clipLengthRanges"] = clipLengthRanges[0] === "auto" ? ["under_30s"] : ["auto"];
     expect(await selectionInput.clipSelectionContractMatches({ ...frozen, planning: { ...frozen.planning, contentPack: { ...frozen.planning.contentPack, clipLengthRanges: other } } })).toBe(false);
@@ -1011,6 +1012,65 @@ test("a kept clip takes its own pass's seed when two passes share a plan window,
   // Equal score, window and row rank: the earlier pass first. Each clip carries its own pass's seed metadata.
   expect(outcome.clips.map(clip => [clip.title, Math.round(clip.startSec), clip.category, clip.emotionalIntensityScore])).toEqual([["Pass zero", 0, "insight", 50], ["Pass one", 60, "story", 90]]);
   expect(outcome.counts).toMatchObject({ editors: 2, passes: 5, merged: 2, uncoveredWindows: [] });
+});
+
+describe("short and long lengths in one run", () => {
+  const contentPack: Partial<ContentPack> = { clipLengthRanges: ["30_to_59s", "3_to_5m"], maxClips: 3 };
+  // Lines 12-41 are 299 s of speech, so 3-5m; lines 0-4 are 49 s and lines 40-44 are 49 s.
+  const shortPool = [raw(0, 49), raw(400, 449)], longPool = [raw(120, 419)];
+  const mixed = () => selectionWorld({ contentPack, slotPools: { 0: shortPool, 1: shortPool, 2: longPool, 3: longPool } });
+
+  test("every row sends its own family's prompts, and the parent prices each editor by them", async () => {
+    const world = await mixed();
+    // Three clips at most: two short passes, then two long ones.
+    expect(world.windowCount).toBe(4);
+    const rows = plannedProposerRows(world.frozen.planning, buildClipSelectionPlan(world.frozen.planning));
+    expect(rows.map(row => row.family)).toEqual(["short", "short", "long", "long"]);
+    for (const [slot, row] of rows.entries()) {
+      const prompts = world.frozen.systemPrompts[row.family!]!, requests: Array<{ systemPrompt: string; userPrompt: string }> = [];
+      const ports = {
+        preparation: { readWindow: async () => ({ parent, status: "queued", role: "proposer", selectionHash: world.input.sha256, windowCount: 4, windowIndex: slot, startSec: row.startSec, endSec: row.endSec,
+          input: world.input, proposer: null }) },
+        lifecycle: {
+          admit: async () => ({ kind: "acquired", attempt: {}, dispatchIds: [] }),
+          start: async () => ({ kind: "started", now: T0, leaseExpiresAt: at(240_000), operationDeadlineAt: at(960_000) }),
+          planResultWrite: async () => ({ storageKey: `proposer-${slot}` }), complete: async () => ({ kind: "completed", dispatchIds: [] }),
+          retry: async (_attempt: unknown, value: unknown) => { throw new Error(`Unexpected retry ${JSON.stringify(value)}`); },
+        },
+        storage: world.storage, deliver: async () => {}, releaseDatabase: async () => {},
+        provider: { generate: async (value: { systemPrompt: string; userPrompt: string }) => { requests.push(value); return completed(JSON.stringify({ clips: shortPool })); } },
+      } as unknown as ClipSelectionControlPorts;
+      const inputHash = await clipSelectionWindowInputHash({ selectionHash: world.input.sha256, windowIndex: slot, startSec: row.startSec, endSec: row.endSec });
+      expect(await createClipSelectionControl(ports).runWindow({ subject: { id: `w-${slot}` }, inputHash } as unknown as ExecutionDispatchReference)).toEqual({ kind: "complete", outcome: "completed" });
+      expect(requests).toEqual([expect.objectContaining({ systemPrompt: prompts.proposer, userPrompt: row.userPrompt })]);
+    }
+    const { log, run } = parentRun({ storage: world.storage, reads: [needsEditor(world), editing], ensures: [created], finals: [waiting] });
+    await run();
+    expect((log.ensures[0]!.editors as Array<{ estimatedTokens: number }>).map(editor => editor.estimatedTokens)).toEqual(rows.map((row, slot) =>
+      Math.ceil((world.frozen.systemPrompts[row.family!]!.editor.length + world.request(slot).userPrompt.length) / 4) + world.request(slot).maxOutputTokens));
+  });
+
+  test("the rows merge into one list: a short clip inside a long one ships, one that crosses its edge does not, and each length keeps its best", async () => {
+    const world = await mixed();
+    const outcome = await editedOutcome(world, {
+      0: editorAnswer([pick(1, 1, 0, 4, "Short, apart"), pick(2, 2, 40, 44, "Short, across the edge")]),
+      1: editorAnswer([pick(1, 2, 37, 40, "Short, inside")]),
+      2: editorAnswer([pick(1, 1, 12, 41, "Long")], 1),
+    });
+    // 37-40 lies inside 12-41 at a fraction of its length. 40-44 shares 19 of its 49 s with it.
+    expect(outcome.clips.map(clip => clip.title)).toEqual(["Short, apart", "Short, inside", "Long"]);
+    expect(outcome.counts).toMatchObject({ editors: 3, passes: 4, delivered: 4, merged: 3, uncoveredWindows: [], mergeRejected: { near_duplicate: 1, same_payoff_line: 0 } });
+    expect(outcome.uncheckedWindows).toBe(0);
+    expect(outcome.clips[2]).toMatchObject({ durationOptimalityScore: 100, tiktokScore: 79, youtubeScore: 79, instagramScore: 79 });
+    const audits = [4, 6].map(slot => JSON.parse(new TextDecoder().decode(world.objects.get(`editor-${slot}`)!)).audit);
+    expect(audits.map(audit => [audit.promptVersion, audit.contextSec, audit.clipLengthRanges])).toEqual([["v4.1-E", 120, contentPack.clipLengthRanges], ["long-v1", 300, contentPack.clipLengthRanges]]);
+  });
+
+  test("a window one search checked and the other could not is an unchecked window, counted once", async () => {
+    const world = await selectionWorld({ contentPack, slotPools: { 0: shortPool, 1: shortPool }, failedSlots: [2, 3] });
+    const outcome = await editedOutcome(world, { 0: editorAnswer([pick(1, 1, 0, 4, "Short")]), 1: editorAnswer([]) });
+    expect(outcome).toMatchObject({ uncheckedWindows: 1, counts: { uncoveredWindows: [0], failedProposers: 2 } });
+  });
 });
 
 describe("what a run delivers", () => {

@@ -73,15 +73,6 @@ export function editorProposerIndex(row: Pick<ClipSelectionWindow, "windowIndex"
   return row.windowIndex - row.windowCount;
 }
 
-/** The plan window a proposer slot covers, given the plan's window count `W`. Only code that built the plan knows `W`. */
-export function planWindowOf(slot: number, planWindows: number): number {
-  return slot % planWindows;
-}
-/** The selection pass a proposer slot belongs to. */
-export function passOf(slot: number, planWindows: number): number {
-  return Math.floor(slot / planWindows);
-}
-
 type MembershipRow = Pick<ClipSelectionWindow, "windowIndex" | "windowCount" | "status" | "selectionHash" | "inputStorageKey" | "inputEtag" | "inputChecksumSha256" | "inputByteLength">;
 export interface ClipSelectionMembership<Row extends MembershipRow = ClipSelectionWindow> {
   /** In `windowIndex` order. */

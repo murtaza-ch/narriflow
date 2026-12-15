@@ -16,9 +16,11 @@ import {
   millisecondInside,
   normalizeTranscriptSliceForClip,
   padSentenceWindow,
+  SHORT_CLIP_MAX_MS,
   type ClipCategory,
   type ClipEditorRejectReason,
   type ClipEditorVerdict,
+  type ClipLengthFamily,
   type ClipLengthInterval,
   type ClipLengthPolicy,
   type ClipLengthRange,
@@ -27,15 +29,20 @@ import {
   type TranscriptUtterance,
 } from "@narriflow/validators";
 import { CLIP_EDITOR_PROMPT_VERSION, CLIP_EDITOR_SYSTEM_PROMPT, CLIP_EDITOR_USER_TEMPLATE } from "./clip-editor-prompt";
+import { CLIP_EDITOR_LONG_PROMPT_VERSION, CLIP_EDITOR_LONG_SYSTEM_PROMPT } from "./clip-editor-prompt-long";
 import { computeDurationOptimality, computePacingScore, computePlatformScore } from "./clip-scoring";
 import type { ParallelClipSelectionPlan } from "./clip-selection-plan";
-import { clipLengthIntervalsText, roundSeconds, type FinalDetectedClip, type RawDetectedClip } from "./clip-selection-policy";
+import { clipLengthIntervalsText, roundSeconds, type ClipSelectionTarget, type FinalDetectedClip, type RawDetectedClip } from "./clip-selection-policy";
 
 /** Bump whenever the request builder or the sentence splitter changes the request one capsule gives, or what a sentence id
  * or candidate id means. The prompts and the user template are frozen in the capsule, which is checked on its own. */
-export const CLIP_EDITOR_REQUEST_VERSION = 4;
-/** Transcript shown on each side of a candidate, so the editor can grow it into a full arc. */
-const CONTEXT_SEC = 120;
+export const CLIP_EDITOR_REQUEST_VERSION = 5;
+/** What an editor row uses for its family: the prompt's version, and the transcript shown on each side of a candidate, so
+ * the editor can grow it into a full arc. */
+const FAMILY_EDITOR = {
+  short: { promptVersion: CLIP_EDITOR_PROMPT_VERSION, contextSec: 120 },
+  long: { promptVersion: CLIP_EDITOR_LONG_PROMPT_VERSION, contextSec: 300 },
+} as const satisfies Record<ClipLengthFamily, { promptVersion: string; contextSec: number }>;
 const NEAR_DUPLICATE_IOU = 0.6;
 /** How far a sentence span may overrun the processing range or the source: the stored source
  * duration is rounded to whole seconds, so a last sentence can sit half a second past it. */
@@ -47,9 +54,11 @@ const INCLUSIVE_BOUNDS_RULE = "The hard bounds in the request are inclusive.";
 const EXPLICIT_SYSTEM_PROMPT = CLIP_EDITOR_SYSTEM_PROMPT.replace(INCLUSIVE_BOUNDS_RULE, "Honour the hard bounds in the request exactly as they are written.");
 // The prompt file is generated, so a new version may word this sentence another way.
 if (EXPLICIT_SYSTEM_PROMPT === CLIP_EDITOR_SYSTEM_PROMPT) throw new Error("The editor prompt no longer has the length rule explicit clip lengths replace");
-/** The editor's system prompt. Only its bounds rule depends on the length policy: a chosen length's upper bound is usually exclusive. */
-export function clipEditorSystemPrompt(policy: ClipLengthPolicy): string {
-  return policy.kind === "auto" ? CLIP_EDITOR_SYSTEM_PROMPT : EXPLICIT_SYSTEM_PROMPT;
+/** The editor's system prompt. The long family has its own. Only a short one's bounds rule depends on the length policy:
+ * a chosen length's upper bound is usually exclusive. */
+export function clipEditorSystemPrompt({ family, lengthPolicy }: ClipSelectionTarget): string {
+  if (family === "long") return CLIP_EDITOR_LONG_SYSTEM_PROMPT;
+  return lengthPolicy.kind === "auto" ? CLIP_EDITOR_SYSTEM_PROMPT : EXPLICIT_SYSTEM_PROMPT;
 }
 /** The merge's floor settings. Production uses `CLIP_EDITOR_MERGE_POLICY`; the eval replays stored audits under others. */
 export interface ClipEditorMergePolicy {
@@ -90,7 +99,8 @@ export interface ClipEditorCandidate {
   endSentence: number;
 }
 
-export interface ClipEditorRequest {
+/** One editor row's request, with the target its proposer searched for: the answer is judged by the same one. */
+export interface ClipEditorRequest extends ClipSelectionTarget {
   candidates: ClipEditorCandidate[];
   /** Ids of the sentences shown to the editor, ascending. */
   contextIds: number[];
@@ -115,13 +125,16 @@ function transcriptLine(sentence: TranscriptUtterance) {
 }
 
 export function buildClipEditorRequest(input: {
-  plan: ParallelClipSelectionPlan;
+  plan: Pick<ParallelClipSelectionPlan, "utterances">;
+  /** The search the proposer row belongs to. */
+  search: ClipSelectionTarget;
   /** One proposer window's clips, in array order. */
   rawClips: ClipEditorRawClip[];
   projectTitle: string;
   sourceLanguageCode: string | null;
 }): ClipEditorRequest {
-  const { plan, rawClips } = input;
+  const { plan, search: { family, lengthPolicy }, rawClips } = input;
+  const { contextSec } = FAMILY_EDITOR[family];
   if (rawClips.length > CLIP_EDITOR_MAX_CANDIDATES) throw new ClipEditorRequestTooLarge(rawClips.length);
   const sentences = plan.utterances;
   const byId = new Map(sentences.map((sentence) => [sentence.index, sentence]));
@@ -137,8 +150,8 @@ export function buildClipEditorRequest(input: {
 
   const context = new Set<number>();
   for (const candidate of candidates) {
-    const from = byId.get(candidate.startSentence)!.startSec - CONTEXT_SEC;
-    const to = byId.get(candidate.endSentence)!.endSec + CONTEXT_SEC;
+    const from = byId.get(candidate.startSentence)!.startSec - contextSec;
+    const to = byId.get(candidate.endSentence)!.endSec + contextSec;
     for (const sentence of sentences) {
       if (sentence.endSec >= from && sentence.startSec <= to) context.add(sentence.index);
     }
@@ -158,7 +171,6 @@ export function buildClipEditorRequest(input: {
     })
     .join("\n\n");
 
-  const { lengthPolicy } = plan;
   const bounds = lengthPolicy.kind === "auto"
     ? `Hard bounds ${lengthPolicy.minSec}–${lengthPolicy.maxSec} seconds.`
     : `Hard bounds: ${clipLengthIntervalsText(lengthPolicy.intervals)}. Any other length is invalid.`;
@@ -176,6 +188,8 @@ export function buildClipEditorRequest(input: {
   });
 
   return {
+    family,
+    lengthPolicy,
     candidates,
     contextIds: shown.map((sentence) => sentence.index),
     userPrompt,
@@ -184,7 +198,7 @@ export function buildClipEditorRequest(input: {
   };
 }
 
-/** What bounds a stored cut, apart from the plan's hard duration bounds. */
+/** What bounds a stored cut, apart from the request's hard duration bounds. */
 export interface ClipEditorStoredWindow {
   /** The full split transcript, so a processing range cannot hide the word next to a cut. */
   sourceUtterances: TranscriptUtterance[];
@@ -192,7 +206,6 @@ export interface ClipEditorStoredWindow {
   processingEndSec: number | null;
   /** The renderable source edge the Editor Document codec checks. */
   sourceEdgeSec: number | null;
-  storedMaxDurationSec: number;
 }
 
 export type ClipEditorValidation =
@@ -224,12 +237,26 @@ function comparableLine(value: string) {
   return value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
 }
 
-type SentenceSpan = { startSentence: number; endSentence: number; payoffSentence: number };
-/** Two cuts cannot both ship when they land the same payoff line, or when the lines they share are more
- * than 60% of the lines the two cover together. Only the merge applies it, against clips it already kept. */
-function overlapRejection(kept: readonly SentenceSpan[], pick: SentenceSpan): "same_payoff_line" | "near_duplicate" | null {
-  if (kept.some((clip) => clip.payoffSentence === pick.payoffSentence)) return "same_payoff_line";
-  const nearDuplicate = kept.some((clip) => {
+type MergeCut = Pick<ClipSelectionAudit["clips"][number], "startSentence" | "endSentence" | "payoffSentence" | "startSec" | "endSec">;
+const isShortCut = (cut: MergeCut) => clipLengthMs(cut) <= SHORT_CLIP_MAX_MS;
+
+/** Whether two cuts, at least one of them over three minutes, repeat each other. A long cut has several payoffs, so only the
+ * stored time counts. They may share time when one lies wholly inside the other and is at most half its length, or when the
+ * time they share is at most a quarter of the shorter one. */
+function repeatsInTime(left: MergeCut, right: MergeCut): boolean {
+  const sharedMs = Math.round(Math.min(left.endSec, right.endSec) * 1000) - Math.round(Math.max(left.startSec, right.startSec) * 1000);
+  const lengths = [clipLengthMs(left), clipLengthMs(right)], shorterMs = Math.min(...lengths), longerMs = Math.max(...lengths);
+  const nested = sharedMs === shorterMs && 2 * shorterMs <= longerMs;
+  return !nested && 4 * sharedMs > shorterMs;
+}
+
+/** Two cuts of three minutes or less cannot both ship when they land the same payoff line, or when the lines they share are
+ * more than 60% of the lines the two cover together. A pair with a longer cut is compared by time instead. Only the merge
+ * applies it, against clips it already kept. */
+function overlapRejection(kept: readonly MergeCut[], pick: MergeCut): "same_payoff_line" | "near_duplicate" | null {
+  const byLines = isShortCut(pick) ? kept.filter(isShortCut) : [], byTime = isShortCut(pick) ? kept.filter((clip) => !isShortCut(clip)) : kept;
+  if (byLines.some((clip) => clip.payoffSentence === pick.payoffSentence)) return "same_payoff_line";
+  const nearDuplicate = byTime.some((clip) => repeatsInTime(clip, pick)) || byLines.some((clip) => {
     const shared = Math.max(0, Math.min(clip.endSentence, pick.endSentence) - Math.max(clip.startSentence, pick.startSentence) + 1);
     const covered = Math.max(clip.endSentence, pick.endSentence) - Math.min(clip.startSentence, pick.startSentence) + 1;
     return shared / covered > NEAR_DUPLICATE_IOU;
@@ -287,10 +314,10 @@ function storedBounds(
   const stored = policy.kind === "explicit"
     ? explicitStoredBounds(clamped, policy.intervals, window, low, high)
     : autoDurationFault(clamped, policy)
-      ?? padSentenceWindow({ utterances: window.sourceUtterances, ...clamped, minStartSec: low, maxEndSec: high, maxDurationSec: window.storedMaxDurationSec });
+      ?? padSentenceWindow({ utterances: window.sourceUtterances, ...clamped, minStartSec: low, maxEndSec: high, maxDurationSec: policy.maxSec });
   if ("reason" in stored) return stored;
   const durationSec = stored.endSec - stored.startSec;
-  if (!clipDurationWithinBounds(durationSec, false) || durationSec > window.storedMaxDurationSec + 0.001 || stored.startSec < low || stored.endSec > high) {
+  if (!clipDurationWithinBounds(durationSec, false) || stored.startSec < low || stored.endSec > high) {
     return { reason: "stored_window_invalid" };
   }
   // The slicer that builds the Clip's transcript decides whether the payoff is in the cut.
@@ -319,6 +346,7 @@ export function validateClipEditorResponse(
     verdicts.push(verdict.data);
   }
 
+  const { lengthPolicy } = request;
   const candidates = new Map(request.candidates.map((candidate) => [candidate.id, candidate]));
   const sentences = new Map(plan.utterances.map((sentence) => [sentence.index, sentence]));
   const context = new Set(request.contextIds);
@@ -344,13 +372,13 @@ export function validateClipEditorResponse(
     const first = sentences.get(start)!;
     const span = { startSec: first.startSec, endSec: sentences.get(end)!.endSec };
     // Chosen lengths are checked on the clamped span only.
-    const fault = plan.lengthPolicy.kind === "auto" ? autoDurationFault(span, plan.lengthPolicy) : null;
+    const fault = lengthPolicy.kind === "auto" ? autoDurationFault(span, lengthPolicy) : null;
     if (fault) return fault;
     const title = typeof pick.title === "string" ? clampClipTitle(pick.title) : "";
     if (!title) return { reason: "empty_title" };
     const { hook_score: hookScore, completeness_score: completenessScore, moment_score: momentScore, overall_score: overallScore } = pick;
     if (!isScore(hookScore) || !isScore(completenessScore) || !isScore(momentScore) || !isScore(overallScore)) return { reason: "invalid_scores" };
-    const stored = storedBounds(span, sentences.get(payoff)!, plan.lengthPolicy, window);
+    const stored = storedBounds(span, sentences.get(payoff)!, lengthPolicy, window);
     if ("reason" in stored) return stored;
 
     const previous = clips.at(-1);
@@ -418,11 +446,11 @@ export function buildSelectionAudit(input: {
   const { request, result, editor, proposer } = input;
   return clipSelectionAuditSchema.parse({
     version: 2,
-    promptVersion: CLIP_EDITOR_PROMPT_VERSION,
+    promptVersion: FAMILY_EDITOR[request.family].promptVersion,
     editor: { model: editor.model, reasoningEffort: editor.reasoningEffort },
     proposer: { model: proposer.model, tokensUsed: proposer.tokensUsed },
     clipLengthRanges: input.clipLengthRanges,
-    contextSec: CONTEXT_SEC,
+    contextSec: FAMILY_EDITOR[request.family].contextSec,
     delivered: result.clips.length,
     outcome: result.outcome,
     candidates: request.candidates.map(({ id, windowIndex, startSentence, endSentence, seed }) => ({
@@ -486,8 +514,8 @@ export function clipPassesDeliveryScreen(clip: Pick<ClipEditorAuditClip, "hookSc
 
 /** Every pass's editor rows' accepted clips as one ranked list. E's delivery screen first removes cuts with a weak hook
  * or an incomplete arc, so they never suppress an alternate; kept cuts keep their row ranks. The rest sort by score, then
- * plan window, then the row's own rank, then pass; a clip that repeats a kept clip's payoff line or lines is dropped,
- * across passes too, since every pass reads the same sentence ids. The score floor applies once `policy.floorAfter`
+ * plan window, then the row's own rank, then pass; a clip that repeats a kept clip (`overlapRejection`) is dropped,
+ * across passes and searches too, since every pass reads the same sentence ids. The score floor applies once `policy.floorAfter`
  * clips are kept, and nothing past `CLIP_SELECTION_SAFETY_CAP` ships. When the floor drops everything, the first cut in
  * order ships alone. Pure: the stored audits are its whole input. */
 export function mergeEditedClips(
@@ -535,7 +563,8 @@ export function deliverMergedClips(
   const chosen = clipLengthRanges.filter((range) => range !== "auto");
   const reserved = chosen.length < 2 ? [] : chosen.flatMap((range) =>
     merged.find(({ clip }) => clipLengthInInterval(clipLengthMs(clip), CLIP_LENGTH_INTERVALS[range])) ?? []);
-  const kept = new Set(reserved.sort((left, right) => left.rank - right.rank).slice(0, limit));
+  // A cut of exactly three minutes can be the best of two ranges; it takes one place.
+  const kept = new Set([...new Set(reserved)].sort((left, right) => left.rank - right.rank).slice(0, limit));
   for (const item of merged) {
     if (kept.size >= limit) break;
     kept.add(item);
@@ -571,7 +600,7 @@ export function editedClipToDetectedClip(clip: ClipEditorAuditClip, request: Cli
   const hookText = transcriptSlice[0]?.text;
   const payoffText = normalizeTranscriptSliceForClip([payoff], startSec, endSec)[0]?.text;
   if (!hookText || !payoffText) throw new Error("Editor clip keeps no payoff text inside its bounds");
-  const { seed } = candidate, { lengthPolicy } = plan;
+  const { seed } = candidate, { lengthPolicy } = request;
   return {
     startSec,
     endSec,

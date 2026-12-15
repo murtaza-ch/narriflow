@@ -2,7 +2,7 @@ import { CLIP_EDITOR_REQUEST_VERSION, clipEditorSystemPrompt } from "./clip-edit
 import { CLIP_EDITOR_JSON_SCHEMA, CLIP_EDITOR_USER_TEMPLATE } from "./clip-editor-prompt";
 import { CLIP_DETECTION_JSON_SCHEMA, normalizeLlmClip, proposerSystemPrompt, type RawDetectedClip } from "./clip-selection-policy";
 import { WorkflowFailure } from "./workflow-attempt-contract";
-import { clipLengthPolicy, clipSelectionEditorResultSchema, clipSelectionInputSchema, clipSelectionResultSchema, clipDetectionLlmResponseSchema, type ClipLengthRange, type ClipSelectionEditorResult, type ClipSelectionInput, type ClipSelectionParent, type ClipSelectionResultBinding } from "@narriflow/validators";
+import { clipLengthFamilies, clipLengthPolicy, clipSelectionEditorResultSchema, clipSelectionInputSchema, clipSelectionResultSchema, clipDetectionLlmResponseSchema, type ClipLengthFamily, type ClipLengthRange, type ClipSelectionEditorResult, type ClipSelectionInput, type ClipSelectionParent, type ClipSelectionResultBinding } from "@narriflow/validators";
 
 /** Keys are sorted so JSONB's object order cannot change immutable byte identity. */
 function canonical(value: unknown): string {
@@ -24,20 +24,30 @@ async function decode(bytes: Uint8Array, reference: { sha256: string; byteLength
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 }
 const schemaHash = (schema: unknown) => clipSelectionBytesHash(new TextEncoder().encode(JSON.stringify(schema)));
-/** The proposer's and the editor's prompts, schemas and request builder for these clip lengths: what the running code
- * freezes into a capsule, apart from the models. */
+/** The proposer's and the editor's prompts, one set per family these clip lengths use, with the schemas and the request
+ * builder: what the running code freezes into a capsule, apart from the models. */
 export async function clipSelectionContract(ranges: readonly ClipLengthRange[]): Promise<
-  Pick<ClipSelectionInput, "systemPrompt" | "responseSchemaHash"> & { editorPass: Omit<ClipSelectionInput["editorPass"], "provider"> }
+  Pick<ClipSelectionInput, "systemPrompts" | "responseSchemaHash"> & { editorPass: Omit<ClipSelectionInput["editorPass"], "provider"> }
 > {
-  const policy = clipLengthPolicy(ranges);
-  return { systemPrompt: proposerSystemPrompt(policy), responseSchemaHash: await schemaHash(CLIP_DETECTION_JSON_SCHEMA),
-    editorPass: { systemPrompt: clipEditorSystemPrompt(policy), userTemplate: CLIP_EDITOR_USER_TEMPLATE, requestVersion: CLIP_EDITOR_REQUEST_VERSION,
+  const systemPrompts = Object.fromEntries(clipLengthFamilies(ranges).map(({ family, ranges: own }) => {
+    const target = { family, lengthPolicy: clipLengthPolicy(own) };
+    return [family, { proposer: proposerSystemPrompt(target), editor: clipEditorSystemPrompt(target) }];
+  }));
+  return { systemPrompts, responseSchemaHash: await schemaHash(CLIP_DETECTION_JSON_SCHEMA),
+    editorPass: { userTemplate: CLIP_EDITOR_USER_TEMPLATE, requestVersion: CLIP_EDITOR_REQUEST_VERSION,
       responseSchemaHash: await schemaHash(CLIP_EDITOR_JSON_SCHEMA) } };
 }
 /** A capsule frozen under other prompts, schemas or request builder is not answered by this code. */
-export async function clipSelectionContractMatches({ systemPrompt, responseSchemaHash, editorPass, planning }: ClipSelectionInput): Promise<boolean> {
+export async function clipSelectionContractMatches({ systemPrompts, responseSchemaHash, editorPass, planning }: ClipSelectionInput): Promise<boolean> {
   const { provider: _, ...frozen } = editorPass;
-  return canonical({ systemPrompt, responseSchemaHash, editorPass: frozen }) === canonical(await clipSelectionContract(planning.contentPack.clipLengthRanges));
+  return canonical({ systemPrompts, responseSchemaHash, editorPass: frozen }) === canonical(await clipSelectionContract(planning.contentPack.clipLengthRanges));
+}
+
+/** The prompts a capsule froze for one search. A capsule freezes every family its lengths use, so a missing one is a defect. */
+export function clipSelectionPrompts({ systemPrompts }: Pick<ClipSelectionInput, "systemPrompts">, family: ClipLengthFamily) {
+  const prompts = systemPrompts[family];
+  if (!prompts) throw new Error("Selection contract mismatch");
+  return prompts;
 }
 
 const invalidProposerResult = () => new WorkflowFailure("selection_proposer_result_invalid", "retryable", "The proposer's answer could not be used");

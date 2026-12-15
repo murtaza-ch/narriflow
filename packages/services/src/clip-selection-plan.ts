@@ -1,7 +1,7 @@
-import { CLIP_SELECTION_MAX_PASSES, CLIP_SELECTION_MAX_WINDOWS, clipLengthPolicy, clipLengthsExceedSource, splitUtterancesIntoSentences, wholeSourceWindow, wholeSourceWindowFault, USER_ERROR_MESSAGES,
-  type ClipLengthPolicy, type ContentPack, type TranscriptUtterance } from "@narriflow/validators";
+import { CLIP_SELECTION_MAX_PASSES, CLIP_SELECTION_MAX_WINDOWS, clipLengthFamilies, clipLengthFamily, clipLengthPolicy, offeredClipLengthRanges, splitUtterancesIntoSentences, wholeSourceWindow,
+  wholeSourceWindowFault, USER_ERROR_MESSAGES, type ContentPack, type TranscriptUtterance } from "@narriflow/validators";
 import { WorkflowFailure } from "./workflow-attempt-contract";
-import { buildCaptionOnlyTranscriptSlice, buildUserPrompt, formatTranscriptForLlm, CLIP_SELECTION_WINDOW_SECONDS, CLIP_SELECTION_OVERLAP_SECONDS, type FinalDetectedClip } from "./clip-selection-policy";
+import { buildCaptionOnlyTranscriptSlice, buildUserPrompt, formatTranscriptForLlm, CLIP_SELECTION_WINDOW_SECONDS, CLIP_SELECTION_OVERLAP_SECONDS, type ClipSelectionTarget, type FinalDetectedClip } from "./clip-selection-policy";
 
 /** Private-object builder input. This content never enters Workflow parameters or step results. */
 export interface ClipSelectionPlanInput {
@@ -19,6 +19,15 @@ export interface PlannedClipSelectionWindow {
   windowIndex: number; startSec: number; endSec: number;
   utterances: TranscriptUtterance[];
 }
+/** One family's search of the whole range: its own lengths, prompts and windows, over its own passes of the run. */
+export interface ClipSelectionSearch extends ClipSelectionTarget {
+  /** Both searches of a run cut the range into the same slices, so they have the same window count. */
+  windows: PlannedClipSelectionWindow[];
+  /** The run's pass this search starts at. */
+  firstPass: number;
+  /** Independent samples of every window. */
+  passes: number;
+}
 export interface ParallelClipSelectionPlan {
   kind: "selection";
   utterances: TranscriptUtterance[];
@@ -26,13 +35,26 @@ export interface ParallelClipSelectionPlan {
   sourceUtterances: TranscriptUtterance[];
   sourceDurationSec: number | null;
   totalDurationSec: number;
-  lengthPolicy: ClipLengthPolicy;
-  windows: PlannedClipSelectionWindow[];
-  /** Independent samples of every window. The run has `passes × windows.length` proposer rows. */
+  /** The short search, the long one, or both in that order. */
+  searches: ClipSelectionSearch[];
+  /** Every search's passes together. */
   passes: number;
 }
 
-/** How many times a run reads the whole range. Few clips or a short range need fewer samples; the first rule that matches wins. */
+/** What one proposer row reads. `planWindow` is the window's place in the range, the same in every pass and search. */
+export interface ClipSelectionSlot { search: ClipSelectionSearch; window: PlannedClipSelectionWindow; planWindow: number; pass: number }
+
+/** The run's proposer rows in slot order. Pass `p` over plan window `i` takes slot `p × W + i`: pass-major, so a crowded
+ * queue loses late passes, not whole windows. The pass tells the search. */
+export function clipSelectionSlots(plan: ParallelClipSelectionPlan): ClipSelectionSlot[] {
+  return plan.searches.flatMap((search) => Array.from({ length: search.passes }, (_, index) =>
+    search.windows.map((window) => ({ search, window, planWindow: window.windowIndex, pass: search.firstPass + index }))).flat());
+}
+
+/** A long search's passes. A window holds few complete long segments, so more samples mostly repeat them. */
+const LONG_SEARCH_PASSES = 2;
+
+/** How many times a short search reads the whole range. Few clips or a short range need fewer samples; the first rule that matches wins. */
 export function selectionPassCount({ maxClips }: Pick<ContentPack, "maxClips">, totalDurationSec: number): number {
   if (maxClips !== null && maxClips <= 3) return 2;
   if (maxClips !== null && maxClips <= 10) return 3;
@@ -55,7 +77,8 @@ export function buildClipSelectionPlan(input: ClipSelectionPlanInput): ParallelC
   }
   // Before the speech check, so a short silent video reports its length.
   const knownDurationSec = sourceDurationSec ?? input.sourceProbeDurationSec;
-  if (knownDurationSec !== null && clipLengthsExceedSource(pack, { durationSec: knownDurationSec, probeDurationSec: input.sourceProbeDurationSec }))
+  const offered = knownDurationSec === null ? pack.clipLengthRanges : offeredClipLengthRanges(pack, { durationSec: knownDurationSec, probeDurationSec: input.sourceProbeDurationSec });
+  if (!offered.length)
     throw new WorkflowFailure("clip_length_exceeds_source", "permanent", USER_ERROR_MESSAGES.clip_length_exceeds_source!);
   if (!all.length && !input.fullText.length) throw new WorkflowFailure("source_has_no_speech", "permanent", USER_ERROR_MESSAGES.source_has_no_speech!);
   const utterances = pack.processingStartSec !== null || pack.processingEndSec !== null ? all.filter(utterance =>
@@ -67,21 +90,33 @@ export function buildClipSelectionPlan(input: ClipSelectionPlanInput): ParallelC
   const searchedSec = end - start, count = Math.ceil(searchedSec / CLIP_SELECTION_WINDOW_SECONDS);
   if (count > CLIP_SELECTION_MAX_WINDOWS) throw new WorkflowFailure("clip_selection_window_limit", "permanent", "The processing window exceeds the supported source duration");
   // Equal slices of the range, each at most 30 minutes, so no window is a short tail. Every window but the
-  // last reads 120 s past its slice, so a moment across the edge stays whole in one of them.
+  // last reads past its slice, so a moment across the edge stays whole in one of them.
   const edge = (index: number) => index === count ? end : start + searchedSec * index / count;
-  const windows: PlannedClipSelectionWindow[] = Array.from({ length: count }, (_, windowIndex) => {
-    const startSec = edge(windowIndex), endSec = Math.min(end, edge(windowIndex + 1) + CLIP_SELECTION_OVERLAP_SECONDS);
+  const windowsReading = (overlapSec: number): PlannedClipSelectionWindow[] => Array.from({ length: count }, (_, windowIndex) => {
+    const startSec = edge(windowIndex), endSec = Math.min(end, edge(windowIndex + 1) + overlapSec);
     return { windowIndex, startSec, endSec, utterances: utterances.filter(utterance => (windowIndex === 0 ? utterance.endSec > startSec : utterance.startSec >= startSec) && utterance.startSec < endSec) };
   });
-  return { kind: "selection", utterances, sourceUtterances: all, sourceDurationSec, totalDurationSec: chosenEnd - start, lengthPolicy: clipLengthPolicy(pack.clipLengthRanges), windows, passes: selectionPassCount(pack, searchedSec) };
+  // A long length that is not offered leaves the plan. A short one stays in the request as chosen: the editor finds no cut of it.
+  const families = clipLengthFamilies(pack.clipLengthRanges.filter(range => clipLengthFamily(range) === "short" || offered.includes(range)));
+  const searches: ClipSelectionSearch[] = [];
+  let passes = 0;
+  for (const { family, ranges } of families) {
+    const lengthPolicy = clipLengthPolicy(ranges), shortPasses = selectionPassCount(pack, searchedSec);
+    // Beside a long search the short one runs at most 3 passes, so a run never has more rows than five passes make.
+    const own = family === "long" ? LONG_SEARCH_PASSES : families.length > 1 ? Math.min(shortPasses, CLIP_SELECTION_MAX_PASSES - LONG_SEARCH_PASSES) : shortPasses;
+    const longestSec = lengthPolicy.kind === "explicit" ? lengthPolicy.intervals.at(-1)!.endMs / 1000 : lengthPolicy.maxSec;
+    searches.push({ family, lengthPolicy, windows: windowsReading(family === "long" ? longestSec : CLIP_SELECTION_OVERLAP_SECONDS), firstPass: passes, passes: own });
+    passes += own;
+  }
+  return { kind: "selection", utterances, sourceUtterances: all, sourceDurationSec, totalDurationSec: chosenEnd - start, searches, passes };
 }
 
 /** One window's proposer prompt. Null means a deterministic empty result, requiring no provider permit.
  * Built only where it is sent or measured, so no other step holds every window's transcript text. */
-export function clipSelectionWindowPrompt(input: ClipSelectionPlanInput, plan: ParallelClipSelectionPlan, window: PlannedClipSelectionWindow): string | null {
+export function clipSelectionWindowPrompt(input: ClipSelectionPlanInput, plan: ParallelClipSelectionPlan, search: ClipSelectionTarget, window: PlannedClipSelectionWindow): string | null {
   if (!window.utterances.length) return null;
   const pack = input.contentPack;
-  return buildUserPrompt(input.projectTitle, formatTranscriptForLlm(window.utterances), plan.lengthPolicy, pack.platformTargets, pack.toneConstraints,
+  return buildUserPrompt(input.projectTitle, formatTranscriptForLlm(window.utterances), search, pack.platformTargets, pack.toneConstraints,
     input.speakerCount ?? 1, Math.round(plan.totalDurationSec / 60), {
       autoHook: pack.autoHook, specificMoments: pack.specificMoments, processingStartSec: pack.processingStartSec, processingEndSec: pack.processingEndSec,
       sourceLanguageCode: input.sourceLanguageCode, audienceDataLine: input.audienceDataLine,

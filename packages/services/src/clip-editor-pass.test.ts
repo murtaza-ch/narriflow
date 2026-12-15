@@ -97,7 +97,7 @@ function seed(startSec: number, endSec: number, extra: Partial<RawDetectedClip> 
 const lines = (...spans: [number, number][]): ClipEditorRawClip[] => spans.map(([a, b]) => ({ windowIndex: 0, clip: seed(a * 10, b * 10 + 9) }));
 
 function requestFor(plan: ParallelClipSelectionPlan, rawClips: ClipEditorRawClip[]) {
-  return buildClipEditorRequest({ plan, rawClips, projectTitle: "Editor fixture", sourceLanguageCode: "en" });
+  return buildClipEditorRequest({ plan, search: plan.searches[0]!, rawClips, projectTitle: "Editor fixture", sourceLanguageCode: "en" });
 }
 
 function pick(rank: number, candidateId: number, start: number, end: number, extra: Record<string, unknown> = {}) {
@@ -126,7 +126,7 @@ function answer(request: ReturnType<typeof requestFor>, clips: unknown[], text =
 }
 
 function windowFor(plan: ParallelClipSelectionPlan, overrides: Partial<ClipEditorStoredWindow> = {}): ClipEditorStoredWindow {
-  return { sourceUtterances: plan.sourceUtterances, processingStartSec: null, processingEndSec: null, sourceEdgeSec: plan.sourceDurationSec, storedMaxDurationSec: 180, ...overrides };
+  return { sourceUtterances: plan.sourceUtterances, processingStartSec: null, processingEndSec: null, sourceEdgeSec: plan.sourceDurationSec, ...overrides };
 }
 
 /** Candidates 1..6 sit at lines 0-2, 4-6, 8-10, 12-14, 16-18 and 20-22. */
@@ -211,6 +211,8 @@ describe("request", () => {
       3: "f65be326a5324634da3bb287305409a5ed718775dbec55ab9582a195952698db",
       // Version 4 changed only the length line of chosen clip lengths. Auto's bytes, pinned here, did not move.
       4: "f65be326a5324634da3bb287305409a5ed718775dbec55ab9582a195952698db",
+      // Version 5 gave each family of lengths its own request. Auto's bytes did not move.
+      5: "f65be326a5324634da3bb287305409a5ed718775dbec55ab9582a195952698db",
     };
     // One speaker turn, so the sentence splitter is part of what the golden pins.
     const turn = utterance(0, transcript(40).flatMap((u) => u.words.map((w): Word => [w.word, w.startSec, w.endSec])));
@@ -271,9 +273,8 @@ describe("picks", () => {
     expect(second(bad).reason).toBe(reason as never);
   });
 
-  test("drops a pick outside the source, and one whose stored window is longer than the stored cap", () => {
+  test("drops a pick outside the source", () => {
     expect(second(pick(2, 6, 20, 22), { sourceEdgeSec: 200 }).reason).toBe("outside_source_window");
-    expect(second(pick(2, 2, 4, 8), { storedMaxDurationSec: 40 }).reason).toBe("stored_window_invalid");
   });
 
   test("records what a rejected pick carried, and null for what it did not", () => {
@@ -854,6 +855,58 @@ describe("merge", () => {
     });
   });
 
+  describe("a pair with a cut over three minutes", () => {
+    /** A cut of these stored milliseconds. Its lines are its own, so nothing but time can make it a repeat. */
+    const cut = (rank: number, startMs: number, lengthMs: number, extra: Partial<ClipEditorAuditClip> = {}) =>
+      kept(rank, 100 - rank, [rank * 1000, rank * 1000], { startSec: startMs / 1000, endSec: (startMs + lengthMs) / 1000, ...extra });
+    /** Whether the second, lower-scored cut ships beside the first, whichever of the two is longer. */
+    const both = (left: [number, number], right: [number, number]) => {
+      const merges = [mergeEditedClips([row(0, cut(1, ...left)), row(1, cut(2, ...right))]), mergeEditedClips([row(0, cut(1, ...right)), row(1, cut(2, ...left))])];
+      for (const { clips, rejected } of merges) expect(rejected.map((item) => item.reason)).toEqual(clips.length === 2 ? [] : ["near_duplicate"]);
+      expect(merges[0]!.clips.length).toBe(merges[1]!.clips.length);
+      return merges[0]!.clips.length === 2;
+    };
+
+    test("a cut wholly inside another ships up to half its length, and not 1 ms over", () => {
+      expect(both([1_000_000, 600_000], [1_100_000, 300_000])).toBe(true);
+      expect(both([1_000_000, 600_000], [1_100_000, 300_001])).toBe(false);
+      expect(both([1_000_000, 599_999], [1_100_000, 300_000])).toBe(false);
+      // On a shared edge it is still inside; 1 ms outside it is not.
+      expect(both([1_000_000, 600_000], [1_000_000, 300_000])).toBe(true);
+      expect(both([1_000_000, 600_000], [1_300_000, 300_000])).toBe(true);
+      expect(both([1_000_000, 600_000], [1_300_001, 300_000])).toBe(false);
+      // A short clip inside a long one follows the same rule.
+      expect(both([1_000_000, 200_000], [1_050_000, 100_000])).toBe(true);
+      expect(both([1_000_000, 200_000], [1_050_000, 100_001])).toBe(false);
+      expect(both([1_000_000, 300_000], [1_000_000, 300_000])).toBe(false);
+    });
+
+    test("cuts that cross may share a quarter of the shorter one, and not 1 ms over", () => {
+      expect(both([1_000_000, 600_000], [1_500_000, 400_000])).toBe(true);
+      expect(both([1_000_000, 600_000], [1_499_999, 400_000])).toBe(false);
+      expect(both([1_000_000, 300_000], [1_275_000, 100_000])).toBe(true);
+      expect(both([1_000_000, 300_000], [1_274_999, 100_000])).toBe(false);
+      expect(both([1_000_000, 600_000], [1_600_000, 600_000])).toBe(true);
+    });
+
+    test("payoff lines are not compared, and shared lines decide only between two cuts of three minutes or less", () => {
+      const shared = { startSentence: 10, endSentence: 40, payoffSentence: 40 };
+      const clips = (left: [number, number], right: [number, number]) => mergeEditedClips([row(0, cut(1, ...left, shared), cut(2, ...right, shared))]).rejected.map((item) => item.reason);
+      // The same payoff line, but the short one is half of the long one and inside it.
+      expect(clips([1_000_000, 360_000], [1_180_000, 180_000])).toEqual([]);
+      // At exactly three minutes both are short, so the payoff line decides.
+      expect(clips([1_000_000, 180_000], [1_170_000, 180_000])).toEqual(["same_payoff_line"]);
+      expect(clips([1_000_000, 180_001], [1_170_000, 180_000])).toEqual([]);
+      expect(clips([1_000_000, 185_000], [1_010_000, 170_000])).toEqual(["near_duplicate"]);
+    });
+
+    test("one kept clip of each family is enough to reject: every kept clip is compared by its own pair", () => {
+      const merge = mergeEditedClips([row(0, cut(1, 1_000_000, 600_000), cut(2, 1_100_000, 100_000, { payoffSentence: 7 }), cut(3, 1_150_000, 100_000, { payoffSentence: 7 }), cut(4, 1_550_000, 100_000))]);
+      expect(merge.clips.map((item) => item.clip.rank)).toEqual([1, 2]);
+      expect(merge.rejected.map((item) => [item.rank, item.reason])).toEqual([[3, "same_payoff_line"], [4, "near_duplicate"]]);
+    });
+  });
+
   test(`stops at ${CLIP_SELECTION_SAFETY_CAP} clips`, () => {
     const many = Array.from({ length: CLIP_SELECTION_SAFETY_CAP + 5 }, (_, i) => kept(i + 1, 90, [i * 5, i * 5 + 3]));
     const merge = mergeEditedClips([row(0, ...many.slice(0, 50)), row(1, ...many.slice(50))]);
@@ -898,6 +951,17 @@ describe("delivery", () => {
     expect(ranks(lengths, 2, all)).toEqual([[1, 3], [2, 4, 5]]);
     expect(ranks(lengths, 1, all)).toEqual([[1], [2, 3, 4, 5]]);
     expect(ranks(lengths, 4, all)).toEqual([[1, 3, 4, 5], [2]]);
+  });
+
+  test("long lengths reserve their best clip beside short ones, by the stored millisecond", () => {
+    const ranges: ContentPack["clipLengthRanges"] = ["under_30s", "3_to_5m", "5_to_10m", "10_to_15m"];
+    const lengths = [299_999, 298_000, 20_000, 600_000, 300_000, 599_999];
+    expect(ranks(lengths, 4, ranges)).toEqual([[1, 3, 4, 5], [2, 6]]);
+    expect(ranks(lengths, 2, ranges)).toEqual([[1, 3], [2, 4, 5, 6]]);
+    expect(ranks([300_000, 299_000, 900_000], 2, ["3_to_5m", "10_to_15m"])).toEqual([[2, 3], [1]]);
+    // A clip of exactly three minutes is the best of both lengths it fits, and takes one place.
+    expect(ranks([180_000, 100_000, 200_000], 2, ["90s_to_3m", "3_to_5m"])).toEqual([[1, 2], [3]]);
+    expect(ranks([180_000, 100_000, 200_000], 1, ["90s_to_3m", "3_to_5m"])).toEqual([[1], [2, 3]]);
   });
 
   test("a clip belongs to the original range that holds its stored length, though touching ranges share one interval", () => {

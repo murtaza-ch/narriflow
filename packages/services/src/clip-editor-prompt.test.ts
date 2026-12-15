@@ -1,11 +1,17 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { CLIP_EDITOR_JSON_SCHEMA, CLIP_EDITOR_SYSTEM_PROMPT, CLIP_EDITOR_USER_TEMPLATE } from "./clip-editor-prompt";
+import { CLIP_EDITOR_LONG_PROMPT_VERSION, CLIP_EDITOR_LONG_SYSTEM_PROMPT } from "./clip-editor-prompt-long";
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 
 test("the system prompt is the v4.1-E file, byte for byte", () => {
   expect(sha256(CLIP_EDITOR_SYSTEM_PROMPT)).toBe("5b9616fe0feeb0ccf3cc113224cf97f8d77e8fb574a8de1dead2ed2d90a3ea9f");
+});
+
+test("the long system prompt is v4.1-E with the long-lengths design's 19 replacements, byte for byte", () => {
+  expect(CLIP_EDITOR_LONG_PROMPT_VERSION).toBe("long-v1");
+  expect(sha256(CLIP_EDITOR_LONG_SYSTEM_PROMPT)).toBe("ababf34ac86e04b4dee6c6593a42f123a865651a01dea05746ffd3e7f2dd257e");
 });
 
 test("the user template is the v4.1-E file, byte for byte", () => {

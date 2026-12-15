@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { contentPackSchema, type ContentPack, type TranscriptUtterance } from "@narriflow/validators";
-import { buildClipSelectionPlan, clipSelectionWindowPrompt, selectionPassCount, type ClipSelectionPlanInput } from "./clip-selection-plan";
+import { buildClipSelectionPlan, clipSelectionWindowPrompt, selectionPassCount, type ClipSelectionPlanInput, type ParallelClipSelectionPlan } from "./clip-selection-plan";
 import { CLIP_SELECTION_CANDIDATES_PER_WINDOW } from "./clip-selection-policy";
 import { WorkflowFailure } from "./workflow-attempt-contract";
 
@@ -13,11 +13,16 @@ function utterances(seconds: number): TranscriptUtterance[] {
 }
 const input = (seconds: number): ClipSelectionPlanInput => ({ projectTitle: "Frozen source", contentPack: pack, sourceDurationSec: seconds, sourceProbeDurationSec: seconds,
   utterances: utterances(seconds), fullText: "A completed transcript", speakerCount: 1, sourceLanguageCode: "en", audienceDataLine: null });
-/** The plan with each window's proposer prompt, which only the proposer step builds. */
-function planned(value: ClipSelectionPlanInput) {
+function selectionPlan(value: ClipSelectionPlanInput): ParallelClipSelectionPlan {
   const plan = buildClipSelectionPlan(value);
   if (plan.kind !== "selection") throw new Error("Expected selection windows");
-  return { ...plan, windows: plan.windows.map(window => ({ ...window, userPrompt: clipSelectionWindowPrompt(value, plan, window) })) };
+  return plan;
+}
+/** The plan with each window's proposer prompt, which only the proposer step builds. */
+function planned(value: ClipSelectionPlanInput) {
+  const plan = selectionPlan(value);
+  const search = plan.searches[0]!;
+  return { ...plan, windows: search.windows.map(window => ({ ...window, userPrompt: clipSelectionWindowPrompt(value, plan, search, window) })) };
 }
 
 test("windows are equal slices of at most 30 minutes, each asking for 30 candidates whatever the pack's clip limit", () => {
@@ -41,17 +46,17 @@ test("windows are equal slices of at most 30 minutes, each asking for 30 candida
       }
       expect(plan.windows.at(-1)!.endSec).toBe(seconds);
       // The plan carries no clip limit: the chosen one changes the pass count only.
-      expect(Object.keys(plan).sort()).toEqual(["kind", "lengthPolicy", "passes", "sourceDurationSec", "sourceUtterances", "totalDurationSec", "utterances", "windows"]);
-      // No step but the proposer builds a prompt.
-      const bare = buildClipSelectionPlan(input(seconds));
-      if (bare.kind === "selection") for (const window of bare.windows) expect(window).not.toHaveProperty("userPrompt");
+            // No step but the proposer builds a prompt.
+      const bare = selectionPlan(input(seconds));
+      expect(Object.keys(bare).sort()).toEqual(["kind", "passes", "searches", "sourceDurationSec", "sourceUtterances", "totalDurationSec", "utterances"]);
+      for (const window of bare.searches[0]!.windows) expect(window).not.toHaveProperty("userPrompt");
     }
   }
 });
 test("a 31-minute source gets two equal windows, not a one-minute tail", () => {
   const plan = buildClipSelectionPlan(input(31 * 60));
   if (plan.kind !== "selection") throw new Error("Expected selection windows");
-  expect(plan.windows.map(window => [window.startSec, window.endSec])).toEqual([[0, 930 + 120], [930, 1860]]);
+  expect(plan.searches[0]!.windows.map(window => [window.startSec, window.endSec])).toEqual([[0, 930 + 120], [930, 1860]]);
 });
 test("one/two/three hour sources always plan two/four/six absolute half-hour windows with the existing overlap", () => {
   for (const [seconds, count] of [[3600, 2], [7200, 4], [10800, 6]]) {
@@ -99,10 +104,10 @@ test("few clips or a short range need fewer passes: the first rule that matches 
   // A chosen end past the source adds no footage, so it adds no passes; the prompt still names the range as chosen.
   const past = buildClipSelectionPlan({ ...input(590), contentPack: { ...pack, maxClips: null, processingStartSec: 0, processingEndSec: 610 } });
   expect(past.kind === "selection" && [past.passes, past.totalDurationSec]).toEqual([3, 610]);
-  expect(past.kind === "selection" && past.windows.map((window) => [window.startSec, window.endSec])).toEqual([[0, 590]]);
+  expect(past.kind === "selection" && past.searches[0]!.windows.map((window) => [window.startSec, window.endSec])).toEqual([[0, 590]]);
   // An end far past the source neither adds windows nor trips the window limit.
   const far = buildClipSelectionPlan({ ...input(590), contentPack: { ...pack, maxClips: null, processingStartSec: 0, processingEndSec: 10_801 } });
-  expect(far.kind === "selection" && [far.passes, far.windows.length, far.totalDurationSec]).toEqual([3, 1, 10_801]);
+  expect(far.kind === "selection" && [far.passes, far.searches[0]!.windows.length, far.totalDurationSec]).toEqual([3, 1, 10_801]);
   const long = buildClipSelectionPlan({ ...input(601), contentPack: { ...pack, maxClips: null, processingStartSec: 0, processingEndSec: 610 } });
   expect(long.kind === "selection" && long.passes).toBe(5);
 });
@@ -110,7 +115,7 @@ test("few clips or a short range need fewer passes: the first rule that matches 
 test("the stored whole second ends the last window, so rounding the probed length up moves no window", () => {
   // The judged 87-minute run: stored as 5211 s, probed at 5210.96 s, its second window opening at exactly 1737 s.
   const judged = buildClipSelectionPlan({ ...input(5211), sourceProbeDurationSec: 5210.962721 });
-  expect(judged.kind === "selection" && judged.windows.map(({ startSec, endSec }) => [startSec, endSec])).toEqual([[0, 1857], [1737, 3594], [3474, 5211]]);
+  expect(judged.kind === "selection" && judged.searches[0]!.windows.map(({ startSec, endSec }) => [startSec, endSec])).toEqual([[0, 1857], [1737, 3594], [3474, 5211]]);
 });
 
 describe("a source shorter than every chosen length", () => {

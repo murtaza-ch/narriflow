@@ -4,7 +4,7 @@ import * as executionDispatch from "./execution-dispatch";
 import * as executionObjectCleanup from "./execution-object-cleanup";
 import { DATABASE_CLIENT_WAIT_MS } from "@narriflow/db/client";
 import { CLIP_SELECTION_ROLE_BUDGET, CLIP_SELECTION_STORAGE_REQUEST_MS, clipSelectionMembership, clipSelectionPhase, clipSelectionWindowResultKey, createClipSelectionLifecycle, editorProposerIndex, isEditorSlot, lockClipSelectionParent,
-  lockClipSelectionWindow, passOf, planWindowOf, providerBudget, retriesAfter, selectionParentDueAt, startBudget } from "./clip-selection-window";
+  lockClipSelectionWindow, providerBudget, retriesAfter, selectionParentDueAt, startBudget } from "./clip-selection-window";
 
 const row = (windowIndex: number, windowCount: number, status = "completed") => ({ windowIndex, windowCount, status, selectionHash: "a".repeat(64),
   inputStorageKey: "input", inputEtag: '"e"', inputChecksumSha256: "b".repeat(64), inputByteLength: 10n });
@@ -16,11 +16,6 @@ describe("membership", () => {
     expect(isEditorSlot(row(2, 3))).toBe(false);
     for (const slot of [3, 4, 5]) expect(isEditorSlot(row(slot, 3))).toBe(true);
     expect([3, 4, 5].map(slot => editorProposerIndex(row(slot, 3)))).toEqual([0, 1, 2]);
-  });
-
-  test("proposer slots are pass-major: pass p over plan window i holds p × W + i", () => {
-    // Three plan windows, five passes: 15 proposer slots.
-    expect(Array.from({ length: 15 }, (_, slot) => [passOf(slot, 3), planWindowOf(slot, 3)])).toEqual([0, 1, 2, 3, 4].flatMap(pass => [0, 1, 2].map(window => [pass, window])));
     expect(editorProposerIndex(row(15 + 7, 15))).toBe(7);
   });
 

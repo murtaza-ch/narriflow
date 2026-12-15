@@ -1,4 +1,4 @@
-import type { TranscriptUtterance } from "@narriflow/validators";
+import { SHORT_CLIP_MAX_MS, type TranscriptUtterance } from "@narriflow/validators";
 
 export function computeDurationOptimality(
   durationSec: number,
@@ -87,11 +87,14 @@ export function computeViralityScore(subScores: {
   );
 }
 
+/** The score on one platform. Its ideal lengths are short ones, so a clip over three minutes, a length someone chose, keeps
+ * its own score. */
 export function computePlatformScore(
   compositeScore: number,
   durationSec: number,
   platform: "tiktok" | "youtube" | "instagram",
 ): number {
+  if (Math.round(durationSec * 1000) > SHORT_CLIP_MAX_MS) return Math.min(100, Math.max(1, compositeScore));
   const idealRanges = {
     tiktok: [15, 60],
     youtube: [30, 90],

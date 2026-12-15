@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { buildGenerationContentPack, type ClipLengthRange, type TranscriptUtterance } from "@narriflow/validators";
 import { buildClipEditorRequest, buildSelectionAudit, deliverMergedClips, editedClipToDetectedClip, mergeEditedClips, validateClipEditorResponse, type ClipEditorRawClip } from "./clip-editor-pass";
 import { clipSelectionContract } from "./clip-selection-input";
-import { buildClipSelectionPlan, type ClipSelectionPlanInput } from "./clip-selection-plan";
+import { buildClipSelectionPlan, type ClipSelectionPlanInput, type ClipSelectionSearch } from "./clip-selection-plan";
 import { plannedProposerRows } from "./clip-selection-preparation";
 import fixture from "./clip-selection-short-lengths.fixture.json";
 
@@ -36,22 +36,24 @@ async function selectionOf(durationSec: number, clipLengthRanges: ClipLengthRang
     contentPack: { ...buildGenerationContentPack(), clipLengthRanges, maxClips } };
   const plan = buildClipSelectionPlan(input);
   if (plan.kind !== "selection") throw new Error("Expected a selection plan");
-  const contract = await clipSelectionContract(clipLengthRanges), next = numbers(7);
+  expect(plan.searches).toHaveLength(1);
+  const [search] = plan.searches as [ClipSelectionSearch], { windows } = search;
+  const prompts = (await clipSelectionContract(clipLengthRanges)).systemPrompts.short!, next = numbers(7);
   const rows = plannedProposerRows(input, plan).map((row) => {
-    const windowIndex = row.windowIndex % plan.windows.length, pass = Math.floor(row.windowIndex / plan.windows.length);
-    const lines = plan.windows[windowIndex]!.utterances;
+    const windowIndex = row.windowIndex % windows.length, pass = Math.floor(row.windowIndex / windows.length);
+    const lines = windows[windowIndex]!.utterances;
     const rawClips = Array.from({ length: 30 }, (): ClipEditorRawClip => {
       const first = Math.floor(next() * (lines.length - 1)), last = Math.min(lines.length - 1, first + Math.floor(next() * 26));
       return { windowIndex, clip: { startSec: lines[first]!.startSec, endSec: lines[last]!.endSec, title: "Proposed", hookText: "hook", payoffText: "payoff", reasoning: `From ${first}`, category: "story",
         platformFit: ["tiktok"], hookStrength: 60, emotionalIntensity: 50, storyCompleteness: 70 } };
     });
-    const request = buildClipEditorRequest({ plan, rawClips, projectTitle, sourceLanguageCode });
+    const request = buildClipEditorRequest({ plan, search, rawClips, projectTitle, sourceLanguageCode });
     const score = (low: number) => low + Math.floor(next() * (100 - low));
     const answer = { candidates: request.candidates.map(({ id }) => ({ candidate_id: id, point: "point", flaw: "none", duplicate_of: 0, score: 70 })),
       clips: request.candidates.map((candidate, index) => ({ rank: index + 1, candidate_id: candidate.id, start_sentence: candidate.startSentence, end_sentence: candidate.endSentence,
         payoff_sentence: candidate.endSentence - Math.floor(next() * Math.min(2, candidate.endSentence - candidate.startSentence + 1)), hook_line: "hook", why: "why", title: `Clip ${index + 1}`,
         hook_score: score(30), completeness_score: score(50), moment_score: score(40), overall_score: score(45) })) };
-    const result = validateClipEditorResponse(JSON.stringify(answer), request, plan, { sourceUtterances: plan.sourceUtterances, processingStartSec: null, processingEndSec: null, sourceEdgeSec: durationSec, storedMaxDurationSec: 180 });
+    const result = validateClipEditorResponse(JSON.stringify(answer), request, plan, { sourceUtterances: plan.sourceUtterances, processingStartSec: null, processingEndSec: null, sourceEdgeSec: durationSec });
     if (result.kind !== "valid") throw new Error(result.reason);
     const audit = buildSelectionAudit({ request, result, clipLengthRanges, editor: { model: "editor", reasoningEffort: "low" }, proposer: { model: "proposer", tokensUsed: 1 } });
     return { slot: row.windowIndex, startSec: row.startSec, endSec: row.endSec, proposerUser: row.userPrompt, windowIndex, pass, request, audit };
@@ -59,10 +61,10 @@ async function selectionOf(durationSec: number, clipLengthRanges: ClipLengthRang
   const merge = mergeEditedClips(rows), delivery = deliverMergedClips(merge.clips, { maxClips, clipLengthRanges });
   return {
     passes: plan.passes,
-    proposerSystem: sha256(contract.systemPrompt),
-    editorSystem: sha256(contract.editorPass.systemPrompt),
+    proposerSystem: sha256(prompts.proposer),
+    editorSystem: sha256(prompts.editor),
     // One window's request is the same in every pass.
-    windows: plan.windows.map(({ startSec, endSec }, index) => ({ startSec, endSec, proposerUser: sha256(rows[index]!.proposerUser) })),
+    windows: windows.map(({ startSec, endSec }, index) => ({ startSec, endSec, proposerUser: sha256(rows[index]!.proposerUser) })),
     rows: sha256(rows.map(({ slot, startSec, endSec, proposerUser }) => [slot, startSec, endSec, proposerUser])),
     editorUser: sha256(rows.map(({ request }) => [request.userPrompt, request.maxOutputTokens, request.contextIds])),
     audits: sha256(rows.map(({ audit }) => audit)),
