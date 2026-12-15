@@ -34,6 +34,17 @@ export type MediaCleanupOrigin = (typeof MEDIA_CLEANUP_ORIGINS)[number];
  * the backstop, not the schedule. Other holds keep their own, shorter revisit. */
 export const PROJECT_HELD_REVISIT_MS = 30 * 24 * 60 * 60_000;
 
+/** One provider delivery has this long to store its raw transcript, counted from before it
+ * checks that the attempt still waits. */
+export const RAW_TRANSCRIPT_WRITE_TIMEOUT_MS = 60_000;
+
+/** When a published raw transcript can no longer be written again. A second delivery of the same
+ * result shares its key, and one that started before the first settled may still be storing it.
+ * Two more minutes cover a write that storage finishes after its caller gave up. */
+export function rawTranscriptWritesEndAt(now: Date): Date {
+  return new Date(now.getTime() + RAW_TRANSCRIPT_WRITE_TIMEOUT_MS + 120_000);
+}
+
 export const MEDIA_CLEANUP_CLASSES = [
   "mutable_render",
   "preview_proxy",

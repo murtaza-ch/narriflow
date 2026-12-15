@@ -11,6 +11,7 @@ import {
   type ProviderIds,
   type ProviderSettlementResult,
 } from "./workflow-run-lifecycle";
+import { RAW_TRANSCRIPT_WRITE_TIMEOUT_MS } from "./media-cleanup-contract";
 
 export interface ScribeFinalizerDependencies {
   lifecycle: {
@@ -21,7 +22,7 @@ export interface ScribeFinalizerDependencies {
   allowsEmptyTranscript(workflowRunId: string): Promise<boolean>;
   /** The source's exact probed duration, or null when unknown. */
   sourceDurationSeconds(input: { projectId: string; sourceAudioId: string | null; sourceRevision: number }): Promise<number | null>;
-  storeRawJson(input: { key: string; value: unknown; metadata: Record<string, string> }): Promise<void>;
+  storeRawJson(input: { key: string; value: unknown; metadata: Record<string, string>; signal: AbortSignal }): Promise<void>;
 }
 
 export interface FinalizeScribeTranscriptInput {
@@ -59,6 +60,8 @@ export function createScribeFinalizer(deps: ScribeFinalizerDependencies) {
     input: FinalizeScribeTranscriptInput,
   ): Promise<ProviderSettlementResult> {
     const { key, payload, providerIds } = input;
+    // Started before the lookup: the deletion of a replaced result waits out this whole window.
+    const signal = AbortSignal.timeout(RAW_TRANSCRIPT_WRITE_TIMEOUT_MS);
     const lookup = await deps.lifecycle.lookupProviderAttempt(key, providerIds);
     if (lookup.kind !== "waiting") return lookup;
 
@@ -73,6 +76,7 @@ export function createScribeFinalizer(deps: ScribeFinalizerDependencies) {
     await deps.storeRawJson({
       key: rawStorageKey,
       value: payload,
+      signal,
       metadata: {
         project_id: projectId,
         workflow_run_id: key.workflowRunId,

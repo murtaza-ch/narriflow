@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -6,6 +6,7 @@ import {
   scribeRawStorageKey,
   type ScribeFinalizerDependencies,
 } from "./scribe-transcript";
+import { RAW_TRANSCRIPT_WRITE_TIMEOUT_MS } from "./media-cleanup-contract";
 import type {
   CompleteTranscriptInput,
   ProviderAttemptLookup,
@@ -30,7 +31,7 @@ function harness(options: {
   storeError?: Error;
 } = {}) {
   const calls: string[] = [];
-  const stored: { key: string; value: unknown; metadata: Record<string, string> }[] = [];
+  const stored: { key: string; value: unknown; metadata: Record<string, string>; signal: AbortSignal }[] = [];
   const completed: CompleteTranscriptInput[] = [];
   const failed: { failure: WorkflowFailure; ids: unknown }[] = [];
   const lookups: unknown[] = [];
@@ -92,6 +93,7 @@ describe("finalizeScribeTranscript", () => {
     expect(h.stored).toEqual([{
       key: expect.stringMatching(/^projects\/project-1\/transcripts\/1\/1\/run-1-attempt-1\/[a-f0-9]{64}-[a-f0-9]{64}\.json$/),
       value: payload,
+      signal: expect.any(AbortSignal),
       metadata: {
         project_id: "project-1", workflow_run_id: "run-1", attempt_id: "attempt-1", deployment_epoch: "1", source_revision: "1", source_audio_id: key.sourceAudioId,
         provider: "elevenlabs", provider_job_id: "tx_1", provider_request_id: "req_1",
@@ -109,6 +111,18 @@ describe("finalizeScribeTranscript", () => {
     });
     expect(h.completed[0]!.speakerCount).toBeGreaterThan(1);
     expect((h.completed[0]!.utterances as unknown[]).length).toBeGreaterThan(0);
+  });
+
+  test("the time to store the raw result starts before the attempt is checked", async () => {
+    const order: string[] = [], timeout = spyOn(AbortSignal, "timeout").mockImplementation((ms) => { order.push(`timeout ${ms}`); return new AbortController().signal; });
+    try {
+      const h = harness();
+      const lookup = h.calls.push.bind(h.calls);
+      h.calls.push = (...names) => { order.push(...names); return lookup(...names); };
+      await h.finalize({ key, payload, providerIds });
+      expect(order).toEqual([`timeout ${RAW_TRANSCRIPT_WRITE_TIMEOUT_MS}`, "lookup", "store", "complete"]);
+      expect(h.stored[0]!.signal).toBe(timeout.mock.results[0]!.value as AbortSignal);
+    } finally { timeout.mockRestore(); }
   });
 
   test("a webhook without a nested transcription id keeps the accepted one", async () => {

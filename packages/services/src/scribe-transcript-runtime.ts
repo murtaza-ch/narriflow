@@ -17,7 +17,7 @@ export const finalizeScribeTranscript = createScribeFinalizer({
     const audio = await db.sourceAudio.findFirst({ where: { id: sourceAudioId, projectId, sourceRevision }, select: { durationSeconds: true } });
     return audio?.durationSeconds ?? null;
   },
-  storeRawJson: async ({ key, value, metadata }) => {
-    await putJson({ key, value, metadata });
+  storeRawJson: async (input) => {
+    await putJson(input);
   },
 });

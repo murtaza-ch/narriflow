@@ -1,4 +1,4 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import * as mediaCleanup from "./media-cleanup";
 import * as libraryIndex from "./library-index";
 import { WorkflowRunLifecycle } from "./workflow-run-lifecycle";
@@ -6,7 +6,7 @@ import { WorkflowRunLifecycle } from "./workflow-run-lifecycle";
 const PROJECT = "00000000-0000-4000-8000-000000000001", RUN = "00000000-0000-4000-8000-000000000002", ATTEMPT = "00000000-0000-4000-8000-000000000003";
 
 const spies: Array<{ mockRestore(): void }> = [];
-afterEach(() => { for (const spy of spies.splice(0)) spy.mockRestore(); });
+afterEach(() => { for (const spy of spies.splice(0)) spy.mockRestore(); setSystemTime(); });
 
 /** Completes a transcript whose row names `previous`, and returns what was admitted for cleanup. */
 async function complete(previous: string | null, next: string | null) {
@@ -37,7 +37,10 @@ async function complete(previous: string | null, next: string | null) {
 }
 
 test("transcribing again schedules the replaced raw result for deletion, which nothing names any more", async () => {
-  const cleanup = { origin: "transcript_replacement", cleanupClass: "transcript_raw", projectId: PROJECT, objectKey: "projects/p/transcripts/old.json" };
+  setSystemTime(new Date("2026-12-15T10:00:00.000Z"));
+  // A delivery that started before the first one settled may still be storing the old key.
+  const cleanup = { origin: "transcript_replacement", cleanupClass: "transcript_raw", projectId: PROJECT, objectKey: "projects/p/transcripts/old.json",
+    notBefore: new Date("2026-12-15T10:03:00.000Z") };
   expect(await complete("projects/p/transcripts/old.json", "projects/p/transcripts/new.json")).toEqual([cleanup]);
   // Supplied captions have no raw result of their own.
   expect(await complete("projects/p/transcripts/old.json", null)).toEqual([cleanup]);

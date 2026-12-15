@@ -18,6 +18,7 @@ import { appendScribeCapacityWakesWithinTransaction } from "./transcription-admi
 import type { MaintenancePhaseHandler } from "./execution-maintenance";
 import { hasUnresolvedProviderOutcome } from "./project-provider-outcome";
 import { databaseNow } from "./execution-clock";
+import { rawTranscriptWritesEndAt } from "./media-cleanup-contract";
 type Tx = Prisma.TransactionClient;
 type Position = { id: string; at: Date };
 const phases = [
@@ -97,6 +98,21 @@ export interface ProjectRetentionExecutionDependencies {
   register(ids: readonly string[]): Promise<void>;
   writeDeletionReceipt(key: string, proof: ProjectDeletionProof): Promise<void>;
   releaseUsage(tx: Tx, projectId: string): Promise<void>;
+}
+/** Whether this purge has listed every key the Project holds. The last inventory page commits
+ * the ordinary wait with its own work, so that row is the proof. A cleanup wake can arrive
+ * before it, when no listed key is pending only because none has been listed yet. */
+async function purgeInventoryCompleted(tx: Tx, projectId: string, purgeStartedAt: Date): Promise<boolean> {
+  return Boolean(
+    await tx.executionDispatch.findFirst({
+      where: {
+        subjectKind: "maintenance",
+        wakeKind: null,
+        subjectId: { startsWith: `pr1.${projectId}.${purgeStartedAt.getTime()}.`, endsWith: ".await" satisfies `.${Phase}` },
+      },
+      select: { id: true },
+    }),
+  );
 }
 /** A cleanup completion resolves its waiting Project by authoritative row. No
  * executor can choose a parent Workflow ID or deletion namespace. */
@@ -288,6 +304,7 @@ async function unassignedObjects(tx: Tx, projectId: string) {
             cleanupClass: "transcript_raw" as const,
             projectId,
             objectKey: project.transcript.rawStorageKey,
+            notBefore: rawTranscriptWritesEndAt(new Date()),
           },
         ]
       : []),
@@ -527,6 +544,8 @@ export function createProjectRetentionExecution(options: ProjectRetentionExecuti
       const ready = await options.database.$transaction(async (tx) => {
         const value = await state(tx, ref);
         if (!value?.project) return null;
+        // The wait the inventory commits checks again, so an early wake has nothing left to do.
+        if (!(await purgeInventoryCompleted(tx, value.project.id, value.page.at))) return null;
         const [pending] = await tx.$queryRaw<
           Array<{ nextAttemptAt: Date; claimExpiresAt: Date | null }>
         >`SELECT m."nextAttemptAt",m."claimExpiresAt" FROM "MediaCleanupObligation" m WHERE m."projectId"=${value.project.id}::uuid AND m."completedAt" IS NULL AND NOT EXISTS(SELECT 1 FROM "VisualAsset" v WHERE v."storageKey"=m."objectKey" AND v."deletedAt" IS NULL) ORDER BY m."nextAttemptAt",m.id LIMIT 1`;

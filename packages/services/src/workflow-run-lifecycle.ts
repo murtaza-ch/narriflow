@@ -31,6 +31,7 @@ import {
   admitRetiredClipMediaCleanup,
   admitMediaCleanupObligations,
 } from "./media-cleanup";
+import { rawTranscriptWritesEndAt } from "./media-cleanup-contract";
 import { queueExportsFinishedByRun, queueFinishedGenerations } from "./operation-finished";
 import { flushWorkspaceEvents } from "./workspace-event";
 import { collectExecutionDispatch, hasExecutionDispatchCollector, takeExecutionDispatchIds } from "./execution-dispatch-runtime";
@@ -2339,7 +2340,8 @@ export class WorkflowRunLifecycle {
     // Only this column names the raw result, so a project's deletion could never find the one replaced here.
     const replacedKey = currentTranscript.rawStorageKey;
     if (replacedKey && replacedKey !== input.rawStorageKey)
-      await admitMediaCleanupObligations(tx, [{ origin: "transcript_replacement", cleanupClass: "transcript_raw", projectId: attempt.projectId, objectKey: replacedKey }]);
+      await admitMediaCleanupObligations(tx, [{ origin: "transcript_replacement", cleanupClass: "transcript_raw", projectId: attempt.projectId, objectKey: replacedKey,
+        notBefore: rawTranscriptWritesEndAt(completedAt) }]);
     await queueLibraryIndex(tx, completedTranscript.id);
     if (input.durationSeconds && input.durationSeconds > 0) {
       await tx.project.updateMany({
