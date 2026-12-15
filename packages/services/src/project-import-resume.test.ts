@@ -18,7 +18,7 @@ for (const sourceType of ["youtube", "upload", "rss"]) {
 const FINISHING = finishingSettingsSchema.parse({ topClips: 3, minScore: 70 });
 const draftFinishing = { state: "on", settings: FINISHING, recipe: null, reviewRoundsOnlyInAutopilot: false };
 
-function linkImport(options: { ingestStatus: string; projectLanguage: string | null; pack: Record<string, unknown> }) {
+function linkImport(options: { ingestStatus: string; projectLanguage: string | null; sourceEdgeSec?: number | null; pack: Record<string, unknown> }) {
   return {
     requireActor: async () => {},
     getProjectSnapshot: async () => ({
@@ -33,6 +33,7 @@ function linkImport(options: { ingestStatus: string; projectLanguage: string | n
         languageCode: options.projectLanguage,
         ingestStatus: options.ingestStatus,
         ingestErrorCode: null,
+        sourceEdgeSec: options.sourceEdgeSec ?? null,
         createdByUserId: scope.actorUserId,
         brandProfileId: "brand-a",
         brandTemplateId: "look-a",
@@ -65,6 +66,18 @@ test("a resumed draft carries the brand its Project froze at Commit", async () =
   });
   const result = await ProjectService.prototype.getLinkResume.call(service, scope, "p1");
   expect(result).toMatchObject({ outcome: "resume", data: { brandProfileId: "brand-a", brandTemplateId: "look-a" } });
+});
+
+test("a resumed import carries the length known so far, and none while nothing is known", async () => {
+  for (const sourceEdgeSec of [29.999, null]) {
+    const service = linkImport({
+      ingestStatus: "ready",
+      projectLanguage: null,
+      sourceEdgeSec,
+      pack: { draft: true, configureDraft: { version: 1, languageCode: null, finishing: null } },
+    });
+    expect(await ProjectService.prototype.getLinkResume.call(service, scope, "p1")).toMatchObject({ outcome: "resume", data: { sourceDurationSec: sourceEdgeSec } });
+  }
 });
 
 test("a link import committed but not started once ingest is ready reopens its committed settings read-only", async () => {

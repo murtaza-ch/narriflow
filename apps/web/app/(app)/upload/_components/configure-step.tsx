@@ -2,7 +2,7 @@
 
 import { useEffect, useEffectEvent, useState } from "react";
 import { useRouter } from "next/navigation";
-import { linkMetadataQueryOptions } from "@narriflow/api-client/ingest";
+import { ingestSnapshotQueryOptions, linkMetadataQueryOptions } from "@narriflow/api-client/ingest";
 import { useQuery } from "@tanstack/react-query";
 import { Box, chakra, Flex, Stack, Text } from "@chakra-ui/react";
 import { Sparkles, ArrowRight } from "lucide-react";
@@ -47,7 +47,7 @@ interface ConfigureStepProps {
   /** The mode committed at Commit; Configure doesn't change it. */
   mode: GenerationMode;
   processingRange: ProcessingRange;
-  /** The whole video's length, when Commit's preview read it. */
+  /** The whole video's length as known so far; the finished import's probed one replaces it. */
   sourceDurationSec: number | null;
   /** The upload form: Configure edits its clip settings and can save them back to the Recipe. */
   recipeForm: UploadRecipeForm;
@@ -108,6 +108,14 @@ export function ConfigureStep({
   // Counts accepted retries, so a retry resets the stream even though it restarts at the same queued/null.
   const [retryAttempt, setRetryAttempt] = useState(0);
   const ingestStream = useIngestStream(projectId, ingestStart, { attempt: retryAttempt });
+
+  // Importing measures the video, so its exact length is read once the import is ready.
+  const { data: imported } = useQuery({
+    ...ingestSnapshotQueryOptions({ transport: intake.transport, scope: intake.scope, projectId }),
+    enabled: ingestStream.ingestStatus === "ready",
+    staleTime: 0,
+  });
+  const importedEdgeSec = imported && "project" in imported ? imported.project.sourceEdgeSec : null;
 
   const { clip } = recipeForm.state.settings;
   const setClip = recipeForm.setClip;
@@ -346,7 +354,7 @@ export function ConfigureStep({
           setMaxClips={(maxClips) => setClip({ maxClips })}
           clipLengthRanges={clip.clipLengthRanges}
           setClipLengthRanges={(clipLengthRanges) => setClip({ clipLengthRanges })}
-          videoSec={processedSeconds(sourceDurationSec, processingRange)}
+          videoSec={processedSeconds(importedEdgeSec ?? sourceDurationSec, processingRange)}
           captionPreset={clip.captionPreset}
           setCaptionPreset={(captionPreset) => setClip({ captionPreset })}
           autoHook={clip.autoHook}

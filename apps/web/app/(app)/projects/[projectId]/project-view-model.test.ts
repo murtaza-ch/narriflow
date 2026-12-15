@@ -85,6 +85,11 @@ function view(overrides: Parameters<typeof detail>[0]) {
 }
 
 describe("Project view model", () => {
+	test("clip lengths are fitted to where the source really ends, not to its whole-second length", () => {
+		const { advancedSettings } = view({ project: { sourceDurationSeconds: 30, sourceEdgeSec: 29.999 } });
+		expect(advancedSettings).toMatchObject({ sourceDurationSec: 30, sourceEdgeSec: 29.999 });
+	});
+
 	test("capabilities follow role and Workspace status, and a paused Workspace explains itself", () => {
 		const editor = view({ role: "editor" });
 		expect(editor.canEdit).toBe(true);

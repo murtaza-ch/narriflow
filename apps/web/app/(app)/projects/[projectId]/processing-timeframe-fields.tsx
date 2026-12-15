@@ -1,39 +1,34 @@
 "use client";
 
-import { useMemo, useState } from "react";
 import { Box, Grid, Text } from "@chakra-ui/react";
 import { NumberInput } from "@narriflow/ui/components/number-input";
 import { ProcessingTimeline } from "../../_shared/processing-timeline";
+import type { ProcessingRange } from "../../upload/_lib/recipe-settings";
 
 interface ProcessingTimeframeFieldsProps {
+  /** Whole seconds, or null while the source's length isn't known. */
   sourceDurationSec: number | null;
   /** Frames from across the source, drawn behind the range. */
   frames?: string[];
-  defaultStartSec?: number | null;
-  defaultEndSec?: number | null;
+  /** Whole seconds; null means the source's own start or end. */
+  value: ProcessingRange;
+  onChange: (value: ProcessingRange) => void;
 }
 
-export function ProcessingTimeframeFields({
-  sourceDurationSec,
-  frames = [],
-  defaultStartSec = null,
-  defaultEndSec = null,
-}: ProcessingTimeframeFieldsProps) {
-  const durationSec =
-    typeof sourceDurationSec === "number" && sourceDurationSec > 0
-      ? sourceDurationSec
-      : null;
-  const [touched, setTouched] = useState(false);
-  const [startSec, setStartSec] = useState(defaultStartSec ?? 0);
-  const [endSec, setEndSec] = useState(defaultEndSec ?? durationSec ?? 0);
+/** The handles' range as it is submitted: whole seconds at least one apart, and null where a handle rests on the source's edge. */
+export function timeframeFromHandles(startSec: number, endSec: number, durationSec: number): ProcessingRange {
+  const start = Math.max(0, Math.floor(startSec));
+  const end = Math.max(start + 1, Math.floor(endSec));
+  return { processingStartSec: start > 0 ? start : null, processingEndSec: end < durationSec ? end : null };
+}
 
-  const shouldSubmitTimeline = useMemo(() => {
-    if (!durationSec) return false;
-    if (defaultStartSec !== null || defaultEndSec !== null) return true;
-    return touched && (startSec > 0 || endSec < durationSec);
-  }, [defaultEndSec, defaultStartSec, durationSec, endSec, startSec, touched]);
+/** A typed second, or null while the field is empty. */
+function typedSecond(value: number): number | null {
+  return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : null;
+}
 
-  if (!durationSec) {
+export function ProcessingTimeframeFields({ sourceDurationSec, frames = [], value, onChange }: ProcessingTimeframeFieldsProps) {
+  if (!sourceDurationSec || sourceDurationSec <= 0) {
     return (
       <Box>
         <Text textStyle="eyebrow" color="fg.muted" mb="1.5">
@@ -44,21 +39,19 @@ export function ProcessingTimeframeFields({
             size="sm"
             min={0}
             step={1}
-            defaultValue={
-              defaultStartSec === null ? undefined : String(defaultStartSec)
-            }
+            value={value.processingStartSec === null ? "" : String(value.processingStartSec)}
+            onValueChange={(_, seconds) => onChange({ ...value, processingStartSec: typedSecond(seconds) })}
             placeholder="Start seconds"
-            inputProps={{ name: "processingStartSec" }}
+            inputProps={{ "aria-label": "Start seconds" }}
           />
           <NumberInput
             size="sm"
             min={0}
             step={1}
-            defaultValue={
-              defaultEndSec === null ? undefined : String(defaultEndSec)
-            }
+            value={value.processingEndSec === null ? "" : String(value.processingEndSec)}
+            onValueChange={(_, seconds) => onChange({ ...value, processingEndSec: typedSecond(seconds) })}
             placeholder="End seconds"
-            inputProps={{ name: "processingEndSec" }}
+            inputProps={{ "aria-label": "End seconds" }}
           />
         </Grid>
       </Box>
@@ -66,39 +59,14 @@ export function ProcessingTimeframeFields({
   }
 
   return (
-    <Box>
-      <ProcessingTimeline
-        frames={frames}
-        durationSec={durationSec}
-        startSec={startSec}
-        endSec={endSec}
-        disabled={false}
-        hasSource
-        onChange={(start, end) => {
-          setTouched(true);
-          setStartSec(start);
-          setEndSec(end);
-        }}
-      />
-      {shouldSubmitTimeline && (
-        <>
-          <input
-            type="hidden"
-            name="processingStartSec"
-            value={String(Math.max(0, Math.floor(startSec)))}
-          />
-          <input
-            type="hidden"
-            name="processingEndSec"
-            value={String(
-              Math.min(
-                durationSec,
-                Math.max(Math.floor(startSec) + 1, Math.floor(endSec)),
-              ),
-            )}
-          />
-        </>
-      )}
-    </Box>
+    <ProcessingTimeline
+      frames={frames}
+      durationSec={sourceDurationSec}
+      startSec={value.processingStartSec ?? 0}
+      endSec={value.processingEndSec ?? sourceDurationSec}
+      disabled={false}
+      hasSource
+      onChange={(start, end) => onChange(timeframeFromHandles(start, end, sourceDurationSec))}
+    />
   );
 }

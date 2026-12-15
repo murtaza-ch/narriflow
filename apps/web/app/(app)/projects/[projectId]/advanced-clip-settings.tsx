@@ -20,6 +20,7 @@ import { ClipLengthField, ClipLimitField } from "../../_shared/clip-limit-and-le
 import { clipLengthsLabel, clipLimitLabel, processedSeconds } from "../../_shared/clip-limit-and-lengths";
 import { LANGUAGE_OPTIONS } from "../../_shared/languages";
 import { InlineLabel, SettingsSection as Section, ToggleCard } from "../../_shared/settings-fields";
+import type { ProcessingRange } from "../../upload/_lib/recipe-settings";
 import { ProcessingTimeframeFields } from "./processing-timeframe-fields";
 import { MomentSuggestions } from "../../_shared/moment-suggestions";
 import { ToneChips, toneWords } from "../../_shared/tone-chips";
@@ -43,7 +44,10 @@ const languageItems = LANGUAGE_OPTIONS.map((option) => ({
 interface AdvancedClipSettingsProps {
   sourceLanguageEditable: boolean;
   defaultSourceLanguageCode: string | null;
+  /** Whole seconds, for the timeframe's timeline. */
   sourceDurationSec?: number | null;
+  /** Where the source really ends: a 29.9 s video shows as 30 s but has no room for a 30 s clip. */
+  sourceEdgeSec?: number | null;
   /** Frames from across the source, for the timeframe's film strip. */
   sourceFrames?: string[];
   defaultProcessingStartSec?: number | null;
@@ -55,14 +59,15 @@ interface AdvancedClipSettingsProps {
 
 /**
  * Detection settings — rendered once per pipeline action form. The drawer is
- * NOT portaled so it stays inside the surrounding <form>. Mode and the
- * timeframe submit from inside it; every other value submits through the
- * hidden inputs beside the trigger.
+ * NOT portaled so it stays inside the surrounding <form>. Mode submits from
+ * inside it; every other value submits through the hidden inputs beside the
+ * trigger.
  */
 export function AdvancedClipSettings({
   sourceLanguageEditable,
   defaultSourceLanguageCode,
   sourceDurationSec = null,
+  sourceEdgeSec = sourceDurationSec,
   sourceFrames = [],
   defaultProcessingStartSec = null,
   defaultProcessingEndSec = null,
@@ -78,6 +83,10 @@ export function AdvancedClipSettings({
   const [languageCode, setLanguageCode] = useState(defaultSourceLanguageCode ?? "auto");
   const [maxClips, setMaxClips] = useState<ContentPack["maxClips"]>(null);
   const [clipLengthRanges, setClipLengthRanges] = useState<ContentPack["clipLengthRanges"]>(["auto"]);
+  const [timeframe, setTimeframe] = useState<ProcessingRange>({
+    processingStartSec: defaultProcessingStartSec,
+    processingEndSec: defaultProcessingEndSec,
+  });
   const [platforms, setPlatforms] = useState<ClipPlatformTarget[]>(
     platformOptions.map((option) => option.value),
   );
@@ -133,6 +142,12 @@ export function AdvancedClipSettings({
       {sourceLanguageEditable && <input type="hidden" name="languageCode" value={languageCode} />}
       <input type="hidden" name="captionPreset" value={captionPreset} />
       <input type="hidden" name="addEmojis" value={String(addEmojis)} />
+      {timeframe.processingStartSec === null ? null : (
+        <input type="hidden" name="processingStartSec" value={timeframe.processingStartSec} />
+      )}
+      {timeframe.processingEndSec === null ? null : (
+        <input type="hidden" name="processingEndSec" value={timeframe.processingEndSec} />
+      )}
       {clipMode && (
         <>
           {maxClips === null ? null : <input type="hidden" name="maxClips" value={maxClips} />}
@@ -149,7 +164,7 @@ export function AdvancedClipSettings({
           <input type="hidden" name="toneConstraints" value={toneConstraints} />
         </>
       )}
-      {/* No Portal on purpose: the timeframe fields must stay inside the parent <form>. */}
+      {/* No Portal on purpose: the mode control must stay inside the parent <form>. */}
       <Drawer.Root open={open} onOpenChange={(details) => setOpen(details.open)} size="md">
         <Drawer.Backdrop />
         <Drawer.Positioner>
@@ -218,10 +233,7 @@ export function AdvancedClipSettings({
                     <ClipLengthField
                       value={clipLengthRanges}
                       onChange={setClipLengthRanges}
-                      videoSec={processedSeconds(sourceDurationSec, {
-                        processingStartSec: defaultProcessingStartSec,
-                        processingEndSec: defaultProcessingEndSec,
-                      })}
+                      videoSec={processedSeconds(sourceEdgeSec, timeframe)}
                     />
                   </Section>
                 )}
@@ -359,8 +371,8 @@ export function AdvancedClipSettings({
                   <ProcessingTimeframeFields
                     sourceDurationSec={sourceDurationSec}
                     frames={sourceFrames}
-                    defaultStartSec={defaultProcessingStartSec}
-                    defaultEndSec={defaultProcessingEndSec}
+                    value={timeframe}
+                    onChange={setTimeframe}
                   />
                 </Box>
               </Stack>

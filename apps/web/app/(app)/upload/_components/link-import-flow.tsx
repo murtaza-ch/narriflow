@@ -87,8 +87,8 @@ export function LinkImportFlow({
       ? { processingStartSec: resumeData.contentPack.processingStartSec, processingEndSec: resumeData.contentPack.processingEndSec }
       : null,
   );
-  // Only Commit's preview reads the length; a resumed Configure offers every clip length.
-  const [sourceDurationSec, setSourceDurationSec] = useState<number | null>(null);
+  // The length known when Configure opens; it reads the probed one itself once the import is ready.
+  const [sourceDurationSec, setSourceDurationSec] = useState<number | null>(resumeData?.sourceDurationSec ?? null);
   // Finishing is committed in Configure, never at Commit: a resumed draft keeps
   // the switch it was saved with, a fresh one takes the form's.
   const [finishing, setFinishing] = useState<DraftFinishing | null>(resumeData?.finishing ?? null);

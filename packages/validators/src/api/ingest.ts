@@ -81,6 +81,8 @@ export interface LinkResumeData {
   /** The link as pasted; a stored media URL doesn't always say which video it is. */
   sourceInput: string | null;
   languageCode: string | null;
+  /** Where the source ends: its probed length once imported, until then the length it declared; null while neither is known. */
+  sourceDurationSec: number | null;
   /** The Brand Profile and look the Project froze at Commit; Configure keeps them. */
   brandProfileId: string | null;
   brandTemplateId: string | null;

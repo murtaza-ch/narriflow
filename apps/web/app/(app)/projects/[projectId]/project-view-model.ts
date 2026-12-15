@@ -59,7 +59,10 @@ export function brandApplyUpgradePrompt(requirement: BrandRequirement): UpgradeP
 }
 
 export interface AdvancedSettingsFacts {
+	/** Whole seconds, for display. */
 	sourceDurationSec: number | null;
+	/** Where the source really ends, for what must fit in it. */
+	sourceEdgeSec: number | null;
 	sourceFrames: string[];
 	defaultProcessingStartSec: number | null;
 	defaultProcessingEndSec: number | null;
@@ -196,6 +199,7 @@ export function deriveProjectView(detail: ProjectDetail, project: ProjectRecord)
 		project.sourceType === "youtube" ? extractYoutubeId(project.sourceInput, project.sourceMediaUrl) : null;
 	const advancedSettings: AdvancedSettingsFacts = {
 		sourceDurationSec: project.sourceDurationSeconds,
+		sourceEdgeSec: project.sourceEdgeSec,
 		// Drawn as a film strip behind the processing timeframe.
 		sourceFrames: sourceYoutubeId ? youtubeFrameUrls(sourceYoutubeId) : [],
 		defaultProcessingStartSec: contentPack?.processingStartSec ?? null,

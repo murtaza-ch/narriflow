@@ -146,7 +146,7 @@ interface LinkIntakeSource {
 	/** Stored as the Project's source reference. */
 	sourceUrl: string;
 	defaultTitle: string;
-	/** The source's own duration, when it states one, reserved at admission. */
+	/** The source's own duration in whole seconds, when it states one, reserved at admission. */
 	declaredSeconds?: number | null;
 	job: {
 		jobType: "link_import" | "drive_import";
@@ -696,6 +696,7 @@ export class ProjectService {
 				sourceMediaUrl: snapshot.project.sourceMediaUrl,
 				sourceInput: snapshot.project.sourceInput,
 				languageCode: draft.languageCode,
+				sourceDurationSec: snapshot.project.sourceEdgeSec,
 				brandProfileId: snapshot.project.brandProfileId,
 				brandTemplateId: snapshot.project.brandTemplateId,
 				ingestStatus,
@@ -1413,6 +1414,8 @@ export class ProjectService {
 					sourceProvider: source.provider,
 					sourceInput: source.sourceUrl,
 					ingestStatus: "queued",
+					// As declared; the import replaces it with the probed length.
+					sourceDurationSeconds: source.declaredSeconds ?? null,
 					languageCode: generationContext
 						? generationContext.languageCode
 						: storedLanguageCode(draft!.languageCode),

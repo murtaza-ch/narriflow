@@ -278,7 +278,8 @@ export function CommitStep({
       draft: accepted.draft,
       brandProfileId: accepted.project.brandProfileId,
       brandTemplateId: accepted.project.brandTemplateId,
-      sourceDurationSec: durationSec,
+      // Drive states a file's length; a pasted link's is the one the preview read.
+      sourceDurationSec: accepted.project.sourceEdgeSec ?? durationSec,
     });
   }
 

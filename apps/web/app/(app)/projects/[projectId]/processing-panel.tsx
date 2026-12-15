@@ -342,6 +342,7 @@ export interface ProcessingPanelProps {
   quotaUpgrade: UpgradePrompt | null;
   advancedSettingsProps: {
     sourceDurationSec: number | null;
+    sourceEdgeSec: number | null;
     sourceFrames?: string[];
     defaultProcessingStartSec: number | null;
     defaultProcessingEndSec: number | null;
