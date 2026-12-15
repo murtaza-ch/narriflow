@@ -40,7 +40,7 @@ test("transcribing again schedules the replaced raw result for deletion, which n
   setSystemTime(new Date("2026-12-15T10:00:00.000Z"));
   // A delivery that started before the first one settled may still be storing the old key.
   const cleanup = { origin: "transcript_replacement", cleanupClass: "transcript_raw", projectId: PROJECT, objectKey: "projects/p/transcripts/old.json",
-    notBefore: new Date("2026-12-15T10:03:00.000Z") };
+    notBefore: new Date("2026-12-15T11:01:00.000Z") };
   expect(await complete("projects/p/transcripts/old.json", "projects/p/transcripts/new.json")).toEqual([cleanup]);
   // Supplied captions have no raw result of their own.
   expect(await complete("projects/p/transcripts/old.json", null)).toEqual([cleanup]);

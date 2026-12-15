@@ -99,21 +99,6 @@ export interface ProjectRetentionExecutionDependencies {
   writeDeletionReceipt(key: string, proof: ProjectDeletionProof): Promise<void>;
   releaseUsage(tx: Tx, projectId: string): Promise<void>;
 }
-/** Whether this purge has listed every key the Project holds. The last inventory page commits
- * the ordinary wait with its own work, so that row is the proof. A cleanup wake can arrive
- * before it, when no listed key is pending only because none has been listed yet. */
-async function purgeInventoryCompleted(tx: Tx, projectId: string, purgeStartedAt: Date): Promise<boolean> {
-  return Boolean(
-    await tx.executionDispatch.findFirst({
-      where: {
-        subjectKind: "maintenance",
-        wakeKind: null,
-        subjectId: { startsWith: `pr1.${projectId}.${purgeStartedAt.getTime()}.`, endsWith: ".await" satisfies `.${Phase}` },
-      },
-      select: { id: true },
-    }),
-  );
-}
 /** A cleanup completion resolves its waiting Project by authoritative row. No
  * executor can choose a parent Workflow ID or deletion namespace. */
 export async function appendProjectPurgeWake(tx: Tx, projectId: string, cause: string, at: Date) {
@@ -138,7 +123,7 @@ export async function appendProjectPurgeWake(tx: Tx, projectId: string, cause: s
 }
 /** A user's delete enters the same durable purge as an expired Project, so the
  * storage inventory and the row delete have one path. The caller holds the parent
- * locks and has refused live work; the hourly planner re-drives a lost dispatch. */
+ * locks and has refused live work; the daily planner re-drives a lost dispatch. */
 export async function beginUserProjectPurge(tx: Tx, projectId: string, epoch: number) {
   const [clock] = await tx.$queryRaw<Array<{ now: Date }>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
   const at = clock!.now;
@@ -151,6 +136,7 @@ export async function beginUserProjectPurge(tx: Tx, projectId: string, epoch: nu
       purgeAttemptCount: { increment: 1 },
       purgeLeaseExpiresAt: null,
       purgeRetryAt: null,
+      purgeInventoryCompletedAt: null,
     },
   });
   collectExecutionDispatch(tx, (await append(tx, epoch, projectId, at, at, "permissions", null)).dispatchId);
@@ -245,6 +231,7 @@ export const planProjectRetentionPage: MaintenancePhaseHandler = async (tx, page
           purgeAttemptCount: { increment: 1 },
           purgeLeaseExpiresAt: null,
           purgeRetryAt: null,
+          purgeInventoryCompletedAt: null,
         },
       });
     dispatchIds.push(
@@ -522,6 +509,11 @@ export function createProjectRetentionExecution(options: ProjectRetentionExecuti
           return executeExecutionPage(tx, ref, "maintenance-page", async () => {
             const work = await pageWork(tx, ref.deploymentEpoch, value.page),
               phase = work.next ? value.page.phase : phases[phases.indexOf(value.page.phase) + 1]!;
+            if (phase === "await")
+              await tx.project.update({
+                where: { id: value.project!.id },
+                data: { purgeInventoryCompletedAt: await databaseNow(tx) },
+              });
             const continuation = await append(
               tx,
               ref.deploymentEpoch,
@@ -544,8 +536,9 @@ export function createProjectRetentionExecution(options: ProjectRetentionExecuti
       const ready = await options.database.$transaction(async (tx) => {
         const value = await state(tx, ref);
         if (!value?.project) return null;
-        // The wait the inventory commits checks again, so an early wake has nothing left to do.
-        if (!(await purgeInventoryCompleted(tx, value.project.id, value.page.at))) return null;
+        // A cleanup can wake this before the inventory has listed every key, when nothing is
+        // pending yet. The wait that the last inventory page commits checks again.
+        if (!value.project.purgeInventoryCompletedAt) return null;
         const [pending] = await tx.$queryRaw<
           Array<{ nextAttemptAt: Date; claimExpiresAt: Date | null }>
         >`SELECT m."nextAttemptAt",m."claimExpiresAt" FROM "MediaCleanupObligation" m WHERE m."projectId"=${value.project.id}::uuid AND m."completedAt" IS NULL AND NOT EXISTS(SELECT 1 FROM "VisualAsset" v WHERE v."storageKey"=m."objectKey" AND v."deletedAt" IS NULL) ORDER BY m."nextAttemptAt",m.id LIMIT 1`;

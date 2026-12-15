@@ -6,6 +6,8 @@ Migration `20261215020000_workflow_run_selection_summary` goes out in the same f
 
 Migration `20261215030000_spare_moments` goes out in the same fence too. It adds the empty `SpareMoment` table and converts nothing. The new Worker writes it when a run installs its clips and reads it when clips are listed, so apply it before the API opens.
 
+Migration `20261215040000_project_purge_inventory` goes out in the same fence as well. It adds the nullable `Project.purgeInventoryCompletedAt` column and converts nothing. The new Worker deletes a Project only after its purge has set it. A purge already running at the cutover gets it from the next daily pass.
+
 Operation Status, completion callbacks and Finishing now read a generation's clips from its summary. A generation that found its clips before the cutover therefore reports no clip IDs, and its project shows no result notes. Its clips, renders and exports stay as they are. Finishing that has not picked its clips yet would skip such a generation: see "Finishing that has not picked its clips".
 
 ## What the migration converts
@@ -81,7 +83,7 @@ ORDER BY finishing."createdAt";
 1. Stop new work, local APIs and scripts that use the shared database. Let running work finish. Wait 10 minutes after the last MCP upload tool call.
 2. Fence the deployed revision and check `GET ${API_ORIGIN}/api/health`, as in steps 2 to 4 of the [transcript selection hash rollout](transcript-selection-hash-rollout.md).
 3. Run the query. Any row stops the rollout: redeploy the old revision `open`, clear it, and start again.
-4. Apply the three migrations: `bun run --cwd packages/db prisma:migrate:deploy`. If the first one stops on a blocker, or with `could not obtain lock`, it changed nothing. Let the save or the work end, mark it with `bunx prisma migrate resolve --rolled-back 20261215010000_clip_limit_and_length_ranges` in `packages/db`, and run the command again.
+4. Apply the four migrations: `bun run --cwd packages/db prisma:migrate:deploy`. If the first one stops on a blocker, or with `could not obtain lock`, it changed nothing. Let the save or the work end, mark it with `bunx prisma migrate resolve --rolled-back 20261215010000_clip_limit_and_length_ranges` in `packages/db`, and run the command again.
 5. Deploy the new revision fenced. Deploy web from the same revision, then open the API. The API refuses the old fields from an open tab or an old MCP upload card, and saves nothing: reload the tab, or ask the assistant for a new upload card.
 6. Update the published Zapier and Make apps and any running copy of the n8n template. They send the old fields until then, and the API refuses them.
 7. Smoke test: open a Recipe that had a length preset and check its lengths, then run one import to finished clips. Give a long video a clip limit of 1: `GET /api/projects/:id/spare-moments` should list the moments past the limit.

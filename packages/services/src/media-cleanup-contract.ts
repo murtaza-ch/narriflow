@@ -38,11 +38,12 @@ export const PROJECT_HELD_REVISIT_MS = 30 * 24 * 60 * 60_000;
  * checks that the attempt still waits. */
 export const RAW_TRANSCRIPT_WRITE_TIMEOUT_MS = 60_000;
 
-/** When a published raw transcript can no longer be written again. A second delivery of the same
+/** When a raw transcript nothing names any more may be deleted. A second delivery of the same
  * result shares its key, and one that started before the first settled may still be storing it.
- * Two more minutes cover a write that storage finishes after its caller gave up. */
+ * Storage can finish a write after its caller gave up and gives no limit for that, so the extra
+ * hour is a cleanup policy, like the upload drains, and not a provider deadline. */
 export function rawTranscriptWritesEndAt(now: Date): Date {
-  return new Date(now.getTime() + RAW_TRANSCRIPT_WRITE_TIMEOUT_MS + 120_000);
+  return new Date(now.getTime() + RAW_TRANSCRIPT_WRITE_TIMEOUT_MS + 60 * 60_000);
 }
 
 export const MEDIA_CLEANUP_CLASSES = [

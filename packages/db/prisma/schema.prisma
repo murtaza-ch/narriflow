@@ -476,6 +476,8 @@ model Project {
   purgeAttemptCount        Int                       @default(0)
   purgeDeletedObjectCount  Int                       @default(0)
   purgeDeletedBytes        BigInt                    @default(0)
+  /// When this purge had listed every key the Project holds. Nothing may delete the Project before.
+  purgeInventoryCompletedAt DateTime?
   purgeStorageVerifiedAt   DateTime?
   purgeLastError           String?
   /// Monotonic allocator for WorkflowEvent.seq. Updated in the same
