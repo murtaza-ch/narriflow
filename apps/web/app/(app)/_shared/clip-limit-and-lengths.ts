@@ -1,5 +1,6 @@
 import {
   type ClipLengthRange,
+  clipLengthFamily,
   clipLengthsExceedSource,
   type ContentPack,
   EXPLICIT_CLIP_LENGTH_RANGES,
@@ -69,7 +70,14 @@ export function clipLengthsTooLong(ranges: readonly ClipLengthRange[], videoSec:
   );
 }
 
-/** The lengths offered for a video: those it is long enough for, and any already chosen, so a choice is never hidden. */
+/**
+ * The lengths offered for a video: those it is long enough for, and the chosen ones. A chosen long length the video has no
+ * room for is left out, as the run leaves it out; it stays in the settings, so a longer part of the video brings it back.
+ * When no chosen length fits, all of them show, under the message that says so.
+ */
 export function offeredClipLengths(chosen: readonly ClipLengthRange[], videoSec: number | null): ExplicitClipLengthRange[] {
-  return EXPLICIT_CLIP_LENGTH_RANGES.filter((range) => chosen.includes(range) || !clipLengthsTooLong([range], videoSec));
+  const noneFits = clipLengthsTooLong(chosen, videoSec);
+  return EXPLICIT_CLIP_LENGTH_RANGES.filter(
+    (range) => !clipLengthsTooLong([range], videoSec) || (chosen.includes(range) && (noneFits || clipLengthFamily(range) === "short")),
+  );
 }

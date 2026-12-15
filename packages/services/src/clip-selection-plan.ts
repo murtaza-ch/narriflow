@@ -1,5 +1,5 @@
 import { CLIP_SELECTION_MAX_PASSES, CLIP_SELECTION_MAX_WINDOWS, clipLengthFamilies, clipLengthFamily, clipLengthPolicy, offeredClipLengthRanges, splitUtterancesIntoSentences, wholeSourceWindow,
-  wholeSourceWindowFault, USER_ERROR_MESSAGES, type ContentPack, type TranscriptUtterance } from "@narriflow/validators";
+  wholeSourceWindowFault, USER_ERROR_MESSAGES, type ClipLengthRange, type ContentPack, type TranscriptUtterance } from "@narriflow/validators";
 import { WorkflowFailure } from "./workflow-attempt-contract";
 import { buildCaptionOnlyTranscriptSlice, buildUserPrompt, formatTranscriptForLlm, CLIP_SELECTION_WINDOW_SECONDS, CLIP_SELECTION_OVERLAP_SECONDS, type ClipSelectionTarget, type FinalDetectedClip } from "./clip-selection-policy";
 
@@ -61,9 +61,28 @@ export function selectionPassCount({ maxClips }: Pick<ContentPack, "maxClips">, 
   return totalDurationSec <= 600 ? 3 : CLIP_SELECTION_MAX_PASSES;
 }
 
+/** The end of the last sentence, which stands in for a source length nothing recorded. */
+const speechEndSec = (sentences: readonly TranscriptUtterance[]) => sentences.reduce((end, sentence) => Math.max(end, sentence.endSec), 0);
+
+/** The chosen clip lengths that are offered for this source, or all of them while its length is unknown. */
+function offeredClipLengths(input: ClipSelectionPlanInput, speechEnd: () => number): ClipLengthRange[] {
+  const durationSec = input.sourceDurationSec || speechEnd() || input.sourceProbeDurationSec;
+  return durationSec === null ? input.contentPack.clipLengthRanges : offeredClipLengthRanges(input.contentPack, { durationSec, probeDurationSec: input.sourceProbeDurationSec });
+}
+
+/** The clip lengths a run searches for, which its capsule freezes the prompts of. A choice with a long length loses the ones
+ * that are not offered. A choice of short ones alone keeps its request as chosen: the editor finds no cut of one that does not fit. */
+export function searchedClipLengths(input: ClipSelectionPlanInput): ClipLengthRange[] {
+  const chosen = input.contentPack.clipLengthRanges;
+  if (chosen.every(range => clipLengthFamily(range) === "short")) return chosen;
+  const offered = offeredClipLengths(input, () => speechEndSec(splitUtterancesIntoSentences(input.utterances)));
+  // With nothing offered the plan refuses the run, and its capsule still needs a valid prompt set.
+  return offered.length ? offered : chosen;
+}
+
 export function buildClipSelectionPlan(input: ClipSelectionPlanInput): ParallelClipSelectionPlan | { kind: "caption_only"; clips: FinalDetectedClip[] } {
   const pack = input.contentPack, all = splitUtterancesIntoSentences(input.utterances);
-  const measuredEnd = all.reduce((end, utterance) => Math.max(end, utterance.endSec), 0);
+  const measuredEnd = speechEndSec(all);
   const sourceDurationSec = input.sourceDurationSec || measuredEnd || null;
   const start = pack.processingStartSec ?? 0, chosenEnd = pack.processingEndSec ?? sourceDurationSec ?? 0;
   if (pack.mode === "caption_only") {
@@ -76,16 +95,14 @@ export function buildClipSelectionPlan(input: ClipSelectionPlanInput): ParallelC
       transcriptSlice: buildCaptionOnlyTranscriptSlice(all, window.startSec, window.endSec) }] };
   }
   // Before the speech check, so a short silent video reports its length.
-  const knownDurationSec = sourceDurationSec ?? input.sourceProbeDurationSec;
-  const offered = knownDurationSec === null ? pack.clipLengthRanges : offeredClipLengthRanges(pack, { durationSec: knownDurationSec, probeDurationSec: input.sourceProbeDurationSec });
-  if (!offered.length)
+  if (!offeredClipLengths(input, () => measuredEnd).length)
     throw new WorkflowFailure("clip_length_exceeds_source", "permanent", USER_ERROR_MESSAGES.clip_length_exceeds_source!);
   if (!all.length && !input.fullText.length) throw new WorkflowFailure("source_has_no_speech", "permanent", USER_ERROR_MESSAGES.source_has_no_speech!);
   const utterances = pack.processingStartSec !== null || pack.processingEndSec !== null ? all.filter(utterance =>
     (pack.processingStartSec === null || utterance.endSec > pack.processingStartSec) && (pack.processingEndSec === null || utterance.startSec < pack.processingEndSec)) : all;
   // A chosen end can lie past the source. Only real footage makes windows and passes; the prompts keep the range as chosen.
   // The stored whole second bounds it, so a whole-source run keeps the windows it was measured with.
-  const end = Math.min(chosenEnd, knownDurationSec ?? chosenEnd);
+  const end = Math.min(chosenEnd, sourceDurationSec ?? input.sourceProbeDurationSec ?? chosenEnd);
   if (!utterances.length || !Number.isFinite(end - start) || end <= start) throw new WorkflowFailure("transcript_processing_window_empty", "permanent", "Processing window contains no transcript content");
   const searchedSec = end - start, count = Math.ceil(searchedSec / CLIP_SELECTION_WINDOW_SECONDS);
   if (count > CLIP_SELECTION_MAX_WINDOWS) throw new WorkflowFailure("clip_selection_window_limit", "permanent", "The processing window exceeds the supported source duration");
@@ -96,8 +113,7 @@ export function buildClipSelectionPlan(input: ClipSelectionPlanInput): ParallelC
     const startSec = edge(windowIndex), endSec = Math.min(end, edge(windowIndex + 1) + overlapSec);
     return { windowIndex, startSec, endSec, utterances: utterances.filter(utterance => (windowIndex === 0 ? utterance.endSec > startSec : utterance.startSec >= startSec) && utterance.startSec < endSec) };
   });
-  // A long length that is not offered leaves the plan. A short one stays in the request as chosen: the editor finds no cut of it.
-  const families = clipLengthFamilies(pack.clipLengthRanges.filter(range => clipLengthFamily(range) === "short" || offered.includes(range)));
+  const families = clipLengthFamilies(searchedClipLengths(input));
   const searches: ClipSelectionSearch[] = [];
   let passes = 0;
   for (const { family, ranges } of families) {

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { buildGenerationContentPack, type ClipLengthRange, type ContentPack, type TranscriptUtterance } from "@narriflow/validators";
 import { buildClipEditorRequest, buildSelectionAudit, clipEditorSystemPrompt, clipLengthMs, editedClipToDetectedClip, validateClipEditorResponse } from "./clip-editor-pass";
 import { computePlatformScore } from "./clip-scoring";
-import { buildClipSelectionPlan, clipSelectionSlots, clipSelectionWindowPrompt, type ClipSelectionPlanInput } from "./clip-selection-plan";
+import { buildClipSelectionPlan, clipSelectionSlots, clipSelectionWindowPrompt, searchedClipLengths, type ClipSelectionPlanInput } from "./clip-selection-plan";
 import { proposerSystemPrompt } from "./clip-selection-policy";
 import { plannedProposerRows } from "./clip-selection-preparation";
 import { WorkflowFailure } from "./workflow-attempt-contract";
@@ -114,6 +114,20 @@ describe("the offer rule", () => {
     // With no long length left, the short search runs alone at today's pass count.
     expect(policies(359, ["30_to_59s", ...LONG])).toEqual(policies(359, ["30_to_59s"]));
     expect(searchesOf(1100, { clipLengthRanges: ["30_to_59s", "10_to_15m"], maxClips: null })).toEqual([["short", 0, 5]]);
+    // Beside a long length a short one leaves too; short ones alone keep their request as chosen.
+    expect(policies(60, ["under_30s", "90s_to_3m", "3_to_5m"])).toEqual(policies(60, ["under_30s"]));
+    expect(policies(60, ["under_30s", "90s_to_3m"])).not.toEqual(policies(60, ["under_30s"]));
+  });
+
+  test("a run freezes the prompts of the lengths it searches for, and no others", () => {
+    const searched = (durationSec: number, clipLengthRanges: ClipLengthRange[], over: Partial<ClipSelectionPlanInput> = {}) => searchedClipLengths(input(durationSec, { clipLengthRanges }, over));
+    expect(searched(1100, ["30_to_59s", "10_to_15m"])).toEqual(["30_to_59s"]);
+    expect(searched(1200, ["30_to_59s", "10_to_15m"])).toEqual(["30_to_59s", "10_to_15m"]);
+    expect(searched(60, ["under_30s", "90s_to_3m"])).toEqual(["under_30s", "90s_to_3m"]);
+    // Refused by the plan, whose capsule still needs a prompt set.
+    expect(searched(100, LONG)).toEqual(LONG);
+    // With no stored length the speech tells it, as it does for the plan.
+    expect(searched(590, ["3_to_5m", "5_to_10m"], { sourceDurationSec: null, sourceProbeDurationSec: null })).toEqual(["3_to_5m"]);
   });
 });
 
@@ -196,6 +210,8 @@ describe("the long editor", () => {
     if (result.kind !== "valid") throw new Error(result.reason);
     expect(editedClipToDetectedClip(result.clips[0]!, request, plan)).toMatchObject({ durationOptimalityScore: 100, viralityScore: 78, tiktokScore: 78, youtubeScore: 78, instagramScore: 78 });
     // Up to three minutes the platforms' ideal lengths still count.
-    expect([computePlatformScore(78, 180, "tiktok") < 78, computePlatformScore(78, 180.0004, "tiktok") < 78, computePlatformScore(78, 180.001, "tiktok")]).toEqual([true, true, 78]);
+    // Auto may store one a millisecond longer.
+    expect([180, 180.001].map((seconds) => computePlatformScore(78, seconds, "tiktok") < 78)).toEqual([true, true]);
+    expect(computePlatformScore(78, 180.002, "tiktok")).toBe(78);
   });
 });

@@ -13,10 +13,10 @@ import {
   clipEditorVerdictSchema,
   clipLengthInInterval,
   clipSelectionAuditSchema,
+  isShortClipMs,
   millisecondInside,
   normalizeTranscriptSliceForClip,
   padSentenceWindow,
-  SHORT_CLIP_MAX_MS,
   type ClipCategory,
   type ClipEditorRejectReason,
   type ClipEditorVerdict,
@@ -238,7 +238,7 @@ function comparableLine(value: string) {
 }
 
 type MergeCut = Pick<ClipSelectionAudit["clips"][number], "startSentence" | "endSentence" | "payoffSentence" | "startSec" | "endSec">;
-const isShortCut = (cut: MergeCut) => clipLengthMs(cut) <= SHORT_CLIP_MAX_MS;
+const isShortCut = (cut: MergeCut) => isShortClipMs(clipLengthMs(cut));
 
 /** Whether two cuts, at least one of them over three minutes, repeat each other. A long cut has several payoffs, so only the
  * stored time counts. They may share time when one lies wholly inside the other and is at most half its length, or when the

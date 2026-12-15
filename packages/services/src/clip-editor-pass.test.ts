@@ -896,7 +896,9 @@ describe("merge", () => {
       expect(clips([1_000_000, 360_000], [1_180_000, 180_000])).toEqual([]);
       // At exactly three minutes both are short, so the payoff line decides.
       expect(clips([1_000_000, 180_000], [1_170_000, 180_000])).toEqual(["same_payoff_line"]);
-      expect(clips([1_000_000, 180_001], [1_170_000, 180_000])).toEqual([]);
+      // Auto's limit is checked before rounding, so it can store a millisecond more. Such a clip keeps the short rule.
+      expect(clips([10_000, 180_001], [99_850, 59_400])).toEqual(["same_payoff_line"]);
+      expect(clips([1_000_000, 180_002], [1_170_000, 180_000])).toEqual([]);
       expect(clips([1_000_000, 185_000], [1_010_000, 170_000])).toEqual(["near_duplicate"]);
     });
 

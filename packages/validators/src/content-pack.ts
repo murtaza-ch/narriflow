@@ -132,6 +132,12 @@ export const CLIP_LENGTH_INTERVALS: Record<ExplicitClipLengthRange, ClipLengthIn
 /** The longest clip of the short family, 180 s. A longer clip needs its own search, prompts and repeat rule. */
 export const SHORT_CLIP_MAX_MS = CLIP_LENGTH_INTERVALS["90s_to_3m"].endMs;
 
+/** Whether a stored clip follows the short family's rules: its repeat rule, platform scores and timing. Auto's 180 s limit is
+ *  checked before both edges are rounded to a millisecond, so a short clip may be stored one longer. */
+export function isShortClipMs(lengthMs: number): boolean {
+  return lengthMs <= SHORT_CLIP_MAX_MS + 1;
+}
+
 /** Lengths one search can look for together: `short` is Auto and the ranges up to 3 minutes, `long` the ranges from 3 minutes. */
 export type ClipLengthFamily = "short" | "long";
 

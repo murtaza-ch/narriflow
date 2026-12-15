@@ -1,5 +1,5 @@
 import { CLIP_MAX_DURATION_SEC } from "./clip";
-import { SHORT_CLIP_MAX_MS } from "./content-pack";
+import { isShortClipMs, SHORT_CLIP_MAX_MS } from "./content-pack";
 import type { TranscriptUtterance, TranscriptWord } from "./transcript";
 import { joinTranscriptWords } from "./text-script";
 import { isTerminalWordText, splitUtterancesIntoSentences } from "./utterance-split";
@@ -51,7 +51,7 @@ function normalizeTime(value: number) {
 /** How far a window with no ceiling of its own may grow to finish its sentence. One of three minutes or less stops at
  *  three minutes, so a short clip's timing never depends on how long the longest clip may be. */
 function defaultMaxDurationSec({ startSec, endSec }: Pick<ClipTimingInput, "startSec" | "endSec">) {
-  return Math.round((endSec - startSec) * 1000) <= SHORT_CLIP_MAX_MS ? SHORT_CLIP_MAX_MS / 1000 : CLIP_MAX_DURATION_SEC;
+  return isShortClipMs(Math.round((endSec - startSec) * 1000)) ? SHORT_CLIP_MAX_MS / 1000 : CLIP_MAX_DURATION_SEC;
 }
 
 function rebuildText(words: TranscriptWord[]) {

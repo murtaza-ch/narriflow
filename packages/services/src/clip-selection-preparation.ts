@@ -7,7 +7,7 @@ import { prepareDetectedClipSeed } from "./clip-detection-persistence";
 import { resolveDefaultSceneBlocks } from "./clip-default-scenes";
 import { clipSelectionContract, clipSelectionEditorInputHash, clipSelectionPrompts, clipSelectionWindowInputHash, encodeClipSelectionInput, encodeClipSelectionResult } from "./clip-selection-input";
 import { CLIP_EDITOR_REQUEST_VERSION } from "./clip-editor-pass";
-import { buildClipSelectionPlan, clipSelectionSlots, clipSelectionWindowPrompt } from "./clip-selection-plan";
+import { buildClipSelectionPlan, clipSelectionSlots, clipSelectionWindowPrompt, searchedClipLengths } from "./clip-selection-plan";
 import { CLIP_SELECTION_ROLE_BUDGET, clipSelectionLineageCurrent, clipSelectionMembership, clipSelectionPhase, editorProposerIndex, isEditorSlot, lockClipSelectionParent, lockClipSelectionWindow, registerClipSelectionWindow,
   type ClipSelectionMembership, type ClipSelectionObjectReference, type ClipSelectionRole } from "./clip-selection-window";
 import { WorkflowFailure } from "./workflow-attempt-contract";
@@ -201,13 +201,14 @@ export function createClipSelectionPreparation(config: { database: () => PrismaC
     const probe = sourceProbeSchema.safeParse(state.project.sourceProbe);
     // Caption-only output is the whole source and gets no default scenes.
     const defaultScenes = pack.mode === "caption_only" ? null : await resolveDefaultSceneBlocks(tx, state.project);
-    const contract = await clipSelectionContract(pack.clipLengthRanges);
+    const planning: ClipSelectionInput["planning"] = { projectTitle: state.project.title, contentPack: pack, sourceDurationSec: (state.project.sourceDurationSeconds ?? transcript.durationSeconds) || null,
+      sourceProbeDurationSec: probe.success ? probe.data.durationSec : null, utterances: transcriptUtteranceSchema.array().parse(transcript.utterancesJson ?? []), fullText: transcript.text ?? "",
+      speakerCount: transcript.speakerCount, sourceLanguageCode: transcript.languageCode, audienceDataLine };
+    const contract = await clipSelectionContract(searchedClipLengths(planning));
     return { version: 5, parent: { id: state.run.id, projectId: state.project.id, generation: state.run.generation, deploymentEpoch: state.run.deploymentEpoch, inputHash: parentReference.inputHash },
       transcript: { id: transcript.id, generation: transcript.selectionGeneration, attemptId: transcript.workflowAttemptId, contentHash: transcript.selectionContentHash,
         sourceRevision: transcript.sourceRevision, sourceAudioId: transcript.sourceAudioId, sourceAudioBindingHash: transcript.sourceAudio?.bindingHash ?? null },
-      planning: { projectTitle: state.project.title, contentPack: pack, sourceDurationSec: (state.project.sourceDurationSeconds ?? transcript.durationSeconds) || null,
-        sourceProbeDurationSec: probe.success ? probe.data.durationSec : null, utterances: transcriptUtteranceSchema.array().parse(transcript.utterancesJson ?? []), fullText: transcript.text ?? "",
-        speakerCount: transcript.speakerCount, sourceLanguageCode: transcript.languageCode, audienceDataLine },
+      planning,
       editor: prepareDetectedClipSeed(state.project, pack, { quietRanges: transcript.sourceAudio?.quietRanges ?? null, languageCode: transcript.languageCode, aiFillers, emojiPicks, defaultScenes }), provider: config.provider, ...contract,
       editorPass: { provider: { model: config.editorProvider.model, reasoningEffort: config.editorProvider.reasoningEffort }, ...contract.editorPass } };
   }

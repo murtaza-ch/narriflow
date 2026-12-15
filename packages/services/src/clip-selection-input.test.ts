@@ -43,6 +43,9 @@ test("the contract freezes one prompt set per family in use, and a capsule missi
   const frozen = { ...base, ...contract, editorPass: { ...base.editorPass, ...contract.editorPass },
     planning: { ...base.planning, contentPack: { ...base.planning.contentPack, clipLengthRanges: ["under_30s", "5_to_10m"] as ClipLengthRange[] } } };
   expect(await clipSelectionContractMatches(frozen)).toBe(true);
+  // A source too short for the long length freezes the short prompts alone.
+  const tooShort = { ...frozen, planning: { ...frozen.planning, sourceDurationSec: 599, sourceProbeDurationSec: 599 } };
+  expect([await clipSelectionContractMatches(tooShort), await clipSelectionContractMatches({ ...tooShort, systemPrompts: short })]).toEqual([false, true]);
   expect(await clipSelectionContractMatches({ ...frozen, systemPrompts: short })).toBe(false);
   expect(() => encodeClipSelectionInput({ ...frozen, systemPrompts: {} })).toThrow("A selection needs a prompt set");
 });

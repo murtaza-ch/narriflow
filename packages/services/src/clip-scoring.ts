@@ -1,4 +1,4 @@
-import { SHORT_CLIP_MAX_MS, type TranscriptUtterance } from "@narriflow/validators";
+import { isShortClipMs, type TranscriptUtterance } from "@narriflow/validators";
 
 export function computeDurationOptimality(
   durationSec: number,
@@ -94,7 +94,7 @@ export function computePlatformScore(
   durationSec: number,
   platform: "tiktok" | "youtube" | "instagram",
 ): number {
-  if (Math.round(durationSec * 1000) > SHORT_CLIP_MAX_MS) return Math.min(100, Math.max(1, compositeScore));
+  if (!isShortClipMs(Math.round(durationSec * 1000))) return Math.min(100, Math.max(1, compositeScore));
   const idealRanges = {
     tiktok: [15, 60],
     youtube: [30, 90],

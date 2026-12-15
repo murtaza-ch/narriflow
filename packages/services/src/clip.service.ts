@@ -49,6 +49,7 @@ import {
   resolvePricingTier,
   splitUtterancesIntoSentences,
   studioEditsSchema,
+  WHOLE_SOURCE_CLIP_MAX_DURATION_SEC,
 } from "@narriflow/validators";
 import type {
   CaptionEmojiDensity,
@@ -282,6 +283,7 @@ export function toClipSnapshot(clip: ClipWithRenders): ClipSnapshot {
     endSec: editorDocument.clipEndSec,
     sourceDurationSec: sourceEdgeSec,
     tailPadSec: 0,
+    ...(clip.wholeSource ? { maxDurationSec: WHOLE_SOURCE_CLIP_MAX_DURATION_SEC } : {}),
   });
 
   return {

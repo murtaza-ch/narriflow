@@ -21,7 +21,7 @@ describe("clip lengths", () => {
     expect(toggleClipLength(["auto"], "auto")).toEqual(["auto"]);
   });
 
-  test("a known video length leaves out the lengths it has no room for, but never a chosen one", () => {
+  test("a known video length leaves out the lengths it has no room for, but never a chosen short one", () => {
     const short = ["under_30s", "30_to_59s", "60_to_89s", "90s_to_3m"] as const;
     expect(offeredClipLengths(["auto"], null)).toEqual([...short, "3_to_5m", "5_to_10m", "10_to_15m"]);
     expect(offeredClipLengths(["auto"], 90)).toEqual([...short]);
@@ -30,6 +30,14 @@ describe("clip lengths", () => {
     expect(offeredClipLengths(["auto"], 89)).toEqual(["under_30s", "30_to_59s", "60_to_89s"]);
     expect(offeredClipLengths(["auto"], 29)).toEqual(["under_30s"]);
     expect(offeredClipLengths(["90s_to_3m"], 45)).toEqual(["under_30s", "30_to_59s", "90s_to_3m"]);
+  });
+
+  test("a chosen long length hides while the video has no room for it, unless no chosen length fits", () => {
+    const short = ["under_30s", "30_to_59s", "60_to_89s", "90s_to_3m"] as const;
+    expect(offeredClipLengths(["30_to_59s", "5_to_10m"], 599)).toEqual([...short, "3_to_5m"]);
+    expect(offeredClipLengths(["30_to_59s", "5_to_10m"], 600)).toEqual([...short, "3_to_5m", "5_to_10m"]);
+    // The run would be refused, so the length at fault stays in sight.
+    expect(offeredClipLengths(["5_to_10m"], 599)).toEqual([...short, "3_to_5m", "5_to_10m"]);
   });
 
   test("the exact end of the video decides, so one that only rounds up to a length has no room for it", () => {

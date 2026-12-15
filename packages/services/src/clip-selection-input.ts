@@ -1,6 +1,7 @@
 import { CLIP_EDITOR_REQUEST_VERSION, clipEditorSystemPrompt } from "./clip-editor-pass";
 import { CLIP_EDITOR_JSON_SCHEMA, CLIP_EDITOR_USER_TEMPLATE } from "./clip-editor-prompt";
 import { CLIP_DETECTION_JSON_SCHEMA, normalizeLlmClip, proposerSystemPrompt, type RawDetectedClip } from "./clip-selection-policy";
+import { searchedClipLengths } from "./clip-selection-plan";
 import { WorkflowFailure } from "./workflow-attempt-contract";
 import { clipLengthFamilies, clipLengthPolicy, clipSelectionEditorResultSchema, clipSelectionInputSchema, clipSelectionResultSchema, clipDetectionLlmResponseSchema, type ClipLengthFamily, type ClipLengthRange, type ClipSelectionEditorResult, type ClipSelectionInput, type ClipSelectionParent, type ClipSelectionResultBinding } from "@narriflow/validators";
 
@@ -24,7 +25,7 @@ async function decode(bytes: Uint8Array, reference: { sha256: string; byteLength
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 }
 const schemaHash = (schema: unknown) => clipSelectionBytesHash(new TextEncoder().encode(JSON.stringify(schema)));
-/** The proposer's and the editor's prompts, one set per family these clip lengths use, with the schemas and the request
+/** The proposer's and the editor's prompts, one set per family the searched clip lengths use, with the schemas and the request
  * builder: what the running code freezes into a capsule, apart from the models. */
 export async function clipSelectionContract(ranges: readonly ClipLengthRange[]): Promise<
   Pick<ClipSelectionInput, "systemPrompts" | "responseSchemaHash"> & { editorPass: Omit<ClipSelectionInput["editorPass"], "provider"> }
@@ -40,7 +41,7 @@ export async function clipSelectionContract(ranges: readonly ClipLengthRange[]):
 /** A capsule frozen under other prompts, schemas or request builder is not answered by this code. */
 export async function clipSelectionContractMatches({ systemPrompts, responseSchemaHash, editorPass, planning }: ClipSelectionInput): Promise<boolean> {
   const { provider: _, ...frozen } = editorPass;
-  return canonical({ systemPrompts, responseSchemaHash, editorPass: frozen }) === canonical(await clipSelectionContract(planning.contentPack.clipLengthRanges));
+  return canonical({ systemPrompts, responseSchemaHash, editorPass: frozen }) === canonical(await clipSelectionContract(searchedClipLengths(planning)));
 }
 
 /** The prompts a capsule froze for one search. A capsule freezes every family its lengths use, so a missing one is a defect. */
