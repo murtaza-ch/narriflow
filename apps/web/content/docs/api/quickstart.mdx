@@ -118,7 +118,7 @@ def wait_for(operation_id):
     const submitted = await api<{ projectId: string; operation: { operationId: string } }>("/projects", {
       method: "POST",
       idempotencyKey: "episode-412:submit",
-      body: { url: "https://www.youtube.com/watch?v=VIDEO_ID", generation: { clipCountTarget: 6 } },
+      body: { url: "https://www.youtube.com/watch?v=VIDEO_ID", generation: { maxClips: 6 } },
     });
     ```
 
@@ -127,7 +127,7 @@ def wait_for(operation_id):
       -H "Authorization: Bearer $NARRIFLOW_API_KEY" \
       -H "Idempotency-Key: episode-412:submit" \
       -H "Content-Type: application/json" \
-      -d '{"url": "https://www.youtube.com/watch?v=VIDEO_ID", "generation": {"clipCountTarget": 6}}'
+      -d '{"url": "https://www.youtube.com/watch?v=VIDEO_ID", "generation": {"maxClips": 6}}'
     ```
 
     ```python Python
@@ -135,7 +135,7 @@ def wait_for(operation_id):
         "POST",
         "/projects",
         idempotency_key="episode-412:submit",
-        json={"url": "https://www.youtube.com/watch?v=VIDEO_ID", "generation": {"clipCountTarget": 6}},
+        json={"url": "https://www.youtube.com/watch?v=VIDEO_ID", "generation": {"maxClips": 6}},
     )
     ```
 

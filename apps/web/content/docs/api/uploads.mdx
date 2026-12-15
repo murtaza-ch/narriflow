@@ -55,7 +55,7 @@ const { upload } = await api<{ upload: Upload }>("/uploads", {
   body: {
     file: { name: path, sizeBytes: (await stat(path)).size, contentType: "video/mp4" },
     transfer: "single",
-    generation: { clipCountTarget: 8 },
+    generation: { maxClips: 8 },
   },
 });
 
@@ -77,7 +77,7 @@ curl -X POST "$BASE/uploads" \
   -H "Idempotency-Key: talk-2026-10-08:open" \
   -H "Content-Type: application/json" \
   -d '{"file": {"name": "talk.mp4", "sizeBytes": 734003200, "contentType": "video/mp4"},
-       "transfer": "single", "generation": {"clipCountTarget": 8}}'
+       "transfer": "single", "generation": {"maxClips": 8}}'
 
 # 2. PUT the bytes to upload.transfer.url, without the Narriflow key
 curl -X PUT "$UPLOAD_URL" -H "Content-Type: video/mp4" --upload-file talk.mp4
@@ -102,7 +102,7 @@ upload = api(
     json={
         "file": {"name": path, "sizeBytes": os.path.getsize(path), "contentType": "video/mp4"},
         "transfer": "single",
-        "generation": {"clipCountTarget": 8},
+        "generation": {"maxClips": 8},
     },
 )["upload"]
 
@@ -200,8 +200,8 @@ The same `generation` object works on `POST /uploads`, `POST /projects` and `POS
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `clipCountTarget` | `10` | How many clips to aim for, from 3 to 30. |
-| `clipLengthPreset` | `auto` | `auto`, `under_30s`, `30_to_60s`, `60_to_120s` or `120_to_180s`. |
+| `maxClips` | `null` | The most clips to deliver, from 1 to 100. `null` is Auto: every good clip found. You can get fewer. |
+| `clipLengthRanges` | `["auto"]` | `["auto"]` on its own, or one or more of `under_30s`, `30_to_59s`, `60_to_89s` and `90s_to_3m`, each once. See [Clip lengths](#clip-lengths). |
 | `defaultAspectRatio` | `9:16` | `9:16`, `1:1`, `16:9` or `4:5`. |
 | `captionPreset` | `brand_default` | A caption style ID, or `brand_default` for the Brand Profile's style. |
 | `mode` | `clip` | `clip` finds short clips. `caption_only` captions the whole video. |
@@ -214,6 +214,18 @@ The same `generation` object works on `POST /uploads`, `POST /projects` and `POS
 | `languageCode` | `null` | The spoken language, or `null` to detect it. One of over 100 codes: ISO 639-1 where the language has one (`en`, `ur`, `ja`), otherwise ISO 639-3 (`yue`, `fil`, `ast`). The [OpenAPI document](https://api.narriflow.example/api/v1/openapi.json) lists every code. |
 
 `removeSilences` and `removeFillerWords` start each new clip with those cuts already made. A person can restore them in the Studio.
+
+### Clip lengths
+
+| Value | Clips it allows |
+| --- | --- |
+| `auto` | 25 seconds to 3 minutes |
+| `under_30s` | At least 10 and under 30 seconds |
+| `30_to_59s` | At least 30 and under 60 seconds |
+| `60_to_89s` | At least 60 and under 90 seconds |
+| `90s_to_3m` | 90 seconds to 3 minutes |
+
+The length applies to the clip as Narriflow selects it, before silence removal and any edits. The order you send the values in doesn't matter: Narriflow stores them shortest first.
 
 ### Filler words in other languages
 

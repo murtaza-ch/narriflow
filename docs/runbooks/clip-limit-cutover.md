@@ -1,0 +1,71 @@
+# Clip limit and clip lengths cutover
+
+Migration `20261215010000_clip_limit_and_length_ranges` replaces the clip count, the length preset and the five duration fields with `maxClips` (null is Auto) and `clipLengthRanges`. The old columns are dropped in the same migration, so the old Worker cannot read a Content Pack after it, and the new Worker cannot read one before it. Migrate and deploy inside one fence.
+
+## What the migration converts
+
+| Stored copy | Handling |
+|---|---|
+| `ContentPack` columns (drafts, committed and run-bound packs) | Converted |
+| `Recipe.contentPack` | Converted. `revision`, `contentRevision` and Standing Grants do not change |
+| `UploadSession.generationSettings.contentPack` | Converted |
+| `OperationReceipt.result.contentPack` for `create_recipe` and `duplicate_recipe` | Converted |
+| `AutopilotRule.executionInput`, `ZoomWebhookJob.executionTarget` | Not converted: immutable and hashed. Drained below |
+| Selection capsules and results in R2 | Not converted. Capsule version 3 refuses version 2. Drained below |
+| `OperationReceipt.fingerprint`, `UploadSession.immutableInputFingerprint` | Not converted. See "Old request keys" |
+| Signed MCP upload intents | Not stored. They expire within 10 minutes |
+| Browser caches in `sessionStorage` | New version key. An old entry is dropped, and the server's converted draft is used |
+
+`under_30s` stays `under_30s`, `30_to_60s` becomes `30_to_59s`, `60_to_120s` becomes `60_to_89s` and `90s_to_3m`, and `120_to_180s` becomes `90s_to_3m`. Everything else, including durations moved by hand, becomes `auto`. Every `maxClips` starts as Auto.
+
+## Query: must return zero rows
+
+Read only. Run it against the confirmed shared database after the fence is in place, and again just before migrating.
+
+```sql
+SELECT CASE WHEN "errorCode" = 'execution_restore_selection_pending' THEN 'restore_pending_selection' ELSE 'selection_run' END AS "blocker",
+       "id"::text AS "id", "status"::text AS "status", "createdAt"
+FROM "WorkflowRun"
+WHERE "stage" = 'moment_detection' AND "status" NOT IN ('completed', 'partial', 'failed', 'cancelled')
+UNION ALL
+SELECT 'selection_window', "id"::text, "status"::text, "createdAt"
+FROM "ClipSelectionWindow"
+WHERE "status" IN ('queued', 'running')
+UNION ALL
+SELECT 'upload_session', "id"::text, "status"::text, "createdAt"
+FROM "UploadSession"
+WHERE "status" IN ('initiating', 'uploading', 'finalizing', 'reconciling', 'compensating')
+UNION ALL
+SELECT 'autopilot_cycle', "id"::text, "status"::text, "createdAt"
+FROM "AutopilotRule"
+WHERE "executionInput" IS NOT NULL
+UNION ALL
+SELECT 'zoom_recording', "id"::text, "status"::text, "createdAt"
+FROM "ZoomWebhookJob"
+WHERE "status" IN ('queued', 'running') AND "executionTarget" ->> 'kind' = 'recording'
+ORDER BY "blocker", "createdAt";
+```
+
+To clear a row, reopen the old Worker and let the work finish:
+
+- **Selection run or window:** let it finish. The product has no way to cancel a run.
+- **Restore-pending selection:** finish the restore on the old code ([execution restore](execution-restore.md)).
+- **Upload session:** finish or cancel the upload. An abandoned one ends at its expiry.
+- **Autopilot cycle:** pause the rule. That clears the frozen cycle. Resume it after the cutover.
+- **Zoom recording:** let it import. A recording waiting on a paused rule needs the rule resumed first, or the rule deleted.
+
+## Steps
+
+1. Stop new work, local APIs and scripts that use the shared database. Let running work finish. Wait 10 minutes after the last MCP upload tool call.
+2. Fence the deployed revision and check `GET ${API_ORIGIN}/api/health`, as in steps 2 to 4 of the [transcript selection hash rollout](transcript-selection-hash-rollout.md).
+3. Run the query. Any row stops the rollout: redeploy the old revision `open`, clear it, and start again.
+4. Apply the migration: `bun run --cwd packages/db prisma:migrate:deploy`.
+5. Deploy the new revision fenced, then open. Deploy web from the same revision. The old web app sends fields the new API refuses.
+6. Update the published Zapier and Make apps and any running copy of the n8n template. They send the old fields until then, and the API refuses them.
+7. Smoke test: open a Recipe that had a length preset and check its lengths, then run one import to finished clips.
+
+A database restored from a snapshot taken before this migration needs the same query and migration before the new Worker opens on it.
+
+## Old request keys
+
+Request fingerprints keep the old body. A retry of a pre-cutover idempotency key with a new-shape body gets a conflict and starts nothing. That is intended. Use a new key for new work. Known upload sessions still resume by their session ID, and requests that name only a Recipe ID still replay.
