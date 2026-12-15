@@ -55,7 +55,7 @@ export function clipRenderState(
 	const fits = (aspectRatio: string) =>
 		!platforms.length ||
 		waiting.some(({ platform }) => SOCIAL_PROVIDER_CAPABILITIES[platform].aspectRatios.some((ratio) => ratio === aspectRatio));
-	const relevant = current.filter((item) => item.variants.some((variant) => fits(variant.aspectRatio)));
+	const relevant = current.filter((item) => item.variants.some((variant) => !variant.hasAsset && fits(variant.aspectRatio)));
 	if (relevant.some((item) => item.status === "rendering")) return { kind: "rendering" };
 	if (options.requested || relevant.some((item) => item.status === "queued")) return { kind: "queued" };
 	const failed = relevant.find((item) =>
