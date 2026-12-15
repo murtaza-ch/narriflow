@@ -4,6 +4,10 @@ Migration `20261215010000_clip_limit_and_length_ranges` replaces the clip count,
 
 Migration `20261215020000_workflow_run_selection_summary` goes out in the same fence. It adds the nullable `WorkflowRun.selectionSummary` column, which the new Worker writes when a run finishes, and converts nothing: earlier runs have no summary.
 
+Migration `20261215030000_spare_moments` goes out in the same fence too. It adds the empty `SpareMoment` table and converts nothing. The new Worker writes it when a run installs its clips and reads it when clips are listed, so apply it before the API opens.
+
+Operation Status, completion callbacks and Finishing now read a generation's clips from its summary. A generation that found its clips before the cutover therefore reports no clip IDs, and its project shows no result notes. Its clips, renders and exports stay as they are. Finishing that has not picked its clips yet would skip such a generation: see "Finishing that has not picked its clips".
+
 ## What the migration converts
 
 | Stored copy | Handling |
@@ -56,15 +60,30 @@ To clear a row, reopen the old Worker and let the work finish:
 - **Autopilot cycle:** pause the rule. That clears the frozen cycle. Resume it after the cutover.
 - **Zoom recording:** let it import. A recording waiting on a paused rule needs the rule resumed first, or the rule deleted.
 
+## Finishing that has not picked its clips
+
+These rows do not block the migration, and the migration does not check them. On the new Worker each one ends as `skipped` with the reason `no_clips`. Let them finish on the old Worker before the fence, or accept the skip.
+
+```sql
+SELECT finishing."id"::text AS "id", finishing."state", finishing."createdAt"
+FROM "GenerationFinishing" finishing
+JOIN "WorkflowRun" origin ON origin."id" = finishing."originRunId"
+JOIN "WorkflowRun" detection ON detection."projectId" = origin."projectId"
+  AND detection."stage" = 'moment_detection'
+  AND detection."idempotencyKey" = origin."idempotencyKey" || '__moment_detection'
+WHERE finishing."state" IN ('waiting', 'due', 'running') AND finishing."picks" IS NULL AND detection."status" = 'completed'
+ORDER BY finishing."createdAt";
+```
+
 ## Steps
 
 1. Stop new work, local APIs and scripts that use the shared database. Let running work finish. Wait 10 minutes after the last MCP upload tool call.
 2. Fence the deployed revision and check `GET ${API_ORIGIN}/api/health`, as in steps 2 to 4 of the [transcript selection hash rollout](transcript-selection-hash-rollout.md).
 3. Wait 5 minutes after the fence is confirmed. The old Worker may still be finishing a Recipe save or an upload it accepted before the fence, and one that commits after the query is missed. Then run the query. Any row stops the rollout: redeploy the old revision `open`, clear it, and start again.
-4. Apply both migrations: `bun run --cwd packages/db prisma:migrate:deploy`.
+4. Apply the three migrations: `bun run --cwd packages/db prisma:migrate:deploy`.
 5. Deploy the new revision fenced. Deploy web from the same revision, then open the API. The API refuses the old fields from an open tab or an old MCP upload card, and saves nothing: reload the tab, or ask the assistant for a new upload card.
 6. Update the published Zapier and Make apps and any running copy of the n8n template. They send the old fields until then, and the API refuses them.
-7. Smoke test: open a Recipe that had a length preset and check its lengths, then run one import to finished clips.
+7. Smoke test: open a Recipe that had a length preset and check its lengths, then run one import to finished clips. Give a long video a clip limit of 1: `GET /api/projects/:id/spare-moments` should list the moments past the limit.
 
 A database restored from a snapshot taken before these migrations needs the same query and migrations before the new Worker opens on it.
 

@@ -47,7 +47,7 @@ A callback is one signed `POST` to a URL you choose. It carries IDs only. After 
 | `data.kind` | `intake`, `generation` or `export`. |
 | `data.state` | `completed`, `partial`, `failed`, `cancelled` or `unavailable`. |
 | `data.projectId` | The project the work belongs to. |
-| `data.clipIds` | Present when clips were produced. |
+| `data.clipIds` | Present when clips were produced. Lists the clips this operation delivered, even if one was deleted since. |
 | `data.exportId` | Present for exports. |
 | `data.failureCode` | Present when the state is not `completed`. |
 
