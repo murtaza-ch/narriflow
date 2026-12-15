@@ -333,7 +333,8 @@ const CLOSING_WORD_SEC = 0.1;
 /** How far past the editor's ending a clean one may be. */
 const LATER_ENDING_SEC = 10;
 /** A statement that ends: not a question, a trailing-off or a broken-off line. */
-const FINISHED_LINE = /(?<!\.)[.!。！।۔]["'”’)\s]*$/u;
+const FINISHED_LINE = /(?<!\.)[.!。！।۔][\p{Pe}\p{Pf}"'\s]*$/u;
+const BROKEN_OFF_LINE = /(?:\p{Pd}|[,،、…]|\.\.\.?)[\p{Pe}\p{Pf}"'\s]*$/u;
 
 /** Where speakers talk over each other, a provider can give a line's last words no time of their own, at the instant the
  * next speaker starts. A cut that ends there stops in mid-sentence. Marks alone are never heard, so they never count. */
@@ -377,13 +378,13 @@ export function validateClipEditorResponse(
     const candidate = candidates.get(pick.candidate_id as number);
     const start = pick.start_sentence as number;
     const end = pick.end_sentence as number;
-    if (!candidate || !context.has(start) || !context.has(end) || start > end || end < candidate.startSentence || start > candidate.endSentence) {
-      return { reason: "invalid_span" };
-    }
+    const spanFault = (id: number) => !candidate || !context.has(start) || !context.has(id) || start > id || id < candidate.startSentence || start > candidate.endSentence;
+    if (!candidate || spanFault(end)) return { reason: "invalid_span" };
     const payoff = pick.payoff_sentence as number;
     // Rank is the pick's place in the answer. Picks are never re-sorted by what they claim.
     if (pick.rank !== position || !Number.isInteger(payoff) || payoff < start || payoff > end) return { reason: "invalid_rank_or_payoff" };
-    for (let id = start; id <= end; id++) if (!context.has(id)) return { reason: "crosses_unseen_transcript" };
+    const seenTo = (last: number) => { for (let id = start; id <= last; id++) if (!context.has(id)) return false; return true; };
+    if (!seenTo(end)) return { reason: "crosses_unseen_transcript" };
     if (clips.some((clip) => clip.candidateId === candidate.id)) return { reason: "same_candidate" };
     // Overlapping alternates stay in the row: the merge dedupes them against kept clips only, so a cut
     // the floor drops never suppresses a longer alternate that shares its payoff.
@@ -401,15 +402,17 @@ export function validateClipEditorResponse(
     const storedAt = (id: number) => faultAt(id) ?? storedBounds(spanTo(id), sentences.get(payoff)!, lengthPolicy, window);
     let stored = storedAt(end), closing = end;
     if ("reason" in stored) return stored;
-    if (!closesWhole(sentences.get(end)!, stored.endSec)) {
+    const chosenEnd = sentences.get(end)!;
+    if (!closesWhole(chosenEnd, stored.endSec)) {
       // The nearest line that ends whole: an earlier one that keeps the payoff, or a finished one soon after. With
       // neither, the pick stays as it is.
-      const latestSec = sentences.get(end)!.endSec + LATER_ENDING_SEC;
-      const later = (line: TranscriptUtterance) => line.index > end && line.endSec <= latestSec && FINISHED_LINE.test(line.text);
-      const lines = plan.utterances.filter((line) => context.has(line.index));
-      for (const line of [...lines.filter(({ index }) => index >= payoff && index < end).reverse(), ...lines.filter(later)]) {
+      const earlier = plan.utterances.filter((line) => line.index >= payoff && line.index < end && line.endSec <= chosenEnd.endSec && !BROKEN_OFF_LINE.test(line.text)).reverse();
+      const later = plan.utterances.filter((line) => line.index > end && line.endSec > chosenEnd.endSec && line.endSec <= chosenEnd.endSec + LATER_ENDING_SEC && FINISHED_LINE.test(line.text));
+      for (const line of [...earlier, ...later]) {
+        if (spanFault(line.index) || !seenTo(line.index)) continue;
         const moved = storedAt(line.index);
-        if ("reason" in moved || !closesWhole(line, moved.endSec)) continue;
+        // A processing or source edge may cut the line itself.
+        if ("reason" in moved || moved.endSec < line.endSec - 0.001 || !closesWhole(line, moved.endSec)) continue;
         stored = moved;
         closing = line.index;
         break;

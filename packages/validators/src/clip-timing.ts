@@ -578,7 +578,7 @@ export function padSentenceWindow(input: {
     ),
   );
   // The slicer keeps a word of no duration only when the window ends after it.
-  const speechEndSec = closesOnEmptyWord && nextStartSec > input.endSec + 0.001 ? input.endSec + 0.001 : input.endSec;
+  const speechEndSec = closesOnEmptyWord && nextStartSec - input.endSec >= 0.001 - 1e-9 ? input.endSec + 0.001 : input.endSec;
   let endSec = Math.min(
     input.maxEndSec,
     Math.max(

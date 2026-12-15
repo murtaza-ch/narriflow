@@ -551,6 +551,7 @@ describe("padSentenceWindow", () => {
     // A normal tail when the next sentence leaves room, a millisecond when it leaves almost none.
     expect(said(closing, [[41, 42]])).toEqual({ endSec: 40.25, words: [3] });
     expect(said(closing, [[40.02, 42]])).toEqual({ endSec: 40.001, words: [3] });
+    expect(said(closing, [[40.001, 42]])).toEqual({ endSec: 40.001, words: [3] });
     // The next sentence starts at the same instant: nothing tells the two apart by time.
     expect(said(closing, [[40, 42]])).toEqual({ endSec: 40, words: [1] });
     expect(said(closing, [[40, 40], [40.5, 42]])).toEqual({ endSec: 40, words: [1] });

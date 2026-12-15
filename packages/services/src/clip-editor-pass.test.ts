@@ -502,6 +502,25 @@ describe("a closing line whose last words have no time", () => {
     expect(cut(2, { overrides: { clipLengthRanges: ["under_30s"] } })).toEqual([2, 29, "Line2 wherever"]);
   });
 
+  test("never ends on a broken-off line, or on one an edge would cut", () => {
+    const utterances = transcript(40);
+    utterances[1] = utterance(1, [["Line1", 10, 14], ["and-", 15, 19]]);
+    utterances[2] = utterance(2, [["Line2", 20, 24], ["wherever", 25, 29], ["be.", 29, 29]]);
+    utterances[3] = utterance(3, [["Line3", 29, 31], ["「ends3。」", 32, 34]]);
+    const plan = planOf(utterances), request = requestFor(plan, lines([0, 2])), picks = [pick(1, 1, 0, 2, { payoff_sentence: 1 })];
+    expect(validated(plan, request, picks).clips[0]).toMatchObject({ endSentence: 3, endSec: 34.25 });
+    expect(validated(plan, request, picks, { processingEndSec: 33.8 }).clips[0]).toMatchObject({ endSentence: 2, endSec: 29 });
+  });
+
+  test("never leaves its candidate behind", () => {
+    const utterances = transcript(40);
+    utterances[3] = utterance(3, [["Line3", 30, 34], ["wherever", 35, 39], ["be.", 39, 39]]);
+    utterances[4] = utterance(4, [["Line4", 39, 41], ["ends4.", 42, 44]]);
+    const plan = planOf(utterances), request = requestFor(plan, lines([3, 5]));
+    // Line 2 would keep the payoff, but no line of the candidate.
+    expect(validated(plan, request, [pick(1, 1, 0, 3, { payoff_sentence: 2 })]).clips[0]).toMatchObject({ endSentence: 4, endSec: 44.25 });
+  });
+
   test("a mark alone is never a lost word", () => {
     expect(cut(1, { lost: ["。"] })).toEqual([2, 29, "Line2 wherever"]);
   });
