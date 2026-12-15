@@ -24,6 +24,7 @@ describe("isAutoRetryableFailureCode", () => {
     expect(isAutoRetryableFailureCode("elevenlabs_api_key_missing")).toBe(false); // auth failure
     expect(isAutoRetryableFailureCode("openai_api_key_missing")).toBe(false); // auth failure
     expect(isAutoRetryableFailureCode("openai_quota_exhausted")).toBe(false); // provider billing
+    expect(isAutoRetryableFailureCode("clip_length_exceeds_source")).toBe(false); // the settings cannot fit this source
     expect(isAutoRetryableFailureCode("elevenlabs_quota_exhausted")).toBe(false); // provider billing
     for (const code of [
       "elevenlabs_auth_failed",

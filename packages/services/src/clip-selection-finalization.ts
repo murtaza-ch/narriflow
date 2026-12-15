@@ -1,4 +1,4 @@
-import type { ContentPack } from "@narriflow/validators";
+import type { ClipSelectionSummary, ContentPack } from "@narriflow/validators";
 import type { DetectedClipArtifactInput } from "./workflow-run-lifecycle";
 import { CLIP_EDITOR_REQUEST_VERSION, type ClipEditorMergeRejectReason } from "./clip-editor-pass";
 import { clipSelectionEditorInputHash } from "./clip-selection-input";
@@ -18,7 +18,7 @@ export type ClipSelectionEditorReceipt = ClipSelectionResultReceipt & { windowIn
 export interface ClipSelectionFinalizationProof {
   selectionHash: string;
   input: ClipSelectionObjectReference;
-  /** The rows' proposer count, `CLIP_SELECTION_PASSES × plan windows`; editor slots start here. */
+  /** The rows' proposer count, the plan's passes × windows; editor slots start here. */
   windowCount: number;
   /** The completed proposer rows, in slot (`windowIndex`) order. A failed proposer lost only its own row and has no
    * receipt, so a receipt's place in this list is not its slot. */
@@ -47,7 +47,7 @@ export interface ClipSelectionEditorCounts {
   rejected: number;
   /** Rows that returned no valid cut. */
   noValidCuts: number;
-  /** Clips the merge kept: the run's clips. */
+  /** Clips the merge kept: the delivered clips and the spares. */
   merged: number;
   mergeRejected: Record<ClipEditorMergeRejectReason, number>;
   editorInputTokens: number;
@@ -57,9 +57,11 @@ export interface ClipSelectionEditorCounts {
 export interface PreparedClipSelectionFinalization {
   proof: ClipSelectionFinalizationProof;
   outcome: { kind: "caption_only"; clips: DetectedClipArtifactInput[]; contentPack: ContentPack }
-    | { kind: "empty_pool" }
-    | { kind: "edited"; clips: DetectedClipArtifactInput[]; contentPack: ContentPack; counts: ClipSelectionEditorCounts }
-    | { kind: "failure"; code: "no_clips_detected" | "selection_input_invalid" | "selection_result_invalid" | "selection_request_too_large" };
+    | { kind: "empty_pool"; uncheckedWindows: number }
+    | { kind: "edited"; clips: DetectedClipArtifactInput[]; contentPack: ContentPack; counts: ClipSelectionEditorCounts; belowFloor: boolean; uncheckedWindows: number;
+      /** The merged clips past the Clip Limit, in rank order, prepared like `clips`. They are counted, not written. */
+      spares: DetectedClipArtifactInput[] }
+    | { kind: "failure"; code: "selection_input_invalid" | "selection_result_invalid" | "selection_request_too_large" };
 }
 export type ClipSelectionFinalizationResult = { kind: "completed" | "failed" | "cancelled" | "superseded" | "not_prepared" | "phase_advanced"; dispatchIds: string[] }
   | { kind: "wait"; dueAt: Date; dispatchIds: string[] };
@@ -68,6 +70,14 @@ export type ClipSelectionFinalizationResult = { kind: "completed" | "failed" | "
 export function selectionWritableClips(outcome: PreparedClipSelectionFinalization["outcome"]): DetectedClipArtifactInput[] | null {
   if (outcome.kind === "caption_only") return outcome.clips;
   return outcome.kind === "edited" && outcome.clips.length ? outcome.clips : null;
+}
+
+/** What the run's summary says once its Clip rows exist. Null when the run failed for another reason than finding no clips. */
+export function selectionSummaryOf(outcome: PreparedClipSelectionFinalization["outcome"], deliveredClipIds: string[]): ClipSelectionSummary | null {
+  if (outcome.kind === "failure") return null;
+  const edited = outcome.kind === "edited" ? outcome : null;
+  return { deliveredClipIds, clipsDelivered: deliveredClipIds.length, spareMoments: edited?.spares.length ?? 0, belowFloor: edited?.belowFloor ?? false,
+    uncheckedWindows: outcome.kind === "caption_only" ? 0 : outcome.uncheckedWindows };
 }
 
 function receiptMatches(row: ClipSelectionWindow, receipt: ClipSelectionResultReceipt): boolean {

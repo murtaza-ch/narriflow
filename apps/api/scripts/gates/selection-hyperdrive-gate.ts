@@ -1,5 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
-import { CLIP_SELECTION_PASSES } from "@narriflow/validators";
+import { CLIP_SELECTION_MAX_PASSES } from "@narriflow/validators";
 import { createDatabaseScope, getPrismaClient, withDatabaseScope } from "@narriflow/db/client";
 import { withServiceEnvironment } from "@narriflow/services/runtime-environment";
 import { createClipSelectionPreparation, type ClipSelectionStorage } from "@narriflow/services/clip-selection-preparation";
@@ -12,8 +12,8 @@ import { clipSelectionBytesHash, encodeClipSelectionResult } from "@narriflow/se
 import { selectionEditorTestAnswer } from "../../../../packages/services/src/selection-execution-test-support";
 import { createSyntheticSelectionCapsule } from "./selection-fixture";
 
-/** The synthetic source: six 30-minute plan windows, each read by every pass. */
-const PLAN_WINDOWS = 6, PROPOSER_ROWS = CLIP_SELECTION_PASSES * PLAN_WINDOWS;
+/** The synthetic source: six 30-minute plan windows, each read by every pass. It has no clip limit, so it gets the most passes. */
+const PLAN_WINDOWS = 6, PROPOSER_ROWS = CLIP_SELECTION_MAX_PASSES * PLAN_WINDOWS;
 /** Each proposer row holds eight distinct cuts of its plan window and the editor keeps all eight at score 70. The other
  * passes over a plan window repeat the same cuts, so the merge drops them as the same payoff line: 8 × 6 clips. */
 const EXPECTED_CLIPS = 8 * PLAN_WINDOWS;

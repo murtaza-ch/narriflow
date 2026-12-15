@@ -1,4 +1,4 @@
-import { CLIP_EMPHASIS_WORD_MAX_LENGTH, CLIP_EMPHASIS_WORDS_LIMIT, clipLengthPolicy, normalizeTranscriptSliceForClip, type BrollCue, type ClipCategory, type ClipPlatformTarget, type ContentPack, type TranscriptUtterance } from "@narriflow/validators";
+import { CLIP_EMPHASIS_WORD_MAX_LENGTH, CLIP_EMPHASIS_WORDS_LIMIT, normalizeTranscriptSliceForClip, type BrollCue, type ClipCategory, type ClipLengthInterval, type ClipLengthPolicy, type ClipPlatformTarget, type TranscriptUtterance } from "@narriflow/validators";
 
 export function buildCaptionOnlyTranscriptSlice(
   utterances: TranscriptUtterance[],
@@ -15,27 +15,14 @@ export const CLIP_SELECTION_CANDIDATES_PER_WINDOW = 30;
  * (`prompts/arms/proposer-a63.pool-line.md`, sha256 `4e9475ae…`); `clip-selection-plan.test.ts` pins its hash. */
 const PROPOSER_POOL_LINE = `Search the whole window. Return ${CLIP_SELECTION_CANDIDATES_PER_WINDOW} candidates when there are that many worthwhile moments. For each discussion, look both for the full story and for exchanges inside it that would make separate posts. Give the story and each such exchange separate candidates when they deliver different points with different payoffs, even if the passages overlap. Judge by meaning across languages and code-switches. Treat rewordings of the same point with the same payoff as one moment. Choose the strongest distinct moments first. Offer an alternate setup for the same payoff only if it could rescue an otherwise difficult cut. Stop when worthwhile candidates run out.`;
 
-/** The plan's durations, read from the Content Pack's ranges through `clipLengthPolicy`. */
-export interface ClipDurationPolicy {
-  targetDurationSec: number;
-  minDurationSec: number;
-  preferredMinDurationSec: number;
-  preferredMaxDurationSec: number;
-  maxDurationSec: number;
-}
-
 export function roundSeconds(value: number) {
   return Math.round(value * 1000) / 1000;
 }
 
-export function resolveDurationPolicy({ clipLengthRanges }: Pick<ContentPack, "clipLengthRanges">): ClipDurationPolicy {
-  const policy = clipLengthPolicy(clipLengthRanges);
-  if (policy.kind === "auto") return { targetDurationSec: policy.targetSec, minDurationSec: policy.minSec, preferredMinDurationSec: policy.preferredMinSec,
-    preferredMaxDurationSec: policy.preferredMaxSec, maxDurationSec: policy.maxSec };
-  // Explicit ranges are one envelope: a gap between two chosen ranges is not enforced here.
-  const minDurationSec = policy.intervals[0]!.startMs / 1000, maxDurationSec = policy.intervals.at(-1)!.endMs / 1000;
-  return { targetDurationSec: Math.round((minDurationSec + maxDurationSec) / 2), minDurationSec, preferredMinDurationSec: minDurationSec,
-    preferredMaxDurationSec: maxDurationSec, maxDurationSec };
+/** The chosen clip lengths as both prompts write them: "at least 10 and under 30 seconds, or 90 to 180 seconds". */
+export function clipLengthIntervalsText(intervals: readonly ClipLengthInterval[]): string {
+  return intervals.map(({ startMs, endMs, endInclusive }) =>
+    endInclusive ? `${startMs / 1000} to ${endMs / 1000} seconds` : `at least ${startMs / 1000} and under ${endMs / 1000} seconds`).join(", or ");
 }
 
 function formatSeconds(seconds: number): string {
@@ -64,7 +51,7 @@ export function formatTranscriptForLlm(
     .join("\n");
 }
 
-export const SYSTEM_PROMPT = `You are an expert content strategist and viral clip identifier. You analyze podcast and video transcripts to find the most engaging, clip-worthy moments that will perform well on social media platforms (TikTok, YouTube Shorts, Instagram Reels).
+const systemPrompt = (lengthRules: string) => `You are an expert content strategist and viral clip identifier. You analyze podcast and video transcripts to find the most engaging, clip-worthy moments that will perform well on social media platforms (TikTok, YouTube Shorts, Instagram Reels).
 
 Your task is to identify the best moments that would make compelling short clips. Focus on:
 - Strong opening hooks (first sentence grabs attention)
@@ -114,12 +101,19 @@ Emphasis word guidance:
 - Each entry is a single word, or two adjacent words that belong together. Skip filler, pronouns, and function words.
 
 Important constraints:
-- Each returned clip must stay within the request's required duration window.
-- Prefer complete clips within the request's preferred duration window unless a longer story arc within the required window is clearly stronger.
+${lengthRules}
 - Use the transcript's start_sec and end_sec values as absolute seconds.
 - Clips should have natural start and end points (complete thoughts).
 - Avoid starting mid-sentence.
 - Prioritize quality over quantity, but return the requested number of candidates when the transcript contains enough distinct moments.`;
+
+const AUTO_SYSTEM_PROMPT = systemPrompt(`- Each returned clip must stay within the request's required duration window.
+- Prefer complete clips within the request's preferred duration window unless a longer story arc within the required window is clearly stronger.`);
+const EXPLICIT_SYSTEM_PROMPT = systemPrompt("- The duration of each returned clip must be one of the request's allowed clip durations.");
+/** The proposer's system prompt. Only its length rules depend on the length policy. */
+export function proposerSystemPrompt(policy: ClipLengthPolicy): string {
+  return policy.kind === "auto" ? AUTO_SYSTEM_PROMPT : EXPLICIT_SYSTEM_PROMPT;
+}
 
 // Byte-identical across every call regardless of video/content-pack, and
 // ordered so the variable guidance lines (hookGuidance, then the optional
@@ -145,12 +139,20 @@ const HOOK_GUIDANCE_AUTO =
 const HOOK_GUIDANCE_MANUAL =
   "- A strong opening hook is preferred but NOT required. Favor clips with high story_completeness_score (full setup/escalation/payoff arc) over clips with the strongest hook.";
 
+function durationLines(policy: ClipLengthPolicy): string {
+  if (policy.kind === "auto") return `Target clip duration: ~${policy.targetSec} seconds
+Required duration window: ${policy.minSec}-${policy.maxSec} seconds
+Preferred duration window: ${policy.preferredMinSec}-${policy.preferredMaxSec} seconds`;
+  return `Allowed clip durations: ${clipLengthIntervalsText(policy.intervals)}.
+Propose only moments whose natural length fits one of these. Do not stretch a short moment or cut a story short to fit.`;
+}
+
 /** `audienceDataLine` is the Workspace's one Performance Guidance line, or
  * null; with null the prompt is exactly what it was before guidance existed. */
 export function buildUserPrompt(
   title: string,
   formattedTranscript: string,
-  durationPolicy: ClipDurationPolicy,
+  lengthPolicy: ClipLengthPolicy,
   platformTargets: ClipPlatformTarget[],
   toneConstraints: string[],
   speakerCount: number,
@@ -195,9 +197,7 @@ Content title: "${title}"
 Source language: ${sourceLanguage}
 Duration: ~${durationMinutes} minutes
 Speakers: ${speakerCount}
-Target clip duration: ~${durationPolicy.targetDurationSec} seconds
-Required duration window: ${durationPolicy.minDurationSec}-${durationPolicy.maxDurationSec} seconds
-Preferred duration window: ${durationPolicy.preferredMinDurationSec}-${durationPolicy.preferredMaxDurationSec} seconds
+${durationLines(lengthPolicy)}
 Platform targets: ${platformTargets.join(", ")}${toneNote}${windowNote}${userPriorities}
 
 TRANSCRIPT:

@@ -22,6 +22,7 @@ import {
   CLIP_EDITOR_REQUEST_VERSION,
   CLIP_SELECTION_SAFETY_CAP,
   ClipEditorRequestTooLarge,
+  deliverMergedClips,
   editedClipToDetectedClip,
   CLIP_EDITOR_MERGE_POLICY,
   clipPassesDeliveryScreen,
@@ -95,8 +96,8 @@ function seed(startSec: number, endSec: number, extra: Partial<RawDetectedClip> 
 /** One raw candidate per [first line, last line] pair of the 40-line transcript. */
 const lines = (...spans: [number, number][]): ClipEditorRawClip[] => spans.map(([a, b]) => ({ windowIndex: 0, clip: seed(a * 10, b * 10 + 9) }));
 
-function requestFor(plan: ParallelClipSelectionPlan, rawClips: ClipEditorRawClip[], clipLengthRanges: ContentPack["clipLengthRanges"] = ["auto"]) {
-  return buildClipEditorRequest({ plan, rawClips, projectTitle: "Editor fixture", sourceLanguageCode: "en", clipLengthRanges });
+function requestFor(plan: ParallelClipSelectionPlan, rawClips: ClipEditorRawClip[]) {
+  return buildClipEditorRequest({ plan, rawClips, projectTitle: "Editor fixture", sourceLanguageCode: "en" });
 }
 
 function pick(rank: number, candidateId: number, start: number, end: number, extra: Record<string, unknown> = {}) {
@@ -179,8 +180,8 @@ describe("request", () => {
 
   test("states the length policy for Auto and for chosen lengths", () => {
     expect(requestFor(planOf(), lines([0, 2])).userPrompt).toContain("Clip length: Hard bounds 25–180 seconds. Choose the length the content needs.");
-    const clipLengthRanges: ContentPack["clipLengthRanges"] = ["30_to_59s"];
-    expect(requestFor(planOf(transcript(40), { clipLengthRanges }), lines([0, 2]), clipLengthRanges).userPrompt).toContain("Clip length: Hard bounds 30–60 seconds.");
+    expect(requestFor(planOf(transcript(40), { clipLengthRanges: ["30_to_59s"] }), lines([0, 2])).userPrompt)
+      .toContain("Clip length: Hard bounds: at least 30 and under 60 seconds. Any other length is invalid. Choose the length the content needs.\n");
   });
 
   test("budgets output tokens from the candidates alone", () => {
@@ -206,15 +207,17 @@ describe("request", () => {
       1: "19bd2913941345501536d8f86eef87b3f4a42d76bcba8c61f097e0f38e68ab44",
       2: "19bd2913941345501536d8f86eef87b3f4a42d76bcba8c61f097e0f38e68ab44",
       // v4.1-E changed only the template's "Clips:" line, so no sentence or candidate id changed meaning and the version
-      // stays 3; a capsule frozen under the v4.1 template fails `clipEditorContractMatches` instead.
+      // stayed 3; a capsule frozen under the v4.1 template fails `clipSelectionContractMatches` instead.
       3: "f65be326a5324634da3bb287305409a5ed718775dbec55ab9582a195952698db",
+      // Version 4 changed only the length line of chosen clip lengths. Auto's bytes, pinned here, did not move.
+      4: "f65be326a5324634da3bb287305409a5ed718775dbec55ab9582a195952698db",
     };
     // One speaker turn, so the sentence splitter is part of what the golden pins.
     const turn = utterance(0, transcript(40).flatMap((u) => u.words.map((w): Word => [w.word, w.startSec, w.endSec])));
     const request = requestFor(planOf([turn]), lines([0, 2], [30, 32]));
     expect(
       createHash("sha256").update(request.userPrompt).digest("hex"),
-      "The editor user prompt changed. Bump CLIP_EDITOR_REQUEST_VERSION only if a sentence id or candidate id changed meaning; for a wording-only change, update this version's hash",
+      "The editor user prompt changed. Bump CLIP_EDITOR_REQUEST_VERSION if the request builder or the sentence splitter changed; for a template-only change, update this version's hash",
     ).toBe(golden[CLIP_EDITOR_REQUEST_VERSION]!);
   });
 });
@@ -472,6 +475,92 @@ describe("stored window", () => {
   });
 });
 
+describe("chosen clip lengths", () => {
+  type Ranges = ContentPack["clipLengthRanges"];
+  /** One sentence over these seconds, with a second one long after it, picked whole. */
+  function cut(clipLengthRanges: Ranges, startSec: number, endSec: number, overrides: Partial<ClipEditorStoredWindow> = {}) {
+    const plan = planOf([utterance(0, [["Whole", startSec, startSec + 1], ["story.", startSec + 2, endSec]]), utterance(1, [["Later", 700, 710], ["on.", 711, 720]])], { clipLengthRanges });
+    const request = requestFor(plan, [{ windowIndex: 0, clip: seed(startSec, endSec) }, { windowIndex: 0, clip: seed(700, 720) }]);
+    const result = validateClipEditorResponse(answer(request, [pick(1, 1, 0, 0)]), request, plan, windowFor(plan, overrides));
+    if (result.kind === "invalid") {
+      expect(result.reason).toBe("no_valid_picks");
+      return null;
+    }
+    const { startSec: from, endSec: to } = result.clips[0]!;
+    return { startMs: Math.round(from * 1000), endMs: Math.round(to * 1000), lengthMs: Math.round(to * 1000) - Math.round(from * 1000) };
+  }
+
+  test.each([
+    ["under_30s", 10_000, 29_999],
+    ["30_to_59s", 30_000, 59_999],
+    ["60_to_89s", 60_000, 89_999],
+    ["90s_to_3m", 90_000, 180_000],
+  ] as const)("%s takes %i to %i ms of speech, and its padding stays inside", (range, shortest, longest) => {
+    for (const lengthMs of [shortest, shortest + 1, longest - 1, longest]) {
+      const stored = cut([range], 100, (100_000 + lengthMs) / 1000)!;
+      expect(stored.lengthMs).toBeGreaterThanOrEqual(lengthMs);
+      expect(stored.lengthMs).toBeLessThanOrEqual(longest);
+      // The speech itself is never cut.
+      expect(stored.startMs).toBeLessThanOrEqual(100_000);
+      expect(stored.endMs).toBeGreaterThanOrEqual(100_000 + lengthMs);
+    }
+    for (const lengthMs of [shortest - 1, longest + 1]) expect(cut([range], 100, (100_000 + lengthMs) / 1000)).toBeNull();
+  });
+
+  test("a length is a difference of whole milliseconds, never a rounded difference of seconds", () => {
+    // 10.00049 to 39.99951 is 29.99902 s, but the stored edges are 10.000 and 40.000: 30 s.
+    expect(cut(["under_30s"], 10.00049, 39.99951)).toBeNull();
+    expect(cut(["30_to_59s"], 10.00049, 39.99951)!.lengthMs).toBe(30_400);
+    // 32.001 - 2.001 is a hair under 30 in floating point.
+    expect(32.001 - 2.001).toBeLessThan(30);
+    expect(cut(["under_30s"], 2.001, 32.001)).toBeNull();
+    expect(cut(["30_to_59s"], 2.001, 32.001)!.lengthMs).toBe(30_400);
+  });
+
+  test("a span is measured after it is clamped to the source edge, rounded inward", () => {
+    // 30.2 s of speech, of which 29.9 s exist.
+    expect(cut(["under_30s"], 100, 130.2, { sourceEdgeSec: 129.9 })).toMatchObject({ endMs: 129_900 });
+    expect(cut(["30_to_59s"], 100, 130.2, { sourceEdgeSec: 129.9 })).toBeNull();
+    expect(cut(["under_30s"], 100, 130.2, { sourceEdgeSec: 129.9996 })).toMatchObject({ endMs: 129_999 });
+    expect(cut(["under_30s"], 100, 130.2, { processingStartSec: 100.4 })).toMatchObject({ startMs: 100_400, lengthMs: 29_999 });
+    // The tolerance past the edge is the one Auto has.
+    expect(cut(["under_30s"], 100, 130.6, { sourceEdgeSec: 130 })).toBeNull();
+  });
+
+  test("a length in the gap between two chosen ranges is refused, and each range still takes its own", () => {
+    const ranges: Ranges = ["under_30s", "60_to_89s"];
+    expect(cut(ranges, 100, 120)).not.toBeNull();
+    expect(cut(ranges, 100, 145)).toBeNull();
+    expect(cut(ranges, 100, 170)).not.toBeNull();
+    // Padding stops at the end of the speech's own interval, so it cannot leave it for the gap.
+    expect(cut(ranges, 100, 129.9)!.lengthMs).toBe(29_999);
+  });
+
+  test("padding crosses the edge between two touching ranges, and stops at the edge when only one is chosen", () => {
+    // 29.9 s of speech, 0.15 s of pre-roll and 0.25 s of tail.
+    expect(cut(["under_30s", "30_to_59s"], 100, 129.9)).toEqual({ startMs: 99_850, endMs: 130_150, lengthMs: 30_300 });
+    expect(cut(["under_30s", "30_to_59s"], 100, 130)!.lengthMs).toBe(30_400);
+    // Over by 301 ms: all 250 ms of the tail go first, then 51 ms of the pre-roll.
+    expect(cut(["under_30s"], 100, 129.9)).toEqual({ startMs: 99_901, endMs: 129_900, lengthMs: 29_999 });
+    expect(cut(["under_30s"], 100, 129.7)).toEqual({ startMs: 99_850, endMs: 129_849, lengthMs: 29_999 });
+  });
+
+  test("rounding an edge never makes the cut's own first or last word look like a neighbour", () => {
+    // The start rounds up past its own word and the end rounds down: the full padding is still there.
+    expect(cut(["under_30s"], 100.0006, 120.0004)).toMatchObject({ startMs: 99_851, endMs: 120_250 });
+  });
+
+  test("any length the user chose scores 100 for duration; Auto keeps its curve", () => {
+    const score = (clipLengthRanges: Ranges) => {
+      const plan = planOf([utterance(0, [["Whole", 100, 101], ["story.", 102, 126]])], { clipLengthRanges });
+      const request = requestFor(plan, [{ windowIndex: 0, clip: seed(100, 126) }]);
+      return mapped(validated(plan, request, [pick(1, 1, 0, 0)]), request, plan)[0]!.durationOptimalityScore;
+    };
+    expect(score(["under_30s"])).toBe(100);
+    expect(score(["auto"])).toBeLessThan(100);
+  });
+});
+
 describe("audit", () => {
   test("clamps text by escaped bytes, not characters", () => {
     expect(clampAuditText("a".repeat(800))).toBe("a".repeat(800));
@@ -655,8 +744,8 @@ describe("merge", () => {
   test("a single row passes through the same merge", () => {
     const merge = mergeEditedClips([row(0, kept(1, 88, [0, 3]), kept(2, 92, [10, 13]))]);
     expect(shape(merge)).toEqual([[1, 0, 2, 92], [2, 0, 1, 88]]);
-    expect(mergeEditedClips([])).toEqual({ clips: [], rejected: [], screened: 0 });
-    expect(mergeEditedClips([row(0), row(1)])).toEqual({ clips: [], rejected: [], screened: 0 });
+    expect(mergeEditedClips([])).toEqual({ clips: [], rejected: [], screened: 0, belowFloor: false });
+    expect(mergeEditedClips([row(0), row(1)])).toEqual({ clips: [], rejected: [], screened: 0, belowFloor: false });
   });
 
   test("drops a cross-window repeat of a kept clip's payoff line or lines, and keeps the higher-scored one", () => {
@@ -676,42 +765,34 @@ describe("merge", () => {
     expect(above.rejected.map((r) => r.reason)).toEqual(["near_duplicate"]);
   });
 
-  test("the default policy is the owner's 3/60: the three best ship whatever they score, and after them a clip needs 60", () => {
-    expect(CLIP_EDITOR_MERGE_POLICY).toEqual({ floorAfter: 3, scoreFloor: 60 });
-    const merge = mergeEditedClips([
-      row(0, kept(1, 50, [0, 3]), kept(2, 40, [10, 13])),
-      row(1, kept(1, 30, [40, 43]), kept(2, 59, [50, 53]), kept(3, 60, [60, 63])),
-    ]);
-    // Sorted 60, 59, 50, 40, 30: the first three kept are exempt, then 40 and 30 fall under the floor.
-    expect(shape(merge)).toEqual([[1, 1, 3, 60], [2, 1, 2, 59], [3, 0, 1, 50]]);
-    expect(merge.rejected.map((r) => [r.overallScore, r.reason])).toEqual([[40, "below_score_floor"], [30, "below_score_floor"]]);
-  });
-
-  test("once three clips are kept, 60 is kept and 59 is rejected, at any length", () => {
+  test("60 is kept and 59 is dropped at any rank and length", () => {
+    expect(CLIP_EDITOR_MERGE_POLICY).toEqual({ floorAfter: 0, scoreFloor: 60 });
     // Lines a..a+2 store as 29 s, a..a+3 as 39 s.
-    const merge = mergeEditedClips([row(0, kept(1, 90, [0, 3]), kept(2, 90, [10, 13]), kept(3, 90, [20, 23]), kept(4, 60, [30, 32]), kept(5, 59, [40, 43]))]);
-    expect(merge.clips.map((item) => [item.clip.overallScore, item.clip.endSec - item.clip.startSec])).toEqual([[90, 39], [90, 39], [90, 39], [60, 29]]);
+    const merge = mergeEditedClips([row(0, kept(1, 90, [0, 3]), kept(2, 60, [30, 32]), kept(3, 59, [40, 43]))]);
+    expect(shape(merge)).toEqual([[1, 0, 1, 90], [2, 0, 2, 60]]);
     expect(merge.rejected.map((r) => [r.overallScore, r.reason])).toEqual([[59, "below_score_floor"]]);
   });
 
-  test("a lone clip at 59 ships under the default policy, and is rejected at 0/60", () => {
-    const rows = [row(0, kept(1, 59, [0, 3]))];
-    expect(mergeEditedClips(rows).clips.map((item) => item.clip.overallScore)).toEqual([59]);
-    expect(mergeEditedClips(rows, { floorAfter: 0, scoreFloor: 60 }).rejected.map((r) => [r.overallScore, r.reason])).toEqual([[59, "below_score_floor"]]);
+  test("when the floor drops everything, the best screened cut ships alone and is not counted as rejected", () => {
+    const merge = mergeEditedClips([
+      row(0, kept(1, 50, [0, 3]), kept(2, 59, [10, 13], { hookScore: 39 })),
+      row(1, kept(1, 55, [40, 43]), kept(2, 55, [50, 53])),
+    ]);
+    expect(merge).toMatchObject({ belowFloor: true, screened: 1 });
+    expect(shape(merge)).toEqual([[1, 1, 1, 55]]);
+    expect(merge.rejected.map((r) => [r.overallScore, r.reason])).toEqual([[55, "below_score_floor"], [50, "below_score_floor"]]);
+    // It has nothing to spare, whatever the limit.
+    expect(deliverMergedClips(merge.clips, { maxClips: 10, clipLengthRanges: ["auto"] })).toEqual({ delivered: merge.clips, spares: [] });
+    // Nothing passes the screen: no clip at all.
+    expect(mergeEditedClips([row(0, kept(1, 90, [0, 3], { hookScore: 39 }))])).toEqual({ clips: [], rejected: [], screened: 1, belowFloor: false });
   });
 
-  test("a replay policy can apply the floor to every clip", () => {
+  test("the floor applies to every clip under the default policy", () => {
     const rows = [row(0, kept(1, 72, [0, 3]), kept(2, 61, [10, 13])), row(1, kept(1, 59, [40, 43]), kept(2, 66, [50, 53]))];
-    const merge = mergeEditedClips(rows, { floorAfter: 0, scoreFloor: 60 });
+    const merge = mergeEditedClips(rows);
+    expect(merge.belowFloor).toBe(false);
     expect(merge.clips.map((item) => item.clip.overallScore)).toEqual([72, 66, 61]);
     expect(merge.rejected.map((r) => [r.overallScore, r.reason])).toEqual([[59, "below_score_floor"]]);
-    expect(mergeEditedClips(rows, CLIP_EDITOR_MERGE_POLICY)).toEqual(mergeEditedClips(rows));
-  });
-
-  test("a dropped repeat does not count toward the three that are exempt", () => {
-    const merge = mergeEditedClips([row(0, kept(1, 58, [0, 3]), kept(2, 55, [10, 13])), row(1, kept(1, 57, [0, 3], { payoffSentence: 3 }), kept(2, 50, [20, 23]))]);
-    expect(shape(merge)).toEqual([[1, 0, 1, 58], [2, 0, 2, 55], [3, 1, 2, 50]]);
-    expect(merge.rejected.map((r) => r.reason)).toEqual(["same_payoff_line"]);
   });
 
   test("a full list still reports a repeat and a below-floor cut by their own reasons", () => {
@@ -768,7 +849,7 @@ describe("merge", () => {
       const merge = mergeEditedClips([row(0, kept(1, 95, [0, 4], { completenessScore: 59 }), kept(2, 70, [2, 4]))]);
       expect(merge.clips.map((item) => [item.rank, item.clip.rank, item.clip.overallScore])).toEqual([[1, 2, 70]]);
       expect(merge.rejected).toEqual([]);
-      const weakHook = mergeEditedClips([row(0, kept(1, 95, [0, 9], { hookScore: 39 }), kept(2, 61, [1, 9]))], { floorAfter: 0, scoreFloor: 60 });
+      const weakHook = mergeEditedClips([row(0, kept(1, 95, [0, 9], { hookScore: 39 }), kept(2, 61, [1, 9]))]);
       expect(weakHook.clips.map((item) => item.clip.rank)).toEqual([2]);
     });
   });
@@ -779,5 +860,50 @@ describe("merge", () => {
     expect(merge.clips).toHaveLength(CLIP_SELECTION_SAFETY_CAP);
     expect(merge.clips.map((item) => item.rank)).toEqual(Array.from({ length: CLIP_SELECTION_SAFETY_CAP }, (_, i) => i + 1));
     expect(merge.rejected.map((r) => [r.windowIndex, r.rank, r.reason])).toEqual([101, 102, 103, 104, 105].map((rank) => [1, rank, "over_safety_cap"]));
+  });
+});
+
+describe("delivery", () => {
+  /** Merged clips in rank order, each `[stored length in ms]`, spread over the source. */
+  const merged = (...lengths: number[]) => lengths.map((lengthMs, index) => ({ rank: index + 1, windowIndex: 0, pass: 0, clip: {
+    rank: index + 1, editorRank: index + 1, candidateId: index + 1, startSentence: index, endSentence: index, payoffSentence: index, startSec: index * 200 + 0.001, endSec: (index * 200_000 + 1 + lengthMs) / 1000,
+    title: "Clip", why: "Why", hookScore: 80, completenessScore: 80, momentScore: 80, overallScore: 100 - index, hookMatchesOpening: true, scoreInversion: false } satisfies ClipEditorAuditClip }));
+  const ranks = (lengths: number[], maxClips: number | null, clipLengthRanges: ContentPack["clipLengthRanges"] = ["auto"]) => {
+    const { delivered, spares } = deliverMergedClips(merged(...lengths), { maxClips, clipLengthRanges });
+    return [delivered.map((item) => item.rank), spares.map((item) => item.rank)];
+  };
+  const all: ContentPack["clipLengthRanges"] = ["under_30s", "30_to_59s", "60_to_89s", "90s_to_3m"];
+
+  test("no limit delivers everything, and a limit delivers the best and spares the rest", () => {
+    expect(ranks([40_000, 20_000, 70_000], null)).toEqual([[1, 2, 3], []]);
+    expect(ranks([40_000, 20_000, 70_000], 2)).toEqual([[1, 2], [3]]);
+    expect(ranks([40_000, 20_000, 70_000], 10)).toEqual([[1, 2, 3], []]);
+    expect(ranks([], 3)).toEqual([[], []]);
+    // One chosen length has nothing to reserve.
+    expect(ranks([20_000, 21_000, 22_000], 2, ["under_30s"])).toEqual([[1, 2], [3]]);
+  });
+
+  test("with two or more lengths, the best clip of each has a place before the list fills by rank", () => {
+    const lengths = [40_000, 41_000, 42_000, 20_000, 21_000, 100_000];
+    expect(ranks(lengths, 3, ["under_30s", "30_to_59s"])).toEqual([[1, 2, 4], [3, 5, 6]]);
+    expect(ranks(lengths, 4, ["under_30s", "30_to_59s", "90s_to_3m"])).toEqual([[1, 2, 4, 6], [3, 5]]);
+    // Auto never reserves.
+    expect(ranks(lengths, 3)).toEqual([[1, 2, 3], [4, 5, 6]]);
+    // A length with no clip is skipped.
+    expect(ranks([40_000, 41_000, 42_000], 2, ["under_30s", "30_to_59s"])).toEqual([[1, 2], [3]]);
+  });
+
+  test("a limit below the number of lengths keeps the best-ranked of the reserved clips", () => {
+    const lengths = [40_000, 41_000, 100_000, 20_000, 70_000];
+    expect(ranks(lengths, 2, all)).toEqual([[1, 3], [2, 4, 5]]);
+    expect(ranks(lengths, 1, all)).toEqual([[1], [2, 3, 4, 5]]);
+    expect(ranks(lengths, 4, all)).toEqual([[1, 3, 4, 5], [2]]);
+  });
+
+  test("a clip belongs to the original range that holds its stored length, though touching ranges share one interval", () => {
+    // 30 000 ms is in 30-59s, 29 999 ms in <30s.
+    expect(ranks([30_000, 45_000, 29_999], 2, ["under_30s", "30_to_59s"])).toEqual([[1, 3], [2]]);
+    expect(ranks([30_000, 45_000, 30_000], 2, ["under_30s", "30_to_59s"])).toEqual([[1, 2], [3]]);
+    expect(ranks([180_000, 120_000, 89_999], 2, ["60_to_89s", "90s_to_3m"])).toEqual([[1, 3], [2]]);
   });
 });

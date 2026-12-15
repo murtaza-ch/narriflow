@@ -2,6 +2,8 @@
 
 Migration `20261215010000_clip_limit_and_length_ranges` replaces the clip count, the length preset and the five duration fields with `maxClips` (null is Auto) and `clipLengthRanges`. The old columns are dropped in the same migration, so the old Worker cannot read a Content Pack after it, and the new Worker cannot read one before it. Migrate and deploy inside one fence.
 
+Migration `20261215020000_workflow_run_selection_summary` goes out in the same fence. It adds the nullable `WorkflowRun.selectionSummary` column, which the new Worker writes when a run finishes, and converts nothing: earlier runs have no summary.
+
 ## What the migration converts
 
 | Stored copy | Handling |
@@ -11,7 +13,7 @@ Migration `20261215010000_clip_limit_and_length_ranges` replaces the clip count,
 | `UploadSession.generationSettings.contentPack` | Converted |
 | `OperationReceipt.result.contentPack` for `create_recipe` and `duplicate_recipe` | Converted |
 | `AutopilotRule.executionInput`, `ZoomWebhookJob.executionTarget` | Not converted: immutable and hashed. Drained below |
-| Selection capsules and results in R2 | Not converted. Capsule version 3 refuses version 2. Drained below |
+| Selection capsules and results in R2 | Not converted. Capsule version 4 refuses every older one. Drained below |
 | `OperationReceipt.fingerprint`, `UploadSession.immutableInputFingerprint` | Not converted. See "Old request keys" |
 | Signed MCP upload intents | Not stored. They expire within 10 minutes |
 | Browser caches in `sessionStorage` | New version key. An old entry is dropped, and the server's converted draft is used |
@@ -59,12 +61,12 @@ To clear a row, reopen the old Worker and let the work finish:
 1. Stop new work, local APIs and scripts that use the shared database. Let running work finish. Wait 10 minutes after the last MCP upload tool call.
 2. Fence the deployed revision and check `GET ${API_ORIGIN}/api/health`, as in steps 2 to 4 of the [transcript selection hash rollout](transcript-selection-hash-rollout.md).
 3. Run the query. Any row stops the rollout: redeploy the old revision `open`, clear it, and start again.
-4. Apply the migration: `bun run --cwd packages/db prisma:migrate:deploy`.
+4. Apply both migrations: `bun run --cwd packages/db prisma:migrate:deploy`.
 5. Deploy the new revision fenced. Deploy web from the same revision, then open the API. The API refuses the old fields from an open tab or an old MCP upload card, and saves nothing: reload the tab, or ask the assistant for a new upload card.
 6. Update the published Zapier and Make apps and any running copy of the n8n template. They send the old fields until then, and the API refuses them.
 7. Smoke test: open a Recipe that had a length preset and check its lengths, then run one import to finished clips.
 
-A database restored from a snapshot taken before this migration needs the same query and migration before the new Worker opens on it.
+A database restored from a snapshot taken before these migrations needs the same query and migrations before the new Worker opens on it.
 
 ## Old request keys
 

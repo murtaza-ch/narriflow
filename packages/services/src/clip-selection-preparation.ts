@@ -5,11 +5,9 @@ import type { ExecutionDispatchReference } from "@narriflow/validators/execution
 import { appendExecutionDispatch } from "./execution-dispatch";
 import { prepareDetectedClipSeed } from "./clip-detection-persistence";
 import { resolveDefaultSceneBlocks } from "./clip-default-scenes";
-import { clipEditorContract, clipSelectionBytesHash, clipSelectionEditorInputHash, clipSelectionWindowInputHash, encodeClipSelectionInput, encodeClipSelectionResult } from "./clip-selection-input";
+import { clipSelectionContract, clipSelectionEditorInputHash, clipSelectionWindowInputHash, encodeClipSelectionInput, encodeClipSelectionResult } from "./clip-selection-input";
 import { CLIP_EDITOR_REQUEST_VERSION } from "./clip-editor-pass";
-import { CLIP_SELECTION_PASSES } from "@narriflow/validators";
 import { buildClipSelectionPlan, clipSelectionWindowPrompt } from "./clip-selection-plan";
-import { CLIP_DETECTION_JSON_SCHEMA, SYSTEM_PROMPT } from "./clip-selection-policy";
 import { CLIP_SELECTION_ROLE_BUDGET, clipSelectionLineageCurrent, clipSelectionMembership, clipSelectionPhase, editorProposerIndex, isEditorSlot, lockClipSelectionParent, lockClipSelectionWindow, registerClipSelectionWindow,
   type ClipSelectionMembership, type ClipSelectionObjectReference, type ClipSelectionRole } from "./clip-selection-window";
 import { WorkflowFailure } from "./workflow-attempt-contract";
@@ -24,7 +22,7 @@ export interface ClipSelectionStorage {
   /** If-Match and a bounded body read are required. The codec rechecks SHA and length. */
   read(reference: ClipSelectionObjectReference): Promise<Uint8Array>;
 }
-/** `windowCount` is the run's proposer-row count, `CLIP_SELECTION_PASSES × plan windows` (1 for caption-only). */
+/** `windowCount` is the run's proposer-row count, the plan's passes × windows (1 for caption-only). */
 export type ClipSelectionPreparation = { kind: "prepared"; windowCount: number; windows: ExecutionDispatchReference[]; dispatchIds: string[] }
   | { kind: "completed" | "failed" | "cancelled" | "superseded"; dispatchIds: string[] };
 export type ClipSelectionFinalizationRead =
@@ -154,11 +152,10 @@ export function requireStagedCapsuleCurrent(stagedSha256: string, currentSha256:
 /** The proposer rows a run stages, in slot order. Each plan window's prompt is built once and every pass sends it
  * unchanged, so each call is an independent sample. Pass `p` over plan window `i` takes slot `p × W + i`: pass-major,
  * so a crowded queue loses late passes, not whole windows. A caption-only plan stages one placeholder row. */
-export function plannedProposerRows(planning: ClipSelectionInput["planning"]): Array<{ windowIndex: number; startSec: number; endSec: number; userPrompt: string | null }> {
-  const plan = buildClipSelectionPlan(planning);
+export function plannedProposerRows(planning: ClipSelectionInput["planning"], plan: ReturnType<typeof buildClipSelectionPlan>): Array<{ windowIndex: number; startSec: number; endSec: number; userPrompt: string | null }> {
   if (plan.kind !== "selection") return [{ windowIndex: 0, startSec: plan.clips[0]!.startSec, endSec: plan.clips[0]!.endSec, userPrompt: null }];
   const prompted = plan.windows.map(window => ({ windowIndex: window.windowIndex, startSec: window.startSec, endSec: window.endSec, userPrompt: clipSelectionWindowPrompt(planning, plan, window) }));
-  return Array.from({ length: CLIP_SELECTION_PASSES }, (_, pass) => prompted.map(window => ({ ...window, windowIndex: pass * prompted.length + window.windowIndex }))).flat();
+  return Array.from({ length: plan.passes }, (_, pass) => prompted.map(window => ({ ...window, windowIndex: pass * prompted.length + window.windowIndex }))).flat();
 }
 
 /** The guidance line, then the client released, then filler and emoji tagging, which may spend up to
@@ -185,7 +182,6 @@ export function createClipSelectionPreparation(config: { database: () => PrismaC
   /** Disposes the invocation's client before tagging; every later transaction reads `database()` afresh. */
   releaseDatabase?: () => Promise<void> }) {
   const transaction = <T>(body: (tx: Tx) => Promise<T>) => config.database().$transaction(body, { maxWait: 10_000, timeout: 30_000 });
-  const responseSchemaHash = clipSelectionBytesHash(new TextEncoder().encode(JSON.stringify(CLIP_DETECTION_JSON_SCHEMA)));
   async function capsule(tx: Tx, state: NonNullable<Awaited<ReturnType<typeof lockClipSelectionParent>>>, parentReference: ExecutionDispatchReference, audienceDataLine: string | null,
     aiFillers: FillerTaggingOutcome | null, emojiPicks: CaptionEmojiPick[] | null): Promise<ClipSelectionInput> {
     if (!state.run.contentPack || state.run.contentPack.draft) throw new WorkflowFailure("workflow_content_pack_invalid", "permanent", "Selection requires its committed Content Pack");
@@ -194,14 +190,15 @@ export function createClipSelectionPreparation(config: { database: () => PrismaC
     const probe = sourceProbeSchema.safeParse(state.project.sourceProbe);
     // Caption-only output is the whole source and gets no default scenes.
     const defaultScenes = pack.mode === "caption_only" ? null : await resolveDefaultSceneBlocks(tx, state.project);
-    return { version: 3, parent: { id: state.run.id, projectId: state.project.id, generation: state.run.generation, deploymentEpoch: state.run.deploymentEpoch, inputHash: parentReference.inputHash },
+    const contract = await clipSelectionContract(pack.clipLengthRanges);
+    return { version: 4, parent: { id: state.run.id, projectId: state.project.id, generation: state.run.generation, deploymentEpoch: state.run.deploymentEpoch, inputHash: parentReference.inputHash },
       transcript: { id: transcript.id, generation: transcript.selectionGeneration, attemptId: transcript.workflowAttemptId, contentHash: transcript.selectionContentHash,
         sourceRevision: transcript.sourceRevision, sourceAudioId: transcript.sourceAudioId, sourceAudioBindingHash: transcript.sourceAudio?.bindingHash ?? null },
       planning: { projectTitle: state.project.title, contentPack: pack, sourceDurationSec: (state.project.sourceDurationSeconds ?? transcript.durationSeconds) || null,
         sourceProbeDurationSec: probe.success ? probe.data.durationSec : null, utterances: transcriptUtteranceSchema.array().parse(transcript.utterancesJson ?? []), fullText: transcript.text ?? "",
         speakerCount: transcript.speakerCount, sourceLanguageCode: transcript.languageCode, audienceDataLine },
-      editor: prepareDetectedClipSeed(state.project, pack, { quietRanges: transcript.sourceAudio?.quietRanges ?? null, languageCode: transcript.languageCode, aiFillers, emojiPicks, defaultScenes }), provider: config.provider, systemPrompt: SYSTEM_PROMPT, responseSchemaHash: await responseSchemaHash,
-      editorPass: { provider: { model: config.editorProvider.model, reasoningEffort: config.editorProvider.reasoningEffort }, ...await clipEditorContract() } };
+      editor: prepareDetectedClipSeed(state.project, pack, { quietRanges: transcript.sourceAudio?.quietRanges ?? null, languageCode: transcript.languageCode, aiFillers, emojiPicks, defaultScenes }), provider: config.provider, ...contract,
+      editorPass: { provider: { model: config.editorProvider.model, reasoningEffort: config.editorProvider.reasoningEffort }, ...contract.editorPass } };
   }
   async function register(tx: Tx, rows: ClipSelectionWindow[]): Promise<ClipSelectionPreparation> {
     const membership = clipSelectionMembership(rows);
@@ -221,6 +218,8 @@ export function createClipSelectionPreparation(config: { database: () => PrismaC
         return { kind: "new" as const, state, capsule: await capsule(tx, state, reference, null, null, null) };
       });
       if (initial.kind !== "new") return initial;
+      // Before tagging, so a run no plan exists for fails with nothing spent and no window rows. Tags and guidance do not change the plan.
+      const plan = buildClipSelectionPlan(initial.capsule.planning);
       // A failed optional guidance read keeps the current product's degradation.
       // Tagging is frozen here once. Spend policy (accepted): until the windows
       // commit, a failed command attempt or a concurrent preparation may tag
@@ -235,7 +234,7 @@ export function createClipSelectionPreparation(config: { database: () => PrismaC
       // The final check below reuses this choice of tags.
       const { aiFillers, emojiPicks, encoded } = await fitSelectionTags(withTags, tagged, taggedEmojis), input = withTags(aiFillers, emojiPicks);
       const inputKey = `projects/${input.parent.projectId}/selection/${input.parent.id}/${crypto.randomUUID()}/${encoded.sha256}.json`;
-      const planned = plannedProposerRows(input.planning);
+      const planned = plannedProposerRows(input.planning, plan);
       const staged = await Promise.all(planned.map(async window => {
         const id = crypto.randomUUID(), inputHash = await clipSelectionWindowInputHash({ selectionHash: encoded.sha256, windowIndex: window.windowIndex, startSec: window.startSec, endSec: window.endSec });
         const empty = window.userPrompt === null ? await encodeClipSelectionResult({ parentId: input.parent.id, parentGeneration: input.parent.generation, selectionHash: encoded.sha256, windowIndex: window.windowIndex }, '{"clips":[]}', { tokensUsed: 0, providerRequestId: null }) : null;

@@ -1,9 +1,8 @@
 import type { ClipSelectionWindow } from "@prisma/client";
 import { describe, expect, spyOn, test } from "bun:test";
-import { CLIP_SELECTION_PASSES, DEFAULT_CAPTION_PRESET, contentPackSchema, studioEditsSchema, type ClipSelectionEditorResult, type ClipSelectionInput } from "@narriflow/validators";
+import { DEFAULT_CAPTION_PRESET, contentPackSchema, studioEditsSchema, type ClipSelectionEditorResult, type ClipSelectionInput, type ContentPack } from "@narriflow/validators";
 import * as selectionInput from "./clip-selection-input";
 import { buildClipSelectionPlan } from "./clip-selection-plan";
-import { CLIP_DETECTION_JSON_SCHEMA, SYSTEM_PROMPT } from "./clip-selection-policy";
 import { clipSelectionMembership, clipSelectionPhase, type ClipSelectionObjectReference } from "./clip-selection-window";
 import * as clipSelectionWindow from "./clip-selection-window";
 import * as executionObjectCleanup from "./execution-object-cleanup";
@@ -20,19 +19,20 @@ const T0 = new Date("2026-10-31T00:00:00Z");
 const at = (ms: number) => new Date(T0.getTime() + ms);
 const RESTORE_REFUSED = "restore_selection_input_unavailable";
 
-/** A 90-minute source: three plan windows, so 15 proposer rows; 180 minutes gives six windows and 30 rows. */
-async function capsule(editorPass: Partial<ClipSelectionInput["editorPass"]> = {}, minutes = 90): Promise<ClipSelectionInput> {
+/** A 90-minute Auto source with no limit: three plan windows, so 15 proposer rows; 180 minutes gives six windows and 30 rows. */
+async function capsule(editorPass: Partial<ClipSelectionInput["editorPass"]> = {}, minutes = 90, pack: Partial<ContentPack> = {}): Promise<ClipSelectionInput> {
   const durationSec = minutes * 60;
+  const contentPack = contentPackSchema.parse({ outputTypes: ["short_clip"], platformPlaybookVersion: "platform-playbook-v1", ...pack });
+  const contract = await selectionInput.clipSelectionContract(contentPack.clipLengthRanges);
   const utterances = Array.from({ length: minutes }, (_, index) => ({ index, speaker: 0, speakerLabel: "Speaker 1", startSec: index * 60, endSec: index * 60 + 20, text: "A complete story.",
     confidence: null, words: [{ word: "story.", startSec: index * 60, endSec: index * 60 + 20, confidence: null }] }));
-  return { version: 3, parent: oldParent, transcript,
-    planning: { projectTitle: "Frozen title", contentPack: contentPackSchema.parse({ outputTypes: ["short_clip"], platformPlaybookVersion: "platform-playbook-v1" }),
+  return { version: 4, parent: oldParent, transcript,
+    planning: { projectTitle: "Frozen title", contentPack,
       sourceDurationSec: durationSec, sourceProbeDurationSec: durationSec, utterances, fullText: "transcript", speakerCount: 1, sourceLanguageCode: "en", audienceDataLine: "Frozen guidance" },
     editor: { captionPreset: DEFAULT_CAPTION_PRESET, studioEdits: studioEditsSchema.parse({}), sourceDurationSec: durationSec, wholeSource: false,
       cleanup: { removeSilences: false, removeFillerWords: false, quietRanges: null, languageCode: "en", aiFillers: null }, emojiPicks: null, title: null, defaultScenes: { intro: null, outro: null } },
-    provider: { model: "gpt-6-luna", reasoningEffort: "medium", maxOutputTokens: 32000 }, systemPrompt: SYSTEM_PROMPT,
-    responseSchemaHash: await clipSelectionBytesHash(new TextEncoder().encode(JSON.stringify(CLIP_DETECTION_JSON_SCHEMA))),
-    editorPass: { provider: { model: "gpt-6.1-terra", reasoningEffort: "low" }, ...await selectionInput.clipEditorContract(), ...editorPass } };
+    provider: { model: "gpt-6-luna", reasoningEffort: "medium", maxOutputTokens: 32000 }, ...contract,
+    editorPass: { provider: { model: "gpt-6.1-terra", reasoningEffort: "low" }, ...contract.editorPass, ...editorPass } };
 }
 
 const audit: ClipSelectionEditorResult["audit"] = { version: 2, promptVersion: "v3.3", editor: { model: "gpt-6.1-terra", reasoningEffort: "low" }, proposer: { model: "gpt-6-luna", tokensUsed: 303 },
@@ -49,15 +49,15 @@ type EditorOption = Partial<ClipSelectionWindow> & { over?: number };
  * One prior generation as `snapshot` hands it over: completed proposers, optionally editors, and their objects.
  * `editor` is one editor over proposer 0; `editors` lists editors over the proposers each `over` names.
  */
-async function world(options: { editor?: EditorOption; editors?: EditorOption[]; minutes?: number; editorPass?: Partial<ClipSelectionInput["editorPass"]>;
+async function world(options: { editor?: EditorOption; editors?: EditorOption[]; minutes?: number; pack?: Partial<ContentPack>; editorPass?: Partial<ClipSelectionInput["editorPass"]>; change?: Partial<ClipSelectionInput>;
   editorResult?: (result: ClipSelectionEditorResult) => ClipSelectionEditorResult } = {}) {
-  const frozen = await capsule(options.editorPass, options.minutes), encoded = await selectionInput.encodeClipSelectionInput(frozen);
+  const frozen = { ...await capsule(options.editorPass, options.minutes, options.pack), ...options.change }, encoded = await selectionInput.encodeClipSelectionInput(frozen);
   const objects = new Map<string, Uint8Array>([["input", encoded.bytes]]);
   const plan = buildClipSelectionPlan(frozen.planning);
   if (plan.kind !== "selection") throw new Error("Expected a selection plan");
   const base = { projectId: oldParent.projectId, workflowRunId: oldParent.id, workflowGeneration: 1, deploymentEpoch: 1, generation: 1, transcriptId: transcript.id, transcriptGeneration: 1,
     transcriptAttemptId: null, transcriptContentHash: transcript.contentHash, sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null, selectionHash: encoded.sha256,
-    windowCount: CLIP_SELECTION_PASSES * plan.windows.length, inputStorageKey: "input", inputEtag: '"i"', inputChecksumSha256: encoded.sha256, inputByteLength: BigInt(encoded.byteLength), attemptToken: null,
+    windowCount: plan.passes * plan.windows.length, inputStorageKey: "input", inputEtag: '"i"', inputChecksumSha256: encoded.sha256, inputByteLength: BigInt(encoded.byteLength), attemptToken: null,
     executorOwner: null, leaseExpiresAt: null, retryAt: null, errorCode: null, updatedAt: T0 };
   const stored = (storageKey: string, object: { bytes: Uint8Array; sha256: string; byteLength: number }) => {
     objects.set(storageKey, object.bytes);
@@ -227,6 +227,26 @@ describe("five passes over six plan windows", () => {
   });
 });
 
+describe("runs of fewer passes, and of chosen lengths", () => {
+  test("restores two and three passes over the rows their own plan names", async () => {
+    for (const [minutes, pack, passes] of [[90, { maxClips: 3 }, 2], [90, { maxClips: 10 }, 3], [9, {}, 3], [90, { maxClips: 1, clipLengthRanges: ["under_30s", "60_to_89s"] }, 2]] as const) {
+      const value = await world({ minutes, pack: pack as Partial<ContentPack>, editors: [{ over: 0, status: "completed" }] });
+      const count = passes * value.plan.windows.length;
+      expect(value.state.old).toHaveLength(count + 1);
+      const { rows } = await adopt(value);
+      expect(rows.map(row => [row.windowIndex, row.windowCount])).toEqual(Array.from({ length: count + 1 }, (_, slot) => [slot, count]));
+      expect(clipSelectionPhase(clipSelectionMembership(rows as ClipSelectionWindow[]))).toBe("edited");
+    }
+  });
+
+  test("refuses a chosen-length capsule frozen under Auto's prompts", async () => {
+    const auto = await selectionInput.clipSelectionContract(["auto"]);
+    const value = await world({ pack: { clipLengthRanges: ["under_30s"] }, change: { systemPrompt: auto.systemPrompt } });
+    await expect(run(value)).rejects.toThrow(RESTORE_REFUSED);
+    await expect(run(await world({ pack: { clipLengthRanges: ["under_30s"] }, editorPass: auto.editorPass }))).rejects.toThrow(RESTORE_REFUSED);
+  });
+});
+
 describe("refusals, before anything is written", () => {
   test("an editor whose input hash does not match the old capsule and proposer results", async () => {
     for (const status of ["queued", "completed"] as const) await expect(run(await world({ editor: { status, inputHash: "9".repeat(64) } }))).rejects.toThrow(RESTORE_REFUSED);
@@ -238,7 +258,8 @@ describe("refusals, before anything is written", () => {
     for (const receipt of [{ tokensUsed: 999 }, { providerRequestId: "another" }]) await expect(run(await world({ editor: { status: "completed", ...receipt } }))).rejects.toThrow(RESTORE_REFUSED);
   });
 
-  test("a capsule frozen under another editor prompt, template, schema or request version", async () => {
+  test("a capsule frozen under another prompt, template, schema or request version", async () => {
+    for (const change of [{ systemPrompt: "changed" }, { responseSchemaHash: "d".repeat(64) }]) await expect(run(await world({ change }))).rejects.toThrow(RESTORE_REFUSED);
     for (const editorPass of [{ systemPrompt: "changed" }, { userTemplate: "changed" }, { responseSchemaHash: "d".repeat(64) }, { requestVersion: 2 }])
       await expect(run(await world({ editorPass }))).rejects.toThrow(RESTORE_REFUSED);
   });

@@ -1,8 +1,7 @@
-import { splitUtterancesIntoSentences, wholeSourceWindow, wholeSourceWindowFault, USER_ERROR_MESSAGES, type ContentPack, type TranscriptUtterance } from "@narriflow/validators";
+import { CLIP_SELECTION_MAX_PASSES, CLIP_SELECTION_MAX_WINDOWS, clipLengthPolicy, clipLengthsExceedSource, splitUtterancesIntoSentences, wholeSourceWindow, wholeSourceWindowFault, USER_ERROR_MESSAGES,
+  type ClipLengthPolicy, type ContentPack, type TranscriptUtterance } from "@narriflow/validators";
 import { WorkflowFailure } from "./workflow-attempt-contract";
-import { buildCaptionOnlyTranscriptSlice, buildUserPrompt, resolveDurationPolicy,
-  formatTranscriptForLlm, CLIP_SELECTION_WINDOW_SECONDS, CLIP_SELECTION_OVERLAP_SECONDS,
-  type ClipDurationPolicy, type FinalDetectedClip } from "./clip-selection-policy";
+import { buildCaptionOnlyTranscriptSlice, buildUserPrompt, formatTranscriptForLlm, CLIP_SELECTION_WINDOW_SECONDS, CLIP_SELECTION_OVERLAP_SECONDS, type FinalDetectedClip } from "./clip-selection-policy";
 
 /** Private-object builder input. This content never enters Workflow parameters or step results. */
 export interface ClipSelectionPlanInput {
@@ -27,8 +26,17 @@ export interface ParallelClipSelectionPlan {
   sourceUtterances: TranscriptUtterance[];
   sourceDurationSec: number | null;
   totalDurationSec: number;
-  durationPolicy: ClipDurationPolicy;
+  lengthPolicy: ClipLengthPolicy;
   windows: PlannedClipSelectionWindow[];
+  /** Independent samples of every window. The run has `passes × windows.length` proposer rows. */
+  passes: number;
+}
+
+/** How many times a run reads the whole range. Few clips or a short range need fewer samples; the first rule that matches wins. */
+export function selectionPassCount({ maxClips }: Pick<ContentPack, "maxClips">, totalDurationSec: number): number {
+  if (maxClips !== null && maxClips <= 3) return 2;
+  if (maxClips !== null && maxClips <= 10) return 3;
+  return totalDurationSec <= 600 ? 3 : CLIP_SELECTION_MAX_PASSES;
 }
 
 export function buildClipSelectionPlan(input: ClipSelectionPlanInput): ParallelClipSelectionPlan | { kind: "caption_only"; clips: FinalDetectedClip[] } {
@@ -45,13 +53,16 @@ export function buildClipSelectionPlan(input: ClipSelectionPlanInput): ParallelC
       storyCompletenessScore: 100, pacingScore: 1, durationOptimalityScore: 1, viralityScore: 1, tiktokScore: 1, youtubeScore: 1, instagramScore: 1,
       transcriptSlice: buildCaptionOnlyTranscriptSlice(all, window.startSec, window.endSec) }] };
   }
+  // Before the speech check, so a short silent video reports its length.
+  const knownDurationSec = sourceDurationSec ?? input.sourceProbeDurationSec;
+  if (knownDurationSec !== null && clipLengthsExceedSource(pack, { durationSec: knownDurationSec, probeDurationSec: input.sourceProbeDurationSec }))
+    throw new WorkflowFailure("clip_length_exceeds_source", "permanent", USER_ERROR_MESSAGES.clip_length_exceeds_source!);
   if (!all.length && !input.fullText.length) throw new WorkflowFailure("source_has_no_speech", "permanent", USER_ERROR_MESSAGES.source_has_no_speech!);
   const utterances = pack.processingStartSec !== null || pack.processingEndSec !== null ? all.filter(utterance =>
     (pack.processingStartSec === null || utterance.endSec > pack.processingStartSec) && (pack.processingEndSec === null || utterance.startSec < pack.processingEndSec)) : all;
   if (!utterances.length || !Number.isFinite(end - start) || end <= start) throw new WorkflowFailure("transcript_processing_window_empty", "permanent", "Processing window contains no transcript content");
   const totalDurationSec = end - start, count = Math.ceil(totalDurationSec / CLIP_SELECTION_WINDOW_SECONDS);
-  if (count > 6) throw new WorkflowFailure("clip_selection_window_limit", "permanent", "The processing window exceeds the supported source duration");
-  const durationPolicy = resolveDurationPolicy(pack);
+  if (count > CLIP_SELECTION_MAX_WINDOWS) throw new WorkflowFailure("clip_selection_window_limit", "permanent", "The processing window exceeds the supported source duration");
   // Equal slices of the range, each at most 30 minutes, so no window is a short tail. Every window but the
   // last reads 120 s past its slice, so a moment across the edge stays whole in one of them.
   const edge = (index: number) => index === count ? end : start + totalDurationSec * index / count;
@@ -59,7 +70,7 @@ export function buildClipSelectionPlan(input: ClipSelectionPlanInput): ParallelC
     const startSec = edge(windowIndex), endSec = Math.min(end, edge(windowIndex + 1) + CLIP_SELECTION_OVERLAP_SECONDS);
     return { windowIndex, startSec, endSec, utterances: utterances.filter(utterance => (windowIndex === 0 ? utterance.endSec > startSec : utterance.startSec >= startSec) && utterance.startSec < endSec) };
   });
-  return { kind: "selection", utterances, sourceUtterances: all, sourceDurationSec, totalDurationSec, durationPolicy, windows };
+  return { kind: "selection", utterances, sourceUtterances: all, sourceDurationSec, totalDurationSec, lengthPolicy: clipLengthPolicy(pack.clipLengthRanges), windows, passes: selectionPassCount(pack, totalDurationSec) };
 }
 
 /** One window's proposer prompt. Null means a deterministic empty result, requiring no provider permit.
@@ -67,7 +78,7 @@ export function buildClipSelectionPlan(input: ClipSelectionPlanInput): ParallelC
 export function clipSelectionWindowPrompt(input: ClipSelectionPlanInput, plan: ParallelClipSelectionPlan, window: PlannedClipSelectionWindow): string | null {
   if (!window.utterances.length) return null;
   const pack = input.contentPack;
-  return buildUserPrompt(input.projectTitle, formatTranscriptForLlm(window.utterances), plan.durationPolicy, pack.platformTargets, pack.toneConstraints,
+  return buildUserPrompt(input.projectTitle, formatTranscriptForLlm(window.utterances), plan.lengthPolicy, pack.platformTargets, pack.toneConstraints,
     input.speakerCount ?? 1, Math.round(plan.totalDurationSec / 60), {
       autoHook: pack.autoHook, specificMoments: pack.specificMoments, processingStartSec: pack.processingStartSec, processingEndSec: pack.processingEndSec,
       sourceLanguageCode: input.sourceLanguageCode, audienceDataLine: input.audienceDataLine,

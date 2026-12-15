@@ -140,13 +140,13 @@ describe("generation commit", () => {
     const reference = { kind: "operation_driver", subject: { kind: "workflow_run", id: RUN }, dispatchId: "dispatch-1" } as never;
     const named = fakeTx();
     // An unreadable reference supersedes at lockClipSelectionParent's first line, so the log is the outer position alone.
-    const outcome = await named.lifecycle.finalizeClipSelection(reference, { proof: {}, outcome: { kind: "edited", contentPack: {}, clips: rows(1) } } as never);
+    const outcome = await named.lifecycle.finalizeClipSelection(reference, { proof: {}, outcome: { kind: "edited", contentPack: {}, clips: rows(1), spares: [], belowFloor: false, uncheckedWindows: 0 } } as never);
     expect(outcome).toMatchObject({ kind: "superseded" });
     expect(named.log).toEqual(["read run workspace", "library lock shared"]);
     const seed = prepareDetectedClipSeed({ brandSnapshot: null, brandProfileSnapshot: null, sourceDurationSeconds: 60 }, buildGenerationContentPack({}), { quietRanges: null, languageCode: "en" });
     const plain = buildDetectedClipRows({ projectId: PROJECT, workflowRunId: RUN, clips: [detected], seed, utterances: slice, llmMeta: { provider: "openai", model: "m", totalTokensUsed: 1 } });
     const unnamed = fakeTx();
-    await unnamed.lifecycle.finalizeClipSelection(reference, { proof: {}, outcome: { kind: "edited", contentPack: {}, clips: plain } } as never);
+    await unnamed.lifecycle.finalizeClipSelection(reference, { proof: {}, outcome: { kind: "edited", contentPack: {}, clips: plain, spares: [], belowFloor: false, uncheckedWindows: 0 } } as never);
     expect(unnamed.log).toEqual([]);
     const waiting = fakeTx();
     await waiting.lifecycle.finalizeClipSelection(reference, null);
@@ -172,7 +172,8 @@ const proof = {
 };
 const counts = { editors: 1, passes: 5, failedProposers: 1, oversizedPools: 0, uncoveredWindows: [2], screened: 1, candidates: 4, delivered: 2, rejected: 1, noValidCuts: 0, merged: 2,
   mergeRejected: { same_payoff_line: 0, near_duplicate: 1, below_score_floor: 2, over_safety_cap: 0 }, editorInputTokens: 10, editorOutputTokens: 5 };
-function finalizeFixture(options: { history?: boolean; failFirstAttempts?: number; windows?: unknown[]; proof?: unknown } = {}) {
+const CLIP_IDS = ["00000000-0000-4000-8000-0000000000c1", "00000000-0000-4000-8000-0000000000c2"];
+function finalizeFixture(options: { history?: boolean; failFirstAttempts?: number; windows?: unknown[]; proof?: unknown; outcome?: Record<string, unknown>; clipIds?: string[] } = {}) {
   const base = fakeTx({ live: {} });
   const tx = Object.assign(base.tx, {
     clipExport: { findFirst: async () => (options.history ? { id: "export-1" } : null) },
@@ -183,7 +184,8 @@ function finalizeFixture(options: { history?: boolean; failFirstAttempts?: numbe
       update: async () => ({}),
     },
   });
-  tx.clip.findMany = async () => [];
+  // The retired clips are read with their renders, and there are none; the run's own rows are read by id alone.
+  tx.clip.findMany = (async ({ select }: { select: object }) => "renders" in select ? [] : (options.clipIds ?? CLIP_IDS).map((id) => ({ id }))) as never;
   restores.push(spyOn(clipSelectionWindow, "lockClipSelectionParent").mockImplementation((async () => ({
     run: { id: RUN, generation: 1, deploymentEpoch: 1, status: "waiting" }, project: { id: PROJECT, workspaceId: WORKSPACE }, now: new Date(),
     transcript: { id: "t-1", selectionGeneration: 1, workflowAttemptId: "a-1", sourceRevision: 1, sourceAudioId: null, sourceAudio: null },
@@ -205,7 +207,8 @@ function finalizeFixture(options: { history?: boolean; failFirstAttempts?: numbe
     }
   }) as never));
   const prepared = rows(2);
-  const input = { proof: options.proof ?? proof, outcome: { kind: "edited", contentPack: { mode: "clips", defaultAspectRatio: "9:16" }, clips: prepared, counts } };
+  const input = { proof: options.proof ?? proof, outcome: { kind: "edited", contentPack: { mode: "clips", defaultAspectRatio: "9:16" }, clips: prepared, counts,
+    spares: rows(3), belowFloor: false, uncheckedWindows: 1, ...options.outcome } };
   return { ...base, finalize: () => base.lifecycle.finalizeClipSelection(finalizeReference, input as never), attempts: () => attempts };
 }
 const lines = (message: string) => warnings.map((line) => JSON.parse(line)).filter((line) => line.message === message);
@@ -229,7 +232,7 @@ describe("generation log is written after commit", () => {
     expect(fixture.attempts()).toBe(2);
     expect(dropLines()).toEqual([{ level: "info", message: "generation_library_media_dropped", count: 2, projectId: PROJECT }]);
     const { mergeRejected: _, ...flat } = counts;
-    expect(editedLines()).toEqual([{ level: "info", message: "clip_selection_edited", workflowRunId: RUN, ...flat, failedEditors: 0,
+    expect(editedLines()).toEqual([{ level: "info", message: "clip_selection_edited", workflowRunId: RUN, ...flat, clipsDelivered: 2, spareMoments: 3, belowFloor: false, uncheckedWindows: 1, failedEditors: 0,
       mergeSamePayoffLine: 0, mergeNearDuplicate: 1, mergeBelowScoreFloor: 2, mergeOverSafetyCap: 0 }]);
   });
 
@@ -264,7 +267,7 @@ describe("evidence read before the editor row existed", () => {
         spyOn(progressOutbox, "queueProjectProgressCatchup").mockImplementation(() => { writes.push("catch-up"); }),
       );
       const { editors: _, ...proposerProof } = proof;
-      for (const outcome of [{ kind: "empty_pool" }, { kind: "failure", code: "selection_request_too_large" }]) {
+      for (const outcome of [{ kind: "empty_pool", uncheckedWindows: 0 }, { kind: "failure", code: "selection_request_too_large" }]) {
         expect(await fixture.lifecycle.finalizeClipSelection(finalizeReference, { proof: proposerProof, outcome } as never)).toEqual({ kind: "phase_advanced", dispatchIds: [] });
       }
       expect(writes).toEqual([]);
@@ -370,6 +373,47 @@ describe("a proposer that failed after its attempts", () => {
     const writes = observe(proposersFailed);
     expect(await proposersFailed.lifecycle.finalizeClipSelection(finalizeReference, null)).toMatchObject({ kind: "failed" });
     expect(writes).toMatchObject([{ status: "failed", errorCode: "selection_attempts_exhausted" }]);
+  });
+});
+
+/* The summary is a commit fact too: one write, with the run's own row. */
+describe("the run's selection summary", () => {
+  async function runWrite(options: Parameters<typeof finalizeFixture>[0], evidence = true) {
+    captureWarnings();
+    const fixture = finalizeFixture(options), runWrites: Array<Record<string, unknown>> = [];
+    (fixture.tx.workflowRun as Record<string, unknown>).update = async ({ data }: { data: Record<string, unknown> }) => { runWrites.push(data); return {}; };
+    restores.push(spyOn(clipSelectionWindow, "cancelClipSelectionWindowsWithinTransaction").mockImplementation(async () => []));
+    const result = await (evidence ? fixture.finalize() : fixture.lifecycle.finalizeClipSelection(finalizeReference, null));
+    for (const spy of restores.splice(0)) spy.mockRestore();
+    expect(runWrites).toHaveLength(1);
+    return { result: result.kind, created: fixture.created.length, run: runWrites[0]! };
+  }
+  const { editors: _, ...proposerProof } = proof;
+
+  test("a delivering run names its delivered clips in rank order, and counts the spares without writing them", async () => {
+    expect(await runWrite({ outcome: { belowFloor: false } })).toMatchObject({ result: "completed", created: 2,
+      run: { status: "completed", selectionSummary: { deliveredClipIds: CLIP_IDS, clipsDelivered: 2, spareMoments: 3, belowFloor: false, uncheckedWindows: 1 } } });
+    expect(await runWrite({ clipIds: CLIP_IDS.slice(0, 1), outcome: { clips: rows(1), spares: [], belowFloor: true, uncheckedWindows: 0 } })).toMatchObject({ created: 1,
+      run: { selectionSummary: { deliveredClipIds: CLIP_IDS.slice(0, 1), clipsDelivered: 1, spareMoments: 0, belowFloor: true, uncheckedWindows: 0 } } });
+  });
+
+  test("a captions-only run names its one clip", async () => {
+    const written = await runWrite({ windows: [windowRow], proof: proposerProof, clipIds: CLIP_IDS.slice(0, 1),
+      outcome: { kind: "caption_only", clips: rows(1), contentPack: { mode: "caption_only", defaultAspectRatio: "9:16" } } });
+    expect(written).toMatchObject({ result: "completed", run: { selectionSummary: { deliveredClipIds: CLIP_IDS.slice(0, 1), clipsDelivered: 1, spareMoments: 0, belowFloor: false, uncheckedWindows: 0 } } });
+  });
+
+  test("a run that found no clips says how much of the source it could not check", async () => {
+    const none = { deliveredClipIds: [], clipsDelivered: 0, spareMoments: 0, belowFloor: false };
+    expect(await runWrite({ windows: [windowRow], proof: proposerProof, outcome: { kind: "empty_pool", uncheckedWindows: 2 } }))
+      .toMatchObject({ result: "failed", created: 0, run: { errorCode: "no_clips_detected", selectionSummary: { ...none, uncheckedWindows: 2 } } });
+    expect(await runWrite({ outcome: { clips: [], spares: [], uncheckedWindows: 0 } }))
+      .toMatchObject({ result: "failed", created: 0, run: { errorCode: "no_clips_detected", selectionSummary: { ...none, uncheckedWindows: 0 } } });
+  });
+
+  test("a run that failed for another reason has none", async () => {
+    expect((await runWrite({ outcome: { kind: "failure", code: "selection_result_invalid" } })).run).toMatchObject({ errorCode: "selection_result_invalid", selectionSummary: Prisma.DbNull });
+    expect((await runWrite({ windows: [...twoWindowRows, failedEditor(2), failedEditor(3)] }, false)).run).toMatchObject({ errorCode: "executor_lease_expired", selectionSummary: Prisma.DbNull });
   });
 });
 

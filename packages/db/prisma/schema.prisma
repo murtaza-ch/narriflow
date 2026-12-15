@@ -655,6 +655,9 @@ model WorkflowRun {
   // this pack, never "latest for project"; a missing binding fails permanently.
   // Render rescue and dubbing can run without a ContentPack binding.
   contentPackId         String?   @db.Uuid
+  /// What a detection run delivered (`clipSelectionSummarySchema`), written with its clips.
+  /// Null on every other run, and on one that failed for any reason but finding no clips.
+  selectionSummary      Json?
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
 

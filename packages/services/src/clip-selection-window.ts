@@ -64,7 +64,7 @@ export const CLIP_SELECTION_ROLE_BUDGET = {
 } as const satisfies Record<ClipSelectionRole, unknown>;
 
 /** Proposers hold slots `0 … windowCount − 1`, pass-major: pass `p` over plan window `i` holds `p × W + i`, where `W` is the
- * plan's window count and `windowCount` is `CLIP_SELECTION_PASSES × W`. The editor over proposer slot `s` holds `windowCount + s`. */
+ * plan's window count and `windowCount` is the plan's passes × `W`. The editor over proposer slot `s` holds `windowCount + s`. */
 export function isEditorSlot(row: Pick<ClipSelectionWindow, "windowIndex" | "windowCount">): boolean {
   return row.windowIndex >= row.windowCount;
 }

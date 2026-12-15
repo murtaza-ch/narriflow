@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { CLIP_SELECTION_PASSES, DEFAULT_CAPTION_PRESET, contentPackSchema, studioEditsSchema, type ClipSelectionInput, type ContentPack, type TranscriptUtterance } from "@narriflow/validators";
+import { DEFAULT_CAPTION_PRESET, contentPackSchema, studioEditsSchema, type ClipSelectionInput, type ContentPack, type TranscriptUtterance } from "@narriflow/validators";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { buildClipEditorRequest, CLIP_EDITOR_REQUEST_VERSION } from "./clip-editor-pass";
 import { CLIP_EDITOR_JSON_SCHEMA, CLIP_EDITOR_SYSTEM_PROMPT } from "./clip-editor-prompt";
@@ -9,7 +9,7 @@ import * as selectionInput from "./clip-selection-input";
 import { buildClipSelectionPlan } from "./clip-selection-plan";
 import { createClipSelectionPreparation, plannedProposerRows } from "./clip-selection-preparation";
 import { createClipSelectionProvider, PROVIDER_RESPONSE_MAX_BYTES } from "./clip-selection-provider";
-import { CLIP_DETECTION_JSON_SCHEMA, normalizeLlmClip, SYSTEM_PROMPT } from "./clip-selection-policy";
+import { CLIP_DETECTION_JSON_SCHEMA, normalizeLlmClip } from "./clip-selection-policy";
 import * as selectionWindow from "./clip-selection-window";
 import * as executionDispatch from "./execution-dispatch";
 import * as executionObjectCleanup from "./execution-object-cleanup";
@@ -19,7 +19,10 @@ import { WorkflowFailure } from "./workflow-attempt-contract";
 const { clipSelectionBytesHash, clipSelectionWindowInputHash, encodeClipSelectionInput } = selectionInput;
 const parent = { id: "00000000-0000-4000-8000-000000000001", projectId: "00000000-0000-4000-8000-000000000002", generation: 1, deploymentEpoch: 1, inputHash: "a".repeat(64) };
 const schemaHash = (schema: unknown) => clipSelectionBytesHash(new TextEncoder().encode(JSON.stringify(schema)));
-const editorPass: ClipSelectionInput["editorPass"] = { provider: { model: "gpt-6.1-terra", reasoningEffort: "low" }, ...await selectionInput.clipEditorContract() };
+const autoContract = await selectionInput.clipSelectionContract(["auto"]);
+const editorPass: ClipSelectionInput["editorPass"] = { provider: { model: "gpt-6.1-terra", reasoningEffort: "low" }, ...autoContract.editorPass };
+/** The passes of an Auto run over more than ten minutes, as every fixture below is unless it says otherwise. */
+const PASSES = 5;
 const T0 = new Date("2026-10-31T00:00:00Z");
 const at = (ms: number) => new Date(T0.getTime() + ms);
 
@@ -36,22 +39,22 @@ function previousSchema() {
 }
 
 function capsule(responseSchemaHash: string): ClipSelectionInput {
-  return { version: 3, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
+  return { version: 4, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
     planning: { projectTitle: "Title", contentPack: contentPackSchema.parse({ outputTypes: ["short_clip"], platformPlaybookVersion: "platform-playbook-v1" }),
-      sourceDurationSec: 600, sourceProbeDurationSec: 600, fullText: "We grew fast.", speakerCount: 1, sourceLanguageCode: "en", audienceDataLine: null,
+      sourceDurationSec: 700, sourceProbeDurationSec: 700, fullText: "We grew fast.", speakerCount: 1, sourceLanguageCode: "en", audienceDataLine: null,
       utterances: [{ index: 0, speaker: 0, speakerLabel: "Speaker 1", startSec: 1, endSec: 4, text: "We grew fast.", confidence: null, words: [] }] },
-    editor: { captionPreset: DEFAULT_CAPTION_PRESET, studioEdits: studioEditsSchema.parse({}), sourceDurationSec: 600, wholeSource: false,
+    editor: { captionPreset: DEFAULT_CAPTION_PRESET, studioEdits: studioEditsSchema.parse({}), sourceDurationSec: 700, wholeSource: false,
       cleanup: { removeSilences: false, removeFillerWords: false, quietRanges: null, languageCode: "en", aiFillers: null }, emojiPicks: null, defaultScenes: { intro: null, outro: null } },
-    provider: { model: "gpt-6-luna", reasoningEffort: "medium", maxOutputTokens: 32000 }, systemPrompt: SYSTEM_PROMPT, responseSchemaHash, editorPass };
+    provider: { model: "gpt-6-luna", reasoningEffort: "medium", maxOutputTokens: 32000 }, systemPrompt: autoContract.systemPrompt, responseSchemaHash, editorPass };
 }
 
 async function proposerFixture(responseSchemaHash?: string) {
   const encoded = await encodeClipSelectionInput(capsule(responseSchemaHash ?? await schemaHash(CLIP_DETECTION_JSON_SCHEMA)));
   const input = { storageKey: "input", etag: '"e"', sha256: encoded.sha256, byteLength: encoded.byteLength };
-  const window = { selectionHash: encoded.sha256, windowIndex: 0, startSec: 0, endSec: 600 };
+  const window = { selectionHash: encoded.sha256, windowIndex: 0, startSec: 0, endSec: 700 };
   const reference = { subject: { id: "00000000-0000-4000-8000-000000000004" }, inputHash: await clipSelectionWindowInputHash(window) } as unknown as ExecutionDispatchReference;
-  // A 600 s source is one plan window, so the run holds one proposer row per pass.
-  return { encoded, input, reference, metadata: { parent, status: "queued", role: "proposer", windowCount: CLIP_SELECTION_PASSES, ...window, input, proposer: null } };
+  // A 700 s source is one plan window, so the run holds one proposer row per pass.
+  return { encoded, input, reference, metadata: { parent, status: "queued", role: "proposer", windowCount: PASSES, ...window, input, proposer: null } };
 }
 
 async function runWindow(responseSchemaHash: string, overrides: Record<string, unknown> = {}) {
@@ -86,9 +89,9 @@ test("a window frozen under the previous response schema never reaches the provi
 
 test("a proposer row whose own proposer count is not the plan's passes × windows never reaches the provider", async () => {
   const hash = await schemaHash(CLIP_DETECTION_JSON_SCHEMA);
-  // A single-pass row, and a row that claims a sixth pass, over the same one-window plan.
-  for (const windowCount of [1, CLIP_SELECTION_PASSES + 1]) expect(await runWindow(hash, { windowCount })).toEqual(["retry:selection_input_invalid"]);
-  expect(await runWindow(hash, { windowCount: CLIP_SELECTION_PASSES })).toEqual(["start"]);
+  // A single-pass row, a three-pass row, and a row that claims a sixth pass, over the same one-window plan.
+  for (const windowCount of [1, 3, PASSES + 1]) expect(await runWindow(hash, { windowCount })).toEqual(["retry:selection_input_invalid"]);
+  expect(await runWindow(hash, { windowCount: PASSES })).toEqual(["start"]);
 });
 
 test("a window sends its frozen output ceiling and caps a Retry-After at its deadline, not its lease", async () => {
@@ -202,20 +205,22 @@ const twoPicks = editorAnswer([pick(1, 2, 12, 16, "Ranked first"), pick(2, 1, 0,
 const completed = (content: string) => ({ kind: "completed" as const, content, tokensUsed: 70, inputTokens: 50, outputTokens: 20, providerRequestId: "req-e", rateLimitHeaders: {} });
 
 /** `windows` gives each plan window's raw clips, and every pass's proposer returned them unless `slotPools` overrides a
- * slot; the default is one 400 s window with two candidates. A slot in `failedSlots` is a proposer that failed. */
+ * slot; the default is one 700 s window with two candidates. A slot in `failedSlots` is a proposer that failed. */
 async function selectionWorld(options: { clips?: unknown[]; windows?: unknown[][]; slotPools?: Record<number, unknown[]>; failedSlots?: number[]; durationSec?: number;
   contentPack?: Partial<ContentPack>; editorPass?: Partial<ClipSelectionInput["editorPass"]> } = {}) {
   const base = capsule(await schemaHash(CLIP_DETECTION_JSON_SCHEMA));
   // A Captioned Video is the whole source and at most three minutes long.
-  const captioned = options.contentPack?.mode === "caption_only", durationSec = options.durationSec ?? (captioned ? 150 : 400);
-  const frozen: ClipSelectionInput = { ...base, editorPass: { ...editorPass, ...options.editorPass },
+  const captioned = options.contentPack?.mode === "caption_only", durationSec = options.durationSec ?? (captioned ? 150 : 700), contentPack = { ...base.planning.contentPack, ...options.contentPack };
+  const contract = await selectionInput.clipSelectionContract(contentPack.clipLengthRanges);
+  const frozen: ClipSelectionInput = { ...base, ...contract, editorPass: { ...editorPass, ...contract.editorPass, ...options.editorPass },
     planning: { ...base.planning, sourceDurationSec: durationSec, sourceProbeDurationSec: durationSec, utterances: sentences.slice(0, durationSec / 10), fullText: "transcript",
-      contentPack: { ...base.planning.contentPack, ...options.contentPack } },
+      contentPack },
     editor: { ...base.editor, sourceDurationSec: durationSec, wholeSource: captioned } };
   const encoded = await encodeClipSelectionInput(frozen);
   const input = { storageKey: "input", etag: '"e"', sha256: encoded.sha256, byteLength: encoded.byteLength };
   const planWindows = options.windows ?? [options.clips ?? [raw(0, 49), raw(120, 169)]];
-  const windowCount = captioned ? 1 : CLIP_SELECTION_PASSES * planWindows.length;
+  const planned = buildClipSelectionPlan(frozen.planning);
+  const windowCount = planned.kind === "selection" ? planned.passes * planWindows.length : 1;
   const pool = (slot: number) => options.slotPools?.[slot] ?? planWindows[slot % planWindows.length]!;
   const failed = new Set(options.failedSlots ?? []);
   const objects = new Map<string, Uint8Array>([["input", encoded.bytes]]);
@@ -233,9 +238,8 @@ async function selectionWorld(options: { clips?: unknown[]; windows?: unknown[][
     write: async (key, bytes) => { objects.set(key, bytes); return { etag: '"w"', byteLength: bytes.byteLength, sha256: await clipSelectionBytesHash(bytes) }; },
   };
   const plan = () => {
-    const value = buildClipSelectionPlan(frozen.planning);
-    if (value.kind !== "selection") throw new Error("Expected a selection plan");
-    return value;
+    if (planned.kind !== "selection") throw new Error("Expected a selection plan");
+    return planned;
   };
   const receiptOf = (slot: number) => windows.find(receipt => receipt.windowIndex === slot)!;
   /** The editor row over proposer slot `slot`: its slot, input hash and request. */
@@ -246,7 +250,7 @@ async function selectionWorld(options: { clips?: unknown[]; windows?: unknown[][
   };
   /** The editor request over proposer slot `slot`; its candidates carry the plan window. */
   const request = (slot = 0) => buildClipEditorRequest({ plan: plan(), rawClips: pool(slot).map(clip => ({ windowIndex: slot % planWindows.length, clip: normalizeLlmClip(clip as never)! })),
-    projectTitle: "Title", sourceLanguageCode: "en", clipLengthRanges: frozen.planning.contentPack.clipLengthRanges });
+    projectTitle: "Title", sourceLanguageCode: "en" });
   // A Captioned Video has no editor row; the default editor reads the first completed proposer.
   const inputHash = captioned || !windows.length ? "" : (await editorOf(windows[0]!.windowIndex)).inputHash;
   return { frozen, input, objects, storage, proof, windowCount, slots, failed, editorOf, inputHash, request,
@@ -274,7 +278,7 @@ function editorWindow(world: World, script: EditorScript = {}) {
   const planResultWrite = script.planResultWrite ?? (async () => { clock += script.settleMs ?? 0; return { storageKey: "editor-result" }; });
   const ports = {
     preparation: { readWindow: async () => ({ parent, status: "queued", role: "editor", selectionHash: world.input.sha256, windowCount: script.windowCount ?? world.windowCount,
-      windowIndex: world.windowCount, startSec: 0, endSec: 400, input: world.input, proposer: world.proof.windows[0] }) },
+      windowIndex: world.windowCount, startSec: 0, endSec: 700, input: world.input, proposer: world.proof.windows[0] }) },
     lifecycle: {
       admit: async () => script.admit ?? { kind: "acquired", attempt: {}, dispatchIds: [] },
       expire: async () => ({ kind: "superseded", dispatchIds: [] }),
@@ -308,7 +312,7 @@ describe("the editor window", () => {
     expect(log.completes[0]).toMatchObject({ storageKey: "editor-result", tokensUsed: 70, providerRequestId: "req-e" });
     const stored = world.objects.get("editor-result")!;
     const result = await selectionInput.decodeClipSelectionEditorResult(stored, { sha256: await clipSelectionBytesHash(stored), byteLength: stored.byteLength },
-      { parentId: parent.id, parentGeneration: 1, selectionHash: world.input.sha256, windowIndex: world.windowCount, proposerResultHash: world.proof.windows[0]!.result.sha256, requestVersion: 3 });
+      { parentId: parent.id, parentGeneration: 1, selectionHash: world.input.sha256, windowIndex: world.windowCount, proposerResultHash: world.proof.windows[0]!.result.sha256, requestVersion: CLIP_EDITOR_REQUEST_VERSION });
     expect(result).toMatchObject({ inputTokens: 50, outputTokens: 20, tokensUsed: 70 });
     expect(result.audit.proposer).toEqual({ model: "gpt-6-luna", tokensUsed: 100 });
   });
@@ -603,7 +607,7 @@ describe("the parent loop", () => {
 
   test("a caption-only pool whose proof names other than one proposer row fails the run instead of finalizing", async () => {
     const world = await selectionWorld({ clips: [], contentPack: { mode: "caption_only" } });
-    const proof = { ...world.proof, windowCount: CLIP_SELECTION_PASSES };
+    const proof = { ...world.proof, windowCount: PASSES };
     const { log, run } = parentRun({ storage: world.storage, reads: [{ kind: "needs_editor", parent, proof }], finals: [{ kind: "failed", dispatchIds: [] }] });
     await run();
     expect(log.ensures).toEqual([]);
@@ -716,7 +720,7 @@ test("the editor row is created once, with two attempts and its own 16-minute de
   expect(await preparation.ensureEditorWindows(parentReference, request)).toEqual({ kind: "created", dispatchIds: ["driver-w-5", "deadline-w-5"] });
   expect(await preparation.ensureEditorWindows(parentReference, request)).toEqual({ kind: "exists", statuses: ["queued"], dispatchIds: ["driver-w-5", "deadline-w-5"] });
   expect(inserts).toHaveLength(1);
-  expect(inserts[0]).toMatchObject({ windowIndex: 5, windowCount: 5, maxAttempts: 2, inputHash: world.inputHash, estimatedTokens: 1234, startSec: 0, endSec: 400,
+  expect(inserts[0]).toMatchObject({ windowIndex: 5, windowCount: 5, maxAttempts: 2, inputHash: world.inputHash, estimatedTokens: 1234, startSec: 0, endSec: 700,
     selectionHash: world.input.sha256, inputStorageKey: "input", operationDeadlineAt: at(960_000), createdAt: T0, providerQueuedAt: T0 });
 });
 
@@ -814,9 +818,9 @@ describe("one editor row per proposer row with candidates", () => {
 
 test("two plan windows stage ten proposer rows, pass-major, each with its own input hash and its plan window's prompt", async () => {
   const world = await selectionWorld({ durationSec: 2400, windows: [[], []] });
-  const rows = plannedProposerRows(world.frozen.planning);
   const plan = buildClipSelectionPlan(world.frozen.planning);
   if (plan.kind !== "selection") throw new Error("Expected a selection plan");
+  const rows = plannedProposerRows(world.frozen.planning, plan);
   expect(plan.windows).toHaveLength(2);
   expect(rows.map(row => row.windowIndex)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
   for (const row of rows) {
@@ -828,61 +832,94 @@ test("two plan windows stage ten proposer rows, pass-major, each with its own in
   expect(new Set(hashes).size).toBe(10);
   // A Captioned Video stages its one placeholder row.
   const captioned = await selectionWorld({ contentPack: { mode: "caption_only" } });
-  expect(plannedProposerRows(captioned.frozen.planning).map(row => [row.windowIndex, row.userPrompt])).toEqual([[0, null]]);
+  expect(plannedProposerRows(captioned.frozen.planning, buildClipSelectionPlan(captioned.frozen.planning)).map(row => [row.windowIndex, row.userPrompt])).toEqual([[0, null]]);
 });
 
-test("preparation persists K × W proposer rows, each carrying windowCount K × W, and registers each one's driver and deadline", async () => {
-  // A 2400 s source is two plan windows.
-  const rows: Array<Record<string, unknown>> = [];
+/** A preparation of a new run over the first `durationSec` of the source, with every port observed. */
+async function freshPreparation(options: { contentPack?: Partial<ContentPack>; durationSec: number; probeDurationSec?: number }) {
+  const rows: Array<Record<string, unknown>> = [], events: string[] = [];
   const objects = new Map<string, Uint8Array>();
   const tx = { $queryRaw: async () => [], workflowRun: { update: async () => ({}) }, mediaCleanupObligation: { updateMany: async () => ({ count: 0 }) },
     transcript: { findUniqueOrThrow: async () => ({ id: "00000000-0000-4000-8000-000000000003", selectionGeneration: 1, workflowAttemptId: null, selectionContentHash: "b".repeat(64), sourceRevision: 1,
-      sourceAudioId: null, sourceAudio: null, durationSeconds: 2400, utterancesJson: sentences.slice(0, 240), text: "transcript", speakerCount: 1, languageCode: "en" }) },
+      sourceAudioId: null, sourceAudio: null, durationSeconds: options.durationSec, utterancesJson: sentences.slice(0, Math.floor(options.durationSec / 10)), text: "transcript", speakerCount: 1, languageCode: "en" }) },
     clipSelectionWindow: { findMany: async () => [...rows], create: async ({ data }: { data: Record<string, unknown> }) => { const row = { status: "queued", generation: 1, retryAt: null, ...data }; rows.push(row); return row; } } };
   const base = capsule(await schemaHash(CLIP_DETECTION_JSON_SCHEMA));
   restores.push(spyOn(selectionWindow, "lockClipSelectionParent").mockImplementation((async () => ({ now: T0, transcript: { id: base.transcript.id },
-    run: { id: parent.id, generation: 1, deploymentEpoch: 1, status: "queued", contentPack: { ...base.planning.contentPack, draft: false } },
-    project: { id: parent.projectId, workspaceId: "workspace", title: "Title", sourceDurationSeconds: 2400, sourceProbe: null, brandSnapshot: null, brandProfileSnapshot: null, brandProfileId: null } })) as never));
+    run: { id: parent.id, generation: 1, deploymentEpoch: 1, status: "queued", contentPack: { ...base.planning.contentPack, addEmojis: true, ...options.contentPack, draft: false } },
+    project: { id: parent.projectId, workspaceId: "workspace", title: "Title", sourceDurationSeconds: options.durationSec,
+      sourceProbe: options.probeDurationSec === undefined ? null : { durationSec: options.probeDurationSec, video: null, audio: null }, brandSnapshot: null, brandProfileSnapshot: null, brandProfileId: null } })) as never));
   restores.push(spyOn(mediaCleanup, "admitMediaCleanupObligations").mockImplementation((async () => {}) as never));
   restores.push(spyOn(executionObjectCleanup, "lockPlannedExecutionObject").mockImplementation((async () => {}) as never));
   restores.push(spyOn(selectionWindow, "registerClipSelectionWindow").mockImplementation((async (_tx: unknown, row: { id: string }) => ({ dispatchId: `driver-${row.id}`, subject: { kind: "clip_selection_window", id: row.id } })) as never));
   restores.push(spyOn(executionDispatch, "appendExecutionDispatch").mockImplementation((async (_tx: unknown, input: { subject: { id: string } }) => ({ reference: { dispatchId: `deadline-${input.subject.id}` } })) as never));
+  restores.push(spyOn(console, "warn").mockImplementation(() => {}));
   const storage: ClipSelectionControlPorts["storage"] = {
     read: async reference => objects.get(reference.storageKey)!,
-    write: async (key, bytes) => { objects.set(key, bytes); return { etag: '"w"', byteLength: bytes.byteLength, sha256: await clipSelectionBytesHash(bytes) }; },
+    write: async (key, bytes) => { events.push("write"); objects.set(key, bytes); return { etag: '"w"', byteLength: bytes.byteLength, sha256: await clipSelectionBytesHash(bytes) }; },
   };
   const preparation = createClipSelectionPreparation({ database: () => ({ $transaction: async (body: (client: unknown) => Promise<unknown>) => body(tx) }) as never, storage,
-    provider: base.provider, editorProvider: editorPass.provider });
-  const prepared = await preparation.prepare(parentReference);
-  if (prepared.kind !== "prepared") throw new Error(`Expected prepared, got ${prepared.kind}`);
-  const count = CLIP_SELECTION_PASSES * 2;
-  expect(prepared.windowCount).toBe(count);
-  expect(rows.map(row => [row.windowIndex, row.windowCount])).toEqual(Array.from({ length: count }, (_, slot) => [slot, count]));
-  expect(rows.map(row => row.startSec)).toEqual(Array.from({ length: count }, (_, slot) => rows[slot % 2]!.startSec));
-  expect(prepared.dispatchIds).toHaveLength(2 * count);
-  expect(new Set(rows.map(row => row.inputHash)).size).toBe(count);
+    provider: base.provider, editorProvider: editorPass.provider, guidance: { promptLine: async () => { events.push("guidance"); return null; } },
+    emojiTagger: { tag: async () => { events.push("tag"); return { picks: [], chunks: 1, tagged: 0, failed: 0, skipped: 0, tokensUsed: 0 }; } } });
+  return { rows, events, objects, prepare: () => preparation.prepare(parentReference) };
+}
+
+test("preparation persists K × W proposer rows, each carrying windowCount K × W, and registers each one's driver and deadline", async () => {
+  // A 2400 s source is two plan windows.
+  for (const [maxClips, passes] of [[null, 5], [10, 3], [3, 2]] as const) {
+    const { rows, prepare } = await freshPreparation({ durationSec: 2400, contentPack: { maxClips } });
+    const prepared = await prepare();
+    if (prepared.kind !== "prepared") throw new Error(`Expected prepared, got ${prepared.kind}`);
+    const count = passes * 2;
+    expect(prepared.windowCount).toBe(count);
+    expect(rows.map(row => [row.windowIndex, row.windowCount])).toEqual(Array.from({ length: count }, (_, slot) => [slot, count]));
+    expect(rows.map(row => row.startSec)).toEqual(Array.from({ length: count }, (_, slot) => rows[slot % 2]!.startSec));
+    expect(prepared.dispatchIds).toHaveLength(2 * count);
+    expect(new Set(rows.map(row => row.inputHash)).size).toBe(count);
+    for (const spy of restores.splice(0)) spy.mockRestore();
+  }
 });
 
-test("a kept clip takes its own pass's seed when two passes share a plan window, a candidate id and the cut's context", async () => {
-  // One 400 s plan window. Pass 1's candidate 1 is another moment with another category and emotional intensity, and its
-  // cut lies inside pass 0's context too, so only the pass tells the two seeds apart.
-  const world = await selectionWorld({ slotPools: { 1: [{ ...raw(60, 109), category: "story", emotional_intensity: 90 }, raw(120, 169)] } });
-  for (const slot of [0, 1]) {
-    const request = world.request(slot);
-    expect(request.candidates.map(candidate => candidate.id)).toContain(1);
-    expect(request.contextIds).toEqual(expect.arrayContaining([0, 4, 6, 10]));
+test("preparation freezes the prompts of the chosen clip lengths, and the contract check accepts exactly those", async () => {
+  for (const clipLengthRanges of [["auto"], ["under_30s", "90s_to_3m"]] as ContentPack["clipLengthRanges"][]) {
+    const { rows, objects, prepare } = await freshPreparation({ durationSec: 700, contentPack: { clipLengthRanges } });
+    await prepare();
+    const bytes = objects.get(rows[0]!.inputStorageKey as string)!;
+    const frozen = await selectionInput.decodeClipSelectionInput(bytes, { sha256: await clipSelectionBytesHash(bytes), byteLength: bytes.byteLength }, { ...parent });
+    const contract = await selectionInput.clipSelectionContract(clipLengthRanges);
+    expect(frozen).toMatchObject({ version: 4, systemPrompt: contract.systemPrompt, editorPass: contract.editorPass });
+    expect(await selectionInput.clipSelectionContractMatches(frozen)).toBe(true);
+    const other: ContentPack["clipLengthRanges"] = clipLengthRanges[0] === "auto" ? ["under_30s"] : ["auto"];
+    expect(await selectionInput.clipSelectionContractMatches({ ...frozen, planning: { ...frozen.planning, contentPack: { ...frozen.planning.contentPack, clipLengthRanges: other } } })).toBe(false);
+    for (const spy of restores.splice(0)) spy.mockRestore();
   }
-  expect(world.request(0).candidates.find(candidate => candidate.id === 1)!.seed).toMatchObject({ category: "insight", emotionalIntensity: 50 });
-  const stored: Array<{ slot: number; storageKey: string; sha256: string; byteLength: number }> = [];
-  for (const [slot, answer] of [[0, editorAnswer([pick(1, 1, 0, 4, "Pass zero")])], [1, editorAnswer([pick(1, 1, 6, 10, "Pass one")])]] as const) {
-    const editor = await world.editorOf(slot);
+});
+
+test("a source shorter than every chosen length fails before anything is tagged, stored or inserted", async () => {
+  const contentPack: Partial<ContentPack> = { clipLengthRanges: ["30_to_59s"] };
+  const short = await freshPreparation({ durationSec: 30, probeDurationSec: 29.999, contentPack });
+  await expect(short.prepare()).rejects.toMatchObject({ code: "clip_length_exceeds_source", disposition: "permanent" });
+  expect([short.events, short.rows]).toEqual([[], []]);
+  for (const spy of restores.splice(0)) spy.mockRestore();
+
+  const long = await freshPreparation({ durationSec: 30, probeDurationSec: 30, contentPack });
+  expect(await long.prepare()).toMatchObject({ kind: "prepared", windowCount: 3 });
+  expect(long.events).toEqual(["guidance", "tag", "write"]);
+  expect(long.rows).toHaveLength(3);
+});
+
+/** Runs the real editor window over each of these proposer slots, then returns what `readFinalization` reports. A slot
+ * outside `answers` had an editor that failed, or none. */
+async function editedBy(world: World, answers: Record<number, string>) {
+  const editors = [];
+  for (const [key, answer] of Object.entries(answers)) {
+    const editor = await world.editorOf(Number(key)), storageKey = `editor-${editor.windowIndex}`;
     const ports = {
       preparation: { readWindow: async () => ({ parent, status: "queued", role: "editor", selectionHash: world.input.sha256, windowCount: world.windowCount, windowIndex: editor.windowIndex,
         startSec: editor.startSec, endSec: editor.endSec, input: world.input, proposer: editor.proposer }) },
       lifecycle: {
         admit: async () => ({ kind: "acquired", attempt: {}, dispatchIds: [] }),
         start: async () => ({ kind: "started", now: T0, leaseExpiresAt: at(240_000), operationDeadlineAt: at(960_000) }),
-        planResultWrite: async () => ({ storageKey: `editor-${editor.windowIndex}` }),
+        planResultWrite: async () => ({ storageKey }),
         complete: async () => ({ kind: "completed", dispatchIds: [] }),
         retry: async (_attempt: unknown, value: unknown) => { throw new Error(`Unexpected retry ${JSON.stringify(value)}`); },
       },
@@ -891,18 +928,140 @@ test("a kept clip takes its own pass's seed when two passes share a plan window,
     } as unknown as ClipSelectionControlPorts;
     expect(await createClipSelectionControl(ports).runWindow({ subject: { id: `w-${editor.windowIndex}` }, inputHash: editor.inputHash } as unknown as ExecutionDispatchReference))
       .toEqual({ kind: "complete", outcome: "completed" });
-    const bytes = world.objects.get(`editor-${editor.windowIndex}`)!;
-    stored.push({ slot, storageKey: `editor-${editor.windowIndex}`, sha256: await clipSelectionBytesHash(bytes), byteLength: bytes.byteLength });
+    const bytes = world.objects.get(storageKey)!;
+    editors.push({ id: `w-${editor.windowIndex}`, generation: 1, windowIndex: editor.windowIndex, inputHash: editor.inputHash, tokensUsed: 70, providerRequestId: "req-e",
+      result: { storageKey, etag: '"w"', sha256: await clipSelectionBytesHash(bytes), byteLength: bytes.byteLength } });
   }
-  const editors = await Promise.all(stored.map(async ({ slot, ...result }) => {
-    const editor = await world.editorOf(slot);
-    return { id: `w-${editor.windowIndex}`, generation: 1, windowIndex: editor.windowIndex, inputHash: editor.inputHash, tokensUsed: 70, providerRequestId: "req-e", result: { ...result, etag: '"w"' } };
-  }));
-  const outcome = await finalizeEdited(world, { kind: "edited", parent, proof: { ...world.proof, editors } });
+  return { kind: "edited", parent, proof: { ...world.proof, editors } };
+}
+async function editedOutcome(world: World, answers: Record<number, string>) {
+  const outcome = await finalizeEdited(world, await editedBy(world, answers));
   if (outcome.kind !== "edited") throw new Error(`Expected edited, got ${JSON.stringify(outcome)}`);
+  return outcome;
+}
+
+test("a kept clip takes its own pass's seed when two passes share a plan window, a candidate id and the cut's context", async () => {
+  // One 700 s plan window. Pass 1's candidate 1 is another moment with another category and emotional intensity, and its
+  // cut lies inside pass 0's context too, so only the pass tells the two seeds apart.
+  const world = await selectionWorld({ slotPools: { 1: [{ ...raw(60, 109), category: "story", emotional_intensity: 90 }, raw(120, 169)] } });
+  for (const slot of [0, 1]) {
+    const request = world.request(slot);
+    expect(request.candidates.map(candidate => candidate.id)).toContain(1);
+    expect(request.contextIds).toEqual(expect.arrayContaining([0, 4, 6, 10]));
+  }
+  expect(world.request(0).candidates.find(candidate => candidate.id === 1)!.seed).toMatchObject({ category: "insight", emotionalIntensity: 50 });
+  const outcome = await editedOutcome(world, { 0: editorAnswer([pick(1, 1, 0, 4, "Pass zero")]), 1: editorAnswer([pick(1, 1, 6, 10, "Pass one")]) });
   // Equal score, window and row rank: the earlier pass first. Each clip carries its own pass's seed metadata.
   expect(outcome.clips.map(clip => [clip.title, Math.round(clip.startSec), clip.category, clip.emotionalIntensityScore])).toEqual([["Pass zero", 0, "insight", 50], ["Pass one", 60, "story", 90]]);
   expect(outcome.counts).toMatchObject({ editors: 2, passes: 5, merged: 2, uncoveredWindows: [] });
+});
+
+describe("what a run delivers", () => {
+  const titles = (clips: Array<{ title?: string | null }>) => clips.map(clip => clip.title ?? null);
+
+  test("runs of two, three and five passes judge, bind and finalize over their own proposer count", async () => {
+    for (const [maxClips, durationSec, passes] of [[3, 700, 2], [10, 700, 3], [null, 600, 3], [null, 700, 5]] as const) {
+      const world = await selectionWorld({ contentPack: { maxClips }, durationSec });
+      expect(world.windowCount).toBe(passes);
+      const { log, run } = parentRun({ storage: world.storage, reads: [needsEditor(world), editing], ensures: [created], finals: [waiting] });
+      await run();
+      expect((log.ensures[0]!.editors as Array<{ windowIndex: number }>).map(editor => editor.windowIndex)).toEqual(world.slots.map(slot => passes + slot));
+      // The last pass's editor is bound by the same count.
+      expect((await editedOutcome(world, { [passes - 1]: twoPicks })).counts).toMatchObject({ editors: 1, passes, merged: 2 });
+      // Rows that claim another count are refused, on the pools and on the editors.
+      const other = { ...world.proof, windowCount: passes + 1 };
+      const empty = parentRun({ storage: world.storage, reads: [{ kind: "needs_editor", parent, proof: other }], finals: [{ kind: "failed", dispatchIds: [] }] });
+      await empty.run();
+      expect(empty.log.finals[0]!.outcome).toEqual({ kind: "failure", code: "selection_result_invalid" });
+    }
+  });
+
+  test("a limit delivers the best clips and prepares the rest as spares; no limit spares nothing", async () => {
+    const two = editorAnswer([pick(1, 2, 12, 16, "Best"), pick(2, 1, 0, 4, "Second")]);
+    const limited = await editedOutcome(await selectionWorld({ contentPack: { maxClips: 1 } }), { 0: two });
+    expect([titles(limited.clips), titles(limited.spares)]).toEqual([["Best"], ["Second"]]);
+    // A spare is the row a delivered clip would be, and the counts still report the whole merge.
+    expect(Object.keys(limited.spares[0]!)).toEqual(Object.keys(limited.clips[0]!));
+    expect(limited).toMatchObject({ belowFloor: false, uncheckedWindows: 0, counts: { delivered: 2, merged: 2 } });
+    const all = await editedOutcome(await selectionWorld(), { 0: two });
+    expect([titles(all.clips), titles(all.spares)]).toEqual([["Best", "Second"], []]);
+  });
+
+  test("a limit with two chosen lengths keeps the best clip of each", async () => {
+    // Lines 0-4 are 49 s of speech and lines 30-31 are 19 s.
+    const world = await selectionWorld({ contentPack: { maxClips: 2, clipLengthRanges: ["under_30s", "30_to_59s"] }, clips: [raw(0, 49), raw(120, 169), raw(300, 319)] });
+    const outcome = await editedOutcome(world, { 0: editorAnswer([pick(1, 1, 0, 4, "Long one"), pick(2, 2, 12, 16, "Long two"), pick(3, 3, 30, 31, "Short")], 3) });
+    expect([titles(outcome.clips), titles(outcome.spares)]).toEqual([["Long one", "Short"], ["Long two"]]);
+    expect(outcome.clips[1]).toMatchObject({ durationOptimalityScore: 100 });
+  });
+
+  test("a run whose every cut is under the floor delivers the best one, marked, with nothing to spare", async () => {
+    const low = (rank: number, candidate: number, start: number, end: number, title: string) => ({ ...pick(rank, candidate, start, end, title), overall_score: 59 - rank });
+    const outcome = await editedOutcome(await selectionWorld(), { 0: editorAnswer([low(1, 2, 12, 16, "Best"), low(2, 1, 0, 4, "Second")]) });
+    expect([titles(outcome.clips), titles(outcome.spares)]).toEqual([["Best"], []]);
+    expect(outcome).toMatchObject({ belowFloor: true, counts: { merged: 1, mergeRejected: { below_score_floor: 1 } } });
+  });
+});
+
+describe("plan windows the run could not vouch for", () => {
+  const found = [raw(0, 49), raw(120, 169)], foundLate = [raw(2600, 2649), raw(2700, 2749)];
+  const emptyPool = async (world: World) => {
+    const { log, run } = parentRun({ storage: world.storage, reads: [needsEditor(world)], finals: [{ kind: "failed", dispatchIds: [] }] });
+    await run();
+    return log.finals[0]!.outcome;
+  };
+
+  test("a run whose proposers all found nothing checked every window", async () => {
+    expect(await emptyPool(await selectionWorld({ clips: [] }))).toEqual({ kind: "empty_pool", uncheckedWindows: 0 });
+    // One pass failed, another finished empty: the window was checked.
+    expect(await emptyPool(await selectionWorld({ clips: [], failedSlots: [0, 1, 2, 3] }))).toEqual({ kind: "empty_pool", uncheckedWindows: 0 });
+  });
+
+  test("a window whose every proposer failed is unchecked, in an empty run and beside an edited one", async () => {
+    // Slots 1, 4, 7, 10 and 13 read plan window 1 of three.
+    const failedSlots = [1, 4, 7, 10, 13];
+    expect(await emptyPool(await selectionWorld({ durationSec: 3720, windows: [[], [], []], failedSlots }))).toEqual({ kind: "empty_pool", uncheckedWindows: 1 });
+    const world = await selectionWorld({ durationSec: 3720, windows: [found, [], foundLate], failedSlots });
+    expect(await editedOutcome(world, { 0: twoPicks, 2: editorAnswer([]) })).toMatchObject({ uncheckedWindows: 1, counts: { uncoveredWindows: [1] } });
+  });
+
+  test("an empty pass does not vouch for a window where another pass found moments that no editor judged", async () => {
+    // Window 2: pass 0 found moments and its editor failed; every other pass found nothing.
+    const world = await selectionWorld({ durationSec: 3720, windows: [found, [], []], slotPools: { 2: foundLate } });
+    expect(await editedOutcome(world, { 0: twoPicks })).toMatchObject({ uncheckedWindows: 1, counts: { uncoveredWindows: [1, 2] } });
+    // The same window read by one completed editor is checked, whatever its siblings did.
+    const siblings = await selectionWorld({ durationSec: 3720, windows: [found, [], foundLate] });
+    expect(await editedOutcome(siblings, { 0: twoPicks, 5: editorAnswer([]) })).toMatchObject({ uncheckedWindows: 0, counts: { uncoveredWindows: [1] } });
+  });
+});
+
+describe("the proposer's answer", () => {
+  async function settle(content: string) {
+    const { encoded, input, reference, metadata } = await proposerFixture();
+    const settled: unknown[] = [];
+    const ports = {
+      preparation: { readWindow: async () => metadata },
+      lifecycle: {
+        admit: async () => ({ kind: "acquired", attempt: {}, input, dispatchIds: [] }),
+        start: async () => ({ kind: "started", now: T0, leaseExpiresAt: at(240_000), operationDeadlineAt: at(960_000) }),
+        planResultWrite: async () => ({ storageKey: "result" }),
+        complete: async () => { settled.push("completed"); return { kind: "completed", dispatchIds: [] }; },
+        retry: async (_attempt: unknown, value: unknown) => { settled.push(value); return { kind: "retried", dispatchIds: [] }; },
+      },
+      storage: { read: async () => encoded.bytes, write: async (_key: string, bytes: Uint8Array) => ({ etag: '"w"', byteLength: bytes.byteLength, sha256: await clipSelectionBytesHash(bytes) }) },
+      deliver: async () => {}, releaseDatabase: async () => {}, now: () => T0,
+      provider: { generate: async () => completed(content) },
+    } as unknown as ClipSelectionControlPorts;
+    await createClipSelectionControl(ports).runWindow(reference);
+    return settled;
+  }
+
+  test("an explicitly empty list completes; a malformed or wholly unusable answer is a failed attempt that is tried again", async () => {
+    expect(await settle('{"clips":[]}')).toEqual(["completed"]);
+    expect(await settle(JSON.stringify({ clips: [raw(0, 49), { title: "Broken" }] }))).toEqual(["completed"]);
+    for (const content of ["{}", "nonsense", JSON.stringify({ clips: [{ title: "Broken" }] }), JSON.stringify({ clips: [raw(49, 0)] })])
+      expect(await settle(content)).toEqual([{ code: "selection_proposer_result_invalid", dueAt: at(30_000) }]);
+  });
 });
 
 /* ------------------------- the editor set under a staging transaction ------------------------- */

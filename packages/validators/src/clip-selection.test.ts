@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CLIP_EDITOR_MAX_CANDIDATES, clipEditorRejectReasonSchema, clipSelectionAuditSchema, clipSelectionEditorResultSchema } from "./clip-selection";
+import { CLIP_EDITOR_MAX_CANDIDATES, clipEditorRejectReasonSchema, clipSelectionAuditSchema, clipSelectionEditorResultSchema, clipSelectionSummarySchema } from "./clip-selection";
 
 const candidate = (id: number) => ({ id, windowIndex: 0, rawStartSec: id, rawEndSec: id + 40, startSentence: id, endSentence: id + 5, title: "A story", category: "story" as const,
   hookStrength: 80, emotionalIntensity: 70, storyCompleteness: 90, reasoning: "Complete" });
@@ -38,4 +38,11 @@ test("an editor result names its own slot and the one proposer result it read", 
   expect(clipSelectionEditorResultSchema.safeParse({ ...result, windowIndex: 59 }).success).toBe(true);
   for (const windowIndex of [0, 60]) expect(clipSelectionEditorResultSchema.safeParse({ ...result, windowIndex }).success).toBe(false);
   expect(clipSelectionEditorResultSchema.safeParse({ ...result, proposerResultHashes: ["b".repeat(64)] }).success).toBe(false);
+});
+
+test("a run's summary is five facts and nothing else", () => {
+  const summary = { deliveredClipIds: ["00000000-0000-4000-8000-000000000001"], clipsDelivered: 1, spareMoments: 4, belowFloor: false, uncheckedWindows: 0 };
+  expect(clipSelectionSummarySchema.parse(summary)).toEqual(summary);
+  for (const change of [{ spareMoments: -1 }, { uncheckedWindows: undefined }, { deliveredClipIds: ["clip"] }, { requested: 10 }])
+    expect(clipSelectionSummarySchema.safeParse({ ...summary, ...change }).success).toBe(false);
 });

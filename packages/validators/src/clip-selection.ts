@@ -14,7 +14,7 @@ const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const positive = z.number().finite().positive();
 export const clipSelectionParentSchema = z.strictObject({ id: z.uuid(), projectId: z.uuid(), generation: z.number().int().positive(), deploymentEpoch: z.number().int().positive(), inputHash: hash });
 export const clipSelectionInputSchema = z.strictObject({
-  version: z.literal(3),
+  version: z.literal(4),
   parent: clipSelectionParentSchema,
   transcript: z.strictObject({ id: z.uuid(), generation: z.number().int().positive(), attemptId: z.uuid().nullable(), contentHash: hash,
     sourceRevision: z.number().int().positive(), sourceAudioId: z.uuid().nullable(), sourceAudioBindingHash: hash.nullable() })
@@ -37,12 +37,13 @@ export const clipSelectionInputSchema = z.strictObject({
   editorPass: z.strictObject({ provider: z.strictObject({ model: z.string().min(1).max(100), reasoningEffort: z.string().min(1).max(40) }),
     systemPrompt: z.string().min(1), userTemplate: z.string().min(1), responseSchemaHash: hash, requestVersion: z.number().int().positive() }),
 });
-/** Independent proposer-plus-editor samples of the whole source, merged at finalization (ADR 0033). */
-export const CLIP_SELECTION_PASSES = 5;
+/** The most independent proposer-plus-editor samples of the whole source one run makes, merged at finalization (ADR 0033).
+ * A run's own count is its plan's `passes`. */
+export const CLIP_SELECTION_MAX_PASSES = 5;
 /** Plan windows of at most 30 minutes: a source of up to 3 hours. */
 export const CLIP_SELECTION_MAX_WINDOWS = 6;
-/** Proposer rows of one run: `CLIP_SELECTION_PASSES` per plan window. A row's `windowCount` is this count. */
-export const CLIP_SELECTION_MAX_PROPOSER_ROWS = CLIP_SELECTION_PASSES * CLIP_SELECTION_MAX_WINDOWS;
+/** The most proposer rows one run has. A row's `windowCount` is its run's own count, passes × plan windows. */
+export const CLIP_SELECTION_MAX_PROPOSER_ROWS = CLIP_SELECTION_MAX_PASSES * CLIP_SELECTION_MAX_WINDOWS;
 /** A proposer result binds its row's slot, `pass × plan windows + plan window`. */
 export const clipSelectionResultBindingSchema = z.strictObject({ parentId: z.uuid(), parentGeneration: z.number().int().positive(), selectionHash: hash,
   windowIndex: z.number().int().min(0).max(CLIP_SELECTION_MAX_PROPOSER_ROWS - 1) });
@@ -110,6 +111,21 @@ export const clipSelectionEditorResultSchema = z.strictObject({
   audit: clipSelectionAuditSchema,
 });
 
+/** What a finished detection run delivered, stored on its `WorkflowRun` with the clips. A run that failed for any
+ * reason but `no_clips_detected` has no summary. */
+export const clipSelectionSummarySchema = z.strictObject({
+  /** The clips this run created, in `Clip.index` order. Fixed: later edits, deletions and added clips do not change it. */
+  deliveredClipIds: z.array(z.uuid()),
+  clipsDelivered: count,
+  /** Good clips found past the Clip Limit. */
+  spareMoments: count,
+  /** The one delivered clip scored under the usual floor, and nothing scored over it. */
+  belowFloor: z.boolean(),
+  /** Plan windows the run could not vouch for: no editor read them, and not because they were empty. */
+  uncheckedWindows: count,
+});
+
+export type ClipSelectionSummary = z.infer<typeof clipSelectionSummarySchema>;
 export type ClipEditorVerdict = z.infer<typeof clipEditorVerdictSchema>;
 export type ClipEditorRejectReason = z.infer<typeof clipEditorRejectReasonSchema>;
 export type ClipSelectionAudit = z.infer<typeof clipSelectionAuditSchema>;

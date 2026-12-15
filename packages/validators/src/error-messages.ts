@@ -97,6 +97,8 @@ export const USER_ERROR_MESSAGES: Record<string, string> = {
 		"We couldn't verify the media duration. Check the file and try again.",
 	source_has_no_speech:
 		"We couldn't find any speech in this video, so there is nothing to pick clips from. Try Caption only, or upload a video with audio.",
+	clip_length_exceeds_source:
+		"This video is shorter than the clip lengths you chose.",
 	whole_source_too_long:
 		"Caption-only videos can be up to 3 minutes. Trim the video and try again.",
 	whole_source_too_short:

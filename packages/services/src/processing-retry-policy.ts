@@ -53,6 +53,7 @@ export const PERMANENT_FAILURE_CODES: ReadonlySet<string> = new Set([
   "transcript_not_ready",
   "transcript_processing_window_empty",
   "source_has_no_speech",
+  "clip_length_exceeds_source",
   "whole_source_too_long",
   "whole_source_too_short",
   "dub_transcript_empty",

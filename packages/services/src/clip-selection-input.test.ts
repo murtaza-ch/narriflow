@@ -4,7 +4,7 @@ import { clipSelectionBytesHash, encodeClipSelectionInput, decodeClipSelectionIn
   clipSelectionEditorInputHash, encodeClipSelectionEditorResult, decodeClipSelectionEditorResult } from "./clip-selection-input";
 
 const parent = { id: "00000000-0000-4000-8000-000000000001", projectId: "00000000-0000-4000-8000-000000000002", generation: 1, deploymentEpoch: 1, inputHash: "a".repeat(64) };
-const capsule = () => ({ version: 3 as const, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
+const capsule = () => ({ version: 4 as const, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
   planning: { projectTitle: "Frozen title", contentPack: contentPackSchema.parse({ outputTypes: ["short_clip"], platformPlaybookVersion: "platform-playbook-v1" }),
     sourceDurationSec: 3600, sourceProbeDurationSec: 3600, utterances: [], fullText: "private transcript", speakerCount: 1, sourceLanguageCode: "en", audienceDataLine: "Frozen audience data" },
   editor: { captionPreset: DEFAULT_CAPTION_PRESET, studioEdits: studioEditsSchema.parse({}), sourceDurationSec: 3600, wholeSource: false,
@@ -29,13 +29,13 @@ test("the capsule binds the clip limit and the clip lengths: changing either cha
   expect(await chosen({ maxClips: null, clipLengthRanges: ["auto"] })).toBe(auto);
   expect(await chosen({ clipLengthRanges: ["60_to_89s", "under_30s"] })).toBe(await chosen({ clipLengthRanges: ["under_30s", "60_to_89s"] }));
 });
-test("a capsule from an older build no longer decodes, so a run frozen with the removed length fields can't resume as Auto", async () => {
+test("a capsule from an older build no longer decodes, so its run can't resume under this build's lengths and passes", async () => {
   const bytes = new Uint8Array(await Bun.file(new URL("./clip-selection-input-v1.fixture.json", import.meta.url)).arrayBuffer());
   const reference = { sha256: "e9dc779499e5dea9ef021c80d280464248b5f100cb48db6dc4f421cede184920", byteLength: bytes.byteLength };
   expect(await clipSelectionBytesHash(bytes)).toBe(reference.sha256);
-  await expect(decodeClipSelectionInput(bytes, reference, parent)).rejects.toThrow(/expected 3/);
-  const previous = new TextEncoder().encode(JSON.stringify({ ...capsule(), version: 2 }));
-  await expect(decodeClipSelectionInput(previous, { sha256: await clipSelectionBytesHash(previous), byteLength: previous.byteLength }, parent)).rejects.toThrow(/expected 3/);
+  await expect(decodeClipSelectionInput(bytes, reference, parent)).rejects.toThrow(/expected 4/);
+  const previous = new TextEncoder().encode(JSON.stringify({ ...capsule(), version: 3 }));
+  await expect(decodeClipSelectionInput(previous, { sha256: await clipSelectionBytesHash(previous), byteLength: previous.byteLength }, parent)).rejects.toThrow(/expected 4/);
 });
 test("a capsule frozen before emoji picks existed decodes with no picks, so finalization keeps its paid window results", async () => {
   const { emojiPicks: _omitted, ...editor } = capsule().editor;
@@ -53,6 +53,20 @@ test("window results salvage valid raw candidates and retain oversized optional 
   expect(decoded.clips[0]!.broll_cues).toHaveLength(30);
   expect(decoded).toMatchObject({ tokensUsed: 123, providerRequestId: "req_test", windowIndex: 1 });
   await expect(decodeClipSelectionResult(encoded.bytes, encoded, { ...binding, windowIndex: 0 })).rejects.toThrow("lineage");
+});
+
+test("only an explicitly empty list says a window holds nothing: any other answer without a usable moment is a failed attempt", async () => {
+  const binding = { parentId: parent.id, parentGeneration: 1, selectionHash: "d".repeat(64), windowIndex: 1 };
+  const clip = { title: "A story", start_time: 10, end_time: 55, hook_text: "A hook", payoff_text: "A payoff", reasoning: "A complete story", category: "story", platform_fit: ["tiktok"],
+    hook_strength: 80, emotional_intensity: 80, story_completeness_score: 95, broll_cues: [] };
+  const encode = (content: string) => encodeClipSelectionResult(binding, content, { tokensUsed: 1, providerRequestId: null });
+  const empty = await encode('{"clips":[]}');
+  expect((await decodeClipSelectionResult(empty.bytes, empty, binding)).clips).toEqual([]);
+  const backwards = { ...clip, start_time: 55, end_time: 10 };
+  for (const content of ["not json", "null", "[]", "{}", '{"clips":null}', '{"clips":{}}', JSON.stringify({ clips: [{ title: "Invalid" }] }), JSON.stringify({ clips: [backwards] })])
+    await expect(encode(content)).rejects.toMatchObject({ code: "selection_proposer_result_invalid", disposition: "retryable" });
+  // One usable moment is enough; the rest are dropped later, as before.
+  await expect(encode(JSON.stringify({ clips: [backwards, clip, 7] }))).resolves.toBeTruthy();
 });
 
 test("window results carry Clip Emphasis Words; a missing or malformed list is stored as empty, never dropping the clip", async () => {

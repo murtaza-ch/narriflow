@@ -1,8 +1,9 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { contentPackSchema, type TranscriptUtterance } from "@narriflow/validators";
-import { buildClipSelectionPlan, clipSelectionWindowPrompt, type ClipSelectionPlanInput } from "./clip-selection-plan";
+import { contentPackSchema, type ContentPack, type TranscriptUtterance } from "@narriflow/validators";
+import { buildClipSelectionPlan, clipSelectionWindowPrompt, selectionPassCount, type ClipSelectionPlanInput } from "./clip-selection-plan";
 import { CLIP_SELECTION_CANDIDATES_PER_WINDOW } from "./clip-selection-policy";
+import { WorkflowFailure } from "./workflow-attempt-contract";
 
 const pack = contentPackSchema.parse({ outputTypes: ["short_clip"], maxClips: 3, platformPlaybookVersion: "platform-playbook-v1" });
 function utterances(seconds: number): TranscriptUtterance[] {
@@ -39,8 +40,8 @@ test("windows are equal slices of at most 30 minutes, each asking for 30 candida
         expect(window.userPrompt).not.toContain("the system keeps the best");
       }
       expect(plan.windows.at(-1)!.endSec).toBe(seconds);
-      // The plan carries no clip limit: the chosen one changes nothing here.
-      expect(Object.keys(plan).sort()).toEqual(["durationPolicy", "kind", "sourceDurationSec", "sourceUtterances", "totalDurationSec", "utterances", "windows"]);
+      // The plan carries no clip limit: the chosen one changes the pass count only.
+      expect(Object.keys(plan).sort()).toEqual(["kind", "lengthPolicy", "passes", "sourceDurationSec", "sourceUtterances", "totalDurationSec", "utterances", "windows"]);
       // No step but the proposer builds a prompt.
       const bare = buildClipSelectionPlan(input(seconds));
       if (bare.kind === "selection") for (const window of bare.windows) expect(window).not.toHaveProperty("userPrompt");
@@ -84,4 +85,50 @@ test("the first processing-window sentence keeps its original boundary timing", 
   const plan = planned({ ...input(60), contentPack: { ...pack, processingStartSec: 10, processingEndSec: 50 } });
   expect(plan.windows[0]!.utterances[0]!.startSec).toBe(9);
   expect(plan.windows[0]!.userPrompt).toContain("start_sec=9.000");
+});
+
+test("few clips or a short range need fewer passes: the first rule that matches wins", () => {
+  for (const [maxClips, seconds, passes] of [[1, 3600, 2], [3, 3600, 2], [3, 60, 2], [4, 3600, 3], [10, 3600, 3], [11, 600, 3], [11, 601, 5], [100, 3600, 5], [null, 600, 3], [null, 601, 5], [null, 10800, 5]] as const) {
+    expect(selectionPassCount({ maxClips }, seconds), `${maxClips} clips, ${seconds} s`).toBe(passes);
+    const plan = buildClipSelectionPlan({ ...input(seconds), contentPack: { ...pack, maxClips } });
+    expect(plan.kind === "selection" && plan.passes).toBe(passes);
+  }
+  // The range the run processes decides, not the source.
+  const part = buildClipSelectionPlan({ ...input(3600), contentPack: { ...pack, maxClips: null, processingStartSec: 1000, processingEndSec: 1600 } });
+  expect(part.kind === "selection" && part.passes).toBe(3);
+});
+
+describe("a source shorter than every chosen length", () => {
+  const planFor = (contentPack: Partial<ContentPack>, over: Partial<ClipSelectionPlanInput> = {}) => buildClipSelectionPlan({ ...input(60), ...over, contentPack: { ...pack, ...contentPack } });
+  const code = (contentPack: Partial<ContentPack>, over: Partial<ClipSelectionPlanInput> = {}) => {
+    try { planFor(contentPack, over); } catch (error) { return error instanceof WorkflowFailure ? `${error.code}:${error.disposition}` : "other"; }
+    return null;
+  };
+  const refused = "clip_length_exceeds_source:permanent";
+
+  test("is refused at 29 999 ms and planned at 30 000 ms, by the exact probed length", () => {
+    // The stored duration is whole seconds, so only the probe can tell these apart.
+    expect(code({ clipLengthRanges: ["30_to_59s"] }, { sourceDurationSec: 30, sourceProbeDurationSec: 29.999 })).toBe(refused);
+    expect(code({ clipLengthRanges: ["30_to_59s"] }, { sourceDurationSec: 30, sourceProbeDurationSec: 30 })).toBeNull();
+    // Half a millisecond short is short: the edge rounds inward, as a cut's does.
+    expect(code({ clipLengthRanges: ["30_to_59s"] }, { sourceDurationSec: 30, sourceProbeDurationSec: 29.9996 })).toBe(refused);
+    // The smallest chosen length decides.
+    expect(code({ clipLengthRanges: ["under_30s", "90s_to_3m"] }, { sourceDurationSec: 30, sourceProbeDurationSec: 29.999 })).toBeNull();
+  });
+
+  test("measures the processed range, cut where the source ends", () => {
+    const clipLengthRanges: ContentPack["clipLengthRanges"] = ["30_to_59s"];
+    expect(code({ clipLengthRanges, processingStartSec: 10, processingEndSec: 39 })).toBe(refused);
+    expect(code({ clipLengthRanges, processingStartSec: 10, processingEndSec: 40 })).toBeNull();
+    expect(code({ clipLengthRanges, processingStartSec: 31, processingEndSec: 90 })).toBe(refused);
+    expect(code({ clipLengthRanges, processingStartSec: 30, processingEndSec: 90 })).toBeNull();
+  });
+
+  test("comes before the speech check, and never applies to Auto or to a caption-only run", () => {
+    const silent = { utterances: [], fullText: "", sourceDurationSec: 20, sourceProbeDurationSec: 20 };
+    expect(code({ clipLengthRanges: ["30_to_59s"] }, silent)).toBe(refused);
+    expect(code({ clipLengthRanges: ["auto"] }, silent)).toBe("source_has_no_speech:permanent");
+    expect(code({ clipLengthRanges: ["auto"] }, { sourceDurationSec: 5, sourceProbeDurationSec: 5 })).toBeNull();
+    expect(planFor({ clipLengthRanges: ["90s_to_3m"], mode: "caption_only" }, { sourceDurationSec: 20, sourceProbeDurationSec: 20 }).kind).toBe("caption_only");
+  });
 });

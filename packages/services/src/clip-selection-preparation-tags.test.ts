@@ -7,7 +7,7 @@ const utterance = (index: number, startSec: number): TranscriptUtterance => ({ i
   words: [{ word: "so", startSec, endSec: startSec + 0.3, confidence: null }, { word: "funny", startSec: startSec + 0.4, endSec: startSec + 2, confidence: null }] });
 
 function capsule(addEmojis: boolean): ClipSelectionInput {
-  return { version: 3, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
+  return { version: 4, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
     planning: { projectTitle: "Lisbon weekend", contentPack: contentPackSchema.parse({ outputTypes: ["short_clip"], platformPlaybookVersion: "platform-playbook-v1", addEmojis }),
       sourceDurationSec: 300, sourceProbeDurationSec: 300, utterances: [utterance(0, 0), utterance(1, 100)], fullText: "x", speakerCount: 1, sourceLanguageCode: "ur", audienceDataLine: null },
     editor: { captionPreset: DEFAULT_CAPTION_PRESET, studioEdits: studioEditsSchema.parse({}), sourceDurationSec: 300, wholeSource: false,

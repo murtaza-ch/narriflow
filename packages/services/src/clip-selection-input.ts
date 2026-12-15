@@ -1,6 +1,8 @@
-import { CLIP_EDITOR_REQUEST_VERSION } from "./clip-editor-pass";
-import { CLIP_EDITOR_JSON_SCHEMA, CLIP_EDITOR_SYSTEM_PROMPT, CLIP_EDITOR_USER_TEMPLATE } from "./clip-editor-prompt";
-import { clipSelectionEditorResultSchema, clipSelectionInputSchema, clipSelectionResultSchema, clipDetectionLlmResponseSchema, type ClipSelectionEditorResult, type ClipSelectionInput, type ClipSelectionParent, type ClipSelectionResultBinding } from "@narriflow/validators";
+import { CLIP_EDITOR_REQUEST_VERSION, clipEditorSystemPrompt } from "./clip-editor-pass";
+import { CLIP_EDITOR_JSON_SCHEMA, CLIP_EDITOR_USER_TEMPLATE } from "./clip-editor-prompt";
+import { CLIP_DETECTION_JSON_SCHEMA, normalizeLlmClip, proposerSystemPrompt } from "./clip-selection-policy";
+import { WorkflowFailure } from "./workflow-attempt-contract";
+import { clipLengthPolicy, clipSelectionEditorResultSchema, clipSelectionInputSchema, clipSelectionResultSchema, clipDetectionLlmResponseSchema, type ClipLengthRange, type ClipSelectionEditorResult, type ClipSelectionInput, type ClipSelectionParent, type ClipSelectionResultBinding } from "@narriflow/validators";
 
 /** Keys are sorted so JSONB's object order cannot change immutable byte identity. */
 function canonical(value: unknown): string {
@@ -21,17 +23,24 @@ async function decode(bytes: Uint8Array, reference: { sha256: string; byteLength
   if (!bytes.byteLength || bytes.byteLength > maximum || bytes.byteLength !== reference.byteLength || await clipSelectionBytesHash(bytes) !== reference.sha256) throw new Error("Selection object checksum mismatch");
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 }
-/** What the running code would freeze into a capsule's `editorPass`, apart from the model. */
-export async function clipEditorContract(): Promise<Omit<ClipSelectionInput["editorPass"], "provider">> {
-  return { systemPrompt: CLIP_EDITOR_SYSTEM_PROMPT, userTemplate: CLIP_EDITOR_USER_TEMPLATE, requestVersion: CLIP_EDITOR_REQUEST_VERSION,
-    responseSchemaHash: await clipSelectionBytesHash(new TextEncoder().encode(JSON.stringify(CLIP_EDITOR_JSON_SCHEMA))) };
+const schemaHash = (schema: unknown) => clipSelectionBytesHash(new TextEncoder().encode(JSON.stringify(schema)));
+/** The proposer's and the editor's prompts, schemas and request builder for these clip lengths: what the running code
+ * freezes into a capsule, apart from the models. */
+export async function clipSelectionContract(ranges: readonly ClipLengthRange[]): Promise<
+  Pick<ClipSelectionInput, "systemPrompt" | "responseSchemaHash"> & { editorPass: Omit<ClipSelectionInput["editorPass"], "provider"> }
+> {
+  const policy = clipLengthPolicy(ranges);
+  return { systemPrompt: proposerSystemPrompt(policy), responseSchemaHash: await schemaHash(CLIP_DETECTION_JSON_SCHEMA),
+    editorPass: { systemPrompt: clipEditorSystemPrompt(policy), userTemplate: CLIP_EDITOR_USER_TEMPLATE, requestVersion: CLIP_EDITOR_REQUEST_VERSION,
+      responseSchemaHash: await schemaHash(CLIP_EDITOR_JSON_SCHEMA) } };
 }
-/** A capsule frozen under other prompts, schema or request builder is not answered by this code. */
-export async function clipEditorContractMatches(editorPass: ClipSelectionInput["editorPass"]): Promise<boolean> {
-  const current = await clipEditorContract();
-  return editorPass.systemPrompt === current.systemPrompt && editorPass.userTemplate === current.userTemplate &&
-    editorPass.responseSchemaHash === current.responseSchemaHash && editorPass.requestVersion === current.requestVersion;
+/** A capsule frozen under other prompts, schemas or request builder is not answered by this code. */
+export async function clipSelectionContractMatches({ systemPrompt, responseSchemaHash, editorPass, planning }: ClipSelectionInput): Promise<boolean> {
+  const { provider: _, ...frozen } = editorPass;
+  return canonical({ systemPrompt, responseSchemaHash, editorPass: frozen }) === canonical(await clipSelectionContract(planning.contentPack.clipLengthRanges));
 }
+
+const invalidProposerResult = () => new WorkflowFailure("selection_proposer_result_invalid", "retryable", "The proposer's answer could not be used");
 
 export function encodeClipSelectionInput(input: ClipSelectionInput) { return encode(clipSelectionInputSchema.parse(input), 16_777_216); }
 export async function decodeClipSelectionInput(bytes: Uint8Array, reference: { sha256: string; byteLength: number }, parent: ClipSelectionParent): Promise<ClipSelectionInput> {
@@ -43,16 +52,18 @@ export async function clipSelectionWindowInputHash(input: { selectionHash: strin
   return clipSelectionBytesHash(new TextEncoder().encode(canonical(input)));
 }
 
-/** Preserve the detector's individual-clip salvage and lenient raw cue contract. */
+/** Preserve the detector's individual-clip salvage and lenient raw cue contract. Only an explicitly empty list says the
+ * window holds nothing: an answer without a list, or whose items are all unusable, is a failed attempt. */
 export async function encodeClipSelectionResult(binding: ClipSelectionResultBinding, content: string, metadata: { tokensUsed: number; providerRequestId: string | null }) {
   let parsed: unknown;
-  try { parsed = JSON.parse(content); } catch { throw new Error("Selection provider result is not JSON"); }
-  const complete = clipDetectionLlmResponseSchema.safeParse(parsed);
-  let clips = complete.success ? complete.data.clips : [];
-  if (!complete.success && parsed && typeof parsed === "object" && "clips" in parsed && Array.isArray(parsed.clips)) clips = parsed.clips.flatMap(raw => {
+  try { parsed = JSON.parse(content); } catch { throw invalidProposerResult(); }
+  const items = parsed && typeof parsed === "object" && "clips" in parsed ? parsed.clips : null;
+  if (!Array.isArray(items)) throw invalidProposerResult();
+  const clips = items.flatMap(raw => {
     const clip = clipDetectionLlmResponseSchema.shape.clips.element.safeParse(raw);
     return clip.success ? [clip.data] : [];
   });
+  if (items.length && !clips.some(clip => normalizeLlmClip(clip))) throw invalidProposerResult();
   return encode(clipSelectionResultSchema.parse({ version: 1, ...binding, tokensUsed: metadata.tokensUsed, providerRequestId: metadata.providerRequestId, clips }), 1_048_576);
 }
 export async function decodeClipSelectionResult(bytes: Uint8Array, reference: { sha256: string; byteLength: number }, binding: ClipSelectionResultBinding) {

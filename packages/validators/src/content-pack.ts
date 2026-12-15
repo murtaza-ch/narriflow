@@ -126,6 +126,11 @@ export const CLIP_LENGTH_INTERVALS: Record<ExplicitClipLengthRange, ClipLengthIn
   "90s_to_3m": { startMs: 90_000, endMs: 180_000, endInclusive: true },
 };
 
+/** Whether a clip of this whole-millisecond length is in the interval. */
+export function clipLengthInInterval(lengthMs: number, { startMs, endMs, endInclusive }: ClipLengthInterval): boolean {
+  return lengthMs >= startMs && (endInclusive ? lengthMs <= endMs : lengthMs < endMs);
+}
+
 /** Auto's one duration policy, in seconds: 25-180 allowed at both ends, 30-180 preferred. */
 const AUTO_CLIP_LENGTH = { kind: "auto", targetSec: 45, minSec: 25, preferredMinSec: 30, preferredMaxSec: 180, maxSec: 180 } as const;
 

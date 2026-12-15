@@ -7,7 +7,7 @@ export {
 } from "./caption-preset";
 import { brollCuesArraySchema } from "./broll";
 import { captionPresetSchema } from "./caption-preset";
-import { contentPackInputSchema, clipPlatformTargetSchema } from "./content-pack";
+import { clipLengthPolicy, contentPackInputSchema, clipPlatformTargetSchema, type ClipLengthRange } from "./content-pack";
 import { sourceRangeSchema } from "./edit-ranges";
 import { studioEditsSchema } from "./studio-edits";
 import { transcriptUtteranceSchema } from "./transcript";
@@ -294,6 +294,25 @@ export function wholeSourceWindowFault(window: { startSec: number; endSec: numbe
   const durationSec = window.endSec - window.startSec;
   if (durationSec < WHOLE_SOURCE_CLIP_MIN_DURATION_SEC) return "whole_source_too_short";
   return clipDurationWithinBounds(durationSec, true, 0) ? null : "whole_source_too_long";
+}
+
+/** Whether the processed part of a source is shorter than every clip length chosen, so no cut of it can be valid. It is
+ *  measured as a cut is: in whole milliseconds, rounded inward at the source edge. Auto is never too long. */
+export function clipLengthsExceedSource(
+  pack: { clipLengthRanges: readonly ClipLengthRange[]; processingStartSec: number | null; processingEndSec: number | null },
+  source: { durationSec: number; probeDurationSec: number | null },
+): boolean {
+  const policy = clipLengthPolicy(pack.clipLengthRanges);
+  if (policy.kind === "auto") return false;
+  const { startSec, endSec } = wholeSourceWindow(pack, source);
+  return millisecondInside(endSec, "end") - millisecondInside(startSec, "start") < policy.intervals[0]!.startMs;
+}
+
+/** The nearest whole millisecond to a hard edge that is not outside it. */
+export function millisecondInside(edgeSec: number, side: "start" | "end"): number {
+  const nearest = Math.round(edgeSec * 1000);
+  if (side === "start") return nearest / 1000 < edgeSec ? nearest + 1 : nearest;
+  return nearest / 1000 > edgeSec ? nearest - 1 : nearest;
 }
 
 /** The shape of a boundaries request. Duration limits depend on the clip, so

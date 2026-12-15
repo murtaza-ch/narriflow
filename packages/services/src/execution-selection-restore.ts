@@ -1,13 +1,12 @@
 import { Prisma, type ClipSelectionWindow, type PrismaClient } from "@prisma/client";
-import { CLIP_SELECTION_MAX_PROPOSER_ROWS, CLIP_SELECTION_PASSES, parseStoredContentPack, type ClipSelectionInput, type ClipSelectionParent, type ContentPack } from "@narriflow/validators";
+import { CLIP_SELECTION_MAX_PROPOSER_ROWS, parseStoredContentPack, type ClipSelectionInput, type ClipSelectionParent, type ContentPack } from "@narriflow/validators";
 import type { ExecutionRestorePage, ExecutionRestorePreparedPhase } from "./execution-restore";
 import { assertExecutionRestorePage } from "./execution-restore-pages";
 import { lockExecutionRecoveryParents } from "./execution-recovery-locks";
 import { readWorkflowRunInputHash } from "./workflow-dispatch";
 import { buildClipSelectionPlan } from "./clip-selection-plan";
 import { CLIP_SELECTION_CAPACITY_WAIT, CLIP_SELECTION_TRANSCRIPT_LINEAGE, clipSelectionLineageCurrent, clipSelectionMembership, editorProposerIndex, type ClipSelectionObjectReference } from "./clip-selection-window";
-import { decodeClipSelectionInput, decodeClipSelectionResult, decodeClipSelectionEditorResult, encodeClipSelectionInput, encodeClipSelectionResult, encodeClipSelectionEditorResult, clipEditorContractMatches, clipSelectionEditorInputHash, clipSelectionWindowInputHash, clipSelectionBytesHash } from "./clip-selection-input";
-import { SYSTEM_PROMPT, CLIP_DETECTION_JSON_SCHEMA } from "./clip-selection-policy";
+import { decodeClipSelectionInput, decodeClipSelectionResult, decodeClipSelectionEditorResult, encodeClipSelectionInput, encodeClipSelectionResult, encodeClipSelectionEditorResult, clipSelectionContractMatches, clipSelectionEditorInputHash, clipSelectionWindowInputHash, clipSelectionBytesHash } from "./clip-selection-input";
 import { writeClipSelectionObject, type ClipSelectionStorage } from "./clip-selection-preparation";
 import { admitMediaCleanupObligations } from "./media-cleanup-admission";
 import { lockPlannedExecutionObject,fenceRestoreObjectPut } from "./execution-object-cleanup";
@@ -75,12 +74,12 @@ export async function planSelectionRestore({state,page,storage}:{state:Selection
   const ordered=[...proposers,...editors];
   if(state.old.some((row,index)=>row!==ordered[index]))throw invalid();
   const first=proposers[0]!,prior=object(first),input=await decodeClipSelectionInput(await storage.read(prior),prior,state.oldParent);
-  if(input.systemPrompt!==SYSTEM_PROMPT || input.responseSchemaHash!==await clipSelectionBytesHash(new TextEncoder().encode(JSON.stringify(CLIP_DETECTION_JSON_SCHEMA))) || !await clipEditorContractMatches(input.editorPass) ||
+  if(!await clipSelectionContractMatches(input) ||
     (await encodeClipSelectionInput({...input,planning:{...input.planning,contentPack:state.pack}})).sha256!==first.selectionHash || input.transcript.contentHash!==state.transcriptHash)throw invalid();
   if(input.transcript.id!==first.transcriptId || input.transcript.generation!==first.transcriptGeneration || input.transcript.attemptId!==first.transcriptAttemptId || input.transcript.sourceRevision!==first.sourceRevision || input.transcript.sourceAudioId!==first.sourceAudioId || input.transcript.sourceAudioBindingHash!==first.sourceAudioBindingHash)throw invalid();
   const selection=buildClipSelectionPlan(input.planning),windows=selection.kind==="selection"?selection.windows:[{windowIndex:0,startSec:selection.clips[0]!.startSec,endSec:selection.clips[0]!.endSec}];
   // Proposer slot `s` covers plan window `s mod W`, one row per pass.
-  if((selection.kind==="selection"?CLIP_SELECTION_PASSES*windows.length:1)!==first.windowCount || proposers.some(row=>{const window=windows[row.windowIndex%windows.length]!;return row.startSec!==window.startSec || row.endSec!==window.endSec;}))throw invalid();
+  if((selection.kind==="selection"?selection.passes*windows.length:1)!==first.windowCount || proposers.some(row=>{const window=windows[row.windowIndex%windows.length]!;return row.startSec!==window.startSec || row.endSec!==window.endSec;}))throw invalid();
   // Caption/mode/prompt/guidance stay exactly as admitted in the capsule;
   // mutable Project summaries or brand defaults cannot rewrite them on replay.
   const encoded=await encodeClipSelectionInput({...input,parent:state.parent} as ClipSelectionInput),inputKey=`projects/${state.parent.projectId}/selection/${state.parent.id}/${crypto.randomUUID()}/${encoded.sha256}.json`;

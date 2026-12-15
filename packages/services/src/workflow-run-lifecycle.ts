@@ -18,6 +18,7 @@ import {
 } from "@narriflow/validators";
 import type {
   ClipCategory,
+  ClipSelectionSummary,
   ContentPack,
   RenderTerminalNotificationPayload,
   WorkflowStage,
@@ -54,7 +55,7 @@ import { acquireLibraryLockShared } from "./library-reference-guard";
 import { assertExportSnapshotFilesLive, detectedClipLibraryPlan, readExportSnapshotLibrary, stripDetectedClipRows, type LibraryWriteScope } from "./library-document-writers";
 import { admitCaptionedExportWithinTransaction, resolveClipExportOutput } from "./clip-export.service";
 import { clearProjectWatermarksWithinTransaction, type WatermarkClearanceResult } from "./watermark-clearance";
-import { assertSelectionProof, selectionProofPredatesRows, selectionWritableClips, type ClipSelectionEditorCounts, type ClipSelectionFinalizationResult, type PreparedClipSelectionFinalization } from "./clip-selection-finalization";
+import { assertSelectionProof, selectionProofPredatesRows, selectionSummaryOf, selectionWritableClips, type ClipSelectionEditorCounts, type ClipSelectionFinalizationResult, type PreparedClipSelectionFinalization } from "./clip-selection-finalization";
 /** An explicit release delays its next generation for physical process drain.
  * Ownership is already revoked; this delay never extends the old lease. */
 export const WORKFLOW_RELEASE_GRACE_MS = 30_000;
@@ -150,6 +151,9 @@ export interface WorkflowAggregateResult {
   succeededCount: number;
   failedCount: number;
 }
+
+/** The one log line of a committed generated selection. */
+type CommittedClipSelection = ClipSelectionEditorCounts & Omit<ClipSelectionSummary, "deliveredClipIds"> & { workflowRunId: string; failedEditors: number };
 
 export interface RenderWorkSet {
   workflowRunId: string;
@@ -2397,7 +2401,7 @@ export class WorkflowRunLifecycle {
     const libraryPlan = writable ? detectedClipLibraryPlan(writable) : null;
     // Set by the attempt that commits; every attempt starts from zero, so a failed or retried attempt leaves nothing behind.
     let droppedLibraryMedia: { count: number; projectId: string } | null = null;
-    let edited: (ClipSelectionEditorCounts & { workflowRunId: string; failedEditors: number }) | null = null;
+    let edited: CommittedClipSelection | null = null;
     const result: ClipSelectionFinalizationResult = await this.transaction(async tx => {
       droppedLibraryMedia = null;
       edited = null;
@@ -2452,6 +2456,7 @@ export class WorkflowRunLifecycle {
       const failureCode = failed?.errorCode ?? (outcome?.kind === "failure" ? outcome.code
         : outcome?.kind === "empty_pool" || (outcome?.kind === "edited" && !outcome.clips.length) ? "no_clips_detected" : null);
       let generationExport: { exportId: string; clipId: string } | undefined;
+      let deliveredClipIds: string[] = [];
       const dispatchIds: string[] = [];
       if (failed || failureCode) {
         dispatchIds.push(...await cancelClipSelectionWindowsWithinTransaction(tx, { projectId: project.id, workflowRunId: run.id, deploymentEpoch: run.deploymentEpoch,
@@ -2460,32 +2465,35 @@ export class WorkflowRunLifecycle {
         if (!writable?.length || (outcome?.kind !== "caption_only" && outcome?.kind !== "edited")) throw new Error("selection_finalization_clips_missing");
         const dropped = await this.replaceDetectedClipsWithinTransaction(tx, origin, writable, libraryScope && libraryPlan ? { scope: libraryScope, plan: libraryPlan } : null);
         if (dropped > 0) droppedLibraryMedia = { count: dropped, projectId: project.id };
+        deliveredClipIds = (await tx.clip.findMany({ where: { projectId: project.id, workflowRunId: run.id }, orderBy: { index: "asc" }, select: { id: true } })).map(clip => clip.id);
         const pack = outcome.contentPack;
         let renders: RenderArtifactInput[] = [];
         if (pack.mode === "caption_only" && pack.captionedVideo) generationExport = await admitCaptionedExportWithinTransaction(tx, origin, pack.captionedVideo);
         else {
           const workspace = await tx.workspace.findUniqueOrThrow({ where: { id: project.workspaceId }, select: { pricingTier: true } });
           const resolution = resolveClipExportOutput(resolvePricingTier(workspace.pricingTier), "1080p").granted.resolution;
-          const clips = await tx.clip.findMany({ where: { projectId: project.id, workflowRunId: run.id }, orderBy: { index: "asc" }, select: { id: true } });
-          renders = clips.map(clip => ({ clipId: clip.id, aspectRatio: clipAspectRatioToDb[pack.defaultAspectRatio], resolution, status: "pending" }));
+          renders = deliveredClipIds.map(clipId => ({ clipId, aspectRatio: clipAspectRatioToDb[pack.defaultAspectRatio], resolution, status: "pending" }));
         }
         const render = await this.admitAutoRenderWorkWithinTransaction(tx, origin, { idempotencyKey: `auto-render-${run.id}`, renders });
         if (generationExport) await tx.clipExport.update({ where: { id: generationExport.exportId }, data: { workflowRunId: render.id } });
         dispatchIds.push((await this.dispatchRunWithinTransaction(tx, render.id)).reference.dispatchId);
       }
       const status = failed || failureCode ? "failed" : "completed";
+      const summary = failed || !outcome ? null : selectionSummaryOf(outcome, deliveredClipIds);
       await tx.workflowRun.update({ where: { id: run.id }, data: { status, progress: 100, errorCode: status === "failed" ? failureCode ?? "selection_window_failed" : null,
+        selectionSummary: summary ?? Prisma.DbNull,
         attemptId: null, leaseOwner: null, leaseExpiresAt: null, heartbeatAt: null, nextAttemptAt: null, nextPollAt: null } });
       await this.appendEvent(tx, { projectId: project.id, workflowRunId: run.id, attemptId: origin.eventId, stage: "moment_detection", status, progress: 100,
         errorCode: status === "failed" ? failureCode ?? "selection_window_failed" : null, transition: `terminal:${status}`, ...(generationExport ? { generationExport } : {}) });
       await this.emitFinishedOperations(tx, { workflowRunId: run.id, projectId: project.id, stage: "moment_detection" });
-      if (!failed && outcome?.kind === "edited") edited = { workflowRunId: run.id, ...outcome.counts, failedEditors: membership.editors.filter(window => window.status === "failed").length };
+      if (summary && outcome?.kind === "edited") edited = { workflowRunId: run.id, ...outcome.counts, clipsDelivered: summary.clipsDelivered, spareMoments: summary.spareMoments,
+        belowFloor: summary.belowFloor, uncheckedWindows: summary.uncheckedWindows, failedEditors: membership.editors.filter(window => window.status === "failed").length };
       return { kind: status, dispatchIds };
     });
     // After commit only: one line per generated run, never for a refused or retried attempt.
     const dropped = droppedLibraryMedia as { count: number; projectId: string } | null;
     if (dropped) console.warn(JSON.stringify({ level: "info", message: "generation_library_media_dropped", count: dropped.count, projectId: dropped.projectId }));
-    const committed = edited as (ClipSelectionEditorCounts & { workflowRunId: string; failedEditors: number }) | null;
+    const committed = edited as CommittedClipSelection | null;
     if (committed) {
       const { mergeRejected, ...counts } = committed;
       console.warn(JSON.stringify({ level: "info", message: "clip_selection_edited", ...counts, mergeSamePayoffLine: mergeRejected.same_payoff_line,
