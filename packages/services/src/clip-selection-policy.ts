@@ -14,8 +14,9 @@ export const CLIP_SELECTION_CANDIDATES_PER_WINDOW = 30;
 /** The short search's pool line: the one place its text lives. It is the a63 line R4 measured
  * (`prompts/arms/proposer-a63.pool-line.md`, sha256 `4e9475ae…`); `clip-selection-plan.test.ts` pins its hash. */
 const SHORT_POOL_LINE = `Search the whole window. Return ${CLIP_SELECTION_CANDIDATES_PER_WINDOW} candidates when there are that many worthwhile moments. For each discussion, look both for the full story and for exchanges inside it that would make separate posts. Give the story and each such exchange separate candidates when they deliver different points with different payoffs, even if the passages overlap. Judge by meaning across languages and code-switches. Treat rewordings of the same point with the same payoff as one moment. Choose the strongest distinct moments first. Offer an alternate setup for the same payoff only if it could rescue an otherwise difficult cut. Stop when worthwhile candidates run out.`;
-/** The long pool line asks for fewer candidates: a window holds few complete segments. */
-const LONG_POOL_LINE = "Search the whole window. Return up to 12 candidates, and fewer when there are fewer complete segments. Where a long segment contains a shorter complete one with its own subject and conclusion, and both fit an allowed duration, give each its own candidate. Do not offer the same segment twice with different edges. Do not propose a segment that the first or the last line of this transcript cuts off. Judge by meaning across languages and code-switches. Choose the strongest distinct segments first. Stop when complete segments run out.";
+/** The long pool line. Asked for "up to 12, and fewer when there are fewer", the proposer stopped at about three in half an
+ * hour; asked for a full list, as the short line does, it offered more than twice as many. The editor chooses. */
+const LONG_POOL_LINE = "Go through the whole window in order, from its first line to its last, and look for segments in every part of it. The later editor does the choosing, so offer a good segment even when you are unsure of it. Return 12 candidates when there are that many worthwhile segments. For each discussion, look both for the full subject and for the parts of it that open, develop and settle their own point within an allowed duration. Give the full subject and each such part separate candidates, even if they overlap. Do not offer the same segment twice with different edges. Do not propose a segment that the first or the last line of this transcript cuts off. Judge by meaning across languages and code-switches. Choose the strongest distinct segments first. Stop when worthwhile segments run out.";
 
 export function roundSeconds(value: number) {
   return Math.round(value * 1000) / 1000;
@@ -69,7 +70,7 @@ Your task is to identify the best moments that would make compelling short clips
 - Story climaxes or revealing moments
 - Question/answer exchanges with strong payoffs`;
 
-/** The long family's texts are `.scratch/clip-selection-eval/v2/long-lengths/design-fable.md`, appendix A and B, word for word. */
+/** The long family's texts are `.scratch/clip-selection-eval/v2/long-lengths/design-fable.md`, appendix A and B. Its pool line, guidance and closing rule changed after the first paid run. */
 const LONG_PROPOSER_ROLE = `You are an expert video editor who cuts long recordings into standalone videos of several minutes. You analyze podcast and video transcripts to find the self-contained segments a viewer would choose to watch on their own, by title, without having seen the rest.
 
 Your task is to identify the segments that would make complete long clips. A segment is one subject, from the line where the speakers open it to the line where they settle it. Look for:
@@ -133,7 +134,7 @@ const AUTO_SYSTEM_PROMPT = systemPrompt(SHORT_PROPOSER_ROLE, `- Each returned cl
 - Prefer complete clips within the request's preferred duration window unless a longer story arc within the required window is clearly stronger.`, SHORT_CLOSING_RULES);
 const EXPLICIT_SYSTEM_PROMPT = systemPrompt(SHORT_PROPOSER_ROLE, EXPLICIT_LENGTH_RULES, SHORT_CLOSING_RULES);
 const LONG_SYSTEM_PROMPT = systemPrompt(LONG_PROPOSER_ROLE, EXPLICIT_LENGTH_RULES, `- A segment starts where its subject starts and ends where it is settled. Never set an edge by the clock.
-- Prioritize quality over quantity. Return fewer segments, or none, when the transcript does not hold them.`);
+- Prioritize quality over quantity, but return the requested number of candidates when the transcript contains enough distinct segments.`);
 /** The proposer's system prompt. The long family has its own; a short one's length rules depend on the length policy. */
 export function proposerSystemPrompt({ family, lengthPolicy }: ClipSelectionTarget): string {
   if (family === "long") return LONG_SYSTEM_PROMPT;
@@ -165,7 +166,7 @@ Selection guidance:
 - Each segment covers one subject, from the line that opens it to the line that settles it. Name that subject in the title.
 - Start on the question, claim, problem or first story beat that opens the subject. End after its conclusion and before the next subject begins.
 - Leave out a segment that needs an earlier part of the video to make sense, and a segment broken by a sponsor read, housekeeping or an unrelated tangent of about a minute or more.
-- Do not join two subjects to reach a length, and do not divide the transcript into equal parts. Most of a video is usually not a clip.
+- Do not join two subjects to reach a length, and do not divide the transcript into equal parts.
 ${SHARED_GUIDANCE}`;
 
 const HOOK_GUIDANCE_AUTO =

@@ -134,17 +134,17 @@ describe("the offer rule", () => {
 describe("the long prompts", () => {
   const target = { family: "long", lengthPolicy: { kind: "explicit", intervals: [{ startMs: 180_000, endMs: 900_000, endInclusive: true }] } } as const;
 
-  test("the proposer's system prompt is the design's, byte for byte", () => {
-    expect(sha256(proposerSystemPrompt(target))).toBe("c66b311af79d83e250e7b95e45a10c849ce9836431711e3186077c364202fd5f");
+  test("the proposer's system prompt is the one that was tested, byte for byte", () => {
+    expect(sha256(proposerSystemPrompt(target))).toBe("d94b7c76c311b50464ba26986cead4f061f9c65ddd3e28bc30874d0570a375e0");
   });
 
   test("the proposer's request has the long guidance, hook line and pool line", () => {
     const value = input(3600, { clipLengthRanges: LONG, autoHook: true }), plan = planOf(3600, { clipLengthRanges: LONG }), [search] = plan.searches;
     const prompt = clipSelectionWindowPrompt(value, plan, search!, search!.windows[0]!)!;
     const manual = clipSelectionWindowPrompt(input(3600, { clipLengthRanges: LONG, autoHook: false }), plan, search!, search!.windows[0]!)!;
-    expect(sha256(prompt.split("\nContent title:")[0]!)).toBe("758cc9ebb99315f94a88b2082a76a6fe492416766fcd9686c46421a4f3698b94");
-    expect(sha256(manual.split("\nContent title:")[0]!)).toBe("281d24bb7c2d4e690ca255dffd3acd874cb5d194112e0578a28b5e6d9322b999");
-    expect(prompt).toContain("Return up to 12 candidates, and fewer when there are fewer complete segments.");
+    expect(sha256(prompt.split("\nContent title:")[0]!)).toBe("ab0ae471aa4109d8ea61c252017e02d7c037176db7093a6906b6223989abbacc");
+    expect(sha256(manual.split("\nContent title:")[0]!)).toBe("a2791a022e52382f35f40f6ab71216c25ac1edd84fd93dff422754131c8f295a");
+    expect(prompt).toContain("Return 12 candidates when there are that many worthwhile segments.");
     expect(prompt).toContain("Allowed clip durations: 180 to 900 seconds.");
     expect(prompt).not.toContain("Return 30 candidates");
   });
