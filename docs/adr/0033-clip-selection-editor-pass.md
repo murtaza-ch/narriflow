@@ -53,6 +53,7 @@ Clip selection asked a cheap model for candidates, window by window, and then ra
 - **Staggered passes.** Starting passes one after another needs per-pass barriers and phases; pass-major slot order already lets the first pass reach the capacity queue first.
 - **Dropping E's screen.** It never fired in R4, but removing it makes the shipped merge differ from the measured one. Its thresholds are stricter than the prompt's cap, which applies only below 40, so a cut that follows the prompt (for example hook 65, completeness 59, overall 65) is still screened.
 - **The cheaper model as editor.** It scored about 1 point lower and 16 points fewer of its clips were worth posting. The saving is $0.02 to $0.08 per video.
+- **A last check after the merge.** One `gpt-6-luna` high call per plan window could move the start or end of clips scored under 75, behind strict guards. Tested 2026-12-15 on the length-range deliveries: of 263 clips it recut 18. Four blind judges counted 5 of them postable before and 2 after, with none repaired and 3 broken. The added line often named the subject but started on a sentence fragment or on the previous topic. Twelve recuts made by hand went from 3 postable to 5, with 4 repaired and 2 broken, so even good edits save few clips. The judges scored the repeated control clips identically, so their own noise was not measured.
 - **An audit column on the window row.** It needs a schema change and an exception to the trigger that makes completed rows immutable, for a reader that does not exist yet.
 
 ## Consequences
