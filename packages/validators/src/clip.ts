@@ -7,7 +7,7 @@ export {
 } from "./caption-preset";
 import { brollCuesArraySchema } from "./broll";
 import { captionPresetSchema } from "./caption-preset";
-import { contentPackSchema, clipPlatformTargetSchema } from "./content-pack";
+import { contentPackInputSchema, clipPlatformTargetSchema } from "./content-pack";
 import { sourceRangeSchema } from "./edit-ranges";
 import { studioEditsSchema } from "./studio-edits";
 import { transcriptUtteranceSchema } from "./transcript";
@@ -455,6 +455,6 @@ export type BrollSearchQuery = z.infer<typeof brollSearchQuerySchema>;
 
 
 export const regenerateClipsRequestSchema = z.object({
-  contentPack: contentPackSchema,
+  contentPack: contentPackInputSchema,
 }).strict();
 export type RegenerateClipsRequest = z.infer<typeof regenerateClipsRequestSchema>;

@@ -1,4 +1,4 @@
-import { buildGenerationContentPack } from "./integration";
+import { buildGenerationContentPack, type GenerationSettingsInput } from "./integration";
 import type { RecipeInput } from "./recipe";
 
 /** A built-in Recipe a person starts from. Its input has no Brand Profile, so
@@ -11,20 +11,19 @@ export interface RecipeStarter {
   input: RecipeInput;
 }
 
-const podcastToShorts = buildGenerationContentPack({
-  maxClips: 10,
+const conversationShorts: GenerationSettingsInput = {
   clipLengthRanges: ["30_to_59s"],
   defaultAspectRatio: "9:16",
   autoHook: true,
   removeSilences: true,
-});
+};
 
 export const RECIPE_STARTERS: readonly RecipeStarter[] = [
   {
     id: "podcast-to-shorts",
     name: "Podcast to Shorts",
     tagline: "Up to ten hook-first vertical clips from a long conversation.",
-    input: { name: "Podcast to Shorts", contentPack: podcastToShorts },
+    input: { name: "Podcast to Shorts", contentPack: buildGenerationContentPack({ ...conversationShorts, maxClips: 10 }) },
   },
   {
     id: "talking-head",
@@ -67,10 +66,10 @@ export const RECIPE_STARTERS: readonly RecipeStarter[] = [
   {
     id: "ready-to-post",
     name: "Ready to post",
-    tagline: "Podcast to Shorts, then the top three exported with copy written.",
+    tagline: "Vertical clips from a long conversation, with the top three exported and copy written.",
     input: {
       name: "Ready to post",
-      contentPack: podcastToShorts,
+      contentPack: buildGenerationContentPack(conversationShorts),
       finishing: {
         topClips: 3,
         resolution: "1080p",

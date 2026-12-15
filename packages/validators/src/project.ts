@@ -1,9 +1,9 @@
 import { z } from "zod";
-import { contentPackSchema } from "./content-pack";
+import { contentPackInputSchema } from "./content-pack";
 import { sourceLanguageCodeSchema } from "./language";
 
 export const generateProjectRequestSchema = z.object({
-  contentPack: contentPackSchema,
+  contentPack: contentPackInputSchema,
   forceRegenerate: z.boolean().default(false),
   languageCode: sourceLanguageCodeSchema.default(null),
 });

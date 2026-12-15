@@ -8,7 +8,22 @@
 --
 -- Not converted: Recipe revisions and Standing Grants (this is a remap, not an owner's edit),
 -- request fingerprints, and packs frozen in running work (the runbook drains those).
+--
+-- The EXCLUSIVE lock waits out every writer that freezes a pack (each reads ExecutionEpoch FOR
+-- SHARE). The check below then repeats the runbook's query under that lock, so a request the old
+-- Worker accepted just before its fence cannot land between the query and this conversion.
 BEGIN;
+LOCK TABLE "ExecutionEpoch" IN EXCLUSIVE MODE;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM "WorkflowRun" WHERE "stage" = 'moment_detection' AND "status" NOT IN ('completed', 'partial', 'failed', 'cancelled'))
+    OR EXISTS (SELECT 1 FROM "ClipSelectionWindow" WHERE "status" IN ('queued', 'running'))
+    OR EXISTS (SELECT 1 FROM "UploadSession" WHERE "status" IN ('initiating', 'uploading', 'finalizing', 'reconciling', 'compensating'))
+    OR EXISTS (SELECT 1 FROM "AutopilotRule" WHERE "executionInput" IS NOT NULL)
+    OR EXISTS (SELECT 1 FROM "ZoomWebhookJob" WHERE "status" IN ('queued', 'running') AND "executionTarget" ->> 'kind' = 'recording') THEN
+    RAISE EXCEPTION 'clip_limit_and_length_ranges: fence the Worker and drain the work in docs/runbooks/clip-limit-cutover.md first';
+  END IF;
+END $$;
 
 CREATE FUNCTION pg_temp.clip_length_ranges(preset TEXT) RETURNS TEXT[] LANGUAGE sql IMMUTABLE AS $$
   SELECT CASE preset

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { contentPackSchema } from "./content-pack";
+import { type ContentPack, contentPackInputSchema, contentPackSchema } from "./content-pack";
 import { finishingSettingsSchema } from "./finishing";
 import { sourceLanguageCodeSchema } from "./language";
 
@@ -11,10 +11,9 @@ import { sourceLanguageCodeSchema } from "./language";
 export const MAX_RECIPES_PER_WORKSPACE = 50;
 
 /** A captioned video carries its own settings, so a Recipe never does. */
-export const recipeContentPackSchema = contentPackSchema.refine((pack) => !pack.captionedVideo, {
-  path: ["captionedVideo"],
-  message: "A Recipe holds clip generation settings, not a captioned video",
-});
+const noCaptionedVideo = (pack: ContentPack) => !pack.captionedVideo;
+const captionedVideoRefusal = { path: ["captionedVideo"], message: "A Recipe holds clip generation settings, not a captioned video" };
+export const recipeContentPackSchema = contentPackSchema.refine(noCaptionedVideo, captionedVideoRefusal);
 
 // Create and update share these fields. Defaults live only on the create
 // schema: a partial update must not reset fields it did not send.
@@ -24,7 +23,7 @@ const recipeFields = z.object({
   brandProfileId: z.string().uuid().nullable().optional(),
   // Null means detect the source language.
   languageCode: sourceLanguageCodeSchema.optional(),
-  contentPack: recipeContentPackSchema,
+  contentPack: contentPackInputSchema.refine(noCaptionedVideo, captionedVideoRefusal),
   // Null means no finishing; it needs the Pro plan.
   finishing: finishingSettingsSchema.nullable().optional(),
 });

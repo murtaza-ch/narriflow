@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type ContentPack, contentPackSchema } from "../content-pack";
+import { type ContentPack, contentPackInputSchema } from "../content-pack";
 import { driveIngestSchema, rssImportSchema } from "../ingest";
 import { sourceLanguageInputSchema } from "../language";
 import { detectLinkProvider, linkIngestSchema } from "../link-providers";
@@ -55,7 +55,7 @@ export type GenerationFinalizeInput = z.input<typeof generationFinalizeSchema>;
 export const rssImportRequestSchema = rssImportSchema
   .required({ commitToken: true })
   .extend({
-    contentPack: contentPackSchema,
+    contentPack: contentPackInputSchema,
     languageCode: sourceLanguageInputSchema,
     finishing: finishingSettingsSchema.optional(),
   })

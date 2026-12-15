@@ -11,7 +11,7 @@ built and tested on its own. Users guide: `apps/web/content/docs/api/zapier.mdx`
 | Kind | Name | REST calls |
 | --- | --- | --- |
 | Authentication | Workspace API key as a Bearer token, plus a `Narriflow URL` field (required API origin) | `GET /workspace` tests the key and labels the connection with the Workspace name |
-| Trigger | Clips Ready | `GET /events` (`operation.finished`, generation `completed` or `partial`), then `GET /projects/{id}` and `GET /projects/{id}/clips` |
+| Trigger | Clips Ready | `GET /events` (`operation.finished`, generation `completed` or `partial`), then `GET /projects/{id}`, `GET /operations/{id}` and `GET /clips/{id}` for up to ten of its clips |
 | Trigger | Export Finished | `GET /events` (`operation.finished`, export `completed` or `partial`), then `GET /operations/{id}` |
 | Trigger | Finishing Ready | `GET /events` (`finishing.finished`, `ready` or `partial`), then `GET /projects/{id}` |
 | Trigger | Autopilot Episode Imported | `GET /events` (`autopilot.episode_imported`), then `GET /projects/{id}` |

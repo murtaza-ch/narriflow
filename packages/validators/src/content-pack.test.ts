@@ -133,6 +133,7 @@ describe("parseStoredContentPack", () => {
       createdAt: new Date(),
     });
     expect(projected).toEqual(settings);
+    expect(projected).toMatchObject({ maxClips: 7, clipLengthRanges: ["60_to_89s", "90s_to_3m"] });
     expect(parseStoredContentPack(projected)).toEqual(settings);
     expect(Object.keys(projected).sort()).toEqual(Object.keys(settings).sort());
   });
@@ -174,6 +175,21 @@ describe("addEmojis generation setting", () => {
     expect(openUploadSessionSchema.parse({ clientIdempotencyKey: KEY, title: "Upload", source: SOURCE, generationContext: { contentPack: on, languageCode: null } })
       .generationContext?.contentPack.addEmojis).toBe(true);
     expect(buildRecipeGenerationContext({ contentPack: on, languageCode: null, finishing: null }).contentPack.addEmojis).toBe(true);
+  });
+
+  test("a write from a client older than maxClips and clipLengthRanges is refused, never saved as Auto", () => {
+    const { maxClips: _limit, clipLengthRanges: _ranges, ...rest } = on;
+    const body = (contentPack: object) => [
+      [generateProjectRequestSchema, { contentPack }],
+      [generationFinalizeSchema, { contentPack, languageCode: null, finishing: null, expectedVersion: 1 }],
+      [rssImportRequestSchema, { rssUrl: "https://example.com/feed.xml", episodeIds: ["e1"], commitToken: KEY, contentPack, languageCode: null }],
+      [regenerateClipsRequestSchema, { contentPack }],
+      [recipeInputSchema, { name: "Show", contentPack }],
+      [recipeUpdateSchema, { expectedRevision: 1, contentPack }],
+      [openUploadSessionSchema, { clientIdempotencyKey: KEY, title: "Upload", source: SOURCE, generationContext: { contentPack, languageCode: null } }],
+    ] as const;
+    for (const [schema, value] of body(on)) expect(schema.safeParse(value).success).toBe(true);
+    for (const [schema, value] of body({ ...rest, clipLengthPreset: "120_to_180s" })) expect(schema.safeParse(value).success).toBe(false);
   });
 
   test("REST and MCP generation settings carry it into the committed Content Pack", () => {

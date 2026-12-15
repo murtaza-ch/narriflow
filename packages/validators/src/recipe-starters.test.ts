@@ -18,6 +18,8 @@ describe("Recipe starters", () => {
     const ids = RECIPE_STARTERS.map((starter) => starter.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(getRecipeStarter("ready-to-post")?.input.finishing).toMatchObject({ topClips: 3, delivery: "ready_to_review" });
+    // Only the starter whose text promises a number limits the clips.
+    expect(RECIPE_STARTERS.filter((starter) => starter.input.contentPack.maxClips != null).map((starter) => starter.id)).toEqual(["podcast-to-shorts"]);
     expect(getRecipeStarter("captions-only")?.input.contentPack.mode).toBe("caption_only");
     expect(getRecipeStarter("nope")).toBeUndefined();
     expect(getRecipeStarter(null)).toBeUndefined();

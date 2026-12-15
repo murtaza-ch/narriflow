@@ -96,6 +96,11 @@ export const contentPackSchema = z.object({
 
 export type ContentPack = z.infer<typeof contentPackSchema>;
 
+/** Settings a client sends. An unknown field is refused, so a client older than a renamed
+ * setting gets an error instead of silently saving that setting's default. Stored rows carry
+ * database columns too, so they are read with `contentPackSchema`. */
+export const contentPackInputSchema = contentPackSchema.strict();
+
 /** Validates stored settings and projects exactly the canonical Content Pack
  * fields. Database identity, draft state, and timestamps stay with storage. */
 export function parseStoredContentPack(row: unknown): ContentPack {

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { contentPackSchema } from "./content-pack";
+import { contentPackInputSchema } from "./content-pack";
 import { finishingSettingsSchema } from "./finishing";
 import { sourceLanguageCodeSchema } from "./language";
 
@@ -50,7 +50,7 @@ export function uploadMimeTypeForFile(file: { name: string; type: string }): Upl
 
 const uploadGenerationContextSchema = z
   .object({
-    contentPack: contentPackSchema,
+    contentPack: contentPackInputSchema,
     languageCode: sourceLanguageCodeSchema,
     finishing: finishingSettingsSchema.optional(),
   })

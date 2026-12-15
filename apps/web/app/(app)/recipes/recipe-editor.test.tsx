@@ -151,7 +151,7 @@ describe("Recipe editor", () => {
     expect(opened.draft.finishing.topClips).toBe(String(starter.parsed.finishing.topClips));
     const html = render({ kind: "new", ...opened }, { finishingAvailable: false });
     expect(html).toContain("Finishing needs the Pro plan. Videos still import and generate clips without it.");
-    expect(html).toContain("Up to 10 clips, waiting for your review");
+    expect(html).toContain("All good clips, waiting for your review");
     expect(html).not.toContain("Saved, but off until the Pro plan");
     // With Pro it opens on, as the starter wrote it, and the summary leads with what it delivers.
     const withPro = newRecipeDraft(starter, { brandProfiles: [], brandProfilesAvailable: true, finishingAvailable: true });
@@ -159,7 +159,7 @@ describe("Recipe editor", () => {
     const proHtml = render({ kind: "new", ...withPro });
     const outcome = proHtml.indexOf("Top 3 clips, ready for review");
     expect(outcome).toBeGreaterThan(-1);
-    expect(outcome).toBeLessThan(proHtml.indexOf("Picked from up to 10 clips of 30–59s that open on a hook."));
+    expect(outcome).toBeLessThan(proHtml.indexOf("Picked from all good clips of 30–59s that open on a hook."));
     expect(proHtml).toContain("Copy for TikTok, YouTube Shorts, Instagram Reels and Facebook Reels.");
   });
 

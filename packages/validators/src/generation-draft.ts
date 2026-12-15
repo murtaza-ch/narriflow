@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type ContentPack, contentPackSchema, parseStoredContentPack } from "./content-pack";
+import { type ContentPack, contentPackInputSchema, parseStoredContentPack } from "./content-pack";
 import { finishingSettingsSchema } from "./finishing";
 import { sourceLanguageInputSchema } from "./language";
 
@@ -24,7 +24,7 @@ export type DraftFinishing = z.infer<typeof draftFinishingSchema>;
 /** Configure's settings: the Content Pack, the language, and the Finishing switch. */
 export const generationDraftSchema = z
   .object({
-    contentPack: contentPackSchema,
+    contentPack: contentPackInputSchema,
     languageCode: sourceLanguageInputSchema,
     finishing: draftFinishingSchema.nullable(),
   })
