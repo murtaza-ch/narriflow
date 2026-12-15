@@ -990,6 +990,16 @@ describe("StudioEditingSession preview eligibility seam", () => {
       expect([server.proxyReads, server.layoutReads]).toEqual(reads);
     });
 
+    test("evidence the session already has does not start the proxy reads over", async () => {
+      const { server, run } = await open({ layoutEvidence: makeLayoutEvidence() });
+      server.preparing = false;
+      server.evidenceReady = true;
+      await run(60 * 60_000);
+      const reads = server.proxyReads;
+      await run(10 * 60_000);
+      expect(server.proxyReads).toBe(reads);
+    });
+
     test("never runs for a clip whose source is gone", async () => {
       const { server, run } = await open({ sourcePurged: true });
       await run(60 * 60_000);

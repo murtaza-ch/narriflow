@@ -2,10 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { CAPTION_PRESETS, captionPresetSchema, editorDocumentSchema, studioEditsSchema, type EditorDocument } from "@narriflow/validators";
 import { planClipComposition, type CaptionOverride } from "./clip-composition-plan";
 
-// A 15-minute clip at four words a second, the densest speech measured, in the caption style with the largest plan and
+// A 15-minute clip at five words a second, more than the densest speech measured (four), in the caption style with the largest plan and
 // one word on screen at a time.
 const DURATION_SEC = 900;
-const WORDS_PER_SEC = 4;
+const WORDS_PER_SEC = 5;
 const FORMATS = [
   { id: "vertical", aspectRatio: "9:16", width: 1080, height: 1920 },
   { id: "square", aspectRatio: "1:1", width: 1080, height: 1080 },
@@ -44,7 +44,7 @@ describe("the plan size limit", () => {
   test("a plan past its formats' share is still refused", () => {
     // The Studio document has its own limit, so the text comes from a dub's captions.
     const document = denseDocument((index) => `word${index % 1000}`);
-    const dub: CaptionOverride = { language: "es", segments: document.transcriptSlice.map(({ words }) => words.map(({ startSec, endSec }, at) => ({ text: `${at}`.padEnd(600, "x"), startSec, endSec }))) };
+    const dub: CaptionOverride = { language: "es", segments: document.transcriptSlice.map(({ words }) => words.map(({ startSec, endSec }, at) => ({ text: `${at}`.padEnd(1_200, "x"), startSec, endSec }))) };
     expect(code(plan(document, FORMATS.slice(0, 1), dub))).toBe("plan_size_exceeded");
   });
 });

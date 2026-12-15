@@ -794,7 +794,6 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
   private proxyPollDelayMs = PREVIEW_POLL_INITIAL_MS;
   private proxyPollGeneration = 0;
   private proxyPollRunning = false;
-  private proxyRead: Promise<StudioProxyStatus> | null = null;
   private proxyRefetchQueued = false;
   private layoutEvidencePollTimer: number | null = null;
   private layoutEvidencePollTarget: string | null = null;
@@ -2978,15 +2977,10 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     this.proxyPollAttempts += 1;
     let status: StudioProxyStatus | null = null;
     try {
-      // The API client joins a read to one already running, so a read for an earlier window ends before this one starts.
-      while (this.proxyRead) await this.proxyRead.catch(() => null);
-      if (this.proxyPollGeneration !== pollGeneration || this.sessionGeneration !== expectedSessionGeneration) return;
-      this.proxyRead = dependencies.preview.fetchProxyStatus();
-      status = await this.proxyRead;
+      status = await dependencies.preview.fetchProxyStatus();
     } catch {
       // Readiness is eventually consistent; a later bounded poll may succeed.
     }
-    this.proxyRead = null;
     if (
       this.proxyPollGeneration !== pollGeneration ||
       this.sessionGeneration !== expectedSessionGeneration ||
@@ -3145,6 +3139,8 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     if (!outcome) return false;
     const document = this.unified.doc.present;
     if (this.layoutEvidenceMatchesDocument(outcome, document)) {
+      // The poll reads on while the clip needs its proxy, so it can bring the evidence the session has.
+      if (JSON.stringify(outcome) === JSON.stringify(this.retainedLayoutEvidence)) return false;
       this.retainedLayoutEvidence = deepFreeze(structuredClone(outcome));
       return true;
     }

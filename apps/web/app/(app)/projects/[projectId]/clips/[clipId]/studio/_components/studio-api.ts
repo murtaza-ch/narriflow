@@ -169,7 +169,12 @@ export function studioPollers(api: StudioApi, target: ClipTarget) {
   const queries = studioQueries(api);
   const { queryClient } = api.runtime;
   return {
-    fetchPreviewStatus: () => queryClient.fetchQuery(queries.previewSource(target)),
+    // A read already running may answer for the clip as it was before the last save, so a new one replaces it.
+    fetchPreviewStatus: async () => {
+      const preview = queries.previewSource(target);
+      await queryClient.cancelQueries({ queryKey: preview.queryKey, exact: true });
+      return queryClient.fetchQuery(preview);
+    },
     fetchSourceUrl: async () => {
       const grant = await queryClient.fetchQuery({
         ...projectQueries.sourceUrl(createProjectsClient(api.runtime.transport.scoped(api.scope)), api.scope, target.projectId),

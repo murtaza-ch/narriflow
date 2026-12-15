@@ -77,6 +77,20 @@ describe("studio queries", () => {
     expect(calls.every((call) => call.credentials === "omit")).toBe(true);
   });
 
+  test("a new preview read never takes the answer of one that was already running", async () => {
+    const answers: Array<(name: string) => void> = [];
+    const { api } = setup(() => new Promise<Response>((resolve) => answers.push((name) => resolve(Response.json({ previewUrl: name })))) as never);
+    const pollers = studioPollers(api, target);
+    const before = pollers.fetchPreviewStatus().catch(() => "replaced");
+    while (answers.length < 1) await new Promise((resolve) => setTimeout(resolve));
+    const after = pollers.fetchPreviewStatus();
+    while (answers.length < 2) await new Promise((resolve) => setTimeout(resolve));
+    answers[0]!("red.mp4");
+    answers[1]!("blue.mp4");
+    expect(await before).toBe("replaced");
+    expect((await after).previewUrl).toBe("blue.mp4");
+  });
+
   test("playback grant reads replace cached expired descriptors without refetching bootstrap", async () => {
     const { api, calls } = setup((url) => Response.json(url.endsWith("source-url")
       ? { url: "https://cdn.test/source-fresh.mp4", expiresAt: "2026-11-01T12:00:00Z" }
