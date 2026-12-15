@@ -13,7 +13,7 @@ const clip = { clipId: "clip-1", projectId: "project-1", editorRevision: 0, titl
 const queued = { export: { exportId: "export-1", status: "queued", progress: 0, resolution: "720p", editorRevision: 0, variants: [{ aspectRatio: "1:1" }] }, operation };
 const status = (state: string, progress: number, stage = "rendering", kind = "export") => ({ operation: { kind, id: `${kind}-1` }, state, stage, progress, notices: [], failureCode: null, reviewUrl: "https://narriflow.example/project",
   items: kind === "export" ? [{ kind: "variant", id: "v", state: state === "completed" ? "completed" : "working", failureCode: null }] : [],
-  results: { projectId: "project-1", clipIds: [], exportId: kind === "export" ? "export-1" : null } });
+  results: { projectId: "project-1", clipIds: [], exportId: kind === "export" ? "export-1" : null, moreMoments: null } });
 const files = { exportId: "export-1", variants: [{ variantId: "v", aspectRatio: "1:1", resolution: "720p", watermark: false, fileName: "clip.mp4", sizeBytes: 5_991_195, downloadUrl: "/video.mp4" }], subtitles: [] };
 const titles = ["The Last Heart-Pounding Moment", "Would You Trust Your Kids In an AI World?", "Why People Don’t Take Moonshots", "Why he wants more pushback, not more yes-men", "The version of me that died"];
 const clips = { items: titles.map((title, index) => ({ title, durationSec: 39 + index * 6, category: ["emotional", "insight"][index % 2], scores: { virality: 87 - index * 3 }, reviewUrl: "https://narriflow.example/studio" })), nextCursor: null };

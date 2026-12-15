@@ -52,6 +52,7 @@ import { appendScribeCapacityWakesWithinTransaction } from "./transcription-admi
 import { lockClipSelectionParent, clipSelectionLineageCurrent, clipSelectionMembership, clipSelectionPhase, cancelClipSelectionWindowsWithinTransaction, selectionParentDueAt } from "./clip-selection-window";
 import { brandOwnerForWorkspace } from "./brand-ownership";
 import { acquireLibraryLockShared } from "./library-reference-guard";
+import { encodeSpareMoment } from "./spare-moment";
 import { assertExportSnapshotFilesLive, detectedClipLibraryPlan, readExportSnapshotLibrary, stripDetectedClipRows, type LibraryWriteScope } from "./library-document-writers";
 import { admitCaptionedExportWithinTransaction, resolveClipExportOutput } from "./clip-export.service";
 import { clearProjectWatermarksWithinTransaction, type WatermarkClearanceResult } from "./watermark-clearance";
@@ -1540,8 +1541,10 @@ export class WorkflowRunLifecycle {
    * The library lock is already held (`finalizeClipSelection` takes it before any Project or run lock) when
    * `library` is set. The prepared rows then drop the layers whose file is not live (kit music, frozen intro and
    * outro scenes), before any clip is deleted or written. Application, not selection: no entitlement is checked.
+   * The spare moments belong to the same installed result, so they are replaced here too; their library files are
+   * checked when one is added.
    */
-  private async replaceDetectedClipsWithinTransaction(tx: TransactionClient, origin: { projectId: string; workflowRunId: string }, preparedClips: DetectedClipArtifactInput[],
+  private async replaceDetectedClipsWithinTransaction(tx: TransactionClient, origin: { projectId: string; workflowRunId: string }, preparedClips: DetectedClipArtifactInput[], spares: DetectedClipArtifactInput[],
     library: { scope: LibraryWriteScope; plan: NonNullable<ReturnType<typeof detectedClipLibraryPlan>> } | null = null): Promise<number> {
       let clips = preparedClips;
       let dropped = 0;
@@ -1570,6 +1573,8 @@ export class WorkflowRunLifecycle {
           })),
         });
       }
+      await tx.spareMoment.deleteMany({ where: { projectId: origin.projectId } });
+      if (spares.length > 0) await tx.spareMoment.createMany({ data: spares.map((spare, rank) => ({ projectId: origin.projectId, workflowRunId: origin.workflowRunId, rank, clip: encodeSpareMoment(spare) })) });
       return dropped;
   }
 
@@ -2484,7 +2489,7 @@ export class WorkflowRunLifecycle {
           errorCode: failureCode ?? "selection_window_failed", now, cause: origin.eventId }));
       } else {
         if (!writable?.length || (outcome?.kind !== "caption_only" && outcome?.kind !== "edited")) throw new Error("selection_finalization_clips_missing");
-        const dropped = await this.replaceDetectedClipsWithinTransaction(tx, origin, writable, libraryScope && libraryPlan ? { scope: libraryScope, plan: libraryPlan } : null);
+        const dropped = await this.replaceDetectedClipsWithinTransaction(tx, origin, writable, outcome.kind === "edited" ? outcome.spares : [], libraryScope && libraryPlan ? { scope: libraryScope, plan: libraryPlan } : null);
         if (dropped > 0) droppedLibraryMedia = { count: dropped, projectId: project.id };
         deliveredClipIds = (await tx.clip.findMany({ where: { projectId: project.id, workflowRunId: run.id }, orderBy: { index: "asc" }, select: { id: true } })).map(clip => clip.id);
         const pack = outcome.contentPack;

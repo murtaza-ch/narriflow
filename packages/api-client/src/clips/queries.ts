@@ -10,6 +10,7 @@ type Init = { init: { signal: AbortSignal } };
 const withSignal = (signal: AbortSignal): Init => ({ init: { signal } });
 
 export type ClipListData = Ok<ClipsClient["projects"][":id"]["clips"]["$get"]>;
+export type SpareMomentsData = Ok<ClipsClient["projects"][":id"]["spare-moments"]["$get"]>;
 export type ClipPreviewsData = Ok<ClipsClient["projects"][":id"]["clips"]["previews"]["$get"]>;
 export type ClipDownloadGrant = Ok<ClipsClient["projects"][":id"]["clips"][":clipId"]["download"]["$get"]>;
 export type CampaignOperationsData = Ok<ClipsClient["projects"][":id"]["campaign-operations"]["$get"]>;
@@ -21,6 +22,7 @@ export type ThumbnailFrameData = Ok<ClipsClient["projects"][":id"]["thumbnail-fr
 /** Query-key resources of the clips domain. */
 export const CLIP_RESOURCES = {
   list: "list",
+  spareMoments: "spare-moments",
   previews: "previews",
   peaks: "peaks",
   download: "download",
@@ -42,6 +44,16 @@ export const clipQueries = {
       staleTime: STALE_TIME.default,
       queryFn: async ({ signal }): Promise<ClipListData> =>
         (await client.projects[":id"].clips.$get({ param: { id: projectId } }, withSignal(signal))).json(),
+    });
+  },
+
+  /** More moments: good moments past the Clip Limit in rank order, and the installed run's result facts (`selection`). */
+  spareMoments(client: ClipsClient, scope: WorkspaceScope, projectId: string) {
+    return queryOptions({
+      queryKey: scopedKey(scope, "clips", CLIP_RESOURCES.spareMoments, projectId),
+      staleTime: STALE_TIME.default,
+      queryFn: async ({ signal }): Promise<SpareMomentsData> =>
+        (await client.projects[":id"]["spare-moments"].$get({ param: { id: projectId } }, withSignal(signal))).json(),
     });
   },
 

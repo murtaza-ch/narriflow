@@ -420,7 +420,7 @@ export function createRestOpenApiRoutes(dependencies: RestRouteDeps) {
       request: { params: schemas.restUuidParam, query: schemas.listClipsQuery }, responses: { 200: json(schemas.clipsResultSchema, "A page of clips") } }), async (c) => {
       const query = c.req.valid("query");
       const page = await clipService.listClipReviewFacts(requireActor(c), c.req.valid("param").id, { limit: query.limit, cursor: query.cursor ?? null, includeTranscriptExcerpt: query.includeTranscriptExcerpt });
-      return c.json({ items: page.items.map((clip) => clipView(clip, webOrigin(), query.includeTranscriptExcerpt)), nextCursor: page.nextCursor }, 200);
+      return c.json({ items: page.items.map((clip) => clipView(clip, webOrigin(), query.includeTranscriptExcerpt)), nextCursor: page.nextCursor, moreMoments: page.moreMoments }, 200);
     })
     .openapi(route({ method: "get", path: "/clips/{id}", summary: "Get a clip", tags: ["Clips"],
       request: { params: schemas.restUuidParam, query: schemas.getClipQuery }, responses: { 200: json(schemas.clipResultSchema, "The clip") } }), async (c) => {

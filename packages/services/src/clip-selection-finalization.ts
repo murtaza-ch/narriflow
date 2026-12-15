@@ -59,7 +59,7 @@ export interface PreparedClipSelectionFinalization {
   outcome: { kind: "caption_only"; clips: DetectedClipArtifactInput[]; contentPack: ContentPack }
     | { kind: "empty_pool"; uncheckedWindows: number }
     | { kind: "edited"; clips: DetectedClipArtifactInput[]; contentPack: ContentPack; counts: ClipSelectionEditorCounts; belowFloor: boolean; uncheckedWindows: number;
-      /** The merged clips past the Clip Limit, in rank order, prepared like `clips`. They are counted, not written. */
+      /** The merged clips past the Clip Limit, in rank order, prepared like `clips`. They become `SpareMoment` rows. */
       spares: DetectedClipArtifactInput[] }
     | { kind: "failure"; code: "selection_input_invalid" | "selection_result_invalid" | "selection_request_too_large" };
 }

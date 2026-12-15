@@ -2,6 +2,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import {
   captionedVideoFramingNotices,
   captionedVideoSettingsSchema,
+  clipSelectionSummarySchema,
   sourceProbeSchema,
   workflowStageUpdatedEventSchema,
   type FramingNotice,
@@ -31,7 +32,9 @@ export interface OperationStatus {
   /** Fraction of the work done, from 0 to 1. */
   progress: number;
   items: OperationItem[];
-  results: { projectId: string | null; clipIds: string[]; exportId: string | null };
+  /** `clipIds` are the clips the work originally produced; one may have been deleted since. `moreMoments` counts the good
+   * moments its detection found past the Clip Limit, and is null for work that has not detected clips. */
+  results: { projectId: string | null; clipIds: string[]; exportId: string | null; moreMoments: number | null };
   /** How the work was done, when the caller may want to act on it. */
   notices: FramingNotice[];
   failureCode: string | null;
@@ -96,8 +99,11 @@ export interface GenerationLineage {
   expectedRenders?: Array<{ renderId: string; clipId: string }>;
   /** First durable child outcomes, oldest first. */
   renderOutcomes?: GenerationRender[];
-  /** Clips the detection run produced that still exist. */
+  /** The clips the detection run delivered, in rank order, fixed when it completed. Adding a spare moment, deleting a
+   * clip or generating again does not change them, so one may no longer exist. */
   clipIds?: string[];
+  /** Good moments that run found past its Clip Limit; null before it completed. */
+  moreMoments?: number | null;
   /** A captioned video's generation ends with its export, not with a render. It
    * names the export its detection completion froze and keeps the first final
    * outcome that export reached, so a later retry or deletion of the export
@@ -124,12 +130,13 @@ function cancelledRun(run: GenerationRun) {
 
 /** The handoff freezes this generation's render IDs. First durable child
  * outcomes survive cache changes and exclude unrelated shared render work. */
-export function deriveGenerationStatus(lineage: GenerationLineage): Omit<OperationStatus, "kind" | "id" | "results"> & { clipIds: string[]; exportId: string | null } {
+export function deriveGenerationStatus(lineage: GenerationLineage): Omit<OperationStatus, "kind" | "id" | "results"> & { clipIds: string[]; exportId: string | null; moreMoments: number | null } {
   const clipIds = lineage.clipIds ?? [];
   const notices = lineage.notices ?? [];
   const exportId = lineage.captionedVideo?.exportId ?? null;
+  const moreMoments = lineage.moreMoments ?? null;
   const settle = (state: OperationState, stage: string, progress: number, failureCode: string | null = null, items: OperationItem[] = []) =>
-    ({ state, stage, progress: state === "working" ? clamp(progress) : 1, items, failureCode, clipIds, exportId, notices });
+    ({ state, stage, progress: state === "working" ? clamp(progress) : 1, items, failureCode, clipIds, exportId, moreMoments, notices });
   const settledRun = (run: GenerationRun, stage: string, progress: number) => {
     if (cancelledRun(run)) return settle("cancelled", stage, progress, "cancelled");
     if (run.status === "failed") return settle("failed", stage, progress, run.errorCode ?? "generation_failed");
@@ -264,22 +271,22 @@ export async function readGenerationLineage(db: PrismaClient | Prisma.Transactio
   const captioned = origin.contentPackId ? await readCaptionedPackFacts(db, origin.contentPackId) : null;
   const probe = captioned ? sourceProbeSchema.safeParse((await db.project.findUnique({ where: { id: projectId }, select: { sourceProbe: true } }))?.sourceProbe) : null;
   const notices = captioned ? captionedVideoFramingNotices(captioned, probe?.success ? probe.data : null) : [];
-  const detection = await db.workflowRun.findFirst({
-    where: { projectId, stage: "moment_detection", idempotencyKey: `${origin.idempotencyKey}__moment_detection`, contentPackId: origin.contentPackId }, select,
+  const found = await db.workflowRun.findFirst({
+    where: { projectId, stage: "moment_detection", idempotencyKey: `${origin.idempotencyKey}__moment_detection`, contentPackId: origin.contentPackId }, select: { ...select, selectionSummary: true },
   });
-  if (!detection) return { origin, detection: null, renders: [], renderRuns: [], notices };
+  if (!found) return { origin, detection: null, renders: [], renderRuns: [], notices };
+  const { selectionSummary, ...detection } = found;
+  const summary = selectionSummary === null ? null : clipSelectionSummarySchema.parse(selectionSummary);
+  const clipIds = summary?.deliveredClipIds ?? [];
   const events = await db.workflowEvent.findMany({ where: { projectId, workflowRunId: detection.id }, orderBy: { seq: "desc" }, select: { payload: true } });
   const handoff = events.map((event) => workflowStageUpdatedEventSchema.safeParse(event.payload))
     .find((event) => event.success && event.data.projectId === projectId && event.data.workflowRunId === detection.id && event.data.followUpWorkflowRunId);
   const renderId = handoff?.success ? handoff.data.followUpWorkflowRunId : undefined;
   const expectedRenders = handoff?.success ? handoff.data.generationRenders : undefined;
-  const [renders, clips] = await Promise.all([
-    db.clipRender.findMany({
-      where: expectedRenders ? { id: { in: expectedRenders.map((render) => render.renderId) } } : { exportVariantId: null, clip: { projectId, workflowRunId: detection.id } },
-      select: { id: true, status: true, errorCode: true, failureDisposition: true },
-    }),
-    db.clip.findMany({ where: { projectId, workflowRunId: detection.id }, orderBy: { index: "asc" }, select: { id: true } }),
-  ]);
+  const renders = await db.clipRender.findMany({
+    where: expectedRenders ? { id: { in: expectedRenders.map((render) => render.renderId) } } : { exportVariantId: null, clipId: { in: clipIds } },
+    select: { id: true, status: true, errorCode: true, failureDisposition: true },
+  });
   // The mutable render cache can be reset or deleted by Studio or a later
   // generation. Its original Render Work Set and drain lineage retain history.
   const renderRuns = renderId ? await db.$queryRaw<GenerationRun[]>`
@@ -321,7 +328,7 @@ export async function readGenerationLineage(db: PrismaClient | Prisma.Transactio
         variants: exported.variants.map((variant) => ({ id: variant.id, status: variant.status, hasAsset: Boolean(variant.storageKey), errorCode: variant.errorCode })) },
     };
   }
-  return { origin, detection, renders, renderRuns, renderOutcomes, expectedRenders, clipIds: clips.map((clip) => clip.id), notices,
+  return { origin, detection, renders, renderRuns, renderOutcomes, expectedRenders, clipIds, moreMoments: summary?.spareMoments ?? null, notices,
     ...(captionedVideo ? { captionedVideo } : {}) };
 }
 
@@ -356,7 +363,7 @@ export function createOperationStatusReader(prisma: PrismaClient): OperationStat
     if (!lineage) throw new Unavailable();
     const derived = deriveGenerationStatus(lineage);
     return { kind: "generation", id, state: derived.state, stage: derived.stage, progress: derived.progress, items: derived.items, notices: derived.notices,
-      failureCode: derived.failureCode, results: { projectId: run.projectId, clipIds: derived.clipIds, exportId: derived.exportId } };
+      failureCode: derived.failureCode, results: { projectId: run.projectId, clipIds: derived.clipIds, exportId: derived.exportId, moreMoments: derived.moreMoments } };
   }
 
   async function intake(workspaceId: string, id: string): Promise<OperationStatus> {
@@ -370,7 +377,7 @@ export function createOperationStatusReader(prisma: PrismaClient): OperationStat
     // An upload's Project row exists only once its intake is accepted.
     if (ingest && !await accessibleProject(workspaceId, ingest.projectId)) throw new Unavailable();
     const phase = deriveIntakePhase(upload ? { status: upload.status, failureCode: upload.failureCode } : null, ingest);
-    const base = { kind: "intake" as const, id, items: [], notices: [], results: { projectId: ingest ? projectId : null, clipIds: [], exportId: null } };
+    const base = { kind: "intake" as const, id, items: [], notices: [], results: { projectId: ingest ? projectId : null, clipIds: [], exportId: null, moreMoments: null } };
     if (phase) return { ...base, ...phase };
     // The handed-off run was deleted (its reference is set null), so the
     // lineage is unavailable rather than failed.
@@ -386,7 +393,7 @@ export function createOperationStatusReader(prisma: PrismaClient): OperationStat
     if (!row) throw new Unavailable();
     const derived = deriveExportStatus({ status: row.status, progress: row.progress, errorCode: row.errorCode,
       variants: row.variants.map((variant) => ({ id: variant.id, status: variant.status, hasAsset: Boolean(variant.storageKey), errorCode: variant.errorCode })) });
-    return { kind: "export", id, ...derived, notices: [], results: { projectId: row.projectId, clipIds: [row.clipId], exportId: id } };
+    return { kind: "export", id, ...derived, notices: [], results: { projectId: row.projectId, clipIds: [row.clipId], exportId: id, moreMoments: null } };
   }
 
   async function resolve(workspaceId: string, operation: { kind: OperationKind; id: string }) {

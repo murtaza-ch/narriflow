@@ -356,6 +356,10 @@ export const USER_ERROR_MESSAGES: Record<string, string> = {
 		"Processing was interrupted unexpectedly. Please try again, or contact support if it keeps happening.",
 	clip_not_found:
 		"That clip is no longer available. Refresh the page to see this project's current clips.",
+	spare_moment_unavailable:
+		"That moment is no longer available. Refresh the page to see this project's current clips.",
+	spare_moment_conflict:
+		"This project's clips changed while we were adding that moment. Please try again.",
 	editor_boundaries_invalid:
 		"That clip range is outside the editable source or duration limits. Choose a different start or end point.",
 	editor_document_empty_timeline:

@@ -2206,11 +2206,17 @@
               "string",
               "null"
             ]
+          },
+          "moreMoments": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Good moments found past the clip limit that a person can still add as clips in Narriflow"
           }
         },
         "required": [
           "items",
-          "nextCursor"
+          "nextCursor",
+          "moreMoments"
         ],
         "additionalProperties": false
       },
@@ -2983,12 +2989,21 @@
                   "null"
                 ],
                 "format": "uuid"
+              },
+              "moreMoments": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "Good moments this work found past its clip limit. Null until clips are detected, and for an export"
               }
             },
             "required": [
               "projectId",
               "clipIds",
-              "exportId"
+              "exportId",
+              "moreMoments"
             ],
             "additionalProperties": false
           },

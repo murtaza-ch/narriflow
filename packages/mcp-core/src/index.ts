@@ -127,7 +127,7 @@ export function buildNarriflowMcpServer(principal: NarriflowMcpPrincipal, option
   server.registerTool("narriflow_list_clips", { ...config("List clips", "Page clips ranked by virality; transcript excerpts are opt-in", clipsOutput), inputSchema: schemas.mcpListClipsSchema }, (input) => execute("narriflow_list_clips", clipsOutput, async (current) => {
     const actor = await workspace("narriflow_list_clips", current, input.workspaceId);
     const page = await clipService.listClipReviewFacts(actor, input.projectId, input);
-    return { data: { items: page.items.map((clip) => clipView(clip, appOrigin, input.includeTranscriptExcerpt)), nextCursor: page.nextCursor } };
+    return { data: { items: page.items.map((clip) => clipView(clip, appOrigin, input.includeTranscriptExcerpt)), nextCursor: page.nextCursor, moreMoments: page.moreMoments } };
   }));
   const clipOutput = schemas.mcpClipResultSchema;
   server.registerTool("narriflow_get_clip", { ...config("Review a clip", "Read timing, scores and editor revision, then open visual review in Narriflow", clipOutput, readOnly, "clip-review"), inputSchema: schemas.mcpGetClipSchema }, (input) => execute("narriflow_get_clip", clipOutput, async (current) => {

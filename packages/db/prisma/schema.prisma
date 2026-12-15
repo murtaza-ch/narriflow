@@ -489,6 +489,7 @@ model Project {
   sourceAudio              SourceAudio[]
   transcriptPassages       TranscriptPassage[]
   clips                    Clip[]
+  spareMoments             SpareMoment[]
   clipPreparations         ClipPreparation[]
   createdBy                User?                     @relation("ProjectCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
   workspace                Workspace                 @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
@@ -1803,6 +1804,23 @@ model Clip {
   @@unique([id, projectId])
   @@unique([projectId, workflowRunId, index])
   @@index([projectId, viralityScore(sort: Desc)])
+}
+
+/// A good moment the installed detection run found past its Clip Limit: a prepared Clip row that a person can add.
+/// The set is replaced in the transaction that replaces the Project's Clips, so every row belongs to that run.
+/// It owns no media. Adding one creates a Clip with the same id and deletes the row.
+model SpareMoment {
+  id            String @id @default(uuid()) @db.Uuid
+  projectId     String @db.Uuid
+  workflowRunId String @db.Uuid
+  /// Order among the run's spare moments, from 0.
+  rank          Int
+  /// Versioned; written and read only by spare-moment.ts in services.
+  clip          Json
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, workflowRunId, rank])
 }
 
 /// Durable, fenced exact-key deletion work admitted by approved media producers.

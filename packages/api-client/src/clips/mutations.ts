@@ -60,6 +60,14 @@ export const clipCommands = {
       .then((response) => response.json());
   },
 
+  /** Adds a spare moment as a clip and renders it: `{ clip, workflowRunId }`, with a null run when someone else had added it.
+   * The moment's id is the idempotency key, so a retry is safe. Errors: `spare_moment_unavailable`, `spare_moment_conflict` (try again). */
+  addSpareMoment(client: ClipsClient, projectId: string, spareId: string) {
+    return client.projects[":id"]["spare-moments"][":spareId"].add
+      .$post({ param: { id: projectId, spareId } })
+      .then((response) => response.json());
+  },
+
   /** Permanent. Refused with `clip_has_scheduled_posts` while posts are scheduled or publishing, and with `clip_has_publication_history` once it has review or publishing history. */
   remove(client: ClipsClient, projectId: string, clipId: string) {
     return client.projects[":id"].clips[":clipId"].$delete({ param: { id: projectId, clipId } }).then((response) => response.json());
@@ -136,10 +144,11 @@ export const clipCommands = {
 /** Mutations never retry on their own; spread into `useMutation` options. */
 export const clipMutationOptions = { retry: false } as const;
 
-/** Clip rows changed: the Project's clip list, grants, operations and its screen. */
+/** Clip rows changed: the Project's clip list, spare moments, grants, operations and its screen. */
 export async function invalidateProjectClips(queryClient: QueryClient, scope: WorkspaceScope, projectId: string) {
   await Promise.all([
     invalidateScoped(queryClient, scope, "clips", CLIP_RESOURCES.list, projectId),
+    invalidateScoped(queryClient, scope, "clips", CLIP_RESOURCES.spareMoments, projectId),
     invalidateScoped(queryClient, scope, "clips", CLIP_RESOURCES.previews, { id: projectId }),
     invalidateScoped(queryClient, scope, "clips", CLIP_RESOURCES.campaignOperations, projectId),
     invalidateProject(queryClient, scope, projectId),

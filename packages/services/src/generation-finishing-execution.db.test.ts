@@ -98,9 +98,11 @@ suite("Targeted generation finishing obligations", () => {
   async function withClips(value: Awaited<ReturnType<typeof due>>) {
     await db.transcript.create({ data: { projectId: value.row.projectId, status: "completed", completedAt: new Date(), utterancesJson: [] } });
     const selected = await db.workflowRun.create({ data: { projectId: value.row.projectId, stage: "moment_detection", status: "completed", idempotencyKey: `${value.origin.idempotencyKey}__moment_detection` } });
-    for (let index=0;index<2;index++) await db.clip.create({ data: { projectId: value.row.projectId, workflowRunId: selected.id, index, startSec: 0, endSec: 30,
+    const deliveredClipIds = [crypto.randomUUID(), crypto.randomUUID()];
+    for (const [index, id] of deliveredClipIds.entries()) await db.clip.create({ data: { id, projectId: value.row.projectId, workflowRunId: selected.id, index, startSec: 0, endSec: 30,
       hookText: "Synthetic pick", reasoning: "Fixture", category: "hook", transcriptSlice: [], viralityScore: 80-index, hookStrengthScore: 80, emotionalIntensityScore: 80,
       pacingScore: 80, durationOptimalityScore: 80, tiktokScore: 80, youtubeScore: 80, instagramScore: 80, llmProvider: "fixture", llmModel: "fixture" } });
+    await db.workflowRun.update({ where: { id: selected.id }, data: { selectionSummary: { deliveredClipIds, clipsDelivered: 2, spareMoments: 0, belowFloor: false, uncheckedWindows: 0 } } });
   }
   test("a command admits only one picked export and advances through exact continuation references", async () => {
     const value = await due(); await withClips(value); let exports=0, notified=0;

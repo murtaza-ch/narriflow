@@ -108,6 +108,7 @@ db("Operation Status lineage", () => {
       const detection = await prisma.workflowRun.create({ data: { projectId: created.id, contentPackId: pack.id, stage: "moment_detection", status: "completed", idempotencyKey: `${origin.idempotencyKey}__moment_detection` } });
       const clip = await prisma.clip.create({ data: { projectId: created.id, workflowRunId: detection.id, index: 0, startSec: 0, endSec: 8, wholeSource: true, hookText: "Captioned", reasoning: "Test", category: "story",
         transcriptSlice: [], viralityScore: 1, hookStrengthScore: 1, emotionalIntensityScore: 1, pacingScore: 1, durationOptimalityScore: 1, tiktokScore: 1, youtubeScore: 1, instagramScore: 1, llmProvider: "test", llmModel: "test" } });
+      await prisma.workflowRun.update({ where: { id: detection.id }, data: { selectionSummary: { deliveredClipIds: [clip.id], clipsDelivered: 1, spareMoments: 0, belowFloor: false, uncheckedWindows: 0 } } });
       return { projectId: created.id, origin, detection, clip };
     }
     /** The detection run's durable record, as the lifecycle appends it: the export frozen at

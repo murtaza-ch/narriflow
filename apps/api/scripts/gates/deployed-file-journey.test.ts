@@ -74,7 +74,7 @@ async function fixture() {
     } else {
       expect(body.params.name).toBe("narriflow_get_operation"); expect(body.params.arguments.operation).toEqual({ kind: "generation", id: operationId });
       result = { resultType: "complete", structuredContent: { data: { operation: { kind: "generation", id: operationId }, state: "completed", stage: null, progress: 1,
-        items: clipIds.map(id => ({ kind: "clip", id, state: "completed", failureCode: null })), results: { projectId, clipIds, exportId: null }, notices: [], failureCode: null,
+        items: clipIds.map(id => ({ kind: "clip", id, state: "completed", failureCode: null })), results: { projectId, clipIds, exportId: null, moreMoments: 0 }, notices: [], failureCode: null,
         reviewUrl: "https://private-review.fixture.invalid/never-journal" } } };
     }
     return new Response(`data: ${JSON.stringify({ jsonrpc: "2.0", id: body.id, result })}\n\n`, { headers: { "Content-Type": "text/event-stream" } });

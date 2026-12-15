@@ -107,7 +107,8 @@ export const mcpWorkspaceUsageResultSchema = z.strictObject({
   inFlightLimit: z.number().int().positive().describe("Videos the plan may process at once"),
   maxUploadSeconds: z.number().int().nonnegative().describe("Per-video duration limit"),
 });
-export const mcpClipsResultSchema = z.strictObject({ items: z.array(clipViewSchema).max(50), nextCursor: z.string().nullable() });
+export const moreMomentsSchema = z.number().int().nonnegative().describe("Good moments found past the clip limit that a person can still add as clips in Narriflow");
+export const mcpClipsResultSchema = z.strictObject({ items: z.array(clipViewSchema).max(50), nextCursor: z.string().nullable(), moreMoments: moreMomentsSchema });
 export const mcpClipResultSchema = z.strictObject({ clip: clipViewSchema });
 export const mcpClipExportResultSchema = z.strictObject({ export: exportViewSchema });
 export const mcpExportOutputSchema = z.strictObject({
@@ -135,7 +136,8 @@ export const mcpOperationStatusResultSchema = z.strictObject({
   stage: z.string().max(60).nullable(),
   progress: z.number().min(0).max(1),
   items: z.array(z.strictObject({ kind: z.enum(["clip", "variant"]), id, state: operationItemState, failureCode: z.string().max(200).nullable() })).max(2_000),
-  results: z.strictObject({ projectId: id.nullable(), clipIds: z.array(id).max(2_000), exportId: id.nullable() }),
+  results: z.strictObject({ projectId: id.nullable(), clipIds: z.array(id).max(2_000), exportId: id.nullable(),
+    moreMoments: z.number().int().nonnegative().nullable().describe("Good moments this work found past its clip limit. Null until clips are detected, and for an export") }),
   notices: z.array(framingNoticeSchema).max(4).describe("Facts about how the work was done that the caller may want to act on"),
   failureCode: z.string().max(200).nullable(),
   reviewUrl: link.nullable(),

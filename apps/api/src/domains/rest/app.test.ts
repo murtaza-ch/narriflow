@@ -5,6 +5,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { Validator } from "@seriousme/openapi-schema-validator";
 import { callbackEventId } from "@narriflow/services/completion-callback";
 import { clipExportService } from "@narriflow/services/clip-export.service";
+import { clipService } from "@narriflow/services/clip.service";
 import { clipTimelineService } from "@narriflow/services/clip-timeline.service";
 import { encodeOperationId } from "@narriflow/services/operation-status";
 import { ExpectedDomainFailureError } from "@narriflow/services/expected-domain-failure";
@@ -437,10 +438,10 @@ describe("REST v1 captioned videos", () => {
   test("Operation Status reports the export and a framing notice", bindServiceTestEnvironment(async () => {
     const notice = { code: "framing_degraded", aspectRatio: "9:16", croppedPercent: 68 };
     spy(operationStatusService, "read").mockResolvedValue({ kind: "intake", id: JOB_ID, state: "completed", stage: "rendering", progress: 1, items: [{ kind: "variant", id: EXPORT_ID, state: "completed", failureCode: null }],
-      results: { projectId: PROJECT_ID, clipIds: [], exportId: EXPORT_ID }, notices: [notice], failureCode: null } as never);
+      results: { projectId: PROJECT_ID, clipIds: [], exportId: EXPORT_ID, moreMoments: 7 }, notices: [notice], failureCode: null } as never);
     const response = await harness().call(`/operations/${encodeOperationId({ kind: "intake", id: JOB_ID })}`);
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ state: "completed", results: { exportId: EXPORT_ID }, notices: [notice] });
+    expect(await response.json()).toMatchObject({ state: "completed", results: { exportId: EXPORT_ID, moreMoments: 7 }, notices: [notice] });
   }));
 });
 
@@ -581,10 +582,19 @@ describe("REST v1 clip timelines", () => {
   })));
 });
 
+describe("REST v1 clips", () => {
+  test("a page of clips says how many more moments the project has", bindServiceTestEnvironment(async () => {
+    spy(clipService, "listClipReviewFacts").mockResolvedValue({ items: [], nextCursor: null, moreMoments: 7 });
+    const response = await harness().call(`/projects/${PROJECT_ID}/clips`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ items: [], nextCursor: null, moreMoments: 7 });
+  }));
+});
+
 describe("REST v1 operations", () => {
   test("Operation Status uses the scope of the work it describes", bindServiceTestEnvironment(async () => {
     const read = spy(operationStatusService, "read").mockResolvedValue({ kind: "export", id: EXPORT_ID, state: "completed", stage: "rendering", progress: 1, items: [],
-      results: { projectId: PROJECT_ID, clipIds: [], exportId: EXPORT_ID }, failureCode: null } as never);
+      results: { projectId: PROJECT_ID, clipIds: [], exportId: EXPORT_ID, moreMoments: 7 }, failureCode: null } as never);
     const operationId = encodeOperationId({ kind: "export", id: EXPORT_ID });
     const denied = await harness({ scopes: ["projects:read"] }).call(`/operations/${operationId}`);
     expect(denied.status).toBe(403);

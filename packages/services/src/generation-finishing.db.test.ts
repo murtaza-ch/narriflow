@@ -97,6 +97,7 @@ describeDb("Finishing runner on PostgreSQL", () => {
         category: "insight", transcriptSlice: [], viralityScore: score, hookStrengthScore: 80, emotionalIntensityScore: 60, pacingScore: 70, durationOptimalityScore: 90,
         tiktokScore: 80, youtubeScore: 80, instagramScore: 80, llmProvider: "test", llmModel: "test" } }));
     }
+    await prisma.workflowRun.update({ where: { id: detection.id }, data: { selectionSummary: { deliveredClipIds: clips.map((clip) => clip.id), clipsDelivered: clips.length, spareMoments: 0, belowFloor: false, uncheckedWindows: 0 } } });
     let row = null;
     if (finishing) {
       row = await prisma.generationFinishing.create({ data: { workspaceId: owner.workspaceId, projectId: project.id, originRunId: stt.id, actorUserId: frozen.actorUserId ?? owner.user.id,

@@ -194,5 +194,6 @@
   "20261212010000_clip_selection_editor_slots",
   "20261214010000_clip_selection_passes",
   "20261215010000_clip_limit_and_length_ranges",
-  "20261215020000_workflow_run_selection_summary"
+  "20261215020000_workflow_run_selection_summary",
+  "20261215030000_spare_moments"
 ]

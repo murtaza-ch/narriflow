@@ -44,11 +44,11 @@ describe("Compact MCP workflow", () => {
   test("clip paging returns review facts and fetches excerpts only on request", bindServiceTestEnvironment(async () => {
     admitActor();
     const clipId = "00000000-0000-4000-8000-000000000004";
-    const read = spyOn(clipService, "listClipReviewFacts").mockResolvedValue({ items: [{ id: clipId, projectId, editorRevision: 7, index: 0, status: "edited", startSec: 10, endSec: 40, durationSec: 30, title: "A useful moment", hookText: "The hook", reasoning: "Clear payoff", category: "insight", platformFit: ["youtube_shorts"], viralityScore: 80, hookStrengthScore: 75, emotionalIntensityScore: 50, storyCompletenessScore: 80, pacingScore: 70, durationOptimalityScore: 95, hasPreview: true, createdAt: "2026-10-05T00:00:00.000Z", transcriptExcerpt: "Requested words only" }], nextCursor: "next-page" });
+    const read = spyOn(clipService, "listClipReviewFacts").mockResolvedValue({ items: [{ id: clipId, projectId, editorRevision: 7, index: 0, status: "edited", startSec: 10, endSec: 40, durationSec: 30, title: "A useful moment", hookText: "The hook", reasoning: "Clear payoff", category: "insight", platformFit: ["youtube_shorts"], viralityScore: 80, hookStrengthScore: 75, emotionalIntensityScore: 50, storyCompletenessScore: 80, pacingScore: 70, durationOptimalityScore: 95, hasPreview: true, createdAt: "2026-10-05T00:00:00.000Z", transcriptExcerpt: "Requested words only" }], nextCursor: "next-page", moreMoments: 7 });
     mocks.push(read);
     const client = await connect();
     const without = await client.callTool({ name: "narriflow_list_clips", arguments: { workspaceId, projectId } });
-    expect(without.structuredContent).toMatchObject({ data: { items: [{ clipId, editorRevision: 7, scores: { virality: 80 } }], nextCursor: "next-page" } });
+    expect(without.structuredContent).toMatchObject({ data: { items: [{ clipId, editorRevision: 7, scores: { virality: 80 } }], nextCursor: "next-page", moreMoments: 7 } });
     expect(JSON.stringify(without.structuredContent)).not.toContain("Requested words only");
     expect(read).toHaveBeenLastCalledWith(expect.objectContaining({ workspaceId }), projectId, expect.objectContaining({ limit: 20, includeTranscriptExcerpt: false }));
     const withExcerpt = await client.callTool({ name: "narriflow_list_clips", arguments: { workspaceId, projectId, includeTranscriptExcerpt: true, limit: 5 } });

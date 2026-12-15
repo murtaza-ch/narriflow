@@ -248,6 +248,23 @@ export function createClipsRoutes(deps: ClipsRouteDeps) {
       },
     )
 
+    // More moments: good moments past the Clip Limit, with what the installed detection run delivered.
+    .get(
+      "/projects/:id/spare-moments",
+      uuidParams("id"),
+      async (c) => c.json(await clipService.listSpareMoments(getActor(c), c.req.valid("param").id), 200),
+    )
+
+    // Adds one as a clip and renders it. The moment's own id is the idempotency key, so the request carries none.
+    .post(
+      "/projects/:id/spare-moments/:spareId/add",
+      uuidParams("id", "spareId"),
+      async (c) => {
+        const { id, spareId } = c.req.valid("param");
+        return c.json(await clipService.addSpareMoment(getActor(c), id, spareId), 201);
+      },
+    )
+
     .get(
       "/projects/:id/campaign-operations",
       async (c) => {

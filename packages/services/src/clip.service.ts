@@ -13,7 +13,7 @@ import { assertExecutionAdmissionOpen, requireExecutionAdmissionOpen } from "./e
 export { motionRenderAnalyticsMetadata, type MotionRenderAnalyticsMetadata } from "./motion-render-analytics";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
-import type { ClipRender } from "@prisma/client";
+import type { Clip, ClipRender } from "@prisma/client";
 import { effectiveCaptionLanguage } from "./clip-export-subtitles";
 import { projectService } from "./project.service";
 import {
@@ -33,11 +33,13 @@ import {
   clipExportDurationSec,
   clipRenderCaptionDiagnosticsSchema,
   clipRenderResolutionSchema,
+  clipSelectionSummarySchema,
   captionWordComparable,
   captionWordKey,
   clipTitleSuggestionsLlmResponseSchema,
 	contentPackSchema,
   DEFAULT_CAPTION_EMOJI_DENSITY,
+  defaultAspectRatioSchema,
 	EDITOR_DOCUMENT_VERSION,
   getEffectiveClipTiming,
   joinTranscriptWords,
@@ -60,6 +62,7 @@ import type {
   ClipSnapshot,
   ContentPack,
   EditorDocument,
+  PricingTier,
   StudioEdits,
   TranscriptUtterance,
   WorkspaceCapability,
@@ -117,7 +120,9 @@ import { clipEmojiSuggestionFailure, clipEmojiTranscriptFailure, suggestClipEmoj
 import { applyCaptionPresetToProject, type CaptionPresetApplyResult } from "./clip-caption-preset-apply";
 import { canonicalizeDocument } from "./clip-editor-document-codec";
 import { resolveBrandOwner, type BrandOwner } from "./brand-ownership";
-import { libraryIdsOfDocuments, stripMissingLibraryMedia, type LibraryWriteScope } from "./library-document-writers";
+import { detectedClipLibraryPlan, libraryIdsOfDocuments, stripDetectedClipRows, stripMissingLibraryMedia, type LibraryWriteScope } from "./library-document-writers";
+import { acquireLibraryLockShared } from "./library-reference-guard";
+import { decodeSpareMoment, readSpareMomentFacts, type SpareMomentFacts } from "./spare-moment";
 
 export {
   computeDurationOptimality,
@@ -354,6 +359,8 @@ const clipActionFailureCatalog = {
   openai_not_configured: "unavailable",
   openai_rate_limited: "rate_limited",
 	project_not_found: "missing",
+  spare_moment_conflict: "conflict",
+  spare_moment_unavailable: "missing",
 	transcript_not_ready: "conflict",
 } as const satisfies ExpectedDomainFailureCatalog<string>;
 
@@ -379,6 +386,8 @@ const clipActionSafeMessages: Record<ClipActionFailureCode, string> = {
   openai_not_configured: "AI suggestions are temporarily unavailable",
   openai_rate_limited: "AI suggestions are busy. Try again in a minute",
 	project_not_found: "Project not found",
+  spare_moment_conflict: "This project's clips changed while the moment was being added. Try again",
+  spare_moment_unavailable: "This moment is no longer available",
 	transcript_not_ready: "The transcript is not ready",
 };
 
@@ -976,6 +985,12 @@ export class ClipCreationReplayed extends Error {
   }
 }
 
+export interface ProjectSpareMoments {
+  spareMoments: SpareMomentFacts[];
+  /** Null until a detection run has delivered clips. */
+  selection: { /** The requested Clip Limit; null when the run had none. */ maxClips: number | null; clipsDelivered: number; belowFloor: boolean; uncheckedWindows: number } | null;
+}
+
 type ClipInsert = (tx: Prisma.TransactionClient) => Promise<{ id: string }>;
 
 export class ClipService {
@@ -984,14 +999,15 @@ export class ClipService {
     await this.authorizeActor(scope, "content.view");
     const cursor = clipReviewCursor(options.cursor, projectId);
     const limit = Math.max(1, Math.min(50, options.limit ?? 20));
-    const rows = await requirePrisma().clip.findMany({
-      where: { projectId, project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() },
+    const project = { workspaceId: scope.workspaceId, ...accessibleProjectWhere() };
+    const [rows, moreMoments] = await Promise.all([requirePrisma().clip.findMany({
+      where: { projectId, project,
         ...(cursor ? { OR: [{ viralityScore: { lt: cursor.score } }, { viralityScore: cursor.score, id: { gt: cursor.id } }] } : {}) },
       select: { ...clipReviewSelect, ...(options.includeTranscriptExcerpt ? { transcriptSlice: true } : {}) },
       orderBy: [{ viralityScore: "desc" }, { id: "asc" }], take: limit + 1,
-    });
+    }), requirePrisma().spareMoment.count({ where: { projectId, project } })]);
     const boundary = rows[limit - 1];
-    return { items: rows.slice(0, limit).map(clipReviewFacts), nextCursor: rows.length > limit && boundary ? Buffer.from(JSON.stringify([projectId, boundary.viralityScore, boundary.id])).toString("base64url") : null };
+    return { items: rows.slice(0, limit).map(clipReviewFacts), nextCursor: rows.length > limit && boundary ? Buffer.from(JSON.stringify([projectId, boundary.viralityScore, boundary.id])).toString("base64url") : null, moreMoments };
   }
 
   async getClipReviewFacts(scope: ActorScope, projectId: string, clipId: string, options: { includeTranscriptExcerpt?: boolean } = {}) {
@@ -2145,41 +2161,123 @@ export class ClipService {
       input: { projectId, clipIds: selector, aspectRatios: requestedAspectRatios, resolution },
       authorize: async () => { await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "processing.consume"); },
       mutate: async (tx, receipt) => {
-        const lifecycle = getWorkflowRunLifecycle();
-        const admission = await lifecycle.lockRenderAdmissionWithinTransaction(tx, projectId, scope.workspaceId);
-        // This is fresh root work. Receipt recovery never enters this branch.
-        assertExecutionAdmissionOpen(admission);
-        const [clock] = await tx.$queryRaw<Array<{ now: Date }>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS "now"`;
-        if (!clock) throw new ClipActionError("project_not_found");
-        const project = await tx.project.findFirst({ where: { id: projectId, workspaceId: scope.workspaceId, ...accessibleProjectWhere(clock.now), workspace: { status: "active" } },
-          select: { workspace: { select: { pricingTier: true } } } });
-        if (!project) throw new ClipActionError("project_not_found");
+        const { now, tier } = await this.openRenderAdmission(tx, scope, projectId);
         const clipsToRender = await tx.clip.findMany({ where: { projectId, ...(selector ? { id: { in: selector } } : {}) }, orderBy: { id: "asc" } });
         if (!clipsToRender.length) throw new ClipActionError("no_clips_available");
-        const tier = resolvePricingTier(project.workspace.pricingTier);
-        for (const clip of clipsToRender) assertClipExportDocumentAllowed(tier, decodeClipEditorDocumentFromStorage(clip, { durationSec: null, wholeSource: clip.wholeSource }));
-        const resolvedResolution = resolveClipExportOutput(tier, resolution).granted.resolution;
-        const admitted = await lifecycle.admitClipRendering({ projectId, idempotencyKey: `render:${receipt.receiptId}`,
-          variants: clipsToRender.flatMap(clip => requestedAspectRatios.map(aspectRatio => ({ clipId: clip.id, aspectRatio: clipAspectRatioToDb[aspectRatio], resolution: resolvedResolution }))),
-        }, tx);
-        // This immutable receipt records accepted IDs, never execution authority.
-        const selection = await tx.clipRender.findMany({ where: { clipId: { in: clipsToRender.map(clip => clip.id) }, exportVariantId: null,
-          aspectRatio: { in: requestedAspectRatios.map(aspectRatio => clipAspectRatioToDb[aspectRatio]) } }, orderBy: { id: "asc" },
-          select: { id: true, clipId: true, aspectRatio: true, resolution: true, workflowRunId: true, status: true } });
-        const run = await tx.workflowRun.findUniqueOrThrow({ where: { id: admitted.id }, select: { renderWorkSetFrozenAt: true } });
-        if (!run.renderWorkSetFrozenAt) await tx.clipRender.updateMany({ where: { id: { in: selection.map(render => render.id) }, status: "pending", workflowRunId: null }, data: { workflowRunId: admitted.id } });
-        await flushWorkspaceEvents(tx);
-        for (const id of await flushProjectProgressDrains(tx)) collectExecutionDispatch(tx, id);
-        const current = await tx.project.findUniqueOrThrow({ where: { id: projectId }, select: { workflowEventSeq: true } });
-        return { resourceType: "workflow_run", resourceId: admitted.id, value: { selection: selection.map(({ workflowRunId, status, ...render }) => ({ ...render,
-          deferredToDrain: !!run.renderWorkSetFrozenAt && workflowRunId === null && status === "pending",
-        })), response: {
-          workflowRunId: admitted.id, acceptedAt: clock.now.toISOString(), initialSeq: current.workflowEventSeq,
-          clipCount: clipsToRender.length, variantCount: clipsToRender.length * requestedAspectRatios.length, resolution: resolvedResolution,
-        } } };
+        return this.acceptRenders(tx, { projectId, receiptId: receipt.receiptId, clips: clipsToRender, aspectRatios: requestedAspectRatios, resolution, tier, now });
       },
     });
     return accepted.value.response;
+  }
+
+  /** Fresh root render work under a receipt: takes the render admission locks, requires open admission, and reads
+   * the Project again with the database clock. Receipt recovery never comes here. Call before any Clip lock. */
+  private async openRenderAdmission(tx: Prisma.TransactionClient, scope: ActorScope, projectId: string): Promise<{ now: Date; tier: PricingTier }> {
+    assertExecutionAdmissionOpen(await getWorkflowRunLifecycle().lockRenderAdmissionWithinTransaction(tx, projectId, scope.workspaceId));
+    const [clock] = await tx.$queryRaw<Array<{ now: Date }>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS "now"`;
+    if (!clock) throw new ClipActionError("project_not_found");
+    const project = await tx.project.findFirst({ where: { id: projectId, workspaceId: scope.workspaceId, ...accessibleProjectWhere(clock.now), workspace: { status: "active" } },
+      select: { workspace: { select: { pricingTier: true } } } });
+    if (!project) throw new ClipActionError("project_not_found");
+    return { now: clock.now, tier: resolvePricingTier(project.workspace.pricingTier) };
+  }
+
+  /** Admits one render per clip and aspect ratio and returns the receipt value that
+   * `recoverClipRenderRunWithinTransaction` reads. It records accepted IDs, never execution authority. */
+  private async acceptRenders(tx: Prisma.TransactionClient, input: { projectId: string; receiptId: string; clips: Clip[]; aspectRatios: ClipAspectRatio[];
+    resolution: ClipRenderResolution; tier: PricingTier; now: Date }) {
+    const { projectId, clips, tier } = input;
+    for (const clip of clips) assertClipExportDocumentAllowed(tier, decodeClipEditorDocumentFromStorage(clip, { durationSec: null, wholeSource: clip.wholeSource }));
+    const resolution = resolveClipExportOutput(tier, input.resolution).granted.resolution;
+    const aspectRatios = input.aspectRatios.map(aspectRatio => clipAspectRatioToDb[aspectRatio]);
+    const admitted = await getWorkflowRunLifecycle().admitClipRendering({ projectId, idempotencyKey: `render:${input.receiptId}`,
+      variants: clips.flatMap(clip => aspectRatios.map(aspectRatio => ({ clipId: clip.id, aspectRatio, resolution }))) }, tx);
+    const selection = await tx.clipRender.findMany({ where: { clipId: { in: clips.map(clip => clip.id) }, exportVariantId: null, aspectRatio: { in: aspectRatios } }, orderBy: { id: "asc" },
+      select: { id: true, clipId: true, aspectRatio: true, resolution: true, workflowRunId: true, status: true } });
+    const run = await tx.workflowRun.findUniqueOrThrow({ where: { id: admitted.id }, select: { renderWorkSetFrozenAt: true } });
+    if (!run.renderWorkSetFrozenAt) await tx.clipRender.updateMany({ where: { id: { in: selection.map(render => render.id) }, status: "pending", workflowRunId: null }, data: { workflowRunId: admitted.id } });
+    await flushWorkspaceEvents(tx);
+    for (const id of await flushProjectProgressDrains(tx)) collectExecutionDispatch(tx, id);
+    const current = await tx.project.findUniqueOrThrow({ where: { id: projectId }, select: { workflowEventSeq: true } });
+    return { resourceType: "workflow_run", resourceId: admitted.id, value: { selection: selection.map(({ workflowRunId, status, ...render }) => ({ ...render,
+      deferredToDrain: !!run.renderWorkSetFrozenAt && workflowRunId === null && status === "pending",
+    })), response: {
+      workflowRunId: admitted.id, acceptedAt: input.now.toISOString(), initialSeq: current.workflowEventSeq,
+      clipCount: clips.length, variantCount: clips.length * aspectRatios.length, resolution,
+    } } };
+  }
+
+  /** The Project's More moments: good moments past the Clip Limit, and what the installed detection run delivered. */
+  async listSpareMoments(scope: ActorScope, projectId: string): Promise<ProjectSpareMoments> {
+    await this.authorizeActor(scope, "content.view");
+    const prisma = requirePrisma();
+    const project = await prisma.project.findFirst({ where: { id: projectId, workspaceId: scope.workspaceId, ...accessibleProjectWhere() }, select: { id: true } });
+    if (!project) throw new ClipActionError("project_not_found");
+    const [spareMoments, installed] = await Promise.all([
+      readSpareMomentFacts(prisma, projectId),
+      // A detection run completes in the transaction that installs its clips, so the last one to complete is the installed one.
+      prisma.workflowRun.findFirst({ where: { projectId, stage: "moment_detection", status: "completed" }, orderBy: { updatedAt: "desc" },
+        select: { selectionSummary: true, contentPack: { select: { maxClips: true } } } }),
+    ]);
+    const summary = installed?.selectionSummary ? clipSelectionSummarySchema.parse(installed.selectionSummary) : null;
+    return { spareMoments, selection: summary && { maxClips: installed?.contentPack?.maxClips ?? null, clipsDelivered: summary.clipsDelivered,
+      belowFloor: summary.belowFloor, uncheckedWindows: summary.uncheckedWindows } };
+  }
+
+  /**
+   * Turns a spare moment into a Clip with the spare's id and admits its render. The spare's id is also the
+   * idempotency key, so a retry returns the first acceptance and wakes the same run. `workflowRunId` is null when
+   * another member had already added it: nothing is admitted then.
+   */
+  async addSpareMoment(scope: ActorScope, projectId: string, spareId: string): Promise<{ clip: ClipSnapshot; workflowRunId: string | null }> {
+    let library: LibraryWriteScope | null = null;
+    const accepted = await getOperationReceiptExecutor().execute<{ selection: unknown[]; response: { workflowRunId: string } | null }>({
+      identity: { workspaceId: scope.workspaceId, actorUserId: scope.actorUserId, command: "add_spare_moment", clientIdempotencyKey: spareId },
+      input: { projectId, spareId },
+      authorize: async () => {
+        await this.authorizeActor(scope, "content.edit");
+        await this.authorizeActor(scope, "processing.consume");
+      },
+      prepare: async () => {
+        const spare = await requirePrisma().spareMoment.findFirst({ where: { id: spareId, projectId, project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() } }, select: { clip: true } });
+        library = spare && detectedClipLibraryPlan([decodeSpareMoment(spare.clip)]) ? await this.libraryScope(scope) : null;
+      },
+      // library lock before any asset or kit lock; see library-reference-guard.ts. Ahead of the receipt lock.
+      firstInTransaction: async (tx) => { if (library) await acquireLibraryLockShared(tx, library.workspaceId); },
+      mutate: async (tx, receipt) => {
+        const { now, tier } = await this.openRenderAdmission(tx, scope, projectId);
+        // Every install replaces the whole set under the Project lock held here, so a row that is still here belongs
+        // to the installed result.
+        const spare = await tx.spareMoment.findFirst({ where: { id: spareId, projectId } });
+        if (!spare) {
+          // Another member added it first: their receipt owns the render.
+          const added = await tx.clip.findFirst({ where: { id: spareId, projectId }, select: { id: true } });
+          if (!added) throw new ClipActionError("spare_moment_unavailable");
+          return { resourceType: "clip", resourceId: added.id, value: { selection: [], response: null } };
+        }
+        let row = decodeSpareMoment(spare.clip);
+        const plan = detectedClipLibraryPlan([row]);
+        if (plan) {
+          // Its files were not known before the transaction, and their lock cannot be taken after the Project's.
+          if (!library) throw new ClipActionError("spare_moment_conflict");
+          row = (await stripDetectedClipRows(tx, library, [row], plan, { lockHeld: true })).rows[0]!;
+        }
+        const run = await tx.workflowRun.findUniqueOrThrow({ where: { id: spare.workflowRunId }, select: { contentPack: { select: { defaultAspectRatio: true } } } });
+        const highest = await tx.clip.aggregate({ where: { projectId, workflowRunId: spare.workflowRunId }, _max: { index: true } });
+        const clip = await tx.clip.create({ data: { ...row, id: spare.id, projectId, workflowRunId: spare.workflowRunId, index: (highest._max.index ?? -1) + 1 } });
+        await tx.spareMoment.delete({ where: { id: spare.id } });
+        return this.acceptRenders(tx, { projectId, receiptId: receipt.receiptId, clips: [clip], resolution: "1080p", tier, now,
+          aspectRatios: normalizeAspectRatios(run.contentPack ? [defaultAspectRatioSchema.parse(run.contentPack.defaultAspectRatio)] : undefined) });
+      },
+    }).catch((error: unknown) => {
+      // The executor has already looked for this command's receipt, so a unique clash left here is another write, such
+      // as a clip made by hand that took the same index. The transaction rolled back and the spare is still there.
+      throw error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002" ? new ClipActionError("spare_moment_conflict") : error;
+    });
+    // A replay can outlive its Clip: it was deleted, or a new detection run replaced it.
+    const clip = await requirePrisma().clip.findFirst({ where: { id: spareId, projectId, project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() } }, select: clipSnapshotReadSelect });
+    if (!clip) throw new ClipActionError("spare_moment_unavailable");
+    return { clip: toClipSnapshot(clip), workflowRunId: accepted.value.response?.workflowRunId ?? null };
   }
 
   /**

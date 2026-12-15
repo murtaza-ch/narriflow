@@ -53,11 +53,11 @@ function snapshot(): ClipExportSnapshot {
 describe("Operation Status tool", () => {
   test("intake and generation need projects:read while export operations need exports:read", bindServiceTestEnvironment(async () => {
     const read = track(spyOn(operationStatusService, "read").mockResolvedValue({ kind: "intake", id: KEY, state: "partial", stage: "rendering", progress: 1,
-      items: [{ kind: "clip", id: CLIP, state: "failed", failureCode: "render_failed" }], results: { projectId: PROJECT, clipIds: [CLIP], exportId: null },
+      items: [{ kind: "clip", id: CLIP, state: "failed", failureCode: "render_failed" }], results: { projectId: PROJECT, clipIds: [CLIP], exportId: null, moreMoments: 7 },
       notices: [{ code: "framing_degraded", aspectRatio: "9:16", croppedPercent: 68 }], failureCode: "render_failed" }));
     const projectsOnly = await connect(oauth(["projects:read"]));
     const intake = await projectsOnly.callTool({ name: "narriflow_get_operation", arguments: { workspaceId: WORKSPACE, operation: { kind: "intake", id: KEY } } });
-    expect(data(intake)).toMatchObject({ operation: { kind: "intake", id: KEY }, state: "partial", items: [{ id: CLIP, state: "failed" }],
+    expect(data(intake)).toMatchObject({ operation: { kind: "intake", id: KEY }, state: "partial", items: [{ id: CLIP, state: "failed" }], results: { clipIds: [CLIP], moreMoments: 7 },
       notices: [{ code: "framing_degraded", aspectRatio: "9:16", croppedPercent: 68 }], reviewUrl: `https://app.narriflow.test/projects/${PROJECT}` });
     expect(read).toHaveBeenCalledWith(actor, { kind: "intake", id: KEY });
     const exported = await projectsOnly.callTool({ name: "narriflow_get_operation", arguments: { workspaceId: WORKSPACE, operation: { kind: "export", id: EXPORT } } });

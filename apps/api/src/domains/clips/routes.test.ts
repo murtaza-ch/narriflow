@@ -242,6 +242,33 @@ describe("duplicate and create-from-range receipts", () => {
   });
 });
 
+describe("spare moments", () => {
+  const spareId = "40000000-0000-4000-8000-000000000003";
+  const url = `/api/projects/${PROJECT_ID}/spare-moments`;
+
+  test("lists them with what the installed run delivered, for anyone who can view", async () => {
+    const listed = { spareMoments: [{ id: spareId, title: null, durationSec: 31.5, score: 64, firstLine: "So here is the thing" }], selection: { maxClips: 5, clipsDelivered: 5, belowFloor: false, uncheckedWindows: 0 } };
+    const listSpareMoments = mock(async () => listed);
+    const response = await appWith({ clipService: { listSpareMoments } as never }, { role: "viewer" }).request(url, { headers });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(listed);
+    expect(listSpareMoments.mock.calls[0]).toMatchObject([{ workspaceId: "workspace-a" }, PROJECT_ID]);
+  });
+
+  test("adds one under its own id, with no Idempotency-Key, and is rate limited", async () => {
+    const addSpareMoment = mock(async () => ({ clip: { id: spareId }, workflowRunId: "run-1" }));
+    const deps = { clipService: { addSpareMoment } as never };
+    const response = await appWith(deps).request(`${url}/${spareId}/add`, { method: "POST", headers });
+    expect(response.status).toBe(201);
+    expect(await response.json()).toEqual({ clip: { id: spareId }, workflowRunId: "run-1" });
+    expect(addSpareMoment.mock.calls[0]).toMatchObject([{ actorUserId: "actor-user", workspaceId: "workspace-a" }, PROJECT_ID, spareId]);
+    expect((await appWith(deps, { rateAllowed: false }).request(`${url}/${spareId}/add`, { method: "POST", headers })).status).toBe(429);
+    expect((await appWith(deps, { role: "viewer" }).request(`${url}/${spareId}/add`, { method: "POST", headers })).status).toBe(403);
+    expect((await appWith(deps).request(`${url}/not-an-id/add`, { method: "POST", headers })).status).toBe(400);
+    expect(addSpareMoment).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("reads and grants", () => {
   test("the redirecting file route is gone; downloads are JSON grants", async () => {
     const getClipDownloadUrl = mock(async () => ({ downloadUrl: "https://storage.example/clip.mp4" }));

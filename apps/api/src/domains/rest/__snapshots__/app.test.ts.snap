@@ -696,6 +696,11 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
             },
             "type": "array",
           },
+          "moreMoments": {
+            "description": "Good moments found past the clip limit that a person can still add as clips in Narriflow",
+            "minimum": 0,
+            "type": "integer",
+          },
           "nextCursor": {
             "type": [
               "string",
@@ -706,6 +711,7 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
         "required": [
           "items",
           "nextCursor",
+          "moreMoments",
         ],
         "type": "object",
       },
@@ -2591,6 +2597,14 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
                   "null",
                 ],
               },
+              "moreMoments": {
+                "description": "Good moments this work found past its clip limit. Null until clips are detected, and for an export",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null",
+                ],
+              },
               "projectId": {
                 "format": "uuid",
                 "type": [
@@ -2603,6 +2617,7 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
               "projectId",
               "clipIds",
               "exportId",
+              "moreMoments",
             ],
             "type": "object",
           },

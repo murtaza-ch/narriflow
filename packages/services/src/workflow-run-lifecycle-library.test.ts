@@ -14,6 +14,7 @@ import { clipSelectionEditorInputHash } from "./clip-selection-input";
 import * as clipSelectionWindow from "./clip-selection-window";
 import { detectedClipLibraryPlan } from "./library-document-writers";
 import * as progressOutbox from "./progress-outbox";
+import { decodeSpareMoment } from "./spare-moment";
 import { WorkflowRunLifecycle } from "./workflow-run-lifecycle";
 
 const RUN = "00000000-0000-4000-8000-0000000000d1";
@@ -36,6 +37,7 @@ function captureWarnings() {
   restores.push(spyOn(console, "warn").mockImplementation(((line: string) => { warnings.push(line); }) as never));
 }
 
+type SpareRow = { projectId: string; workflowRunId: string; rank: number; clip: Prisma.JsonValue };
 type Live = { visual?: string[]; audio?: string[]; curated?: string[] };
 /** Statement order of a fake transaction: the library lock and the guard's reads, the locks around them and the writes. */
 function fakeTx(options: { live?: Live; snapshots?: unknown[]; failedVariants?: string[] } = {}) {
@@ -60,6 +62,10 @@ function fakeTx(options: { live?: Live; snapshots?: unknown[]; failedVariants?: 
       deleteMany: async () => { log.push("clip deleteMany"); return { count: 0 }; },
       createMany: async ({ data }: { data: unknown[] }) => { log.push("clip createMany"); created.push(...data); return { count: data.length }; },
     },
+    spareMoment: {
+      deleteMany: async () => { log.push("spare deleteMany"); spares.splice(0); return { count: 0 }; },
+      createMany: async ({ data }: { data: SpareRow[] }) => { log.push("spare createMany"); spares.push(...data); return { count: data.length }; },
+    },
     clipExportVariant: { findMany: async () => { log.push("failed variants read"); return (options.failedVariants ?? ["variant-1"]).map((id) => ({ id })); } },
     clipRender: {
       findMany: async () => (options.snapshots ?? []).map((clipSnapshot) => ({ clipSnapshot })),
@@ -68,8 +74,10 @@ function fakeTx(options: { live?: Live; snapshots?: unknown[]; failedVariants?: 
     project: { findUnique: async () => ({ workspaceId: WORKSPACE, sourceDurationSeconds: 300, sourceProbe: null, workspace: { personalOwnerUserId: null } }) },
   };
   const created: unknown[] = [];
+  // The set an earlier run installed.
+  const spares: SpareRow[] = [{ projectId: PROJECT, workflowRunId: "earlier", rank: 0, clip: {} }];
   const prisma = { $transaction: async (run: (client: unknown) => Promise<unknown>) => run(tx) };
-  return { tx, log, created, StopAtReset, lifecycle: new WorkflowRunLifecycle({ prisma: prisma as never }) };
+  return { tx, log, created, spares, StopAtReset, lifecycle: new WorkflowRunLifecycle({ prisma: prisma as never }) };
 }
 
 /* --------------------------------- generation --------------------------------- */
@@ -93,9 +101,9 @@ function rows(clips = 3) {
   return buildDetectedClipRows({ projectId: PROJECT, workflowRunId: RUN, clips: Array.from({ length: clips }, () => detected), seed, utterances: slice,
     llmMeta: { provider: "openai", model: "m", totalTokensUsed: 1 } });
 }
-const replace = (lifecycle: WorkflowRunLifecycle, tx: unknown, prepared: ReturnType<typeof rows>, library: unknown) =>
+const replace = (lifecycle: WorkflowRunLifecycle, tx: unknown, prepared: ReturnType<typeof rows>, library: unknown, spares: ReturnType<typeof rows> = []) =>
   (lifecycle as unknown as { replaceDetectedClipsWithinTransaction(...args: unknown[]): Promise<number> })
-    .replaceDetectedClipsWithinTransaction(tx, { projectId: PROJECT, workflowRunId: RUN }, prepared, library);
+    .replaceDetectedClipsWithinTransaction(tx, { projectId: PROJECT, workflowRunId: RUN }, prepared, spares, library);
 const libraryOf = (prepared: ReturnType<typeof rows>) => ({
   scope: { workspaceId: WORKSPACE, owner: { userId: null, workspaceId: WORKSPACE } }, plan: detectedClipLibraryPlan(prepared)!,
 });
@@ -107,7 +115,7 @@ describe("generation commit", () => {
     const { tx, log, created, lifecycle } = fakeTx({ live: {} });
     const dropped = await replace(lifecycle, tx, prepared, libraryOf(prepared));
     // The library lock is already held by the outer position, so only the live-row reads run, first.
-    expect(log).toEqual(["user audio rows FOR SHARE", "curated audio check", "history check", "retired media read", "clip deleteMany", "clip createMany"]);
+    expect(log).toEqual(["user audio rows FOR SHARE", "curated audio check", "history check", "retired media read", "clip deleteMany", "clip createMany", "spare deleteMany"]);
     expect(created).toHaveLength(3);
     for (const row of created as Array<Record<string, unknown>>) {
       expect(decodeClipEditorDocumentFromStorage(row, { durationSec: null, wholeSource: false }).studioEdits.music.blocks).toEqual([]);
@@ -133,7 +141,7 @@ describe("generation commit", () => {
     expect(detectedClipLibraryPlan(plain)).toBeNull();
     const { tx, log, lifecycle } = fakeTx();
     await replace(lifecycle, tx, plain, null);
-    expect(log).toEqual(["history check", "retired media read", "clip deleteMany", "clip createMany"]);
+    expect(log).toEqual(["history check", "retired media read", "clip deleteMany", "clip createMany", "spare deleteMany"]);
   });
 
   test("finalization takes the library lock before the transaction's first lock, only when the rows name a library file", async () => {
@@ -221,6 +229,7 @@ describe("generation log is written after commit", () => {
     const fixture = finalizeFixture({ history: true });
     await expect(fixture.finalize()).rejects.toThrow("detected_clip_replacement_history_conflict");
     expect(fixture.created).toHaveLength(0);
+    expect(fixture.spares).toMatchObject([{ workflowRunId: "earlier" }]);
     expect(dropLines()).toEqual([]);
     expect(editedLines()).toEqual([]);
   });
@@ -386,11 +395,11 @@ describe("the run's selection summary", () => {
     const result = await (evidence ? fixture.finalize() : fixture.lifecycle.finalizeClipSelection(finalizeReference, null));
     for (const spy of restores.splice(0)) spy.mockRestore();
     expect(runWrites).toHaveLength(1);
-    return { result: result.kind, created: fixture.created.length, run: runWrites[0]! };
+    return { result: result.kind, created: fixture.created.length, run: runWrites[0]!, spares: fixture.spares };
   }
   const { editors: _, ...proposerProof } = proof;
 
-  test("a delivering run names its delivered clips in rank order, and counts the spares without writing them", async () => {
+  test("a delivering run names its delivered clips in rank order, and counts the spares it installed", async () => {
     expect(await runWrite({ outcome: { belowFloor: false } })).toMatchObject({ result: "completed", created: 2,
       run: { status: "completed", selectionSummary: { deliveredClipIds: CLIP_IDS, clipsDelivered: 2, spareMoments: 3, belowFloor: false, uncheckedWindows: 1 } } });
     expect(await runWrite({ clipIds: CLIP_IDS.slice(0, 1), outcome: { clips: rows(1), spares: [], belowFloor: true, uncheckedWindows: 0 } })).toMatchObject({ created: 1,
@@ -414,6 +423,41 @@ describe("the run's selection summary", () => {
   test("a run that failed for another reason has none", async () => {
     expect((await runWrite({ outcome: { kind: "failure", code: "selection_result_invalid" } })).run).toMatchObject({ errorCode: "selection_result_invalid", selectionSummary: Prisma.DbNull });
     expect((await runWrite({ windows: [...twoWindowRows, failedEditor(2), failedEditor(3)] }, false)).run).toMatchObject({ errorCode: "executor_lease_expired", selectionSummary: Prisma.DbNull });
+  });
+});
+
+describe("the installed spare moments", () => {
+  async function installed(options: Parameters<typeof finalizeFixture>[0], evidence = true) {
+    captureWarnings();
+    const fixture = finalizeFixture(options);
+    restores.push(spyOn(clipSelectionWindow, "cancelClipSelectionWindowsWithinTransaction").mockImplementation(async () => []));
+    await (evidence ? fixture.finalize() : fixture.lifecycle.finalizeClipSelection(finalizeReference, null));
+    for (const spy of restores.splice(0)) spy.mockRestore();
+    return fixture.spares;
+  }
+  const { editors: _, ...proposerProof } = proof;
+  const earlier = [{ workflowRunId: "earlier" }];
+
+  test("replace the earlier set with the run's own, in rank order, as rows that make the same clips", async () => {
+    const spares = rows(3).map((row, index) => ({ ...row, title: `spare ${index}` }));
+    const written = await installed({ outcome: { spares } });
+    expect(written.map(({ projectId, workflowRunId, rank }) => ({ projectId, workflowRunId, rank }))).toEqual([0, 1, 2].map((rank) => ({ projectId: PROJECT, workflowRunId: RUN, rank })));
+    for (const [index, row] of written.entries()) {
+      // What a database round trip leaves: plain JSON.
+      const { projectId: _project, workflowRunId: _run, index: _index, ...clip } = spares[index]!;
+      expect(decodeSpareMoment(JSON.parse(JSON.stringify(row.clip)))).toEqual(clip as never);
+    }
+  });
+
+  test("are cleared by a run with none and by a captions-only run", async () => {
+    expect(await installed({ outcome: { spares: [] } })).toEqual([]);
+    expect(await installed({ windows: [windowRow], proof: proposerProof, outcome: { kind: "caption_only", clips: rows(1), contentPack: { mode: "caption_only", defaultAspectRatio: "9:16" } } })).toEqual([]);
+  });
+
+  test("stay when a run fails, finds no clips or is cancelled", async () => {
+    expect(await installed({ outcome: { kind: "failure", code: "selection_result_invalid" } })).toMatchObject(earlier);
+    expect(await installed({ outcome: { clips: [], spares: [], uncheckedWindows: 0 } })).toMatchObject(earlier);
+    expect(await installed({ windows: [...twoWindowRows, doneEditor, { ...failedEditor(3), status: "cancelled", errorCode: "workflow_cancelled" }] }, false)).toMatchObject(earlier);
   });
 });
 

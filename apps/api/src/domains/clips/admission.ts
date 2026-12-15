@@ -12,6 +12,9 @@ export const clipsAdmission = {
   "DELETE /projects/:id/clips/:clipId": { kind: "project", capability: "content.edit", projectParam: "id" },
   "POST /projects/:id/clips/regenerate": { kind: "project", capability: "processing.consume", projectParam: "id", rate: { scope: "actor", prefix: "regenerate", limit: 20 } },
   "POST /projects/:id/clips/render": { kind: "project", capability: "processing.consume", projectParam: "id", rate: { scope: "actor", prefix: "render", limit: 20 } },
+  "GET /projects/:id/spare-moments": { kind: "project", capability: "content.view", projectParam: "id" },
+  // The service also requires `content.edit`.
+  "POST /projects/:id/spare-moments/:spareId/add": { kind: "project", capability: "processing.consume", projectParam: "id", rate: { scope: "actor", prefix: "add-spare-moment", limit: 30 } },
   "GET /projects/:id/campaign-operations": { kind: "project", capability: "content.view", projectParam: "id" },
   "POST /projects/:id/thumbnail-frames": { kind: "project", capability: "publishing.manage", projectParam: "id", rate: { scope: "actor", prefix: "thumbnail-frame", limit: 30 } },
   "GET /projects/:id/thumbnail-frames/:operationId": { kind: "project", capability: "content.view", projectParam: "id" },

@@ -60,6 +60,27 @@ describe("clips client", () => {
     expect(await options.queryFn?.({ signal: controller.signal } as never)).toBeNull();
   });
 
+  test("a spare moment is added by its own id, without an Idempotency-Key", async () => {
+    const { client, calls } = clientWith(() => jsonResponse({ clip: { id: CLIP }, workflowRunId: null }, { status: 201 }));
+    const added = await clipCommands.addSpareMoment(client, PROJECT, CLIP);
+    const run: string | null = added.workflowRunId;
+    expect(run).toBeNull();
+    expect(calls[0]?.url).toBe(`https://api.example.test/api/projects/${PROJECT}/spare-moments/${CLIP}/add`);
+    expect(calls[0]?.init.method).toBe("POST");
+    expect(calls[0]?.headers.get("idempotency-key")).toBeNull();
+  });
+
+  test("spare moments are read per Project and refetched when its clips change", async () => {
+    const data = { spareMoments: [{ id: CLIP, title: null, durationSec: 30, score: 70, firstLine: "Hi" }], selection: null };
+    const { client, calls } = clientWith(() => jsonResponse(data));
+    const scope = { userId: USER, workspaceId: WORKSPACE_A }, queryClient = new QueryClient();
+    const options = clipQueries.spareMoments(client, scope, PROJECT);
+    expect(await queryClient.fetchQuery(options)).toEqual(data);
+    expect(calls[0]?.url).toBe(`https://api.example.test/api/projects/${PROJECT}/spare-moments`);
+    await invalidateAfterClipChange(queryClient, scope, PROJECT);
+    expect(queryClient.getQueryState(options.queryKey)?.isInvalidated).toBe(true);
+  });
+
   test("a clip change invalidates only its own Workspace's clip reads", async () => {
     const queryClient = new QueryClient();
     const scope = { userId: USER, workspaceId: WORKSPACE_A };

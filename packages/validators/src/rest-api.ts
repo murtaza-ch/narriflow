@@ -4,7 +4,7 @@ import { finishingSettingsSchema } from "./finishing";
 import { proposeSocialPostSchema } from "./publishing-queue";
 import { acceptedRecipeSchema, clipExportRequestSchema, clipViewSchema, exportViewSchema, generationSettingsSchema, projectViewSchema, recipeIdSchema, recipeViewSchema, refuseRecipeWithInlineSettings } from "./integration";
 import { LIBRARY_SEARCH_DEFAULT_LIMIT, LIBRARY_SEARCH_MAX_LIMIT, librarySearchQuerySchema, librarySearchResultSchema } from "./library-search";
-import { mcpAccountsResultSchema, mcpBrandProfilesResultSchema, mcpProposedSocialPostResultSchema, mcpClipTimelineResultSchema, mcpExportDownloadResultSchema, mcpExportOutputSchema, mcpOperationStatusResultSchema, mcpProgressSchema, mcpWorkspaceUsageResultSchema } from "./mcp";
+import { mcpAccountsResultSchema, mcpBrandProfilesResultSchema, mcpProposedSocialPostResultSchema, mcpClipTimelineResultSchema, mcpExportDownloadResultSchema, mcpExportOutputSchema, mcpOperationStatusResultSchema, mcpProgressSchema, mcpWorkspaceUsageResultSchema, moreMomentsSchema } from "./mcp";
 import { timelineFormatSchema } from "./timeline-export";
 import { uploadMimeTypeSchema, MAX_UPLOAD_SIZE_BYTES } from "./upload";
 import { createWebhookRequestSchema, webhookViewSchema } from "./webhook-subscription";
@@ -170,7 +170,7 @@ export const librarySearchQuery = z.object({
 export const librarySearchResultsSchema = librarySearchResultSchema.meta({ id: "LibrarySearchResult" });
 
 export const clipSchema = clipViewSchema.meta({ id: "Clip" });
-export const clipsResultSchema = z.strictObject({ items: z.array(clipSchema), nextCursor: z.string().nullable() }).meta({ id: "ClipsResult" });
+export const clipsResultSchema = z.strictObject({ items: z.array(clipSchema), nextCursor: z.string().nullable(), moreMoments: moreMomentsSchema }).meta({ id: "ClipsResult" });
 export const clipResultSchema = z.strictObject({ clip: clipSchema }).meta({ id: "ClipResult" });
 const booleanQuery = z.enum(["true", "false"]).default("false").transform((value) => value === "true");
 export const listClipsQuery = z.object({
