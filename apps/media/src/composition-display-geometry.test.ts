@@ -94,7 +94,7 @@ function plan(source: WorkerMediaInspection, mode: "fill" | "fit" = "fill") {
     transcriptSlice: [],
     studioEdits: studioEditsSchema.parse({
       layout: { preferences: { ...DEFAULT_LAYOUT_PREFERENCES, "9:16": { layouts: [mode], fitCrop: "original" } } },
-      ...(mode === "fit" ? { background: { style: "color", color: "#112233" } } : {}),
+      ...(mode === "fit" ? { background: { scenes: [{ id: "a", aspectRatio: "9:16", startSec: 0, endSec: 4, style: "color", blur: 30, color: "#112233", cornerPct: 0, paddingPct: 0 }] } } : {}),
     }),
     brollUrl: null,
     deletedRanges: [],
