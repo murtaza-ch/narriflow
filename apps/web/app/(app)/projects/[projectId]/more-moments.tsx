@@ -1,7 +1,7 @@
 "use client";
 
-import { type RefObject, useRef } from "react";
-import { Box, Collapsible, Flex, Stack, Text } from "@chakra-ui/react";
+import { type RefObject, useLayoutEffect, useRef } from "react";
+import { Box, Collapsible, Flex, Spinner, Stack, Text } from "@chakra-ui/react";
 import { isApiError } from "@narriflow/api-client";
 import {
 	clipCommands,
@@ -62,42 +62,40 @@ export function SelectionNotice({ projectId }: { projectId: string }) {
 	);
 }
 
-/** The good moments past the clip limit, closed until asked for. Each becomes a clip with one press. */
-export function MoreMoments({
-	projectId,
-	canAdd,
-	area,
-	firstClip,
-}: {
+/** Hands the keyboard focus to `next` when the element in `from` is removed with the focus inside it, whatever removed it.
+ * React runs the cleanup before it takes the element out, outer components first. */
+function useFocusHandoff(from: RefObject<HTMLElement | null>, next: RefObject<HTMLElement | null>) {
+	useLayoutEffect(() => {
+		const leaving = from.current;
+		return () => {
+			if (leaving?.contains(document.activeElement)) next.current?.focus({ preventScroll: true });
+		};
+	}, [from, next]);
+}
+
+interface MoreMomentsProps {
 	projectId: string;
 	/** Otherwise the list is only for reading; the page already says why nothing can change. */
 	canAdd: boolean;
 	/** The clips area around this section, which outlives it. */
 	area: RefObject<HTMLElement | null>;
-	/** No clip exists yet, so an added one swaps the layout, this section included. */
-	firstClip: boolean;
-}) {
+}
+
+/** The good moments past the clip limit, closed until asked for. Each becomes a clip with one press. */
+export function MoreMoments(props: MoreMomentsProps) {
 	const api = useClipApi();
-	const moments = useSpareMoments(api, projectId)?.spareMoments ?? [];
+	const moments = useSpareMoments(api, props.projectId)?.spareMoments ?? [];
+	return moments.length > 0 ? <MomentsSection {...props} api={api} moments={moments} /> : null;
+}
+
+function MomentsSection({ projectId, canAdd, area, api, moments }: MoreMomentsProps & { api: ClipApi | null; moments: SpareMoment[] }) {
 	const section = useRef<HTMLDivElement>(null);
 	const trigger = useRef<HTMLButtonElement>(null);
-	if (moments.length === 0) return null;
-
-	/** Takes a row off the list, and the keyboard focus to what stays if it was on what goes. */
-	function removeMoment({ queryClient, clips, scope }: ClipApi, id: string, row: HTMLElement | null, added: boolean) {
-		const { queryKey } = clipQueries.spareMoments(clips, scope, projectId);
-		// Read now, not from the last render: two adds can end together.
-		const rest = (queryClient.getQueryData(queryKey)?.spareMoments ?? []).filter((moment) => moment.id !== id);
-		const closing = rest.length === 0 || (added && firstClip);
-		const focused = document.activeElement;
-		// Someone who has moved on to something that stays keeps their place.
-		if (!focused || focused === document.body || (closing ? section.current : row)?.contains(focused)) (closing ? area : trigger).current?.focus({ preventScroll: true });
-		queryClient.setQueryData(queryKey, (current) => (current ? { ...current, spareMoments: rest } : current));
-	}
+	useFocusHandoff(section, area);
 
 	return (
 		// Rows stay mounted once opened, so closing the list never loses an add in progress or its error.
-		<Collapsible.Root ref={section} lazyMount data-more-moments>
+		<Collapsible.Root ref={section} lazyMount>
 			<Collapsible.Trigger
 				ref={trigger}
 				w="full"
@@ -132,7 +130,7 @@ export function MoreMoments({
 							projectId={projectId}
 							moment={moment}
 							canAdd={canAdd}
-							onGone={removeMoment}
+							trigger={trigger}
 						/>
 					))}
 				</Stack>
@@ -146,17 +144,25 @@ function MomentRow({
 	projectId,
 	moment,
 	canAdd,
-	onGone,
+	trigger,
 }: {
 	api: ClipApi | null;
 	projectId: string;
 	moment: SpareMoment;
 	canAdd: boolean;
-	/** The moment became a clip, or is no longer there to add. */
-	onGone: (api: ClipApi, id: string, row: HTMLElement | null, added: boolean) => void;
+	/** Stays when this row goes. */
+	trigger: RefObject<HTMLElement | null>;
 }) {
 	const row = useRef<HTMLLIElement>(null);
 	const title = moment.title || moment.firstLine;
+	useFocusHandoff(row, trigger);
+
+	/** The moment became a clip, or is no longer there to add. */
+	function takeOffList({ queryClient, clips, scope }: ClipApi) {
+		queryClient.setQueryData(clipQueries.spareMoments(clips, scope, projectId).queryKey, (current) =>
+			current ? { ...current, spareMoments: current.spareMoments.filter(({ id }) => id !== moment.id) } : current,
+		);
+	}
 
 	const add = useMutation({
 		...clipMutationOptions,
@@ -165,7 +171,7 @@ function MomentRow({
 			return { bound, added: await clipCommands.addSpareMoment(bound.clips, projectId, moment.id) };
 		},
 		onSuccess: ({ bound, added }) => {
-			onGone(bound, moment.id, row.current, true);
+			takeOffList(bound);
 			toaster.create({
 				type: "success",
 				title: "Clip added",
@@ -177,7 +183,7 @@ function MomentRow({
 		onError: (failure) => {
 			if (!api) return;
 			if (isApiError(failure) && failure.code === "spare_moment_unavailable") {
-				onGone(api, moment.id, row.current, false);
+				takeOffList(api);
 				// The catalog's copy asks for a page refresh, which this does.
 				toaster.create({ type: "info", title: "That moment is no longer available", description: "We refreshed this project's clips." });
 				void invalidateProjectClips(api.queryClient, api.scope, projectId);
@@ -210,12 +216,14 @@ function MomentRow({
 						variant="subtle"
 						flexShrink={0}
 						aria-label={`${add.isError ? "Try again" : "Add clip"}: ${title}`}
-						loading={add.isPending}
-						loadingText="Adding…"
-						onClick={() => add.mutate()}
+						// Not `loading`, which disables the button and so drops the keyboard focus.
+						aria-disabled={add.isPending || undefined}
+						onClick={() => {
+							if (!add.isPending) add.mutate();
+						}}
 					>
-						{add.isError ? null : <Plus size={14} aria-hidden />}
-						{add.isError ? "Try again" : "Add clip"}
+						{add.isPending ? <Spinner size="xs" aria-hidden /> : add.isError ? null : <Plus size={14} aria-hidden />}
+						{add.isPending ? "Adding…" : add.isError ? "Try again" : "Add clip"}
 					</Button>
 				) : null}
 			</Flex>

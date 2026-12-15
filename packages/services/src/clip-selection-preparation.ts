@@ -1,5 +1,5 @@
 import type { ClipSelectionWindow, Prisma, PrismaClient } from "@prisma/client";
-import { captionEmojiPicksSchema, clipLengthsExceedSource, fillerTaggingOutcomeSchema, listFillerClassifier, parseStoredContentPack, sourceProbeSchema, transcriptUtteranceSchema, type CaptionEmojiPick, type ClipSelectionInput,
+import { captionEmojiPicksSchema, fillerTaggingOutcomeSchema, listFillerClassifier, parseStoredContentPack, sourceProbeSchema, transcriptUtteranceSchema, type CaptionEmojiPick, type ClipSelectionInput,
   type ClipSelectionParent, type FillerTaggingOutcome, type TranscriptUtterance } from "@narriflow/validators";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { appendExecutionDispatch } from "./execution-dispatch";
@@ -27,7 +27,7 @@ export type ClipSelectionPreparation = { kind: "prepared"; windowCount: number; 
   | { kind: "completed" | "failed" | "cancelled" | "superseded"; dispatchIds: string[] }
   /** The source or its settings can never be searched, so no retry helps. Nothing was stored or spent. */
   | { kind: "refused"; errorCode: string; dispatchIds: string[] }
-  /** The settings do not fit the length known so far, and the video that decides has not arrived yet. */
+  /** The video has not arrived yet, and its exact length bounds every clip. Nothing was read, stored or spent. */
   | { kind: "wait"; dueAt: Date; dispatchIds: string[] };
 export type ClipSelectionFinalizationRead =
   | { kind: "superseded" | "terminal" | "not_prepared" | "failed" }
@@ -179,10 +179,10 @@ export async function tagSelection(input: { capsule: ClipSelectionInput; workspa
   return { audienceDataLine, tagged, taggedEmojis };
 }
 
-/** How soon a run that needs the video's own length looks again. A video that never arrives cancels the run. */
-const SOURCE_EDGE_WAIT_MS = 15_000;
-/** The most an accepted video's length differs from its audio's, give or take a slow frame rate (source-readiness.ts). */
-const SOURCE_EDGE_DRIFT_SEC = 1;
+/** How soon a run whose video has not arrived looks again. A video that never arrives cancels the run.
+ * The transcript needs only the audio, so it can be first, but rarely by much: in 37 imports up to 2026-12-15 the video
+ * was at most 16 s behind. Starting without it would save that and leave clip ends the video may not have. */
+const SOURCE_VIDEO_WAIT_MS = 15_000;
 
 /** `database` is read for each command, like the lifecycle's. */
 export function createClipSelectionPreparation(config: { database: () => PrismaClient; storage: ClipSelectionStorage; provider: ClipSelectionInput["provider"];
@@ -196,20 +196,17 @@ export function createClipSelectionPreparation(config: { database: () => PrismaC
     if (!state.run.contentPack || state.run.contentPack.draft) throw new WorkflowFailure("workflow_content_pack_invalid", "permanent", "Selection requires its committed Content Pack");
     // The parent lock reads only lineage. The capsule is the one place that needs the words.
     const pack = parseStoredContentPack(state.run.contentPack), transcript = await tx.transcript.findUniqueOrThrow({ where: { id: state.transcript.id }, include: { sourceAudio: true } });
-    // Selection can start on the audio alone. Until the video is probed, its verified audio is the one measured length:
-    // what a feed or Drive stated can be wrong by any amount.
-    const probe = sourceProbeSchema.safeParse(state.project.sourceProbe), audioSec = transcript.sourceAudio?.durationSeconds;
-    const source = probe.success || !audioSec ? state.project : { ...state.project, sourceDurationSeconds: Math.ceil(audioSec), sourceProbe: { durationSec: audioSec } };
+    const probe = sourceProbeSchema.safeParse(state.project.sourceProbe);
     // Caption-only output is the whole source and gets no default scenes.
     const defaultScenes = pack.mode === "caption_only" ? null : await resolveDefaultSceneBlocks(tx, state.project);
     const contract = await clipSelectionContract(pack.clipLengthRanges);
     return { version: 4, parent: { id: state.run.id, projectId: state.project.id, generation: state.run.generation, deploymentEpoch: state.run.deploymentEpoch, inputHash: parentReference.inputHash },
       transcript: { id: transcript.id, generation: transcript.selectionGeneration, attemptId: transcript.workflowAttemptId, contentHash: transcript.selectionContentHash,
         sourceRevision: transcript.sourceRevision, sourceAudioId: transcript.sourceAudioId, sourceAudioBindingHash: transcript.sourceAudio?.bindingHash ?? null },
-      planning: { projectTitle: state.project.title, contentPack: pack, sourceDurationSec: (source.sourceDurationSeconds ?? transcript.durationSeconds) || null,
-        sourceProbeDurationSec: probe.success ? probe.data.durationSec : audioSec || null, utterances: transcriptUtteranceSchema.array().parse(transcript.utterancesJson ?? []), fullText: transcript.text ?? "",
+      planning: { projectTitle: state.project.title, contentPack: pack, sourceDurationSec: (state.project.sourceDurationSeconds ?? transcript.durationSeconds) || null,
+        sourceProbeDurationSec: probe.success ? probe.data.durationSec : null, utterances: transcriptUtteranceSchema.array().parse(transcript.utterancesJson ?? []), fullText: transcript.text ?? "",
         speakerCount: transcript.speakerCount, sourceLanguageCode: transcript.languageCode, audienceDataLine },
-      editor: prepareDetectedClipSeed(source, pack, { quietRanges: transcript.sourceAudio?.quietRanges ?? null, languageCode: transcript.languageCode, aiFillers, emojiPicks, defaultScenes }), provider: config.provider, ...contract,
+      editor: prepareDetectedClipSeed(state.project, pack, { quietRanges: transcript.sourceAudio?.quietRanges ?? null, languageCode: transcript.languageCode, aiFillers, emojiPicks, defaultScenes }), provider: config.provider, ...contract,
       editorPass: { provider: { model: config.editorProvider.model, reasoningEffort: config.editorProvider.reasoningEffort }, ...contract.editorPass } };
   }
   async function register(tx: Tx, rows: ClipSelectionWindow[]): Promise<ClipSelectionPreparation> {
@@ -227,25 +224,19 @@ export function createClipSelectionPreparation(config: { database: () => PrismaC
         if (["completed", "failed", "cancelled"].includes(state.run.status)) return { kind: state.run.status as "completed" | "failed" | "cancelled", dispatchIds: [] };
         const rows = await tx.clipSelectionWindow.findMany({ where: { workflowRunId: state.run.id, workflowGeneration: state.run.generation, deploymentEpoch: state.run.deploymentEpoch }, orderBy: { windowIndex: "asc" } });
         if (rows.length) return register(tx, rows);
+        if (state.project.ingestStatus !== "ready") return { kind: "wait" as const, dueAt: new Date(state.now.getTime() + SOURCE_VIDEO_WAIT_MS), dispatchIds: [] };
+        // The original was removed to save space, so nothing selected here could ever be rendered.
+        if (!state.project.sourceStorageKey) return { kind: "refused" as const, errorCode: "source_video_unavailable", dispatchIds: [] };
         return { kind: "new" as const, state, capsule: await capsule(tx, state, reference, null, null, null) };
       });
       if (initial.kind !== "new") return initial;
-      const { project } = initial.state;
-      // The original was removed to save space, so nothing selected here could ever be rendered.
-      if (project.ingestStatus === "ready" && !project.sourceStorageKey) return { kind: "refused", errorCode: "source_video_unavailable", dispatchIds: [] };
       // Before tagging, so a run no plan exists for ends with nothing spent and no window rows. Tags and guidance do not change the plan.
-      const waitForVideo = () => ({ kind: "wait" as const, dueAt: new Date(initial.state.now.getTime() + SOURCE_EDGE_WAIT_MS), dispatchIds: [] });
       let plan: ReturnType<typeof buildClipSelectionPlan>;
       try { plan = buildClipSelectionPlan(initial.capsule.planning); }
       catch (error) {
         if (!(error instanceof WorkflowFailure) || error.disposition !== "permanent") throw error;
-        // Until the video is in, its length is what a feed or the audio said, which can be wrong by any amount.
-        return project.ingestStatus === "ready" ? { kind: "refused", errorCode: error.code, dispatchIds: [] }
-          : waitForVideo();
+        return { kind: "refused", errorCode: error.code, dispatchIds: [] };
       }
-      // A length that only just fits could still be longer than the video itself.
-      const { contentPack, sourceDurationSec, sourceProbeDurationSec } = initial.capsule.planning, knownSec = sourceProbeDurationSec ?? sourceDurationSec;
-      if (project.ingestStatus !== "ready" && knownSec !== null && clipLengthsExceedSource(contentPack, { durationSec: knownSec - SOURCE_EDGE_DRIFT_SEC, probeDurationSec: null })) return waitForVideo();
       // A failed optional guidance read keeps the current product's degradation.
       // Tagging is frozen here once. Spend policy (accepted): until the windows
       // commit, a failed command attempt or a concurrent preparation may tag

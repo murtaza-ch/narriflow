@@ -101,7 +101,7 @@ async function mount({ canAdd = true, open = true, tab = null }: { canAdd?: bool
 	const section = (
 		<div ref={area} tabIndex={-1} data-area>
 			<SelectionNotice projectId={PROJECT} />
-			<MoreMoments projectId={PROJECT} canAdd={canAdd} area={area} firstClip={false} />
+			<MoreMoments projectId={PROJECT} canAdd={canAdd} area={area} />
 		</div>
 	);
 	const realTab = ({ clips, rendering }: TabState) => (
@@ -191,13 +191,16 @@ test("adding waits on its own row, then takes the moment off the list and says i
 	await mount();
 	await press(addButtons()[0]);
 	expect(addButtons()[0]?.textContent).toContain("Adding…");
-	expect(addButtons()[0]?.disabled).toBe(true);
-	expect(addButtons()[1]?.disabled).toBe(false);
+	expect(addButtons().map((button) => button.getAttribute("aria-disabled"))).toEqual(["true", null]);
+	// The button keeps the keyboard while it waits, and a second press asks for nothing more.
+	expect(browser.document.activeElement as unknown).toBe(addButtons()[0]);
+	await press(addButtons()[0]);
+	expect(adds).toEqual([FIRST]);
 
 	// Closing and opening the list keeps the row waiting.
 	await press(trigger());
 	await press(trigger());
-	expect(addButtons()[0]?.disabled).toBe(true);
+	expect(addButtons()[0]?.getAttribute("aria-disabled")).toBe("true");
 
 	await act(async () => release());
 	await settle();
@@ -270,11 +273,58 @@ test("adding the first clip keeps the keyboard in the clips area while the page 
 	const area = () => host.querySelector('[role="region"][aria-label="Clips"]');
 	await mount({ tab: { clips: 0, rendering: false } });
 	await press(addButtons()[0]);
-	expect(browser.document.activeElement as unknown).toBe(area());
+	// The other moment is still here until the page turns.
+	expect(browser.document.activeElement as unknown).toBe(trigger());
 	await show({ clips: 1, rendering: true });
 	expect(host.textContent).toContain("Processing");
 	expect(trigger()).toBeUndefined();
 	expect(browser.document.activeElement as unknown).toBe(area());
+});
+
+test("a render or a list refresh that arrives before the answer to an add keeps the keyboard too", async () => {
+	for (const arrives of ["render", "list"]) {
+		serve();
+		const release: Array<() => void> = [];
+		answerAdd = () => new Promise((_resolve, reject) => release.push(() => reject(new TypeError("network down"))));
+		await mount({ tab: { clips: 0, rendering: false } });
+		await press(addButtons()[0]);
+		if (arrives === "render") await show({ clips: 1, rendering: true });
+		else {
+			listed = { ...listed, spareMoments: listed.spareMoments.slice(1) };
+			await act(async () => runtime.queryClient.invalidateQueries());
+			await settle();
+			expect(trigger()?.textContent).toBe("More moments found (1)");
+		}
+		const keeper = arrives === "render" ? host.querySelector('[role="region"][aria-label="Clips"]') : trigger();
+		expect(browser.document.activeElement as unknown).toBe(keeper);
+		await act(async () => {
+			for (const answer of release) answer();
+		});
+		await settle();
+		expect(browser.document.activeElement as unknown).toBe(keeper);
+		await act(async () => root?.unmount());
+		runtime.queryClient.clear();
+	}
+});
+
+test("an add that ends after someone has moved on leaves them where they are", async () => {
+	serve();
+	const accept = answerAdd;
+	let release = () => {};
+	answerAdd = async (spareId) => {
+		await new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		return accept(spareId);
+	};
+	await mount();
+	await press(addButtons()[0]);
+	const other = addButtons()[1];
+	await act(async () => other?.focus());
+	await act(async () => release());
+	await settle();
+	expect(trigger()?.textContent).toBe("More moments found (1)");
+	expect(browser.document.activeElement as unknown).toBe(other);
 });
 
 test("a moment another member added first is a success, and the last one takes the section with it", async () => {

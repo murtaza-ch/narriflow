@@ -61,9 +61,8 @@ export function buildClipSelectionPlan(input: ClipSelectionPlanInput): ParallelC
   const utterances = pack.processingStartSec !== null || pack.processingEndSec !== null ? all.filter(utterance =>
     (pack.processingStartSec === null || utterance.endSec > pack.processingStartSec) && (pack.processingEndSec === null || utterance.startSec < pack.processingEndSec)) : all;
   // A chosen end can lie past the source. Only real footage makes windows and passes; the prompts keep the range as chosen.
-  // The stored whole second bounds it, so a whole-source run keeps the windows it was measured with. Before the video is
-  // probed that length is only what a feed or the audio said, and it cuts nothing.
-  const end = input.sourceProbeDurationSec === null ? chosenEnd : Math.min(chosenEnd, knownDurationSec!);
+  // The stored whole second bounds it, so a whole-source run keeps the windows it was measured with.
+  const end = Math.min(chosenEnd, knownDurationSec ?? chosenEnd);
   if (!utterances.length || !Number.isFinite(end - start) || end <= start) throw new WorkflowFailure("transcript_processing_window_empty", "permanent", "Processing window contains no transcript content");
   const searchedSec = end - start, count = Math.ceil(searchedSec / CLIP_SELECTION_WINDOW_SECONDS);
   if (count > CLIP_SELECTION_MAX_WINDOWS) throw new WorkflowFailure("clip_selection_window_limit", "permanent", "The processing window exceeds the supported source duration");

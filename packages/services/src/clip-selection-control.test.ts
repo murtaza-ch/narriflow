@@ -602,7 +602,7 @@ describe("the parent loop", () => {
     }
   });
 
-  test("a run whose length waits for the video sleeps, and reads nothing else", async () => {
+  test("a run that waits for its video sleeps, and reads nothing else", async () => {
     const { log, run } = parentRun({ prepare: [{ kind: "wait", dueAt: at(15_000), dispatchIds: [] }] });
     expect(await run()).toEqual({ kind: "wait", dueAt: at(15_000) });
     expect(log).toEqual({ delivered: [], refused: [], finals: [], ensures: [] });
@@ -867,8 +867,9 @@ test("two plan windows stage ten proposer rows, pass-major, each with its own in
 async function freshPreparation(options: { contentPack?: Partial<ContentPack>; durationSec: number; probeDurationSec?: number; audioSec?: number; ingestStatus?: string; sourceStorageKey?: string | null; write?: () => void }) {
   const rows: Array<Record<string, unknown>> = [], events: string[] = [];
   const objects = new Map<string, Uint8Array>();
+  let transcriptReads = 0;
   const tx = { $queryRaw: async () => [], workflowRun: { update: async () => ({}) }, mediaCleanupObligation: { updateMany: async () => ({ count: 0 }) },
-    transcript: { findUniqueOrThrow: async () => ({ id: "00000000-0000-4000-8000-000000000003", selectionGeneration: 1, workflowAttemptId: null, selectionContentHash: "b".repeat(64), sourceRevision: 1,
+    transcript: { findUniqueOrThrow: async () => ({ id: "00000000-0000-4000-8000-000000000003", read: ++transcriptReads, selectionGeneration: 1, workflowAttemptId: null, selectionContentHash: "b".repeat(64), sourceRevision: 1,
       sourceAudioId: options.audioSec ? "00000000-0000-4000-8000-000000000004" : null, sourceAudio: options.audioSec ? { durationSeconds: options.audioSec, quietRanges: null, bindingHash: "c".repeat(64) } : null, durationSeconds: options.durationSec, utterancesJson: sentences.slice(0, Math.floor((options.audioSec ?? options.durationSec) / 10)), text: "transcript", speakerCount: 1, languageCode: "en" }) },
     clipSelectionWindow: { findMany: async () => [...rows], create: async ({ data }: { data: Record<string, unknown> }) => { const row = { status: "queued", generation: 1, retryAt: null, ...data }; rows.push(row); return row; } } };
   const base = capsule(await schemaHash(CLIP_DETECTION_JSON_SCHEMA));
@@ -888,7 +889,7 @@ async function freshPreparation(options: { contentPack?: Partial<ContentPack>; d
   const preparation = createClipSelectionPreparation({ database: () => ({ $transaction: async (body: (client: unknown) => Promise<unknown>) => body(tx) }) as never, storage,
     provider: base.provider, editorProvider: editorPass.provider, guidance: { promptLine: async () => { events.push("guidance"); return null; } },
     emojiTagger: { tag: async () => { events.push("tag"); return { picks: [], chunks: 1, tagged: 0, failed: 0, skipped: 0, tokensUsed: 0 }; } } });
-  return { rows, events, objects, prepare: () => preparation.prepare(parentReference) };
+  return { rows, events, objects, transcriptReads: () => transcriptReads, prepare: () => preparation.prepare(parentReference) };
 }
 
 test("preparation persists K × W proposer rows, each carrying windowCount K × W, and registers each one's driver and deadline", async () => {
@@ -942,45 +943,19 @@ test("a stored object that fails its check is an error to retry, never a refusal
   expect(rows).toEqual([]);
 });
 
-test("settings that do not fit wait for the video before they are refused, however far off the length known so far is", async () => {
-  const outcome = async (durationSec: number, options: Partial<Parameters<typeof freshPreparation>[0]>) => {
-    const { events, rows, prepare } = await freshPreparation({ durationSec, ingestStatus: "downloading", contentPack: { clipLengthRanges: ["30_to_59s"] }, ...options });
-    const prepared = await prepare();
-    if (prepared.kind !== "prepared") expect([events, rows]).toEqual([[], []]);
-    for (const spy of restores.splice(0)) spy.mockRestore();
-    return prepared;
-  };
-  const wait = { kind: "wait" as const, dueAt: at(15_000), dispatchIds: [] }, refused = { kind: "refused" as const, errorCode: "clip_length_exceeds_source", dispatchIds: [] };
-  // A feed can say 12 s for a 31 s video.
-  for (const durationSec of [29, 12]) expect(await outcome(durationSec, {})).toEqual(wait);
-  expect(await outcome(12, { ingestStatus: "ready", probeDurationSec: 12 })).toEqual(refused);
-  expect(await outcome(12, { ingestStatus: "ready" })).toEqual(refused);
-  expect((await outcome(31, { ingestStatus: "ready", probeDurationSec: 30.1 })).kind).toBe("prepared");
-  // What already fits does not wait.
-  expect((await outcome(31, {})).kind).toBe("prepared");
-  expect((await outcome(29, { contentPack: {} })).kind).toBe("prepared");
-});
-
-test("until the video is probed, the verified audio is the length searched, not the one a feed or Drive stated", async () => {
-  const ingestStatus = "downloading", contentPack: Partial<ContentPack> = { clipLengthRanges: ["30_to_59s"] };
-  // Drive said 45 s for a 700 s video.
-  const early = await freshPreparation({ durationSec: 45, audioSec: 699.98, ingestStatus, contentPack });
-  expect((await early.prepare()).kind).toBe("prepared");
-  expect(early.rows.map(row => [row.startSec, row.endSec])).toEqual(early.rows.map(() => [0, 700]));
-  const bytes = early.objects.get(early.rows[0]!.inputStorageKey as string)!;
-  const frozen = await selectionInput.decodeClipSelectionInput(bytes, { sha256: await clipSelectionBytesHash(bytes), byteLength: bytes.byteLength }, { ...parent });
-  expect([frozen.planning.sourceDurationSec, frozen.planning.sourceProbeDurationSec, frozen.editor.sourceDurationSec]).toEqual([700, 699.98, 699.98]);
-  for (const spy of restores.splice(0)) spy.mockRestore();
-
-  // Audio that only just holds the chosen length can belong to a video that does not.
-  for (const [audioSec, kind] of [[29.999, "wait"], [30.5, "wait"], [31, "prepared"]] as const) {
-    const { prepare } = await freshPreparation({ durationSec: 700, audioSec, ingestStatus, contentPack });
-    expect([audioSec, (await prepare()).kind]).toEqual([audioSec, kind]);
+test("a run waits for its video, whatever is chosen, and reads, stores and spends nothing until then", async () => {
+  for (const contentPack of [{}, { clipLengthRanges: ["30_to_59s"] }, { mode: "caption_only" }] as Partial<ContentPack>[]) {
+    const { events, rows, transcriptReads, prepare } = await freshPreparation({ durationSec: 700, ingestStatus: "normalizing", sourceStorageKey: null, contentPack });
+    expect(await prepare()).toEqual({ kind: "wait", dueAt: at(15_000), dispatchIds: [] });
+    expect([events, rows, transcriptReads()]).toEqual([[], [], 0]);
     for (const spy of restores.splice(0)) spy.mockRestore();
   }
-  // The probe decides once it is here.
-  const probed = await freshPreparation({ durationSec: 30, probeDurationSec: 30, audioSec: 29.9, contentPack });
-  expect((await probed.prepare()).kind).toBe("prepared");
+});
+
+test("caption-only output ends where the video does, not its longer audio", async () => {
+  const { rows, prepare } = await freshPreparation({ durationSec: 60, probeDurationSec: 60, audioSec: 60.011, contentPack: { mode: "caption_only" } });
+  expect((await prepare()).kind).toBe("prepared");
+  expect(rows.map(row => [row.startSec, row.endSec])).toEqual([[0, 60]]);
 });
 
 test("a project whose original video was removed is refused before its clips are touched", async () => {

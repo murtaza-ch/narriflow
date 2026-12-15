@@ -68,7 +68,7 @@ function ClipsTabLayout({
 	area,
 }: ProjectClipsTabProps & { area: RefObject<HTMLDivElement | null> }) {
 	const { clips } = detail;
-	const moreMoments = <MoreMoments projectId={projectId} canAdd={view.canEdit} area={area} firstClip={clips.length === 0} />;
+	const moreMoments = <MoreMoments projectId={projectId} canAdd={view.canEdit} area={area} />;
 	const selectionNotice = view.generationMode === "clip" ? <SelectionNotice projectId={projectId} /> : null;
 	const durationSec = project.sourceDurationSeconds;
 	const timecode = typeof durationSec === "number" && durationSec > 0 ? formatDuration(durationSec) : undefined;

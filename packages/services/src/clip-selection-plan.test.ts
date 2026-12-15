@@ -107,10 +107,7 @@ test("few clips or a short range need fewer passes: the first rule that matches 
   expect(long.kind === "selection" && long.passes).toBe(5);
 });
 
-test("only a probed length cuts a chosen end, and rounding it up moves no window", () => {
-  // Before the video is probed, 590 s is what a feed said.
-  const unprobed = buildClipSelectionPlan({ ...input(590), sourceProbeDurationSec: null, contentPack: { ...pack, maxClips: null, processingStartSec: 0, processingEndSec: 2_400 } });
-  expect(unprobed.kind === "selection" && [unprobed.windows.length, unprobed.windows.at(-1)!.endSec, unprobed.passes]).toEqual([2, 2_400, 5]);
+test("the stored whole second ends the last window, so rounding the probed length up moves no window", () => {
   // The judged 87-minute run: stored as 5211 s, probed at 5210.96 s, its second window opening at exactly 1737 s.
   const judged = buildClipSelectionPlan({ ...input(5211), sourceProbeDurationSec: 5210.962721 });
   expect(judged.kind === "selection" && judged.windows.map(({ startSec, endSec }) => [startSec, endSec])).toEqual([[0, 1857], [1737, 3594], [3474, 5211]]);
