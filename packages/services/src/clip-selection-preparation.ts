@@ -1,5 +1,5 @@
 import type { ClipSelectionWindow, Prisma, PrismaClient } from "@prisma/client";
-import { captionEmojiPicksSchema, fillerTaggingOutcomeSchema, listFillerClassifier, parseSelectionContentPack, sourceProbeSchema, transcriptUtteranceSchema, type CaptionEmojiPick, type ClipSelectionInput,
+import { captionEmojiPicksSchema, fillerTaggingOutcomeSchema, listFillerClassifier, parseStoredContentPack, sourceProbeSchema, transcriptUtteranceSchema, type CaptionEmojiPick, type ClipSelectionInput,
   type ClipSelectionParent, type FillerTaggingOutcome, type TranscriptUtterance } from "@narriflow/validators";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { appendExecutionDispatch } from "./execution-dispatch";
@@ -190,11 +190,11 @@ export function createClipSelectionPreparation(config: { database: () => PrismaC
     aiFillers: FillerTaggingOutcome | null, emojiPicks: CaptionEmojiPick[] | null): Promise<ClipSelectionInput> {
     if (!state.run.contentPack || state.run.contentPack.draft) throw new WorkflowFailure("workflow_content_pack_invalid", "permanent", "Selection requires its committed Content Pack");
     // The parent lock reads only lineage. The capsule is the one place that needs the words.
-    const pack = parseSelectionContentPack(state.run.contentPack), transcript = await tx.transcript.findUniqueOrThrow({ where: { id: state.transcript.id }, include: { sourceAudio: true } });
+    const pack = parseStoredContentPack(state.run.contentPack), transcript = await tx.transcript.findUniqueOrThrow({ where: { id: state.transcript.id }, include: { sourceAudio: true } });
     const probe = sourceProbeSchema.safeParse(state.project.sourceProbe);
     // Caption-only output is the whole source and gets no default scenes.
     const defaultScenes = pack.mode === "caption_only" ? null : await resolveDefaultSceneBlocks(tx, state.project);
-    return { version: 2, parent: { id: state.run.id, projectId: state.project.id, generation: state.run.generation, deploymentEpoch: state.run.deploymentEpoch, inputHash: parentReference.inputHash },
+    return { version: 3, parent: { id: state.run.id, projectId: state.project.id, generation: state.run.generation, deploymentEpoch: state.run.deploymentEpoch, inputHash: parentReference.inputHash },
       transcript: { id: transcript.id, generation: transcript.selectionGeneration, attemptId: transcript.workflowAttemptId, contentHash: transcript.selectionContentHash,
         sourceRevision: transcript.sourceRevision, sourceAudioId: transcript.sourceAudioId, sourceAudioBindingHash: transcript.sourceAudio?.bindingHash ?? null },
       planning: { projectTitle: state.project.title, contentPack: pack, sourceDurationSec: (state.project.sourceDurationSeconds ?? transcript.durationSeconds) || null,

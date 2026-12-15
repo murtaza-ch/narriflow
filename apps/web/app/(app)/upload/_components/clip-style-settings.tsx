@@ -6,7 +6,6 @@ import { Switch } from "@narriflow/ui/components/switch";
 import { Textarea } from "@narriflow/ui/components/textarea";
 import type {
   CaptionPresetId,
-  ClipLengthPreset,
   ClipPlatformTarget,
   ContentPack,
   GenerationMode,
@@ -20,8 +19,12 @@ export interface ClipStyleSettingsProps {
   mode: GenerationMode;
   defaultAspectRatio: ContentPack["defaultAspectRatio"];
   setDefaultAspectRatio: (value: ContentPack["defaultAspectRatio"]) => void;
-  clipLengthPreset: ClipLengthPreset;
-  setClipLengthPreset: (value: ClipLengthPreset) => void;
+  maxClips: ContentPack["maxClips"];
+  setMaxClips: (value: ContentPack["maxClips"]) => void;
+  clipLengthRanges: ContentPack["clipLengthRanges"];
+  setClipLengthRanges: (value: ContentPack["clipLengthRanges"]) => void;
+  /** Seconds of video the clips come from, when known. */
+  videoSec: number | null;
   captionPreset: CaptionPresetId;
   setCaptionPreset: (value: CaptionPresetId) => void;
   autoHook: boolean;
@@ -36,8 +39,6 @@ export interface ClipStyleSettingsProps {
   setSpecificMoments: (value: string) => void;
   platformTargets: ClipPlatformTarget[];
   setPlatformTargets: (value: ClipPlatformTarget[]) => void;
-  clipCountTarget: number;
-  setClipCountTarget: (value: number) => void;
   toneConstraints: string;
   setToneConstraints: (value: string) => void;
 }
@@ -46,8 +47,11 @@ export function ClipStyleSettings({
   mode,
   defaultAspectRatio,
   setDefaultAspectRatio,
-  clipLengthPreset,
-  setClipLengthPreset,
+  maxClips,
+  setMaxClips,
+  clipLengthRanges,
+  setClipLengthRanges,
+  videoSec,
   captionPreset,
   setCaptionPreset,
   autoHook,
@@ -62,8 +66,6 @@ export function ClipStyleSettings({
   setSpecificMoments,
   platformTargets,
   setPlatformTargets,
-  clipCountTarget,
-  setClipCountTarget,
   toneConstraints,
   setToneConstraints,
 }: ClipStyleSettingsProps) {
@@ -79,9 +81,12 @@ export function ClipStyleSettings({
       <FormatSettings
         aspectRatio={defaultAspectRatio}
         onAspectRatioChange={setDefaultAspectRatio}
-        clipLength={clipLengthPreset}
-        onClipLengthChange={setClipLengthPreset}
-        showClipLength={mode === "clip"}
+        maxClips={maxClips}
+        onMaxClipsChange={setMaxClips}
+        clipLengthRanges={clipLengthRanges}
+        onClipLengthRangesChange={setClipLengthRanges}
+        videoSec={videoSec}
+        showClipSettings={mode === "clip"}
       />
       <CaptionPresetGallery value={captionPreset} onChange={setCaptionPreset} />
       <Stack gap="2">
@@ -164,8 +169,6 @@ export function ClipStyleSettings({
           <AdvancedSettings
             platformTargets={platformTargets}
             onPlatformTargetsChange={setPlatformTargets}
-            clipCountTarget={clipCountTarget}
-            onClipCountTargetChange={setClipCountTarget}
             toneConstraints={toneConstraints}
             onToneConstraintsChange={setToneConstraints}
           />

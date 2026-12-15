@@ -1,13 +1,10 @@
 "use client";
 
-import { Box, Grid, Text } from "@chakra-ui/react";
-import { Sparkles } from "lucide-react";
+import { Box, Grid, Stack } from "@chakra-ui/react";
 import { Select } from "@narriflow/ui/components/select";
-import {
-  clipAspectRatioOptions,
-  type ClipLengthPreset,
-  type ContentPack,
-} from "@narriflow/validators";
+import { clipAspectRatioOptions, type ContentPack } from "@narriflow/validators";
+import { ClipLengthField, ClipLimitField } from "../../_shared/clip-limit-and-length-fields";
+import { InlineLabel } from "../../_shared/settings-fields";
 
 export function RatioIcon({ ratio }: { ratio: ContentPack["defaultAspectRatio"] }) {
   const dimensions = {
@@ -74,103 +71,42 @@ function RatioFrame({ ratio }: { ratio: ContentPack["defaultAspectRatio"] }) {
   );
 }
 
-/** How long each preset runs, as one to four bars. */
-const LENGTH_LEVEL: Record<Exclude<ClipLengthPreset, "auto">, number> = {
-  under_30s: 1,
-  "30_to_60s": 2,
-  "60_to_120s": 3,
-  "120_to_180s": 4,
-};
-
-/** Rising bars, filled to the preset's level; they rise again when the option is highlighted. */
-function LengthBars({ preset }: { preset: Exclude<ClipLengthPreset, "auto"> }) {
-  const level = LENGTH_LEVEL[preset];
-  return (
-    <Box w="32px" h="20px" display="flex" alignItems="flex-end" justifyContent="center" gap="2px">
-      {[1, 2, 3, 4].map((bar) => (
-        <Box
-          key={bar}
-          w="4px"
-          borderRadius="2px"
-          bg={bar <= level ? "accent.solid" : "bg.emphasized"}
-          transformOrigin="bottom"
-          transform="scaleY(0.7)"
-          transition="transform 240ms cubic-bezier(0.22, 1, 0.36, 1)"
-          style={{ height: `${6 + bar * 3}px`, transitionDelay: `${(bar - 1) * 50}ms` }}
-          css={{ "[data-highlighted] &, [data-state=checked] &": { transform: "scaleY(1)" } }}
-        />
-      ))}
-    </Box>
-  );
-}
-
-export const clipLengthItems: Array<{ value: ClipLengthPreset; label: string; description: string; icon: React.ReactNode }> = [
-  {
-    value: "auto",
-    label: "Auto",
-    description: "Each clip fits its moment, 25s to 3 minutes",
-    icon: (
-      <Box w="32px" display="flex" justifyContent="center" color="accent.fg">
-        <Sparkles size={15} />
-      </Box>
-    ),
-  },
-  { value: "under_30s", label: "Under 30 seconds", description: "Quick hooks and punchlines", icon: <LengthBars preset="under_30s" /> },
-  { value: "30_to_60s", label: "30 to 60 seconds", description: "Room for one full point", icon: <LengthBars preset="30_to_60s" /> },
-  { value: "60_to_120s", label: "1 to 2 minutes", description: "A story with its setup and payoff", icon: <LengthBars preset="60_to_120s" /> },
-  { value: "120_to_180s", label: "2 to 3 minutes", description: "Deep dives and complete answers", icon: <LengthBars preset="120_to_180s" /> },
-];
-
-function StartText({ children }: { children: string }) {
-  return (
-    <Text color="fg.muted" fontSize="13px" whiteSpace="nowrap">
-      {children}
-    </Text>
-  );
-}
-
 export function FormatSettings({
   aspectRatio,
   onAspectRatioChange,
-  clipLength,
-  onClipLengthChange,
-  showClipLength,
+  maxClips,
+  onMaxClipsChange,
+  clipLengthRanges,
+  onClipLengthRangesChange,
+  videoSec,
+  showClipSettings,
 }: {
   aspectRatio: ContentPack["defaultAspectRatio"];
   onAspectRatioChange: (value: ContentPack["defaultAspectRatio"]) => void;
-  clipLength: ClipLengthPreset;
-  onClipLengthChange: (value: ClipLengthPreset) => void;
-  showClipLength: boolean;
+  maxClips: ContentPack["maxClips"];
+  onMaxClipsChange: (value: ContentPack["maxClips"]) => void;
+  clipLengthRanges: ContentPack["clipLengthRanges"];
+  onClipLengthRangesChange: (value: ContentPack["clipLengthRanges"]) => void;
+  /** Seconds of video the clips come from, when known. */
+  videoSec: number | null;
+  /** A caption-only video is one clip, so it has no limit and no length. */
+  showClipSettings: boolean;
 }) {
   return (
-    <Grid
-      templateColumns={{ base: "1fr", sm: showClipLength ? "1fr 1fr" : "1fr" }}
-      gap="4"
-    >
-      <Select
-        ariaLabel="Aspect ratio"
-        items={ratioItems}
-        value={aspectRatio}
-        onValueChange={(value) =>
-          onAspectRatioChange(value as ContentPack["defaultAspectRatio"])
-        }
-        startElement={<StartText>Ratio</StartText>}
-        size="md"
-        w="full"
-      />
-      {showClipLength && (
+    <Stack gap="5">
+      <Grid templateColumns={{ base: "1fr", sm: showClipSettings ? "1fr 1fr" : "1fr" }} gap="4">
         <Select
-          ariaLabel="Clip length"
-          items={clipLengthItems}
-          value={clipLength}
-          onValueChange={(value) =>
-            onClipLengthChange(value as ClipLengthPreset)
-          }
-          startElement={<StartText>Clip length</StartText>}
+          ariaLabel="Aspect ratio"
+          items={ratioItems}
+          value={aspectRatio}
+          onValueChange={(value) => onAspectRatioChange(value as ContentPack["defaultAspectRatio"])}
+          startElement={<InlineLabel>Ratio</InlineLabel>}
           size="md"
           w="full"
         />
-      )}
-    </Grid>
+        {showClipSettings && <ClipLimitField value={maxClips} onChange={onMaxClipsChange} />}
+      </Grid>
+      {showClipSettings && <ClipLengthField value={clipLengthRanges} onChange={onClipLengthRangesChange} videoSec={videoSec} />}
+    </Stack>
   );
 }

@@ -21,8 +21,8 @@ const FINISH_TOP_3 = finishingSettingsSchema.parse({ topClips: 3, delivery: "rea
 const FINISH_TOP_5 = finishingSettingsSchema.parse({ topClips: 5, delivery: "ready_to_review" });
 const on = (settings: FinishingSettings): DraftFinishing => ({ state: "on", settings, recipe: RECIPE, reviewRoundsOnlyInAutopilot: false });
 const off = (settings: FinishingSettings): DraftFinishing => ({ ...on(settings), state: "off" });
-const setup = (finishing: DraftFinishing | null, clipCountTarget = 10): StoredGenerationDraft => ({
-  contentPack: buildGenerationContentPack({ clipCountTarget }),
+const setup = (finishing: DraftFinishing | null, maxClips = 10): StoredGenerationDraft => ({
+  contentPack: buildGenerationContentPack({ maxClips }),
   languageCode: "en",
   finishing,
 });
@@ -205,7 +205,7 @@ describe("Configure commits Finishing once", () => {
     const h = harness();
     const result = await h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_3), 8), 1);
     expect(result).toEqual({ started: false, ingestStatus: "downloading", committed: setup(on(FINISH_TOP_3), 8), finishing: "applied" });
-    expect(h.latestPack()).toMatchObject({ draft: false, finishing: FINISH_TOP_3, clipCountTarget: 8, configureDraft: { finishing: on(FINISH_TOP_3) } });
+    expect(h.latestPack()).toMatchObject({ draft: false, finishing: FINISH_TOP_3, maxClips: 8, configureDraft: { finishing: on(FINISH_TOP_3) } });
     expect(h.project.languageCode).toBe("en");
     expect(h.admitted).toEqual([{ actorUserId: CREATOR.actorUserId, finishing: FINISH_TOP_3 }]);
 
@@ -245,7 +245,7 @@ describe("Configure commits Finishing once", () => {
     // The response is lost; the person tries again, even with other settings.
     const retry = await h.service.finalize(CREATOR, PROJECT, setup(off(FINISH_TOP_5), 4), 1);
     expect(retry).toEqual(first);
-    expect(retry.committed.contentPack.clipCountTarget).toBe(8);
+    expect(retry.committed.contentPack.maxClips).toBe(8);
     expect(h.admitted).toHaveLength(1);
 
     await h.ingestReady();
@@ -320,7 +320,7 @@ describe("the draft is one value on the pack", () => {
     const h = harness();
     const spanish = { ...setup(off(FINISH_TOP_3), 6), languageCode: "es" };
     expect(await h.service.saveDraft(CREATOR, PROJECT, spanish, 1)).toEqual({ saved: true, version: 2 });
-    expect(h.latestPack()).toMatchObject({ clipCountTarget: 6, configureDraft: { version: 2, languageCode: "es", finishing: off(FINISH_TOP_3) } });
+    expect(h.latestPack()).toMatchObject({ maxClips: 6, configureDraft: { version: 2, languageCode: "es", finishing: off(FINISH_TOP_3) } });
 
     await h.service.finalize(CREATOR, PROJECT, { ...setup(on(FINISH_TOP_3), 8), languageCode: null }, 2);
     expect(h.latestPack()).toMatchObject({ draft: false, configureDraft: { version: 3, languageCode: null } });
@@ -350,7 +350,7 @@ describe("draft saves apply in version order", () => {
     expect(await newer).toEqual({ saved: true, version: 2 });
     late.resolve();
     expect(await older).toEqual({ saved: false, reason: "stale", version: 2 });
-    expect(h.latestPack()).toMatchObject({ clipCountTarget: 7, configureDraft: { version: 2, finishing: off(FINISH_TOP_3) } });
+    expect(h.latestPack()).toMatchObject({ maxClips: 7, configureDraft: { version: 2, finishing: off(FINISH_TOP_3) } });
   });
 
   test("a save that lands after the commit never reopens or rewrites the committed settings", async () => {
@@ -361,7 +361,7 @@ describe("draft saves apply in version order", () => {
     await h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_3), 8), 1);
     late.resolve();
     expect(await delayed).toEqual({ saved: false, reason: "closed" });
-    expect(h.latestPack()).toMatchObject({ draft: false, finishing: FINISH_TOP_3, clipCountTarget: 8 });
+    expect(h.latestPack()).toMatchObject({ draft: false, finishing: FINISH_TOP_3, maxClips: 8 });
   });
 });
 

@@ -1,5 +1,5 @@
 import { Prisma, type ClipSelectionWindow, type PrismaClient } from "@prisma/client";
-import { CLIP_SELECTION_MAX_PROPOSER_ROWS, CLIP_SELECTION_PASSES, parseSelectionContentPack, type ClipSelectionInput, type ClipSelectionParent, type SelectionContentPack } from "@narriflow/validators";
+import { CLIP_SELECTION_MAX_PROPOSER_ROWS, CLIP_SELECTION_PASSES, parseStoredContentPack, type ClipSelectionInput, type ClipSelectionParent, type ContentPack } from "@narriflow/validators";
 import type { ExecutionRestorePage, ExecutionRestorePreparedPhase } from "./execution-restore";
 import { assertExecutionRestorePage } from "./execution-restore-pages";
 import { lockExecutionRecoveryParents } from "./execution-recovery-locks";
@@ -44,7 +44,7 @@ async function snapshot(tx:Tx,page:ExecutionRestorePage,lock=false){
   if(!base)throw invalid();
   return {target,next:candidates.length>1?target:null,old,oldParent:{id:run.id,projectId:run.projectId,generation:first.workflowGeneration,deploymentEpoch:first.deploymentEpoch,inputHash:base.inputHash},
     parent:{id:run.id,projectId:run.projectId,generation:run.generation,deploymentEpoch:run.deploymentEpoch,inputHash:await readWorkflowRunInputHash(tx,run,project.sourceRevision)},
-    pack:parseSelectionContentPack(run.contentPack),transcriptHash:first.transcriptContentHash};
+    pack:parseStoredContentPack(run.contentPack),transcriptHash:first.transcriptContentHash};
 }
 interface Adoption { target:{id:string;at:Date};next:{id:string;at:Date}|null;parentGeneration:number;oldHash:string;keys:string[];rows:Prisma.ClipSelectionWindowCreateManyInput[] }
 function transition(prepared:Adoption):Awaited<ReturnType<ExecutionRestorePreparedPhase>>{
@@ -61,7 +61,7 @@ function transition(prepared:Adoption):Awaited<ReturnType<ExecutionRestorePrepar
 }
 export interface SelectionRestoreState {
   /** The prior generation's whole membership in `windowIndex` order: proposers, then any editors. */
-  old:ClipSelectionWindow[];oldParent:ClipSelectionParent;parent:ClipSelectionParent;pack:SelectionContentPack;transcriptHash:string;
+  old:ClipSelectionWindow[];oldParent:ClipSelectionParent;parent:ClipSelectionParent;pack:ContentPack;transcriptHash:string;
 }
 const resultOf=(row:ClipSelectionWindow):ClipSelectionObjectReference=>{
   if(!row.resultStorageKey || !row.resultEtag || !row.resultHash || row.resultByteLength===null)throw invalid();

@@ -19,7 +19,7 @@ function recipe(overrides: Partial<RecipeSnapshot> = {}): RecipeSnapshot {
     revision: 3,
     brandProfileId: BRAND_PROFILE_ID,
     languageCode: "en",
-    contentPack: buildGenerationContentPack({ clipLengthPreset: "30_to_60s" }),
+    contentPack: buildGenerationContentPack({ clipLengthRanges: ["30_to_59s"] }),
     finishing: null,
     ruleCount: 0,
     createdAt: "2026-10-01T00:00:00.000Z",
@@ -74,9 +74,9 @@ describe("Recipe editor", () => {
     for (const field of ["Moments to include", "Start with a hook", "Find clips for", "Tone", "Facebook Reels"]) expect(html).toContain(field);
     // The side says what the Recipe does, live from the draft.
     expect(html).toContain('aria-label="What this recipe does"');
-    expect(html).toContain("10 clips, waiting for your review");
+    expect(html).toContain("All good clips, waiting for your review");
     expect(html).toContain("Captions in the Acme look, 9:16.");
-    expect(html.indexOf("10 clips, waiting for your review")).toBeLessThan(html.indexOf("Captions in the Acme look, 9:16."));
+    expect(html.indexOf("All good clips, waiting for your review")).toBeLessThan(html.indexOf("Captions in the Acme look, 9:16."));
   });
 
   test("a starter opens filled from its settings, still a new Recipe", () => {
@@ -95,7 +95,7 @@ describe("Recipe editor", () => {
     expect(html).not.toContain("Create recipe");
     expect(html).toContain('value="Weekly show"');
     expect(html).toContain("Spoken in English");
-    expect(html).toContain("10 clips · 30–60 s · hook first");
+    expect(html).toContain("All good clips · 30–59s · hook first");
     expect(html).toContain("Used by 2 Autopilot rules");
     expect(html).toContain('href="/autopilot"');
     // Nothing changed yet, so no warning about pausing approvals.
@@ -120,7 +120,7 @@ describe("Recipe editor", () => {
     expect(html).toContain("Caption the whole video as one clip");
     expect(html).toContain("The whole video as one captioned clip");
     expect(html).toContain("Transcribed in English.");
-    for (const field of ["Moments to include", "Start with a hook", "Clips per video"]) expect(html).not.toContain(field);
+    for (const field of ["Moments to include", "Start with a hook", "Number of clips", "Clip length"]) expect(html).not.toContain(field);
   });
 
   test("Finish and Deliver open with their fields when finishing is on", () => {
@@ -151,7 +151,7 @@ describe("Recipe editor", () => {
     expect(opened.draft.finishing.topClips).toBe(String(starter.parsed.finishing.topClips));
     const html = render({ kind: "new", ...opened }, { finishingAvailable: false });
     expect(html).toContain("Finishing needs the Pro plan. Videos still import and generate clips without it.");
-    expect(html).toContain("10 clips, waiting for your review");
+    expect(html).toContain("Up to 10 clips, waiting for your review");
     expect(html).not.toContain("Saved, but off until the Pro plan");
     // With Pro it opens on, as the starter wrote it, and the summary leads with what it delivers.
     const withPro = newRecipeDraft(starter, { brandProfiles: [], brandProfilesAvailable: true, finishingAvailable: true });
@@ -159,7 +159,7 @@ describe("Recipe editor", () => {
     const proHtml = render({ kind: "new", ...withPro });
     const outcome = proHtml.indexOf("Top 3 clips, ready for review");
     expect(outcome).toBeGreaterThan(-1);
-    expect(outcome).toBeLessThan(proHtml.indexOf("Picked from 10 clips of 30–60 s that open on a hook."));
+    expect(outcome).toBeLessThan(proHtml.indexOf("Picked from up to 10 clips of 30–59s that open on a hook."));
     expect(proHtml).toContain("Copy for TikTok, YouTube Shorts, Instagram Reels and Facebook Reels.");
   });
 

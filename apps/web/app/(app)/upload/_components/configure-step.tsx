@@ -12,6 +12,7 @@ import { detectLinkProvider, type DraftFinishing, type GenerationMode, sourceLan
 import type { FinalizeAnswer, FinalizeSetupResult, FinalizeStartFailure, GenerationDraftSaveResult } from "@narriflow/validators/api/ingest";
 import { ApiError, isApiError } from "@narriflow/api-client/core";
 import { upgradePromptFromFailure } from "@/lib/authenticated-request-browser";
+import { processedSeconds } from "../../_shared/clip-limit-and-lengths";
 import type { UpgradePrompt } from "../../_components/upgrade";
 import { useIntake } from "../_lib/intake-context";
 import { failureFromApiError, intakeFailureMessage } from "../_lib/intake-failure";
@@ -46,6 +47,8 @@ interface ConfigureStepProps {
   /** The mode committed at Commit; Configure doesn't change it. */
   mode: GenerationMode;
   processingRange: ProcessingRange;
+  /** The whole video's length, when Commit's preview read it. */
+  sourceDurationSec: number | null;
   /** The upload form: Configure edits its clip settings and can save them back to the Recipe. */
   recipeForm: UploadRecipeForm;
   recipeContext: UploadRecipeContext;
@@ -86,6 +89,7 @@ export function ConfigureStep({
   ingestFromDrivePicker,
   mode,
   processingRange,
+  sourceDurationSec,
   recipeForm,
   recipeContext,
   recipeLooks,
@@ -338,8 +342,11 @@ export function ConfigureStep({
           mode={mode}
           defaultAspectRatio={clip.defaultAspectRatio}
           setDefaultAspectRatio={(defaultAspectRatio) => setClip({ defaultAspectRatio })}
-          clipLengthPreset={clip.clipLengthPreset}
-          setClipLengthPreset={(clipLengthPreset) => setClip({ clipLengthPreset })}
+          maxClips={clip.maxClips}
+          setMaxClips={(maxClips) => setClip({ maxClips })}
+          clipLengthRanges={clip.clipLengthRanges}
+          setClipLengthRanges={(clipLengthRanges) => setClip({ clipLengthRanges })}
+          videoSec={processedSeconds(sourceDurationSec, processingRange)}
           captionPreset={clip.captionPreset}
           setCaptionPreset={(captionPreset) => setClip({ captionPreset })}
           autoHook={clip.autoHook}
@@ -354,8 +361,6 @@ export function ConfigureStep({
           setSpecificMoments={(specificMoments) => setClip({ specificMoments })}
           platformTargets={clip.platformTargets}
           setPlatformTargets={(platformTargets) => setClip({ platformTargets })}
-          clipCountTarget={clip.clipCountTarget}
-          setClipCountTarget={(clipCountTarget) => setClip({ clipCountTarget })}
           toneConstraints={clip.toneConstraints}
           setToneConstraints={(toneConstraints) => setClip({ toneConstraints })}
         />

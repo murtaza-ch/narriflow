@@ -61,13 +61,13 @@ const handlers = { onEdit: noop, onDuplicate: noop, onToggleDefault: noop, onDel
 
 describe("Recipes panel", () => {
   test("each card shows its look playing, its brand, its steps in order, and where it is used", () => {
-    const contentPack = buildGenerationContentPack({ clipLengthPreset: "30_to_60s", removeSilences: true });
+    const contentPack = buildGenerationContentPack({ clipLengthRanges: ["30_to_59s"], removeSilences: true });
     const finishing = finishingSettingsSchema.parse({ topClips: 3 });
     const html = render([recipe({ ruleCount: 2, contentPack, finishing })]);
     expect(html).toContain("Weekly show");
     expect(html).toContain("Acme · English");
     // The pipeline reads in order: Find · Clean up · Look · Finish · Deliver.
-    const order = ["Find 10 clips · 30–60 s", "Clean up", "Acme look", "Finish top 3", "Ready to review"].map((label) => html.indexOf(label));
+    const order = ["Find all good clips · 30–59s", "Clean up", "Acme look", "Finish top 3", "Ready to review"].map((label) => html.indexOf(label));
     expect(order.every((index) => index >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(html).toContain('title="Exports top 3 clips · 9:16"');

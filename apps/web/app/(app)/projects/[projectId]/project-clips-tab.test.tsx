@@ -13,7 +13,7 @@ type Props = Parameters<typeof ProjectClipsTab>[0];
 
 const project = { id: "p1", title: "Show", ingestStatus: "ready", sourceDurationSeconds: 600, languageCode: "en" } as unknown as Props["project"];
 const committedStart = {
-  contentPack: buildGenerationContentPack({ clipCountTarget: 6, defaultAspectRatio: "1:1" }),
+  contentPack: buildGenerationContentPack({ maxClips: 6, defaultAspectRatio: "1:1" }),
   languageCode: "fr",
   finishing: finishingSettingsSchema.parse({ topClips: 3 }),
 };
@@ -54,9 +54,9 @@ describe("the Clips tab before transcription", () => {
   test("a committed pack shows its settings read-only with one start, and no form to edit", () => {
     const markup = render();
     expect(markup).toContain("Start with these settings");
-    expect(markup).toContain("6 clips");
+    expect(markup).toContain("Up to 6 clips");
     expect(markup).toContain("Finishes top 3");
-    expect(markup).not.toContain('name="clipLengthPreset"');
+    expect(markup).not.toContain('name="clipLengthRanges"');
     expect(markup).not.toContain('name="languageCode"');
   });
 

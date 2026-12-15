@@ -32,7 +32,7 @@ describe("a Recipe replaces inline settings, never joins them", () => {
   test("REST accepts recipeId alone and refuses it beside brandProfileId, generation, or finishing", () => {
     const link = { url: "https://youtube.com/watch?v=abc" };
     expect(submitVideoRequestSchema.safeParse({ ...link, recipeId: ID }).success).toBe(true);
-    expect(submitVideoRequestSchema.safeParse({ ...link, generation: { clipCountTarget: 5 } }).success).toBe(true);
+    expect(submitVideoRequestSchema.safeParse({ ...link, generation: { maxClips: 5 } }).success).toBe(true);
     for (const inline of [{ brandProfileId: ID }, { generation: {} }, { finishing: { topClips: 2 } }]) {
       const result = submitVideoRequestSchema.safeParse({ ...link, recipeId: ID, ...inline });
       expect(result.success).toBe(false);

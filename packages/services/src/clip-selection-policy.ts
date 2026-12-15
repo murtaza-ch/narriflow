@@ -1,4 +1,4 @@
-import { CLIP_EMPHASIS_WORD_MAX_LENGTH, CLIP_EMPHASIS_WORDS_LIMIT, normalizeTranscriptSliceForClip, type BrollCue, type ClipCategory, type ClipPlatformTarget, type ContentPack, type TranscriptUtterance } from "@narriflow/validators";
+import { CLIP_EMPHASIS_WORD_MAX_LENGTH, CLIP_EMPHASIS_WORDS_LIMIT, clipLengthPolicy, normalizeTranscriptSliceForClip, type BrollCue, type ClipCategory, type ClipPlatformTarget, type ContentPack, type TranscriptUtterance } from "@narriflow/validators";
 
 export function buildCaptionOnlyTranscriptSlice(
   utterances: TranscriptUtterance[],
@@ -15,7 +15,9 @@ export const CLIP_SELECTION_CANDIDATES_PER_WINDOW = 30;
  * (`prompts/arms/proposer-a63.pool-line.md`, sha256 `4e9475ae…`); `clip-selection-plan.test.ts` pins its hash. */
 const PROPOSER_POOL_LINE = `Search the whole window. Return ${CLIP_SELECTION_CANDIDATES_PER_WINDOW} candidates when there are that many worthwhile moments. For each discussion, look both for the full story and for exchanges inside it that would make separate posts. Give the story and each such exchange separate candidates when they deliver different points with different payoffs, even if the passages overlap. Judge by meaning across languages and code-switches. Treat rewordings of the same point with the same payoff as one moment. Choose the strongest distinct moments first. Offer an alternate setup for the same payoff only if it could rescue an otherwise difficult cut. Stop when worthwhile candidates run out.`;
 
+/** The plan's durations, read from the Content Pack's ranges through `clipLengthPolicy`. */
 export interface ClipDurationPolicy {
+  targetDurationSec: number;
   minDurationSec: number;
   preferredMinDurationSec: number;
   preferredMaxDurationSec: number;
@@ -26,9 +28,14 @@ export function roundSeconds(value: number) {
   return Math.round(value * 1000) / 1000;
 }
 
-export function resolveDurationPolicy(contentPack: Pick<ContentPack, keyof ClipDurationPolicy>): ClipDurationPolicy {
-  const { minDurationSec, preferredMinDurationSec, preferredMaxDurationSec, maxDurationSec } = contentPack;
-  return { minDurationSec, preferredMinDurationSec, preferredMaxDurationSec, maxDurationSec };
+export function resolveDurationPolicy({ clipLengthRanges }: Pick<ContentPack, "clipLengthRanges">): ClipDurationPolicy {
+  const policy = clipLengthPolicy(clipLengthRanges);
+  if (policy.kind === "auto") return { targetDurationSec: policy.targetSec, minDurationSec: policy.minSec, preferredMinDurationSec: policy.preferredMinSec,
+    preferredMaxDurationSec: policy.preferredMaxSec, maxDurationSec: policy.maxSec };
+  // Explicit ranges are one envelope: a gap between two chosen ranges is not enforced here.
+  const minDurationSec = policy.intervals[0]!.startMs / 1000, maxDurationSec = policy.intervals.at(-1)!.endMs / 1000;
+  return { targetDurationSec: Math.round((minDurationSec + maxDurationSec) / 2), minDurationSec, preferredMinDurationSec: minDurationSec,
+    preferredMaxDurationSec: maxDurationSec, maxDurationSec };
 }
 
 function formatSeconds(seconds: number): string {
@@ -143,7 +150,6 @@ const HOOK_GUIDANCE_MANUAL =
 export function buildUserPrompt(
   title: string,
   formattedTranscript: string,
-  clipDurationSecTarget: number,
   durationPolicy: ClipDurationPolicy,
   platformTargets: ClipPlatformTarget[],
   toneConstraints: string[],
@@ -189,7 +195,7 @@ Content title: "${title}"
 Source language: ${sourceLanguage}
 Duration: ~${durationMinutes} minutes
 Speakers: ${speakerCount}
-Target clip duration: ~${clipDurationSecTarget} seconds
+Target clip duration: ~${durationPolicy.targetDurationSec} seconds
 Required duration window: ${durationPolicy.minDurationSec}-${durationPolicy.maxDurationSec} seconds
 Preferred duration window: ${durationPolicy.preferredMinDurationSec}-${durationPolicy.preferredMaxDurationSec} seconds
 Platform targets: ${platformTargets.join(", ")}${toneNote}${windowNote}${userPriorities}

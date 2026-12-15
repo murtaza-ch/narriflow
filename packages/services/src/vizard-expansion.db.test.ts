@@ -97,8 +97,7 @@ dbDescribe("Vizard expansion PostgreSQL contracts", () => {
 				name: "Claim fencing settings",
 				contentPack: {
 					outputTypes: ["short_clip"],
-					clipCountTarget: 3,
-					clipDurationSecTarget: 30,
+					maxClips: 3,
 					platformPlaybookVersion: "platform-playbook-v1",
 				},
 			},

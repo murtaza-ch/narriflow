@@ -9,7 +9,7 @@ for (const sourceType of ["youtube", "upload", "rss"]) {
     const service = {
       requireActor: async () => {},
       getProjectSnapshot: async () => ({ project: { id: "p1", sourceType, ingestStatus: "queued" }, activeRun: null }),
-      getLatestContentPack: async () => ({ draft: false, outputTypes: ["short_clip"], clipCountTarget: 5, clipDurationSecTarget: 30, platformPlaybookVersion: "v1" }),
+      getLatestContentPack: async () => ({ draft: false, outputTypes: ["short_clip"], maxClips: 5, platformPlaybookVersion: "v1" }),
     } as unknown as ProjectService;
     expect(await ProjectService.prototype.getLinkResume.call(service, scope, "p1")).toEqual({ outcome: "open_project" });
   });
@@ -40,7 +40,7 @@ function linkImport(options: { ingestStatus: string; projectLanguage: string | n
       activeRun: null,
       ingestJobType: "youtube_import",
     }),
-    getLatestContentPack: async () => ({ ...buildGenerationContentPack({ clipCountTarget: 7 }), finishing: null, ...options.pack }),
+    getLatestContentPack: async () => ({ ...buildGenerationContentPack({ maxClips: 7 }), finishing: null, ...options.pack }),
   } as unknown as ProjectService;
 }
 
@@ -53,7 +53,7 @@ test("a resumed draft's language, settings, switch and version all come from the
   const result = await ProjectService.prototype.getLinkResume.call(service, scope, "p1");
   expect(result).toMatchObject({
     outcome: "resume",
-    data: { languageCode: "es", draftVersion: 3, finishing: draftFinishing, contentPack: { clipCountTarget: 7 }, committed: null },
+    data: { languageCode: "es", draftVersion: 3, finishing: draftFinishing, contentPack: { maxClips: 7 }, committed: null },
   });
 });
 

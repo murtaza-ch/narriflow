@@ -9,7 +9,7 @@ const finishing: DraftFinishing = { state: "off", settings: finishingSettingsSch
 
 function serverDraft(overrides: Partial<LinkResumeData> = {}) {
   return {
-    contentPack: buildGenerationContentPack({ clipCountTarget: 8, defaultAspectRatio: "16:9" }),
+    contentPack: buildGenerationContentPack({ maxClips: 8, defaultAspectRatio: "16:9" }),
     languageCode: "es",
     finishing,
     draftVersion: 4,
@@ -23,7 +23,7 @@ describe("Configure opens from the server's draft", () => {
   test("a stale tab adopts the other tab's draft: its settings, switch and version, keeping the Recipe it applied", () => {
     const adopted = adoptedDraft(serverDraft(), { applied: null, brandProfileId: null });
     expect(importGenerationContext(adopted.form, { processingStartSec: null, processingEndSec: null })).toMatchObject({
-      contentPack: { clipCountTarget: 8, defaultAspectRatio: "16:9" },
+      contentPack: { maxClips: 8, defaultAspectRatio: "16:9" },
       languageCode: "es",
     });
     expect(adopted.finishing).toEqual(finishing);

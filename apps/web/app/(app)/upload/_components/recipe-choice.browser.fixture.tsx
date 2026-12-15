@@ -56,7 +56,7 @@ function recipe(id: string, name: string, overrides: Partial<RecipeSnapshot> = {
     revision: 3,
     brandProfileId: null,
     languageCode: "fr",
-    contentPack: buildGenerationContentPack({ clipCountTarget: 5, defaultAspectRatio: "1:1" }),
+    contentPack: buildGenerationContentPack({ maxClips: 5, defaultAspectRatio: "1:1" }),
     finishing: finishingSettingsSchema.parse({ topClips: 2, delivery: "ready_to_review" }),
     ruleCount: 0,
     createdAt: "2026-10-01T00:00:00.000Z",
@@ -189,7 +189,7 @@ function FileIntake() {
   );
 }
 
-type Draft = { languageCode: string | null; contentPack: { clipCountTarget: number; defaultAspectRatio: string; mode: string }; finishing: { state: string; recipe: { id: string; revision: number } | null } | null };
+type Draft = { languageCode: string | null; contentPack: { maxClips: number | null; defaultAspectRatio: string; mode: string }; finishing: { state: string; recipe: { id: string; revision: number } | null } | null };
 const committedDraft = (): Draft => {
   const draft = commits.at(-1)?.draft as Draft | undefined;
   if (!draft) throw new Error("nothing committed");
@@ -203,7 +203,7 @@ test("link Commit: choosing a Recipe fills the settings that Commit sends", asyn
   await click(button(dom, "Import & continue"));
   const draft = committedDraft();
   expect(draft.languageCode).toBe("fr");
-  expect(draft.contentPack).toMatchObject({ clipCountTarget: 5, defaultAspectRatio: "1:1", mode: "clip" });
+  expect(draft.contentPack).toMatchObject({ maxClips: 5, defaultAspectRatio: "1:1", mode: "clip" });
   expect(draft.finishing).toMatchObject({ state: "on", recipe: { id: WEEKLY.id, revision: 3 } });
 }, 30_000);
 
@@ -228,7 +228,7 @@ test("file and RSS: choosing a Recipe and Reset change what the import submits",
   const dom = await mount(<FileIntake />);
   await chooseRecipe(dom, "Weekly show");
   await click(button(dom, "Upload"));
-  expect(fileSubmits.at(-1)).toMatchObject({ languageCode: "fr", contentPack: { clipCountTarget: 5, mode: "clip" }, finishing: { topClips: 2 } });
+  expect(fileSubmits.at(-1)).toMatchObject({ languageCode: "fr", contentPack: { maxClips: 5, mode: "clip" }, finishing: { topClips: 2 } });
 
   await click(byLabel(dom, "Get AI clips off"));
   await click(button(dom, "Upload"));
@@ -238,10 +238,10 @@ test("file and RSS: choosing a Recipe and Reset change what the import submits",
   expect(resets).toHaveLength(2);
   await click(resets[1]);
   await click(button(dom, "Upload"));
-  expect(fileSubmits.at(-1)).toMatchObject({ languageCode: "fr", contentPack: { clipCountTarget: 5, mode: "clip" } });
+  expect(fileSubmits.at(-1)).toMatchObject({ languageCode: "fr", contentPack: { maxClips: 5, mode: "clip" } });
 
   await chooseRecipe(dom, "No recipe");
   await click(button(dom, "Upload"));
   expect(fileSubmits.at(-1)?.finishing).toBeUndefined();
-  expect(fileSubmits.at(-1)).toMatchObject({ contentPack: { clipCountTarget: buildGenerationContentPack({}).clipCountTarget } });
+  expect(fileSubmits.at(-1)).toMatchObject({ contentPack: { maxClips: null } });
 }, 30_000);

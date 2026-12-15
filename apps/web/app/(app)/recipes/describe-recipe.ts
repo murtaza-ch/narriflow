@@ -1,6 +1,7 @@
 import type { SocialPlatform } from "@narriflow/validators";
+import { clipLengthsLabel, clipLimitLabel, clipLimitPhrase } from "../_shared/clip-limit-and-lengths";
 import type { RecipeDraft } from "./recipe-form";
-import { LENGTH_LABELS, recipeLookLabel } from "./recipe-pipeline";
+import { recipeLookLabel } from "./recipe-pipeline";
 
 export interface DescribeRecipeContext {
   /** The chosen brand's name, or null for none (or one that is gone). */
@@ -37,8 +38,6 @@ export function describeRecipe(draft: RecipeDraft, context: DescribeRecipeContex
   const captionOnly = draft.mode === "caption_only";
   const finishing = draft.finishing;
   const finishes = finishing.enabled && context.finishingAvailable;
-  const count = Number(draft.clipCountTarget);
-  const clips = Number.isInteger(count) && count > 0 ? plural(count, "clip") : "clips";
   const details: string[] = [];
 
   let outcome: string;
@@ -53,20 +52,20 @@ export function describeRecipe(draft: RecipeDraft, context: DescribeRecipeContex
           : "ready for review";
     outcome = `${picks}, ${delivery}`;
   } else {
-    outcome = captionOnly ? "The whole video as one captioned clip" : `${capitalize(clips)}, waiting for your review`;
+    outcome = captionOnly ? "The whole video as one captioned clip" : `${clipLimitLabel(draft.maxClips)}, waiting for your review`;
   }
 
   if (captionOnly) {
     if (language) details.push(`Transcribed in ${language}.`);
   } else {
-    const length = draft.clipLengthPreset === "auto" ? null : LENGTH_LABELS[draft.clipLengthPreset];
+    const length = clipLengthsLabel(draft.clipLengthRanges);
     const moments = draft.specificMoments.trim() ? "that match the moments you described" : null;
     const hook = draft.autoHook ? "open on a hook" : null;
     const traits = [length ? `of ${length}` : null, moments, hook ? (moments ? `and ${hook}` : `that ${hook}`) : null, language ? `in ${language} speech` : null]
       .filter(Boolean)
       .join(" ");
     // With finishing the outcome names the picks, so this line names the pool; without it the count is already in the outcome.
-    if (finishes) details.push(`Picked from ${clips}${traits ? ` ${traits}` : ""}.`);
+    if (finishes) details.push(`Picked from ${clipLimitPhrase(draft.maxClips)}${traits ? ` ${traits}` : ""}.`);
     else if (traits) details.push(`Clips ${traits}.`);
   }
 
@@ -88,5 +87,3 @@ export function describeRecipe(draft: RecipeDraft, context: DescribeRecipeContex
   }
   return { outcome, details };
 }
-
-const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);

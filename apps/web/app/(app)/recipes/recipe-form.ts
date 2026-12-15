@@ -1,10 +1,8 @@
 import {
   buildGenerationContentPack,
-  clipLengthPresetRanges,
   contentPackSchema,
   recipeInputSchema,
   type CaptionPresetId,
-  type ClipLengthPreset,
   type ClipPlatformTarget,
   type ContentPack,
   type GenerationMode,
@@ -31,8 +29,8 @@ export interface RecipeDraft {
   languageCode: string;
   /** AI clips, or one captioned clip of the whole video. */
   mode: GenerationMode;
-  clipCountTarget: string;
-  clipLengthPreset: ClipLengthPreset;
+  maxClips: ContentPack["maxClips"];
+  clipLengthRanges: ContentPack["clipLengthRanges"];
   defaultAspectRatio: ContentPack["defaultAspectRatio"];
   autoHook: boolean;
   /** "Moments to include": what the clip finder should look for. */
@@ -59,11 +57,7 @@ export function toneWords(value: string): string[] {
 /** A blank Recipe: the default generation settings with the Workspace's default brand
  * (null when the plan can't apply brand profiles). */
 export function emptyRecipeDraft(defaultBrandProfileId: string | null): RecipeDraft {
-  const pack = buildGenerationContentPack();
-  return {
-    ...draftFromRecipe({ name: "", brandProfileId: defaultBrandProfileId, languageCode: null, contentPack: pack, finishing: null }),
-    clipCountTarget: "10",
-  };
+  return draftFromRecipe({ name: "", brandProfileId: defaultBrandProfileId, languageCode: null, contentPack: buildGenerationContentPack(), finishing: null });
 }
 
 /** A saved Recipe, or a starter's parsed input, as the form edits it. */
@@ -73,8 +67,8 @@ export function draftFromRecipe(recipe: Pick<RecipeSnapshot, "name" | "brandProf
     brandProfileId: recipe.brandProfileId,
     languageCode: recipe.languageCode ?? "auto",
     mode: recipe.contentPack.mode,
-    clipCountTarget: String(recipe.contentPack.clipCountTarget),
-    clipLengthPreset: recipe.contentPack.clipLengthPreset,
+    maxClips: recipe.contentPack.maxClips,
+    clipLengthRanges: recipe.contentPack.clipLengthRanges,
     defaultAspectRatio: recipe.contentPack.defaultAspectRatio,
     autoHook: recipe.contentPack.autoHook,
     specificMoments: recipe.contentPack.specificMoments,
@@ -102,21 +96,13 @@ export function recipeFromDraft(
 ): { input: ParsedRecipeInput } | { error: string } {
   if (!draft.name.trim()) return { error: "Recipe name is required." };
   if (draft.platformTargets.length === 0) return { error: "Choose at least one platform." };
-  const clipCountTarget = Number(draft.clipCountTarget);
-  if (!Number.isInteger(clipCountTarget) || clipCountTarget < 3 || clipCountTarget > 30) {
-    return { error: "Clips per video must be between 3 and 30." };
-  }
   const finishing = options.finishingAvailable ? finishingFromDraft(draft.finishing) : { settings: null };
   if ("error" in finishing) return { error: finishing.error };
-  // A new length preset replaces the duration range it implies; an unchanged
-  // one keeps the range already saved, which may have been tuned by hand.
-  const durations = draft.clipLengthPreset === base.clipLengthPreset ? {} : clipLengthPresetRanges[draft.clipLengthPreset];
   const contentPack = contentPackSchema.safeParse({
     ...base,
-    ...durations,
     mode: draft.mode,
-    clipCountTarget,
-    clipLengthPreset: draft.clipLengthPreset,
+    maxClips: draft.maxClips,
+    clipLengthRanges: draft.clipLengthRanges,
     defaultAspectRatio: draft.defaultAspectRatio,
     autoHook: draft.autoHook,
     specificMoments: draft.specificMoments === base.specificMoments ? base.specificMoments : draft.specificMoments.trim(),

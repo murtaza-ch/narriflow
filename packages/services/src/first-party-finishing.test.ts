@@ -71,10 +71,10 @@ describe("Finishing an import started in Narriflow", () => {
 describe("the verified hand-off", () => {
   test("every accepted intake writes its pack, Finishing and Recipe together, and no Finishing without it", () => {
     const finishing = finishingSettingsSchema.parse({ topClips: 3, copyPlatforms: ["tiktok"] });
-    const contentPack = buildGenerationContentPack({ clipCountTarget: 7 });
+    const contentPack = buildGenerationContentPack({ maxClips: 7 });
     const recipe = { id: "00000000-0000-4000-8000-0000000000c1", revision: 2 };
     const written = intakeContentPackData({ contentPack, finishing, recipe });
-    expect(written).toMatchObject({ clipCountTarget: 7, finishing, recipe });
+    expect(written).toMatchObject({ maxClips: 7, finishing, recipe });
     // Every pack field reaches the row: nothing of the pack is dropped on the way.
     for (const [field, value] of Object.entries(contentPack)) expect(written).toHaveProperty(field, value);
     expect(intakeContentPackData({ contentPack, finishing: null })).not.toHaveProperty("finishing");

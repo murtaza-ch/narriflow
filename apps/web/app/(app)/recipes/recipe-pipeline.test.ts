@@ -9,16 +9,17 @@ describe("Recipe pipeline chips", () => {
   test("a plain Recipe finds clips and applies its look, nothing more", () => {
     const steps = recipePipeline({ contentPack: buildGenerationContentPack(), finishing: null }, options);
     expect(steps.map((step) => [step.key, step.label])).toEqual([
-      ["find", "Find 10 clips"],
+      ["find", "Find all good clips"],
       ["look", "Acme look"],
     ]);
   });
 
   test("steps follow the pipeline order and appear only when on", () => {
-    const contentPack = buildGenerationContentPack({ clipCountTarget: 6, clipLengthPreset: "30_to_60s", removeFillerWords: true });
+    const contentPack = buildGenerationContentPack({ maxClips: 6, clipLengthRanges: ["30_to_59s"], removeFillerWords: true });
     const finishing = finishingSettingsSchema.parse({ topClips: 3, copyPlatforms: ["tiktok"], delivery: "propose_to_queue", queueAccountIds: ["00000000-0000-4000-8000-0000000000a1"] });
     const steps = recipePipeline({ contentPack, finishing }, options);
-    expect(steps.map((step) => step.label)).toEqual(["Find 6 clips · 30–60 s", "Clean up", "Acme look", "Finish top 3", "Propose to queue"]);
+    expect(steps.map((step) => step.label)).toEqual(["Find up to 6 clips · 30–59s", "Clean up", "Acme look", "Finish top 3", "Propose to queue"]);
+    expect(steps.find((step) => step.key === "find")?.detail).toBe("Finds up to 6 clips of 30–59s that open on a hook");
     expect(steps.find((step) => step.key === "clean")?.detail).toBe("Removes filler words");
     // The Finish chip's sentence is the shared finishing summary.
     expect(steps.find((step) => step.key === "finish")?.detail).toContain("top 3 clips · 9:16 · copy for tiktok");

@@ -1,6 +1,6 @@
 import type { ClipSelectionWindow } from "@prisma/client";
 import { describe, expect, spyOn, test } from "bun:test";
-import { CLIP_SELECTION_PASSES, DEFAULT_CAPTION_PRESET, selectionContentPackSchema, studioEditsSchema, type ClipSelectionEditorResult, type ClipSelectionInput } from "@narriflow/validators";
+import { CLIP_SELECTION_PASSES, DEFAULT_CAPTION_PRESET, contentPackSchema, studioEditsSchema, type ClipSelectionEditorResult, type ClipSelectionInput } from "@narriflow/validators";
 import * as selectionInput from "./clip-selection-input";
 import { buildClipSelectionPlan } from "./clip-selection-plan";
 import { CLIP_DETECTION_JSON_SCHEMA, SYSTEM_PROMPT } from "./clip-selection-policy";
@@ -25,8 +25,8 @@ async function capsule(editorPass: Partial<ClipSelectionInput["editorPass"]> = {
   const durationSec = minutes * 60;
   const utterances = Array.from({ length: minutes }, (_, index) => ({ index, speaker: 0, speakerLabel: "Speaker 1", startSec: index * 60, endSec: index * 60 + 20, text: "A complete story.",
     confidence: null, words: [{ word: "story.", startSec: index * 60, endSec: index * 60 + 20, confidence: null }] }));
-  return { version: 2, parent: oldParent, transcript,
-    planning: { projectTitle: "Frozen title", contentPack: selectionContentPackSchema.parse({ outputTypes: ["short_clip"], clipDurationSecTarget: 45, platformPlaybookVersion: "platform-playbook-v1" }),
+  return { version: 3, parent: oldParent, transcript,
+    planning: { projectTitle: "Frozen title", contentPack: contentPackSchema.parse({ outputTypes: ["short_clip"], platformPlaybookVersion: "platform-playbook-v1" }),
       sourceDurationSec: durationSec, sourceProbeDurationSec: durationSec, utterances, fullText: "transcript", speakerCount: 1, sourceLanguageCode: "en", audienceDataLine: "Frozen guidance" },
     editor: { captionPreset: DEFAULT_CAPTION_PRESET, studioEdits: studioEditsSchema.parse({}), sourceDurationSec: durationSec, wholeSource: false,
       cleanup: { removeSilences: false, removeFillerWords: false, quietRanges: null, languageCode: "en", aiFillers: null }, emojiPicks: null, title: null, defaultScenes: { intro: null, outro: null } },
@@ -35,8 +35,8 @@ async function capsule(editorPass: Partial<ClipSelectionInput["editorPass"]> = {
     editorPass: { provider: { model: "gpt-6.1-terra", reasoningEffort: "low" }, ...await selectionInput.clipEditorContract(), ...editorPass } };
 }
 
-const audit: ClipSelectionEditorResult["audit"] = { version: 1, promptVersion: "v3.3", editor: { model: "gpt-6.1-terra", reasoningEffort: "low" }, proposer: { model: "gpt-6-luna", tokensUsed: 303 },
-  lengthPreset: "auto", minDurationSec: 25, maxDurationSec: 180, contextSec: 120, delivered: 1, outcome: "delivered",
+const audit: ClipSelectionEditorResult["audit"] = { version: 2, promptVersion: "v3.3", editor: { model: "gpt-6.1-terra", reasoningEffort: "low" }, proposer: { model: "gpt-6-luna", tokensUsed: 303 },
+  clipLengthRanges: ["auto"], contextSec: 120, delivered: 1, outcome: "delivered",
   candidates: [{ id: 1, windowIndex: 0, rawStartSec: 1, rawEndSec: 40, startSentence: 0, endSentence: 9, title: "A story — “quoted”", category: "story", hookStrength: 80, emotionalIntensity: 70,
     storyCompleteness: 90, reasoning: "A complete story" }],
   droppedCandidates: [], verdicts: [{ candidateId: 1, point: "The point", flaw: "none", duplicateOf: 0, score: 76 }],
@@ -289,8 +289,7 @@ test("both locked snapshots lock the prior window rows before reading them, and 
     },
     workflowRun: {
       findUniqueOrThrow: async () => ({ id: parent.id, projectId: parent.projectId, stage: "moment_detection", status: "queued", generation: 2, deploymentEpoch: 2, contentPackId: "p",
-        // The stored pack still carries a count; the frozen capsule never did, and restore ignores it.
-        attemptId: null, leaseOwner: null, leaseExpiresAt: null, contentPack: { ...value.state.pack, clipCountTarget: 27, draft: false },
+        attemptId: null, leaseOwner: null, leaseExpiresAt: null, contentPack: { ...value.state.pack, draft: false },
         project: { sourceRevision: 1, purgeStartedAt: null, expiresAt: null, transcript: { ...transcript, status: "completed", sourceAudio: null } } }),
       update: async () => ({}),
     },

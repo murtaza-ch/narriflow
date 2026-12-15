@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { DEFAULT_CAPTION_PRESET, selectionContentPackSchema, studioEditsSchema, type ClipSelectionInput, type TranscriptUtterance } from "@narriflow/validators";
+import { DEFAULT_CAPTION_PRESET, contentPackSchema, studioEditsSchema, type ClipSelectionInput, type TranscriptUtterance } from "@narriflow/validators";
 import { tagSelection, type ClipSelectionEmojiTagger } from "./clip-selection-preparation";
 
 const parent = { id: "00000000-0000-4000-8000-000000000001", projectId: "00000000-0000-4000-8000-000000000002", generation: 1, deploymentEpoch: 1, inputHash: "a".repeat(64) };
@@ -7,8 +7,8 @@ const utterance = (index: number, startSec: number): TranscriptUtterance => ({ i
   words: [{ word: "so", startSec, endSec: startSec + 0.3, confidence: null }, { word: "funny", startSec: startSec + 0.4, endSec: startSec + 2, confidence: null }] });
 
 function capsule(addEmojis: boolean): ClipSelectionInput {
-  return { version: 2, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
-    planning: { projectTitle: "Lisbon weekend", contentPack: selectionContentPackSchema.parse({ outputTypes: ["short_clip"], clipDurationSecTarget: 45, platformPlaybookVersion: "platform-playbook-v1", addEmojis }),
+  return { version: 3, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
+    planning: { projectTitle: "Lisbon weekend", contentPack: contentPackSchema.parse({ outputTypes: ["short_clip"], platformPlaybookVersion: "platform-playbook-v1", addEmojis }),
       sourceDurationSec: 300, sourceProbeDurationSec: 300, utterances: [utterance(0, 0), utterance(1, 100)], fullText: "x", speakerCount: 1, sourceLanguageCode: "ur", audienceDataLine: null },
     editor: { captionPreset: DEFAULT_CAPTION_PRESET, studioEdits: studioEditsSchema.parse({}), sourceDurationSec: 300, wholeSource: false,
       cleanup: { removeSilences: false, removeFillerWords: false, quietRanges: null, languageCode: "ur", aiFillers: null }, emojiPicks: null, title: null, defaultScenes: { intro: null, outro: null } },

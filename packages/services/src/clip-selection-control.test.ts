@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { CLIP_SELECTION_PASSES, DEFAULT_CAPTION_PRESET, selectionContentPackSchema, studioEditsSchema, type ClipSelectionInput, type SelectionContentPack, type TranscriptUtterance } from "@narriflow/validators";
+import { CLIP_SELECTION_PASSES, DEFAULT_CAPTION_PRESET, contentPackSchema, studioEditsSchema, type ClipSelectionInput, type ContentPack, type TranscriptUtterance } from "@narriflow/validators";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { buildClipEditorRequest, CLIP_EDITOR_REQUEST_VERSION } from "./clip-editor-pass";
 import { CLIP_EDITOR_JSON_SCHEMA, CLIP_EDITOR_SYSTEM_PROMPT } from "./clip-editor-prompt";
@@ -36,8 +36,8 @@ function previousSchema() {
 }
 
 function capsule(responseSchemaHash: string): ClipSelectionInput {
-  return { version: 2, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
-    planning: { projectTitle: "Title", contentPack: selectionContentPackSchema.parse({ outputTypes: ["short_clip"], clipDurationSecTarget: 45, platformPlaybookVersion: "platform-playbook-v1" }),
+  return { version: 3, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
+    planning: { projectTitle: "Title", contentPack: contentPackSchema.parse({ outputTypes: ["short_clip"], platformPlaybookVersion: "platform-playbook-v1" }),
       sourceDurationSec: 600, sourceProbeDurationSec: 600, fullText: "We grew fast.", speakerCount: 1, sourceLanguageCode: "en", audienceDataLine: null,
       utterances: [{ index: 0, speaker: 0, speakerLabel: "Speaker 1", startSec: 1, endSec: 4, text: "We grew fast.", confidence: null, words: [] }] },
     editor: { captionPreset: DEFAULT_CAPTION_PRESET, studioEdits: studioEditsSchema.parse({}), sourceDurationSec: 600, wholeSource: false,
@@ -204,13 +204,13 @@ const completed = (content: string) => ({ kind: "completed" as const, content, t
 /** `windows` gives each plan window's raw clips, and every pass's proposer returned them unless `slotPools` overrides a
  * slot; the default is one 400 s window with two candidates. A slot in `failedSlots` is a proposer that failed. */
 async function selectionWorld(options: { clips?: unknown[]; windows?: unknown[][]; slotPools?: Record<number, unknown[]>; failedSlots?: number[]; durationSec?: number;
-  contentPack?: Partial<SelectionContentPack>; editorPass?: Partial<ClipSelectionInput["editorPass"]> } = {}) {
+  contentPack?: Partial<ContentPack>; editorPass?: Partial<ClipSelectionInput["editorPass"]> } = {}) {
   const base = capsule(await schemaHash(CLIP_DETECTION_JSON_SCHEMA));
   // A Captioned Video is the whole source and at most three minutes long.
   const captioned = options.contentPack?.mode === "caption_only", durationSec = options.durationSec ?? (captioned ? 150 : 400);
   const frozen: ClipSelectionInput = { ...base, editorPass: { ...editorPass, ...options.editorPass },
     planning: { ...base.planning, sourceDurationSec: durationSec, sourceProbeDurationSec: durationSec, utterances: sentences.slice(0, durationSec / 10), fullText: "transcript",
-      contentPack: { ...base.planning.contentPack, minDurationSec: 25, preferredMinDurationSec: 30, preferredMaxDurationSec: 180, maxDurationSec: 180, ...options.contentPack } },
+      contentPack: { ...base.planning.contentPack, ...options.contentPack } },
     editor: { ...base.editor, sourceDurationSec: durationSec, wholeSource: captioned } };
   const encoded = await encodeClipSelectionInput(frozen);
   const input = { storageKey: "input", etag: '"e"', sha256: encoded.sha256, byteLength: encoded.byteLength };
@@ -246,7 +246,7 @@ async function selectionWorld(options: { clips?: unknown[]; windows?: unknown[][
   };
   /** The editor request over proposer slot `slot`; its candidates carry the plan window. */
   const request = (slot = 0) => buildClipEditorRequest({ plan: plan(), rawClips: pool(slot).map(clip => ({ windowIndex: slot % planWindows.length, clip: normalizeLlmClip(clip as never)! })),
-    projectTitle: "Title", sourceLanguageCode: "en", clipLengthPreset: frozen.planning.contentPack.clipLengthPreset });
+    projectTitle: "Title", sourceLanguageCode: "en", clipLengthRanges: frozen.planning.contentPack.clipLengthRanges });
   // A Captioned Video has no editor row; the default editor reads the first completed proposer.
   const inputHash = captioned || !windows.length ? "" : (await editorOf(windows[0]!.windowIndex)).inputHash;
   return { frozen, input, objects, storage, proof, windowCount, slots, failed, editorOf, inputHash, request,

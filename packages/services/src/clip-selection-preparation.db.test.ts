@@ -35,8 +35,8 @@ dbDescribe("Frozen selection preparation", () => {
     const user = await db.user.create({ data: { clerkId: `selection-preparation:${crypto.randomUUID()}` } }); users.push(user.id);
     const workspace = await db.workspace.create({ data: { ownerUserId: user.id, name: "Selection preparation" } });
     const project = await db.project.create({ data: { workspaceId: workspace.id, title: "Frozen source", sourceMediaUrl: "r2://gate/source", sourceDurationSeconds: captionOnly ? 120 : 3600, ingestStatus: "ready" } });
-    const settings = contentPackSchema.parse({ outputTypes: ["short_clip"], clipCountTarget: 3, clipDurationSecTarget: 45, platformPlaybookVersion: "platform-playbook-v1", ...(captionOnly ? { mode: "caption_only" } : {}) });
-    const pack = await db.contentPack.create({ data: { projectId: project.id, outputTypes: ["short_clip"], clipCountTarget: 3, clipDurationSecTarget: 45, platformPlaybookVersion: "platform-playbook-v1",
+    const settings = contentPackSchema.parse({ outputTypes: ["short_clip"], maxClips: 3, platformPlaybookVersion: "platform-playbook-v1", ...(captionOnly ? { mode: "caption_only" } : {}) });
+    const pack = await db.contentPack.create({ data: { projectId: project.id, outputTypes: ["short_clip"], maxClips: 3, platformPlaybookVersion: "platform-playbook-v1",
       toneConstraints: settings.toneConstraints, captionPreset: settings.captionPreset, mode: settings.mode } });
     const utterances = Array.from({ length: captionOnly ? 0 : sparse ? 1 : 60 }, (_, index) => ({ index, speaker: 0, speakerLabel: "Speaker 1", startSec: index * 60, endSec: index * 60 + 20,
       text: "A complete story.", confidence: null, words: [{ word: "story.", startSec: index * 60, endSec: index * 60 + 20, confidence: null }] }));

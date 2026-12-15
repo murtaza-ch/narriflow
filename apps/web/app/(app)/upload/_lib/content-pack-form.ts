@@ -1,64 +1,22 @@
 import {
   BRAND_DEFAULT_CAPTION_PRESET_ID,
+  buildGenerationContentPack,
   captionPresetIdSchema,
-  clipLengthPresetRanges,
   contentPackSchema,
-  PLATFORM_PLAYBOOK_VERSION,
   sourceLanguageCodeFromFormValue,
   type CaptionPresetId,
-  type ClipLengthPreset,
   type ClipPlatformTarget,
   type ContentPack,
   type GenerationMode,
 } from "@narriflow/validators";
 
-const defaultContentPack: ContentPack = {
-  outputTypes: ["short_clip"],
-  clipGenerationMode: "best",
-  clipCountTarget: 10,
-  ...clipLengthPresetRanges.auto,
-  platformTargets: ["tiktok", "youtube_shorts", "instagram_reels"],
-  toneConstraints: ["concise", "conversational"],
-  captionPreset: BRAND_DEFAULT_CAPTION_PRESET_ID,
-  platformPlaybookVersion: PLATFORM_PLAYBOOK_VERSION,
-  mode: "clip",
-  autoHook: true,
-  removeSilences: false,
-  removeFillerWords: false,
-  addEmojis: false,
-  specificMoments: "",
-  processingStartSec: null,
-  processingEndSec: null,
-  clipLengthPreset: "auto",
-  defaultAspectRatio: "9:16",
-};
-
-function readNumber(formData: FormData, key: string, fallback: number) {
-  const raw = formData.get(key);
-  if (raw === null || raw === "") return fallback;
-  const value = Number(raw);
-  return Number.isFinite(value) ? value : fallback;
-}
+const defaultContentPack = buildGenerationContentPack();
 
 function readNullableNumber(formData: FormData, key: string): number | null {
   const raw = formData.get(key);
   if (raw === null || raw === "") return null;
   const value = Number(raw);
   return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : null;
-}
-
-function readPreset(formData: FormData): ClipLengthPreset {
-  const raw = String(formData.get("clipLengthPreset") ?? "auto");
-  if (
-    raw === "auto" ||
-    raw === "under_30s" ||
-    raw === "30_to_60s" ||
-    raw === "60_to_120s" ||
-    raw === "120_to_180s"
-  ) {
-    return raw;
-  }
-  return "auto";
 }
 
 function readMode(formData: FormData): GenerationMode {
@@ -89,53 +47,13 @@ export function readContentPackFromForm(formData: FormData): ContentPack {
     .map((tone) => tone.trim())
     .filter(Boolean);
 
-  const preset = readPreset(formData);
-  const presetRange = clipLengthPresetRanges[preset];
-
-  // When a non-auto preset is chosen, the preset values win.
-  // When "auto" is chosen, we accept explicit numeric overrides if present
-  // (used by the existing project-page Advanced panel power-user inputs).
-  const useExplicit = preset === "auto";
-  const clipDurationSecTarget = useExplicit
-    ? readNumber(
-        formData,
-        "clipDurationSecTarget",
-        presetRange.clipDurationSecTarget,
-      )
-    : presetRange.clipDurationSecTarget;
-  const minDurationSec = useExplicit
-    ? readNumber(formData, "minDurationSec", presetRange.minDurationSec)
-    : presetRange.minDurationSec;
-  const preferredMinDurationSec = useExplicit
-    ? readNumber(
-        formData,
-        "preferredMinDurationSec",
-        presetRange.preferredMinDurationSec,
-      )
-    : presetRange.preferredMinDurationSec;
-  const preferredMaxDurationSec = useExplicit
-    ? readNumber(
-        formData,
-        "preferredMaxDurationSec",
-        presetRange.preferredMaxDurationSec,
-      )
-    : presetRange.preferredMaxDurationSec;
-  const maxDurationSec = useExplicit
-    ? readNumber(formData, "maxDurationSec", presetRange.maxDurationSec)
-    : presetRange.maxDurationSec;
+  const clipLengthRanges = formData.getAll("clipLengthRanges");
 
   return contentPackSchema.parse({
     ...defaultContentPack,
-    clipCountTarget: readNumber(
-      formData,
-      "clipCountTarget",
-      defaultContentPack.clipCountTarget,
-    ),
-    clipDurationSecTarget,
-    minDurationSec,
-    preferredMinDurationSec,
-    preferredMaxDurationSec,
-    maxDurationSec,
+    // No value is Auto, as the limit's "Auto" submits nothing.
+    maxClips: formData.get("maxClips") ? Number(formData.get("maxClips")) : null,
+    clipLengthRanges: clipLengthRanges.length > 0 ? clipLengthRanges : defaultContentPack.clipLengthRanges,
     platformTargets:
       platformTargets.length > 0
         ? platformTargets
@@ -156,7 +74,6 @@ export function readContentPackFromForm(formData: FormData): ContentPack {
     ),
     processingStartSec: readNullableNumber(formData, "processingStartSec"),
     processingEndSec: readNullableNumber(formData, "processingEndSec"),
-    clipLengthPreset: preset,
     defaultAspectRatio:
       formData.get("defaultAspectRatio") ??
       defaultContentPack.defaultAspectRatio,

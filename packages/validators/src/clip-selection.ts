@@ -4,7 +4,7 @@ import { encodedQuietRangesSchema } from "./clip-cleanup";
 import { captionEmojiPicksSchema } from "./emoji-tagging";
 import { fillerTaggingOutcomeSchema } from "./filler-tagging";
 import { clipCategorySchema, clipDetectionLlmResponseSchema } from "./clip";
-import { clipLengthPresetSchema, selectionContentPackSchema } from "./content-pack";
+import { clipLengthRangesSchema, contentPackSchema } from "./content-pack";
 import { studioEditsSchema } from "./studio-edits";
 import { brandTitleSchema } from "./text-layer";
 import { sceneBlockSchema } from "./timed-edits";
@@ -14,12 +14,12 @@ const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const positive = z.number().finite().positive();
 export const clipSelectionParentSchema = z.strictObject({ id: z.uuid(), projectId: z.uuid(), generation: z.number().int().positive(), deploymentEpoch: z.number().int().positive(), inputHash: hash });
 export const clipSelectionInputSchema = z.strictObject({
-  version: z.literal(2),
+  version: z.literal(3),
   parent: clipSelectionParentSchema,
   transcript: z.strictObject({ id: z.uuid(), generation: z.number().int().positive(), attemptId: z.uuid().nullable(), contentHash: hash,
     sourceRevision: z.number().int().positive(), sourceAudioId: z.uuid().nullable(), sourceAudioBindingHash: hash.nullable() })
     .refine(value => (value.sourceAudioId === null) === (value.sourceAudioBindingHash === null)),
-  planning: z.strictObject({ projectTitle: z.string(), contentPack: selectionContentPackSchema, sourceDurationSec: positive.nullable(), sourceProbeDurationSec: positive.nullable(),
+  planning: z.strictObject({ projectTitle: z.string(), contentPack: contentPackSchema, sourceDurationSec: positive.nullable(), sourceProbeDurationSec: positive.nullable(),
     utterances: z.array(transcriptUtteranceSchema), fullText: z.string(), speakerCount: z.number().int().nonnegative().nullable(), sourceLanguageCode: z.string().nullable(), audienceDataLine: z.string().nullable() }),
   editor: z.strictObject({ captionPreset: captionPresetSchema, studioEdits: studioEditsSchema, sourceDurationSec: positive.nullable(), wholeSource: z.boolean(),
     cleanup: z.strictObject({ removeSilences: z.boolean(), removeFillerWords: z.boolean(), quietRanges: encodedQuietRangesSchema.nullable(), languageCode: z.string().nullable(),
@@ -74,11 +74,11 @@ const seconds = z.number().finite().nonnegative();
 /** What one editor row was shown and what it answered: the one stored form of its answer. The rows'
  * accepted clips are merged at finalization; the merge is not stored. */
 export const clipSelectionAuditSchema = z.strictObject({
-  version: z.literal(1),
+  version: z.literal(2),
   promptVersion: z.string().min(1).max(20),
   editor: z.strictObject({ model: z.string().min(1).max(100), reasoningEffort: z.string().min(1).max(40) }),
   proposer: z.strictObject({ model: z.string().min(1).max(100), tokensUsed: count }),
-  lengthPreset: clipLengthPresetSchema, minDurationSec: positive, maxDurationSec: positive, contextSec: seconds,
+  clipLengthRanges: clipLengthRangesSchema, contextSec: seconds,
   delivered: z.number().int().min(0).max(CLIP_EDITOR_MAX_CANDIDATES),
   outcome: z.enum(["delivered", "no_valid_cuts"]),
   candidates: z.array(z.strictObject({ id: z.number().int().min(1), windowIndex: z.number().int().min(0).max(CLIP_SELECTION_MAX_WINDOWS - 1), rawStartSec: seconds, rawEndSec: seconds,

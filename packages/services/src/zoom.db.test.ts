@@ -20,7 +20,7 @@ import { ruleFingerprint } from "./standing-grant";
 setDefaultTimeout(180_000);
 const describeDb = process.env.ALLOW_VIZARD_EXPANSION_DB_TESTS === "1" ? describe : describe.skip;
 const config = { clientId: "zoom-test-client", clientSecret: "zoom-test-secret", webhookSecret: "zoom-test-webhook", encryptionKey: "zoom-test-encryption" };
-const contentPack = contentPackSchema.parse({ outputTypes: ["short_clip"], clipCountTarget: 3, clipDurationSecTarget: 45, platformPlaybookVersion: "2026-10-04" });
+const contentPack = contentPackSchema.parse({ outputTypes: ["short_clip"], maxClips: 3, platformPlaybookVersion: "2026-10-04" });
 const tokens = { access_token: "private-access", refresh_token: "private-refresh", expires_in: 3600, scope: ZOOM_SCOPES.join(" ") };
 
 describeDb("Zoom recording admission and authorization", () => {

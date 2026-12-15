@@ -54,6 +54,7 @@ import { intentFor } from "@/lib/clip-media";
 import { formatDateTime } from "@/lib/format";
 import { SOCIAL_PLATFORM_LABELS } from "@/lib/social-post-status";
 import { useConnectZoom, ZoomConnections } from "./zoom-connections";
+import { clipLimitLabel } from "../_shared/clip-limit-and-lengths";
 import { describeFinishing } from "../recipes/finishing-form";
 
 const INTERVAL_OPTIONS = [
@@ -142,7 +143,7 @@ export function RecipeSelect({
             onSelect={() => onChange(recipe.id)}
             icon={<BookMarked size={15} />}
             title={recipe.name}
-            description={recipe.contentPack ? `${recipe.contentPack.clipCountTarget} clips · ${recipe.contentPack.defaultAspectRatio}` : undefined}
+            description={recipe.contentPack ? `${clipLimitLabel(recipe.contentPack.maxClips)} · ${recipe.contentPack.defaultAspectRatio}` : undefined}
           />
         ))}
       </Stack>

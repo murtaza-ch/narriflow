@@ -47,8 +47,8 @@ describeDb("Recipes on PostgreSQL", () => {
     return { user, workspaceId: created.id, scope: { actorUserId: user.id, workspaceId: created.id } };
   }
   type Owner = Awaited<ReturnType<typeof workspace>>;
-  const input = (name: string, clipCountTarget = 10, finishing: FinishingSettingsInput | null = null) =>
-    ({ name, brandProfileId: null, contentPack: buildGenerationContentPack({ clipCountTarget }), finishing });
+  const input = (name: string, maxClips = 10, finishing: FinishingSettingsInput | null = null) =>
+    ({ name, brandProfileId: null, contentPack: buildGenerationContentPack({ maxClips }), finishing });
 
   describe("saving", () => {
     test("a Recipe starts at revision 1, every edit bumps it, and an edit made on a stale revision is refused", bindServiceTestEnvironment(globalPrisma.bind(async () => {
@@ -59,7 +59,7 @@ describeDb("Recipes on PostgreSQL", () => {
       const renamed = await recipeService.update(owner.scope, created.id, { expectedRevision: 1, name: "Weekly podcast", languageCode: "es" });
       expect(renamed).toMatchObject({ name: "Weekly podcast", languageCode: "es", revision: 2 });
       // Fields the edit did not send stay as they were.
-      expect(renamed.contentPack.clipCountTarget).toBe(10);
+      expect(renamed.contentPack.maxClips).toBe(10);
 
       await expect(recipeService.update(owner.scope, created.id, { expectedRevision: 1, name: "Stale" })).rejects.toMatchObject({ code: "recipe_revision_conflict" });
       expect((await recipeService.get(owner.scope, created.id)).name).toBe("Weekly podcast");
@@ -79,7 +79,7 @@ describeDb("Recipes on PostgreSQL", () => {
       const copy = await recipeService.duplicate(owner.scope, original.id);
       expect(copy).toMatchObject({ name: "Shorts (copy)", revision: 1, finishing: expect.objectContaining({ topClips: 2 }) });
       expect(copy.id).not.toBe(original.id);
-      expect(copy.contentPack.clipCountTarget).toBe(7);
+      expect(copy.contentPack.maxClips).toBe(7);
 
       const rule = await prisma.autopilotRule.create({ data: { workspaceId: owner.workspaceId, createdByUserId: owner.user.id, name: "Rule", rssUrl: "https://feeds.example.test/a.xml", recipeId: original.id } });
       expect((await recipeService.get(owner.scope, original.id)).ruleCount).toBe(1);
@@ -177,22 +177,22 @@ describeDb("Recipes on PostgreSQL", () => {
       const first = await submit(owner, key, recipe.id);
       expect(first).toMatchObject({ replayed: false, recipe: { id: recipe.id, revision: 1 } });
       const stored = await prisma.contentPack.findFirstOrThrow({ where: { projectId: first.projectId } });
-      expect(stored).toMatchObject({ clipCountTarget: 10, draft: false });
+      expect(stored).toMatchObject({ maxClips: 10, draft: false });
 
-      await recipeService.update(owner.scope, recipe.id, { expectedRevision: 1, contentPack: buildGenerationContentPack({ clipCountTarget: 4 }) });
+      await recipeService.update(owner.scope, recipe.id, { expectedRevision: 1, contentPack: buildGenerationContentPack({ maxClips: 4 }) });
 
       const retry = await submit(owner, key, recipe.id);
       expect(retry).toMatchObject({ replayed: true, projectId: first.projectId, operation: first.operation, recipe: { id: recipe.id, revision: 1 } });
       expect(await prisma.project.count({ where: { workspaceId: owner.workspaceId } })).toBe(1);
       // The accepted Project keeps the settings it froze.
-      expect((await prisma.contentPack.findFirstOrThrow({ where: { projectId: first.projectId } })).clipCountTarget).toBe(10);
+      expect((await prisma.contentPack.findFirstOrThrow({ where: { projectId: first.projectId } })).maxClips).toBe(10);
       // The stored result names the revision; the fingerprint holds only the ID.
       const receipt = await prisma.operationReceipt.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, clientIdempotencyKey: key } });
       expect(receipt.result).toMatchObject({ recipe: { id: recipe.id, revision: 1 } });
 
       const next = await submit(owner, `rest-${randomUUID()}`, recipe.id);
       expect(next).toMatchObject({ replayed: false, recipe: { id: recipe.id, revision: 2 } });
-      expect((await prisma.contentPack.findFirstOrThrow({ where: { projectId: next.projectId } })).clipCountTarget).toBe(4);
+      expect((await prisma.contentPack.findFirstOrThrow({ where: { projectId: next.projectId } })).maxClips).toBe(4);
     })));
 
     test("a retry after the Recipe is deleted still replays; a new key is told the Recipe is gone", bindServiceTestEnvironment(globalPrisma.bind(async () => {
@@ -227,7 +227,7 @@ describeDb("Recipes on PostgreSQL", () => {
       const project = await prisma.project.findUniqueOrThrow({ where: { id: accepted.projectId }, include: { contentPacks: true } });
       expect(project.languageCode).toBe("es");
       expect(project.brandProfileId).toBeNull();
-      expect(project.contentPacks[0]).toMatchObject({ clipCountTarget: 8, finishing: expect.objectContaining({ topClips: 2, minScore: 40 }) });
+      expect(project.contentPacks[0]).toMatchObject({ maxClips: 8, finishing: expect.objectContaining({ topClips: 2, minScore: 40 }) });
     })));
 
     test("finishing that proposes to the queue needs the publishing scope, checked as the Recipe is read", bindServiceTestEnvironment(globalPrisma.bind(async () => {
@@ -279,9 +279,9 @@ describeDb("Recipes on PostgreSQL", () => {
       const first = await generate();
       expect(first).toMatchObject({ replayed: false, recipe: { id: recipe.id, revision: 1 } });
       expect(await prisma.generationFinishing.findUniqueOrThrow({ where: { originRunId: first.operation.id } })).toMatchObject({ projectId: project.id, settings: expect.objectContaining({ topClips: 2, minScore: 40 }) });
-      expect((await prisma.contentPack.findFirstOrThrow({ where: { projectId: project.id } })).clipCountTarget).toBe(6);
+      expect((await prisma.contentPack.findFirstOrThrow({ where: { projectId: project.id } })).maxClips).toBe(6);
 
-      await recipeService.update(owner.scope, recipe.id, { expectedRevision: 1, contentPack: buildGenerationContentPack({ clipCountTarget: 3 }), finishing: null });
+      await recipeService.update(owner.scope, recipe.id, { expectedRevision: 1, contentPack: buildGenerationContentPack({ maxClips: 3 }), finishing: null });
       const retry = await generate();
       expect(retry).toMatchObject({ replayed: true, operation: first.operation, recipe: { id: recipe.id, revision: 1 } });
       expect(await prisma.generationFinishing.count({ where: { projectId: project.id } })).toBe(1);

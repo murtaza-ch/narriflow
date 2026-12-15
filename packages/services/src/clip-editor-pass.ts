@@ -16,7 +16,7 @@ import {
   type ClipCategory,
   type ClipEditorRejectReason,
   type ClipEditorVerdict,
-  type ClipLengthPreset,
+  type ClipLengthRange,
   type ClipSelectionAudit,
   type TranscriptUtterance,
 } from "@narriflow/validators";
@@ -44,7 +44,7 @@ export interface ClipEditorMergePolicy {
 }
 /** The merge's score floor, for the whole video, over every pass's rows. The best 3 clips ship whatever they score, so a
  * run with a valid cut always delivers one; after that, a clip the editor scored under 60 is dropped, at any length and
- * on every length preset. 60 comes from R4 (`.scratch/clip-selection-eval/v2/max-clips/RESULTS-R4.md`): five passes at
+ * for every clip length choice. 60 comes from R4 (`.scratch/clip-selection-eval/v2/max-clips/RESULTS-R4.md`): five passes at
  * floor 60 gave 91 postable clips of 131 against OpusClip's 56 of 158, and the owner kept the top-3 exemption
  * (2026-12-14), which adds one clip on R4. It is fitted to editor prompt v4.1-E at five passes: a change to the editor
  * prompt or to `CLIP_SELECTION_PASSES` must refit it. It replaces the single-pass floor of 63 and does not stack on it. */
@@ -99,7 +99,7 @@ export function buildClipEditorRequest(input: {
   rawClips: ClipEditorRawClip[];
   projectTitle: string;
   sourceLanguageCode: string | null;
-  clipLengthPreset: ClipLengthPreset;
+  clipLengthRanges: ClipLengthRange[];
 }): ClipEditorRequest {
   const { plan, rawClips } = input;
   if (rawClips.length > CLIP_EDITOR_MAX_CANDIDATES) throw new ClipEditorRequestTooLarge(rawClips.length);
@@ -140,7 +140,7 @@ export function buildClipEditorRequest(input: {
     .join("\n\n");
 
   const { minDurationSec, maxDurationSec, preferredMinDurationSec, preferredMaxDurationSec } = plan.durationPolicy;
-  const preference = input.clipLengthPreset === "auto"
+  const preference = input.clipLengthRanges.includes("auto")
     ? "Choose the length the content needs."
     : `Prefer ${preferredMinDurationSec}–${preferredMaxDurationSec} seconds.`;
   const fields: Record<string, string> = {
@@ -360,22 +360,19 @@ export function clampAuditText(text: string): string {
 /** The record stored in the editor result. Every verdict and accepted pick is kept; only the reject
  * list is truncated, after the picks were decided. */
 export function buildSelectionAudit(input: {
-  plan: ParallelClipSelectionPlan;
   request: ClipEditorRequest;
   result: Extract<ClipEditorValidation, { kind: "valid" }>;
-  lengthPreset: ClipLengthPreset;
+  clipLengthRanges: ClipLengthRange[];
   editor: { model: string; reasoningEffort: string };
   proposer: { model: string; tokensUsed: number };
 }): ClipSelectionAudit {
-  const { plan, request, result, editor, proposer } = input;
+  const { request, result, editor, proposer } = input;
   return clipSelectionAuditSchema.parse({
-    version: 1,
+    version: 2,
     promptVersion: CLIP_EDITOR_PROMPT_VERSION,
     editor: { model: editor.model, reasoningEffort: editor.reasoningEffort },
     proposer: { model: proposer.model, tokensUsed: proposer.tokensUsed },
-    lengthPreset: input.lengthPreset,
-    minDurationSec: plan.durationPolicy.minDurationSec,
-    maxDurationSec: plan.durationPolicy.maxDurationSec,
+    clipLengthRanges: input.clipLengthRanges,
     contextSec: CONTEXT_SEC,
     delivered: result.clips.length,
     outcome: result.outcome,

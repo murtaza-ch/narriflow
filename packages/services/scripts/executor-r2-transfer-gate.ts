@@ -96,8 +96,7 @@ export function transferGateBudget(deadline: Date) {
 
 export async function bindVerifiedPinGateFixture(db:PrismaClient,journal:Journal,source:{id:string;storageKey:string;etag:string;contentType:string;multipartUploadId:string|null}, originalDeadline: Date) {
         transferGateBudget(originalDeadline);
-        const pack = contentPackSchema.parse({ outputTypes: ["short_clip"], clipCountTarget: 3,
-          clipDurationSecTarget: 45, platformPlaybookVersion: PLATFORM_PLAYBOOK_VERSION });
+        const pack = contentPackSchema.parse({ outputTypes: ["short_clip"], platformPlaybookVersion: PLATFORM_PLAYBOOK_VERSION });
         const now = await db.$transaction(async tx => {
           const admission = await readExecutionAdmission(tx); assertExecutionAdmissionOpen(admission);
           if (admission.epoch !== journal.epoch) code("gate_epoch_changed");

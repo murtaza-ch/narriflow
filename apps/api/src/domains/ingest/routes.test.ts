@@ -19,8 +19,7 @@ function post(path: string, body: unknown, method = "POST") {
 
 const contentPack = {
   outputTypes: ["short_clip"],
-  clipCountTarget: 10,
-  clipDurationSecTarget: 45,
+  maxClips: 10,
   toneConstraints: [],
   platformPlaybookVersion: "platform-playbook-v1",
   mode: "clip",
@@ -54,7 +53,7 @@ describe("link and Drive commits", () => {
     expect(queueLinkIngest.mock.calls[0]?.[1]).toMatchObject({ title: "Looked up", commitToken: COMMIT_TOKEN });
     // The Configure draft is written with the Project, beside the source, never as part of it.
     expect(queueLinkIngest.mock.calls[0]?.[1]).not.toHaveProperty("draft");
-    expect((queueLinkIngest.mock.calls[0] as unknown[])[2]).toEqual({ draft: { ...configureDraft, contentPack: expect.objectContaining({ clipCountTarget: 10 }) } });
+    expect((queueLinkIngest.mock.calls[0] as unknown[])[2]).toEqual({ draft: { ...configureDraft, contentPack: expect.objectContaining({ maxClips: 10 }) } });
     const noDraft = post("/api/ingest/link", { url: link.url, commitToken: COMMIT_TOKEN });
     expect((await routes.request(noDraft.path, noDraft.init)).status).toBe(400);
 
@@ -323,7 +322,7 @@ describe("Upload Sessions", () => {
     title: "Interview",
     source: { fileName: "a.mp4", sizeBytes: 1024, contentType: "video/mp4", browserFingerprint: "sha256:fp" },
     brandTemplateId: null,
-    generationContext: { contentPack: { ...contentPack, clipGenerationMode: "best", minDurationSec: 15, preferredMinDurationSec: 30, preferredMaxDurationSec: 60, maxDurationSec: 90, platformTargets: ["tiktok"], captionPreset: "brand_default", autoHook: true, specificMoments: "", processingStartSec: null, processingEndSec: null, clipLengthPreset: "auto", defaultAspectRatio: "9:16" }, languageCode: "en" },
+    generationContext: { contentPack: { ...contentPack, clipGenerationMode: "best", platformTargets: ["tiktok"], captionPreset: "brand_default", autoHook: true, specificMoments: "", processingStartSec: null, processingEndSec: null, clipLengthRanges: ["auto"], defaultAspectRatio: "9:16" }, languageCode: "en" },
   };
 
   test("open passes the validated intent with the admitted actor and maps reconciliation to 202 with Retry-After", async () => {

@@ -23,8 +23,8 @@ describe("content pack form parsing", () => {
   });
 
   test("advanced controls round-trip from the form's fields", () => {
-    const contentPack = readContentPackFromForm(form({ clipCountTarget: "22", platformTargets: ["tiktok"], toneConstraints: "energetic, punchy" }));
-    expect(contentPack.clipCountTarget).toBe(22);
+    const contentPack = readContentPackFromForm(form({ maxClips: "22", platformTargets: ["tiktok"], toneConstraints: "energetic, punchy" }));
+    expect(contentPack.maxClips).toBe(22);
     expect(contentPack.platformTargets).toEqual(["tiktok"]);
     expect(contentPack.toneConstraints).toEqual(["energetic", "punchy"]);
   });

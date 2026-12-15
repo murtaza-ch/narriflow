@@ -104,6 +104,8 @@ export interface CommitStepResult {
   /** The brand the accepted Project froze; on a replayed Commit, the first Commit's. */
   brandProfileId: string | null;
   brandTemplateId: string | null;
+  /** The video's length, when the preview read it. */
+  sourceDurationSec: number | null;
 }
 
 interface CommitStepProps {
@@ -276,6 +278,7 @@ export function CommitStep({
       draft: accepted.draft,
       brandProfileId: accepted.project.brandProfileId,
       brandTemplateId: accepted.project.brandTemplateId,
+      sourceDurationSec: durationSec,
     });
   }
 

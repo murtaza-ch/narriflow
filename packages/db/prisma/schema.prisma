@@ -561,12 +561,10 @@ model ContentPack {
   projectId               String       @db.Uuid
   outputTypes             OutputType[]
   clipGenerationMode      String       @default("best")
-  clipCountTarget         Int
-  clipDurationSecTarget   Int
-  minDurationSec          Int          @default(15)
-  preferredMinDurationSec Int          @default(30)
-  preferredMaxDurationSec Int          @default(60)
-  maxDurationSec          Int          @default(90)
+  /// The most clips to deliver, 1 to 100; null is Auto.
+  maxClips                Int?
+  /// clipLengthRangesSchema: ["auto"], or explicit ranges in ascending order.
+  clipLengthRanges        String[]     @default(["auto"])
   platformTargets         String[]     @default(["tiktok", "youtube_shorts", "instagram_reels"])
   toneConstraints         Json
   captionPreset           String
@@ -588,7 +586,6 @@ model ContentPack {
   // At most one draft per project (partial unique index in the migration —
   // Prisma cannot express it here).
   draft                   Boolean      @default(false)
-  clipLengthPreset        String       @default("auto")
   defaultAspectRatio      String       @default("9:16")
   /// Set only by the Autopilot import, from the rule that imported the Project.
   /// A generation's finishing copies it, and Standing Grants cover finishing by it.

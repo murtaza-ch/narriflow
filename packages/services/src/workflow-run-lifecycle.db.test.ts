@@ -1721,8 +1721,7 @@ dbDescribe("WorkflowRunLifecycle PostgreSQL invariants", () => {
     });
     const packData = {
       outputTypes: ["short_clip" as const],
-      clipCountTarget: 3,
-      clipDurationSecTarget: 45,
+      maxClips: 3,
       toneConstraints: [],
       captionPreset: "brand_default",
       platformPlaybookVersion: "test",
@@ -1771,12 +1770,7 @@ dbDescribe("WorkflowRunLifecycle PostgreSQL invariants", () => {
       contentPack: {
         outputTypes: ["short_clip"],
         clipGenerationMode: "best",
-        clipCountTarget: 3,
-        clipDurationSecTarget: 45,
-        minDurationSec: 15,
-        preferredMinDurationSec: 30,
-        preferredMaxDurationSec: 60,
-        maxDurationSec: 90,
+        maxClips: 3,
         platformTargets: ["tiktok"],
         toneConstraints: [],
         captionPreset: "brand_default",
@@ -1786,7 +1780,7 @@ dbDescribe("WorkflowRunLifecycle PostgreSQL invariants", () => {
         specificMoments: "",
         processingStartSec: null,
         processingEndSec: null,
-        clipLengthPreset: "auto",
+        clipLengthRanges: ["auto"],
         defaultAspectRatio: "9:16",
       },
     });
@@ -1803,7 +1797,7 @@ dbDescribe("WorkflowRunLifecycle PostgreSQL invariants", () => {
         where: { workflowRunId: admitted.id },
       }),
     ]);
-    expect(run.contentPack?.clipCountTarget).toBe(3);
+    expect(run.contentPack?.maxClips).toBe(3);
     expect(transcript.status).toBe("queued");
     expect(transcript.provider).toBe("elevenlabs");
     expect(events).toHaveLength(1);
@@ -1910,7 +1904,7 @@ dbDescribe("WorkflowRunLifecycle PostgreSQL invariants", () => {
       audio: { music: [{ assetId: trackId, title: "Theme", durationSec: 60 }, { assetId: randomUUID(), title: "Second", durationSec: 30 }], sfx: [] },
     } } });
     await prisma.project.update({ where: { id: project.id }, data: { sourceDurationSeconds: 120, ingestStatus: "ready" } });
-    const pack = await prisma.contentPack.create({ data: { projectId: project.id, ...buildGenerationContentPack({ clipCountTarget: 3, clipLengthPreset: "30_to_60s" }) } });
+    const pack = await prisma.contentPack.create({ data: { projectId: project.id, ...buildGenerationContentPack({ maxClips: 3, clipLengthRanges: ["30_to_59s"] }) } });
     await prisma.workflowRun.update({ where: { id: run.id }, data: { contentPackId: pack.id } });
     await prisma.transcript.create({ data: { projectId: project.id, status: "completed", sourceRevision: 1, workflowAttemptId: randomUUID(), languageCode: "en", speakerCount: 1,
       text: "A frozen transcript with three independent stories.", utterancesJson: Array.from({ length: 120 }, (_, index) => ({ index, speaker: 0, speakerLabel: "Speaker 1", startSec: index, endSec: index + 1,

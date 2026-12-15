@@ -38,7 +38,7 @@ function recipe(id: string, overrides: Partial<RecipeSnapshot> = {}): RecipeSnap
     revision: 1,
     brandProfileId: BRAND_B,
     languageCode: "en",
-    contentPack: buildGenerationContentPack({ clipCountTarget: 6, defaultAspectRatio: "1:1", removeSilences: true }),
+    contentPack: buildGenerationContentPack({ maxClips: 6, defaultAspectRatio: "1:1", removeSilences: true }),
     finishing: null,
     ruleCount: 0,
     createdAt: "2026-10-01T00:00:00.000Z",
@@ -169,7 +169,7 @@ describe("the applied snapshot", () => {
   test("Update sends a brand only when the person changed it, not one the plan held back", () => {
     const below = context({ brandProfilesAvailable: false });
     const opened = initialRecipeForm(below);
-    expect(recipeUpdate(edit(opened, { clipCountTarget: 9 }))?.patch).not.toHaveProperty("brandProfileId");
+    expect(recipeUpdate(edit(opened, { maxClips: 9 }))?.patch).not.toHaveProperty("brandProfileId");
     const rebranded = { ...opened, settings: { ...opened.settings, brandProfileId: BRAND_A } };
     expect(recipeUpdate(rebranded)?.patch).toMatchObject({ brandProfileId: BRAND_A });
   });
@@ -180,7 +180,7 @@ describe("the applied snapshot", () => {
 
   test("Reset puts back the snapshot that was applied, not the list's newer one", () => {
     const opened = initialRecipeForm(context());
-    const reset = resetToApplied(edit(opened, { clipCountTarget: 9 }), context({ recipes: [NEWER, CAPTIONS] }));
+    const reset = resetToApplied(edit(opened, { maxClips: 9 }), context({ recipes: [NEWER, CAPTIONS] }));
     expect(reset.settings).toEqual(opened.settings);
     expect(reset.applied?.source).toEqual({ kind: "recipe", recipe: SQUARE });
   });
@@ -188,13 +188,13 @@ describe("the applied snapshot", () => {
   test("Apply latest takes the newer revision", () => {
     const latest = applyRecipeChoice(initialRecipeForm(context()), { kind: "recipe", id: SQUARE.id }, context({ recipes: [NEWER, CAPTIONS] }));
     expect(latest.settings.clip.captionPreset).toBe("karaoke");
-    expect(recipeUpdate(edit(latest, { clipCountTarget: 9 }))?.patch.expectedRevision).toBe(2);
+    expect(recipeUpdate(edit(latest, { maxClips: 9 }))?.patch.expectedRevision).toBe(2);
   });
 
   test("a saved Recipe becomes the snapshot, so Modified clears", () => {
-    const edited = edit(initialRecipeForm(context()), { clipCountTarget: 9 });
+    const edited = edit(initialRecipeForm(context()), { maxClips: 9 });
     expect(recipeDrift(edited, context()).kind).toBe("modified");
-    const updated = { ...SQUARE, revision: 2, contentPack: { ...SQUARE.contentPack, clipCountTarget: 9 } };
+    const updated = { ...SQUARE, revision: 2, contentPack: { ...SQUARE.contentPack, maxClips: 9 } };
     const adopted = adoptRecipe(edited, updated);
     expect(recipeDrift(adopted, context()).kind).toBe("applied");
     expect(recipeUpdate(adopted)?.patch.expectedRevision).toBe(2);
@@ -205,7 +205,7 @@ describe("the applied snapshot", () => {
   });
 
   test("an import submits the applied Recipe's own pack until a field is edited", () => {
-    const tuned = { ...SQUARE, contentPack: { ...SQUARE.contentPack, toneConstraints: [], clipDurationSecTarget: 25, preferredMaxDurationSec: 30, maxDurationSec: 32 } };
+    const tuned = { ...SQUARE, contentPack: { ...SQUARE.contentPack, toneConstraints: [], clipLengthRanges: ["under_30s" as const] } };
     const opened = initialRecipeForm(context({ recipes: [tuned] }));
     expect(importGenerationContext(opened, NO_RANGE)).toEqual({ contentPack: tuned.contentPack, languageCode: "en" });
     expect(importGenerationContext(edit(opened, { addEmojis: true }), NO_RANGE).contentPack).toEqual({ ...tuned.contentPack, addEmojis: true });
@@ -230,7 +230,7 @@ describe("what an import sends", () => {
 describe("Save as new recipe", () => {
   const ACCOUNT = "00000000-0000-4000-8000-0000000000d1";
   const QUEUE = recipe("00000000-0000-4000-8000-0000000000e6", {
-    contentPack: { ...SQUARE.contentPack, preferredMaxDurationSec: 60, maxDurationSec: 75 },
+    contentPack: { ...SQUARE.contentPack, toneConstraints: ["warm, but direct"] },
     finishing: finishingSettingsSchema.parse({ topClips: 3, delivery: "propose_to_queue", queueAccountIds: [ACCOUNT] }),
   });
   const opened = () => initialRecipeForm(context({ recipes: [QUEUE], defaultRecipeId: QUEUE.id }));
@@ -272,7 +272,7 @@ describe("a resumed link draft", () => {
     const resumed = resumedRecipeForm({ languageCode: "en", contentPack: draftPack }, { applied: opened.applied, brandProfileId: BRAND_B });
     expect(resumed.settings).toEqual(recipeFormSettings({ languageCode: "en", brandProfileId: BRAND_B, contentPack: draftPack }));
     expect(recipeDrift(resumed, context()).kind).toBe("applied");
-    expect(recipeUpdate(edit(resumed, { clipCountTarget: 9 }))?.patch).toEqual({ contentPack: { ...SQUARE.contentPack, clipCountTarget: 9 }, expectedRevision: 1 });
+    expect(recipeUpdate(edit(resumed, { maxClips: 9 }))?.patch).toEqual({ contentPack: { ...SQUARE.contentPack, maxClips: 9 }, expectedRevision: 1 });
     expect(resumedRecipeForm({ languageCode: null, contentPack: draftPack }, { applied: null, brandProfileId: null }).applied).toBeNull();
   });
 });
@@ -292,7 +292,7 @@ describe("the Then row", () => {
     const plan = importFinishing(state, withFinishing());
     expect(plan).toMatchObject({ kind: "runs", skipped: false, reviewRoundsOnlyInAutopilot: false });
     expect(submittedFinishing(plan)).toEqual(FINISHES.finishing);
-    const edited = { ...state, settings: { ...state.settings, clip: { ...state.settings.clip, clipCountTarget: 4 } } };
+    const edited = { ...state, settings: { ...state.settings, clip: { ...state.settings.clip, maxClips: 4 } } };
     expect(submittedFinishing(importFinishing(edited, withFinishing()))).toEqual(FINISHES.finishing);
   });
 
@@ -340,7 +340,7 @@ describe("the Then row", () => {
     const edited = { ...FINISHES, revision: 2, finishing: finishingSettingsSchema.parse({ topClips: 9, delivery: "ready_to_review" }) };
     const refreshed = withFinishing({ recipes: [edited, REVIEW_ROUND, SQUARE] });
     expect(submittedFinishing(importFinishing(state, refreshed))).toEqual(FINISHES.finishing);
-    expect(importGenerationContext(state, { processingStartSec: null, processingEndSec: null }).contentPack).toMatchObject({ clipCountTarget: FINISHES.contentPack.clipCountTarget });
+    expect(importGenerationContext(state, { processingStartSec: null, processingEndSec: null }).contentPack).toMatchObject({ maxClips: FINISHES.contentPack.maxClips });
   });
 
   test("a link import's draft keeps the switch on or off with the settings and where they came from", () => {
@@ -363,14 +363,14 @@ describe("the Then row", () => {
 
   test("Configure's Apply latest replaces the Finishing with the newer revision's, along with the clip settings", () => {
     // Configure opened from revision 1, which proposes posts; the person changed a clip setting.
-    const opened = edit(initialRecipeForm(withFinishing()), { clipCountTarget: 4 });
+    const opened = edit(initialRecipeForm(withFinishing()), { maxClips: 4 });
     const configureFinishing = formDraftFinishing(opened);
     expect(configureFinishing?.settings.delivery).toBe("propose_to_queue");
     // Someone saves revision 2, which stops ready to review; Update recipe conflicts and the person applies the latest.
-    const latest = { ...FINISHES, revision: 2, contentPack: buildGenerationContentPack({ clipCountTarget: 9 }), finishing: finishingSettingsSchema.parse({ topClips: 5, delivery: "ready_to_review" }) };
+    const latest = { ...FINISHES, revision: 2, contentPack: buildGenerationContentPack({ maxClips: 9 }), finishing: finishingSettingsSchema.parse({ topClips: 5, delivery: "ready_to_review" }) };
     const refreshed = withFinishing({ recipes: [latest, REVIEW_ROUND, SQUARE] });
     const applied = applyRecipeChoice(opened, appliedChoice(opened), refreshed);
-    expect(importGenerationContext(applied, NO_RANGE).contentPack.clipCountTarget).toBe(9);
+    expect(importGenerationContext(applied, NO_RANGE).contentPack.maxClips).toBe(9);
     // What Configure shows in the Then row and finalizes: revision 2's, nothing of revision 1's.
     expect(reappliedFinishing(applied, "clip")).toEqual({
       state: "on",

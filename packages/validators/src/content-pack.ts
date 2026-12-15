@@ -14,13 +14,28 @@ export const clipPlatformTargetSchema = z.enum([
 
 export const generationModeSchema = z.enum(["clip", "caption_only"]);
 
-export const clipLengthPresetSchema = z.enum([
-  "auto",
-  "under_30s",
-  "30_to_60s",
-  "60_to_120s",
-  "120_to_180s",
-]);
+/** The clip lengths a person can choose, shortest first. This order is the canonical one. */
+export const EXPLICIT_CLIP_LENGTH_RANGES = ["under_30s", "30_to_59s", "60_to_89s", "90s_to_3m"] as const;
+export type ExplicitClipLengthRange = (typeof EXPLICIT_CLIP_LENGTH_RANGES)[number];
+
+export const clipLengthRangeSchema = z.enum(["auto", ...EXPLICIT_CLIP_LENGTH_RANGES]);
+export type ClipLengthRange = z.infer<typeof clipLengthRangeSchema>;
+
+const rangeOrder = (range: ClipLengthRange) => clipLengthRangeSchema.options.indexOf(range);
+
+/** Chosen clip lengths: `auto` alone, or explicit ranges, kept in canonical order so two ways of
+ * writing one choice are stored and fingerprinted the same. */
+export const clipLengthRangesSchema = z
+  .array(clipLengthRangeSchema)
+  .min(1)
+  .max(EXPLICIT_CLIP_LENGTH_RANGES.length)
+  .refine((ranges) => new Set(ranges).size === ranges.length, "Choose each clip length once")
+  .refine((ranges) => ranges.length === 1 || !ranges.includes("auto"), "auto can't be combined with other clip lengths")
+  .overwrite((ranges) => [...ranges].sort((left, right) => rangeOrder(left) - rangeOrder(right)));
+
+/** The most clips a generation delivers. Null is Auto: every good clip found. */
+export const MAX_CLIPS_LIMIT = 100;
+export const maxClipsSchema = z.number().int().min(1).max(MAX_CLIPS_LIMIT).nullable();
 
 /**
  * Default render aspect ratio chosen at import time. Values mirror
@@ -32,25 +47,12 @@ export const defaultAspectRatioSchema = z.enum(["9:16", "1:1", "16:9", "4:5"]);
 /** Single source of truth for the playbook version stamped on new packs. */
 export const PLATFORM_PLAYBOOK_VERSION = "platform-playbook-v1";
 
-/** The Auto clip length: the one default duration policy, for the preset and
- * for a Content Pack that names no duration fields. */
-const AUTO_CLIP_LENGTH = {
-  clipDurationSecTarget: 45,
-  minDurationSec: 25,
-  preferredMinDurationSec: 30,
-  preferredMaxDurationSec: 180,
-  maxDurationSec: 180,
-};
-
-const contentPackFieldsSchema = z.object({
+export const contentPackSchema = z.object({
   outputTypes: z.array(outputTypeSchema).min(1),
   clipGenerationMode: clipGenerationModeSchema.default("best"),
-  clipCountTarget: z.number().int().min(3).max(30),
-  clipDurationSecTarget: z.number().int().min(15).max(180),
-  minDurationSec: z.number().int().min(5).max(120).default(AUTO_CLIP_LENGTH.minDurationSec),
-  preferredMinDurationSec: z.number().int().min(5).max(120).default(AUTO_CLIP_LENGTH.preferredMinDurationSec),
-  preferredMaxDurationSec: z.number().int().min(5).max(180).default(AUTO_CLIP_LENGTH.preferredMaxDurationSec),
-  maxDurationSec: z.number().int().min(10).max(180).default(AUTO_CLIP_LENGTH.maxDurationSec),
+  /** Null is Auto. */
+  maxClips: maxClipsSchema.default(null),
+  clipLengthRanges: clipLengthRangesSchema.default(["auto"]),
   platformTargets: z
     .array(clipPlatformTargetSchema)
     .min(1)
@@ -67,50 +69,15 @@ const contentPackFieldsSchema = z.object({
   specificMoments: z.string().max(500).default(""),
   processingStartSec: z.number().int().min(0).nullable().default(null),
   processingEndSec: z.number().int().min(0).nullable().default(null),
-  clipLengthPreset: clipLengthPresetSchema.default("auto"),
   defaultAspectRatio: defaultAspectRatioSchema.default("9:16"),
   /** Set for a captioned video; stored null reads as absent. */
   captionedVideo: z.preprocess((value) => value ?? undefined, captionedVideoSettingsSchema.optional()),
-});
-
-function refineContentPack(data: Omit<z.infer<typeof contentPackFieldsSchema>, "clipCountTarget">, ctx: z.RefinementCtx) {
+}).superRefine((data, ctx) => {
   if (data.captionedVideo && data.mode !== "caption_only") {
     ctx.addIssue({
       code: "custom",
       path: ["captionedVideo"],
       message: "captionedVideo requires mode caption_only",
-    });
-  }
-
-  if (data.minDurationSec > data.preferredMinDurationSec) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["minDurationSec"],
-      message: "minDurationSec must be less than or equal to preferredMinDurationSec",
-    });
-  }
-
-  if (data.preferredMinDurationSec > data.preferredMaxDurationSec) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["preferredMinDurationSec"],
-      message: "preferredMinDurationSec must be less than or equal to preferredMaxDurationSec",
-    });
-  }
-
-  if (data.preferredMaxDurationSec > data.maxDurationSec) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["preferredMaxDurationSec"],
-      message: "preferredMaxDurationSec must be less than or equal to maxDurationSec",
-    });
-  }
-
-  if (data.clipDurationSecTarget < data.minDurationSec || data.clipDurationSecTarget > data.maxDurationSec) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["clipDurationSecTarget"],
-      message: "clipDurationSecTarget must be inside the hard duration range",
     });
   }
 
@@ -125,22 +92,9 @@ function refineContentPack(data: Omit<z.infer<typeof contentPackFieldsSchema>, "
       message: "processingEndSec must be greater than processingStartSec",
     });
   }
-}
-
-export const contentPackSchema = contentPackFieldsSchema.superRefine(refineContentPack);
+});
 
 export type ContentPack = z.infer<typeof contentPackSchema>;
-
-/** The Content Pack as clip selection freezes it into its input. Selection never reads a clip count,
- * so the frozen input neither requires nor hashes one. */
-export const selectionContentPackSchema = contentPackFieldsSchema.omit({ clipCountTarget: true }).superRefine(refineContentPack);
-
-export type SelectionContentPack = z.infer<typeof selectionContentPackSchema>;
-
-/** Projects stored settings onto the fields selection freezes; anything else is dropped. */
-export function parseSelectionContentPack(row: unknown): SelectionContentPack {
-  return selectionContentPackSchema.parse(row);
-}
 
 /** Validates stored settings and projects exactly the canonical Content Pack
  * fields. Database identity, draft state, and timestamps stay with storage. */
@@ -151,45 +105,42 @@ export function parseStoredContentPack(row: unknown): ContentPack {
 export type ClipGenerationMode = z.infer<typeof clipGenerationModeSchema>;
 export type ClipPlatformTarget = z.infer<typeof clipPlatformTargetSchema>;
 export type GenerationMode = z.infer<typeof generationModeSchema>;
-export type ClipLengthPreset = z.infer<typeof clipLengthPresetSchema>;
 
-export const clipLengthPresetRanges: Record<
-  ClipLengthPreset,
-  {
-    clipDurationSecTarget: number;
-    minDurationSec: number;
-    preferredMinDurationSec: number;
-    preferredMaxDurationSec: number;
-    maxDurationSec: number;
-  }
-> = {
-  auto: AUTO_CLIP_LENGTH,
-  under_30s: {
-    clipDurationSecTarget: 25,
-    minDurationSec: 10,
-    preferredMinDurationSec: 15,
-    preferredMaxDurationSec: 30,
-    maxDurationSec: 35,
-  },
-  "30_to_60s": {
-    clipDurationSecTarget: 45,
-    minDurationSec: 25,
-    preferredMinDurationSec: 30,
-    preferredMaxDurationSec: 60,
-    maxDurationSec: 70,
-  },
-  "60_to_120s": {
-    clipDurationSecTarget: 90,
-    minDurationSec: 55,
-    preferredMinDurationSec: 60,
-    preferredMaxDurationSec: 120,
-    maxDurationSec: 130,
-  },
-  "120_to_180s": {
-    clipDurationSecTarget: 150,
-    minDurationSec: 115,
-    preferredMinDurationSec: 120,
-    preferredMaxDurationSec: 180,
-    maxDurationSec: 180,
-  },
+/** A clip duration interval in integer milliseconds. The end is exclusive unless `endInclusive`. */
+export interface ClipLengthInterval {
+  startMs: number;
+  endMs: number;
+  endInclusive: boolean;
+}
+
+/** Each explicit range's own interval, before adjacent choices merge. */
+export const CLIP_LENGTH_INTERVALS: Record<ExplicitClipLengthRange, ClipLengthInterval> = {
+  under_30s: { startMs: 10_000, endMs: 30_000, endInclusive: false },
+  "30_to_59s": { startMs: 30_000, endMs: 60_000, endInclusive: false },
+  "60_to_89s": { startMs: 60_000, endMs: 90_000, endInclusive: false },
+  "90s_to_3m": { startMs: 90_000, endMs: 180_000, endInclusive: true },
 };
+
+/** Auto's one duration policy, in seconds: 25-180 allowed at both ends, 30-180 preferred. */
+const AUTO_CLIP_LENGTH = { kind: "auto", targetSec: 45, minSec: 25, preferredMinSec: 30, preferredMaxSec: 180, maxSec: 180 } as const;
+
+export type ClipLengthPolicy =
+  | typeof AUTO_CLIP_LENGTH
+  /** The chosen ranges, ascending, with adjacent ones merged into one interval. */
+  | { kind: "explicit"; intervals: ClipLengthInterval[] };
+
+/** The durations a clip may have. The range list is the only stored length setting; this is derived from it. */
+export function clipLengthPolicy(ranges: readonly ClipLengthRange[]): ClipLengthPolicy {
+  const chosen = new Set(ranges);
+  if (chosen.has("auto")) return AUTO_CLIP_LENGTH;
+  const intervals: ClipLengthInterval[] = [];
+  for (const range of EXPLICIT_CLIP_LENGTH_RANGES) {
+    if (!chosen.has(range)) continue;
+    const next = CLIP_LENGTH_INTERVALS[range];
+    const previous = intervals.at(-1);
+    if (previous?.endMs === next.startMs) intervals[intervals.length - 1] = { ...next, startMs: previous.startMs };
+    else intervals.push({ ...next });
+  }
+  if (!intervals.length) throw new Error("A clip length policy needs at least one range");
+  return { kind: "explicit", intervals };
+}

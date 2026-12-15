@@ -12,7 +12,7 @@ function recipe(overrides: Partial<RecipeSnapshot> = {}): RecipeSnapshot {
     revision: 2,
     brandProfileId: BRAND_PROFILE_ID,
     languageCode: "en",
-    contentPack: buildGenerationContentPack({ clipCountTarget: 6, defaultAspectRatio: "1:1" }),
+    contentPack: buildGenerationContentPack({ maxClips: 6, defaultAspectRatio: "1:1" }),
     finishing: null,
     ruleCount: 0,
     createdAt: "2026-10-01T00:00:00.000Z",
@@ -27,7 +27,7 @@ describe("Recipe form", () => {
     const result = recipeFromDraft(draft);
     if ("error" in result) throw new Error(result.error);
     expect(result.input).toMatchObject({ name: "Weekly show", brandProfileId: BRAND_PROFILE_ID, languageCode: null, finishing: null });
-    expect(result.input.contentPack).toMatchObject({ clipCountTarget: 10, defaultAspectRatio: "9:16", clipLengthPreset: "auto", autoHook: true, removeSilences: false, removeFillerWords: false, addEmojis: false });
+    expect(result.input.contentPack).toMatchObject({ maxClips: null, defaultAspectRatio: "9:16", clipLengthRanges: ["auto"], autoHook: true, removeSilences: false, removeFillerWords: false, addEmojis: false });
   });
 
   test("an edit opens as the saved draft and round-trips to the same settings", () => {
@@ -64,15 +64,17 @@ describe("Recipe form", () => {
     expect(editorChanges(pro.input, saved, false, { finishingAvailable: true })).not.toHaveProperty("finishing");
   });
 
-  test("changing the clip length replaces the duration range; leaving it keeps a hand-tuned one", () => {
-    const tuned = recipe({ contentPack: { ...buildGenerationContentPack(), maxDurationSec: 80, preferredMaxDurationSec: 70 } });
-    const kept = recipeFromDraft(draftFromRecipe(tuned), tuned.contentPack);
+  test("the clip limit and clip lengths round-trip through the draft", () => {
+    const saved = recipe({ contentPack: buildGenerationContentPack({ maxClips: 25, clipLengthRanges: ["under_30s", "60_to_89s"] }) });
+    const opened = draftFromRecipe(saved);
+    expect(opened).toMatchObject({ maxClips: 25, clipLengthRanges: ["under_30s", "60_to_89s"] });
+    const kept = recipeFromDraft(opened, saved.contentPack);
     if ("error" in kept) throw new Error(kept.error);
-    expect(kept.input.contentPack).toMatchObject({ maxDurationSec: 80, preferredMaxDurationSec: 70 });
+    expect(kept.input.contentPack).toEqual(saved.contentPack);
 
-    const changed = recipeFromDraft({ ...draftFromRecipe(tuned), clipLengthPreset: "under_30s" }, tuned.contentPack);
-    if ("error" in changed) throw new Error(changed.error);
-    expect(changed.input.contentPack).toMatchObject({ clipLengthPreset: "under_30s", maxDurationSec: 35, preferredMaxDurationSec: 30 });
+    const auto = recipeFromDraft({ ...opened, maxClips: null, clipLengthRanges: ["auto"] }, saved.contentPack);
+    if ("error" in auto) throw new Error(auto.error);
+    expect(auto.input.contentPack).toMatchObject({ maxClips: null, clipLengthRanges: ["auto"] });
   });
 
   test("silence and filler-word removal round-trip through the draft", () => {
@@ -100,7 +102,6 @@ describe("Recipe form", () => {
   test("says what to fix instead of sending a bad Recipe", () => {
     const draft = emptyRecipeDraft(null);
     expect(recipeFromDraft({ ...draft, name: " " })).toEqual({ error: "Recipe name is required." });
-    expect(recipeFromDraft({ ...draft, name: "Show", clipCountTarget: "2" })).toEqual({ error: "Clips per video must be between 3 and 30." });
     expect(recipeFromDraft({ ...draft, name: "Show", finishing: { ...draft.finishing, enabled: true, topClips: "0" } })).toEqual({ error: "Finish between 1 and 10 clips per video." });
   });
 
@@ -151,9 +152,9 @@ describe("Recipe form", () => {
         outputTypes: ["short_clip", "quote_cards"],
       },
     });
-    const result = recipeFromDraft({ ...draftFromRecipe(saved), clipCountTarget: "12" }, saved.contentPack);
+    const result = recipeFromDraft({ ...draftFromRecipe(saved), maxClips: 12 }, saved.contentPack);
     if ("error" in result) throw new Error(result.error);
-    expect(result.input.contentPack).toMatchObject({ processingStartSec: 30, processingEndSec: 600, outputTypes: saved.contentPack.outputTypes, clipCountTarget: 12 });
+    expect(result.input.contentPack).toMatchObject({ processingStartSec: 30, processingEndSec: 600, outputTypes: saved.contentPack.outputTypes, maxClips: 12 });
     // Text the form would rewrite stays exactly as saved while untouched.
     expect(result.input.contentPack.toneConstraints).toEqual(["warm, but direct"]);
     expect(result.input.contentPack.specificMoments).toBe("pricing ");

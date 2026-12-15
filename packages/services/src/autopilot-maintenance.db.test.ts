@@ -19,7 +19,7 @@ suite("Bounded Autopilot and Zoom recovery pages",()=>{
     const floor=await clock(),epoch=(await db.executionEpoch.findUniqueOrThrow({where:{id:1}})).epoch;
     const user=await db.user.create({data:{clerkId:`autopilot-pages:${crypto.randomUUID()}`}});
     const workspace=await db.workspace.create({data:{name:"Autopilot pages",ownerUserId:user.id,pricingTier:"business",members:{create:{userId:user.id,role:"owner"}}}});
-    const recipe=await db.recipe.create({data:{workspaceId:workspace.id,createdByUserId:user.id,name:"Frozen source",contentPack:contentPackSchema.parse({outputTypes:["short_clip"],clipCountTarget:3,clipDurationSecTarget:45,platformPlaybookVersion:"test"})}});
+    const recipe=await db.recipe.create({data:{workspaceId:workspace.id,createdByUserId:user.id,name:"Frozen source",contentPack:contentPackSchema.parse({outputTypes:["short_clip"],maxClips:3,platformPlaybookVersion:"test"})}});
     const rss=await db.autopilotRule.create({data:{deploymentEpoch:epoch,workspaceId:workspace.id,createdByUserId:user.id,name:"Future RSS",rssUrl:"https://feeds.example.test/future",recipeId:recipe.id,nextRunAt:new Date(Date.now()+3600_000)}});
     const createdAt=await clock();
     const zoom=await db.zoomWebhookJob.create({data:{deploymentEpoch:epoch,eventKey:crypto.randomUUID(),payload:{event:"recording.completed",eventTs:createdAt.getTime(),accountId:"unmatched",hostId:"synthetic-host",meetingUuid:"synthetic",recordingId:"synthetic",topic:"Synthetic",durationSeconds:60},createdAt,availableAt:new Date(createdAt.getTime()+3600_000),operationDeadlineAt:new Date(createdAt.getTime()+30*86400_000)}});

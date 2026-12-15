@@ -9,9 +9,9 @@ export async function createSyntheticSelectionCapsule(): Promise<ClipSelectionIn
     const words = Array.from({ length: 30 }, (_, word) => ({ word: `story_${word}${word === 29 ? "." : ""}`, startSec: index * 11.25 + word * 0.375, endSec: index * 11.25 + word * 0.375 + 0.32, confidence: 0.99 }));
     return { index, speaker: index % 2, speakerLabel: `Speaker ${index % 2 + 1}`, startSec: index * 11.25, endSec: (index + 1) * 11.25, text: words.map(word => word.word).join(" "), confidence: 0.99, words };
   });
-  return { version: 2, parent, transcript: { id: crypto.randomUUID(), generation: 1, attemptId: crypto.randomUUID(), contentHash: "b".repeat(64), sourceRevision: 1,
+  return { version: 3, parent, transcript: { id: crypto.randomUUID(), generation: 1, attemptId: crypto.randomUUID(), contentHash: "b".repeat(64), sourceRevision: 1,
     sourceAudioId: crypto.randomUUID(), sourceAudioBindingHash: "c".repeat(64) }, planning: { projectTitle: "Synthetic three-hour source", contentPack: contentPackSchema.parse({
-      outputTypes: ["short_clip"], clipCountTarget: 30, clipDurationSecTarget: 45, platformPlaybookVersion: "platform-playbook-v1" }), sourceDurationSec: 10800, sourceProbeDurationSec: 10800,
+      outputTypes: ["short_clip"], platformPlaybookVersion: "platform-playbook-v1" }), sourceDurationSec: 10800, sourceProbeDurationSec: 10800,
       utterances, fullText: utterances.map(utterance => utterance.text).join(" "), speakerCount: 2, sourceLanguageCode: "en", audienceDataLine: "Frozen synthetic audience guidance" },
     editor: { captionPreset: DEFAULT_CAPTION_PRESET, studioEdits: studioEditsSchema.parse({}), sourceDurationSec: 10800, wholeSource: false,
       cleanup: { removeSilences: false, removeFillerWords: false, quietRanges: null, languageCode: "en", aiFillers: null }, emojiPicks: null, title: null, defaultScenes: { intro: null, outro: null } },

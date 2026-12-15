@@ -26,12 +26,7 @@ const ACTOR = {
 const CONTENT_PACK = {
   outputTypes: ["short_clip"],
   clipGenerationMode: "best",
-  clipCountTarget: 10,
-  clipDurationSecTarget: 45,
-  minDurationSec: 15,
-  preferredMinDurationSec: 30,
-  preferredMaxDurationSec: 60,
-  maxDurationSec: 90,
+  maxClips: 10,
   platformTargets: ["tiktok", "youtube_shorts", "instagram_reels"],
   toneConstraints: ["concise", "conversational"],
   captionPreset: "brand_default",
@@ -41,7 +36,7 @@ const CONTENT_PACK = {
   specificMoments: "",
   processingStartSec: null,
   processingEndSec: null,
-  clipLengthPreset: "auto",
+  clipLengthRanges: ["auto"],
   defaultAspectRatio: "9:16",
 } as const;
 

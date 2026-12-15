@@ -1,0 +1,1593 @@
+{
+ "planning": {
+  "projectTitle": "The first invoice",
+  "sourceDurationSec": 720,
+  "sourceProbeDurationSec": 720,
+  "utterances": [
+   {
+    "index": 0,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 0.25,
+    "endSec": 7.5,
+    "text": "So why does nobody talk about the first year?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "So why does nobody talk about the first year?",
+      "startSec": 0.25,
+      "endSec": 7.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 1,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 8.25,
+    "endSec": 15.5,
+    "text": "We had eleven customers and no revenue.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We had eleven customers and no revenue.",
+      "startSec": 8.25,
+      "endSec": 15.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 2,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 16.25,
+    "endSec": 23.5,
+    "text": "Then one of them asked us for an invoice.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "Then one of them asked us for an invoice.",
+      "startSec": 16.25,
+      "endSec": 23.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 3,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 24.25,
+    "endSec": 31.5,
+    "text": "¿Y qué hicieron ustedes entonces?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "¿Y qué hicieron ustedes entonces?",
+      "startSec": 24.25,
+      "endSec": 31.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 4,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 32.25,
+    "endSec": 39.5,
+    "text": "We made one up that night, and they paid it.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We made one up that night, and they paid it.",
+      "startSec": 32.25,
+      "endSec": 39.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 5,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 40.25,
+    "endSec": 47.5,
+    "text": "That invoice became the product.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "That invoice became the product.",
+      "startSec": 40.25,
+      "endSec": 47.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 6,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 48.25,
+    "endSec": 55.5,
+    "text": "So why does nobody talk about the first year?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "So why does nobody talk about the first year?",
+      "startSec": 48.25,
+      "endSec": 55.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 7,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 56.25,
+    "endSec": 63.5,
+    "text": "We had eleven customers and no revenue.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We had eleven customers and no revenue.",
+      "startSec": 56.25,
+      "endSec": 63.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 8,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 64.25,
+    "endSec": 71.5,
+    "text": "Then one of them asked us for an invoice.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "Then one of them asked us for an invoice.",
+      "startSec": 64.25,
+      "endSec": 71.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 9,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 72.25,
+    "endSec": 79.5,
+    "text": "¿Y qué hicieron ustedes entonces?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "¿Y qué hicieron ustedes entonces?",
+      "startSec": 72.25,
+      "endSec": 79.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 10,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 80.25,
+    "endSec": 87.5,
+    "text": "We made one up that night, and they paid it.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We made one up that night, and they paid it.",
+      "startSec": 80.25,
+      "endSec": 87.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 11,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 88.25,
+    "endSec": 95.5,
+    "text": "That invoice became the product.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "That invoice became the product.",
+      "startSec": 88.25,
+      "endSec": 95.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 12,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 96.25,
+    "endSec": 103.5,
+    "text": "So why does nobody talk about the first year?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "So why does nobody talk about the first year?",
+      "startSec": 96.25,
+      "endSec": 103.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 13,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 104.25,
+    "endSec": 111.5,
+    "text": "We had eleven customers and no revenue.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We had eleven customers and no revenue.",
+      "startSec": 104.25,
+      "endSec": 111.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 14,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 112.25,
+    "endSec": 119.5,
+    "text": "Then one of them asked us for an invoice.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "Then one of them asked us for an invoice.",
+      "startSec": 112.25,
+      "endSec": 119.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 15,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 120.25,
+    "endSec": 127.5,
+    "text": "¿Y qué hicieron ustedes entonces?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "¿Y qué hicieron ustedes entonces?",
+      "startSec": 120.25,
+      "endSec": 127.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 16,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 128.25,
+    "endSec": 135.5,
+    "text": "We made one up that night, and they paid it.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We made one up that night, and they paid it.",
+      "startSec": 128.25,
+      "endSec": 135.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 17,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 136.25,
+    "endSec": 143.5,
+    "text": "That invoice became the product.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "That invoice became the product.",
+      "startSec": 136.25,
+      "endSec": 143.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 18,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 144.25,
+    "endSec": 151.5,
+    "text": "So why does nobody talk about the first year?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "So why does nobody talk about the first year?",
+      "startSec": 144.25,
+      "endSec": 151.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 19,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 152.25,
+    "endSec": 159.5,
+    "text": "We had eleven customers and no revenue.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We had eleven customers and no revenue.",
+      "startSec": 152.25,
+      "endSec": 159.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 20,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 160.25,
+    "endSec": 167.5,
+    "text": "Then one of them asked us for an invoice.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "Then one of them asked us for an invoice.",
+      "startSec": 160.25,
+      "endSec": 167.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 21,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 168.25,
+    "endSec": 175.5,
+    "text": "¿Y qué hicieron ustedes entonces?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "¿Y qué hicieron ustedes entonces?",
+      "startSec": 168.25,
+      "endSec": 175.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 22,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 176.25,
+    "endSec": 183.5,
+    "text": "We made one up that night, and they paid it.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We made one up that night, and they paid it.",
+      "startSec": 176.25,
+      "endSec": 183.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 23,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 184.25,
+    "endSec": 191.5,
+    "text": "That invoice became the product.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "That invoice became the product.",
+      "startSec": 184.25,
+      "endSec": 191.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 24,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 192.25,
+    "endSec": 199.5,
+    "text": "So why does nobody talk about the first year?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "So why does nobody talk about the first year?",
+      "startSec": 192.25,
+      "endSec": 199.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 25,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 200.25,
+    "endSec": 207.5,
+    "text": "We had eleven customers and no revenue.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We had eleven customers and no revenue.",
+      "startSec": 200.25,
+      "endSec": 207.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 26,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 208.25,
+    "endSec": 215.5,
+    "text": "Then one of them asked us for an invoice.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "Then one of them asked us for an invoice.",
+      "startSec": 208.25,
+      "endSec": 215.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 27,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 216.25,
+    "endSec": 223.5,
+    "text": "¿Y qué hicieron ustedes entonces?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "¿Y qué hicieron ustedes entonces?",
+      "startSec": 216.25,
+      "endSec": 223.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 28,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 224.25,
+    "endSec": 231.5,
+    "text": "We made one up that night, and they paid it.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We made one up that night, and they paid it.",
+      "startSec": 224.25,
+      "endSec": 231.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 29,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 232.25,
+    "endSec": 239.5,
+    "text": "That invoice became the product.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "That invoice became the product.",
+      "startSec": 232.25,
+      "endSec": 239.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 30,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 240.25,
+    "endSec": 247.5,
+    "text": "So why does nobody talk about the first year?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "So why does nobody talk about the first year?",
+      "startSec": 240.25,
+      "endSec": 247.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 31,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 248.25,
+    "endSec": 255.5,
+    "text": "We had eleven customers and no revenue.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We had eleven customers and no revenue.",
+      "startSec": 248.25,
+      "endSec": 255.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 32,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 256.25,
+    "endSec": 263.5,
+    "text": "Then one of them asked us for an invoice.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "Then one of them asked us for an invoice.",
+      "startSec": 256.25,
+      "endSec": 263.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 33,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 264.25,
+    "endSec": 271.5,
+    "text": "¿Y qué hicieron ustedes entonces?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "¿Y qué hicieron ustedes entonces?",
+      "startSec": 264.25,
+      "endSec": 271.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 34,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 272.25,
+    "endSec": 279.5,
+    "text": "We made one up that night, and they paid it.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We made one up that night, and they paid it.",
+      "startSec": 272.25,
+      "endSec": 279.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 35,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 280.25,
+    "endSec": 287.5,
+    "text": "That invoice became the product.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "That invoice became the product.",
+      "startSec": 280.25,
+      "endSec": 287.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 36,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 288.25,
+    "endSec": 295.5,
+    "text": "So why does nobody talk about the first year?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "So why does nobody talk about the first year?",
+      "startSec": 288.25,
+      "endSec": 295.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 37,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 296.25,
+    "endSec": 303.5,
+    "text": "We had eleven customers and no revenue.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We had eleven customers and no revenue.",
+      "startSec": 296.25,
+      "endSec": 303.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 38,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 304.25,
+    "endSec": 311.5,
+    "text": "Then one of them asked us for an invoice.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "Then one of them asked us for an invoice.",
+      "startSec": 304.25,
+      "endSec": 311.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 39,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 312.25,
+    "endSec": 319.5,
+    "text": "¿Y qué hicieron ustedes entonces?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "¿Y qué hicieron ustedes entonces?",
+      "startSec": 312.25,
+      "endSec": 319.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 40,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 320.25,
+    "endSec": 327.5,
+    "text": "We made one up that night, and they paid it.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We made one up that night, and they paid it.",
+      "startSec": 320.25,
+      "endSec": 327.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 41,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 328.25,
+    "endSec": 335.5,
+    "text": "That invoice became the product.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "That invoice became the product.",
+      "startSec": 328.25,
+      "endSec": 335.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 42,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 336.25,
+    "endSec": 343.5,
+    "text": "So why does nobody talk about the first year?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "So why does nobody talk about the first year?",
+      "startSec": 336.25,
+      "endSec": 343.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 43,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 344.25,
+    "endSec": 351.5,
+    "text": "We had eleven customers and no revenue.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We had eleven customers and no revenue.",
+      "startSec": 344.25,
+      "endSec": 351.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 44,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 352.25,
+    "endSec": 359.5,
+    "text": "Then one of them asked us for an invoice.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "Then one of them asked us for an invoice.",
+      "startSec": 352.25,
+      "endSec": 359.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 45,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 360.25,
+    "endSec": 367.5,
+    "text": "¿Y qué hicieron ustedes entonces?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "¿Y qué hicieron ustedes entonces?",
+      "startSec": 360.25,
+      "endSec": 367.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 46,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 368.25,
+    "endSec": 375.5,
+    "text": "We made one up that night, and they paid it.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We made one up that night, and they paid it.",
+      "startSec": 368.25,
+      "endSec": 375.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 47,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 376.25,
+    "endSec": 383.5,
+    "text": "That invoice became the product.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "That invoice became the product.",
+      "startSec": 376.25,
+      "endSec": 383.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 48,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 384.25,
+    "endSec": 391.5,
+    "text": "So why does nobody talk about the first year?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "So why does nobody talk about the first year?",
+      "startSec": 384.25,
+      "endSec": 391.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 49,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 392.25,
+    "endSec": 399.5,
+    "text": "We had eleven customers and no revenue.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We had eleven customers and no revenue.",
+      "startSec": 392.25,
+      "endSec": 399.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 50,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 400.25,
+    "endSec": 407.5,
+    "text": "Then one of them asked us for an invoice.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "Then one of them asked us for an invoice.",
+      "startSec": 400.25,
+      "endSec": 407.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 51,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 408.25,
+    "endSec": 415.5,
+    "text": "¿Y qué hicieron ustedes entonces?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "¿Y qué hicieron ustedes entonces?",
+      "startSec": 408.25,
+      "endSec": 415.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 52,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 416.25,
+    "endSec": 423.5,
+    "text": "We made one up that night, and they paid it.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We made one up that night, and they paid it.",
+      "startSec": 416.25,
+      "endSec": 423.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 53,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 424.25,
+    "endSec": 431.5,
+    "text": "That invoice became the product.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "That invoice became the product.",
+      "startSec": 424.25,
+      "endSec": 431.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 54,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 432.25,
+    "endSec": 439.5,
+    "text": "So why does nobody talk about the first year?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "So why does nobody talk about the first year?",
+      "startSec": 432.25,
+      "endSec": 439.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 55,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 440.25,
+    "endSec": 447.5,
+    "text": "We had eleven customers and no revenue.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We had eleven customers and no revenue.",
+      "startSec": 440.25,
+      "endSec": 447.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 56,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 448.25,
+    "endSec": 455.5,
+    "text": "Then one of them asked us for an invoice.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "Then one of them asked us for an invoice.",
+      "startSec": 448.25,
+      "endSec": 455.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 57,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 456.25,
+    "endSec": 463.5,
+    "text": "¿Y qué hicieron ustedes entonces?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "¿Y qué hicieron ustedes entonces?",
+      "startSec": 456.25,
+      "endSec": 463.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 58,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 464.25,
+    "endSec": 471.5,
+    "text": "We made one up that night, and they paid it.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We made one up that night, and they paid it.",
+      "startSec": 464.25,
+      "endSec": 471.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 59,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 472.25,
+    "endSec": 479.5,
+    "text": "That invoice became the product.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "That invoice became the product.",
+      "startSec": 472.25,
+      "endSec": 479.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 60,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 480.25,
+    "endSec": 487.5,
+    "text": "So why does nobody talk about the first year?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "So why does nobody talk about the first year?",
+      "startSec": 480.25,
+      "endSec": 487.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 61,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 488.25,
+    "endSec": 495.5,
+    "text": "We had eleven customers and no revenue.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We had eleven customers and no revenue.",
+      "startSec": 488.25,
+      "endSec": 495.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 62,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 496.25,
+    "endSec": 503.5,
+    "text": "Then one of them asked us for an invoice.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "Then one of them asked us for an invoice.",
+      "startSec": 496.25,
+      "endSec": 503.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 63,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 504.25,
+    "endSec": 511.5,
+    "text": "¿Y qué hicieron ustedes entonces?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "¿Y qué hicieron ustedes entonces?",
+      "startSec": 504.25,
+      "endSec": 511.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 64,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 512.25,
+    "endSec": 519.5,
+    "text": "We made one up that night, and they paid it.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We made one up that night, and they paid it.",
+      "startSec": 512.25,
+      "endSec": 519.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 65,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 520.25,
+    "endSec": 527.5,
+    "text": "That invoice became the product.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "That invoice became the product.",
+      "startSec": 520.25,
+      "endSec": 527.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 66,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 528.25,
+    "endSec": 535.5,
+    "text": "So why does nobody talk about the first year?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "So why does nobody talk about the first year?",
+      "startSec": 528.25,
+      "endSec": 535.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 67,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 536.25,
+    "endSec": 543.5,
+    "text": "We had eleven customers and no revenue.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We had eleven customers and no revenue.",
+      "startSec": 536.25,
+      "endSec": 543.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 68,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 544.25,
+    "endSec": 551.5,
+    "text": "Then one of them asked us for an invoice.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "Then one of them asked us for an invoice.",
+      "startSec": 544.25,
+      "endSec": 551.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 69,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 552.25,
+    "endSec": 559.5,
+    "text": "¿Y qué hicieron ustedes entonces?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "¿Y qué hicieron ustedes entonces?",
+      "startSec": 552.25,
+      "endSec": 559.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 70,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 560.25,
+    "endSec": 567.5,
+    "text": "We made one up that night, and they paid it.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We made one up that night, and they paid it.",
+      "startSec": 560.25,
+      "endSec": 567.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 71,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 568.25,
+    "endSec": 575.5,
+    "text": "That invoice became the product.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "That invoice became the product.",
+      "startSec": 568.25,
+      "endSec": 575.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 72,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 576.25,
+    "endSec": 583.5,
+    "text": "So why does nobody talk about the first year?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "So why does nobody talk about the first year?",
+      "startSec": 576.25,
+      "endSec": 583.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 73,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 584.25,
+    "endSec": 591.5,
+    "text": "We had eleven customers and no revenue.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We had eleven customers and no revenue.",
+      "startSec": 584.25,
+      "endSec": 591.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 74,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 592.25,
+    "endSec": 599.5,
+    "text": "Then one of them asked us for an invoice.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "Then one of them asked us for an invoice.",
+      "startSec": 592.25,
+      "endSec": 599.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 75,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 600.25,
+    "endSec": 607.5,
+    "text": "¿Y qué hicieron ustedes entonces?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "¿Y qué hicieron ustedes entonces?",
+      "startSec": 600.25,
+      "endSec": 607.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 76,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 608.25,
+    "endSec": 615.5,
+    "text": "We made one up that night, and they paid it.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We made one up that night, and they paid it.",
+      "startSec": 608.25,
+      "endSec": 615.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 77,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 616.25,
+    "endSec": 623.5,
+    "text": "That invoice became the product.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "That invoice became the product.",
+      "startSec": 616.25,
+      "endSec": 623.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 78,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 624.25,
+    "endSec": 631.5,
+    "text": "So why does nobody talk about the first year?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "So why does nobody talk about the first year?",
+      "startSec": 624.25,
+      "endSec": 631.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 79,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 632.25,
+    "endSec": 639.5,
+    "text": "We had eleven customers and no revenue.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We had eleven customers and no revenue.",
+      "startSec": 632.25,
+      "endSec": 639.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 80,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 640.25,
+    "endSec": 647.5,
+    "text": "Then one of them asked us for an invoice.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "Then one of them asked us for an invoice.",
+      "startSec": 640.25,
+      "endSec": 647.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 81,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 648.25,
+    "endSec": 655.5,
+    "text": "¿Y qué hicieron ustedes entonces?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "¿Y qué hicieron ustedes entonces?",
+      "startSec": 648.25,
+      "endSec": 655.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 82,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 656.25,
+    "endSec": 663.5,
+    "text": "We made one up that night, and they paid it.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We made one up that night, and they paid it.",
+      "startSec": 656.25,
+      "endSec": 663.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 83,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 664.25,
+    "endSec": 671.5,
+    "text": "That invoice became the product.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "That invoice became the product.",
+      "startSec": 664.25,
+      "endSec": 671.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 84,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 672.25,
+    "endSec": 679.5,
+    "text": "So why does nobody talk about the first year?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "So why does nobody talk about the first year?",
+      "startSec": 672.25,
+      "endSec": 679.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 85,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 680.25,
+    "endSec": 687.5,
+    "text": "We had eleven customers and no revenue.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We had eleven customers and no revenue.",
+      "startSec": 680.25,
+      "endSec": 687.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 86,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 688.25,
+    "endSec": 695.5,
+    "text": "Then one of them asked us for an invoice.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "Then one of them asked us for an invoice.",
+      "startSec": 688.25,
+      "endSec": 695.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 87,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 696.25,
+    "endSec": 703.5,
+    "text": "¿Y qué hicieron ustedes entonces?",
+    "confidence": null,
+    "words": [
+     {
+      "word": "¿Y qué hicieron ustedes entonces?",
+      "startSec": 696.25,
+      "endSec": 703.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 88,
+    "speaker": 0,
+    "speakerLabel": "Speaker 1",
+    "startSec": 704.25,
+    "endSec": 711.5,
+    "text": "We made one up that night, and they paid it.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "We made one up that night, and they paid it.",
+      "startSec": 704.25,
+      "endSec": 711.5,
+      "confidence": null
+     }
+    ]
+   },
+   {
+    "index": 89,
+    "speaker": 1,
+    "speakerLabel": "Speaker 2",
+    "startSec": 712.25,
+    "endSec": 719.5,
+    "text": "That invoice became the product.",
+    "confidence": null,
+    "words": [
+     {
+      "word": "That invoice became the product.",
+      "startSec": 712.25,
+      "endSec": 719.5,
+      "confidence": null
+     }
+    ]
+   }
+  ],
+  "fullText": "So why does nobody talk about the first year? We had eleven customers and no revenue. Then one of them asked us for an invoice. ¿Y qué hicieron ustedes entonces? We made one up that night, and they paid it. That invoice became the product. So why does nobody talk about the first year? We had eleven customers and no revenue. Then one of them asked us for an invoice. ¿Y qué hicieron ustedes entonces? We made one up that night, and they paid it. That invoice became the product. So why does nobody talk about the first year? We had eleven customers and no revenue. Then one of them asked us for an invoice. ¿Y qué hicieron ustedes entonces? We made one up that night, and they paid it. That invoice became the product. So why does nobody talk about the first year? We had eleven customers and no revenue. Then one of them asked us for an invoice. ¿Y qué hicieron ustedes entonces? We made one up that night, and they paid it. That invoice became the product. So why does nobody talk about the first year? We had eleven customers and no revenue. Then one of them asked us for an invoice. ¿Y qué hicieron ustedes entonces? We made one up that night, and they paid it. That invoice became the product. So why does nobody talk about the first year? We had eleven customers and no revenue. Then one of them asked us for an invoice. ¿Y qué hicieron ustedes entonces? We made one up that night, and they paid it. That invoice became the product. So why does nobody talk about the first year? We had eleven customers and no revenue. Then one of them asked us for an invoice. ¿Y qué hicieron ustedes entonces? We made one up that night, and they paid it. That invoice became the product. So why does nobody talk about the first year? We had eleven customers and no revenue. Then one of them asked us for an invoice. ¿Y qué hicieron ustedes entonces? We made one up that night, and they paid it. That invoice became the product. So why does nobody talk about the first year? We had eleven customers and no revenue. Then one of them asked us for an invoice. ¿Y qué hicieron ustedes entonces? We made one up that night, and they paid it. That invoice became the product. So why does nobody talk about the first year? We had eleven customers and no revenue. Then one of them asked us for an invoice. ¿Y qué hicieron ustedes entonces? We made one up that night, and they paid it. That invoice became the product. So why does nobody talk about the first year? We had eleven customers and no revenue. Then one of them asked us for an invoice. ¿Y qué hicieron ustedes entonces? We made one up that night, and they paid it. That invoice became the product. So why does nobody talk about the first year? We had eleven customers and no revenue. Then one of them asked us for an invoice. ¿Y qué hicieron ustedes entonces? We made one up that night, and they paid it. That invoice became the product. So why does nobody talk about the first year? We had eleven customers and no revenue. Then one of them asked us for an invoice. ¿Y qué hicieron ustedes entonces? We made one up that night, and they paid it. That invoice became the product. So why does nobody talk about the first year? We had eleven customers and no revenue. Then one of them asked us for an invoice. ¿Y qué hicieron ustedes entonces? We made one up that night, and they paid it. That invoice became the product. So why does nobody talk about the first year? We had eleven customers and no revenue. Then one of them asked us for an invoice. ¿Y qué hicieron ustedes entonces? We made one up that night, and they paid it. That invoice became the product.",
+  "speakerCount": 2,
+  "sourceLanguageCode": "en",
+  "audienceDataLine": null
+ },
+ "rawClips": [
+  {
+   "windowIndex": 0,
+   "clip": {
+    "startSec": 320.25,
+    "endSec": 367.5,
+    "title": "The night invoice",
+    "hookText": "Hook",
+    "payoffText": "Payoff",
+    "reasoning": "The night invoice lands on the invoice.",
+    "category": "story",
+    "platformFit": [
+     "tiktok"
+    ],
+    "hookStrength": 81,
+    "emotionalIntensity": 64,
+    "storyCompleteness": 88,
+    "brollCues": [],
+    "emphasisWords": []
+   }
+  },
+  {
+   "windowIndex": 0,
+   "clip": {
+    "startSec": 0.25,
+    "endSec": 47.5,
+    "title": "Eleven customers",
+    "hookText": "Hook",
+    "payoffText": "Payoff",
+    "reasoning": "Eleven customers lands on the invoice.",
+    "category": "story",
+    "platformFit": [
+     "tiktok"
+    ],
+    "hookStrength": 81,
+    "emotionalIntensity": 64,
+    "storyCompleteness": 88,
+    "brollCues": [],
+    "emphasisWords": []
+   }
+  }
+ ],
+ "expected": {
+  "proposerSystemSha256": "57c05c9ddab3189d1d16eaa1e92fa28898debe67aff83658fa0bd5ad6a2e590d",
+  "editorSystemSha256": "5b9616fe0feeb0ccf3cc113224cf97f8d77e8fb574a8de1dead2ed2d90a3ea9f",
+  "proposerUser": [
+   "Identify candidate clip-worthy moments in the transcript below. A later editor checks whether each candidate can become a complete, distinct clip worth posting.\n\nSelection guidance:\n- Return distinct moments from different story beats or phases of the video.\n- Prefer a complete mini-story: setup, escalation, payoff, and clean ending.\n- Avoid near-duplicates and avoid clips that only make sense after watching earlier clips.\n- For each clip, platform_fit must include every target platform this moment fits naturally.\n- No target language is supplied. Keep title, hook_text, payoff_text, and reasoning in the transcript's source language.\n- Preserve the source script, proper and product names, numbers, quotations, and intentional code-switching exactly where meaning requires it.\n- When the source language is unknown, infer it from the transcript and use it consistently across every user-facing field.\n- The first 3 seconds must work as a hook without extra context.\n\nSearch the whole window. Return 30 candidates when there are that many worthwhile moments. For each discussion, look both for the full story and for exchanges inside it that would make separate posts. Give the story and each such exchange separate candidates when they deliver different points with different payoffs, even if the passages overlap. Judge by meaning across languages and code-switches. Treat rewordings of the same point with the same payoff as one moment. Choose the strongest distinct moments first. Offer an alternate setup for the same payoff only if it could rescue an otherwise difficult cut. Stop when worthwhile candidates run out.\n\nContent title: \"The first invoice\"\nSource language: provider language code en\nDuration: ~12 minutes\nSpeakers: 2\nTarget clip duration: ~45 seconds\nRequired duration window: 25-180 seconds\nPreferred duration window: 30-180 seconds\nPlatform targets: tiktok, youtube_shorts, instagram_reels\nTone preferences: concise, conversational\n\nTRANSCRIPT:\n[start_sec=0.250 end_sec=7.500 time=00:00:00.250-00:00:07.500] Speaker 1: So why does nobody talk about the first year?\n[start_sec=8.250 end_sec=15.500 time=00:00:08.250-00:00:15.500] Speaker 2: We had eleven customers and no revenue.\n[start_sec=16.250 end_sec=23.500 time=00:00:16.250-00:00:23.500] Speaker 1: Then one of them asked us for an invoice.\n[start_sec=24.250 end_sec=31.500 time=00:00:24.250-00:00:31.500] Speaker 2: ¿Y qué hicieron ustedes entonces?\n[start_sec=32.250 end_sec=39.500 time=00:00:32.250-00:00:39.500] Speaker 1: We made one up that night, and they paid it.\n[start_sec=40.250 end_sec=47.500 time=00:00:40.250-00:00:47.500] Speaker 2: That invoice became the product.\n[start_sec=48.250 end_sec=55.500 time=00:00:48.250-00:00:55.500] Speaker 1: So why does nobody talk about the first year?\n[start_sec=56.250 end_sec=63.500 time=00:00:56.250-00:01:03.500] Speaker 2: We had eleven customers and no revenue.\n[start_sec=64.250 end_sec=71.500 time=00:01:04.250-00:01:11.500] Speaker 1: Then one of them asked us for an invoice.\n[start_sec=72.250 end_sec=79.500 time=00:01:12.250-00:01:19.500] Speaker 2: ¿Y qué hicieron ustedes entonces?\n[start_sec=80.250 end_sec=87.500 time=00:01:20.250-00:01:27.500] Speaker 1: We made one up that night, and they paid it.\n[start_sec=88.250 end_sec=95.500 time=00:01:28.250-00:01:35.500] Speaker 2: That invoice became the product.\n[start_sec=96.250 end_sec=103.500 time=00:01:36.250-00:01:43.500] Speaker 1: So why does nobody talk about the first year?\n[start_sec=104.250 end_sec=111.500 time=00:01:44.250-00:01:51.500] Speaker 2: We had eleven customers and no revenue.\n[start_sec=112.250 end_sec=119.500 time=00:01:52.250-00:01:59.500] Speaker 1: Then one of them asked us for an invoice.\n[start_sec=120.250 end_sec=127.500 time=00:02:00.250-00:02:07.500] Speaker 2: ¿Y qué hicieron ustedes entonces?\n[start_sec=128.250 end_sec=135.500 time=00:02:08.250-00:02:15.500] Speaker 1: We made one up that night, and they paid it.\n[start_sec=136.250 end_sec=143.500 time=00:02:16.250-00:02:23.500] Speaker 2: That invoice became the product.\n[start_sec=144.250 end_sec=151.500 time=00:02:24.250-00:02:31.500] Speaker 1: So why does nobody talk about the first year?\n[start_sec=152.250 end_sec=159.500 time=00:02:32.250-00:02:39.500] Speaker 2: We had eleven customers and no revenue.\n[start_sec=160.250 end_sec=167.500 time=00:02:40.250-00:02:47.500] Speaker 1: Then one of them asked us for an invoice.\n[start_sec=168.250 end_sec=175.500 time=00:02:48.250-00:02:55.500] Speaker 2: ¿Y qué hicieron ustedes entonces?\n[start_sec=176.250 end_sec=183.500 time=00:02:56.250-00:03:03.500] Speaker 1: We made one up that night, and they paid it.\n[start_sec=184.250 end_sec=191.500 time=00:03:04.250-00:03:11.500] Speaker 2: That invoice became the product.\n[start_sec=192.250 end_sec=199.500 time=00:03:12.250-00:03:19.500] Speaker 1: So why does nobody talk about the first year?\n[start_sec=200.250 end_sec=207.500 time=00:03:20.250-00:03:27.500] Speaker 2: We had eleven customers and no revenue.\n[start_sec=208.250 end_sec=215.500 time=00:03:28.250-00:03:35.500] Speaker 1: Then one of them asked us for an invoice.\n[start_sec=216.250 end_sec=223.500 time=00:03:36.250-00:03:43.500] Speaker 2: ¿Y qué hicieron ustedes entonces?\n[start_sec=224.250 end_sec=231.500 time=00:03:44.250-00:03:51.500] Speaker 1: We made one up that night, and they paid it.\n[start_sec=232.250 end_sec=239.500 time=00:03:52.250-00:03:59.500] Speaker 2: That invoice became the product.\n[start_sec=240.250 end_sec=247.500 time=00:04:00.250-00:04:07.500] Speaker 1: So why does nobody talk about the first year?\n[start_sec=248.250 end_sec=255.500 time=00:04:08.250-00:04:15.500] Speaker 2: We had eleven customers and no revenue.\n[start_sec=256.250 end_sec=263.500 time=00:04:16.250-00:04:23.500] Speaker 1: Then one of them asked us for an invoice.\n[start_sec=264.250 end_sec=271.500 time=00:04:24.250-00:04:31.500] Speaker 2: ¿Y qué hicieron ustedes entonces?\n[start_sec=272.250 end_sec=279.500 time=00:04:32.250-00:04:39.500] Speaker 1: We made one up that night, and they paid it.\n[start_sec=280.250 end_sec=287.500 time=00:04:40.250-00:04:47.500] Speaker 2: That invoice became the product.\n[start_sec=288.250 end_sec=295.500 time=00:04:48.250-00:04:55.500] Speaker 1: So why does nobody talk about the first year?\n[start_sec=296.250 end_sec=303.500 time=00:04:56.250-00:05:03.500] Speaker 2: We had eleven customers and no revenue.\n[start_sec=304.250 end_sec=311.500 time=00:05:04.250-00:05:11.500] Speaker 1: Then one of them asked us for an invoice.\n[start_sec=312.250 end_sec=319.500 time=00:05:12.250-00:05:19.500] Speaker 2: ¿Y qué hicieron ustedes entonces?\n[start_sec=320.250 end_sec=327.500 time=00:05:20.250-00:05:27.500] Speaker 1: We made one up that night, and they paid it.\n[start_sec=328.250 end_sec=335.500 time=00:05:28.250-00:05:35.500] Speaker 2: That invoice became the product.\n[start_sec=336.250 end_sec=343.500 time=00:05:36.250-00:05:43.500] Speaker 1: So why does nobody talk about the first year?\n[start_sec=344.250 end_sec=351.500 time=00:05:44.250-00:05:51.500] Speaker 2: We had eleven customers and no revenue.\n[start_sec=352.250 end_sec=359.500 time=00:05:52.250-00:05:59.500] Speaker 1: Then one of them asked us for an invoice.\n[start_sec=360.250 end_sec=367.500 time=00:06:00.250-00:06:07.500] Speaker 2: ¿Y qué hicieron ustedes entonces?\n[start_sec=368.250 end_sec=375.500 time=00:06:08.250-00:06:15.500] Speaker 1: We made one up that night, and they paid it.\n[start_sec=376.250 end_sec=383.500 time=00:06:16.250-00:06:23.500] Speaker 2: That invoice became the product.\n[start_sec=384.250 end_sec=391.500 time=00:06:24.250-00:06:31.500] Speaker 1: So why does nobody talk about the first year?\n[start_sec=392.250 end_sec=399.500 time=00:06:32.250-00:06:39.500] Speaker 2: We had eleven customers and no revenue.\n[start_sec=400.250 end_sec=407.500 time=00:06:40.250-00:06:47.500] Speaker 1: Then one of them asked us for an invoice.\n[start_sec=408.250 end_sec=415.500 time=00:06:48.250-00:06:55.500] Speaker 2: ¿Y qué hicieron ustedes entonces?\n[start_sec=416.250 end_sec=423.500 time=00:06:56.250-00:07:03.500] Speaker 1: We made one up that night, and they paid it.\n[start_sec=424.250 end_sec=431.500 time=00:07:04.250-00:07:11.500] Speaker 2: That invoice became the product.\n[start_sec=432.250 end_sec=439.500 time=00:07:12.250-00:07:19.500] Speaker 1: So why does nobody talk about the first year?\n[start_sec=440.250 end_sec=447.500 time=00:07:20.250-00:07:27.500] Speaker 2: We had eleven customers and no revenue.\n[start_sec=448.250 end_sec=455.500 time=00:07:28.250-00:07:35.500] Speaker 1: Then one of them asked us for an invoice.\n[start_sec=456.250 end_sec=463.500 time=00:07:36.250-00:07:43.500] Speaker 2: ¿Y qué hicieron ustedes entonces?\n[start_sec=464.250 end_sec=471.500 time=00:07:44.250-00:07:51.500] Speaker 1: We made one up that night, and they paid it.\n[start_sec=472.250 end_sec=479.500 time=00:07:52.250-00:07:59.500] Speaker 2: That invoice became the product.\n[start_sec=480.250 end_sec=487.500 time=00:08:00.250-00:08:07.500] Speaker 1: So why does nobody talk about the first year?\n[start_sec=488.250 end_sec=495.500 time=00:08:08.250-00:08:15.500] Speaker 2: We had eleven customers and no revenue.\n[start_sec=496.250 end_sec=503.500 time=00:08:16.250-00:08:23.500] Speaker 1: Then one of them asked us for an invoice.\n[start_sec=504.250 end_sec=511.500 time=00:08:24.250-00:08:31.500] Speaker 2: ¿Y qué hicieron ustedes entonces?\n[start_sec=512.250 end_sec=519.500 time=00:08:32.250-00:08:39.500] Speaker 1: We made one up that night, and they paid it.\n[start_sec=520.250 end_sec=527.500 time=00:08:40.250-00:08:47.500] Speaker 2: That invoice became the product.\n[start_sec=528.250 end_sec=535.500 time=00:08:48.250-00:08:55.500] Speaker 1: So why does nobody talk about the first year?\n[start_sec=536.250 end_sec=543.500 time=00:08:56.250-00:09:03.500] Speaker 2: We had eleven customers and no revenue.\n[start_sec=544.250 end_sec=551.500 time=00:09:04.250-00:09:11.500] Speaker 1: Then one of them asked us for an invoice.\n[start_sec=552.250 end_sec=559.500 time=00:09:12.250-00:09:19.500] Speaker 2: ¿Y qué hicieron ustedes entonces?\n[start_sec=560.250 end_sec=567.500 time=00:09:20.250-00:09:27.500] Speaker 1: We made one up that night, and they paid it.\n[start_sec=568.250 end_sec=575.500 time=00:09:28.250-00:09:35.500] Speaker 2: That invoice became the product.\n[start_sec=576.250 end_sec=583.500 time=00:09:36.250-00:09:43.500] Speaker 1: So why does nobody talk about the first year?\n[start_sec=584.250 end_sec=591.500 time=00:09:44.250-00:09:51.500] Speaker 2: We had eleven customers and no revenue.\n[start_sec=592.250 end_sec=599.500 time=00:09:52.250-00:09:59.500] Speaker 1: Then one of them asked us for an invoice.\n[start_sec=600.250 end_sec=607.500 time=00:10:00.250-00:10:07.500] Speaker 2: ¿Y qué hicieron ustedes entonces?\n[start_sec=608.250 end_sec=615.500 time=00:10:08.250-00:10:15.500] Speaker 1: We made one up that night, and they paid it.\n[start_sec=616.250 end_sec=623.500 time=00:10:16.250-00:10:23.500] Speaker 2: That invoice became the product.\n[start_sec=624.250 end_sec=631.500 time=00:10:24.250-00:10:31.500] Speaker 1: So why does nobody talk about the first year?\n[start_sec=632.250 end_sec=639.500 time=00:10:32.250-00:10:39.500] Speaker 2: We had eleven customers and no revenue.\n[start_sec=640.250 end_sec=647.500 time=00:10:40.250-00:10:47.500] Speaker 1: Then one of them asked us for an invoice.\n[start_sec=648.250 end_sec=655.500 time=00:10:48.250-00:10:55.500] Speaker 2: ¿Y qué hicieron ustedes entonces?\n[start_sec=656.250 end_sec=663.500 time=00:10:56.250-00:11:03.500] Speaker 1: We made one up that night, and they paid it.\n[start_sec=664.250 end_sec=671.500 time=00:11:04.250-00:11:11.500] Speaker 2: That invoice became the product.\n[start_sec=672.250 end_sec=679.500 time=00:11:12.250-00:11:19.500] Speaker 1: So why does nobody talk about the first year?\n[start_sec=680.250 end_sec=687.500 time=00:11:20.250-00:11:27.500] Speaker 2: We had eleven customers and no revenue.\n[start_sec=688.250 end_sec=695.500 time=00:11:28.250-00:11:35.500] Speaker 1: Then one of them asked us for an invoice.\n[start_sec=696.250 end_sec=703.500 time=00:11:36.250-00:11:43.500] Speaker 2: ¿Y qué hicieron ustedes entonces?\n[start_sec=704.250 end_sec=711.500 time=00:11:44.250-00:11:51.500] Speaker 1: We made one up that night, and they paid it.\n[start_sec=712.250 end_sec=719.500 time=00:11:52.250-00:11:59.500] Speaker 2: That invoice became the product.\n\nRespond with a JSON object: { \"clips\": [...] }"
+  ],
+  "editorUser": "TRANSCRIPT\n\n#0 0.25-7.5 S1: So why does nobody talk about the first year?\n#1 8.25-15.5 S2: We had eleven customers and no revenue.\n#2 16.25-23.5 S1: Then one of them asked us for an invoice.\n#3 24.25-31.5 S2: ¿Y qué hicieron ustedes entonces?\n#4 32.25-39.5 S1: We made one up that night, and they paid it.\n#5 40.25-47.5 S2: That invoice became the product.\n#6 48.25-55.5 S1: So why does nobody talk about the first year?\n#7 56.25-63.5 S2: We had eleven customers and no revenue.\n#8 64.25-71.5 S1: Then one of them asked us for an invoice.\n#9 72.25-79.5 S2: ¿Y qué hicieron ustedes entonces?\n#10 80.25-87.5 S1: We made one up that night, and they paid it.\n#11 88.25-95.5 S2: That invoice became the product.\n#12 96.25-103.5 S1: So why does nobody talk about the first year?\n#13 104.25-111.5 S2: We had eleven customers and no revenue.\n#14 112.25-119.5 S1: Then one of them asked us for an invoice.\n#15 120.25-127.5 S2: ¿Y qué hicieron ustedes entonces?\n#16 128.25-135.5 S1: We made one up that night, and they paid it.\n#17 136.25-143.5 S2: That invoice became the product.\n#18 144.25-151.5 S1: So why does nobody talk about the first year?\n#19 152.25-159.5 S2: We had eleven customers and no revenue.\n#20 160.25-167.5 S1: Then one of them asked us for an invoice.\n#25 200.25-207.5 S2: We had eleven customers and no revenue.\n#26 208.25-215.5 S1: Then one of them asked us for an invoice.\n#27 216.25-223.5 S2: ¿Y qué hicieron ustedes entonces?\n#28 224.25-231.5 S1: We made one up that night, and they paid it.\n#29 232.25-239.5 S2: That invoice became the product.\n#30 240.25-247.5 S1: So why does nobody talk about the first year?\n#31 248.25-255.5 S2: We had eleven customers and no revenue.\n#32 256.25-263.5 S1: Then one of them asked us for an invoice.\n#33 264.25-271.5 S2: ¿Y qué hicieron ustedes entonces?\n#34 272.25-279.5 S1: We made one up that night, and they paid it.\n#35 280.25-287.5 S2: That invoice became the product.\n#36 288.25-295.5 S1: So why does nobody talk about the first year?\n#37 296.25-303.5 S2: We had eleven customers and no revenue.\n#38 304.25-311.5 S1: Then one of them asked us for an invoice.\n#39 312.25-319.5 S2: ¿Y qué hicieron ustedes entonces?\n#40 320.25-327.5 S1: We made one up that night, and they paid it.\n#41 328.25-335.5 S2: That invoice became the product.\n#42 336.25-343.5 S1: So why does nobody talk about the first year?\n#43 344.25-351.5 S2: We had eleven customers and no revenue.\n#44 352.25-359.5 S1: Then one of them asked us for an invoice.\n#45 360.25-367.5 S2: ¿Y qué hicieron ustedes entonces?\n#46 368.25-375.5 S1: We made one up that night, and they paid it.\n#47 376.25-383.5 S2: That invoice became the product.\n#48 384.25-391.5 S1: So why does nobody talk about the first year?\n#49 392.25-399.5 S2: We had eleven customers and no revenue.\n#50 400.25-407.5 S1: Then one of them asked us for an invoice.\n#51 408.25-415.5 S2: ¿Y qué hicieron ustedes entonces?\n#52 416.25-423.5 S1: We made one up that night, and they paid it.\n#53 424.25-431.5 S2: That invoice became the product.\n#54 432.25-439.5 S1: So why does nobody talk about the first year?\n#55 440.25-447.5 S2: We had eleven customers and no revenue.\n#56 448.25-455.5 S1: Then one of them asked us for an invoice.\n#57 456.25-463.5 S2: ¿Y qué hicieron ustedes entonces?\n#58 464.25-471.5 S1: We made one up that night, and they paid it.\n#59 472.25-479.5 S2: That invoice became the product.\n#60 480.25-487.5 S1: So why does nobody talk about the first year?\n\nCANDIDATES\n\nC1 | #0-#5 | 47 s | proposer scores: hook 81, story 88, emotion 64\nnote: Eleven customers lands on the invoice.\nopens: So why does nobody talk about the first year?\nends: That invoice became the product.\n\nC2 | #40-#45 | 47 s | proposer scores: hook 81, story 88, emotion 64\nnote: The night invoice lands on the invoice.\nopens: We made one up that night, and they paid it.\nends: ¿Y qué hicieron ustedes entonces?\n\nREQUEST\n\nVideo title: The first invoice\nTitle language: en\nClips: Return the best valid cut for every distinct point that can coexist under What ships, regardless of score. The publication decision happens later.\nClip length: Hard bounds 25–180 seconds. Choose the length the content needs.\n\nJudge every candidate first. Then return the JSON object with one `candidates` entry per candidate, in the order above, followed by the `clips`, rank 1 first.\n"
+ }
+}

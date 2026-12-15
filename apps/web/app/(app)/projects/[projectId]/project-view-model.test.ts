@@ -106,11 +106,11 @@ describe("Project view model", () => {
 			id: "pack-1",
 			draft: false,
 			finishing,
-			...buildGenerationContentPack({ clipCountTarget: 6 }),
+			...buildGenerationContentPack({ maxClips: 6 }),
 			configureDraft: { version: 2, languageCode: "fr", finishing: null },
 		};
 		const refused = view({ pack, transcriptStatus: null, project: { languageCode: "en" } });
-		expect(refused.committedStart).toEqual({ contentPack: buildGenerationContentPack({ clipCountTarget: 6 }), languageCode: "fr", finishing });
+		expect(refused.committedStart).toEqual({ contentPack: buildGenerationContentPack({ maxClips: 6 }), languageCode: "fr", finishing });
 		// Once a run exists, or while the pack is a draft, the page's own form applies.
 		expect(view({ pack, transcriptStatus: null, run: { status: "failed", stage: "stt" } }).committedStart).toBeNull();
 		expect(view({ pack: { ...pack, draft: true }, transcriptStatus: null }).committedStart).toBeNull();

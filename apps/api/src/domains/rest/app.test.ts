@@ -246,7 +246,7 @@ describe("REST v1 idempotency and errors", () => {
   test("an accepted link intake returns an opaque operation, and a replay says so", bindServiceTestEnvironment(async () => {
     const intake = spy(projectService, "queueLinkIngest").mockResolvedValueOnce(linkIntake() as never).mockResolvedValueOnce(linkIntake({ replayed: true }) as never);
     const { call } = harness();
-    const request = { method: "POST", idempotencyKey: "drive-file-1:submit", json: { url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", generation: { clipCountTarget: 5 } } };
+    const request = { method: "POST", idempotencyKey: "drive-file-1:submit", json: { url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", generation: { maxClips: 5 } } };
     const first = await call("/projects", request);
     expect(first.status).toBe(202);
     expect(first.headers.get("Idempotent-Replayed")).toBeNull();
@@ -267,6 +267,20 @@ describe("REST v1 idempotency and errors", () => {
     expect((await call("/projects", { method: "POST", idempotencyKey: "emoji-off", json: { url, generation: {} } })).status).toBe(202);
     expect(intake.mock.calls[0]![2]).toMatchObject({ generationContext: { contentPack: { addEmojis: true } } });
     expect(intake.mock.calls[1]![2]).toMatchObject({ generationContext: { contentPack: { addEmojis: false } } });
+  }));
+
+  test("the clip limit and lengths ride to intake with Auto defaults, and the removed fields are refused before any work", bindServiceTestEnvironment(async () => {
+    const intake = spy(projectService, "queueLinkIngest").mockResolvedValue(linkIntake() as never);
+    const { call } = harness();
+    const submit = (idempotencyKey: string, generation: object) => call("/projects", { method: "POST", idempotencyKey, json: { url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", generation } });
+    expect((await submit("chosen", { maxClips: 100, clipLengthRanges: ["60_to_89s", "30_to_59s"] })).status).toBe(202);
+    expect((await submit("auto", { maxClips: null })).status).toBe(202);
+    expect(intake.mock.calls[0]![2]).toMatchObject({ generationContext: { contentPack: { maxClips: 100, clipLengthRanges: ["30_to_59s", "60_to_89s"] } } });
+    expect(intake.mock.calls[1]![2]).toMatchObject({ generationContext: { contentPack: { maxClips: null, clipLengthRanges: ["auto"] } } });
+    for (const [index, refused] of [{ maxClips: 0 }, { maxClips: 101 }, { clipLengthRanges: [] }, { clipLengthRanges: ["auto", "under_30s"] }, { clipCountTarget: 5 }, { clipLengthPreset: "auto" }].entries()) {
+      expect((await submit(`refused-${index}`, refused)).status).toBe(400);
+    }
+    expect(intake).toHaveBeenCalledTimes(2);
   }));
 
   test("finishing rides in the generation context to intake, and an invalid one is refused before any work", bindServiceTestEnvironment(async () => {
@@ -847,7 +861,7 @@ describe("REST v1 Recipes", () => {
   const url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
   const snapshot = (overrides: Record<string, unknown> = {}) => ({
     id: RECIPE_ID, workspaceId: WORKSPACE_ID, name: "Weekly show", revision: 3, brandProfileId: BRAND_ID, languageCode: "en",
-    contentPack: { ...buildGenerationContentPack({ clipCountTarget: 6, defaultAspectRatio: "1:1" }), platformTargets: ["tiktok"], toneConstraints: ["playful"] }, finishing: null, ruleCount: 1,
+    contentPack: { ...buildGenerationContentPack({ maxClips: 6, defaultAspectRatio: "1:1" }), platformTargets: ["tiktok"], toneConstraints: ["playful"] }, finishing: null, ruleCount: 1,
     createdAt: "2026-10-01T00:00:00.000Z", updatedAt: "2026-10-02T00:00:00.000Z", ...overrides,
   });
   const resolved = (overrides: Record<string, unknown> = {}) => ({
@@ -861,7 +875,7 @@ describe("REST v1 Recipes", () => {
     const listed = await (await call("/recipes")).json();
     expect(listed).toEqual({ recipes: [{
       recipeId: RECIPE_ID, name: "Weekly show", revision: 3, brandProfileId: BRAND_ID, languageCode: "en", finishing: null, updatedAt: "2026-10-02T00:00:00.000Z",
-      generation: { clipCountTarget: 6, clipLengthPreset: "auto", defaultAspectRatio: "1:1", captionPreset: "brand_default", mode: "clip", autoHook: true, removeSilences: false, removeFillerWords: false, addEmojis: false, specificMoments: "", processingStartSec: null, processingEndSec: null, platformTargets: ["tiktok"], toneConstraints: ["playful"] },
+      generation: { maxClips: 6, clipLengthRanges: ["auto"], defaultAspectRatio: "1:1", captionPreset: "brand_default", mode: "clip", autoHook: true, removeSilences: false, removeFillerWords: false, addEmojis: false, specificMoments: "", processingStartSec: null, processingEndSec: null, platformTargets: ["tiktok"], toneConstraints: ["playful"] },
     }] });
     expect(await (await call(`/recipes/${RECIPE_ID}`)).json()).toEqual({ recipe: listed.recipes[0] });
   }));
@@ -895,7 +909,7 @@ describe("REST v1 Recipes", () => {
   test("a Recipe and inline settings together are a validation error before any work", bindServiceTestEnvironment(async () => {
     const intake = spy(projectService, "queueLinkIngest").mockResolvedValue(linkIntake() as never);
     const { call } = harness();
-    for (const inline of [{ generation: { clipCountTarget: 5 } }, { finishing: { topClips: 2 } }, { brandProfileId: BRAND_ID }]) {
+    for (const inline of [{ generation: { maxClips: 5 } }, { finishing: { topClips: 2 } }, { brandProfileId: BRAND_ID }]) {
       const response = await call("/projects", { method: "POST", idempotencyKey: "both", json: { url, recipeId: RECIPE_ID, ...inline } });
       expect(response.status).toBe(400);
       expect(await response.json()).toMatchObject({ error: "invalid_request" });

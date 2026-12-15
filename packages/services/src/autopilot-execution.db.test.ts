@@ -29,7 +29,7 @@ suite("Exact Autopilot source coordination", () => {
   async function fixture(options: { failures?: number; dueAt?: Date } = {}) {
     const user = await db.user.create({ data: { clerkId: `autopilot-execution:${crypto.randomUUID()}` } });
     const workspace = await db.workspace.create({ data: { name: "Targeted Autopilot", ownerUserId: user.id, pricingTier: "business", members: { create: { userId: user.id, role: "owner" } } } });
-    const recipe = await db.recipe.create({ data: { workspaceId: workspace.id, name: "Original source", contentPack: contentPackSchema.parse({ outputTypes: ["short_clip"], clipCountTarget: 3, clipDurationSecTarget: 45, platformPlaybookVersion: "test" }), createdByUserId: user.id } });
+    const recipe = await db.recipe.create({ data: { workspaceId: workspace.id, name: "Original source", contentPack: contentPackSchema.parse({ outputTypes: ["short_clip"], maxClips: 3, platformPlaybookVersion: "test" }), createdByUserId: user.id } });
     const rule = await db.autopilotRule.create({ data: { workspaceId: workspace.id, createdByUserId: user.id, name: "Original source", rssUrl: "https://feeds.example.test/original.xml", recipeId: recipe.id, initializedAt: new Date(), lastSeenEpisodeId: "prior", nextRunAt: options.dueAt ?? new Date(Date.now() - 1000), consecutiveFailures: options.failures ?? 0 } });
     return { rule, workspace, user, recipe };
   }

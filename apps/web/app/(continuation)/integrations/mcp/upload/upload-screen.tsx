@@ -9,6 +9,7 @@ import type { IdentityScope } from "@narriflow/api-client/core";
 import { PageHeader } from "@narriflow/ui/components/page-header";
 import { useApiRuntime, useIdentityScope } from "@/app/_components/api-provider";
 import { McpContinuationUnavailable, useContinuationDigest } from "@/app/(app)/integrations/mcp/continuation";
+import { clipLengthsLabel, clipLimitLabel } from "@/app/(app)/_shared/clip-limit-and-lengths";
 import { McpUploadPicker } from "./upload-picker";
 import Loading from "./loading";
 
@@ -32,7 +33,7 @@ function UploadView({ scope, token, digest }: { scope: IdentityScope; token: str
   return (
     <Stack gap="6" maxW="800px" mx="auto" w="full">
       <PageHeader title="Choose a video for your assistant" description="The assistant's generation settings are committed with this upload. File bytes travel directly to Narriflow storage." />
-      {generationContext ? <Text fontSize="13px" color="fg.muted">{generationContext.contentPack.clipCountTarget} clips · {generationContext.contentPack.defaultAspectRatio} · {generationContext.contentPack.clipLengthPreset.replaceAll("_", " ")}</Text> : recipeName ? <Text fontSize="13px" color="fg.muted">Recipe: {recipeName}</Text> : null}
+      {generationContext ? <Text fontSize="13px" color="fg.muted">{clipLimitLabel(generationContext.contentPack.maxClips)} · {generationContext.contentPack.defaultAspectRatio} · {clipLengthsLabel(generationContext.contentPack.clipLengthRanges) ?? "Auto length"}</Text> : recipeName ? <Text fontSize="13px" color="fg.muted">Recipe: {recipeName}</Text> : null}
       <McpUploadPicker {...handoff} token={token} generationContext={generationContext} />
     </Stack>
   );

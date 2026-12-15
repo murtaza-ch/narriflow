@@ -19,10 +19,9 @@ describe("MCP public clip workflow contracts", () => {
     expect(mcpListClipsSchema.parse(input).includeTranscriptExcerpt).toBe(false);
   });
 
-  test("generation settings use the canonical duration ranges and playbook", () => {
-    const pack = buildGenerationContentPack({ clipLengthPreset: "under_30s", clipCountTarget: 6 });
-    expect(pack).toMatchObject({ clipCountTarget: 6, clipDurationSecTarget: 25, minDurationSec: 10,
-      preferredMinDurationSec: 15, preferredMaxDurationSec: 30, maxDurationSec: 35,
+  test("generation settings use the canonical clip lengths and playbook", () => {
+    const pack = buildGenerationContentPack({ clipLengthRanges: ["60_to_89s", "under_30s"], maxClips: 6 });
+    expect(pack).toMatchObject({ maxClips: 6, clipLengthRanges: ["under_30s", "60_to_89s"],
       platformPlaybookVersion: "platform-playbook-v1", defaultAspectRatio: "9:16" });
   });
 

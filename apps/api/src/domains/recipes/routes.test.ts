@@ -13,8 +13,7 @@ const body = JSON.stringify({
   name: "Weekly",
   contentPack: {
     outputTypes: ["short_clip"],
-    clipCountTarget: 10,
-    clipDurationSecTarget: 45,
+    maxClips: 10,
     toneConstraints: [],
     platformPlaybookVersion: "platform-playbook-v1",
     mode: "clip",

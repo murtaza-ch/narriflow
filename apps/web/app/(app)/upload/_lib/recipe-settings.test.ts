@@ -14,9 +14,7 @@ function recipe(overrides: Partial<RecipeSnapshot> = {}): RecipeSnapshot {
     brandProfileId: BRAND_PROFILE_ID,
     languageCode: "en",
     contentPack: {
-      ...buildGenerationContentPack({ clipCountTarget: 6, clipLengthPreset: "30_to_60s", defaultAspectRatio: "1:1", removeSilences: true }),
-      // Tuned by hand outside the form: an import and a save must keep it.
-      maxDurationSec: 75,
+      ...buildGenerationContentPack({ maxClips: 6, clipLengthRanges: ["30_to_59s"], defaultAspectRatio: "1:1", removeSilences: true }),
       toneConstraints: ["punchy", "warm"],
     },
     finishing: finishingSettingsSchema.parse({ topClips: 3, delivery: "ready_to_review" }),
@@ -29,14 +27,14 @@ function recipe(overrides: Partial<RecipeSnapshot> = {}): RecipeSnapshot {
 
 describe("filling the setup form from a Recipe", () => {
   test("maps the Recipe's language, Brand Profile, and clip settings onto the form's fields", () => {
-    const contentPack = buildGenerationContentPack({ clipCountTarget: 6, clipLengthPreset: "under_30s", defaultAspectRatio: "1:1", autoHook: false, removeSilences: true, removeFillerWords: true, addEmojis: true, specificMoments: "the demo", mode: "caption_only" });
+    const contentPack = buildGenerationContentPack({ maxClips: 6, clipLengthRanges: ["under_30s"], defaultAspectRatio: "1:1", autoHook: false, removeSilences: true, removeFillerWords: true, addEmojis: true, specificMoments: "the demo", mode: "caption_only" });
     const settings = recipeFormSettings({ languageCode: "es", brandProfileId: BRAND_PROFILE_ID, contentPack: { ...contentPack, toneConstraints: ["punchy", "warm"] } });
     expect(settings).toEqual({
       languageCode: "es",
       brandProfileId: BRAND_PROFILE_ID,
       clip: {
-        mode: "caption_only", clipLengthPreset: "under_30s", captionPreset: "brand_default", defaultAspectRatio: "1:1", autoHook: false, removeSilences: true, removeFillerWords: true, addEmojis: true,
-        specificMoments: "the demo", platformTargets: ["tiktok", "youtube_shorts", "instagram_reels"], clipCountTarget: 6, toneConstraints: "punchy, warm",
+        mode: "caption_only", clipLengthRanges: ["under_30s"], captionPreset: "brand_default", defaultAspectRatio: "1:1", autoHook: false, removeSilences: true, removeFillerWords: true, addEmojis: true,
+        specificMoments: "the demo", platformTargets: ["tiktok", "youtube_shorts", "instagram_reels"], maxClips: 6, toneConstraints: "punchy, warm",
       },
     });
   });
@@ -49,11 +47,11 @@ describe("filling the setup form from a Recipe", () => {
 });
 
 describe("what an import submits", () => {
-  test("an untouched Recipe submits exactly its own pack, hand-tuned durations included", () => {
-    const saved = recipe({ contentPack: { ...buildGenerationContentPack({ clipLengthPreset: "auto" }), clipDurationSecTarget: 25, preferredMaxDurationSec: 30, maxDurationSec: 32 } });
+  test("an untouched Recipe submits exactly its own pack, its clip limit and lengths included", () => {
+    const saved = recipe({ contentPack: buildGenerationContentPack({ maxClips: 7, clipLengthRanges: ["under_30s", "90s_to_3m"] }) });
     const submitted = importContentPack(recipeFormSettings(saved).clip, saved.contentPack, NO_RANGE);
     expect(submitted).toEqual(saved.contentPack);
-    expect(submitted.maxDurationSec).toBe(32);
+    expect(submitted).toMatchObject({ maxClips: 7, clipLengthRanges: ["under_30s", "90s_to_3m"] });
   });
 
   test("a saved empty tone list is submitted empty, not as the browser's default tone", () => {
@@ -70,12 +68,11 @@ describe("what an import submits", () => {
     expect(importContentPack({ ...recipeFormSettings(three).clip, platformTargets: reversed }, three.contentPack, NO_RANGE).platformTargets).toEqual(three.contentPack.platformTargets);
   });
 
-  test("a new length replaces the range it implies; the source's processing range always travels", () => {
+  test("a new limit and new lengths replace the saved ones; the source's processing range always travels", () => {
     const saved = recipe();
     const { clip } = recipeFormSettings(saved);
-    const submitted = importContentPack({ ...clip, clipLengthPreset: "under_30s" }, saved.contentPack, { processingStartSec: 5, processingEndSec: 65 });
-    expect(submitted.maxDurationSec).not.toBe(75);
-    expect(submitted).toMatchObject({ clipLengthPreset: "under_30s", processingStartSec: 5, processingEndSec: 65 });
+    const submitted = importContentPack({ ...clip, maxClips: null, clipLengthRanges: ["under_30s"] }, saved.contentPack, { processingStartSec: 5, processingEndSec: 65 });
+    expect(submitted).toMatchObject({ maxClips: null, clipLengthRanges: ["under_30s"], processingStartSec: 5, processingEndSec: 65 });
   });
 
   test("a saved tone entry with a comma stays one entry while the words are unchanged", () => {

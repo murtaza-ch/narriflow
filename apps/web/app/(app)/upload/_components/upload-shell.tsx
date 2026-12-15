@@ -51,6 +51,7 @@ import {
   upgradePromptFromFailure,
   type BrowserRequestFailure,
 } from "@/lib/authenticated-request-browser";
+import { processedSeconds } from "../../_shared/clip-limit-and-lengths";
 import type { UpgradePrompt } from "../../_components/upgrade";
 import { LanguageSelect } from "./language-select";
 import { RecipeSetup, type RecipeLooks } from "./recipe-picker";
@@ -1233,8 +1234,11 @@ export function UploadShell({
               mode={mode}
               defaultAspectRatio={clip.defaultAspectRatio}
               setDefaultAspectRatio={(defaultAspectRatio) => recipeForm.setClip({ defaultAspectRatio })}
-              clipLengthPreset={clip.clipLengthPreset}
-              setClipLengthPreset={(clipLengthPreset) => recipeForm.setClip({ clipLengthPreset })}
+              maxClips={clip.maxClips}
+              setMaxClips={(maxClips) => recipeForm.setClip({ maxClips })}
+              clipLengthRanges={clip.clipLengthRanges}
+              setClipLengthRanges={(clipLengthRanges) => recipeForm.setClip({ clipLengthRanges })}
+              videoSec={processedSeconds(durationSec, processingRange())}
               captionPreset={clip.captionPreset}
               setCaptionPreset={(captionPreset) => recipeForm.setClip({ captionPreset })}
               autoHook={clip.autoHook}
@@ -1249,8 +1253,6 @@ export function UploadShell({
               setSpecificMoments={(specificMoments) => recipeForm.setClip({ specificMoments })}
               platformTargets={clip.platformTargets}
               setPlatformTargets={(platformTargets) => recipeForm.setClip({ platformTargets })}
-              clipCountTarget={clip.clipCountTarget}
-              setClipCountTarget={(clipCountTarget) => recipeForm.setClip({ clipCountTarget })}
               toneConstraints={clip.toneConstraints}
               setToneConstraints={(toneConstraints) => recipeForm.setClip({ toneConstraints })}
             />

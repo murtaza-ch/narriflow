@@ -64,7 +64,7 @@ function planWindowFor(plan: ParallelClipSelectionPlan, windowCount: number, slo
 }
 function editorRequest(capsule: ClipSelectionInput, plan: ParallelClipSelectionPlan, rawClips: ClipEditorRawClip[]) {
   return buildClipEditorRequest({ plan, rawClips, projectTitle: capsule.planning.projectTitle, sourceLanguageCode: capsule.planning.sourceLanguageCode,
-    clipLengthPreset: capsule.planning.contentPack.clipLengthPreset });
+    clipLengthRanges: capsule.planning.contentPack.clipLengthRanges });
 }
 const totalTokens = (results: Array<{ tokensUsed: number }>) => results.reduce((sum, result) => sum + result.tokensUsed, 0);
 function clipRows(parent: ClipSelectionParent, capsule: ClipSelectionInput, clips: FinalDetectedClip[], model: string, totalTokensUsed: number) {
@@ -147,7 +147,7 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
           processingEndSec: capsule.planning.contentPack.processingEndSec, sourceEdgeSec: capsule.editor.sourceDurationSec, storedMaxDurationSec: clipDurationBounds(false).maxSec });
         if (validation.kind === "invalid") throw invalid();
         try {
-          const audit = buildSelectionAudit({ plan, request, result: validation, lengthPreset: capsule.planning.contentPack.clipLengthPreset, editor: capsule.editorPass.provider,
+          const audit = buildSelectionAudit({ request, result: validation, clipLengthRanges: capsule.planning.contentPack.clipLengthRanges, editor: capsule.editorPass.provider,
             proposer: { model: capsule.provider.model, tokensUsed: proposer.tokensUsed } });
           return await encodeClipSelectionEditorResult({ version: 1, parentId: metadata.parent.id, parentGeneration: metadata.parent.generation, selectionHash: metadata.selectionHash,
             windowIndex: metadata.windowIndex, proposerResultHash, requestVersion: capsule.editorPass.requestVersion, inputTokens: result.inputTokens, outputTokens: result.outputTokens, tokensUsed: result.tokensUsed,

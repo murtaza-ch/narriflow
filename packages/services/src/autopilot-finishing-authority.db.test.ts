@@ -32,7 +32,7 @@ suite("Autopilot authority frozen at accepted source intake", () => {
     const account = () => db.socialAccount.create({ data: { workspaceId: workspace.id, userId: user.id, platform: "youtube_shorts", providerAccountId: crypto.randomUUID(), displayName: "Synthetic", accessTokenEncrypted: "not-used", scopes: [] } });
     const first = await account(), second = await account();
     const finishing = finishingSettingsSchema.parse({ topClips: 1, delivery: "propose_to_queue", queueAccountIds: [first.id, second.id] });
-    const pack = contentPackSchema.parse({ outputTypes: ["short_clip"], clipCountTarget: 3, clipDurationSecTarget: 45, platformPlaybookVersion: "test" });
+    const pack = contentPackSchema.parse({ outputTypes: ["short_clip"], maxClips: 3, platformPlaybookVersion: "test" });
     const recipe = await db.recipe.create({ data: { workspaceId: workspace.id, name: "Frozen authority", contentPack: pack, finishing, createdByUserId: user.id } });
     const rule = await db.autopilotRule.create({ data: { workspaceId: workspace.id, createdByUserId: user.id, name: "Frozen authority", rssUrl: "https://feeds.example.test/authority", recipeId: recipe.id } });
     const fingerprint = (await ruleFingerprint(db, rule.id))!;
@@ -77,7 +77,7 @@ suite("Autopilot authority frozen at accepted source intake", () => {
   }));
   test("source authority cannot accompany settings different from the accepted Recipe", scoped(async () => {
     const f = await fixture();
-    const changed = { ...f.options, generationContext: { ...f.options.generationContext, contentPack: { ...f.options.generationContext.contentPack, clipCountTarget: 9 } } };
+    const changed = { ...f.options, generationContext: { ...f.options.generationContext, contentPack: { ...f.options.generationContext.contentPack, maxClips: 9 } } };
     await expect(projectService.importResolvedRssEpisodes(f.scope, f.input, changed)).rejects.toMatchObject({ code: "autopilot_source_changed" });
     expect(await db.project.count({ where: { workspaceId: f.workspace.id } })).toBe(0);
     expect(await db.processingUsageReservation.count({ where: { workspaceId: f.workspace.id } })).toBe(0);

@@ -51,8 +51,7 @@ describeDb("Operation Receipt PostgreSQL acceptance invariants", () => {
 	let workspaceId: string;
 	const pack = contentPackSchema.parse({
 		outputTypes: ["short_clip"],
-		clipCountTarget: 5,
-		clipDurationSecTarget: 30,
+		maxClips: 5,
 		platformPlaybookVersion: PLATFORM_PLAYBOOK_VERSION,
 	});
 	/** The credit reservation every accepted intake holds before speech-to-text settles it. */
@@ -316,7 +315,7 @@ describeDb("Operation Receipt PostgreSQL acceptance invariants", () => {
 		});
 		expect(stored.contentPacks).toHaveLength(1);
 		expect(stored.contentPacks[0]?.draft).toBe(false);
-		expect(stored.contentPacks[0]?.clipCountTarget).toBe(5);
+		expect(stored.contentPacks[0]?.maxClips).toBe(5);
 		expect(stored.languageCode).toBe("en");
 		expect(stored.ingestJobs).toHaveLength(1);
 		const replay = await projectService.queueLinkIngest(scope, input, {
@@ -332,7 +331,7 @@ describeDb("Operation Receipt PostgreSQL acceptance invariants", () => {
 		await expect(
 			projectService.queueLinkIngest(scope, input, {
 				generationContext: {
-					contentPack: { ...pack, clipCountTarget: 6 },
+					contentPack: { ...pack, maxClips: 6 },
 					languageCode: "en",
 				},
 				mutation,
@@ -370,7 +369,7 @@ describeDb("Operation Receipt PostgreSQL acceptance invariants", () => {
 			mutation: { clientIdempotencyKey: randomUUID() },
 			command: "create_captioned_video",
 		});
-		const clipPack = contentPackSchema.parse({ outputTypes: ["short_clip"], clipCountTarget: 5, clipDurationSecTarget: 45, platformPlaybookVersion: PLATFORM_PLAYBOOK_VERSION, mode: "clip" });
+		const clipPack = contentPackSchema.parse({ outputTypes: ["short_clip"], maxClips: 5, platformPlaybookVersion: PLATFORM_PLAYBOOK_VERSION, mode: "clip" });
 		expect(await projectService.saveGenerationDraft(scope, accepted.project.id, clipPack, null)).toBe(true);
 		const stored = await prisma.contentPack.findMany({ where: { projectId: accepted.project.id } });
 		expect(stored).toHaveLength(1);
@@ -418,7 +417,7 @@ describeDb("Operation Receipt PostgreSQL acceptance invariants", () => {
 			projectService.triggerGeneration(
 				scope,
 				project.id,
-				{ ...request, contentPack: { ...pack, clipCountTarget: 8 } },
+				{ ...request, contentPack: { ...pack, maxClips: 8 } },
 				changedKey,
 				{ mutation: { clientIdempotencyKey: changedKey } },
 			),
@@ -511,7 +510,7 @@ describeDb("Operation Receipt PostgreSQL acceptance invariants", () => {
 				{
 					...request,
 					forceRegenerate: true,
-					contentPack: { ...pack, clipCountTarget: 8 },
+					contentPack: { ...pack, maxClips: 8 },
 				},
 				forcedKey,
 				{ mutation: { clientIdempotencyKey: forcedKey } },
@@ -577,7 +576,7 @@ describeDb("Operation Receipt PostgreSQL acceptance invariants", () => {
 			where: { id: regenerated.workflowRunId },
 			include: { contentPack: true },
 		});
-		expect(newRun.contentPack?.clipCountTarget).toBe(8);
+		expect(newRun.contentPack?.maxClips).toBe(8);
 	})));
 
 	test("RSS creation replays without fetching a now unavailable feed", bindServiceTestEnvironment(globalPrisma.bind(async () => {

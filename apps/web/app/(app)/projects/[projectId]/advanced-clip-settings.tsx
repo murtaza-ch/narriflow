@@ -6,43 +6,29 @@ import { Check, Info, SlidersHorizontal } from "lucide-react";
 import { Button } from "@narriflow/ui/components/button";
 import { SegmentedControl } from "@narriflow/ui/components/segmented-control";
 import { Select } from "@narriflow/ui/components/select";
-import { Slider } from "@narriflow/ui/components/slider";
 import { Switch } from "@narriflow/ui/components/switch";
 import { Textarea } from "@narriflow/ui/components/textarea";
 import {
   BRAND_DEFAULT_CAPTION_PRESET_ID,
-  clipLengthPresetRanges,
   type CaptionPresetId,
-  type ClipLengthPreset,
   type ClipPlatformTarget,
+  type ContentPack,
 } from "@narriflow/validators";
 import { SocialPlatformMark } from "@/lib/social-platform-mark";
 import { CaptionPresetGallery } from "../../_shared/caption-preset-gallery";
+import { ClipLengthField, ClipLimitField } from "../../_shared/clip-limit-and-length-fields";
+import { clipLengthsLabel, clipLimitLabel, processedSeconds } from "../../_shared/clip-limit-and-lengths";
 import { LANGUAGE_OPTIONS } from "../../_shared/languages";
-import { InlineLabel, SettingsSection as Section, SliderField, ToggleCard } from "../../_shared/settings-fields";
+import { InlineLabel, SettingsSection as Section, ToggleCard } from "../../_shared/settings-fields";
 import { ProcessingTimeframeFields } from "./processing-timeframe-fields";
 import { MomentSuggestions } from "../../_shared/moment-suggestions";
 import { ToneChips, toneWords } from "../../_shared/tone-chips";
-import { clipLengthItems as sharedClipLengthItems } from "../../upload/_components/format-settings";
 
 const platformOptions = [
   { value: "tiktok", label: "TikTok", short: "TikTok" },
   { value: "youtube_shorts", label: "YouTube Shorts", short: "Shorts" },
   { value: "instagram_reels", label: "Instagram Reels", short: "Reels" },
 ] as const;
-
-// The upload screen's list, except that here "Auto" opens the range sliders below.
-const clipLengthItems = sharedClipLengthItems.map((item) =>
-  item.value === "auto" ? { ...item, description: "Set the range yourself below" } : item,
-);
-
-const clipLengthChipLabels: Record<ClipLengthPreset, string> = {
-  auto: "Auto length",
-  under_30s: "<30s",
-  "30_to_60s": "30–60s",
-  "60_to_120s": "1–2 min",
-  "120_to_180s": "2–3 min",
-};
 
 const modeItems = [
   { value: "clip", label: "AI clips" },
@@ -53,15 +39,6 @@ const languageItems = LANGUAGE_OPTIONS.map((option) => ({
   label: option.label,
   value: option.code,
 }));
-
-// Duration sliders share one 5s–3min scale. The content-pack schema needs
-// min ≤ preferred min ≤ preferred max ≤ max, min and preferred min ≤ 120s,
-// and a target of at least 15s inside min–max.
-const DURATION_SCALE = { min: 5, max: 180, step: 5 };
-const autoRange = clipLengthPresetRanges.auto;
-
-const clamp = (value: number, low: number, high: number) =>
-  Math.min(Math.max(value, low), high);
 
 interface AdvancedClipSettingsProps {
   sourceLanguageEditable: boolean;
@@ -99,16 +76,8 @@ export function AdvancedClipSettings({
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState("clip");
   const [languageCode, setLanguageCode] = useState(defaultSourceLanguageCode ?? "auto");
-  const [clipLengthPreset, setClipLengthPreset] = useState<ClipLengthPreset>("auto");
-  const [clipCount, setClipCount] = useState(10);
-  const [allowed, setAllowed] = useState<[number, number]>([
-    autoRange.minDurationSec,
-    autoRange.maxDurationSec,
-  ]);
-  const [preferred, setPreferred] = useState<[number, number]>([
-    autoRange.preferredMinDurationSec,
-    autoRange.preferredMaxDurationSec,
-  ]);
+  const [maxClips, setMaxClips] = useState<ContentPack["maxClips"]>(null);
+  const [clipLengthRanges, setClipLengthRanges] = useState<ContentPack["clipLengthRanges"]>(["auto"]);
   const [platforms, setPlatforms] = useState<ClipPlatformTarget[]>(
     platformOptions.map((option) => option.value),
   );
@@ -121,16 +90,6 @@ export function AdvancedClipSettings({
   const [captionPreset, setCaptionPreset] = useState(defaultCaptionPreset);
 
   const clipMode = mode === "clip";
-  const customLength = clipMode && clipLengthPreset === "auto";
-  // The untouched Auto range keeps Auto's own target; a moved range aims at its middle.
-  const autoPreferred =
-    preferred[0] === autoRange.preferredMinDurationSec && preferred[1] === autoRange.preferredMaxDurationSec;
-  const targetSec = clamp(
-    autoPreferred ? autoRange.clipDurationSecTarget : Math.round((preferred[0] + preferred[1]) / 2),
-    Math.max(15, allowed[0]),
-    allowed[1],
-  );
-
   const platformSummary =
     platforms.length === platformOptions.length
       ? "All platforms"
@@ -139,23 +98,8 @@ export function AdvancedClipSettings({
           .map((option) => option.short)
           .join("+");
   const summary = clipMode
-    ? [clipLengthChipLabels[clipLengthPreset], `${clipCount} clips`, platformSummary]
+    ? [clipLimitLabel(maxClips), clipLengthsLabel(clipLengthRanges) ?? "Auto length", platformSummary]
     : ["Caption only"];
-
-  function changeAllowed(value: number[]) {
-    const min = Math.min(value[0] ?? allowed[0], 120);
-    const max = Math.max(value[1] ?? allowed[1], 15, min);
-    setAllowed([min, max]);
-    setPreferred(([preferredMin, preferredMax]) => {
-      const nextMin = clamp(preferredMin, min, Math.min(max, 120));
-      return [nextMin, clamp(preferredMax, nextMin, max)];
-    });
-  }
-
-  function changePreferred(value: number[]) {
-    const nextMin = clamp(value[0] ?? preferred[0], allowed[0], Math.min(allowed[1], 120));
-    setPreferred([nextMin, clamp(value[1] ?? preferred[1], nextMin, allowed[1])]);
-  }
 
   // At least one platform stays selected; the last one can't be switched off.
   function togglePlatform(value: ClipPlatformTarget) {
@@ -191,8 +135,10 @@ export function AdvancedClipSettings({
       <input type="hidden" name="addEmojis" value={String(addEmojis)} />
       {clipMode && (
         <>
-          <input type="hidden" name="clipLengthPreset" value={clipLengthPreset} />
-          <input type="hidden" name="clipCountTarget" value={clipCount} />
+          {maxClips === null ? null : <input type="hidden" name="maxClips" value={maxClips} />}
+          {clipLengthRanges.map((range) => (
+            <input key={range} type="hidden" name="clipLengthRanges" value={range} />
+          ))}
           {platforms.map((platform) => (
             <input key={platform} type="hidden" name="platformTargets" value={platform} />
           ))}
@@ -203,16 +149,6 @@ export function AdvancedClipSettings({
           <input type="hidden" name="toneConstraints" value={toneConstraints} />
         </>
       )}
-      {customLength && (
-        <>
-          <input type="hidden" name="minDurationSec" value={allowed[0]} />
-          <input type="hidden" name="maxDurationSec" value={allowed[1]} />
-          <input type="hidden" name="preferredMinDurationSec" value={preferred[0]} />
-          <input type="hidden" name="preferredMaxDurationSec" value={preferred[1]} />
-          <input type="hidden" name="clipDurationSecTarget" value={targetSec} />
-        </>
-      )}
-
       {/* No Portal on purpose: the timeframe fields must stay inside the parent <form>. */}
       <Drawer.Root open={open} onOpenChange={(details) => setOpen(details.open)} size="md">
         <Drawer.Backdrop />
@@ -278,46 +214,15 @@ export function AdvancedClipSettings({
 
                 {clipMode && (
                   <Section title="Clips">
-                    <Select
-                      ariaLabel="Clip length"
-                      items={clipLengthItems}
-                      value={clipLengthPreset}
-                      onValueChange={(value) => setClipLengthPreset(value as ClipLengthPreset)}
-                      startElement={<InlineLabel>Clip length</InlineLabel>}
-                      size="md"
+                    <ClipLimitField value={maxClips} onChange={setMaxClips} />
+                    <ClipLengthField
+                      value={clipLengthRanges}
+                      onChange={setClipLengthRanges}
+                      videoSec={processedSeconds(sourceDurationSec, {
+                        processingStartSec: defaultProcessingStartSec,
+                        processingEndSec: defaultProcessingEndSec,
+                      })}
                     />
-                    <Stack gap="5" pt="1">
-                      <SliderField label="Number of clips" value={String(clipCount)}>
-                        <Slider
-                          aria-label={["Number of clips"]}
-                          min={3}
-                          max={30}
-                          step={1}
-                          value={clipCount}
-                          onValueChange={(value) => setClipCount(Number(value))}
-                        />
-                      </SliderField>
-                      {customLength && (
-                        <>
-                          <SliderField label="Clip length range" value={`${allowed[0]}–${allowed[1]}s`}>
-                            <Slider
-                              aria-label={["Shortest clip", "Longest clip"]}
-                              {...DURATION_SCALE}
-                              value={allowed}
-                              onValueChange={(value) => changeAllowed(value as number[])}
-                            />
-                          </SliderField>
-                          <SliderField label="Sweet spot" value={`${preferred[0]}–${preferred[1]}s`}>
-                            <Slider
-                              aria-label={["Preferred shortest", "Preferred longest"]}
-                              {...DURATION_SCALE}
-                              value={preferred}
-                              onValueChange={(value) => changePreferred(value as number[])}
-                            />
-                          </SliderField>
-                        </>
-                      )}
-                    </Stack>
                   </Section>
                 )}
 

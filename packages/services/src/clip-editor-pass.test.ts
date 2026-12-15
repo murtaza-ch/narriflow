@@ -36,14 +36,7 @@ import { buildClipSelectionPlan, type ParallelClipSelectionPlan } from "./clip-s
 import type { RawDetectedClip } from "./clip-selection-policy";
 import { clipView } from "./integration-commands";
 
-/** The judged Auto bounds. */
-const pack: ContentPack = {
-  ...contentPackSchema.parse({ outputTypes: ["short_clip"], clipCountTarget: 5, clipDurationSecTarget: 45, platformPlaybookVersion: "platform-playbook-v1" }),
-  minDurationSec: 25,
-  preferredMinDurationSec: 30,
-  preferredMaxDurationSec: 180,
-  maxDurationSec: 180,
-};
+const pack = contentPackSchema.parse({ outputTypes: ["short_clip"], platformPlaybookVersion: "platform-playbook-v1" });
 
 type Word = [word: string, startSec: number, endSec: number];
 
@@ -102,8 +95,8 @@ function seed(startSec: number, endSec: number, extra: Partial<RawDetectedClip> 
 /** One raw candidate per [first line, last line] pair of the 40-line transcript. */
 const lines = (...spans: [number, number][]): ClipEditorRawClip[] => spans.map(([a, b]) => ({ windowIndex: 0, clip: seed(a * 10, b * 10 + 9) }));
 
-function requestFor(plan: ParallelClipSelectionPlan, rawClips: ClipEditorRawClip[], clipLengthPreset: ContentPack["clipLengthPreset"] = "auto") {
-  return buildClipEditorRequest({ plan, rawClips, projectTitle: "Editor fixture", sourceLanguageCode: "en", clipLengthPreset });
+function requestFor(plan: ParallelClipSelectionPlan, rawClips: ClipEditorRawClip[], clipLengthRanges: ContentPack["clipLengthRanges"] = ["auto"]) {
+  return buildClipEditorRequest({ plan, rawClips, projectTitle: "Editor fixture", sourceLanguageCode: "en", clipLengthRanges });
 }
 
 function pick(rank: number, candidateId: number, start: number, end: number, extra: Record<string, unknown> = {}) {
@@ -148,8 +141,8 @@ function validated(plan: ParallelClipSelectionPlan, request: ReturnType<typeof r
   return result;
 }
 
-function audited(plan: ParallelClipSelectionPlan, request: ReturnType<typeof requestFor>, result: ReturnType<typeof validated>) {
-  return buildSelectionAudit({ plan, request, result, lengthPreset: "auto", editor: { model: "editor-model", reasoningEffort: "low" }, proposer: { model: "proposer-model", tokensUsed: 10 } });
+function audited(request: ReturnType<typeof requestFor>, result: ReturnType<typeof validated>) {
+  return buildSelectionAudit({ request, result, clipLengthRanges: ["auto"], editor: { model: "editor-model", reasoningEffort: "low" }, proposer: { model: "proposer-model", tokensUsed: 10 } });
 }
 
 /** One row's accepted picks as clips, in its rank order. */
@@ -184,10 +177,10 @@ describe("request", () => {
     expect(request.candidates.map((c) => [c.id, c.windowIndex, c.startSentence, c.endSentence])).toEqual([[1, 2, 4, 5], [2, 1, 4, 6], [3, 0, 20, 22]]);
   });
 
-  test("states the length policy for Auto and for a preset", () => {
+  test("states the length policy for Auto and for chosen lengths", () => {
     expect(requestFor(planOf(), lines([0, 2])).userPrompt).toContain("Clip length: Hard bounds 25–180 seconds. Choose the length the content needs.");
-    const preset = planOf(transcript(40), { minDurationSec: 25, preferredMinDurationSec: 30, preferredMaxDurationSec: 60, maxDurationSec: 70 });
-    expect(requestFor(preset, lines([0, 2]), "30_to_60s").userPrompt).toContain("Clip length: Hard bounds 25–70 seconds. Prefer 30–60 seconds.");
+    const clipLengthRanges: ContentPack["clipLengthRanges"] = ["30_to_59s"];
+    expect(requestFor(planOf(transcript(40), { clipLengthRanges }), lines([0, 2]), clipLengthRanges).userPrompt).toContain("Clip length: Hard bounds 30–60 seconds.");
   });
 
   test("budgets output tokens from the candidates alone", () => {
@@ -505,7 +498,7 @@ describe("audit", () => {
     const invalid = Array.from({ length: 100 }, (_, i) => pick(i + 201, 999_999, 0, 0, { title: text, why: text }));
     const result = validateClipEditorResponse(answer(request, [...accepted, ...invalid], text), request, plan, windowFor(plan));
     if (result.kind !== "valid") throw new Error(result.reason);
-    const audit = audited(plan, request, result);
+    const audit = audited(request, result);
     expect([audit.candidates.length, audit.verdicts.length, audit.clips.length, audit.rejected.length]).toEqual([200, 200, 200, 100]);
     const object = clipSelectionEditorResultSchema.parse({
       version: 1,
@@ -527,14 +520,14 @@ describe("audit", () => {
   test("truncates only the reject list", () => {
     const { plan, request } = standard();
     const result = validated(plan, request, [pick(1, 1, 0, 2), ...Array.from({ length: 150 }, (_, i) => pick(i + 2, 99, 0, 2))]);
-    const audit = audited(plan, request, result);
+    const audit = audited(request, result);
     expect(audit.clips).toHaveLength(1);
     expect(audit.delivered).toBe(1);
     expect(audit.rejected).toHaveLength(100);
     expect(audit.rejected.at(-1)!.position).toBe(101);
     expect(audit.rejectedTotal).toBe(150);
     expect(audit.verdicts.map((v) => v.candidateId)).toEqual(request.candidates.map((c) => c.id));
-    expect(audit).toMatchObject({ promptVersion: "v4.1-E", outcome: "delivered", contextSec: 120, minDurationSec: 25, maxDurationSec: 180 });
+    expect(audit).toMatchObject({ promptVersion: "v4.1-E", outcome: "delivered", contextSec: 120, clipLengthRanges: ["auto"] });
     expect(audit).not.toHaveProperty("requested");
   });
 });
@@ -558,7 +551,7 @@ describe("mapping", () => {
     const plan = planOf();
     const request = requestFor(plan, enriched);
     const result = validated(plan, request, [pick(1, 2, 4, 6, { overall_score: 83 }), pick(2, 1, 1, 3, { title: "Second", why: "Because" })]);
-    const clips = mapped(audited(plan, request, result), request, plan);
+    const clips = mapped(audited(request, result), request, plan);
     expect(clips.map((c) => c.viralityScore)).toEqual([83, 78]);
     expect(clips[1]).toMatchObject({
       startSec: 9.85,
@@ -591,7 +584,7 @@ describe("mapping", () => {
     const plan = planOf();
     const request = requestFor(plan, enriched);
     const result = validated(plan, request, [pick(1, 2, 4, 6, { overall_score: 83 })]);
-    const [clip] = mapped(audited(plan, request, result), request, plan);
+    const [clip] = mapped(audited(request, result), request, plan);
     const id = "00000000-0000-4000-8000-0000000000c1";
     const facts = {
       ...clip!, id, projectId: id, editorRevision: 0, status: "detected" as const, durationSec: clip!.endSec - clip!.startSec,
@@ -618,7 +611,7 @@ describe("mapping", () => {
     const plan = planOf();
     const request = requestFor(plan, edges);
     const result = validated(plan, request, [pick(1, 1, 1, 3)]);
-    const [clip] = mapped(audited(plan, request, result), request, plan);
+    const [clip] = mapped(audited(request, result), request, plan);
     expect(clip).toMatchObject({ startSec: 9.85, endSec: 39.25 });
     expect(clip!.brollCues!.map((c) => c.query)).toEqual(["9.85", "39.2496"]);
     expect(clip!.brollCues![1]!.atSec).toBeLessThan(clip!.endSec - clip!.startSec);

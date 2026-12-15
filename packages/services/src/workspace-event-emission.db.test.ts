@@ -30,10 +30,10 @@ const dbDescribe = enabled ? describe : describe.skip;
 setDefaultTimeout(180_000);
 
 const PACK = {
-  outputTypes: ["short_clip"], clipGenerationMode: "best", clipCountTarget: 3, clipDurationSecTarget: 45, minDurationSec: 15,
-  preferredMinDurationSec: 30, preferredMaxDurationSec: 60, maxDurationSec: 90, platformTargets: ["tiktok"], toneConstraints: [],
+  outputTypes: ["short_clip"], clipGenerationMode: "best", maxClips: 3,
+  platformTargets: ["tiktok"], toneConstraints: [],
   captionPreset: "brand_default", platformPlaybookVersion: "test", mode: "clip", autoHook: true, specificMoments: "",
-  processingStartSec: null, processingEndSec: null, clipLengthPreset: "auto", defaultAspectRatio: "9:16",
+  processingStartSec: null, processingEndSec: null, clipLengthRanges: ["auto"], defaultAspectRatio: "9:16",
 } as const;
 
 dbDescribe("Workspace Events written by operation settlement", () => {

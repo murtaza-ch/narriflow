@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
-import { contentPackSchema, DEFAULT_CAPTION_PRESET, selectionContentPackSchema, studioEditsSchema, type ClipSelectionEditorResult } from "@narriflow/validators";
+import { contentPackSchema, DEFAULT_CAPTION_PRESET, studioEditsSchema, type ClipSelectionEditorResult } from "@narriflow/validators";
 import { clipSelectionBytesHash, encodeClipSelectionInput, decodeClipSelectionInput, encodeClipSelectionResult, decodeClipSelectionResult,
   clipSelectionEditorInputHash, encodeClipSelectionEditorResult, decodeClipSelectionEditorResult } from "./clip-selection-input";
 
 const parent = { id: "00000000-0000-4000-8000-000000000001", projectId: "00000000-0000-4000-8000-000000000002", generation: 1, deploymentEpoch: 1, inputHash: "a".repeat(64) };
-const capsule = () => ({ version: 2 as const, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
-  planning: { projectTitle: "Frozen title", contentPack: selectionContentPackSchema.parse({ outputTypes: ["short_clip"], clipDurationSecTarget: 45, platformPlaybookVersion: "platform-playbook-v1" }),
+const capsule = () => ({ version: 3 as const, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
+  planning: { projectTitle: "Frozen title", contentPack: contentPackSchema.parse({ outputTypes: ["short_clip"], platformPlaybookVersion: "platform-playbook-v1" }),
     sourceDurationSec: 3600, sourceProbeDurationSec: 3600, utterances: [], fullText: "private transcript", speakerCount: 1, sourceLanguageCode: "en", audienceDataLine: "Frozen audience data" },
   editor: { captionPreset: DEFAULT_CAPTION_PRESET, studioEdits: studioEditsSchema.parse({}), sourceDurationSec: 3600, wholeSource: false,
     cleanup: { removeSilences: false, removeFillerWords: false, quietRanges: null, languageCode: "en", aiFillers: null }, emojiPicks: null, title: null, defaultScenes: { intro: null, outro: null } },
@@ -21,20 +21,21 @@ test("private selection input canonical bytes bind the frozen Transcript, settin
   const reordered = { ...capsule(), editor: { ...capsule().editor }, parent: { inputHash: parent.inputHash, deploymentEpoch: 1, generation: 1, projectId: parent.projectId, id: parent.id } };
   expect((await encodeClipSelectionInput(reordered)).sha256).toBe(input.sha256);
 });
-test("the frozen Content Pack carries no clip count: changing only the count leaves the capsule hash unchanged", async () => {
-  const counted = (clipCountTarget: number) => ({ ...capsule(), planning: { ...capsule().planning,
-    contentPack: contentPackSchema.parse({ outputTypes: ["short_clip"], clipCountTarget, clipDurationSecTarget: 45, platformPlaybookVersion: "platform-playbook-v1" }) } });
-  const input = await encodeClipSelectionInput(capsule());
-  expect((await encodeClipSelectionInput(counted(3))).sha256).toBe(input.sha256);
-  expect((await encodeClipSelectionInput(counted(30))).sha256).toBe(input.sha256);
-  const decoded = await decodeClipSelectionInput(input.bytes, input, parent);
-  expect("clipCountTarget" in decoded.planning.contentPack).toBe(false);
+test("the capsule binds the clip limit and the clip lengths: changing either changes its hash", async () => {
+  const chosen = async (settings: object) => (await encodeClipSelectionInput({ ...capsule(), planning: { ...capsule().planning,
+    contentPack: contentPackSchema.parse({ outputTypes: ["short_clip"], platformPlaybookVersion: "platform-playbook-v1", ...settings }) } })).sha256;
+  const auto = await chosen({});
+  expect(new Set([auto, await chosen({ maxClips: 3 }), await chosen({ maxClips: 30 }), await chosen({ clipLengthRanges: ["under_30s"] })]).size).toBe(4);
+  expect(await chosen({ maxClips: null, clipLengthRanges: ["auto"] })).toBe(auto);
+  expect(await chosen({ clipLengthRanges: ["60_to_89s", "under_30s"] })).toBe(await chosen({ clipLengthRanges: ["under_30s", "60_to_89s"] }));
 });
-test("a version-1 capsule, as the encoder before the editor pass wrote it, no longer decodes", async () => {
+test("a capsule from an older build no longer decodes, so a run frozen with the removed length fields can't resume as Auto", async () => {
   const bytes = new Uint8Array(await Bun.file(new URL("./clip-selection-input-v1.fixture.json", import.meta.url)).arrayBuffer());
   const reference = { sha256: "e9dc779499e5dea9ef021c80d280464248b5f100cb48db6dc4f421cede184920", byteLength: bytes.byteLength };
   expect(await clipSelectionBytesHash(bytes)).toBe(reference.sha256);
-  await expect(decodeClipSelectionInput(bytes, reference, parent)).rejects.toThrow(/expected 2/);
+  await expect(decodeClipSelectionInput(bytes, reference, parent)).rejects.toThrow(/expected 3/);
+  const previous = new TextEncoder().encode(JSON.stringify({ ...capsule(), version: 2 }));
+  await expect(decodeClipSelectionInput(previous, { sha256: await clipSelectionBytesHash(previous), byteLength: previous.byteLength }, parent)).rejects.toThrow(/expected 3/);
 });
 test("a capsule frozen before emoji picks existed decodes with no picks, so finalization keeps its paid window results", async () => {
   const { emojiPicks: _omitted, ...editor } = capsule().editor;
@@ -66,8 +67,8 @@ test("window results carry Clip Emphasis Words; a missing or malformed list is s
 
 const editorResult = (): ClipSelectionEditorResult => ({ version: 1, parentId: parent.id, parentGeneration: 2, selectionHash: "d".repeat(64),
   windowIndex: 4, proposerResultHash: "2".repeat(64), requestVersion: 3, inputTokens: 900, outputTokens: 100, tokensUsed: 1000, providerRequestId: "req_editor",
-  audit: { version: 1, promptVersion: "v4.1", editor: { model: "editor-model", reasoningEffort: "low" }, proposer: { model: "proposer-model", tokensUsed: 10 },
-    lengthPreset: "auto", minDurationSec: 25, maxDurationSec: 180, contextSec: 120, delivered: 1, outcome: "delivered",
+  audit: { version: 2, promptVersion: "v4.1", editor: { model: "editor-model", reasoningEffort: "low" }, proposer: { model: "proposer-model", tokensUsed: 10 },
+    clipLengthRanges: ["auto"], contextSec: 120, delivered: 1, outcome: "delivered",
     candidates: [{ id: 1, windowIndex: 0, rawStartSec: 1, rawEndSec: 40, startSentence: 0, endSentence: 9, title: "A story", category: "story", hookStrength: 80, emotionalIntensity: 70,
       storyCompleteness: 90, reasoning: "A complete story" }],
     droppedCandidates: [], verdicts: [{ candidateId: 1, point: "The point", flaw: "none", duplicateOf: 0, score: 76 }],

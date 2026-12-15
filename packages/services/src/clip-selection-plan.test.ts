@@ -4,7 +4,7 @@ import { contentPackSchema, type TranscriptUtterance } from "@narriflow/validato
 import { buildClipSelectionPlan, clipSelectionWindowPrompt, type ClipSelectionPlanInput } from "./clip-selection-plan";
 import { CLIP_SELECTION_CANDIDATES_PER_WINDOW } from "./clip-selection-policy";
 
-const pack = contentPackSchema.parse({ outputTypes: ["short_clip"], clipCountTarget: 3, clipDurationSecTarget: 45, platformPlaybookVersion: "platform-playbook-v1" });
+const pack = contentPackSchema.parse({ outputTypes: ["short_clip"], maxClips: 3, platformPlaybookVersion: "platform-playbook-v1" });
 function utterances(seconds: number): TranscriptUtterance[] {
   return Array.from({ length: Math.ceil(seconds / 3) }, (_, index) => ({ index, speaker: 0, speakerLabel: "Speaker 1", startSec: index * 3,
     endSec: Math.min(seconds, index * 3 + 3), text: `A complete thought ${index}.`, confidence: null,
@@ -19,13 +19,13 @@ function planned(value: ClipSelectionPlanInput) {
   return { ...plan, windows: plan.windows.map(window => ({ ...window, userPrompt: clipSelectionWindowPrompt(value, plan, window) })) };
 }
 
-test("windows are equal slices of at most 30 minutes, each asking for 30 candidates whatever the pack's clip count", () => {
+test("windows are equal slices of at most 30 minutes, each asking for 30 candidates whatever the pack's clip limit", () => {
   expect(CLIP_SELECTION_CANDIDATES_PER_WINDOW).toBe(30);
   const poolLine = "Search the whole window. Return 30 candidates when there are that many worthwhile moments.";
   for (const [minutes, count] of [[5, 1], [30, 1], [37, 2], [87, 3], [131, 5], [180, 6]] as const) {
     const seconds = minutes * 60, slice = seconds / count;
-    for (const clipCountTarget of [3, 30]) {
-      const plan = planned({ ...input(seconds), contentPack: { ...pack, clipCountTarget } });
+    for (const maxClips of [3, 30]) {
+      const plan = planned({ ...input(seconds), contentPack: { ...pack, maxClips } });
       expect(plan.windows.length, `${minutes} min`).toBe(count);
       expect(slice).toBeLessThanOrEqual(1800);
       for (const window of plan.windows) {
@@ -39,7 +39,7 @@ test("windows are equal slices of at most 30 minutes, each asking for 30 candida
         expect(window.userPrompt).not.toContain("the system keeps the best");
       }
       expect(plan.windows.at(-1)!.endSec).toBe(seconds);
-      // The plan carries no clip count: the requested count changes nothing.
+      // The plan carries no clip limit: the chosen one changes nothing here.
       expect(Object.keys(plan).sort()).toEqual(["durationPolicy", "kind", "sourceDurationSec", "sourceUtterances", "totalDurationSec", "utterances", "windows"]);
       // No step but the proposer builds a prompt.
       const bare = buildClipSelectionPlan(input(seconds));

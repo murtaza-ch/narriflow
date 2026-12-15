@@ -4,8 +4,10 @@ import {
   buildGenerationContentPack,
   buildGenerationContext,
   buildRecipeGenerationContext,
-  clipLengthPresetRanges,
+  clipLengthPolicy,
+  clipLengthRangesSchema,
   contentPackSchema,
+  EXPLICIT_CLIP_LENGTH_RANGES,
   generateProjectRequestSchema,
   generationSettingsSchema,
   mcpGenerateClipsSchema,
@@ -18,14 +20,12 @@ import {
   recipeUpdateSchema,
   regenerateClipsRequestSchema,
   restApiSchemas,
-  type ClipLengthPreset,
 } from ".";
 import { generationFinalizeSchema, rssImportRequestSchema } from "./api/ingest";
 
 const baseContentPack = {
   outputTypes: ["short_clip"],
   clipGenerationMode: "best",
-  clipCountTarget: 10,
   platformTargets: ["tiktok", "youtube_shorts", "instagram_reels"],
   toneConstraints: ["concise"],
   captionPreset: BRAND_DEFAULT_CAPTION_PRESET_ID,
@@ -38,36 +38,35 @@ const baseContentPack = {
 };
 
 describe("contentPackSchema", () => {
-  test("accepts every clip length preset range", () => {
-    for (const [clipLengthPreset, range] of Object.entries(
-      clipLengthPresetRanges,
-    ) as Array<[ClipLengthPreset, typeof clipLengthPresetRanges[ClipLengthPreset]]>) {
-      expect(
-        contentPackSchema.safeParse({
-          ...baseContentPack,
-          ...range,
-          clipLengthPreset,
-        }).success,
-      ).toBe(true);
-    }
+  test("no limit and Auto lengths are the defaults", () => {
+    expect(contentPackSchema.parse(baseContentPack)).toMatchObject({ maxClips: null, clipLengthRanges: ["auto"] });
+    expect(buildGenerationContentPack()).toMatchObject({ maxClips: null, clipLengthRanges: ["auto"] });
   });
 
-  test("Auto is 25 to 180 seconds, and a pack that names no duration fields gets the same numbers", () => {
-    expect(clipLengthPresetRanges.auto).toEqual({
-      clipDurationSecTarget: 45,
-      minDurationSec: 25,
-      preferredMinDurationSec: 30,
-      preferredMaxDurationSec: 180,
-      maxDurationSec: 180,
-    });
-    expect(contentPackSchema.parse({ ...baseContentPack, clipDurationSecTarget: 45 })).toMatchObject(clipLengthPresetRanges.auto);
+  test("the limit is a whole number from 1 to 100, or null", () => {
+    for (const maxClips of [1, 100, null]) expect(generationSettingsSchema.parse({ maxClips }).maxClips).toBe(maxClips);
+    for (const maxClips of [0, 101, 2.5, "5"]) expect(generationSettingsSchema.safeParse({ maxClips }).success).toBe(false);
+  });
+
+  test("lengths are kept shortest first, so one choice has one stored form", () => {
+    expect(clipLengthRangesSchema.parse(["90s_to_3m", "under_30s", "60_to_89s"])).toEqual(["under_30s", "60_to_89s", "90s_to_3m"]);
+    expect(buildGenerationContentPack({ clipLengthRanges: ["60_to_89s", "30_to_59s"] })).toEqual(buildGenerationContentPack({ clipLengthRanges: ["30_to_59s", "60_to_89s"] }));
+  });
+
+  test("lengths are Auto alone or distinct ranges, never empty", () => {
+    for (const ranges of [[], ["auto", "under_30s"], ["under_30s", "under_30s"], ["auto", "auto"], ["30_to_60s"]]) {
+      expect(clipLengthRangesSchema.safeParse(ranges).success).toBe(false);
+    }
+    expect(clipLengthRangesSchema.parse([...EXPLICIT_CLIP_LENGTH_RANGES])).toEqual([...EXPLICIT_CLIP_LENGTH_RANGES]);
+  });
+
+  test("generation settings refuse the removed fields instead of ignoring them", () => {
+    for (const removed of [{ clipCountTarget: 5 }, { clipLengthPreset: "auto" }]) expect(generationSettingsSchema.safeParse(removed).success).toBe(false);
   });
 
   test("rejects processing windows whose end is not after start", () => {
     const parsed = contentPackSchema.safeParse({
       ...baseContentPack,
-      ...clipLengthPresetRanges.auto,
-      clipLengthPreset: "auto",
       processingStartSec: 10,
       processingEndSec: 10,
     });
@@ -79,11 +78,30 @@ describe("contentPackSchema", () => {
   });
 });
 
+describe("clipLengthPolicy", () => {
+  test("Auto targets 45 seconds, allows 25 to 180 and prefers 30 to 180", () => {
+    expect(clipLengthPolicy(["auto"])).toEqual({ kind: "auto", targetSec: 45, minSec: 25, preferredMinSec: 30, preferredMaxSec: 180, maxSec: 180 });
+  });
+
+  test("a range ends before the next one starts, and only the longest includes its end", () => {
+    expect(clipLengthPolicy(["under_30s"])).toEqual({ kind: "explicit", intervals: [{ startMs: 10_000, endMs: 30_000, endInclusive: false }] });
+    expect(clipLengthPolicy(["90s_to_3m"])).toEqual({ kind: "explicit", intervals: [{ startMs: 90_000, endMs: 180_000, endInclusive: true }] });
+  });
+
+  test("neighbouring ranges merge and a gap keeps them apart", () => {
+    expect(clipLengthPolicy(["30_to_59s", "60_to_89s"])).toEqual({ kind: "explicit", intervals: [{ startMs: 30_000, endMs: 90_000, endInclusive: false }] });
+    expect(clipLengthPolicy(["under_30s", "60_to_89s", "90s_to_3m"])).toEqual({
+      kind: "explicit",
+      intervals: [{ startMs: 10_000, endMs: 30_000, endInclusive: false }, { startMs: 60_000, endMs: 180_000, endInclusive: true }],
+    });
+    expect(clipLengthPolicy(EXPLICIT_CLIP_LENGTH_RANGES)).toEqual({ kind: "explicit", intervals: [{ startMs: 10_000, endMs: 180_000, endInclusive: true }] });
+  });
+});
+
 describe("parseStoredContentPack", () => {
   test("rejects obsolete free-form caption presets instead of changing settings", () => {
     const stored = {
       ...baseContentPack,
-      ...clipLengthPresetRanges.auto,
       captionPreset: '{"fontName":"Bebas Neue","primaryColor":"#FFFFFF"}',
     };
 
@@ -93,7 +111,6 @@ describe("parseStoredContentPack", () => {
   test("preserves a valid caption preset id", () => {
     const parsed = parseStoredContentPack({
       ...baseContentPack,
-      ...clipLengthPresetRanges.auto,
       captionPreset: "karaoke",
     });
     expect(parsed.captionPreset).toBe("karaoke");
@@ -102,8 +119,8 @@ describe("parseStoredContentPack", () => {
   test("projects every setting losslessly while excluding storage metadata", () => {
     const settings = contentPackSchema.parse({
       ...baseContentPack,
-      ...clipLengthPresetRanges["60_to_120s"],
-      clipLengthPreset: "60_to_120s",
+      maxClips: 7,
+      clipLengthRanges: ["60_to_89s", "90s_to_3m"],
       defaultAspectRatio: "4:5",
       mode: "caption_only",
       autoHook: false,
@@ -123,7 +140,7 @@ describe("parseStoredContentPack", () => {
   test("rejects incomplete and contradictory stored settings", () => {
     expect(() => parseStoredContentPack({})).toThrow();
     expect(() => parseStoredContentPack({
-      ...baseContentPack, ...clipLengthPresetRanges.auto,
+      ...baseContentPack,
       processingStartSec: 50, processingEndSec: 20,
     })).toThrow();
   });
@@ -138,7 +155,7 @@ describe("addEmojis generation setting", () => {
   const on = buildGenerationContentPack({ addEmojis: true });
 
   test("is off unless asked for, in a pack and in generation settings", () => {
-    expect(contentPackSchema.parse({ ...baseContentPack, ...clipLengthPresetRanges.auto }).addEmojis).toBe(false);
+    expect(contentPackSchema.parse({ ...baseContentPack }).addEmojis).toBe(false);
     expect(generationSettingsSchema.parse({}).addEmojis).toBe(false);
     expect(buildGenerationContentPack().addEmojis).toBe(false);
     expect(generationSettingsSchema.safeParse({ addEmojis: "yes" }).success).toBe(false);

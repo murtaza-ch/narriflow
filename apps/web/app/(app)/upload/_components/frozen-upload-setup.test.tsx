@@ -10,12 +10,12 @@ describe("a paused upload's frozen settings", () => {
       brandTemplateId: null,
       brandProfileId: BRAND.id,
       generationContext: {
-        contentPack: buildGenerationContentPack({ clipCountTarget: 6, defaultAspectRatio: "1:1" }),
+        contentPack: buildGenerationContentPack({ maxClips: 6, defaultAspectRatio: "1:1" }),
         languageCode: "en",
         finishing: finishingSettingsSchema.parse({ topClips: 2 }),
       },
     };
-    expect(frozenSetupSummary(setup, [BRAND])).toEqual({ brand: "Nightly", line: "English · 6 clips · 1:1 · Finishes top 2" });
+    expect(frozenSetupSummary(setup, [BRAND])).toEqual({ brand: "Nightly", line: "English · Up to 6 clips · 1:1 · Finishes top 2" });
   });
 
   test("no brand says so, and settings that can't be read show no line", () => {

@@ -1,9 +1,7 @@
 import {
   buildGenerationContentPack,
   type CaptionPresetId,
-  type ClipLengthPreset,
   type ClipPlatformTarget,
-  clipLengthPresetRanges,
   type ContentPack,
   contentPackSchema,
   type FinishingSettings,
@@ -17,7 +15,8 @@ import { toneWords } from "../../recipes/recipe-form";
 /** The clip settings the upload form shows, in every source's setup and in Configure. */
 export interface RecipeClipSettings {
   mode: GenerationMode;
-  clipLengthPreset: ClipLengthPreset;
+  maxClips: ContentPack["maxClips"];
+  clipLengthRanges: ContentPack["clipLengthRanges"];
   captionPreset: CaptionPresetId;
   defaultAspectRatio: ContentPack["defaultAspectRatio"];
   autoHook: boolean;
@@ -26,7 +25,6 @@ export interface RecipeClipSettings {
   addEmojis: boolean;
   specificMoments: string;
   platformTargets: ClipPlatformTarget[];
-  clipCountTarget: number;
   /** Comma-separated, matching the tone input's plain-text shape. */
   toneConstraints: string;
 }
@@ -51,7 +49,8 @@ export function recipeFormSettings(recipe: RecipeFormSource): RecipeFormSettings
     brandProfileId: recipe.brandProfileId,
     clip: {
       mode: pack.mode,
-      clipLengthPreset: pack.clipLengthPreset,
+      maxClips: pack.maxClips,
+      clipLengthRanges: pack.clipLengthRanges,
       captionPreset: pack.captionPreset,
       defaultAspectRatio: pack.defaultAspectRatio,
       autoHook: pack.autoHook,
@@ -60,7 +59,6 @@ export function recipeFormSettings(recipe: RecipeFormSource): RecipeFormSettings
       addEmojis: pack.addEmojis,
       specificMoments: pack.specificMoments,
       platformTargets: pack.platformTargets,
-      clipCountTarget: pack.clipCountTarget,
       toneConstraints: pack.toneConstraints.join(", "),
     },
   };
@@ -95,21 +93,18 @@ export interface ProcessingRange {
  * The Content Pack an import submits: the form's fields over `base`, the pack
  * they were filled from (the applied Recipe's, a resumed draft's, or the
  * defaults). What the form does not show carries over from `base`, so an
- * untouched Recipe submits exactly its own settings: a length preset that did
- * not change keeps the base's duration range, tone and platforms written the
- * same way keep the base's entries and order, and an empty platform list keeps
- * the base's platforms. The processing range belongs to the source.
+ * untouched Recipe submits exactly its own settings: tone and platforms written
+ * the same way keep the base's entries and order, and an empty platform list
+ * keeps the base's platforms. The processing range belongs to the source.
  */
 export function importContentPack(clip: RecipeClipSettings, base: ContentPack, range: ProcessingRange): ContentPack {
-  const durations = clip.clipLengthPreset === base.clipLengthPreset ? {} : clipLengthPresetRanges[clip.clipLengthPreset];
   const platforms = clip.platformTargets.length === 0 || sameSet(clip.platformTargets, base.platformTargets) ? base.platformTargets : clip.platformTargets;
   const moments = clip.specificMoments.trim() === base.specificMoments.trim() ? base.specificMoments : clip.specificMoments.trim().slice(0, 500);
   return contentPackSchema.parse({
     ...base,
-    ...durations,
     mode: clip.mode,
-    clipCountTarget: clip.clipCountTarget,
-    clipLengthPreset: clip.clipLengthPreset,
+    maxClips: clip.maxClips,
+    clipLengthRanges: clip.clipLengthRanges,
     defaultAspectRatio: clip.defaultAspectRatio,
     autoHook: clip.autoHook,
     removeSilences: clip.removeSilences,

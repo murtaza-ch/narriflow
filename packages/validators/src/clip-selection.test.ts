@@ -5,8 +5,8 @@ const candidate = (id: number) => ({ id, windowIndex: 0, rawStartSec: id, rawEnd
   hookStrength: 80, emotionalIntensity: 70, storyCompleteness: 90, reasoning: "Complete" });
 const clip = (rank: number) => ({ rank, editorRank: rank, candidateId: rank, startSentence: rank, endSentence: rank + 5, payoffSentence: rank + 4, startSec: rank, endSec: rank + 40,
   title: "A story", why: "Why", hookScore: 80, completenessScore: 90, momentScore: 70, overallScore: 40, hookMatchesOpening: true, scoreInversion: false });
-const audit = (candidates: number, clips: number) => ({ version: 1, promptVersion: "v4", editor: { model: "gpt-6.1-terra", reasoningEffort: "low" },
-  proposer: { model: "gpt-6-luna", tokensUsed: 100 }, lengthPreset: "auto", minDurationSec: 25, maxDurationSec: 180, contextSec: 120,
+const audit = (candidates: number, clips: number) => ({ version: 2, promptVersion: "v4", editor: { model: "gpt-6.1-terra", reasoningEffort: "low" },
+  proposer: { model: "gpt-6-luna", tokensUsed: 100 }, clipLengthRanges: ["auto"], contextSec: 120,
   delivered: clips, outcome: clips ? "delivered" : "no_valid_cuts",
   candidates: Array.from({ length: candidates }, (_, i) => candidate(i + 1)), droppedCandidates: [], verdicts: [],
   clips: Array.from({ length: clips }, (_, i) => clip(i + 1)), rejected: [], rejectedTotal: 0 });

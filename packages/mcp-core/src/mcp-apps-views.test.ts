@@ -14,9 +14,10 @@ describe("Assistant card product projections", () => {
     expect(card.html).toContain('aria-valuenow="96"');
   }));
   test("upload displays choices without exposing signed continuations or replay identity", bindServiceTestEnvironment(() => {
-    const card = uploadView({ workspaceId: "private-workspace", handoffUrl: "https://narriflow.test/?intent=private-token", localUploadCommand: "private-command" }, { clientIdempotencyKey: "private-key", generationContext: { contentPack: { defaultAspectRatio: "9:16", clipLengthPreset: "under_30s", captionPreset: "minimal" } } });
+    const card = uploadView({ workspaceId: "private-workspace", handoffUrl: "https://narriflow.test/?intent=private-token", localUploadCommand: "private-command" }, { clientIdempotencyKey: "private-key", generationContext: { contentPack: { defaultAspectRatio: "9:16", maxClips: 5, clipLengthRanges: ["under_30s", "60_to_89s"], captionPreset: "minimal" } } });
     expect(card.html).not.toContain("private-");
-    expect(card.html).toContain("Under 30 seconds");
+    expect(card.html).toContain("<dt>Number of clips</dt><dd>Up to 5</dd>");
+    expect(card.html).toContain("<dt>Clip length</dt><dd>&lt;30s, 60–89s</dd>");
     expect(card.html).toContain("Minimal captions");
     expect(card.html).toContain('type="file"');
     const received = uploadView({ outcome: "queued_for_ingest" }, {});

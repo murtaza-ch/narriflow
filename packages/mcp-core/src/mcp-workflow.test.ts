@@ -77,9 +77,9 @@ describe("Compact MCP workflow", () => {
     mocks.push(trigger);
     const key = "00000000-0000-4000-8000-000000000005";
     const client = await connect({ ...principal, scopes: ["processing:write"] });
-    const result = await client.callTool({ name: "narriflow_generate_clips", arguments: { workspaceId, projectId, clientIdempotencyKey: key, generation: { clipCountTarget: 6, clipLengthPreset: "under_30s" } } });
+    const result = await client.callTool({ name: "narriflow_generate_clips", arguments: { workspaceId, projectId, clientIdempotencyKey: key, generation: { maxClips: 6, clipLengthRanges: ["60_to_89s", "under_30s"] } } });
     expect(result.structuredContent).toMatchObject({ data: { projectId, operation: { kind: "generation", id: operationId }, status: "accepted", statusTool: "narriflow_get_operation" } });
-    expect(trigger).toHaveBeenCalledWith(expect.objectContaining({ workspaceId }), projectId, expect.objectContaining({ contentPack: expect.objectContaining({ clipCountTarget: 6, clipDurationSecTarget: 25, maxDurationSec: 35 }) }), services.integrationKeyUuid(userId, "generate_clips", key), expect.objectContaining({ mutation: expect.objectContaining({ clientIdempotencyKey: key }) }));
+    expect(trigger).toHaveBeenCalledWith(expect.objectContaining({ workspaceId }), projectId, expect.objectContaining({ contentPack: expect.objectContaining({ maxClips: 6, clipLengthRanges: ["under_30s", "60_to_89s"] }) }), services.integrationKeyUuid(userId, "generate_clips", key), expect.objectContaining({ mutation: expect.objectContaining({ clientIdempotencyKey: key }) }));
   }));
 
   test("generation and submission carry finishing to the service, and an invalid one never reaches it", bindServiceTestEnvironment(async () => {
@@ -107,11 +107,11 @@ describe("Compact MCP workflow", () => {
   test("recipes are listed by name for choosing, without Content Pack internals", bindServiceTestEnvironment(async () => {
     admitActor();
     const recipeId = "00000000-0000-4000-8000-0000000000e1";
-    const list = spyOn(recipeService, "list").mockResolvedValue([{ id: recipeId, workspaceId, name: "Weekly show", revision: 3, brandProfileId: null, languageCode: "en", contentPack: buildGenerationContentPack({ clipCountTarget: 6 }), finishing: null, ruleCount: 1, createdAt: "2026-10-01T00:00:00.000Z", updatedAt: "2026-10-02T00:00:00.000Z" }]);
+    const list = spyOn(recipeService, "list").mockResolvedValue([{ id: recipeId, workspaceId, name: "Weekly show", revision: 3, brandProfileId: null, languageCode: "en", contentPack: buildGenerationContentPack({ maxClips: 6 }), finishing: null, ruleCount: 1, createdAt: "2026-10-01T00:00:00.000Z", updatedAt: "2026-10-02T00:00:00.000Z" }]);
     mocks.push(list);
     const result = await (await connect()).callTool({ name: "narriflow_list_recipes", arguments: { workspaceId } });
     expect(result.isError).not.toBe(true);
-    expect(result.structuredContent).toMatchObject({ data: { recipes: [{ recipeId, name: "Weekly show", revision: 3, languageCode: "en", finishing: null, generation: { clipCountTarget: 6, defaultAspectRatio: "9:16", platformTargets: ["tiktok", "youtube_shorts", "instagram_reels"], toneConstraints: ["concise", "conversational"] } }] } });
+    expect(result.structuredContent).toMatchObject({ data: { recipes: [{ recipeId, name: "Weekly show", revision: 3, languageCode: "en", finishing: null, generation: { maxClips: 6, defaultAspectRatio: "9:16", platformTargets: ["tiktok", "youtube_shorts", "instagram_reels"], toneConstraints: ["concise", "conversational"] } }] } });
     expect(JSON.stringify(result.structuredContent)).not.toContain("platformPlaybookVersion");
   }));
 
@@ -137,7 +137,7 @@ describe("Compact MCP workflow", () => {
     expect(intake.mock.calls[0]?.[2]).not.toHaveProperty("generationContext");
 
     // A Recipe beside inline settings is a validation error and reaches no service.
-    for (const [name, inline] of [["narriflow_generate_clips", { projectId, generation: { clipCountTarget: 5 } }], ["narriflow_submit_video", { url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", finishing: { topClips: 2 } }], ["narriflow_upload_video", { brandProfileId: userId }]] as const) {
+    for (const [name, inline] of [["narriflow_generate_clips", { projectId, generation: { maxClips: 5 } }], ["narriflow_submit_video", { url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", finishing: { topClips: 2 } }], ["narriflow_upload_video", { brandProfileId: userId }]] as const) {
       const refused = await client.callTool({ name, arguments: { workspaceId, clientIdempotencyKey: key, recipeId, ...inline } });
       expect(refused.isError).toBe(true);
     }

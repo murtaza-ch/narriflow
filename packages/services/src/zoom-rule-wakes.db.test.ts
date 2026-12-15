@@ -20,7 +20,7 @@ suite("Exact Zoom Rule resume producers",()=>{
  afterAll(async()=>{await db?.$disconnect();});
  async function fixture(){
   const user=await db.user.create({data:{clerkId:`zoom-resume:${crypto.randomUUID()}`}}),workspace=await db.workspace.create({data:{name:"Zoom resume",ownerUserId:user.id,pricingTier:"business",members:{create:{userId:user.id,role:"owner"}}}});
-  const recipe=await db.recipe.create({data:{workspaceId:workspace.id,createdByUserId:user.id,name:"Original",contentPack:contentPackSchema.parse({outputTypes:["short_clip"],clipCountTarget:3,clipDurationSecTarget:45,platformPlaybookVersion:"test"})}});
+  const recipe=await db.recipe.create({data:{workspaceId:workspace.id,createdByUserId:user.id,name:"Original",contentPack:contentPackSchema.parse({outputTypes:["short_clip"],maxClips:3,platformPlaybookVersion:"test"})}});
   const connection=await db.zoomConnection.create({data:{workspaceId:workspace.id,userId:user.id,zoomAccountId:crypto.randomUUID(),zoomUserId:"resume-host",displayName:"Synthetic",accessTokenEncrypted:"unused",refreshTokenEncrypted:"unused",scopes:[]}});
   const rule=await db.autopilotRule.create({data:{workspaceId:workspace.id,createdByUserId:user.id,sourceKind:"zoom",zoomConnectionId:connection.id,recipeId:recipe.id,name:"Original"}});
   const createdAt=new Date(),job=await db.zoomWebhookJob.create({data:{eventKey:crypto.randomUUID(),payload:{event:"recording.completed",eventTs:createdAt.getTime(),accountId:connection.zoomAccountId,hostId:connection.zoomUserId,meetingUuid:"resume",recordingId:"resume",topic:"Synthetic",durationSeconds:60},createdAt,operationDeadlineAt:new Date(createdAt.getTime()+30*86400_000)}});

@@ -253,8 +253,7 @@ dbDescribe("Project Actor Scope PostgreSQL interface", () => {
 			data: {
 				projectId: created.id,
 				outputTypes: ["short_clip"],
-				clipCountTarget: 3,
-				clipDurationSecTarget: 45,
+				maxClips: 3,
 				toneConstraints: [],
 				captionPreset: "brand_default",
 				platformPlaybookVersion: "test",
@@ -569,8 +568,7 @@ dbDescribe("Project Actor Scope PostgreSQL interface", () => {
 		const foreign = await project(scope(editor.id), "Different project");
 		const settings = contentPackSchema.parse({
 			outputTypes: ["short_clip"],
-			clipCountTarget: 4,
-			clipDurationSecTarget: 45,
+			maxClips: 4,
 			captionPreset: "brand_default",
 			platformPlaybookVersion: "binding-test",
 		});
@@ -590,7 +588,7 @@ dbDescribe("Project Actor Scope PostgreSQL interface", () => {
 			data: {
 				projectId: created.id,
 				...settings,
-				clipCountTarget: 9,
+				maxClips: 9,
 				createdAt: new Date(Date.now() + 1_000),
 			},
 		});
@@ -629,12 +627,7 @@ dbDescribe("Project Actor Scope PostgreSQL interface", () => {
 		const settings = contentPackSchema.parse({
 			outputTypes: ["short_clip"],
 			clipGenerationMode: "best",
-			clipCountTarget: 7,
-			clipDurationSecTarget: 90,
-			minDurationSec: 55,
-			preferredMinDurationSec: 60,
-			preferredMaxDurationSec: 120,
-			maxDurationSec: 130,
+			maxClips: 7,
 			platformTargets: ["facebook_reels"],
 			toneConstraints: ["concise"],
 			captionPreset: "brand_default",
@@ -644,7 +637,7 @@ dbDescribe("Project Actor Scope PostgreSQL interface", () => {
 			specificMoments: "Closing argument",
 			processingStartSec: 10,
 			processingEndSec: 200,
-			clipLengthPreset: "60_to_120s",
+			clipLengthRanges: ["60_to_89s", "90s_to_3m"],
 			defaultAspectRatio: "4:5",
 		});
 		const metadata = {

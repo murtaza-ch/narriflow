@@ -1,6 +1,5 @@
 import {
   type CaptionPreset,
-  type ClipLengthPreset,
   type ContentPack,
   DEFAULT_CAPTION_PRESET,
   type FinishingSettings,
@@ -8,6 +7,7 @@ import {
   isBrandDefaultCaptionPresetId,
   type SocialPlatform,
 } from "@narriflow/validators";
+import { clipLengthsLabel, clipLimitPhrase } from "../_shared/clip-limit-and-lengths";
 import { describeFinishing } from "./finishing-form";
 
 /** The steps a Recipe runs, in order. */
@@ -15,7 +15,7 @@ export type RecipeStepKey = "find" | "clean" | "look" | "finish" | "deliver";
 
 export interface RecipeStep {
   key: RecipeStepKey;
-  /** The chip's words, such as "Find 10 clips · 30–60 s". */
+  /** The chip's words, such as "Find up to 10 clips · 30–59s". */
   label: string;
   /** The longer sentence, for a title or an accessible name. */
   detail: string;
@@ -23,20 +23,13 @@ export interface RecipeStep {
   locked: boolean;
 }
 
-export const LENGTH_LABELS: Record<Exclude<ClipLengthPreset, "auto">, string> = {
-  under_30s: "under 30 s",
-  "30_to_60s": "30–60 s",
-  "60_to_120s": "60–120 s",
-  "120_to_180s": "2–3 min",
-};
-
 const DELIVERY_LABELS: Record<FinishingSettings["delivery"], string> = {
   ready_to_review: "Ready to review",
   propose_to_queue: "Propose to queue",
   send_review_round: "Review round",
 };
 
-type PipelinePack = Pick<ContentPack, "mode" | "clipCountTarget" | "clipLengthPreset" | "removeSilences" | "removeFillerWords" | "autoHook" | "defaultAspectRatio">;
+type PipelinePack = Pick<ContentPack, "mode" | "maxClips" | "clipLengthRanges" | "removeSilences" | "removeFillerWords" | "autoHook" | "defaultAspectRatio">;
 
 /**
  * A Recipe as one line of steps, only those that are on: Find · Clean up ·
@@ -54,12 +47,12 @@ export function recipePipeline(
   if (pack.mode === "caption_only") {
     steps.push({ key: "find", label: "Caption the whole video", detail: "Captions the whole video as one clip", locked: false });
   } else {
-    const count = `Find ${pack.clipCountTarget} clips`;
-    const length = pack.clipLengthPreset === "auto" ? null : LENGTH_LABELS[pack.clipLengthPreset];
+    const clips = clipLimitPhrase(pack.maxClips);
+    const length = clipLengthsLabel(pack.clipLengthRanges);
     steps.push({
       key: "find",
-      label: length ? `${count} · ${length}` : count,
-      detail: [`Finds ${pack.clipCountTarget} clips`, length ? `of ${length}` : "of any length", pack.autoHook ? "that open on a hook" : null]
+      label: length ? `Find ${clips} · ${length}` : `Find ${clips}`,
+      detail: [`Finds ${clips}`, length ? `of ${length}` : "of any length", pack.autoHook ? "that open on a hook" : null]
         .filter(Boolean)
         .join(" "),
       locked: false,

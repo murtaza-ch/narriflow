@@ -87,6 +87,8 @@ export function LinkImportFlow({
       ? { processingStartSec: resumeData.contentPack.processingStartSec, processingEndSec: resumeData.contentPack.processingEndSec }
       : null,
   );
+  // Only Commit's preview reads the length; a resumed Configure offers every clip length.
+  const [sourceDurationSec, setSourceDurationSec] = useState<number | null>(null);
   // Finishing is committed in Configure, never at Commit: a resumed draft keeps
   // the switch it was saved with, a fresh one takes the form's.
   const [finishing, setFinishing] = useState<DraftFinishing | null>(resumeData?.finishing ?? null);
@@ -124,6 +126,7 @@ export function LinkImportFlow({
     setTitle(result.title);
     setMode(draft.contentPack.mode);
     setRange({ processingStartSec: draft.contentPack.processingStartSec, processingEndSec: draft.contentPack.processingEndSec });
+    setSourceDurationSec(result.sourceDurationSec);
     setFinishing(draft.finishing);
     setDraftVersion(draft.version);
     setSourceMediaUrl(linkUrl);
@@ -164,6 +167,7 @@ export function LinkImportFlow({
       ingestFromDrivePicker={fromDrivePicker}
       mode={mode}
       processingRange={range}
+      sourceDurationSec={sourceDurationSec}
       recipeForm={recipeForm}
       recipeContext={recipeContext}
       recipeLooks={recipeLooks}

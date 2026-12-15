@@ -12,8 +12,8 @@ export interface RecipeStarter {
 }
 
 const podcastToShorts = buildGenerationContentPack({
-  clipCountTarget: 10,
-  clipLengthPreset: "30_to_60s",
+  maxClips: 10,
+  clipLengthRanges: ["30_to_59s"],
   defaultAspectRatio: "9:16",
   autoHook: true,
   removeSilences: true,
@@ -23,7 +23,7 @@ export const RECIPE_STARTERS: readonly RecipeStarter[] = [
   {
     id: "podcast-to-shorts",
     name: "Podcast to Shorts",
-    tagline: "Ten hook-first vertical clips from a long conversation.",
+    tagline: "Up to ten hook-first vertical clips from a long conversation.",
     input: { name: "Podcast to Shorts", contentPack: podcastToShorts },
   },
   {
@@ -33,8 +33,7 @@ export const RECIPE_STARTERS: readonly RecipeStarter[] = [
     input: {
       name: "Talking head, cleaned up",
       contentPack: buildGenerationContentPack({
-        clipCountTarget: 6,
-        clipLengthPreset: "under_30s",
+        clipLengthRanges: ["under_30s"],
         defaultAspectRatio: "9:16",
         autoHook: true,
         removeSilences: true,
@@ -50,8 +49,7 @@ export const RECIPE_STARTERS: readonly RecipeStarter[] = [
     input: {
       name: "Webinar highlights",
       contentPack: buildGenerationContentPack({
-        clipCountTarget: 8,
-        clipLengthPreset: "60_to_120s",
+        clipLengthRanges: ["60_to_89s", "90s_to_3m"],
         defaultAspectRatio: "16:9",
         autoHook: false,
       }),

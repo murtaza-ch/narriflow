@@ -4,8 +4,8 @@ import type { GenerationDraftSaveResult } from "@narriflow/validators/api/ingest
 import { createDraftSaveQueue } from "./draft-save-queue";
 
 const settings = finishingSettingsSchema.parse({ topClips: 3 });
-const draft = (state: "on" | "off", clipCountTarget = 10): GenerationDraftInput => ({
-  contentPack: buildGenerationContentPack({ clipCountTarget }),
+const draft = (state: "on" | "off", maxClips = 10): GenerationDraftInput => ({
+  contentPack: buildGenerationContentPack({ maxClips }),
   languageCode: "en",
   finishing: { state, settings, recipe: null, reviewRoundsOnlyInAutopilot: false },
 });
@@ -71,7 +71,7 @@ describe("Configure's draft saves", () => {
     expect(await inFlight).toEqual({ saved: true, version: 2 });
     expect(await older).toEqual({ saved: true, version: 3 });
     expect(await explicit).toEqual({ saved: true, version: 3 });
-    expect(db.state.draft?.contentPack.clipCountTarget).toBe(5);
+    expect(db.state.draft?.contentPack.maxClips).toBe(5);
     expect(db.inFlight).toHaveLength(0);
   });
 

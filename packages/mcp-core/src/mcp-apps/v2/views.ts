@@ -22,7 +22,7 @@ const names: Record<string, string> = {
   tiktok: "TikTok", youtube_shorts: "YouTube Shorts", youtube: "YouTube", instagram_reels: "Instagram Reels", instagram: "Instagram", facebook_reels: "Facebook Reels", facebook: "Facebook", linkedin: "LinkedIn", x: "X",
   ready: "Ready", queued: "Queued", pending: "Queued", processing: "Processing", rendering: "Rendering", completed: "Complete", failed: "Needs attention", detected: "Ready to review", edited: "Edited", accepted: "Queued", working: "Processing", cancelled: "Cancelled",
   controversy: "Controversy", insight: "Insight", hook: "Hook", story: "Story", humor: "Humor", emotional: "Emotional", tutorial: "Tutorial", quote: "Quote", debate: "Debate", surprise: "Surprise",
-  auto: "Automatic length", under_30s: "Under 30 seconds", "30_to_60s": "30–60 seconds", "60_to_120s": "60–120 seconds", "120_to_180s": "120–180 seconds", brand_default: "Brand captions", minimal: "Minimal captions", caption_only: "Caption video", clip: "Generate clips",
+  auto: "Auto", under_30s: "<30s", "30_to_59s": "30–59s", "60_to_89s": "60–89s", "90s_to_3m": "90s–3m", brand_default: "Brand captions", minimal: "Minimal captions", caption_only: "Caption video", clip: "Generate clips",
 };
 function label(value: unknown) {
   const key = text(value);
@@ -93,6 +93,7 @@ export function clipView(payload: Facts, choice: ExportChoice = { aspectRatio: "
 }
 export function uploadView(payload: Facts, context: Facts): CardView {
   const generation = record(record(context.generationContext).contentPack);
+  const lengths = Array.isArray(generation.clipLengthRanges) ? generation.clipLengthRanges : ["auto"];
   if (payload.outcome === "queued_for_ingest") return {
     title: "Your video is on its way", badge: "Upload received", tone: "done",
     html: `<div class="hero"><div class="hero-copy"><span class="done-mark">${checkIcon}</span><h2>Upload received</h2><p>Narriflow is processing your video. Open your project to follow progress and review your clips.</p></div>${heroArt}</div>`,
@@ -100,7 +101,7 @@ export function uploadView(payload: Facts, context: Facts): CardView {
   return {
     title: "Turn a video into clips", badge: "Upload video",
     html: `<label class="dropzone" id="file-picker"><span class="drop-icon">${uploadIcon}</span><strong id="file-name">Choose a file or drop it here</strong><span id="file-description">Video or audio from your device</span><span class="picker-button" aria-hidden="true">Browse files</span><input id="file" type="file" accept="video/*,audio/*" aria-label="Choose a video or audio file">${heroArt}</label>
-      <dl class="facts" aria-label="Generation settings">${context.recipeId ? fact("Settings", "Your saved Recipe") : `${fact("Output", generation.defaultAspectRatio ?? "9:16")}${fact("Clip length", label(generation.clipLengthPreset ?? "auto"))}${fact("Captions", label(generation.captionPreset ?? "brand_default"))}`}</dl>
+      <dl class="facts" aria-label="Generation settings">${context.recipeId ? fact("Settings", "Your saved Recipe") : `${fact("Output", generation.defaultAspectRatio ?? "9:16")}${fact("Number of clips", generation.maxClips ? `Up to ${text(generation.maxClips)}` : "Auto")}${fact("Clip length", lengths.map(label).join(", "))}${fact("Captions", label(generation.captionPreset ?? "brand_default"))}`}</dl>
       <p class="subtle">One credit per started minute of video.</p>`,
   };
 }

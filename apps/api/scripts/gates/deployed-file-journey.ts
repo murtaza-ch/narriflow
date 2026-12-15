@@ -45,7 +45,7 @@ export async function inspectFile(path: string) {
 export function prepareFileJourney(input: { apiOrigin: string; workspaceId: string; source: FileJourneyJournal["source"] }): FileJourneyJournal {
   fact(UUID.test(input.workspaceId), "workspace_identity_invalid");
   return { version: 1, runId: randomUUID(), workspaceId: input.workspaceId, apiOriginHash: originHash(input.apiOrigin), source: input.source,
-    uploadKey: randomUUID(), generationKey: randomUUID(), generation: generationSettingsSchema.parse({ clipCountTarget: 12, clipLengthPreset: "under_30s", defaultAspectRatio: "9:16", languageCode: "en" }), phase: "prepared" };
+    uploadKey: randomUUID(), generationKey: randomUUID(), generation: generationSettingsSchema.parse({ maxClips: 12, clipLengthRanges: ["under_30s"], defaultAspectRatio: "9:16", languageCode: "en" }), phase: "prepared" };
 }
 
 async function json(response: Response) {
@@ -190,7 +190,7 @@ export async function runFileJourney(phase: "upload" | "generate" | "status", in
     fact(!journal.taskId || journal.taskId === result.taskId, "generation_task_changed");
     fact(!journal.generationOperationId || journal.generationOperationId === operation.domainId, "generation_operation_changed");
     journal.taskId = result.taskId; journal.generationOperationId = operation.domainId;
-    const report = { status: "accepted", phase, positiveTask: true, requestedClips: journal.generation.clipCountTarget, requests };
+    const report = { status: "accepted", phase, positiveTask: true, maxClips: journal.generation.maxClips, requests };
     journal.lastReport = report; save("generation_accepted"); return report;
   }
   fact(journal.taskId && journal.generationOperationId, "generation_task_required");
@@ -201,9 +201,8 @@ export async function runFileJourney(phase: "upload" | "generate" | "status", in
   const operation = mcpOperationStatusResultSchema.parse(result.structuredContent?.data);
   fact(operation.operation.id === journal.generationOperationId && operation.results.projectId === journal.projectId, "operation_scope_mismatch");
   const report = { status: operation.state === "working" ? "pending" : operation.state, phase, taskStatus: task.status, notificationDisabled: true,
-    requestedClips: journal.generation.clipCountTarget, actualClips: operation.results.clipIds.length,
+    maxClips: journal.generation.maxClips, actualClips: operation.results.clipIds.length,
     completedItems: operation.items.filter(item => item.state === "completed").length, failedItems: operation.items.filter(item => item.state === "failed").length,
-    selectionBelowRequested: operation.state !== "working" && operation.results.clipIds.length < journal.generation.clipCountTarget,
     failureCode: operation.failureCode === null ? null : /^[a-zA-Z0-9_:-]{1,200}$/.test(operation.failureCode) ? operation.failureCode : "unclassified",
     progress: operation.progress, stage: operation.stage === null ? null : /^[a-z_]{1,60}$/.test(operation.stage) ? operation.stage : "unclassified", requests };
   journal.lastReport = report; save("status_observed"); return report;

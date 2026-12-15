@@ -2088,22 +2088,24 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
             ],
             "type": "string",
           },
-          "clipCountTarget": {
-            "default": 10,
-            "maximum": 30,
-            "minimum": 3,
-            "type": "integer",
-          },
-          "clipLengthPreset": {
-            "default": "auto",
-            "enum": [
+          "clipLengthRanges": {
+            "default": [
               "auto",
-              "under_30s",
-              "30_to_60s",
-              "60_to_120s",
-              "120_to_180s",
             ],
-            "type": "string",
+            "description": "Allowed clip lengths, measured before silence removal and edits. Send auto alone (25 seconds to 3 minutes), or one or more of the other values, each once. under_30s starts at 10 seconds",
+            "items": {
+              "enum": [
+                "auto",
+                "under_30s",
+                "30_to_59s",
+                "60_to_89s",
+                "90s_to_3m",
+              ],
+              "type": "string",
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "type": "array",
           },
           "defaultAspectRatio": {
             "default": "9:16",
@@ -2223,6 +2225,16 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
             ],
             "type": [
               "string",
+              "null",
+            ],
+          },
+          "maxClips": {
+            "default": null,
+            "description": "The most clips to deliver, 1 to 100. Null or omitted is Auto: every good clip found. Fewer are delivered when fewer are good enough",
+            "maximum": 100,
+            "minimum": 1,
+            "type": [
+              "integer",
               "null",
             ],
           },
@@ -3312,22 +3324,24 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
                 ],
                 "type": "string",
               },
-              "clipCountTarget": {
-                "default": 10,
-                "maximum": 30,
-                "minimum": 3,
-                "type": "integer",
-              },
-              "clipLengthPreset": {
-                "default": "auto",
-                "enum": [
+              "clipLengthRanges": {
+                "default": [
                   "auto",
-                  "under_30s",
-                  "30_to_60s",
-                  "60_to_120s",
-                  "120_to_180s",
                 ],
-                "type": "string",
+                "description": "Allowed clip lengths, measured before silence removal and edits. Send auto alone (25 seconds to 3 minutes), or one or more of the other values, each once. under_30s starts at 10 seconds",
+                "items": {
+                  "enum": [
+                    "auto",
+                    "under_30s",
+                    "30_to_59s",
+                    "60_to_89s",
+                    "90s_to_3m",
+                  ],
+                  "type": "string",
+                },
+                "maxItems": 4,
+                "minItems": 1,
+                "type": "array",
               },
               "defaultAspectRatio": {
                 "default": "9:16",
@@ -3338,6 +3352,16 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
                   "4:5",
                 ],
                 "type": "string",
+              },
+              "maxClips": {
+                "default": null,
+                "description": "The most clips to deliver, 1 to 100. Null or omitted is Auto: every good clip found. Fewer are delivered when fewer are good enough",
+                "maximum": 100,
+                "minimum": 1,
+                "type": [
+                  "integer",
+                  "null",
+                ],
               },
               "mode": {
                 "default": "clip",

@@ -23,7 +23,7 @@ setDefaultTimeout(180_000);
 process.env.SOCIAL_TOKEN_ENCRYPTION_KEY ??= "completion-callback-test-key-not-a-secret";
 
 const _publicResolver = async () => [{ address: "93.184.216.34", family: 4 }];
-const pack = contentPackSchema.parse({ outputTypes: ["short_clip"], clipCountTarget: 5, clipDurationSecTarget: 30, platformPlaybookVersion: PLATFORM_PLAYBOOK_VERSION });
+const pack = contentPackSchema.parse({ outputTypes: ["short_clip"], maxClips: 5, platformPlaybookVersion: PLATFORM_PLAYBOOK_VERSION });
 
 describeDb("Completion Callback PostgreSQL invariants", () => {
   let prisma: PrismaClient;

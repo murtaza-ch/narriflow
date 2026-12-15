@@ -32,7 +32,7 @@ export async function prepareSelectionTestExecution(database: PrismaClient, runI
     const project = await database.project.findUniqueOrThrow({ where: { id: run.projectId } });
     await database.project.update({ where: { id: run.projectId }, data: { sourceDurationSeconds: project.sourceDurationSeconds ?? 120, ingestStatus: "ready" } });
     if (!run.contentPackId) {
-      const pack = await database.contentPack.create({ data: { projectId: run.projectId, ...buildGenerationContentPack({ clipCountTarget: 3, clipLengthPreset: "30_to_60s" }) } });
+      const pack = await database.contentPack.create({ data: { projectId: run.projectId, ...buildGenerationContentPack({ clipLengthRanges: ["30_to_59s"] }) } });
       await database.workflowRun.update({ where: { id: run.id }, data: { contentPackId: pack.id } });
     }
     await database.transcript.upsert({ where: { projectId: run.projectId }, update: {}, create: { projectId: run.projectId, status: "completed", sourceRevision: 1, workflowAttemptId: randomUUID(), languageCode: "en", speakerCount: 1,

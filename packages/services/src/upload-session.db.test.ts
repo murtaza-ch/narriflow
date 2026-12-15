@@ -53,12 +53,7 @@ function assertSafeDatabase(url: string) {
 const CONTENT_PACK = {
   outputTypes: ["short_clip"],
   clipGenerationMode: "best",
-  clipCountTarget: 10,
-  clipDurationSecTarget: 45,
-  minDurationSec: 15,
-  preferredMinDurationSec: 30,
-  preferredMaxDurationSec: 60,
-  maxDurationSec: 90,
+  maxClips: 10,
   platformTargets: ["tiktok", "youtube_shorts", "instagram_reels"],
   toneConstraints: ["concise", "conversational"],
   captionPreset: "brand_default",
@@ -68,7 +63,7 @@ const CONTENT_PACK = {
   specificMoments: "",
   processingStartSec: null,
   processingEndSec: null,
-  clipLengthPreset: "auto",
+  clipLengthRanges: ["auto"],
   defaultAspectRatio: "9:16",
 };
 
@@ -1249,7 +1244,7 @@ dbDescribe("Upload Session PostgreSQL invariants", () => {
     const user = await prisma.user.create({ data: { clerkId: `upload-recipe-${randomUUID()}` } });
     const workspace = await prisma.workspace.create({ data: { name: "Upload Recipe", ownerUserId: user.id, pricingTier: "business", members: { create: { userId: user.id, role: "owner" } } } });
     const scope = { actorUserId: user.id, workspaceId: workspace.id };
-    const recipe = await recipeService.create(scope, { name: "Uploads", brandProfileId: null, contentPack: buildGenerationContentPack({ clipCountTarget: 10 }) });
+    const recipe = await recipeService.create(scope, { name: "Uploads", brandProfileId: null, contentPack: buildGenerationContentPack({ maxClips: 10 }) });
     const storage = {
       async grantSinglePut() { return { url: "https://upload.invalid/direct" }; },
       async headExactObjectIfExists() { return null; },
@@ -1276,23 +1271,23 @@ dbDescribe("Upload Session PostgreSQL invariants", () => {
       recipe: recipeUse,
     });
     const stored = async (sessionId: string) => (await prisma.uploadSession.findUniqueOrThrow({ where: { id: sessionId } })).generationSettings as {
-      contentPack: { clipCountTarget: number };
+      contentPack: { maxClips: number };
       recipe: { id: string; revision: number };
     };
 
     const key = randomUUID();
     const first = await open(key);
-    expect(await stored(first.sessionId)).toMatchObject({ contentPack: { clipCountTarget: 10 }, recipe: { id: recipe.id, revision: 1 } });
+    expect(await stored(first.sessionId)).toMatchObject({ contentPack: { maxClips: 10 }, recipe: { id: recipe.id, revision: 1 } });
 
-    await recipeService.update(scope, recipe.id, { expectedRevision: 1, contentPack: buildGenerationContentPack({ clipCountTarget: 4 }) });
+    await recipeService.update(scope, recipe.id, { expectedRevision: 1, contentPack: buildGenerationContentPack({ maxClips: 4 }) });
     const retry = await open(key);
     expect(retry.sessionId).toBe(first.sessionId);
-    expect(await stored(first.sessionId)).toMatchObject({ contentPack: { clipCountTarget: 10 }, recipe: { id: recipe.id, revision: 1 } });
+    expect(await stored(first.sessionId)).toMatchObject({ contentPack: { maxClips: 10 }, recipe: { id: recipe.id, revision: 1 } });
     expect(await prisma.uploadSession.count({ where: { workspaceId: workspace.id } })).toBe(1);
 
     const fresh = await open(randomUUID());
     expect(fresh.sessionId).not.toBe(first.sessionId);
-    expect(await stored(fresh.sessionId)).toMatchObject({ contentPack: { clipCountTarget: 4 }, recipe: { id: recipe.id, revision: 2 } });
+    expect(await stored(fresh.sessionId)).toMatchObject({ contentPack: { maxClips: 4 }, recipe: { id: recipe.id, revision: 2 } });
   })));
   test("a handoff past its expiry can find the caller's own session by key, and nobody else's", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
     const owner = await prisma.user.create({ data: { clerkId: `upload-lookup-${randomUUID()}` } });

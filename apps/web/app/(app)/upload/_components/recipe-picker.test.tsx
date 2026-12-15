@@ -16,7 +16,7 @@ function recipe(id: string, name: string): RecipeSnapshot {
     revision: 1,
     brandProfileId: null,
     languageCode: null,
-    contentPack: buildGenerationContentPack({ clipCountTarget: 8, clipLengthPreset: "30_to_60s", defaultAspectRatio: "9:16" }),
+    contentPack: buildGenerationContentPack({ maxClips: 8, clipLengthRanges: ["30_to_59s"], defaultAspectRatio: "9:16" }),
     finishing: null,
     ruleCount: 0,
     createdAt: "2026-10-01T00:00:00.000Z",
@@ -64,7 +64,7 @@ describe("Recipe picker", () => {
   test("an applied Recipe shows its name and what it makes, with nothing to save", () => {
     const markup = render({});
     expect(markup).toContain("Weekly show");
-    expect(markup).toContain("8 clips · 30–60 s · 9:16");
+    expect(markup).toContain("Up to 8 clips · 30–59s · 9:16");
     expect(markup).not.toContain("Modified");
     expect(markup).not.toContain("Update recipe");
   });
@@ -150,9 +150,9 @@ describe("Recipe picker", () => {
     const finishing = finishingSettingsSchema.parse({ topClips: 3, delivery: "ready_to_review" });
     const finished = { ...WEEKLY, finishing };
     const props = { options: recipeOptions([finished], null, looks), drift: { kind: "applied", source: { kind: "recipe", recipe: finished } } } as const;
-    expect(render(props)).toContain("8 clips · 30–60 s · 9:16 · Finishes top 3");
+    expect(render(props)).toContain("Up to 8 clips · 30–59s · 9:16 · Finishes top 3");
     const withThen = render({ ...props, thenRow: <span>Finish top 3 for review</span> });
-    expect(withThen).toContain("8 clips · 30–60 s · 9:16");
+    expect(withThen).toContain("Up to 8 clips · 30–59s · 9:16");
     expect(withThen).not.toContain("Finishes top 3");
   });
 

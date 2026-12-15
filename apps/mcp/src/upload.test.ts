@@ -48,7 +48,7 @@ describe("local Upload Session delivery", () => {
 
   test.each([false, true, undefined])("freezes notification preference %s at Upload Session open", async notifyOnComplete => {
     let opened: Record<string, unknown> | undefined;
-    const path = await source(), generationContext = buildGenerationContext({ clipCountTarget: 12 });
+    const path = await source(), generationContext = buildGenerationContext({ maxClips: 12 });
     await uploadVideo({ endpoint: "https://narriflow.test", apiKey: "nf_fixture", workspaceId, filePath: path, clientIdempotencyKey: key,
       generationContext, ...(notifyOnComplete === undefined ? {} : { notifyOnComplete }), fetch: async (_target, init) => {
         opened = JSON.parse(String(init?.body));

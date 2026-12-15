@@ -481,7 +481,7 @@ dbDescribe("Standing Grant PostgreSQL invariants", () => {
 		expect(await ruleFingerprint(prisma, f.rule.id)).toBe(bound);
 
 		// Content an editor changes in the Recipe pauses every grant covering a rule that uses it, with the notice and audit path.
-		await recipeService.update(scope(f, "editor"), f.recipe.id, { expectedRevision: 2, contentPack: buildGenerationContentPack({ clipCountTarget: 12 }) });
+		await recipeService.update(scope(f, "editor"), f.recipe.id, { expectedRevision: 2, contentPack: buildGenerationContentPack({ maxClips: 12 }) });
 		expect(await read()).toMatchObject({ revision: 3, contentRevision: 2 });
 		for (const granted of [id, review.id]) {
 			expect(await grantRow(granted)).toMatchObject({ status: "paused", pausedReason: "rule_changed" });

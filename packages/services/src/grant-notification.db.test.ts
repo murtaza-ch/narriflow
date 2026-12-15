@@ -21,7 +21,7 @@ suite('Targeted grant-pause mail',()=>{
  async function fixture(){
   const user=await db.user.create({data:{clerkId:crypto.randomUUID(),primaryEmail:`owner-${crypto.randomUUID()}@example.test`,emailVerifiedAt:new Date()}});users.push(user.id);
   const workspace=await db.workspace.create({data:{name:'Grant mail',ownerUserId:user.id,pricingTier:'business',members:{create:{userId:user.id,role:'owner'}}}});workspaces.push(workspace.id);
-  const recipe=await db.recipe.create({data:{workspaceId:workspace.id,name:'Settings',contentPack:{outputTypes:['short_clip'],clipCountTarget:3,clipDurationSecTarget:45,platformPlaybookVersion:'test'}}});
+  const recipe=await db.recipe.create({data:{workspaceId:workspace.id,name:'Settings',contentPack:{outputTypes:['short_clip'],maxClips:3,platformPlaybookVersion:'test'}}});
   const rule=await db.autopilotRule.create({data:{workspaceId:workspace.id,createdByUserId:user.id,name:'Weekly show',rssUrl:'https://feeds.example.test/feed',recipeId:recipe.id}});
   const grants=createStandingGrants({prisma:db,requireActor:async()=>({userId:user.id,workspaceId:workspace.id,pricingTier:'business',role:'owner',status:'active',ownerUserId:user.id,isPersonalWorkspace:false}) as never});
   const grant=await grants.create({actorUserId:user.id,workspaceId:workspace.id},{kind:'review_send',autopilotRuleId:rule.id,reviewerEmails:['reviewer@example.test'],dailyCap:1,weeklyCap:2,expiresInDays:30});

@@ -3,8 +3,8 @@ import type { ReactNode } from "react";
 
 /**
  * The settings vocabulary shared by the detection settings drawer and the
- * Recipe dialog: titled sections, selects with their label inside, slider
- * rows with a live value, and on/off settings on a soft card.
+ * Recipe dialog: titled sections, selects with their label inside, and on/off
+ * settings on a soft card.
  */
 
 /** A label rendered inside a Select trigger (`startElement`). */
@@ -23,22 +23,6 @@ export function SettingsSection({ title, children }: { title: string; children: 
         {title}
       </Text>
       {children}
-    </Stack>
-  );
-}
-
-export function SliderField({ label, value, children }: { label: string; value: string; children: ReactNode }) {
-  return (
-    <Stack gap="2.5">
-      <Flex align="baseline" justify="space-between" gap="3">
-        <Text fontSize="13px" fontWeight="500" color="fg">
-          {label}
-        </Text>
-        <Text textStyle="data" fontSize="12px" color="fg.muted">
-          {value}
-        </Text>
-      </Flex>
-      <Box px="1">{children}</Box>
     </Stack>
   );
 }

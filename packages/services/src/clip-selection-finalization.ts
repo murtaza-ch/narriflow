@@ -1,4 +1,4 @@
-import type { SelectionContentPack } from "@narriflow/validators";
+import type { ContentPack } from "@narriflow/validators";
 import type { DetectedClipArtifactInput } from "./workflow-run-lifecycle";
 import { CLIP_EDITOR_REQUEST_VERSION, type ClipEditorMergeRejectReason } from "./clip-editor-pass";
 import { clipSelectionEditorInputHash } from "./clip-selection-input";
@@ -56,9 +56,9 @@ export interface ClipSelectionEditorCounts {
 /** Constructed from verified private objects outside the authority transaction. */
 export interface PreparedClipSelectionFinalization {
   proof: ClipSelectionFinalizationProof;
-  outcome: { kind: "caption_only"; clips: DetectedClipArtifactInput[]; contentPack: SelectionContentPack }
+  outcome: { kind: "caption_only"; clips: DetectedClipArtifactInput[]; contentPack: ContentPack }
     | { kind: "empty_pool" }
-    | { kind: "edited"; clips: DetectedClipArtifactInput[]; contentPack: SelectionContentPack; counts: ClipSelectionEditorCounts }
+    | { kind: "edited"; clips: DetectedClipArtifactInput[]; contentPack: ContentPack; counts: ClipSelectionEditorCounts }
     | { kind: "failure"; code: "no_clips_detected" | "selection_input_invalid" | "selection_result_invalid" | "selection_request_too_large" };
 }
 export type ClipSelectionFinalizationResult = { kind: "completed" | "failed" | "cancelled" | "superseded" | "not_prepared" | "phase_advanced"; dispatchIds: string[] }

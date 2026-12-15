@@ -3,7 +3,7 @@ import { BRAND_DEFAULT_CAPTION_PRESET_ID, captionPresetIdSchema } from "./captio
 import { clipAspectRatioSchema, clipCategorySchema, clipRenderResolutionSchema, clipStatusSchema } from "./clip";
 import { clipExportStatusSchema } from "./clip-export";
 import { captionedVideoSettingsSchema, type CaptionedVideoSettings } from "./captioned-video";
-import { clipLengthPresetRanges, clipLengthPresetSchema, clipPlatformTargetSchema, contentPackSchema, generationModeSchema, PLATFORM_PLAYBOOK_VERSION } from "./content-pack";
+import { clipLengthRangesSchema, clipPlatformTargetSchema, contentPackSchema, generationModeSchema, maxClipsSchema, PLATFORM_PLAYBOOK_VERSION } from "./content-pack";
 import { finishingSettingsSchema, type FinishingSettingsInput } from "./finishing";
 import { ingestStatusSchema } from "./ingest";
 import { sourceLanguageCodeSchema } from "./language";
@@ -18,8 +18,8 @@ const date = z.string().datetime();
 const link = z.string().url().max(4_096);
 
 export const generationSettingsSchema = z.strictObject({
-  clipCountTarget: z.number().int().min(3).max(30).default(10),
-  clipLengthPreset: clipLengthPresetSchema.default("auto"),
+  maxClips: maxClipsSchema.default(null).describe("The most clips to deliver, 1 to 100. Null or omitted is Auto: every good clip found. Fewer are delivered when fewer are good enough"),
+  clipLengthRanges: clipLengthRangesSchema.default(["auto"]).describe("Allowed clip lengths, measured before silence removal and edits. Send auto alone (25 seconds to 3 minutes), or one or more of the other values, each once. under_30s starts at 10 seconds"),
   defaultAspectRatio: clipAspectRatioSchema.default("9:16"),
   captionPreset: captionPresetIdSchema.default(BRAND_DEFAULT_CAPTION_PRESET_ID),
   mode: generationModeSchema.default("clip"),
@@ -36,8 +36,8 @@ export type GenerationSettings = z.infer<typeof generationSettingsSchema>;
 export function buildGenerationContentPack(input: z.input<typeof generationSettingsSchema> = {}) {
   const settings = generationSettingsSchema.parse(input);
   return contentPackSchema.parse({
-    outputTypes: ["short_clip"], clipGenerationMode: "best", clipCountTarget: settings.clipCountTarget,
-    ...clipLengthPresetRanges[settings.clipLengthPreset],
+    outputTypes: ["short_clip"], clipGenerationMode: "best",
+    maxClips: settings.maxClips, clipLengthRanges: settings.clipLengthRanges,
     platformTargets: ["tiktok", "youtube_shorts", "instagram_reels"],
     toneConstraints: ["concise", "conversational"],
     captionPreset: settings.captionPreset, platformPlaybookVersion: PLATFORM_PLAYBOOK_VERSION,
@@ -45,7 +45,7 @@ export function buildGenerationContentPack(input: z.input<typeof generationSetti
     addEmojis: settings.addEmojis,
     specificMoments: settings.specificMoments,
     processingStartSec: settings.processingStartSec, processingEndSec: settings.processingEndSec,
-    clipLengthPreset: settings.clipLengthPreset, defaultAspectRatio: settings.defaultAspectRatio,
+    defaultAspectRatio: settings.defaultAspectRatio,
   });
 }
 

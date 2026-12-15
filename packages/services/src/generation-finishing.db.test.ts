@@ -79,14 +79,14 @@ describeDb("Finishing runner on PostgreSQL", () => {
       periodStart: processingPeriodStart(new Date()), reservedSeconds: seconds, ...(state === "settled" ? { state, settledSeconds: seconds, settledAt: new Date() } : { state }) } });
   };
 
-  const PACK = { outputTypes: ["short_clip" as const], clipCountTarget: 5, clipDurationSecTarget: 30, platformPlaybookVersion: "test", defaultAspectRatio: "1:1" as const };
+  const PACK = { outputTypes: ["short_clip" as const], maxClips: 5, platformPlaybookVersion: "test", defaultAspectRatio: "1:1" as const };
 
   /** A finished generation: committed pack, completed transcript, speech-to-text and detection runs, and clips with these scores. */
   async function finishedGeneration(owner: Owner, scores: number[], finishing: FinishingSettingsInput | null = FINISHING, frozen: { actorUserId?: string; dueAt?: Date; autopilotRuleId?: string; autopilotAuthority?: AutopilotFinishingAuthority } = {}) {
     const project = await prisma.project.create({ data: { workspaceId: owner.workspaceId, createdByUserId: owner.user.id, title: "Generated", sourceMediaUrl: "https://example.test/source.mp4",
       sourceDurationSeconds: 120, ingestStatus: "ready", languageCode: "en" } });
     await usage(owner, project, "settled");
-    const pack = await prisma.contentPack.create({ data: { projectId: project.id, outputTypes: ["short_clip"], clipGenerationMode: "best", clipCountTarget: 5, clipDurationSecTarget: 30,
+    const pack = await prisma.contentPack.create({ data: { projectId: project.id, outputTypes: ["short_clip"], clipGenerationMode: "best", maxClips: 5,
       platformTargets: ["tiktok"], toneConstraints: [], captionPreset: "brand_default", platformPlaybookVersion: "test", defaultAspectRatio: "1:1" } });
     const stt = await prisma.workflowRun.create({ data: { projectId: project.id, stage: "stt", status: "completed", idempotencyKey: `stt:${randomUUID()}`, contentPackId: pack.id } });
     await prisma.transcript.create({ data: { projectId: project.id, status: "completed", provider: "elevenlabs", providerModel: "test" } });

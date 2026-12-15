@@ -1,0 +1,56 @@
+import {
+  CLIP_LENGTH_INTERVALS,
+  type ClipLengthRange,
+  type ContentPack,
+  EXPLICIT_CLIP_LENGTH_RANGES,
+  type ExplicitClipLengthRange,
+} from "@narriflow/validators";
+
+/** The clip limit and the clip lengths in words, and the rules their controls follow. */
+
+export const CLIP_LENGTH_LABELS: Record<ClipLengthRange, string> = {
+  auto: "Auto",
+  under_30s: "<30s",
+  "30_to_59s": "30–59s",
+  "60_to_89s": "60–89s",
+  "90s_to_3m": "90s–3m",
+};
+
+/** "up to 10 clips" inside a sentence; Auto has no number, so it reads "all good clips". */
+export function clipLimitPhrase(maxClips: ContentPack["maxClips"]): string {
+  return maxClips === null ? "all good clips" : `up to ${maxClips} clip${maxClips === 1 ? "" : "s"}`;
+}
+
+/** The same on its own, as a label: "Up to 10 clips". */
+export function clipLimitLabel(maxClips: ContentPack["maxClips"]): string {
+  const phrase = clipLimitPhrase(maxClips);
+  return phrase.charAt(0).toUpperCase() + phrase.slice(1);
+}
+
+/** "30–59s, 60–89s", or null for Auto, which has no length to name. */
+export function clipLengthsLabel(ranges: readonly ClipLengthRange[]): string | null {
+  return ranges.includes("auto") ? null : ranges.map((range) => CLIP_LENGTH_LABELS[range]).join(", ");
+}
+
+/** The chosen lengths after one chip is pressed: a length turns Auto off, and clearing the last one turns it back on. */
+export function toggleClipLength(ranges: readonly ClipLengthRange[], pressed: ClipLengthRange): ClipLengthRange[] {
+  if (pressed === "auto") return ["auto"];
+  const next = EXPLICIT_CLIP_LENGTH_RANGES.filter((range) => (range === pressed ? !ranges.includes(range) : ranges.includes(range)));
+  return next.length > 0 ? next : ["auto"];
+}
+
+/** Seconds of the source an import processes, or null while its length isn't known. */
+export function processedSeconds(
+  sourceDurationSec: number | null,
+  range: { processingStartSec: number | null; processingEndSec: number | null },
+): number | null {
+  const end = range.processingEndSec ?? sourceDurationSec;
+  return end === null ? null : end - (range.processingStartSec ?? 0);
+}
+
+/** The lengths offered for a video: those it is long enough for, and any already chosen, so a choice is never hidden. */
+export function offeredClipLengths(chosen: readonly ClipLengthRange[], videoSec: number | null): ExplicitClipLengthRange[] {
+  return EXPLICIT_CLIP_LENGTH_RANGES.filter(
+    (range) => chosen.includes(range) || videoSec === null || CLIP_LENGTH_INTERVALS[range].startMs <= videoSec * 1000,
+  );
+}

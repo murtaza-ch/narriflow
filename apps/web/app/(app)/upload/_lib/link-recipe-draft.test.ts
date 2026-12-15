@@ -120,7 +120,7 @@ describe("Configure after a Commit, with the accepted Project's brand", () => {
   const project = { brandProfileId: BRAND, brandTemplateId: LOOK };
   const draft = { languageCode: "en", contentPack: RECIPE.contentPack };
   const rights = { finishingAvailable: false, canManagePublishing: false, reviewRoundsAvailable: false };
-  const edit = (state: UploadRecipeFormState) => ({ ...state, settings: { ...state.settings, clip: { ...state.settings.clip, clipCountTarget: 9 } } });
+  const edit = (state: UploadRecipeFormState) => ({ ...state, settings: { ...state.settings, clip: { ...state.settings.clip, maxClips: 9 } } });
 
   /** The first Commit applied RECIPE with BRAND; its answer was lost, and the retry form chose OTHER and its brand. */
   function retriedWithOtherBrand() {
@@ -154,7 +154,7 @@ describe("Configure after a Commit, with the accepted Project's brand", () => {
     expect(opened.form.applied?.source).toEqual({ kind: "recipe", recipe: RECIPE });
     expect(opened.form.settings.brandProfileId).toBe(BRAND);
     // Update recipe sends the clip edit, never the retry's brand.
-    expect(recipeUpdate(edit(opened.form))?.patch).toEqual({ contentPack: { ...RECIPE.contentPack, clipCountTarget: 9 }, expectedRevision: RECIPE.revision });
+    expect(recipeUpdate(edit(opened.form))?.patch).toEqual({ contentPack: { ...RECIPE.contentPack, maxClips: 9 }, expectedRevision: RECIPE.revision });
   });
 
   test("a fresh Commit that changed only the applied Recipe's brand opens Modified, through Resume and Reset, and Update recipe saves the brand", () => {
@@ -196,7 +196,7 @@ describe("Configure after a Commit, with the accepted Project's brand", () => {
     const first = initialRecipeForm(context());
     const { form } = committedConfigure(first, draft, project);
     const reset = resetToApplied(edit(form), context());
-    expect([reset.settings.brandProfileId, reset.brandTemplateId, reset.settings.clip.clipCountTarget]).toEqual([BRAND, LOOK, RECIPE.contentPack.clipCountTarget]);
+    expect([reset.settings.brandProfileId, reset.brandTemplateId, reset.settings.clip.maxClips]).toEqual([BRAND, LOOK, RECIPE.contentPack.maxClips]);
     // The Recipe moved to the other brand since it was applied: Apply latest takes its settings, not its brand.
     // The latest revision is the new baseline, so the Project's brand now differs from it and Update recipe would write it back.
     const latest = applyRecipeChoice(form, { kind: "recipe", id: RECIPE.id }, context([MOVED, OTHER]));
@@ -219,7 +219,7 @@ describe("Configure after a Commit, with the accepted Project's brand", () => {
     const gone = { ...context(), brandProfiles: [{ id: OTHER_BRAND, defaultTemplateId: OTHER_LOOK }] };
     const reset = resetToApplied(edit(opened.form), gone);
     expect(reset.applied).toEqual(opened.form.applied);
-    expect([reset.settings.brandProfileId, reset.settings.clip.clipCountTarget]).toEqual([OTHER_BRAND, RECIPE.contentPack.clipCountTarget]);
+    expect([reset.settings.brandProfileId, reset.settings.clip.maxClips]).toEqual([OTHER_BRAND, RECIPE.contentPack.maxClips]);
     expect(recipeDrift(reset, gone).kind).toBe("modified");
     expect(recipeUpdate(reset)?.patch).toEqual({ brandProfileId: OTHER_BRAND, expectedRevision: RECIPE.revision });
   });

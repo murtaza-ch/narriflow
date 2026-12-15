@@ -128,7 +128,7 @@ suite("Durable bounded execution maintenance", () => {
       await database.$transaction(tx => appendExecutionDispatch(tx, { deploymentEpoch: epoch, generation: 1, kind: "import_pipeline", subject: { kind: "ingest_job", id: job.id }, inputHash: "a".repeat(64), dueAt: new Date(0) }));
       return { project: row, job };
     };
-    const pack = (projectId: string, draft: boolean) => database.contentPack.create({ data: { projectId, draft, outputTypes: ["short_clip"], clipGenerationMode: "best", clipCountTarget: 10, clipDurationSecTarget: 45, platformTargets: ["tiktok"], toneConstraints: [], captionPreset: "brand_default", platformPlaybookVersion: "2026-07-01" } });
+    const pack = (projectId: string, draft: boolean) => database.contentPack.create({ data: { projectId, draft, outputTypes: ["short_clip"], clipGenerationMode: "best", maxClips: 10, platformTargets: ["tiktok"], toneConstraints: [], captionPreset: "brand_default", platformPlaybookVersion: "2026-07-01" } });
     const draft = await source("Abandoned draft"), none = await source("No pack"), committed = await source("Committed pack"), expired = await source("Expired", { expiresAt: new Date(0) });
     await Promise.all([pack(draft.project.id, true), pack(committed.project.id, false), pack(expired.project.id, false)]);
     const jobs = [draft, none, committed, expired].map(row => row.job.id);

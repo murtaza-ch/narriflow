@@ -39,7 +39,7 @@ async function fixture() {
     if (url.pathname.includes("/upload-sessions/")) {
       expect(headers.get("Authorization")).toBe(`Bearer ${apiKey}`);
       if (url.pathname.endsWith("/open")) {
-        expect(body.clientIdempotencyKey).toBe(journal.uploadKey); expect(body.generationContext.contentPack.clipCountTarget).toBe(12);
+        expect(body.clientIdempotencyKey).toBe(journal.uploadKey); expect(body.generationContext.contentPack.maxClips).toBe(12);
         expect(body.generationContext.languageCode).toBe("en"); expect(body.generationContext.finishing).toBeUndefined();
         return Response.json(finalized ? { outcome: "queued_for_ingest", projectId, sessionId, queuedJobId } :
           { outcome: "uploading", projectId, sessionId, transfer: { kind: "single", contentType: "video/webm", grant: { url: storageUrl } } });
@@ -89,9 +89,9 @@ async function fixture() {
 test("fixture-only real uploader journals identities before PUT, disables notifications before MCP and reports actual selection", async () => {
   const f = await fixture();
   expect(await f.run("upload")).toMatchObject({ status: "accepted", notificationDisabled: true });
-  expect(await f.run("generate")).toMatchObject({ status: "accepted", positiveTask: true, requestedClips: 12 });
+  expect(await f.run("generate")).toMatchObject({ status: "accepted", positiveTask: true, maxClips: 12 });
   expect(f.journal.taskId).toBe(f.taskId);
-  expect(await f.run("status")).toMatchObject({ status: "completed", requestedClips: 12, actualClips: 3, selectionBelowRequested: true, completedItems: 3 });
+  expect(await f.run("status")).toMatchObject({ status: "completed", maxClips: 12, actualClips: 3, completedItems: 3 });
   const serialized = JSON.stringify(f.saved);
   for (const forbidden of ["https:", "private_fixture_clerk", "nf_private_fixture", "fixture_grant_secret", "never-journal"]) expect(serialized).not.toContain(forbidden);
   expect(f.calls.map(call => call.method).every(method => ["POST", "PUT", "GET"].includes(method))).toBe(true);

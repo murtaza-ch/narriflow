@@ -38,7 +38,7 @@ export async function runSelectionFinalizationFixture(database: PrismaClient) {
       const workspace = await database.workspace.create({ data: { ownerUserId: user.id, name: "Synthetic selection Hyperdrive gate" } });
       const project = await database.project.create({ data: { workspaceId: workspace.id, title: synthetic.planning.projectTitle, sourceMediaUrl: "r2://synthetic/selection-gate", sourceStorageKey: "synthetic/selection/source.mp4", sourceDurationSeconds: 10800, ingestStatus: "ready" } });
       projectId = project.id;
-      const pack = await database.contentPack.create({ data: { projectId, outputTypes: ["short_clip"], clipCountTarget: 30, clipDurationSecTarget: 45,
+      const pack = await database.contentPack.create({ data: { projectId, outputTypes: ["short_clip"],
         toneConstraints: synthetic.planning.contentPack.toneConstraints, captionPreset: synthetic.planning.contentPack.captionPreset, platformPlaybookVersion: "platform-playbook-v1" } });
       const transcript = await database.transcript.create({ data: { projectId, status: "completed", workflowAttemptId: crypto.randomUUID(), sourceRevision: 1, selectionGeneration: 1,
         text: synthetic.planning.fullText, utterancesJson: synthetic.planning.utterances, languageCode: "en", speakerCount: 2 } });

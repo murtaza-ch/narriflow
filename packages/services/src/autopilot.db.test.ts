@@ -25,8 +25,7 @@ import { listWorkspaceEvents } from "./workspace-event";
 
 const CONTENT_PACK = contentPackSchema.parse({
   outputTypes: ["short_clip"],
-  clipCountTarget: 10,
-  clipDurationSecTarget: 45,
+  maxClips: 10,
   platformPlaybookVersion: "2026-10-04",
 });
 
@@ -430,7 +429,7 @@ describeDb("Autopilot database concurrency and recovery", () => {
       const f = await businessFixture("edit-next");
       const scope = { actorUserId: f.creator.id, workspaceId: f.workspace.id };
       const finishing = { topClips: 2, minScore: 0, aspectRatios: ["9:16" as const], copyPlatforms: [], resolution: "1080p" as const, delivery: "ready_to_review" as const, queueAccountIds: [] };
-      const recipe = await saveRecipe(f, { brandProfileId: null, languageCode: "en", contentPack: contentPackSchema.parse({ ...CONTENT_PACK, clipCountTarget: 10 }), finishing });
+      const recipe = await saveRecipe(f, { brandProfileId: null, languageCode: "en", contentPack: contentPackSchema.parse({ ...CONTENT_PACK, maxClips: 10 }), finishing });
       // The feed gains a newer episode between the two runs.
       let episodes = ["episode-one"];
       const service = new AutopilotTestRuntime(prisma, { fetchFeed: async () => feedWith(...episodes)() });
@@ -445,16 +444,16 @@ describeDb("Autopilot database concurrency and recovery", () => {
       expect(await service.drive(rule.id)).toMatchObject({ kind: "complete", imported: 1 });
       const before = await importedPack("episode-one");
       // The Project records which Recipe revision its settings came from.
-      expect(before).toMatchObject({ languageCode: "en", pack: { clipCountTarget: 10, finishing, recipe: { id: recipe.id, revision: recipe.revision } } });
+      expect(before).toMatchObject({ languageCode: "en", pack: { maxClips: 10, finishing, recipe: { id: recipe.id, revision: recipe.revision } } });
 
       // One edit: more clips, another language, no finishing.
-      const edited = await recipeService.update(scope, recipe.id, { expectedRevision: recipe.revision, languageCode: "es", contentPack: contentPackSchema.parse({ ...CONTENT_PACK, clipCountTarget: 4 }), finishing: null });
+      const edited = await recipeService.update(scope, recipe.id, { expectedRevision: recipe.revision, languageCode: "es", contentPack: contentPackSchema.parse({ ...CONTENT_PACK, maxClips: 4 }), finishing: null });
       expect(edited.revision).toBe(recipe.revision + 1);
       episodes = ["episode-two", "episode-one"];
       await onlyDue(rule.id);
       expect(await service.drive(rule.id)).toMatchObject({ kind: "complete", imported: 1 });
       const after = await importedPack("episode-two");
-      expect(after).toMatchObject({ languageCode: "es", pack: { clipCountTarget: 4, finishing: null, recipe: { id: recipe.id, revision: edited.revision } } });
+      expect(after).toMatchObject({ languageCode: "es", pack: { maxClips: 4, finishing: null, recipe: { id: recipe.id, revision: edited.revision } } });
 
       // The first import still has the settings it was made with.
       expect(await importedPack("episode-one")).toEqual(before);

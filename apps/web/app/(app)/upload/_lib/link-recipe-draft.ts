@@ -19,8 +19,9 @@ export interface KeptLinkRecipe {
 
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem">;
 
+/** The version changes when a saved Recipe's settings change shape, so an older record is never read. */
 export function linkRecipeDraftKey(workspaceId: string, projectId: string) {
-  return `narriflow:link-recipe:${workspaceId}:${projectId}`;
+  return `narriflow:link-recipe:v2:${workspaceId}:${projectId}`;
 }
 
 function sessionStore(): Storage | null {

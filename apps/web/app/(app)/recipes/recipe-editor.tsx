@@ -24,8 +24,6 @@ import { Button, IconButton } from "@narriflow/ui/components/button";
 import { useConfirm } from "@narriflow/ui/components/confirm-dialog";
 import { Input } from "@narriflow/ui/components/input";
 import { SegmentedControl } from "@narriflow/ui/components/segmented-control";
-import { Select } from "@narriflow/ui/components/select";
-import { Slider } from "@narriflow/ui/components/slider";
 import { Switch } from "@narriflow/ui/components/switch";
 import { Textarea } from "@narriflow/ui/components/textarea";
 import { toaster } from "@narriflow/ui/components/toaster";
@@ -34,7 +32,6 @@ import {
   CAPTION_PRESETS,
   type CaptionPresetId,
   clipAspectRatioOptions,
-  type ClipLengthPreset,
   type ClipPlatformTarget,
   clipPlatformTargetSchema,
   type ContentPack,
@@ -50,22 +47,23 @@ import { SOCIAL_PLATFORM_LABELS } from "@/lib/social-post-status";
 import { PlanLimitNotice } from "../_components/plan-limit-notice";
 import { UpgradeGem } from "../_components/upgrade";
 import { ChoiceChip } from "../_shared/choice-chip";
+import { ClipLengthField, ClipLimitField } from "../_shared/clip-limit-and-length-fields";
+import { clipLengthsLabel, clipLimitLabel, clipLimitPhrase } from "../_shared/clip-limit-and-lengths";
 import { LANGUAGE_OPTIONS } from "../_shared/languages";
 import { LookGallery } from "../_shared/look-gallery";
 import { MomentSuggestions } from "../_shared/moment-suggestions";
-import { InlineLabel, SliderField } from "../_shared/settings-fields";
 import { StyleThumb } from "../_shared/style-thumb";
 import { ToneChips } from "../_shared/tone-chips";
 import { PaletteDots } from "../brand-kit/_components/brand-kit-ui";
 import { AccessNote, type WorkspaceAccess } from "../settings/_components/access-note";
-import { clipLengthItems, RatioIcon } from "../upload/_components/format-settings";
+import { RatioIcon } from "../upload/_components/format-settings";
 import { LanguageSelect } from "../upload/_components/language-select";
 import { describeRecipe } from "./describe-recipe";
 import { describeFinishing, finishingFromDraft } from "./finishing-form";
 import { DeliverFields, FinishFields, useFinishingUpgrade } from "./finishing-fields";
 import { useLeaveGuard } from "./leave-guard";
 import { copyInput, describeRecipeWarnings, draftFromRecipe, editorChanges, type ParsedRecipeInput, recipeFromDraft, type RecipeDraft } from "./recipe-form";
-import { LENGTH_LABELS, recipeLookLabel, recipeLookPreset } from "./recipe-pipeline";
+import { recipeLookLabel, recipeLookPreset } from "./recipe-pipeline";
 import type { QueueAccount, RecipeBrandLook, RecipeBrandProfile, RecipesApi } from "./recipes-data";
 import { clearStoredDraft, readStoredDraft, writeStoredDraft } from "./stored-draft";
 
@@ -306,6 +304,11 @@ export function RecipeEditor(props: RecipeEditorProps) {
   const finishing = "input" in result ? result.input.finishing : finishingFromDraftOrNull(draft);
   const cleanups = [draft.removeSilences ? "Silences" : null, draft.removeFillerWords ? "filler words" : null].filter(Boolean).join(" and ");
   const finishOn = draft.finishing.enabled && finishingAvailable;
+  // Saving is still fine: finishing takes the clips there are.
+  const topClipsNote =
+    finishOn && !findOff && draft.maxClips !== null && Number(draft.finishing.topClips) > draft.maxClips
+      ? `Finishing takes the top ${draft.finishing.topClips}, but this Recipe makes ${clipLimitPhrase(draft.maxClips)}.`
+      : null;
   const steps: Array<{ key: StepKey; icon: ReactNode; title: string; summary: string; body: ReactNode; control?: ReactNode; notice?: ReactNode; off?: boolean }> = [
     {
       key: "source",
@@ -325,8 +328,8 @@ export function RecipeEditor(props: RecipeEditorProps) {
       summary: findOff
         ? "Caption the whole video as one clip"
         : [
-            `${draft.clipCountTarget} clips`,
-            draft.clipLengthPreset === "auto" ? "any length" : LENGTH_LABELS[draft.clipLengthPreset],
+            clipLimitLabel(draft.maxClips),
+            clipLengthsLabel(draft.clipLengthRanges) ?? "any length",
             draft.autoHook ? "hook first" : null,
             draft.specificMoments.trim() ? "your moments" : null,
           ]
@@ -379,7 +382,16 @@ export function RecipeEditor(props: RecipeEditorProps) {
         />
       ),
       notice: finishingAvailable ? null : <FinishUpgradeNotice />,
-      body: <FinishFields idPrefix="recipe-finish" draft={draft.finishing} format={draft.defaultAspectRatio} onChange={(finishing) => set({ finishing })} disabled={locked} />,
+      body: (
+        <Stack gap="4">
+          <FinishFields idPrefix="recipe-finish" draft={draft.finishing} format={draft.defaultAspectRatio} onChange={(finishing) => set({ finishing })} disabled={locked} />
+          {topClipsNote ? (
+            <Text fontSize="12.5px" color="fg.muted">
+              {topClipsNote}
+            </Text>
+          ) : null}
+        </Stack>
+      ),
     },
     {
       key: "deliver",
@@ -737,20 +749,10 @@ function FindClipsFields({ draft, set, readOnly, disabled }: { draft: RecipeDraf
       />
       {clipMode ? (
         <>
-          <Grid templateColumns={{ base: "1fr", md: "minmax(0, 1fr) minmax(0, 1fr)" }} gap="4" alignItems="end">
-            <SliderField label="Clips per video" value={draft.clipCountTarget}>
-              <Slider aria-label={["Clips per video"]} min={3} max={30} step={1} value={Number(draft.clipCountTarget) || 10} onValueChange={(value) => set({ clipCountTarget: String(value) })} disabled={disabled} />
-            </SliderField>
-            <Select
-              ariaLabel="Clip length"
-              items={clipLengthItems}
-              value={draft.clipLengthPreset}
-              onValueChange={(value) => set({ clipLengthPreset: value as ClipLengthPreset })}
-              startElement={<InlineLabel>Clip length</InlineLabel>}
-              disabled={disabled}
-              size="md"
-            />
-          </Grid>
+          <Box maxW="sm">
+            <ClipLimitField value={draft.maxClips} onChange={(maxClips) => set({ maxClips })} disabled={disabled} />
+          </Box>
+          <ClipLengthField value={draft.clipLengthRanges} onChange={(clipLengthRanges) => set({ clipLengthRanges })} disabled={disabled} />
           <Box>
             <FieldLabel
               htmlFor={momentsId}

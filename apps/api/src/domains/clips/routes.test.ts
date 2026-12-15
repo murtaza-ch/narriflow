@@ -63,8 +63,7 @@ const headers = {
 };
 const pack = contentPackSchema.parse({
   outputTypes: ["short_clip"],
-  clipCountTarget: 3,
-  clipDurationSecTarget: 45,
+  maxClips: 3,
   platformPlaybookVersion: "platform-playbook-v1",
 });
 const base = `/api/projects/${PROJECT_ID}/clips`;

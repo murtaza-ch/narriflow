@@ -1,4 +1,4 @@
-import { splitUtterancesIntoSentences, wholeSourceWindow, wholeSourceWindowFault, USER_ERROR_MESSAGES, type SelectionContentPack, type TranscriptUtterance } from "@narriflow/validators";
+import { splitUtterancesIntoSentences, wholeSourceWindow, wholeSourceWindowFault, USER_ERROR_MESSAGES, type ContentPack, type TranscriptUtterance } from "@narriflow/validators";
 import { WorkflowFailure } from "./workflow-attempt-contract";
 import { buildCaptionOnlyTranscriptSlice, buildUserPrompt, resolveDurationPolicy,
   formatTranscriptForLlm, CLIP_SELECTION_WINDOW_SECONDS, CLIP_SELECTION_OVERLAP_SECONDS,
@@ -7,7 +7,7 @@ import { buildCaptionOnlyTranscriptSlice, buildUserPrompt, resolveDurationPolicy
 /** Private-object builder input. This content never enters Workflow parameters or step results. */
 export interface ClipSelectionPlanInput {
   projectTitle: string;
-  contentPack: SelectionContentPack;
+  contentPack: ContentPack;
   sourceDurationSec: number | null;
   sourceProbeDurationSec: number | null;
   utterances: TranscriptUtterance[];
@@ -67,7 +67,7 @@ export function buildClipSelectionPlan(input: ClipSelectionPlanInput): ParallelC
 export function clipSelectionWindowPrompt(input: ClipSelectionPlanInput, plan: ParallelClipSelectionPlan, window: PlannedClipSelectionWindow): string | null {
   if (!window.utterances.length) return null;
   const pack = input.contentPack;
-  return buildUserPrompt(input.projectTitle, formatTranscriptForLlm(window.utterances), pack.clipDurationSecTarget, plan.durationPolicy, pack.platformTargets, pack.toneConstraints,
+  return buildUserPrompt(input.projectTitle, formatTranscriptForLlm(window.utterances), plan.durationPolicy, pack.platformTargets, pack.toneConstraints,
     input.speakerCount ?? 1, Math.round(plan.totalDurationSec / 60), {
       autoHook: pack.autoHook, specificMoments: pack.specificMoments, processingStartSec: pack.processingStartSec, processingEndSec: pack.processingEndSec,
       sourceLanguageCode: input.sourceLanguageCode, audienceDataLine: input.audienceDataLine,
