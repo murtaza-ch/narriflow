@@ -53,7 +53,7 @@ already says (IDs, state, export IDs) plus a `details` field that points at a
 hydrator (`src/hydrators.ts`, registered under `hydrators` in `src/index.ts`).
 Zapier calls the hydrator only for an event it has not delivered, so a poll that
 finds nothing new reads nothing but the feed. Each hydrator makes the reads one
-event needs (Clips Ready: the project and its top 10 clips; Export Finished: the
+event needs (Clips Ready: the project and the top 10 clips of that generation; Export Finished: the
 operation; Finishing Ready and Autopilot: the project; posts: the clip) and
 returns `available: false` for a subject that was deleted, since a dehydrated field
 cannot drop its event. Because Zapier nests the result under `details`, mapped

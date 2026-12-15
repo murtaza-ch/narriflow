@@ -3,24 +3,29 @@ import { PLATFORM_LABELS } from '../types';
 
 /** Generation and finishing settings shared by Submit Video Link and Generate Clips. */
 
+/** Shortest first: the order the API stores, so one choice always makes one request key. */
+const CLIP_LENGTH_LABELS: Record<string, string> = {
+  auto: 'Auto',
+  under_30s: 'Under 30 seconds',
+  '30_to_59s': '30 to 59 seconds',
+  '60_to_89s': '60 to 89 seconds',
+  '90s_to_3m': '90 seconds to 3 minutes',
+};
+const CLIP_LENGTH_ORDER = Object.keys(CLIP_LENGTH_LABELS);
+
 export const GENERATION_FIELDS: PlainInputField[] = [
   {
-    key: 'clipCountTarget',
+    key: 'maxClips',
     label: 'Number of Clips',
     type: 'integer',
-    helpText: 'How many clips to look for, from 3 to 30. Leave empty for 10.',
+    helpText: 'The most clips to deliver, from 1 to 100. Leave empty for Auto: every good clip we find.',
   },
   {
-    key: 'clipLengthPreset',
+    key: 'clipLengthRanges',
     label: 'Clip Length',
-    choices: {
-      auto: 'Auto',
-      under_30s: 'Under 30 seconds',
-      '30_to_60s': '30 to 60 seconds',
-      '60_to_120s': '60 to 120 seconds',
-      '120_to_180s': '120 to 180 seconds',
-    },
-    helpText: 'Leave empty for Auto.',
+    list: true,
+    choices: CLIP_LENGTH_LABELS,
+    helpText: 'Choose one or more lengths, or leave empty for Auto. Auto can\'t be combined with other lengths. Applies before silence removal and edits.',
   },
   {
     key: 'specificMoments',
@@ -53,8 +58,8 @@ export const FINISHING_FIELDS: PlainInputField[] = [
 ];
 
 export interface SettingsInput {
-  clipCountTarget?: number | string;
-  clipLengthPreset?: string;
+  maxClips?: number | string;
+  clipLengthRanges?: string[] | string;
   specificMoments?: string;
   finishingTopClips?: number | string;
   finishingMinScore?: number | string;
@@ -75,11 +80,17 @@ function text(value: string | undefined): string | undefined {
   return trimmed === '' ? undefined : trimmed;
 }
 
+/** A list field's values. Zapier sends an array, or one comma-separated string when a person maps it. */
+function list(value: string[] | string | undefined): string[] {
+  return (Array.isArray(value) ? value : String(value ?? '').split(',')).map((entry) => entry.trim()).filter(Boolean);
+}
+
 /** The request's `generation` object, or undefined to use the Workspace defaults. */
 export function generationSettings(z: ZObject, input: SettingsInput) {
+  const clipLengthRanges = list(input.clipLengthRanges).sort((a, b) => CLIP_LENGTH_ORDER.indexOf(a) - CLIP_LENGTH_ORDER.indexOf(b));
   const settings = {
-    clipCountTarget: integer(z, 'Number of Clips', input.clipCountTarget),
-    clipLengthPreset: text(input.clipLengthPreset),
+    maxClips: integer(z, 'Number of Clips', input.maxClips),
+    clipLengthRanges: clipLengthRanges.length > 0 ? clipLengthRanges : undefined,
     specificMoments: text(input.specificMoments),
   };
   const given = Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== undefined));
@@ -90,9 +101,7 @@ export function generationSettings(z: ZObject, input: SettingsInput) {
 export function finishingSettings(z: ZObject, input: SettingsInput) {
   const topClips = integer(z, 'Finish Automatically: Top Clips', input.finishingTopClips);
   const minScore = integer(z, 'Finish Automatically: Minimum Virality Score', input.finishingMinScore);
-  const copyPlatforms = (Array.isArray(input.finishingCopyPlatforms) ? input.finishingCopyPlatforms : String(input.finishingCopyPlatforms ?? '').split(','))
-    .map((platform) => platform.trim())
-    .filter(Boolean);
+  const copyPlatforms = list(input.finishingCopyPlatforms);
   if (topClips === undefined) {
     if (minScore !== undefined || copyPlatforms.length > 0) {
       throw new z.errors.Error('Set Finish Automatically: Top Clips, or clear the other finishing fields.', 'invalid_input', 400);

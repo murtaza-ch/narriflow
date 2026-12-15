@@ -32,7 +32,7 @@ function post(path: string, status: number, reply: unknown, headers: Record<stri
 }
 
 describe('Submit Video Link', () => {
-  const input = { url: ' https://www.youtube.com/watch?v=abc ', title: 'Episode 42', brandProfileId: uuid(50), clipCountTarget: '8', clipLengthPreset: '30_to_60s', specificMoments: '', finishingTopClips: '3', finishingCopyPlatforms: ['tiktok'] };
+  const input = { url: ' https://www.youtube.com/watch?v=abc ', title: 'Episode 42', brandProfileId: uuid(50), maxClips: '8', clipLengthRanges: ['60_to_89s', 'under_30s'], specificMoments: '', finishingTopClips: '3', finishingCopyPlatforms: ['tiktok'] };
 
   it('posts the link with committed generation and finishing settings', async () => {
     const seen = post('/projects', 202, accepted('intake', 'op_CCCCCCCCCCCCCCCCCCCCCCC'));
@@ -41,7 +41,7 @@ describe('Submit Video Link', () => {
       url: 'https://www.youtube.com/watch?v=abc',
       title: 'Episode 42',
       brandProfileId: uuid(50),
-      generation: { clipCountTarget: 8, clipLengthPreset: '30_to_60s' },
+      generation: { maxClips: 8, clipLengthRanges: ['under_30s', '60_to_89s'] },
       finishing: { topClips: 3, copyPlatforms: ['tiktok'], delivery: 'ready_to_review' },
     });
     assert.equal(result.id, uuid(4));
@@ -70,8 +70,15 @@ describe('Submit Video Link', () => {
     const a = post('/projects', 202, accepted('intake', 'op_CCCCCCCCCCCCCCCCCCCCCCC'));
     await run('creates', 'submit_video_link', bundle(input));
     const b = post('/projects', 202, accepted('intake', 'op_CCCCCCCCCCCCCCCCCCCCCCC'));
-    await run('creates', 'submit_video_link', bundle({ ...input, clipCountTarget: '9' }));
+    await run('creates', 'submit_video_link', bundle({ ...input, maxClips: '9' }));
     assert.notEqual(a[0]!.key, b[0]!.key);
+    const c = post('/projects', 202, accepted('intake', 'op_CCCCCCCCCCCCCCCCCCCCCCC'));
+    await run('creates', 'submit_video_link', bundle({ ...input, clipLengthRanges: ['under_30s'] }));
+    assert.notEqual(a[0]!.key, c[0]!.key);
+    // The same lengths picked in another order are the same request.
+    const d = post('/projects', 202, accepted('intake', 'op_CCCCCCCCCCCCCCCCCCCCCCC'));
+    await run('creates', 'submit_video_link', bundle({ ...input, clipLengthRanges: 'under_30s, 60_to_89s' }));
+    assert.equal(a[0]!.key, d[0]!.key);
   });
 
   it('refuses finishing options without Top Clips before calling the API', async () => {
@@ -79,7 +86,7 @@ describe('Submit Video Link', () => {
       assert.match(zapierError(err).message, /Top Clips/);
       return true;
     });
-    await assert.rejects(run('creates', 'submit_video_link', bundle({ url: 'https://youtu.be/abc', clipCountTarget: 'many' })), (err) => {
+    await assert.rejects(run('creates', 'submit_video_link', bundle({ url: 'https://youtu.be/abc', maxClips: 'many' })), (err) => {
       assert.match(zapierError(err).message, /whole number/);
       return true;
     });
@@ -100,8 +107,8 @@ describe('Submit Video Link', () => {
 describe('Generate Clips', () => {
   it('posts to the project\'s generations with its own key', async () => {
     const seen = post(`/projects/${uuid(4)}/generations`, 202, accepted('generation', 'op_AAAAAAAAAAAAAAAAAAAAAAA'));
-    const result = await run('creates', 'generate_clips', bundle({ projectId: uuid(4), forceRegenerate: true, clipCountTarget: 5 }));
-    assert.deepEqual(seen[0]!.body, { generation: { clipCountTarget: 5 }, forceRegenerate: true });
+    const result = await run('creates', 'generate_clips', bundle({ projectId: uuid(4), forceRegenerate: true, maxClips: 5 }));
+    assert.deepEqual(seen[0]!.body, { generation: { maxClips: 5 }, forceRegenerate: true });
     assert.equal(seen[0]!.key, idempotencyKey('generate-clips', { projectId: uuid(4), ...seen[0]!.body }));
     assert.equal(result.operationKind, 'generation');
   });

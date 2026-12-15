@@ -34,14 +34,21 @@ describe('Clips Ready', () => {
     assert.equal(items[0].projectId, uuid(5));
     assert.equal(items[0].state, 'partial');
     assert.equal(items[0].operationId, 'op_BBBBBBBBBBBBBBBBBBBBBBB');
-    assert.deepEqual(pointer(items[0].details), { method: 'hydrators.hydrateClipsReady', input: { projectId: uuid(5) } });
-    assert.deepEqual(pointer(items[1].details).input, { projectId: uuid(4) });
+    assert.deepEqual(pointer(items[0].details), { method: 'hydrators.hydrateClipsReady', input: { projectId: uuid(5), operationId: 'op_BBBBBBBBBBBBBBBBBBBBBBB' } });
+    assert.deepEqual(pointer(items[1].details).input, { projectId: uuid(4), operationId: 'op_AAAAAAAAAAAAAAAAAAAAAAA' });
   });
 
-  it('hydrates an event with the project title and its top clips only when Zapier asks', async () => {
+  const generation = (clipIds: string[]) => ({ operationId: 'op_AAAAAAAAAAAAAAAAAAAAAAA', kind: 'generation', state: 'completed', stage: null, progress: 1, items: [],
+    results: { projectId: uuid(4), clipIds, exportId: null }, notices: [], failureCode: null, reviewUrl: null, statusUrl: 'http://localhost:4000/api/v1/operations/op_AAAAAAAAAAAAAAAAAAAAAAA' });
+
+  it('hydrates an event with the project title and that generation\'s own top clips only when Zapier asks', async () => {
     narriflow().get(api(`/projects/${uuid(4)}`)).reply(200, project(uuid(4), 'Episode 41'));
-    narriflow().get(api(`/projects/${uuid(4)}/clips`)).query({ limit: '10' }).reply(200, { items: [clip(10, 'Launch week two', 1, uuid(4)), clip(11, null, 1, uuid(4))], nextCursor: null });
-    const details = await hydrate('hydrateClipsReady', { projectId: uuid(4) });
+    // Twelve clips, so ten are read. Eight of those were deleted since.
+    narriflow().get(api('/operations/op_AAAAAAAAAAAAAAAAAAAAAAA')).reply(200, generation(Array.from({ length: 12 }, (_, index) => uuid(10 + index))));
+    narriflow().get(api(`/clips/${uuid(10)}`)).reply(200, { clip: clip(10, 'Launch week two', 1, uuid(4)) });
+    narriflow().get(api(`/clips/${uuid(11)}`)).reply(200, { clip: clip(11, null, 1, uuid(4)) });
+    for (let id = 12; id < 20; id++) narriflow().get(api(`/clips/${uuid(id)}`)).reply(404, apiError('clip_not_found', 'This clip doesn\'t exist.'));
+    const details = await hydrate('hydrateClipsReady', { projectId: uuid(4), operationId: 'op_AAAAAAAAAAAAAAAAAAAAAAA' });
     assert.equal(details.available, true);
     assert.equal(details.projectTitle, 'Episode 41');
     assert.equal(details.reviewUrl, `https://app.narriflow.com/projects/${uuid(4)}`);
@@ -53,8 +60,8 @@ describe('Clips Ready', () => {
 
   it('marks details unavailable for a project that was deleted', async () => {
     narriflow().get(api(`/projects/${uuid(4)}`)).reply(404, apiError('project_not_found', 'This project doesn\'t exist.'));
-    narriflow().get(api(`/projects/${uuid(4)}/clips`)).query({ limit: '10' }).reply(404, apiError('project_not_found', 'This project doesn\'t exist.'));
-    assert.deepEqual(await hydrate('hydrateClipsReady', { projectId: uuid(4) }), { available: false });
+    narriflow().get(api('/operations/op_AAAAAAAAAAAAAAAAAAAAAAA')).reply(404, apiError('operation_not_found', 'Not found.'));
+    assert.deepEqual(await hydrate('hydrateClipsReady', { projectId: uuid(4), operationId: 'op_AAAAAAAAAAAAAAAAAAAAAAA' }), { available: false });
   });
 
   it('returns the same IDs on every poll, so Zapier\'s deduplication delivers each event once', async () => {

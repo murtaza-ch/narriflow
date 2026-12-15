@@ -37,11 +37,6 @@ export interface ClipResult {
   clip: ClipView;
 }
 
-export interface ClipsResult {
-  items: ClipView[];
-  nextCursor: string | null;
-}
-
 export interface OperationView {
   operationId: string;
   kind: 'intake' | 'generation' | 'export';

@@ -13,7 +13,7 @@ export default eventTrigger<OperationFinishedSubject>({
     subject.projectId !== null &&
     (subject.state === 'completed' || subject.state === 'partial'),
   fields: (subject) => ({ projectId: subject.projectId, operationId: subject.operation.id, state: subject.state }),
-  details: { hydrator: hydrateClipsReady, input: (subject) => ({ projectId: subject.projectId }) },
+  details: { hydrator: hydrateClipsReady, input: (subject) => ({ projectId: subject.projectId, operationId: subject.operation.id }) },
   sample: {
     id: '5b1c3a52-9f0e-4d6a-8c1b-2e7d4f9a0b13',
     eventType: 'operation.finished',

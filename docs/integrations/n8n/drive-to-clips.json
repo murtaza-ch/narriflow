@@ -92,7 +92,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ file: $json.file, transfer: 'single', generation: { clipCountTarget: 8 } }) }}",
+        "jsonBody": "={{ JSON.stringify({ file: $json.file, transfer: 'single', generation: { maxClips: 8 } }) }}",
         "options": {}
       },
       "id": "6a45b01c-b0d7-5001-89e5-14bf375c065c",

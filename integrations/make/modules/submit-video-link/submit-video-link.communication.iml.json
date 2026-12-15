@@ -2,15 +2,15 @@
     "url": "/projects",
     "method": "POST",
     "headers": {
-        "Idempotency-Key": "make:submit-video-link:{{sha256(trim(ifempty(parameters.runKey, '')) + '|' + parameters.url + '|' + ifempty(parameters.title, '') + '|' + ifempty(parameters.brandProfileId, '') + '|' + ifempty(parameters.clipCountTarget, '') + '|' + ifempty(parameters.clipLengthPreset, '') + '|' + ifempty(parameters.specificMoments, '') + '|' + ifempty(parameters.finishing.topClips, '') + '|' + ifempty(parameters.finishing.minScore, '') + '|' + if(parameters.finishing.copyPlatforms, join(parameters.finishing.copyPlatforms, ','), ''))}}"
+        "Idempotency-Key": "make:submit-video-link:{{sha256(trim(ifempty(parameters.runKey, '')) + '|' + parameters.url + '|' + ifempty(parameters.title, '') + '|' + ifempty(parameters.brandProfileId, '') + '|' + ifempty(parameters.maxClips, '') + '|' + if(parameters.clipLengthRanges, join(sort(parameters.clipLengthRanges), ','), '') + '|' + ifempty(parameters.specificMoments, '') + '|' + ifempty(parameters.finishing.topClips, '') + '|' + ifempty(parameters.finishing.minScore, '') + '|' + if(parameters.finishing.copyPlatforms, join(parameters.finishing.copyPlatforms, ','), ''))}}"
     },
     "body": {
         "url": "{{parameters.url}}",
         "title": "{{parameters.title}}",
         "brandProfileId": "{{parameters.brandProfileId}}",
         "generation": {
-            "clipCountTarget": "{{parameters.clipCountTarget}}",
-            "clipLengthPreset": "{{parameters.clipLengthPreset}}",
+            "maxClips": "{{parameters.maxClips}}",
+            "clipLengthRanges": "{{if(length(parameters.clipLengthRanges) > 0, parameters.clipLengthRanges, undefined)}}",
             "specificMoments": "{{parameters.specificMoments}}"
         },
         "finishing": "{{if(parameters.finishing.topClips || parameters.finishing.minScore || parameters.finishing.copyPlatforms, parameters.finishing, undefined)}}"

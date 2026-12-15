@@ -13,19 +13,20 @@
         "help": "Yes generates new clips even if the project already has some. Narriflow remembers a request for good, so repeating identical settings is a permanent replay of the first run. To run again, change a setting or map a new Run key."
     },
     {
-        "name": "clipCountTarget",
+        "name": "maxClips",
         "type": "uinteger",
         "label": "Number of clips",
         "validate": {
-            "min": 3,
-            "max": 30
+            "min": 1,
+            "max": 100
         },
-        "help": "How many clips to look for, from 3 to 30. Leave empty for 10."
+        "help": "The most clips to deliver, from 1 to 100. Leave empty for Auto: every good clip we find."
     },
     {
-        "name": "clipLengthPreset",
+        "name": "clipLengthRanges",
         "type": "select",
         "label": "Clip length",
+        "multiple": true,
         "options": [
             {
                 "label": "Auto",
@@ -36,19 +37,19 @@
                 "value": "under_30s"
             },
             {
-                "label": "30 to 60 seconds",
-                "value": "30_to_60s"
+                "label": "30 to 59 seconds",
+                "value": "30_to_59s"
             },
             {
-                "label": "60 to 120 seconds",
-                "value": "60_to_120s"
+                "label": "60 to 89 seconds",
+                "value": "60_to_89s"
             },
             {
-                "label": "120 to 180 seconds",
-                "value": "120_to_180s"
+                "label": "90 seconds to 3 minutes",
+                "value": "90s_to_3m"
             }
         ],
-        "help": "Leave empty for Auto."
+        "help": "Choose one or more lengths, or leave empty for Auto. Auto can't be combined with other lengths. Applies before silence removal and edits."
     },
     {
         "name": "specificMoments",

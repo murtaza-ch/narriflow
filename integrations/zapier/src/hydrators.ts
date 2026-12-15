@@ -1,6 +1,6 @@
 import type { Bundle, ZObject } from 'zapier-platform-core';
 import { apiOrNull } from './api';
-import type { ClipResult, ClipsResult, OperationView, ProjectResult } from './types';
+import type { ClipResult, OperationView, ProjectResult } from './types';
 
 /**
  * Triggers return cheap items straight from the feed, with a `details` field
@@ -17,13 +17,15 @@ function input<T>(bundle: Bundle) {
 }
 
 export async function hydrateClipsReady(z: ZObject, bundle: Bundle) {
-  const { projectId } = input<{ projectId: string }>(bundle);
-  const [project, clips] = await Promise.all([
+  const { projectId, operationId } = input<{ projectId: string; operationId: string }>(bundle);
+  const [project, operation] = await Promise.all([
     apiOrNull<ProjectResult>(z, bundle, { path: `/projects/${projectId}` }),
-    apiOrNull<ClipsResult>(z, bundle, { path: `/projects/${projectId}/clips`, query: { limit: TOP_CLIPS } }),
+    apiOrNull<OperationView>(z, bundle, { path: `/operations/${encodeURIComponent(operationId)}` }),
   ]);
-  if (!project || !clips) return gone;
-  const top = clips.items;
+  if (!project || !operation) return gone;
+  // The finished run's own clips, best first. The project's live list also holds later work.
+  const clips = await Promise.all(operation.results.clipIds.slice(0, TOP_CLIPS).map((clipId) => apiOrNull<ClipResult>(z, bundle, { path: `/clips/${clipId}` })));
+  const top = clips.flatMap((result) => (result ? [result.clip] : []));
   return {
     available: true,
     projectTitle: project.project.title,
