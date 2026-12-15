@@ -78,7 +78,7 @@ export function createClipSelectionStorage(config: ExecutionStorageConfig, optio
           if (!existing && !unanswered) throw error;
         }
         const head = await client.send(new HeadObjectCommand({ Bucket: config.bucket, Key: storageKey }), { abortSignal: AbortSignal.timeout(CLIP_SELECTION_STORAGE_REQUEST_MS) })
-          // Not there: the PUT failed, which a later attempt can repair. Without this a 404 reads as a changed object, which is permanent.
+          // Not there, or not yet: a later attempt can repair it. Without this a 404 reads as a changed object, which is permanent.
           .catch((error: unknown) => { throw unanswered ? failure("selection_storage_unavailable") : error; });
         if (!quotedEtag(head.ETag) || head.ContentLength !== bytes.byteLength || head.ContentType !== "application/json" || head.Metadata?.["selection-sha256"] !== sha256 || (!existing && !unanswered && head.ETag !== putEtag)) throw failure("selection_storage_changed");
         if (existing) await read({ storageKey, etag: head.ETag, byteLength: bytes.byteLength, sha256 });
