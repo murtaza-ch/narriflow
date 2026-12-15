@@ -1,5 +1,5 @@
 import { SOCIAL_PROVIDER_CAPABILITIES, type ClipExportSnapshot, type ProjectPageClip, type SocialPlatform } from "@narriflow/validators";
-import { currentPublicationExport } from "./publishing-draft";
+import { currentPublicationExport, publicationMediaAccepted } from "./publishing-draft";
 
 /** What a clip's video is doing right now. Only `failed` carries an export, the one Retry video requeues. */
 export type ClipRenderState =
@@ -26,7 +26,7 @@ export function clipRenderInFlight(state: ClipRenderState) {
 
 /**
  * A clip's render state among the Project's exports for the chosen platforms.
- * A usable video outranks everything: nothing stops the post. Next comes a
+ * A video the platforms accept outranks everything: nothing stops the post. Next comes a
  * render that will produce one, then a failure that can be retried. Exports in
  * a format no chosen platform takes never count, so a 16:9 Studio export cannot
  * hold the button on Rendering or offer a retry that would not help. With no
@@ -44,8 +44,9 @@ export function clipRenderState(
 	const current = exports
 		.filter((item) => item.clipId === clip.id && item.editorRevision === clip.editorRevision && !item.isOlderVersion)
 		.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+	const media = platforms.map((platform) => ({ platform, file: currentPublicationExport(clip, platform, current, options.preferredExportId) }));
 	const usable = platforms.length
-		? platforms.every((platform) => currentPublicationExport(clip, platform, current, options.preferredExportId))
+		? media.every(({ platform, file }) => file && publicationMediaAccepted(platform, file))
 		: current.some((item) => item.variants.some((variant) => variant.hasAsset));
 	if (usable) return { kind: "ready" };
 
@@ -58,7 +59,9 @@ export function clipRenderState(
 	const failed = relevant.find((item) =>
 		item.status === "failed" ||
 		(item.status === "partial_ready" && item.variants.some((variant) => variant.status === "failed" && fits(variant.aspectRatio))));
-	return failed ? { kind: "failed", exportId: failed.id } : { kind: "none" };
+	if (failed) return { kind: "failed", exportId: failed.id };
+	// Every chosen platform has a file, and one refuses its file. Another render would give the same one.
+	return media.length && media.every(({ file }) => file) ? { kind: "ready" } : { kind: "none" };
 }
 
 /** One line for the whole selection, or null when one clip or nothing is worth saying. */

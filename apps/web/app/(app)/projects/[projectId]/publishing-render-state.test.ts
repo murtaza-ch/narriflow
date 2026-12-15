@@ -50,6 +50,21 @@ test("a format the platform accepts is posted before one whose file is too large
 	// The accepted file can be in an older export of the same revision.
 	const single = (id: string, sizeBytes: number) => exported("ready", { id: `export-${id}`, variants: [variant(id, "9:16", sizeBytes)] as ClipExportSnapshot["variants"] });
 	expect(currentPublicationExport(clip, "instagram_reels", [single("new", 301_000_000), single("old", 280_000_000)])).toMatchObject({ export: { id: "export-old" }, variant: { id: "old" } });
+	// The account's own limit decides too, and among accepted files the one the cover came from goes first.
+	const tall = [both(280_000_000, 280_000_000)];
+	expect(currentPublicationExport(clip, "instagram_reels", tall, undefined, { coverVariantId: "square" })?.variant.id).toBe("square");
+	expect(currentPublicationExport(clip, "instagram_reels", [both(280_000_000, 301_000_000)], undefined, { coverVariantId: "square" })?.variant.id).toBe("tall");
+	const timed = (id: string, durationSec: number) => exported("ready", { id: `export-${id}`, variants: [{ ...variant(id, "9:16", 1), durationSec }] as ClipExportSnapshot["variants"] });
+	expect(currentPublicationExport(clip, "tiktok", [timed("new", 60.033333), timed("old", 60)], undefined, { maxDurationSec: 60 })?.variant.id).toBe("old");
+});
+
+test("a refused file leaves the retry of another format open", () => {
+	const variant = (aspectRatio: string, status: string, sizeBytes: number) => ({ id: aspectRatio, aspectRatio, sizeBytes, durationSec: 600, hasAsset: status === "completed", status });
+	const tooLarge = variant("9:16", "completed", 301_000_000), state = (status: ClipExportSnapshot["status"], variants: object[]) =>
+		clipRenderState(clip, [exported(status, { variants: variants as ClipExportSnapshot["variants"] })], ["instagram_reels"]).kind;
+	expect(state("partial_ready", [tooLarge, variant("1:1", "failed", 0)])).toBe("failed");
+	expect(state("rendering", [tooLarge, variant("1:1", "rendering", 0)])).toBe("rendering");
+	expect(state("ready", [tooLarge])).toBe("ready");
 });
 
 describe("clip render state", () => {

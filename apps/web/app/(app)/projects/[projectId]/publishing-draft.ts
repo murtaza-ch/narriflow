@@ -76,42 +76,52 @@ export function postableExports(
 		? exports.filter((item) => !item.watermark)
 		: exports;
 }
+type PublicationMedia = { export: ClipExportSnapshot; variant: ClipExportSnapshot["variants"][number] };
+
+export function publicationMediaAccepted(platform: SocialPlatform, { variant }: PublicationMedia, maxDurationSec?: number) {
+	return (
+		variant.durationSec === null ||
+		!socialProviderMediaIssue({ platform, durationSec: variant.durationSec, sizeBytes: variant.sizeBytes, maxDurationSec })
+	);
+}
+
+/** The finished file a post goes out with: one the platform and the account accept, then one of the preferred export,
+ * then the one the draft's frame cover came from, then the newest. With none accepted, the composer says why for this one. */
 export function currentPublicationExport(
 	clip: ProjectPageClip,
 	platform: SocialPlatform,
 	exports: ClipExportSnapshot[],
 	preferredExportId?: string,
-) {
-	const candidates = exports.filter(
-		(e) =>
-			e.clipId === clip.id &&
-			e.editorRevision === clip.editorRevision &&
-			!e.isOlderVersion,
-	);
-	if (preferredExportId)
-		candidates.sort(
-			(a, b) =>
-				Number(b.id === preferredExportId) - Number(a.id === preferredExportId),
-		);
-	const finished = candidates.flatMap((item) =>
-		item.variants
-			.filter(
-				(v) =>
-					v.hasAsset &&
-					SOCIAL_PROVIDER_CAPABILITIES[platform].aspectRatios.some(
-						(r) => r === v.aspectRatio,
-					),
-			)
-			.map((variant) => ({ export: item, variant })),
-	);
-	// One file can be too large where another format or export is not. With none accepted, the composer says why for the first.
+	draft: { maxDurationSec?: number; coverVariantId?: string | null } = {},
+): PublicationMedia | null {
+	const rank = (media: PublicationMedia) =>
+		Number(publicationMediaAccepted(platform, media, draft.maxDurationSec)) * 4 +
+		Number(media.export.id === preferredExportId) * 2 +
+		Number(media.variant.id === draft.coverVariantId);
 	return (
-		finished.find(
-			({ variant }) =>
-				variant.durationSec === null ||
-				!socialProviderMediaIssue({ platform, durationSec: variant.durationSec, sizeBytes: variant.sizeBytes }),
-		) ??
-		finished[0] ??
-		null
+		exports
+			.filter(
+				(e) =>
+					e.clipId === clip.id &&
+					e.editorRevision === clip.editorRevision &&
+					!e.isOlderVersion,
+			)
+			.flatMap((item) =>
+				item.variants
+					.filter(
+						(v) =>
+							v.hasAsset &&
+							SOCIAL_PROVIDER_CAPABILITIES[platform].aspectRatios.some(
+								(r) => r === v.aspectRatio,
+							),
+					)
+					.map((variant) => ({ export: item, variant })),
+			)
+			.sort((a, b) => rank(b) - rank(a))[0] ?? null
 	);
+}
+
+/** The frame cover a draft carries, as the file it was taken from. */
+export function draftCoverVariantId(draft: PublishingDraft | undefined) {
+	return draft?.deliveryMode === "direct" && draft.thumbnail?.source === "extracted_frame" ? draft.thumbnailVariantId : null;
 }

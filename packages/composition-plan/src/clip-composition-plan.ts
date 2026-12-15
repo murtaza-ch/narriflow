@@ -99,8 +99,9 @@ import {
 export const CLIP_COMPOSITION_PLAN_VERSION = 1 as const;
 export const CLIP_COMPOSITION_MAX_TARGETS = 4;
 /** Per target of the plan, since each format repeats its caption layers. The document's own 512 KiB limit is reached
- * first: the largest plan found for one was 5.4 MB, in the largest style at one word on screen and eight words a second. */
-export const CLIP_COMPOSITION_MAX_SERIALIZED_BYTES_PER_TARGET = 6 * 1024 * 1024;
+ * first: the largest plan found for one was 6.6 MB, in the largest style with an uploaded font, at one word on screen and
+ * eight words a second. */
+export const CLIP_COMPOSITION_MAX_SERIALIZED_BYTES_PER_TARGET = 8 * 1024 * 1024;
 export const CLIP_AUDIO_FADE_IN_SEC = 0.04;
 export const CLIP_AUDIO_FADE_OUT_SEC = 0.12;
 export const SCENE_CONTINUITY_EPSILON_SEC = 0.075;

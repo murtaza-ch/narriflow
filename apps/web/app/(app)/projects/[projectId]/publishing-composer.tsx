@@ -63,6 +63,7 @@ import {
 } from "@/lib/social-post-status";
 import {
 	currentPublicationExport,
+	draftCoverVariantId,
 	postableExports,
 	publishingDraftKey,
 } from "./publishing-draft";
@@ -528,6 +529,7 @@ export function PublishingComposer({
 				coverPair.account.platform,
 				exports,
 				preferredExportId,
+				{ maxDurationSec: options[coverPair.account.id]?.maximumDurationSec, coverVariantId: draftCoverVariantId(drafts[coverPair.key]) },
 			)
 		: null;
 	return (
@@ -748,6 +750,7 @@ const warnings = skippedMatch ? [] : issues({ clip: active, account, key }).filt
 											account.platform,
 											exports,
 											preferredExportId,
+											{ maxDurationSec: accountOptions?.maximumDurationSec, coverVariantId: draftCoverVariantId(d) },
 										);
 										const submitted = accepted.has(key);
 										return (
