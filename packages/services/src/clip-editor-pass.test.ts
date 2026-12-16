@@ -510,6 +510,10 @@ describe("a closing line whose last words have no time", () => {
     const plan = planOf(utterances), request = requestFor(plan, lines([0, 2])), picks = [pick(1, 1, 0, 2, { payoff_sentence: 1 })];
     expect(validated(plan, request, picks).clips[0]).toMatchObject({ endSentence: 3, endSec: 34.25 });
     expect(validated(plan, request, picks, { processingEndSec: 33.8 }).clips[0]).toMatchObject({ endSentence: 2, endSec: 29 });
+    // Trailing off in full-width dots is no ending either.
+    utterances[3] = utterance(3, [["Line3", 29, 31], ["「成功です．．．」", 32, 34]]);
+    const trailing = planOf(utterances);
+    expect(validated(trailing, requestFor(trailing, lines([0, 2])), picks).clips[0]).toMatchObject({ endSentence: 2, endSec: 29 });
   });
 
   test("never leaves its candidate behind", () => {

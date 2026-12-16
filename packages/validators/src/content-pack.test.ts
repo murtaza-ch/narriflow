@@ -230,6 +230,9 @@ describe("addEmojis generation setting", () => {
     ] as const;
     for (const [schema, value] of body(on)) expect(schema.safeParse(value).success).toBe(true);
     for (const [schema, value] of body({ ...rest, clipLengthPreset: "120_to_180s" })) expect(schema.safeParse(value).success).toBe(false);
+    // The lengths that wait for their own test are refused at every one of these doors too.
+    for (const [schema, value] of body({ ...on, clipLengthRanges: ["3_to_5m"] })) expect(schema.safeParse(value).success).toBe(true);
+    for (const waiting of ["5_to_10m", "10_to_15m"]) for (const [schema, value] of body({ ...on, clipLengthRanges: [waiting] })) expect(schema.safeParse(value).success).toBe(false);
   });
 
   test("REST and MCP generation settings carry it into the committed Content Pack", () => {
@@ -249,6 +252,20 @@ describe("addEmojis generation setting", () => {
       expect(settings?.addEmojis).toBe(true);
       expect(buildGenerationContext(settings).contentPack.addEmojis).toBe(true);
     }
+  });
+
+  test("REST and MCP take 3 to 5 minutes and refuse the lengths that wait for their own test", () => {
+    const base = { workspaceId: WORKSPACE, clientIdempotencyKey: KEY }, url = "https://youtube.com/watch?v=abc";
+    const accepts = (clipLengthRanges: string[]) => [
+      restApiSchemas.submitVideoRequestSchema.safeParse({ url, generation: { clipLengthRanges } }),
+      restApiSchemas.openUploadRequestSchema.safeParse({ file: FILE, generation: { clipLengthRanges } }),
+      restApiSchemas.generateClipsRequestSchema.safeParse({ generation: { clipLengthRanges } }),
+      mcpSubmitVideoSchema.safeParse({ ...base, url, generation: { clipLengthRanges } }),
+      mcpUploadVideoSchema.safeParse({ ...base, generation: { clipLengthRanges } }),
+      mcpGenerateClipsSchema.safeParse({ ...base, projectId: PROJECT, generation: { clipLengthRanges } }),
+    ].map(({ success }) => success);
+    expect(accepts(["3_to_5m"])).toEqual(Array(6).fill(true));
+    for (const waiting of ["5_to_10m", "10_to_15m"]) expect(accepts([waiting])).toEqual(Array(6).fill(false));
   });
 
   test("a Recipe stored before the setting existed reads with it off", () => {

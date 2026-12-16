@@ -26,21 +26,29 @@ export type ClipLengthRange = z.infer<typeof clipLengthRangeSchema>;
 
 const rangeOrder = (range: ClipLengthRange) => clipLengthRangeSchema.options.indexOf(range);
 
+const distinct = (ranges: readonly ClipLengthRange[]) => new Set(ranges).size === ranges.length;
+const autoAlone = (ranges: readonly ClipLengthRange[]) => ranges.length === 1 || !ranges.includes("auto");
+const shortestFirst = <Range extends ClipLengthRange>(ranges: Range[]) => [...ranges].sort((left, right) => rangeOrder(left) - rangeOrder(right));
+const DISTINCT = "Choose each clip length once", AUTO_ALONE = "auto can't be combined with other clip lengths";
+
 /** Chosen clip lengths: `auto` alone, or explicit ranges, kept in canonical order so two ways of
  * writing one choice are stored and fingerprinted the same. */
-const clipLengthListSchema = <Range extends ClipLengthRange>(range: z.ZodType<Range>, longest: number) =>
-  z
-    .array(range)
-    .min(1)
-    .max(longest)
-    .refine((ranges) => new Set(ranges).size === ranges.length, "Choose each clip length once")
-    .refine((ranges) => ranges.length === 1 || !ranges.some((item) => item === "auto"), "auto can't be combined with other clip lengths")
-    .overwrite((ranges) => [...ranges].sort((left, right) => rangeOrder(left) - rangeOrder(right)));
-
-export const clipLengthRangesSchema = clipLengthListSchema(clipLengthRangeSchema, EXPLICIT_CLIP_LENGTH_RANGES.length);
+export const clipLengthRangesSchema = z
+  .array(clipLengthRangeSchema)
+  .min(1)
+  .max(EXPLICIT_CLIP_LENGTH_RANGES.length)
+  .refine(distinct, DISTINCT)
+  .refine(autoAlone, AUTO_ALONE)
+  .overwrite(shortestFirst);
 
 /** The same choice as a client may send it. */
-export const offeredClipLengthRangesSchema = clipLengthListSchema(z.enum(["auto", ...OFFERED_CLIP_LENGTH_RANGES]), OFFERED_CLIP_LENGTH_RANGES.length);
+export const offeredClipLengthRangesSchema = z
+  .array(z.enum(["auto", ...OFFERED_CLIP_LENGTH_RANGES]))
+  .min(1)
+  .max(OFFERED_CLIP_LENGTH_RANGES.length)
+  .refine(distinct, DISTINCT)
+  .refine(autoAlone, AUTO_ALONE)
+  .overwrite(shortestFirst);
 
 /** The most clips a generation delivers. Null is Auto: every good clip found. */
 export const MAX_CLIPS_LIMIT = 100;
