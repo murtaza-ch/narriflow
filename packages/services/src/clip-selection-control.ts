@@ -240,7 +240,7 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
         if (editor.tokensUsed !== receipt.tokensUsed || editor.providerRequestId !== receipt.providerRequestId) throw new Error("Selection result metadata mismatch");
         rows.push({ slot, windowIndex: planWindow, pass, editor, request: editorRequest(capsule, plan, search, windowPool(proposer.result, planWindow)) });
       }
-      const merge = mergeEditedClips(rows.map(row => ({ windowIndex: row.windowIndex, pass: row.pass, audit: row.editor.audit })));
+      const merge = mergeEditedClips(rows.map(row => ({ windowIndex: row.windowIndex, pass: row.pass, audit: row.editor.audit })), capsule.planning.contentPack);
       const delivery = deliverMergedClips(merge.clips, capsule.planning.contentPack);
       // Every pass has a row over each plan window, so a kept clip finds its request by its own pass and window.
       const requests = new Map(rows.map(row => [`${row.pass}:${row.windowIndex}`, row.request]));

@@ -58,7 +58,7 @@ async function selectionOf(durationSec: number, clipLengthRanges: ClipLengthRang
     const audit = buildSelectionAudit({ request, result, clipLengthRanges, editor: { model: "editor", reasoningEffort: "low" }, proposer: { model: "proposer", tokensUsed: 1 } });
     return { slot: row.windowIndex, startSec: row.startSec, endSec: row.endSec, proposerUser: row.userPrompt, windowIndex, pass, request, audit };
   });
-  const merge = mergeEditedClips(rows), delivery = deliverMergedClips(merge.clips, { maxClips, clipLengthRanges });
+  const merge = mergeEditedClips(rows, { maxClips, clipLengthRanges }), delivery = deliverMergedClips(merge.clips, { maxClips, clipLengthRanges });
   return {
     passes: plan.passes,
     proposerSystem: sha256(prompts.proposer),

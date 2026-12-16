@@ -573,18 +573,56 @@ export function clipPassesDeliveryScreen(clip: Pick<ClipEditorAuditClip, "hookSc
  * reaches its payoff. Cuts of three minutes or less keep the order they were judged with, after any long one. */
 const tieBreak = (clip: ClipEditorAuditClip) => (isShortCut(clip) ? 0 : clip.completenessScore);
 
+type MergeEntry = { windowIndex: number; pass: number; clip: ClipEditorAuditClip };
+
+/** The sorted cuts, best first, against the clips already kept. `held` cuts are kept before any other. */
+function keepInOrder(sorted: readonly MergeEntry[], held: readonly MergeEntry[], policy: ClipEditorMergePolicy) {
+  const kept = new Set(held);
+  const rejected: ClipEditorMerge["rejected"] = [];
+  for (const item of sorted) {
+    if (kept.has(item)) continue;
+    const reason = mergeRejection([...kept].map((entry) => entry.clip), item.clip, policy);
+    if (reason) rejected.push({ windowIndex: item.windowIndex, pass: item.pass, rank: item.clip.rank, candidateId: item.clip.candidateId, overallScore: item.clip.overallScore, reason });
+    else kept.add(item);
+  }
+  return { kept: sorted.filter((item) => kept.has(item)), rejected };
+}
+
+/** One cut for as many chosen lengths as can ship together, from each length's best few at the floor. The length with the
+ * fewest cuts chooses first, and each takes its best cut that fits. */
+function oneCutPerLength(sorted: readonly MergeEntry[], chosen: readonly ChosenLength[], scoreFloor: number): MergeEntry[] {
+  const lengths = chosen.map((range) => sorted.filter(({ clip }) => clip.overallScore >= scoreFloor && clipIsInRange(clip, range)).slice(0, LENGTH_CUTS_TRIED))
+    .sort((left, right) => left.length - right.length);
+  let best: MergeEntry[] = [];
+  const search = (at: number, picked: MergeEntry[]) => {
+    if (picked.length > best.length) best = picked;
+    // The lengths left cannot beat the best set.
+    if (picked.length + lengths.length - at <= best.length) return;
+    for (const item of lengths[at]!) if (!overlapRejection(picked.map((entry) => entry.clip), item.clip)) search(at + 1, [...picked, item]);
+    search(at + 1, picked);
+  };
+  search(0, []);
+  return best;
+}
+
 /** Every pass's editor rows' accepted clips as one ranked list. E's delivery screen first removes cuts with a weak hook
  * or an incomplete arc, so they never suppress an alternate; kept cuts keep their row ranks. The rest sort by score, then
  * `tieBreak`, then plan window, then the row's own rank, then pass; a clip that repeats a kept clip (`overlapRejection`) is dropped,
  * across passes and searches too, since every pass reads the same sentence ids. The score floor applies once `policy.floorAfter`
  * clips are kept, and nothing past `CLIP_SELECTION_SAFETY_CAP` ships. When the floor drops everything, the first cut in
- * order ships alone. Pure: the stored audits are its whole input. */
+ * order ships alone.
+ *
+ * Overlap can leave a chosen length with no clip while others have several. When the limit has room for every chosen length,
+ * one cut per length (`oneCutPerLength`) is then kept first, if that gives more lengths a clip, and the clips that repeat
+ * those cuts are dropped instead. Under a smaller limit a cut held for its length could push out a better one and not ship.
+ * Pure: the stored audits, the limit and the chosen lengths are its whole input. */
 export function mergeEditedClips(
   rows: readonly ClipEditorMergeRow[],
+  { maxClips, clipLengthRanges }: Pick<ContentPack, "maxClips" | "clipLengthRanges">,
   policy: ClipEditorMergePolicy = CLIP_EDITOR_MERGE_POLICY,
 ): ClipEditorMerge {
   let screened = 0;
-  const sorted = rows
+  const sorted: MergeEntry[] = rows
     .flatMap(({ windowIndex, pass, audit }) => audit.clips.flatMap((clip) => {
       if (clipPassesDeliveryScreen(clip)) return [{ windowIndex, pass, clip }];
       screened++;
@@ -592,12 +630,12 @@ export function mergeEditedClips(
     }))
     .sort((left, right) => right.clip.overallScore - left.clip.overallScore || tieBreak(right.clip) - tieBreak(left.clip) || left.windowIndex - right.windowIndex || left.clip.rank - right.clip.rank
       || left.pass - right.pass);
-  const kept: Array<{ windowIndex: number; pass: number; clip: ClipEditorAuditClip }> = [];
-  const rejected: ClipEditorMerge["rejected"] = [];
-  for (const { windowIndex, pass, clip } of sorted) {
-    const reason = mergeRejection(kept.map((item) => item.clip), clip, policy);
-    if (reason) rejected.push({ windowIndex, pass, rank: clip.rank, candidateId: clip.candidateId, overallScore: clip.overallScore, reason });
-    else kept.push({ windowIndex, pass, clip });
+  let { kept, rejected } = keepInOrder(sorted, [], policy);
+  const chosen = chosenLengths(clipLengthRanges);
+  const filled = (items: readonly MergeEntry[]) => chosen.filter((range) => items.some((item) => clipIsInRange(item.clip, range))).length;
+  if ((maxClips ?? chosen.length) >= chosen.length && filled(kept) < chosen.length) {
+    const spread = keepInOrder(sorted, oneCutPerLength(sorted, chosen, policy.scoreFloor), policy);
+    if (filled(spread.kept) > filled(kept)) ({ kept, rejected } = spread);
   }
   const belowFloor = kept.length === 0 && sorted.length > 0;
   if (belowFloor) {
@@ -606,6 +644,12 @@ export function mergeEditedClips(
   }
   return { clips: kept.map((item, index) => ({ rank: index + 1, ...item })), rejected, screened, belowFloor };
 }
+
+type ChosenLength = Exclude<ClipLengthRange, "auto">;
+/** Cuts of each length that `oneCutPerLength` tries: seven lengths of six stay a small search. */
+const LENGTH_CUTS_TRIED = 6;
+const chosenLengths = (ranges: readonly ClipLengthRange[]) => ranges.filter((range) => range !== "auto");
+const clipIsInRange = (clip: Bounds, range: ChosenLength) => clipLengthInInterval(clipLengthMs(clip), CLIP_LENGTH_INTERVALS[range]);
 
 export interface ClipDelivery {
   /** The run's clips, in rank order. */
@@ -621,9 +665,8 @@ export function deliverMergedClips(
   { maxClips, clipLengthRanges }: Pick<ContentPack, "maxClips" | "clipLengthRanges">,
 ): ClipDelivery {
   const limit = maxClips ?? merged.length;
-  const chosen = clipLengthRanges.filter((range) => range !== "auto");
-  const reserved = chosen.length < 2 ? [] : chosen.flatMap((range) =>
-    merged.find(({ clip }) => clipLengthInInterval(clipLengthMs(clip), CLIP_LENGTH_INTERVALS[range])) ?? []);
+  const chosen = chosenLengths(clipLengthRanges);
+  const reserved = chosen.length < 2 ? [] : chosen.flatMap((range) => merged.find(({ clip }) => clipIsInRange(clip, range)) ?? []);
   // A cut of exactly three minutes can be the best of two ranges; it takes one place.
   const kept = new Set([...new Set(reserved)].sort((left, right) => left.rank - right.rank).slice(0, limit));
   for (const item of merged) {
