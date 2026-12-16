@@ -331,8 +331,10 @@ function storedBounds(
   const kept = (line: TranscriptUtterance) => normalizeTranscriptSliceForClip([line], stored.startSec, stored.endSec);
   if (kept(payoff).length === 0) return { reason: "outside_source_window" };
   // The edge of the processed part may shave a word of the payoff, but never take one away. A word that runs past the end of
-  // the video itself is all there is, and one with no time of its own is judged with the ending.
-  const words = payoff.words.filter((word) => word.endSec > word.startSec && word.endSec <= (window.sourceEdgeSec ?? Number.POSITIVE_INFINITY));
+  // the video itself is all there is, and one with no time of its own is judged with the ending. Marks are never heard.
+  const videoEndSec = window.sourceEdgeSec ?? Number.POSITIVE_INFINITY;
+  const words = payoff.words.filter((word) => /[\p{L}\p{N}]/u.test(word.word) && word.endSec > word.startSec
+    && (word.endSec <= videoEndSec || (word.startSec >= high && word.startSec < videoEndSec)));
   if (words.length > 0 && (kept({ ...payoff, words })[0]?.words.length ?? 0) < words.length) return { reason: "outside_source_window" };
   return stored;
 }

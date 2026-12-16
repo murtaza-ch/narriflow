@@ -568,13 +568,17 @@ describe("a closing line whose last words have no time", () => {
   });
 
   test("refuses a cut whose payoff loses a word at the end of the processed part", () => {
-    const ends = (lastWordSec: number) => {
+    const ends = (lastWordSec: number, overrides = {}, words: Word[] = [["Nobody", 126, 127], ["survived.", lastWordSec, 129.35]]) => {
       const utterances = transcript(40);
-      utterances[12] = utterance(12, [["Nobody", 126, 127], ["survived.", lastWordSec, 129.35]]);
+      utterances[12] = utterance(12, words);
       const plan = planOf(utterances), request = requestFor(plan, lines([4, 6], [10, 12]));
-      return validated(plan, request, [pick(1, 1, 4, 6), pick(2, 2, 10, 12)], { processingEndSec: 129 });
+      return validated(plan, request, [pick(1, 1, 4, 6), pick(2, 2, 10, 12)], { processingEndSec: 129, ...overrides });
     };
     expect(ends(129.05).rejected).toMatchObject([{ candidateId: 2, reason: "outside_source_window" }]);
+    // The same when the video itself ends a moment later, inside that word.
+    expect(ends(129.05, { sourceEdgeSec: 129.3 }).rejected).toMatchObject([{ candidateId: 2, reason: "outside_source_window" }]);
+    // A full stop with a time of its own is never heard.
+    expect(ends(0, {}, [["Nobody", 126, 127], ["survived", 127.2, 128.95], [".", 129.05, 129.35]]).clips).toHaveLength(2);
     // A word that is only shaved still tells the viewer the answer.
     expect(ends(128.5).clips.map((clip) => clip.endSec)).toEqual([69.25, 129]);
   });
