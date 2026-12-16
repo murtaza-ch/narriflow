@@ -2,7 +2,7 @@ import { App, applyDocumentTheme, applyHostStyleVariables } from "@modelcontextp
 import { clipView, clock, uploadView, progressView, confirmationView, record, text, fileSize } from "./views";
 import { waitForUploadAcceptance, notifyUploadAcceptance } from "./upload-progress";
 import { isStaleProgressReplay, narriflowProgressRequest, progressIsLive, progressOutcomeRequest, progressRefreshDelayMs } from "./progress";
-import { createPublicationDecision, isPublicationDeclined } from "./publication-decision";
+import { ActionRefused, actionRefusal, createPublicationDecision, isPublicationDeclined } from "./publication-decision";
 
 const app = new App({ name: "Narriflow", version: "2.0.0" });
 let view = document.body.dataset.view;
@@ -269,7 +269,7 @@ function renderPublicationDecision() {
 
 async function call(name: string, args: Record<string, unknown>) {
   const result = await app.callServerTool({ name, arguments: args });
-  if (result.isError) throw new Error("Narriflow could not complete the action. Check the request in Narriflow.");
+  if (result.isError) throw actionRefusal(result) ?? new Error("Narriflow could not complete the action. Check the request in Narriflow.");
   return result;
 }
 function link() {
@@ -412,7 +412,10 @@ action.addEventListener("click", async () => {
       });
     }
     else await openLink();
-  } catch (error) { setStatus(error instanceof Error ? error.message : "This action could not be completed", true); }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "This action could not be completed";
+    setStatus(view === "publication-confirmation" && error instanceof ActionRefused ? `No post was scheduled. ${message}` : message, true);
+  }
   finally { busy = false; syncControls(); }
 });
 secondary.addEventListener("click", async () => {
