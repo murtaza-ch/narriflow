@@ -738,10 +738,11 @@ export function createPublishingCompositionSession(dependencies: {
 		open(clipIds: string[], currentFacts: PublishingCompositionFacts) {
 			facts = currentFacts;
 			restore();
-			clearCompletedOutcome();
+			// A submission still reading earlier posts sends what was chosen when it started.
+			if (!submission) clearCompletedOutcome();
 			const selected = snapshot.pending
 				? [...new Set(snapshot.pending.items.map((item) => item.clipId))]
-				: [...new Set(clipIds)].filter((id) => facts.clips.some((clip) => clip.id === id));
+				: submission ? snapshot.clipIds : [...new Set(clipIds)].filter((id) => facts.clips.some((clip) => clip.id === id));
 			publish({
 				clipIds: selected,
 				timing: {

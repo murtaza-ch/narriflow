@@ -794,3 +794,21 @@ test("posting again covers only the earlier posts the person was shown", async (
 	);
 	expect(sent[0]!.items.map((item) => item.accountId)).toEqual([account.id]);
 });
+
+test("opening another clip while a submission reads earlier posts never changes what is sent", async () => {
+	const { storage } = memory();
+	const other = { ...clip, id: id(91) };
+	const both = { ...facts, clips: [...facts.clips, other] };
+	const state = session(storage);
+	for (const { id: clipId } of [other, clip]) {
+		state.open([clipId], both);
+		state.updateDraft(publishingDraftKey(clipId, account.id), { caption: "Ready", title: "Ready" });
+	}
+	const reread = deferred<[]>();
+	const sent: BulkSocialScheduleRequest[] = [];
+	const submitting = state.submit({ ...submissionFacts, readHistory: () => reread.promise }, async (payload) => void sent.push(payload));
+	state.open([other.id], both);
+	reread.resolve([]);
+	await submitting;
+	expect(sent.map((payload) => payload.items.map((item) => item.clipId))).toEqual([[clip.id]]);
+});
