@@ -109,7 +109,8 @@ async def run_service_youtube_source(session: ExecutorSession, package: WorkPack
         # is retryable so the operation's retry resolves a fresh link.
         path, content_type = await runtime.download({"provider": "direct", "url": resolved.url, "authorization": None}, work, attempts=1)
     except SourceFetchFailure as error:
-        if error.code in {"source_download_failed", "remote_download_failed", "remote_fetch_timeout"}:
+        # A web page or an error body in place of the file is the service's fault too, never the person's link.
+        if error.code in {"source_download_failed", "remote_download_failed", "remote_fetch_timeout", "remote_media_invalid_content_type"}:
             raise SourceFetchFailure("source_download_failed", True) from None
         raise
     # The service delivers fragmented MP4; renders need the index first.

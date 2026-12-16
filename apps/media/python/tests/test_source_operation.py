@@ -119,6 +119,19 @@ class SourceOperationTests(unittest.IsolatedAsyncioTestCase):
                         sink_class=Sink,resolve=resolve,runtime=Runtime())
         self.assertEqual(downloads,[{"provider":"direct","url":"https://api.fastsaver.io/v1/tunnel?id=x","authorization":None}]*2)
 
+    async def test_a_service_link_that_returns_no_media_is_tried_again_with_a_fresh_link(self):
+        session,package,_trace,_runtime,_sink,_verify,_fetch = self.fixture()
+        async def resolve(token,media_id,timeout,request):
+            return SimpleNamespace(url="https://api.fastsaver.io/v1/tunnel?id=x",duration_seconds=60)
+        for code,expected,retryable in [("remote_media_invalid_content_type","source_download_failed",True),("remote_media_too_large","remote_media_too_large",False)]:
+            class Runtime:
+                async def download(self,source,work,attempts=None):raise SourceFetchFailure(code)
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as directory:
+                with self.assertRaises(SourceFetchFailure) as raised:
+                    await run_service_youtube_source(session,package,Path(directory),token="apify_api_"+"T"*36,
+                        sink_class=lambda *args,**options:None,resolve=resolve,runtime=Runtime())
+                self.assertEqual((raised.exception.code,raised.exception.retryable),(expected,retryable))
+
     async def test_the_measured_duration_enforces_the_plan_cap_before_any_hash_or_extraction(self):
         calls=[]
         class Runtime:
