@@ -504,9 +504,9 @@ describe("a closing line whose last words have no time", () => {
 
   test("never ends on a broken-off line, or on one an edge would cut", () => {
     const utterances = transcript(40);
-    utterances[1] = utterance(1, [["Line1", 10, 14], ["and-", 15, 19]]);
+    utterances[1] = utterance(1, [["Line1", 10, 14], ["虽然成功了，", 15, 19]]);
     utterances[2] = utterance(2, [["Line2", 20, 24], ["wherever", 25, 29], ["be.", 29, 29]]);
-    utterances[3] = utterance(3, [["Line3", 29, 31], ["「ends3。」", 32, 34]]);
+    utterances[3] = utterance(3, [["Line3", 29, 31], ["「成功です．」", 32, 34]]);
     const plan = planOf(utterances), request = requestFor(plan, lines([0, 2])), picks = [pick(1, 1, 0, 2, { payoff_sentence: 1 })];
     expect(validated(plan, request, picks).clips[0]).toMatchObject({ endSentence: 3, endSec: 34.25 });
     expect(validated(plan, request, picks, { processingEndSec: 33.8 }).clips[0]).toMatchObject({ endSentence: 2, endSec: 29 });

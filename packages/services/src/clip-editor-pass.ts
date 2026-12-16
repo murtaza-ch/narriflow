@@ -333,8 +333,8 @@ const CLOSING_WORD_SEC = 0.1;
 /** How far past the editor's ending a clean one may be. */
 const LATER_ENDING_SEC = 10;
 /** A statement that ends: not a question, a trailing-off or a broken-off line. */
-const FINISHED_LINE = /(?<!\.)[.!。！।۔][\p{Pe}\p{Pf}"'\s]*$/u;
-const BROKEN_OFF_LINE = /(?:\p{Pd}|[,،、…]|\.\.\.?)[\p{Pe}\p{Pf}"'\s]*$/u;
+const FINISHED_LINE = /(?<!\.)[.!。！．।॥۔။።։][\p{Pe}\p{Pf}"'\s]*$/u;
+const BROKEN_OFF_LINE = /(?:\p{Pd}|[,，،、…]|\.\.\.?)[\p{Pe}\p{Pf}"'\s]*$/u;
 
 /** Where speakers talk over each other, a provider can give a line's last words no time of their own, at the instant the
  * next speaker starts. A cut that ends there stops in mid-sentence. Marks alone are never heard, so they never count. */
