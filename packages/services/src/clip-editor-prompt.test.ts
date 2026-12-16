@@ -9,9 +9,9 @@ test("the system prompt is the v4.1-E file, byte for byte", () => {
   expect(sha256(CLIP_EDITOR_SYSTEM_PROMPT)).toBe("5b9616fe0feeb0ccf3cc113224cf97f8d77e8fb574a8de1dead2ed2d90a3ea9f");
 });
 
-test("the long system prompt is v4.1-E with the long-lengths design's 19 replacements, byte for byte", () => {
-  expect(CLIP_EDITOR_LONG_PROMPT_VERSION).toBe("long-v1");
-  expect(sha256(CLIP_EDITOR_LONG_SYSTEM_PROMPT)).toBe("ababf34ac86e04b4dee6c6593a42f123a865651a01dea05746ffd3e7f2dd257e");
+test("the long system prompt is v4.1-E with the long-lengths design's 19 replacements and the judged ending check, byte for byte", () => {
+  expect(CLIP_EDITOR_LONG_PROMPT_VERSION).toBe("long-v2");
+  expect(sha256(CLIP_EDITOR_LONG_SYSTEM_PROMPT)).toBe("be1995e8597e55db961277abdc421a57e3d02c61f5c1d7660b4df59fbe663adb");
 });
 
 test("the user template is the v4.1-E file, byte for byte", () => {

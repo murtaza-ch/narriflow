@@ -1063,7 +1063,7 @@ describe("short and long lengths in one run", () => {
     expect(outcome.uncheckedWindows).toBe(0);
     expect(outcome.clips[0]).toMatchObject({ durationOptimalityScore: 100, tiktokScore: 79, youtubeScore: 79, instagramScore: 79 });
     const audits = [4, 6].map(slot => JSON.parse(new TextDecoder().decode(world.objects.get(`editor-${slot}`)!)).audit);
-    expect(audits.map(audit => [audit.promptVersion, audit.contextSec, audit.clipLengthRanges])).toEqual([["v4.1-E", 120, contentPack.clipLengthRanges], ["long-v1", 300, contentPack.clipLengthRanges]]);
+    expect(audits.map(audit => [audit.promptVersion, audit.contextSec, audit.clipLengthRanges])).toEqual([["v4.1-E", 120, contentPack.clipLengthRanges], ["long-v2", 300, contentPack.clipLengthRanges]]);
   });
 
   test("a window one search checked and the other could not is an unchecked window, counted once", async () => {

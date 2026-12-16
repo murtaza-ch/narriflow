@@ -103,3 +103,14 @@ A database restored from a snapshot taken before these migrations needs the same
 ## Old request keys
 
 Request fingerprints keep the old body. A retry of a pre-cutover idempotency key with a new-shape body gets a conflict and starts nothing. That is intended. Use a new key for new work. Known upload sessions still resume by their session ID, and requests that name only a Recipe ID still replay.
+
+## Capsule version 5 (3 to 5 minute clips)
+
+This release has no migration. It needs the same fence, because the new Worker refuses a version 4 capsule and a run left in the middle cannot be resumed on it.
+
+1. Fence the deployed revision. Run the blocker query and wait for zero rows. A generation that is still importing or transcribing prepares its capsule later, so it must finish too.
+2. Deploy the media app before new exports start: the composition plan size limit grew, and the old media app refuses a plan over the old one.
+3. Deploy the new Worker fenced, then web from the same revision, then open the API.
+4. Update the published Zapier and Make apps. They only lack the new length until then.
+
+Going back to the version 4 Worker needs the same fence and the same empty query.

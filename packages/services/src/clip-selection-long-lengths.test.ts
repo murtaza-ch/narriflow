@@ -201,7 +201,7 @@ describe("the long editor", () => {
     expect(requests.map(({ contextIds }) => [contextIds[0], contextIds.at(-1)])).toEqual([[88, 131], [70, 149]]);
     const audits = requests.map((request) => buildSelectionAudit({ request, clipLengthRanges: ["90s_to_3m", "3_to_5m"], editor: { model: "e", reasoningEffort: "low" }, proposer: { model: "p", tokensUsed: 1 },
       result: { kind: "valid", outcome: "no_valid_cuts", clips: [], rejected: [], verdicts: [{ candidate_id: 1, point: "p", flaw: "none", duplicate_of: 0, score: 70 }] } }));
-    expect(audits.map(({ promptVersion, contextSec }) => [promptVersion, contextSec])).toEqual([["v4.1-E", 120], ["long-v1", 300]]);
+    expect(audits.map(({ promptVersion, contextSec }) => [promptVersion, contextSec])).toEqual([["v4.1-E", 120], ["long-v2", 300]]);
     expect(clipEditorSystemPrompt(plan.searches[1]!)).not.toBe(clipEditorSystemPrompt(plan.searches[0]!));
   });
 
