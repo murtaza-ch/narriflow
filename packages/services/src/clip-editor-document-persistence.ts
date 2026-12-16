@@ -353,7 +353,7 @@ function planBoundaries(
   }
   const bounds = clipDurationBounds(state.wholeSource);
   const requestedDurationSec = requested.data.endSec - requested.data.startSec;
-  if (!clipDurationWithinBounds(requestedDurationSec, state.wholeSource, 0)) {
+  if (!clipDurationWithinBounds(requestedDurationSec, state.wholeSource)) {
     persistenceError(
       "editor_boundaries_invalid",
       `clip must be ${bounds.minSec} to ${bounds.maxSec} seconds`,

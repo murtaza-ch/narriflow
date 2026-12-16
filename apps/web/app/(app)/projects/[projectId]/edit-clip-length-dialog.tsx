@@ -319,7 +319,7 @@ export function EditClipLengthDialog(props: {
     return (words[opened.end]?.endSec ?? 0) - (words[opened.start]?.startSec ?? 0);
   }, [words, props.initialStartSec, props.initialEndSec]);
   const { minSec: MIN_DURATION_SEC, maxSec: MAX_DURATION_SEC } = clipDurationBounds(props.wholeSource);
-  const durationValid = clipDurationWithinBounds(durationSec, props.wholeSource, 0);
+  const durationValid = clipDurationWithinBounds(durationSec, props.wholeSource);
 
   // Editable timecode fields — track selection except while being edited.
   const [startInput, setStartInput] = useState("");

@@ -1001,6 +1001,13 @@ describe("Clip Editor Document Persistence", () => {
     expect(store.inspect(scope.clipId)!.writeCount).toBe(0);
   });
 
+  // As plain differences these are 9.999999999999998 and 900.0000000000001 seconds.
+  test.each([[6.016, 16.016], [124.005, 1024.005]])("a trim from %p to %p is exactly a limit, so it is saved", async (startSec, endSec) => {
+    const { persistence, scope, store } = setup(stored({ sourceDurationSec: 2000 }));
+    await persistence.mutateDocument({ ...scope, intent: { kind: "set_boundaries", startSec, endSec } });
+    expect(store.inspect(scope.clipId)!.writeCount).toBe(1);
+  });
+
   test.each([
     [-1, 20],
     [20, 10],
