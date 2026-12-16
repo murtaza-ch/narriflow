@@ -7,6 +7,7 @@ import {
   clipLengthFamilies,
   clipLengthPolicy,
   clipLengthRangesSchema,
+  contentPackInputSchema,
   contentPackSchema,
   EXPLICIT_CLIP_LENGTH_RANGES,
   generateProjectRequestSchema,
@@ -14,6 +15,7 @@ import {
   mcpGenerateClipsSchema,
   mcpSubmitVideoSchema,
   mcpUploadVideoSchema,
+  OFFERED_CLIP_LENGTH_RANGES,
   openUploadSessionSchema,
   parseStoredContentPack,
   recipeInputSchema,
@@ -59,6 +61,20 @@ describe("contentPackSchema", () => {
       expect(clipLengthRangesSchema.safeParse(ranges).success).toBe(false);
     }
     expect(clipLengthRangesSchema.parse([...EXPLICIT_CLIP_LENGTH_RANGES])).toEqual([...EXPLICIT_CLIP_LENGTH_RANGES]);
+  });
+
+  test("a client can send only the lengths on offer, while stored settings may hold any", () => {
+    const input = (clipLengthRanges: unknown) => [
+      generationSettingsSchema.safeParse({ clipLengthRanges }).success,
+      contentPackInputSchema.safeParse({ ...buildGenerationContentPack(), clipLengthRanges }).success,
+    ];
+    expect(input([...OFFERED_CLIP_LENGTH_RANGES])).toEqual([true, true]);
+    expect(input(["auto"])).toEqual([true, true]);
+    for (const waiting of ["5_to_10m", "10_to_15m"] as const) {
+      expect(input([waiting])).toEqual([false, false]);
+      expect(input(["3_to_5m", waiting])).toEqual([false, false]);
+      expect(contentPackSchema.parse({ ...baseContentPack, clipLengthRanges: [waiting] }).clipLengthRanges).toEqual([waiting]);
+    }
   });
 
   test("generation settings refuse the removed fields instead of ignoring them", () => {

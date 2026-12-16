@@ -4,6 +4,7 @@ import {
   buildGenerationContentPack,
   buildGenerationContext,
   generationSettingsSchema,
+  offeredClipLengthRangesSchema,
   WORKSPACE_EVENT_PUBLISHING_TYPES,
   WORKSPACE_EVENT_TYPES,
   SuppliedCaptionsError,
@@ -395,7 +396,7 @@ export function recipeView(recipe: Awaited<ReturnType<typeof recipeService.get>>
   return {
     recipeId: recipe.id, name: recipe.name, revision: recipe.revision,
     brandProfileId: recipe.brandProfileId, languageCode: recipe.languageCode,
-    generation: { maxClips: pack.maxClips, clipLengthRanges: pack.clipLengthRanges, defaultAspectRatio: pack.defaultAspectRatio,
+    generation: { maxClips: pack.maxClips, clipLengthRanges: offeredClipLengthRangesSchema.parse(pack.clipLengthRanges), defaultAspectRatio: pack.defaultAspectRatio,
       captionPreset: pack.captionPreset, mode: pack.mode, autoHook: pack.autoHook, removeSilences: pack.removeSilences, removeFillerWords: pack.removeFillerWords, addEmojis: pack.addEmojis, specificMoments: pack.specificMoments,
       processingStartSec: pack.processingStartSec, processingEndSec: pack.processingEndSec,
       platformTargets: pack.platformTargets, toneConstraints: pack.toneConstraints },

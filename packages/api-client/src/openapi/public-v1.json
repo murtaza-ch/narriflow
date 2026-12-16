@@ -288,17 +288,15 @@
                     "30_to_59s",
                     "60_to_89s",
                     "90s_to_3m",
-                    "3_to_5m",
-                    "5_to_10m",
-                    "10_to_15m"
+                    "3_to_5m"
                   ]
                 },
                 "minItems": 1,
-                "maxItems": 7,
+                "maxItems": 5,
                 "default": [
                   "auto"
                 ],
-                "description": "Allowed clip lengths, measured before silence removal and edits. Send auto alone (25 seconds to 3 minutes), or one or more of the other values, each once. under_30s starts at 10 seconds"
+                "description": "Allowed clip lengths, measured before silence removal and edits. Send auto alone (25 seconds to 3 minutes), or one or more of the other values, each once. under_30s starts at 10 seconds; 3_to_5m needs a video of at least 6 minutes"
               },
               "defaultAspectRatio": {
                 "type": "string",
@@ -1004,17 +1002,15 @@
                 "30_to_59s",
                 "60_to_89s",
                 "90s_to_3m",
-                "3_to_5m",
-                "5_to_10m",
-                "10_to_15m"
+                "3_to_5m"
               ]
             },
             "minItems": 1,
-            "maxItems": 7,
+            "maxItems": 5,
             "default": [
               "auto"
             ],
-            "description": "Allowed clip lengths, measured before silence removal and edits. Send auto alone (25 seconds to 3 minutes), or one or more of the other values, each once. under_30s starts at 10 seconds"
+            "description": "Allowed clip lengths, measured before silence removal and edits. Send auto alone (25 seconds to 3 minutes), or one or more of the other values, each once. under_30s starts at 10 seconds; 3_to_5m needs a video of at least 6 minutes"
           },
           "defaultAspectRatio": {
             "type": "string",

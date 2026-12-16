@@ -2,8 +2,8 @@ import {
   type ClipLengthRange,
   clipLengthsExceedSource,
   type ContentPack,
-  EXPLICIT_CLIP_LENGTH_RANGES,
   type ExplicitClipLengthRange,
+  OFFERED_CLIP_LENGTH_RANGES,
 } from "@narriflow/validators";
 
 /** The clip limit and the clip lengths in words, and the rules their controls follow. */
@@ -44,7 +44,7 @@ export function generationLabel(pack: Pick<ContentPack, "mode" | "maxClips" | "c
 /** The chosen lengths after one chip is pressed: a length turns Auto off, and clearing the last one turns it back on. */
 export function toggleClipLength(ranges: readonly ClipLengthRange[], pressed: ClipLengthRange): ClipLengthRange[] {
   if (pressed === "auto") return ["auto"];
-  const next = EXPLICIT_CLIP_LENGTH_RANGES.filter((range) => (range === pressed ? !ranges.includes(range) : ranges.includes(range)));
+  const next = OFFERED_CLIP_LENGTH_RANGES.filter((range) => (range === pressed ? !ranges.includes(range) : ranges.includes(range)));
   return next.length > 0 ? next : ["auto"];
 }
 
@@ -72,5 +72,5 @@ export function clipLengthsTooLong(ranges: readonly ClipLengthRange[], videoSec:
 /** The lengths a video has room for. A chosen one it has no room for is left out, as the run leaves it out; it stays in the
  * settings, so a longer part of the video brings it back. */
 export function offeredClipLengths(videoSec: number | null): ExplicitClipLengthRange[] {
-  return EXPLICIT_CLIP_LENGTH_RANGES.filter((range) => !clipLengthsTooLong([range], videoSec));
+  return OFFERED_CLIP_LENGTH_RANGES.filter((range) => !clipLengthsTooLong([range], videoSec));
 }

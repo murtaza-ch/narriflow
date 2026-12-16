@@ -99,5 +99,5 @@ test("the last run's timeframe is where the next one starts, and a source of unk
 	});
 	await settle();
 	expect(submitted("processingEndSec")).toEqual([]);
-	expect(chips()).toEqual(["Auto", "<30s", "30–59s", "60–89s", "90s–3m", "3–5m", "5–10m", "10–15m"]);
+	expect(chips()).toEqual(["Auto", "<30s", "30–59s", "60–89s", "90s–3m", "3–5m"]);
 });

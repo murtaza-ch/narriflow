@@ -57,6 +57,10 @@
             {
                 "label": "90 seconds to 3 minutes",
                 "value": "90s_to_3m"
+            },
+            {
+                "label": "3 to 5 minutes",
+                "value": "3_to_5m"
             }
         ],
         "help": "Choose one or more lengths, or leave empty for Auto. Auto can't be combined with other lengths. Applies before silence removal and edits."
