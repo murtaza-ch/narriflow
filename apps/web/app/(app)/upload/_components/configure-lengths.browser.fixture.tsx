@@ -230,7 +230,6 @@ const type = (selector: string, value: string) => act(async () => {
   Object.getOwnPropertyDescriptor(browser.HTMLInputElement.prototype, "value")!.set!.call(field, value);
   field.dispatchEvent(new browser.Event("input", { bubbles: true }) as unknown as Event);
 });
-const TOO_SHORT = "This video is too short for the clip lengths you chose.";
 
 async function chooseFile(file: File, seconds: number) {
   const input = browser.document.querySelector('input[type="file"]')!;
@@ -243,14 +242,15 @@ async function chooseFile(file: File, seconds: number) {
   await press(named("Continue to clip settings"));
 }
 
-test("a feed's own length only warns, since the import measures the episode", async () => {
+test("a feed's own length limits nothing, since the import measures the episode", async () => {
   await mountScreen();
   await type("#import-source-url", "https://feed.example/feed.xml");
   await press(named("Continue"));
   await settle();
   await type('input[aria-label="Project title"]', "Episode 12");
   await press(named("Continue to clip settings"));
-  expect(browser.document.body.textContent).toContain(TOO_SHORT);
+  expect(chips()).toEqual(ALL);
+  expect(browser.document.body.textContent).not.toContain("This video is too short for the clip lengths you chose.");
   expect(named("Upload & get AI clips").disabled).toBe(false);
 });
 
@@ -279,6 +279,9 @@ test("a fresh upload in place of an expired one uses what the form shows, under 
   await settle();
   expect(browser.document.body.textContent).not.toContain("This upload continues with the settings it started with.");
   expect(named("Start fresh upload").disabled).toBe(true);
+  // The form can be changed again, but not the file.
+  expect(named("Edit details").disabled).toBe(false);
+  expect(browser.document.querySelector('[aria-label="Clip length"]')?.closest("fieldset")?.matches("[disabled], [inert]")).toBe(false);
   await press([...browser.document.querySelectorAll('[aria-label="Clip length"] button')].find((chip) => chip.textContent === "30–59s") as unknown as HTMLElement);
   await press([...browser.document.querySelectorAll('[aria-label="Clip length"] button')].find((chip) => chip.textContent === "<30s") as unknown as HTMLElement);
   await press(named("Start fresh upload"));

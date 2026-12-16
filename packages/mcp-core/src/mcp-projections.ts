@@ -15,7 +15,7 @@ export function mcpPublication(post: SocialPostSnapshot, appOrigin: string) {
     platform: post.platform, deliveryMode: post.deliveryMode, status: post.status, caption: post.caption,
     scheduledFor: post.scheduledFor, postedAt: post.postedAt, externalUrl: post.externalUrl,
     errorCode: post.errorCode, latestMetrics: post.latestMetrics, allowedActions: post.allowedActions,
-    reviewUrl: `${appOrigin}/projects/${post.projectId}?tab=publishing` };
+    reviewUrl: `${appOrigin}/projects/${post.projectId}?tab=posts` };
 }
 export function mcpPublicationRecovery(post: Awaited<ReturnType<typeof socialService.inspectPublication>>, appOrigin: string) {
   return { socialPostId: post.id, projectId: post.projectId, platform: post.platform, status: post.status,
@@ -27,5 +27,5 @@ export function mcpPublicationRecovery(post: Awaited<ReturnType<typeof socialSer
       terminalAt: attempt.terminalAt?.toISOString() ?? null,
       decisions: attempt.manualDecisions.slice(0, 20).map((decision) => ({ kind: decision.kind,
         reason: decision.reason, evidenceKind: decision.evidenceKind, ownershipValidated: decision.ownershipValidated,
-        createdAt: decision.createdAt.toISOString() })) })), reviewUrl: `${appOrigin}/projects/${post.projectId}?tab=publishing` };
+        createdAt: decision.createdAt.toISOString() })) })), reviewUrl: `${appOrigin}/projects/${post.projectId}?tab=posts` };
 }

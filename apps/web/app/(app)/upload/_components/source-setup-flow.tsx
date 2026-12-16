@@ -19,6 +19,7 @@ export function SourceSetupFlow({
   canContinue,
   blockedReason = null,
   locked,
+  sourceLocked,
   onChangeSource,
   configuration,
   actions,
@@ -34,6 +35,8 @@ export function SourceSetupFlow({
   /** What Continue is waiting for, shown under it while it can't be pressed. */
   blockedReason?: string | null;
   locked: boolean;
+  /** The source stays, even where its details and settings can change. */
+  sourceLocked: boolean;
   onChangeSource: () => void;
   configuration: ReactNode;
   actions: ReactNode;
@@ -68,7 +71,7 @@ export function SourceSetupFlow({
             size="sm"
             variant="ghost"
             color="fg.muted"
-            disabled={locked}
+            disabled={step === 2 ? sourceLocked : locked}
             onClick={step === 2 ? onChangeSource : () => changeStep(2)}
           >
             {step === 2 ? "Change source" : "Edit details"}

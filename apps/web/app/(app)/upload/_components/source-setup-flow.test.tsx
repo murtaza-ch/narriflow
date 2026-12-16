@@ -17,6 +17,7 @@ function render(canContinue: boolean, blockedReason: string | null) {
         canContinue={canContinue}
         blockedReason={blockedReason}
         locked={false}
+        sourceLocked={false}
         onChangeSource={() => {}}
         configuration={null}
         actions={null}

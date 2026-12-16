@@ -201,16 +201,17 @@ function operationView(payload: Facts, outcome: Facts): CardView {
 }
 /** What a retry says about a post it found already past scheduling. */
 const FOUND_POSTS: Record<string, { title: string; badge: string; next: string }> = {
-  posted: { title: "This post is published", badge: "Published", next: "Nothing more was scheduled." },
+  posted: { title: "The platform accepted this post", badge: "Posted", next: "Open Narriflow to check that it finished processing and who can see it." },
   inbox_delivered: { title: "This post is in your TikTok inbox", badge: "Sent to TikTok", next: "Finish and publish it in the TikTok app." },
   failed: { title: "This post failed", badge: "Failed", next: "Open Narriflow to see why and try again." },
   needs_attention: { title: "Check this post first", badge: "Needs attention", next: "It may already be live. Check it in Narriflow before you post again." },
+  reconciling: { title: "Checking this post", badge: "Checking", next: "It may already be live. Open Narriflow to follow the check before you post again." },
   cancelled: { title: "This post was cancelled", badge: "Cancelled", next: "Prepare a new post to schedule it again." },
 };
-const PUBLISHING_POST = { title: "This post is being published", badge: "Publishing", next: "Open Narriflow to follow it." };
+const SENDING_POST = { title: "This post is on its way", badge: "In progress", next: "Open Narriflow to follow it." };
 export function confirmationView(payload: Facts, locale?: string): CardView {
   const intent = record(payload.intent);
-  const found = FOUND_POSTS[text(payload.status)] ?? PUBLISHING_POST;
+  const found = FOUND_POSTS[text(payload.status)] ?? SENDING_POST;
   const scheduledNow = payload.status === "scheduled" || payload.status === "preparing_video";
   if (!payload.intent) return scheduledNow
     ? { title: "Your post is scheduled", badge: "Scheduled", tone: "done", html: `<div class="hero"><div class="hero-copy"><span class="done-mark">${checkIcon}</span><h2>Post scheduled</h2><p>Open Narriflow to follow its publication status.</p><button type="button" class="text-link" id="open-result">Open publication</button></div>${heroArt}</div>` }

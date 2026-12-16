@@ -489,11 +489,10 @@ export function UploadShell({
     (activeTab === "link" && linkUrl.trim().length > 0) ||
     (activeTab === "rss" && rssCommitted);
 
-  const videoSec = processedSeconds(durationSec, processingRange());
-  // Submitting would spend credits on a run that can't make a clip. A feed's own length is an estimate, so there
-  // the length field only warns, and a chosen part that is too short is refused.
-  const refusedSec = activeTab === "rss" ? processedSeconds(null, processingRange()) : videoSec;
-  const tooShort = mode === "clip" && !frozenSetup && clipLengthsTooLong(clip.clipLengthRanges, refusedSec);
+  // A feed's own length is a guess until the import measures the episode, so only a chosen part of it counts.
+  const videoSec = processedSeconds(activeTab === "rss" ? null : durationSec, processingRange());
+  // The length field says why. Submitting would spend credits on a run that can't make a clip.
+  const tooShort = mode === "clip" && !frozenSetup && clipLengthsTooLong(clip.clipLengthRanges, videoSec);
   const submitDisabled = busy || !hasSource || !title.trim() || tooShort;
 
   // Smart paste detection — provider detection lives in @narriflow/validators (frozen contract).
@@ -1005,7 +1004,8 @@ export function UploadShell({
                 ? "Name the project to continue."
                 : null
           }
-          locked={busy || uploadSourceLocked}
+          locked={busy || (uploadSourceLocked && !uploadsFresh)}
+          sourceLocked={busy || uploadSourceLocked}
           onChangeSource={handleChangeSource}
           sourcePreview={
             <VideoPreview

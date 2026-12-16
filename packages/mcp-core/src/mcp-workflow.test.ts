@@ -256,7 +256,7 @@ describe("Compact MCP workflow", () => {
       const prepared = createMcpConfirmation(publishing, intent);
       const result = await (await connect(publishing, {}, () => true)).callTool({ name: "narriflow_schedule_social_post", arguments: { workspaceId, clientIdempotencyKey: intent.clientIdempotencyKey, preparationToken: prepared.token } });
       expect(result.isError).not.toBe(true);
-      expect(result.structuredContent).toMatchObject({ data: { socialPostId: scheduledPublication().id, status: "scheduled" } });
+      expect(result.structuredContent).toMatchObject({ data: { socialPostId: scheduledPublication().id, status: "scheduled", reviewUrl: expect.stringMatching(/\?tab=posts$/) } });
       expect(schedule).toHaveBeenCalledTimes(1);
       expect(schedule).toHaveBeenCalledWith(expect.objectContaining({ expectedEditorRevision: 3, clipExportId: intent.clipExportId, clipExportVariantId: intent.clipExportVariantId, caption: "Exact caption", accountId: intent.accountId }), expect.objectContaining({ actor: expect.objectContaining({ actorUserId: userId }) }));
     });

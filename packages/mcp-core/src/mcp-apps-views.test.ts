@@ -55,7 +55,9 @@ describe("Assistant card product projections", () => {
     expect(card("cancelled").badge).toBe("Cancelled");
     expect(card("failed").title).toBe("This post failed");
     expect(card("needs_attention").html).toContain("It may already be live.");
-    expect(card("reconciling").badge).toBe("Publishing");
-    for (const status of ["cancelled", "failed", "needs_attention", "posted"]) expect(card(status).html).not.toContain("Post scheduled");
+    expect(card("reconciling").html).toContain("It may already be live.");
+    expect(card("posted").title).toBe("The platform accepted this post");
+    expect(card("processing").badge).toBe("In progress");
+    for (const status of ["cancelled", "failed", "needs_attention", "posted", "reconciling", "processing"]) expect(card(status).html).not.toContain("Post scheduled");
   }));
 });
