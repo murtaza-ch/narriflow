@@ -1057,11 +1057,11 @@ describe("short and long lengths in one run", () => {
       1: editorAnswer([pick(1, 2, 37, 40, "Short, inside")]),
       2: editorAnswer([pick(1, 1, 12, 41, "Long")], 1),
     });
-    // 37-40 lies inside 12-41 at a fraction of its length. 40-44 shares 19 of its 49 s with it.
-    expect(outcome.clips.map(clip => clip.title)).toEqual(["Short, apart", "Short, inside", "Long"]);
+    // Equal scores put the long one first. 37-40 lies inside 12-41 at a fraction of its length. 40-44 shares 19 of its 49 s with it.
+    expect(outcome.clips.map(clip => clip.title)).toEqual(["Long", "Short, apart", "Short, inside"]);
     expect(outcome.counts).toMatchObject({ editors: 3, passes: 4, delivered: 4, merged: 3, uncoveredWindows: [], mergeRejected: { near_duplicate: 1, same_payoff_line: 0 } });
     expect(outcome.uncheckedWindows).toBe(0);
-    expect(outcome.clips[2]).toMatchObject({ durationOptimalityScore: 100, tiktokScore: 79, youtubeScore: 79, instagramScore: 79 });
+    expect(outcome.clips[0]).toMatchObject({ durationOptimalityScore: 100, tiktokScore: 79, youtubeScore: 79, instagramScore: 79 });
     const audits = [4, 6].map(slot => JSON.parse(new TextDecoder().decode(world.objects.get(`editor-${slot}`)!)).audit);
     expect(audits.map(audit => [audit.promptVersion, audit.contextSec, audit.clipLengthRanges])).toEqual([["v4.1-E", 120, contentPack.clipLengthRanges], ["long-v1", 300, contentPack.clipLengthRanges]]);
   });
