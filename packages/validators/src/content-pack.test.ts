@@ -24,7 +24,7 @@ import {
   regenerateClipsRequestSchema,
   restApiSchemas,
 } from ".";
-import { generationFinalizeSchema, rssImportRequestSchema } from "./api/ingest";
+import { driveCommitRequestSchema, generationDraftSaveSchema, generationFinalizeSchema, linkCommitRequestSchema, rssImportRequestSchema } from "./api/ingest";
 
 const baseContentPack = {
   outputTypes: ["short_clip"],
@@ -222,6 +222,9 @@ describe("addEmojis generation setting", () => {
     const body = (contentPack: object) => [
       [generateProjectRequestSchema, { contentPack }],
       [generationFinalizeSchema, { contentPack, languageCode: null, finishing: null, expectedVersion: 1 }],
+      [generationDraftSaveSchema, { contentPack, languageCode: null, finishing: null, expectedVersion: 1 }],
+      [linkCommitRequestSchema, { url: "https://youtube.com/watch?v=abc", commitToken: KEY, draft: { contentPack, languageCode: null, finishing: null } }],
+      [driveCommitRequestSchema, { fileId: "1AbCdEfGhIjKlMnOpQrStUvWxYz012345", accessToken: "token", commitToken: KEY, draft: { contentPack, languageCode: null, finishing: null } }],
       [rssImportRequestSchema, { rssUrl: "https://example.com/feed.xml", episodeIds: ["e1"], commitToken: KEY, contentPack, languageCode: null }],
       [regenerateClipsRequestSchema, { contentPack }],
       [recipeInputSchema, { name: "Show", contentPack }],
