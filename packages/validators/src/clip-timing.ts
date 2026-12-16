@@ -529,13 +529,22 @@ export function expandClipToCompleteSpeech(
   };
 }
 
+/** How many of a line's last spoken words the provider gave no time of their own, and when the last one is said. Marks
+ * alone are never heard, so they never count. */
+export function untimedClosingWords(line: TranscriptUtterance): { count: number; atSec: number } {
+  const spoken = line.words.filter((word) => /[\p{L}\p{N}]/u.test(word.word));
+  let count = 0;
+  while (count < spoken.length && spoken.at(-1 - count)!.endSec <= spoken.at(-1 - count)!.startSec) count += 1;
+  return { count, atSec: spoken.at(-1)?.startSec ?? line.endSec };
+}
+
 /**
  * Pads a window whose edges are already final speech boundaries: the pre-roll
  * and tail pad of the market-window path, without ever moving an edge to
  * another word. `utterances` is the full transcript, so a neighbour outside a
  * processing range still limits its pad. The result is in milliseconds and
  * stays inside [minStartSec, maxEndSec] when the given window does. Past
- * `maxDurationSec` the tail pad gives way first, then the pre-roll.
+ * `maxDurationSec` the tail pad gives way first, then the pre-roll; the other way round for a closing word with no time of its own.
  * `closingIndex` names the window's last sentence. Providers give a closing mark or word no duration, and at the
  * window's end it would read as the next sentence's first word.
  */
@@ -551,10 +560,11 @@ export function padSentenceWindow(input: {
   let previousEndSec = Number.NEGATIVE_INFINITY;
   let nextStartSec = Number.POSITIVE_INFINITY;
 
-  let closesOnEmptyWord = false;
+  let closesOnEmptyWord = false, closesOnUntimedSpeech = false;
 
   for (const utterance of input.utterances) {
     const closing = utterance.index === input.closingIndex;
+    if (closing) closesOnUntimedSpeech = untimedClosingWords(utterance).count > 0;
     for (const token of utterance.words.length > 0 ? utterance.words : [utterance]) {
       if (token.endSec < token.startSec) continue;
       if (token.startSec < input.startSec) {
@@ -587,6 +597,10 @@ export function padSentenceWindow(input: {
     ),
   );
 
+  // A closing word with no time of its own is heard only in the tail, so the pre-roll makes room for it.
+  if (closesOnUntimedSpeech && endSec - startSec > input.maxDurationSec) {
+    startSec = Math.min(input.startSec, endSec - input.maxDurationSec);
+  }
   if (endSec - startSec > input.maxDurationSec) {
     endSec = Math.max(input.endSec, startSec + input.maxDurationSec);
   }

@@ -27,6 +27,7 @@ import {
   type ClipSelectionAudit,
   type ContentPack,
   type TranscriptUtterance,
+  untimedClosingWords,
 } from "@narriflow/validators";
 import { CLIP_EDITOR_PROMPT_VERSION, CLIP_EDITOR_SYSTEM_PROMPT, CLIP_EDITOR_USER_TEMPLATE } from "./clip-editor-prompt";
 import { CLIP_EDITOR_LONG_PROMPT_VERSION, CLIP_EDITOR_LONG_SYSTEM_PROMPT } from "./clip-editor-prompt-long";
@@ -292,8 +293,11 @@ function explicitStoredBounds(span: CutSpan, intervals: readonly ClipLengthInter
   const padded = padSentenceWindow({ utterances: window.sourceUtterances, ...span, minStartSec: low, maxEndSec: high, maxDurationSec: Number.POSITIVE_INFINITY });
   let storedStartMs = Math.min(startMs, Math.round(padded.startSec * 1000));
   let storedEndMs = Math.max(endMs, Math.round(padded.endSec * 1000));
-  // Padding gives way to the limit, the tail first. The speech itself already fits.
+  // Padding gives way to the limit, the tail first. The speech itself already fits. A closing word with no time of its own
+  // is heard only in the tail, so then the pre-roll goes first.
   const longestMs = interval.endInclusive ? interval.endMs : interval.endMs - 1;
+  const closingLine = window.sourceUtterances.find((line) => line.index === span.closingIndex);
+  if (closingLine && untimedClosingWords(closingLine).count > 0) storedStartMs = Math.max(storedStartMs, Math.min(startMs, storedEndMs - longestMs));
   storedEndMs = Math.max(endMs, Math.min(storedEndMs, storedStartMs + longestMs));
   storedStartMs = Math.max(storedStartMs, storedEndMs - longestMs);
   const stored = { startSec: storedStartMs / 1000, endSec: storedEndMs / 1000 };
@@ -329,7 +333,7 @@ function storedBounds(
 }
 
 /** Time a closing word needs to be heard whole. */
-const CLOSING_WORD_SEC = 0.1;
+const CLOSING_WORD_MS = 100;
 /** How far past the editor's ending a clean one may be. */
 const LATER_ENDING_SEC = 10;
 /** A statement that ends: not a question, a trailing-off or a broken-off line. */
@@ -337,13 +341,15 @@ const FINISHED_LINE = /(?<![.．])[.!。！．।॥۔။።։][\p{Pe}\p{Pf}"'\s
 const BROKEN_OFF_LINE = /(?:\p{Pd}|[,，،、…]|[.．]{2,})[\p{Pe}\p{Pf}"'\s]*$/u;
 
 /** Where speakers talk over each other, a provider can give a line's last words no time of their own, at the instant the
- * next speaker starts. A cut that ends there stops in mid-sentence. Marks alone are never heard, so they never count. */
+ * next speaker starts. A cut that ends there stops in mid-sentence. */
 function closesWhole(line: TranscriptUtterance, endSec: number): boolean {
-  const spoken = line.words.filter((word) => /[\p{L}\p{N}]/u.test(word.word));
-  let untimed = 0;
-  while (untimed < spoken.length && spoken.at(-1 - untimed)!.endSec <= spoken.at(-1 - untimed)!.startSec) untimed += 1;
-  return untimed === 0 || endSec - spoken.at(-1)!.startSec >= untimed * CLOSING_WORD_SEC;
+  const { count, atSec } = untimedClosingWords(line);
+  return count === 0 || Math.round((endSec - atSec) * 1000) >= count * CLOSING_WORD_MS;
 }
+
+/** Whether another line is still being spoken when a cut ends. */
+const cutsIntoSpeech = (lines: readonly TranscriptUtterance[], own: TranscriptUtterance, endSec: number) =>
+  lines.some((line) => line.index !== own.index && line.startSec < endSec - 0.001 && line.endSec > endSec + 0.001);
 
 export function validateClipEditorResponse(
   content: string,
@@ -411,8 +417,8 @@ export function validateClipEditorResponse(
       for (const line of [...earlier, ...later]) {
         if (spanFault(line.index) || !seenTo(line.index)) continue;
         const moved = storedAt(line.index);
-        // A processing or source edge may cut the line itself.
-        if ("reason" in moved || moved.endSec < line.endSec - 0.001 || !closesWhole(line, moved.endSec)) continue;
+        // A processing or source edge may cut the line itself, and the line may end while another speaker is talking.
+        if ("reason" in moved || moved.endSec < line.endSec - 0.001 || !closesWhole(line, moved.endSec) || cutsIntoSpeech(plan.utterances, line, moved.endSec)) continue;
         stored = moved;
         closing = line.index;
         break;

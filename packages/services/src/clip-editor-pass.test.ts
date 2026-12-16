@@ -525,6 +525,39 @@ describe("a closing line whose last words have no time", () => {
     expect(validated(plan, request, [pick(1, 1, 0, 3, { payoff_sentence: 2 })]).clips[0]).toMatchObject({ endSentence: 4, endSec: 44.25 });
   });
 
+  test("a closing word with no time is kept at the length limit, and the pre-roll makes room", () => {
+    const last = (overrides: Partial<ContentPack>, from: number, to: number, endSec: number) => {
+      const utterances = transcript(52);
+      utterances[to] = utterance(to, [["At", to * 10, to * 10 + 4], ["last", to * 10 + 5, endSec], ["free.", endSec, endSec]]);
+      utterances[to + 1] = utterance(to + 1, [[`Line${to + 1}`, endSec + 2, endSec + 4], ["on.", endSec + 5, endSec + 6]]);
+      const plan = planOf(utterances, overrides), request = requestFor(plan, lines([from, to]));
+      const clip = validated(plan, request, [pick(1, 1, from, to)]).clips[0]!;
+      return [clip.startSec, clip.endSec, editedClipToDetectedClip(clip, request, plan).transcriptSlice.at(-1)!.text];
+    };
+    expect(last({ clipLengthRanges: ["3_to_5m"] }, 1, 30, 309.87)).toEqual([10, 309.999, "At last free."]);
+    expect(last({ clipLengthRanges: ["under_30s"] }, 1, 3, 39.87)).toEqual([10, 39.999, "At last free."]);
+    expect(last({}, 1, 18, 189.87)).toEqual([10, 190, "At last free."]);
+  });
+
+  test("never moves to a line that ends while someone else is talking", () => {
+    const utterances = transcript(40);
+    utterances[1] = utterance(1, [["It", 10, 14], ["worked.", 15, 27.5]]);
+    utterances[2] = utterance(2, [["Then", 27, 27.8], ["we", 27.9, 29], ["left.", 29, 29]]);
+    utterances[3] = utterance(3, [["That", 29, 31], ["worked.", 32, 34]]);
+    const plan = planOf(utterances), request = requestFor(plan, lines([0, 2])), picks = [pick(1, 1, 0, 2, { payoff_sentence: 1 })];
+    expect(validated(plan, request, picks).clips[0]).toMatchObject({ endSentence: 3, endSec: 34.25 });
+  });
+
+  test("a tail of exactly a tenth of a second is enough, wherever the cut is in the video", () => {
+    for (const first of [0, 4]) {
+      const utterances = transcript(40), at = first * 10 + 29, to = first + 2;
+      utterances[to] = utterance(to, [["They", at - 9, at], ["left.", at, at]]);
+      utterances[to + 1] = utterance(to + 1, [["That", at + 0.14, at + 2], ["worked.", at + 3, at + 5]]);
+      const plan = planOf(utterances), request = requestFor(plan, lines([first, to]));
+      expect(validated(plan, request, [pick(1, 1, first, to)]).clips[0]).toMatchObject({ endSentence: to, endSec: at + 0.1 });
+    }
+  });
+
   test("a mark alone is never a lost word", () => {
     expect(cut(1, { lost: ["。"] })).toEqual([2, 29, "Line2 wherever"]);
   });
