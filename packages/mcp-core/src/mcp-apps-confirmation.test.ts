@@ -57,6 +57,8 @@ describe("MCP App publication decision", () => {
     const failed = (data: object) => ({ isError: true, structuredContent: { data } });
     const refusal = actionRefusal(failed({ error: "publication_video_not_accepted", kind: "invalid", message: "Facebook Reels can't be longer than 90 seconds." }))!;
     expect(refusal).toBeInstanceOf(ActionRefused);
+    // Checked before a post is written, so its "unavailable" kind settles the outcome too.
+    expect(actionRefusal(failed({ error: "publication_media_preparation_failed", kind: "unavailable", message: "Prepare the selected video before submitting." }))).toBeInstanceOf(ActionRefused);
     // These leave the outcome open.
     for (const data of [{ error: "database_busy", kind: "unavailable", message: "Busy" }, { error: "x", kind: "rate_limited", message: "Wait" }, { error: "narriflow_tool_failed", message: "Failed" }])
       expect(actionRefusal(failed(data))).toBeNull();

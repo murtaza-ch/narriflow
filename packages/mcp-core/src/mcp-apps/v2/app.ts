@@ -201,7 +201,7 @@ async function loadPostPreview() {
     const result = await call("narriflow_get_export_download", { ...(workspaceId ? { workspaceId } : {}), exportId });
     const variants = record(record(result.structuredContent).data).variants;
     const files = Array.isArray(variants) ? variants.map(record) : [];
-    postPreviewUrl = text((files.find((file) => file.aspectRatio === intent.aspectRatio) ?? files[0])?.downloadUrl);
+    postPreviewUrl = text(files.find((file) => file.aspectRatio === intent.aspectRatio)?.downloadUrl);
     const stage = details.querySelector("#post-preview");
     if (stage && postPreviewUrl) mountPlayer(stage, { url: postPreviewUrl, label: "The export this post will publish" });
   } catch { /* The link below still opens it. */ }
@@ -258,7 +258,8 @@ function renderPublicationDecision() {
   action.disabled = busy || !hasResult || !payload.intent || !publicationDecision.canConfirm;
   secondary.disabled = busy || !hasResult || !publicationDecision.canDecline;
   action.textContent = busy ? "Scheduling…" : "Confirm and schedule";
-  if (publicationDecision.state === "scheduled") { badge.textContent = "Scheduled"; action.textContent = "Scheduled"; secondary.hidden = true; setStatus("Publication scheduled. Open Narriflow to inspect its status."); }
+  // The card itself shows the post's own status, which a retry may find changed.
+  if (publicationDecision.state === "scheduled") { secondary.hidden = true; setStatus(""); }
   if (publicationDecision.state === "declined") { badge.textContent = "Declined"; action.textContent = "Declined"; secondary.hidden = true; setStatus("Declined. No post was scheduled."); }
   if (publicationDecision.state === "uncertain") {
     badge.textContent = "Check publication status";

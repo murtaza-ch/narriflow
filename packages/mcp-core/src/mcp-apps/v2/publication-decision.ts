@@ -11,7 +11,10 @@ export class ActionRefused extends Error {}
 /** The refusal a failed call carries. A busy or unavailable service, and a failure with no kind, say nothing about the outcome. */
 export function actionRefusal(result: ToolResult): ActionRefused | null {
   const failure = failureOf(result);
-  if (typeof failure?.kind !== "string" || typeof failure.message !== "string" || failure.kind === "unavailable" || failure.kind === "rate_limited") return null;
+  if (typeof failure?.kind !== "string" || typeof failure.message !== "string") return null;
+  // The chosen video is not finished: checked before a post is written, though its kind asks for another try.
+  if (failure.error === "publication_media_preparation_failed") return new ActionRefused(failure.message);
+  if (failure.kind === "unavailable" || failure.kind === "rate_limited") return null;
   return new ActionRefused(failure.message);
 }
 

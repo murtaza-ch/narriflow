@@ -201,8 +201,11 @@ function operationView(payload: Facts, outcome: Facts): CardView {
 }
 export function confirmationView(payload: Facts, locale?: string): CardView {
   const intent = record(payload.intent);
-  if (!payload.intent) return payload.status === "scheduled"
+  const scheduledNow = payload.status === "scheduled" || payload.status === "preparing_video";
+  if (!payload.intent) return scheduledNow
     ? { title: "Your post is scheduled", badge: "Scheduled", tone: "done", html: `<div class="hero"><div class="hero-copy"><span class="done-mark">${checkIcon}</span><h2>Post scheduled</h2><p>Open Narriflow to follow its publication status.</p><button type="button" class="text-link" id="open-result">Open publication</button></div>${heroArt}</div>` }
+    // A retry can find the post already sent, failed or cancelled.
+    : payload.socialPostId ? { title: "This post was already made", badge: label(payload.status), html: `<p class="intro">Its status is now: ${escapeHtml(label(payload.status))}.</p><button type="button" class="text-link" id="open-result">Open publication</button>` }
     : { title: "Publication details unavailable", badge: "Review required", html: '<p class="intro">Open Narriflow to inspect this post before scheduling.</p>' };
   const when = new Date(text(intent.scheduledFor));
   const validDate = Number.isFinite(when.getTime());
@@ -219,7 +222,7 @@ export function confirmationView(payload: Facts, locale?: string): CardView {
         <div class="destination">${platformLogo(intent.platform)}<div><strong>${escapeHtml(payload.accountDisplayName)}</strong><span>${escapeHtml(label(intent.platform))}</span></div></div>
         <section class="caption" aria-label="Caption"><p>${escapeHtml(intent.caption) || '<span class="subtle">No caption</span>'}</p></section>
         <div class="when">${validDate ? `<div class="calendar" aria-hidden="true"><span>${escapeHtml(month)}</span><strong>${escapeHtml(day)}</strong></div>` : ""}<div class="fact"><dt>Publish at</dt><dd>${escapeHtml(`${scheduled}${zone ? ` ${zone}` : ""}`)}</dd></div></div>
-        <dl class="facts">${fact("Reviewed output", `${text(intent.aspectRatio)} / ${text(intent.resolution)} / Version ${number(intent.expectedEditorRevision)}`)}${fact("Delivery", intent.deliveryMode === "inbox" ? "Send to inbox" : "Direct publication")}</dl>
+        <dl class="facts">${fact("Reviewed output", `${text(intent.aspectRatio)} / ${text(intent.resolution)} / Version ${number(intent.expectedEditorRevision)}`)}${fact("Delivery", intent.deliveryMode === "tiktok_inbox" ? "Send to inbox" : "Direct publication")}</dl>
         <button type="button" class="text-link" id="review-export">Open the selected export</button>
         ${settings ? `<details class="more"><summary>Publishing settings</summary><dl class="facts">${settings}</dl></details>` : ""}
       </div></div>`,

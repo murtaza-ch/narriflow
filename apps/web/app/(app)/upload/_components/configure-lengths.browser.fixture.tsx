@@ -78,6 +78,8 @@ afterAll(() => browser.close());
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 60)));
 const chips = () => [...browser.document.querySelectorAll('[role="group"][aria-label="Clip length"] button')].map((chip) => chip.textContent);
 
+const submitButton = () => [...browser.document.querySelectorAll("button")].find((button) => button.textContent?.includes("Get AI clips")) as unknown as HTMLButtonElement;
+
 async function mount(options: { resumed: { sourceDurationSec: number | null; clipLengthRanges?: ClipLengthRange[]; processingEndSec?: number } | null }) {
   const { createRoot } = await import("react-dom/client");
   const { ChakraProvider } = await import("@chakra-ui/react");
@@ -155,6 +157,9 @@ test("a resumed import starts from the length the server knows, inside the part 
   // The saved choice can't fit, so it has no chip, but the import says why.
   expect(chips()).toEqual(["Auto", "<30s", "30–59s"]);
   expect(browser.document.body.textContent).toContain("This video is too short for the clip lengths you chose.");
+  expect(submitButton().disabled).toBe(true);
+  await act(async () => ([...browser.document.querySelectorAll('[aria-label="Clip length"] button')].find((chip) => chip.textContent === "<30s") as unknown as HTMLButtonElement).click());
+  expect(submitButton().disabled).toBe(false);
 });
 
 test("a Drive import opens Configure with the length Drive states", async () => {

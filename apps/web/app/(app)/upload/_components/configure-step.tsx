@@ -12,7 +12,7 @@ import { detectLinkProvider, type DraftFinishing, type GenerationMode, sourceLan
 import type { FinalizeAnswer, FinalizeSetupResult, FinalizeStartFailure, GenerationDraftSaveResult } from "@narriflow/validators/api/ingest";
 import { ApiError, isApiError } from "@narriflow/api-client/core";
 import { upgradePromptFromFailure } from "@/lib/authenticated-request-browser";
-import { processedSeconds } from "../../_shared/clip-limit-and-lengths";
+import { clipLengthsTooLong, processedSeconds } from "../../_shared/clip-limit-and-lengths";
 import type { UpgradePrompt } from "../../_components/upgrade";
 import { useIntake } from "../_lib/intake-context";
 import { failureFromApiError, intakeFailureMessage } from "../_lib/intake-failure";
@@ -319,6 +319,9 @@ export function ConfigureStep({
   const ingestFailed = ingestStream.ingestStatus === "failed";
   const committed = accepted?.committed ?? null;
   const shownFinishing = committed ? committed.finishing : finishing;
+  const videoSec = processedSeconds(importedEdgeSec ?? sourceDurationSec, processingRange);
+  // The length field says why. Submitting would spend credits on a run that can't make a clip.
+  const tooShort = mode === "clip" && !committed && clipLengthsTooLong(clip.clipLengthRanges, videoSec);
   const notCreator = committed ? accepted?.finishing === "dropped_not_creator" : !canCommitFinishing;
 
   return (
@@ -354,7 +357,7 @@ export function ConfigureStep({
           setMaxClips={(maxClips) => setClip({ maxClips })}
           clipLengthRanges={clip.clipLengthRanges}
           setClipLengthRanges={(clipLengthRanges) => setClip({ clipLengthRanges })}
-          videoSec={processedSeconds(importedEdgeSec ?? sourceDurationSec, processingRange)}
+          videoSec={videoSec}
           captionPreset={clip.captionPreset}
           setCaptionPreset={(captionPreset) => setClip({ captionPreset })}
           autoHook={clip.autoHook}
@@ -428,7 +431,7 @@ export function ConfigureStep({
             ) : null}
             <Button
               onClick={submitFinalize}
-              disabled={ctaPhase !== "idle"}
+              disabled={ctaPhase !== "idle" || tooShort}
               type="button"
               size="md"
               h="46px"

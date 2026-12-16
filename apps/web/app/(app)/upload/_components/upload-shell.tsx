@@ -51,7 +51,7 @@ import {
   upgradePromptFromFailure,
   type BrowserRequestFailure,
 } from "@/lib/authenticated-request-browser";
-import { processedSeconds } from "../../_shared/clip-limit-and-lengths";
+import { clipLengthsTooLong, processedSeconds } from "../../_shared/clip-limit-and-lengths";
 import type { UpgradePrompt } from "../../_components/upgrade";
 import { LanguageSelect } from "./language-select";
 import { RecipeSetup, type RecipeLooks } from "./recipe-picker";
@@ -487,7 +487,10 @@ export function UploadShell({
     (activeTab === "link" && linkUrl.trim().length > 0) ||
     (activeTab === "rss" && rssCommitted);
 
-  const submitDisabled = busy || !hasSource || !title.trim();
+  const videoSec = processedSeconds(durationSec, processingRange());
+  // The length field says why. Submitting would spend credits on a run that can't make a clip.
+  const tooShort = mode === "clip" && !frozenSetup && clipLengthsTooLong(clip.clipLengthRanges, videoSec);
+  const submitDisabled = busy || !hasSource || !title.trim() || tooShort;
 
   // Smart paste detection — provider detection lives in @narriflow/validators (frozen contract).
   const trimmedPaste = pasteValue.trim();
@@ -1238,7 +1241,7 @@ export function UploadShell({
               setMaxClips={(maxClips) => recipeForm.setClip({ maxClips })}
               clipLengthRanges={clip.clipLengthRanges}
               setClipLengthRanges={(clipLengthRanges) => recipeForm.setClip({ clipLengthRanges })}
-              videoSec={processedSeconds(durationSec, processingRange())}
+              videoSec={videoSec}
               captionPreset={clip.captionPreset}
               setCaptionPreset={(captionPreset) => recipeForm.setClip({ captionPreset })}
               autoHook={clip.autoHook}

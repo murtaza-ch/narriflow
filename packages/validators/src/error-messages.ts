@@ -332,6 +332,8 @@ export const USER_ERROR_MESSAGES: Record<string, string> = {
 		"This video is longer, shorter or larger than the platform allows. Edit the clip, then schedule it again.",
 	publication_media_preparation_failed:
 		"The exact video for this post could not be prepared. Review the clip export and create a new scheduled post.",
+	tiktok_publication_invalid:
+		"TikTok no longer takes this video, caption or cover for this account. Change the clip, then schedule a new post.",
 	tiktok_daily_post_limit:
 		"TikTok says this account has reached its daily post limit. Try again tomorrow, or post from the TikTok app.",
 	tiktok_rate_limit:

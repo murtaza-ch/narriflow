@@ -125,6 +125,8 @@ let optionsRefusal: Response | null = null;
 /** What holds the publishing options back, and the longest video the account takes. */
 let holdOptions: Promise<void> | null = null;
 let accountMaximumSec = 180;
+/** An account whose limit differs from the others. */
+let ownMaximumSec: Record<string, number> = {};
 let onExportCommand: (url: string) => Response | Promise<Response> = () => Response.json({}, { status: 202 });
 function Entry() {
 	const p = usePublishing();
@@ -232,7 +234,7 @@ async function render(
 				privacyOptions: ["PUBLIC_TO_EVERYONE"],
 				directEnabled: true,
 				inboxEnabled: options.inbox ?? false,
-				maximumDurationSec: accountMaximumSec,
+				maximumDurationSec: Object.entries(ownMaximumSec).find(([account]) => value.includes(account))?.[1] ?? accountMaximumSec,
 			});
 		}
 		if (value.endsWith("generations")) return generate(body);
@@ -327,6 +329,7 @@ afterEach(async () => {
 	optionsRefusal = null;
 	holdOptions = null;
 	accountMaximumSec = 180;
+	ownMaximumSec = {};
 	onExportCommand = () => Response.json({}, { status: 202 });
 });
 afterAll(() => browser.close());
@@ -986,6 +989,28 @@ test("clips already on the account are skipped by default", async () => {
 	const submitted = requests.filter((r) => r.url.endsWith("/schedule"));
 	expect(submitted).toHaveLength(1);
 	expect(submitted[0]!.body.items.map((i: any) => i.clipId)).toEqual([clips[1]!.id]);
+});
+const chooseEveryAccount = async () => {
+	for (const box of [...browser.document.querySelectorAll('[role="dialog"] input[type="checkbox"]')] as unknown as HTMLInputElement[])
+		if (/Channel \d/.test(box.closest("label")?.textContent ?? "") && !box.checked) await act(async () => box.click());
+	await flush();
+};
+test("an account whose post is skipped has no say in whether the clip's video can be posted", async () => {
+	const tiktok = accounts.map((account) => ({ ...account, platform: "tiktok", scopes: ["video.publish"] }) as SocialAccountSnapshot);
+	// The 30 second video is too long for the first account only.
+	ownMaximumSec = { [accounts[0]!.id]: 20 };
+	await render({ accounts: tiktok });
+	await click("Exact clip");
+	await chooseEveryAccount();
+	expect(browser.document.body.textContent).toContain("Can't be posted");
+	await act(async () => root!.unmount());
+	browser.document.body.replaceChildren();
+	clipHistory = [{ ...historyItem(1, "posted", "2026-09-02T10:00:00.000Z"), platform: "tiktok" }];
+	await render({ accounts: tiktok });
+	await click("Exact clip");
+	await chooseEveryAccount();
+	expect(browser.document.body.textContent).not.toContain("Can't be posted");
+	expect(browser.document.body.textContent).toContain("Video ready");
 });
 test("posting again anyway includes published pairs but never uncertain ones", async () => {
 	clipHistory = [historyItem(0, "posted", "2026-09-02T10:00:00.000Z"), historyItem(1, "needs_attention")];

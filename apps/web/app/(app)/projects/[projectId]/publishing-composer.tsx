@@ -64,6 +64,7 @@ import {
 	currentPublicationExport,
 	draftCoverVariantId,
 	postableExports,
+	publicationMediaAccepted,
 	publishingDraftKey,
 } from "./publishing-draft";
 import {
@@ -459,11 +460,16 @@ export function PublishingComposer({
 		void refetchHistory();
 		if (outcome) await onSubmitted(outcome);
 	}
+	// Posts already made or skipped need no video. With nothing left to send, every account still says what the clip has.
+	const accountsOf = (clip: ProjectPageClip) => {
+		const left = unresolved.filter((pair) => pair.clip.id === clip.id).map((pair) => pair.account);
+		return left.length ? left : accounts;
+	};
 	const renderStates = new Map<string, ClipRenderState>(
 		clips.map((clip) => [
 			clip.id,
 			currentExports.data
-				? clipRenderState(clip, exports, accounts.map(({ id, platform }) => ({ platform, maxDurationSec: options[id]?.maximumDurationSec })), {
+				? clipRenderState(clip, exports, accountsOf(clip).map(({ id, platform }) => ({ platform, maxDurationSec: options[id]?.maximumDurationSec })), {
 						requested: requestedRenders.has(clip.id),
 						preferredExportId,
 					})
@@ -902,7 +908,7 @@ minH="220px" p="4" lineHeight="1.8"
 																<Button
 																	variant="ghost"
 																	size="xs"
-																	disabled={queued[key]?.state === "pending" || queued[key]?.state === "done"}
+																	disabled={queued[key]?.state === "pending" || queued[key]?.state === "done" || !publicationMediaAccepted(account.platform, media, accountOptions?.maximumDurationSec)}
 																	onClick={() => void proposeToQueue(key, active.id, media.export.id, account.id, d.caption)}
 																>
 																	<Inbox size={15} /> Propose to queue
