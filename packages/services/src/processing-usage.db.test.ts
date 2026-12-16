@@ -340,13 +340,14 @@ dbDescribe("Processing Usage PostgreSQL interface", () => {
     expect((await refusal(reserve(topModule, top.id, { declaredSeconds: 5 * 60 }))).message).not.toContain("upgrade");
 
     const fresh = (await workspace("free")).workspace;
-    // Unknown duration reserves the authorized upper bound.
-    expect((await reserve(module, fresh.id)).reservedSeconds).toBe(3600);
+    // An unknown length holds one credit, so a second link is admitted beside the first.
+    expect((await reserve(module, fresh.id)).reservedSeconds).toBe(60);
+    expect((await reserve(module, fresh.id)).reservedSeconds).toBe(60);
     expect(await module.summarize(fresh.id)).toMatchObject({
       usedCredits: 0,
-      reservedCredits: 60,
-      remainingCredits: 0,
-      inFlight: 1,
+      reservedCredits: 2,
+      remainingCredits: 58,
+      inFlight: 2,
       inFlightLimit: 2,
       maxUploadSeconds: 3600,
     });
@@ -615,7 +616,7 @@ dbDescribe("Processing Usage PostgreSQL interface", () => {
     expect((await module.summarize(ws.id)).usedCredits).toBe(0);
   })));
 
-  test("a waiting intake's hold shrinks to its measured source and never grows", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
+  test("a waiting intake's hold becomes its measured source's cost when the credits are there", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
     clock = new Date();
     const { workspace: ws } = await workspace("free");
     const module = usage();
@@ -624,8 +625,13 @@ dbDescribe("Processing Usage PostgreSQL interface", () => {
     await prisma.$transaction((tx) => module.fitToSource(tx, unknown.id));
     expect((await row(unknown.id)).reservedSeconds).toBe(600);
     expect((await module.summarize(ws.id)).remainingCredits).toBe(50);
-    const longer = await measuredProject(ws.id, 600);
-    await reserve(module, ws.id, { projectId: longer.id, declaredSeconds: 60 });
+    const shorter = await measuredProject(ws.id, 60);
+    await reserve(module, ws.id, { projectId: shorter.id, declaredSeconds: 600 });
+    await prisma.$transaction((tx) => module.fitToSource(tx, shorter.id));
+    expect((await row(shorter.id)).reservedSeconds).toBe(60);
+    // 51 credits can't fit the 49 left: settlement refuses it, the hold stays.
+    const longer = await measuredProject(ws.id, 51 * 60);
+    await reserve(module, ws.id, { projectId: longer.id });
     await prisma.$transaction((tx) => module.fitToSource(tx, longer.id));
     expect((await row(longer.id)).reservedSeconds).toBe(60);
   })));
@@ -760,7 +766,7 @@ dbDescribe("Processing Usage PostgreSQL interface", () => {
     await filler(ws.id, 3600);
     expect((await refusal(reserve(module, ws.id))).code).toBe("credits_exhausted");
     await prisma.workspace.update({ where: { id: ws.id }, data: { pricingTier: "creator" } });
-    expect((await reserve(module, ws.id)).reservedSeconds).toBe(120 * 60);
+    expect((await reserve(module, ws.id, { declaredSeconds: 120 * 60 })).reservedSeconds).toBe(120 * 60);
     expect(await module.summarize(ws.id)).toMatchObject({
       tier: "creator",
       usedCredits: 0,
@@ -908,15 +914,16 @@ dbDescribe("Processing Usage PostgreSQL interface", () => {
     expect(rss.count).toBe(1);
     expect(rss.notAdmitted).toEqual([{ episodeId: "b", code: "credits_exhausted" }]);
 
-    // A link of unknown length holds what's left, up to the per-video cap.
+    // A link of unknown length holds one credit, not what is left.
     const link = await projectService.queueLinkIngest(scope, {
       url: "https://www.dropbox.com/s/abc/video.mp4",
       commitToken: randomUUID(),
     });
-    expect(await row(link.project.id)).toMatchObject({ state: "reserved", intakeKind: "link", reservedSeconds: 1200 });
+    expect(await row(link.project.id)).toMatchObject({ state: "reserved", intakeKind: "link", reservedSeconds: 60 });
+    // The episode and the link fill Free's two imports at once.
     await expect(
       projectService.queueLinkIngest(scope, { url: "https://www.dropbox.com/s/def/video.mp4", commitToken: randomUUID() }),
-    ).rejects.toBeInstanceOf(ProcessingUsageError);
+    ).rejects.toMatchObject({ code: "workspace_processing_capacity_reached" });
     expect(await prisma.project.count({ where: { workspaceId: ws.id } })).toBe(2);
 
     await projectService.deleteProject(scope, link.project.id);

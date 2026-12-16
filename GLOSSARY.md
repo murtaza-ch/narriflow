@@ -339,7 +339,7 @@ The unit of a Workspace's monthly Processing Usage allowance: one started minute
 _Avoid_: Processing minutes, minute quota, token, generation credit
 
 **Processing Usage Reservation**:
-One Workspace-owned claim on a UTC month's credits for one intake, keyed by its Project ID. It stores whole credits as seconds (multiples of 60). It is reserved at admission, shrunk to the measured source while an import waits for its settings, settled from the probed duration before speech-to-text, and released if processing never starts. Settled usage is final for its month and survives Project deletion, retention purge, and member removal; only an audited operator refund changes it.
+One Workspace-owned claim on a UTC month's credits for one intake, keyed by its Project ID. It stores whole credits as seconds (multiples of 60). It is reserved at admission (one credit when the length is unknown), set to the measured source's cost while an import waits for its settings, settled from the probed duration before speech-to-text, and released if processing never starts. Settled usage is final for its month and survives Project deletion, retention purge, and member removal; only an audited operator refund changes it.
 _Avoid_: Quota row, usage counter, minutes balance, credit balance
 
 **Render Capacity**:

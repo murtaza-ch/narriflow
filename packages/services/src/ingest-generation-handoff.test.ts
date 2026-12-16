@@ -87,7 +87,7 @@ test("a captioned video is held to the video's length, never its longer audio's"
   expect((await fits.run()).kind).toBe("admitted");
 });
 
-test("an intake whose settings are still a draft starts nothing, and its hold shrinks to the measured source", async () => {
+test("an intake whose settings are still a draft starts nothing, and its hold is set to the measured source", async () => {
   const waiting = handoff({ jobId: FIRST_JOB, audioSec: null, probeSec: 703, draft: true });
   expect(await waiting.run()).toEqual({ kind: "waiting_for_pack", dispatchIds: [] });
   expect([waiting.fitted(), waiting.settled(), waiting.admitted]).toEqual([1, 0, []]);

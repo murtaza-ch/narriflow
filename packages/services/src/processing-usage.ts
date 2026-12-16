@@ -29,7 +29,7 @@ import type { MaintenancePage, MaintenancePageResult } from "./execution-mainten
 type Tx = Prisma.TransactionClient;
 
 /** Interactive-transaction bounds for any transaction that admits, settles,
- * or shrinks usage. Admissions can queue on the Workspace lock under bursts,
+ * or resizes usage. Admissions can queue on the Workspace lock under bursts,
  * so Prisma's 2 s wait and 5 s lifetime defaults are too short. */
 export const PROCESSING_USAGE_TRANSACTION = {
   maxWait: 10_000,
@@ -469,11 +469,9 @@ export class ProcessingUsage {
         inFlight,
       });
 
-    // An unknown duration holds the most this video could cost.
-    const reservedSeconds =
-      declared === null
-        ? Math.min(remainingSeconds, creditDebitSeconds(maxSeconds))
-        : creditDebitSeconds(declared);
+    // An unknown length holds one credit, the least any video costs, so it never
+    // blocks the next import. Its real cost is checked once it is measured.
+    const reservedSeconds = creditDebitSeconds(declared ?? 1);
     const data = {
       workspaceId: input.workspaceId,
       actorUserId: input.actorUserId,
@@ -511,10 +509,11 @@ export class ProcessingUsage {
   }
 
   /**
-   * Shrinks an unsettled reservation to the measured source, so an intake that
-   * waits for its settings holds only what it will cost. A source that needs
-   * more than it reserved is left for settlement, which can refuse it. Runs in
-   * the transaction that found the intake waiting, under its Workspace lock.
+   * Sets an unsettled reservation to the measured source's cost, so an intake
+   * that waits for its settings holds exactly what it will use. A source that
+   * costs more than its hold and the remaining credits is left for settlement,
+   * which can refuse it. Runs in the transaction that found the intake waiting,
+   * under its Workspace lock.
    */
   async fitToSource(tx: Tx, projectId: string): Promise<void> {
     const project = await tx.project.findUnique({
@@ -529,7 +528,12 @@ export class ProcessingUsage {
     ]);
     if (row?.state !== "reserved" || seconds === null) return;
     const reservedSeconds = creditDebitSeconds(seconds);
-    if (reservedSeconds >= row.reservedSeconds) return;
+    if (reservedSeconds === row.reservedSeconds) return;
+    if (reservedSeconds > row.reservedSeconds) {
+      const { tier } = await this.workspaceTier(tx, row.workspaceId);
+      const remainingSeconds = await this.remainingSeconds(tx, row.workspaceId, tier, row.periodStart);
+      if (sourceExceedsLimit(seconds, planLimits(tier).maxSourceSeconds) || reservedSeconds > row.reservedSeconds + remainingSeconds) return;
+    }
     const changed = await tx.processingUsageReservation.updateMany({
       where: { projectId, state: "reserved" },
       data: { reservedSeconds },
@@ -539,7 +543,7 @@ export class ProcessingUsage {
       level: "info",
       message: "processing_usage_fitted",
       intent: "fit",
-      disposition: "shrunk",
+      disposition: reservedSeconds < row.reservedSeconds ? "shrunk" : "grown",
       workspaceId: row.workspaceId,
       projectId,
       intakeKind: row.intakeKind,
