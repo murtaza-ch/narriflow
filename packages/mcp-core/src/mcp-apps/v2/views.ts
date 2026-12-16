@@ -201,7 +201,7 @@ function operationView(payload: Facts, outcome: Facts): CardView {
 }
 /** What a retry says about a post it found already past scheduling. */
 const FOUND_POSTS: Record<string, { title: string; badge: string; next: string }> = {
-  posted: { title: "The platform accepted this post", badge: "Posted", next: "Open Narriflow to check that it finished processing and who can see it." },
+  posted: { title: "The platform accepted this post", badge: "Posted", next: "Check there that it finished processing and who can see it." },
   inbox_delivered: { title: "This post is in your TikTok inbox", badge: "Sent to TikTok", next: "Finish and publish it in the TikTok app." },
   failed: { title: "This post failed", badge: "Failed", next: "Open Narriflow to see why and try again." },
   needs_attention: { title: "Check this post first", badge: "Needs attention", next: "It may already be live. Check it in Narriflow before you post again." },

@@ -456,7 +456,9 @@ export function PublishingComposer({
 		}
 	}
 	async function submit() {
-		const outcome = await session.submit({ exports, options, optionErrors, preferredExportId, reviewOverrideReason: override, history: historyItems, repostAnyway }, (payload) => api.schedule(config.projectId, payload).catch(openUpgradeOnRefusal(openUpgrade)));
+		// Another tab or person may have posted these since the last read. A failed read keeps the last answer.
+		const history = pending ? historyItems : ((await refetchHistory()).data ?? historyItems);
+		const outcome = await session.submit({ exports, options, optionErrors, preferredExportId, reviewOverrideReason: override, history, repostAnyway }, (payload) => api.schedule(config.projectId, payload).catch(openUpgradeOnRefusal(openUpgrade)));
 		void refetchHistory();
 		if (outcome) await onSubmitted(outcome);
 	}

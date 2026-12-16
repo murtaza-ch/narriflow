@@ -468,21 +468,14 @@ export function createPublishingCompositionSession(dependencies: {
 			accountIds: [...new Set(pending.items.map((item) => item.accountId))],
 		});
 	}
-	/** Whether another tab sent posts since this one read its records. Sending them again under a new key would publish them twice. */
-	function sentFromAnotherTab() {
-		const pending = read(pendingKey, bulkSocialScheduleSchema);
-		const outcome = read(outcomeKey, bulkSocialScheduleOutcomeSchema);
-		if (unreadRecords.size > 0) return true;
-		if (pending) {
-			adoptPending(pending);
-			publish({ error: "Another tab is sending posts from this project. Check that submission before you send more." });
-			return true;
+	/** Whether another tab has since saved a request of its own in place of this one. */
+	function supersededBy(payload: BulkSocialScheduleRequest) {
+		try {
+			const saved = bulkSocialScheduleSchema.safeParse(JSON.parse(storage.getItem(pendingKey) ?? "null"));
+			return saved.success && saved.data.idempotencyKey !== payload.idempotencyKey;
+		} catch {
+			return false;
 		}
-		const known = acceptedKeys(snapshot.result);
-		const sent = acceptedKeys(outcome);
-		if (!outcome || !pairs().some((pair) => sent.has(pair.key) && !known.has(pair.key))) return false;
-		publish({ result: mergeOutcome(outcome), error: "Another tab already sent some of these posts. Review what is left before you submit." });
-		return true;
 	}
 	async function executeSubmission(
 		input: SubmissionFacts,
@@ -500,7 +493,14 @@ export function createPublishingCompositionSession(dependencies: {
 			}
 			let payload = snapshot.pending;
 			if (!payload) {
-				if (sentFromAnotherTab()) return null;
+				// Sent under a new key, a post another tab is still sending would be published twice.
+				const elsewhere = read(pendingKey, bulkSocialScheduleSchema);
+				if (unreadRecords.size > 0) return null;
+				if (elsewhere) {
+					adoptPending(elsewhere);
+					publish({ error: "Another tab is sending posts from this project. Check that submission before you send more." });
+					return null;
+				}
 				payload = buildSubmission(input);
 				// A request is never sent unless its exact identity and payload have been saved.
 				try {
@@ -531,8 +531,9 @@ export function createPublishingCompositionSession(dependencies: {
 				throw new Error(incompleteOutcome);
 			const merged = mergeOutcome(outcome);
 			publish({ result: merged });
+			const superseded = supersededBy(payload);
 			try {
-				storage.setItem(outcomeKey, JSON.stringify(merged));
+				if (!superseded) storage.setItem(outcomeKey, JSON.stringify(merged));
 			} catch {
 				throw new Error(
 					"This browser could not save the submission result. Keep this page open and check the previous submission.",
@@ -545,7 +546,7 @@ export function createPublishingCompositionSession(dependencies: {
 				return null;
 			}
 			try {
-				storage.removeItem(pendingKey);
+				if (!superseded) storage.removeItem(pendingKey);
 			} catch {
 				throw new Error(
 					"This browser could not clear the previous submission. Keep this page open and check it again.",
@@ -566,7 +567,7 @@ export function createPublishingCompositionSession(dependencies: {
 				![408, 409, 429].includes(error.status)
 			) {
 				try {
-					storage.removeItem(pendingKey);
+					if (snapshot.pending && !supersededBy(snapshot.pending)) storage.removeItem(pendingKey);
 					publish({ pending: null });
 				} catch {
 					publish({

@@ -10,6 +10,7 @@ import {
   uploadRetryDelayMs,
 } from "./upload-session-browser";
 import {
+  clearUploadResume,
   createPendingUploadResume,
   createUploadFileFingerprint,
   loadUploadResume,
@@ -2177,7 +2178,7 @@ describe("Upload Session browser adapter", () => {
     expect(navigations).toEqual(["dddddddd-dddd-4ddd-8ddd-dddddddddddd"]);
   });
 
-  test("a fresh upload another tab already started is continued, not started twice", async () => {
+  test("a file another tab already uploaded again is not uploaded a second time", async () => {
     const storage = memoryStorage();
     const source = new File([new Uint8Array([1])], "expired.wav", { type: "audio/wav", lastModified: 95 });
     const record = (clientIdempotencyKey: string, sessionId: string) => ({
@@ -2196,27 +2197,55 @@ describe("Upload Session browser adapter", () => {
     const REPLACEMENT = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
     saveUploadResume(storage, record("55555555-6666-4777-8888-999999999999", CLOSED));
     const requests: string[] = [];
-    const navigations: string[] = [];
-    const adapter = createUploadSessionBrowserAdapter({
+    const open = () => createUploadSessionBrowserAdapter({
       storage,
-      createClientKey: () => "66666666-7777-4888-8999-000000000000",
-      navigate: (projectId) => navigations.push(projectId),
-      fetcher: async (request, init) => {
+      navigate: () => {
+        throw new Error("nothing was uploaded here");
+      },
+      fetcher: async (request) => {
         requests.push(String(request));
-        const { sessionId } = JSON.parse(String(init?.body)) as { sessionId?: string };
-        return Response.json(
-          sessionId === CLOSED
-            ? { outcome: "terminal", sessionId, state: "expired", failureCode: "upload_session_expired", freshUploadAllowed: true }
-            : { outcome: "queued_for_ingest", sessionId, projectId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", queuedJobId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee" },
-        );
+        return Response.json({ outcome: "terminal", sessionId: CLOSED, state: "expired", failureCode: "upload_session_expired", freshUploadAllowed: true });
       },
     });
     const input = { file: source, title: "Expired source", brandTemplateId: null, generationContext: { languageCode: "en", contentPack: {} } };
-    await adapter.start(input);
+    const [during, after] = [open(), open()];
+    await during.start(input);
+    await after.start(input);
+    // The other tab's upload is running, then done, when its record is gone.
     saveUploadResume(storage, record("77777777-8888-4999-8aaa-bbbbbbbbbbbb", REPLACEMENT));
-
-    await adapter.startFresh(input);
+    await during.startFresh(input);
+    clearUploadResume(storage, record("77777777-8888-4999-8aaa-bbbbbbbbbbbb", REPLACEMENT).fingerprint);
+    await after.startFresh(input);
     expect(requests).toEqual(["/api/upload-sessions/status", "/api/upload-sessions/status"]);
+    for (const adapter of [during, after]) expect(adapter.snapshot()).toMatchObject({ phase: "failed", canStartFresh: false, message: "This file was already uploaded again from another tab. Follow it there or in Projects." });
+  });
+
+  test("a session that closes while its unanswered open is checked can still be replaced", async () => {
+    const storage = memoryStorage();
+    const source = new File([new Uint8Array([1])], "unanswered.wav", { type: "audio/wav", lastModified: 97 });
+    const session = { sessionId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", projectId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" };
+    const keys: string[] = [];
+    const navigations: string[] = [];
+    let next = 0;
+    const adapter = createUploadSessionBrowserAdapter({
+      storage,
+      createClientKey: () => `${++next}6666666-7777-4888-8999-000000000000`,
+      waitBeforePoll: async () => undefined,
+      navigate: (projectId) => navigations.push(projectId),
+      fetcher: async (request, init) => {
+        if (String(request) === "/api/upload-sessions/status")
+          return Response.json({ outcome: "terminal", sessionId: session.sessionId, state: "expired", failureCode: "upload_session_expired", freshUploadAllowed: true });
+        keys.push((JSON.parse(String(init?.body)) as { clientIdempotencyKey: string }).clientIdempotencyKey);
+        return Response.json(keys.length === 1
+          ? { outcome: "reconciling", ...session, retryAfterSeconds: 1 }
+          : { outcome: "queued_for_ingest", sessionId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", projectId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", queuedJobId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee" });
+      },
+    });
+    const input = { file: source, title: "Unanswered", brandTemplateId: null, generationContext: { languageCode: "en", contentPack: {} } };
+    await adapter.start(input);
+    expect(adapter.snapshot()).toMatchObject({ phase: "failed", canStartFresh: true });
+    await adapter.startFresh(input);
+    expect(new Set(keys).size).toBe(2);
     expect(navigations).toEqual(["dddddddd-dddd-4ddd-8ddd-dddddddddddd"]);
   });
 

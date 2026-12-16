@@ -1035,6 +1035,14 @@ test("an account whose post is skipped has no say in whether the clip's video ca
 	const dialog = browser.document.querySelector('[role="dialog"]')!.textContent!;
 	expect(dialog).toContain("1 of 2 videos ready");
 });
+test("a post made in another window since the composer read the history is not sent again", async () => {
+	await render();
+	await click("Exact clip");
+	clipHistory = [historyItem(1, "posted", "2026-09-02T10:00:00.000Z")];
+	await click("Publish now");
+	expect(requests.filter((request) => request.url.endsWith("/schedule"))).toHaveLength(0);
+	expect(browser.document.body.textContent).toContain("Every chosen post is already published or queued.");
+});
 test("posting again anyway includes published pairs but never uncertain ones", async () => {
 	clipHistory = [historyItem(0, "posted", "2026-09-02T10:00:00.000Z"), historyItem(1, "needs_attention")];
 	await render();

@@ -706,10 +706,6 @@ async function transferUploadSession(
     if (input.storage) clearUploadResume(input.storage, fingerprint);
     return { projectId: opened.projectId };
   }
-  if (opened.outcome === "reconciling") {
-    return opened;
-  }
-
   resume = {
     ...resume,
     sessionId: opened.sessionId,
@@ -717,6 +713,7 @@ async function transferUploadSession(
     openRequest: null,
   };
   if (input.storage) saveUploadResume(input.storage, { ...resume, transferActiveAt: clock() });
+  if (opened.outcome === "reconciling") return opened;
 
   const thumbnail = (input.prepareThumbnail ?? prepareUploadThumbnail)(input.file, input.signal).catch(() => null);
   const progressClock = input.progressClock ?? Date.now;
@@ -1425,9 +1422,18 @@ export function createUploadSessionBrowserAdapter(
     },
     async startFresh(input) {
       if (!closedSessionId || !currentInput) return;
-      // Another tab may have replaced the closed session already; its upload is continued, not started twice.
-      const saved = dependencies.storage && loadUploadResume(dependencies.storage, createUploadFileFingerprint(currentInput.file));
-      if (saved?.sessionId === closedSessionId) forgetCurrentUpload();
+      // The closed session's record goes only when a tab replaces it. Uploading once more here would make a second project.
+      if (dependencies.storage && loadUploadResume(dependencies.storage, createUploadFileFingerprint(currentInput.file))?.sessionId !== closedSessionId) {
+        closedSessionId = null;
+        publish({
+          ...currentSnapshot,
+          message: "This file was already uploaded again from another tab. Follow it there or in Projects.",
+          failureCode: null,
+          canStartFresh: false,
+        });
+        return;
+      }
+      forgetCurrentUpload();
       await start(input);
     },
     shouldConfirmUnload: () => currentSnapshot.phase === "uploading",
