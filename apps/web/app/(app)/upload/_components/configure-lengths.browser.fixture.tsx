@@ -158,6 +158,7 @@ test("a resumed import starts from the length the server knows, inside the part 
   expect(chips()).toEqual(["Auto", "<30s", "30–59s"]);
   expect(browser.document.body.textContent).toContain("This video is too short for the clip lengths you chose.");
   expect(submitButton().disabled).toBe(true);
+  expect(submitButton().parentElement?.textContent).toContain("Choose a shorter clip length or Auto.");
   await act(async () => ([...browser.document.querySelectorAll('[aria-label="Clip length"] button')].find((chip) => chip.textContent === "<30s") as unknown as HTMLButtonElement).click());
   expect(submitButton().disabled).toBe(false);
 });

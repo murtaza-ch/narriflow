@@ -429,6 +429,11 @@ export function ConfigureStep({
                 />
               </Box>
             ) : null}
+            {tooShort && (
+              <Text fontSize="12px" color="warning.fg" textAlign="center">
+                Choose a shorter clip length or Auto.
+              </Text>
+            )}
             <Button
               onClick={submitFinalize}
               disabled={ctaPhase !== "idle" || tooShort}

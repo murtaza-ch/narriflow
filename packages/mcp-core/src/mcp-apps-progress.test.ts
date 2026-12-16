@@ -116,7 +116,7 @@ describe("App operation progress", () => {
   test("every fact of a post approval stays on the card, outside any disclosure", () => {
     const card = confirmationView({ accountDisplayName: "Demo", intent: { caption: "Hello", platform: "tiktok", aspectRatio: "9:16", resolution: "1080p", expectedEditorRevision: 4, scheduledFor: "2026-11-09T14:00:00Z", deliveryMode: "tiktok_inbox", providerSettings: { disableComments: true } } }, "en-US");
     const visible = card.html.slice(0, card.html.indexOf("<details"));
-    for (const fact of ["Demo", "TikTok", "Hello", "Publish at", "Nov 9, 2026", "9:16 / 1080p / Version 4", "Send to inbox"]) expect(visible).toContain(fact);
+    for (const fact of ["Demo", "TikTok", "Hello", "Send to inbox at", "Nov 9, 2026", "9:16 / 1080p / Version 4", "Send to inbox"]) expect(visible).toContain(fact);
     expect(card.html.match(/Hello/g)).toHaveLength(1);
   });
   test("platform marks are isolated, so they survive sharing one document", () => {

@@ -49,10 +49,13 @@ describe("Assistant card product projections", () => {
     expect(card.badge).toBe("Review required");
     expect(card.html).not.toContain("Post scheduled");
   }));
-  test("a retry that finds its post already cancelled says so, not that it is scheduled", bindServiceTestEnvironment(() => {
+  test("a retry that finds its post says what became of it, not that it is scheduled", bindServiceTestEnvironment(() => {
     const card = (status: string) => confirmationView({ socialPostId: "post", status });
     expect([card("scheduled").title, card("preparing_video").title]).toEqual(Array(2).fill("Your post is scheduled"));
     expect(card("cancelled").badge).toBe("Cancelled");
-    expect(card("cancelled").html).not.toContain("Post scheduled");
+    expect(card("failed").title).toBe("This post failed");
+    expect(card("needs_attention").html).toContain("It may already be live.");
+    expect(card("reconciling").badge).toBe("Publishing");
+    for (const status of ["cancelled", "failed", "needs_attention", "posted"]) expect(card(status).html).not.toContain("Post scheduled");
   }));
 });

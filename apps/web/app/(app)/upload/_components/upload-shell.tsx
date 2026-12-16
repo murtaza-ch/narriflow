@@ -1284,6 +1284,11 @@ export function UploadShell({
                   <RecipeSetup form={recipeForm} context={recipeContext} looks={recipeLooks} variant="bar" />
                 </Box>
               ) : null}
+              {tooShort && (
+                <Text fontSize="12px" color="warning.fg" textAlign="center">
+                  Choose a shorter clip length or Auto.
+                </Text>
+              )}
               <HStack gap="2" w="full" maxW="480px" mx="auto">
                 <Button
                   disabled={submitDisabled}

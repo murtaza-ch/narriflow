@@ -260,7 +260,7 @@ function renderPublicationDecision() {
   action.textContent = busy ? "Scheduling…" : "Confirm and schedule";
   // The card itself shows the post's own status, which a retry may find changed.
   if (publicationDecision.state === "scheduled") { secondary.hidden = true; setStatus(""); }
-  if (publicationDecision.state === "declined") { badge.textContent = "Declined"; action.textContent = "Declined"; secondary.hidden = true; setStatus("Declined. No post was scheduled."); }
+  if (publicationDecision.state === "declined") { badge.textContent = "Declined"; action.textContent = "Declined"; secondary.hidden = true; setStatus("Declined. This card scheduled nothing."); }
   if (publicationDecision.state === "uncertain") {
     badge.textContent = "Check publication status";
     setStatus("The scheduling response was lost. A post may already be scheduled. Retry the same request or inspect its status in Narriflow.", true);
@@ -429,9 +429,9 @@ secondary.addEventListener("click", async () => {
       await publicationDecision.decide(false, async () => {
         const intent = record(payload.intent);
         const result = await app.callServerTool({ name: "narriflow_accept_social_post_intent", arguments: { workspaceId: intent.workspaceId ?? arguments_.workspaceId, token: metadata.confirmationToken ?? payload.preparationToken, accepted: false } });
-        if (result.isError && !isPublicationDeclined(result)) throw new Error("Unable to record the decision. No post was scheduled.");
+        if (result.isError && !isPublicationDeclined(result)) throw new Error("Unable to record the decision. This card scheduled nothing.");
       });
-    } catch (error) { setStatus(error instanceof Error ? error.message : "Unable to record the decision. No post was scheduled.", true); }
+    } catch (error) { setStatus(error instanceof Error ? error.message : "Unable to record the decision. This card scheduled nothing.", true); }
     finally { busy = false; renderPublicationDecision(); }
   } else await openLink();
 });

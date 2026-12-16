@@ -502,6 +502,18 @@ test("a lost submission response locks edits and retries the same identity", asy
 	expect(attempts).toHaveLength(2);
 	expect(attempts[0]!.body).toEqual(attempts[1]!.body);
 });
+test("a post a batch is still working on is not shown as refused", async () => {
+	await render();
+	await click("Exact clip");
+	admit = async (body) => Response.json({
+		status: "running",
+		items: body.items.map((item: any) => ({ ...item, status: "processing", socialPostId: null, errorCode: null, retryable: false })),
+		counts: { succeeded: 0, failed: 0, ineligible: 0 },
+	});
+	await click("Publish now");
+	expect(button("Check previous submission").disabled).toBe(false);
+	expect(browser.document.body.textContent).not.toContain("This post couldn't be scheduled");
+});
 test("restores an exact pending submission after all selected clips and accounts disappear", async () => {
 	await render();
 	await click("Exact clip");
@@ -709,9 +721,11 @@ test("a TikTok cover waits for the account's limit, and a limit that changed sin
 	await render({ accounts: [{ ...accounts[0]!, platform: "tiktok", scopes: ["video.publish", "video.upload"] }], inbox: true });
 	await click("Exact clip");
 	expect(button("Cover").disabled).toBe(true);
+	expect(button("Propose to queue").disabled).toBe(true);
 	await act(async () => answer());
 	await flush();
 	expect(button("Cover").disabled).toBe(false);
+	expect(button("Propose to queue").disabled).toBe(false);
 
 	const mode = [...browser.document.querySelectorAll("select")].find((s) => s.querySelector('option[value="tiktok_inbox"]'))!;
 	await act(async () => {
@@ -733,6 +747,7 @@ test("a TikTok cover waits for the account's limit, and a limit that changed sin
 	expect(requests.filter((request) => request.url.endsWith("publishing-options"))).toHaveLength(2);
 	expect(browser.document.body.textContent).toContain("TikTok takes videos of up to 0:20, and this one is 0:30.");
 	expect(browser.document.body.textContent).toContain("Can't be posted");
+	expect(button("Propose to queue").disabled).toBe(true);
 	expect(button("Send to TikTok").disabled).toBe(true);
 });
 test("single-time scheduling previews every clip before admission", async () => {
@@ -1011,6 +1026,14 @@ test("an account whose post is skipped has no say in whether the clip's video ca
 	await chooseEveryAccount();
 	expect(browser.document.body.textContent).not.toContain("Can't be posted");
 	expect(browser.document.body.textContent).toContain("Video ready");
+	// The same holds for a clip with no post left to send, beside one that has.
+	await act(async () => root!.unmount());
+	browser.document.body.replaceChildren();
+	accountMaximumSec = 20;
+	await render({ accounts: tiktok.slice(0, 1) });
+	await click("Bulk clips");
+	const dialog = browser.document.querySelector('[role="dialog"]')!.textContent!;
+	expect(dialog).toContain("1 of 2 videos ready");
 });
 test("posting again anyway includes published pairs but never uncertain ones", async () => {
 	clipHistory = [historyItem(0, "posted", "2026-09-02T10:00:00.000Z"), historyItem(1, "needs_attention")];

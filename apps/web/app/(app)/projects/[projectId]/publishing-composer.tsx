@@ -460,11 +460,8 @@ export function PublishingComposer({
 		void refetchHistory();
 		if (outcome) await onSubmitted(outcome);
 	}
-	// Posts already made or skipped need no video. With nothing left to send, every account still says what the clip has.
-	const accountsOf = (clip: ProjectPageClip) => {
-		const left = unresolved.filter((pair) => pair.clip.id === clip.id).map((pair) => pair.account);
-		return left.length ? left : accounts;
-	};
+	// Posts already made or skipped have no say in a clip's video.
+	const accountsOf = (clip: ProjectPageClip) => unresolved.filter((pair) => pair.clip.id === clip.id).map((pair) => pair.account);
 	const renderStates = new Map<string, ClipRenderState>(
 		clips.map((clip) => [
 			clip.id,
@@ -908,7 +905,7 @@ minH="220px" p="4" lineHeight="1.8"
 																<Button
 																	variant="ghost"
 																	size="xs"
-																	disabled={queued[key]?.state === "pending" || queued[key]?.state === "done" || !publicationMediaAccepted(account.platform, media, accountOptions?.maximumDurationSec)}
+																	disabled={queued[key]?.state === "pending" || queued[key]?.state === "done" || (account.platform === "tiktok" && !accountOptions) || !publicationMediaAccepted(account.platform, media, accountOptions?.maximumDurationSec)}
 																	onClick={() => void proposeToQueue(key, active.id, media.export.id, account.id, d.caption)}
 																>
 																	<Inbox size={15} /> Propose to queue
@@ -1163,7 +1160,7 @@ minH="220px" p="4" lineHeight="1.8"
 																(i) =>
 																	i.clipId === active.id &&
 																	i.accountId === account.id &&
-																	i.status !== "succeeded",
+																	(i.status === "failed" || i.status === "ineligible"),
 															)
 															.map((i) => (
 																<Text
