@@ -122,6 +122,9 @@ let holdRenderStates: Promise<void> | null = null;
 let clipHistory: unknown[] = [];
 let clipHistoryFails = false;
 let optionsRefusal: Response | null = null;
+/** What holds the publishing options back, and the longest video the account takes. */
+let holdOptions: Promise<void> | null = null;
+let accountMaximumSec = 180;
 let onExportCommand: (url: string) => Response | Promise<Response> = () => Response.json({}, { status: 202 });
 function Entry() {
 	const p = usePublishing();
@@ -223,13 +226,15 @@ async function render(
 			if (clipHistoryFails) return Response.json({ error: "internal_error", message: "Unavailable", requestId: "req_test" }, { status: 500 });
 			return Response.json({ items: clipHistory });
 		}
-		if (value.endsWith("publishing-options"))
+		if (value.endsWith("publishing-options")) {
+			await holdOptions;
 			return Response.json({
 				privacyOptions: ["PUBLIC_TO_EVERYONE"],
 				directEnabled: true,
 				inboxEnabled: options.inbox ?? false,
-				maximumDurationSec: 180,
+				maximumDurationSec: accountMaximumSec,
 			});
+		}
 		if (value.endsWith("generations")) return generate(body);
 		if (value.endsWith("/schedule")) return admit(body);
 		if (value.includes("social-posts")) return Response.json({ posts: [] });
@@ -320,6 +325,8 @@ afterEach(async () => {
 	clipHistory = [];
 	clipHistoryFails = false;
 	optionsRefusal = null;
+	holdOptions = null;
+	accountMaximumSec = 180;
 	onExportCommand = () => Response.json({}, { status: 202 });
 });
 afterAll(() => browser.close());
@@ -692,6 +699,38 @@ test("TikTok inbox hides publication metadata and submits only suggested copy an
 	expect(request.body.items[0].providerSettings).toEqual({});
 	expect(request.body.items[0].thumbnail).toBeNull();
 	expect(request.body.items[0].copy.caption).toContain("Generated for");
+});
+test("a TikTok cover waits for the account's limit, and a limit that changed since is read again and named", async () => {
+	let answer: () => void = () => {};
+	holdOptions = new Promise<void>((resolve) => { answer = resolve; });
+	await render({ accounts: [{ ...accounts[0]!, platform: "tiktok", scopes: ["video.publish", "video.upload"] }], inbox: true });
+	await click("Exact clip");
+	expect(button("Cover").disabled).toBe(true);
+	await act(async () => answer());
+	await flush();
+	expect(button("Cover").disabled).toBe(false);
+
+	const mode = [...browser.document.querySelectorAll("select")].find((s) => s.querySelector('option[value="tiktok_inbox"]'))!;
+	await act(async () => {
+		mode.value = "tiktok_inbox";
+		mode.dispatchEvent(new browser.Event("change", { bubbles: true }));
+	});
+	await flush();
+	expect(browser.document.body.textContent).toContain("Video ready");
+	// The 30 second video was fine for the limit read at open. The server found a lower one.
+	accountMaximumSec = 20;
+	admit = async (body) => Response.json({
+		status: "failed",
+		items: body.items.map((item: any) => ({ ...item, status: "ineligible", socialPostId: null, errorCode: "publication_video_not_accepted", retryable: false })),
+		counts: { succeeded: 0, failed: 0, ineligible: body.items.length },
+	});
+	await click("Send to TikTok");
+	expect(browser.document.body.textContent).toContain("This video is longer, shorter or larger than the account allows. Open the post to see its limit.");
+	await click("Continue unfinished draft");
+	expect(requests.filter((request) => request.url.endsWith("publishing-options"))).toHaveLength(2);
+	expect(browser.document.body.textContent).toContain("TikTok takes videos of up to 0:20, and this one is 0:30.");
+	expect(browser.document.body.textContent).toContain("Can't be posted");
+	expect(button("Send to TikTok").disabled).toBe(true);
 });
 test("single-time scheduling previews every clip before admission", async () => {
 	await render();

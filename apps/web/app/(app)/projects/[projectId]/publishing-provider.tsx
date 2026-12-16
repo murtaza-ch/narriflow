@@ -30,7 +30,7 @@ import { browserPublishingStorage } from "./publishing-draft";
 import { createProjectPublishingApi, type ProjectPublishingApi } from "./publishing-api";
 import { createPublishingCompositionSession } from "./publishing-composition-session";
 import { PanelHeader } from "./panel-header";
-import { RECONNECT_REQUIRED, reconnectMessage, socialAccountsHref } from "./publishing-preflight";
+import { RECONNECT_REQUIRED, reconnectMessage, refusalText, socialAccountsHref } from "./publishing-preflight";
 import { scopedKey } from "@narriflow/api-client";
 import { useQuery } from "@tanstack/react-query";
 import { useApiRuntime, useWorkspaceScope } from "@/app/_components/api-provider";
@@ -373,7 +373,7 @@ export function PublishingProvider({
 																<Link href={socialAccountsHref(config.projectId, ids)}>Reconnect</Link>
 															</>
 														) : (
-															item.errorCode?.replaceAll("_", " ")
+															refusalText(item.errorCode)
 														)}
 													</Text>
 												))}

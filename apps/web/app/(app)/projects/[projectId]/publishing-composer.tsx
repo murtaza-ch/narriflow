@@ -51,7 +51,6 @@ import {
 	socialClipHistoryResponseSchema,
 	socialCaptionLength,
 	planFeatureRequirement,
-	userErrorMessage,
 	type BulkSocialScheduleOutcome,
 	type PublishingDraft,
 	type ProjectPageClip,
@@ -87,6 +86,7 @@ import {
 	reconnectMessage,
 	RECONNECT_REQUIRED,
 	skippedPairKeys,
+	refusalText,
 	socialAccountsHref,
 	submittedClipIds,
 } from "./publishing-preflight";
@@ -463,7 +463,7 @@ export function PublishingComposer({
 		clips.map((clip) => [
 			clip.id,
 			currentExports.data
-				? clipRenderState(clip, exports, accounts.map((account) => account.platform), {
+				? clipRenderState(clip, exports, accounts.map(({ id, platform }) => ({ platform, maxDurationSec: options[id]?.maximumDurationSec })), {
 						requested: requestedRenders.has(clip.id),
 						preferredExportId,
 					})
@@ -693,7 +693,7 @@ export function PublishingComposer({
 			<RenderStateLabel state={activeRender} size="13px" />
 		</Flex>
 	</Box>
-	{activeRender.kind !== "ready" && activeRender.kind !== "checking" && (
+	{activeRender.kind !== "ready" && activeRender.kind !== "refused" && activeRender.kind !== "checking" && (
 		<Button
 			variant="subtle"
 			size="sm"
@@ -986,10 +986,8 @@ minH="220px" p="4" lineHeight="1.8"
 																				<Button
 																					size="xs"
 																					variant="subtle"
-																					disabled={
-																					!media ||
-																						!config.customThumbnailsEnabled
-																					}
+																					// The account's length limit can change which file is posted, and a frame goes out only with its own file.
+																					disabled={!media || !config.customThumbnailsEnabled || (account.platform === "tiktok" && !accountOptions)}
 																					onClick={() =>
 																						setCoverAccount(account.id)
 																					}
@@ -1172,13 +1170,8 @@ minH="220px" p="4" lineHeight="1.8"
 																			{reconnectMessage(account.platform)}{" "}
 																			<Link href={accountsHref}>Reconnect</Link>
 																		</>
-																	) : i.errorCode === "publication_video_not_accepted" ? (
-																		userErrorMessage("publication_media_capability_mismatch")
 																	) : (
-																		<>
-																			This post needs attention.{" "}
-																			{i.errorCode?.replaceAll("_", " ")}
-																		</>
+																		refusalText(i.errorCode)
 																	)}
 																</Text>
 															))}

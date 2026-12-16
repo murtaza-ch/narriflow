@@ -14,6 +14,7 @@ const STATE_COLORS: Record<ClipRenderState["kind"], string> = {
 	queued: "accent.fg",
 	rendering: "accent.fg",
 	ready: "success.fg",
+	refused: "danger.fg",
 	failed: "danger.fg",
 };
 
@@ -23,7 +24,7 @@ export function RenderStateLabel({ state, size = "xs" }: { state: ClipRenderStat
 		<Flex as="span" display="inline-flex" align="center" gap="1" fontSize={size} color={STATE_COLORS[state.kind]}>
 			{clipRenderInFlight(state) && <Spinner size="xs" />}
 			{state.kind === "ready" && <CheckCircle2 size={12} aria-hidden />}
-			{state.kind === "failed" && <AlertCircle size={12} aria-hidden />}
+			{(state.kind === "failed" || state.kind === "refused") && <AlertCircle size={12} aria-hidden />}
 			{CLIP_RENDER_STATE_LABELS[state.kind]}
 		</Flex>
 	);
@@ -39,7 +40,7 @@ function RenderStrip({ states }: { states: ClipRenderState[] }) {
 					flex="1"
 					h="4px"
 					borderRadius="full"
-					bg={state.kind === "failed" ? "danger.fg" : state.kind === "ready" || clipRenderInFlight(state) ? "accent.fg" : "bg.soft"}
+					bg={state.kind === "failed" || state.kind === "refused" ? "danger.fg" : state.kind === "ready" || clipRenderInFlight(state) ? "accent.fg" : "bg.soft"}
 					animation={clipRenderInFlight(state) ? "pulse 1.6s ease-in-out infinite" : undefined}
 				/>
 			))}
