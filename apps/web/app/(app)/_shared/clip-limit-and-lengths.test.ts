@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { buildGenerationContentPack } from "@narriflow/validators";
 import {
   clipLengthsLabel,
+  clipLengthsThatFit,
   clipLengthsTooLong,
   clipLimitLabel,
   clipLimitPhrase,
@@ -44,6 +45,13 @@ describe("clip lengths", () => {
     expect(clipLengthsTooLong(["30_to_59s", "90s_to_3m"], 45)).toBe(false);
     expect(clipLengthsTooLong(["90s_to_3m"], null)).toBe(false);
     expect(clipLengthsTooLong(["auto"], 5)).toBe(false);
+  });
+
+  test("the summary names the lengths the run searches", () => {
+    expect(clipLengthsThatFit(["30_to_59s", "3_to_5m"], 359)).toEqual(["30_to_59s"]);
+    expect(clipLengthsThatFit(["30_to_59s", "3_to_5m"], 360)).toEqual(["30_to_59s", "3_to_5m"]);
+    expect(clipLengthsThatFit(["3_to_5m"], 359)).toEqual(["3_to_5m"]);
+    expect(clipLengthsThatFit(["auto"], 5)).toEqual(["auto"]);
   });
 
   test("the video's length is the part that is processed, when only part of it is", () => {

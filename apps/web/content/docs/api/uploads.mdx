@@ -224,7 +224,9 @@ The same `generation` object works on `POST /uploads`, `POST /projects` and `POS
 | `30_to_59s` | At least 30 and under 60 seconds |
 | `60_to_89s` | At least 60 and under 90 seconds |
 | `90s_to_3m` | 90 seconds to 3 minutes |
-| `3_to_5m` | At least 3 and under 5 minutes, from a video of at least 6 minutes |
+| `3_to_5m` | At least 3 and under 5 minutes, from at least 6 minutes of processed video |
+
+A length needs a processed part of the video at least as long as its shortest clip, and `3_to_5m` needs 6 minutes. When you send several, a length the video has no room for is skipped. When none fits, the run fails before it searches.
 
 The length applies to the clip as Narriflow selects it, before silence removal and any edits. The order you send the values in doesn't matter: Narriflow stores them shortest first.
 

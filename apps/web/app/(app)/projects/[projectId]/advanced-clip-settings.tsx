@@ -17,7 +17,7 @@ import {
 import { SocialPlatformMark } from "@/lib/social-platform-mark";
 import { CaptionPresetGallery } from "../../_shared/caption-preset-gallery";
 import { ClipLengthField, ClipLimitField } from "../../_shared/clip-limit-and-length-fields";
-import { clipLengthsLabel, clipLimitLabel, processedSeconds } from "../../_shared/clip-limit-and-lengths";
+import { clipLengthsLabel, clipLengthsThatFit, clipLimitLabel, processedSeconds } from "../../_shared/clip-limit-and-lengths";
 import { LANGUAGE_OPTIONS } from "../../_shared/languages";
 import { InlineLabel, SettingsSection as Section, ToggleCard } from "../../_shared/settings-fields";
 import type { ProcessingRange } from "../../upload/_lib/recipe-settings";
@@ -107,7 +107,7 @@ export function AdvancedClipSettings({
           .map((option) => option.short)
           .join("+");
   const summary = clipMode
-    ? [clipLimitLabel(maxClips), clipLengthsLabel(clipLengthRanges) ?? "Auto length", platformSummary]
+    ? [clipLimitLabel(maxClips), clipLengthsLabel(clipLengthsThatFit(clipLengthRanges, processedSeconds(sourceEdgeSec, timeframe))) ?? "Auto length", platformSummary]
     : ["Caption only"];
 
   // At least one platform stays selected; the last one can't be switched off.

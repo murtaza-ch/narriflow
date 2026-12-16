@@ -2098,7 +2098,7 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
             "default": [
               "auto",
             ],
-            "description": "Allowed clip lengths, measured before silence removal and edits. Send auto alone (25 seconds to 3 minutes), or one or more of the other values, each once. under_30s starts at 10 seconds; 3_to_5m needs a video of at least 6 minutes",
+            "description": "Allowed clip lengths, measured before silence removal and edits. Send auto alone (25 seconds to 3 minutes), or one or more of the other values, each once. under_30s starts at 10 seconds; 3_to_5m needs at least 6 minutes of processed video. A length the video has no room for is skipped when another one fits",
             "items": {
               "enum": [
                 "auto",
@@ -3344,7 +3344,7 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
                 "default": [
                   "auto",
                 ],
-                "description": "Allowed clip lengths, measured before silence removal and edits. Send auto alone (25 seconds to 3 minutes), or one or more of the other values, each once. under_30s starts at 10 seconds; 3_to_5m needs a video of at least 6 minutes",
+                "description": "Allowed clip lengths, measured before silence removal and edits. Send auto alone (25 seconds to 3 minutes), or one or more of the other values, each once. under_30s starts at 10 seconds; 3_to_5m needs at least 6 minutes of processed video. A length the video has no room for is skipped when another one fits",
                 "items": {
                   "enum": [
                     "auto",
