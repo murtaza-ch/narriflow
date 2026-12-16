@@ -26,7 +26,6 @@ import {
 	AUDIO_UPLOAD_MAX_BYTES,
 	CLIP_RENDER_CAPTION_DIAGNOSTICS_LIMIT,
 	brandTemplateSnapshotSchema,
-	brollCuesArraySchema,
 	clipAspectRatioDbSchema,
 	clipAspectRatioFromDb,
 	clipAspectRatioOptions,
@@ -38,7 +37,6 @@ import {
 import type {
 	BrandTemplateSnapshot,
 	ClipAspectRatio,
-	ClipCategory,
 	ClipRenderCaptionDiagnostics,
 	ClipRenderResolution,
 	EditorDocument,
@@ -47,8 +45,6 @@ import type {
 } from "@narriflow/validators";
 import { buildClipCutPlan } from "./cut-plan";
 import { planBrollWindow } from "@narriflow/validators";
-import { compileBrollSearchRequest } from "@narriflow/services/broll-plan";
-import type { getCachedBrollAssetPath, ResolveBrollCutaways, saveBrollAssetToCache, BrollCueInput } from "./broll";
 import { type RenderConfig } from "../render-config";
 import {
 	RenderResourceDeferral,
@@ -113,19 +109,6 @@ interface BrollCutaway {
 	ref: string;
 	path: string;
 	window: { startSec: number; endSec: number };
-}
-
-interface BrollPlan {
-	cutaways: BrollCutaway[];
-	/** Compact per-cutaway attribution, attached to the render as object metadata and logs. */
-	credits: Array<{
-		query: string;
-		startSec: number;
-		endSec: number;
-		authorName: string | null;
-		authorUrl: string | null;
-		pageUrl: string | null;
-	}>;
 }
 
 interface ResolvedMusicAsset {
@@ -336,9 +319,6 @@ export interface ClipRenderAttemptAdapters {
 			kind: "video" | "audio" | "image",
 			window?: { startSec: number; durationSec: number },
 		): Promise<boolean>;
-		resolveBrollCutaways: ResolveBrollCutaways;
-		getCachedBrollAssetPath: typeof getCachedBrollAssetPath;
-		saveBrollAssetToCache: typeof saveBrollAssetToCache;
 		probeMediaDurationSec(path: string): Promise<number | null>;
 		probeBackgroundImageDecodable(path: string): Promise<boolean>;
 	};
@@ -433,7 +413,7 @@ export function deriveRenderCompositionAssets(input: {
 	backgroundImage: NonNullable<
 		ClipCompositionPlanInput["assets"]
 	>["backgroundImage"];
-	brollPlan: Pick<BrollPlan, "cutaways"> | null;
+	brollPlan: BrollCutaway | null;
 	userBrollUrl: string | null;
 	brandLogo: LogoOverlay | null;
 	brandLogoWasRequested: boolean;
@@ -533,12 +513,14 @@ export function deriveRenderCompositionAssets(input: {
 				? {
 						broll: {
 							state: "available" as const,
-							placements: brollPlan.cutaways.map((cutaway, index) => ({
-								id: `cutaway-${index}`,
-								ref: cutaway.ref,
-								startSec: cutaway.window.startSec,
-								endSec: cutaway.window.endSec,
-							})),
+							placements: [
+								{
+									id: "cutaway-0",
+									ref: brollPlan.ref,
+									startSec: brollPlan.window.startSec,
+									endSec: brollPlan.window.endSec,
+								},
+							],
 						},
 					}
 				: userBrollUrl || brollPlan || studioEdits.visualBroll.length > 0
@@ -1860,14 +1842,6 @@ async function uploadRenderedOutput(params: {
 	projectId: string;
 	output: PendingRenderOutput;
 	validated: ValidatedRenderResult;
-	/** Compact JSON-encoded Pexels attribution for any B-roll used in this
-	 *  render, so crediting is possible after the fact. There's no dedicated
-	 *  DB column reachable without a migration or editing clip.service.ts (out
-	 *  of scope here) — object storage metadata is the persistence mechanism
-	 *  this task owns end-to-end. See the B-roll upgrade report for the exact
-	 *  `Clip.brollAttribution Json?` follow-up if durable, per-clip-queryable
-	 *  attribution is wanted later. */
-	brollCredits?: string | null;
 	/** Wall-clock of the ffmpeg encode that produced this output. For the
 	 *  shared multi-output encode the same value is reported for every output
 	 *  it covered. */
@@ -1968,7 +1942,6 @@ async function uploadRenderedOutput(params: {
 			clip_id: params.output.clipId,
 			workflow_run_id: params.workflowRunId,
 			format: params.output.aspectRatio,
-			...(params.brollCredits ? { broll_credits: params.brollCredits } : {}),
 		},
 	});
 	const uploadMs = currentTimeMs() - uploadStartedAtMs;
@@ -2228,7 +2201,6 @@ async function executeClipRenderAttempt(
 			diskMinFreeFraction: limits.diskMinFreeFraction,
 			scratchMaxBytes: limits.scratchMaxBytes,
 			scratchMaxVolumeFraction: limits.scratchMaxVolumeFraction,
-			brollCacheMaxBytes: limits.brollCacheMaxBytes,
 		},
 	});
 
@@ -2634,7 +2606,6 @@ async function renderClipGroup(input: {
 		output: PendingRenderOutput,
 		metadata: {
 			validated: ValidatedRenderResult;
-			brollCredits?: string | null;
 			encodeMs: number;
 			motionAnalytics: MotionRenderAnalyticsMetadata;
 			reservation: RenderReservation;
@@ -2870,38 +2841,22 @@ async function renderClipGroup(input: {
 		return;
 	}
 
-	// Stock B-roll: when a Pexels key is set, plan 2-4 recurring cutaways
-	// (driven by the detection LLM's cues when present on the clip, else
-	// the keyword-derived query spaced evenly across the clip) — a single
-	// cutaway reads as accidental and is a known quality complaint about
-	// competitors. Best-effort: any failure renders normally without
-	// B-roll. The studio picker's explicit choice, when present, always
-	// wins and stays a single cutaway — a user who hand-picked one asset
-	// didn't ask to see it repeated.
-	/** Downloaded B-roll files this group owns (one reference each, released after its encodes). */
-	const brollGroupFiles: string[] = [];
-	let brollPlan: BrollPlan | null = null;
-	const brollEnabled =
-		currentRenderConfig().pexelsConfigured;
+	// B-roll is always the person's choice: the one stock clip picked in the Studio,
+	// shown as a single cutaway. Best-effort: any failure renders without it.
+	let brollPlan: BrollCutaway | null = null;
 	const userBrollUrl = editorDocument.brollUrl;
-	if (
-		(brollEnabled || userBrollUrl) &&
-		probe.hasVideo &&
-		clipDurationSec >= 12
-	) {
+	if (userBrollUrl && probe.hasVideo && clipDurationSec >= 12) {
 		let safeUserBrollUrl: string | null = null;
-		if (userBrollUrl) {
-			try {
-				currentRenderAdapters().optionalAssets.assertUrlAllowed(userBrollUrl);
-				safeUserBrollUrl = userBrollUrl;
-			} catch {
-				diagnoseOptionalAssetFallback({
-					assetClass: "broll",
-					phase: "lookup",
-					failureCode: "broll_url_rejected",
-					context: { workflowRunId: run.id, clipId: clip.id },
-				});
-			}
+		try {
+			currentRenderAdapters().optionalAssets.assertUrlAllowed(userBrollUrl);
+			safeUserBrollUrl = userBrollUrl;
+		} catch {
+			diagnoseOptionalAssetFallback({
+				assetClass: "broll",
+				phase: "lookup",
+				failureCode: "broll_url_rejected",
+				context: { workflowRunId: run.id, clipId: clip.id },
+			});
 		}
 
 		if (safeUserBrollUrl) {
@@ -2942,20 +2897,14 @@ async function renderClipGroup(input: {
 
 					if (window) {
 						brollPlan = {
-							cutaways: [
-								{
-									ref: compositionAssetRef("broll", safeUserBrollUrl),
-									path: brollPath,
-									window,
-								},
-							],
-							credits: [],
+							ref: compositionAssetRef("broll", safeUserBrollUrl),
+							path: brollPath,
+							window,
 						};
 						log("info", "clip_broll_selected", {
 							workflowRunId: run.id,
 							clipId: clip.id,
 							source: "studio_pick",
-							cutawayCount: 1,
 							brollDurationSec: effectiveDurationSec,
 						});
 					} else {
@@ -2980,166 +2929,6 @@ async function renderClipGroup(input: {
 						source: "studio_pick",
 					},
 				});
-			}
-		} else {
-			// Auto path: consume LLM-provided cues when the clip carries them
-			// (optional column — absent on existing rows and any clip not yet
-			// produced by a detect-clips.ts that writes it), else fall back to
-			// the keyword-derived query for every auto-placed slot.
-			const rawBrollCues = (clip as { brollCues?: unknown }).brollCues;
-			const brollCuesParsed = rawBrollCues
-				? brollCuesArraySchema.safeParse(rawBrollCues)
-				: null;
-			if (brollCuesParsed && !brollCuesParsed.success) {
-				diagnoseOptionalAssetFallback({
-					assetClass: "broll",
-					phase: "parse",
-					failureCode: "broll_cues_invalid",
-					context: { workflowRunId: run.id, clipId: clip.id },
-				});
-			}
-			const rawCues: BrollCueInput[] | null =
-				brollCuesParsed?.success && brollCuesParsed.data.length > 0
-					? brollCuesParsed.data
-					: null;
-			// Fix #2: brollCues[].atSec are uncut clip-relative seconds, but
-			// clipDurationSec/planBrollCutaways below operate on the edited
-			// (post-cut) timeline once deletedRanges are in play — remap
-			// through the same cutPlan.map every other cut-concat consumer
-			// (captions, reframe) uses, dropping cues whose moment was cut.
-            const searchRequest = compileBrollSearchRequest({ rawCues, cutPlan, clipStartSec, clipDurationSec,
-              title: clip.title, hookText: clip.hookText, category: clip.category as ClipCategory, aspects: outputs.map(output => output.aspectRatio) });
-            if (searchRequest) {
-                try {
-                    const resolvedCutaways = await currentRenderAdapters().optionalAssets.resolveBrollCutaways(searchRequest);
-
-					const cutaways: BrollCutaway[] = [];
-					const credits: BrollPlan["credits"] = [];
-
-					for (const [index, resolved] of resolvedCutaways.entries()) {
-						try {
-							touchedOptionalAssetClasses.add("broll");
-							let brollPath =
-								await currentRenderAdapters().optionalAssets.getCachedBrollAssetPath(
-									resolved.downloadUrl,
-									currentRenderConfig().brollAssetCacheTtlMs,
-								);
-							let downloadedForCache = false;
-							if (!brollPath) {
-								const downloadedPath = join(
-									tempDir,
-									`broll-${clip.id}-${index}.mp4`,
-								);
-								await currentRenderAdapters().optionalAssets.downloadUrlToFile(
-									resolved.downloadUrl,
-									downloadedPath,
-									"broll_download_failed",
-								);
-								brollPath = downloadedPath;
-								downloadedForCache = true;
-								scratch.files.retain(downloadedPath);
-								brollGroupFiles.push(downloadedPath);
-							}
-							const decodable =
-								await currentRenderAdapters().optionalAssets.validateOptionalMedia(
-									brollPath,
-									"video",
-         { startSec: 0, durationSec: resolved.endSec - resolved.startSec },
-								);
-							if (!decodable) {
-								diagnoseOptionalAssetFallback({
-									assetClass: "broll",
-									phase: "decode",
-									failureCode: "broll_media_invalid",
-									context: {
-										workflowRunId: run.id,
-										clipId: clip.id,
-										query: resolved.query,
-          assetRef: compositionAssetRef("broll", resolved.downloadUrl),
-									},
-								});
-								continue;
-							}
-							if (downloadedForCache) {
-								try {
-									await currentRenderAdapters().optionalAssets.saveBrollAssetToCache(
-										resolved.downloadUrl,
-										brollPath,
-										{
-											maxBytes: currentRenderConfig().brollCacheMaxBytes,
-											ttlMs: currentRenderConfig().brollAssetCacheTtlMs,
-										},
-									);
-								} catch (error) {
-									rethrowOptionalAssetFailure(error);
-									diagnoseOptionalAssetFallback({
-										assetClass: "broll",
-										phase: "cleanup",
-										failureCode: "broll_cache_write_failed",
-										context: {
-											workflowRunId: run.id,
-											clipId: clip.id,
-											query: resolved.query,
-          assetRef: compositionAssetRef("broll", resolved.downloadUrl),
-										},
-									});
-								}
-							}
-							cutaways.push({
-								ref: compositionAssetRef("broll", resolved.downloadUrl),
-								path: brollPath,
-								window: {
-									startSec: resolved.startSec,
-									endSec: resolved.endSec,
-								},
-							});
-							credits.push({
-								query: resolved.query,
-								startSec: resolved.startSec,
-								endSec: resolved.endSec,
-								authorName: resolved.attribution.authorName,
-								authorUrl: resolved.attribution.authorUrl,
-								pageUrl: resolved.attribution.pageUrl,
-							});
-						} catch (error) {
-							rethrowOptionalAssetFailure(error);
-							diagnoseOptionalAssetFallback({
-								assetClass: "broll",
-								phase: "download",
-								failureCode: "broll_download_failed",
-								context: {
-									workflowRunId: run.id,
-									clipId: clip.id,
-									query: resolved.query,
-          assetRef: compositionAssetRef("broll", resolved.downloadUrl),
-								},
-							});
-						}
-					}
-
-					if (cutaways.length > 0) {
-						brollPlan = { cutaways, credits };
-						log("info", "clip_broll_selected", {
-							workflowRunId: run.id,
-							clipId: clip.id,
-              source: searchRequest.cues ? "cues" : "auto",
-							cutawayCount: cutaways.length,
-							credits,
-						});
-					}
-				} catch (error) {
-					rethrowOptionalAssetFailure(error);
-					diagnoseOptionalAssetFallback({
-						assetClass: "broll",
-						phase: "lookup",
-						failureCode: "broll_provider_unavailable",
-						context: {
-							workflowRunId: run.id,
-							clipId: clip.id,
-							source: "auto",
-						},
-					});
-				}
 			}
 		}
 	}
@@ -4006,12 +3795,9 @@ async function renderClipGroup(input: {
 	} else {
 		// Every video output is compiled from the shared composition plan.
 		const plan = brollPlan;
-		const brollCredits =
-			plan && plan.credits.length > 0 ? JSON.stringify(plan.credits) : null;
-		for (const cutaway of plan?.cutaways ?? []) {
-			const cutawayProbe = await probeSource(cutaway.path);
-			const cutawayHdr = hdrColorOf(cutawayProbe);
-			if (cutawayHdr) hdrAssets[cutaway.ref] = cutawayHdr;
+		if (plan) {
+			const cutawayHdr = hdrColorOf(await probeSource(plan.path));
+			if (cutawayHdr) hdrAssets[plan.ref] = cutawayHdr;
 		}
 		for (const output of outputs) {
 			if (!compositionPlan || !plannedAudio) {
@@ -4029,7 +3815,7 @@ async function renderClipGroup(input: {
 			try {
 				const resolvedBrollAssets = {
 					...Object.fromEntries(
-						plan?.cutaways.map((cutaway) => [cutaway.ref, cutaway.path]) ?? [],
+						plan ? [[plan.ref, plan.path]] : [],
 					),
 					...Object.fromEntries(
 						studioEdits.visualBroll.flatMap((placement) => {
@@ -4116,7 +3902,6 @@ async function renderClipGroup(input: {
 					validated: await validateOutput(output,
             compositionPlan,
             plannedAudio, mixPeak),
-					brollCredits: brollCredits,
 					encodeMs: encodeDurationMs,
 					motionAnalytics: withCaptionWarningCodes(motionAnalytics, output),
 					reservation: outputSlot,
@@ -4152,11 +3937,6 @@ async function renderClipGroup(input: {
 			}
 		}
 	}
-
-	// Every output of this group has been encoded: its downloaded B-roll is done.
-	await Promise.all(
-		brollGroupFiles.splice(0).map((path) => scratch.files.release(path)),
-	);
 
 	const finalResourceMeasurement = measureCompositionResourceSafely();
 	if (finalResourceMeasurement) {
@@ -4374,7 +4154,6 @@ async function executeClipRenderAttemptInScratch(params: {
 			output: PendingRenderOutput,
 			params: {
 				validated: ValidatedRenderResult;
-				brollCredits?: string | null;
 				encodeMs: number;
 				motionAnalytics: MotionRenderAnalyticsMetadata;
 				reservation: RenderReservation;
@@ -4390,7 +4169,6 @@ async function executeClipRenderAttemptInScratch(params: {
 						projectId: run.projectId,
 						output,
 						validated: params.validated,
-						brollCredits: params.brollCredits,
 						encodeMs: params.encodeMs,
 						motionAnalytics: params.motionAnalytics,
 					});

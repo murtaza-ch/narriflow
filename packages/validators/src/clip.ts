@@ -146,7 +146,7 @@ export const applyCaptionPresetToAllSchema = z.object({
 });
 
 export const updateClipBrollSchema = z.object({
-  // A chosen Pexels download URL, or null to clear and fall back to auto B-roll.
+  // A chosen Pexels download URL, or null to clear it.
   brollUrl: z.string().url().nullable(),
 });
 

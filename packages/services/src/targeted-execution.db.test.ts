@@ -485,8 +485,7 @@ dbDescribe("Targeted serverless domain execution", () => {
       const bindingHash = await renderArtifactBindingHash({ inputHash: value.reference.inputHash, renderId, role });
       const artifact = { artifactId: crypto.randomUUID(), role, storageKey: `execution/${epoch}/${value.attemptToken}/${value.owner}/${crypto.randomUUID()}`,
         contentType: failure ? "application/json" : "video/mp4", byteLength: 1024n, etag: '"gate-etag"', sha256: "a".repeat(64), bindingHash,
-        renderId, ...(failure ? { failure: { version: 1 as const, kind: "failed" as const, renderId, bindingHash, ...failure } } : { durationSec: 10,
-          brollCredits: [{ pexelsId: 72, authorName: "Author", authorUrl: null, pageUrl: "https://www.pexels.com/video/72/" }] }) };
+        renderId, ...(failure ? { failure: { version: 1 as const, kind: "failed" as const, renderId, bindingHash, ...failure } } : { durationSec: 10 }) };
       return mutate(value, (tx, ref, context) => value.lifecycle.commitArtifactExecution(tx, ref, context, artifact));
     };
     await mutate(value, (tx, ref, context) => value.lifecycle.acquireExecution(tx, ref, context));
@@ -498,8 +497,7 @@ dbDescribe("Targeted serverless domain execution", () => {
     expect((await Promise.all((retry?.dispatchIds ?? []).map(id => readExecutionDispatch(db,id)))).filter(record => record?.reference.kind === "render_run" && record.reference.subject.kind === "workflow_run")).toHaveLength(1);
     expect(retry?.renderGroup).toEqual({ status: "queued", requested: 3, succeeded: 1, failed: 1, superseded: 0 });
     expect(await db.renderGroup.findUniqueOrThrow({ where: { id: value.group.id } })).toMatchObject({ status: "queued", generation: 2, chargedAttemptCount: 1, operationDeadlineAt: value.deadline });
-    expect(await db.clipRender.findUniqueOrThrow({ where: { id: value.variant.id } })).toMatchObject({ status: "completed", durationSec: 10,
-      brollCredits: [{ pexelsId: 72, authorName: "Author", authorUrl: null, pageUrl: "https://www.pexels.com/video/72/" }] });
+    expect(await db.clipRender.findUniqueOrThrow({ where: { id: value.variant.id } })).toMatchObject({ status: "completed", durationSec: 10 });
     expect(await db.clipRender.findUniqueOrThrow({ where: { id: value.variants[1]!.id } })).toMatchObject({ status: "pending", storageKey: null });
     expect(await db.clipRender.findUniqueOrThrow({ where: { id: value.variants[2]!.id } })).toMatchObject({ status: "failed", failureDisposition: "permanent", errorCode: "caption_glyph_unavailable" });
     const retainedSuccess = await db.clipRender.findUniqueOrThrow({ where: { id: value.variant.id } });

@@ -680,7 +680,6 @@
       "types": "./src/render-artifact.ts",
       "default": "./src/render-artifact.ts"
     },
-    "./broll-plan": "./src/broll-plan.ts",
     "./render-execution-input": "./src/render-execution-input.ts",
     "./export-bundle-input": "./src/export-bundle-input.ts",
     "./export-bundle-execution": "./src/export-bundle-execution.ts",

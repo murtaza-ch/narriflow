@@ -80,27 +80,15 @@ export async function renderGroup(options: { input: RenderExecutionInput; attemp
     storage: { deleteObject: async () => { throw new Error("render_cleanup_owned_by_api"); },
       presignDownloadUrl: async ({ key }) => { const found = sources.get(key); if (!found) return lost(); return options.ports.sourceUrl(found.name); },
       downloadObjectToFile: async ({ key, filePath }) => { const found = sources.get(key); if (!found) throw new WorkflowFailure("render_asset_unavailable", "permanent", "Optional frozen asset is unavailable"); await request({ operation: "download", sourceName: found.name, path: filePath, maxBytes: found.object.byteLength }); return { key, contentType: null }; },
-      putFileFromPath: async ({ key, filePath, contentType, metadata }) => {
+      putFileFromPath: async ({ key, filePath, contentType }) => {
         const renderId = logicalKeys.get(key); if (!renderId || !options.ports.renderIds.includes(renderId) || contentType !== "video/mp4") return lost();
-        const credits: unknown = metadata?.broll_credits ? JSON.parse(metadata.broll_credits) : [];
-        if (!Array.isArray(credits) || credits.length > 6) return lost();
-        const usedStockIds = [...new Set(credits.map(credit => {
-          const matched = input.autoBroll.resolved.find(slot => isDeepStrictEqual(credit, { query: slot.query, startSec: slot.startSec, endSec: slot.endSec,
-            authorName: slot.attribution.authorName, authorUrl: slot.attribution.authorUrl, pageUrl: slot.attribution.pageUrl }));
-          if (!matched) return lost(); return matched.attribution.pexelsId;
-        }))];
-        const uploaded = await request({ operation: "upload", renderId, path: filePath, usedStockIds });
+        const uploaded = await request({ operation: "upload", renderId, path: filePath });
         if (uploaded.uploadFailed) throw new WorkflowFailure("render_upload_failed", "retryable", "Rendered output upload failed");
         return { key, fileName: key.split("/").at(-1)! };
       } },
-    resolveBrollCutaways: async query => {
-      const { fetchImpl: _fetch, ...semantic } = query;
-      if (!isDeepStrictEqual(semantic, input.autoBroll.request)) throw new WorkflowFailure("frozen_broll_plan_invalid", "permanent", "Stock media request differs from the frozen plan");
-      return input.autoBroll.resolved;
-    },
   };
   const worker = createWorkerProcessModule({ scratchRoot: options.work });
-  const config = { ...parseRenderConfig({}), pexelsConfigured: input.autoBroll.configured };
+  const config = parseRenderConfig({});
   let errorLines = 0, validationLines = 0;
   const renderer = createClipRenderAttempt({ run: { id: attempt.workflowRunId, projectId: attempt.projectId }, config, ports,
     lifecycle: { beginRenderGroup: async () => ({ variantIds: options.ports.renderIds }), startExecution: async () => { await request({ operation: "authority" }); },
@@ -125,6 +113,6 @@ export async function renderGroup(options: { input: RenderExecutionInput; attemp
   });
   // Resolve the existing guarded public downloader once, preserving its policy.
   const { createNativeRenderAdapters } = await import("./render-media-adapters");
-  const publicDownload = createNativeRenderAdapters({ config, signal: options.signal, diagnose: () => {}, resolveBrollCutaways: ports.resolveBrollCutaways }).optionalAssets.downloadUrlToFile;
+  const publicDownload = createNativeRenderAdapters({ config, signal: options.signal, diagnose: () => {} }).optionalAssets.downloadUrlToFile;
   return renderer.execute(attempt, { signal: options.signal, reportProgress: async () => {} });
 }

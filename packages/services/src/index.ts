@@ -383,12 +383,9 @@ export {
 export {
 	searchBrollVideos,
 	searchPexelsVideos,
-	selectBestPexelsVideo,
 	isPexelsConfigured,
 	pickPexelsFile,
 	type BrollSearchResult,
-	type BrollClip,
-	type BrollAttribution,
 	type PexelsVideo,
 	type PexelsVideoFile,
 	type PexelsUser,
@@ -642,7 +639,6 @@ export { clipPreparationBinding, encodeClipPreparationInput, decodeClipPreparati
 export { clipPreparationEngineHash, CLIP_PREPARATION_POLICY } from "./clip-preparation-policy";
 export * from "./clip-preparation-window";
 export { renderArtifactBindingHash, encodeRenderVariantFailure, decodeRenderVariantFailure, prepareRenderArtifact } from "./render-artifact";
-export { resolveBrollCutaways, remapBrollCuesForCutPlan, type ResolveBrollCutaways, type ResolveBrollCutawaysParams, type ResolvedBrollCutaway, type BrollSearch } from "./broll-plan";
 export * from "./publication-checkpoint-blob";
 export * from "./clip-preparation";
 export * from "./clip-preparation-execution";

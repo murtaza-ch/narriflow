@@ -120,8 +120,7 @@ export function createRenderGroupExecution(options: {
     }, artifacts: { head: options.artifacts.head, prepare: async (assignment, artifact, reported) => {
       const attempt = await database.executionAttempt.findUniqueOrThrow({ where: { attemptToken: assignment.attemptToken } });
       const input = await service.loadInput(attempt);
-      return prepareRenderArtifact(artifact, reported, { inputHash: attempt.inputHash, memberIds: input.variants.map(variant => variant.renderId),
-        stockCredits: input.autoBroll.resolved.map(slot => slot.attribution), readJson: options.artifacts.readJson });
+      return prepareRenderArtifact(artifact, reported, { inputHash: attempt.inputHash, memberIds: input.variants.map(variant => variant.renderId), readJson: options.artifacts.readJson });
     } }, deliverWakes: options.deliverWakes,
   });
   const transfer = createExecutionTransfer({ database, authority: control, storage: options.storage,

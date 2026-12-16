@@ -6,14 +6,15 @@ import {
   PANEL_PX,
   PanelEmpty,
   PanelTabs,
+  chipProps,
   SectionLabel,
   SelectedCheck,
   softButtonProps,
   softFocusWithin,
 } from "./panel-ui";
-import { Search, Film, Check, ChevronRight, X, AlertTriangle, Play, Sparkles } from "lucide-react";
+import { Search, Film, Check, X, AlertTriangle, Play, Sparkles } from "lucide-react";
 import { Spinner } from "@narriflow/ui/components/spinner";
-import { brollQueryForClip, planBrollCutaways, userErrorMessage } from "@narriflow/validators";
+import { brollQueryForClip, userErrorMessage } from "@narriflow/validators";
 import { formatDuration } from "@/lib/format";
 import { useStudio } from "../studio-shell";
 import { manualBrollPreviewWindow } from "../broll-preview";
@@ -50,8 +51,7 @@ export function BRollPanel() {
     brollPreviewAsset,
     setBrollUrl,
     setBrollPreviewAsset,
-    seekTo,
-  } = useStudio("clipInfo", "aspectRatio", "brollUrl", "brollPreviewAsset", "setBrollUrl", "setBrollPreviewAsset", "seekTo");
+  } = useStudio("clipInfo", "aspectRatio", "brollUrl", "brollPreviewAsset", "setBrollUrl", "setBrollPreviewAsset");
   const studioApi = useStudioApi();
   const orientation =
     aspectRatio === "16:9"
@@ -60,16 +60,13 @@ export function BRollPanel() {
         ? "square"
         : "portrait";
 
-  // Fix: this used to prefill with the raw clip title (a full sentence),
-  // which made for a useless first search ("How to scale a SaaS startup in
-  // 2026" as a literal Pexels query). Derive a short visual query instead —
-  // the same query-builder the render pipeline itself falls back to.
-  const derivedQuery = useMemo(
-    () =>
-      clipInfo.brollCues[0]?.query.trim() ||
-      brollQueryForClip(clipInfo.title, null),
-    [clipInfo.brollCues, clipInfo.title],
+  // The AI's shot ideas for this clip. They only fill the search: nothing is
+  // added to the video until the person picks a result.
+  const suggestedSearches = useMemo(
+    () => [...new Set(clipInfo.brollCues.map((cue) => cue.query.trim()).filter(Boolean))],
+    [clipInfo.brollCues],
   );
+  const derivedQuery = suggestedSearches[0] ?? brollQueryForClip(clipInfo.title);
 
   const [sourceMode, setSourceMode] = useState<"stock" | "generate">("stock");
   const [query, setQuery] = useState(derivedQuery ?? "");
@@ -91,14 +88,6 @@ export function BRollPanel() {
           )
         : null,
     [brollUrl, clipInfo.duration, selectedAsset?.durationSec],
-  );
-
-  // Use the exact detection cues consumed by the worker. Existing clips with
-  // no cues retain the keyword fallback, but cue-rich clips no longer show
-  // the same irrelevant query in every planned row.
-  const plannedCutaways = useMemo(
-    () => planBrollCutaways(clipInfo.duration, clipInfo.brollCues, derivedQuery),
-    [clipInfo.brollCues, clipInfo.duration, derivedQuery],
   );
 
   const runSearch = useCallback(
@@ -260,50 +249,26 @@ export function BRollPanel() {
             <X size={13} />
           </Box>
         </Flex>
-      ) : plannedCutaways.length > 0 ? (
+      ) : suggestedSearches.length > 0 ? (
         <Box px={PANEL_PX} pb="3">
-          <SectionLabel>Planned cutaways</SectionLabel>
-          <Stack gap="1.5">
-            {plannedCutaways.map((cutaway, index) => (
-              <Flex
-                key={`${cutaway.startSec}-${index}`}
-                as="button"
-                aria-label={`Preview automatic cutaway ${index + 1}, ${cutaway.query}, at ${formatDuration(cutaway.startSec)}`}
-                title={cutaway.query}
-                align="center"
-                gap="3"
-                w="100%"
-                h="40px"
-                pl="2"
-                pr="3"
-                borderRadius="10px"
-                bg="studio.subtle"
-                color="studio.fgSubtle"
-                cursor="pointer"
-                transition="background 120ms ease, color 120ms ease"
-                _hover={{ bg: "studio.raised", color: "studio.fg" }}
-                onClick={() => seekTo(cutaway.startSec)}
+          <SectionLabel>Suggested searches</SectionLabel>
+          <Flex wrap="wrap" gap="1.5">
+            {suggestedSearches.map((suggestion) => (
+              <Button
+                key={suggestion}
+                size="xs"
+                variant="ghost"
+                maxW="100%"
+                {...chipProps(suggestion === query)}
+                onClick={() => {
+                  setQuery(suggestion);
+                  void runSearch(suggestion);
+                }}
               >
-                <Text
-                  px="2"
-                  py="1"
-                  flexShrink={0}
-                  borderRadius="6px"
-                  bg="studio.canvas"
-                  fontFamily="mono"
-                  fontVariantNumeric="tabular-nums"
-                  fontSize="11.5px"
-                  color="studio.timecode"
-                >
-                  {formatDuration(cutaway.startSec)}–{formatDuration(cutaway.endSec)}
-                </Text>
-                <Text fontSize="13px" color="studio.fg" truncate flex="1" textAlign="left">
-                  {cutaway.query}
-                </Text>
-                <ChevronRight size={14} />
-              </Flex>
+                <Text truncate>{suggestion}</Text>
+              </Button>
             ))}
-          </Stack>
+          </Flex>
         </Box>
       ) : null}
 

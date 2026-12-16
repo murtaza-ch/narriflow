@@ -9,7 +9,6 @@ import { productionWorkerProcessModule, WorkerProcessFailure, executorProcessFai
 import { productionRenderClockAdapter, productionRenderWorkspaceAdapter } from "./render-runtime-adapters";
 import { processRenderFactCache, validateMediaOnce } from "./render-fact-cache";
 import { compileClipCompositionCommand, compileOptionalMediaValidationCommand } from "./composition-ffmpeg-adapter";
-import { getCachedBrollAssetPath, saveBrollAssetToCache, type ResolveBrollCutaways } from "./tasks/broll";
 import { normalizeRenderProcessFailure, type ClipRenderAttemptAdapters, type ClipRenderAttemptAdapterOverrides, type CompositionResourceMeasurement } from "./tasks/clip-render-attempt";
 
 export interface RemoteMediaAdapter {
@@ -24,10 +23,9 @@ export function createNativeRenderAdapters(input: {
  config: Readonly<RenderConfig>;
  signal: AbortSignal;
  diagnose: ClipRenderAttemptAdapters["diagnose"];
- resolveBrollCutaways: ResolveBrollCutaways;
  overrides?: NativeRenderAdapterOverrides;
 }): NativeRenderAdapters {
- const { config, signal, diagnose, resolveBrollCutaways, overrides } = input;
+ const { config, signal, diagnose, overrides } = input;
 	const workerProcess = {
 		execute:
 			overrides?.workerProcess?.execute?.bind(overrides.workerProcess) ??
@@ -93,7 +91,7 @@ export function createNativeRenderAdapters(input: {
 
  const defaults: NativeRenderAdapters = {
  workerProcess, facts: processRenderFactCache,
- optionalAssets: { assertUrlAllowed: assertPublicHttpUrl, downloadUrlToFile, validateOptionalMedia, resolveBrollCutaways, getCachedBrollAssetPath, saveBrollAssetToCache, probeMediaDurationSec, probeBackgroundImageDecodable },
+ optionalAssets: { assertUrlAllowed: assertPublicHttpUrl, downloadUrlToFile, validateOptionalMedia, probeMediaDurationSec, probeBackgroundImageDecodable },
  remoteMedia: { createWriteStream: productionCreateWriteStream, guardedFetch: productionGuardedFetch, pipeline: productionPipeline },
  workspace: productionRenderWorkspaceAdapter, clock: productionRenderClockAdapter,
  resource: { measure: measureCompositionResource }, composition: { compileCommand: compileClipCompositionCommand }, diagnose,

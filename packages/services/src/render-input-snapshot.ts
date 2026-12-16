@@ -1,10 +1,9 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { brandTemplateSnapshotSchema, brollCuesArraySchema, buildClipCutPlan, clipAspectRatioFromDb, resolveClipRenderTiming, resolvePricingTier } from "@narriflow/validators";
+import { brandTemplateSnapshotSchema, resolveClipRenderTiming, resolvePricingTier } from "@narriflow/validators";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { renderAssetObjectSchema, renderExecutionInputSchema, type RenderExecutionInput } from "@narriflow/validators/render-execution";
 import { compositionAssetRef } from "@narriflow/composition-plan";
 import { chooseRenderLayoutEvidence } from "./clip-layout-evidence-choice";
-import { compileBrollSearchRequest, resolveBrollCutaways, type BrollSearch } from "./broll-plan";
 import { documentFontReferences } from "./brand-font-contract";
 import type { ReadyClipPreparation } from "./clip-preparation";
 import { effectiveCaptionLanguage } from "./clip-export-subtitles";
@@ -15,8 +14,6 @@ type AssetObject = ReturnType<typeof renderAssetObjectSchema.parse>;
 export interface RenderInputSnapshotDependencies {
   /** Exact server-selected keys only; HEAD metadata or committed full SHA, never media bytes. */
   object(key: string): Promise<AssetObject | null>;
-  pexelsConfigured: boolean;
-  searchStock: BrollSearch;
   /** Bounded read of a committed JSON artifact by its exact stored identity. */
   readArtifactJson(artifact: ExecutorArtifactCommit, maxBytes: number): Promise<unknown>;
 }
@@ -63,8 +60,7 @@ export function createRenderInputSnapshot(database: PrismaClient, dependencies: 
         // A Workspace's own audio is read deleted or not, like its visuals and fonts; curated audio is read only while live.
         audioIds.length ? tx.audioAsset.findMany({ where: { id: { in: audioIds }, OR: [{ userId: null, workspaceId: null, deletedAt: null }, { workspaceId: workspace.id }] } }) : [],
       ]);
-      const broll = brollCuesArraySchema.safeParse(stored.brollCues);
-      return { group, project, variants, visuals, fonts, audio, dub, layoutEvidence: stored.layoutEvidence, clip: { index: stored.index, title: stored.title, hookText: stored.hookText, category: stored.category, brollCues: broll.success ? broll.data : null } };
+      return { group, project, variants, visuals, fonts, audio, dub, layoutEvidence: stored.layoutEvidence, clip: { index: stored.index } };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
     const { group, project } = metadata;
     const configuration: unknown = JSON.parse(group.exportIdentity);
@@ -95,22 +91,16 @@ export function createRenderInputSnapshot(database: PrismaClient, dependencies: 
     const variants = metadata.variants.map(variant => ({ renderId: variant.id, aspectRatio: variant.aspectRatio, resolution: variant.resolution,
       exportVariantId: variant.exportVariantId, export: variant.exportVariant ? { id: variant.exportVariant.exportId, watermark: variant.exportVariant.watermark } : null }));
     const timing = resolveClipRenderTiming({ llmModel: edit.llmModel, startSec: edit.document.clipStartSec, endSec: edit.document.clipEndSec, utterances: edit.document.transcriptSlice });
-    const cutPlan = buildClipCutPlan(edit.document.deletedRanges, { startSec: timing.startSec, endSec: timing.endSec });
-    const duration = cutPlan.isUncut ? timing.durationSec : cutPlan.editedDurationSec;
     const clip = renderExecutionInputSchema.shape.clip.parse(metadata.clip);
     // An export carries the clip's own evidence as frozen at export time (`stored` is its snapshot), so a render matches the
     // preview the person approved; the preparation's result only fills in when that evidence does not fully cover the window
     // the render actually renders (the effective timing, which sentence expansion moves past the raw trim).
     const layout = chooseRenderLayoutEvidence({ clipEvidence: metadata.layoutEvidence, prepared: ready.result.layout,
       window: { startSec: timing.startSec, endSec: timing.endSec }, sourceIdentity: compositionAssetRef("source", preparation.projectId) });
-    const request = dependencies.pexelsConfigured && preparation.sourceProbe.video && duration >= 12 && !edit.document.brollUrl ? compileBrollSearchRequest({
-      clipDurationSec: duration, rawCues: clip.brollCues, cutPlan, clipStartSec: timing.startSec, title: clip.title, hookText: clip.hookText, category: clip.category,
-      aspects: variants.map(variant => clipAspectRatioFromDb[variant.aspectRatio]) }) : null;
-    const resolved = request ? await resolveBrollCutaways(request, dependencies.searchStock) : [];
     return renderExecutionInputSchema.parse({ version: 1, kind: "render_group", groupId: group.id, workflowRunId: group.workflowRunId, workSetGeneration: group.workSetGeneration,
       watermark: configuration[4],
       preparation, edit, prepared: { result: ready.result, layout }, workspace: { id: project.workspaceId, ownerUserId: project.workspace.ownerUserId, pricingTier: resolvePricingTier(project.workspace.pricingTier) },
       captionLanguage: dubInput ? dubInput.language : effectiveCaptionLanguage(project), brandSnapshot: project.brandSnapshot, dub: dubInput, clip, variants,
-      assets: { visuals, fonts, audio, logo: logoObject ? { name: "brand_logo", object: logoObject } : null }, autoBroll: { configured: dependencies.pexelsConfigured, request, resolved } });
+      assets: { visuals, fonts, audio, logo: logoObject ? { name: "brand_logo", object: logoObject } : null } });
   };
 }

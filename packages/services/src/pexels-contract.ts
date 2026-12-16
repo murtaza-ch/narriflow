@@ -25,22 +25,6 @@ export interface PexelsVideo {
   video_files: PexelsVideoFile[];
 }
 
-export interface BrollAttribution {
-  authorName: string | null;
-  authorUrl: string | null;
-  pageUrl: string | null;
-  pexelsId: number;
-}
-
-export interface BrollClip {
-  id: number;
-  width: number;
-  height: number;
-  durationSec: number;
-  downloadUrl: string;
-  attribution: BrollAttribution;
-}
-
 export interface BrollSearchResult {
   id: number;
   image: string;
@@ -69,45 +53,3 @@ export function pickPexelsFile(
   if (atLeast.length > 0) return atLeast[0]!;
   return [...pool].sort((a, b) => (b.width ?? 0) - (a.width ?? 0))[0]!;
 }
-
-/**
- * Chooses the best video for a target frame: prefers videos long enough for a
- * cutaway and closest to the target orientation, and surfaces the attribution
- * (author name/url + the video's own Pexels page URL) alongside the pick.
- */
-export function selectBestPexelsVideo(
-  videos: PexelsVideo[],
-  targetWidth: number,
-  targetHeight: number,
-  minDurationSec = 2,
-): BrollClip | null {
-  const targetPortrait = targetHeight >= targetWidth;
-  const ranked = videos
-    .filter((v) => v.duration >= minDurationSec && v.video_files?.length > 0)
-    .sort((a, b) => {
-      const aMatch = a.height >= a.width === targetPortrait ? 0 : 1;
-      const bMatch = b.height >= b.width === targetPortrait ? 0 : 1;
-      return aMatch - bMatch;
-    });
-
-  for (const video of ranked) {
-    const file = pickPexelsFile(video.video_files, targetWidth);
-    if (file) {
-      return {
-        id: video.id,
-        width: video.width,
-        height: video.height,
-        durationSec: video.duration,
-        downloadUrl: file.link,
-        attribution: {
-          authorName: video.user?.name ?? null,
-          authorUrl: video.user?.url ?? null,
-          pageUrl: video.url ?? null,
-          pexelsId: video.id,
-        },
-      };
-    }
-  }
-  return null;
-}
-

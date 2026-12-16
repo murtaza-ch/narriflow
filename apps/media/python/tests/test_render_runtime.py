@@ -42,7 +42,7 @@ class RenderRuntimeTests(unittest.IsolatedAsyncioTestCase):
         identity,group_id=str(uuid4()),str(uuid4());input_hash='d'*64
         source={'storageKey':'execution/frozen/original','etag':'"source"','byteLength':5,'sha256':'a'*64}
         command={'version':1,'kind':'render_group','groupId':group_id,'preparation':{'source':source,'toolchainFingerprint':'a'*64},
-            'variants':[{'renderId':identity}],'assets':{'visuals':[],'fonts':[],'audio':[],'logo':None},'autoBroll':{'resolved':[]}}
+            'variants':[{'renderId':identity}],'assets':{'visuals':[],'fonts':[],'audio':[],'logo':None}}
         outputs=[{'artifactId':str(uuid4()),'role':role,'bindingHash':artifact_binding(input_hash,identity,role),'contentType':mime,'contentTypes':[mime],'maxBytes':maximum}
             for role,mime,maximum in [('render_variant','video/mp4',1024),('render_outcome','application/json',65536)]]
         class Session:
@@ -77,7 +77,7 @@ class RenderRuntimeTests(unittest.IsolatedAsyncioTestCase):
             source={'storageKey':'execution/frozen/original','etag':'"source"','byteLength':5,'sha256':'a'*64}
             music={'name':'audio_1','id':str(uuid4()),'title':'Music','durationSec':1,'object':{'storageKey':'audio/frozen/1','etag':'"library"','byteLength':7,'sha256':'c'*64}}
             command={'version':1,'kind':'render_group','groupId':group_id,'preparation':{'source':source,'toolchainFingerprint':'a'*64},'dub':dub,
-                'variants':[{'renderId':identity}],'assets':{'visuals':[],'fonts':[],'audio':[music],'logo':None},'autoBroll':{'resolved':[]}}
+                'variants':[{'renderId':identity}],'assets':{'visuals':[],'fonts':[],'audio':[music],'logo':None}}
             outputs=[{'artifactId':str(uuid4()),'role':role,'bindingHash':artifact_binding(input_hash,identity,role),'contentType':mime,'contentTypes':[mime],'maxBytes':maximum}
                 for role,mime,maximum in [('render_variant','video/mp4',1024),('render_outcome','application/json',65536)]]
             class Session:
@@ -119,33 +119,33 @@ class RenderRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 audio=[{'name':f'audio_{index}','id':str(uuid4()),'title':'Fixture library','durationSec':1,'object':{'storageKey':f'audio/frozen/{index}',
                     'etag':'"library"','byteLength':len(library_payload),'sha256':hashlib.sha256(library_payload).hexdigest()}} for index in range(200)]
             if prepared_bundle is None:
-                script="""import {readFileSync} from 'node:fs';import {productionWorkerProcessModule as worker} from './apps/media/src/worker-process.ts';import {clipPreparationBinding} from './packages/services/src/clip-preparation-input.ts';import {clipPreparationEngineHash,clipPreparationPreviewWindow} from './packages/services/src/clip-preparation-policy.ts';import {clipPreparationInputSchema} from './packages/validators/src/clip-preparation.ts';const raw=JSON.parse(readFileSync(0,'utf8'));raw.sourceProbe=(await worker.inspectMedia({sourcePath:raw.sourcePath,signal:new AbortController().signal,deadlineMs:10000})).sourceProbe;delete raw.sourcePath;raw.engineHash=await clipPreparationEngineHash(raw.toolchainFingerprint);raw.document=JSON.parse(readFileSync('./apps/media/src/__fixtures__/render-golden/documents.json','utf8')).cases['solo-auto-vertical'].document;const value=clipPreparationInputSchema.omit({bindingHash:true}).parse(raw);const preparation={...value,bindingHash:await clipPreparationBinding(value)};console.log(JSON.stringify({preparation,previewWindow:clipPreparationPreviewWindow(preparation)}));"""
+                script="""import {readFileSync} from 'node:fs';import {productionWorkerProcessModule as worker} from './apps/media/src/worker-process.ts';import {clipPreparationBinding} from './packages/services/src/clip-preparation-input.ts';import {clipPreparationEngineHash,clipPreparationSpeech} from './packages/services/src/clip-preparation-policy.ts';import {preparationNeed,preparationWindow,previewWindowOf} from './packages/services/src/clip-preparation-window.ts';import {clipPreparationInputSchema} from './packages/validators/src/clip-preparation.ts';import {editorDocumentSchema} from './packages/validators/src/editor-document.ts';const {sourcePath,fixtureDocument,edit,...raw}=JSON.parse(readFileSync(0,'utf8'));raw.sourceProbe=(await worker.inspectMedia({sourcePath,signal:new AbortController().signal,deadlineMs:10000})).sourceProbe;raw.engineHash=await clipPreparationEngineHash(raw.toolchainFingerprint);const document=fixtureDocument??JSON.parse(readFileSync('./apps/media/src/__fixtures__/render-golden/documents.json','utf8')).cases['solo-auto-vertical'].document;/*edits*/edit.document=editorDocumentSchema.parse(document);raw.window=preparationWindow(preparationNeed(edit.document,edit.llmModel),raw.sourceProbe.durationSec);const previewWindow=previewWindowOf(raw.window);raw.speech=clipPreparationSpeech(edit.document.transcriptSlice,previewWindow);const preparation=clipPreparationInputSchema.parse({...raw,bindingHash:await clipPreparationBinding(raw)});console.log(JSON.stringify({preparation,previewWindow,edit}));"""
                 if source_mismatch:
-                    script=script.replace('delete raw.sourcePath;', 'delete raw.sourcePath;raw.sourceProbe.video.width++;raw.sourceProbe.facts.videos[0].width++;')
+                    script=script.replace('/*edits*/', 'raw.sourceProbe.video.width++;raw.sourceProbe.facts.videos[0].width++;/*edits*/')
                 if many_assets:
-                    script=script.replace('const value=clipPreparationInputSchema',f"""raw.document.studioEdits.music={{blocks:[{{id:'bed',assetId:{json.dumps(audio[-1]["id"])},url:null,title:null,startSec:0,endSec:null,sourceStartSec:0,volume:35,fadeInSec:0,fadeOutSec:0}}],ducking:false}};const value=clipPreparationInputSchema""")
+                    script=script.replace('/*edits*/',f"""document.studioEdits.music={{blocks:[{{id:'bed',assetId:{json.dumps(audio[-1]["id"])},url:null,title:null,startSec:0,endSec:null,sourceStartSec:0,volume:35,fadeInSec:0,fadeOutSec:0}}],ducking:false}};/*edits*/""")
                 if long_source:
-                    script=script.replace('const value=clipPreparationInputSchema',"raw.document.clipStartSec+=5400;raw.document.clipEndSec+=5406;for(const utterance of raw.document.transcriptSlice){utterance.startSec+=5400;utterance.endSec+=5400;for(const word of utterance.words??[]){word.startSec+=5400;word.endSec+=5400;}}const value=clipPreparationInputSchema")
-                if fixture_document is not None:
-                    script=script.replace('const value=clipPreparationInputSchema', 'raw.document=raw.fixtureDocument;delete raw.fixtureDocument;const value=clipPreparationInputSchema')
-                raw={'version':1,'kind':'prepare_clip','preparationId':str(uuid4()),'projectId':str(uuid4()),'clipId':str(uuid4()),'sourceRevision':1,'editorRevision':0,
-                    'toolchainFingerprint':fingerprint,'engineHash':'b'*64,'wholeSource':not long_source,'llmModel':'caption-only' if long_source or fixture_document is not None else 'fixture','sourcePath':str(source),
+                    script=script.replace('/*edits*/',"document.clipStartSec+=5400;document.clipEndSec+=5406;for(const utterance of document.transcriptSlice){utterance.startSec+=5400;utterance.endSec+=5400;for(const word of utterance.words??[]){word.startSec+=5400;word.endSec+=5400;}}/*edits*/")
+                raw={'version':2,'kind':'prepare_clip','preparationId':str(uuid4()),'projectId':str(uuid4()),'clipId':str(uuid4()),'sourceRevision':1,
+                    'toolchainFingerprint':fingerprint,'audiogramColor':None,'sourcePath':str(source),
+                    'edit':{'editorRevision':0,'wholeSource':not long_source,'llmModel':'caption-only' if long_source or fixture_document is not None else 'fixture'},
                     'source':{'storageKey':'execution/frozen/original','etag':'"source"','byteLength':source_size,'sha256':source_sha}}
                 if fixture_document is not None:raw['fixtureDocument']=fixture_document
                 prepared=subprocess.run(['bun','-e',script],input=json.dumps(raw).encode(),capture_output=True,cwd=root,timeout=20,check=True)
-                generated=json.loads(prepared.stdout);preparation=generated['preparation'];preview_window=generated['previewWindow']
+                generated=json.loads(prepared.stdout);preparation=generated['preparation'];preview_window=generated['previewWindow'];edit=generated['edit']
             else:
-                preparation=prepared_bundle['preparation'];preview_window=prepared_bundle['ready']['result']['preview']
+                preparation=prepared_bundle['preparation'];preview_window=prepared_bundle['ready']['result']['preview'];edit=prepared_bundle['edit']
                 self.assertEqual(preparation['source']['byteLength'],source_size);self.assertEqual(preparation['source']['sha256'],source_sha)
+            layout={'version':2,'engine':'scene-evidence-v2','sourceIdentity':source_sha,'analyzedAtISO':'2026-01-01T00:00:00.000Z','state':'failed','reason':'analysis_unavailable'}
             render_id=str(uuid4());group_id=str(uuid4());hash='d'*64
-            command={'version':1,'kind':'render_group','watermark':True,'dub':None,'groupId':group_id,'workflowRunId':str(uuid4()),'workSetGeneration':str(uuid4()),'preparation':preparation,
-                'prepared':{'preview':dict(preparation['source'],storageKey='execution/prepared/preview.mp4'),'result':{'version':1,'preparationId':preparation['preparationId'],'bindingHash':preparation['bindingHash'],
+            command={'version':1,'kind':'render_group','watermark':True,'dub':None,'groupId':group_id,'workflowRunId':str(uuid4()),'workSetGeneration':str(uuid4()),'preparation':preparation,'edit':edit,
+                'prepared':{'result':{'version':1,'preparationId':preparation['preparationId'],'bindingHash':preparation['bindingHash'],
                     'preview':{'artifactId':str(uuid4()),'startSec':preview_window['startSec'],'durationSec':preview_window['durationSec']},'peaks':{'state':'unavailable','reason':'peaks_unavailable'},
-                    'layout':{'automatic':{'state':'failed','reason':'analysis_unavailable'},'screen':None,'split':None}}},
+                    'layout':layout},'layout':layout},
                 'workspace':{'id':str(uuid4()),'ownerUserId':str(uuid4()),'pricingTier':'business' if long_source or prepared_bundle is not None else 'free'},'captionLanguage':None,'brandSnapshot':None,
-                'clip':{'index':0,'title':None,'hookText':'fixture','category':'hook','brollCues':None},
+                'clip':{'index':0},
                 'variants':[{'renderId':render_id,'aspectRatio':aspect_ratio,'resolution':resolution,'exportVariantId':None,'export':None}],
-                'assets':{'visuals':[],'fonts':[],'audio':audio,'logo':None},'autoBroll':{'configured':False,'request':None,'resolved':[]}}
+                'assets':{'visuals':[],'fonts':[],'audio':audio,'logo':None}}
             if prepared_bundle is not None:command['prepared']=prepared_bundle['ready']
             capsule=json.dumps(command,separators=(',',':'),ensure_ascii=False,allow_nan=False).encode()
             outputs=[{'artifactId':str(uuid4()),'role':role,'bindingHash':artifact_binding(hash,render_id,role),'contentType':mime,'contentTypes':[mime],'maxBytes':maximum}
@@ -240,12 +240,11 @@ class RenderRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 return measured
             self.assertEqual([item['role'] for item in commits],['render_variant'],uploads.get(outputs[1]['artifactId']))
             self.assertEqual(hashlib.sha256(uploads[outputs[0]['artifactId']]).hexdigest(),commits[0]['sha256'])
-            self.assertEqual(commits[0]['renderVariant']['usedStockIds'],[])
             self.assertEqual(measured['outcome'],{'status':'completed','requested':1,'succeeded':1,'failed':0,'superseded':0})
             if long_source:
                 self.assertGreaterEqual(preparation['sourceProbe']['durationSec'],10800)
-                self.assertEqual(preparation['document']['clipStartSec'],5400)
-                self.assertEqual(preparation['document']['clipEndSec'],5410)
+                self.assertEqual(edit['document']['clipStartSec'],5400)
+                self.assertEqual(edit['document']['clipEndSec'],5410)
                 self.assertLess(measured['bytesTransferred'],source_size)
                 measured.update(sourceByteLength=source_size,sourceDurationSec=preparation['sourceProbe']['durationSec'],
                     requestedWindow={'startSec':5400,'endSec':5410},previewWindow=preview_window)

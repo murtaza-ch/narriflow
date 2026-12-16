@@ -14,7 +14,7 @@ type Extra = {
 };
 
 const EXTRAS: Extra[] = [
-  { key: "broll", title: "AI B-roll", line: "Cutaways that match what is said.", tone: "amber", scene: <BrollScene /> },
+  { key: "broll", title: "AI B-roll", line: "Shot ideas from what is said.", tone: "amber", scene: <BrollScene /> },
   { key: "emojis", title: "Emojis", line: "Placed on the words they match.", tone: "plum", scene: <EmojisScene /> },
   { key: "censor", title: "Auto-censor", line: "Bleeps the words you choose.", tone: "teal", scene: <CensorScene /> },
   { key: "music", title: "Music and sound effects", line: "Drop tracks onto the timeline.", tone: "indigo", scene: <MusicScene /> },

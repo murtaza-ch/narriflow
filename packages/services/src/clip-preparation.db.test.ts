@@ -701,7 +701,7 @@ suite("Clip Preparation authority and publication", () => {
       f.objects.set(key, bytes.slice()); return { etag: '"render-input"', byteLength: bytes.byteLength, sha256: createHash("sha256").update(bytes).digest("hex") };
     } };
     return new RenderGroupExecutionService(database, { toolchainFingerprint: "e".repeat(64), preparation: f.service, inputStorage: storage,
-      snapshot: createRenderInputSnapshot(database, { object: async () => { throw new Error("No media assets requested"); }, pexelsConfigured: false, searchStock: async () => { throw new Error("Stock search disabled"); } }),
+      snapshot: createRenderInputSnapshot(database, { object: async () => { throw new Error("No media assets requested"); } }),
       register: async ids => { expect(await db.executionDispatch.count({ where: { id: { in: [...ids] } } })).toBe(ids.length); } });
   }
 
@@ -804,7 +804,7 @@ suite("Clip Preparation authority and publication", () => {
     await execution.send(execution.commit(execution.preview)); await execution.send(execution.commit(execution.peaks)); await execution.send(execution.commit(execution.manifest));
     const ready = (await f.service.readReadyForGroup(f.references[0]!))!;
     const keys: string[] = [];
-    const snapshot = await createRenderInputSnapshot(db, { pexelsConfigured: false, searchStock: async () => { throw new Error("No stock media"); },
+    const snapshot = await createRenderInputSnapshot(db, {
       object: async key => { keys.push(key); return { storageKey: key, etag: '"audio"', byteLength: 1000 }; } })(f.references[0]!, ready);
     expect(snapshot.assets.audio.map(asset => asset.id).sort()).toEqual([own.id,curated.id].sort());
     expect(keys.sort()).toEqual([own.storageKey,curated.storageKey].sort());
@@ -855,7 +855,7 @@ console.log(JSON.stringify(result));if(!input.exitAfterCommit)setInterval(()=>{}
       const outputs = firstPackage.outputs.filter(output => output.role === "render_variant");expect(outputs).toHaveLength(2);
       const commit = (fence: typeof firstFence, output: typeof outputs[number]) => {
         return { action: "commit-artifact", fence, artifact: { artifactId: output.artifactId, role: "render_variant", bindingHash: output.bindingHash,
-          contentType: "video/mp4", byteLength: 1024, etag: '"render"', sha256: "b".repeat(64), renderVariant: { renderId: "", durationSec: 10, usedStockIds: [] } } };
+          contentType: "video/mp4", byteLength: 1024, etag: '"render"', sha256: "b".repeat(64), renderVariant: { renderId: "", durationSec: 10 } } };
       };
       const bindingOf = (renderId: string) => renderArtifactBindingHash({ inputHash: firstFence.reference.inputHash, renderId, role: "render_variant" });
       const ids = await Promise.all(frozen.variants.map(async variant => ({ id: variant.renderId, binding: await bindingOf(variant.renderId) })));
@@ -1156,7 +1156,7 @@ console.log(JSON.stringify(result));if(!input.exitAfterCommit)setInterval(()=>{}
       let renderId = "";
       for (const variant of input.variants) if (await renderArtifactBindingHash({ inputHash: r.fence.reference.inputHash, renderId: variant.renderId, role: "render_variant" }) === output.bindingHash) renderId = variant.renderId;
       await r.send({ action: "process-start", fence: r.fence });
-      r.duringRead(async () => { await r.send({ action: "commit-artifact", fence: r.fence, artifact: { artifactId: output.artifactId, role: output.role, bindingHash: output.bindingHash, contentType: "video/mp4", byteLength: 1024, etag: '"render"', sha256: "b".repeat(64), renderVariant: { renderId, durationSec: 10, usedStockIds: [] } } }); });
+      r.duringRead(async () => { await r.send({ action: "commit-artifact", fence: r.fence, artifact: { artifactId: output.artifactId, role: output.role, bindingHash: output.bindingHash, contentType: "video/mp4", byteLength: 1024, etag: '"render"', sha256: "b".repeat(64), renderVariant: { renderId, durationSec: 10 } } }); });
       const remaining = await r.package(); if (remaining.disposition !== "work_package") throw Error("Missing remaining package");
       expect(remaining.outputs.filter(value => value.role === "render_variant")).toHaveLength(1);
       expect(remaining.outputs.some(value => value.artifactId === output.artifactId)).toBe(false);
@@ -1287,7 +1287,7 @@ console.log(JSON.stringify(result));if(!input.exitAfterCommit)setInterval(()=>{}
     const output = packageResult.outputs.find(output => output.role === "render_variant")!;
     const frozen = await service.loadInput(await db.executionAttempt.findUniqueOrThrow({ where: { attemptToken: fence.attemptToken } }));
     const committed = await execution.control.execute({ command: { action: "commit-artifact", fence, artifact: { artifactId: output.artifactId, role: output.role, contentType: "video/mp4", byteLength: 1024,
-      bindingHash: output.bindingHash, etag: '"render"', sha256: "b".repeat(64), renderVariant: { renderId: frozen.variants[0]!.renderId, durationSec: 10, usedStockIds: [] } } }, verifiedRequest: preparation.verified() });
+      bindingHash: output.bindingHash, etag: '"render"', sha256: "b".repeat(64), renderVariant: { renderId: frozen.variants[0]!.renderId, durationSec: 10 } } }, verifiedRequest: preparation.verified() });
     expect(committed).toEqual({ disposition: "committed", artifactId: output.artifactId, renderGroup: { status: "completed", requested: 1, succeeded: 1, failed: 0, superseded: 0 } });
     expect(await db.renderGroup.findUniqueOrThrow({ where: { id: frozen.groupId } })).toMatchObject({ status: "completed", chargedAttemptCount: 1, attemptToken: null });
     expect(await db.workflowRun.findUniqueOrThrow({ where: { id: f.run.id } })).toMatchObject({ status: "waiting", attemptId: null, leaseOwner: null, attemptCount: 0 });

@@ -53,7 +53,7 @@ async function harness(options: { dub: boolean; dubOverrides?: Record<string, un
   const group = { id: ids.group, generation: 1, deploymentEpoch: 1, preparationId: raw.preparationId, clipId: ids.clip, workflowRunId: ids.run, workSetGeneration: id(),
     exportIdentity: JSON.stringify(["automatic", ids.exported, 4, 1, true]), members: [{ clipRenderId: ids.render, invalidatedAt: null }], workflowRun: { project } };
   const render = { id: ids.render, aspectRatio: "ratio_9_16", resolution: "720p", exportVariantId: ids.variant, exportVariant: { exportId: ids.exported, watermark: true },
-    clipSnapshot: { index: 0, title: null, hookText: "frozen", category: "hook", brollCues: null, ...(options.layout ? { layoutEvidence: options.layout.frozen } : {}) } };
+    clipSnapshot: { index: 0, title: null, hookText: "frozen", category: "hook", ...(options.layout ? { layoutEvidence: options.layout.frozen } : {}) } };
   const dubRow = { id: ids.dub, projectId: ids.project, clipId: ids.clip, status: "completed", targetLanguageCode: "ur", requestHash, editorRevision: 4,
     audioStorageKey: "execution/1/attempt/owner/audio", audioArtifactId: ids.audio, timingArtifactId: ids.timing, ...options.dubOverrides };
   const artifacts = [
@@ -69,7 +69,7 @@ async function harness(options: { dub: boolean; dubOverrides?: Record<string, un
     clipExport: { findMany: async () => [{ dubId: options.dub ? ids.dub : null }] },
     clipDub: { findUnique: async () => { reads.push("dub"); return dubRow; } },
     executionArtifact: { findMany: async () => { reads.push("artifacts"); return artifacts; } },
-    clip: { findFirst: async () => ({ index: 0, title: null, hookText: "live", category: "hook", brollCues: null, layoutEvidence: options.layout?.live ?? null }) },
+    clip: { findFirst: async () => ({ index: 0, title: null, hookText: "live", category: "hook", layoutEvidence: options.layout?.live ?? null }) },
     // Behaves like the query: a `deletedAt: null` filter hides a soft-deleted row.
     visualAsset: { findMany: async ({ where }: { where: { id: { in: string[] }; deletedAt?: null } }) =>
       [image, overlayImage].filter(row => where.id.in.includes(row.id) && (where.deletedAt !== null || row.deletedAt === null)) },
@@ -85,7 +85,6 @@ async function harness(options: { dub: boolean; dubOverrides?: Record<string, un
   const snapshot = createRenderInputSnapshot(database, {
     object: async key => { headed.push(key); if (options.purged?.includes(key)) return null; return { storageKey: key, etag: '"audio"', byteLength: key === overlayImage.storageKey ? 120_000 : 90_000, sha256: "b".repeat(64) }; },
     readArtifactJson: async artifact => { jsonRead.push({ artifactId: artifact.artifactId, role: artifact.role, byteLength: artifact.byteLength }); return timing; },
-    pexelsConfigured: false, searchStock: async () => { throw Error("no stock"); },
   });
   return { ids, reads, headed, jsonRead, preparation, document, run: () => snapshot(reference, ready) };
 }

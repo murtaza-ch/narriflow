@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { clipPreparationInputSchema, clipPreparationObjectSchema, clipPreparationResultSchema } from "./clip-preparation";
-import { clipAspectRatioDbSchema, clipCategorySchema, clipRenderResolutionSchema } from "./clip";
-import { brollCuesArraySchema, pexelsOrientationSchema } from "./broll";
+import { clipAspectRatioDbSchema, clipRenderResolutionSchema } from "./clip";
 import { pricingTierSchema } from "./pricing";
 import { clipLayoutEvidenceFailureSchema, clipLayoutEvidenceSchema } from "./layout-evidence";
 import { editorDocumentSchema } from "./editor-document";
@@ -36,11 +35,6 @@ export type RenderGroupOutcome = z.infer<typeof renderGroupOutcomeSchema>;
 export const renderAssetObjectSchema = clipPreparationObjectSchema.extend({ sha256: z.string().regex(/^[a-f0-9]{64}$/).optional() });
 const source = { name: z.string().regex(/^[a-z][a-z0-9_]{0,159}$/), object: renderAssetObjectSchema };
 const id = z.string().uuid(), fingerprint = z.string().regex(/^[a-f0-9]{64}$/);
-export const renderBrollRequestSchema = z.strictObject({
-  clipDurationSec: z.number().finite().positive(), cues: brollCuesArraySchema.nullable(),
-  fallbackQuery: z.string().max(1000).nullable(), broaderFallbackQuery: z.string().max(1000).nullable(),
-  orientation: pexelsOrientationSchema, targetWidth: z.number().int().positive().max(4096), targetHeight: z.number().int().positive().max(4096),
-});
 const dubCaptionWordSchema = z.strictObject({
   text: z.string().min(1).max(200), spaceBefore: z.boolean().optional(),
   startSec: z.number().finite().nonnegative().max(3600), endSec: z.number().finite().nonnegative().max(3600),
@@ -67,7 +61,7 @@ export const renderExecutionInputSchema = z.strictObject({
   captionLanguage: z.string().max(80).nullable(), brandSnapshot: z.json().nullable(),
   /** Set for a dub's video export: the narration replaces the source's dialogue. */
   dub: renderDubSchema.nullable(),
-  clip: z.strictObject({ index: z.number().int().nonnegative(), title: z.string().max(10000).nullable(), hookText: z.string().max(10000), category: clipCategorySchema, brollCues: brollCuesArraySchema.nullable() }),
+  clip: z.strictObject({ index: z.number().int().nonnegative() }),
   variants: z.array(z.strictObject({ renderId: id, aspectRatio: clipAspectRatioDbSchema, resolution: clipRenderResolutionSchema,
     exportVariantId: id.nullable(), export: z.strictObject({ id, watermark: z.boolean() }).nullable() })).min(1).max(4),
   assets: z.strictObject({
@@ -79,12 +73,6 @@ export const renderExecutionInputSchema = z.strictObject({
     audio: z.array(z.strictObject({ ...source, id, title: z.string().max(1000), durationSec: z.number().finite().nonnegative() })).max(1024),
     logo: z.strictObject(source).nullable(),
   }),
-  autoBroll: z.strictObject({ configured: z.boolean(), request: renderBrollRequestSchema.nullable(), resolved: z.array(z.strictObject({
-    startSec: z.number().finite().nonnegative(), endSec: z.number().finite().positive(), query: z.string().max(1000),
-    downloadUrl: z.url().max(8192), assetDurationSec: z.number().finite().positive(), attribution: z.strictObject({
-      authorName: z.string().max(1000).nullable(), authorUrl: z.url().max(8192).nullable(), pageUrl: z.url().max(8192).nullable(), pexelsId: z.number().int().positive(),
-    }),
-  })).max(6) }),
 }).superRefine((value, context) => {
   if (value.preparation.preparationId !== value.prepared.result.preparationId || value.preparation.bindingHash !== value.prepared.result.bindingHash)
     context.addIssue({ code: "custom", path: ["prepared"], message: "Preparation result must match its sealed input" });
@@ -94,6 +82,5 @@ export const renderExecutionInputSchema = z.strictObject({
   if (value.variants.some(item => (item.exportVariantId === null) !== (item.export === null))) context.addIssue({ code: "custom", path: ["variants"], message: "Export membership must be complete" });
   if (value.dub && (value.captionLanguage !== value.dub.language || value.variants.some(item => item.export === null)))
     context.addIssue({ code: "custom", path: ["dub"], message: "A dub renders as an export in its own caption language" });
-  if (!value.autoBroll.configured && (value.autoBroll.request || value.autoBroll.resolved.length)) context.addIssue({ code: "custom", path: ["autoBroll"], message: "Unconfigured stock media cannot carry resolved assets" });
 });
 export type RenderExecutionInput = z.infer<typeof renderExecutionInputSchema>;

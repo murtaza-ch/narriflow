@@ -33,8 +33,6 @@ import {
   editedToSource,
   sourceToEdited,
   sourceRangeToEdited,
-  brollQueryForClip,
-  planBrollCutaways,
   silenceLeadInSec,
 } from "@narriflow/validators";
 import type { EditedTimeMap, SceneBlock, SourceRange, TranscriptUtterance } from "@narriflow/validators";
@@ -2230,7 +2228,6 @@ export function Timeline() {
     waveformPeaksUrl,
     studioEdits,
     selectedTextLayerId,
-    clipInfo,
     brollUrl,
     brollPreviewAsset,
     sceneBlocks,
@@ -2243,7 +2240,7 @@ export function Timeline() {
     moveSceneBlock,
     trimSceneBlock,
     sceneWriteCapabilities,
-  } = useStudio("isPlaying", "playbackRate", "setPlaybackRate", "togglePlay", "duration", "seekTo", "showTimeline", "setShowTimeline", "timelineSnapping", "setTimelineSnapping", "timelineZoom", "setTimelineZoom", "segments", "selectedSegmentId", "setSelectedSegmentId", "splitAtPlayhead", "deleteSelectedSegment", "activeVideoUrl", "activeOffsetSec", "activeVideoKind", "sourcePreviewId", "clipStartSec", "editedTimeMap", "deletedRanges", "revertDeletedRange", "utterances", "transcriptSelectionRange", "exportState", "waveformPeaksUrl", "studioEdits", "selectedTextLayerId", "clipInfo", "brollUrl", "brollPreviewAsset", "sceneBlocks", "baseEditedToComposite", "baseEditedRangeToComposite", "compositeToBaseEdited", "isInsertedSceneTime", "layoutTrack", "activeTool", "moveSceneBlock", "trimSceneBlock", "sceneWriteCapabilities");
+  } = useStudio("isPlaying", "playbackRate", "setPlaybackRate", "togglePlay", "duration", "seekTo", "showTimeline", "setShowTimeline", "timelineSnapping", "setTimelineSnapping", "timelineZoom", "setTimelineZoom", "segments", "selectedSegmentId", "setSelectedSegmentId", "splitAtPlayhead", "deleteSelectedSegment", "activeVideoUrl", "activeOffsetSec", "activeVideoKind", "sourcePreviewId", "clipStartSec", "editedTimeMap", "deletedRanges", "revertDeletedRange", "utterances", "transcriptSelectionRange", "exportState", "waveformPeaksUrl", "studioEdits", "selectedTextLayerId", "brollUrl", "brollPreviewAsset", "sceneBlocks", "baseEditedToComposite", "baseEditedRangeToComposite", "compositeToBaseEdited", "isInsertedSceneTime", "layoutTrack", "activeTool", "moveSceneBlock", "trimSceneBlock", "sceneWriteCapabilities");
 
   const stripRef = useRef<HTMLDivElement>(null);
   // The scrolled content: its left edge is time 0 minus LEFT_GUTTER, wherever the strip is scrolled.
@@ -2270,29 +2267,14 @@ export function Timeline() {
         : null,
     [activeBrollAsset?.durationSec, baseDuration, brollUrl],
   );
-  const automaticBrollCutaways = useMemo(() => {
-    if (brollUrl) return [];
-    const fallbackQuery =
-      clipInfo.brollCues[0]?.query.trim() ||
-      brollQueryForClip(clipInfo.title, null);
-    return planBrollCutaways(
-      baseDuration,
-      clipInfo.brollCues,
-      fallbackQuery,
-    );
-  }, [baseDuration, brollUrl, clipInfo.brollCues, clipInfo.title]);
-	const brollTimelineCutaways = manualBrollWindow
-    ? [{ ...manualBrollWindow, query: "Selected stock clip", manual: true }]
-    : automaticBrollCutaways.map((cutaway) => ({ ...cutaway, manual: false }));
-	const brollTimelineFragments = brollTimelineCutaways.flatMap((cutaway, cutawayIndex) =>
-		baseEditedRangeToComposite(cutaway.startSec, cutaway.endSec).map((range, rangeIndex) => ({
-			...cutaway,
+	const brollTimelineFragments = manualBrollWindow
+		? baseEditedRangeToComposite(manualBrollWindow.startSec, manualBrollWindow.endSec).map((range) => ({
 			baseStartSec: range.baseStartSec,
 			baseEndSec: range.baseEndSec,
 			compositeStartSec: range.startSec,
 			compositeEndSec: range.endSec,
-			renderId: `${cutawayIndex}:${rangeIndex}`,
-		})));
+		}))
+		: [];
 	const hasBrollLane = brollTimelineFragments.length > 0;
 
   useEffect(() => {
@@ -3213,7 +3195,7 @@ export function Timeline() {
                 onClick={handleStripClick}
                 cursor="pointer"
               >
-				{brollTimelineFragments.map((cutaway, index) => {
+				{brollTimelineFragments.map((cutaway) => {
 					const left = cutaway.compositeStartSec * TIMELINE_PX_PER_SEC;
                   const width = Math.max(
                     2,
@@ -3222,10 +3204,10 @@ export function Timeline() {
 						const durationLabel = `${(cutaway.baseEndSec - cutaway.baseStartSec).toFixed(1)}s`;
                   return (
                     <Flex
-							key={cutaway.renderId}
+							key={cutaway.compositeStartSec}
                       as="button"
-							aria-label={`${cutaway.manual ? "B-roll" : `Automatic B-roll ${index + 1}`}, ${formatTimecode(cutaway.compositeStartSec)} to ${formatTimecode(cutaway.compositeEndSec)}`}
-                      title={cutaway.query}
+							aria-label={`B-roll, ${formatTimecode(cutaway.compositeStartSec)} to ${formatTimecode(cutaway.compositeEndSec)}`}
+                      title="Selected stock clip"
                       position="absolute"
                       top="2px"
                       bottom="2px"
@@ -3251,7 +3233,7 @@ export function Timeline() {
                         <ImageIcon size={12} />
                       </Flex>
                       <Text fontSize="11px" fontWeight="500" truncate minW="0" flex="1">
-                        {cutaway.manual ? cutaway.query : `${index + 1} · ${cutaway.query}`}
+                        Selected stock clip
                       </Text>
                       <Text textStyle="data" fontSize="10px" opacity={0.75} flexShrink={0}>
                         {durationLabel}

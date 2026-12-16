@@ -1,7 +1,6 @@
 import { getPrismaClient } from "@narriflow/db/client";
 import { getClipPreparationService, getPrivateJsonStorage } from "./clip-preparation-runtime";
 import { deliverExecutionDispatches } from "./execution-dispatch-runtime";
-import { isPexelsConfigured, searchPexelsVideos } from "./pexels.service";
 import { RenderGroupExecutionService } from "./render-group-execution";
 import { createRenderInputSnapshot, type RenderInputSnapshotDependencies } from "./render-input-snapshot";
 import { readServiceEnvironment } from "./runtime-environment";
@@ -17,6 +16,6 @@ export async function getRenderGroupExecutionService(object: RenderInputSnapshot
   if (!Number.isSafeInteger(maxAdmittedGroups) || maxAdmittedGroups <= 0) throw new Error("render_configuration_invalid");
   return new RenderGroupExecutionService(database, { toolchainFingerprint, maxAdmittedGroups,
     preparation: await getClipPreparationService(), inputStorage: getPrivateJsonStorage(), register: deliverExecutionDispatches,
-    snapshot: createRenderInputSnapshot(database, { object, readArtifactJson, pexelsConfigured: isPexelsConfigured(), searchStock: searchPexelsVideos }),
+    snapshot: createRenderInputSnapshot(database, { object, readArtifactJson }),
   });
 }

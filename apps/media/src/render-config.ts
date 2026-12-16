@@ -21,8 +21,6 @@ export interface RenderConfig {
   readonly autoLayoutLeaseMs: number;
   readonly autoLayoutFailureBackoffMs: number;
   readonly pipMotionThreshold: number;
-  readonly brollAssetCacheTtlMs: number;
-  readonly pexelsConfigured: boolean;
   /** Encode deadline = clamp(realtime factor x edited duration x resolution x
    *  HDR weight, floor, renderCommandTimeoutMs). */
   readonly renderDeadlineFloorMs: number;
@@ -40,7 +38,6 @@ export interface RenderConfig {
   readonly scratchMaxVolumeFraction: number;
   /** How long admission waits (with backoff) for space before deferring the attempt. */
   readonly diskAdmissionWaitMs: number;
-  readonly brollCacheMaxBytes: number;
   /** An unowned scratch folder is swept after max lease + this grace. */
   readonly scratchSweepGraceMs: number;
   readonly scratchSweepIntervalMs: number;
@@ -157,11 +154,6 @@ export function parseRenderConfig(
     throw new Error("WORKER_PIP_MOTION_THRESHOLD must be at most 1");
   }
 
-  const brollAssetCacheTtlMs =
-    positiveNumber(environment, "BROLL_ASSET_CACHE_TTL_HOURS", 24) *
-    60 *
-    60 *
-    1000;
   const compositionCommandMaxBytes = positiveNumber(
     environment,
     "WORKER_COMPOSITION_MAX_COMMAND_BYTES",
@@ -195,7 +187,6 @@ export function parseRenderConfig(
     scratchMaxBytes: boundedInteger(environment, "WORKER_SCRATCH_MAX_BYTES", 8 * 1024 ** 3, 1_048_576),
     scratchMaxVolumeFraction: boundedFraction(environment, "WORKER_SCRATCH_MAX_VOLUME_FRACTION", 0.5, 0.05, 1),
     diskAdmissionWaitMs: boundedInteger(environment, "WORKER_DISK_ADMISSION_WAIT_MS", 5 * 60 * 1000, 0, 60 * 60 * 1000),
-    brollCacheMaxBytes: boundedInteger(environment, "BROLL_ASSET_CACHE_MAX_BYTES", 1024 ** 3, 1_048_576),
     scratchSweepGraceMs: boundedInteger(environment, "WORKER_SCRATCH_SWEEP_GRACE_MS", 10 * 60 * 1000, 0),
     scratchSweepIntervalMs: boundedInteger(environment, "WORKER_SCRATCH_SWEEP_INTERVAL_MS", 10 * 60 * 1000, 10_000),
     probeCommandTimeoutMs: positiveNumber(
@@ -228,8 +219,6 @@ export function parseRenderConfig(
     autoLayoutLeaseMs: boundedInteger(environment, "WORKER_AUTO_LAYOUT_LEASE_MS", 180_000, 30_000, 900_000),
     autoLayoutFailureBackoffMs: boundedInteger(environment, "WORKER_AUTO_LAYOUT_FAILURE_BACKOFF_MS", 300_000, 0),
     pipMotionThreshold,
-    brollAssetCacheTtlMs,
-    pexelsConfigured: Boolean(environment.PEXELS_API_KEY?.trim()),
   });
 }
 

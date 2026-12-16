@@ -347,7 +347,7 @@ function panelBody(props: ToolPanelProps): ReactNode {
       return (
         <PanelList
           rows={[
-            { icon: "broll", name: "Planned cutaways", note: "Placed from what is said" },
+            { icon: "broll", name: "Suggested searches", note: "From what is said" },
             { icon: "search", name: "Stock library", note: "Search stock B-roll" },
           ]}
         />

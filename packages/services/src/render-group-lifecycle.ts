@@ -65,7 +65,6 @@ export type RenderGroupArtifactCommit = ExecutorArtifactCommit & ({
   renderId: string;
   durationSec: number;
   captionDiagnostics?: ClipRenderCaptionDiagnostics | null;
-  brollCredits?: Prisma.InputJsonValue | null;
 } | {
   role: "render_outcome";
   renderId: string;
@@ -745,7 +744,7 @@ export class RenderGroupLifecycle {
       accepted = await this.failClipRenderVariantWithinTransaction(tx, attempt, artifact.renderId, parsed.data.errorCode, parsed.data.disposition);
     } else {
       if (artifact.contentType !== "video/mp4" || !Number.isFinite(artifact.durationSec) || artifact.durationSec <= 0) throw new Error("Invalid prepared render artifact");
-      accepted = await this.completeClipRenderVariantWithinTransaction(tx, attempt, artifact.renderId, { storageKey: artifact.storageKey, sizeBytes: Number(artifact.byteLength), durationSec: artifact.durationSec, captionDiagnostics: artifact.captionDiagnostics, brollCredits: artifact.brollCredits });
+      accepted = await this.completeClipRenderVariantWithinTransaction(tx, attempt, artifact.renderId, { storageKey: artifact.storageKey, sizeBytes: Number(artifact.byteLength), durationSec: artifact.durationSec, captionDiagnostics: artifact.captionDiagnostics });
     }
     if (!accepted) {
       throw new RenderGroupAttemptLost(attempt);
@@ -936,7 +935,6 @@ export class RenderGroupLifecycle {
       durationSec: number;
       /** Caption characters the render left out; absent or empty clears it. */
       captionDiagnostics?: ClipRenderCaptionDiagnostics | null;
-      brollCredits?: Prisma.InputJsonValue | null;
     },
   ): Promise<boolean> {
 
@@ -983,7 +981,7 @@ export class RenderGroupLifecycle {
     };
     await tx.clipRender.update({
       where: { id },
-      data: { ...data, failureDisposition: null, captionDiagnostics: captionDiagnosticsColumn(input.captionDiagnostics), brollCredits: input.brollCredits ?? Prisma.DbNull,
+      data: { ...data, failureDisposition: null, captionDiagnostics: captionDiagnosticsColumn(input.captionDiagnostics),
         // The file carries the mark exactly when its sealed group configuration did.
         watermark: renderGroupConfigurationFromIdentity(group.clipId, group.exportIdentity).watermark },
     });

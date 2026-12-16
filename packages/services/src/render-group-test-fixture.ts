@@ -1,5 +1,5 @@
 
-import type { Prisma, PrismaClient } from "@prisma/client";
+import type { PrismaClient } from "@prisma/client";
 import { WorkflowRunLifecycle, type WorkflowAttemptRef, WorkflowAttemptLost } from "./workflow-run-lifecycle";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { readExecutionDispatch } from "./execution-dispatch";
@@ -76,7 +76,7 @@ export class RenderFixtureLifecycle extends WorkflowRunLifecycle {
     await this.groupFor(attempt, id);
     return true;
   }
-  async completeClipRenderVariant(attempt: WorkflowAttemptRef, id: string, input: { storageKey: string; sizeBytes: number; durationSec: number; captionDiagnostics?: { omittedCodePoints: string[] } | null; brollCredits?: Prisma.InputJsonValue | null }) {
+  async completeClipRenderVariant(attempt: WorkflowAttemptRef, id: string, input: { storageKey: string; sizeBytes: number; durationSec: number; captionDiagnostics?: { omittedCodePoints: string[] } | null }) {
     return (await this.groupFor(attempt, id)).complete(id, input);
   }
   async failClipRenderVariant(attempt: WorkflowAttemptRef, id: string, code: string, disposition: "retryable" | "permanent") {

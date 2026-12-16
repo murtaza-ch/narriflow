@@ -1,6 +1,6 @@
 import { readServiceEnvironment } from "./runtime-environment";
 import { pickPexelsFile, type PexelsVideo, type BrollSearchResult } from "./pexels-contract";
-export { pickPexelsFile, selectBestPexelsVideo, type PexelsUser, type PexelsVideoFile, type PexelsVideo, type BrollAttribution, type BrollClip, type BrollSearchResult } from "./pexels-contract";
+export { pickPexelsFile, type PexelsUser, type PexelsVideoFile, type PexelsVideo, type BrollSearchResult } from "./pexels-contract";
 /** Pexels metadata search. Cache and provider failures preserve the optional
  * no-B-roll result. Native byte transfer belongs to the media executor. */
 import { AsyncLocalStorage } from "node:async_hooks";

@@ -101,7 +101,7 @@ class RenderControlServer:
         if not self._started.is_set():raise ExecutionControlError('execution_start_unconfirmed')
         if not isinstance(command,dict):raise NativeOperationFailure('render_command_invalid')
         operation=command.get('operation')
-        fields={'authority':set(),'finish':set(),'upload':{'renderId','path','usedStockIds'},'complete':{'renderId','byteLength','durationSec','captionDiagnostics'},
+        fields={'authority':set(),'finish':set(),'upload':{'renderId','path'},'complete':{'renderId','byteLength','durationSec','captionDiagnostics'},
             'fail':{'renderId','errorCode','disposition'},'download':{'sourceName','path','maxBytes'}}
         if operation not in fields or set(command)!={'operation'}|fields[operation]:raise NativeOperationFailure('render_command_invalid')
         with self._lock:self.operations[operation]=self.operations.get(operation,0)+1
@@ -126,21 +126,18 @@ class RenderControlServer:
         if render_id not in self.render_ids or render_id in self.settled:raise ExecutionControlError('execution_artifact_already_claimed')
         if operation=='upload':
             assigned=self.outputs[render_id,'render_variant'];path=self.path(command['path'],exists=True)
-            ids=command['usedStockIds']
-            allowed={item['attribution']['pexelsId'] for item in self._command['autoBroll']['resolved']}
-            if not isinstance(ids,list) or len(ids)>6 or any(type(value) is not int or value not in allowed for value in ids) or len(set(ids))!=len(ids):raise NativeOperationFailure('render_command_invalid')
             size,sha=_file_facts(path,self.session,assigned['maxBytes']);path.chmod(0o400)
             try:completed=asyncio.run(self.artifacts.upload_only(assigned['artifactId'],path,content_type='video/mp4',byte_length=size,sha256=sha,transport=self.transport))
             except MultipartTransferError:
                 # A lost upload fails its variant. Only lost authority stops the siblings.
                 if self.session.cancel_event.is_set():raise
                 return {'uploadFailed':True}
-            with self._lock:self.uploaded[render_id]=(completed,ids)
+            with self._lock:self.uploaded[render_id]=completed
             return {}
         if operation=='complete':
             uploaded=self.uploaded.get(render_id)
-            if uploaded is None or command['byteLength']!=uploaded[0].byte_length:raise NativeOperationFailure('native_result_invalid')
-            facts={'renderId':render_id,'durationSec':command['durationSec'],'usedStockIds':uploaded[1]}
+            if uploaded is None or command['byteLength']!=uploaded.byte_length:raise NativeOperationFailure('native_result_invalid')
+            facts={'renderId':render_id,'durationSec':command['durationSec']}
             if command['captionDiagnostics'] is not None:facts['captionDiagnostics']=command['captionDiagnostics']
             published=asyncio.run(self.artifacts.commit_uploaded(self.outputs[render_id,'render_variant']['artifactId'],facts_builder=lambda _: {'renderVariant':facts}))
         else:

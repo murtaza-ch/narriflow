@@ -1,24 +1,15 @@
 import { z } from "zod";
 import type { ClipAspectRatio } from "./clip";
-import type { ClipCategory } from "./clip";
 
 /**
- * Shared, dependency-free B-roll logic used by BOTH the worker's render
- * pipeline (`packages/services/src/broll-plan.ts`) and the studio B-roll panel
- * (`apps/web/.../tool-panels/broll-panel.tsx`), so the "what will actually
- * happen at render time" preview shown to the user in the studio is computed
- * by the exact same code that runs at render time — never a re-implementation
- * that can drift.
- *
- * Nothing here does network/file IO — that stays in the worker task and the
- * services layer so this module is safe to import from a client component.
+ * Browser-safe B-roll logic. A render shows only the B-roll a person picked; the
+ * AI's cues are search and prompt suggestions in the Studio. The placement of a
+ * stock pick is shared by the Studio preview and the renderer.
  */
 
-// --- LLM-cued B-roll placement -------------------------------------------
-
 /**
- * One B-roll cutaway suggestion from clip detection. The B-roll task can derive
- * keyword queries when analysis does not provide these optional suggestions.
+ * One B-roll suggestion from clip detection, shown in the Studio's B-roll panel
+ * and never placed on its own.
  */
 export const brollCueSchema = z.object({
   atSec: z.number().min(0),
@@ -51,29 +42,6 @@ export function pexelsOrientationForAspectRatio(
   aspectRatio: ClipAspectRatio,
 ): PexelsOrientation {
   return ORIENTATION_BY_ASPECT_RATIO[aspectRatio] ?? "portrait";
-}
-
-/**
- * Picks the orientation to search for when a clip renders multiple aspect
- * ratios at once: majority vote across outputs, ties broken toward portrait.
- * Square output participates in the vote, including a 1:1-only render.
- */
-export function dominantPexelsOrientation(
-  aspectRatios: ClipAspectRatio[],
-): PexelsOrientation {
-  const counts: Record<PexelsOrientation, number> = {
-    portrait: 0,
-    landscape: 0,
-    square: 0,
-  };
-  for (const ratio of aspectRatios) {
-    counts[pexelsOrientationForAspectRatio(ratio)] += 1;
-  }
-  let best: PexelsOrientation = "portrait";
-  for (const candidate of ["portrait", "square", "landscape"] as const) {
-    if (counts[candidate] > counts[best]) best = candidate;
-  }
-  return best;
 }
 
 // --- Query derivation --------------------------------------------------------
@@ -119,39 +87,12 @@ const HOOK_FRAMING_WORDS = new Set([
 ]);
 
 /**
- * Generic, safe, visually concrete search fallback per clip category — used
- * only when a clip's title/hook reduces to nothing usable (all stopwords/
- * hook-framing words), so a clip never silently gets zero B-roll just because
- * its title happened to be abstract.
+ * The Studio's suggested stock search for a clip without AI cues: its title
+ * without stopwords, punctuation, numbers and hook-framing words, up to 4 words.
+ * Null when nothing usable remains.
  */
-export const CATEGORY_BROLL_FALLBACK_QUERY: Record<ClipCategory, string> = {
-  hook: "city skyline morning",
-  insight: "person thinking notebook",
-  story: "storytelling warm light",
-  humor: "friends laughing together",
-  controversy: "people discussing debate",
-  emotional: "quiet emotional moment",
-  tutorial: "hands typing laptop",
-  quote: "notebook pen writing",
-  debate: "conversation across table",
-  surprise: "surprised reaction people",
-};
-
-/**
- * Derives a short visual search query from a clip's title (preferred) or hook
- * text: strips stopwords/punctuation/numbers/hook-framing words and keeps up
- * to 4 remaining meaningful words. Falls back to a category-based generic
- * query when nothing usable remains (rather than silently returning no B-roll
- * at all); returns null only when there's truly nothing to go on.
- */
-export function brollQueryForClip(
-  title: string | null | undefined,
-  hookText: string | null | undefined,
-  category?: ClipCategory | null,
-): string | null {
-  const source = (title && title.trim()) || (hookText && hookText.trim()) || "";
-
-  const words = source
+export function brollQueryForClip(title: string | null | undefined): string | null {
+  const words = (title ?? "")
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, " ")
     .split(/\s+/)
@@ -159,16 +100,7 @@ export function brollQueryForClip(
     .filter((w) => !/^\d+$/.test(w))
     .filter((w) => !STOPWORDS.has(w))
     .filter((w) => !HOOK_FRAMING_WORDS.has(w));
-
-  if (words.length > 0) {
-    return words.slice(0, 4).join(" ");
-  }
-
-  if (category && CATEGORY_BROLL_FALLBACK_QUERY[category]) {
-    return CATEGORY_BROLL_FALLBACK_QUERY[category];
-  }
-
-  return null;
+  return words.length > 0 ? words.slice(0, 4).join(" ") : null;
 }
 
 // --- Placement: single window (manual/studio pick) --------------------------
@@ -194,138 +126,4 @@ export function planBrollWindow(
   const maxLen = Math.min(cutawaySec, brollDurationSec, clipDurationSec - start - 3);
   if (maxLen < 1.2) return null;
   return { startSec: Number(start.toFixed(2)), endSec: Number((start + maxLen).toFixed(2)) };
-}
-
-// --- Placement: multiple cutaways (auto path, cue-driven) --------------------
-
-export interface BrollCueInput {
-  atSec: number;
-  query: string;
-  reason?: string;
-}
-
-export interface PlannedBrollCutaway {
-  startSec: number;
-  endSec: number;
-  query: string;
-  reason?: string;
-}
-
-export interface PlanBrollCutawaysOptions {
-  /** Below this clip duration, no cutaways at all. Default 12. */
-  minClipSec?: number;
-  /** Never start a cutaway before this many seconds in (the hook). Default 2. */
-  hookSec?: number;
-  /** Never let a cutaway run within this many seconds of the clip end. Default 2. */
-  tailSec?: number;
-  /** Shortest allowed cutaway. Default 2. */
-  minCutawaySec?: number;
-  /** Longest allowed cutaway. Default 4. */
-  maxCutawaySec?: number;
-  /** Minimum gap between the end of one cutaway and the start of the next. Default 1.5. */
-  minGapSec?: number;
-  /** Hard cap on cutaway count regardless of duration/cues. Default 4. */
-  maxCutaways?: number;
-}
-
-/** Scales the cutaway count with clip length: longer clips can carry more inserts. */
-function durationCutawayCap(clipDurationSec: number): number {
-  if (clipDurationSec < 12) return 0;
-  if (clipDurationSec < 24) return 2;
-  if (clipDurationSec < 45) return 3;
-  return 4;
-}
-
-function round2(value: number): number {
-  return Math.round(value * 100) / 100;
-}
-
-/**
- * Plans 2-4 short B-roll cutaways across a clip (never exactly one — a lone
- * cutaway reads as accidental). Rules enforced unconditionally regardless of
- * input: never during the hook, never overlapping, a minimum gap between
- * cutaways, each cutaway 2-4s (bounded by `minCutawaySec`/`maxCutawaySec`),
- * and never running past the clip end.
- *
- * When `cues` (from the clip-detection LLM call) are present, their `atSec`
- * timestamps drive placement, deduplicating cues that land too close together.
- * When absent, up to `durationCutawayCap(clipDurationSec)` cutaways are spaced
- * evenly across the clip using `fallbackQuery` for all of them (the current
- * keyword-derived query path). Returns [] when the clip is too short or
- * neither cues nor a fallback query are available.
- */
-export function planBrollCutaways(
-  clipDurationSec: number,
-  cues: BrollCueInput[] | null | undefined,
-  fallbackQuery: string | null,
-  options: PlanBrollCutawaysOptions = {},
-): PlannedBrollCutaway[] {
-  const hookSec = options.hookSec ?? 2;
-  const tailSec = options.tailSec ?? 2;
-  const minCutawaySec = options.minCutawaySec ?? 2;
-  const maxCutawaySec = options.maxCutawaySec ?? 4;
-  const minGapSec = options.minGapSec ?? 1.5;
-  const maxCutaways = options.maxCutaways ?? 4;
-  const minClipSec = options.minClipSec ?? 12;
-
-  if (!Number.isFinite(clipDurationSec) || clipDurationSec < minClipSec) {
-    return [];
-  }
-
-  const safeStart = hookSec;
-  const safeEnd = clipDurationSec - tailSec;
-  if (safeEnd - safeStart < minCutawaySec) return [];
-
-  const availableSec = safeEnd - safeStart;
-  const capacityByRoom = Math.floor(
-    (availableSec + minGapSec) / (minCutawaySec + minGapSec),
-  );
-  const cap = Math.max(
-    0,
-    Math.min(maxCutaways, capacityByRoom, durationCutawayCap(clipDurationSec)),
-  );
-  if (cap <= 0) return [];
-
-  const validCues = (cues ?? [])
-    .filter((cue) => Boolean(cue.query?.trim()))
-    .filter((cue) => cue.atSec >= safeStart && cue.atSec <= safeEnd)
-    .sort((a, b) => a.atSec - b.atSec);
-
-  const centers: Array<{ atSec: number; query: string; reason?: string }> = [];
-
-  if (validCues.length > 0) {
-    for (const cue of validCues) {
-      if (centers.length >= cap) break;
-      const last = centers[centers.length - 1];
-      // Drop cues that land too close to the previous chosen cue — avoids
-      // near-duplicate back-to-back cutaways from clustered cues.
-      if (last && cue.atSec - last.atSec < minCutawaySec + minGapSec) continue;
-      centers.push({ atSec: cue.atSec, query: cue.query.trim(), reason: cue.reason });
-    }
-  } else if (fallbackQuery) {
-    // Evenly space `cap` cutaways across the safe zone.
-    const step = availableSec / (cap + 1);
-    for (let i = 1; i <= cap; i++) {
-      centers.push({ atSec: safeStart + step * i, query: fallbackQuery });
-    }
-  }
-
-  const plans: PlannedBrollCutaway[] = [];
-  for (const center of centers) {
-    let start = Math.max(safeStart, center.atSec - maxCutawaySec / 2);
-    const prev = plans[plans.length - 1];
-    if (prev && start - prev.endSec < minGapSec) {
-      start = prev.endSec + minGapSec;
-    }
-    const end = Math.min(safeEnd, start + maxCutawaySec);
-    if (end - start < minCutawaySec) continue; // no room left for this slot
-    plans.push({
-      startSec: round2(start),
-      endSec: round2(end),
-      query: center.query,
-      reason: center.reason,
-    });
-  }
-
-  return plans;
 }

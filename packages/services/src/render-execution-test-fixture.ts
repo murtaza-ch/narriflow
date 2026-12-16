@@ -154,7 +154,7 @@ export async function acquireFixtureRenderGroup(db: PrismaClient, reference: Exe
   if (admitted.kind !== "ready") throw Error(`Fixture render capacity not admitted: ${admitted.kind}`);
   const preparation = await preparationForGroup(db, reference);
   const service = new RenderGroupExecutionService(db, { maxAdmittedGroups: 1_000, toolchainFingerprint: fingerprint, preparation: preparation.service, inputStorage: preparation.storage,
-    snapshot: createRenderInputSnapshot(db, { object: async () => null, readArtifactJson: async () => { throw Error("No dub in fixture"); }, pexelsConfigured: false, searchStock: async () => { throw Error("No stock search in fixture"); } }), register: ids => confirmed(db, ids) });
+    snapshot: createRenderInputSnapshot(db, { object: async () => null, readArtifactJson: async () => { throw Error("No dub in fixture"); } }), register: ids => confirmed(db, ids) });
   const prepared = await service.prepareExecution(reference);
   if (prepared.kind !== "waiting") throw Error(`Fixture render not admitted: ${prepared.kind}`);
   const heads = new Map<string, { etag: string; contentType: string; byteLength: bigint; sha256: string }>();
@@ -195,7 +195,7 @@ export async function acquireFixtureRenderGroup(db: PrismaClient, reference: Exe
       const artifact = await output(renderId, "render_variant");
       heads.set(artifact.id, { etag: `"${artifact.id}"`, contentType: artifact.contentType, byteLength: BigInt(details.sizeBytes), sha256 });
       const command: ExecutionCommand = { action: "commit-artifact", fence, artifact: { artifactId: artifact.id, role: "render_variant", bindingHash: artifact.bindingHash,
-        contentType: artifact.contentType, byteLength: details.sizeBytes, etag: heads.get(artifact.id)!.etag, sha256, renderVariant: { renderId, durationSec: details.durationSec, usedStockIds: [], ...(details.captionDiagnostics ? { captionDiagnostics: details.captionDiagnostics } : {}) } } };
+        contentType: artifact.contentType, byteLength: details.sizeBytes, etag: heads.get(artifact.id)!.etag, sha256, renderVariant: { renderId, durationSec: details.durationSec, ...(details.captionDiagnostics ? { captionDiagnostics: details.captionDiagnostics } : {}) } } };
       const key = JSON.stringify(command);
       let receipt = completionReceipts.get(key);
       if (!receipt) { receipt = fixtureExecutionRequest(); receipt.requestHash = createHash("sha256").update(key).digest("hex"); completionReceipts.set(key, receipt); }

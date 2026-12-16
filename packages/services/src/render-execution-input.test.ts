@@ -17,9 +17,9 @@ test("render capsule binds completed source observations, exact objects and froz
     prepared: { result: { version: 1, preparationId: raw.preparationId, bindingHash: preparation.bindingHash,
       preview: { artifactId: id(), startSec: 0, durationSec: 8 }, peaks: { state: "unavailable", reason: "no_audio" }, layout: null }, layout: null },
     workspace: { id: id(), ownerUserId: id(), pricingTier: "free" }, captionLanguage: null, brandSnapshot: null, dub: null,
-    clip: { index: 0, title: null, hookText: "frozen", category: "hook", brollCues: null },
+    clip: { index: 0 },
     variants: [{ renderId: id(), aspectRatio: "ratio_9_16", resolution: "720p", exportVariantId: id(), export: { id: id(), watermark: true } }],
-    assets: { visuals: [], fonts: [], audio: [], logo: null }, autoBroll: { configured: false, request: null, resolved: [] } });
+    assets: { visuals: [], fonts: [], audio: [], logo: null } });
   const encoded = await encodeRenderExecutionInput(input), reference = { ...object, byteLength: encoded.byteLength, sha256: encoded.sha256 };
   expect(await decodeRenderExecutionInput(encoded.bytes, reference)).toEqual(input);
   const reordered = Object.fromEntries(Object.entries(input).reverse()) as typeof input;

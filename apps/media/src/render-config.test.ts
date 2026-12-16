@@ -17,9 +17,7 @@ describe("RenderConfig", () => {
       renderCommandTimeoutMs: 1_800_000,
       probeCommandTimeoutMs: 120_000,
       compositionCommandMaxBytes: 512 * 1024,
-      pexelsConfigured: false,
       pipMotionThreshold: 0.12,
-      brollAssetCacheTtlMs: 24 * 60 * 60 * 1000,
     });
     expect(Object.isFrozen(config)).toBe(true);
   });
@@ -65,19 +63,14 @@ describe("RenderConfig", () => {
     expect(() =>
       parseRenderConfig({ WORKER_COMPOSITION_MAX_COMMAND_BYTES: "100.5" }),
     ).toThrow("WORKER_COMPOSITION_MAX_COMMAND_BYTES");
-    expect(() =>
-      parseRenderConfig({ BROLL_ASSET_CACHE_TTL_HOURS: "NaN" }),
-    ).toThrow("BROLL_ASSET_CACHE_TTL_HOURS");
   });
 
-  test("parses every render-affecting threshold and cache lifetime once", () => {
+  test("parses every render-affecting threshold once", () => {
     const config = parseRenderConfig({
       WORKER_PIP_MOTION_THRESHOLD: "0.25",
-      BROLL_ASSET_CACHE_TTL_HOURS: "0.5",
     });
 
     expect(config.pipMotionThreshold).toBe(0.25);
-    expect(config.brollAssetCacheTtlMs).toBe(30 * 60 * 1000);
   });
 
 });
@@ -105,7 +98,6 @@ describe("resource bounds", () => {
       diskMinFreeFraction: 0.1,
       scratchMaxBytes: 8 * 1024 ** 3,
       scratchMaxVolumeFraction: 0.5,
-      brollCacheMaxBytes: 1024 ** 3,
     });
   });
 
@@ -123,7 +115,6 @@ describe("resource bounds", () => {
       ["WORKER_DISK_MIN_FREE_FRACTION", "0.95"],
       ["WORKER_SCRATCH_MAX_VOLUME_FRACTION", "0"],
       ["WORKER_DISK_ADMISSION_WAIT_MS", "-1"],
-      ["BROLL_ASSET_CACHE_MAX_BYTES", "NaN"],
       ["WORKER_SCRATCH_SWEEP_INTERVAL_MS", "5"],
     ] as const) expect(() => parseRenderConfig({ [name]: invalid })).toThrow(name);
   });

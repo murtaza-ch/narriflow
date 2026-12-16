@@ -5,7 +5,6 @@ import {
   searchBrollVideos,
   searchPexelsVideos,
   withPexelsSearchCache,
-  selectBestPexelsVideo,
   type PexelsVideo,
 } from "./pexels.service";
 
@@ -26,68 +25,6 @@ describe("pickPexelsFile", () => {
 
   test("returns null with no usable files", bindServiceTestEnvironment(() => {
     expect(pickPexelsFile([], 1080)).toBeNull();
-  }));
-});
-
-describe("selectBestPexelsVideo", () => {
-  const files = [
-    { link: "p.mp4", width: 1080, height: 1920, quality: "hd", file_type: "video/mp4" },
-  ];
-
-  test("skips videos shorter than the minimum and returns a downloadable pick with attribution", bindServiceTestEnvironment(() => {
-    const videos: PexelsVideo[] = [
-      {
-        id: 1,
-        width: 1920,
-        height: 1080,
-        duration: 1,
-        url: "https://pexels.com/video/1",
-        image: "https://img/1.jpg",
-        user: { id: 9, name: "Short Clip", url: "https://pexels.com/@short" },
-        video_files: [],
-      },
-      {
-        id: 2,
-        width: 1080,
-        height: 1920,
-        duration: 9,
-        url: "https://pexels.com/video/2",
-        image: "https://img/2.jpg",
-        user: { id: 7, name: "Jane Doe", url: "https://pexels.com/@jane" },
-        video_files: files,
-      },
-    ];
-    const clip = selectBestPexelsVideo(videos, 1080, 1920);
-    expect(clip?.id).toBe(2);
-    expect(clip?.downloadUrl).toBe("p.mp4");
-    expect(clip?.attribution).toEqual({
-      authorName: "Jane Doe",
-      authorUrl: "https://pexels.com/@jane",
-      pageUrl: "https://pexels.com/video/2",
-      pexelsId: 2,
-    });
-  }));
-
-  test("returns null attribution fields when Pexels reports no user", bindServiceTestEnvironment(() => {
-    const videos: PexelsVideo[] = [
-      {
-        id: 3,
-        width: 1080,
-        height: 1920,
-        duration: 9,
-        url: "https://pexels.com/video/3",
-        image: "https://img/3.jpg",
-        user: null,
-        video_files: files,
-      },
-    ];
-    const clip = selectBestPexelsVideo(videos, 1080, 1920);
-    expect(clip?.attribution).toEqual({
-      authorName: null,
-      authorUrl: null,
-      pageUrl: "https://pexels.com/video/3",
-      pexelsId: 3,
-    });
   }));
 });
 

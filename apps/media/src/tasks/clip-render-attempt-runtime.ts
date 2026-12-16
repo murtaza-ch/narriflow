@@ -1,13 +1,10 @@
 import { productionRenderDiagnosticAdapter } from "../render-diagnostic-adapter";
 import { createNativeRenderAdapters, type NativeRenderAdapterOverrides } from "../render-media-adapters";
 import { ClipRenderAttempt, type ClipRenderAttemptAdapters, type ClipRenderAttemptDependencies } from "./clip-render-attempt";
-import type { ResolveBrollCutaways } from "./broll";
 
 /** Reads and writes cross the signed control boundary. There is no database or storage-account fallback. */
 export type ClipRenderControlPorts = Pick<ClipRenderAttemptAdapters,
- "state" | "clip" | "audioAsset" | "assets" | "storage"> & {
- resolveBrollCutaways: ResolveBrollCutaways;
-};
+ "state" | "clip" | "audioAsset" | "assets" | "storage">;
 
 export interface ClipRenderAttemptRuntimeOptions extends Omit<ClipRenderAttemptDependencies, "adapters"> {
  ports: ClipRenderControlPorts;
@@ -22,7 +19,6 @@ export function createClipRenderAttempt(input: ClipRenderAttemptRuntimeOptions):
    const native = createNativeRenderAdapters({
     config: input.config, signal,
     diagnose: decorate(overrides?.diagnose ?? productionRenderDiagnosticAdapter.diagnose),
-    resolveBrollCutaways: input.ports.resolveBrollCutaways,
     overrides,
    });
    return {

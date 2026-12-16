@@ -30,9 +30,9 @@ test("the render composition input receives the capsule's selected evidence (A),
     prepared: { result: { version: 1, preparationId: raw.preparationId, bindingHash: preparation.bindingHash,
       preview: { artifactId: id(), startSec: 0, durationSec: 8 }, peaks: { state: "unavailable", reason: "no_audio" }, layout: C }, layout: A },
     workspace: { id: id(), ownerUserId: id(), pricingTier: "free" }, captionLanguage: null, brandSnapshot: null, dub: null,
-    clip: { index: 0, title: null, hookText: "frozen", category: "hook", brollCues: null },
+    clip: { index: 0 },
     variants: [{ renderId, aspectRatio: "ratio_9_16", resolution: "720p", exportVariantId: id(), export: { id: id(), watermark: true } }],
-    assets: { visuals: [], fonts: [], audio: [], logo: null }, autoBroll: { configured: false, request: null, resolved: [] } });
+    assets: { visuals: [], fonts: [], audio: [], logo: null } });
   await renderGroup({ input, attemptToken: id(), work: "/tmp/unused", signal: new AbortController().signal,
     ports: { request: async () => ({}), sourceUrl: name => `https://assets.example/${name}`, renderIds: [renderId] } });
   const frozen = await captured!.state.getFrozenRenderingStateForWorkSet(projectId, input.workflowRunId, [renderId]);
