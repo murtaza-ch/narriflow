@@ -725,7 +725,7 @@ test("a TikTok cover waits for the account's limit, and a limit that changed sin
 		counts: { succeeded: 0, failed: 0, ineligible: body.items.length },
 	});
 	await click("Send to TikTok");
-	expect(browser.document.body.textContent).toContain("This video is longer, shorter or larger than the account allows. Open the post to see its limit.");
+	expect(browser.document.body.textContent).toContain("This video is longer, shorter or larger than the account allows. Choose another clip or account.");
 	await click("Continue unfinished draft");
 	expect(requests.filter((request) => request.url.endsWith("publishing-options"))).toHaveLength(2);
 	expect(browser.document.body.textContent).toContain("TikTok takes videos of up to 0:20, and this one is 0:30.");

@@ -15,15 +15,16 @@ export function reconnectMessage(platform: SocialPlatform) {
 
 /** A batch keeps only the code of a refusal. Elsewhere these arrive with the exact reason, so the shared texts leave them out. */
 const BATCH_REFUSALS: Record<string, string> = {
-	publication_video_not_accepted: "This video is longer, shorter or larger than the account allows. Open the post to see its limit.",
-	tiktok_creator_settings_changed: "This account's TikTok settings changed. Open the post and review them.",
+	publication_video_not_accepted: "This video is longer, shorter or larger than the account allows. Choose another clip or account.",
+	tiktok_creator_settings_changed: "This account's TikTok settings changed. Open your draft again and review them.",
+	social_account_scope_missing: "Reconnect this account to allow this way of posting.",
 	publication_schedule_in_past: "That time has passed. Choose a later one.",
 };
 
 /** Why a post of a batch was refused, or failed and can be sent again. */
 export function refusalText(code: string | null) {
 	if (code && Object.hasOwn(BATCH_REFUSALS, code)) return BATCH_REFUSALS[code];
-	return code && hasUserErrorMessage(code) ? userErrorMessage(code) : `This post needs attention. ${code?.replaceAll("_", " ") ?? ""}`.trim();
+	return code && hasUserErrorMessage(code) ? userErrorMessage(code) : "This post couldn't be scheduled. Open your draft again to check it.";
 }
 
 export function pendingConnectionMessage(platform: SocialPlatform) {

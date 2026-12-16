@@ -404,8 +404,10 @@ action.addEventListener("click", async () => {
         const intent = record(payload.intent);
         const token = metadata.confirmationToken ?? payload.preparationToken;
         if (!publicationReceipt) {
-          const decision = await call("narriflow_accept_social_post_intent", { workspaceId: intent.workspaceId ?? arguments_.workspaceId, token, accepted: true });
-          publicationReceipt = decision._meta?.confirmationReceipt;
+          // An expired card is refused here, but the post may already be confirmed through its Narriflow link. Scheduling looks for it first.
+          const decision = await call("narriflow_accept_social_post_intent", { workspaceId: intent.workspaceId ?? arguments_.workspaceId, token, accepted: true })
+            .catch((error: unknown) => { if (error instanceof ActionRefused) return null; throw error; });
+          publicationReceipt = decision?._meta?.confirmationReceipt;
         }
         markSchedulingAttempted();
         render(await call("narriflow_schedule_social_post", { workspaceId: intent.workspaceId ?? arguments_.workspaceId, clientIdempotencyKey: intent.clientIdempotencyKey, preparationToken: token, confirmationReceipt: publicationReceipt }));
@@ -414,7 +416,7 @@ action.addEventListener("click", async () => {
     else await openLink();
   } catch (error) {
     const message = error instanceof Error ? error.message : "This action could not be completed";
-    setStatus(view === "publication-confirmation" && error instanceof ActionRefused ? `No post was scheduled. ${message}` : message, true);
+    setStatus(view === "publication-confirmation" && error instanceof ActionRefused ? `This card scheduled nothing. ${message}` : message, true);
   }
   finally { busy = false; syncControls(); }
 });

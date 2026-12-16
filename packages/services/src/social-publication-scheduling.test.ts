@@ -524,13 +524,13 @@ describe("publication freeze policy through admission", () => {
 	});
 
 	test.each([
-		{ code: "social_account_scope_missing", options: { directEnabled: false } },
-		{ code: "tiktok_creator_settings_changed", options: { privacyOptions: [] } },
-		{ code: "tiktok_creator_settings_changed", options: { commentDisabled: true } },
-		{ code: "publication_video_not_accepted", options: { maximumDurationSec: 20 } },
-	])("applies current TikTok creator policy for $code", async ({ code, options }) => {
+		{ code: "social_account_scope_missing", kind: "conflict", options: { directEnabled: false } },
+		{ code: "tiktok_creator_settings_changed", kind: "invalid", options: { privacyOptions: [] } },
+		{ code: "tiktok_creator_settings_changed", kind: "invalid", options: { commentDisabled: true } },
+		{ code: "publication_video_not_accepted", kind: "invalid", options: { maximumDurationSec: 20 } },
+	])("applies current TikTok creator policy for $code", async ({ code, kind, options }) => {
 		const h = policyHarness({ readAccount: async () => ({ workspaceId: actor.workspaceId, platform: "tiktok", status: "active", expiresAt: null, canRefresh: false }), tiktokOptions: async () => ({ inboxEnabled: true, directEnabled: true, privacyOptions: ["PUBLIC"], commentDisabled: false, duetDisabled: false, stitchDisabled: false, maximumDurationSec: 60, ...options }) });
-		await expect(h.module.schedule({ ...baseInput, platform: "tiktok", providerSettings: { tiktokPrivacyLevel: "PUBLIC" } })).rejects.toMatchObject({ code });
+		await expect(h.module.schedule({ ...baseInput, platform: "tiktok", providerSettings: { tiktokPrivacyLevel: "PUBLIC" } })).rejects.toMatchObject({ code, kind });
 	});
 
 	test("a finished video over the platform's length or size is refused with both numbers; a webhook post has no such limit", async () => {

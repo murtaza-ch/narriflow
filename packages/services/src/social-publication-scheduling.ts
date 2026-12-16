@@ -203,7 +203,7 @@ const publicationIntentFailureCatalog = {
 	social_proposal_changed: "conflict",
 	social_proposal_unavailable: "conflict",
 	social_provider_publishing_disabled: "unavailable",
-	social_account_scope_missing: "unavailable",
+	social_account_scope_missing: "conflict",
 	tiktok_creator_settings_changed: "invalid",
 	publication_video_not_accepted: "invalid",
 } as const satisfies ExpectedDomainFailureCatalog<string>;
