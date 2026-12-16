@@ -1032,17 +1032,16 @@ async function continueYoutubeUpload(
 				return finishYoutubePublication(dependencies, input, context, video);
 			}
 			if (status.status === 404) {
-				// An expired session says nothing about its last chunk. Once that chunk may have been sent, the video may be
-				// on the channel, so only a person can decide to post again.
-				const lastChunkUnsent = uploadedBytes + dependencies.config.youtubeChunkBytes < totalBytes;
+				// An expired session says nothing about its last chunk, and the checkpoint can be behind what was sent. The
+				// video may be on the channel, so only a person can decide to post again.
 				return {
 					kind: "failed",
 					failure: {
 						code: "youtube_upload_session_expired",
 						phase: "reconciliation",
-						disposition: lastChunkUnsent ? "safe_retry" : "attention",
+						disposition: "attention",
 						retryAfterMs: null,
-						safeToRepublishAfterSubmission: lastChunkUnsent,
+						safeToRepublishAfterSubmission: false,
 					},
 				};
 			}

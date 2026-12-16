@@ -2176,13 +2176,9 @@ describe("native publication adapters", () => {
 		});
 	});
 
-	test.each([
-		// Chunks are 8 bytes, so one byte more than that still has its last chunk to come.
-		[9, "safe_retry", true],
-		[8, "attention", false],
-	] as const)("an expired YouTube session of %i bytes is sent again only when its last chunk was never sent", async (totalBytes, disposition, safeToRepublishAfterSubmission) => {
+	test("an expired YouTube session never allows a second upload on its own, whatever the checkpoint says was sent", async () => {
 		const state = harness([new Response(null, { status: 404 })]);
-		const base = input("youtube_shorts");
+		const base = input("youtube_shorts"), totalBytes = 99;
 		const result = await state.registry.get("youtube_shorts").reconcile!(
 			{ ...base, media: { ...base.media, sizeBytes: totalBytes } },
 			{
@@ -2202,8 +2198,8 @@ describe("native publication adapters", () => {
 			kind: "failed",
 			failure: {
 				code: "youtube_upload_session_expired",
-				disposition,
-				safeToRepublishAfterSubmission,
+				disposition: "attention",
+				safeToRepublishAfterSubmission: false,
 			},
 		});
 	});
