@@ -468,12 +468,14 @@ export function UploadShell({
 
   // A file picked again while its earlier upload is still open continues that
   // Upload Session, whose settings the server froze: the form shows those,
-  // read-only. Read again as the session moves, so a discard frees the form.
+  // read-only. Read again as the session moves, so a discard frees the form, and
+  // so does a closed session: a fresh upload uses what the form shows.
   const uploadPhase = uploadSnapshot.phase;
+  const uploadsFresh = uploadSnapshot.canStartFresh;
   // biome-ignore lint/correctness/useExhaustiveDependencies: the saved record changes with the session's phase.
   const frozenSetup = useMemo(
-    () => (activeTab === "file" && file ? savedUploadSetup(safelyGetUploadResumeStorage(() => window.localStorage), file) : null),
-    [activeTab, file, uploadPhase],
+    () => (activeTab === "file" && file && !uploadsFresh ? savedUploadSetup(safelyGetUploadResumeStorage(() => window.localStorage), file) : null),
+    [activeTab, file, uploadPhase, uploadsFresh],
   );
 
   const hasSource =
@@ -488,8 +490,10 @@ export function UploadShell({
     (activeTab === "rss" && rssCommitted);
 
   const videoSec = processedSeconds(durationSec, processingRange());
-  // The length field says why. Submitting would spend credits on a run that can't make a clip.
-  const tooShort = mode === "clip" && !frozenSetup && clipLengthsTooLong(clip.clipLengthRanges, videoSec);
+  // Submitting would spend credits on a run that can't make a clip. A feed's own length is an estimate, so there
+  // the length field only warns, and a chosen part that is too short is refused.
+  const refusedSec = activeTab === "rss" ? processedSeconds(null, processingRange()) : videoSec;
+  const tooShort = mode === "clip" && !frozenSetup && clipLengthsTooLong(clip.clipLengthRanges, refusedSec);
   const submitDisabled = busy || !hasSource || !title.trim() || tooShort;
 
   // Smart paste detection — provider detection lives in @narriflow/validators (frozen contract).
@@ -599,7 +603,7 @@ export function UploadShell({
     }
 
     setErrorMessage(null);
-    await uploadAdapter.start({
+    await (uploadsFresh ? uploadAdapter.startFresh : uploadAdapter.start)({
       file,
       title: title.trim(),
       brandTemplateId,
@@ -1292,13 +1296,7 @@ export function UploadShell({
               <HStack gap="2" w="full" maxW="480px" mx="auto">
                 <Button
                   disabled={submitDisabled}
-                  onClick={() => {
-                    if (activeTab === "file" && uploadSnapshot.canStartFresh) {
-                      void uploadAdapter.startFresh();
-                      return;
-                    }
-                    void handleSubmit();
-                  }}
+                  onClick={() => void handleSubmit()}
                   type="button"
                   size="md"
                   flex="1"

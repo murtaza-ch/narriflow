@@ -48,13 +48,13 @@ export function toggleClipLength(ranges: readonly ClipLengthRange[], pressed: Cl
   return next.length > 0 ? next : ["auto"];
 }
 
-/** Seconds of the source an import processes, or null while its length isn't known. */
+/** Seconds of the source an import processes, or null while its length isn't known. A source that reports 0 has not been measured. */
 export function processedSeconds(
   sourceDurationSec: number | null,
   range: { processingStartSec: number | null; processingEndSec: number | null },
 ): number | null {
-  if (sourceDurationSec === null && range.processingEndSec === null) return null;
-  const end = Math.min(range.processingEndSec ?? Number.POSITIVE_INFINITY, sourceDurationSec ?? Number.POSITIVE_INFINITY);
+  if (!sourceDurationSec && range.processingEndSec === null) return null;
+  const end = Math.min(range.processingEndSec ?? Number.POSITIVE_INFINITY, sourceDurationSec || Number.POSITIVE_INFINITY);
   return end - (range.processingStartSec ?? 0);
 }
 

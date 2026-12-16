@@ -2169,7 +2169,7 @@ describe("Upload Session browser adapter", () => {
       canStartFresh: true,
     });
 
-    await adapter.startFresh();
+    await adapter.startFresh(input);
     expect(requests).toEqual([
       "/api/upload-sessions/status",
       "/api/upload-sessions/open",
@@ -2224,7 +2224,7 @@ describe("Upload Session browser adapter", () => {
     };
 
     await adapter.start(input);
-    await adapter.startFresh();
+    await adapter.startFresh(input);
 
     expect(requests).toEqual(["/api/upload-sessions/status"]);
     expect(adapter.snapshot()).toMatchObject({
@@ -2281,7 +2281,7 @@ describe("Upload Session browser adapter", () => {
     };
 
     await adapter.start(input);
-    await adapter.startFresh();
+    await adapter.startFresh(input);
 
     expect(requests).toEqual(["/api/upload-sessions/status"]);
     expect(adapter.snapshot()).toMatchObject({

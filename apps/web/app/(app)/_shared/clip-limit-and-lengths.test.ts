@@ -45,6 +45,8 @@ describe("clip lengths", () => {
     expect(clipLengthsTooLong(["30_to_59s", "90s_to_3m"], 45)).toBe(false);
     expect(clipLengthsTooLong(["90s_to_3m"], null)).toBe(false);
     expect(clipLengthsTooLong(["auto"], 5)).toBe(false);
+    // A source that reports 0 has not been measured.
+    expect(processedSeconds(0, { processingStartSec: null, processingEndSec: null })).toBeNull();
   });
 
   test("the summary names the lengths the run searches", () => {

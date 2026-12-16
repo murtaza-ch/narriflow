@@ -102,7 +102,8 @@ export interface UploadSessionBrowserAdapter {
   start(input: UploadSessionBrowserStartInput): Promise<void>;
   pause(): Promise<void>;
   discard(): Promise<void>;
-  startFresh(): Promise<void>;
+  /** Uploads the file again in place of a session that closed. */
+  startFresh(input: UploadSessionBrowserStartInput): Promise<void>;
   shouldConfirmUnload(): boolean;
   dispose(): void;
 }
@@ -1421,11 +1422,11 @@ export function createUploadSessionBrowserAdapter(
         "discard",
       );
     },
-    async startFresh() {
+    async startFresh(input) {
       if (!freshStartAllowed || !currentInput) return;
       forgetCurrentUpload();
       freshStartAllowed = false;
-      await start(currentInput);
+      await start(input);
     },
     shouldConfirmUnload: () => currentSnapshot.phase === "uploading",
     dispose() {
