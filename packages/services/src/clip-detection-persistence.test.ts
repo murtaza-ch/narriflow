@@ -190,3 +190,18 @@ describe("Caption Emojis at generation", () => {
     expect("captionEmojis" in build({ addEmojis: true }, [pick("50000", "flame", 3)]).studioEdits).toBe(false);
   });
 });
+
+test("a 15-minute clip of very fast Japanese, timed per character, is stored like any other", () => {
+  const perMinute = 800, step = 60 / perMinute, durationSec = 15 * 60;
+  const words = Array.from({ length: perMinute * 15 }, (_, index) => ({ word: "日", startSec: Number((index * step).toFixed(3)), endSec: Number(((index + 1) * step).toFixed(3)), confidence: 0.98 }));
+  const fast: TranscriptUtterance[] = Array.from({ length: words.length / 40 }, (_, index) => {
+    const line = words.slice(index * 40, (index + 1) * 40);
+    return { index, speaker: 0, speakerLabel: "Speaker 1", startSec: line[0]!.startSec, endSec: line.at(-1)!.endSec, text: line.map((item) => item.word).join(""), confidence: null, words: line };
+  });
+  const source = { ...project, sourceDurationSeconds: durationSec };
+  const seed = prepareDetectedClipSeed(source, buildGenerationContentPack({ mode: "clip" }), { quietRanges: null, languageCode: "ja" });
+  const [row] = buildDetectedClipRows({ projectId: "p", workflowRunId: "w", clips: [{ ...clip(), startSec: 0, endSec: durationSec, transcriptSlice: fast }], seed, utterances: fast,
+    llmMeta: { provider: "openai", model: "m", totalTokensUsed: 0 } });
+  const document = decodeClipEditorDocumentFromStorage(row!, { durationSec, wholeSource: false });
+  expect(document.transcriptSlice.flatMap((line) => line.words)).toHaveLength(words.length);
+});

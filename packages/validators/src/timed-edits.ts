@@ -6,7 +6,11 @@ const boundedTimeSchema = z.number().finite().min(0).max(60 * 60 * 12);
 export const TIMED_EDIT_LIMITS = {
   sceneBlocks: 64,
   censorSegments: 256,
-  documentBytes: 512 * 1024,
+  /**
+   * The whole document as JSON, mostly transcript. Japanese and Chinese are timed per character, about 90 bytes
+   * each: a 15-minute clip at a fast 400 characters a minute takes about 530 KiB, and 1 MiB holds nearly twice that speed.
+   */
+  documentBytes: 1024 * 1024,
   /** Scene Blocks of one clip add at most this much: the edited length is at most the clip plus two minutes. */
   addedScenesDurationSec: 120,
 } as const;
