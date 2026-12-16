@@ -5,6 +5,7 @@ import tempfile
 from threading import Event
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 
 from narriflow_media.fetch import SourceFetchFailure
@@ -127,6 +128,21 @@ class SourceOperationTests(unittest.IsolatedAsyncioTestCase):
             class Runtime:
                 async def download(self,source,work,attempts=None):raise SourceFetchFailure(code)
             with self.subTest(code=code), tempfile.TemporaryDirectory() as directory:
+                with self.assertRaises(SourceFetchFailure) as raised:
+                    await run_service_youtube_source(session,package,Path(directory),token="apify_api_"+"T"*36,
+                        sink_class=lambda *args,**options:None,resolve=resolve,runtime=Runtime())
+                self.assertEqual((raised.exception.code,raised.exception.retryable),(expected,retryable))
+
+    async def test_a_service_file_whose_tracks_disagree_is_downloaded_again(self):
+        session,package,_trace,_runtime,_sink,_verify,_fetch = self.fixture()
+        async def resolve(token,media_id,timeout,request):
+            return SimpleNamespace(url="https://api.fastsaver.io/v1/tunnel?id=x",duration_seconds=60)
+        class Runtime:
+            async def download(self,source,work,attempts=None):return work/"original.mp4","video/mp4"
+            async def remux_faststart(self,path,work):return path
+        for code,expected,retryable in [("source_audio_video_mismatch","source_download_failed",True),("ingest_max_duration_exceeded","ingest_max_duration_exceeded",False)]:
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as directory, \
+                    patch("narriflow_media.source_runtime.publish_original",side_effect=SourceFetchFailure(code)):
                 with self.assertRaises(SourceFetchFailure) as raised:
                     await run_service_youtube_source(session,package,Path(directory),token="apify_api_"+"T"*36,
                         sink_class=lambda *args,**options:None,resolve=resolve,runtime=Runtime())

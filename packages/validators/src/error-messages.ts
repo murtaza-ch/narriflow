@@ -67,6 +67,8 @@ export const USER_ERROR_MESSAGES: Record<string, string> = {
 		"That video is live or hasn't started yet. Import it after the stream ends.",
 	source_media_invalid:
 		"We couldn't read that file. It may be damaged or not a real video or audio file. Export it again and retry.",
+	source_audio_video_mismatch:
+		"The sound and the picture of this video have different lengths. Export it again and retry.",
 	ingest_download_failed:
 		"We couldn't download that source. Check the link and try again.",
 	ingest_unsupported_format:
