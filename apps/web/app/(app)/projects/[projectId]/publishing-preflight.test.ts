@@ -31,9 +31,9 @@ test("each status lands in its kind", () => {
 	const kinds = (status: SocialClipHistoryItem["status"]) => classifyHistory([item({ status })]).get(key)?.kind;
 	expect(kinds("posted")).toBe("published");
 	expect(kinds("inbox_delivered")).toBe("sent");
-	for (const status of ["preparing_video", "scheduled", "publishing", "processing", "reconciling"] as const)
+	for (const status of ["preparing_video", "scheduled", "publishing", "processing"] as const)
 		expect(kinds(status)).toBe("queued");
-	expect(kinds("needs_attention")).toBe("uncertain");
+	for (const status of ["reconciling", "needs_attention"] as const) expect(kinds(status)).toBe("uncertain");
 });
 
 test("several posts of one pair keep the most significant: uncertain, published, sent, queued", () => {

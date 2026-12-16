@@ -2220,6 +2220,28 @@ describe("Upload Session browser adapter", () => {
     for (const adapter of [during, after]) expect(adapter.snapshot()).toMatchObject({ phase: "failed", canStartFresh: false, message: "This file was already uploaded again from another tab. Follow it there or in Projects." });
   });
 
+  test("a browser that cannot save uploads can still replace a closed one", async () => {
+    const source = new File([new Uint8Array([1])], "unsaved.wav", { type: "audio/wav", lastModified: 96 });
+    const navigations: string[] = [];
+    const answers = [
+      { outcome: "terminal", sessionId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", state: "expired", failureCode: "upload_session_expired", freshUploadAllowed: true },
+      { outcome: "queued_for_ingest", sessionId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", projectId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", queuedJobId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee" },
+    ];
+    const full = () => {
+      throw new Error("storage is full");
+    };
+    const adapter = createUploadSessionBrowserAdapter({
+      storage: { getItem: () => null, setItem: full, removeItem: full },
+      navigate: (projectId) => navigations.push(projectId),
+      fetcher: async () => Response.json(answers.shift()),
+    });
+    const input = { file: source, title: "Unsaved source", brandTemplateId: null, generationContext: { languageCode: "en", contentPack: {} } };
+    await adapter.start(input);
+    expect(adapter.snapshot().canStartFresh).toBe(true);
+    await adapter.startFresh(input);
+    expect(navigations).toEqual(["dddddddd-dddd-4ddd-8ddd-dddddddddddd"]);
+  });
+
   test("a session that closes while its unanswered open is checked can still be replaced", async () => {
     const storage = memoryStorage();
     const source = new File([new Uint8Array([1])], "unanswered.wav", { type: "audio/wav", lastModified: 97 });

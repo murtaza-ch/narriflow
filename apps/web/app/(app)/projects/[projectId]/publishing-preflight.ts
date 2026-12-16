@@ -50,6 +50,8 @@ export type DuplicateMatch = {
 export function duplicateKind(status: SocialClipHistoryItem["status"]): DuplicateKind {
 	switch (status) {
 		case "needs_attention":
+		// Its answer was lost and is being checked: it may already be live.
+		case "reconciling":
 			return "uncertain";
 		case "posted":
 			return "published";

@@ -497,6 +497,9 @@ export function createPublishingCompositionSession(dependencies: {
 				const elsewhere = read(pendingKey, bulkSocialScheduleSchema);
 				if (unreadRecords.size > 0) return null;
 				if (elsewhere) {
+					// What that tab's earlier tries already sent stays part of its result.
+					const sentEarlier = read(outcomeKey, bulkSocialScheduleOutcomeSchema);
+					if (sentEarlier) publish({ result: sentEarlier });
 					adoptPending(elsewhere);
 					publish({ error: "Another tab is sending posts from this project. Check that submission before you send more." });
 					return null;

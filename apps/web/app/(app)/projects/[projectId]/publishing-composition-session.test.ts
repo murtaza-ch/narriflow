@@ -658,6 +658,31 @@ test("a frame cover goes out only with the file it was taken from", () => {
 	expect(state.issues(draftKey, submissionFacts)).not.toContain(refusal);
 });
 
+test("taking over another tab's retry keeps what its first try already sent", async () => {
+	const { storage } = memory();
+	const other = { ...account, id: id(90) };
+	const both = { ...facts, accounts: [...facts.accounts, other] };
+	const open = () => {
+		const tab = session(storage);
+		tab.open([clip.id], both);
+		tab.selectAccounts([account.id, other.id]);
+		for (const accountId of [account.id, other.id])
+			tab.updateDraft(publishingDraftKey(clip.id, accountId), { caption: "Ready", title: "Ready" });
+		return tab;
+	};
+	const input = { ...submissionFacts, options: { ...submissionFacts.options, [other.id]: submissionFacts.options[account.id]! } };
+	const [first, second] = [open(), open()];
+	const sent = { clipId: clip.id, accountId: account.id, status: "succeeded", socialPostId: id(50), errorCode: null, retryable: false };
+	const refused = { clipId: clip.id, accountId: other.id, status: "failed", socialPostId: null, errorCode: "publication_schedule_in_past", retryable: true };
+	const retried = { ...refused, status: "succeeded", socialPostId: id(51), errorCode: null, retryable: false };
+	await first.submit(input, async () => ({ status: "completed", items: [sent, refused], counts: { succeeded: 1, failed: 1, ineligible: 0 } }));
+	void first.submit(input, () => new Promise(() => {}));
+	expect(await second.submit(input, async () => null)).toBeNull();
+	const merged = await second.submit(input, async () => ({ status: "completed", items: [retried], counts: { succeeded: 1, failed: 0, ineligible: 0 } }));
+	expect(merged?.counts.succeeded).toBe(2);
+	expect(JSON.parse(storage.getItem(`${storageKey}:outcome`)!).counts.succeeded).toBe(2);
+});
+
 test("a second tab takes over what the first is sending, and never touches a request made since", async () => {
 	const { storage } = memory();
 	const open = () => {
