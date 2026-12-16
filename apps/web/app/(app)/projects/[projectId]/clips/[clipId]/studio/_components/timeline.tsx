@@ -60,9 +60,11 @@ import {
 import {
   TIMELINE_ZOOM_MAX,
   TIMELINE_ZOOM_MIN,
+  timelineZoomMin,
   zoomForFitToSentence,
   zoomForFitToWord,
   zoomForWheel,
+  zoomOutStep,
 } from "./timeline-zoom";
 import { labelForTimelineSegment } from "./subtitle-lines";
 import { manualBrollPreviewWindow } from "./broll-preview";
@@ -2300,6 +2302,7 @@ export function Timeline() {
 
   // Ruler ticks — adaptive intervals
   const tickInterval = useMemo(() => {
+    if (timelineZoom < TIMELINE_ZOOM_MIN) return 60;
     if (timelineZoom < 0.7) return 10;
     if (timelineZoom < 1.5) return 5;
     if (timelineZoom < 3) return 2;
@@ -2550,7 +2553,7 @@ export function Timeline() {
       // Mid-drag the scale stays put, so the dragged edge keeps its place under the pointer.
       if (strip.querySelector(".trimming, .dragging")) return;
       const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? strip.clientHeight : 1);
-      const next = zoomForWheel(timelineZoom, delta);
+      const next = zoomForWheel(timelineZoom, delta, safeDuration);
       if (next === timelineZoom) return;
       zoomAnchorRef.current = {
         time: timeAtClientX(event.clientX),
@@ -2561,7 +2564,7 @@ export function Timeline() {
     // React's wheel listener is passive, which cannot prevent browser page zoom.
     strip.addEventListener("wheel", wheel, { passive: false });
     return () => strip.removeEventListener("wheel", wheel);
-  }, [setTimelineZoom, showTimeline, timeAtClientX, timelineZoom]);
+  }, [safeDuration, setTimelineZoom, showTimeline, timeAtClientX, timelineZoom]);
 
   const handleStripClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
@@ -2832,14 +2835,14 @@ export function Timeline() {
           <CtrlBtn
             icon={<ZoomOut size={16} />}
             onClick={() =>
-              setTimelineZoom(Math.max(TIMELINE_ZOOM_MIN, timelineZoom - 0.25))
+              setTimelineZoom(zoomOutStep(timelineZoom, safeDuration))
             }
             title="Zoom out (-)"
             disabled={!showTimeline}
           />
           <Slider.Root
             value={[timelineZoom]}
-            min={TIMELINE_ZOOM_MIN}
+            min={timelineZoomMin(safeDuration)}
             max={TIMELINE_ZOOM_MAX}
             step={0.05}
             onValueChange={(e) => setTimelineZoom(e.value[0]!)}

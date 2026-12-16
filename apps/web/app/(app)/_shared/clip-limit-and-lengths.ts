@@ -2,8 +2,8 @@ import {
   type ClipLengthRange,
   clipLengthsExceedSource,
   type ContentPack,
+  EXPLICIT_CLIP_LENGTH_RANGES,
   type ExplicitClipLengthRange,
-  OFFERED_CLIP_LENGTH_RANGES,
 } from "@narriflow/validators";
 
 /** The clip limit and the clip lengths in words, and the rules their controls follow. */
@@ -41,11 +41,11 @@ export function generationLabel(pack: Pick<ContentPack, "mode" | "maxClips" | "c
   return [clipLimitLabel(pack.maxClips), clipLengthsLabel(pack.clipLengthRanges)].filter(Boolean).join(" · ");
 }
 
-/** The chosen lengths after one chip is pressed: a length turns Auto off, and clearing the last one turns it back on. */
-export function toggleClipLength(ranges: readonly ClipLengthRange[], pressed: ClipLengthRange): ClipLengthRange[] {
+/** The chosen lengths after one chip is pressed: a length turns Auto off, and clearing the last one on show turns it back on. */
+export function toggleClipLength(ranges: readonly ClipLengthRange[], pressed: ClipLengthRange, videoSec: number | null = null): ClipLengthRange[] {
   if (pressed === "auto") return ["auto"];
-  const next = OFFERED_CLIP_LENGTH_RANGES.filter((range) => (range === pressed ? !ranges.includes(range) : ranges.includes(range)));
-  return next.length > 0 ? next : ["auto"];
+  const next = EXPLICIT_CLIP_LENGTH_RANGES.filter((range) => (range === pressed ? !ranges.includes(range) : ranges.includes(range)));
+  return next.some((range) => !clipLengthsTooLong([range], videoSec)) ? next : ["auto"];
 }
 
 /** Seconds of the source an import processes, or null while its length isn't known. A source that reports 0 has not been measured. */
@@ -57,6 +57,9 @@ export function processedSeconds(
   const end = Math.min(range.processingEndSec ?? Number.POSITIVE_INFINITY, sourceDurationSec || Number.POSITIVE_INFINITY);
   return end - (range.processingStartSec ?? 0);
 }
+
+/** Present when the settings form's clip lengths don't fit the chosen part of the video. */
+export const CLIP_LENGTHS_TOO_LONG_FIELD = "clipLengthsTooLong";
 
 /** Whether a video of this length is too short for every one of these clip lengths. Auto always fits, and so does a video of unknown length. */
 export function clipLengthsTooLong(ranges: readonly ClipLengthRange[], videoSec: number | null): boolean {
@@ -72,7 +75,7 @@ export function clipLengthsTooLong(ranges: readonly ClipLengthRange[], videoSec:
 /** The lengths a video has room for. A chosen one it has no room for is left out, as the run leaves it out; it stays in the
  * settings, so a longer part of the video brings it back. */
 export function offeredClipLengths(videoSec: number | null): ExplicitClipLengthRange[] {
-  return OFFERED_CLIP_LENGTH_RANGES.filter((range) => !clipLengthsTooLong([range], videoSec));
+  return EXPLICIT_CLIP_LENGTH_RANGES.filter((range) => !clipLengthsTooLong([range], videoSec));
 }
 
 /** The chosen lengths a run on this video can deliver. When none fits nothing is left out: the warning names the choice. */

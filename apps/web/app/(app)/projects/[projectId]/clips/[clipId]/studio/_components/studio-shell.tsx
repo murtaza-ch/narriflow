@@ -66,6 +66,7 @@ import { TranscriptPanel } from "./transcript/transcript-panel";
 import { VideoPreview } from "./video-preview";
 import { ToolSidebar } from "./tool-sidebar";
 import { Timeline } from "./timeline";
+import { zoomOutStep } from "./timeline-zoom";
 import { KeyboardShortcutsModal } from "./keyboard-shortcuts-modal";
 import type { DisplayClock, PlaybackClock } from "./playback-clock";
 import { buildStudioCutPlan, buildSegmentsFromUtterances,
@@ -2636,7 +2637,7 @@ export function StudioShell({
           setTimelineZoom((z) => Math.min(8, z + 0.25));
           break;
         case "-":
-          setTimelineZoom((z) => Math.max(0.05, z - 0.25));
+          setTimelineZoom((z) => zoomOutStep(z, duration));
           break;
         case "n":
         case "N":

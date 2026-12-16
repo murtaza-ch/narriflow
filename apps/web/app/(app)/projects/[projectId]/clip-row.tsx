@@ -28,6 +28,8 @@ import {
 	clipAspectRatioOptions,
 	type ClipAspectRatio,
 	type ProjectPageClip,
+	socialProviderMediaIssue,
+	YOUTUBE_SHORTS_MAX_SEC,
 } from "@narriflow/validators";
 import { Box, Flex, SimpleGrid, Stack, Text } from "@chakra-ui/react";
 import {
@@ -914,6 +916,7 @@ export function ClipRow({
 											</Text>
 											{PLATFORMS.map((platform) => {
 												const strong = clip.platformFit.includes(platform.fit);
+												const label = platform.fit === "youtube_shorts" && clip.durationSec > YOUTUBE_SHORTS_MAX_SEC ? "YouTube" : platform.label;
 												return (
 													<Flex
 														key={platform.fit}
@@ -925,10 +928,10 @@ export function ClipRow({
 														bg={strong ? "accent.subtle" : "bg.soft"}
 														color={strong ? "accent.fg" : "fg.muted"}
 														fontSize="12px"
-														title={strong ? `A strong fit for ${platform.label}` : undefined}
+														title={strong ? `A strong fit for ${label}` : (socialProviderMediaIssue({ platform: platform.fit, durationSec: clip.durationSec, sizeBytes: null }) ?? undefined)}
 													>
 														{strong ? <Check size={11} aria-label="Strong fit" /> : null}
-														{platform.label}
+														{label}
 														<Text
 															as="span"
 															fontWeight="600"

@@ -201,7 +201,7 @@ The same `generation` object works on `POST /uploads`, `POST /projects` and `POS
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `maxClips` | `null` | The most clips to deliver, from 1 to 100. `null` is Auto: every good clip found. You can get fewer. |
-| `clipLengthRanges` | `["auto"]` | `["auto"]` on its own, or one or more of `under_30s`, `30_to_59s`, `60_to_89s`, `90s_to_3m`, `3_to_5m` and `5_to_10m`, each once. See [Clip lengths](#clip-lengths). |
+| `clipLengthRanges` | `["auto"]` | `["auto"]` on its own, or one or more of `under_30s`, `30_to_59s`, `60_to_89s`, `90s_to_3m`, `3_to_5m`, `5_to_10m` and `10_to_15m`, each once. See [Clip lengths](#clip-lengths). |
 | `defaultAspectRatio` | `9:16` | `9:16`, `1:1`, `16:9` or `4:5`. |
 | `captionPreset` | `brand_default` | A caption style ID, or `brand_default` for the Brand Profile's style. |
 | `mode` | `clip` | `clip` finds short clips. `caption_only` captions the whole video. |
@@ -226,8 +226,9 @@ The same `generation` object works on `POST /uploads`, `POST /projects` and `POS
 | `90s_to_3m` | 90 seconds to 3 minutes |
 | `3_to_5m` | At least 3 and under 5 minutes, from at least 6 minutes of processed video |
 | `5_to_10m` | At least 5 and under 10 minutes, from at least 10 minutes of processed video |
+| `10_to_15m` | 10 to 15 minutes, from at least 20 minutes of processed video |
 
-A length needs a processed part of the video at least as long as its shortest clip, and the two longest need more: 6 minutes for `3_to_5m` and 10 for `5_to_10m`. When you send several, a length the video has no room for gives no clips. When none of them fits, the run fails before it searches. `auto` has no such check.
+A length needs a processed part of the video at least as long as its shortest clip, and the three longest need more: 6 minutes for `3_to_5m`, 10 for `5_to_10m` and 20 for `10_to_15m`. When you send several, a length the video has no room for gives no clips. When none of them fits, the run fails before it searches. `auto` has no such check.
 
 The length applies to the clip as Narriflow selects it, before silence removal and any edits. The order you send the values in doesn't matter: Narriflow stores them shortest first.
 

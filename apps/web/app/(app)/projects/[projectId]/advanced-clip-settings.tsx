@@ -17,7 +17,7 @@ import {
 import { SocialPlatformMark } from "@/lib/social-platform-mark";
 import { CaptionPresetGallery } from "../../_shared/caption-preset-gallery";
 import { ClipLengthField, ClipLimitField } from "../../_shared/clip-limit-and-length-fields";
-import { clipLengthsLabel, clipLengthsThatFit, clipLimitLabel, processedSeconds } from "../../_shared/clip-limit-and-lengths";
+import { CLIP_LENGTHS_TOO_LONG_FIELD, clipLengthsLabel, clipLengthsThatFit, clipLengthsTooLong, clipLimitLabel, processedSeconds } from "../../_shared/clip-limit-and-lengths";
 import { LANGUAGE_OPTIONS } from "../../_shared/languages";
 import { InlineLabel, SettingsSection as Section, ToggleCard } from "../../_shared/settings-fields";
 import type { ProcessingRange } from "../../upload/_lib/recipe-settings";
@@ -99,6 +99,7 @@ export function AdvancedClipSettings({
   const [captionPreset, setCaptionPreset] = useState(defaultCaptionPreset);
 
   const clipMode = mode === "clip";
+  const videoSec = processedSeconds(sourceEdgeSec, timeframe);
   const platformSummary =
     platforms.length === platformOptions.length
       ? "All platforms"
@@ -107,7 +108,7 @@ export function AdvancedClipSettings({
           .map((option) => option.short)
           .join("+");
   const summary = clipMode
-    ? [clipLimitLabel(maxClips), clipLengthsLabel(clipLengthsThatFit(clipLengthRanges, processedSeconds(sourceEdgeSec, timeframe))) ?? "Auto length", platformSummary]
+    ? [clipLimitLabel(maxClips), clipLengthsLabel(clipLengthsThatFit(clipLengthRanges, videoSec)) ?? "Auto length", platformSummary]
     : ["Caption only"];
 
   // At least one platform stays selected; the last one can't be switched off.
@@ -151,6 +152,7 @@ export function AdvancedClipSettings({
       {clipMode && (
         <>
           {maxClips === null ? null : <input type="hidden" name="maxClips" value={maxClips} />}
+          {clipLengthsTooLong(clipLengthRanges, videoSec) ? <input type="hidden" name={CLIP_LENGTHS_TOO_LONG_FIELD} value="true" /> : null}
           {clipLengthRanges.map((range) => (
             <input key={range} type="hidden" name="clipLengthRanges" value={range} />
           ))}
@@ -233,7 +235,7 @@ export function AdvancedClipSettings({
                     <ClipLengthField
                       value={clipLengthRanges}
                       onChange={setClipLengthRanges}
-                      videoSec={processedSeconds(sourceEdgeSec, timeframe)}
+                      videoSec={videoSec}
                     />
                   </Section>
                 )}

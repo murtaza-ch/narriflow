@@ -4,7 +4,7 @@ import { encodeClipEditorDocumentForStorage } from "./clip-editor-document-persi
 import { toClipSnapshot } from "./clip.service";
 
 /** A stored detected clip of `durationSec`, speaking from its start to just short of its end. */
-function clipRow(durationSec: number, wholeSource = false): Parameters<typeof toClipSnapshot>[0] {
+function clipRow(durationSec: number, wholeSource = false, sourceSec = 600): Parameters<typeof toClipSnapshot>[0] {
   const startSec = 10, endSec = startSec + durationSec;
   const words = [
     { word: "Start.", startSec, endSec: startSec + 1, confidence: null },
@@ -21,7 +21,7 @@ function clipRow(durationSec: number, wholeSource = false): Parameters<typeof to
     deletedRanges: [],
   });
   return {
-    ...encodeClipEditorDocumentForStorage(document, { durationSec: 600, wholeSource }),
+    ...encodeClipEditorDocumentForStorage(document, { durationSec: sourceSec, wholeSource }),
     id: "clip-1",
     projectId: "project-1",
     editorRevision: 0,
@@ -31,11 +31,12 @@ function clipRow(durationSec: number, wholeSource = false): Parameters<typeof to
     title: "Title",
     hookText: "Start.",
     brollCues: null,
+    platformFit: ["tiktok", "youtube_shorts"],
     viralityScore: 70,
     previewStorageKey: null,
     createdAt: new Date("2026-12-11T00:00:00Z"),
     renders: [],
-    project: { sourceDurationSeconds: 600, sourceProbe: null },
+    project: { sourceDurationSeconds: sourceSec, sourceProbe: null },
   } as unknown as Parameters<typeof toClipSnapshot>[0];
 }
 
@@ -47,5 +48,10 @@ describe("clip snapshot", () => {
   test("reports a whole-source clip up to its own limit, which a longest clip of 15 minutes did not move", () => {
     expect(toClipSnapshot(clipRow(180.4, true))).toMatchObject({ startSec: 10, endSec: 190, durationSec: 180 });
     expect(toClipSnapshot(clipRow(400))).toMatchObject({ startSec: 10, endSec: 410, durationSec: 400 });
+  });
+
+  test("a clip even a moment over ten minutes is no fit for TikTok, though it reads as ten minutes", () => {
+    expect(toClipSnapshot(clipRow(600, false, 900))).toMatchObject({ durationSec: 600, platformFit: ["tiktok", "youtube_shorts"] });
+    expect(toClipSnapshot(clipRow(600.04, false, 900))).toMatchObject({ durationSec: 600, platformFit: ["youtube_shorts"] });
   });
 });

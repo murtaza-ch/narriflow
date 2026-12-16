@@ -7,7 +7,6 @@ import {
   clipLengthFamilies,
   clipLengthPolicy,
   clipLengthRangesSchema,
-  contentPackInputSchema,
   contentPackSchema,
   EXPLICIT_CLIP_LENGTH_RANGES,
   generateProjectRequestSchema,
@@ -15,7 +14,6 @@ import {
   mcpGenerateClipsSchema,
   mcpSubmitVideoSchema,
   mcpUploadVideoSchema,
-  OFFERED_CLIP_LENGTH_RANGES,
   openUploadSessionSchema,
   parseStoredContentPack,
   recipeInputSchema,
@@ -61,18 +59,6 @@ describe("contentPackSchema", () => {
       expect(clipLengthRangesSchema.safeParse(ranges).success).toBe(false);
     }
     expect(clipLengthRangesSchema.parse([...EXPLICIT_CLIP_LENGTH_RANGES])).toEqual([...EXPLICIT_CLIP_LENGTH_RANGES]);
-  });
-
-  test("a client can send only the lengths on offer, while stored settings may hold any", () => {
-    const input = (clipLengthRanges: unknown) => [
-      generationSettingsSchema.safeParse({ clipLengthRanges }).success,
-      contentPackInputSchema.safeParse({ ...buildGenerationContentPack(), clipLengthRanges }).success,
-    ];
-    expect(input([...OFFERED_CLIP_LENGTH_RANGES])).toEqual([true, true]);
-    expect(input(["auto"])).toEqual([true, true]);
-    expect(input(["10_to_15m"])).toEqual([false, false]);
-    expect(input(["5_to_10m", "10_to_15m"])).toEqual([false, false]);
-    expect(contentPackSchema.parse({ ...baseContentPack, clipLengthRanges: ["10_to_15m"] }).clipLengthRanges).toEqual(["10_to_15m"]);
   });
 
   test("generation settings refuse the removed fields instead of ignoring them", () => {
@@ -233,9 +219,7 @@ describe("addEmojis generation setting", () => {
     ] as const;
     for (const [schema, value] of body(on)) expect(schema.safeParse(value).success).toBe(true);
     for (const [schema, value] of body({ ...rest, clipLengthPreset: "120_to_180s" })) expect(schema.safeParse(value).success).toBe(false);
-    // The length that waits for its own test is refused at every one of these doors too.
-    for (const [schema, value] of body({ ...on, clipLengthRanges: ["3_to_5m", "5_to_10m"] })) expect(schema.safeParse(value).success).toBe(true);
-    for (const [schema, value] of body({ ...on, clipLengthRanges: ["10_to_15m"] })) expect(schema.safeParse(value).success).toBe(false);
+    for (const [schema, value] of body({ ...on, clipLengthRanges: [...EXPLICIT_CLIP_LENGTH_RANGES] })) expect(schema.safeParse(value).success).toBe(true);
   });
 
   test("REST and MCP generation settings carry it into the committed Content Pack", () => {
@@ -257,7 +241,7 @@ describe("addEmojis generation setting", () => {
     }
   });
 
-  test("REST and MCP take lengths up to 10 minutes and refuse the one that waits for its own test", () => {
+  test("REST and MCP take every clip length, and Auto only alone", () => {
     const base = { workspaceId: WORKSPACE, clientIdempotencyKey: KEY }, url = "https://youtube.com/watch?v=abc";
     const accepts = (clipLengthRanges: string[]) => [
       restApiSchemas.submitVideoRequestSchema.safeParse({ url, generation: { clipLengthRanges } }),
@@ -267,8 +251,8 @@ describe("addEmojis generation setting", () => {
       mcpUploadVideoSchema.safeParse({ ...base, generation: { clipLengthRanges } }),
       mcpGenerateClipsSchema.safeParse({ ...base, projectId: PROJECT, generation: { clipLengthRanges } }),
     ].map(({ success }) => success);
-    expect(accepts(["3_to_5m", "5_to_10m"])).toEqual(Array(6).fill(true));
-    expect(accepts(["10_to_15m"])).toEqual(Array(6).fill(false));
+    expect(accepts([...EXPLICIT_CLIP_LENGTH_RANGES])).toEqual(Array(6).fill(true));
+    expect(accepts(["auto", "10_to_15m"])).toEqual(Array(6).fill(false));
   });
 
   test("a Recipe stored before the setting existed reads with it off", () => {

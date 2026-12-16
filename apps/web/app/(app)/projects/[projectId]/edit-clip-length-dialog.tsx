@@ -96,6 +96,12 @@ function formatClock(seconds: number): string {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${tenths}`;
 }
 
+/** "42.5s", and from a minute up "14:57.8". */
+function formatLength(seconds: number): string {
+  const tenths = Math.round(seconds * 10);
+  return tenths < 600 ? `${(tenths / 10).toFixed(1)}s` : `${Math.floor(tenths / 600)}:${((tenths % 600) / 10).toFixed(1).padStart(4, "0")}`;
+}
+
 /** mm:ss.cc — the editable-field format (centisecond precision like the API). */
 function formatClockCs(seconds: number, round: (value: number) => number = Math.floor): string {
   // Through whole milliseconds, so 900.01 never reads as 15:00.00.
@@ -1370,7 +1376,7 @@ export function EditClipLengthDialog(props: {
                   <Text fontSize="13px" color="fg.muted">
                     Length{" "}
                     <Text as="span" color="fg" fontWeight="600" fontVariantNumeric="tabular-nums">
-                      {durationSec.toFixed(1)}s
+                      {formatLength(durationSec)}
                     </Text>
                     {Math.abs(lengthChangeSec) >= 0.05 ? (
                       <Text
@@ -1386,7 +1392,7 @@ export function EditClipLengthDialog(props: {
                         title="Change from the saved length"
                       >
                         {lengthChangeSec > 0 ? "+" : "−"}
-                        {Math.abs(lengthChangeSec).toFixed(1)}s
+                        {formatLength(Math.abs(lengthChangeSec))}
                       </Text>
                     ) : null}
                   </Text>

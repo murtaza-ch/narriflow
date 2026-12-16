@@ -37,7 +37,7 @@ import {
   X,
 } from "lucide-react";
 import type { ClipAspectRatio, ClipRenderResolution } from "@narriflow/validators";
-import { userErrorMessage } from "@narriflow/validators";
+import { exportBundleSizeIssue, userErrorMessage } from "@narriflow/validators";
 import { UpgradeGem, useUpgrade, type UpgradePrompt } from "../../_components/upgrade";
 import { RenderClipsButton } from "./render-clips-button";
 import {
@@ -204,6 +204,10 @@ export function CampaignCommandBar({
     "idle" | "loading" | "ready" | "error"
   >("idle");
 
+  const bundleSizeIssue = exportBundleSizeIssue(
+    (bundlePreflight?.items ?? []).reduce((total, item) => total + (item.status === "eligible" ? item.estimatedSizeBytes : 0), 0),
+  );
+
   const clipsById = useMemo(
     () =>
       new Map(
@@ -323,6 +327,7 @@ export function CampaignCommandBar({
       submitting ||
       bundlePreflightState !== "ready" ||
       (bundlePreflight?.counts.eligible ?? 0) === 0 ||
+      bundleSizeIssue !== null ||
       !state.availableActions.includes("export_bundle")
     ) return;
     setSubmitting(true);
@@ -848,6 +853,7 @@ export function CampaignCommandBar({
                         <Text fontSize="13px">Verifying revisions and immutable files</Text>
                       </Flex>
                     ) : null}
+                    {bundleSizeIssue ? <CampaignNotice>{bundleSizeIssue}</CampaignNotice> : null}
                     {bundlePreflight &&
                     bundlePreflight.counts.stale + bundlePreflight.counts.ineligible > 0 ? (
                       <CampaignNotice>
@@ -982,7 +988,8 @@ export function CampaignCommandBar({
                     disabled={
                       submitting ||
                       bundlePreflightState !== "ready" ||
-                      (bundlePreflight?.counts.eligible ?? 0) === 0
+                      (bundlePreflight?.counts.eligible ?? 0) === 0 ||
+                      bundleSizeIssue !== null
                     }
                     onClick={createBundle}
                   >

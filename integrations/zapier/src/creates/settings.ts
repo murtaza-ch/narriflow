@@ -12,6 +12,7 @@ const CLIP_LENGTH_LABELS: Record<string, string> = {
   '90s_to_3m': '90 seconds to 3 minutes',
   '3_to_5m': '3 to 5 minutes',
   '5_to_10m': '5 to 10 minutes',
+  '10_to_15m': '10 to 15 minutes',
 };
 const CLIP_LENGTH_ORDER = Object.keys(CLIP_LENGTH_LABELS);
 
@@ -27,7 +28,7 @@ export const GENERATION_FIELDS: PlainInputField[] = [
     label: 'Clip Length',
     list: true,
     choices: CLIP_LENGTH_LABELS,
-    helpText: 'Choose one or more lengths, or leave empty for Auto. Auto can\'t be combined with other lengths. Applies before silence removal and edits.',
+    helpText: 'Choose one or more lengths, or leave empty for Auto. Auto can\'t be combined with other lengths. Applies before silence removal and edits. Clips of 3 to 5 minutes need a video of at least 6 minutes, 5 to 10 at least 10, and 10 to 15 at least 20.',
   },
   {
     key: 'specificMoments',

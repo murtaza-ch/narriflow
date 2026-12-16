@@ -55,9 +55,13 @@
             {
                 "label": "5 to 10 minutes",
                 "value": "5_to_10m"
+            },
+            {
+                "label": "10 to 15 minutes",
+                "value": "10_to_15m"
             }
         ],
-        "help": "Choose one or more lengths, or leave empty for Auto. Auto can't be combined with other lengths. Applies before silence removal and edits."
+        "help": "Choose one or more lengths, or leave empty for Auto. Auto can't be combined with other lengths. Applies before silence removal and edits. Clips of 3 to 5 minutes need a video of at least 6 minutes, 5 to 10 at least 10, and 10 to 15 at least 20."
     },
     {
         "name": "specificMoments",

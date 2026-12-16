@@ -44,6 +44,9 @@ export const SOCIAL_PLATFORM_LABELS: Record<SocialProviderCapabilityPlatform, st
   x: "X",
 };
 
+/** YouTube shows an upload over this length as a regular video, not a Short. */
+export const YOUTUBE_SHORTS_MAX_SEC = 180;
+
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 
 /** Why the platform refuses this finished video for its length or size, in words for the person, or null.
@@ -62,6 +65,11 @@ export function socialProviderMediaIssue(input: {
   if (maxBytes !== null && input.sizeBytes !== null && input.sizeBytes > maxBytes)
     return `${label} takes files of up to ${Math.floor(maxBytes / 1e6)} MB, and this one is ${Math.ceil(input.sizeBytes / 1e6)} MB.`;
   return null;
+}
+
+/** The platforms among these that take a video of this length. */
+export function platformsForLength<Platform extends SocialProviderCapabilityPlatform>(platforms: readonly Platform[], durationSec: number): Platform[] {
+  return platforms.filter((platform) => socialProviderMediaIssue({ platform, durationSec, sizeBytes: null }) === null);
 }
 
 export function socialProviderAcceptsMedia(input: {

@@ -152,7 +152,7 @@ const importReady = (edgeSec: number) =>
     emit({ event: "workflow.stage.updated", projectId: PROJECT, workflowRunId: PROJECT, seq: 9, stage: "ingest_ready", status: "completed", progress: 100, errorCode: null, emittedAt: "2026-12-15T00:00:00.000Z" } as unknown as WorkflowStageUpdatedEvent);
   });
 
-const ALL = ["Auto", "<30s", "30–59s", "60–89s", "90s–3m", "3–5m", "5–10m"];
+const ALL = ["Auto", "<30s", "30–59s", "60–89s", "90s–3m", "3–5m", "5–10m", "10–15m"];
 
 test("a resumed import of unknown length offers every length until the import has measured it", async () => {
   await mount({ resumed: { sourceDurationSec: null } });
@@ -170,7 +170,7 @@ test("a resumed import starts from the length the server knows, inside the part 
   await mount({ resumed: { sourceDurationSec: 75, processingEndSec: 40, clipLengthRanges: ["90s_to_3m"] } });
   // The saved choice can't fit, so it has no chip, but the import says why.
   expect(chips()).toEqual(["Auto", "<30s", "30–59s"]);
-  expect(browser.document.body.textContent).toContain("This video is too short for the clip lengths you chose.");
+  expect(browser.document.body.textContent).toContain("The video, or the part of it you chose, is too short for these clip lengths. Choose Auto or a shorter length. Clips of 3 to 5 minutes need 6 minutes of video, 5 to 10 need 10, and 10 to 15 need 20.");
   expect(submitButton().disabled).toBe(true);
   expect(submitButton().parentElement?.textContent).toContain("Choose a shorter clip length or Auto.");
   await act(async () => ([...browser.document.querySelectorAll('[aria-label="Clip length"] button')].find((chip) => chip.textContent === "<30s") as unknown as HTMLButtonElement).click());
@@ -250,7 +250,7 @@ test("a feed's own length limits nothing, since the import measures the episode"
   await type('input[aria-label="Project title"]', "Episode 12");
   await press(named("Continue to clip settings"));
   expect(chips()).toEqual(ALL);
-  expect(browser.document.body.textContent).not.toContain("This video is too short for the clip lengths you chose.");
+  expect(browser.document.body.textContent).not.toContain("The video, or the part of it you chose, is too short for these clip lengths. Choose Auto or a shorter length. Clips of 3 to 5 minutes need 6 minutes of video, 5 to 10 need 10, and 10 to 15 need 20.");
   expect(named("Upload & get AI clips").disabled).toBe(false);
 });
 

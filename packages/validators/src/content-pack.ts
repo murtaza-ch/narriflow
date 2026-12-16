@@ -18,9 +18,6 @@ export const generationModeSchema = z.enum(["clip", "caption_only"]);
 export const EXPLICIT_CLIP_LENGTH_RANGES = ["under_30s", "30_to_59s", "60_to_89s", "90s_to_3m", "3_to_5m", "5_to_10m", "10_to_15m"] as const;
 export type ExplicitClipLengthRange = (typeof EXPLICIT_CLIP_LENGTH_RANGES)[number];
 
-/** The lengths on offer. 10 to 15 minutes is built but waits for its own quality test (ADR 0033). */
-export const OFFERED_CLIP_LENGTH_RANGES = ["under_30s", "30_to_59s", "60_to_89s", "90s_to_3m", "3_to_5m", "5_to_10m"] as const satisfies readonly ExplicitClipLengthRange[];
-
 export const clipLengthRangeSchema = z.enum(["auto", ...EXPLICIT_CLIP_LENGTH_RANGES]);
 export type ClipLengthRange = z.infer<typeof clipLengthRangeSchema>;
 
@@ -37,15 +34,6 @@ export const clipLengthRangesSchema = z
   .array(clipLengthRangeSchema)
   .min(1)
   .max(EXPLICIT_CLIP_LENGTH_RANGES.length)
-  .refine(distinct, DISTINCT)
-  .refine(autoAlone, AUTO_ALONE)
-  .overwrite(shortestFirst);
-
-/** The same choice as a client may send it. */
-export const offeredClipLengthRangesSchema = z
-  .array(z.enum(["auto", ...OFFERED_CLIP_LENGTH_RANGES]))
-  .min(1)
-  .max(OFFERED_CLIP_LENGTH_RANGES.length)
   .refine(distinct, DISTINCT)
   .refine(autoAlone, AUTO_ALONE)
   .overwrite(shortestFirst);
@@ -116,10 +104,7 @@ export type ContentPack = z.infer<typeof contentPackSchema>;
 /** Settings a client sends. An unknown field is refused, so a client older than a renamed
  * setting gets an error instead of silently saving that setting's default. Stored rows carry
  * database columns too, so they are read with `contentPackSchema`. */
-export const contentPackInputSchema = contentPackSchema.strict().refine(
-  (pack) => offeredClipLengthRangesSchema.safeParse(pack.clipLengthRanges).success,
-  { path: ["clipLengthRanges"], message: "Choose a clip length that is on offer" },
-);
+export const contentPackInputSchema = contentPackSchema.strict();
 
 /** Validates stored settings and projects exactly the canonical Content Pack
  * fields. Database identity, draft state, and timestamps stay with storage. */

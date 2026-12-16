@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { SOCIAL_PROVIDER_CAPABILITIES, socialCaptionLength, socialProviderAcceptsMedia, socialProviderMediaIssue, xWeightedLength } from "./social-provider-capabilities";
+import { SOCIAL_PROVIDER_CAPABILITIES, platformsForLength, socialCaptionLength, socialProviderAcceptsMedia, socialProviderMediaIssue, xWeightedLength } from "./social-provider-capabilities";
 
 describe("X weighted caption length", () => {
 	test("counts Latin as 1, CJK and emoji as 2, and every link as 23", () => {
@@ -60,5 +60,11 @@ describe("a finished video against a platform's length and size", () => {
 		expect(issue("instagram_reels", 700, 300_000_001)).toBe("Instagram Reels takes files of up to 300 MB, and this one is 301 MB.");
 		expect(issue("tiktok", 200, 1_000, 180)).toBe("TikTok takes videos of up to 3:00, and this one is 3:20.");
 		expect(issue("tiktok", 700, 1_000, 3_600)).toBe("TikTok takes videos of up to 10:00, and this one is 11:40.");
+	});
+	test("a clip over ten minutes no longer fits TikTok, and one over a minute no longer fits Facebook", () => {
+		const all = ["tiktok", "youtube_shorts", "instagram_reels", "facebook_reels"] as const;
+		expect(platformsForLength(all, 45)).toEqual([...all]);
+		expect(platformsForLength(all, 600)).toEqual(["tiktok", "youtube_shorts", "instagram_reels"]);
+		expect(platformsForLength(all, 720)).toEqual(["youtube_shorts", "instagram_reels"]);
 	});
 });

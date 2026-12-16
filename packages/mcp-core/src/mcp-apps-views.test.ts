@@ -13,6 +13,18 @@ describe("Assistant card product projections", () => {
     expect(card.html).toContain("0:47–1:06");
     expect(card.html).toContain('aria-valuenow="96"');
   }));
+  test("the upload card says how much video each long clip length needs", () => {
+    const card = (clipLengthRanges: string[], recipeId?: string, mode = "clip") => uploadView({}, { recipeId, generationContext: { contentPack: { clipLengthRanges, mode } } }).html;
+    expect(card(["under_30s", "5_to_10m", "10_to_15m"])).toContain("5–10m clips need a video of at least 10 minutes. 10–15m clips need a video of at least 20 minutes.");
+    expect(card(["90s_to_3m"])).not.toContain("need a video");
+    expect(card(["10_to_15m"], "recipe")).not.toContain("need a video");
+    expect(card(["10_to_15m"], undefined, "caption_only")).not.toContain("need a video");
+  });
+  test("a clip too long to be a Short is named a fit for YouTube", () => {
+    const fit = (durationSec: number) => clipView({ clip: { startSec: 0, endSec: durationSec, durationSec, platformFit: ["youtube_shorts"], scores: {} } }).html;
+    expect(fit(180)).toContain('aria-label="Best on YouTube Shorts"');
+    expect(fit(720)).toContain('aria-label="Best on YouTube"');
+  });
   test("upload displays choices without exposing signed continuations or replay identity", bindServiceTestEnvironment(() => {
     const card = uploadView({ workspaceId: "private-workspace", handoffUrl: "https://narriflow.test/?intent=private-token", localUploadCommand: "private-command" }, { clientIdempotencyKey: "private-key", generationContext: { contentPack: { defaultAspectRatio: "9:16", maxClips: 5, clipLengthRanges: ["under_30s", "60_to_89s"], captionPreset: "minimal" } } });
     expect(card.html).not.toContain("private-");

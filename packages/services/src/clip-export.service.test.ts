@@ -406,7 +406,8 @@ describe("Workspace export delivery", () => {
     expect(page.nextCursor).toBe("next");
     const [done, failed, lost] = page.items[0]!.variants;
     expect(done).toMatchObject({ id: "done", hasAsset: true });
-    expect(new URL(done!.previewUrl!).searchParams.get("X-Amz-Expires")).toBe("900");
+    // Longer than the longest clip plays.
+    expect(new URL(done!.previewUrl!).searchParams.get("X-Amz-Expires")).toBe("3600");
     expect(failed).toMatchObject({ hasAsset: false, previewUrl: null });
     expect(lost).toMatchObject({ hasAsset: false, previewUrl: null });
     expect(JSON.stringify(page)).not.toContain("storageKey");

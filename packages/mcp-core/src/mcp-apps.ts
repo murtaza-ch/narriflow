@@ -8,7 +8,7 @@ import { narriflowAppHtml } from "./mcp-apps/v2/document";
 export type NarriflowAppView = "upload" | "progress" | "clip-review" | "publication-confirmation";
 export type NarriflowUploadAction = "open" | "status" | "grants" | "finalize" | "discard";
 /** Hosts cache a card for a day, so any change to the cards needs a new address. */
-const viewUri = (view: NarriflowAppView) => `ui://narriflow/v6/${view}.html`;
+const viewUri = (view: NarriflowAppView) => `ui://narriflow/v7/${view}.html`;
 const views: NarriflowAppView[] = ["upload", "progress", "clip-review", "publication-confirmation"];
 
 export function getNarriflowAppToolMeta(view: NarriflowAppView) {

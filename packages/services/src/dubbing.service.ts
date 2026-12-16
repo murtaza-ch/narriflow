@@ -8,6 +8,7 @@ import {
   clipAspectRatioDbSchema,
   clipAspectRatioFromDb,
   clipAspectRatioToDb,
+  clipExportDurationSec,
   clipSourceEdgeSec,
   planDubSegments,
   planLimits,
@@ -289,10 +290,12 @@ export class DubbingService {
           if (document.censorSegments.some((segment) => segment.enabled)) throw new DubbingFailureError("dubbing_censor_unsupported", "Dubbing is not available for clips with Auto Censor edits.");
           // The dub's video is an export of this document: refuse before paid work what the export would refuse.
           assertClipExportDocumentAllowed(resolvePricingTier(workspace.pricingTier), document);
+          // Before the segment plan: a long clip has too many segments as well, and cutting down to those would not be enough.
+          const { maxClipSeconds } = planLimits(workspace.pricingTier).dubs;
+          if (clipExportDurationSec({ startSec: document.clipStartSec, endSec: document.clipEndSec, deletedRanges: document.deletedRanges, sceneBlocks: document.sceneBlocks }) > maxClipSeconds)
+            throw new DubbingFailureError("dubbing_clip_too_long", `Dubbing takes clips of up to ${maxClipSeconds / 60} minutes on your plan. Trim this clip and try again.`);
           const plan = planDubSegments(document);
           if (plan.kind === "refused") throw new DubbingFailureError(plan.code, planRefusalMessage[plan.code]);
-          const seconds = plan.editedDurationSec + document.sceneBlocks.reduce((sum, block) => sum + block.durationSec, 0);
-          if (seconds > planLimits(workspace.pricingTier).dubs.maxClipSeconds) throw new DubbingFailureError("dubbing_clip_too_long", "The clip is too long for dubbing.");
           const id = randomUUID();
           const request = frozenDubbingRequestSchema.parse({ version: 1, kind: "dubbing_request", dubId: id, workflowRunId: run.id,
             projectId, workspaceId: scope.workspaceId, actorUserId: scope.actorUserId, clipId: source.id, editorRevision: source.editorRevision, sourceRevision: source.project.sourceRevision,

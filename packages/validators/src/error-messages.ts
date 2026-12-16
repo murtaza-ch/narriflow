@@ -100,7 +100,7 @@ export const USER_ERROR_MESSAGES: Record<string, string> = {
 	source_has_no_speech:
 		"We couldn't find any speech in this video, so there is nothing to pick clips from. Try Caption only, or upload a video with audio.",
 	clip_length_exceeds_source:
-		"This video is too short for the clip lengths you chose.",
+		"The video, or the part of it you chose, is too short for these clip lengths. Choose Auto or a shorter length. Clips of 3 to 5 minutes need 6 minutes of video, 5 to 10 need 10, and 10 to 15 need 20.",
 	source_video_unavailable:
 		"The original video isn't available, so we can't make clips from it. Upload the video again to make more.",
 	whole_source_too_long:
@@ -190,7 +190,7 @@ export const USER_ERROR_MESSAGES: Record<string, string> = {
 	dubbing_censor_unsupported:
 		"Dubbing isn't available for clips with Auto Censor edits. Turn Auto Censor off for this clip, then try again.",
 	dubbing_clip_too_long:
-		"This clip is too long to dub on your plan. Trim it in the editor, then try again.",
+		"Dubs work on clips of up to 3 minutes. Trim this clip in the editor, then try again.",
 	dub_narration_unfit:
 		"The translated narration is too long to fit this clip's timing. Try again or pick another language.",
 	dub_provider_rejected:

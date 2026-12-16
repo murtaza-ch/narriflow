@@ -44,6 +44,7 @@ import {
   getEffectiveClipTiming,
   joinTranscriptWords,
   parseClipLayoutEvidence,
+  platformsForLength,
   replaceCaptionEmojis,
   resolveCaptionEmojiAnchors,
   resolvePricingTier,
@@ -178,9 +179,9 @@ function clipReviewFacts(row: Prisma.ClipGetPayload<{ select: typeof clipReviewS
     if (!item || typeof item !== "object" || !("text" in item) || typeof item.text !== "string") return [];
     return [{ word: item.text }];
   })).slice(0, 2_000) : "";
-  return { ...facts, platformFit: facts.platformFit as ClipPlatformTarget[],
-    // The length it plays and exports: cuts removed, inserted scenes added.
-    durationSec: Math.round(clipExportDurationSec({ startSec: facts.startSec, endSec: facts.endSec, deletedRanges, sceneBlocks }) * 10) / 10,
+  // The length it plays and exports: cuts removed, inserted scenes added.
+  const durationSec = clipExportDurationSec({ startSec: facts.startSec, endSec: facts.endSec, deletedRanges, sceneBlocks });
+  return { ...facts, platformFit: platformsForLength(facts.platformFit as ClipPlatformTarget[], durationSec), durationSec: Math.round(durationSec * 10) / 10,
     hasPreview: Boolean(previewStorageKey), createdAt: createdAt.toISOString(),
     ...(transcriptSlice !== undefined ? { transcriptExcerpt: excerpt } : {}) };
 }
@@ -285,6 +286,9 @@ export function toClipSnapshot(clip: ClipWithRenders): ClipSnapshot {
     tailPadSec: 0,
     ...(clip.wholeSource ? { maxDurationSec: WHOLE_SOURCE_CLIP_MAX_DURATION_SEC } : {}),
   });
+  // The length it plays and exports: cuts removed, inserted scenes added.
+  const durationSec = clipExportDurationSec({ startSec: effective.startSec, endSec: effective.endSec,
+    deletedRanges: editorDocument.deletedRanges, sceneBlocks: editorDocument.sceneBlocks });
 
   return {
     id: clip.id,
@@ -294,16 +298,14 @@ export function toClipSnapshot(clip: ClipWithRenders): ClipSnapshot {
     status: clip.status as ClipSnapshot["status"],
     startSec: effective.startSec,
     endSec: effective.endSec,
-    // The length it plays and exports: cuts removed, inserted scenes added.
-    durationSec: Math.round(clipExportDurationSec({ startSec: effective.startSec, endSec: effective.endSec,
-      deletedRanges: editorDocument.deletedRanges, sceneBlocks: editorDocument.sceneBlocks }) * 10) / 10,
+    durationSec: Math.round(durationSec * 10) / 10,
     wholeSource: clip.wholeSource,
     title: clip.title,
     hookText: clip.hookText,
     payoffText: clip.payoffText,
     reasoning: clip.reasoning,
     category: clip.category as ClipSnapshot["category"],
-    platformFit: clip.platformFit as ClipPlatformTarget[],
+    platformFit: platformsForLength(clip.platformFit as ClipPlatformTarget[], durationSec),
     viralityScore: clip.viralityScore,
     hookStrengthScore: clip.hookStrengthScore,
     emotionalIntensityScore: clip.emotionalIntensityScore,

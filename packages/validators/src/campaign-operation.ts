@@ -5,6 +5,13 @@ import { applySceneTemplateSchema } from "./scene-template";
 // The aggregate source cap for an Export Bundle. Native archiving streams
 // frozen inputs into one ZIP, with separately bounded manifest/ZIP overhead.
 export const MAX_EXPORT_BUNDLE_INPUT_BYTES = 4 * 1024 * 1024 * 1024;
+
+/** Why files of this total size can't go into one ZIP, or null. */
+export function exportBundleSizeIssue(totalBytes: number): string | null {
+  return totalBytes > MAX_EXPORT_BUNDLE_INPUT_BYTES
+    ? `One ZIP holds up to 4 GB, and these files are ${(Math.ceil((totalBytes / 1024 ** 3) * 10) / 10).toFixed(1)} GB. Choose fewer clips.`
+    : null;
+}
 export const CAMPAIGN_SELECTION_LIMIT = 100;
 export const CAMPAIGN_OPERATION_ITEM_CONCURRENCY = 1;
 
@@ -106,13 +113,8 @@ export const exportBundleManifestSchema = z.strictObject({
     (bundleTotal, item) => bundleTotal + item.files.reduce((itemTotal, file) => itemTotal + file.sizeBytes, 0),
     0,
   );
-  if (total > MAX_EXPORT_BUNDLE_INPUT_BYTES) {
-    context.addIssue({
-      code: "custom",
-      path: ["included"],
-      message: "export bundle exceeds the maximum aggregate input size",
-    });
-  }
+  const issue = exportBundleSizeIssue(total);
+  if (issue) context.addIssue({ code: "custom", path: ["included"], message: issue });
 });
 
 export type ExportBundleManifest = z.infer<typeof exportBundleManifestSchema>;

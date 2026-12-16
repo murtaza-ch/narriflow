@@ -22,12 +22,18 @@ describe("clip lengths", () => {
     expect(toggleClipLength(["auto"], "auto")).toEqual(["auto"]);
   });
 
+  test("clearing the last length on show turns Auto on, even when one the video has no room for was chosen too", () => {
+    expect(toggleClipLength(["5_to_10m", "10_to_15m"], "5_to_10m", 900)).toEqual(["auto"]);
+    expect(toggleClipLength(["5_to_10m", "10_to_15m"], "5_to_10m", 1200)).toEqual(["10_to_15m"]);
+    expect(toggleClipLength(["10_to_15m"], "5_to_10m", 900)).toEqual(["5_to_10m", "10_to_15m"]);
+  });
+
   test("a known video length leaves out the lengths it has no room for", () => {
     const short = ["under_30s", "30_to_59s", "60_to_89s", "90s_to_3m"] as const;
-    expect(offeredClipLengths(null)).toEqual([...short, "3_to_5m", "5_to_10m"]);
+    expect(offeredClipLengths(null)).toEqual([...short, "3_to_5m", "5_to_10m", "10_to_15m"]);
     expect(offeredClipLengths(90)).toEqual([...short]);
-    // A long length needs a video twice its shortest clip. The longest is not on offer yet.
-    expect([359, 360, 600, 1200].map((sec) => offeredClipLengths(sec).slice(short.length))).toEqual([[], ["3_to_5m"], ["3_to_5m", "5_to_10m"], ["3_to_5m", "5_to_10m"]]);
+    // A long length needs a video twice its shortest clip.
+    expect([359, 360, 600, 1199, 1200].map((sec) => offeredClipLengths(sec).slice(short.length))).toEqual([[], ["3_to_5m"], ["3_to_5m", "5_to_10m"], ["3_to_5m", "5_to_10m"], ["3_to_5m", "5_to_10m", "10_to_15m"]]);
     expect(offeredClipLengths(89)).toEqual(["under_30s", "30_to_59s", "60_to_89s"]);
     expect(offeredClipLengths(29)).toEqual(["under_30s"]);
     expect(offeredClipLengths(45)).toEqual(["under_30s", "30_to_59s"]);

@@ -28,7 +28,7 @@ const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve
 const chip = (label: string) => [...form.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="Clip length"] button')].find((button) => button.textContent === label);
 const chips = () => [...form.querySelectorAll('[role="group"][aria-label="Clip length"] button')].map((button) => button.textContent);
 const submitted = (name: string) => [...form.querySelectorAll<HTMLInputElement>(`input[type="hidden"][name="${name}"]`)].map((input) => input.value);
-const TOO_SHORT = "This video is too short for the clip lengths you chose.";
+const TOO_SHORT = "The video, or the part of it you chose, is too short for these clip lengths. Choose Auto or a shorter length. Clips of 3 to 5 minutes need 6 minutes of video, 5 to 10 need 10, and 10 to 15 need 20.";
 
 async function mount(props: Partial<Parameters<typeof AdvancedClipSettings>[0]>) {
 	const { createRoot } = await import("react-dom/client");
@@ -78,12 +78,15 @@ test("the lengths follow the timeframe as it moves, and a chosen one comes back 
 	expect(submitted("processingEndSec")).toEqual([]);
 	expect(chips()).toEqual(["Auto", "<30s", "30–59s"]);
 	expect(form.textContent).toContain(TOO_SHORT);
+	// What stops Detect clips from starting a run that can't make a clip.
+	expect(submitted("clipLengthsTooLong")).toEqual(["true"]);
 
 	await key("Start time", "ArrowLeft");
 	await settle();
 	expect(chips()).toEqual(["Auto", "<30s", "30–59s", "60–89s"]);
 	expect(chip("60–89s")?.getAttribute("aria-pressed")).toBe("true");
 	expect(form.textContent).not.toContain(TOO_SHORT);
+	expect(submitted("clipLengthsTooLong")).toEqual([]);
 	expect(submitted("processingStartSec")).toEqual([]);
 });
 
@@ -99,5 +102,5 @@ test("the last run's timeframe is where the next one starts, and a source of unk
 	});
 	await settle();
 	expect(submitted("processingEndSec")).toEqual([]);
-	expect(chips()).toEqual(["Auto", "<30s", "30–59s", "60–89s", "90s–3m", "3–5m", "5–10m"]);
+	expect(chips()).toEqual(["Auto", "<30s", "30–59s", "60–89s", "90s–3m", "3–5m", "5–10m", "10–15m"]);
 });

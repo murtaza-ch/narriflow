@@ -9,6 +9,7 @@ import { type GenerationContentStart, sourceLanguageCodeSchema } from "@narriflo
 import { upgradePromptFromFailure } from "@/lib/authenticated-request-browser";
 import { intentIn, requireClipApi, useClipApi } from "@/lib/clip-media";
 import { apiFailureMessage, browserFailureFromApiError } from "@/lib/publishing-client";
+import { CLIP_LENGTHS_TOO_LONG_FIELD } from "../../_shared/clip-limit-and-lengths";
 import { readContentPackFromForm, readLanguageCodeFromForm } from "../../upload/_lib/content-pack-form";
 import { useUpgrade } from "../../_components/upgrade";
 
@@ -73,7 +74,13 @@ export function useProjectGeneration(projectId: string, kind: GenerationKind, co
 		onSubmit(event: FormEvent<HTMLFormElement>) {
 			event.preventDefault();
 			if (start.isPending) return;
-			start.mutate(new FormData(event.currentTarget));
+			const form = new FormData(event.currentTarget);
+			// The run would end without a clip, as the length field already says.
+			if (!committed && form.has(CLIP_LENGTHS_TOO_LONG_FIELD)) {
+				setError("Choose a shorter clip length or Auto.");
+				return;
+			}
+			start.mutate(form);
 		},
 	};
 }

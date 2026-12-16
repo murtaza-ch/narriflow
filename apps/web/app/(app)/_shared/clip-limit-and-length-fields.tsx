@@ -100,7 +100,7 @@ export function ClipLengthField({
       </Text>
       <Flex gap="1.5" wrap="wrap" role="group" aria-label="Clip length">
         {ranges.map((range) => (
-          <ChoiceChip key={range} on={value.includes(range)} onToggle={() => onChange(toggleClipLength(value, range))} disabled={disabled}>
+          <ChoiceChip key={range} on={value.includes(range)} onToggle={() => onChange(toggleClipLength(value, range, videoSec))} disabled={disabled}>
             {CLIP_LENGTH_LABELS[range]}
           </ChoiceChip>
         ))}

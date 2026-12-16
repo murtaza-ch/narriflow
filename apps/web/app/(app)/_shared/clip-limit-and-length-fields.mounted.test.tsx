@@ -107,7 +107,7 @@ test("a short video offers only the lengths it has room for", async () => {
 });
 
 test("chosen lengths the video can't hold are hidden, kept, and said so only when none fits", async () => {
-  const tooShort = "This video is too short for the clip lengths you chose.";
+  const tooShort = "The video, or the part of it you chose, is too short for these clip lengths. Choose Auto or a shorter length. Clips of 3 to 5 minutes need 6 minutes of video, 5 to 10 need 10, and 10 to 15 need 20.";
   const view = await mountFields({ maxClips: null, clipLengthRanges: ["60_to_89s", "3_to_5m"] }, 45);
   expect(view.chips()).toEqual(["Auto", "<30s", "30–59s"]);
   expect(view.pressed()).toEqual([]);

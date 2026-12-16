@@ -56,6 +56,8 @@ import {
 } from "./clip-editor-document-persistence";
 import { requirePrisma } from "./require-prisma";
 
+/** A download link handed to an API client or assistant. The app's own pages use the storage default of an hour: a
+ * 15-minute clip is still playing when this one ends. */
 const EXPORT_DOWNLOAD_TTL_SECONDS = 15 * 60;
 
 /** What `workspaceLibraryService.listExports` returns; the service strips `storageKey` for the browser. */
@@ -521,11 +523,9 @@ async function toExportSnapshot(
           ? await Promise.all([
               presignDownloadUrl({
                 key: variant.storageKey,
-                expiresIn: EXPORT_DOWNLOAD_TTL_SECONDS,
               }).catch(() => null),
               presignDownloadUrl({
                 key: variant.storageKey,
-                expiresIn: EXPORT_DOWNLOAD_TTL_SECONDS,
                 fileName: clipExportDownloadFileName({
                   clipTitle,
                   aspectRatio,
@@ -1029,7 +1029,7 @@ export class ClipExportService {
             const hasAsset = variant.status === "completed" && Boolean(storageKey);
             const previewUrl =
               hasAsset && storageKey
-                ? await presignDownloadUrl({ key: storageKey, expiresIn: EXPORT_DOWNLOAD_TTL_SECONDS }).catch(() => null)
+                ? await presignDownloadUrl({ key: storageKey }).catch(() => null)
                 : null;
             return { ...variant, hasAsset, previewUrl };
           }),

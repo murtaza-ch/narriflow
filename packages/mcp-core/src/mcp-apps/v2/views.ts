@@ -22,7 +22,7 @@ const names: Record<string, string> = {
   tiktok: "TikTok", youtube_shorts: "YouTube Shorts", youtube: "YouTube", instagram_reels: "Instagram Reels", instagram: "Instagram", facebook_reels: "Facebook Reels", facebook: "Facebook", linkedin: "LinkedIn", x: "X",
   ready: "Ready", queued: "Queued", pending: "Queued", processing: "Processing", rendering: "Rendering", completed: "Complete", failed: "Needs attention", detected: "Ready to review", edited: "Edited", accepted: "Queued", working: "Processing", cancelled: "Cancelled",
   controversy: "Controversy", insight: "Insight", hook: "Hook", story: "Story", humor: "Humor", emotional: "Emotional", tutorial: "Tutorial", quote: "Quote", debate: "Debate", surprise: "Surprise",
-  auto: "Auto", under_30s: "<30s", "30_to_59s": "30–59s", "60_to_89s": "60–89s", "90s_to_3m": "90s–3m", "3_to_5m": "3–5m", "5_to_10m": "5–10m", brand_default: "Brand captions", minimal: "Minimal captions", caption_only: "Caption video", clip: "Generate clips",
+  auto: "Auto", under_30s: "<30s", "30_to_59s": "30–59s", "60_to_89s": "60–89s", "90s_to_3m": "90s–3m", "3_to_5m": "3–5m", "5_to_10m": "5–10m", "10_to_15m": "10–15m", brand_default: "Brand captions", minimal: "Minimal captions", caption_only: "Caption video", clip: "Generate clips",
 };
 function label(value: unknown) {
   const key = text(value);
@@ -77,10 +77,12 @@ export function clipView(payload: Facts, choice: ExportChoice = { aspectRatio: "
   const metrics: Array<[string, string]> = [["hookStrength", "Hook"], ["pacing", "Pacing"], ["storyCompleteness", "Story"], ["emotionalIntensity", "Emotion"], ["durationOptimality", "Length"]];
   const tabs = [clip.reasoning ? ["why", "Why it works", `<p>${escapeHtml(clip.reasoning)}</p>`] : null,
     clip.transcriptExcerpt ? ["transcript", "Transcript", `<p>${escapeHtml(clip.transcriptExcerpt)}</p>`] : null].filter((tab): tab is string[] => Boolean(tab));
-  const platforms = Array.isArray(clip.platformFit) ? clip.platformFit.map((value) => `<span class="platform" title="${escapeHtml(label(value))}">${platformLogo(value) || escapeHtml(label(value))}</span>`).join("") : "";
+  // YouTube shows an upload over three minutes as a regular video, not a Short.
+  const platformName = (value: unknown) => value === "youtube_shorts" && Number(clip.durationSec) > 180 ? "YouTube" : label(value);
+  const platforms = Array.isArray(clip.platformFit) ? clip.platformFit.map((value) => `<span class="platform" title="${escapeHtml(platformName(value))}">${platformLogo(value) || escapeHtml(platformName(value))}</span>`).join("") : "";
   return {
     title: text(clip.title) || "Review your clip", badge: label(clip.status) || "Clip review",
-    html: `<div class="meta"><span>${clock(clip.startSec)}–${clock(clip.endSec)} in source</span>${clip.category ? `<span>${escapeHtml(label(clip.category))}</span>` : ""}${platforms ? `<span class="platforms" aria-label="Best on ${escapeHtml(Array.isArray(clip.platformFit) ? clip.platformFit.map(label).join(", ") : "")}">${platforms}</span>` : ""}</div>
+    html: `<div class="meta"><span>${clock(clip.startSec)}–${clock(clip.endSec)} in source</span>${clip.category ? `<span>${escapeHtml(label(clip.category))}</span>` : ""}${platforms ? `<span class="platforms" aria-label="Best on ${escapeHtml(Array.isArray(clip.platformFit) ? clip.platformFit.map(platformName).join(", ") : "")}">${platforms}</span>` : ""}</div>
       <div class="review"><section aria-label="Clip preview"><div id="preview" class="media"><span>Preview available in Narriflow</span></div></section>
       <section class="scores" aria-label="Clip scores">
         <div class="ring-row"><div class="ring" role="img" aria-label="Virality ${virality} out of 100"><svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="34"/><circle class="ring-value" cx="40" cy="40" r="34" style="--ring-empty:${RING_LENGTH};--ring-full:${RING_LENGTH * (1 - virality / 100)}"/></svg><strong>${virality}</strong></div><div><h2>${verdict(virality)}</h2><p class="subtle">Virality score</p></div></div>
@@ -94,6 +96,9 @@ export function clipView(payload: Facts, choice: ExportChoice = { aspectRatio: "
 export function uploadView(payload: Facts, context: Facts): CardView {
   const generation = record(record(context.generationContext).contentPack);
   const lengths = Array.isArray(generation.clipLengthRanges) ? generation.clipLengthRanges : ["auto"];
+  // A length over three minutes needs a video twice its shortest clip, and a run leaves it out otherwise.
+  const needs = context.recipeId || generation.mode === "caption_only" ? [] : ([["3_to_5m", 6], ["5_to_10m", 10], ["10_to_15m", 20]] as const)
+    .filter(([length]) => lengths.includes(length)).map(([length, minutes]) => `${label(length)} clips need a video of at least ${minutes} minutes.`);
   if (payload.outcome === "queued_for_ingest") return {
     title: "Your video is on its way", badge: "Upload received", tone: "done",
     html: `<div class="hero"><div class="hero-copy"><span class="done-mark">${checkIcon}</span><h2>Upload received</h2><p>Narriflow is processing your video. Open your project to follow progress and review your clips.</p></div>${heroArt}</div>`,
@@ -102,7 +107,7 @@ export function uploadView(payload: Facts, context: Facts): CardView {
     title: "Turn a video into clips", badge: "Upload video",
     html: `<label class="dropzone" id="file-picker"><span class="drop-icon">${uploadIcon}</span><strong id="file-name">Choose a file or drop it here</strong><span id="file-description">Video or audio from your device</span><span class="picker-button" aria-hidden="true">Browse files</span><input id="file" type="file" accept="video/*,audio/*" aria-label="Choose a video or audio file">${heroArt}</label>
       <dl class="facts" aria-label="Generation settings">${context.recipeId ? fact("Settings", "Your saved Recipe") : `${fact("Output", generation.defaultAspectRatio ?? "9:16")}${fact("Number of clips", generation.maxClips ? `Up to ${text(generation.maxClips)}` : "Auto")}${fact("Clip length", lengths.map(label).join(", "))}${fact("Captions", label(generation.captionPreset ?? "brand_default"))}`}</dl>
-      <p class="subtle">One credit per started minute of video.</p>`,
+      <p class="subtle">One credit per started minute of video.${needs.map((need) => ` ${need}`).join("")}</p>`,
   };
 }
 const heroArt = '<span class="hero-art" aria-hidden="true"><i></i><i></i><i></i></span>';

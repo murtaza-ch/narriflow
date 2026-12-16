@@ -17,6 +17,7 @@ import {
   CAMPAIGN_OPERATION_ITEM_CONCURRENCY,
   createExportBundleSchema,
   exportBundleManifestSchema,
+  exportBundleSizeIssue,
   previewCampaignEditorActionSchema,
   sceneBoundaryAnchorSec,
   sceneTemplateDefinitionSchema,
@@ -80,6 +81,7 @@ const CAMPAIGN_OPERATION_FAILURES = {
   export_bundle_not_found: "missing",
   export_bundle_not_ready: "conflict",
   export_bundle_retention_invalid: "unavailable",
+  export_bundle_too_large: "unprocessable",
   scene_template_fingerprint_stale: "conflict",
 } as const satisfies ExpectedDomainFailureCatalog<string>;
 
@@ -1171,6 +1173,9 @@ export class CampaignOperationService {
     }
     const selection = await resolveExportBundleSelection(scope, input);
     const { clipsById, eligible } = selection;
+    // Refused before the operation is written, so nothing is left running.
+    const sizeIssue = exportBundleSizeIssue(selection.items.reduce((total, item) => total + (item.status === "eligible" ? item.estimatedSizeBytes : 0), 0));
+    if (sizeIssue && !replay) throw new CampaignOperationError("export_bundle_too_large", sizeIssue);
     const names = allocateBundleFileNames(eligible.map(({ clip, variants }) => ({ clipId: clip.id, title: clip.title, variants: variants.map((variant) => ({ id: variant.id, aspectRatio: clipAspectRatioFromDb[variant.aspectRatio] })) })));
     let operation: { id: string; createdAt: Date } | undefined = replay ? { id: replay.id, createdAt: replay.createdAt } : undefined;
     if (!operation) try {
@@ -1219,8 +1224,10 @@ export class CampaignOperationService {
       assertCampaignClaim(owned.count, operation.id);
       throw new CampaignOperationError("export_bundle_empty", "No selected exports are available for this bundle");
     }
-    const manifest = exportBundleManifestSchema.parse({ schemaVersion: 1, operationId: operation.id, projectId: scope.projectId, createdAt: operation.createdAt.toISOString(), included, excluded });
     try {
+      // A request sent again can find more finished files than its operation began with; the catch below settles it.
+      if (sizeIssue) throw new CampaignOperationError("export_bundle_too_large", sizeIssue);
+      const manifest = exportBundleManifestSchema.parse({ schemaVersion: 1, operationId: operation.id, projectId: scope.projectId, createdAt: operation.createdAt.toISOString(), included, excluded });
       const admissionInput = { projectId: scope.projectId, idempotencyKey: `bundle:${scope.idempotencyKey}`, stage: "export_bundle" as const };
       let admitted: { id: string };
       if (this.admitExportBundleWithHandoff) {
