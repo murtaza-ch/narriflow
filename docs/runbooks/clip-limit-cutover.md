@@ -112,7 +112,7 @@ This release has no migration, but the new Worker refuses a version 4 capsule, s
 2. Run the query below. Any row means work is left: wait, or let the old revision finish it, and run it again.
 3. Fence the old revision and confirm `/api/health`. Run the query again. If a row appeared, reopen the old revision and go back to step 1. Scan the Workflows as in step 4 of the [transcript selection hash rollout](transcript-selection-hash-rollout.md).
 4. Deploy the Modal media app: the composition plan limit grew, and the old app refuses a plan over the old one. If an image was rebuilt, set the fingerprint secrets (`apps/media/README.md`, "Image verification").
-5. Deploy the new Worker and its Workflows fenced, then web from the same revision, then open the API. Reload open tabs.
+5. Deploy the new Worker and its Workflows fenced. Through the API origin, check that `/api/health` shows the new version and `fenced` on every request. Deploy web from the same revision and check that its live build is that commit and calls this API origin. Then open the API, and check the health again. Reload open tabs.
 6. Update the published Zapier and Make apps. They only lack the new length until then.
 
 ```sql
