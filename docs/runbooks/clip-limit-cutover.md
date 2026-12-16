@@ -106,11 +106,28 @@ Request fingerprints keep the old body. A retry of a pre-cutover idempotency key
 
 ## Capsule version 5 (3 to 5 minute clips)
 
-This release has no migration. It needs the same fence, because the new Worker refuses a version 4 capsule and a run left in the middle cannot be resumed on it.
+This release has no migration, but the new Worker refuses a version 4 capsule, so a run left in the middle cannot go on. A fenced Worker answers executors and Workflows with a refusal, so work cannot finish behind the fence: settle it first.
 
-1. Fence the deployed revision. Run the blocker query and wait for zero rows. A generation that is still importing or transcribing prepares its capsule later, so it must finish too.
-2. Deploy the media app before new exports start: the composition plan size limit grew, and the old media app refuses a plan over the old one.
-3. Deploy the new Worker fenced, then web from the same revision, then open the API.
-4. Update the published Zapier and Make apps. They only lack the new length until then.
+1. Stop new work and other writers, local APIs included. Let the old revision finish everything while it is open: imports, transcription, selection (caption-only runs too), renders and publication attempts. Never send an uncertain post again to test it. Check scheduled posts against the new file limits.
+2. Run the query below. Any row means work is left: wait, or let the old revision finish it, and run it again.
+3. Fence the old revision and confirm `/api/health`. Run the query again. If a row appeared, reopen the old revision and go back to step 1. Scan the Workflows as in step 4 of the [transcript selection hash rollout](transcript-selection-hash-rollout.md).
+4. Deploy the Modal media app: the composition plan limit grew, and the old app refuses a plan over the old one. If an image was rebuilt, set the fingerprint secrets (`apps/media/README.md`, "Image verification").
+5. Deploy the new Worker and its Workflows fenced, then web from the same revision, then open the API. Reload open tabs.
+6. Update the published Zapier and Make apps. They only lack the new length until then.
 
-Going back to the version 4 Worker needs the same fence and the same empty query.
+```sql
+SELECT 'ingest_job' AS "blocker", "id"::text AS "id", "status"::text AS "status", "createdAt" FROM "IngestJob" WHERE "status" IN ('queued', 'running')
+UNION ALL
+SELECT 'workflow_run ' || "stage"::text, "id"::text, "status"::text, "createdAt" FROM "WorkflowRun" WHERE "status" NOT IN ('completed', 'partial', 'failed', 'cancelled')
+UNION ALL
+SELECT 'selection_window', "id"::text, "status"::text, "createdAt" FROM "ClipSelectionWindow" WHERE "status" IN ('queued', 'running')
+UNION ALL
+SELECT 'upload_session', "id"::text, "status"::text, "createdAt" FROM "UploadSession" WHERE "status" IN ('initiating', 'uploading', 'finalizing', 'reconciling', 'compensating')
+UNION ALL
+SELECT 'social_post', "id"::text, "status"::text, "createdAt" FROM "SocialPost" WHERE "status" IN ('preparing_video', 'publishing', 'processing', 'reconciling')
+UNION ALL
+SELECT 'dispatch', "id"::text, 'undelivered', "createdAt" FROM "ExecutionDispatch" WHERE "acknowledgedAt" IS NULL AND "deadLetteredAt" IS NULL
+ORDER BY "blocker", "createdAt";
+```
+
+Going back to the version 4 Worker needs the same steps.

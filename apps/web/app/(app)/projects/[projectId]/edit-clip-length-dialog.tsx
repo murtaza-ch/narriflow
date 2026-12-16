@@ -97,12 +97,12 @@ function formatClock(seconds: number): string {
 }
 
 /** mm:ss.cc — the editable-field format (centisecond precision like the API). */
-function formatClockCs(seconds: number): string {
-  const safe = Math.max(0, seconds);
-  const m = Math.floor(safe / 60);
-  const s = Math.floor(safe % 60);
-  const cs = Math.floor((safe - Math.floor(safe)) * 100);
-  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(cs).padStart(2, "0")}`;
+function formatClockCs(seconds: number, round: (value: number) => number = Math.floor): string {
+  // Through whole milliseconds, so 900.01 never reads as 15:00.00.
+  const total = round(Math.round(Math.max(0, seconds) * 1000) / 10);
+  const m = Math.floor(total / 6000);
+  const s = Math.floor((total % 6000) / 100);
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(total % 100).padStart(2, "0")}`;
 }
 
 /** Accepts "95", "1:35", "01:35.2", "1:02:35.25" → seconds, or null. */
@@ -1364,7 +1364,7 @@ export function EditClipLengthDialog(props: {
               <Box minW="0">
                 {flat && !durationValid ? (
                   <Text fontSize="12px" color="danger.fg">
-                    {`Clips must be ${formatClock(MIN_DURATION_SEC)}–${formatClock(MAX_DURATION_SEC)} long (currently ${formatClockCs(durationSec)}).`}
+                    {`Clips must be ${formatClock(MIN_DURATION_SEC)}–${formatClock(MAX_DURATION_SEC)} long (currently ${formatClockCs(durationSec, durationSec > MAX_DURATION_SEC ? Math.ceil : Math.floor)}).`}
                   </Text>
                 ) : flat ? (
                   <Text fontSize="13px" color="fg.muted">

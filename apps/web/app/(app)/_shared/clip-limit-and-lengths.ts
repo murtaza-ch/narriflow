@@ -75,7 +75,7 @@ export function offeredClipLengths(videoSec: number | null): ExplicitClipLengthR
   return OFFERED_CLIP_LENGTH_RANGES.filter((range) => !clipLengthsTooLong([range], videoSec));
 }
 
-/** The chosen lengths a run on this video really searches. When none fits nothing is left out: the warning names the choice. */
+/** The chosen lengths a run on this video can deliver. When none fits nothing is left out: the warning names the choice. */
 export function clipLengthsThatFit(ranges: readonly ClipLengthRange[], videoSec: number | null): readonly ClipLengthRange[] {
   const fitting = ranges.filter((range) => !clipLengthsTooLong([range], videoSec));
   return fitting.length > 0 ? fitting : ranges;
