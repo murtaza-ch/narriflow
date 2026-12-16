@@ -110,15 +110,11 @@ describe("clipLengthPolicy", () => {
       intervals: [{ startMs: 10_000, endMs: 30_000, endInclusive: false }, { startMs: 60_000, endMs: 180_000, endInclusive: true }],
     });
     expect(clipLengthPolicy(["under_30s", "30_to_59s", "60_to_89s", "90s_to_3m"])).toEqual({ kind: "explicit", intervals: [{ startMs: 10_000, endMs: 180_000, endInclusive: true }] });
-    expect(clipLengthPolicy(["3_to_5m", "10_to_15m"])).toEqual({
-      kind: "explicit",
-      intervals: [{ startMs: 180_000, endMs: 300_000, endInclusive: false }, { startMs: 600_000, endMs: 900_000, endInclusive: true }],
-    });
-    expect(clipLengthPolicy(["3_to_5m", "5_to_10m", "10_to_15m"])).toEqual({ kind: "explicit", intervals: [{ startMs: 180_000, endMs: 900_000, endInclusive: true }] });
   });
 
-  test("the short and the long family never share a policy, so 90s to 3m and 3 to 5m can't merge", () => {
+  test("two families never share a policy, so 90s to 3m and 3 to 5m can't merge", () => {
     expect(() => clipLengthPolicy(["90s_to_3m", "3_to_5m"])).toThrow("one family");
+    expect(() => clipLengthPolicy(["3_to_5m", "10_to_15m"])).toThrow("one family");
     expect(() => clipLengthPolicy(["auto", "3_to_5m"])).toThrow("one family");
   });
 });
@@ -127,12 +123,18 @@ describe("clipLengthFamilies", () => {
   test("splits a choice into the families it uses, short first, and never returns an empty one", () => {
     expect(clipLengthFamilies(["auto"])).toEqual([{ family: "short", ranges: ["auto"] }]);
     expect(clipLengthFamilies(["under_30s", "90s_to_3m"])).toEqual([{ family: "short", ranges: ["under_30s", "90s_to_3m"] }]);
-    expect(clipLengthFamilies(["3_to_5m", "10_to_15m"])).toEqual([{ family: "long", ranges: ["3_to_5m", "10_to_15m"] }]);
-    expect(clipLengthFamilies(EXPLICIT_CLIP_LENGTH_RANGES)).toEqual([
-      { family: "short", ranges: ["under_30s", "30_to_59s", "60_to_89s", "90s_to_3m"] },
-      { family: "long", ranges: ["3_to_5m", "5_to_10m", "10_to_15m"] },
-    ]);
     expect(clipLengthFamilies([])).toEqual([]);
+  });
+
+  // The one test that says where a chapter starts; the others choose 3 to 5 minutes for a long clip and 10 to 15 for a chapter.
+  test("a chapter starts at five minutes, and its two ranges are one interval", () => {
+    const families = clipLengthFamilies(EXPLICIT_CLIP_LENGTH_RANGES);
+    expect(families).toEqual([
+      { family: "short", ranges: ["under_30s", "30_to_59s", "60_to_89s", "90s_to_3m"] },
+      { family: "long", ranges: ["3_to_5m"] },
+      { family: "chapter", ranges: ["5_to_10m", "10_to_15m"] },
+    ]);
+    expect(clipLengthPolicy(families[2]!.ranges)).toEqual({ kind: "explicit", intervals: [{ startMs: 300_000, endMs: 900_000, endInclusive: true }] });
   });
 });
 

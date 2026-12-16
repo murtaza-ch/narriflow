@@ -15,7 +15,7 @@ const positive = z.number().finite().positive();
 export const clipSelectionParentSchema = z.strictObject({ id: z.uuid(), projectId: z.uuid(), generation: z.number().int().positive(), deploymentEpoch: z.number().int().positive(), inputHash: hash });
 const familyPromptsSchema = z.strictObject({ proposer: z.string().min(1), editor: z.string().min(1) });
 export const clipSelectionInputSchema = z.strictObject({
-  version: z.literal(5),
+  version: z.literal(6),
   parent: clipSelectionParentSchema,
   transcript: z.strictObject({ id: z.uuid(), generation: z.number().int().positive(), attemptId: z.uuid().nullable(), contentHash: hash,
     sourceRevision: z.number().int().positive(), sourceAudioId: z.uuid().nullable(), sourceAudioBindingHash: hash.nullable() })
@@ -34,7 +34,8 @@ export const clipSelectionInputSchema = z.strictObject({
     defaultScenes: z.strictObject({ intro: sceneBlockSchema.nullable(), outro: sceneBlockSchema.nullable() }) }),
   provider: z.strictObject({ model: z.string().min(1).max(100), reasoningEffort: z.string().min(1).max(40), maxOutputTokens: z.number().int().positive() }),
   /** One prompt set for each family the chosen clip lengths use. */
-  systemPrompts: z.strictObject({ short: familyPromptsSchema.optional(), long: familyPromptsSchema.optional() }).refine(value => value.short || value.long, "A selection needs a prompt set"),
+  systemPrompts: z.strictObject({ short: familyPromptsSchema.optional(), long: familyPromptsSchema.optional(), chapter: familyPromptsSchema.optional() })
+    .refine(value => value.short || value.long || value.chapter, "A selection needs a prompt set"),
   responseSchemaHash: hash,
   /** The editor pass's settings and user template, frozen like the proposer's. Its output ceiling depends on the pool, so it is not frozen here. */
   editorPass: z.strictObject({ provider: z.strictObject({ model: z.string().min(1).max(100), reasoningEffort: z.string().min(1).max(40) }),

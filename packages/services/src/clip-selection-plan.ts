@@ -21,7 +21,7 @@ export interface PlannedClipSelectionWindow {
 }
 /** One family's search of the whole range: its own lengths, prompts and windows, over its own passes of the run. */
 export interface ClipSelectionSearch extends ClipSelectionTarget {
-  /** Both searches of a run cut the range into the same slices, so they have the same window count. */
+  /** Every search of a run cuts the range into the same slices, so they all have the same window count. */
   windows: PlannedClipSelectionWindow[];
   /** The run's pass this search starts at. */
   firstPass: number;
@@ -35,7 +35,7 @@ export interface ParallelClipSelectionPlan {
   sourceUtterances: TranscriptUtterance[];
   sourceDurationSec: number | null;
   totalDurationSec: number;
-  /** The short search, the long one, or both in that order. */
+  /** One search per family in use: short, long, chapter. */
   searches: ClipSelectionSearch[];
   /** Every search's passes together. */
   passes: number;
@@ -51,10 +51,10 @@ export function clipSelectionSlots(plan: ParallelClipSelectionPlan): ClipSelecti
     search.windows.map((window) => ({ search, window, planWindow: window.windowIndex, pass: search.firstPass + index }))).flat());
 }
 
-/** A long search's passes. A window holds few complete long segments, so more samples mostly repeat them. */
-const LONG_SEARCH_PASSES = 2;
+/** A long or chapter search's passes. A window holds few complete ones, so more samples mostly repeat them. */
+const LONGER_SEARCH_PASSES = 2;
 
-/** How many times a short search reads the whole range. Few clips or a short range need fewer samples; the first rule that matches wins. */
+/** How many times a short search alone reads the whole range. Few clips or a short range need fewer samples; the first rule that matches wins. */
 export function selectionPassCount({ maxClips }: Pick<ContentPack, "maxClips">, totalDurationSec: number): number {
   if (maxClips !== null && maxClips <= 3) return 2;
   if (maxClips !== null && maxClips <= 10) return 3;
@@ -70,14 +70,17 @@ function offeredClipLengths(input: ClipSelectionPlanInput, speechEnd: () => numb
   return durationSec === null ? input.contentPack.clipLengthRanges : offeredClipLengthRanges(input.contentPack, { durationSec, probeDurationSec: input.sourceProbeDurationSec });
 }
 
-/** The clip lengths a run searches for, which its capsule freezes the prompts of. A choice with a long length loses the ones
- * that are not offered. A choice of short ones alone keeps its request as chosen: the editor finds no cut of one that does not fit. */
+/** The clip lengths a run searches for, which its capsule freezes the prompts of. A length that is not offered leaves.
+ * Short ones are the exception: without a long one beside them they stay as chosen, with or without a chapter, because the
+ * editor finds no cut of one that does not fit. */
 export function searchedClipLengths(input: ClipSelectionPlanInput): ClipLengthRange[] {
-  const chosen = input.contentPack.clipLengthRanges;
-  if (chosen.every(range => clipLengthFamily(range) === "short")) return chosen;
+  const chosen = input.contentPack.clipLengthRanges, families = chosen.map(clipLengthFamily);
+  if (families.every(family => family === "short")) return chosen;
   const offered = offeredClipLengths(input, () => speechEndSec(splitUtterancesIntoSentences(input.utterances)));
   // With nothing offered the plan refuses the run, and its capsule still needs a valid prompt set.
-  return offered.length ? offered : chosen;
+  if (!offered.length) return chosen;
+  const keepShort = !families.includes("long");
+  return chosen.filter((range, index) => offered.includes(range) || (keepShort && families[index] === "short"));
 }
 
 export function buildClipSelectionPlan(input: ClipSelectionPlanInput): ParallelClipSelectionPlan | { kind: "caption_only"; clips: FinalDetectedClip[] } {
@@ -114,14 +117,15 @@ export function buildClipSelectionPlan(input: ClipSelectionPlanInput): ParallelC
     return { windowIndex, startSec, endSec, utterances: utterances.filter(utterance => (windowIndex === 0 ? utterance.endSec > startSec : utterance.startSec >= startSec) && utterance.startSec < endSec) };
   });
   const families = clipLengthFamilies(searchedClipLengths(input));
+  // The short search gets what the others leave, so a run never has more rows than five passes make.
+  const leftForShort = CLIP_SELECTION_MAX_PASSES - LONGER_SEARCH_PASSES * families.filter(({ family }) => family !== "short").length;
   const searches: ClipSelectionSearch[] = [];
   let passes = 0;
   for (const { family, ranges } of families) {
-    const lengthPolicy = clipLengthPolicy(ranges), shortPasses = selectionPassCount(pack, searchedSec);
-    // Beside a long search the short one runs at most 3 passes, so a run never has more rows than five passes make.
-    const own = family === "long" ? LONG_SEARCH_PASSES : families.length > 1 ? Math.min(shortPasses, CLIP_SELECTION_MAX_PASSES - LONG_SEARCH_PASSES) : shortPasses;
+    const lengthPolicy = clipLengthPolicy(ranges);
+    const own = family === "short" ? Math.min(selectionPassCount(pack, searchedSec), leftForShort) : LONGER_SEARCH_PASSES;
     const longestSec = lengthPolicy.kind === "explicit" ? lengthPolicy.intervals.at(-1)!.endMs / 1000 : lengthPolicy.maxSec;
-    searches.push({ family, lengthPolicy, windows: windowsReading(family === "long" ? longestSec : CLIP_SELECTION_OVERLAP_SECONDS), firstPass: passes, passes: own });
+    searches.push({ family, lengthPolicy, windows: windowsReading(family === "short" ? CLIP_SELECTION_OVERLAP_SECONDS : longestSec), firstPass: passes, passes: own });
     passes += own;
   }
   return { kind: "selection", utterances, sourceUtterances: all, sourceDurationSec, totalDurationSec: chosenEnd - start, searches, passes };

@@ -17,6 +17,8 @@ const SHORT_POOL_LINE = `Search the whole window. Return ${CLIP_SELECTION_CANDID
 /** The long pool line. Asked for "up to 12, and fewer when there are fewer", the proposer stopped at about three in half an
  * hour; asked for a full list, as the short line does, it offered more than twice as many. The editor chooses. */
 const LONG_POOL_LINE = "Go through the whole window in order, from its first line to its last, and look for segments in every part of it. The later editor does the choosing, so offer a good segment even when you are unsure of it. Return 12 candidates when there are that many worthwhile segments. For each discussion, look both for the full subject and for the parts of it that open, develop and settle their own point within an allowed duration. Give the full subject and each such part separate candidates, even if they overlap. Do not offer the same segment twice with different edges. Do not propose a segment that the first or the last line of this transcript cuts off. Judge by meaning across languages and code-switches. Choose the strongest distinct segments first. Stop when worthwhile segments run out.";
+/** The chapter family's role, guidance and pool line are `.scratch/clip-selection-eval/v2/long-lengths/chapters/text-v3.json`, as tested; the rest of its request is the long family's. */
+const CHAPTER_POOL_LINE = "Use your map to check every part of the window, from its first line to its last. Return every worthwhile chapter that fits an allowed duration, up to 10. Some stretches hold several and some hold none. The later editor does the choosing, so offer a good chapter even when you are unsure of it. Do not offer the same theme twice with slightly different edges. Do not propose a chapter that the first or the last line of this transcript cuts off. Judge by meaning across languages and code-switches. Put the strongest first. Stop when worthwhile chapters run out.";
 
 export function roundSeconds(value: number) {
   return Math.round(value * 1000) / 1000;
@@ -80,6 +82,15 @@ Your task is to identify the segments that would make complete long clips. A seg
 - An argument or debate carried to its verdict
 - A topic the speakers open, develop in several steps and close`;
 
+const CHAPTER_PROPOSER_ROLE = `You are an expert video editor who cuts long recordings into chapters, published as standalone videos of 5 to 15 minutes. You analyze podcast and video transcripts to find the runs of connected talk a viewer would choose to watch on their own, by title, without having seen the rest.
+
+Your task is to identify the runs that would make complete chapters. A chapter is one theme that a single title can state, worked through in several connected questions, stories or steps, from the line that opens it to the line that finishes it. Look for:
+- A question the speakers come at from several sides, each answer leading to the next
+- How one thing was made, from the first idea to what came of it
+- A turning point or a period in someone's life, told through connected stories
+- A how-to, test or review in several steps, up to its result
+- A debate with several arguments, up to where the speakers leave it`;
+
 const systemPrompt = (role: string, lengthRules: string, closingRules: string) => `${role}
 
 For each clip, provide:
@@ -133,10 +144,13 @@ const EXPLICIT_LENGTH_RULES = "- The duration of each returned clip must be one 
 const AUTO_SYSTEM_PROMPT = systemPrompt(SHORT_PROPOSER_ROLE, `- Each returned clip must stay within the request's required duration window.
 - Prefer complete clips within the request's preferred duration window unless a longer story arc within the required window is clearly stronger.`, SHORT_CLOSING_RULES);
 const EXPLICIT_SYSTEM_PROMPT = systemPrompt(SHORT_PROPOSER_ROLE, EXPLICIT_LENGTH_RULES, SHORT_CLOSING_RULES);
-const LONG_SYSTEM_PROMPT = systemPrompt(LONG_PROPOSER_ROLE, EXPLICIT_LENGTH_RULES, `- A segment starts where its subject starts and ends where it is settled. Never set an edge by the clock.
-- Prioritize quality over quantity, but return the requested number of candidates when the transcript contains enough distinct segments.`);
-/** The proposer's system prompt. The long family has its own; a short one's length rules depend on the length policy. */
+const LONG_CLOSING_RULES = `- A segment starts where its subject starts and ends where it is settled. Never set an edge by the clock.
+- Prioritize quality over quantity, but return the requested number of candidates when the transcript contains enough distinct segments.`;
+const LONG_SYSTEM_PROMPT = systemPrompt(LONG_PROPOSER_ROLE, EXPLICIT_LENGTH_RULES, LONG_CLOSING_RULES);
+const CHAPTER_SYSTEM_PROMPT = systemPrompt(CHAPTER_PROPOSER_ROLE, EXPLICIT_LENGTH_RULES, LONG_CLOSING_RULES);
+/** The proposer's system prompt. The long and the chapter family have their own; a short one's length rules depend on the length policy. */
 export function proposerSystemPrompt({ family, lengthPolicy }: ClipSelectionTarget): string {
+  if (family === "chapter") return CHAPTER_SYSTEM_PROMPT;
   if (family === "long") return LONG_SYSTEM_PROMPT;
   return lengthPolicy.kind === "auto" ? AUTO_SYSTEM_PROMPT : EXPLICIT_SYSTEM_PROMPT;
 }
@@ -168,18 +182,33 @@ Selection guidance:
 - Leave out a segment that needs an earlier part of the video to make sense, and a segment broken by a sponsor read, housekeeping or an unrelated tangent of about a minute or more.
 - Do not join two subjects to reach a length, and do not divide the transcript into equal parts.
 ${SHARED_GUIDANCE}`;
+const CHAPTER_GUIDANCE = `Identify candidate chapters in the transcript below: self-contained runs of connected talk on one theme. A later editor checks whether each candidate can become a complete, distinct clip worth publishing.
+
+Selection guidance:
+- First map the whole transcript for yourself. From the first line to the last, note each new question, story or step, where it starts and what it is about. Do not output the map.
+- Then join neighbouring entries that serve one theme. State the theme as a question or a claim, as narrow as the run allows. The same guest, product, company or show is not a theme.
+- Test every join. One title must be true of both sides, and a viewer who came for that title must want the second part too. A question that builds on the last answer is a join. A question that starts something else is an edge.
+- Start on the question, claim, problem or first story beat that opens the theme. End after the last answer or reaction that adds to it, before the next theme begins.
+- Never add an exchange only to reach a length. If a theme is finished before the shortest allowed duration, leave it out. If the speakers stay on it past the longest, offer a part that opens on a question and ends on a finished answer.
+- An aside of up to about a minute may stay inside. Leave out a run that holds a sponsor read, a break or a longer tangent, and check for a chapter on each side of it.
+- Leave out a run that needs an earlier part of the video to make sense. Do not divide the transcript into equal parts.
+- In the reasoning, state the theme and say how each question in the run serves it.
+${SHARED_GUIDANCE}`;
 
 const HOOK_GUIDANCE_AUTO =
   "- The first 3 seconds must work as a hook without extra context.";
 const HOOK_GUIDANCE_MANUAL =
   "- A strong opening hook is preferred but NOT required. Favor clips with high story_completeness_score (full setup/escalation/payoff arc) over clips with the strongest hook.";
+const LONG_HOOK_GUIDANCE = {
+  auto: "- The first 20 seconds must tell a new viewer what the segment is about and give a reason to keep watching.",
+  manual: "- A strong opening is preferred but NOT required. Favor segments with a complete arc over segments with the strongest opening.",
+};
 
 /** The three blocks of the proposer's request that a family words for itself. */
 const PROPOSER_BLOCKS: Record<ClipLengthFamily, { guidance: string; hook: { auto: string; manual: string }; pool: string }> = {
   short: { guidance: SHORT_GUIDANCE, hook: { auto: HOOK_GUIDANCE_AUTO, manual: HOOK_GUIDANCE_MANUAL }, pool: SHORT_POOL_LINE },
-  long: { guidance: LONG_GUIDANCE, pool: LONG_POOL_LINE, hook: {
-    auto: "- The first 20 seconds must tell a new viewer what the segment is about and give a reason to keep watching.",
-    manual: "- A strong opening is preferred but NOT required. Favor segments with a complete arc over segments with the strongest opening." } },
+  long: { guidance: LONG_GUIDANCE, hook: LONG_HOOK_GUIDANCE, pool: LONG_POOL_LINE },
+  chapter: { guidance: CHAPTER_GUIDANCE, hook: LONG_HOOK_GUIDANCE, pool: CHAPTER_POOL_LINE },
 };
 
 function durationLines(policy: ClipLengthPolicy): string {
@@ -251,7 +280,7 @@ Respond with a JSON object: { "clips": [...] }`;
 }
 
 export const CLIP_SELECTION_WINDOW_SECONDS = 30 * 60;
-/** How far a short search reads past its slice. A long one reads its longest clip. */
+/** How far a short search reads past its slice. The others read their longest clip. */
 export const CLIP_SELECTION_OVERLAP_SECONDS = 120;
 
 export interface RawDetectedClip {

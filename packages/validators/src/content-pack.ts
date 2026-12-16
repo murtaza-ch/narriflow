@@ -158,16 +158,24 @@ export function isShortClipMs(lengthMs: number): boolean {
   return lengthMs <= SHORT_CLIP_MAX_MS + 1;
 }
 
-/** Lengths one search can look for together: `short` is Auto and the ranges up to 3 minutes, `long` the ranges from 3 minutes. */
-export type ClipLengthFamily = "short" | "long";
+/** Where a chapter starts: ranges from here on are the `chapter` family, so moving this moves a range between `long` and `chapter`. */
+const CHAPTER_MIN_MS = CLIP_LENGTH_INTERVALS["5_to_10m"].startMs;
+
+/** Lengths one search can look for together, in search order. A `short` clip is one moment: Auto and the ranges up to 3 minutes.
+ *  A `long` one is one subject. A `chapter` is one theme, worked through in several questions, stories or steps. */
+const CLIP_LENGTH_FAMILIES = ["short", "long", "chapter"] as const;
+export type ClipLengthFamily = (typeof CLIP_LENGTH_FAMILIES)[number];
 
 export function clipLengthFamily(range: ClipLengthRange): ClipLengthFamily {
-  return range !== "auto" && CLIP_LENGTH_INTERVALS[range].startMs >= SHORT_CLIP_MAX_MS ? "long" : "short";
+  if (range === "auto") return "short";
+  const { startMs } = CLIP_LENGTH_INTERVALS[range];
+  if (startMs >= CHAPTER_MIN_MS) return "chapter";
+  return startMs >= SHORT_CLIP_MAX_MS ? "long" : "short";
 }
 
 /** A range list split into the families it uses, in search order. No family is ever empty. */
 export function clipLengthFamilies(ranges: readonly ClipLengthRange[]): { family: ClipLengthFamily; ranges: ClipLengthRange[] }[] {
-  return (["short", "long"] as const).map((family) => ({ family, ranges: ranges.filter((range) => clipLengthFamily(range) === family) }))
+  return CLIP_LENGTH_FAMILIES.map((family) => ({ family, ranges: ranges.filter((range) => clipLengthFamily(range) === family) }))
     .filter((entry) => entry.ranges.length > 0);
 }
 

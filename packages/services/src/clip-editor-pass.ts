@@ -30,6 +30,7 @@ import {
   untimedClosingWords,
 } from "@narriflow/validators";
 import { CLIP_EDITOR_PROMPT_VERSION, CLIP_EDITOR_SYSTEM_PROMPT, CLIP_EDITOR_USER_TEMPLATE } from "./clip-editor-prompt";
+import { CLIP_EDITOR_CHAPTER_PROMPT_VERSION, CLIP_EDITOR_CHAPTER_SYSTEM_PROMPT } from "./clip-editor-prompt-chapter";
 import { CLIP_EDITOR_LONG_PROMPT_VERSION, CLIP_EDITOR_LONG_SYSTEM_PROMPT } from "./clip-editor-prompt-long";
 import { computeDurationOptimality, computePacingScore, computePlatformScore } from "./clip-scoring";
 import type { ParallelClipSelectionPlan } from "./clip-selection-plan";
@@ -37,12 +38,13 @@ import { clipLengthIntervalsText, roundSeconds, type ClipSelectionTarget, type F
 
 /** Bump whenever the request builder or the sentence splitter changes the request one capsule gives, or what a sentence id
  * or candidate id means. The prompts and the user template are frozen in the capsule, which is checked on its own. */
-export const CLIP_EDITOR_REQUEST_VERSION = 5;
+export const CLIP_EDITOR_REQUEST_VERSION = 6;
 /** What an editor row uses for its family: the prompt's version, and the transcript shown on each side of a candidate, so
  * the editor can grow it into a full arc. */
 const FAMILY_EDITOR = {
   short: { promptVersion: CLIP_EDITOR_PROMPT_VERSION, contextSec: 120 },
   long: { promptVersion: CLIP_EDITOR_LONG_PROMPT_VERSION, contextSec: 300 },
+  chapter: { promptVersion: CLIP_EDITOR_CHAPTER_PROMPT_VERSION, contextSec: 300 },
 } as const satisfies Record<ClipLengthFamily, { promptVersion: string; contextSec: number }>;
 const NEAR_DUPLICATE_IOU = 0.6;
 /** How far a sentence span may overrun the processing range or the source: the stored source
@@ -55,9 +57,10 @@ const INCLUSIVE_BOUNDS_RULE = "The hard bounds in the request are inclusive.";
 const EXPLICIT_SYSTEM_PROMPT = CLIP_EDITOR_SYSTEM_PROMPT.replace(INCLUSIVE_BOUNDS_RULE, "Honour the hard bounds in the request exactly as they are written.");
 // The prompt file is generated, so a new version may word this sentence another way.
 if (EXPLICIT_SYSTEM_PROMPT === CLIP_EDITOR_SYSTEM_PROMPT) throw new Error("The editor prompt no longer has the length rule explicit clip lengths replace");
-/** The editor's system prompt. The long family has its own. Only a short one's bounds rule depends on the length policy:
+/** The editor's system prompt. The long and the chapter family have their own. Only a short one's bounds rule depends on the length policy:
  * a chosen length's upper bound is usually exclusive. */
 export function clipEditorSystemPrompt({ family, lengthPolicy }: ClipSelectionTarget): string {
+  if (family === "chapter") return CLIP_EDITOR_CHAPTER_SYSTEM_PROMPT;
   if (family === "long") return CLIP_EDITOR_LONG_SYSTEM_PROMPT;
   return lengthPolicy.kind === "auto" ? CLIP_EDITOR_SYSTEM_PROMPT : EXPLICIT_SYSTEM_PROMPT;
 }

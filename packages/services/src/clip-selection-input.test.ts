@@ -1,12 +1,13 @@
 import { expect, test } from "bun:test";
 import { clipLengthPolicy, contentPackSchema, DEFAULT_CAPTION_PRESET, studioEditsSchema, type ClipLengthRange, type ClipSelectionEditorResult } from "@narriflow/validators";
+import { CLIP_EDITOR_CHAPTER_SYSTEM_PROMPT } from "./clip-editor-prompt-chapter";
 import { CLIP_EDITOR_LONG_SYSTEM_PROMPT } from "./clip-editor-prompt-long";
 import { clipSelectionBytesHash, clipSelectionContract, clipSelectionContractMatches, encodeClipSelectionInput, decodeClipSelectionInput, encodeClipSelectionResult, decodeClipSelectionResult,
   clipSelectionEditorInputHash, encodeClipSelectionEditorResult, decodeClipSelectionEditorResult } from "./clip-selection-input";
 import { proposerSystemPrompt } from "./clip-selection-policy";
 
 const parent = { id: "00000000-0000-4000-8000-000000000001", projectId: "00000000-0000-4000-8000-000000000002", generation: 1, deploymentEpoch: 1, inputHash: "a".repeat(64) };
-const capsule = () => ({ version: 5 as const, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
+const capsule = () => ({ version: 6 as const, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
   planning: { projectTitle: "Frozen title", contentPack: contentPackSchema.parse({ outputTypes: ["short_clip"], platformPlaybookVersion: "platform-playbook-v1" }),
     sourceDurationSec: 3600, sourceProbeDurationSec: 3600, utterances: [], fullText: "private transcript", speakerCount: 1, sourceLanguageCode: "en", audienceDataLine: "Frozen audience data" },
   editor: { captionPreset: DEFAULT_CAPTION_PRESET, studioEdits: studioEditsSchema.parse({}), sourceDurationSec: 3600, wholeSource: false,
@@ -33,29 +34,32 @@ test("the capsule binds the clip limit and the clip lengths: changing either cha
 });
 test("the contract freezes one prompt set per family in use, and a capsule missing one is refused", async () => {
   const prompts = async (clipLengthRanges: ClipLengthRange[]) => (await clipSelectionContract(clipLengthRanges)).systemPrompts;
-  const [short, long, mixed] = [await prompts(["under_30s"]), await prompts(["5_to_10m"]), await prompts(["under_30s", "5_to_10m"])];
-  expect([short, long, mixed].map((sets) => Object.keys(sets))).toEqual([["short"], ["long"], ["short", "long"]]);
-  expect(mixed).toEqual({ ...short, ...long });
-  expect(long.long).toEqual({ proposer: proposerSystemPrompt({ family: "long", lengthPolicy: clipLengthPolicy(["5_to_10m"]) }), editor: CLIP_EDITOR_LONG_SYSTEM_PROMPT });
-  // Which long lengths are chosen changes the request, never the frozen prompts.
-  expect(await prompts(["3_to_5m", "10_to_15m"])).toEqual(long);
-  const base = capsule(), contract = await clipSelectionContract(["under_30s", "5_to_10m"]);
+  const all: ClipLengthRange[] = ["under_30s", "3_to_5m", "10_to_15m"];
+  const [short, long, chapter, mixed] = [await prompts(["under_30s"]), await prompts(["3_to_5m"]), await prompts(["10_to_15m"]), await prompts(all)];
+  expect([short, long, chapter, mixed].map((sets) => Object.keys(sets))).toEqual([["short"], ["long"], ["chapter"], ["short", "long", "chapter"]]);
+  expect(mixed).toEqual({ ...short, ...long, ...chapter });
+  expect(long.long).toEqual({ proposer: proposerSystemPrompt({ family: "long", lengthPolicy: clipLengthPolicy(["3_to_5m"]) }), editor: CLIP_EDITOR_LONG_SYSTEM_PROMPT });
+  expect(chapter.chapter).toEqual({ proposer: proposerSystemPrompt({ family: "chapter", lengthPolicy: clipLengthPolicy(["10_to_15m"]) }), editor: CLIP_EDITOR_CHAPTER_SYSTEM_PROMPT });
+  // Which lengths of a family are chosen changes the request, never the frozen prompts.
+  expect(await prompts(["30_to_59s", ...all.slice(1)])).toEqual(mixed);
+  const base = capsule(), contract = await clipSelectionContract(all);
   const frozen = { ...base, ...contract, editorPass: { ...base.editorPass, ...contract.editorPass },
-    planning: { ...base.planning, contentPack: { ...base.planning.contentPack, clipLengthRanges: ["under_30s", "5_to_10m"] as ClipLengthRange[] } } };
+    planning: { ...base.planning, contentPack: { ...base.planning.contentPack, clipLengthRanges: all } } };
   expect(await clipSelectionContractMatches(frozen)).toBe(true);
-  // A source too short for the long length freezes the short prompts alone.
-  const tooShort = { ...frozen, planning: { ...frozen.planning, sourceDurationSec: 599, sourceProbeDurationSec: 599 } };
-  expect([await clipSelectionContractMatches(tooShort), await clipSelectionContractMatches({ ...tooShort, systemPrompts: short })]).toEqual([false, true]);
-  expect(await clipSelectionContractMatches({ ...frozen, systemPrompts: short })).toBe(false);
+  // A source too short for a chapter freezes no chapter prompts.
+  const tooShort = { ...frozen, planning: { ...frozen.planning, sourceDurationSec: 1199, sourceProbeDurationSec: 1199 } };
+  expect([await clipSelectionContractMatches(tooShort), await clipSelectionContractMatches({ ...tooShort, systemPrompts: { ...short, ...long } })]).toEqual([false, true]);
+  expect(await clipSelectionContractMatches({ ...frozen, systemPrompts: { ...short, ...long } })).toBe(false);
+  expect((await encodeClipSelectionInput({ ...frozen, systemPrompts: chapter })).byteLength).toBeGreaterThan(0);
   expect(() => encodeClipSelectionInput({ ...frozen, systemPrompts: {} })).toThrow("A selection needs a prompt set");
 });
 test("a capsule from an older build no longer decodes, so its run can't resume under this build's lengths and passes", async () => {
   const bytes = new Uint8Array(await Bun.file(new URL("./clip-selection-input-v1.fixture.json", import.meta.url)).arrayBuffer());
   const reference = { sha256: "e9dc779499e5dea9ef021c80d280464248b5f100cb48db6dc4f421cede184920", byteLength: bytes.byteLength };
   expect(await clipSelectionBytesHash(bytes)).toBe(reference.sha256);
-  await expect(decodeClipSelectionInput(bytes, reference, parent)).rejects.toThrow(/expected 5/);
-  const previous = new TextEncoder().encode(JSON.stringify({ ...capsule(), version: 4 }));
-  await expect(decodeClipSelectionInput(previous, { sha256: await clipSelectionBytesHash(previous), byteLength: previous.byteLength }, parent)).rejects.toThrow(/expected 5/);
+  await expect(decodeClipSelectionInput(bytes, reference, parent)).rejects.toThrow(/expected 6/);
+  const previous = new TextEncoder().encode(JSON.stringify({ ...capsule(), version: 5 }));
+  await expect(decodeClipSelectionInput(previous, { sha256: await clipSelectionBytesHash(previous), byteLength: previous.byteLength }, parent)).rejects.toThrow(/expected 6/);
 });
 test("a capsule frozen before emoji picks existed decodes with no picks, so finalization keeps its paid window results", async () => {
   const { emojiPicks: _omitted, ...editor } = capsule().editor;

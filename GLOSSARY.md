@@ -283,7 +283,7 @@ One finishing call per proposer window and Selection Pass. It reads that propose
 _Avoid_: Reranker, ranking step, review, second window
 
 **Selection Pass**:
-One independent proposer-plus-editor sample of the whole source. A generation runs two, three or five, by its Clip Limit and the length of the processed range, and merges them into one ranked list, deduplicated across passes (ADR 0033).
+One independent proposer-plus-editor sample of the whole source. A generation runs two to five, by its Clip Limit, its Clip Length Ranges and the length of the processed range, and merges them into one ranked list, deduplicated across passes (ADR 0033).
 _Avoid_: Round, replicate
 
 **Clip Limit**:

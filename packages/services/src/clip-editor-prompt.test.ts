@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { CLIP_EDITOR_JSON_SCHEMA, CLIP_EDITOR_SYSTEM_PROMPT, CLIP_EDITOR_USER_TEMPLATE } from "./clip-editor-prompt";
+import { CLIP_EDITOR_CHAPTER_PROMPT_VERSION, CLIP_EDITOR_CHAPTER_SYSTEM_PROMPT } from "./clip-editor-prompt-chapter";
 import { CLIP_EDITOR_LONG_PROMPT_VERSION, CLIP_EDITOR_LONG_SYSTEM_PROMPT } from "./clip-editor-prompt-long";
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -12,6 +13,11 @@ test("the system prompt is the v4.1-E file, byte for byte", () => {
 test("the long system prompt is v4.1-E with the long-lengths design's 19 replacements and the judged ending check, byte for byte", () => {
   expect(CLIP_EDITOR_LONG_PROMPT_VERSION).toBe("long-v2");
   expect(sha256(CLIP_EDITOR_LONG_SYSTEM_PROMPT)).toBe("be1995e8597e55db961277abdc421a57e3d02c61f5c1d7660b4df59fbe663adb");
+});
+
+test("the chapter system prompt is long-v2 with the frozen chapter text's replacements, byte for byte", () => {
+  expect(CLIP_EDITOR_CHAPTER_PROMPT_VERSION).toBe("chapter-v1");
+  expect(sha256(CLIP_EDITOR_CHAPTER_SYSTEM_PROMPT)).toBe("818cae6dfa93bff6d3dcbfbe19e6d1f4a5bc3b2b0bf4fafbeeb999c213413327");
 });
 
 test("the user template is the v4.1-E file, byte for byte", () => {

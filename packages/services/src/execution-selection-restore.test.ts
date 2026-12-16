@@ -26,7 +26,7 @@ async function capsule(editorPass: Partial<ClipSelectionInput["editorPass"]> = {
   const contract = await selectionInput.clipSelectionContract(contentPack.clipLengthRanges);
   const utterances = Array.from({ length: minutes }, (_, index) => ({ index, speaker: 0, speakerLabel: "Speaker 1", startSec: index * 60, endSec: index * 60 + 20, text: "A complete story.",
     confidence: null, words: [{ word: "story.", startSec: index * 60, endSec: index * 60 + 20, confidence: null }] }));
-  return { version: 5, parent: oldParent, transcript,
+  return { version: 6, parent: oldParent, transcript,
     planning: { projectTitle: "Frozen title", contentPack,
       sourceDurationSec: durationSec, sourceProbeDurationSec: durationSec, utterances, fullText: "transcript", speakerCount: 1, sourceLanguageCode: "en", audienceDataLine: "Frozen guidance" },
     editor: { captionPreset: DEFAULT_CAPTION_PRESET, studioEdits: studioEditsSchema.parse({}), sourceDurationSec: durationSec, wholeSource: false,
@@ -237,14 +237,14 @@ describe("runs of fewer passes, and of chosen lengths", () => {
     }
   });
 
-  test("restores a run of both families, each row over its own search's window", async () => {
-    const value = await world({ pack: { clipLengthRanges: ["30_to_59s", "5_to_10m"] }, editors: [{ over: 0, status: "completed" }, { over: 14 }] });
-    // Three windows: three short passes that read 120 s past the slice, then two long ones that read 600 s past it.
+  test("restores a run of all three families, each row over its own search's window", async () => {
+    const value = await world({ pack: { clipLengthRanges: ["30_to_59s", "3_to_5m", "10_to_15m"] }, editors: [{ over: 0, status: "completed" }, { over: 14 }] });
+    // Three windows: one short pass that reads 120 s past the slice, two long ones 300 s past it, two chapter ones 900 s.
     expect(value.proposerCount).toBe(15);
-    expect(value.state.old.slice(0, 15).map(row => row.endSec)).toEqual([...Array(3).fill([1920, 3720, 5400]), ...Array(2).fill([2400, 4200, 5400])].flat());
+    expect(value.state.old.slice(0, 15).map(row => row.endSec)).toEqual([[1920, 3720, 5400], ...Array(2).fill([2100, 3900, 5400]), ...Array(2).fill([2700, 4500, 5400])].flat());
     const { rows } = await adopt(value);
     expect(rows.map(row => [row.windowIndex, row.startSec, row.endSec])).toEqual(value.state.old.map(row => [row.windowIndex, row.startSec, row.endSec]));
-    // A long row with a short row's bounds is another plan's.
+    // A chapter row with a short row's bounds is another plan's.
     value.state.old[9] = { ...value.state.old[9]!, endSec: 1920 };
     await expect(run(value)).rejects.toThrow(RESTORE_REFUSED);
   });

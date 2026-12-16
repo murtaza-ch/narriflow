@@ -9,7 +9,10 @@ import { plannedProposerRows } from "./clip-selection-preparation";
 import { WorkflowFailure } from "./workflow-attempt-contract";
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
+/** Every length over three minutes: a long one, then chapters. */
 const LONG: ClipLengthRange[] = ["3_to_5m", "5_to_10m", "10_to_15m"];
+/** One length of each family, whichever of the two 5 to 10 minutes is in. */
+const EACH: ClipLengthRange[] = ["30_to_59s", "3_to_5m", "10_to_15m"];
 
 function utterance(index: number, startMs: number, endMs: number): TranscriptUtterance {
   const startSec = startMs / 1000, endSec = endMs / 1000, word = `Line${index}.`;
@@ -30,45 +33,50 @@ function planOf(durationSec: number, contentPack: Partial<ContentPack>, over: Pa
 const searchesOf = (...args: Parameters<typeof planOf>) => planOf(...args).searches.map(({ family, firstPass, passes }) => [family, firstPass, passes]);
 
 describe("the plan", () => {
-  test("a long search runs 2 passes whatever the limit; beside it the short one runs at most 3", () => {
-    for (const maxClips of [null, 3, 10, 30]) expect(searchesOf(3600, { clipLengthRanges: LONG, maxClips })).toEqual([["long", 0, 2]]);
-    expect(searchesOf(3600, { clipLengthRanges: ["under_30s", ...LONG], maxClips: null })).toEqual([["short", 0, 3], ["long", 3, 2]]);
-    expect(searchesOf(3600, { clipLengthRanges: ["90s_to_3m", "3_to_5m"], maxClips: 10 })).toEqual([["short", 0, 3], ["long", 3, 2]]);
-    // Today's rule gives two passes at three clips or fewer.
-    expect(searchesOf(3600, { clipLengthRanges: ["90s_to_3m", "3_to_5m"], maxClips: 3 })).toEqual([["short", 0, 2], ["long", 2, 2]]);
-    expect(planOf(3600, { clipLengthRanges: ["90s_to_3m", "3_to_5m"], maxClips: 3 }).passes).toBe(4);
+  test("a long and a chapter search run 2 passes each, and the short one what is left of five, at most its own count", () => {
+    const [short, long, chapter] = EACH as [ClipLengthRange, ClipLengthRange, ClipLengthRange];
+    // The columns are a limit of 3, a limit of 10 and no limit.
+    const passes = (clipLengthRanges: ClipLengthRange[]) => [3, 10, null].map((maxClips) => planOf(3600, { clipLengthRanges, maxClips }).searches.map((search) => search.passes));
+    expect(passes([short])).toEqual([[2], [3], [5]]);
+    for (const alone of [long, chapter]) {
+      expect(passes([alone])).toEqual([[2], [2], [2]]);
+      expect(passes([short, alone])).toEqual([[2, 2], [3, 2], [3, 2]]);
+    }
+    expect(passes([long, chapter])).toEqual([[2, 2], [2, 2], [2, 2]]);
+    expect(passes(EACH)).toEqual([[1, 2, 2], [1, 2, 2], [1, 2, 2]]);
+    expect(searchesOf(3600, { clipLengthRanges: EACH })).toEqual([["short", 0, 1], ["long", 1, 2], ["chapter", 3, 2]]);
   });
 
   test("each family keeps its own lengths, so 90s-3m and 3-5m never become one interval", () => {
-    expect(planOf(3600, { clipLengthRanges: ["90s_to_3m", "3_to_5m"] }).searches.map(({ lengthPolicy }) => lengthPolicy)).toEqual([
-      { kind: "explicit", intervals: [{ startMs: 90_000, endMs: 180_000, endInclusive: true }] }, { kind: "explicit", intervals: [{ startMs: 180_000, endMs: 300_000, endInclusive: false }] }]);
+    expect(planOf(3600, { clipLengthRanges: ["90s_to_3m", "3_to_5m", "10_to_15m"] }).searches.map(({ lengthPolicy }) => lengthPolicy)).toEqual([
+      { kind: "explicit", intervals: [{ startMs: 90_000, endMs: 180_000, endInclusive: true }] }, { kind: "explicit", intervals: [{ startMs: 180_000, endMs: 300_000, endInclusive: false }] },
+      { kind: "explicit", intervals: [{ startMs: 600_000, endMs: 900_000, endInclusive: true }] }]);
   });
 
   test("a mixed run's rows are pass-major, and the pass tells the search", () => {
-    const value = input(3600, { clipLengthRanges: ["30_to_59s", "5_to_10m"] }), plan = buildClipSelectionPlan(value);
+    const value = input(3600, { clipLengthRanges: ["30_to_59s", "3_to_5m"] }), plan = buildClipSelectionPlan(value);
     if (plan.kind !== "selection") throw new Error("Expected a selection plan");
     const slots = clipSelectionSlots(plan), rows = plannedProposerRows(value, plan);
     expect(slots.map(({ search, pass, planWindow }) => [pass, search.family, planWindow])).toEqual([
       [0, "short", 0], [0, "short", 1], [1, "short", 0], [1, "short", 1], [2, "short", 0], [2, "short", 1], [3, "long", 0], [3, "long", 1], [4, "long", 0], [4, "long", 1]]);
     expect(rows.map(({ windowIndex, startSec, endSec }) => [windowIndex, startSec, endSec])).toEqual(
-      slots.map(({ search }, slot) => slot % 2 ? [slot, 1800, 3600] : [slot, 0, search.family === "short" ? 1920 : 2400]));
+      slots.map(({ search }, slot) => slot % 2 ? [slot, 1800, 3600] : [slot, 0, search.family === "short" ? 1920 : 2100]));
     for (const [slot, { search, window }] of slots.entries()) expect(rows[slot]!.userPrompt).toBe(clipSelectionWindowPrompt(value, plan, search, window));
     expect(rows[0]!.userPrompt).toContain("Allowed clip durations: at least 30 and under 60 seconds.");
-    expect(rows[6]!.userPrompt).toContain("Allowed clip durations: at least 300 and under 600 seconds.");
+    expect(rows[6]!.userPrompt).toContain("Allowed clip durations: at least 180 and under 300 seconds.");
   });
 
   test("the longest run has 30 rows: six windows and five passes", () => {
     expect(clipSelectionSlots(planOf(10_800, { clipLengthRanges: ["under_30s", "30_to_59s", "60_to_89s", "90s_to_3m", ...LONG], maxClips: null }))).toHaveLength(30);
   });
 
-  test("a long window reads past its slice by the longest long length that is offered", () => {
-    const ends = (durationSec: number, clipLengthRanges: ClipLengthRange[], range: Partial<ContentPack> = {}) => planOf(durationSec, { clipLengthRanges, ...range }).searches.at(-1)!.windows.map((window) => window.endSec);
-    expect(ends(3600, ["3_to_5m"])).toEqual([1800 + 300, 3600]);
-    expect(ends(3600, ["3_to_5m", "5_to_10m"])).toEqual([1800 + 600, 3600]);
-    expect(ends(3600, LONG)).toEqual([1800 + 900, 3600]);
+  test("a long or chapter window reads past its slice by its own search's longest length", () => {
+    const ends = (durationSec: number, clipLengthRanges: ClipLengthRange[], range: Partial<ContentPack> = {}) => planOf(durationSec, { clipLengthRanges, ...range }).searches.map(({ windows }) => windows.map((window) => window.endSec));
+    expect(ends(3600, EACH)).toEqual([[1800 + 120, 3600], [1800 + 300, 3600], [1800 + 900, 3600]]);
+    expect(ends(3600, ["5_to_10m"])).toEqual([[1800 + 600, 3600]]);
     // The window never reads past the range.
-    expect(ends(2400, LONG)).toEqual([2100, 2400]);
-    expect(ends(3600, LONG, { processingStartSec: 0, processingEndSec: 1199 })).toEqual([1199]);
+    expect(ends(2400, ["10_to_15m"])).toEqual([[2100, 2400]]);
+    expect(ends(3600, ["10_to_15m"], { processingStartSec: 0, processingEndSec: 1200 })).toEqual([[1200]]);
   });
 
   test("a segment as long as the longest chosen length that starts just before a window's edge is whole in that window", () => {
@@ -92,7 +100,7 @@ describe("the offer rule", () => {
   };
   const refused = "clip_length_exceeds_source:permanent";
 
-  test("a long length is planned from twice its minimum, to the millisecond", () => {
+  test("a length over three minutes is planned from twice its minimum, to the millisecond", () => {
     for (const [range, seconds] of [["3_to_5m", 360], ["5_to_10m", 600], ["10_to_15m", 1200]] as const) {
       expect(code(seconds - 0.001, { clipLengthRanges: [range] }), range).toBe(refused);
       expect(code(seconds, { clipLengthRanges: [range] }), range).toBeNull();
@@ -119,11 +127,22 @@ describe("the offer rule", () => {
     expect(policies(60, ["under_30s", "90s_to_3m"])).not.toEqual(policies(60, ["under_30s"]));
   });
 
+  test("a chapter with no room leaves the short request as it is without it", () => {
+    const rows = (durationSec: number, clipLengthRanges: ClipLengthRange[]) => {
+      const value = input(durationSec, { clipLengthRanges });
+      return plannedProposerRows(value, buildClipSelectionPlan(value));
+    };
+    // 90s-3m has no room in 60 s either, and the request still names it.
+    expect(rows(60, ["under_30s", "90s_to_3m", "10_to_15m"])).toEqual(rows(60, ["under_30s", "90s_to_3m"]));
+    expect(rows(1199.999, ["under_30s", "10_to_15m"])).toEqual(rows(1199.999, ["under_30s"]));
+    expect(code(9, { clipLengthRanges: ["under_30s", "10_to_15m"] })).toBe(refused);
+  });
+
   test("a run freezes the prompts of the lengths it searches for, and no others", () => {
     const searched = (durationSec: number, clipLengthRanges: ClipLengthRange[], over: Partial<ClipSelectionPlanInput> = {}) => searchedClipLengths(input(durationSec, { clipLengthRanges }, over));
     expect(searched(1100, ["30_to_59s", "10_to_15m"])).toEqual(["30_to_59s"]);
     expect(searched(1200, ["30_to_59s", "10_to_15m"])).toEqual(["30_to_59s", "10_to_15m"]);
-    expect(searched(60, ["under_30s", "90s_to_3m"])).toEqual(["under_30s", "90s_to_3m"]);
+    for (const chapter of [[], ["10_to_15m"]] as ClipLengthRange[][]) expect(searched(60, ["under_30s", "90s_to_3m", ...chapter])).toEqual(["under_30s", "90s_to_3m"]);
     // Refused by the plan, whose capsule still needs a prompt set.
     expect(searched(100, LONG)).toEqual(LONG);
     // With no stored length the speech tells it, as it does for the plan.
@@ -131,22 +150,26 @@ describe("the offer rule", () => {
   });
 });
 
-describe("the long prompts", () => {
-  const target = { family: "long", lengthPolicy: { kind: "explicit", intervals: [{ startMs: 180_000, endMs: 900_000, endInclusive: true }] } } as const;
+describe("the long and the chapter prompts", () => {
+  /** The proposer's system prompt, and its request up to the title with each hook line: the parts the family words, hashed. */
+  function worded(range: ClipLengthRange) {
+    const plan = planOf(3600, { clipLengthRanges: [range] }), [search] = plan.searches;
+    const requests = [true, false].map((autoHook) => clipSelectionWindowPrompt(input(3600, { clipLengthRanges: [range], autoHook }), plan, search!, search!.windows[0]!)!);
+    return { hashes: [proposerSystemPrompt(search!), ...requests.map((request) => request.split("\nContent title:")[0]!)].map(sha256), request: requests[0]! };
+  }
 
-  test("the proposer's system prompt is the one that was tested, byte for byte", () => {
-    expect(sha256(proposerSystemPrompt(target))).toBe("d94b7c76c311b50464ba26986cead4f061f9c65ddd3e28bc30874d0570a375e0");
+  test("the long proposer's prompts are the ones that were tested, byte for byte", () => {
+    const { hashes, request } = worded("3_to_5m");
+    expect(hashes).toEqual(["d94b7c76c311b50464ba26986cead4f061f9c65ddd3e28bc30874d0570a375e0", "ab0ae471aa4109d8ea61c252017e02d7c037176db7093a6906b6223989abbacc",
+      "a2791a022e52382f35f40f6ab71216c25ac1edd84fd93dff422754131c8f295a"]);
+    expect(request).toContain("Allowed clip durations: at least 180 and under 300 seconds.");
   });
 
-  test("the proposer's request has the long guidance, hook line and pool line", () => {
-    const value = input(3600, { clipLengthRanges: LONG, autoHook: true }), plan = planOf(3600, { clipLengthRanges: LONG }), [search] = plan.searches;
-    const prompt = clipSelectionWindowPrompt(value, plan, search!, search!.windows[0]!)!;
-    const manual = clipSelectionWindowPrompt(input(3600, { clipLengthRanges: LONG, autoHook: false }), plan, search!, search!.windows[0]!)!;
-    expect(sha256(prompt.split("\nContent title:")[0]!)).toBe("ab0ae471aa4109d8ea61c252017e02d7c037176db7093a6906b6223989abbacc");
-    expect(sha256(manual.split("\nContent title:")[0]!)).toBe("a2791a022e52382f35f40f6ab71216c25ac1edd84fd93dff422754131c8f295a");
-    expect(prompt).toContain("Return 12 candidates when there are that many worthwhile segments.");
-    expect(prompt).toContain("Allowed clip durations: 180 to 900 seconds.");
-    expect(prompt).not.toContain("Return 30 candidates");
+  test("the chapter proposer's prompts are the ones that were tested, byte for byte", () => {
+    const { hashes, request } = worded("10_to_15m");
+    expect(hashes).toEqual(["4fb8d577e5af29dfbe7e24b6fdc55afb66d48a155a7a2f4ff8538b317a2dccd9", "1d5cebc47ad5a1156ea5914e89cef787c9dba356859c39f3ad5569f74e9a6c22",
+      "42ce8b330de6cfe51da1259072c92fd5ba8fbcbf703ff2ec5b3b3f72a0cb30bc"]);
+    expect(request).toContain("Allowed clip durations: 600 to 900 seconds.");
   });
 
   test("the editor's request states the lengths of its own search", () => {
@@ -156,13 +179,12 @@ describe("the long prompts", () => {
     };
     const rest = " Choose the length the content needs.";
     expect(boundsOf(["5_to_10m"])).toEqual([`Clip length: Hard bounds: at least 300 and under 600 seconds. Any other length is invalid.${rest}`]);
-    expect(boundsOf(LONG)).toEqual([`Clip length: Hard bounds: 180 to 900 seconds. Any other length is invalid.${rest}`]);
-    expect(boundsOf(["90s_to_3m", "3_to_5m"])).toEqual([`Clip length: Hard bounds: 90 to 180 seconds. Any other length is invalid.${rest}`,
-      `Clip length: Hard bounds: at least 180 and under 300 seconds. Any other length is invalid.${rest}`]);
+    expect(boundsOf(["90s_to_3m", "3_to_5m", "10_to_15m"])).toEqual([`Clip length: Hard bounds: 90 to 180 seconds. Any other length is invalid.${rest}`,
+      `Clip length: Hard bounds: at least 180 and under 300 seconds. Any other length is invalid.${rest}`, `Clip length: Hard bounds: 600 to 900 seconds. Any other length is invalid.${rest}`]);
   });
 });
 
-/** One cut of `lengthMs` from 1000 s, with 100 s of silence around it, judged by the long editor of `clipLengthRanges`. */
+/** One cut of `lengthMs` from 1000 s, with 100 s of silence around it, judged by the last search of `clipLengthRanges`. */
 function cutOf(lengthMs: number, clipLengthRanges: ClipLengthRange[]) {
   const utterances = [utterance(0, 100_000, 109_000), utterance(1, 1_000_000, 1_000_000 + lengthMs - 5_000), utterance(2, 1_000_000 + lengthMs - 4_000, 1_000_000 + lengthMs), utterance(3, 3_000_000, 3_009_000)];
   const plan = planOf(3600, { clipLengthRanges }, { utterances }), search = plan.searches.at(-1)!;
@@ -174,7 +196,7 @@ function cutOf(lengthMs: number, clipLengthRanges: ClipLengthRange[]) {
   return { plan, request, result };
 }
 
-describe("the long editor", () => {
+describe("the long and the chapter editor", () => {
   test("a cut is valid from the minimum to the end of its length, to the millisecond, and is stored inside it", () => {
     for (const [range, minMs, lastMs] of [["3_to_5m", 180_000, 299_999], ["5_to_10m", 300_000, 599_999], ["10_to_15m", 600_000, 900_000]] as const) {
       for (const lengthMs of [minMs, minMs + 1, lastMs - 1, lastMs]) {
@@ -188,21 +210,16 @@ describe("the long editor", () => {
     }
   });
 
-  test("a chosen gap stays a gap: 5-10m is refused between 3-5m and 10-15m", () => {
-    const ranges: ClipLengthRange[] = ["3_to_5m", "10_to_15m"];
-    expect([299_999, 300_000, 599_999, 600_000].map((lengthMs) => cutOf(lengthMs, ranges).result.kind)).toEqual(["valid", "invalid", "invalid", "valid"]);
-  });
-
-  test("it reads 300 s around a candidate, and the audit records that and the long prompt", () => {
-    const plan = planOf(3600, { clipLengthRanges: ["90s_to_3m", "3_to_5m"] });
+  test("they read 300 s around a candidate, and the audit records that and the family's prompt", () => {
+    const plan = planOf(3600, { clipLengthRanges: EACH });
     const requests = plan.searches.map((search) => buildClipEditorRequest({ plan, search, projectTitle: "Long", sourceLanguageCode: "en", rawClips: [{ windowIndex: 0, clip: { startSec: 1000, endSec: 1199, title: "Proposed",
       hookText: "h", payoffText: "p", reasoning: "r", category: "story", platformFit: [], hookStrength: 60, emotionalIntensity: 50, storyCompleteness: 70 } }] }));
     // Lines 100..119, each 9 s long and 1 s apart.
-    expect(requests.map(({ contextIds }) => [contextIds[0], contextIds.at(-1)])).toEqual([[88, 131], [70, 149]]);
-    const audits = requests.map((request) => buildSelectionAudit({ request, clipLengthRanges: ["90s_to_3m", "3_to_5m"], editor: { model: "e", reasoningEffort: "low" }, proposer: { model: "p", tokensUsed: 1 },
+    expect(requests.map(({ contextIds }) => [contextIds[0], contextIds.at(-1)])).toEqual([[88, 131], [70, 149], [70, 149]]);
+    const audits = requests.map((request) => buildSelectionAudit({ request, clipLengthRanges: EACH, editor: { model: "e", reasoningEffort: "low" }, proposer: { model: "p", tokensUsed: 1 },
       result: { kind: "valid", outcome: "no_valid_cuts", clips: [], rejected: [], verdicts: [{ candidate_id: 1, point: "p", flaw: "none", duplicate_of: 0, score: 70 }] } }));
-    expect(audits.map(({ promptVersion, contextSec }) => [promptVersion, contextSec])).toEqual([["v4.1-E", 120], ["long-v2", 300]]);
-    expect(clipEditorSystemPrompt(plan.searches[1]!)).not.toBe(clipEditorSystemPrompt(plan.searches[0]!));
+    expect(audits.map(({ promptVersion, contextSec }) => [promptVersion, contextSec])).toEqual([["v4.1-E", 120], ["long-v2", 300], ["chapter-v1", 300]]);
+    expect(new Set(plan.searches.map(clipEditorSystemPrompt)).size).toBe(3);
   });
 
   test("a long clip's length scores 100, and its platform scores are its own score", () => {

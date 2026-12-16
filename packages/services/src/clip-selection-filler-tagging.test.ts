@@ -11,7 +11,7 @@ const utterances = [utterance(0, 0, 5), utterance(1, 100, 105), utterance(2, 200
 
 function input(over: { removeFillerWords?: boolean; languageCode?: string | null; processing?: [number | null, number | null] } = {}): ClipSelectionInput {
   const [processingStartSec, processingEndSec] = over.processing ?? [null, null];
-  return { version: 5, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
+  return { version: 6, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
     planning: { projectTitle: "t", contentPack: contentPackSchema.parse({ outputTypes: ["short_clip"], platformPlaybookVersion: "platform-playbook-v1",
       removeFillerWords: over.removeFillerWords ?? true, processingStartSec, processingEndSec }),
       sourceDurationSec: 300, sourceProbeDurationSec: 300, utterances, fullText: "x", speakerCount: 1, sourceLanguageCode: over.languageCode === undefined ? "de" : over.languageCode, audienceDataLine: null },

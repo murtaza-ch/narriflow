@@ -39,7 +39,7 @@ function previousSchema() {
 }
 
 function capsule(responseSchemaHash: string): ClipSelectionInput {
-  return { version: 5, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
+  return { version: 6, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
     planning: { projectTitle: "Title", contentPack: contentPackSchema.parse({ outputTypes: ["short_clip"], platformPlaybookVersion: "platform-playbook-v1" }),
       sourceDurationSec: 700, sourceProbeDurationSec: 700, fullText: "We grew fast.", speakerCount: 1, sourceLanguageCode: "en", audienceDataLine: null,
       utterances: [{ index: 0, speaker: 0, speakerLabel: "Speaker 1", startSec: 1, endSec: 4, text: "We grew fast.", confidence: null, words: [] }] },
@@ -916,7 +916,7 @@ test("preparation freezes the prompts of the chosen clip lengths, and the contra
     const bytes = objects.get(rows[0]!.inputStorageKey as string)!;
     const frozen = await selectionInput.decodeClipSelectionInput(bytes, { sha256: await clipSelectionBytesHash(bytes), byteLength: bytes.byteLength }, { ...parent });
     const contract = await selectionInput.clipSelectionContract(clipLengthRanges);
-    expect(frozen).toMatchObject({ version: 5, systemPrompts: contract.systemPrompts, editorPass: contract.editorPass });
+    expect(frozen).toMatchObject({ version: 6, systemPrompts: contract.systemPrompts, editorPass: contract.editorPass });
     expect(await selectionInput.clipSelectionContractMatches(frozen)).toBe(true);
     const other: ContentPack["clipLengthRanges"] = clipLengthRanges[0] === "auto" ? ["under_30s"] : ["auto"];
     expect(await selectionInput.clipSelectionContractMatches({ ...frozen, planning: { ...frozen.planning, contentPack: { ...frozen.planning.contentPack, clipLengthRanges: other } } })).toBe(false);
@@ -1014,22 +1014,22 @@ test("a kept clip takes its own pass's seed when two passes share a plan window,
   expect(outcome.counts).toMatchObject({ editors: 2, passes: 5, merged: 2, uncoveredWindows: [] });
 });
 
-describe("short and long lengths in one run", () => {
-  const contentPack: Partial<ContentPack> = { clipLengthRanges: ["30_to_59s", "3_to_5m"], maxClips: 3 };
-  // Lines 12-41 are 299 s of speech, so 3-5m; lines 0-4 are 49 s and lines 40-44 are 49 s.
-  const shortPool = [raw(0, 49), raw(400, 449)], longPool = [raw(120, 419)];
-  const mixed = () => selectionWorld({ contentPack, slotPools: { 0: shortPool, 1: shortPool, 2: longPool, 3: longPool } });
+describe("lengths of all three families in one run", () => {
+  const contentPack: Partial<ContentPack> = { clipLengthRanges: ["30_to_59s", "3_to_5m", "10_to_15m"], maxClips: 3 };
+  // Lines 12-41 are 299 s of speech, so 3-5m, and lines 50-112 are 629 s, so a chapter. The short moments are 49, 39 and 49 s.
+  const shortPool = [raw(0, 49), raw(370, 409), raw(400, 449)], longPool = [raw(120, 419)], chapterPool = [raw(500, 1129)];
+  // One short pass, then two long ones, then two chapter ones, over one window.
+  const mixed = (over: { slotPools?: Record<number, unknown[]>; failedSlots?: number[] } = {}) => selectionWorld({ contentPack, durationSec: 1300, failedSlots: over.failedSlots,
+    slotPools: { 0: shortPool, 1: longPool, 2: longPool, 3: chapterPool, 4: chapterPool, ...over.slotPools } });
 
   test("every row sends its own family's prompts, and the parent prices each editor by them", async () => {
     const world = await mixed();
-    // Three clips at most: two short passes, then two long ones.
-    expect(world.windowCount).toBe(4);
     const rows = plannedProposerRows(world.frozen.planning, buildClipSelectionPlan(world.frozen.planning));
-    expect(rows.map(row => row.family)).toEqual(["short", "short", "long", "long"]);
+    expect(rows.map(row => row.family)).toEqual(["short", "long", "long", "chapter", "chapter"]);
     for (const [slot, row] of rows.entries()) {
       const prompts = world.frozen.systemPrompts[row.family!]!, requests: Array<{ systemPrompt: string; userPrompt: string }> = [];
       const ports = {
-        preparation: { readWindow: async () => ({ parent, status: "queued", role: "proposer", selectionHash: world.input.sha256, windowCount: 4, windowIndex: slot, startSec: row.startSec, endSec: row.endSec,
+        preparation: { readWindow: async () => ({ parent, status: "queued", role: "proposer", selectionHash: world.input.sha256, windowCount: 5, windowIndex: slot, startSec: row.startSec, endSec: row.endSec,
           input: world.input, proposer: null }) },
         lifecycle: {
           admit: async () => ({ kind: "acquired", attempt: {}, dispatchIds: [] }),
@@ -1050,26 +1050,30 @@ describe("short and long lengths in one run", () => {
       Math.ceil((world.frozen.systemPrompts[row.family!]!.editor.length + world.request(slot).userPrompt.length) / 4) + world.request(slot).maxOutputTokens));
   });
 
-  test("the rows merge into one list: a short clip inside a long one ships, one that crosses its edge does not, and each length keeps its best", async () => {
-    const world = await mixed();
+  test("a failed row and an empty one cost only themselves, the rest merge into one list, and the limit keeps the best of each length", async () => {
+    const world = await mixed({ failedSlots: [2], slotPools: { 4: [] } });
+    const { log, run } = parentRun({ storage: world.storage, reads: [needsEditor(world), editing], ensures: [created], finals: [waiting] });
+    await run();
+    expect((log.ensures[0]!.editors as Array<{ windowIndex: number }>).map(editor => editor.windowIndex)).toEqual([5, 6, 8]);
     const outcome = await editedOutcome(world, {
-      0: editorAnswer([pick(1, 1, 0, 4, "Short, apart"), pick(2, 2, 40, 44, "Short, across the edge")]),
-      1: editorAnswer([pick(1, 2, 37, 40, "Short, inside")]),
-      2: editorAnswer([pick(1, 1, 12, 41, "Long")], 1),
+      0: editorAnswer([pick(1, 1, 0, 4, "Short, apart"), pick(2, 2, 37, 40, "Short, inside"), pick(3, 3, 40, 44, "Short, across the edge")], 3),
+      1: editorAnswer([pick(1, 1, 12, 41, "Long")], 1),
+      3: editorAnswer([{ ...pick(1, 1, 50, 112, "Chapter"), overall_score: 70 }], 1),
     });
-    // Equal scores put the long one first. 37-40 lies inside 12-41 at a fraction of its length. 40-44 shares 19 of its 49 s with it.
-    expect(outcome.clips.map(clip => clip.title)).toEqual(["Long", "Short, apart", "Short, inside"]);
-    expect(outcome.counts).toMatchObject({ editors: 3, passes: 4, delivered: 4, merged: 3, uncoveredWindows: [], mergeRejected: { near_duplicate: 1, same_payoff_line: 0 } });
+    // The chapter scores below both short ones and still has its place. 37-40 lies inside 12-41 at a fraction of its length. 40-44 shares 19 of its 49 s with it.
+    expect(outcome.clips.map(clip => clip.title)).toEqual(["Long", "Short, apart", "Chapter"]);
+    expect(outcome.spares.map(clip => clip.title)).toEqual(["Short, inside"]);
+    expect(outcome.counts).toMatchObject({ editors: 3, passes: 5, failedProposers: 1, delivered: 5, merged: 4, uncoveredWindows: [], mergeRejected: { near_duplicate: 1, same_payoff_line: 0 } });
     expect(outcome.uncheckedWindows).toBe(0);
-    expect(outcome.clips[0]).toMatchObject({ durationOptimalityScore: 100, tiktokScore: 79, youtubeScore: 79, instagramScore: 79 });
-    const audits = [4, 6].map(slot => JSON.parse(new TextDecoder().decode(world.objects.get(`editor-${slot}`)!)).audit);
-    expect(audits.map(audit => [audit.promptVersion, audit.contextSec, audit.clipLengthRanges])).toEqual([["v4.1-E", 120, contentPack.clipLengthRanges], ["long-v2", 300, contentPack.clipLengthRanges]]);
+    for (const [index, score] of [[0, 79], [2, 70]] as const) expect(outcome.clips[index]).toMatchObject({ durationOptimalityScore: 100, tiktokScore: score, youtubeScore: score, instagramScore: score });
+    const audits = [5, 6, 8].map(slot => JSON.parse(new TextDecoder().decode(world.objects.get(`editor-${slot}`)!)).audit);
+    expect(audits.map(audit => [audit.promptVersion, audit.contextSec, audit.clipLengthRanges])).toEqual([["v4.1-E", 120, contentPack.clipLengthRanges], ["long-v2", 300, contentPack.clipLengthRanges], ["chapter-v1", 300, contentPack.clipLengthRanges]]);
   });
 
-  test("a window one search checked and the other could not is an unchecked window, counted once", async () => {
-    const world = await selectionWorld({ contentPack, slotPools: { 0: shortPool, 1: shortPool }, failedSlots: [2, 3] });
-    const outcome = await editedOutcome(world, { 0: editorAnswer([pick(1, 1, 0, 4, "Short")]), 1: editorAnswer([]) });
-    expect(outcome).toMatchObject({ uncheckedWindows: 1, counts: { uncoveredWindows: [0], failedProposers: 2 } });
+  test("a window one search could not check is an unchecked window, counted once", async () => {
+    const answers = { 0: editorAnswer([pick(1, 1, 0, 4, "Short")], 3) };
+    expect(await editedOutcome(await mixed({ failedSlots: [3, 4] }), { ...answers, 1: editorAnswer([], 1) })).toMatchObject({ uncheckedWindows: 1, counts: { uncoveredWindows: [0], failedProposers: 2 } });
+    expect(await editedOutcome(await mixed({ failedSlots: [1, 2, 3, 4] }), answers)).toMatchObject({ uncheckedWindows: 1, counts: { uncoveredWindows: [0], failedProposers: 4 } });
   });
 });
 

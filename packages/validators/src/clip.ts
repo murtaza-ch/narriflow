@@ -297,11 +297,11 @@ export function wholeSourceWindowFault(window: { startSec: number; endSec: numbe
 }
 
 /** Whether a clip length is offered for a source whose processed part is this long. A short range needs room for its
- *  shortest clip. A long one needs twice that, or one clip would be most of the video. Auto is always offered. */
+ *  shortest clip. A longer one needs twice that, or one clip would be most of the video. Auto is always offered. */
 export function clipLengthOffered(range: ClipLengthRange, processedMs: number): boolean {
   if (range === "auto") return true;
   const { startMs } = CLIP_LENGTH_INTERVALS[range];
-  return processedMs >= (clipLengthFamily(range) === "long" ? 2 * startMs : startMs);
+  return processedMs >= (clipLengthFamily(range) === "short" ? startMs : 2 * startMs);
 }
 
 type ClipLengthSettings = { clipLengthRanges: readonly ClipLengthRange[]; processingStartSec: number | null; processingEndSec: number | null };

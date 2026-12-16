@@ -9,7 +9,7 @@ describe("a clip length in an interval", () => {
       ["60_to_89s"], ["60_to_89s"], ["90s_to_3m"], ["90s_to_3m"]]);
   });
 
-  test("exactly three minutes fits both families, every other long boundary one range, and fifteen minutes is the last length", () => {
+  test("exactly three minutes fits two families, every other long boundary one range, and fifteen minutes is the last length", () => {
     expect([180_000, 180_001, 299_999, 300_000, 300_001, 599_999, 600_000, 600_001, 899_999, 900_000, 900_001].map(ranges)).toEqual([["90s_to_3m", "3_to_5m"], ["3_to_5m"], ["3_to_5m"],
       ["5_to_10m"], ["5_to_10m"], ["5_to_10m"], ["10_to_15m"], ["10_to_15m"], ["10_to_15m"], ["10_to_15m"], []]);
   });
@@ -35,7 +35,7 @@ describe("lengths a source is too short for", () => {
     expect([exceeds(["30_to_59s", "90s_to_3m"], 30), exceeds(["60_to_89s", "90s_to_3m"], 30)]).toEqual([false, true]);
   });
 
-  test("a short length is offered from its minimum, a long one from twice its minimum", () => {
+  test("a short length is offered from its minimum, a longer one from twice its minimum", () => {
     const offered = (ms: number) => EXPLICIT_CLIP_LENGTH_RANGES.filter((range) => clipLengthOffered(range, ms));
     const short: ClipLengthRange[] = ["under_30s", "30_to_59s", "60_to_89s", "90s_to_3m"];
     expect([9_999, 10_000, 89_999, 90_000].map((ms) => offered(ms).length)).toEqual([0, 1, 3, 4]);

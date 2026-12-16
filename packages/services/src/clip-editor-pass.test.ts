@@ -213,6 +213,8 @@ describe("request", () => {
       4: "f65be326a5324634da3bb287305409a5ed718775dbec55ab9582a195952698db",
       // Version 5 gave each family of lengths its own request. Auto's bytes did not move.
       5: "f65be326a5324634da3bb287305409a5ed718775dbec55ab9582a195952698db",
+      // Version 6 gave chapters their own request. Auto's bytes did not move.
+      6: "f65be326a5324634da3bb287305409a5ed718775dbec55ab9582a195952698db",
     };
     // One speaker turn, so the sentence splitter is part of what the golden pins.
     const turn = utterance(0, transcript(40).flatMap((u) => u.words.map((w): Word => [w.word, w.startSec, w.endSec])));
@@ -1025,6 +1027,17 @@ describe("merge", () => {
       expect(both([1_000_000, 300_000], [1_275_000, 100_000])).toBe(true);
       expect(both([1_000_000, 300_000], [1_274_999, 100_000])).toBe(false);
       expect(both([1_000_000, 600_000], [1_600_000, 600_000])).toBe(true);
+    });
+
+    test("a chapter follows the same rule against a short clip and a long one", () => {
+      // A short clip inside a chapter ships beside it, whichever scores higher.
+      expect(both([1_000_000, 900_000], [1_400_000, 45_000])).toBe(true);
+      // A long cut of 4:10 inside a chapter, at half its length and 1 ms over.
+      expect(both([1_000_000, 500_000], [1_100_000, 250_000])).toBe(true);
+      expect(both([1_000_000, 499_999], [1_100_000, 250_000])).toBe(false);
+      // A long cut of 4:00 across a chapter's end, sharing a quarter of itself and 1 ms over.
+      expect(both([1_000_000, 900_000], [1_840_000, 240_000])).toBe(true);
+      expect(both([1_000_000, 900_000], [1_839_999, 240_000])).toBe(false);
     });
 
     test("payoff lines are not compared, and shared lines decide only between two cuts of three minutes or less", () => {
