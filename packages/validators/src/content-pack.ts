@@ -18,8 +18,8 @@ export const generationModeSchema = z.enum(["clip", "caption_only"]);
 export const EXPLICIT_CLIP_LENGTH_RANGES = ["under_30s", "30_to_59s", "60_to_89s", "90s_to_3m", "3_to_5m", "5_to_10m", "10_to_15m"] as const;
 export type ExplicitClipLengthRange = (typeof EXPLICIT_CLIP_LENGTH_RANGES)[number];
 
-/** The lengths on offer. 5 to 10 and 10 to 15 minutes are built but wait for their own quality test (ADR 0033). */
-export const OFFERED_CLIP_LENGTH_RANGES = ["under_30s", "30_to_59s", "60_to_89s", "90s_to_3m", "3_to_5m"] as const satisfies readonly ExplicitClipLengthRange[];
+/** The lengths on offer. 10 to 15 minutes is built but waits for its own quality test (ADR 0033). */
+export const OFFERED_CLIP_LENGTH_RANGES = ["under_30s", "30_to_59s", "60_to_89s", "90s_to_3m", "3_to_5m", "5_to_10m"] as const satisfies readonly ExplicitClipLengthRange[];
 
 export const clipLengthRangeSchema = z.enum(["auto", ...EXPLICIT_CLIP_LENGTH_RANGES]);
 export type ClipLengthRange = z.infer<typeof clipLengthRangeSchema>;

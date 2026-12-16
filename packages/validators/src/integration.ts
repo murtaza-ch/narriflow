@@ -19,7 +19,7 @@ const link = z.string().url().max(4_096);
 
 export const generationSettingsSchema = z.strictObject({
   maxClips: maxClipsSchema.default(null).describe("The most clips to deliver, 1 to 100. Null or omitted is Auto: every good clip found. Fewer are delivered when fewer are good enough"),
-  clipLengthRanges: offeredClipLengthRangesSchema.default(["auto"]).describe("Allowed clip lengths, measured before silence removal and edits. Send auto alone (25 seconds to 3 minutes), or one or more of the other values, each once. under_30s starts at 10 seconds; 3_to_5m needs at least 6 minutes of processed video. A length the processed video has no room for gives no clips, and a run with no other length fails"),
+  clipLengthRanges: offeredClipLengthRangesSchema.default(["auto"]).describe("Allowed clip lengths, measured before silence removal and edits. Send auto alone (25 seconds to 3 minutes), or one or more of the other values, each once. under_30s starts at 10 seconds; 3_to_5m needs at least 6 minutes of processed video and 5_to_10m at least 10. A length the processed video has no room for gives no clips, and a run with no other length fails"),
   defaultAspectRatio: clipAspectRatioSchema.default("9:16"),
   captionPreset: captionPresetIdSchema.default(BRAND_DEFAULT_CAPTION_PRESET_ID),
   mode: generationModeSchema.default("clip"),

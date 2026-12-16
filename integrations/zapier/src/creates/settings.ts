@@ -11,6 +11,7 @@ const CLIP_LENGTH_LABELS: Record<string, string> = {
   '60_to_89s': '60 to 89 seconds',
   '90s_to_3m': '90 seconds to 3 minutes',
   '3_to_5m': '3 to 5 minutes',
+  '5_to_10m': '5 to 10 minutes',
 };
 const CLIP_LENGTH_ORDER = Object.keys(CLIP_LENGTH_LABELS);
 

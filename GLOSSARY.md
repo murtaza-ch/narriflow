@@ -291,7 +291,7 @@ The most Clips a generation delivers, from 1 to 100, or Auto for every good one 
 _Avoid_: Clip count, target count, requested clips
 
 **Clip Length Range**:
-One of the fixed length bands a user can choose for a generation: under 30 seconds, 30 to 59, 60 to 89, 90 seconds to 3 minutes, or 3 to 5 minutes. Several can be chosen together, and every delivered Clip then fits one of them as selected, before Clip Cleanup and edits. Auto means no choice: the moment decides its own length.
+One of the fixed length bands a user can choose for a generation: under 30 seconds, 30 to 59, 60 to 89, 90 seconds to 3 minutes, 3 to 5 minutes, or 5 to 10 minutes. Several can be chosen together, and every delivered Clip then fits one of them as selected, before Clip Cleanup and edits. Auto means no choice: the moment decides its own length.
 _Avoid_: Length preset, target duration, preferred duration
 
 **Spare Moment**:

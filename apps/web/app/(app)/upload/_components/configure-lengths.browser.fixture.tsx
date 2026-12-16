@@ -136,7 +136,7 @@ const importReady = (edgeSec: number) =>
     emit({ event: "workflow.stage.updated", projectId: PROJECT, workflowRunId: PROJECT, seq: 9, stage: "ingest_ready", status: "completed", progress: 100, errorCode: null, emittedAt: "2026-12-15T00:00:00.000Z" } as unknown as WorkflowStageUpdatedEvent);
   });
 
-const ALL = ["Auto", "<30s", "30–59s", "60–89s", "90s–3m", "3–5m"];
+const ALL = ["Auto", "<30s", "30–59s", "60–89s", "90s–3m", "3–5m", "5–10m"];
 
 test("a resumed import of unknown length offers every length until the import has measured it", async () => {
   await mount({ resumed: { sourceDurationSec: null } });

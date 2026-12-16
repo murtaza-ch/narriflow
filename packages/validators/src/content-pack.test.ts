@@ -70,11 +70,9 @@ describe("contentPackSchema", () => {
     ];
     expect(input([...OFFERED_CLIP_LENGTH_RANGES])).toEqual([true, true]);
     expect(input(["auto"])).toEqual([true, true]);
-    for (const waiting of ["5_to_10m", "10_to_15m"] as const) {
-      expect(input([waiting])).toEqual([false, false]);
-      expect(input(["3_to_5m", waiting])).toEqual([false, false]);
-      expect(contentPackSchema.parse({ ...baseContentPack, clipLengthRanges: [waiting] }).clipLengthRanges).toEqual([waiting]);
-    }
+    expect(input(["10_to_15m"])).toEqual([false, false]);
+    expect(input(["5_to_10m", "10_to_15m"])).toEqual([false, false]);
+    expect(contentPackSchema.parse({ ...baseContentPack, clipLengthRanges: ["10_to_15m"] }).clipLengthRanges).toEqual(["10_to_15m"]);
   });
 
   test("generation settings refuse the removed fields instead of ignoring them", () => {
@@ -233,9 +231,9 @@ describe("addEmojis generation setting", () => {
     ] as const;
     for (const [schema, value] of body(on)) expect(schema.safeParse(value).success).toBe(true);
     for (const [schema, value] of body({ ...rest, clipLengthPreset: "120_to_180s" })) expect(schema.safeParse(value).success).toBe(false);
-    // The lengths that wait for their own test are refused at every one of these doors too.
-    for (const [schema, value] of body({ ...on, clipLengthRanges: ["3_to_5m"] })) expect(schema.safeParse(value).success).toBe(true);
-    for (const waiting of ["5_to_10m", "10_to_15m"]) for (const [schema, value] of body({ ...on, clipLengthRanges: [waiting] })) expect(schema.safeParse(value).success).toBe(false);
+    // The length that waits for its own test is refused at every one of these doors too.
+    for (const [schema, value] of body({ ...on, clipLengthRanges: ["3_to_5m", "5_to_10m"] })) expect(schema.safeParse(value).success).toBe(true);
+    for (const [schema, value] of body({ ...on, clipLengthRanges: ["10_to_15m"] })) expect(schema.safeParse(value).success).toBe(false);
   });
 
   test("REST and MCP generation settings carry it into the committed Content Pack", () => {
@@ -257,7 +255,7 @@ describe("addEmojis generation setting", () => {
     }
   });
 
-  test("REST and MCP take 3 to 5 minutes and refuse the lengths that wait for their own test", () => {
+  test("REST and MCP take lengths up to 10 minutes and refuse the one that waits for its own test", () => {
     const base = { workspaceId: WORKSPACE, clientIdempotencyKey: KEY }, url = "https://youtube.com/watch?v=abc";
     const accepts = (clipLengthRanges: string[]) => [
       restApiSchemas.submitVideoRequestSchema.safeParse({ url, generation: { clipLengthRanges } }),
@@ -267,8 +265,8 @@ describe("addEmojis generation setting", () => {
       mcpUploadVideoSchema.safeParse({ ...base, generation: { clipLengthRanges } }),
       mcpGenerateClipsSchema.safeParse({ ...base, projectId: PROJECT, generation: { clipLengthRanges } }),
     ].map(({ success }) => success);
-    expect(accepts(["3_to_5m"])).toEqual(Array(6).fill(true));
-    for (const waiting of ["5_to_10m", "10_to_15m"]) expect(accepts([waiting])).toEqual(Array(6).fill(false));
+    expect(accepts(["3_to_5m", "5_to_10m"])).toEqual(Array(6).fill(true));
+    expect(accepts(["10_to_15m"])).toEqual(Array(6).fill(false));
   });
 
   test("a Recipe stored before the setting existed reads with it off", () => {

@@ -22,7 +22,7 @@ const names: Record<string, string> = {
   tiktok: "TikTok", youtube_shorts: "YouTube Shorts", youtube: "YouTube", instagram_reels: "Instagram Reels", instagram: "Instagram", facebook_reels: "Facebook Reels", facebook: "Facebook", linkedin: "LinkedIn", x: "X",
   ready: "Ready", queued: "Queued", pending: "Queued", processing: "Processing", rendering: "Rendering", completed: "Complete", failed: "Needs attention", detected: "Ready to review", edited: "Edited", accepted: "Queued", working: "Processing", cancelled: "Cancelled",
   controversy: "Controversy", insight: "Insight", hook: "Hook", story: "Story", humor: "Humor", emotional: "Emotional", tutorial: "Tutorial", quote: "Quote", debate: "Debate", surprise: "Surprise",
-  auto: "Auto", under_30s: "<30s", "30_to_59s": "30–59s", "60_to_89s": "60–89s", "90s_to_3m": "90s–3m", "3_to_5m": "3–5m", brand_default: "Brand captions", minimal: "Minimal captions", caption_only: "Caption video", clip: "Generate clips",
+  auto: "Auto", under_30s: "<30s", "30_to_59s": "30–59s", "60_to_89s": "60–89s", "90s_to_3m": "90s–3m", "3_to_5m": "3–5m", "5_to_10m": "5–10m", brand_default: "Brand captions", minimal: "Minimal captions", caption_only: "Caption video", clip: "Generate clips",
 };
 function label(value: unknown) {
   const key = text(value);
