@@ -328,7 +328,12 @@ function storedBounds(
     return { reason: "stored_window_invalid" };
   }
   // The slicer that builds the Clip's transcript decides whether the payoff is in the cut.
-  if (normalizeTranscriptSliceForClip([payoff], stored.startSec, stored.endSec).length === 0) return { reason: "outside_source_window" };
+  const kept = (line: TranscriptUtterance) => normalizeTranscriptSliceForClip([line], stored.startSec, stored.endSec);
+  if (kept(payoff).length === 0) return { reason: "outside_source_window" };
+  // The edge of the processed part may shave a word of the payoff, but never take one away. A word that runs past the end of
+  // the video itself is all there is, and one with no time of its own is judged with the ending.
+  const words = payoff.words.filter((word) => word.endSec > word.startSec && word.endSec <= (window.sourceEdgeSec ?? Number.POSITIVE_INFINITY));
+  if (words.length > 0 && (kept({ ...payoff, words })[0]?.words.length ?? 0) < words.length) return { reason: "outside_source_window" };
   return stored;
 }
 
@@ -405,11 +410,14 @@ export function validateClipEditorResponse(
     if (!title) return { reason: "empty_title" };
     const { hook_score: hookScore, completeness_score: completenessScore, moment_score: momentScore, overall_score: overallScore } = pick;
     if (!isScore(hookScore) || !isScore(completenessScore) || !isScore(momentScore) || !isScore(overallScore)) return { reason: "invalid_scores" };
-    const storedAt = (id: number) => faultAt(id) ?? storedBounds(spanTo(id), sentences.get(payoff)!, lengthPolicy, window);
+    const payoffLine = sentences.get(payoff)!;
+    const storedAt = (id: number) => faultAt(id) ?? storedBounds(spanTo(id), payoffLine, lengthPolicy, window);
     let stored = storedAt(end), closing = end;
     if ("reason" in stored) return stored;
     const chosenEnd = sentences.get(end)!;
-    if (!closesWhole(chosenEnd, stored.endSec)) {
+    // The payoff's own last word can lose its time too, and another line can end at that very instant.
+    const whole = (line: TranscriptUtterance, endSec: number) => closesWhole(line, endSec) && closesWhole(payoffLine, endSec);
+    if (!whole(chosenEnd, stored.endSec)) {
       // The nearest line that ends whole: an earlier one that keeps the payoff, or a finished one soon after. With
       // neither, the pick stays as it is.
       const earlier = plan.utterances.filter((line) => line.index >= payoff && line.index < end && line.endSec <= chosenEnd.endSec && !BROKEN_OFF_LINE.test(line.text)).reverse();
@@ -418,7 +426,7 @@ export function validateClipEditorResponse(
         if (spanFault(line.index) || !seenTo(line.index)) continue;
         const moved = storedAt(line.index);
         // A processing or source edge may cut the line itself, and the line may end while another speaker is talking.
-        if ("reason" in moved || moved.endSec < line.endSec - 0.001 || !closesWhole(line, moved.endSec) || cutsIntoSpeech(plan.utterances, line, moved.endSec)) continue;
+        if ("reason" in moved || moved.endSec < line.endSec - 0.001 || !whole(line, moved.endSec) || cutsIntoSpeech(plan.utterances, line, moved.endSec)) continue;
         stored = moved;
         closing = line.index;
         break;

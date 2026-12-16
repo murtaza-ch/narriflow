@@ -548,6 +548,37 @@ describe("a closing line whose last words have no time", () => {
     expect(validated(plan, request, picks).clips[0]).toMatchObject({ endSentence: 3, endSec: 34.25 });
   });
 
+  test("never ends at the instant that silences the payoff's last word", () => {
+    const ending = (overrides: Partial<ContentPack>, from: number, at: number, end = at + 3) => {
+      const utterances = transcript(60), t = at * 10 + 10;
+      utterances[at] = utterance(at, [["The", t, t + 1], ["verdict", t + 1, t + 3], ["was", t + 3, t + 6.5], ["guilty.", t + 6.5, t + 6.5]]);
+      utterances[at + 1] = utterance(at + 1, [["Right.", t + 6, t + 6.5]]);
+      utterances[at + 2] = utterance(at + 2, [["Exactly.", t + 6.8, t + 7.5]]);
+      utterances[at + 3] = utterance(at + 3, [["Then", t + 7, t + 7.8], ["we", t + 7.9, t + 9], ["left.", t + 9, t + 9]]);
+      utterances[at + 4] = utterance(at + 4, [["That", t + 9, t + 11], ["worked.", t + 12, t + 14]]);
+      const plan = planOf(utterances, overrides), request = requestFor(plan, lines([from, at + 3]));
+      const clip = validated(plan, request, [pick(1, 1, from, end, { payoff_sentence: at })]).clips[0]!;
+      const slice = editedClipToDetectedClip(clip, request, plan).transcriptSlice;
+      return [clip.endSentence, slice.some((line) => line.text === "The verdict was guilty.")];
+    };
+    expect(ending({ clipLengthRanges: ["3_to_5m"] }, 0, 17)).toEqual([17, true]);
+    expect(ending({}, 0, 3)).toEqual([3, true]);
+    // The editor can also choose that end itself.
+    expect(ending({}, 0, 3, 4)).toEqual([3, true]);
+  });
+
+  test("refuses a cut whose payoff loses a word at the end of the processed part", () => {
+    const ends = (lastWordSec: number) => {
+      const utterances = transcript(40);
+      utterances[12] = utterance(12, [["Nobody", 126, 127], ["survived.", lastWordSec, 129.35]]);
+      const plan = planOf(utterances), request = requestFor(plan, lines([4, 6], [10, 12]));
+      return validated(plan, request, [pick(1, 1, 4, 6), pick(2, 2, 10, 12)], { processingEndSec: 129 });
+    };
+    expect(ends(129.05).rejected).toMatchObject([{ candidateId: 2, reason: "outside_source_window" }]);
+    // A word that is only shaved still tells the viewer the answer.
+    expect(ends(128.5).clips.map((clip) => clip.endSec)).toEqual([69.25, 129]);
+  });
+
   test("a tail of exactly a tenth of a second is enough, wherever the cut is in the video", () => {
     for (const first of [0, 4]) {
       const utterances = transcript(40), at = first * 10 + 29, to = first + 2;
