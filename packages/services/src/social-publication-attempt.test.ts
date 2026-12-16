@@ -168,6 +168,32 @@ describe("Social Publication Attempt", () => {
 		expect((await run(null, 300_000_001)).kind).toBe("posted");
 	});
 
+	test("a post already sent is still looked up when its file is over the platform's size", async () => {
+		let reconciled = 0;
+		const platform = {
+			capabilities: createDeterministicPublicationPlatform([]).capabilities,
+			async publish(): Promise<never> {
+				throw new Error("A post already sent must never be sent again");
+			},
+			async reconcile() {
+				reconciled += 1;
+				return { kind: "accepted" as const, receipt: { receiptId: "receipt-1", platformPostId: "post-1", externalUrl: null } };
+			},
+		};
+		const sentSeed: PublicationAttemptSeed = {
+			...seed,
+			frozen: { ...seed.frozen, platform: "instagram_reels", socialAccountId: "account-1", sizeBytes: 300_000_001 },
+			socialPost: { ...seed.socialPost, status: "processing" },
+			attempt: { ...seed.attempt, phase: "processing", outcome: "pending" },
+			checkpointKind: "provider_processing",
+			sealedCheckpoint: 'sealed:{"operationId":"provider-operation-1"}',
+		};
+		const { attempt } = createAttemptHarness(platform, sentSeed, 12, {}, async () => ({ id: "account-1", platform: "instagram_reels" }) as PublishSocialAccount);
+		const result = await attempt.execute({ attempt: { attemptId: "attempt-1", claimId: "claim-1" }, signal: new AbortController().signal });
+		expect(result).toMatchObject({ kind: "posted" });
+		expect(reconciled).toBe(1);
+	});
+
 	test.each([
 		null,
 		"social_account_expired",

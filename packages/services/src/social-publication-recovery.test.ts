@@ -69,6 +69,7 @@ describe("Social Publication recovery actions", () => {
       "tiktok_publication_invalid",
       "publication_frozen_media_missing",
       "publication_capability_version_mismatch",
+      "publication_media_capability_mismatch",
     ]) {
       expect(allowedSocialPublicationActions(failedPost(code, after), owner)).toEqual(["schedule_again"]);
     }

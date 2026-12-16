@@ -611,8 +611,10 @@ export function createSocialPublicationAttempt(dependencies: {
 			try {
 				if (input.signal.aborted)
 					throw new DOMException("Aborted", "AbortError");
-				// A webhook post has no platform limits, as when it was scheduled.
+				// A webhook post has no platform limits, as when it was scheduled. A post
+				// already sent is only looked up, so its file is not judged again.
 				if (
+					notYetSubmitted &&
 					platformInput.account &&
 					!socialProviderAcceptsMedia({
 						platform: platformInput.platform,

@@ -50,6 +50,7 @@ const FROZEN_POST_FAILURES = new Set([
   "tiktok_publication_invalid",
   "publication_frozen_media_missing",
   "publication_capability_version_mismatch",
+  "publication_media_capability_mismatch",
 ]);
 
 /** Every action the post's state allows, before the requesting member's role is considered. */
@@ -490,6 +491,12 @@ async function startReplacementAttempt(
       throw new SocialPublicationRecoveryError(
         "social_publication_republish_blocked",
         "Publishing again is blocked until the workspace and social account are active",
+      );
+    }
+    if (from === "failed" && FROZEN_POST_FAILURES.has(post.errorCode ?? "")) {
+      throw new SocialPublicationRecoveryError(
+        "social_publication_republish_blocked",
+        "This post would fail the same way again. Schedule it again instead",
       );
     }
     if (post.socialAccountId) {
