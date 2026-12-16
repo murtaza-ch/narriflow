@@ -2176,16 +2176,21 @@ describe("native publication adapters", () => {
 		});
 	});
 
-	test("proves a YouTube session expiry before allowing republish", async () => {
+	test.each([
+		// Chunks are 8 bytes, so one byte more than that still has its last chunk to come.
+		[9, "safe_retry", true],
+		[8, "attention", false],
+	] as const)("an expired YouTube session of %i bytes is sent again only when its last chunk was never sent", async (totalBytes, disposition, safeToRepublishAfterSubmission) => {
 		const state = harness([new Response(null, { status: 404 })]);
+		const base = input("youtube_shorts");
 		const result = await state.registry.get("youtube_shorts").reconcile!(
-			input("youtube_shorts"),
+			{ ...base, media: { ...base.media, sizeBytes: totalBytes } },
 			{
 				kind: "submission_started",
 				state: {
 					uploadUrl: "https://youtube-upload.example/expired",
 					uploadedBytes: 0,
-					totalBytes: 8,
+					totalBytes,
 				},
 			},
 			{
@@ -2197,8 +2202,8 @@ describe("native publication adapters", () => {
 			kind: "failed",
 			failure: {
 				code: "youtube_upload_session_expired",
-				disposition: "safe_retry",
-				safeToRepublishAfterSubmission: true,
+				disposition,
+				safeToRepublishAfterSubmission,
 			},
 		});
 	});
