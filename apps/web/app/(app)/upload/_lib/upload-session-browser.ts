@@ -1008,7 +1008,8 @@ export function createUploadSessionBrowserAdapter(
   let activeOperation: Promise<void> | null = null;
   let pauseRequested = false;
   let discardRequested = false;
-  let freshStartAllowed = false;
+  /** The session a fresh upload may replace: closed, and proven clean. */
+  let closedSessionId: string | null = null;
   let currentInput: UploadSessionBrowserStartInput | null = null;
   let disposed = false;
   const lifecycleController = new AbortController();
@@ -1057,7 +1058,7 @@ export function createUploadSessionBrowserAdapter(
     outcome: Extract<OpenOutcome, { outcome: "terminal" }>,
   ) => {
     if (disposed) return;
-    freshStartAllowed = outcome.freshUploadAllowed;
+    closedSessionId = outcome.freshUploadAllowed ? outcome.sessionId : null;
     publish({
       ...currentSnapshot,
       phase: "failed",
@@ -1181,7 +1182,7 @@ export function createUploadSessionBrowserAdapter(
     if (activeOperation) return activeOperation;
     pauseRequested = false;
     discardRequested = false;
-    freshStartAllowed = false;
+    closedSessionId = null;
     currentInput = input;
     const controller = new AbortController();
     activeController = controller;
@@ -1423,9 +1424,10 @@ export function createUploadSessionBrowserAdapter(
       );
     },
     async startFresh(input) {
-      if (!freshStartAllowed || !currentInput) return;
-      forgetCurrentUpload();
-      freshStartAllowed = false;
+      if (!closedSessionId || !currentInput) return;
+      // Another tab may have replaced the closed session already; its upload is continued, not started twice.
+      const saved = dependencies.storage && loadUploadResume(dependencies.storage, createUploadFileFingerprint(currentInput.file));
+      if (saved?.sessionId === closedSessionId) forgetCurrentUpload();
       await start(input);
     },
     shouldConfirmUnload: () => currentSnapshot.phase === "uploading",

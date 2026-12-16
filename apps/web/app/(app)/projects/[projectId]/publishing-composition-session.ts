@@ -461,6 +461,29 @@ export function createPublishingCompositionSession(dependencies: {
 		];
 		return { ...outcome, items, counts: countsFor(items) };
 	}
+	function adoptPending(pending: BulkSocialScheduleRequest) {
+		publish({
+			pending,
+			clipIds: [...new Set(pending.items.map((item) => item.clipId))],
+			accountIds: [...new Set(pending.items.map((item) => item.accountId))],
+		});
+	}
+	/** Whether another tab sent posts since this one read its records. Sending them again under a new key would publish them twice. */
+	function sentFromAnotherTab() {
+		const pending = read(pendingKey, bulkSocialScheduleSchema);
+		const outcome = read(outcomeKey, bulkSocialScheduleOutcomeSchema);
+		if (unreadRecords.size > 0) return true;
+		if (pending) {
+			adoptPending(pending);
+			publish({ error: "Another tab is sending posts from this project. Check that submission before you send more." });
+			return true;
+		}
+		const known = acceptedKeys(snapshot.result);
+		const sent = acceptedKeys(outcome);
+		if (!outcome || !pairs().some((pair) => sent.has(pair.key) && !known.has(pair.key))) return false;
+		publish({ result: mergeOutcome(outcome), error: "Another tab already sent some of these posts. Review what is left before you submit." });
+		return true;
+	}
 	async function executeSubmission(
 		input: SubmissionFacts,
 		send: (payload: BulkSocialScheduleRequest) => Promise<unknown>,
@@ -470,21 +493,14 @@ export function createPublishingCompositionSession(dependencies: {
 				const recoveredOutcome = read(outcomeKey, bulkSocialScheduleOutcomeSchema);
 				const recovered = read(pendingKey, bulkSocialScheduleSchema);
 				if (unreadRecords.size > 0) return null;
-				publish({
-					pending: recovered,
-					result: recoveredOutcome ?? snapshot.result,
-					...(recovered
-						? {
-								clipIds: [...new Set(recovered.items.map((item) => item.clipId))],
-								accountIds: [...new Set(recovered.items.map((item) => item.accountId))],
-							}
-						: {}),
-				});
+				publish({ pending: null, result: recoveredOutcome ?? snapshot.result });
+				if (recovered) adoptPending(recovered);
 				if (outcomeResetBlocked) clearCompletedOutcome();
 				if (snapshot.recoveryUnavailable) return null;
 			}
 			let payload = snapshot.pending;
 			if (!payload) {
+				if (sentFromAnotherTab()) return null;
 				payload = buildSubmission(input);
 				// A request is never sent unless its exact identity and payload have been saved.
 				try {

@@ -657,3 +657,39 @@ test("a frame cover goes out only with the file it was taken from", () => {
 	state.updateDraft(draftKey, { thumbnail: cover });
 	expect(state.issues(draftKey, submissionFacts)).not.toContain(refusal);
 });
+
+test("a second tab never sends again what the first is sending or has just sent", async () => {
+	const { storage } = memory();
+	const open = () => {
+		const tab = session(storage);
+		tab.open([clip.id], facts);
+		tab.updateDraft(draftKey, { caption: "Ready", title: "Ready" });
+		return tab;
+	};
+	const [first, second, third] = [open(), open(), open()];
+	const sent: BulkSocialScheduleRequest[] = [];
+	const answer = deferred<BulkSocialScheduleOutcome>();
+	const send = (payload: BulkSocialScheduleRequest) => {
+		sent.push(payload);
+		return answer.promise;
+	};
+	const running = first.submit(submissionFacts, send);
+	expect(await second.submit(submissionFacts, send)).toBeNull();
+	expect(sent).toHaveLength(1);
+	// The second tab now holds the same request, so checking it asks about the first tab's posts.
+	expect(second.getSnapshot().pending).toEqual(sent[0]!);
+	expect(second.getSnapshot().error).toContain("Another tab is sending posts");
+	const checking = second.submit(submissionFacts, send);
+	answer.resolve({
+		status: "completed",
+		items: [{ clipId: clip.id, accountId: account.id, status: "succeeded", socialPostId: id(50), errorCode: null, retryable: false }],
+		counts: { succeeded: 1, failed: 0, ineligible: 0 },
+	} as unknown as BulkSocialScheduleOutcome);
+	await Promise.all([running, checking]);
+	expect(new Set(sent.map((payload) => payload.idempotencyKey)).size).toBe(1);
+
+	expect(await third.submit(submissionFacts, send)).toBeNull();
+	expect(sent).toHaveLength(2);
+	expect(third.getSnapshot().pending).toBeNull();
+	expect(third.getSnapshot().error).toContain("Another tab already sent some of these posts.");
+});

@@ -2177,6 +2177,49 @@ describe("Upload Session browser adapter", () => {
     expect(navigations).toEqual(["dddddddd-dddd-4ddd-8ddd-dddddddddddd"]);
   });
 
+  test("a fresh upload another tab already started is continued, not started twice", async () => {
+    const storage = memoryStorage();
+    const source = new File([new Uint8Array([1])], "expired.wav", { type: "audio/wav", lastModified: 95 });
+    const record = (clientIdempotencyKey: string, sessionId: string) => ({
+      version: UPLOAD_RESUME_VERSION,
+      openRequest: null,
+      setup: null,
+      transferActiveAt: null,
+      clientIdempotencyKey,
+      sessionId,
+      projectId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      fingerprint: JSON.stringify([source.name, source.size, source.type, source.lastModified]),
+      fileName: source.name,
+      title: "Expired source",
+    }) as const;
+    const CLOSED = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const REPLACEMENT = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    saveUploadResume(storage, record("55555555-6666-4777-8888-999999999999", CLOSED));
+    const requests: string[] = [];
+    const navigations: string[] = [];
+    const adapter = createUploadSessionBrowserAdapter({
+      storage,
+      createClientKey: () => "66666666-7777-4888-8999-000000000000",
+      navigate: (projectId) => navigations.push(projectId),
+      fetcher: async (request, init) => {
+        requests.push(String(request));
+        const { sessionId } = JSON.parse(String(init?.body)) as { sessionId?: string };
+        return Response.json(
+          sessionId === CLOSED
+            ? { outcome: "terminal", sessionId, state: "expired", failureCode: "upload_session_expired", freshUploadAllowed: true }
+            : { outcome: "queued_for_ingest", sessionId, projectId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", queuedJobId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee" },
+        );
+      },
+    });
+    const input = { file: source, title: "Expired source", brandTemplateId: null, generationContext: { languageCode: "en", contentPack: {} } };
+    await adapter.start(input);
+    saveUploadResume(storage, record("77777777-8888-4999-8aaa-bbbbbbbbbbbb", REPLACEMENT));
+
+    await adapter.startFresh(input);
+    expect(requests).toEqual(["/api/upload-sessions/status", "/api/upload-sessions/status"]);
+    expect(navigations).toEqual(["dddddddd-dddd-4ddd-8ddd-dddddddddddd"]);
+  });
+
   test("keeps fresh start disabled when terminal cleanup was not proven", async () => {
     const storage = memoryStorage();
     const source = new File([new Uint8Array([1])], "unsafe.wav", {
