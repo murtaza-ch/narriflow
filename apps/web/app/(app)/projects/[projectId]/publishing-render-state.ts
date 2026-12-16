@@ -55,12 +55,11 @@ export function clipRenderState(
 	const fits = (aspectRatio: string) =>
 		!platforms.length ||
 		waiting.some(({ platform }) => SOCIAL_PROVIDER_CAPABILITIES[platform].aspectRatios.some((ratio) => ratio === aspectRatio));
-	const relevant = current.filter((item) => item.variants.some((variant) => !variant.hasAsset && fits(variant.aspectRatio)));
-	if (relevant.some((item) => item.status === "rendering")) return { kind: "rendering" };
-	if (options.requested || relevant.some((item) => item.status === "queued")) return { kind: "queued" };
-	const failed = relevant.find((item) =>
-		item.status === "failed" ||
-		(item.status === "partial_ready" && item.variants.some((variant) => variant.status === "failed" && fits(variant.aspectRatio))));
+	const has = (item: ClipExportSnapshot, failed: boolean) =>
+		item.variants.some((variant) => !variant.hasAsset && (variant.status === "failed") === failed && fits(variant.aspectRatio));
+	if (current.some((item) => item.status === "rendering" && has(item, false))) return { kind: "rendering" };
+	if (options.requested || current.some((item) => item.status === "queued" && has(item, false))) return { kind: "queued" };
+	const failed = current.find((item) => (item.status === "failed" && (has(item, true) || has(item, false))) || (item.status === "partial_ready" && has(item, true)));
 	if (failed) return { kind: "failed", exportId: failed.id };
 	// Every chosen platform has a file, and one refuses its file. Another render would give the same one.
 	return media.length && media.every(({ file }) => file) ? { kind: "ready" } : { kind: "none" };

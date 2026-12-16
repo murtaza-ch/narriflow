@@ -74,7 +74,7 @@ test("a refused file leaves the retry of another format open", () => {
 	expect(clipRenderState(clip, [exported("ready", { id: "done", createdAt: "2026-01-01", variants: [tooLarge] as ClipExportSnapshot["variants"] }),
 		failed("square", "1:1", "2026-01-02"), failed("wide", "16:9", "2026-01-03")], ["youtube_shorts", "instagram_reels"])).toEqual({ kind: "failed", exportId: "square" });
 	// A render of a format Instagram refuses does not hide that retry either.
-	const mixed = exported("rendering", { id: "mixed", createdAt: "2026-01-03", variants: [tooLarge, variant("16:9", "rendering", 0)] as ClipExportSnapshot["variants"] });
+	const mixed = exported("rendering", { id: "mixed", createdAt: "2026-01-03", variants: [tooLarge, variant("1:1", "failed", 0), variant("16:9", "rendering", 0)] as ClipExportSnapshot["variants"] });
 	expect(clipRenderState(clip, [mixed, failed("square", "1:1", "2026-01-02")], ["youtube_shorts", "instagram_reels"])).toEqual({ kind: "failed", exportId: "square" });
 });
 
