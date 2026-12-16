@@ -18,7 +18,7 @@ function fixture(options: { captioned?: boolean; summary?: Row | null } = {}) {
   const clip = (clipId: string, index: number, viralityScore: number) => ({ id: clipId, projectId: PROJECT, workflowRunId: DETECTION, index, viralityScore, editorRevision: 0, category: "story", startSec: 0, endSec: 20, deletedRanges: [], sceneBlocks: [] });
   const state = {
     runs: [{ ...run, id: ORIGIN, stage: "stt", idempotencyKey: "g" }, { ...run, id: DETECTION, stage: "moment_detection", idempotencyKey: "g__moment_detection",
-      selectionSummary: options.summary === undefined ? { deliveredClipIds: [FIRST, SECOND], clipsDelivered: 2, spareMoments: 3, belowFloor: false, uncheckedWindows: 0 } : options.summary }] as Row[],
+      selectionSummary: options.summary === undefined ? { deliveredClipIds: [FIRST, SECOND], clipsDelivered: 2, spareMoments: 3, belowFloor: false, uncheckedWindows: 0, emptyLengths: [] } : options.summary }] as Row[],
     clips: [clip(FIRST, 0, 80), clip(SECOND, 1, 70)],
     finishing: { id: FINISHING, workspaceId: WORKSPACE, projectId: PROJECT, originRunId: ORIGIN, actorUserId: id("01"), deploymentEpoch: 1, generation: 0, state: "due", reason: null, attempts: 0, picks: null,
       settings: { topClips: 3, minScore: 0, aspectRatios: ["9:16"], resolution: "1080p", copyPlatforms: [], delivery: "ready_to_review", queueAccountIds: [] }, autopilotRuleId: null, autopilotAuthority: null, dueAt: null, operationDeadlineAt: null, nextAttemptAt: null } as Row,
@@ -79,7 +79,7 @@ describe("an accepted generation's results", () => {
   });
 
   test("of a captioned video name its one clip, after that clip is gone too", async () => {
-    const f = fixture({ captioned: true, summary: { deliveredClipIds: [FIRST], clipsDelivered: 1, spareMoments: 0, belowFloor: false, uncheckedWindows: 0 } });
+    const f = fixture({ captioned: true, summary: { deliveredClipIds: [FIRST], clipsDelivered: 1, spareMoments: 0, belowFloor: false, uncheckedWindows: 0, emptyLengths: [] } });
     const before = await f.status();
     expect(before).toMatchObject({ state: "completed", results: { clipIds: [FIRST], exportId: EXPORT, moreMoments: 0 } });
     f.state.promote();

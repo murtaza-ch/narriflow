@@ -13,7 +13,7 @@ test("a child outcome committed before the parent wait settles immediately and r
   const run = createRenderRunDriver({ now: () => now, prepare: async () => prepared,
     settle: async () => ({ kind: "settled", outcome, dispatchIds: [followUp] }),
     deliver: async ids => { deliveries.push([...ids]); }, expire: async () => { throw new Error("No expiry for a completed batch"); } });
-  expect(await run({ reference, wake: { type: "start" } })).toEqual({ type: "complete", disposition: "terminal" });
+  expect(await run({ reference, instanceId: "nf_test", wake: { type: "start" } })).toEqual({ type: "complete", disposition: "terminal" });
   expect(deliveries).toEqual([prepared.dispatchIds, [followUp]]);
 });
 
@@ -25,7 +25,7 @@ test("an elapsed group deadline executes its exact expiry before settling instea
       wait: { dueAt: child.observedDeadlineAt, deliveryId: child.reference.dispatchId, deadlines: [child] } }
       : { kind: "settled", outcome: { ...outcome, status: "failed", succeeded: 0, failed: 1 }, dispatchIds: [] },
     expire: async deadline => { expired.push(deadline.reference.dispatchId); return { kind: "expired" }; } });
-  expect(await run({ reference, wake: { type: "deadline", until: child.observedDeadlineAt.toISOString(), deliveryId: child.reference.dispatchId } })).toEqual({ type: "complete", disposition: "terminal" });
+  expect(await run({ reference, instanceId: "nf_test", wake: { type: "deadline", until: child.observedDeadlineAt.toISOString(), deliveryId: child.reference.dispatchId } })).toEqual({ type: "complete", disposition: "terminal" });
   expect(expired).toEqual([child.reference.dispatchId]); expect(reads).toBe(2);
 });
 
@@ -35,5 +35,5 @@ test("one old timer with divergent renewed deadlines waits for the nearest fresh
     settle: async () => ({ kind: "settled", outcome: { ...outcome, requested: 2, status: "pending", succeeded: 0 }, dispatchIds: [],
       wait: { dueAt: children[0]!.observedDeadlineAt, deliveryId: children[0]!.reference.dispatchId, deadlines: children } }),
     expire: async deadline => ({ kind: "sleep", dueAt: new Date(now + children.find(child => child.reference.dispatchId === deadline.reference.dispatchId)!.delay) }) });
-  expect(await run({ reference, wake: { type: "timer", until: new Date(now - 1).toISOString() } })).toEqual({ type: "wait", until: new Date(now + 10_000).toISOString(), deliveryId: children[0]!.reference.dispatchId });
+  expect(await run({ reference, instanceId: "nf_test", wake: { type: "timer", until: new Date(now - 1).toISOString() } })).toEqual({ type: "wait", until: new Date(now + 10_000).toISOString(), deliveryId: children[0]!.reference.dispatchId });
 });

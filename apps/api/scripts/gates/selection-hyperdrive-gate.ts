@@ -81,7 +81,7 @@ export async function runSelectionFinalizationFixture(database: PrismaClient) {
       const opened = await control.runParent(reference), editor = await preparation.prepare(reference);
       if (opened.kind !== "wait" || editor.kind !== "prepared" || editor.windows.length !== PROPOSER_ROWS) throw new Error("selection_gate_editor_window");
       for (const window of editor.windows) {
-        const edited = await control.runWindow(window);
+        const edited = await control.runWindow(window, { owner: crypto.randomUUID() });
         if (edited.kind !== "complete" || edited.outcome !== "completed") throw new Error("selection_gate_editor_result");
       }
       authorityTransactionMs.length = 0;

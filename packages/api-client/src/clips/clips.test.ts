@@ -71,7 +71,7 @@ describe("clips client", () => {
   });
 
   test("spare moments are read per Project and refetched when its clips change", async () => {
-    const data = { spareMoments: [{ id: CLIP, title: null, durationSec: 30, score: 70, firstLine: "Hi" }], selection: null };
+    const data = { spareMoments: [{ id: CLIP, title: null, durationSec: 30, score: 70, firstLine: "Hi" }], selection: null, emptyRun: null };
     const { client, calls } = clientWith(() => jsonResponse(data));
     const scope = { userId: USER, workspaceId: WORKSPACE_A }, queryClient = new QueryClient();
     const options = clipQueries.spareMoments(client, scope, PROJECT);

@@ -1926,7 +1926,7 @@ dbDescribe("WorkflowRunLifecycle PostgreSQL invariants", () => {
         content: request.schemaName === "clip_editor" ? selectionEditorTestAnswer(request.userPrompt) : JSON.stringify({ clips: [0, 40, 80].map(start => ({ title: `Story ${start}`, start_time: start, end_time: start + 30, hook_text: "Hook", payoff_text: "Payoff", reasoning: "Fixture",
           category: "hook", platform_fit: ["tiktok"], hook_strength: 70, emotional_intensity: 70, story_completeness_score: 70, broll_cues: [] })) }) }; } },
     });
-    for (const window of prepared.windows) expect(await control.runWindow(window)).toEqual({ kind: "complete", outcome: "completed" });
+    for (const window of prepared.windows) expect(await control.runWindow(window, { owner: crypto.randomUUID() })).toEqual({ kind: "complete", outcome: "completed" });
     await runSelectionTestEditor(control, preparation, reference);
     expect(await control.runParent(reference)).toEqual({ kind: "complete", outcome: "completed" });
     const clips = await prisma.clip.findMany({ where: { projectId: project.id }, orderBy: { index: "asc" } });

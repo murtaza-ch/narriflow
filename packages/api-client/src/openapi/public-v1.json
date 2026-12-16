@@ -276,7 +276,7 @@
                 "minimum": 1,
                 "maximum": 100,
                 "default": null,
-                "description": "The most clips to deliver, 1 to 100. Null or omitted is Auto: every good clip found. Fewer are delivered when fewer are good enough"
+                "description": "The most clips to deliver, 1 to 100. Null or omitted is Auto: every good clip found. You can get fewer"
               },
               "clipLengthRanges": {
                 "type": "array",
@@ -992,7 +992,7 @@
             "minimum": 1,
             "maximum": 100,
             "default": null,
-            "description": "The most clips to deliver, 1 to 100. Null or omitted is Auto: every good clip found. Fewer are delivered when fewer are good enough"
+            "description": "The most clips to deliver, 1 to 100. Null or omitted is Auto: every good clip found. You can get fewer"
           },
           "clipLengthRanges": {
             "type": "array",

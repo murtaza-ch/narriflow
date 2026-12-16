@@ -1,7 +1,8 @@
-import { CLIP_EDITOR_MAX_CANDIDATES, type ClipSelectionInput, type ClipSelectionParent } from "@narriflow/validators";
+import { CLIP_EDITOR_MAX_CANDIDATES, type ClipSelectionInput, type ClipSelectionParent, type EmptyClipLength } from "@narriflow/validators";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
-import { buildClipEditorRequest, buildSelectionAudit, ClipEditorRequestTooLarge, deliverMergedClips, editedClipToDetectedClip, mergeEditedClips, momentSentences, validateClipEditorResponse, CLIP_EDITOR_REQUEST_VERSION,
-  type ClipEditorMergeRejectReason, type ClipEditorRawClip, type ClipEditorRequest } from "./clip-editor-pass";
+import { databaseIsolateId, IsolateSlots } from "@narriflow/db/client";
+import { buildClipEditorRequest, buildSelectionAudit, ClipEditorRequestTooLarge, clipIsInRange, cutIsWeak, deliverMergedClips, editedClipToDetectedClip, lastResortPrompt, mergeEditedClips, momentSentences, validateClipEditorResponse, CLIP_EDITOR_REQUEST_VERSION,
+  type ClipEditorMergedClip, type ClipEditorMergeRejectReason, type ClipEditorRawClip, type ClipEditorRequest } from "./clip-editor-pass";
 import { CLIP_EDITOR_JSON_SCHEMA } from "./clip-editor-prompt";
 import { clipSelectionContractMatches, clipSelectionEditorInputHash, clipSelectionPrompts, clipSelectionWindowInputHash, decodeClipSelectionEditorResult, decodeClipSelectionInput,
   decodeClipSelectionResult, encodeClipSelectionEditorResult, encodeClipSelectionResult } from "./clip-selection-input";
@@ -9,12 +10,12 @@ import { buildClipSelectionPlan, clipSelectionSlots, clipSelectionWindowPrompt, 
 import { CLIP_DETECTION_JSON_SCHEMA, normalizeLlmClip, type FinalDetectedClip } from "./clip-selection-policy";
 import type { ClipSelectionProviderRequest, ClipSelectionProviderResult } from "./clip-selection-provider";
 import { writeClipSelectionObject, type ClipSelectionEditorRowRequest, type ClipSelectionStorage, type createClipSelectionPreparation } from "./clip-selection-preparation";
-import { CLIP_SELECTION_ROLE_BUDGET, providerBudget, type createClipSelectionLifecycle, type ClipSelectionObjectReference, type ClipSelectionRole,
+import { CLIP_SELECTION_DECODE_WAIT_MS, CLIP_SELECTION_ROLE_BUDGET, providerBudget, type createClipSelectionLifecycle, type ClipSelectionObjectReference, type ClipSelectionRole,
   type ClipSelectionWindowAdmission, type ClipSelectionWindowSettlement } from "./clip-selection-window";
 import { WorkflowFailure } from "./workflow-attempt-contract";
 import { buildDetectedClipRows } from "./clip-detection-persistence";
 import type { WorkflowRunLifecycle } from "./workflow-run-lifecycle";
-import type { ClipSelectionFinalizationProof, ClipSelectionFinalizationResult, ClipSelectionProposerReceipt, PreparedClipSelectionFinalization } from "./clip-selection-finalization";
+import type { ClipSelectionFinalizationProof, ClipSelectionFinalizationResult, ClipSelectionProposerReceipt, PreparedClipSelectionFinalization, SelectionGaps } from "./clip-selection-finalization";
 
 export type ClipSelectionControlResult = { kind: "complete"; outcome: "completed" | "failed" | "cancelled" | "superseded" | "retried" } | { kind: "wait"; dueAt: Date };
 export interface ClipSelectionControlPorts {
@@ -27,8 +28,15 @@ export interface ClipSelectionControlPorts {
   provider: { generate(input: ClipSelectionProviderRequest & { configuration: ClipSelectionInput["editorPass"]["provider"] }): Promise<ClipSelectionProviderResult> };
   observeProvider?(input: { windowId: string; role: ClipSelectionRole; providerRequestId: string | null; rateLimitHeaders: Readonly<Record<string, string>> }): void;
   now?: () => Date;
+  /** Default: this isolate's. */
+  decodes?: IsolateSlots;
   finalization?: Pick<WorkflowRunLifecycle, "finalizeClipSelection" | "refuseClipSelection">;
 }
+
+/** Capsules one isolate decodes at once. A decode peaks near 10 MB and a run's rows start, and answer, together. A step
+ * never holds a Database Slot while it waits here, and opens no client while it decodes, so neither wait blocks the other. */
+const isolateDecodes = new IsolateSlots({ label: "selection_decode", capacity: 2,
+  waitMs: { request: CLIP_SELECTION_DECODE_WAIT_MS, background: CLIP_SELECTION_DECODE_WAIT_MS } });
 
 /** Phases only move forward, so a parent needs few passes; the next Workflow retry takes more. */
 const PARENT_PASSES = 4;
@@ -41,7 +49,10 @@ type CompletedProviderResult = Extract<ClipSelectionProviderResult, { kind: "com
  * provider call, so it keeps the request and small bindings only, never the capsule or the plan. */
 interface PreparedWindowCall {
   request: Omit<ClipSelectionProviderRequest, "operationDeadlineAt" | "signal"> & { configuration: ClipSelectionInput["editorPass"]["provider"] };
-  encode(result: CompletedProviderResult): Promise<{ bytes: Uint8Array; sha256: string; byteLength: number }>;
+  /** A second request this answer calls for, sent in the same attempt when there is time. */
+  followUp?(content: string): PreparedWindowCall["request"] | null;
+  /** `fallback` is the first answer, used when the second one in `result` does not hold up. */
+  encode(result: CompletedProviderResult, fallback?: string): Promise<{ bytes: Uint8Array; sha256: string; byteLength: number }>;
 }
 
 /** Keeps a storage failure apart from evidence that was read and does not decode. */
@@ -66,12 +77,15 @@ function slotFor(plan: ParallelClipSelectionPlan, windowCount: number, slot: num
 function editorRequest(capsule: ClipSelectionInput, plan: ParallelClipSelectionPlan, search: ClipSelectionSearch, rawClips: ClipEditorRawClip[]) {
   return buildClipEditorRequest({ plan, search, rawClips, projectTitle: capsule.planning.projectTitle, sourceLanguageCode: capsule.planning.sourceLanguageCode });
 }
-/** How many plan windows the run cannot vouch for, in any of its searches. A window a search's editor read is checked for
- * that search. Any other is checked only when its proposer found nothing in it and none found a moment that no editor then
- * judged. `editedSlots` are the proposer slots with a completed editor row. */
-function uncheckedWindows(plan: ParallelClipSelectionPlan, results: Array<Parameters<typeof windowPool>[0]>, editedSlots: ReadonlySet<number>): number {
-  const slots = clipSelectionSlots(plan), unchecked = new Set<number>();
-  for (const search of plan.searches) {
+/** What a run did not look at or did not deliver. `uncheckedWindows` counts the plan windows it cannot vouch for, in any of its
+ * searches. A window a search's editor read is checked for that search. Any other is checked only when its proposer found
+ * nothing in it and none found a moment that no editor then judged. `editedSlots` are the proposer slots with a completed
+ * editor row. `emptyLengths` says why a length the video has room for delivered nothing; a search with an unchecked window
+ * cannot say that the length has no cut. */
+function selectionGaps(plan: ParallelClipSelectionPlan, results: Array<Parameters<typeof windowPool>[0]>, editedSlots: ReadonlySet<number>,
+  merged: readonly ClipEditorMergedClip[], delivered: readonly ClipEditorMergedClip[]): SelectionGaps {
+  const slots = clipSelectionSlots(plan), uncheckedBy = new Map(plan.searches.map(search => [search, new Set<number>()]));
+  for (const [search, unchecked] of uncheckedBy) {
     const edited = new Set<number>(), empty = new Set<number>(), unjudged = new Set<number>();
     for (const result of results) {
       const { search: own, planWindow } = slots[result.windowIndex]!;
@@ -79,7 +93,13 @@ function uncheckedWindows(plan: ParallelClipSelectionPlan, results: Array<Parame
     }
     for (const { windowIndex } of search.windows) if (!edited.has(windowIndex) && (unjudged.has(windowIndex) || !empty.has(windowIndex))) unchecked.add(windowIndex);
   }
-  return unchecked.size;
+  const emptyLengths = plan.offeredLengths.flatMap((range): EmptyClipLength[] => {
+    if (range === "auto" || delivered.some(({ clip }) => clipIsInRange(clip, range))) return [];
+    if (merged.some(({ clip }) => clipIsInRange(clip, range))) return [{ range, reason: "over_limit" }];
+    const failed = plan.searches.some(search => search.ranges.includes(range) && uncheckedBy.get(search)!.size > 0);
+    return [{ range, reason: failed ? "search_failed" : "no_cut" }];
+  });
+  return { uncheckedWindows: new Set([...uncheckedBy.values()].flatMap(windows => [...windows])).size, emptyLengths };
 }
 const totalTokens = (results: Array<{ tokensUsed: number }>) => results.reduce((sum, result) => sum + result.tokensUsed, 0);
 function clipRows(parent: ClipSelectionParent, capsule: ClipSelectionInput, clips: FinalDetectedClip[], model: string, totalTokensUsed: number) {
@@ -90,6 +110,20 @@ function clipRows(parent: ClipSelectionParent, capsule: ClipSelectionInput, clip
 /** Workflow steps receive only these metadata dispositions, never private input or model text. */
 export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
   const now = ports.now ?? (() => new Date());
+  /** Runs one capsule decode under the isolate's cap. After the longest wait it goes ahead over the cap, because it may
+   * hold a paid answer. What `build` returns must not reference the capsule or the plan. */
+  async function decoding<T>(build: () => Promise<T>): Promise<T> {
+    await ports.releaseDatabase();
+    const slots = ports.decodes ?? isolateDecodes, askedAt = slots.now();
+    const permit = await slots.acquire("background", "overdraft"), waitedMs = Math.round(permit.acquiredAt - askedAt);
+    const log = (level: "info" | "warn", message: string, fields: object) => console.warn(JSON.stringify({ level, message, isolate: databaseIsolateId(), live: slots.live, waitedMs, ...fields }));
+    if (slots.live > slots.capacity) log("warn", "selection_decode_overdraft", {});
+    try { return await build(); }
+    finally {
+      slots.release(permit);
+      log("info", "selection_decode_close", { heldMs: Math.round(slots.now() - permit.acquiredAt) });
+    }
+  }
   async function disposition(result: ClipSelectionWindowAdmission | ClipSelectionWindowSettlement): Promise<ClipSelectionControlResult> {
     if (result.dispatchIds.length) await ports.deliver(result.dispatchIds);
     if (result.kind === "acquired") throw new Error("An acquired owner requires a fresh start command");
@@ -152,23 +186,31 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
 
   async function editorCall(reference: ExecutionDispatchReference, metadata: WindowMetadata): Promise<PreparedWindowCall> {
     const { capsule: { editorPass, systemPrompts }, request: { family, userPrompt, maxOutputTokens } } = await editorInput(reference, metadata);
+    const request = { configuration: editorPass.provider, systemPrompt: clipSelectionPrompts({ systemPrompts }, family).editor, userPrompt, schemaName: "clip_editor", schema: CLIP_EDITOR_JSON_SCHEMA, maxOutputTokens };
     return {
-      request: { configuration: editorPass.provider, systemPrompt: clipSelectionPrompts({ systemPrompts }, family).editor, userPrompt, schemaName: "clip_editor", schema: CLIP_EDITOR_JSON_SCHEMA, maxOutputTokens },
-      async encode(result) {
+      request,
+      followUp(content) {
+        const next = lastResortPrompt({ family, userPrompt }, content);
+        return next === null ? null : { ...request, userPrompt: next };
+      },
+      async encode(result, fallback) {
         const { capsule, plan, request, proposer, proposerResultHash } = await editorInput(reference, metadata);
         if (request.userPrompt !== userPrompt) throw new Error("Selection window mismatch");
-        // An answer that cannot be used gets the row's second attempt, as a failed call does.
-        const invalid = () => new WorkflowFailure("selection_editor_result_invalid", "retryable", "The editor's answer could not be used");
-        const validation = validateClipEditorResponse(result.content, request, plan, { sourceUtterances: plan.sourceUtterances, processingStartSec: capsule.planning.contentPack.processingStartSec,
-          processingEndSec: capsule.planning.contentPack.processingEndSec, sourceEdgeSec: capsule.editor.sourceDurationSec });
-        if (validation.kind === "invalid") throw invalid();
-        try {
-          const audit = buildSelectionAudit({ request, result: validation, clipLengthRanges: capsule.planning.contentPack.clipLengthRanges, editor: capsule.editorPass.provider,
-            proposer: { model: capsule.provider.model, tokensUsed: proposer.tokensUsed } });
-          return await encodeClipSelectionEditorResult({ version: 1, parentId: metadata.parent.id, parentGeneration: metadata.parent.generation, selectionHash: metadata.selectionHash,
-            windowIndex: metadata.windowIndex, proposerResultHash, requestVersion: capsule.editorPass.requestVersion, inputTokens: result.inputTokens, outputTokens: result.outputTokens, tokensUsed: result.tokensUsed,
-            providerRequestId: result.providerRequestId, audit });
-        } catch { throw invalid(); }
+        for (const content of fallback === undefined ? [result.content] : [result.content, fallback]) {
+          const validation = validateClipEditorResponse(content, request, plan, { sourceUtterances: plan.sourceUtterances, processingStartSec: capsule.planning.contentPack.processingStartSec,
+            processingEndSec: capsule.planning.contentPack.processingEndSec, sourceEdgeSec: capsule.editor.sourceDurationSec });
+          // A second answer that picks nothing either leaves the first one's verdicts, judged by the plain request, on record.
+          if (validation.kind === "invalid" || (fallback !== undefined && content !== fallback && !validation.clips.length)) continue;
+          try {
+            const audit = buildSelectionAudit({ request, result: validation, clipLengthRanges: capsule.planning.contentPack.clipLengthRanges, editor: capsule.editorPass.provider,
+              proposer: { model: capsule.provider.model, tokensUsed: proposer.tokensUsed } });
+            return await encodeClipSelectionEditorResult({ version: 1, parentId: metadata.parent.id, parentGeneration: metadata.parent.generation, selectionHash: metadata.selectionHash,
+              windowIndex: metadata.windowIndex, proposerResultHash, requestVersion: capsule.editorPass.requestVersion, inputTokens: result.inputTokens, outputTokens: result.outputTokens, tokensUsed: result.tokensUsed,
+              providerRequestId: result.providerRequestId, audit });
+          } catch { /* As unusable as an invalid answer. */ }
+        }
+        // An answer that cannot be used gets the row's next attempt, as a failed call does.
+        throw new WorkflowFailure("selection_editor_result_invalid", "retryable", "The editor's answer could not be used");
       },
     };
   }
@@ -217,7 +259,7 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
       }
       if (oversizedPools) console.warn(JSON.stringify({ level: "warn", message: "clip_selection_oversized_pools", workflowRunId: parent.id, oversizedPools }));
       if (!editors.length) return { evidence: { proof, outcome: oversizedPools ? { kind: "failure", code: "selection_request_too_large" }
-        : { kind: "empty_pool", uncheckedWindows: uncheckedWindows(plan, results, new Set()) } } };
+        : { kind: "empty_pool", ...selectionGaps(plan, results, new Set(), [], []) } } };
       return { editors };
     });
   }
@@ -240,8 +282,10 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
         if (editor.tokensUsed !== receipt.tokensUsed || editor.providerRequestId !== receipt.providerRequestId) throw new Error("Selection result metadata mismatch");
         rows.push({ slot, windowIndex: planWindow, pass, editor, request: editorRequest(capsule, plan, search, windowPool(proposer.result, planWindow)) });
       }
-      const merge = mergeEditedClips(rows.map(row => ({ windowIndex: row.windowIndex, pass: row.pass, audit: row.editor.audit })), capsule.planning.contentPack);
-      const delivery = deliverMergedClips(merge.clips, capsule.planning.contentPack);
+      // A length the video is too short for is owed no clip.
+      const lengths = { maxClips: capsule.planning.contentPack.maxClips, clipLengthRanges: plan.offeredLengths };
+      const merge = mergeEditedClips(rows.map(row => ({ windowIndex: row.windowIndex, pass: row.pass, audit: row.editor.audit })), lengths);
+      const delivery = deliverMergedClips(merge.clips, lengths);
       // Every pass has a row over each plan window, so a kept clip finds its request by its own pass and window.
       const requests = new Map(rows.map(row => [`${row.pass}:${row.windowIndex}`, row.request]));
       const mergeRejected: Record<ClipEditorMergeRejectReason, number> = { same_payoff_line: 0, near_duplicate: 0, below_score_floor: 0, over_safety_cap: 0 };
@@ -254,7 +298,8 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
       const prepared = (items: typeof merge.clips) => clipRows(parent, capsule,
         items.map(item => editedClipToDetectedClip(item.clip, requests.get(`${item.pass}:${item.windowIndex}`)!, plan)), capsule.editorPass.provider.model, tokensUsed);
       const evidence: PreparedClipSelectionFinalization = { proof, outcome: { kind: "edited", contentPack: capsule.planning.contentPack,
-        clips: prepared(delivery.delivered), spares: prepared(delivery.spares), belowFloor: merge.belowFloor, uncheckedWindows: uncheckedWindows(plan, results, editedSlots),
+        clips: prepared(delivery.delivered), spares: prepared(delivery.spares), belowFloor: delivery.delivered.some(({ clip }) => cutIsWeak(clip)),
+        ...selectionGaps(plan, results, editedSlots, merge.clips, delivery.delivered),
         counts: { editors: rows.length, passes: plan.passes, failedProposers: windowCount - proof.windows.length,
           // The editor request refuses exactly these pools (`ClipEditorRequestTooLarge`).
           oversizedPools: results.filter(result => windowPool(result, 0).length > CLIP_EDITOR_MAX_CANDIDATES).length,
@@ -295,9 +340,9 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
         if (prepared.kind !== "prepared") return prepared.kind === "superseded" ? { kind: "complete", outcome: "superseded" } : finalize(null);
         const state = await ports.preparation.readFinalization(reference);
         if (state.kind === "superseded") return { kind: "complete", outcome: "superseded" };
-        if (state.kind === "edited") return finalize(await editedEvidence(state));
+        if (state.kind === "edited") return finalize(await decoding(() => editedEvidence(state)));
         if (state.kind === "needs_editor") {
-          const next = await judgePool(state);
+          const next = await decoding(() => judgePool(state));
           if ("evidence" in next) return finalize(next.evidence);
           const editor = await ports.preparation.ensureEditorWindows(reference, { proof: state.proof, editors: next.editors });
           if (editor.kind === "superseded") return { kind: "complete", outcome: "superseded" };
@@ -318,20 +363,20 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
       }
       throw new WorkflowFailure("selection_phase_busy", "retryable", "Selection phases kept advancing");
     },
-    async runWindow(reference: ExecutionDispatchReference, options: { signal?: AbortSignal } = {}): Promise<ClipSelectionControlResult> {
+    /** `owner` names the Workflow instance (`clipSelectionWindowOwner`), so a step's retry finds the attempt an earlier try left. */
+    async runWindow(reference: ExecutionDispatchReference, options: { owner: string; signal?: AbortSignal }): Promise<ClipSelectionControlResult> {
       options.signal?.throwIfAborted();
       const metadata = await ports.preparation.readWindow(reference);
       if (!metadata) return disposition(await ports.lifecycle.expire(reference));
-      if (metadata.status !== "queued") return disposition(await ports.lifecycle.admit(reference, { owner: crypto.randomUUID() }));
-      const admission = await ports.lifecycle.admit(reference, { owner: crypto.randomUUID() });
-      if (admission.kind !== "acquired") return disposition(admission);
-      // Confirmation failure leaves an uncharged live reservation. Its registered
-      // lease observation, replay or absolute deadline can revoke it durably.
+      const admission = await ports.lifecycle.admit(reference, { owner: options.owner });
+      if (metadata.status !== "queued" || admission.kind !== "acquired") return disposition(admission);
+      // Confirmation failure leaves an uncharged live reservation. This instance's next try replaces it at once;
+      // its registered lease observation or absolute deadline can revoke it too.
       if (admission.dispatchIds.length) await ports.deliver(admission.dispatchIds);
       options.signal?.throwIfAborted();
       const { role } = metadata, budget = CLIP_SELECTION_ROLE_BUDGET[role];
       let call: PreparedWindowCall;
-      try { call = await (role === "editor" ? editorCall : proposerCall)(reference, metadata); }
+      try { call = await decoding(() => (role === "editor" ? editorCall : proposerCall)(reference, metadata)); }
       catch (error) {
         if (error instanceof SelectionReadFailed) return disposition(await ports.lifecycle.retry(admission.attempt, { code: "selection_input_unavailable",
           ...(error.permanent ? {} : { dueAt: new Date(now().getTime() + 30000) }) }));
@@ -347,19 +392,33 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
       const outOfTime = async (limit: "lease" | "deadline", dueAt: Date) => disposition(await ports.lifecycle.retry(admission.attempt,
         limit === "deadline" ? { code: "operation_deadline_exceeded" } : { code: "executor_lease_expired", dueAt }));
       if (started.kind === "insufficient_time") return outOfTime(started.operationDeadlineAt.getTime() - started.now.getTime() < budget.minRemainingAtStartMs ? "deadline" : "lease", started.now);
-      // A live database client is about 22 MB, and a run's rows can wait by the dozen. The settlement below opens a fresh one.
+      // A waiting row needs no client, and a run's rows can wait by the dozen. The settlement below opens a fresh one.
       await ports.releaseDatabase();
-      const allowance = providerBudget({ startedNow: started.now, leaseExpiresAt: started.leaseExpiresAt, operationDeadlineAt: started.operationDeadlineAt,
+      const timeLeft = () => providerBudget({ startedNow: started.now, leaseExpiresAt: started.leaseExpiresAt, operationDeadlineAt: started.operationDeadlineAt,
         elapsedMs: now().getTime() - startRequestedAt, role });
+      const allowance = timeLeft();
       if (allowance.kind === "too_late") return outOfTime(allowance.limit, now());
       let settlement: ClipSelectionWindowSettlement;
       try {
-        const signal = AbortSignal.any([...(options.signal ? [options.signal] : []), AbortSignal.timeout(allowance.abortMs)]);
-        const result = await ports.provider.generate({ ...call.request, operationDeadlineAt: started.operationDeadlineAt, signal });
-        try { ports.observeProvider?.({ windowId: reference.subject.id, role, providerRequestId: result.providerRequestId, rateLimitHeaders: result.rateLimitHeaders }); } catch { /* Diagnostics cannot change a valid result. */ }
-        if (result.kind === "retry") settlement = await ports.lifecycle.retry(admission.attempt, { code: result.code, dueAt: result.dueAt });
+        const ask = async (request: PreparedWindowCall["request"], abortMs: number) => {
+          const signal = AbortSignal.any([...(options.signal ? [options.signal] : []), AbortSignal.timeout(abortMs)]);
+          const answer = await ports.provider.generate({ ...request, operationDeadlineAt: started.operationDeadlineAt, signal });
+          try { ports.observeProvider?.({ windowId: reference.subject.id, role, providerRequestId: answer.providerRequestId, rateLimitHeaders: answer.rateLimitHeaders }); } catch { /* Diagnostics cannot change a valid result. */ }
+          return answer;
+        };
+        /** The second answer a first one calls for, with both calls' tokens. It is optional: whatever stops it leaves the first answer. */
+        const askAgain = async (first: CompletedProviderResult): Promise<CompletedProviderResult | null> => {
+          const request = call.followUp?.(first.content), left = timeLeft();
+          if (!request || left.kind === "too_late") return null;
+          const second = await ask(request, left.abortMs).catch(() => null);
+          return second?.kind !== "completed" ? null : { ...second, tokensUsed: first.tokensUsed + second.tokensUsed, inputTokens: first.inputTokens + second.inputTokens,
+            outputTokens: first.outputTokens + second.outputTokens };
+        };
+        const first = await ask(call.request, allowance.abortMs);
+        if (first.kind === "retry") settlement = await ports.lifecycle.retry(admission.attempt, { code: first.code, dueAt: first.dueAt });
         else {
-          const encoded = await call.encode(result);
+          const second = await askAgain(first), result = second ?? first;
+          const encoded = await decoding(() => call.encode(result, second ? first.content : undefined));
           const planned = await ports.lifecycle.planResultWrite(admission.attempt, encoded.sha256);
           const stored = await writeClipSelectionObject(ports.storage, planned.storageKey, encoded);
           settlement = await ports.lifecycle.complete(admission.attempt, { ...stored, tokensUsed: result.tokensUsed, providerRequestId: result.providerRequestId });

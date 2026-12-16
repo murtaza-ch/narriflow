@@ -58,6 +58,7 @@ import { ClipVideo } from "./clip-video";
 import { clipTitleOverlayModel } from "./clip-title-overlay-model";
 import { clipActionErrorCopy, failureNeedsStateRefetch } from "./clip-action-error-copy";
 import { renderFailureMessage } from "./render-status";
+import { WeakClipNote } from "./weak-clip-note";
 import { LockedButton } from "../../_components/upgrade";
 
 // The title painter (and the caption faces it measures) loads only for a card that draws a title.
@@ -841,6 +842,7 @@ export function ClipRow({
 									{formatDuration(clip.durationSec)}
 								</Box>
 							</Text>
+							{isCaptionOnly ? null : <WeakClipNote clip={clip} />}
 							{/* No out-of-range duration warning here: the editor sizes
                   each clip to its story on purpose, so a warning would flag
                   healthy clips. The duration FILTER in clips-panel.tsx remains. */}

@@ -19,8 +19,11 @@ export interface PlannedClipSelectionWindow {
   windowIndex: number; startSec: number; endSec: number;
   utterances: TranscriptUtterance[];
 }
-/** One family's search of the whole range: its own lengths, prompts and windows, over its own passes of the run. */
+/** One search of the whole range: its own lengths, requests and windows, over its own passes of the run. The short and the
+ * long family have one each; every chapter length has its own. */
 export interface ClipSelectionSearch extends ClipSelectionTarget {
+  /** The chosen lengths it looks for. */
+  ranges: ClipLengthRange[];
   /** Every search of a run cuts the range into the same slices, so they all have the same window count. */
   windows: PlannedClipSelectionWindow[];
   /** The run's pass this search starts at. */
@@ -35,8 +38,10 @@ export interface ParallelClipSelectionPlan {
   sourceUtterances: TranscriptUtterance[];
   sourceDurationSec: number | null;
   totalDurationSec: number;
-  /** One search per family in use: short, long, chapter. */
+  /** In length order: short, long, then each chapter length. */
   searches: ClipSelectionSearch[];
+  /** The chosen lengths this source has room for. Each of them is owed a clip. */
+  offeredLengths: ClipLengthRange[];
   /** Every search's passes together. */
   passes: number;
 }
@@ -51,7 +56,7 @@ export function clipSelectionSlots(plan: ParallelClipSelectionPlan): ClipSelecti
     search.windows.map((window) => ({ search, window, planWindow: window.windowIndex, pass: search.firstPass + index }))).flat());
 }
 
-/** A long or chapter search's passes. A window holds few complete ones, so more samples mostly repeat them. */
+/** The passes of the long family, and of the chapter family. A window holds few complete ones, so more samples mostly repeat them. */
 const LONGER_SEARCH_PASSES = 2;
 
 /** How many times a short search alone reads the whole range. Few clips or a short range need fewer samples; the first rule that matches wins. */
@@ -98,7 +103,8 @@ export function buildClipSelectionPlan(input: ClipSelectionPlanInput): ParallelC
       transcriptSlice: buildCaptionOnlyTranscriptSlice(all, window.startSec, window.endSec) }] };
   }
   // Before the speech check, so a short silent video reports its length.
-  if (!offeredClipLengths(input, () => measuredEnd).length)
+  const offeredLengths = offeredClipLengths(input, () => measuredEnd);
+  if (!offeredLengths.length)
     throw new WorkflowFailure("clip_length_exceeds_source", "permanent", USER_ERROR_MESSAGES.clip_length_exceeds_source!);
   if (!all.length && !input.fullText.length) throw new WorkflowFailure("source_has_no_speech", "permanent", USER_ERROR_MESSAGES.source_has_no_speech!);
   const utterances = pack.processingStartSec !== null || pack.processingEndSec !== null ? all.filter(utterance =>
@@ -122,13 +128,18 @@ export function buildClipSelectionPlan(input: ClipSelectionPlanInput): ParallelC
   const searches: ClipSelectionSearch[] = [];
   let passes = 0;
   for (const { family, ranges } of families) {
-    const lengthPolicy = clipLengthPolicy(ranges);
-    const own = family === "short" ? Math.min(selectionPassCount(pack, searchedSec), leftForShort) : LONGER_SEARCH_PASSES;
-    const longestSec = lengthPolicy.kind === "explicit" ? lengthPolicy.intervals.at(-1)!.endMs / 1000 : lengthPolicy.maxSec;
-    searches.push({ family, lengthPolicy, windows: windowsReading(family === "short" ? CLIP_SELECTION_OVERLAP_SECONDS : longestSec), firstPass: passes, passes: own });
-    passes += own;
+    // Asked for both chapter lengths at once, the proposer offered none of the longer one, so each has a search of its own. Beside
+    // another family they share the passes: five rows a window is the most a run makes.
+    const parts = family === "chapter" ? ranges.map(range => [range]) : [ranges];
+    const own = family === "short" ? Math.min(selectionPassCount(pack, searchedSec), leftForShort) : families.length === 1 ? LONGER_SEARCH_PASSES : LONGER_SEARCH_PASSES / parts.length;
+    for (const part of parts) {
+      const lengthPolicy = clipLengthPolicy(part);
+      const longestSec = lengthPolicy.kind === "explicit" ? lengthPolicy.intervals.at(-1)!.endMs / 1000 : lengthPolicy.maxSec;
+      searches.push({ family, ranges: part, lengthPolicy, windows: windowsReading(family === "short" ? CLIP_SELECTION_OVERLAP_SECONDS : longestSec), firstPass: passes, passes: own });
+      passes += own;
+    }
   }
-  return { kind: "selection", utterances, sourceUtterances: all, sourceDurationSec, totalDurationSec: chosenEnd - start, searches, passes };
+  return { kind: "selection", utterances, sourceUtterances: all, sourceDurationSec, totalDurationSec: chosenEnd - start, searches, offeredLengths, passes };
 }
 
 /** One window's proposer prompt. Null means a deterministic empty result, requiring no provider permit.

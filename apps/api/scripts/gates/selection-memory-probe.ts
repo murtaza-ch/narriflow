@@ -14,7 +14,7 @@ export default {
     const storage = createSyntheticSelectionStorage(env.FIXTURE_ORIGIN);
     const execution = createSelectionMemoryControl(fixture, storage, init => fetch(`${env.FIXTURE_ORIGIN}/provider`, init));
     const started = Date.now();
-    const outcomes = await Promise.all(fixture.windows.slice(0, concurrency).map(window => execution.control.runWindow(window.reference)));
+    const outcomes = await Promise.all(fixture.windows.slice(0, concurrency).map(window => execution.control.runWindow(window.reference, { owner: crypto.randomUUID() })));
     return Response.json({ sourceSeconds: fixture.sourceSeconds, words: fixture.words, utterances: fixture.utterances, inputBytes: fixture.inputBytes, concurrency, calls: execution.calls(), wallMs: Date.now() - started, outcomes });
   },
 };

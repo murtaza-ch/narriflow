@@ -215,6 +215,8 @@ describe("request", () => {
       5: "f65be326a5324634da3bb287305409a5ed718775dbec55ab9582a195952698db",
       // Version 6 gave chapters their own request. Auto's bytes did not move.
       6: "f65be326a5324634da3bb287305409a5ed718775dbec55ab9582a195952698db",
+      // Version 7 gave each chapter length its own request. Auto's bytes did not move.
+      7: "f65be326a5324634da3bb287305409a5ed718775dbec55ab9582a195952698db",
     };
     // One speaker turn, so the sentence splitter is part of what the golden pins.
     const turn = utterance(0, transcript(40).flatMap((u) => u.words.map((w): Word => [w.word, w.startSec, w.endSec])));
@@ -853,8 +855,7 @@ describe("mapping", () => {
 });
 
 describe("merge", () => {
-  const mergeEditedClips = (rows: Parameters<typeof mergeClips>[0], clipLengthRanges: ContentPack["clipLengthRanges"] = ["auto"], maxClips: number | null = null) =>
-    mergeClips(rows, { maxClips, clipLengthRanges });
+  const mergeEditedClips = (rows: Parameters<typeof mergeClips>[0], clipLengthRanges: ContentPack["clipLengthRanges"] = ["auto"]) => mergeClips(rows, { clipLengthRanges });
   /** A row's accepted clip over lines a..b, stored as 10a .. 10b+9: lines 0..2 run 29 s, 0..3 run 39 s. */
   function kept(rank: number, overallScore: number, [start, end]: [number, number], extra: Partial<ClipEditorAuditClip> = {}): ClipEditorAuditClip {
     return { rank, editorRank: rank, candidateId: rank, startSentence: start, endSentence: end, payoffSentence: end, startSec: start * 10, endSec: end * 10 + 9,
@@ -887,8 +888,8 @@ describe("merge", () => {
   test("a single row passes through the same merge", () => {
     const merge = mergeEditedClips([row(0, kept(1, 88, [0, 3]), kept(2, 92, [10, 13]))]);
     expect(shape(merge)).toEqual([[1, 0, 2, 92], [2, 0, 1, 88]]);
-    expect(mergeEditedClips([])).toEqual({ clips: [], rejected: [], screened: 0, belowFloor: false });
-    expect(mergeEditedClips([row(0), row(1)])).toEqual({ clips: [], rejected: [], screened: 0, belowFloor: false });
+    expect(mergeEditedClips([])).toEqual({ clips: [], rejected: [], screened: 0 });
+    expect(mergeEditedClips([row(0), row(1)])).toEqual({ clips: [], rejected: [], screened: 0 });
   });
 
   test("drops a cross-window repeat of a kept clip's payoff line or lines, and keeps the higher-scored one", () => {
@@ -916,24 +917,23 @@ describe("merge", () => {
     expect(merge.rejected.map((r) => [r.overallScore, r.reason])).toEqual([[59, "below_score_floor"]]);
   });
 
-  test("when the floor drops everything, the best screened cut ships alone and is not counted as rejected", () => {
+  test("Auto: when the floor drops everything, the best screened cut ships alone and is not counted as rejected", () => {
     const merge = mergeEditedClips([
       row(0, kept(1, 50, [0, 3]), kept(2, 59, [10, 13], { hookScore: 39 })),
       row(1, kept(1, 55, [40, 43]), kept(2, 55, [50, 53])),
     ]);
-    expect(merge).toMatchObject({ belowFloor: true, screened: 1 });
+    expect(merge.screened).toBe(1);
     expect(shape(merge)).toEqual([[1, 1, 1, 55]]);
     expect(merge.rejected.map((r) => [r.overallScore, r.reason])).toEqual([[55, "below_score_floor"], [50, "below_score_floor"]]);
     // It has nothing to spare, whatever the limit.
     expect(deliverMergedClips(merge.clips, { maxClips: 10, clipLengthRanges: ["auto"] })).toEqual({ delivered: merge.clips, spares: [] });
     // Nothing passes the screen: no clip at all.
-    expect(mergeEditedClips([row(0, kept(1, 90, [0, 3], { hookScore: 39 }))])).toEqual({ clips: [], rejected: [], screened: 1, belowFloor: false });
+    expect(mergeEditedClips([row(0, kept(1, 90, [0, 3], { hookScore: 39 }))])).toEqual({ clips: [], rejected: [], screened: 1 });
   });
 
   test("the floor applies to every clip under the default policy", () => {
     const rows = [row(0, kept(1, 72, [0, 3]), kept(2, 61, [10, 13])), row(1, kept(1, 59, [40, 43]), kept(2, 66, [50, 53]))];
     const merge = mergeEditedClips(rows);
-    expect(merge.belowFloor).toBe(false);
     expect(merge.clips.map((item) => item.clip.overallScore)).toEqual([72, 66, 61]);
     expect(merge.rejected.map((r) => [r.overallScore, r.reason])).toEqual([[59, "below_score_floor"]]);
   });
@@ -1062,78 +1062,100 @@ describe("merge", () => {
     });
   });
 
-  describe("a chosen length that overlap would leave empty", () => {
+  describe("every chosen length gets a clip", () => {
     /** A cut on lines of its own, so only its time can make it a repeat. Times in seconds. */
     const cut = (rank: number, overallScore: number, startSec: number, lengthSec: number, extra: Partial<ClipEditorAuditClip> = {}) =>
       kept(rank, overallScore, [rank * 1000, rank * 1000], { startSec, endSec: startSec + lengthSec, ...extra });
+    const failed = { completenessScore: 59 };
+    /** The row ranks kept, in merged order, then the rejected ones with their reasons, then how many the screen removed. */
     const run = (ranges: ContentPack["clipLengthRanges"], ...clips: ClipEditorAuditClip[]) => {
-      const { clips: merged, rejected } = mergeEditedClips([row(0, ...clips)], ranges);
-      return [merged.map((item) => item.clip.rank), rejected.map((item) => [item.rank, item.reason])];
+      const merge = mergeEditedClips([row(0, ...clips)], ranges);
+      expect(merge.clips.map((item) => item.rank)).toEqual(merge.clips.map((_, index) => index + 1));
+      return [merge.clips.map((item) => item.clip.rank), merge.rejected.map((item) => [item.rank, item.reason]), merge.screened];
     };
+    const both: ContentPack["clipLengthRanges"] = ["5_to_10m", "10_to_15m"];
     // The live run of 2026-12-16: the only clip of 10 to 15 minutes overlapped a better one of 5 to 10.
     const live = [cut(1, 84, 83, 433), cut(2, 78, 1735, 377), cut(3, 75, 1735, 655)];
 
-    test("the only clip of a length outlives a better one that overlaps it, and keeps its place by score", () => {
-      expect(run(["5_to_10m", "10_to_15m"], ...live)).toEqual([[1, 3], [[2, "near_duplicate"]]]);
-      expect(run(["5_to_10m", "10_to_15m"], live[2]!, cut(4, 70, 3000, 400), live[1]!)).toEqual([[3, 4], [[2, "near_duplicate"]]]);
+    test("the only clip of a length ships beside the better one it overlaps, and nothing kept is dropped for it", () => {
+      expect(run(both, ...live)).toEqual([[1, 2, 3], [], 0]);
+      expect(run(both, live[1]!, live[2]!)).toEqual([[2, 3], [], 0]);
+      // Its place is by score, not at the end.
+      expect(run(both, ...live, cut(4, 70, 3000, 400))).toEqual([[1, 2, 3, 4], [], 0]);
     });
 
-    test("one chosen length, or a length that has a clip already, changes nothing", () => {
-      const byScore = [[1, 2], [[3, "near_duplicate"]]];
-      expect(run(["5_to_10m"], ...live)).toEqual(byScore);
-      expect(run(["auto"], ...live)).toEqual(byScore);
-      expect(run(["5_to_10m", "10_to_15m"], ...live, cut(4, 60, 3000, 700))).toEqual([[1, 2, 4], [[3, "near_duplicate"]]]);
+    test("a length that has a clip gets no second one past the normal rules", () => {
+      expect(run(both, ...live, cut(4, 60, 3000, 700))).toEqual([[1, 2, 4], [[3, "near_duplicate"]], 0]);
+      expect(run(["5_to_10m"], ...live)).toEqual([[1, 2], [[3, "near_duplicate"]], 0]);
     });
 
-    test("it never trades one length for another, and takes the length's next clip when that fits", () => {
-      const [, shorter, longer] = live;
-      expect(run(["5_to_10m", "10_to_15m"], shorter!, longer!)).toEqual([[2], [[3, "near_duplicate"]]]);
-      // With a second clip of 5 to 10 minutes the swap leaves no length empty.
-      expect(run(["5_to_10m", "10_to_15m"], shorter!, longer!, cut(4, 77, 4000, 400))).toEqual([[4, 3], [[2, "near_duplicate"]]]);
-      // Clip 3 overlaps both clips of 5 to 10 minutes and would leave that length empty; clip 4 overlaps one.
-      expect(run(["5_to_10m", "10_to_15m"], cut(1, 90, 1000, 400), cut(2, 85, 1500, 400), cut(3, 80, 1000, 750), cut(4, 70, 1650, 700)))
-        .toEqual([[1, 4], [[2, "near_duplicate"], [3, "near_duplicate"]]]);
+    test("of cuts at 60 that all repeat kept ones, the best is taken", () => {
+      expect(run(both, cut(1, 90, 1000, 400), cut(2, 85, 3000, 400), cut(3, 70, 1000, 700), cut(4, 80, 3000, 700))).toEqual([[1, 2, 4], [[3, "near_duplicate"]], 0]);
     });
 
-    test("the cuts that go together are found, not the first that fits", () => {
-      // 90 and 80 fit; 85 overlaps 80 and may not take its place.
-      expect(run(["3_to_5m", "5_to_10m"], cut(1, 95, 400, 250), cut(2, 90, 465, 400), cut(3, 85, 100, 380), cut(4, 80, 240, 240))[0]).toEqual([2, 4]);
-      // Three lengths fit only without 95 and 90.
-      expect(run(["3_to_5m", "5_to_10m", "10_to_15m"], cut(1, 95, 400, 250), cut(2, 90, 140, 460), cut(3, 85, 100, 380), cut(4, 80, 465, 700), cut(5, 70, 1300, 200))[0]).toEqual([3, 4, 5]);
-      const at = (moment: number) => ({ payoffSentence: moment });
-      expect(run(["under_30s", "30_to_59s", "60_to_89s"], cut(1, 95, 100, 20, at(1)), cut(2, 90, 500, 20, at(2)), cut(3, 85, 900, 20, at(3)), cut(4, 80, 100, 45, at(1)), cut(5, 78, 100, 70, at(1)), cut(6, 75, 500, 45, at(2)))[0])
-        .toEqual([3, 5, 6]);
+    test("a cut at 60 that overlaps comes before a weaker one that does not", () => {
+      expect(run(both, cut(1, 90, 1000, 400), cut(2, 60, 1000, 700), cut(3, 59, 3000, 700))).toEqual([[1, 2], [[3, "below_score_floor"]], 0]);
     });
 
-    test("more lengths win over one that had a clip", () => {
-      expect(run(["3_to_5m", "5_to_10m", "10_to_15m"], cut(1, 90, 1000, 400), cut(2, 80, 1000, 240), cut(3, 75, 1000, 700))[0]).toEqual([2, 3]);
+    test("with nothing at 60 the best weak cut ships, one that repeats nothing first", () => {
+      expect(run(both, cut(1, 90, 1000, 400), cut(2, 59, 3000, 700), cut(3, 40, 5000, 700))).toEqual([[1, 2], [[3, "below_score_floor"]], 0]);
+      expect(run(both, cut(1, 90, 1000, 400), cut(2, 59, 1000, 700), cut(3, 40, 5000, 700))).toEqual([[1, 3], [[2, "near_duplicate"]], 0]);
+      expect(run(both, cut(1, 90, 1000, 400), cut(2, 59, 1000, 700), cut(3, 40, 1010, 700))).toEqual([[1, 2], [[3, "near_duplicate"]], 0]);
     });
 
-    test("a limit with no room for every length changes nothing", () => {
-      const clips = [cut(1, 90, 0, 400), cut(2, 88, 500, 400), cut(3, 70, 1200, 400), cut(4, 60, 0, 750)];
-      const ranksAt = (limit: number | null) => mergeEditedClips([row(0, ...clips)], ["5_to_10m", "10_to_15m"], limit).clips.map((item) => item.clip.rank);
-      expect(ranksAt(1)).toEqual([1, 2, 3]);
-      expect(ranksAt(2)).toEqual([3, 4]);
-      expect(ranksAt(null)).toEqual([3, 4]);
-      const three = [cut(1, 95, 0, 250), cut(2, 94, 300, 250), cut(3, 85, 450, 650), cut(4, 75, 1200, 250), cut(5, 70, 0, 450)];
-      expect(mergeEditedClips([row(0, ...three)], ["3_to_5m", "5_to_10m", "10_to_15m"], 2).clips.map((item) => item.clip.rank)).toEqual([1, 2, 4]);
+    test("a cut that fails the delivery screen is the last resort, and then is not counted as screened", () => {
+      expect(run(both, cut(1, 90, 1000, 400), cut(2, 70, 3000, 700, failed), cut(3, 30, 5000, 700))).toEqual([[1, 3], [], 1]);
+      expect(run(both, cut(1, 90, 1000, 400), cut(2, 70, 3000, 700, failed), cut(3, 65, 5000, 700, { hookScore: 39 }))).toEqual([[1, 2], [], 1]);
     });
 
-    test("the safety cap leaves room for every length", () => {
-      const many = Array.from({ length: CLIP_SELECTION_SAFETY_CAP - 1 }, (_, i) => cut(i + 1, 90, i * 100, 40));
-      const merge = mergeEditedClips([row(0, ...many, cut(200, 80, 20_000, 75), cut(201, 70, 21_000, 100))], ["30_to_59s", "60_to_89s", "90s_to_3m"]);
-      expect(merge.clips).toHaveLength(CLIP_SELECTION_SAFETY_CAP);
-      expect(merge.clips.slice(-2).map((item) => item.clip.rank)).toEqual([200, 201]);
+    test("a length with no valid cut stays empty", () => {
+      expect(run(both, cut(1, 90, 1000, 400))).toEqual([[1], [], 0]);
+      expect(run(both)).toEqual([[], [], 0]);
     });
 
-    test("a clip under the floor is never kept for its length", () => {
-      expect(run(["5_to_10m", "10_to_15m"], live[0]!, live[1]!, cut(3, 59, 1735, 655))).toEqual([[1, 2], [[3, "near_duplicate"]]]);
+    test("two empty lengths get one cut each, and the second avoids the first", () => {
+      expect(run(["3_to_5m", ...both], cut(1, 90, 1000, 400), cut(2, 80, 1000, 240), cut(3, 75, 1000, 700))).toEqual([[1, 2, 3], [], 0]);
+      // 5 to 10 minutes takes clip 2 first, so clip 3 would repeat it and clip 4 does not.
+      expect(run(["3_to_5m", ...both], cut(1, 90, 1000, 240), cut(2, 50, 3000, 400), cut(3, 45, 3000, 700), cut(4, 40, 6000, 700))).toEqual([[1, 2, 4], [[3, "below_score_floor"]], 0]);
+    });
+
+    test("a cut of exactly three minutes fills both lengths it is in, once", () => {
+      const ranges: ContentPack["clipLengthRanges"] = ["30_to_59s", "90s_to_3m", "3_to_5m"];
+      expect(run(ranges, cut(1, 90, 0, 40), cut(2, 55, 1000, 180), cut(3, 50, 3000, 200), cut(4, 45, 5000, 100))).toEqual([[1, 2], [[3, "below_score_floor"], [4, "below_score_floor"]], 0]);
+    });
+
+    test("each length gets its own cut when the one of exactly three minutes is the worse one", () => {
+      expect(run(["90s_to_3m", "3_to_5m"], cut(1, 55, 0, 150), cut(2, 50, 1000, 180))).toEqual([[1, 2], [], 0]);
+    });
+
+    test("when every cut is weak, each length still gets its best and the rest are dropped", () => {
+      expect(run(["30_to_59s", ...both], cut(1, 50, 0, 40), cut(2, 45, 100, 40), cut(3, 40, 1000, 400), cut(4, 30, 3000, 700), cut(5, 20, 5000, 700)))
+        .toEqual([[1, 3, 4], [[2, "below_score_floor"], [5, "below_score_floor"]], 0]);
+      expect(run(["30_to_59s"], cut(1, 50, 0, 40), cut(2, 45, 100, 40))).toEqual([[1], [[2, "below_score_floor"]], 0]);
+    });
+
+    test("a length that is not offered is owed nothing", () => {
+      expect(run(["30_to_59s"], cut(1, 90, 0, 40), cut(2, 55, 1000, 700))).toEqual([[1], [[2, "below_score_floor"]], 0]);
+    });
+
+    test("Auto is owed no length: a repeat stays dropped, and a cut that fails the screen never ships", () => {
+      expect(run(["auto"], ...live)).toEqual([[1, 2], [[3, "near_duplicate"]], 0]);
+      expect(run(["auto"], cut(1, 50, 0, 40), cut(2, 40, 1000, 100))).toEqual([[1], [[2, "below_score_floor"]], 0]);
+      expect(run(["auto"], cut(1, 90, 0, 40, failed))).toEqual([[], [], 1]);
     });
 
     test("short lengths follow the same rule on a shared payoff line", () => {
       const pair = [cut(1, 90, 100, 45, { payoffSentence: 7 }), cut(2, 80, 110, 70, { payoffSentence: 7 }), cut(3, 70, 900, 40)];
-      expect(run(["30_to_59s", "60_to_89s"], ...pair)).toEqual([[2, 3], [[1, "same_payoff_line"]]]);
-      expect(run(["30_to_59s"], ...pair)).toEqual([[1, 3], [[2, "same_payoff_line"]]]);
+      expect(run(["30_to_59s", "60_to_89s"], ...pair)).toEqual([[1, 2, 3], [], 0]);
+      expect(run(["30_to_59s"], ...pair)).toEqual([[1, 3], [[2, "same_payoff_line"]], 0]);
+    });
+
+    test("a full list still makes room for a length that has none", () => {
+      const many = Array.from({ length: CLIP_SELECTION_SAFETY_CAP }, (_, i) => cut(i + 1, 90, i * 100, 40));
+      const merge = mergeEditedClips([row(0, ...many, cut(200, 80, 20_000, 75), cut(201, 70, 21_000, 80))], ["30_to_59s", "60_to_89s"]);
+      expect(merge.clips).toHaveLength(CLIP_SELECTION_SAFETY_CAP + 1);
+      expect(merge.clips.at(-1)!.clip.rank).toBe(200);
+      expect(merge.rejected.map((item) => [item.rank, item.reason])).toEqual([[201, "over_safety_cap"]]);
     });
   });
 
@@ -1155,6 +1177,8 @@ describe("delivery", () => {
     const { delivered, spares } = deliverMergedClips(merged(...lengths), { maxClips, clipLengthRanges });
     return [delivered.map((item) => item.rank), spares.map((item) => item.rank)];
   };
+  /** The same clips with these scores, best first. */
+  const scored = (lengths: number[], scores: number[]) => merged(...lengths).map((item, index) => ({ ...item, clip: { ...item.clip, overallScore: scores[index]! } }));
   const all: ContentPack["clipLengthRanges"] = ["under_30s", "30_to_59s", "60_to_89s", "90s_to_3m"];
 
   test("no limit delivers everything, and a limit delivers the best and spares the rest", () => {
@@ -1199,5 +1223,25 @@ describe("delivery", () => {
     expect(ranks([30_000, 45_000, 29_999], 2, ["under_30s", "30_to_59s"])).toEqual([[1, 3], [2]]);
     expect(ranks([30_000, 45_000, 30_000], 2, ["under_30s", "30_to_59s"])).toEqual([[1, 2], [3]]);
     expect(ranks([180_000, 120_000, 89_999], 2, ["60_to_89s", "90s_to_3m"])).toEqual([[1, 3], [2]]);
+  });
+
+  test("a weak clip has its length's place when the limit has room for every length", () => {
+    const weak = scored([40_000, 41_000, 20_000, 100_000], [90, 80, 50, 40]), ranges: ContentPack["clipLengthRanges"] = ["under_30s", "30_to_59s", "90s_to_3m"];
+    const ranksAt = (maxClips: number | null) => {
+      const { delivered, spares } = deliverMergedClips(weak, { maxClips, clipLengthRanges: ranges });
+      return [delivered.map((item) => item.rank), spares.map((item) => item.rank)];
+    };
+    expect(ranksAt(null)).toEqual([[1, 2, 3, 4], []]);
+    // The limit equals the lengths: the second good clip is spared.
+    expect(ranksAt(3)).toEqual([[1, 3, 4], [2]]);
+    // Fewer places than lengths: the best-ranked lengths win, and a weak clip that lost is dropped, not spared.
+    expect(ranksAt(2)).toEqual([[1, 3], [2]]);
+    expect(ranksAt(1)).toEqual([[1], [2]]);
+  });
+
+  test("a clip kept although it failed the delivery screen is never spared", () => {
+    const [good, failed] = merged(40_000, 100_000);
+    const clips = [good!, { ...failed!, clip: { ...failed!.clip, completenessScore: 59 } }];
+    expect(deliverMergedClips(clips, { maxClips: 1, clipLengthRanges: ["30_to_59s", "90s_to_3m"] })).toEqual({ delivered: [clips[0]!], spares: [] });
   });
 });

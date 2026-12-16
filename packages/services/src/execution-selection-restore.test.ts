@@ -26,7 +26,7 @@ async function capsule(editorPass: Partial<ClipSelectionInput["editorPass"]> = {
   const contract = await selectionInput.clipSelectionContract(contentPack.clipLengthRanges);
   const utterances = Array.from({ length: minutes }, (_, index) => ({ index, speaker: 0, speakerLabel: "Speaker 1", startSec: index * 60, endSec: index * 60 + 20, text: "A complete story.",
     confidence: null, words: [{ word: "story.", startSec: index * 60, endSec: index * 60 + 20, confidence: null }] }));
-  return { version: 6, parent: oldParent, transcript,
+  return { version: 7, parent: oldParent, transcript,
     planning: { projectTitle: "Frozen title", contentPack,
       sourceDurationSec: durationSec, sourceProbeDurationSec: durationSec, utterances, fullText: "transcript", speakerCount: 1, sourceLanguageCode: "en", audienceDataLine: "Frozen guidance" },
     editor: { captionPreset: DEFAULT_CAPTION_PRESET, studioEdits: studioEditsSchema.parse({}), sourceDurationSec: durationSec, wholeSource: false,

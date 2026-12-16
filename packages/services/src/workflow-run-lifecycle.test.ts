@@ -84,7 +84,7 @@ const seedRows = (brandProfileSnapshot: unknown, mode: "clips" | "caption_only" 
 const counts = { passes: 1, editors: 1, failedProposers: 0, oversizedPools: 0, uncoveredWindows: [], screened: 0, candidates: 4, delivered: 1, rejected: 0, noValidCuts: 0, merged: 1,
   mergeRejected: { same_payoff_line: 0, near_duplicate: 0, below_score_floor: 0, over_safety_cap: 0 }, editorInputTokens: 10, editorOutputTokens: 5 };
 const captionPack = { ...buildGenerationContentPack({}), mode: "caption_only" as const };
-const edited = (clips = seedRows(null)): PreparedClipSelectionFinalization["outcome"] => ({ kind: "edited", contentPack: buildGenerationContentPack({}), clips, counts, spares: [], belowFloor: false, uncheckedWindows: 0 });
+const edited = (clips = seedRows(null)): PreparedClipSelectionFinalization["outcome"] => ({ kind: "edited", contentPack: buildGenerationContentPack({}), clips, counts, spares: [], belowFloor: false, uncheckedWindows: 0, emptyLengths: [] });
 const prove = (rows: ClipSelectionWindow[], proof: ClipSelectionFinalizationProof, outcome: PreparedClipSelectionFinalization["outcome"]) =>
   assertSelectionProof(clipSelectionMembership(rows), { proof, outcome });
 const conflict = "selection_finalization_proof_conflict";
@@ -96,13 +96,13 @@ describe("the selection finalization proof", () => {
     // Proposer 0 had no usable candidate: only slot 3 exists.
     expect(await prove([...proposerRows, secondEditorRow], { ...proposerProof, editors: [await editorReceipt(3)] }, edited())).toBe("proved");
     expect(await prove([...proposerRows, editorRow], editorProof, edited([]))).toBe("proved");
-    expect(await prove(proposerRows, proposerProof, { kind: "empty_pool", uncheckedWindows: 0 })).toBe("proved");
+    expect(await prove(proposerRows, proposerProof, { kind: "empty_pool", uncheckedWindows: 0, emptyLengths: [] })).toBe("proved");
     expect(await prove(proposerRows, proposerProof, { kind: "caption_only", contentPack: captionPack, clips: seedRows(null, "caption_only") })).toBe("proved");
     expect(await prove([...proposerRows, editorRow], editorProof, { kind: "failure", code: "selection_result_invalid" })).toBe("proved");
   });
 
   test("evidence from the other phase asks for another pass instead of failing", async () => {
-    expect(await prove([...proposerRows, editorRow], proposerProof, { kind: "empty_pool", uncheckedWindows: 0 })).toBe("phase_advanced");
+    expect(await prove([...proposerRows, editorRow], proposerProof, { kind: "empty_pool", uncheckedWindows: 0, emptyLengths: [] })).toBe("phase_advanced");
     expect(await prove(proposerRows, editorProof, edited())).toBe("phase_advanced");
   });
 
@@ -110,8 +110,8 @@ describe("the selection finalization proof", () => {
     const [first, second] = proposerProof.windows;
     const reordered = { ...editorProof, windows: [{ ...first!, result: second!.result }, { ...second!, result: first!.result }] };
     await expect(prove([...proposerRows, editorRow], reordered, edited())).rejects.toThrow(conflict);
-    await expect(prove(proposerRows, { ...proposerProof, windows: [first!] }, { kind: "empty_pool", uncheckedWindows: 0 })).rejects.toThrow(conflict);
-    await expect(prove(proposerRows, { ...proposerProof, input: { ...inputObject, etag: '"other"' } }, { kind: "empty_pool", uncheckedWindows: 0 })).rejects.toThrow(conflict);
+    await expect(prove(proposerRows, { ...proposerProof, windows: [first!] }, { kind: "empty_pool", uncheckedWindows: 0, emptyLengths: [] })).rejects.toThrow(conflict);
+    await expect(prove(proposerRows, { ...proposerProof, input: { ...inputObject, etag: '"other"' } }, { kind: "empty_pool", uncheckedWindows: 0, emptyLengths: [] })).rejects.toThrow(conflict);
   });
 
   test("refuses an editor receipt, slot or input hash that differs from the locked row", async () => {
@@ -145,7 +145,7 @@ describe("the selection finalization proof", () => {
   test("clips need their own kind of evidence", async () => {
     await expect(prove(proposerRows, proposerProof, { kind: "caption_only", contentPack: buildGenerationContentPack({}), clips: seedRows(null) })).rejects.toThrow(conflict);
     await expect(prove([...proposerRows, editorRow], editorProof, { kind: "caption_only", contentPack: captionPack, clips: seedRows(null) })).rejects.toThrow(conflict);
-    await expect(prove([...proposerRows, editorRow], editorProof, { kind: "empty_pool", uncheckedWindows: 0 })).rejects.toThrow(conflict);
+    await expect(prove([...proposerRows, editorRow], editorProof, { kind: "empty_pool", uncheckedWindows: 0, emptyLengths: [] })).rejects.toThrow(conflict);
     await expect(prove(proposerRows, proposerProof, edited())).rejects.toThrow(conflict);
   });
 
@@ -156,6 +156,6 @@ describe("the selection finalization proof", () => {
       audio: { music: [{ assetId: "b1000000-0000-4000-8000-000000000001", title: "Kit track", durationSec: 120 }], sfx: [] } });
     expect(selectionWritableClips(edited(music))).toBe(music);
     expect(detectedClipLibraryPlan(selectionWritableClips(edited(music))!)).not.toBeNull();
-    for (const outcome of [edited([]), { kind: "empty_pool", uncheckedWindows: 0 }, { kind: "failure", code: "selection_result_invalid" }] as const) expect(selectionWritableClips(outcome)).toBeNull();
+    for (const outcome of [edited([]), { kind: "empty_pool", uncheckedWindows: 0, emptyLengths: [] }, { kind: "failure", code: "selection_result_invalid" }] as const) expect(selectionWritableClips(outcome)).toBeNull();
   });
 });

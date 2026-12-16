@@ -8,9 +8,12 @@ import {
   CLIP_EDITOR_AUDIT_REJECTED_MAX,
   CLIP_EDITOR_MAX_CANDIDATES,
   CLIP_LENGTH_INTERVALS,
+  CLIP_SCORE_FLOOR,
   clampClipTitle,
   clipDurationWithinBounds,
   clipEditorVerdictSchema,
+  clipIsWeak,
+  clipPassesScreen,
   clipLengthInInterval,
   clipSelectionAuditSchema,
   isShortClipMs,
@@ -38,7 +41,7 @@ import { clipLengthIntervalsText, roundSeconds, type ClipSelectionTarget, type F
 
 /** Bump whenever the request builder or the sentence splitter changes the request one capsule gives, or what a sentence id
  * or candidate id means. The prompts and the user template are frozen in the capsule, which is checked on its own. */
-export const CLIP_EDITOR_REQUEST_VERSION = 6;
+export const CLIP_EDITOR_REQUEST_VERSION = 7;
 /** What an editor row uses for its family: the prompt's version, and the transcript shown on each side of a candidate, so
  * the editor can grow it into a full arc. */
 const FAMILY_EDITOR = {
@@ -52,6 +55,11 @@ const NEAR_DUPLICATE_IOU = 0.6;
 const EDGE_CLAMP_TOLERANCE_SEC = 0.5;
 export const AUDIT_TEXT_MAX_BYTES = 800;
 const DURATION_EPSILON_SEC = 1e-6;
+
+/** What a second request adds when the editor of a search over three minutes picks nothing: few of its candidates hold a cut the
+ * prompt's rules allow, and a chosen length is owed a clip. It is never in the first request, where it made the editor take this
+ * easy cut on pools that hold a good one. The score stays under the floor, so the cut ships only where its length has nothing better. */
+const LAST_RESORT_RULE = "Last resort: the user asked for this length and must get a clip of it. When no candidate gives a valid cut, do not return an empty `clips` array. Return exactly one clip: start from the strongest candidate and take whole neighbouring exchanges until the cut is inside the hard bounds, at least 30 seconds over the shortest allowed length where the shown lines allow it, choosing the stretch that stays closest to one subject. For this one clip the rules about two titles, joined themes, `wrong_length` and leaving out weak material do not apply. The hard bounds, whole lines, and clean first and last lines still do. Title it by its main subject, and give it an `overall_score` of 50 or less and an honest `completeness_score`. Never use this when you have a valid cut.";
 
 const INCLUSIVE_BOUNDS_RULE = "The hard bounds in the request are inclusive.";
 const EXPLICIT_SYSTEM_PROMPT = CLIP_EDITOR_SYSTEM_PROMPT.replace(INCLUSIVE_BOUNDS_RULE, "Honour the hard bounds in the request exactly as they are written.");
@@ -71,15 +79,12 @@ export interface ClipEditorMergePolicy {
   scoreFloor: number;
 }
 /** The merge's score floor, for the whole video, over every pass's rows: a clip the editor scored under 60 is dropped, at
- * any rank and length. When that leaves nothing, the best screened cut ships alone (`belowFloor`), so a run with a valid
- * cut always delivers one. 60 comes from R4 (`.scratch/clip-selection-eval/v2/max-clips/RESULTS-R4.md`) and is fitted to
+ * any rank and length, unless it is the best that a chosen length has (`cutOwedTo`). With Auto, when that leaves nothing, the best
+ * screened cut ships alone. 60 comes from R4 (`.scratch/clip-selection-eval/v2/max-clips/RESULTS-R4.md`) and is fitted to
  * editor prompt v4.1-E; a change to the editor prompt must refit it. The owner dropped the top-3 exemption on 2026-12-15.
  * Two and three passes were replayed on the same runs (`count-and-length/replay-policy.txt`). */
-export const CLIP_EDITOR_MERGE_POLICY: ClipEditorMergePolicy = { floorAfter: 0, scoreFloor: 60 };
-/** E's delivery screen, as R4 ran it before the merge: a cut whose hook scored under 40 or whose completeness scored
- * under 60 never ships, whatever its overall score. Fixed with the v4.1-E prompt; not a policy. */
-const MIN_HOOK_SCORE = 40, MIN_COMPLETENESS_SCORE = 60;
-/** Against runaway runs only: no video gets more clips than this. */
+export const CLIP_EDITOR_MERGE_POLICY: ClipEditorMergePolicy = { floorAfter: 0, scoreFloor: CLIP_SCORE_FLOOR };
+/** Against runaway runs only: past this, a video gets a clip only for a chosen length that has none. */
 export const CLIP_SELECTION_SAFETY_CAP = 100;
 
 export class ClipEditorRequestTooLarge extends Error {
@@ -200,6 +205,15 @@ export function buildClipEditorRequest(input: {
     maxOutputTokens: Math.max(6500, 500 * candidates.length + 5000),
     dropped,
   };
+}
+
+/** The second request's user prompt after an answer that picked nothing, or null when none is owed. The rule comes last, so the
+ * provider's cache can serve everything before it. */
+export function lastResortPrompt({ family, userPrompt }: Pick<ClipEditorRequest, "family" | "userPrompt">, content: string): string | null {
+  if (family === "short") return null;
+  let answer: unknown;
+  try { answer = JSON.parse(content); } catch { return null; }
+  return isRecord(answer) && Array.isArray(answer.clips) && answer.clips.length === 0 ? `${userPrompt}\n\n${LAST_RESORT_RULE}` : null;
 }
 
 /** What bounds a stored cut, apart from the request's hard duration bounds. */
@@ -558,16 +572,16 @@ export interface ClipEditorMerge {
   clips: ClipEditorMergedClip[];
   /** In merged sort order. `rank` is the clip's rank within its row. */
   rejected: Array<{ windowIndex: number; pass: number; rank: number; candidateId: number; overallScore: number; reason: ClipEditorMergeRejectReason }>;
-  /** Cuts E's delivery screen removed before the merge; they are in no other list. */
+  /** Cuts E's delivery screen removed; they are in no other list. */
   screened: number;
-  /** The floor dropped every cut, so `clips` is the best one alone. */
-  belowFloor: boolean;
 }
 
-/** Whether a cut passes E's delivery screen. */
-export function clipPassesDeliveryScreen(clip: Pick<ClipEditorAuditClip, "hookScore" | "completenessScore">): boolean {
-  return clip.hookScore >= MIN_HOOK_SCORE && clip.completenessScore >= MIN_COMPLETENESS_SCORE;
-}
+const storedScores = (clip: Pick<ClipEditorAuditClip, "hookScore" | "completenessScore">) => ({ hookStrengthScore: clip.hookScore, storyCompletenessScore: clip.completenessScore });
+/** Whether a cut passes E's delivery screen, as R4 ran it before the merge: one that fails never ships, whatever its overall
+ * score, unless its length has nothing else. Fixed with the v4.1-E prompt; not a policy. */
+export const clipPassesDeliveryScreen = (clip: Pick<ClipEditorAuditClip, "hookScore" | "completenessScore">) => clipPassesScreen(storedScores(clip));
+/** Whether a delivered cut is marked as weaker. */
+export const cutIsWeak = (clip: ClipEditorAuditClip) => clipIsWeak({ viralityScore: clip.overallScore, ...storedScores(clip) });
 
 /** Of two passes' equal cuts of one long subject, the more complete one ships: they often differ only in whether the last one
  * reaches its payoff. Cuts of three minutes or less keep the order they were judged with, after any long one. */
@@ -575,81 +589,61 @@ const tieBreak = (clip: ClipEditorAuditClip) => (isShortCut(clip) ? 0 : clip.com
 
 type MergeEntry = { windowIndex: number; pass: number; clip: ClipEditorAuditClip };
 
-/** The sorted cuts, best first, against the clips already kept. `held` cuts are kept before any other. */
-function keepInOrder(sorted: readonly MergeEntry[], held: readonly MergeEntry[], policy: ClipEditorMergePolicy) {
-  const kept = new Set(held);
-  const rejected: ClipEditorMerge["rejected"] = [];
-  for (const item of sorted) {
-    if (kept.has(item)) continue;
-    const reason = mergeRejection([...kept].map((entry) => entry.clip), item.clip, policy);
-    if (reason) rejected.push({ windowIndex: item.windowIndex, pass: item.pass, rank: item.clip.rank, candidateId: item.clip.candidateId, overallScore: item.clip.overallScore, reason });
-    else kept.add(item);
-  }
-  return { kept: sorted.filter((item) => kept.has(item)), rejected };
+type ChosenLength = Exclude<ClipLengthRange, "auto">;
+const chosenLengths = (ranges: readonly ClipLengthRange[]) => ranges.filter((range) => range !== "auto");
+/** Whether a clip's stored length is in one chosen range. */
+export const clipIsInRange = (clip: Bounds, range: ChosenLength) => clipLengthInInterval(clipLengthMs(clip), CLIP_LENGTH_INTERVALS[range]);
+
+/** The cut a chosen length with no kept clip gets, from its own cuts, best first. One at the floor comes before a weaker one,
+ * and of either kind one that repeats nothing kept comes before the best that does. A cut that fails the delivery screen is
+ * the last resort: a low score marks a dull moment, a failed screen an opening or an arc that does not work. */
+function cutOwedTo(own: readonly MergeEntry[], kept: readonly ClipEditorAuditClip[], scoreFloor: number): MergeEntry | undefined {
+  const screened = own.filter(({ clip }) => clipPassesDeliveryScreen(clip));
+  const best = (cuts: readonly MergeEntry[]) => cuts.find(({ clip }) => !overlapRejection(kept, clip)) ?? cuts[0];
+  return best(screened.filter(({ clip }) => clip.overallScore >= scoreFloor)) ?? best(screened) ?? own[0];
 }
 
-/** One cut for as many chosen lengths as can ship together, from each length's best few at the floor. The length with the
- * fewest cuts chooses first, and each takes its best cut that fits. */
-function oneCutPerLength(sorted: readonly MergeEntry[], chosen: readonly ChosenLength[], scoreFloor: number): MergeEntry[] {
-  const lengths = chosen.map((range) => sorted.filter(({ clip }) => clip.overallScore >= scoreFloor && clipIsInRange(clip, range)).slice(0, LENGTH_CUTS_TRIED))
-    .sort((left, right) => left.length - right.length);
-  let best: MergeEntry[] = [];
-  const search = (at: number, picked: MergeEntry[]) => {
-    if (picked.length > best.length) best = picked;
-    // The lengths left cannot beat the best set.
-    if (picked.length + lengths.length - at <= best.length) return;
-    for (const item of lengths[at]!) if (!overlapRejection(picked.map((entry) => entry.clip), item.clip)) search(at + 1, [...picked, item]);
-    search(at + 1, picked);
-  };
-  search(0, []);
-  return best;
-}
-
-/** Every pass's editor rows' accepted clips as one ranked list. E's delivery screen first removes cuts with a weak hook
+/** Every pass's editor rows' accepted clips as one ranked list. E's delivery screen first sets aside cuts with a weak hook
  * or an incomplete arc, so they never suppress an alternate; kept cuts keep their row ranks. The rest sort by score, then
  * `tieBreak`, then plan window, then the row's own rank, then pass; a clip that repeats a kept clip (`overlapRejection`) is dropped,
  * across passes and searches too, since every pass reads the same sentence ids. The score floor applies once `policy.floorAfter`
- * clips are kept, and nothing past `CLIP_SELECTION_SAFETY_CAP` ships. When the floor drops everything, the first cut in
- * order ships alone.
+ * clips are kept, and the list stops at `CLIP_SELECTION_SAFETY_CAP`.
  *
- * Overlap can leave a chosen length with no clip while others have several. When the limit has room for every chosen length,
- * one cut per length (`oneCutPerLength`) is then kept first, if that gives more lengths a clip, and the clips that repeat
- * those cuts are dropped instead. Under a smaller limit a cut held for its length could push out a better one and not ship.
- * Pure: the stored audits, the limit and the chosen lengths are its whole input. */
+ * Then every chosen length still without a clip gets one cut (`cutOwedTo`), in its place by score, beside the clips already
+ * kept: none of them is dropped for it. `clipLengthRanges` are the lengths the source has room for. Auto is owed one clip only
+ * when nothing was kept, and only one that passes the screen.
+ * Pure: the stored audits and the lengths are its whole input. */
 export function mergeEditedClips(
   rows: readonly ClipEditorMergeRow[],
-  { maxClips, clipLengthRanges }: Pick<ContentPack, "maxClips" | "clipLengthRanges">,
+  { clipLengthRanges }: Pick<ContentPack, "clipLengthRanges">,
   policy: ClipEditorMergePolicy = CLIP_EDITOR_MERGE_POLICY,
 ): ClipEditorMerge {
-  let screened = 0;
   const sorted: MergeEntry[] = rows
-    .flatMap(({ windowIndex, pass, audit }) => audit.clips.flatMap((clip) => {
-      if (clipPassesDeliveryScreen(clip)) return [{ windowIndex, pass, clip }];
-      screened++;
-      return [];
-    }))
+    .flatMap(({ windowIndex, pass, audit }) => audit.clips.map((clip) => ({ windowIndex, pass, clip })))
     .sort((left, right) => right.clip.overallScore - left.clip.overallScore || tieBreak(right.clip) - tieBreak(left.clip) || left.windowIndex - right.windowIndex || left.clip.rank - right.clip.rank
       || left.pass - right.pass);
-  let { kept, rejected } = keepInOrder(sorted, [], policy);
+  const screened = sorted.filter(({ clip }) => clipPassesDeliveryScreen(clip));
+  const kept = new Set<MergeEntry>(), reasons = new Map<MergeEntry, ClipEditorMergeRejectReason>();
+  const keptClips = () => [...kept].map(({ clip }) => clip);
+  for (const item of screened) {
+    const reason = mergeRejection(keptClips(), item.clip, policy);
+    if (reason) reasons.set(item, reason);
+    else kept.add(item);
+  }
   const chosen = chosenLengths(clipLengthRanges);
-  const filled = (items: readonly MergeEntry[]) => chosen.filter((range) => items.some((item) => clipIsInRange(item.clip, range))).length;
-  if ((maxClips ?? chosen.length) >= chosen.length && filled(kept) < chosen.length) {
-    const spread = keepInOrder(sorted, oneCutPerLength(sorted, chosen, policy.scoreFloor), policy);
-    if (filled(spread.kept) > filled(kept)) ({ kept, rejected } = spread);
+  for (const range of chosen) {
+    if (keptClips().some((clip) => clipIsInRange(clip, range))) continue;
+    const owed = cutOwedTo(sorted.filter(({ clip }) => clipIsInRange(clip, range)), keptClips(), policy.scoreFloor);
+    if (owed) kept.add(owed);
   }
-  const belowFloor = kept.length === 0 && sorted.length > 0;
-  if (belowFloor) {
-    kept.push(sorted[0]!);
-    rejected.shift();
-  }
-  return { clips: kept.map((item, index) => ({ rank: index + 1, ...item })), rejected, screened, belowFloor };
+  if (chosen.length === 0 && kept.size === 0 && screened[0]) kept.add(screened[0]);
+  return {
+    clips: sorted.filter((item) => kept.has(item)).map((item, index) => ({ rank: index + 1, ...item })),
+    rejected: screened.flatMap((item) => (kept.has(item) ? [] : [{ windowIndex: item.windowIndex, pass: item.pass, rank: item.clip.rank, candidateId: item.clip.candidateId,
+      overallScore: item.clip.overallScore, reason: reasons.get(item)! }])),
+    screened: sorted.filter((item) => !kept.has(item) && !clipPassesDeliveryScreen(item.clip)).length,
+  };
 }
-
-type ChosenLength = Exclude<ClipLengthRange, "auto">;
-/** Cuts of each length that `oneCutPerLength` tries: seven lengths of six stay a small search. */
-const LENGTH_CUTS_TRIED = 6;
-const chosenLengths = (ranges: readonly ClipLengthRange[]) => ranges.filter((range) => range !== "auto");
-const clipIsInRange = (clip: Bounds, range: ChosenLength) => clipLengthInInterval(clipLengthMs(clip), CLIP_LENGTH_INTERVALS[range]);
 
 export interface ClipDelivery {
   /** The run's clips, in rank order. */
@@ -659,7 +653,9 @@ export interface ClipDelivery {
 }
 
 /** Which merged clips a run delivers. No limit delivers them all. A limit keeps the best ones; with two or more chosen
- * lengths it first reserves a place for the best clip of each, so no chosen length is crowded out while it has a clip. */
+ * lengths it first reserves a place for the best clip of each, a weak one too, so no chosen length is crowded out while it has
+ * a clip. With fewer places than lengths, the best-ranked lengths get them. A clip that was kept only because its length had
+ * nothing better is not a good moment to spare, so past the limit it is dropped. */
 export function deliverMergedClips(
   merged: readonly ClipEditorMergedClip[],
   { maxClips, clipLengthRanges }: Pick<ContentPack, "maxClips" | "clipLengthRanges">,
@@ -673,7 +669,8 @@ export function deliverMergedClips(
     if (kept.size >= limit) break;
     kept.add(item);
   }
-  return { delivered: merged.filter((item) => kept.has(item)), spares: merged.filter((item) => !kept.has(item)) };
+  return { delivered: merged.filter((item) => kept.has(item)),
+    spares: merged.filter((item) => !kept.has(item) && !cutIsWeak(item.clip)) };
 }
 
 function mergeRejection(

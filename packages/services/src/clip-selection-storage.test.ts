@@ -42,6 +42,16 @@ test("a changed body or overlong stream cannot be accepted even when its reporte
     expect(cancelled).toBe(oversized);
   }
 });
+test("a body in several chunks is read in order, and a short one or a changed byte in any chunk is refused", async () => {
+  const bytes = new TextEncoder().encode('{"frozen":true,"words":[1,2,3]}'), sha256 = await clipSelectionBytesHash(bytes);
+  const key = `projects/${crypto.randomUUID()}/selection/${crypto.randomUUID()}/${crypto.randomUUID()}/${sha256}.json`;
+  const read = (body: Uint8Array) => createClipSelectionStorage(config, { client: { async send() { return { ETag: '"sealed"', ContentLength: bytes.length, ContentType: "application/json", Metadata: { "selection-sha256": sha256 },
+    Body: { transformToWebStream: () => new ReadableStream({ start(controller) { for (let at = 0; at < body.length; at += 7) controller.enqueue(body.subarray(at, at + 7)); controller.close(); } }) } }; } } as unknown as S3Client })
+    .read({ storageKey: key, etag: '"sealed"', byteLength: bytes.length, sha256 });
+  expect(await read(bytes)).toEqual(bytes);
+  await expect(read(bytes.subarray(0, -1))).rejects.toThrow("changed");
+  for (const at of [0, 10, bytes.length - 1]) await expect(read(bytes.map((byte, index) => index === at ? byte ^ 1 : byte))).rejects.toThrow("changed");
+});
 test("a PUT without an answer keeps an object that was stored, and stays retryable when it was not", async () => {
   const bytes = new TextEncoder().encode('{"frozen":true}'), sha256 = await clipSelectionBytesHash(bytes);
   const key = `projects/${crypto.randomUUID()}/selection/${crypto.randomUUID()}/${crypto.randomUUID()}/${sha256}.json`;

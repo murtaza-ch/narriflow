@@ -4,7 +4,7 @@ import { encodedQuietRangesSchema } from "./clip-cleanup";
 import { captionEmojiPicksSchema } from "./emoji-tagging";
 import { fillerTaggingOutcomeSchema } from "./filler-tagging";
 import { clipCategorySchema, clipDetectionLlmResponseSchema } from "./clip";
-import { clipLengthRangesSchema, contentPackSchema } from "./content-pack";
+import { clipLengthRangesSchema, contentPackSchema, EXPLICIT_CLIP_LENGTH_RANGES } from "./content-pack";
 import { studioEditsSchema } from "./studio-edits";
 import { brandTitleSchema } from "./text-layer";
 import { sceneBlockSchema } from "./timed-edits";
@@ -15,7 +15,7 @@ const positive = z.number().finite().positive();
 export const clipSelectionParentSchema = z.strictObject({ id: z.uuid(), projectId: z.uuid(), generation: z.number().int().positive(), deploymentEpoch: z.number().int().positive(), inputHash: hash });
 const familyPromptsSchema = z.strictObject({ proposer: z.string().min(1), editor: z.string().min(1) });
 export const clipSelectionInputSchema = z.strictObject({
-  version: z.literal(6),
+  version: z.literal(7),
   parent: clipSelectionParentSchema,
   transcript: z.strictObject({ id: z.uuid(), generation: z.number().int().positive(), attemptId: z.uuid().nullable(), contentHash: hash,
     sourceRevision: z.number().int().positive(), sourceAudioId: z.uuid().nullable(), sourceAudioBindingHash: hash.nullable() })
@@ -115,6 +115,22 @@ export const clipSelectionEditorResultSchema = z.strictObject({
   audit: clipSelectionAuditSchema,
 });
 
+/** The score a clip ships at, fitted to the editor prompt (ADR 0033). */
+export const CLIP_SCORE_FLOOR = 60;
+/** E's delivery screen: the lowest hook and completeness scores that ship. */
+const CLIP_MIN_HOOK_SCORE = 40, CLIP_MIN_COMPLETENESS_SCORE = 60;
+
+type ClipScores = { viralityScore: number; hookStrengthScore: number; storyCompletenessScore: number };
+/** Whether a clip's opening and arc pass the delivery screen. */
+export const clipPassesScreen = ({ hookStrengthScore, storyCompletenessScore }: Omit<ClipScores, "viralityScore">) =>
+  hookStrengthScore >= CLIP_MIN_HOOK_SCORE && storyCompletenessScore >= CLIP_MIN_COMPLETENESS_SCORE;
+/** A clip under the floor or failing the screen. It ships only as the best a chosen length (or an Auto run) has, marked as weaker. */
+export const clipIsWeak = (scores: ClipScores) => scores.viralityScore < CLIP_SCORE_FLOOR || !clipPassesScreen(scores);
+
+/** Why a chosen length the video has room for delivered no clip: the finished search found no valid cut, part of its search
+ * failed, or the Clip Limit had no place left for it. */
+const emptyClipLengthSchema = z.strictObject({ range: z.enum(EXPLICIT_CLIP_LENGTH_RANGES), reason: z.enum(["no_cut", "search_failed", "over_limit"]) });
+
 /** What a finished detection run delivered, stored on its `WorkflowRun` with the clips. A run that failed for any
  * reason but `no_clips_detected` has no summary. */
 export const clipSelectionSummarySchema = z.strictObject({
@@ -123,12 +139,15 @@ export const clipSelectionSummarySchema = z.strictObject({
   clipsDelivered: count,
   /** Good clips found past the Clip Limit. */
   spareMoments: count,
-  /** The one delivered clip scored under the usual floor, and nothing scored over it. */
+  /** At least one delivered clip is weak (`clipIsWeak`). */
   belowFloor: z.boolean(),
   /** Plan windows the run could not vouch for: no editor read them, and not because they were empty. */
   uncheckedWindows: count,
+  /** Chosen lengths with no delivered clip, shortest first. Runs that finished before this was recorded read as none. */
+  emptyLengths: z.array(emptyClipLengthSchema).default([]),
 });
 
+export type EmptyClipLength = z.infer<typeof emptyClipLengthSchema>;
 export type ClipSelectionSummary = z.infer<typeof clipSelectionSummarySchema>;
 export type ClipEditorVerdict = z.infer<typeof clipEditorVerdictSchema>;
 export type ClipEditorRejectReason = z.infer<typeof clipEditorRejectReasonSchema>;

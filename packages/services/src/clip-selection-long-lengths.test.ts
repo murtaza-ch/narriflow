@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { buildGenerationContentPack, type ClipLengthRange, type ContentPack, type TranscriptUtterance } from "@narriflow/validators";
-import { buildClipEditorRequest, buildSelectionAudit, clipEditorSystemPrompt, clipLengthMs, editedClipToDetectedClip, validateClipEditorResponse } from "./clip-editor-pass";
+import { buildClipEditorRequest, buildSelectionAudit, clipEditorSystemPrompt, clipLengthMs, editedClipToDetectedClip, lastResortPrompt, validateClipEditorResponse } from "./clip-editor-pass";
 import { computePlatformScore } from "./clip-scoring";
 import { buildClipSelectionPlan, clipSelectionSlots, clipSelectionWindowPrompt, searchedClipLengths, type ClipSelectionPlanInput } from "./clip-selection-plan";
 import { proposerSystemPrompt } from "./clip-selection-policy";
@@ -64,6 +64,40 @@ describe("the plan", () => {
     for (const [slot, { search, window }] of slots.entries()) expect(rows[slot]!.userPrompt).toBe(clipSelectionWindowPrompt(value, plan, search, window));
     expect(rows[0]!.userPrompt).toContain("Allowed clip durations: at least 30 and under 60 seconds.");
     expect(rows[6]!.userPrompt).toContain("Allowed clip durations: at least 180 and under 300 seconds.");
+  });
+
+  test("each chapter length has a search of its own, and the two share the chapter passes only beside another family", () => {
+    const searches = (durationSec: number, clipLengthRanges: ClipLengthRange[]) => planOf(durationSec, { clipLengthRanges, maxClips: null }).searches.map(({ family, ranges, firstPass, passes, windows }) =>
+      [family, ranges, firstPass, passes, windows.map((window) => window.endSec)]);
+    expect(searches(3600, ["5_to_10m", "10_to_15m"])).toEqual([["chapter", ["5_to_10m"], 0, 2, [2400, 3600]], ["chapter", ["10_to_15m"], 2, 2, [2700, 3600]]]);
+    expect(searches(3600, ["3_to_5m", "5_to_10m", "10_to_15m"]).map((search) => search[3])).toEqual([2, 1, 1]);
+    expect(searches(3600, ["5_to_10m"])).toEqual([["chapter", ["5_to_10m"], 0, 2, [2400, 3600]]]);
+    expect(searches(3600, ["10_to_15m"])).toEqual([["chapter", ["10_to_15m"], 0, 2, [2700, 3600]]]);
+    // 10 to 15 minutes has no room in a 19-minute video, so 5 to 10 keeps both passes.
+    expect(searches(1140, ["5_to_10m", "10_to_15m"])).toEqual([["chapter", ["5_to_10m"], 0, 2, [1140]]]);
+    expect(searches(3600, ["under_30s", "30_to_59s", "60_to_89s", "90s_to_3m", ...LONG])).toEqual([
+      ["short", ["under_30s", "30_to_59s", "60_to_89s", "90s_to_3m"], 0, 1, [1920, 3600]], ["long", ["3_to_5m"], 1, 2, [2100, 3600]],
+      ["chapter", ["5_to_10m"], 3, 1, [2400, 3600]], ["chapter", ["10_to_15m"], 4, 1, [2700, 3600]]]);
+    const value = input(3600, { clipLengthRanges: ["5_to_10m", "10_to_15m"] }), prompts = plannedProposerRows(value, buildClipSelectionPlan(value)).map((proposer) => proposer.userPrompt!);
+    expect(prompts.map((prompt) => prompt.split("\n").find((line) => line.startsWith("Allowed clip durations:")))).toEqual([
+      ...Array(4).fill("Allowed clip durations: at least 300 and under 600 seconds."), ...Array(4).fill("Allowed clip durations: 600 to 900 seconds.")]);
+  });
+
+  test("the two chapter searches share one system prompt: it does not read the lengths", () => {
+    const prompts = (clipLengthRanges: ClipLengthRange[]) => planOf(3600, { clipLengthRanges }).searches.map((search) => [proposerSystemPrompt(search), clipEditorSystemPrompt(search)]);
+    const [first, second] = prompts(["5_to_10m", "10_to_15m"]);
+    expect(second).toEqual(first!);
+    expect(prompts(["5_to_10m"])).toEqual([first!]);
+    expect(prompts(["10_to_15m"])).toEqual([first!]);
+  });
+
+  test("the plan carries the lengths that are owed a clip: the chosen ones the source has room for", () => {
+    const offered = (durationSec: number, clipLengthRanges: ClipLengthRange[]) => planOf(durationSec, { clipLengthRanges }).offeredLengths;
+    expect(offered(3600, EACH)).toEqual(EACH);
+    expect(offered(1199, LONG)).toEqual(["3_to_5m", "5_to_10m"]);
+    // The short request still names 90s-3m, which has no room in a minute.
+    expect(offered(60, ["under_30s", "90s_to_3m"])).toEqual(["under_30s"]);
+    expect(offered(3600, ["auto"])).toEqual(["auto"]);
   });
 
   test("the longest run has 30 rows: six windows and five passes", () => {
@@ -167,9 +201,17 @@ describe("the long and the chapter prompts", () => {
 
   test("the chapter proposer's prompts are the ones that were tested, byte for byte", () => {
     const { hashes, request } = worded("10_to_15m");
-    expect(hashes).toEqual(["4fb8d577e5af29dfbe7e24b6fdc55afb66d48a155a7a2f4ff8538b317a2dccd9", "1d5cebc47ad5a1156ea5914e89cef787c9dba356859c39f3ad5569f74e9a6c22",
-      "42ce8b330de6cfe51da1259072c92fd5ba8fbcbf703ff2ec5b3b3f72a0cb30bc"]);
+    expect(hashes).toEqual(["4fb8d577e5af29dfbe7e24b6fdc55afb66d48a155a7a2f4ff8538b317a2dccd9", "909f78df5adc7ffd2a9d598f5b2646cd17cde6c0f04ffa07cb73b9cfec421f80",
+      "127f9a3521c181a068a4dba555b41dd9119e0dd7957667a6db1aa6d84854cd13"]);
     expect(request).toContain("Allowed clip durations: 600 to 900 seconds.");
+  });
+
+  test("only an editor of a search over three minutes that picked nothing is asked again, with the same request and the last-resort rule after it", () => {
+    const plan = planOf(3600, { clipLengthRanges: EACH }), empty = JSON.stringify({ candidates: [], clips: [] });
+    const requests = plan.searches.map((search) => buildClipEditorRequest({ plan, search, rawClips: [], projectTitle: "Long", sourceLanguageCode: "en" }));
+    expect(requests.map((request) => request.userPrompt.includes("Last resort: "))).toEqual([false, false, false]);
+    expect(requests.map((request) => lastResortPrompt(request, empty)?.startsWith(`${request.userPrompt}\n\nLast resort: `) ?? null)).toEqual([null, true, true]);
+    for (const other of [JSON.stringify({ candidates: [], clips: [{}] }), JSON.stringify({ candidates: [] }), "null", "not json"]) expect(lastResortPrompt(requests[1]!, other)).toBeNull();
   });
 
   test("the editor's request states the lengths of its own search", () => {

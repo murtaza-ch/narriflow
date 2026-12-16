@@ -17,17 +17,43 @@ import { skipToken, useMutation, useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ChevronDown, Info, Plus } from "lucide-react";
 import { type ClipApi, requireClipApi, useClipApi } from "@/lib/clip-media";
 import { formatDuration } from "@/lib/format";
+import { CLIP_LENGTH_LABELS } from "../../_shared/clip-limit-and-lengths";
 import { clipActionErrorCopy, failureNeedsStateRefetch } from "./clip-action-error-copy";
 
 type SpareMoment = SpareMomentsData["spareMoments"][number];
 
+type SelectionResult = NonNullable<SpareMomentsData["selection"]>;
+
+const lengthList = new Intl.ListFormat("en", { type: "disjunction" });
+const EMPTY_LENGTH_NOTES: Record<SelectionResult["emptyLengths"][number]["reason"], (lengths: string) => string> = {
+	no_cut: (lengths) => `We found no ${lengths} clips in this video.`,
+	search_failed: (lengths) => `We could not finish looking for ${lengths} clips.`,
+	over_limit: (lengths) => `Your clip limit left no room for ${lengths} clips.`,
+};
+
+/** One sentence for each reason a chosen length has no clip. */
+function emptyLengthNotes(emptyLengths: SelectionResult["emptyLengths"]): string[] {
+	return (Object.keys(EMPTY_LENGTH_NOTES) as Array<keyof typeof EMPTY_LENGTH_NOTES>).flatMap((reason) => {
+		const lengths = emptyLengths.filter((empty) => empty.reason === reason).map(({ range }) => CLIP_LENGTH_LABELS[range]);
+		return lengths.length > 0 ? [EMPTY_LENGTH_NOTES[reason](lengthList.format(lengths))] : [];
+	});
+}
+
+/** A weak clip ships alone when it is all a run has, and otherwise because its length had nothing better. */
+function weakClipsNote(clipsDelivered: number): string {
+	return clipsDelivered === 1
+		? "This is the best moment we found, but it is below our usual quality bar."
+		: "Some clips are the best we found for their length, but below our usual quality bar.";
+}
+
 /** What a run found, in the order a person needs it: a count short of the limit, then why it may look thin. */
 export function selectionNotes(selection: SpareMomentsData["selection"]): string[] {
 	if (!selection) return [];
-	const { maxClips, clipsDelivered, belowFloor, uncheckedWindows } = selection;
+	const { maxClips, clipsDelivered, belowFloor, uncheckedWindows, emptyLengths } = selection;
 	return [
 		maxClips === null || clipsDelivered >= maxClips ? null : `Found ${clipsDelivered} clip${clipsDelivered === 1 ? "" : "s"} (you asked for up to ${maxClips}).`,
-		belowFloor ? "This is the best moment we found, but it is below our usual quality bar." : null,
+		belowFloor ? weakClipsNote(clipsDelivered) : null,
+		...emptyLengthNotes(emptyLengths),
 		uncheckedWindows > 0 ? "Part of the video could not be checked." : null,
 	].filter((note) => note !== null);
 }
@@ -60,6 +86,16 @@ export function SelectionNotice({ projectId }: { projectId: string }) {
 			</Stack>
 		</Flex>
 	);
+}
+
+/** Why a run ended with no clip: nothing there, or a search that did not finish, which then names what each length came to. */
+export function emptyRunNotes(run: SpareMomentsData["emptyRun"]): string[] {
+	if (!run || run.uncheckedWindows === 0) return ["No clip-worthy moments found. Try adjusting the processing window or moment prompt, then re-run."];
+	return ["We found no clips in the parts of the video we could check. Re-run to check the rest.", ...emptyLengthNotes(run.emptyLengths)];
+}
+
+export function useEmptyRunNotes(projectId: string): string[] {
+	return emptyRunNotes(useSpareMoments(useClipApi(), projectId)?.emptyRun ?? null);
 }
 
 /** Hands the keyboard focus to `next` when the element in `from` is removed with the focus inside it, whatever removed it.

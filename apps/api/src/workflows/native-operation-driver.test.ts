@@ -16,7 +16,7 @@ test("a known failed spawn sleeps to its persisted retry, without parking until 
     expire: async () => { throw new Error("Not due"); },
     deliver: async () => [{ status: "pending", dispatchId: deadline.reference.dispatchId, reason: "delivery_failed", retryAt: new Date(now + 1_000) }],
   });
-  expect(await runWorkflowCommand(()=>run({ reference, wake: { type: "start" } }))).toEqual({ type: "sleep", until: new Date(now + 1_000).toISOString() });
+  expect(await runWorkflowCommand(()=>run({ reference, instanceId: "nf_test", wake: { type: "start" } }))).toEqual({ type: "sleep", until: new Date(now + 1_000).toISOString() });
 });
 
 test("a fresh renewal observation controls the next wait and terminal domains never construct storage work", async () => {
@@ -25,10 +25,10 @@ test("a fresh renewal observation controls the next wait and terminal domains ne
     prepare: async () => ({ kind: "waiting", deadline: { ...deadline, kind: "lease", observedDeadlineAt: new Date(now - 1_000).toISOString() }, deliveryId, dispatchIds: [] }),
     expire: async () => ({ kind: "sleep", dueAt: new Date(now + 90_000) }), deliver: async () => { delivered++; return []; },
   });
-  expect(await runWorkflowCommand(()=>run({ reference, wake: { type: "start" } }))).toMatchObject({ type: "wait", until: new Date(now + 90_000).toISOString() });
+  expect(await runWorkflowCommand(()=>run({ reference, instanceId: "nf_test", wake: { type: "start" } }))).toMatchObject({ type: "wait", until: new Date(now + 90_000).toISOString() });
   const terminal = createNativeOperationDriver({ now: () => now, prepare: async () => ({ kind: "terminal" }),
     expire: async () => { throw new Error("Unexpected expiry"); }, deliver: async () => { throw new Error("Unexpected storage/provider work"); } });
-  expect(await terminal({ reference, wake: { type: "start" } })).toEqual({ type: "complete", disposition: "terminal" });
+  expect(await terminal({ reference, instanceId: "nf_test", wake: { type: "start" } })).toEqual({ type: "complete", disposition: "terminal" });
   expect(delivered).toBe(2);
 });
 
@@ -39,7 +39,7 @@ test("an unconfirmed watchdog never dispatches the heavy operation", async () =>
     expire: async () => { throw new Error("Not due"); },
     deliver: async ids => { batches.push([...ids]); return [{ status: "pending", dispatchId: deliveryId, reason: "delivery_failed", retryAt: new Date(now + 1_000) }]; },
   });
-  expect(await runWorkflowCommand(()=>run({ reference, wake: { type: "start" } }))).toMatchObject({ type: "sleep" });
+  expect(await runWorkflowCommand(()=>run({ reference, instanceId: "nf_test", wake: { type: "start" } }))).toMatchObject({ type: "sleep" });
   expect(batches).toEqual([[deliveryId]]);
 });
 
@@ -50,7 +50,7 @@ test("a preparation dependency confirms its own watchdog and waits without a nat
     expire: async () => { throw new Error("No native attempt exists"); },
     deliver: async ids => { batches.push([...ids]); return ids.map(dispatchId => ({ status: "acknowledged", dispatchId, destinationId: "fixture" })); },
   });
-  expect(await runWorkflowCommand(()=>run({ reference, wake: { type: "start" } }))).toEqual({ type: "wait", until: new Date(now + 600_000).toISOString(), deliveryId });
+  expect(await runWorkflowCommand(()=>run({ reference, instanceId: "nf_test", wake: { type: "start" } }))).toEqual({ type: "wait", until: new Date(now + 600_000).toISOString(), deliveryId });
   expect(batches).toEqual([[deliveryId], [preparation]]);
 });
 
@@ -61,7 +61,7 @@ test("a pending watchdog cannot be bypassed by the automatic postcommit collecto
     return{kind:"waiting",deadline,deliveryId,dispatchIds:[deliveryId,deadline.reference.dispatchId]};
   },expire:async()=>{throw Error("not_due");},deliver:async ids=>{batches.push([...ids]);return[{status:"pending",dispatchId:deliveryId,reason:"delivery_failed",retryAt:new Date(now+1000)}];}});
   const database={executionDispatch:{findMany:async()=>[{id:deliveryId},{id:deadline.reference.dispatchId}]}} as unknown as PrismaClient;
-  expect(await runWorkflowCommand(()=>withExecutionDispatches(()=>run({reference,wake:{type:"start"}}),{database,deliver:async()=>{automatic++;}}))).toEqual({type:"sleep",until:new Date(now+1000).toISOString()});
+  expect(await runWorkflowCommand(()=>withExecutionDispatches(()=>run({reference,instanceId:"nf_test",wake:{type:"start"}}),{database,deliver:async()=>{automatic++;}}))).toEqual({type:"sleep",until:new Date(now+1000).toISOString()});
   expect(batches).toEqual([[deliveryId]]);expect(automatic).toBe(0);
 });
 
@@ -69,7 +69,7 @@ test("the acquisition watch starts only after the heavy call is confirmed and ne
   const watched:string[]=[];
   const confirmed=async(ids:readonly string[])=>ids.map(dispatchId=>({status:"acknowledged" as const,dispatchId,destinationId:"fixture"}));
   const run=(kind:"operation"|"lease")=>createNativeOperationDriver({now:()=>now,prepare:async()=>({kind:"waiting",deadline:{...deadline,kind},deliveryId,dispatchIds:[deliveryId,deadline.reference.dispatchId]}),
-    expire:async()=>{throw Error("not_due");},deliver:confirmed,watchAcquisition:async value=>{watched.push(value.attemptToken);}})({reference,wake:{type:"start"}});
+    expire:async()=>{throw Error("not_due");},deliver:confirmed,watchAcquisition:async value=>{watched.push(value.attemptToken);}})({reference,instanceId:"nf_test",wake:{type:"start"}});
   expect(await run("operation")).toMatchObject({type:"wait",until:deadline.observedDeadlineAt});
   await run("lease");
   expect(watched).toEqual([deadline.attemptToken]);
@@ -82,5 +82,5 @@ test("a render waiting for a slot waits for an event, so a released slot can wak
     expire: async () => { throw new Error("A waiting render has no deadline"); },
     deliver: async () => { throw new Error("A waiting render dispatches nothing"); },
   });
-  expect(await runWorkflowCommand(() => run({ reference, wake: { type: "start" } }))).toEqual({ type: "wait", until: dueAt.toISOString(), deliveryId: reference.dispatchId });
+  expect(await runWorkflowCommand(() => run({ reference, instanceId: "nf_test", wake: { type: "start" } }))).toEqual({ type: "wait", until: dueAt.toISOString(), deliveryId: reference.dispatchId });
 });

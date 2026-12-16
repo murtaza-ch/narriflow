@@ -2,6 +2,7 @@ import { CLIP_EDITOR_REQUEST_VERSION, clipEditorSystemPrompt } from "./clip-edit
 import { CLIP_EDITOR_JSON_SCHEMA, CLIP_EDITOR_USER_TEMPLATE } from "./clip-editor-prompt";
 import { CLIP_DETECTION_JSON_SCHEMA, normalizeLlmClip, proposerSystemPrompt, type RawDetectedClip } from "./clip-selection-policy";
 import { searchedClipLengths } from "./clip-selection-plan";
+import { sha256Hex } from "./execution-hash";
 import { WorkflowFailure } from "./workflow-attempt-contract";
 import { clipLengthFamilies, clipLengthPolicy, clipSelectionEditorResultSchema, clipSelectionInputSchema, clipSelectionResultSchema, clipDetectionLlmResponseSchema, type ClipLengthFamily, type ClipLengthRange, type ClipSelectionEditorResult, type ClipSelectionInput, type ClipSelectionParent, type ClipSelectionResultBinding } from "@narriflow/validators";
 
@@ -11,17 +12,18 @@ function canonical(value: unknown): string {
   if (value && typeof value === "object") return `{${Object.entries(value).filter(([, item]) => item !== undefined).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0).map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`).join(",")}}`;
   return JSON.stringify(value);
 }
-export async function clipSelectionBytesHash(bytes: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new Uint8Array(bytes).buffer);
-  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+/** Hashes the bytes where they are: a capsule is over 1 MB and many are read at once. */
+export function clipSelectionBytesHash(bytes: Uint8Array): Promise<string> {
+  return sha256Hex(bytes as Uint8Array<ArrayBuffer>);
 }
 async function encode(value: unknown, maximum: number) {
   const bytes = new TextEncoder().encode(canonical(value));
   if (!bytes.byteLength || bytes.byteLength > maximum) throw new Error("Selection object byte limit exceeded");
   return { bytes, sha256: await clipSelectionBytesHash(bytes), byteLength: bytes.byteLength };
 }
-async function decode(bytes: Uint8Array, reference: { sha256: string; byteLength: number }, maximum: number): Promise<unknown> {
-  if (!bytes.byteLength || bytes.byteLength > maximum || bytes.byteLength !== reference.byteLength || await clipSelectionBytesHash(bytes) !== reference.sha256) throw new Error("Selection object checksum mismatch");
+/** `bytes` come from `ClipSelectionStorage.read`, which has checked them against the reference's SHA-256. */
+function decode(bytes: Uint8Array, reference: { byteLength: number }, maximum: number): unknown {
+  if (!bytes.byteLength || bytes.byteLength > maximum || bytes.byteLength !== reference.byteLength) throw new Error("Selection object length mismatch");
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 }
 const schemaHash = (schema: unknown) => clipSelectionBytesHash(new TextEncoder().encode(JSON.stringify(schema)));
@@ -55,7 +57,7 @@ const invalidProposerResult = () => new WorkflowFailure("selection_proposer_resu
 
 export function encodeClipSelectionInput(input: ClipSelectionInput) { return encode(clipSelectionInputSchema.parse(input), 16_777_216); }
 export async function decodeClipSelectionInput(bytes: Uint8Array, reference: { sha256: string; byteLength: number }, parent: ClipSelectionParent): Promise<ClipSelectionInput> {
-  const value = clipSelectionInputSchema.parse(await decode(bytes, reference, 16_777_216));
+  const value = clipSelectionInputSchema.parse(decode(bytes, reference, 16_777_216));
   if (value.parent.id !== parent.id || value.parent.projectId !== parent.projectId || value.parent.generation !== parent.generation || value.parent.deploymentEpoch !== parent.deploymentEpoch || value.parent.inputHash !== parent.inputHash) throw new Error("Selection input lineage mismatch");
   return value;
 }
@@ -80,7 +82,7 @@ export async function encodeClipSelectionResult(binding: ClipSelectionResultBind
   return encode(clipSelectionResultSchema.parse({ version: 1, ...binding, tokensUsed: metadata.tokensUsed, providerRequestId: metadata.providerRequestId, clips }), 1_048_576);
 }
 export async function decodeClipSelectionResult(bytes: Uint8Array, reference: { sha256: string; byteLength: number }, binding: ClipSelectionResultBinding) {
-  const value = clipSelectionResultSchema.parse(await decode(bytes, reference, 1_048_576));
+  const value = clipSelectionResultSchema.parse(decode(bytes, reference, 1_048_576));
   if (value.parentId !== binding.parentId || value.parentGeneration !== binding.parentGeneration || value.selectionHash !== binding.selectionHash || value.windowIndex !== binding.windowIndex) throw new Error("Selection result lineage mismatch");
   return value;
 }
@@ -96,7 +98,7 @@ export async function encodeClipSelectionEditorResult(result: ClipSelectionEdito
   return encode(clipSelectionEditorResultSchema.parse(result), 1_048_576);
 }
 export async function decodeClipSelectionEditorResult(bytes: Uint8Array, reference: { sha256: string; byteLength: number }, binding: ClipSelectionEditorResultBinding): Promise<ClipSelectionEditorResult> {
-  const value = clipSelectionEditorResultSchema.parse(await decode(bytes, reference, 1_048_576));
+  const value = clipSelectionEditorResultSchema.parse(decode(bytes, reference, 1_048_576));
   if (value.parentId !== binding.parentId || value.parentGeneration !== binding.parentGeneration || value.selectionHash !== binding.selectionHash || value.requestVersion !== binding.requestVersion ||
     value.windowIndex !== binding.windowIndex || value.proposerResultHash !== binding.proposerResultHash) throw new Error("Selection result lineage mismatch");
   return value;

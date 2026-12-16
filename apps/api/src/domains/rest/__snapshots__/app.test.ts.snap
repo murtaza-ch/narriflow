@@ -2239,7 +2239,7 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
           },
           "maxClips": {
             "default": null,
-            "description": "The most clips to deliver, 1 to 100. Null or omitted is Auto: every good clip found. Fewer are delivered when fewer are good enough",
+            "description": "The most clips to deliver, 1 to 100. Null or omitted is Auto: every good clip found. You can get fewer",
             "maximum": 100,
             "minimum": 1,
             "type": [
@@ -3376,7 +3376,7 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
               },
               "maxClips": {
                 "default": null,
-                "description": "The most clips to deliver, 1 to 100. Null or omitted is Auto: every good clip found. Fewer are delivered when fewer are good enough",
+                "description": "The most clips to deliver, 1 to 100. Null or omitted is Auto: every good clip found. You can get fewer",
                 "maximum": 100,
                 "minimum": 1,
                 "type": [

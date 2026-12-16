@@ -144,7 +144,7 @@ function serve(count: 1 | 2 = 2) {
 		{ id: FIRST, title: "Why pricing is hard", durationSec: 42.4, score: 78, firstLine: "Nobody tells you this about pricing." },
 		{ id: SECOND, title: null, durationSec: 95, score: 64, firstLine: "We almost shut the company down." },
 	];
-	listed = { spareMoments: moments.slice(0, count), selection: { maxClips: 3, clipsDelivered: 3, belowFloor: false, uncheckedWindows: 0 } };
+	listed = { spareMoments: moments.slice(0, count), selection: { maxClips: 3, clipsDelivered: 3, belowFloor: false, uncheckedWindows: 0, emptyLengths: [] }, emptyRun: null };
 	// Accepting an add takes the moment off the list, as the server does.
 	answerAdd = async (spareId) => {
 		listed = { ...listed, spareMoments: listed.spareMoments.filter(({ id }) => id !== spareId) };
@@ -172,7 +172,7 @@ test("the section starts closed with its count, and each row shows its title, le
 });
 
 test("nothing is shown while the moments load or when there are none", async () => {
-	listed = { spareMoments: [], selection: null };
+	listed = { spareMoments: [], selection: null, emptyRun: null };
 	await mount({ open: false });
 	expect(reads).toBe(1);
 	expect(host.textContent).toBe("");
@@ -270,11 +270,12 @@ test("two adds that end together leave the keyboard in the clips area", async ()
 test("with every clip deleted, the run's notes and moments stay, also after a failed render", async () => {
 	for (const rendering of [false, true]) {
 		serve();
-		listed = { ...listed, selection: { maxClips: 10, clipsDelivered: 1, belowFloor: false, uncheckedWindows: 1 } };
+		listed = { ...listed, selection: { maxClips: 10, clipsDelivered: 1, belowFloor: false, uncheckedWindows: 1, emptyLengths: [{ range: "10_to_15m", reason: "search_failed" }] } };
 		await mount({ open: false, tab: { clips: 0, rendering } });
 		expect(host.textContent?.includes("Processing")).toBe(rendering);
 		expect(host.textContent).toContain("Found 1 clip (you asked for up to 10).");
 		expect(host.textContent).toContain("Part of the video could not be checked.");
+		expect(host.textContent).toContain("We could not finish looking for 10–15m clips.");
 		expect(trigger()?.textContent).toBe("More moments found (2)");
 		await act(async () => root?.unmount());
 		runtime.queryClient.clear();

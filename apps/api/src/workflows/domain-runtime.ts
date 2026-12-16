@@ -8,6 +8,7 @@ import { getThumbnailFrameExecution } from "@narriflow/services/thumbnail-frame-
 import { getOutboundProbeService } from "@narriflow/services/outbound-probe-runtime";
 import { getOutboundDeliveryService } from "@narriflow/services/outbound-delivery-runtime";
 import { getClipSelectionControl } from "@narriflow/services/clip-selection-runtime";
+import { clipSelectionWindowOwner } from "@narriflow/services/clip-selection-window";
 import { getGeneratedMediaExecution } from "@narriflow/services/generated-media-runtime";
 import { getClipPreparationService } from "@narriflow/services/clip-preparation-runtime";
 import { getBillingReconciliation } from "@narriflow/services/billing-reconciliation-runtime";
@@ -177,7 +178,7 @@ export function workflowDomainRegistry(bindings: ApiWorkerBindings): WorkflowHan
       return expireNativeDeadline(record);
     },
   })(command);
-  const workflow: WorkflowCommandHandler = async ({ reference }) => {
+  const workflow: WorkflowCommandHandler = async ({ reference, instanceId }) => {
     // Resolved at each use: selection preparation releases the client mid-pass, so no local may keep it reachable.
     const requireDatabase = () => {
       const database = getPrismaClient();
@@ -197,7 +198,7 @@ export function workflowDomainRegistry(bindings: ApiWorkerBindings): WorkflowHan
     if (record.deadlineKind && record.observedDeadlineAt && record.observedDeadlineAt.getTime() > Date.now()) return { type: "sleep", until: record.observedDeadlineAt.toISOString() };
     const run = await requireDatabase().workflowRun.findUnique({ where: { id: reference.subject.id } });
     if (!run || run.deploymentEpoch !== reference.deploymentEpoch || run.generation !== reference.generation) return { type: "complete", disposition: "superseded" };
-    if (run.stage === "export_bundle" || run.stage === "dubbing") return native({ reference, wake: { type: "start" } });
+    if (run.stage === "export_bundle" || run.stage === "dubbing") return native({ reference, instanceId, wake: { type: "start" } });
     // Completed selection replays also repair the committed render/progress wakes.
     if (run.stage === "moment_detection") {
       const result = await getClipSelectionControl().runParent(reference);
@@ -218,8 +219,8 @@ export function workflowDomainRegistry(bindings: ApiWorkerBindings): WorkflowHan
     if (until.getTime() <= Date.now()) throw new NonRetryableError("source_audio_handoff_missing");
     return { type: "wait", until: until.toISOString(), deliveryId: reference.dispatchId };
   };
-  const selectionWindow: WorkflowCommandHandler = async ({ reference }) => {
-    const result = await getClipSelectionControl().runWindow(reference);
+  const selectionWindow: WorkflowCommandHandler = async ({ reference, instanceId }) => {
+    const result = await getClipSelectionControl().runWindow(reference, { owner: await clipSelectionWindowOwner(instanceId) });
     return result.kind === "wait" ? { type: "wait", until: result.dueAt.toISOString(), deliveryId: reference.dispatchId }
       : { type: "complete", disposition: result.outcome === "superseded" ? "superseded" : "terminal" };
   };
@@ -266,7 +267,7 @@ export function workflowDomainRegistry(bindings: ApiWorkerBindings): WorkflowHan
     deliver: ids => Promise.all(ids.map(id => getExecutionDispatch().deliver(id))),
     watchAcquisition,
   });
-  const maintenance: WorkflowCommandHandler = async ({ reference }) => {
+  const maintenance: WorkflowCommandHandler = async ({ reference, instanceId }) => {
     if (isAcquisitionCheck(reference)) {
       const next = await createWorkerModalDispatch().recoverAcquisition(reference);
       return next ? { type: "sleep", until: next.toISOString() } : { type: "complete", disposition: "terminal" };
@@ -277,7 +278,7 @@ export function workflowDomainRegistry(bindings: ApiWorkerBindings): WorkflowHan
       const result = await createZoomRuleWakes({ database, register: deliverExecutionDispatches }).dispatch(reference);
       return { type: "complete", disposition: result.kind === "superseded" ? "superseded" : "terminal" };
     }
-    if (isMaintenanceRuntimeSubject(reference.subject.id)) return maintenancePage({ reference, wake: { type: "start" } });
+    if (isMaintenanceRuntimeSubject(reference.subject.id)) return maintenancePage({ reference, instanceId, wake: { type: "start" } });
     if (isFinishingProducerReference(reference)) {
       const database = getPrismaClient();
       if (!database) throw Error("Finishing producer requires a database scope");

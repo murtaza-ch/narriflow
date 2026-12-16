@@ -2522,7 +2522,7 @@ export class WorkflowRunLifecycle {
         errorCode: status === "failed" ? failureCode ?? "selection_window_failed" : null, transition: `terminal:${status}`, ...(generationExport ? { generationExport } : {}) });
       await this.emitFinishedOperations(tx, { workflowRunId: run.id, projectId: project.id, stage: "moment_detection" });
       if (summary && outcome?.kind === "edited") edited = { workflowRunId: run.id, ...outcome.counts, clipsDelivered: summary.clipsDelivered, spareMoments: summary.spareMoments,
-        belowFloor: summary.belowFloor, uncheckedWindows: summary.uncheckedWindows, failedEditors: membership.editors.filter(window => window.status === "failed").length };
+        belowFloor: summary.belowFloor, uncheckedWindows: summary.uncheckedWindows, emptyLengths: summary.emptyLengths, failedEditors: membership.editors.filter(window => window.status === "failed").length };
       return { kind: status, dispatchIds };
     });
     // After commit only: one line per generated run, never for a refused or retried attempt.

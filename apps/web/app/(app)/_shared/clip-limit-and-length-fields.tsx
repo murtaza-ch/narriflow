@@ -112,7 +112,7 @@ export function ClipLengthField({
         </Text>
       ) : null}
       <Text fontSize="12px" color="fg.muted" mt="2">
-        Applies before silence removal and your edits.
+        We look for at least one clip of each length you choose. Lengths apply before silence removal and your edits.
       </Text>
     </Box>
   );

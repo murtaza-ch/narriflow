@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { createDatabaseScope, DatabaseClientSlots, getPrismaClient } from "@narriflow/db/client";
+import { createDatabaseScope, IsolateSlots, getPrismaClient } from "@narriflow/db/client";
 import { emptyPgAdapter } from "@narriflow/db/testing";
 import { installFailureReporter } from "@narriflow/services/log-failure";
 import { readServiceEnvironment } from "@narriflow/services/runtime-environment";
@@ -111,7 +111,7 @@ test("an unknown schedule or missing admission configuration cannot start mainte
 test("Cron takes a Database Slot without waiting when the gate is full", async () => {
   const warn = spyOn(console, "warn").mockImplementation(() => {});
   try {
-    const slots = new DatabaseClientSlots({ capacity: 0, waitMs: { request: 1, background: 1 } });
+    const slots = new IsolateSlots({ capacity: 0, waitMs: { request: 1, background: 1 } });
     const priorities: string[] = [];
     let ran = false;
     const scheduled = createMaintenanceScheduledHandler({

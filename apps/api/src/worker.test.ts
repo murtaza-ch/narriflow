@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import { Hono } from "hono";
-import { getPrismaClient, createDatabaseScope, DatabaseBusyError, DatabaseClientSlots } from "@narriflow/db/client";
+import { getPrismaClient, createDatabaseScope, DatabaseBusyError, IsolateSlots } from "@narriflow/db/client";
 import { emptyPgAdapter } from "@narriflow/db/testing";
 import { readServiceEnvironment } from "@narriflow/services/runtime-environment";
 import { createApiWorker } from "./worker";
@@ -185,7 +185,7 @@ test("a fetch waits as a request for a Database Slot, and a full gate answers 50
   const warn = spyOn(console, "warn").mockImplementation(() => {});
   const error = spyOn(console, "error").mockImplementation(() => {});
   try {
-    const slots = new DatabaseClientSlots({ capacity: 0, waitMs: { request: 20, background: 20 } });
+    const slots = new IsolateSlots({ capacity: 0, waitMs: { request: 20, background: 20 } });
     const priorities: string[] = [];
     const worker = createApiWorker({
       createScope: (_connectionString, priority) => { priorities.push(priority); return createDatabaseScope({ adapter: emptyPgAdapter(), slots, priority }); },
@@ -207,7 +207,7 @@ test("a busy failure outside Hono is a 503 with refusal headers, and a preflight
   const warn = spyOn(console, "warn").mockImplementation(() => {});
   try {
     const web = "https://web.test";
-    const slots = new DatabaseClientSlots({ capacity: 0, waitMs: { request: 20, background: 20 } });
+    const slots = new IsolateSlots({ capacity: 0, waitMs: { request: 20, background: 20 } });
     const busy = createApiWorker({ createApp: () => { throw new DatabaseBusyError("request", 4_000); } });
     const response = await busy.fetch(new Request("https://api.test/api/session/bootstrap", { method: "POST", headers: { Origin: web } }),
       { ...bindings("unused"), CORS_ALLOWED_ORIGINS: web } as unknown as ApiWorkerBindings, context);

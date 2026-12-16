@@ -49,7 +49,7 @@ describe("the proposer proof", () => {
 describe("the editor proof", () => {
   const edited = (proof: ClipSelectionFinalizationProof, editors: ClipSelectionWindow[]): PreparedClipSelectionFinalization =>
     ({ proof: { ...proof, editors: editors.filter(item => item.status === "completed").map(item => ({ ...receipt(item), inputHash: item.inputHash })) },
-      outcome: { kind: "edited", clips: [], contentPack: { mode: "clips" } as never, counts: {} as never, spares: [], belowFloor: false, uncheckedWindows: 0 } });
+      outcome: { kind: "edited", clips: [], contentPack: { mode: "clips" } as never, counts: {} as never, spares: [], belowFloor: false, uncheckedWindows: 0, emptyLengths: [] } });
 
   test("finds each editor's proposer by slot across a failed proposer's gap", async () => {
     const proposers = await passes(), editors = [await row(5, 5), await row(7, 5), await row(9, 5, "failed")];
@@ -68,15 +68,15 @@ describe("the editor proof", () => {
     expect(selectionProofPredatesRows(without, { ...proof, editors: [] })).toBe(true);
     expect(selectionProofPredatesRows(withEditors, { ...proof, editors: [] })).toBe(false);
     expect(selectionProofPredatesRows(without, proof)).toBe(false);
-    expect(await assertSelectionProof(withEditors, { proof, outcome: { kind: "empty_pool", uncheckedWindows: 0 } })).toBe("phase_advanced");
+    expect(await assertSelectionProof(withEditors, { proof, outcome: { kind: "empty_pool", uncheckedWindows: 0, emptyLengths: [] } })).toBe("phase_advanced");
   });
 });
 
 test("a run's summary counts what it delivered and what it could not check; another failure has none", () => {
-  const spare = {} as never, base = { contentPack: {} as never, counts: {} as never };
-  expect(selectionSummaryOf({ kind: "edited", ...base, clips: [spare], spares: [spare, spare], belowFloor: false, uncheckedWindows: 1 }, ["clip-1"]))
-    .toEqual({ deliveredClipIds: ["clip-1"], clipsDelivered: 1, spareMoments: 2, belowFloor: false, uncheckedWindows: 1 });
-  expect(selectionSummaryOf({ kind: "empty_pool", uncheckedWindows: 3 }, [])).toEqual({ deliveredClipIds: [], clipsDelivered: 0, spareMoments: 0, belowFloor: false, uncheckedWindows: 3 });
-  expect(selectionSummaryOf({ kind: "caption_only", contentPack: {} as never, clips: [spare] }, ["clip-1"])).toMatchObject({ clipsDelivered: 1, uncheckedWindows: 0 });
+  const spare = {} as never, base = { contentPack: {} as never, counts: {} as never }, empty = { range: "10_to_15m", reason: "no_cut" } as const;
+  expect(selectionSummaryOf({ kind: "edited", ...base, clips: [spare], spares: [spare, spare], belowFloor: false, uncheckedWindows: 1, emptyLengths: [empty] }, ["clip-1"]))
+    .toEqual({ deliveredClipIds: ["clip-1"], clipsDelivered: 1, spareMoments: 2, belowFloor: false, uncheckedWindows: 1, emptyLengths: [empty] });
+  expect(selectionSummaryOf({ kind: "empty_pool", uncheckedWindows: 3, emptyLengths: [] }, [])).toEqual({ deliveredClipIds: [], clipsDelivered: 0, spareMoments: 0, belowFloor: false, uncheckedWindows: 3, emptyLengths: [] });
+  expect(selectionSummaryOf({ kind: "caption_only", contentPack: {} as never, clips: [spare] }, ["clip-1"])).toMatchObject({ clipsDelivered: 1, uncheckedWindows: 0, emptyLengths: [] });
   expect(selectionSummaryOf({ kind: "failure", code: "selection_result_invalid" }, [])).toBeNull();
 });

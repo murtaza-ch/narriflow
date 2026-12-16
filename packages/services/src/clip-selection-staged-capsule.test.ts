@@ -5,7 +5,7 @@ import { requireStagedCapsuleCurrent } from "./clip-selection-preparation";
 import { WorkflowFailure } from "./workflow-attempt-contract";
 
 const capsule = (title: ClipSelectionInput["editor"]["title"]): ClipSelectionInput => ({
-  version: 6,
+  version: 7,
   parent: { id: "00000000-0000-4000-8000-000000000001", projectId: "00000000-0000-4000-8000-000000000002", generation: 1, deploymentEpoch: 1, inputHash: "a".repeat(64) },
   transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
   planning: { projectTitle: "Lisbon weekend", contentPack: contentPackSchema.parse({ outputTypes: ["short_clip"], platformPlaybookVersion: "platform-playbook-v1" }),

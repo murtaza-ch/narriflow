@@ -34,6 +34,7 @@ import { useMutation } from "@tanstack/react-query";
 import { requireClipApi, useClipApi } from "@/lib/clip-media";
 import { apiFailureMessage } from "@/lib/publishing-client";
 import { RetryIngestButton } from "./render-clips-button";
+import { useEmptyRunNotes } from "./more-moments";
 import { useProjectEvents } from "./project-events-provider";
 import { AdvancedClipSettings } from "./advanced-clip-settings";
 import { type GenerationKind, useProjectGeneration } from "./use-project-generation";
@@ -242,6 +243,10 @@ function FailureMessage({ children }: { children: ReactNode }) {
       {children}
     </Text>
   );
+}
+
+function EmptyRunMessage({ projectId }: { projectId: string }) {
+  return useEmptyRunNotes(projectId).map((note) => <FailureMessage key={note}>{note}</FailureMessage>);
 }
 
 function RetryForm({
@@ -489,10 +494,7 @@ export function ProcessingPanel(props: ProcessingPanelProps) {
   } else if (noClipsDetected) {
     recovery.detect = (
       <>
-        <FailureMessage>
-          No clip-worthy moments found. Try adjusting the processing window or
-          moment prompt, then re-run.
-        </FailureMessage>
+        <EmptyRunMessage projectId={props.projectId} />
         {retryDetection("Re-run detection", "Starting…")}
       </>
     );

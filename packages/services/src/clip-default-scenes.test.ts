@@ -151,7 +151,7 @@ describe("default scenes on new clips", () => {
 describe("the selection seed hash", () => {
   const parent = { id: "00000000-0000-4000-8000-000000000001", projectId: "00000000-0000-4000-8000-000000000002", generation: 1, deploymentEpoch: 1, inputHash: hex("a") };
   const contentPack = contentPackSchema.parse({ outputTypes: ["short_clip"], maxClips: 3, platformPlaybookVersion: "platform-playbook-v1" });
-  const capsuleHash = async (defaultScenes: DefaultSceneBlocks) => (await encodeClipSelectionInput({ version: 6, parent,
+  const capsuleHash = async (defaultScenes: DefaultSceneBlocks) => (await encodeClipSelectionInput({ version: 7, parent,
     transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: hex("b"), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
     planning: { projectTitle: "t", contentPack, sourceDurationSec: 60, sourceProbeDurationSec: 60, utterances: [], fullText: "", speakerCount: 1, sourceLanguageCode: "en", audienceDataLine: null },
     editor: prepareDetectedClipSeed(project, contentPack, { quietRanges: null, languageCode: "en", defaultScenes }),

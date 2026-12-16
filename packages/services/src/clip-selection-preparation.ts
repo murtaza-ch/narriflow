@@ -19,7 +19,7 @@ type Tx = Prisma.TransactionClient;
 export interface ClipSelectionStorage {
   /** Return measured HEAD metadata after writing the exact bytes to this private key. */
   write(storageKey: string, bytes: Uint8Array): Promise<{ etag: string; byteLength: number; sha256: string }>;
-  /** If-Match and a bounded body read are required. The codec rechecks SHA and length. */
+  /** If-Match and a bounded body read are required. Returns only bytes that match the reference's length and SHA-256: the codec does not hash them again. */
   read(reference: ClipSelectionObjectReference): Promise<Uint8Array>;
 }
 /** `windowCount` is the run's proposer-row count, the plan's passes × windows (1 for caption-only). */
@@ -205,7 +205,7 @@ export function createClipSelectionPreparation(config: { database: () => PrismaC
       sourceProbeDurationSec: probe.success ? probe.data.durationSec : null, utterances: transcriptUtteranceSchema.array().parse(transcript.utterancesJson ?? []), fullText: transcript.text ?? "",
       speakerCount: transcript.speakerCount, sourceLanguageCode: transcript.languageCode, audienceDataLine };
     const contract = await clipSelectionContract(searchedClipLengths(planning));
-    return { version: 6, parent: { id: state.run.id, projectId: state.project.id, generation: state.run.generation, deploymentEpoch: state.run.deploymentEpoch, inputHash: parentReference.inputHash },
+    return { version: 7, parent: { id: state.run.id, projectId: state.project.id, generation: state.run.generation, deploymentEpoch: state.run.deploymentEpoch, inputHash: parentReference.inputHash },
       transcript: { id: transcript.id, generation: transcript.selectionGeneration, attemptId: transcript.workflowAttemptId, contentHash: transcript.selectionContentHash,
         sourceRevision: transcript.sourceRevision, sourceAudioId: transcript.sourceAudioId, sourceAudioBindingHash: transcript.sourceAudio?.bindingHash ?? null },
       planning,

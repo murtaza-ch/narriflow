@@ -228,7 +228,9 @@ The same `generation` object works on `POST /uploads`, `POST /projects` and `POS
 | `5_to_10m` | At least 5 and under 10 minutes, from at least 10 minutes of processed video |
 | `10_to_15m` | 10 to 15 minutes, from at least 20 minutes of processed video |
 
-A length needs a processed part of the video at least as long as its shortest clip, and the three longest need more: 6 minutes for `3_to_5m`, 10 for `5_to_10m` and 20 for `10_to_15m`. When you send several, a length the video has no room for gives no clips. When none of them fits, the run fails before it searches. `auto` has no such check.
+A length needs a processed part of the video at least as long as its shortest clip, and the three longest need more: 6 minutes for `3_to_5m`, 10 for `5_to_10m` and 20 for `10_to_15m`. When you send several, a length the video has no room for is skipped. When none of them fits, the run fails before it searches. `auto` has no such check.
+
+Every length you send that the video has room for gets at least one clip, as long as Narriflow finds a usable moment that long and `maxClips` leaves a place for it. When the best moment of a length is below the usual quality bar, Narriflow still delivers it. Its overall score can be low, or its opening or story can be weak, and the project page marks it. When `maxClips` is smaller than the number of lengths, the lengths with the best clips win. The project page in Narriflow says when a length got no clip, and why.
 
 The length applies to the clip as Narriflow selects it, before silence removal and any edits. The order you send the values in doesn't matter: Narriflow stores them shortest first.
 

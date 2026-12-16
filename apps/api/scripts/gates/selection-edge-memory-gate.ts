@@ -24,7 +24,7 @@ export async function runSelectionEdgeMemoryGate(storage: ClipSelectionStorage, 
       return new Response(reply, { headers: { "content-type": "application/json", "x-request-id": "synthetic-edge-memory-provider" } });
     });
     const started = performance.now();
-    const outcomes = await Promise.all(windows.map(window => execution.control.runWindow(window.reference)));
+    const outcomes = await Promise.all(windows.map(window => execution.control.runWindow(window.reference, { owner: crypto.randomUUID() })));
     if (execution.calls() !== 6 || outcomes.some(outcome => outcome.kind !== "complete" || outcome.outcome !== "completed") || keys.size !== 7) throw new Error("selection_edge_gate_execution_failed");
     return { passed: true, oneIsolateInvocation: true, sourceSeconds: 10800, words: 28800, utterances: 960, privateInputBytes: input.byteLength, windows: 6, concurrentProviderWaits: 6,
       syntheticProviderHoldMs: 10000, wallMs: Math.round(performance.now() - started), domainDatabasePortsSynthetic: true, realSelectionStorageInjected: true, externalProviderRequests: 0, objectsRemoved: keys.size, completedAt: new Date().toISOString() };

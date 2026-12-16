@@ -104,9 +104,9 @@ A database restored from a snapshot taken before these migrations needs the same
 
 Request fingerprints keep the old body. A retry of a pre-cutover idempotency key with a new-shape body gets a conflict and starts nothing. That is intended. Use a new key for new work. Known upload sessions still resume by their session ID, and requests that name only a Recipe ID still replay.
 
-## Capsule version 6 (the chapter search)
+## Capsule version 7 (a search for each chapter length)
 
-This release has no migration, but the new Worker refuses a version 5 capsule, so a run left in the middle cannot go on. The same steps fit any release that raises the capsule version without a migration. A fenced Worker answers executors and Workflows with a refusal, so work cannot finish behind the fence: settle it first.
+This release has no migration, but the new Worker refuses a version 6 capsule, so a run left in the middle cannot go on. The same steps fit any release that raises the capsule version without a migration. A fenced Worker answers executors and Workflows with a refusal, so work cannot finish behind the fence: settle it first.
 
 1. Stop new work and other writers, local APIs included. Let the old revision finish everything while it is open: imports, transcription, selection (caption-only runs too), renders and publication attempts. Never send an uncertain post again to test it.
 2. Run the query below. Any row means work is left: wait, or let the old revision finish it, and run it again.
@@ -130,4 +130,4 @@ SELECT 'dispatch', "id"::text, 'undelivered', "createdAt" FROM "ExecutionDispatc
 ORDER BY "blocker", "createdAt";
 ```
 
-Going back to the version 5 Worker needs the same steps.
+Summaries written by the new Worker carry `emptyLengths`, which the version 6 Worker refuses to read: after a step back, the project page and Operation Status fail for runs that finished on version 7. Going back needs the same steps, and those summaries need the key removed (`"selectionSummary" - 'emptyLengths'`).

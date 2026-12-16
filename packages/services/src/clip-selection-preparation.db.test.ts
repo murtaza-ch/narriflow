@@ -145,8 +145,8 @@ dbDescribe("Frozen selection preparation", () => {
       expect((await db.executionAttempt.findUniqueOrThrow({ where: { attemptToken: current.attemptToken! } })).status).toBe("running");
       return { kind: "completed", content: '{"clips":[]}', tokensUsed: 123, inputTokens: 100, outputTokens: 23, providerRequestId: "req_gate", rateLimitHeaders: {} };
     } } });
-    expect(await control.runWindow(prepared.windows[0]!)).toEqual({ kind: "complete", outcome: "completed" });
-    expect(await control.runWindow(prepared.windows[0]!)).toEqual({ kind: "complete", outcome: "completed" });
+    expect(await control.runWindow(prepared.windows[0]!, { owner: crypto.randomUUID() })).toEqual({ kind: "complete", outcome: "completed" });
+    expect(await control.runWindow(prepared.windows[0]!, { owner: crypto.randomUUID() })).toEqual({ kind: "complete", outcome: "completed" });
     expect(providerCalls).toBe(1);
     const completed = await db.clipSelectionWindow.findUniqueOrThrow({ where: { id: prepared.windows[0]!.subject.id } });
     expect(completed).toMatchObject({ status: "completed", attemptCount: 1, tokensUsed: 123 });
@@ -164,8 +164,8 @@ dbDescribe("Frozen selection preparation", () => {
       const control = createClipSelectionControl({ preparation, lifecycle, releaseDatabase: async () => {}, storage: { ...store.storage, async read(reference) {
         const bytes = await store.storage.read(reference); if (corrupt) bytes[0] = 0; return bytes;
       } }, async deliver() { if (!corrupt) throw new Error("Scheduler unavailable"); }, provider: { async generate() { providerCalls++; throw new Error("Unexpected POST"); } } });
-      if (corrupt) expect(await control.runWindow(prepared.windows[0]!)).toEqual({ kind: "complete", outcome: "failed" });
-      else await expect(control.runWindow(prepared.windows[0]!)).rejects.toThrow("Scheduler unavailable");
+      if (corrupt) expect(await control.runWindow(prepared.windows[0]!, { owner: crypto.randomUUID() })).toEqual({ kind: "complete", outcome: "failed" });
+      else await expect(control.runWindow(prepared.windows[0]!, { owner: crypto.randomUUID() })).rejects.toThrow("Scheduler unavailable");
       expect(providerCalls).toBe(0);
       expect((await db.clipSelectionWindow.findUniqueOrThrow({ where: { id: prepared.windows[0]!.subject.id } }))).toMatchObject({ attemptCount: 0, status: corrupt ? "failed" : "running" });
       await db.project.update({ where: { id: f.project.id }, data: { ingestStatus: "failed" } });
@@ -182,8 +182,8 @@ dbDescribe("Frozen selection preparation", () => {
     const control = createClipSelectionControl({ preparation, lifecycle, releaseDatabase: async () => {}, storage: store.storage, async deliver() {}, provider: { async generate() {
       requests++; return { kind: "retry", dueAt, code: "openai_request_failed", providerRequestId: "req_429", rateLimitHeaders: { "x-ratelimit-remaining-requests": "0" } };
     } } });
-    expect(await control.runWindow(prepared.windows[0]!)).toEqual({ kind: "complete", outcome: "retried" });
-    expect(await control.runWindow(prepared.windows[0]!)).toEqual({ kind: "complete", outcome: "superseded" });
+    expect(await control.runWindow(prepared.windows[0]!, { owner: crypto.randomUUID() })).toEqual({ kind: "complete", outcome: "retried" });
+    expect(await control.runWindow(prepared.windows[0]!, { owner: crypto.randomUUID() })).toEqual({ kind: "complete", outcome: "superseded" });
     expect(requests).toBe(1);
     expect((await db.clipSelectionWindow.findUniqueOrThrow({ where: { id: prepared.windows[0]!.subject.id } }))).toMatchObject({ status: "queued", generation: 2,
       attemptCount: 1, attemptToken: null, executorOwner: null, retryAt: dueAt });
@@ -198,7 +198,7 @@ dbDescribe("Frozen selection preparation", () => {
     let reads = 0;
     const control = createClipSelectionControl({ preparation, lifecycle, releaseDatabase: async () => {}, storage: { ...store.storage, async read(reference) { reads++; return store.storage.read(reference); } },
       async deliver() {}, provider: { async generate() { throw new Error("Capacity wait cannot POST"); } } });
-    expect((await control.runWindow(b.windows[0]!)).kind).toBe("wait");
+    expect((await control.runWindow(b.windows[0]!, { owner: crypto.randomUUID() })).kind).toBe("wait");
     expect(reads).toBe(0);
     expect((await db.clipSelectionWindow.findUniqueOrThrow({ where: { id: b.windows[0]!.subject.id } }))).toMatchObject({ status: "queued", attemptCount: 0, executorOwner: null });
   });
@@ -218,7 +218,7 @@ dbDescribe("Frozen selection preparation", () => {
     expect((await withServiceEnvironment({}, () => control.runParent(f.reference))).kind).toBe("wait");
     const prepared = await preparation.prepare(f.reference);
     if (prepared.kind !== "prepared") throw new Error("Selection was not prepared");
-    for (const reference of prepared.windows) expect(await control.runWindow(reference)).toEqual({ kind: "complete", outcome: "completed" });
+    for (const reference of prepared.windows) expect(await control.runWindow(reference, { owner: crypto.randomUUID() })).toEqual({ kind: "complete", outcome: "completed" });
     expect(requests).toBe(10);
     await withServiceEnvironment({}, () => runSelectionTestEditor(control, preparation, f.reference));
     const trigger = `selection_fail_${crypto.randomUUID().replaceAll("-", "")}`;

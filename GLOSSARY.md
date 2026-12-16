@@ -291,11 +291,11 @@ The most Clips a generation delivers, from 1 to 100, or Auto for every good one 
 _Avoid_: Clip count, target count, requested clips
 
 **Clip Length Range**:
-One of the fixed length bands a user can choose for a generation: under 30 seconds, 30 to 59, 60 to 89, 90 seconds to 3 minutes, 3 to 5 minutes, 5 to 10 minutes, or 10 to 15 minutes. Several can be chosen together, and every delivered Clip then fits one of them as selected, before Clip Cleanup and edits. Auto means no choice: the moment decides its own length.
+One of the fixed length bands a user can choose for a generation: under 30 seconds, 30 to 59, 60 to 89, 90 seconds to 3 minutes, 3 to 5 minutes, 5 to 10 minutes, or 10 to 15 minutes. Several can be chosen together, and every delivered Clip then fits one of them as selected, before Clip Cleanup and edits. Each chosen range the video has room for gets at least one Clip when a valid cut exists and the Clip Limit has a place for it, even one below the usual quality bar. Auto means no choice: the moment decides its own length.
 _Avoid_: Length preset, target duration, preferred duration
 
 **Spare Moment**:
-A finished selection a generation ranked past its Clip Limit. It is kept with the Project and not rendered until someone adds it, which turns it into a Clip at no credit cost. The next generation that installs clips replaces the whole set. Screens call them "More moments".
+A good finished selection that a generation ranked past its Clip Limit. It is kept with the Project and not rendered until someone adds it, which turns it into a Clip at no credit cost. The next generation that installs clips replaces the whole set. Screens call them "More moments".
 _Avoid_: Extra clip, hidden clip, draft clip, Clip Candidate
 
 **Selection Audit**:

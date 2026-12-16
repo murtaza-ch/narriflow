@@ -43,18 +43,15 @@ export function createClipSelectionStorage(config: ExecutionStorageConfig, optio
       if (response.ETag !== reference.etag || response.ContentLength !== reference.byteLength || response.ContentType !== "application/json" || response.Metadata?.["selection-sha256"] !== reference.sha256) {
         await stream.cancel().catch(() => {}); throw failure("selection_storage_changed");
       }
-      const reader = stream.getReader(), chunks: Uint8Array[] = [];
+      const reader = stream.getReader(), bytes = new Uint8Array(reference.byteLength);
       let length = 0;
       try {
         for (;;) {
           const chunk = await reader.read(); if (chunk.done) break;
           if (!(chunk.value instanceof Uint8Array) || length + chunk.value.byteLength > reference.byteLength) throw failure("selection_storage_changed");
-          length += chunk.value.byteLength; chunks.push(chunk.value);
+          bytes.set(chunk.value, length); length += chunk.value.byteLength;
         }
-        if (length !== reference.byteLength) throw failure("selection_storage_changed");
-        const bytes = new Uint8Array(length); let offset = 0;
-        for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-        if (await clipSelectionBytesHash(bytes) !== reference.sha256) throw failure("selection_storage_changed");
+        if (length !== reference.byteLength || await clipSelectionBytesHash(bytes) !== reference.sha256) throw failure("selection_storage_changed");
         return bytes;
       } catch (error) { await reader.cancel().catch(() => {}); throw error; }
       finally { reader.releaseLock(); }

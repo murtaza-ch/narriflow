@@ -39,7 +39,7 @@ export interface ClipSelectionEditorCounts {
   oversizedPools: number;
   /** Plan windows no completed editor row covered, in order: every pass lost them. */
   uncoveredWindows: number[];
-  /** Cuts E's delivery screen removed before the merge. */
+  /** Cuts E's delivery screen removed. */
   screened: number;
   candidates: number;
   /** Clips the rows accepted, before the merge. */
@@ -47,20 +47,22 @@ export interface ClipSelectionEditorCounts {
   rejected: number;
   /** Rows that returned no valid cut. */
   noValidCuts: number;
-  /** Clips the merge kept: the delivered clips and the spares. */
+  /** Clips the merge kept: the delivered ones, the spares, and weak ones the Clip Limit then dropped. */
   merged: number;
   mergeRejected: Record<ClipEditorMergeRejectReason, number>;
   editorInputTokens: number;
   editorOutputTokens: number;
 }
+/** What a run could not look at, and the chosen lengths it delivered nothing for. */
+export type SelectionGaps = Pick<ClipSelectionSummary, "uncheckedWindows" | "emptyLengths">;
 /** Constructed from verified private objects outside the authority transaction. */
 export interface PreparedClipSelectionFinalization {
   proof: ClipSelectionFinalizationProof;
   outcome: { kind: "caption_only"; clips: DetectedClipArtifactInput[]; contentPack: ContentPack }
-    | { kind: "empty_pool"; uncheckedWindows: number }
-    | { kind: "edited"; clips: DetectedClipArtifactInput[]; contentPack: ContentPack; counts: ClipSelectionEditorCounts; belowFloor: boolean; uncheckedWindows: number;
+    | { kind: "empty_pool" } & SelectionGaps
+    | { kind: "edited"; clips: DetectedClipArtifactInput[]; contentPack: ContentPack; counts: ClipSelectionEditorCounts; belowFloor: boolean;
       /** The merged clips past the Clip Limit, in rank order, prepared like `clips`. They become `SpareMoment` rows. */
-      spares: DetectedClipArtifactInput[] }
+      spares: DetectedClipArtifactInput[] } & SelectionGaps
     | { kind: "failure"; code: "selection_input_invalid" | "selection_result_invalid" | "selection_request_too_large" };
 }
 export type ClipSelectionFinalizationResult = { kind: "completed" | "failed" | "cancelled" | "superseded" | "not_prepared" | "phase_advanced"; dispatchIds: string[] }
@@ -76,8 +78,8 @@ export function selectionWritableClips(outcome: PreparedClipSelectionFinalizatio
 export function selectionSummaryOf(outcome: PreparedClipSelectionFinalization["outcome"], deliveredClipIds: string[]): ClipSelectionSummary | null {
   if (outcome.kind === "failure") return null;
   const edited = outcome.kind === "edited" ? outcome : null;
-  return { deliveredClipIds, clipsDelivered: deliveredClipIds.length, spareMoments: edited?.spares.length ?? 0, belowFloor: edited?.belowFloor ?? false,
-    uncheckedWindows: outcome.kind === "caption_only" ? 0 : outcome.uncheckedWindows };
+  const { uncheckedWindows, emptyLengths }: SelectionGaps = outcome.kind === "caption_only" ? { uncheckedWindows: 0, emptyLengths: [] } : outcome;
+  return { deliveredClipIds, clipsDelivered: deliveredClipIds.length, spareMoments: edited?.spares.length ?? 0, belowFloor: edited?.belowFloor ?? false, uncheckedWindows, emptyLengths };
 }
 
 function receiptMatches(row: ClipSelectionWindow, receipt: ClipSelectionResultReceipt): boolean {

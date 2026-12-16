@@ -58,6 +58,7 @@ import type {
   CaptionPreset,
   ClipAspectRatio,
   ClipLayoutEvidenceOutcome,
+  ClipSelectionSummary,
   ClipPlatformTarget,
   ClipRenderResolution,
   ClipRenderVariant,
@@ -993,7 +994,9 @@ export class ClipCreationReplayed extends Error {
 export interface ProjectSpareMoments {
   spareMoments: SpareMomentFacts[];
   /** Null until a detection run has delivered clips. */
-  selection: { /** The requested Clip Limit; null when the run had none. */ maxClips: number | null; clipsDelivered: number; belowFloor: boolean; uncheckedWindows: number } | null;
+  selection: { /** The requested Clip Limit; null when the run had none. */ maxClips: number | null; clipsDelivered: number } & Pick<ClipSelectionSummary, "belowFloor" | "uncheckedWindows" | "emptyLengths"> | null;
+  /** What the newest detection run missed, when it found no clip at all. */
+  emptyRun: Pick<ClipSelectionSummary, "uncheckedWindows" | "emptyLengths"> | null;
 }
 
 type ClipInsert = (tx: Prisma.TransactionClient) => Promise<{ id: string }>;
@@ -2216,18 +2219,21 @@ export class ClipService {
   async listSpareMoments(scope: ActorScope, projectId: string): Promise<ProjectSpareMoments> {
     await this.authorizeActor(scope, "content.view");
     // One snapshot, so a run installed between the reads cannot pair its notes with the moments it replaced.
-    const { spareMoments, installed } = await requirePrisma().$transaction(async (tx) => {
+    const { spareMoments, installed, newest } = await requirePrisma().$transaction(async (tx) => {
       const project = await tx.project.findFirst({ where: { id: projectId, workspaceId: scope.workspaceId, ...accessibleProjectWhere() }, select: { id: true } });
       if (!project) throw new ClipActionError("project_not_found");
       const spareMoments = await readSpareMomentFacts(tx, projectId);
       // A detection run completes in the transaction that installs its clips, so the last one to complete is the installed one.
       const installed = await tx.workflowRun.findFirst({ where: { projectId, stage: "moment_detection", status: "completed" }, orderBy: { updatedAt: "desc" },
         select: { selectionSummary: true, contentPack: { select: { maxClips: true } } } });
-      return { spareMoments, installed };
+      const newest = await tx.workflowRun.findFirst({ where: { projectId, stage: "moment_detection" }, orderBy: { createdAt: "desc" }, select: { errorCode: true, selectionSummary: true } });
+      return { spareMoments, installed, newest };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
     const summary = installed?.selectionSummary ? clipSelectionSummarySchema.parse(installed.selectionSummary) : null;
+    const empty = newest?.errorCode === "no_clips_detected" && newest.selectionSummary ? clipSelectionSummarySchema.parse(newest.selectionSummary) : null;
     return { spareMoments, selection: summary && { maxClips: installed?.contentPack?.maxClips ?? null, clipsDelivered: summary.clipsDelivered,
-      belowFloor: summary.belowFloor, uncheckedWindows: summary.uncheckedWindows } };
+      belowFloor: summary.belowFloor, uncheckedWindows: summary.uncheckedWindows, emptyLengths: summary.emptyLengths },
+      emptyRun: empty && { uncheckedWindows: empty.uncheckedWindows, emptyLengths: empty.emptyLengths } };
   }
 
   /**

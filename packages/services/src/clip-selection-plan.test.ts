@@ -48,7 +48,7 @@ test("windows are equal slices of at most 30 minutes, each asking for 30 candida
       // The plan carries no clip limit: the chosen one changes the pass count only.
             // No step but the proposer builds a prompt.
       const bare = selectionPlan(input(seconds));
-      expect(Object.keys(bare).sort()).toEqual(["kind", "passes", "searches", "sourceDurationSec", "sourceUtterances", "totalDurationSec", "utterances"]);
+      expect(Object.keys(bare).sort()).toEqual(["kind", "offeredLengths", "passes", "searches", "sourceDurationSec", "sourceUtterances", "totalDurationSec", "utterances"]);
       for (const window of bare.searches[0]!.windows) expect(window).not.toHaveProperty("userPrompt");
     }
   }

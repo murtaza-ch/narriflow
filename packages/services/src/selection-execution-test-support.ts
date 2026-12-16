@@ -21,7 +21,7 @@ export async function runSelectionTestEditor(control: ReturnType<typeof createCl
   await control.runParent(reference);
   const prepared = await preparation.prepare(reference);
   if (prepared.kind !== "prepared") throw Error("Selection fixture has no editor window");
-  for (const window of prepared.windows) { const result = await control.runWindow(window); if (result.kind !== "complete" || result.outcome !== "completed") throw Error("Selection fixture editor result was not committed"); }
+  for (const window of prepared.windows) { const result = await control.runWindow(window, { owner: crypto.randomUUID() }); if (result.kind !== "complete" || result.outcome !== "completed") throw Error("Selection fixture editor result was not committed"); }
 }
 
 /** Controlled R2/provider boundaries, with actual persisted window ownership,
@@ -54,7 +54,7 @@ export async function prepareSelectionTestExecution(database: PrismaClient, runI
       provider: { async generate(request) { return { kind: "completed", tokensUsed: 123, inputTokens: 100, outputTokens: 23, providerRequestId: "workflow-selection-fixture", rateLimitHeaders: {},
         content: request.schemaName === "clip_editor" ? selectionEditorTestAnswer(request.userPrompt) : JSON.stringify({ clips }) }; } },
     });
-    for (const window of prepared.windows) { const result = await control.runWindow(window); if (result.kind !== "complete" || result.outcome !== "completed") throw Error("Selection fixture result was not committed"); }
+    for (const window of prepared.windows) { const result = await control.runWindow(window, { owner: crypto.randomUUID() }); if (result.kind !== "complete" || result.outcome !== "completed") throw Error("Selection fixture result was not committed"); }
     // An empty pool never has an editor: the caller's parent command settles it.
     if (clips.length) await runSelectionTestEditor(control, preparation, reference);
     return { control, reference };

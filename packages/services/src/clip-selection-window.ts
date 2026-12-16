@@ -7,6 +7,7 @@ import { workflowRunExecutionInputHash } from "./workflow-execution-input";
 import { admitMediaCleanupObligations } from "./media-cleanup";
 import { lockPlannedExecutionObject } from "./execution-object-cleanup";
 import { databaseNow } from "./execution-clock";
+import { sha256Hex } from "./execution-hash";
 import { CLIP_SELECTION_MAX_PROPOSER_ROWS } from "@narriflow/validators";
 import { DATABASE_CLIENT_WAIT_MS } from "@narriflow/db/client";
 
@@ -37,8 +38,11 @@ export type ClipSelectionWindowStart = { kind: "started" | "already_started"; no
 export type ClipSelectionRole = "proposer" | "editor";
 /** A dead editor holds its capacity slot until its lease ends, so the lease is short: editor calls took
  * 33 s at p50 and 105 s at p99 (2026-12-13), well inside the 150 s call. */
-const EDITOR_LEASE_MS = 240_000, EDITOR_ATTEMPTS = 2;
-const PROPOSER_LEASE_MS = 200_000, PROPOSER_ATTEMPTS = 3;
+const EDITOR_LEASE_MS = 240_000, EDITOR_ATTEMPTS = 3;
+const PROPOSER_LEASE_MS = 220_000, PROPOSER_ATTEMPTS = 3;
+/** Uncharged attempts of one row that a dead instance's retry replaces at once. A row that keeps killing its isolate
+ * before its paid call then waits out each lease, so it cannot do it every few seconds until its deadline. */
+const UNCHARGED_FAST_RECOVERIES = 5;
 /** A row's queue-plus-execution bound from its creation (2026-12-14 overload). One proposer holds a slot
  * ~110 s (a ~95 s call plus admit, start and settle); 65 of them drain in ~10 min at 12 slots, so 60 min
  * covers ~6× that backlog queued ahead of a row. Editors are created after their run's proposers end;
@@ -47,9 +51,13 @@ export const CLIP_SELECTION_PROPOSER_OPERATION_MS = 3_600_000;
 export const CLIP_SELECTION_EDITOR_OPERATION_MS = 1_800_000;
 /** One storage request's timeout; the result write makes at most three (PUT, HEAD, and a GET after a lost PUT reply). */
 export const CLIP_SELECTION_STORAGE_REQUEST_MS = 10_000;
-/** The longest settlement after a provider call: a reopened database client may wait for a Database Slot, then the
- * result write's storage requests, then two short transactions. */
-const CLIP_SELECTION_SETTLEMENT_MS = DATABASE_CLIENT_WAIT_MS.request + 3 * CLIP_SELECTION_STORAGE_REQUEST_MS + 6_000;
+/** How long a step waits to decode a capsule before it goes ahead over the cap (`clip-selection-control.ts`). */
+export const CLIP_SELECTION_DECODE_WAIT_MS = 10_000;
+/** The longest settlement after a provider call: the wait to encode the answer, a reopened database client's wait for a
+ * Database Slot, the result write's storage requests, then two short transactions. An editor also reads its capsule and
+ * its proposer's result again to encode. */
+const CLIP_SELECTION_SETTLEMENT_MS = CLIP_SELECTION_DECODE_WAIT_MS + DATABASE_CLIENT_WAIT_MS.request + 3 * CLIP_SELECTION_STORAGE_REQUEST_MS + 6_000;
+const EDITOR_SETTLEMENT_MS = CLIP_SELECTION_SETTLEMENT_MS + 2 * CLIP_SELECTION_STORAGE_REQUEST_MS;
 /** Time and paid-attempt limits by role. `settlementReserveMs` is the time kept after the provider
  * call to store the result; it is a target, and the lease fences hold when it is missed.
  * `minRemainingAtStartMs` is the smallest useful call plus that reserve plus 10 s for the start reply.
@@ -58,7 +66,7 @@ export const CLIP_SELECTION_ROLE_BUDGET = {
   proposer: { leaseMs: PROPOSER_LEASE_MS, providerMs: 150_000, settlementReserveMs: CLIP_SELECTION_SETTLEMENT_MS, minRemainingAtStartMs: CLIP_SELECTION_SETTLEMENT_MS + 10_001, minProviderMs: 1, maxAttempts: PROPOSER_ATTEMPTS,
     /** Queue plus execution; see CLIP_SELECTION_PROPOSER_OPERATION_MS. */
     operationMs: CLIP_SELECTION_PROPOSER_OPERATION_MS },
-  editor: { leaseMs: EDITOR_LEASE_MS, providerMs: 150_000, settlementReserveMs: 60_000, minRemainingAtStartMs: 130_000, minProviderMs: 60_000, maxAttempts: EDITOR_ATTEMPTS,
+  editor: { leaseMs: EDITOR_LEASE_MS, providerMs: 150_000, settlementReserveMs: EDITOR_SETTLEMENT_MS, minRemainingAtStartMs: 60_000 + EDITOR_SETTLEMENT_MS + 10_000, minProviderMs: 60_000, maxAttempts: EDITOR_ATTEMPTS,
     /** Queue plus execution; see CLIP_SELECTION_EDITOR_OPERATION_MS. */
     operationMs: CLIP_SELECTION_EDITOR_OPERATION_MS },
 } as const satisfies Record<ClipSelectionRole, unknown>;
@@ -142,7 +150,7 @@ export function providerBudget(input: { startedNow: Date; leaseExpiresAt: Date; 
 }
 
 /** Whether a settled attempt goes back to the queue. `retryAt` is the due time already capped at the
- * deadline; the row's own `maxAttempts` is the editor's whole two-attempt rule. */
+ * deadline; the row's own `maxAttempts` is the whole attempt rule. */
 export function retriesAfter({ status, attemptCount, maxAttempts, retryAt, operationDeadlineAt }:
   Pick<ClipSelectionWindow, "status" | "attemptCount" | "maxAttempts" | "retryAt" | "operationDeadlineAt">): boolean {
   return status === "running" && retryAt !== null && retryAt < operationDeadlineAt && attemptCount < maxAttempts;
@@ -177,6 +185,13 @@ function sameReference(left: ExecutionDispatchReference, right: ExecutionDispatc
     left.generation === right.generation && left.deploymentEpoch === right.deploymentEpoch && left.inputHash === right.inputHash;
 }
 function uuid(value: string): boolean { return /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value); }
+
+/** The attempt owner of one Workflow instance, as the UUID the owner columns hold. An instance belongs to one row
+ * generation or one wake and runs its commands one after another, so a row still running under its own owner was left
+ * by an earlier try of it that died. Not the step: a failed delivery moves the retry to the next command. */
+export async function clipSelectionWindowOwner(instanceId: string): Promise<string> {
+  return (await sha256Hex(instanceId)).replace(/^(.{8})(.{4})(.{4})(.{4})(.{12}).*$/, "$1-$2-$3-$4-$5");
+}
 
 export async function lockClipSelectionWindow(tx: Tx, value: ExecutionDispatchReference, historicalResult = false): Promise<{ row: ClipSelectionWindow; now: Date; current: boolean } | null> {
   const parsed = executionDispatchReferenceSchema.safeParse(value);
@@ -374,9 +389,11 @@ export function createClipSelectionLifecycle(config: { database: () => PrismaCli
         if (["completed", "failed", "cancelled"].includes(row.status)) return { kind: row.status as "completed" | "failed" | "cancelled", dispatchIds: [await parentWake(tx, row)] };
         if (row.operationDeadlineAt <= now && !editorCallSpent(row, now)) return { ...await finish(tx, row, now, { failureCode: "operation_deadline_exceeded" }), kind: "failed" };
         if (row.status === "running") {
-          if (row.leaseExpiresAt! <= now) {
-            const expired = await finish(tx, row, now, { failureCode: "executor_lease_expired", dueAt: now });
-            return { kind: "superseded", dispatchIds: expired.dispatchIds };
+          // Each attempt has its own generation and `start` counts the paid ones, so the difference is the uncharged ones, this one included.
+          const lost = row.executorOwner === invocation.owner && row.generation - row.attemptCount <= UNCHARGED_FAST_RECOVERIES;
+          if (lost || row.leaseExpiresAt! <= now) {
+            const ended = await finish(tx, row, now, { failureCode: lost ? "executor_lost" : "executor_lease_expired", dueAt: now });
+            return { kind: "superseded", dispatchIds: ended.dispatchIds };
           }
           return { kind: "wait", dueAt: row.leaseExpiresAt!, dispatchIds: [await leaseWake(tx, row, reference)] };
         }

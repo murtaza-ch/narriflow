@@ -51,7 +51,7 @@ suite("Restore of immutable paid object results",()=>{
     const prepared=await preparation.prepare(base);if(prepared.kind!=="prepared")throw Error("Selection not prepared");expect(prepared.windows).toHaveLength(5);
     const lifecycle=createClipSelectionLifecycle({database: () => db,maxInFlightRequests:2,maxEstimatedTokens:1000000});
     const control=createClipSelectionControl({preparation,lifecycle,storage,deliver:async()=>{},releaseDatabase:async()=>{},provider:{async generate(){providerCalls++;return {kind:"completed",content:'{"clips":[]}',tokensUsed:117,inputTokens:100,outputTokens:17,providerRequestId:"captured-paid-request",rateLimitHeaders:{}};}}});
-    await control.runWindow(prepared.windows[0]!);
+    await control.runWindow(prepared.windows[0]!, { owner: crypto.randomUUID() });
     // Slot 0 is the one paid result; slot 1 is retried twice; slots 2-4 stay queued and never reach the provider.
     let retryReference=prepared.windows[1]!;
     for(let i=0;i<2;i++){

@@ -31,7 +31,8 @@ export const workflowDirectiveSchema = z.discriminatedUnion("type", [
 ]);
 export type WorkflowDirective = z.infer<typeof workflowDirectiveSchema>;
 export type WorkflowWake = { type: "start" } | { type: "dispatch"; delivery: WorkflowDispatchEvent } | { type: "deadline"; until: string; deliveryId: string; deadline?: z.infer<typeof executionDeadlineSchema> } | { type: "timer"; until: string };
-export interface WorkflowCommand { reference: ExecutionDispatchReference; wake: WorkflowWake }
+/** `instanceId` is the running Workflow instance: the same for every command and step retry of it. */
+export interface WorkflowCommand { reference: ExecutionDispatchReference; wake: WorkflowWake; instanceId: string }
 /** A command re-reads the ledger and releases all coordinator claims before
  * returning wait metadata. A replayed directive grants no mutation authority. */
 export type WorkflowCommandHandler = (command: WorkflowCommand) => Promise<WorkflowDirective>;

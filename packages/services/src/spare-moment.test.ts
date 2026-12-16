@@ -52,7 +52,7 @@ function fixture(options: { music?: boolean; live?: boolean } = {}) {
     clipRender: [] as Row[], operationReceipt: [] as Row[],
     spareMoment: [{ id: SPARE, projectId: PROJECT, workflowRunId: DETECTION, rank: 0, clip: stored(options) }] as Row[],
     workflowRun: [{ id: DETECTION, projectId: PROJECT, stage: "moment_detection", status: "completed", idempotencyKey: "d", contentPack: { defaultAspectRatio: "1:1", maxClips: 3 },
-      selectionSummary: { deliveredClipIds: ["00000000-0000-4000-8000-0000000000c1"], clipsDelivered: 1, spareMoments: 1, belowFloor: true, uncheckedWindows: 2 } }] as Row[],
+      selectionSummary: { deliveredClipIds: ["00000000-0000-4000-8000-0000000000c1"], clipsDelivered: 1, spareMoments: 1, belowFloor: true, uncheckedWindows: 2, emptyLengths: [] } }] as Row[],
   };
   type Table = "clip" | "clipRender" | "operationReceipt" | "spareMoment" | "workflowRun";
   const clash = () => new Prisma.PrismaClientKnownRequestError("unique", { code: "P2002", clientVersion: "test" });
@@ -271,7 +271,8 @@ describe("reading spare moments", () => {
     const f = fixture();
     expect(await f.list()).toEqual({
       spareMoments: [{ id: SPARE, title: "Why we go", durationSec: 20, score: 71, firstLine: "So we go" }],
-      selection: { maxClips: 3, clipsDelivered: 1, belowFloor: true, uncheckedWindows: 2 },
+      selection: { maxClips: 3, clipsDelivered: 1, belowFloor: true, uncheckedWindows: 2, emptyLengths: [] },
+      emptyRun: null,
     });
     f.state.accessible = false;
     // One snapshot: a run installed between the reads cannot pair its notes with the moments it replaced.
@@ -290,6 +291,16 @@ describe("reading spare moments", () => {
     const f = fixture();
     f.state.spareMoment = [];
     f.state.workflowRun = [];
-    expect(await f.list()).toEqual({ spareMoments: [], selection: null });
+    expect(await f.list()).toEqual({ spareMoments: [], selection: null, emptyRun: null });
+  });
+  test("a run that found no clip says what it missed, apart from what the installed run delivered", async () => {
+    const f = fixture();
+    const emptyLengths = [{ range: "30_to_59s", reason: "no_cut" }, { range: "5_to_10m", reason: "search_failed" }];
+    f.state.workflowRun.unshift({ id: "00000000-0000-4000-8000-0000000000d2", projectId: PROJECT, stage: "moment_detection", status: "failed", errorCode: "no_clips_detected", idempotencyKey: "e", contentPack: { maxClips: 5 },
+      selectionSummary: { deliveredClipIds: [], clipsDelivered: 0, spareMoments: 0, belowFloor: false, uncheckedWindows: 1, emptyLengths } });
+    expect(await f.list()).toMatchObject({ selection: { maxClips: 3, clipsDelivered: 1, uncheckedWindows: 2 }, emptyRun: { uncheckedWindows: 1, emptyLengths } });
+    // Any other failure has no summary to read.
+    f.state.workflowRun[0] = { ...f.state.workflowRun[0], errorCode: "selection_window_failed", selectionSummary: null };
+    expect((await f.list()).emptyRun).toBeNull();
   });
 });

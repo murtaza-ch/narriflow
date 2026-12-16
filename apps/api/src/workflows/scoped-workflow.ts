@@ -32,7 +32,7 @@ export abstract class ScopedDomainWorkflow extends WorkflowEntrypoint<ApiWorkerB
     const commandStep = !redelivery && reference.subject.kind === "clip_selection_window" ? WORKFLOW_SELECTION_COMMAND_STEP : WORKFLOW_COMMAND_STEP;
     let wake: WorkflowWake = { type: "start" };
     for (let index = 0; index < MAX_COMMAND_STEPS; index++) {
-      const input = { reference, wake };
+      const input = { reference, wake, instanceId: event.instanceId };
       const directive = await step.do(`command-${index}`, commandStep, () => runWorkflowCommand(() =>
         withWorkerServices(this.env, workerServiceEnvironment(this.env), () => withDatabaseScope(this.scope(), () => withExecutionDispatches(async () => {
           // Construct the registry after entering the new scope. A factory may

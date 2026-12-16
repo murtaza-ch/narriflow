@@ -3,7 +3,7 @@ import * as executionClock from "./execution-clock";
 import * as executionDispatch from "./execution-dispatch";
 import * as executionObjectCleanup from "./execution-object-cleanup";
 import { DATABASE_CLIENT_WAIT_MS } from "@narriflow/db/client";
-import { CLIP_SELECTION_ROLE_BUDGET, CLIP_SELECTION_STORAGE_REQUEST_MS, clipSelectionMembership, clipSelectionPhase, clipSelectionWindowResultKey, createClipSelectionLifecycle, editorProposerIndex, isEditorSlot, lockClipSelectionParent,
+import { CLIP_SELECTION_DECODE_WAIT_MS, CLIP_SELECTION_ROLE_BUDGET, CLIP_SELECTION_STORAGE_REQUEST_MS, clipSelectionMembership, clipSelectionPhase, clipSelectionWindowOwner, clipSelectionWindowResultKey, createClipSelectionLifecycle, editorProposerIndex, isEditorSlot, lockClipSelectionParent,
   lockClipSelectionWindow, providerBudget, retriesAfter, selectionParentDueAt, startBudget } from "./clip-selection-window";
 
 const row = (windowIndex: number, windowCount: number, status = "completed") => ({ windowIndex, windowCount, status, selectionHash: "a".repeat(64),
@@ -123,15 +123,20 @@ describe("the editor budget", () => {
   const { editor } = CLIP_SELECTION_ROLE_BUDGET;
 
   test("a 240 s lease holds a 150 s call, the settlement reserve and a slow start reply", () => {
-    expect(editor).toMatchObject({ leaseMs: 240_000, providerMs: 150_000, settlementReserveMs: 60_000, minProviderMs: 60_000, minRemainingAtStartMs: 130_000, maxAttempts: 2 });
+    expect(editor).toMatchObject({ leaseMs: 240_000, providerMs: 150_000, settlementReserveMs: 70_000, minProviderMs: 60_000, minRemainingAtStartMs: 140_000, maxAttempts: 3 });
     // Ten seconds of slack, so an attempt that just passes `start` still has its smallest useful call.
     expect(editor.leaseMs).toBeGreaterThanOrEqual(editor.providerMs + editor.settlementReserveMs + 10_000);
     expect(editor.minRemainingAtStartMs).toBe(editor.minProviderMs + editor.settlementReserveMs + 10_000);
   });
 
-  test("each role's settlement reserve covers a Database Slot wait and every storage request of the result write", () => {
+  test("each role's settlement reserve covers the decode wait, a Database Slot wait, every storage request and two transactions", () => {
+    expect([CLIP_SELECTION_DECODE_WAIT_MS, DATABASE_CLIENT_WAIT_MS.request, CLIP_SELECTION_STORAGE_REQUEST_MS]).toEqual([10_000, 4_000, 10_000]);
+    const transactionsMs = 2 * 3_000;
+    // 10 s to encode + 4 s to reopen a client + PUT, HEAD and GET at 10 s each + 6 s for the plan and the completion = 50 s.
+    expect(CLIP_SELECTION_ROLE_BUDGET.proposer.settlementReserveMs).toBe(10_000 + 4_000 + 3 * 10_000 + transactionsMs);
+    // An editor also reads its capsule and its proposer's result again: 2 × 10 s more = 70 s.
+    expect(editor.settlementReserveMs).toBe(10_000 + 4_000 + (3 + 2) * 10_000 + transactionsMs);
     for (const role of [CLIP_SELECTION_ROLE_BUDGET.proposer, editor]) {
-      expect(role.settlementReserveMs).toBeGreaterThanOrEqual(DATABASE_CLIENT_WAIT_MS.request + 3 * CLIP_SELECTION_STORAGE_REQUEST_MS + 5_000);
       expect(role.leaseMs).toBeGreaterThanOrEqual(role.providerMs + role.settlementReserveMs + 10_000);
       // A start that cannot leave the smallest call its reserve is refused before it counts an attempt.
       expect(role.minRemainingAtStartMs).toBe(role.minProviderMs + role.settlementReserveMs + 10_000);
@@ -143,6 +148,8 @@ describe("the editor budget", () => {
     expect(proposer.operationMs).toBe(3_600_000);
     expect(editor.operationMs).toBe(1_800_000);
     expect(proposer.operationMs).toBeGreaterThanOrEqual(proposer.maxAttempts * 2 * proposer.leaseMs);
+    // Three editor attempts, each with a full lease of waiting before it: 3 × 2 × 240 s = 24 min of the 30.
+    expect(editor.maxAttempts * 2 * editor.leaseMs).toBe(1_440_000);
     expect(editor.operationMs).toBeGreaterThanOrEqual(editor.maxAttempts * 2 * editor.leaseMs);
   });
 });
@@ -151,14 +158,14 @@ describe("startBudget", () => {
   const minRemainingMs = CLIP_SELECTION_ROLE_BUDGET.editor.minRemainingAtStartMs;
 
   test("refuses one millisecond short of the minimum and starts at it", () => {
-    const times = { now, leaseExpiresAt: after(129_999), operationDeadlineAt: after(960_000) };
+    const times = { now, leaseExpiresAt: after(139_999), operationDeadlineAt: after(960_000) };
     expect(startBudget({ ...times, minRemainingMs })).toEqual({ kind: "insufficient_time", ...times });
-    expect(startBudget({ ...times, leaseExpiresAt: after(130_000), minRemainingMs })).toEqual({ kind: "start" });
+    expect(startBudget({ ...times, leaseExpiresAt: after(140_000), minRemainingMs })).toEqual({ kind: "start" });
   });
 
   test("measures the nearer of lease and deadline", () => {
-    expect(startBudget({ now, leaseExpiresAt: after(240_000), operationDeadlineAt: after(129_999), minRemainingMs }).kind).toBe("insufficient_time");
-    expect(startBudget({ now, leaseExpiresAt: after(240_000), operationDeadlineAt: after(130_000), minRemainingMs }).kind).toBe("start");
+    expect(startBudget({ now, leaseExpiresAt: after(240_000), operationDeadlineAt: after(139_999), minRemainingMs }).kind).toBe("insufficient_time");
+    expect(startBudget({ now, leaseExpiresAt: after(240_000), operationDeadlineAt: after(140_000), minRemainingMs }).kind).toBe("start");
   });
 });
 
@@ -168,32 +175,32 @@ describe("providerBudget", () => {
 
   test("keeps the editor's settlement reserve and caps its call", () => {
     expect(budget(240_000)).toEqual({ kind: "send", abortMs: 150_000 });
-    expect(budget(200_000)).toEqual({ kind: "send", abortMs: 140_000 });
-    expect(budget(240_000, { deadlineMs: 180_000 })).toEqual({ kind: "send", abortMs: 120_000 });
+    expect(budget(200_000)).toEqual({ kind: "send", abortMs: 130_000 });
+    expect(budget(240_000, { deadlineMs: 180_000 })).toEqual({ kind: "send", abortMs: 110_000 });
   });
 
   test("subtracts the elapsed time one for one", () => {
-    expect(budget(240_000, { elapsedMs: 30_000 })).toEqual({ kind: "send", abortMs: 150_000 });
-    expect(budget(240_000, { elapsedMs: 40_000 })).toEqual({ kind: "send", abortMs: 140_000 });
-    expect(budget(240_000, { elapsedMs: 120_000 })).toEqual({ kind: "send", abortMs: 60_000 });
-    expect(budget(240_000, { elapsedMs: 120_001 })).toEqual({ kind: "too_late", limit: "lease" });
+    expect(budget(240_000, { elapsedMs: 20_000 })).toEqual({ kind: "send", abortMs: 150_000 });
+    expect(budget(240_000, { elapsedMs: 30_000 })).toEqual({ kind: "send", abortMs: 140_000 });
+    expect(budget(240_000, { elapsedMs: 110_000 })).toEqual({ kind: "send", abortMs: 60_000 });
+    expect(budget(240_000, { elapsedMs: 110_001 })).toEqual({ kind: "too_late", limit: "lease" });
   });
 
   test("sends nothing under the smallest useful budget and names the nearer limit", () => {
-    expect(budget(120_000)).toEqual({ kind: "send", abortMs: 60_000 });
-    expect(budget(119_999)).toEqual({ kind: "too_late", limit: "lease" });
-    expect(budget(240_000, { deadlineMs: 119_999 })).toEqual({ kind: "too_late", limit: "deadline" });
+    expect(budget(130_000)).toEqual({ kind: "send", abortMs: 60_000 });
+    expect(budget(129_999)).toEqual({ kind: "too_late", limit: "lease" });
+    expect(budget(240_000, { deadlineMs: 129_999 })).toEqual({ kind: "too_late", limit: "deadline" });
     // admit caps a lease at the deadline, so a tie is the deadline binding.
-    expect(budget(119_999, { deadlineMs: 119_999 })).toEqual({ kind: "too_late", limit: "deadline" });
+    expect(budget(129_999, { deadlineMs: 129_999 })).toEqual({ kind: "too_late", limit: "deadline" });
   });
 
-  test("gives the proposer a 40 s settlement reserve and a 150 s cap inside its 200 s lease", () => {
-    expect(CLIP_SELECTION_ROLE_BUDGET.proposer).toMatchObject({ leaseMs: 200_000, providerMs: 150_000, settlementReserveMs: 40_000, minRemainingAtStartMs: 50_001 });
-    expect(budget(200_000, { role: "proposer" })).toEqual({ kind: "send", abortMs: 150_000 });
-    expect(budget(120_000, { role: "proposer" })).toEqual({ kind: "send", abortMs: 80_000 });
-    expect(budget(100_000, { role: "proposer", elapsedMs: 20_000 })).toEqual({ kind: "send", abortMs: 40_000 });
-    expect(budget(40_001, { role: "proposer" })).toEqual({ kind: "send", abortMs: 1 });
-    expect(budget(40_000, { role: "proposer" })).toEqual({ kind: "too_late", limit: "lease" });
+  test("gives the proposer a 50 s settlement reserve and a 150 s cap inside its 220 s lease", () => {
+    expect(CLIP_SELECTION_ROLE_BUDGET.proposer).toMatchObject({ leaseMs: 220_000, providerMs: 150_000, settlementReserveMs: 50_000, minRemainingAtStartMs: 60_001 });
+    expect(budget(220_000, { role: "proposer" })).toEqual({ kind: "send", abortMs: 150_000 });
+    expect(budget(120_000, { role: "proposer" })).toEqual({ kind: "send", abortMs: 70_000 });
+    expect(budget(100_000, { role: "proposer", elapsedMs: 20_000 })).toEqual({ kind: "send", abortMs: 30_000 });
+    expect(budget(50_001, { role: "proposer" })).toEqual({ kind: "send", abortMs: 1 });
+    expect(budget(50_000, { role: "proposer" })).toEqual({ kind: "too_late", limit: "lease" });
   });
 });
 
@@ -204,12 +211,12 @@ describe("the attempt rule", () => {
     retriesAfter({ status, attemptCount, maxAttempts, retryAt, operationDeadlineAt });
   const { editor, proposer } = CLIP_SELECTION_ROLE_BUDGET;
 
-  test("an editor gets a second paid attempt, never a third", () => {
-    expect(editor.maxAttempts).toBe(2);
+  test("an editor gets a third paid attempt, never a fourth", () => {
+    expect(editor.maxAttempts).toBe(3);
     for (const retryAt of dueTimes) {
       expect(decide(0, editor.maxAttempts, retryAt)).toBe(true);
-      expect(decide(1, editor.maxAttempts, retryAt)).toBe(true);
-      expect(decide(2, editor.maxAttempts, retryAt)).toBe(false);
+      expect(decide(2, editor.maxAttempts, retryAt)).toBe(true);
+      expect(decide(3, editor.maxAttempts, retryAt)).toBe(false);
     }
   });
 
@@ -234,11 +241,14 @@ const id = (tail: number) => `00000000-0000-4000-8000-${String(tail).padStart(12
 const restores: Array<{ mockRestore(): void }> = [];
 afterEach(() => { for (const spy of restores.splice(0)) spy.mockRestore(); });
 
+/** The fake row's owner is `id(8)`; this is another Workflow instance. */
+const otherOwner = id(40);
+
 async function settlement(overrides: Record<string, unknown>, role: "editor" | "proposer" = "editor", transcriptOverrides: Record<string, unknown> = {},
-  capacityState: { usage: { requests: number; tokens: number; dueAt: Date | null }; head?: { id: string; operationDeadlineAt: Date } } = { usage: { requests: 0, tokens: 0, dueAt: null } }) {
+  capacityState: { usage: { requests: number; tokens: number; dueAt: Date | null }; head?: { id: string; operationDeadlineAt: Date } } = { usage: { requests: 0, tokens: 0, dueAt: null } }, parentOverrides: Record<string, unknown> = {}) {
   const transcript = { id: id(3), status: "completed", selectionContentHash: "e".repeat(64), selectionGeneration: 1, workflowAttemptId: id(4), sourceAudioId: null, sourceRevision: 1, sourceAudio: null,
     ...transcriptOverrides };
-  const reference = { dispatchId: id(1), deploymentEpoch: 1, kind: "operation_driver" as const, subject: { kind: "clip_selection_window" as const, id: id(2) }, generation: 1, inputHash: "a".repeat(64) };
+  const reference = { dispatchId: id(1), deploymentEpoch: 1, kind: "operation_driver" as const, subject: { kind: "clip_selection_window" as const, id: id(2) }, generation: (overrides.generation as number | undefined) ?? 1, inputHash: "a".repeat(64) };
   const row: Record<string, unknown> = { id: id(2), projectId: id(5), workflowRunId: id(6), workflowGeneration: 1, deploymentEpoch: 1, generation: 1, inputHash: reference.inputHash,
     windowCount: 1, windowIndex: role === "editor" ? 1 : 0, status: "running", attemptToken: id(7), executorOwner: id(8), attemptCount: 1, maxAttempts: CLIP_SELECTION_ROLE_BUDGET[role].maxAttempts,
     leaseExpiresAt: after(380_000), operationDeadlineAt: after(600_000), retryAt: null, errorCode: null, completedAt: null, resultStorageKey: null, estimatedTokens: 10,
@@ -258,12 +268,12 @@ async function settlement(overrides: Record<string, unknown>, role: "editor" | "
       findUniqueOrThrow: async () => ({ ...row }),
       update: async ({ data }: { data: Record<string, unknown> }) => { rowWrites.push(data); return { ...row, ...data }; },
     },
-    workflowRun: { findUniqueOrThrow: async () => ({ stage: "moment_detection", status: "waiting", deploymentEpoch: 1, generation: 1, attemptId: null, leaseOwner: null, leaseExpiresAt: null }) },
+    workflowRun: { findUniqueOrThrow: async () => ({ stage: "moment_detection", status: "waiting", deploymentEpoch: 1, generation: 1, attemptId: null, leaseOwner: null, leaseExpiresAt: null, ...parentOverrides }) },
     project: { findFirst: async () => ({ sourceRevision: 1 }) },
     // Selection proves the content through the generated hash column. Loading the words here would be the
     // per-admission copy that ran a shared Worker isolate out of memory.
     transcript: { findUnique: async () => transcript, findUniqueOrThrow: async () => { throw new Error("selection loaded the full transcript"); } },
-    executionAttempt: { updateMany: async (write: (typeof attemptWrites)[number]) => { attemptWrites.push(write); return { count: 1 }; } },
+    executionAttempt: { create: async () => ({}), updateMany: async (write: (typeof attemptWrites)[number]) => { attemptWrites.push(write); return { count: 1 }; } },
     executionDispatch: { findFirstOrThrow: async () => ({ inputHash: "b".repeat(64) }) },
   };
   const appended = async (_tx: unknown, input: { wakeKind?: string | null }) => { wakes.push(input.wakeKind); return { reference: { ...reference, dispatchId: id(20 + wakes.length) } }; };
@@ -292,9 +302,9 @@ describe("failure code past the operation deadline", () => {
   const expired = { leaseExpiresAt: after(-1), operationDeadlineAt: after(-1) };
   const queued = { status: "queued", attemptToken: null, executorOwner: null, leaseExpiresAt: null };
   const cases = [
-    { name: "an editor whose last paid call's lease ended", role: "editor", row: { ...expired, attemptCount: 2 }, code: "executor_lease_expired", kind: "superseded" },
-    { name: "an editor charged for every attempt, restored as queued", role: "editor", row: { ...queued, attemptCount: 2, operationDeadlineAt: after(-1) }, code: "selection_attempts_exhausted", kind: "failed" },
-    { name: "an editor with an attempt left", role: "editor", row: { ...expired, attemptCount: 1 }, code: "operation_deadline_exceeded", kind: "failed" },
+    { name: "an editor whose last paid call's lease ended", role: "editor", row: { ...expired, attemptCount: 3 }, code: "executor_lease_expired", kind: "superseded" },
+    { name: "an editor charged for every attempt, restored as queued", role: "editor", row: { ...queued, attemptCount: 3, operationDeadlineAt: after(-1) }, code: "selection_attempts_exhausted", kind: "failed" },
+    { name: "an editor with an attempt left", role: "editor", row: { ...expired, attemptCount: 2 }, code: "operation_deadline_exceeded", kind: "failed" },
     { name: "an uncharged running editor", role: "editor", row: { ...expired, attemptCount: 0 }, code: "operation_deadline_exceeded", kind: "failed" },
     { name: "an uncharged queued editor", role: "editor", row: { ...queued, attemptCount: 0, operationDeadlineAt: after(-1) }, code: "operation_deadline_exceeded", kind: "failed" },
     { name: "a proposer with its last lease ended", role: "proposer", row: { ...expired, attemptCount: 3 }, code: "operation_deadline_exceeded", kind: "failed" },
@@ -304,27 +314,119 @@ describe("failure code past the operation deadline", () => {
   for (const command of ["admit", "expire"] as const) test(`${command} keeps what ended an editor's last paid call`, async () => {
     for (const value of cases) {
       const { service, reference, rowWrites } = await settlement(value.row, value.role);
-      const result = await (command === "admit" ? service.admit(reference, { owner: id(8) }) : service.expire(reference));
+      const result = await (command === "admit" ? service.admit(reference, { owner: otherOwner }) : service.expire(reference));
       expect(result.kind, value.name).toBe(value.kind);
       expect(rowWrites, value.name).toEqual([{ status: "failed", leaseExpiresAt: null, errorCode: value.code, completedAt: now }]);
       for (const spy of restores.splice(0)) spy.mockRestore();
     }
   });
 
-  test("before the deadline a dead first attempt queues the second at once, a dead second fails, and a live one is left alone", async () => {
+  test("before the deadline a dead first attempt queues the second at once, a dead last one fails, and a live one is left alone", async () => {
     for (const command of ["admit", "expire"] as const) {
       const first = await settlement({ leaseExpiresAt: after(-1) });
-      expect((await (command === "admit" ? first.service.admit(first.reference, { owner: id(8) }) : first.service.expire(first.reference))).kind).toBe("superseded");
+      expect((await (command === "admit" ? first.service.admit(first.reference, { owner: otherOwner }) : first.service.expire(first.reference))).kind).toBe("superseded");
       expect(first.rowWrites).toEqual([{ status: "queued", generation: { increment: 1 }, attemptToken: null, executorOwner: null, leaseExpiresAt: null, retryAt: now, errorCode: "executor_lease_expired" }]);
       for (const spy of restores.splice(0)) spy.mockRestore();
-      const second = await settlement({ leaseExpiresAt: after(-1), attemptCount: 2 });
-      expect((await second.service.expire(second.reference)).kind).toBe("superseded");
-      expect(second.rowWrites).toEqual([{ status: "failed", leaseExpiresAt: null, errorCode: "executor_lease_expired", completedAt: now }]);
+      const last = await settlement({ leaseExpiresAt: after(-1), attemptCount: 3 });
+      expect((await last.service.expire(last.reference)).kind).toBe("superseded");
+      expect(last.rowWrites).toEqual([{ status: "failed", leaseExpiresAt: null, errorCode: "executor_lease_expired", completedAt: now }]);
       for (const spy of restores.splice(0)) spy.mockRestore();
     }
     const live = await settlement({});
     expect(await live.service.expire(live.reference)).toMatchObject({ kind: "wait", dueAt: after(380_000) });
     expect(live.rowWrites).toEqual([]);
+  });
+});
+
+describe("an attempt left by the same Workflow instance", () => {
+  const requeued = { status: "queued", generation: { increment: 1 }, attemptToken: null, executorOwner: null, leaseExpiresAt: null, retryAt: now, errorCode: "executor_lost" };
+  const lost = { status: "failed", failureCode: "executor_lost", revokedAt: now, finishedAt: now };
+  const head = { id: id(2), operationDeadlineAt: after(600_000) };
+
+  test("the owner is a UUID fixed by the instance id", async () => {
+    const owner = await clipSelectionWindowOwner("nf_a");
+    expect(owner).toMatch(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);
+    expect(await clipSelectionWindowOwner("nf_a")).toBe(owner);
+    expect(await clipSelectionWindowOwner("nf_b")).not.toBe(owner);
+  });
+
+  test("is revoked under a live lease and queued again at once, with its capacity place given away", async () => {
+    // Died before `start` (nothing charged) and after it (charged): `attemptCount` is not written either way.
+    for (const role of ["editor", "proposer"] as const) for (const attemptCount of [0, 1, 2]) {
+      const { service, reference, rowWrites, attemptWrites, wakes } = await settlement({ attemptCount }, role, {}, { usage: { requests: 0, tokens: 0, dueAt: null }, head });
+      expect(await service.admit(reference, { owner: id(8) })).toEqual({ kind: "superseded", dispatchIds: [id(21), id(23)] });
+      expect(rowWrites).toEqual([requeued]);
+      expect(attemptWrites).toEqual([{ where: { attemptToken: id(7), status: { in: ["admitted", "running"] } }, data: lost }]);
+      // The requeued row's own dispatch, then the account head's registration and its wake.
+      expect(wakes).toEqual([undefined, undefined, `sel_${id(7).replaceAll("-", "")}`]);
+      for (const spy of restores.splice(0)) spy.mockRestore();
+    }
+  });
+
+  test("fails the row when it was the last paid attempt, and wakes the parent", async () => {
+    const { service, reference, rowWrites, wakes } = await settlement({ attemptCount: 3 });
+    expect(await service.admit(reference, { owner: id(8) })).toEqual({ kind: "superseded", dispatchIds: [id(21)] });
+    expect(rowWrites).toEqual([{ status: "failed", leaseExpiresAt: null, errorCode: "executor_lost", completedAt: now }]);
+    expect(wakes).toEqual([`sel_${id(2).replaceAll("-", "")}`]);
+  });
+
+  test("waits out the lease once five attempts died uncharged, so a row cannot kill its isolate every few seconds", async () => {
+    const fifth = await settlement({ generation: 6, attemptCount: 1 });
+    expect((await fifth.service.admit(fifth.reference, { owner: id(8) })).kind).toBe("superseded");
+    expect(fifth.rowWrites).toEqual([requeued]);
+    for (const spy of restores.splice(0)) spy.mockRestore();
+    const sixth = await settlement({ generation: 7, attemptCount: 1 });
+    expect(await sixth.service.admit(sixth.reference, { owner: id(8) })).toMatchObject({ kind: "wait", dueAt: after(380_000) });
+    expect(sixth.rowWrites).toEqual([]);
+  });
+
+  test("another instance still waits for a live lease, and a lease wake leaves it alone", async () => {
+    const { service, reference, rowWrites, attemptWrites } = await settlement({});
+    expect(await service.admit(reference, { owner: otherOwner })).toMatchObject({ kind: "wait", dueAt: after(380_000) });
+    expect(await service.expire(reference)).toMatchObject({ kind: "wait", dueAt: after(380_000) });
+    expect(rowWrites).toEqual([]);
+    expect(attemptWrites).toEqual([]);
+  });
+
+  test("is not queued again once its parent is cancelled, its deadline passed, or its result is stored", async () => {
+    const cancelled = await settlement({}, "editor", {}, undefined, { status: "cancelled" });
+    expect((await cancelled.service.admit(cancelled.reference, { owner: id(8) })).kind).toBe("superseded");
+    expect(cancelled.rowWrites).toEqual([{ status: "cancelled", errorCode: "selection_source_superseded", leaseExpiresAt: null, completedAt: now }]);
+    for (const spy of restores.splice(0)) spy.mockRestore();
+
+    const late = await settlement({ leaseExpiresAt: after(-1), operationDeadlineAt: after(-1) });
+    expect((await late.service.admit(late.reference, { owner: id(8) })).kind).toBe("failed");
+    expect(late.rowWrites).toEqual([{ status: "failed", leaseExpiresAt: null, errorCode: "operation_deadline_exceeded", completedAt: now }]);
+    for (const spy of restores.splice(0)) spy.mockRestore();
+
+    // `complete` committed and its delivery failed: the replay only wakes the parent again.
+    const completed = await settlement({ status: "completed", leaseExpiresAt: null, completedAt: now });
+    expect(await completed.service.admit(completed.reference, { owner: id(8) })).toEqual({ kind: "completed", dispatchIds: [id(21)] });
+    expect(completed.rowWrites).toEqual([]);
+    expect(completed.attemptWrites).toEqual([]);
+  });
+
+  test("a late writer holding the old token changes nothing", async () => {
+    const { service, reference, rowWrites, attemptWrites } = await settlement({ status: "queued", generation: 2, attemptToken: null, executorOwner: null, leaseExpiresAt: null });
+    const attempt = { reference, token: id(7), owner: id(8) }, sha256 = "e".repeat(64);
+    expect(await service.start(attempt, { minRemainingMs: 1 })).toEqual({ kind: "superseded" });
+    await expect(service.planResultWrite(attempt, sha256)).rejects.toThrow("Selection owner lost");
+    expect((await service.complete(attempt, { storageKey: clipSelectionWindowResultKey(attempt, sha256, id(10)), etag: '"r"', sha256, byteLength: 10, tokensUsed: 1, providerRequestId: "req" })).kind).toBe("superseded");
+    expect((await service.retry(attempt, { code: "selection_execution_failed", dueAt: now })).kind).toBe("superseded");
+    expect(rowWrites).toEqual([]);
+    expect(attemptWrites).toEqual([]);
+  });
+
+  test("a reservation whose delivery failed is replaced by the same instance's next try, uncharged", async () => {
+    const owner = await clipSelectionWindowOwner("nf_a"), free = { usage: { requests: 0, tokens: 0, dueAt: null }, head };
+    const first = await settlement({ status: "queued", attemptToken: null, executorOwner: null, leaseExpiresAt: null, attemptCount: 0 }, "editor", {}, free);
+    expect((await first.service.admit(first.reference, { owner })).kind).toBe("acquired");
+    const held = first.rowWrites.at(-1)!;
+    expect(held).toMatchObject({ status: "running", executorOwner: owner, leaseExpiresAt: after(240_000) });
+    for (const spy of restores.splice(0)) spy.mockRestore();
+    const second = await settlement({ ...held, attemptCount: 0 }, "editor", {}, free);
+    expect((await second.service.admit(second.reference, { owner })).kind).toBe("superseded");
+    expect(second.rowWrites).toEqual([requeued]);
   });
 });
 
@@ -395,7 +497,7 @@ describe("lock modes", () => {
 describe("capacity wait clocks (kept in Stage 1a)", () => {
   test("a head editor waiting on a full account re-checks at the earliest running lease, not a slower timer", async () => {
     // Sol v5 B2: 200 s left, the account full, the earliest lease 35 s away. Re-checking then leaves 165 s,
-    // above the editor's 130 s minimum at start; a re-check capped at the deadline would lose the row.
+    // above the editor's 140 s minimum at start; a re-check capped at the deadline would lose the row.
     const queued = { status: "queued", attemptToken: null, executorOwner: null, leaseExpiresAt: null, attemptCount: 0, operationDeadlineAt: after(200_000) };
     const { service, reference, rowWrites } = await settlement(queued, "editor", {}, { usage: { requests: 1, tokens: 10, dueAt: after(35_000) }, head: { id: id(2), operationDeadlineAt: after(200_000) } });
     expect(await service.admit(reference, { owner: id(8) })).toEqual({ kind: "wait", dueAt: after(35_000), dispatchIds: [] });

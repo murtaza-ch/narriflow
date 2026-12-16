@@ -40,9 +40,13 @@ test("an editor result names its own slot and the one proposer result it read", 
   expect(clipSelectionEditorResultSchema.safeParse({ ...result, proposerResultHashes: ["b".repeat(64)] }).success).toBe(false);
 });
 
-test("a run's summary is five facts and nothing else", () => {
-  const summary = { deliveredClipIds: ["00000000-0000-4000-8000-000000000001"], clipsDelivered: 1, spareMoments: 4, belowFloor: false, uncheckedWindows: 0 };
-  expect(clipSelectionSummarySchema.parse(summary)).toEqual(summary);
-  for (const change of [{ spareMoments: -1 }, { uncheckedWindows: undefined }, { deliveredClipIds: ["clip"] }, { requested: 10 }])
+test("a run's summary is six facts and nothing else", () => {
+  const summary = { deliveredClipIds: ["00000000-0000-4000-8000-000000000001"], clipsDelivered: 1, spareMoments: 4, belowFloor: false, uncheckedWindows: 0,
+    emptyLengths: [{ range: "5_to_10m", reason: "no_cut" }, { range: "10_to_15m", reason: "search_failed" }] };
+  expect(clipSelectionSummarySchema.parse(summary)).toEqual(summary as never);
+  for (const change of [{ spareMoments: -1 }, { uncheckedWindows: undefined }, { deliveredClipIds: ["clip"] }, { requested: 10 }, { emptyLengths: [{ range: "auto", reason: "no_cut" }] },
+    { emptyLengths: [{ range: "5_to_10m", reason: "unknown" }] }])
     expect(clipSelectionSummarySchema.safeParse({ ...summary, ...change }).success).toBe(false);
+  // Runs finished before 2026-12-16 did not record it.
+  expect(clipSelectionSummarySchema.parse({ ...summary, emptyLengths: undefined }).emptyLengths).toEqual([]);
 });
