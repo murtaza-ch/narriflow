@@ -83,6 +83,8 @@ type SubmissionFacts = {
 	optionErrors?: Record<string, OptionError>;
 	/** Earlier posts of the chosen clips. Pairs they match are left out of the request. */
 	history?: readonly SocialClipHistoryItem[];
+	/** Reads them again as a new request is sent: another tab or person may have posted since. */
+	readHistory?: () => Promise<readonly SocialClipHistoryItem[]>;
 	/** Include published, sent and queued matches again; uncertain ones are never included. */
 	repostAnyway?: boolean;
 };
@@ -374,14 +376,19 @@ export function createPublishingCompositionSession(dependencies: {
 		}
 		return result;
 	}
-	function buildSubmission(input: SubmissionFacts) {
+	function buildSubmission(input: SubmissionFacts, latest: readonly SocialClipHistoryItem[]) {
 		const accepted = acceptedKeys(snapshot.result);
 		// Duplicates are left out of the request itself, not only hidden in the composer.
-		const skipped = skippedPairKeys(
-			pairs().map((pair) => pair.key),
-			classifyHistory(input.history ?? []),
-			input.repostAnyway === true,
-		);
+		// What the composer showed as skipped stays skipped, and posting again covers only the posts it showed.
+		const keys = pairs().map((pair) => pair.key);
+		const shown = classifyHistory(input.history ?? []);
+		const found = classifyHistory(latest);
+		const repost = input.repostAnyway === true;
+		const skipped = new Set([
+			...skippedPairKeys(keys, shown, repost),
+			...skippedPairKeys(keys.filter((key) => shown.has(key)), found, repost),
+			...skippedPairKeys(keys.filter((key) => !shown.has(key)), found, false),
+		]);
 		const included = pairs().filter((pair) => !accepted.has(pair.key) && !skipped.has(pair.key));
 		if (!included.length && pairs().some((pair) => !accepted.has(pair.key))) throw new Error(ALL_SKIPPED_ISSUE);
 		return bulkSocialScheduleSchema.parse({
@@ -468,10 +475,12 @@ export function createPublishingCompositionSession(dependencies: {
 			accountIds: [...new Set(pending.items.map((item) => item.accountId))],
 		});
 	}
-	/** Whether another tab has since saved a request of its own in place of this one. */
-	function supersededBy(payload: BulkSocialScheduleRequest) {
+	/** Whether another tab has since finished this request, or saved one of its own in its place. */
+	function superseded(payload: BulkSocialScheduleRequest) {
 		try {
-			const saved = bulkSocialScheduleSchema.safeParse(JSON.parse(storage.getItem(pendingKey) ?? "null"));
+			const raw = storage.getItem(pendingKey);
+			if (raw === null) return true;
+			const saved = bulkSocialScheduleSchema.safeParse(JSON.parse(raw));
 			return saved.success && saved.data.idempotencyKey !== payload.idempotencyKey;
 		} catch {
 			return false;
@@ -493,6 +502,7 @@ export function createPublishingCompositionSession(dependencies: {
 			}
 			let payload = snapshot.pending;
 			if (!payload) {
+				const latest = input.readHistory ? await input.readHistory() : [];
 				// Sent under a new key, a post another tab is still sending would be published twice.
 				const elsewhere = read(pendingKey, bulkSocialScheduleSchema);
 				if (unreadRecords.size > 0) return null;
@@ -504,7 +514,7 @@ export function createPublishingCompositionSession(dependencies: {
 					publish({ error: "Another tab is sending posts from this project. Check that submission before you send more." });
 					return null;
 				}
-				payload = buildSubmission(input);
+				payload = buildSubmission(input, latest);
 				// A request is never sent unless its exact identity and payload have been saved.
 				try {
 					storage.setItem(pendingKey, JSON.stringify(payload));
@@ -534,9 +544,9 @@ export function createPublishingCompositionSession(dependencies: {
 				throw new Error(incompleteOutcome);
 			const merged = mergeOutcome(outcome);
 			publish({ result: merged });
-			const superseded = supersededBy(payload);
+			const replaced = superseded(payload);
 			try {
-				if (!superseded) storage.setItem(outcomeKey, JSON.stringify(merged));
+				if (!replaced) storage.setItem(outcomeKey, JSON.stringify(merged));
 			} catch {
 				throw new Error(
 					"This browser could not save the submission result. Keep this page open and check the previous submission.",
@@ -549,7 +559,7 @@ export function createPublishingCompositionSession(dependencies: {
 				return null;
 			}
 			try {
-				if (!superseded) storage.removeItem(pendingKey);
+				if (!replaced) storage.removeItem(pendingKey);
 			} catch {
 				throw new Error(
 					"This browser could not clear the previous submission. Keep this page open and check it again.",
@@ -570,7 +580,7 @@ export function createPublishingCompositionSession(dependencies: {
 				![408, 409, 429].includes(error.status)
 			) {
 				try {
-					if (snapshot.pending && !supersededBy(snapshot.pending)) storage.removeItem(pendingKey);
+					if (snapshot.pending && !superseded(snapshot.pending)) storage.removeItem(pendingKey);
 					publish({ pending: null });
 				} catch {
 					publish({

@@ -712,7 +712,10 @@ async function transferUploadSession(
     projectId: opened.projectId,
     openRequest: null,
   };
-  if (input.storage) saveUploadResume(input.storage, { ...resume, transferActiveAt: clock() });
+  // Another tab may have replaced or finished this upload while the answer was on its way.
+  if (input.storage && loadUploadResume(input.storage, fingerprint)?.clientIdempotencyKey === resume.clientIdempotencyKey) {
+    saveUploadResume(input.storage, { ...resume, transferActiveAt: clock() });
+  }
   if (opened.outcome === "reconciling") return opened;
 
   const thumbnail = (input.prepareThumbnail ?? prepareUploadThumbnail)(input.file, input.signal).catch(() => null);
@@ -1007,7 +1010,7 @@ export function createUploadSessionBrowserAdapter(
   let discardRequested = false;
   /** The session a fresh upload may replace: closed, and proven clean. */
   let closedSessionId: string | null = null;
-  /** Whether this browser held a record of the file when the session closed. */
+  /** Whether this browser held a record of the file when its upload started or closed. */
   let closedSessionSaved = false;
   let currentInput: UploadSessionBrowserStartInput | null = null;
   let disposed = false;
@@ -1063,7 +1066,7 @@ export function createUploadSessionBrowserAdapter(
   ) => {
     if (disposed) return;
     closedSessionId = outcome.freshUploadAllowed ? outcome.sessionId : null;
-    closedSessionSaved = savedSessionId() != null;
+    closedSessionSaved ||= savedSessionId() != null;
     publish({
       ...currentSnapshot,
       phase: "failed",
@@ -1189,6 +1192,7 @@ export function createUploadSessionBrowserAdapter(
     discardRequested = false;
     closedSessionId = null;
     currentInput = input;
+    closedSessionSaved = savedSessionId() != null;
     const controller = new AbortController();
     activeController = controller;
     publish({
@@ -1430,13 +1434,13 @@ export function createUploadSessionBrowserAdapter(
     },
     async startFresh(input) {
       if (!closedSessionId || !currentInput) return;
-      // A saved record goes only when a tab replaces it. Uploading once more here would make a second project.
+      // A saved record goes when another tab replaces it, or clears it while uploading another file. Uploading once more here could make a second project.
       // A browser that could not save it at all says nothing about other tabs.
       if (closedSessionSaved && savedSessionId() !== closedSessionId) {
         closedSessionId = null;
         publish({
           ...currentSnapshot,
-          message: "This file was already uploaded again from another tab. Follow it there or in Projects.",
+          message: "This file may already be uploaded from another tab. Check Projects first, then try again if it isn't there.",
           failureCode: null,
           canStartFresh: false,
         });

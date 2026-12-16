@@ -456,9 +456,13 @@ export function PublishingComposer({
 		}
 	}
 	async function submit() {
-		// Another tab or person may have posted these since the last read. A failed read keeps the last answer.
-		const history = pending ? historyItems : ((await refetchHistory()).data ?? historyItems);
-		const outcome = await session.submit({ exports, options, optionErrors, preferredExportId, reviewOverrideReason: override, history, repostAnyway }, (payload) => api.schedule(config.projectId, payload).catch(openUpgradeOnRefusal(openUpgrade)));
+		const readHistory = async () => {
+			const answer = await refetchHistory();
+			// A check that just failed is said first. Submitting again, with that warning on screen, goes ahead.
+			if (answer.isError && !clipHistory.isError) throw new Error("Couldn't check earlier posts for duplicates. Look in Posts before you submit again.");
+			return answer.data ?? [];
+		};
+		const outcome = await session.submit({ exports, options, optionErrors, preferredExportId, reviewOverrideReason: override, history: historyItems, readHistory, repostAnyway }, (payload) => api.schedule(config.projectId, payload).catch(openUpgradeOnRefusal(openUpgrade)));
 		void refetchHistory();
 		if (outcome) await onSubmitted(outcome);
 	}

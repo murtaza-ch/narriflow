@@ -1043,6 +1043,17 @@ test("a post made in another window since the composer read the history is not s
 	expect(requests.filter((request) => request.url.endsWith("/schedule"))).toHaveLength(0);
 	expect(browser.document.body.textContent).toContain("Every chosen post is already published or queued.");
 });
+test("a check for earlier posts that fails on submit is said before anything is sent", async () => {
+	await render();
+	await click("Exact clip");
+	clipHistoryFails = true;
+	const sent = () => requests.filter((request) => request.url.endsWith("/schedule"));
+	await click("Publish now");
+	expect(sent()).toHaveLength(0);
+	expect(browser.document.body.textContent).toContain("Couldn't check earlier posts for duplicates.");
+	await click("Publish now");
+	expect(sent()).toHaveLength(1);
+});
 test("posting again anyway includes published pairs but never uncertain ones", async () => {
 	clipHistory = [historyItem(0, "posted", "2026-09-02T10:00:00.000Z"), historyItem(1, "needs_attention")];
 	await render();

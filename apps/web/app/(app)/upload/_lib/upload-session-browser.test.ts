@@ -2217,7 +2217,47 @@ describe("Upload Session browser adapter", () => {
     clearUploadResume(storage, record("77777777-8888-4999-8aaa-bbbbbbbbbbbb", REPLACEMENT).fingerprint);
     await after.startFresh(input);
     expect(requests).toEqual(["/api/upload-sessions/status", "/api/upload-sessions/status"]);
-    for (const adapter of [during, after]) expect(adapter.snapshot()).toMatchObject({ phase: "failed", canStartFresh: false, message: "This file was already uploaded again from another tab. Follow it there or in Projects." });
+    for (const adapter of [during, after]) expect(adapter.snapshot()).toMatchObject({ phase: "failed", canStartFresh: false, message: "This file may already be uploaded from another tab. Check Projects first, then try again if it isn't there." });
+  });
+
+  test("a late answer never brings back an upload another tab has finished", async () => {
+    const storage = memoryStorage();
+    const source = new File([new Uint8Array([1])], "late.wav", { type: "audio/wav", lastModified: 97 });
+    const adapter = createUploadSessionBrowserAdapter({
+      storage,
+      navigate: () => {},
+      fetcher: async () => {
+        clearUploadResume(storage, JSON.stringify([source.name, source.size, source.type, source.lastModified]));
+        queueMicrotask(() => adapter.dispose());
+        return Response.json({ outcome: "reconciling", sessionId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", projectId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", retryAfterSeconds: 1 });
+      },
+    });
+    await adapter.start({ file: source, title: "Late source", brandTemplateId: null, generationContext: { languageCode: "en", contentPack: {} } });
+    expect(parseStoredUploadResumes(storage.getItem(UPLOAD_RESUME_STORAGE_KEY))).toEqual([]);
+  });
+
+  test("a late closed answer does not offer a second upload of a file another tab finished", async () => {
+    const storage = memoryStorage();
+    const source = new File([new Uint8Array([1])], "slow.wav", { type: "audio/wav", lastModified: 98 });
+    const fingerprint = JSON.stringify([source.name, source.size, source.type, source.lastModified]);
+    saveUploadResume(storage, {
+      version: UPLOAD_RESUME_VERSION, openRequest: null, setup: null, transferActiveAt: null, fingerprint, fileName: source.name, title: "Slow source",
+      clientIdempotencyKey: "55555555-6666-4777-8888-999999999999", sessionId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", projectId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    });
+    const requests: string[] = [];
+    const adapter = createUploadSessionBrowserAdapter({
+      storage,
+      navigate: () => {},
+      fetcher: async (request) => {
+        requests.push(String(request));
+        clearUploadResume(storage, fingerprint);
+        return Response.json({ outcome: "terminal", sessionId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", state: "expired", failureCode: "upload_session_expired", freshUploadAllowed: true });
+      },
+    });
+    const input = { file: source, title: "Slow source", brandTemplateId: null, generationContext: { languageCode: "en", contentPack: {} } };
+    await adapter.start(input);
+    await adapter.startFresh(input);
+    expect(requests).toEqual(["/api/upload-sessions/status"]);
   });
 
   test("a browser that cannot save uploads can still replace a closed one", async () => {

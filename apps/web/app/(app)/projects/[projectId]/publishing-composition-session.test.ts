@@ -726,3 +726,71 @@ test("a second tab takes over what the first is sending, and never touches a req
 	await again;
 	expect(storage.getItem(`${storageKey}:submission`)).toBeNull();
 });
+
+test("an old reply never replaces a newer request's finished result", async () => {
+	const { storage } = memory();
+	const open = () => {
+		const tab = session(storage);
+		tab.open([clip.id], facts);
+		tab.updateDraft(draftKey, { caption: "Ready", title: "Ready" });
+		return tab;
+	};
+	const [first, second] = [open(), open()];
+	const completed = (postId: string) => ({
+		status: "completed",
+		items: [{ clipId: clip.id, accountId: account.id, status: "succeeded", socialPostId: postId, errorCode: null, retryable: false }],
+		counts: { succeeded: 1, failed: 0, ineligible: 0 },
+	});
+	const answer = deferred<unknown>();
+	const running = first.submit(submissionFacts, () => answer.promise);
+	await second.submit(submissionFacts, async () => null);
+	answer.resolve(completed(id(50)));
+	await running;
+	first.open([clip.id], facts);
+	first.updateDraft(draftKey, { caption: "Again", title: "Again" });
+	await first.submit(submissionFacts, async () => completed(id(51)));
+	await second.submit(submissionFacts, async () => completed(id(50)));
+	expect(JSON.parse(storage.getItem(`${storageKey}:outcome`)!).items[0].socialPostId).toBe(id(51));
+});
+
+test("nothing can be edited while earlier posts are read again, and a post shown as skipped stays skipped", async () => {
+	const { storage } = memory();
+	const state = session(storage);
+	state.open([clip.id], { ...facts, accounts: [...facts.accounts, { ...account, id: id(90) }] });
+	state.selectAccounts([account.id, id(90)]);
+	for (const accountId of [account.id, id(90)])
+		state.updateDraft(publishingDraftKey(clip.id, accountId), { caption: "Ready", title: "Ready" });
+	const queued = { postId: id(60), clipId: clip.id, accountId: id(90), platform: account.platform, status: "scheduled", scheduledFor: null, postedAt: null } as const;
+	const reread = deferred<[]>();
+	const sent: BulkSocialScheduleRequest[] = [];
+	const submitting = state.submit(
+		{ ...submissionFacts, options: { ...submissionFacts.options, [id(90)]: submissionFacts.options[account.id]! }, history: [queued], readHistory: () => reread.promise },
+		async (payload) => void sent.push(payload),
+	);
+	state.updateDraft(draftKey, { caption: "Changed too late" });
+	reread.resolve([]);
+	await submitting;
+	expect(sent[0]!.items.map((item) => [item.accountId, item.copy.caption])).toEqual([[account.id, "Ready"]]);
+});
+
+test("posting again covers only the earlier posts the person was shown", async () => {
+	const { storage } = memory();
+	const state = session(storage);
+	state.open([clip.id], { ...facts, accounts: [...facts.accounts, { ...account, id: id(90) }] });
+	state.selectAccounts([account.id, id(90)]);
+	for (const accountId of [account.id, id(90)])
+		state.updateDraft(publishingDraftKey(clip.id, accountId), { caption: "Ready", title: "Ready" });
+	const posted = (accountId: string) => ({ postId: id(60), clipId: clip.id, accountId, platform: account.platform, status: "posted", scheduledFor: null, postedAt: null }) as const;
+	const sent: BulkSocialScheduleRequest[] = [];
+	await state.submit(
+		{
+			...submissionFacts,
+			options: { ...submissionFacts.options, [id(90)]: submissionFacts.options[account.id]! },
+			history: [posted(account.id)],
+			readHistory: async () => [posted(account.id), posted(id(90))],
+			repostAnyway: true,
+		},
+		async (payload) => void sent.push(payload),
+	);
+	expect(sent[0]!.items.map((item) => item.accountId)).toEqual([account.id]);
+});
