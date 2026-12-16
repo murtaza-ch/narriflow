@@ -129,7 +129,7 @@ type Tx = Prisma.TransactionClient;
 export interface IngestJobLifecycleDependencies {
   prisma: PrismaClient;
   workflow: Pick<WorkflowRunLifecycle, "admitWithHandoff" | "dispatchRunWithinTransaction" | "cancelSourceExecutionsWithinTransaction">;
-  usage: Pick<ProcessingUsage, "reserve" | "settle" | "release">;
+  usage: Pick<ProcessingUsage, "reserve" | "fitToSource" | "settle" | "release">;
   requireRetryActor(actorUserId: string, workspaceId: string): Promise<unknown>;
   sourceBucket?: string;
   /** Required for video publication. Performs only typed validation/DB facts, never R2 I/O under locks. */
@@ -909,7 +909,11 @@ export class IngestJobLifecycle {
         if (job.generationHandoffRetryAt && job.generationHandoffRetryAt > now) return { kind: "deferred", retryAt: job.generationHandoffRetryAt, dispatchIds: [] };
         // Re-read the latest pack under the admission lock. Drafts never authorize STT.
         const pack = await tx.contentPack.findFirst({ where: { projectId: project.id }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] });
-        if (!pack || pack.draft) return { kind: "waiting_for_pack", dispatchIds: [] };
+        if (!pack || pack.draft) {
+          // The person may take days to choose the settings. The measured length is known, so only its credits stay held.
+          await this.deps.usage.fitToSource(tx, project.id);
+          return { kind: "waiting_for_pack", dispatchIds: [] };
+        }
         const existing = await this.acknowledgeGenerationForPack(tx, job, pack.id, epoch);
         if (existing) return existing;
         const probe = sourceProbeSchema.safeParse(project.sourceProbe).data;

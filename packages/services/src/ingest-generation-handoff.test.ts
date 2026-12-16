@@ -15,7 +15,7 @@ afterEach(() => { for (const spy of spies.splice(0)) spy.mockRestore(); });
 type HandoffFilter = { some?: { id: { not: string } }; none?: { id: { not: string } } };
 
 /** One project's handoff over in-memory rows. `runs` are the pack's speech-to-text runs, each with the jobs that handed off to it. */
-function handoff(input: { jobId: string; audioSec: number | null; probeSec: number | null; captionedVideo?: boolean; runs?: Array<{ id: string; jobs: string[] }> }) {
+function handoff(input: { jobId: string; audioSec: number | null; probeSec: number | null; captionedVideo?: boolean; draft?: boolean; runs?: Array<{ id: string; jobs: string[] }> }) {
   const reference = { dispatchId: "00000000-0000-4000-8000-000000000007", deploymentEpoch: 1, kind: "import_pipeline", subject: { kind: "ingest_job", id: input.jobId }, generation: 1, inputHash: "a".repeat(64) } as unknown as ExecutionDispatchReference;
   const ready = input.probeSec !== null;
   const job = { id: input.jobId, projectId: PROJECT, deploymentEpoch: 1, generation: 1, sourceRevision: 1, status: ready ? "completed" : "running", generationHandoffAt: null as Date | null,
@@ -28,7 +28,7 @@ function handoff(input: { jobId: string; audioSec: number | null; probeSec: numb
     project: { findFirst: async () => project, update: async () => project },
     sourceAudio: { findUnique: async () => input.audioSec === null ? null : { id: "audio", durationSeconds: input.audioSec } },
     contentPack: {
-      findFirst: async () => ({ id: PACK, projectId: PROJECT, draft: false, mode: input.captionedVideo ? "caption_only" : "clips", captionedVideo: input.captionedVideo ? {} : null, processingStartSec: null, processingEndSec: null, finishing: null }),
+      findFirst: async () => ({ id: PACK, projectId: PROJECT, draft: input.draft ?? false, mode: input.captionedVideo ? "caption_only" : "clips", captionedVideo: input.captionedVideo ? {} : null, processingStartSec: null, processingEndSec: null, finishing: null }),
       findUnique: async () => null,
     },
     workflowRun: {
@@ -42,10 +42,10 @@ function handoff(input: { jobId: string; audioSec: number | null; probeSec: numb
   } as unknown as Prisma.TransactionClient;
   spies.push(spyOn(executionDispatch, "readExecutionDispatch").mockImplementation((async () => ({ reference })) as never));
   const admitted: string[] = [], dispatched: string[] = [];
-  let settled = 0;
+  let settled = 0, fitted = 0;
   const lifecycle = new IngestJobLifecycle({
     now: () => now,
-    usage: { settle: async () => { settled++; return { outcome: "settled", charged: false, settledSeconds: 1 }; } },
+    usage: { fitToSource: async () => { fitted++; }, settle: async () => { settled++; return { outcome: "settled", charged: false, settledSeconds: 1 }; } },
     workflow: {
       dispatchRunWithinTransaction: async (_tx: unknown, id: string) => { dispatched.push(id); return { reference: { dispatchId: `driver-${id}`, deploymentEpoch: 1 } }; },
       admitWithHandoff: async ({ idempotencyKey }: { idempotencyKey: string }, body: (client: unknown, run: { id: string; created: boolean }) => Promise<string[]>) => {
@@ -54,7 +54,7 @@ function handoff(input: { jobId: string; audioSec: number | null; probeSec: numb
       },
     },
   } as unknown as IngestJobLifecycleDependencies);
-  return { job, admitted, dispatched, settled: () => settled, run: () => lifecycle.handoffGenerationWithinTransaction(tx, reference) };
+  return { job, admitted, dispatched, settled: () => settled, fitted: () => fitted, run: () => lifecycle.handoffGenerationWithinTransaction(tx, reference) };
 }
 
 test("a retried intake starts its own generation, since its failed predecessor's was cancelled", async () => {
@@ -85,4 +85,13 @@ test("a captioned video is held to the video's length, never its longer audio's"
   // A length that fits does not wait.
   const fits = handoff({ jobId: FIRST_JOB, audioSec: 60, probeSec: null, captionedVideo: true });
   expect((await fits.run()).kind).toBe("admitted");
+});
+
+test("an intake whose settings are still a draft starts nothing, and its hold shrinks to the measured source", async () => {
+  const waiting = handoff({ jobId: FIRST_JOB, audioSec: null, probeSec: 703, draft: true });
+  expect(await waiting.run()).toEqual({ kind: "waiting_for_pack", dispatchIds: [] });
+  expect([waiting.fitted(), waiting.settled(), waiting.admitted]).toEqual([1, 0, []]);
+  const saved = handoff({ jobId: FIRST_JOB, audioSec: null, probeSec: 703 });
+  await saved.run();
+  expect([saved.fitted(), saved.settled()]).toEqual([0, 1]);
 });

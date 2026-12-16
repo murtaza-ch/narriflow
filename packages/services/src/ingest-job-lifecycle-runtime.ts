@@ -24,6 +24,7 @@ export function getIngestJobLifecycle(): IngestJobLifecycle {
         workspaceService.requireActor(actor, workspace, "processing.consume"),
       usage: {
         reserve: (tx, input) => getProcessingUsage().reserve(tx, input),
+        fitToSource: (tx, projectId) => getProcessingUsage().fitToSource(tx, projectId),
         settle: (tx, projectId) => getProcessingUsage().settle(tx, projectId),
         release: (tx, input) => getProcessingUsage().release(tx, input),
       },

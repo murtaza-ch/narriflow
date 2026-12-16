@@ -381,10 +381,11 @@ dbDescribe("Processing Usage PostgreSQL interface", () => {
       const project = await measuredProject(ws.id, Math.ceil(declaredSeconds));
       expect([declaredSeconds, (await reserve(module, ws.id, { projectId: project.id, declaredSeconds })).reservedSeconds]).toEqual([declaredSeconds, debit]);
     }
-    // A better duration fact resizes to whole credits too.
-    const projectId = randomUUID();
-    await reserve(module, ws.id, { projectId, declaredSeconds: 600 });
-    expect((await module.resize({ projectId, seconds: 60.5 })).reservedSeconds).toBe(120);
+    // A measured source shrinks its hold to whole credits too.
+    const measured = await measuredProject(ws.id, 60.5);
+    await reserve(module, ws.id, { projectId: measured.id, declaredSeconds: 600 });
+    await prisma.$transaction((tx) => module.fitToSource(tx, measured.id));
+    expect((await row(measured.id)).reservedSeconds).toBe(120);
     const rows = await prisma.processingUsageReservation.findMany({ where: { workspaceId: ws.id } });
     for (const usageRow of rows) expect(usageRow.reservedSeconds % 60).toBe(0);
   })));
@@ -614,25 +615,19 @@ dbDescribe("Processing Usage PostgreSQL interface", () => {
     expect((await module.summarize(ws.id)).usedCredits).toBe(0);
   })));
 
-  test("resize shrinks, grows from the remaining allowance, or refuses without changing the row", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
+  test("a waiting intake's hold shrinks to its measured source and never grows", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
     clock = new Date();
     const { workspace: ws } = await workspace("free");
     const module = usage();
-    const projectId = randomUUID();
-    await reserve(module, ws.id, { projectId });
-    expect((await module.resize({ projectId, seconds: 600 })).reservedSeconds).toBe(600);
+    const unknown = await measuredProject(ws.id, 600);
+    await reserve(module, ws.id, { projectId: unknown.id });
+    await prisma.$transaction((tx) => module.fitToSource(tx, unknown.id));
+    expect((await row(unknown.id)).reservedSeconds).toBe(600);
     expect((await module.summarize(ws.id)).remainingCredits).toBe(50);
-    expect((await module.resize({ projectId, seconds: 1200 })).reservedSeconds).toBe(1200);
-    expect((await refusal(module.resize({ projectId, seconds: 3601 }))).code).toBe("upload_too_long");
-    await filler(ws.id, 2100);
-    // 3600 - 1200 - 2100 leaves 5 credits to grow into; 1501 s needs 26 credits.
-    const exhausted = await refusal(module.resize({ projectId, seconds: 1501 }));
-    expect(exhausted).toMatchObject({
-      code: "credits_exhausted",
-      details: { remainingCredits: 25, spentCredits: 35, requestedCredits: 26 },
-    });
-    expect((await row(projectId)).reservedSeconds).toBe(1200);
-    expect((await module.resize({ projectId, seconds: 1500 })).reservedSeconds).toBe(1500);
+    const longer = await measuredProject(ws.id, 600);
+    await reserve(module, ws.id, { projectId: longer.id, declaredSeconds: 60 });
+    await prisma.$transaction((tx) => module.fitToSource(tx, longer.id));
+    expect((await row(longer.id)).reservedSeconds).toBe(60);
   })));
 
   test("settlement charges the probed duration's whole credits once, at the boundary, and refuses what can't fit", bindServiceTestEnvironment(prismaGlobal.bind(async () => {

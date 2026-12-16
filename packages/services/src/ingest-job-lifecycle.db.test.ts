@@ -69,6 +69,7 @@ dbDescribe("Ingest Job lifecycle PostgreSQL interface", () => {
     return {
       reserve: (tx, input) => real.reserve(tx, input),
       release: (tx, input) => real.release(tx, input),
+      fitToSource: (tx, projectId) => real.fitToSource(tx, projectId),
       settle: async (tx, projectId) => {
         await hooks.beforeSettle?.();
         return real.settle(tx, projectId);

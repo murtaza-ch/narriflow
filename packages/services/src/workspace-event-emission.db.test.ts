@@ -455,7 +455,7 @@ dbDescribe("Workspace Events written by operation settlement", () => {
       return new IngestJobLifecycle({ prisma, workflow: new WorkflowRunLifecycle({ prisma }), requireRetryActor: async () => {}, now: () => new Date(Math.max(clock, Date.now())),
         executionInputHash: job => ingestExecutionInputHash(job, "f".repeat(64)),
         validateVideo: createSourceVideoValidator({ release: async () => false }),
-        usage: { reserve: async () => undefined as never, release: async () => undefined as never, settle: async () => ({ outcome: "settled" }) as never } });
+        usage: { reserve: async () => undefined as never, release: async () => undefined as never, fitToSource: async () => {}, settle: async () => ({ outcome: "settled" }) as never } });
     }
     async function handoff(jobId: string) {
       const job = await prisma.ingestJob.findUniqueOrThrow({ where: { id: jobId } });

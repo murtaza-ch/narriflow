@@ -29,7 +29,7 @@ import type { MaintenancePage, MaintenancePageResult } from "./execution-mainten
 type Tx = Prisma.TransactionClient;
 
 /** Interactive-transaction bounds for any transaction that admits, settles,
- * or resizes usage. Admissions can queue on the Workspace lock under bursts,
+ * or shrinks usage. Admissions can queue on the Workspace lock under bursts,
  * so Prisma's 2 s wait and 5 s lifetime defaults are too short. */
 export const PROCESSING_USAGE_TRANSACTION = {
   maxWait: 10_000,
@@ -248,7 +248,7 @@ export interface ProcessingUsageLogRecord {
   message: string;
   intent:
     | "reserve"
-    | "resize"
+    | "fit"
     | "settle"
     | "release"
     | "refund"
@@ -259,6 +259,7 @@ export interface ProcessingUsageLogRecord {
   intakeKind?: ProcessingIntakeKind;
   previousState?: ProcessingUsageState | null;
   nextState?: ProcessingUsageState;
+  previousReservedSeconds?: number;
   reservedSeconds?: number;
   settledSeconds?: number | null;
   remainingSeconds?: number;
@@ -510,86 +511,61 @@ export class ProcessingUsage {
   }
 
   /**
-   * Resizes an unsettled reservation from a better duration fact. A smaller
-   * fact releases the difference; a larger one takes it from the remaining
-   * allowance or throws a typed refusal. Facts never settle.
+   * Shrinks an unsettled reservation to the measured source, so an intake that
+   * waits for its settings holds only what it will cost. A source that needs
+   * more than it reserved is left for settlement, which can refuse it. Runs in
+   * the transaction that found the intake waiting, under its Workspace lock.
    */
-  async resize(input: {
-    projectId: string;
-    seconds: number;
-  }): Promise<ProcessingUsageReservationView> {
-    const sourceSeconds = knownSeconds(input.seconds);
-    if (sourceSeconds === null) throw new Error("processing_usage_resize_invalid");
-    const next = creditDebitSeconds(sourceSeconds);
-    return this.deps.prisma.$transaction(async (tx) => {
-      const head = await tx.processingUsageReservation.findUnique({
-        where: { projectId: input.projectId },
-        select: { workspaceId: true },
-      });
-      if (!head) throw new Error("processing_usage_not_reserved");
-      await this.lockWorkspace(tx, head.workspaceId);
-      const row = await tx.processingUsageReservation.findUniqueOrThrow({
-        where: { projectId: input.projectId },
-      });
-      if (row.state !== "reserved" || row.reservedSeconds === next)
-        return view(row);
-      const { tier } = await this.workspaceTier(tx, row.workspaceId);
-      const remainingSeconds = await this.remainingSeconds(
-        tx,
-        row.workspaceId,
-        tier,
-        row.periodStart,
-      );
-      const failure =
-        sourceExceedsLimit(sourceSeconds, planLimits(tier).maxSourceSeconds)
-          ? tooLong(tier, sourceSeconds, remainingSeconds + row.reservedSeconds)
-          : next - row.reservedSeconds > remainingSeconds
-            ? creditsExhausted({
-                tier,
-                periodStart: row.periodStart,
-                remainingSeconds: remainingSeconds + row.reservedSeconds,
-                requestedSeconds: sourceSeconds,
-              })
-            : null;
-      if (failure) {
-        this.log({
-          level: "warn",
-          message: "processing_usage_resize_refused",
-          intent: "resize",
-          disposition: "refused",
-          workspaceId: row.workspaceId,
-          projectId: row.projectId,
-          intakeKind: row.intakeKind,
-          previousState: row.state,
-          reservedSeconds: row.reservedSeconds,
-          remainingSeconds,
-          failureCode: failure.code,
-        });
-        throw failure;
-      }
-      const changed = await tx.processingUsageReservation.updateMany({
-        where: { projectId: row.projectId, state: "reserved" },
-        data: { reservedSeconds: next },
-      });
-      const resized = await tx.processingUsageReservation.findUniqueOrThrow({
-        where: { projectId: row.projectId },
-      });
-      if (!changed.count) return view(resized);
-      this.log({
-        level: "info",
-        message: "processing_usage_resized",
-        intent: "resize",
-        disposition: next < row.reservedSeconds ? "shrunk" : "grown",
-        workspaceId: row.workspaceId,
-        projectId: row.projectId,
-        intakeKind: row.intakeKind,
-        previousState: row.state,
-        nextState: resized.state,
-        reservedSeconds: next,
-        remainingSeconds: remainingSeconds + row.reservedSeconds - next,
-      });
-      return view(resized);
-    }, PROCESSING_USAGE_TRANSACTION);
+  async fitToSource(tx: Tx, projectId: string): Promise<void> {
+    const project = await tx.project.findUnique({
+      where: { id: projectId },
+      select: { workspaceId: true },
+    });
+    if (!project) return;
+    await this.lockWorkspace(tx, project.workspaceId);
+    const [row, seconds] = await Promise.all([
+      tx.processingUsageReservation.findUnique({ where: { projectId } }),
+      this.measuredSource(tx, projectId),
+    ]);
+    if (row?.state !== "reserved" || seconds === null) return;
+    const reservedSeconds = creditDebitSeconds(seconds);
+    if (reservedSeconds >= row.reservedSeconds) return;
+    const changed = await tx.processingUsageReservation.updateMany({
+      where: { projectId, state: "reserved" },
+      data: { reservedSeconds },
+    });
+    if (changed.count !== 1) return;
+    this.log({
+      level: "info",
+      message: "processing_usage_fitted",
+      intent: "fit",
+      disposition: "shrunk",
+      workspaceId: row.workspaceId,
+      projectId,
+      intakeKind: row.intakeKind,
+      previousState: row.state,
+      nextState: row.state,
+      previousReservedSeconds: row.reservedSeconds,
+      reservedSeconds,
+    });
+  }
+
+  /** The measured length of a Project's current source, or null until ingest
+   * has produced one. */
+  private async measuredSource(tx: Tx, projectId: string): Promise<number | null> {
+    const project = await tx.project.findUniqueOrThrow({
+      where: { id: projectId },
+      select: { ingestStatus: true, sourceProbe: true, sourceRevision: true },
+    });
+    const audio = await tx.sourceAudio.findUnique({ where: {
+      projectId_sourceRevision: { projectId, sourceRevision: project.sourceRevision },
+    }, select: { durationSeconds: true } });
+    const probe = sourceProbeSchema.safeParse(project.sourceProbe);
+    // Audio readiness is independent of video readiness. Whole-source evidence
+    // is immutable and fenced to the current revision before it reaches here.
+    const audioReady = Boolean(audio) && !["failed", "pending", "uploading"].includes(project.ingestStatus);
+    if (!audioReady && project.ingestStatus !== "ready") return null;
+    return knownSeconds(audio?.durationSeconds ?? (probe.success ? probe.data.durationSec : null));
   }
 
   /**
@@ -604,12 +580,9 @@ export class ProcessingUsage {
     });
     if (!head) throw new Error("processing_usage_project_missing");
     await this.lockWorkspace(tx, head.workspaceId);
-    const [row, project, workspace] = await Promise.all([
+    const [row, seconds, workspace] = await Promise.all([
       tx.processingUsageReservation.findUnique({ where: { projectId } }),
-      tx.project.findUniqueOrThrow({
-        where: { id: projectId },
-        select: { ingestStatus: true, sourceProbe: true, sourceRevision: true },
-      }),
+      this.measuredSource(tx, projectId),
       this.workspaceTier(tx, head.workspaceId),
     ]);
     if (row?.state === "settled" || row?.state === "refunded")
@@ -618,16 +591,7 @@ export class ProcessingUsage {
         charged: false,
         settledSeconds: row.settledSeconds ?? 0,
       };
-    const audio = await tx.sourceAudio.findUnique({ where: {
-      projectId_sourceRevision: { projectId, sourceRevision: project.sourceRevision },
-    }, select: { durationSeconds: true } });
-    const probe = sourceProbeSchema.safeParse(project.sourceProbe);
-    const seconds = knownSeconds(audio?.durationSeconds ?? (probe.success ? probe.data.durationSec : null));
-    // Audio readiness is independent of video readiness. Whole-source evidence
-    // is immutable and fenced to the current revision before it reaches here.
-    const audioReady = Boolean(audio) && !["failed", "pending", "uploading"].includes(project.ingestStatus);
-    if ((!audioReady && project.ingestStatus !== "ready") || seconds === null)
-      return { outcome: "not_ready" };
+    if (seconds === null) return { outcome: "not_ready" };
 
     const { tier } = workspace;
     // Every intake reserves at acceptance. A missing row is a defect; a
