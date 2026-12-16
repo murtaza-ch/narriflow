@@ -49,8 +49,9 @@ export interface DatabaseClientResource {
   dispose(): Promise<void>;
 }
 
-/** Connected clients one isolate may hold. Each holds its own query compiler in the isolate's shared
- * WASM memory, which never shrinks, so this bounds the isolate's high-water mark. */
+/** Connected clients one isolate may hold. Each holds a query compiler in the isolate's shared WASM memory,
+ * which never shrinks, and its pool's connections. The decoded parameter graph, about 22 MB of heap, is one
+ * per isolate (`patches/@prisma%2Fclient`), not one per client. */
 export const DATABASE_CLIENTS_PER_ISOLATE = 3;
 /** How long a scope waits for a Database Slot before `DatabaseBusyError`. A fetch answers within an
  * executor's 20 s attempt; a Workflow step stays below Prisma's 10 s `maxWait`. */
@@ -73,7 +74,7 @@ interface DatabaseScopeAdmission {
   /** Default "background". */
   priority?: DatabaseSlotPriority;
   /** Default: this isolate's slots. */
-  slots?: DatabaseClientSlots;
+  slots?: IsolateSlots;
 }
 
 /** The part of a Prisma driver adapter factory a client uses. */
@@ -121,7 +122,7 @@ export function databaseBusy(error: unknown): boolean {
   return false;
 }
 
-export interface DatabaseSlotPermit {
+export interface IsolateSlotPermit {
   readonly acquiredAt: number;
 }
 
@@ -133,7 +134,9 @@ interface Waiter {
   seenAt: number;
 }
 
-interface DatabaseClientSlotsOptions {
+interface IsolateSlotsOptions {
+  /** Prefixes the log lines. The defaults are the Database Slots'. */
+  label?: string;
   capacity?: number;
   waitMs?: Readonly<Record<WaitingPriority, number>>;
   reclaimMs?: number;
@@ -143,7 +146,8 @@ interface DatabaseClientSlotsOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
-/** The isolate's Database Slots: at most `capacity` connected clients, apart from logged overdrafts.
+/** At most `capacity` holders at once in this isolate, apart from logged overdrafts. The Database Slots are one
+ * set (connected clients); clip selection's capsule decodes are another.
  * Waiters queue request class first, then by arrival; a waiter takes a slot when fewer waiters are ahead
  * of it than slots are free, so a slow head never idles the others. Nothing is granted across
  * invocations: a waiter whose invocation ended stops checking in and is pruned, and a waiter whose wait
@@ -152,9 +156,10 @@ interface DatabaseClientSlotsOptions {
  * reopen or cron that waited out its budget, may take a free slot a waiter was about to take, and a live
  * waiter silent for the stale window is indistinguishable from an ended one; either way the waiter keeps
  * its place and budget. */
-export class DatabaseClientSlots {
+export class IsolateSlots {
   readonly capacity: number;
-  private readonly held = new Set<DatabaseSlotPermit>();
+  private readonly label: string;
+  private readonly held = new Set<IsolateSlotPermit>();
   private readonly queues: Record<WaitingPriority, Waiter[]> = { request: [], background: [] };
   private readonly waitMs: Readonly<Record<WaitingPriority, number>>;
   private readonly reclaimMs: number;
@@ -165,7 +170,8 @@ export class DatabaseClientSlots {
   private arrivals = 0;
   private latest = Number.NEGATIVE_INFINITY;
 
-  constructor(options: DatabaseClientSlotsOptions = {}) {
+  constructor(options: IsolateSlotsOptions = {}) {
+    this.label = options.label ?? "db_slot";
     this.capacity = options.capacity ?? DATABASE_CLIENTS_PER_ISOLATE;
     this.waitMs = options.waitMs ?? DATABASE_CLIENT_WAIT_MS;
     this.reclaimMs = options.reclaimMs ?? DATABASE_SLOT_RECLAIM_MS;
@@ -185,11 +191,11 @@ export class DatabaseClientSlots {
     return this.latest;
   }
   /** Whether this permit still counts: false once released or reclaimed. */
-  holds(permit: DatabaseSlotPermit): boolean { return this.held.has(permit); }
+  holds(permit: IsolateSlotPermit): boolean { return this.held.has(permit); }
 
   /** Waits for a slot. Once this priority's wait runs out it rejects with `DatabaseBusyError`, or, for a
    * caller that must not fail (`overdraft`), takes a slot over the cap. */
-  async acquire(priority: WaitingPriority, onTimeout: "refuse" | "overdraft" = "refuse"): Promise<DatabaseSlotPermit> {
+  async acquire(priority: WaitingPriority, onTimeout: "refuse" | "overdraft" = "refuse"): Promise<IsolateSlotPermit> {
     const queue = this.queues[priority];
     const enqueuedAt = this.now();
     const waiter: Waiter = { priority, sequence: this.arrivals++, enqueuedAt, seenAt: enqueuedAt };
@@ -201,7 +207,7 @@ export class DatabaseClientSlots {
         const waitedMs = now - waiter.enqueuedAt;
         if (waitedMs >= this.waitMs[priority]) {
           if (onTimeout === "overdraft") return this.take();
-          log("warn", "db_slot_timeout", { priority, waitedMs: Math.round(waitedMs), queued: this.queued - (queue.includes(waiter) ? 1 : 0), live: this.held.size });
+          log("warn", `${this.label}_timeout`, { priority, waitedMs: Math.round(waitedMs), queued: this.queued - (queue.includes(waiter) ? 1 : 0), live: this.held.size });
           throw new DatabaseBusyError(priority, Math.round(waitedMs));
         }
         // Pruned as stale while this invocation was slow to resume: rejoin at the original place.
@@ -222,14 +228,14 @@ export class DatabaseClientSlots {
   }
 
   /** Takes a slot without waiting, over the cap if need be. */
-  take(): DatabaseSlotPermit {
+  take(): IsolateSlotPermit {
     const permit = { acquiredAt: this.now() };
     this.held.add(permit);
     return permit;
   }
 
   /** Returns a permit. Idempotent; a reclaimed permit is already gone. */
-  release(permit: DatabaseSlotPermit): void {
+  release(permit: IsolateSlotPermit): void {
     this.held.delete(permit);
   }
 
@@ -249,12 +255,12 @@ export class DatabaseClientSlots {
       const heldMs = now - permit.acquiredAt;
       if (heldMs < this.reclaimMs) continue;
       this.held.delete(permit);
-      log("warn", "db_slot_reclaimed", { heldMs: Math.round(heldMs), live: this.held.size });
+      log("warn", `${this.label}_reclaimed`, { heldMs: Math.round(heldMs), live: this.held.size });
     }
   }
 }
 
-const isolateSlots = new DatabaseClientSlots();
+const isolateSlots = new IsolateSlots();
 
 /** Waits for `acquire` once per resource, then connects. Prisma builds a client's query compiler only
  * after `connect()` resolves, so this gates exactly the memory, and a client that never queries takes
@@ -290,7 +296,7 @@ async function disposeResource(resource: ScopeResource | undefined): Promise<boo
     console.warn(JSON.stringify({ level: "warn", message: "database_scope_dispose_failed", errorName: error instanceof Error ? error.name : typeof error }));
   } finally {
     // Prisma's debug module keeps its last 100 argument lists even with DEBUG off. A failed query's
-    // error lands there and its stack pins the ~22 MB engine. This must be the adapter's own module
+    // error lands there and its stack pins the client's engine. This must be the adapter's own module
     // instance; the Worker bundle audit checks that only one is emitted.
     clearLogs();
   }
@@ -318,7 +324,7 @@ export class DatabaseScope {
   }
 
   /** Disposes the current client; the next `client()` opens a fresh one. For a step that waits on slow
-   * I/O outside any transaction: a live client is about 22 MB of heap, and a waiting step needs none.
+   * I/O outside any transaction: a live client holds a Database Slot, and a waiting step needs none.
    * Disposal also clears Prisma's debug history, where a failed query's error would otherwise stay. */
   async release(): Promise<void> {
     const resource = this.resource;
@@ -349,7 +355,7 @@ export class DatabaseScope {
     if ("createClient" in options) return options.createClient();
     const slots = options.slots ?? isolateSlots;
     const priority = options.priority ?? "background";
-    let permit: DatabaseSlotPermit | undefined;
+    let permit: IsolateSlotPermit | undefined;
     const factory = "adapter" in options
       ? options.adapter
       : new PrismaPg({ connectionString: options.connectionString, ...DATABASE_POOL_DEFAULTS, ...options.pool });
@@ -376,7 +382,7 @@ export class DatabaseScope {
   /** A scope nested in one that holds a slot borrows without waiting, which rules out deadlock. A reopened
    * scope (settling after a paid call) and cron (each window read once) must not fail: they wait at request
    * priority, then take a slot over the cap. Everyone else waits and may be refused. */
-  private async admit(slots: DatabaseClientSlots, priority: DatabaseSlotPriority): Promise<DatabaseSlotPermit> {
+  private async admit(slots: IsolateSlots, priority: DatabaseSlotPriority): Promise<IsolateSlotPermit> {
     const reason = priority === "cron" ? "cron" : this.parent?.holdsSlot() ? "nested" : this.reopening ? "reopen" : undefined;
     const startedAt = slots.now();
     const permit = reason === "nested" ? slots.take()

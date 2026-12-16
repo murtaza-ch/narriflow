@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 
 interface BundleInput {
   imports?: Array<{ path: string; external?: boolean }>;
@@ -50,8 +50,18 @@ const emittedDebug = [...emitted.keys()].filter((path) => debugModule.test(path)
 const prismaDebug = { clientDebug, adapterDebug, emittedDebug };
 const prismaDebugShared = clientDebug.length === 1 && adapterDebug.length === 1 && clientDebug[0] === adapterDebug[0]
   && emittedDebug.length === 1 && emittedDebug[0] === clientDebug[0];
-const passed = forbiddenPackages.length === 0 && nativeServiceModules.length === 0 && obsoleteModules.length === 0 && prismaDebugShared;
-const report = { passed, forbiddenPackages, nativeServiceModules, obsoleteModules, prismaDebugShared, prismaDebug };
+// Prisma decodes the same ~22 MB parameter graph for every client. `patches/@prisma%2Fclient` rebinds each decoder to
+// one that caches it, so a decoder the bundle holds without that rebinding (a lost patch, a new Prisma) fails here.
+const bundle = readdirSync(new URL("../dist/worker/", import.meta.url), { recursive: true, encoding: "utf8" })
+  .filter((path) => path.endsWith(".js")).map((path) => readFileSync(new URL(`../dist/worker/${path}`, import.meta.url), "utf8")).join("\n");
+const graphDecoders = [...bundle.matchAll(/function ([\w$]+)\(([\w$]+)\)\s*\{\s*return new [\w$]+\(\2\)\.deserialize\(\);?\s*\}/g)].map(([, name]) => name!);
+const uncachedGraphDecoders = graphDecoders.filter((name) => {
+  const escaped = name.replaceAll("$", "\\$");
+  return !new RegExp(`narriflowDecodeParamGraph\\w*\\s*=\\s*${escaped};\\s*${escaped}\\s*=\\s*(?:/\\*[^*]*\\*/\\s*)?(?:__name\\()?\\(?\\w+\\)?\\s*=>`).test(bundle);
+});
+const prismaGraphShared = graphDecoders.length > 0 && uncachedGraphDecoders.length === 0;
+const passed = forbiddenPackages.length === 0 && nativeServiceModules.length === 0 && obsoleteModules.length === 0 && prismaDebugShared && prismaGraphShared;
+const report = { passed, forbiddenPackages, nativeServiceModules, obsoleteModules, prismaDebugShared, prismaDebug, prismaGraphShared, graphDecoders, uncachedGraphDecoders };
 const reportIndex = process.argv.indexOf("--report");
 if (reportIndex >= 0) {
   const reportPath = process.argv[reportIndex + 1];

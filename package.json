@@ -52,6 +52,7 @@
     "zod": "4.6.7"
   },
   "patchedDependencies": {
-    "@chakra-ui/react@3.34.0": "patches/@chakra-ui%2Freact@3.34.0.patch"
+    "@chakra-ui/react@3.34.0": "patches/@chakra-ui%2Freact@3.34.0.patch",
+    "@prisma/client@7.7.0": "patches/@prisma%2Fclient@7.7.0.patch"
   }
 }

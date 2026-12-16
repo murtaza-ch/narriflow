@@ -5,7 +5,7 @@ import {
   createDatabaseScope,
   DatabaseBusyError,
   databaseBusy,
-  DatabaseClientSlots,
+  IsolateSlots,
   type DatabaseSlotPriority,
   databaseIsolateId,
   getPrismaClient,
@@ -176,7 +176,7 @@ test("a refused query's adapter error stays in the adapter's debug history until
   } finally { warn.mockRestore(); }
 });
 
-function gated(slots: DatabaseClientSlots, priority?: DatabaseSlotPriority, adapter = emptyPgAdapter()) {
+function gated(slots: IsolateSlots, priority?: DatabaseSlotPriority, adapter = emptyPgAdapter()) {
   return createDatabaseScope({ adapter, slots, ...(priority ? { priority } : {}) });
 }
 const query = () => getPrismaClient()!.$queryRaw`SELECT 1`;
@@ -225,12 +225,12 @@ function fakeTime() {
     },
   };
 }
-const fakeSlots = (time: ReturnType<typeof fakeTime>, capacity = 1) => new DatabaseClientSlots({ capacity, clock: time.clock, sleep: time.sleep });
+const fakeSlots = (time: ReturnType<typeof fakeTime>, capacity = 1) => new IsolateSlots({ capacity, clock: time.clock, sleep: time.sleep });
 const outcome = (promise: Promise<unknown>) => promise.then(() => "granted", (error: unknown) => error);
 
 test("a real Prisma client waits for a Database Slot inside its first query, and one permit covers its transactions and reconnects", async () => {
   await quietly(async (calls) => {
-    const slots = new DatabaseClientSlots({ capacity: 1, waitMs: { request: 1_000, background: 1_000 } });
+    const slots = new IsolateSlots({ capacity: 1, waitMs: { request: 1_000, background: 1_000 } });
     const events: string[] = [];
     const firstMayEnd = deferred();
     const first = withDatabaseScope(gated(slots), async () => {
@@ -265,7 +265,7 @@ test("a real Prisma client waits for a Database Slot inside its first query, and
 
 test("a timed-out wait reaches the caller as a busy error through Prisma, and the same client reconnects once a slot frees", async () => {
   await quietly(async (calls) => {
-    const slots = new DatabaseClientSlots({ capacity: 1, waitMs: { request: 20, background: 20 } });
+    const slots = new IsolateSlots({ capacity: 1, waitMs: { request: 20, background: 20 } });
     const holderMayEnd = deferred();
     const holder = withDatabaseScope(gated(slots), async () => { await query(); await holderMayEnd.promise; });
     await settled();
@@ -446,6 +446,23 @@ test("a waiter whose clock lags behind a peer's refuses itself at the deadline t
   });
 });
 
+test("a labelled set prefixes its own log lines", async () => {
+  await quietly(async (calls) => {
+    const time = fakeTime();
+    const slots = new IsolateSlots({ label: "selection_decode", capacity: 1, reclaimMs: 9_000, clock: time.clock, sleep: time.sleep });
+    await slots.acquire("background");
+    const refused = outcome(slots.acquire("background"));
+    await time.advance(8_000);
+    expect(await refused).toBeInstanceOf(DatabaseBusyError);
+    await time.advance(1_000);
+    await slots.acquire("background");
+    expect(logged(calls(), "selection_decode_timeout")).toHaveLength(1);
+    expect(logged(calls(), "selection_decode_reclaimed")).toHaveLength(1);
+    expect(logged(calls(), "db_slot_timeout")).toEqual([]);
+    expect(logged(calls(), "db_slot_reclaimed")).toEqual([]);
+  });
+});
+
 test("a permit held 150 s is reclaimed only when another scope would wait, and its late release changes nothing", async () => {
   await quietly(async (calls) => {
     const time = fakeTime();
@@ -470,7 +487,7 @@ test("a permit held 150 s is reclaimed only when another scope would wait, and i
 
 test("a connect failure after the grant keeps the one permit until scope end, and a disconnect and reconnect takes no second", async () => {
   await quietly(async (calls) => {
-    const slots = new DatabaseClientSlots({ capacity: 1, waitMs: { request: 1_000, background: 1_000 } });
+    const slots = new IsolateSlots({ capacity: 1, waitMs: { request: 1_000, background: 1_000 } });
     const base = emptyPgAdapter();
     let connects = 0;
     const flaky = { provider: base.provider, adapterName: base.adapterName, connect: async () => {
@@ -495,7 +512,7 @@ test("a connect failure after the grant keeps the one permit until scope end, an
 
 test("a scope that never queries takes no slot", async () => {
   await quietly(async (calls) => {
-    const slots = new DatabaseClientSlots({ capacity: 1 });
+    const slots = new IsolateSlots({ capacity: 1 });
     await withDatabaseScope(gated(slots), async () => { getPrismaClient(); await settled(); });
     expect(slots.live).toBe(0);
     expect(logged(calls(), "db_client_open")).toEqual([]);
@@ -504,7 +521,7 @@ test("a scope that never queries takes no slot", async () => {
 
 test("a scope nested in one that holds a slot borrows instead of waiting; a sibling still waits", async () => {
   await quietly(async (calls) => {
-    const slots = new DatabaseClientSlots({ capacity: 1, waitMs: { request: 1_000, background: 1_000 } });
+    const slots = new IsolateSlots({ capacity: 1, waitMs: { request: 1_000, background: 1_000 } });
     const outerMayEnd = deferred();
     let nestedDone = false;
     const outer = withDatabaseScope(gated(slots, "request"), async () => {
@@ -530,7 +547,7 @@ test("a scope nested in one that holds a slot borrows instead of waiting; a sibl
 
 test("a scope opened from the context of a closed scope waits like a top-level scope", async () => {
   await quietly(async () => {
-    const slots = new DatabaseClientSlots({ capacity: 1, waitMs: { request: 20, background: 20 } });
+    const slots = new IsolateSlots({ capacity: 1, waitMs: { request: 20, background: 20 } });
     let later!: () => Promise<unknown>;
     await withDatabaseScope(gated(slots), async () => {
       await query();
@@ -549,7 +566,7 @@ test("a scope opened from the context of a closed scope waits like a top-level s
 
 test("reading the client again after release waits out its budget, then takes a slot over the cap", async () => {
   await quietly(async (calls) => {
-    const slots = new DatabaseClientSlots({ capacity: 1, waitMs: { request: 20, background: 20 } });
+    const slots = new IsolateSlots({ capacity: 1, waitMs: { request: 20, background: 20 } });
     const otherMayEnd = deferred();
     let other!: Promise<unknown>;
     await withDatabaseScope(gated(slots), async () => {
@@ -572,7 +589,7 @@ test("reading the client again after release waits out its budget, then takes a 
 
 test("a reopen that a slot frees for in time takes it with no overdraft", async () => {
   await quietly(async (calls) => {
-    const slots = new DatabaseClientSlots({ capacity: 1, waitMs: { request: 1_000, background: 1_000 } });
+    const slots = new IsolateSlots({ capacity: 1, waitMs: { request: 1_000, background: 1_000 } });
     const otherMayEnd = deferred();
     let other!: Promise<unknown>;
     await withDatabaseScope(gated(slots), async () => {
@@ -615,7 +632,7 @@ test("a waiter pruned as stale and resuming on a lagging clock still refuses at 
 
 test("cron queues for a full gate and takes a slot that frees in time, with no overdraft", async () => {
   await quietly(async (calls) => {
-    const slots = new DatabaseClientSlots({ capacity: 1, waitMs: { request: 1_000, background: 1_000 } });
+    const slots = new IsolateSlots({ capacity: 1, waitMs: { request: 1_000, background: 1_000 } });
     const holderMayEnd = deferred();
     const holder = withDatabaseScope(gated(slots), async () => { await query(); await holderMayEnd.promise; });
     await settled();
@@ -633,7 +650,7 @@ test("cron queues for a full gate and takes a slot that frees in time, with no o
 
 test("cron waits out its budget, then takes a slot over the cap instead of failing", async () => {
   await quietly(async (calls) => {
-    const slots = new DatabaseClientSlots({ capacity: 1, waitMs: { request: 20, background: 20 } });
+    const slots = new IsolateSlots({ capacity: 1, waitMs: { request: 20, background: 20 } });
     const holderMayEnd = deferred();
     const holder = withDatabaseScope(gated(slots), async () => { await query(); await holderMayEnd.promise; });
     await settled();
@@ -647,7 +664,7 @@ test("cron waits out its budget, then takes a slot over the cap instead of faili
 
 test("the slot comes back only after disposal settles, also when disposal fails", async () => {
   await quietly(async (calls) => {
-    const slots = new DatabaseClientSlots({ capacity: 1 });
+    const slots = new IsolateSlots({ capacity: 1 });
     const real = emptyPgAdapter();
     let failDispose!: (error: Error) => void;
     const disposing = new Promise<void>((_resolve, reject) => { failDispose = reject; });
@@ -671,7 +688,7 @@ test("the slot comes back only after disposal settles, also when disposal fails"
 
 test("every client open and close logs this isolate's id and live count", async () => {
   await quietly(async (calls) => {
-    const slots = new DatabaseClientSlots();
+    const slots = new IsolateSlots();
     await withDatabaseScope(gated(slots, "request"), query);
     const [open] = logged(calls(), "db_client_open");
     const [close] = logged(calls(), "db_client_close");
@@ -684,7 +701,7 @@ test("every client open and close logs this isolate's id and live count", async 
 
 test("injected client resources take no slot and log nothing", async () => {
   await quietly(async (calls) => {
-    const slots = new DatabaseClientSlots({ capacity: 0 });
+    const slots = new IsolateSlots({ capacity: 0 });
     await withDatabaseScope(createDatabaseScope({ createClient: () => ({ client: {} as never, dispose: async () => {} }) }), () => { getPrismaClient(); });
     expect(slots.live).toBe(0);
     expect(logged(calls(), "db_client_open")).toEqual([]);
