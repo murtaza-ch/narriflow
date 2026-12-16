@@ -550,9 +550,13 @@ export function clipPassesDeliveryScreen(clip: Pick<ClipEditorAuditClip, "hookSc
   return clip.hookScore >= MIN_HOOK_SCORE && clip.completenessScore >= MIN_COMPLETENESS_SCORE;
 }
 
+/** Of two passes' equal cuts of one long subject, the more complete one ships: they often differ only in whether the last one
+ * reaches its payoff. Cuts of three minutes or less keep the order they were judged with, after any long one. */
+const tieBreak = (clip: ClipEditorAuditClip) => (isShortCut(clip) ? 0 : clip.completenessScore);
+
 /** Every pass's editor rows' accepted clips as one ranked list. E's delivery screen first removes cuts with a weak hook
  * or an incomplete arc, so they never suppress an alternate; kept cuts keep their row ranks. The rest sort by score, then
- * plan window, then the row's own rank, then pass; a clip that repeats a kept clip (`overlapRejection`) is dropped,
+ * `tieBreak`, then plan window, then the row's own rank, then pass; a clip that repeats a kept clip (`overlapRejection`) is dropped,
  * across passes and searches too, since every pass reads the same sentence ids. The score floor applies once `policy.floorAfter`
  * clips are kept, and nothing past `CLIP_SELECTION_SAFETY_CAP` ships. When the floor drops everything, the first cut in
  * order ships alone. Pure: the stored audits are its whole input. */
@@ -567,7 +571,7 @@ export function mergeEditedClips(
       screened++;
       return [];
     }))
-    .sort((left, right) => right.clip.overallScore - left.clip.overallScore || left.windowIndex - right.windowIndex || left.clip.rank - right.clip.rank
+    .sort((left, right) => right.clip.overallScore - left.clip.overallScore || tieBreak(right.clip) - tieBreak(left.clip) || left.windowIndex - right.windowIndex || left.clip.rank - right.clip.rank
       || left.pass - right.pass);
   const kept: Array<{ windowIndex: number; pass: number; clip: ClipEditorAuditClip }> = [];
   const rejected: ClipEditorMerge["rejected"] = [];

@@ -801,6 +801,17 @@ describe("merge", () => {
     expect(merge.rejected).toEqual([]);
   });
 
+  test("equal long cuts go by completeness, and short ones keep their order", () => {
+    // Lines 0..19 store as 199 s, 1..20 too; lines 30..33 as 39 s.
+    const long = mergeEditedClips([passRow(0, 0, kept(1, 88, [0, 19], { completenessScore: 88 })), passRow(1, 0, kept(1, 88, [1, 20], { completenessScore: 90 }))]);
+    expect(long.clips.map(({ pass }) => pass)).toEqual([1]);
+    expect(long.rejected.map(({ pass, reason }) => [pass, reason])).toEqual([[0, "near_duplicate"]]);
+    // The score still comes first.
+    expect(mergeEditedClips([passRow(0, 0, kept(1, 89, [0, 19], { completenessScore: 70 })), passRow(1, 0, kept(1, 88, [1, 20], { completenessScore: 90 }))]).clips.map(({ pass }) => pass)).toEqual([0]);
+    const short = mergeEditedClips([passRow(0, 0, kept(1, 88, [30, 33], { completenessScore: 70 })), passRow(1, 0, kept(1, 88, [40, 43], { completenessScore: 90 }))]);
+    expect(short.clips.map(({ pass }) => pass)).toEqual([0, 1]);
+  });
+
   test("a single row passes through the same merge", () => {
     const merge = mergeEditedClips([row(0, kept(1, 88, [0, 3]), kept(2, 92, [10, 13]))]);
     expect(shape(merge)).toEqual([[1, 0, 2, 92], [2, 0, 1, 88]]);
