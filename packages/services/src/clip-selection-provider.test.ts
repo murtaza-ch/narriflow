@@ -10,6 +10,17 @@ const request = (overrides: Partial<ClipSelectionProviderRequest> = {}): ClipSel
 const answer = (usage?: Record<string, number>) => ({ status: "completed", output: [{ content: [{ type: "output_text", text: '{"clips":[]}' }] }], usage });
 const transportRetry = { kind: "retry", code: "openai_request_failed", dueAt: new Date("2026-10-31T00:00:30Z") } as const;
 
+test("a user prompt sent once is kept out of the provider cache", async () => {
+  let body: Record<string, unknown> = {};
+  const provider = createClipSelectionProvider({ ...config, fetch: async (_url, init) => { body = JSON.parse(String(init?.body)); return Response.json(answer()); } });
+  await provider.generate(request({ systemPrompt: "system", userPrompt: "user", userPromptSentOnce: true }));
+  expect(body).toMatchObject({ prompt_cache_options: { mode: "explicit" },
+    input: [{ role: "system", content: [{ type: "input_text", text: "system", prompt_cache_breakpoint: { mode: "explicit" } }] }, { role: "user", content: "user" }] });
+  await provider.generate(request({ systemPrompt: "system", userPrompt: "user", userPromptSentOnce: false }));
+  expect(body).not.toHaveProperty("prompt_cache_options");
+  expect(body.input).toEqual([{ role: "system", content: "system" }, { role: "user", content: "user" }]);
+});
+
 test("selection retains the Responses structured-output contract in one bounded request", async () => {
   let requests = 0;
   const provider = createClipSelectionProvider({ ...config, fetch: async (url, init) => {

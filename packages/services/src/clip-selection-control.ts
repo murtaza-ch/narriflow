@@ -186,7 +186,9 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
 
   async function editorCall(reference: ExecutionDispatchReference, metadata: WindowMetadata): Promise<PreparedWindowCall> {
     const { capsule: { editorPass, systemPrompts }, request: { family, userPrompt, maxOutputTokens } } = await editorInput(reference, metadata);
-    const request = { configuration: editorPass.provider, systemPrompt: clipSelectionPrompts({ systemPrompts }, family).editor, userPrompt, schemaName: "clip_editor", schema: CLIP_EDITOR_JSON_SCHEMA, maxOutputTokens };
+    const request = { configuration: editorPass.provider, systemPrompt: clipSelectionPrompts({ systemPrompts }, family).editor, userPrompt, schemaName: "clip_editor", schema: CLIP_EDITOR_JSON_SCHEMA, maxOutputTokens,
+      // Only the longer families can owe a last-resort request, which repeats the prompt.
+      userPromptSentOnce: family === "short" };
     return {
       request,
       followUp(content) {

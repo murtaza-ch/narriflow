@@ -18,6 +18,9 @@ export function classifyOpenAiHttpFailure(status: number, payload: ErrorPayload 
 export type ClipSelectionProviderRequest = {
   systemPrompt: string;
   userPrompt: string;
+  /** No other request starts with this user prompt, so only the system prompt is worth caching.
+   * Left out when one may: the passes over a window send the same prompt. */
+  userPromptSentOnce?: boolean;
   schemaName: string;
   schema: Readonly<Record<string, unknown>>;
   maxOutputTokens: number;
@@ -79,7 +82,12 @@ export function createClipSelectionProvider(config: { apiKey: string; model: str
       try {
         input.signal.throwIfAborted();
         response = await fetchImpl("https://api.openai.com/v1/responses", { method: "POST", headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ model: config.model, input: [{ role: "system", content: input.systemPrompt }, { role: "user", content: input.userPrompt }],
+          body: JSON.stringify({ model: config.model,
+            // The default cache mode also charges 1.25x input to store the user prompt.
+            ...(input.userPromptSentOnce ? { prompt_cache_options: { mode: "explicit" } } : {}),
+            input: [{ role: "system", content: input.userPromptSentOnce
+              ? [{ type: "input_text", text: input.systemPrompt, prompt_cache_breakpoint: { mode: "explicit" } }] : input.systemPrompt },
+              { role: "user", content: input.userPrompt }],
             reasoning: { effort: config.reasoningEffort }, text: { format: { type: "json_schema", name: input.schemaName, strict: true, schema: input.schema } }, max_output_tokens: input.maxOutputTokens }),
           signal: input.signal });
         providerRequestId = response.headers.get("x-request-id")?.slice(0, 160) ?? null;
