@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compositionAssetRef, planClipComposition } from "@narriflow/composition-plan";
 import {
@@ -235,7 +237,7 @@ describe("optional audio scan cost", () => {
     expect(csv.length).toBeGreaterThan(2 * 1024 * 1024);
     const inspection = fakeInspection();
     const execute = async (request: WorkerProcessRequest) => {
-      expect(request.deadlineMs).toBe(15_000);
+      expect(request.deadlineMs).toBe(45_000);
       expect(request.maxStdoutBytes!).toBeGreaterThan(csv.length);
       expect(request.args).toContain("csv=p=0");
       expect(request.args).toContain("-select_streams");
@@ -291,6 +293,61 @@ describe("audio gap scan clamps to the clip window", () => {
     expect(after).toBe(inspection);
     const inside = await withAudioTimestampGaps(probeReturning(packetsWithHole(1.5, 2.4, 0.4, 3.2)) as never, inspection, { ...base, startSec: 2, endSec: 3 });
     expect(inside.audioGaps?.gaps).toHaveLength(1);
+  });
+});
+
+describe("a long clip's audio gap scan", () => {
+  const signal = new AbortController().signal;
+  const base = { startSec: 4, endSec: 139, signal, deadlineMs: 30_000 };
+
+  test("reads a long window in parts and finds the same holes as one read, also on a part boundary", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "audio-gap-parts-"));
+    try {
+      const sourcePath = join(directory, "holes.mp4");
+      // Holes at 20 s and across the first boundary (4 + 135 / 3 = 49 s).
+      await productionWorkerProcessModule.execute({ command: "ffmpeg", signal, deadlineMs: 30_000, args: ["-hide_banner", "-loglevel", "error", "-y",
+        "-f", "lavfi", "-i", "color=blue:s=64x64:r=5:d=140", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=140",
+        "-af", "aselect='not(between(t,20,20.5)+between(t,48.8,49.2))'", "-c:v", "libx264", "-preset", "ultrafast", "-g", "50", "-c:a", "aac", sourcePath] });
+      const inspection = await productionWorkerProcessModule.inspectMedia({ sourcePath, signal, deadlineMs: 30_000 });
+      const intervals: string[] = [];
+      const execute = (request: WorkerProcessRequest) => {
+        intervals.push(request.args[request.args.indexOf("-read_intervals") + 1]!);
+        return productionWorkerProcessModule.execute(request);
+      };
+      const found = await inspectAudioTimestampGaps({ execute }, { ...base, sourcePath, inspection });
+      expect(intervals).toEqual(["4.000%54.000", "49.000%99.000", "94.000%139.000"]);
+      const whole = await productionWorkerProcessModule.execute({ command: "ffprobe", signal, deadlineMs: 30_000, captureStdout: true,
+        args: ["-v", "error", "-of", "csv=p=0", "-select_streams", "a:0", "-show_packets", "-show_entries", "packet=pts_time", sourcePath] });
+      const expected = findAudioTimestampGaps(whole.stdout.toString("utf8").split("\n").filter(Boolean).map(line => Number(line.split(",")[0])))!;
+      expect(expected.gaps).toHaveLength(2);
+      expect(found!.frameSec).toBeCloseTo(expected.frameSec, 5);
+      const rounded = (gaps: typeof expected.gaps, fromSec: number) => gaps.map(gap => [(gap.atSec - fromSec).toFixed(4), gap.missingSec.toFixed(4)]);
+      expect(rounded(found!.gaps, 0)).toEqual(rounded(expected.gaps, base.startSec));
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  }, 60_000);
+
+  test("a part that came back empty or cut short is never joined to the others", async () => {
+    const packets = (fromSec: number, toSec: number) => Array.from({ length: Math.floor((toSec - fromSec) / 0.02) + 1 }, (_, index) => (fromSec + index * 0.02).toFixed(6));
+    const whole = [packets(4, 54), packets(49, 99), packets(94, 139)];
+    const scan = (parts: string[][]) => {
+      let part = 0;
+      return withAudioTimestampGaps({ execute: async () => ({ exitCode: 0, stdout: Buffer.from(parts[part++]!.join("\n")) }) }, fakeInspection(), { ...base, sourcePath: "/s.mp4" });
+    };
+    // A real hole in a part that arrived must not survive a scan that lost another part.
+    const holed = whole[0]!.filter(time => Number(time) < 20 || Number(time) > 21);
+    expect((await scan([holed, whole[1]!, whole[2]!])).audioGaps?.gaps).toHaveLength(1);
+    expect((await scan([holed, [], whole[2]!])).audioGaps).toBeUndefined();
+    expect((await scan([holed, packets(49, 70), whole[2]!])).audioGaps).toBeUndefined();
+    expect((await scan([holed, whole[1]!, []])).audioGaps).toBeUndefined();
+  });
+
+  test("one failed part stops the others and leaves the source as it is", async () => {
+    const inspection = fakeInspection();
+    let stopped = 0, calls = 0;
+    const execute = (request: WorkerProcessRequest) => ++calls === 2 ? Promise.reject(new Error("storage"))
+      : new Promise<never>((_, reject) => request.signal.addEventListener("abort", () => setTimeout(() => { stopped++; reject(request.signal.reason); }, 5)));
+    expect(await withAudioTimestampGaps({ execute }, inspection, { ...base, sourcePath: "/s.mp4" })).toBe(inspection);
+    expect({ calls, stopped }).toEqual({ calls: 3, stopped: 2 });
   });
 });
 

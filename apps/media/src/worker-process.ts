@@ -200,7 +200,12 @@ const AUDIO_GAP_SCAN_MAX_WINDOW_SEC = 900;
 const AUDIO_GAP_SCAN_MAX_GAPS = 64;
 // Compact CSV fits 900 s even at 2.5 ms per packet with ample timestamp headroom.
 const AUDIO_GAP_SCAN_MAX_STDOUT_BYTES = 16 * 1024 * 1024;
-export const AUDIO_GAP_SCAN_TIMEOUT_MS = 15_000;
+export const AUDIO_GAP_SCAN_TIMEOUT_MS = 45_000;
+// The scan reads the whole window from storage, 480 MB for a 15-minute clip, so a long
+// window is read as parts side by side. Parts overlap: a part boundary is never a hole.
+const AUDIO_GAP_SCAN_PARTS = 3;
+const AUDIO_GAP_SCAN_SPLIT_WINDOW_SEC = 120;
+const AUDIO_GAP_SCAN_OVERLAP_SEC = 5;
 const AUDIO_GAP_SCAN_MIN_PACKETS = 4;
 
 /**
@@ -258,22 +263,32 @@ export async function inspectAudioTimestampGaps(
   const origin = facts.format.startTimeSec ?? audio.startTimeSec ?? 0;
   const from = Math.max(0, origin + request.startSec);
   const to = origin + request.endSec;
+  const parts = windowSec > AUDIO_GAP_SCAN_SPLIT_WINDOW_SEC ? AUDIO_GAP_SCAN_PARTS : 1;
+  const partStart = (part: number) => from + (to - from) * part / parts;
+  const failed = new AbortController();
+  const scans = Array.from({ length: parts }, (_, part) => processModule.execute({
+    command: "ffprobe",
+    args: ["-v", "error", "-of", "csv=p=0", "-select_streams", Number.isInteger(audio.index) ? String(audio.index) : "a:0",
+      "-read_intervals", `${partStart(part).toFixed(3)}%${Math.min(to, partStart(part + 1) + AUDIO_GAP_SCAN_OVERLAP_SEC).toFixed(3)}`, "-show_packets", "-show_entries", "packet=pts_time",
+      ...(request.localOnly?["-protocol_whitelist","file,pipe","-threads","2"]:[]),
+      ...(/^https?:\/\//i.test(request.sourcePath) ? ["-rw_timeout", String(HTTP_SOURCE_RW_TIMEOUT_US)] : []),
+      request.sourcePath],
+    signal: AbortSignal.any([request.signal, failed.signal]), deadlineMs: Math.min(request.deadlineMs, AUDIO_GAP_SCAN_TIMEOUT_MS), captureStdout: true,
+    maxStdoutBytes: AUDIO_GAP_SCAN_MAX_STDOUT_BYTES, diagnose: request.diagnose,
+  }));
   try {
-    const result = await processModule.execute({
-      command: "ffprobe",
-      args: ["-v", "error", "-of", "csv=p=0", "-select_streams", Number.isInteger(audio.index) ? String(audio.index) : "a:0",
-        "-read_intervals", `${from.toFixed(3)}%${to.toFixed(3)}`, "-show_packets", "-show_entries", "packet=pts_time",
-        ...(request.localOnly?["-protocol_whitelist","file,pipe","-threads","2"]:[]),
-        ...(/^https?:\/\//i.test(request.sourcePath) ? ["-rw_timeout", String(HTTP_SOURCE_RW_TIMEOUT_US)] : []),
-        request.sourcePath],
-      signal: request.signal, deadlineMs: Math.min(request.deadlineMs, AUDIO_GAP_SCAN_TIMEOUT_MS), captureStdout: true,
-      maxStdoutBytes: AUDIO_GAP_SCAN_MAX_STDOUT_BYTES, diagnose: request.diagnose,
-    });
+    const results = await Promise.all(scans);
     // Side-data columns can follow pts_time; only the first CSV field is evidence.
-    const found = findAudioTimestampGaps(result.stdout.toString("utf8").split("\n").flatMap((line) => {
+    const partTimes = results.map(result => result.stdout.toString("utf8").split("\n").flatMap((line) => {
       const time = numberFact(line.split(",", 1)[0]?.trim());
       return time === null ? [] : [time];
     }));
+    // ffprobe exits 0 after a refused or cut read. Joining such a part would hide holes or invent one.
+    partTimes.slice(0, -1).forEach((times, part) => {
+      if (!(times.reduce((last, time) => Math.max(last, time), -Infinity) >= partStart(part + 1))) throw new Error("audio gap scan part is incomplete");
+    });
+    if (parts > 1 && !partTimes.at(-1)!.length) throw new Error("audio gap scan part is incomplete");
+    const found = findAudioTimestampGaps([...new Set(partTimes.flat())]);
     if (!found) return null;
     // The probe seeks to a keyframe before the interval, so its packets can start well
     // ahead of the clip. A hole counts only if the silence [atSec - missingSec, atSec]
@@ -284,6 +299,8 @@ export async function inspectAudioTimestampGaps(
       .slice(0, AUDIO_GAP_SCAN_MAX_GAPS);
     return gaps.length === 0 ? null : { frameSec: found.frameSec, gaps };
   } catch (error) {
+    failed.abort();
+    await Promise.allSettled(scans);
     request.signal.throwIfAborted();
     // The render continues without realignment. The error text can carry a
     // signed source URL, so only its class is logged.

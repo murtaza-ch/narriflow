@@ -17,7 +17,9 @@ from .multipart import MultipartTransferError, SignedGrant, SignedHttpTransport
 CHUNK_BYTES = 1024 * 1024
 INITIAL_CHUNK_BYTES = 64 * 1024
 SOCKET_SEND_BYTES = 64 * 1024
-MAX_CONNECTIONS = 4
+# FFmpeg opens its next connection before the last one is let go, so one reader can hold
+# two or three. The audio gap scan has three readers (`AUDIO_GAP_SCAN_PARTS`).
+MAX_CONNECTIONS = 12
 MAX_CACHE_BYTES = 64 * 1024 * 1024
 MAX_CACHE_ENTRIES = 128
 GRANT_SAFETY_MARGIN_SECONDS = 30
@@ -30,7 +32,7 @@ class ScopedSourceServer:
     grant across chunks until 30s before its expiresAt (and is refreshed on
     expiry or a 403); every chunk still sends If-Match and checks the local
     owner with assert_live(). A grant with no readable expiresAt is never reused. A 64MiB/128-entry LRU reuses verified immutable intervals
-    within this operation, plus at most four 1MiB response buffers.
+    within this operation, plus at most twelve 1MiB response buffers.
     The actual Popen start acknowledgement must precede allow_reads().
     """
     def __init__(self, session, sources, *, transport=None, clock=time.time):

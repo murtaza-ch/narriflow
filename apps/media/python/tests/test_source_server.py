@@ -57,6 +57,17 @@ class SourceServerTests(unittest.TestCase):
             self.assertEqual(self.get(server,path='/arbitrary')[0],404)
             self.assertEqual(len(transport.requests),1)
 
+    def test_three_readers_that_each_hold_two_connections_are_all_served(self):
+        source,session,transport=self.fixture(bytes(8*1024**2))
+        with ScopedSourceServer(session,[source],transport=transport) as server:
+            server.allow_reads();held=[]
+            for _ in range(6):
+                connection=http.client.HTTPConnection('127.0.0.1',server.port,timeout=3)
+                connection.request('GET',server.path('original'),headers={'Range':'bytes=0-'})
+                response=connection.getresponse();held.append((connection,response))
+            self.assertEqual([response.status for _,response in held],[206]*6)
+            for connection,response in held:response.close();connection.close()
+
     def test_source_overwrite_and_owner_loss_refuse_further_reads(self):
         source,session,transport=self.fixture(b'0123456789abcdef')
         with ScopedSourceServer(session,[source],transport=transport) as server:
