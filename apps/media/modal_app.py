@@ -193,7 +193,25 @@ async def render_group(invocation: dict) -> dict:
               max_containers=80, restrict_modal_access=True, **{**RENDER_RESOURCES, "scaledown_window": 15})
 async def clip_media(invocation: dict) -> dict:
     operations = {"clip_preparation": prepare_clip, "render_group": render_group}
-    return await operations[invocation["reference"]["subject"]["kind"]](invocation)
+    result = await operations[invocation["reference"]["subject"]["kind"]](invocation)
+    if result.get("disposition") not in {"completed", "not_acquired"}:
+        await retire_container()
+    return result
+
+
+async def retire_container() -> None:
+    """This container takes no further input once its result is sent.
+
+    A warm container took the retry of its own failed input every time (measured 2026-12-18),
+    so a retry after a broken connection met the same connection. Stopping alone still let one
+    more input in; with no input slots as well, every retry started on a new container."""
+    try:
+        from modal.experimental import set_local_input_concurrency, stop_fetching_inputs
+        set_local_input_concurrency(0)
+        await stop_fetching_inputs.aio()
+    except Exception:
+        # The result matters more than retiring. An idle container still scales down.
+        pass
 
 
 @app.function(image=lean_image, secrets=[executor_secret], timeout=900,

@@ -186,6 +186,28 @@ class NativeMultipartTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(uploads[0][2]['Content-Length'], '3')
         self.assertEqual(uploads[0][2]['Content-MD5'], 'kAFQmDzST7DWlj99KOF/cg==')
 
+    async def test_silent_storage_gets_six_tries_unless_the_caller_hands_over_sooner(self):
+        class Control:
+            async def authorize_part(self, *args):
+                return SignedGrant('https://storage.invalid/assigned?partNumber=1')
+            async def complete(self, *args):
+                raise AssertionError('complete')
+            async def abort(self, reason):
+                aborts.append(reason)
+        class Transport:
+            async def request(self, *args):
+                puts.append(1)
+                raise MultipartTransferError('multipart_transport_failed')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'preview.mp4'
+            path.write_bytes(b'abc')
+            for attempts, expected in ((None, 6), (3, 3)):
+                puts, aborts = [], []
+                with self.assertRaisesRegex(MultipartTransferError, 'multipart_transport_failed'):
+                    await upload_file(path, MultipartDestination('assigned', 'upload', 3), control=Control(), transport=Transport(),
+                        assert_owned=lambda: None, cancel_event=threading.Event(), **({} if attempts is None else {'part_attempts': attempts}))
+                self.assertEqual((len(puts), aborts), (expected, ['native_transfer_failed']))
+
     async def test_pin_uses_real_conditional_ranges_and_only_multipart_puts(self):
         received = []
         class Storage(BaseHTTPRequestHandler):

@@ -265,7 +265,8 @@ async def _abort(control: MultipartControl):
 
 async def _transfer(destination: MultipartDestination, *, read: Callable[[int, int], Awaitable[bytes]],
                     control: MultipartControl, transport: TransferTransport, assert_owned: Callable[[], None],
-                    cancel_event: Event, concurrency: int, verify: Callable[[], None], expected_sha256: str | None):
+                    cancel_event: Event, concurrency: int, verify: Callable[[], None], expected_sha256: str | None,
+                    part_attempts: int = PART_ATTEMPTS):
     _validate(destination, concurrency)
     failed = Event()
     active: set[asyncio.Task] = set()
@@ -278,7 +279,7 @@ async def _transfer(destination: MultipartDestination, *, read: Callable[[int, i
         start = (number - 1) * destination.part_size_bytes
         end = min(start + destination.part_size_bytes, destination.byte_length)
         body = None
-        for attempt in range(PART_ATTEMPTS):
+        for attempt in range(part_attempts):
             live()
             try:
                 if body is None:
@@ -302,7 +303,7 @@ async def _transfer(destination: MultipartDestination, *, read: Callable[[int, i
                     raise MultipartTransferError('multipart_part_checksum_mismatch')
                 return CompletedPart(number, etag, checksum, checksum_md5), body
             except MultipartTransferError as error:
-                if error.code != 'multipart_transport_failed' or attempt == PART_ATTEMPTS - 1:
+                if error.code != 'multipart_transport_failed' or attempt == part_attempts - 1:
                     raise
         raise MultipartTransferError('multipart_transport_failed')
     async def guarded_part(number: int):
@@ -365,7 +366,8 @@ async def _transfer(destination: MultipartDestination, *, read: Callable[[int, i
 
 async def upload_file(path: Path, destination: MultipartDestination, *, control: MultipartControl,
                       transport: TransferTransport, assert_owned: Callable[[], None], cancel_event: Event,
-                      concurrency: int = MAX_CONCURRENCY, expected_sha256: str | None = None):
+                      concurrency: int = MAX_CONCURRENCY, expected_sha256: str | None = None,
+                      part_attempts: int = PART_ATTEMPTS):
     _validate(destination, concurrency)
     try:
         handle = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
@@ -387,7 +389,8 @@ async def upload_file(path: Path, destination: MultipartDestination, *, control:
             return body
         transferring = True
         return await _transfer(destination, read=read, control=control, transport=transport, assert_owned=assert_owned,
-                               cancel_event=cancel_event, concurrency=concurrency, verify=unchanged, expected_sha256=expected_sha256)
+                               cancel_event=cancel_event, concurrency=concurrency, verify=unchanged, expected_sha256=expected_sha256,
+                               part_attempts=part_attempts)
     except BaseException:
         if not transferring:
             await _abort(control)

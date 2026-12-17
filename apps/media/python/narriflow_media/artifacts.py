@@ -11,7 +11,7 @@ from typing import Any, Callable, TypedDict
 
 from .control import ExecutionControlError, ExecutorSession
 from .fetch import FileSnapshot
-from .multipart import CompletedObject, SignedHttpTransport, upload_file
+from .multipart import PART_ATTEMPTS, CompletedObject, SignedHttpTransport, upload_file
 from .transfer import (WorkPackage, ScopedMultipartControl, SHA, MIME, _id, _integer,
                        _object, _text, opening_parts)
 
@@ -111,7 +111,8 @@ class AssignedArtifacts:
         return await self.commit_uploaded(artifact_id,facts_builder=facts_builder)
 
     async def upload_only(self, artifact_id: str, path: Path, *, content_type: str, byte_length: int, sha256: str,
-                          facts_builder: Callable[[CompletedObject], ArtifactRoleFacts] | None = None, transport=None) -> CompletedObject:
+                          facts_builder: Callable[[CompletedObject], ArtifactRoleFacts] | None = None, transport=None,
+                          part_attempts: int = PART_ATTEMPTS) -> CompletedObject:
         """Complete immutable assigned bytes without claiming domain publication."""
         self._session.assert_live()
         assigned = self._outputs.get(artifact_id)
@@ -137,7 +138,8 @@ class AssignedArtifacts:
             try:
                 completed = await upload_file(path, control.destination, control=control,
                     transport=transport if transport is not None else SignedHttpTransport(),
-                    assert_owned=self._session.assert_live, cancel_event=self._session.cancel_event, expected_sha256=sha256)
+                    assert_owned=self._session.assert_live, cancel_event=self._session.cancel_event, expected_sha256=sha256,
+                    part_attempts=part_attempts)
             except BaseException:
                 if control.completion_started:
                     raise ExecutionControlError('execution_completion_unconfirmed') from None

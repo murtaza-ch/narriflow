@@ -31,6 +31,19 @@ class ModalOperationWiringTests(unittest.IsolatedAsyncioTestCase):
                 # which reports it as a retryable media_execution_failed.
                 inspect.signature(invoke.call_args.kwargs["operation"]).bind(object(), object(), Path("work"))
 
+    async def test_a_container_whose_clip_operation_did_not_finish_takes_no_further_input(self):
+        invocation = {"reference": {"subject": {"kind": "clip_preparation"}}}
+        for disposition, retired in (("completed", False), ("not_acquired", False), ("failed", True), ("unconfirmed", True)):
+            with self.subTest(disposition=disposition):
+                retire = AsyncMock()
+                with patch("narriflow_media.entrypoint.invoke_native", AsyncMock(return_value={"disposition": disposition})), \
+                        patch("narriflow_media.entrypoint.native_client", Mock()), patch.object(modal_app, "retire_container", retire):
+                    self.assertEqual(await modal_app.clip_media.local(invocation), {"disposition": disposition})
+                self.assertEqual(retire.await_count, int(retired))
+
+    async def test_retiring_outside_a_container_never_loses_the_result(self):
+        await modal_app.retire_container()
+
 
 if __name__ == "__main__":
     unittest.main()

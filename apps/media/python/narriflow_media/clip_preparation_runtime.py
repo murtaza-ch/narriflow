@@ -16,6 +16,9 @@ from .process import MediaProcessError, run_owned_process_async, verified_runtim
 from .source_server import ScopedSourceServer
 
 LIMITS={'clip_preview':512*1024**2,'preview_peaks':256*1024,'layout_evidence':1024**2}
+# Another machine redoes a preparation in about 40 seconds. Of 6,600 measured uploads, a fourth try after three
+# silent ones worked 38% of the time, so waiting here costs more than handing over. A render costs more to redo.
+PART_ATTEMPTS=3
 PHASES=frozenset({'probe','preview','peaks','faces','multiFaces','pip','sceneCuts'})
 
 
@@ -122,7 +125,8 @@ async def run_prepare_clip(session,package,work:Path,*,transport=None,source_tra
         committing=set()
         async def publish_role(role):
             size,sha=await asyncio.to_thread(_file_facts,paths[role],session,outputs[role]['maxBytes'])
-            await artifacts.upload_only(outputs[role]['artifactId'],paths[role],content_type=outputs[role]['contentType'],byte_length=size,sha256=sha,transport=transport)
+            await artifacts.upload_only(outputs[role]['artifactId'],paths[role],content_type=outputs[role]['contentType'],byte_length=size,sha256=sha,transport=transport,
+                part_attempts=PART_ATTEMPTS)
             committing.add(asyncio.current_task())
             await artifacts.commit_uploaded(outputs[role]['artifactId'])
         # Each artifact commits as soon as its own upload completes. The API accepts them in any order and

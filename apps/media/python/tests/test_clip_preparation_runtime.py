@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from narriflow_media.clip_preparation_runtime import preparation_phases, run_prepare_clip
 from narriflow_media.control import ExecutionControlError
-from narriflow_media.multipart import TransferResponse
+from narriflow_media.multipart import MultipartTransferError, TransferResponse
 from narriflow_media.transfer import load_work_package
 
 
@@ -33,7 +33,13 @@ class ClipPreparationRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(committed[:1],['sent'])
         self.assertEqual(committed.count('sent'),committed.count('answered'))
 
-    async def actual_operation(self, *, video=False, fingerprint='a'*64, enforce_runtime=False, source_path=None, source_sha256=None, window=None, project_id=None, capture=False, refuse_preview=None):
+    async def test_a_preview_storage_never_answers_is_handed_to_another_machine_after_three_tries(self):
+        silent=[]
+        with self.assertRaisesRegex(MultipartTransferError,'multipart_transport_failed'):
+            await self.actual_operation(silent_preview=silent)
+        self.assertEqual(len(silent),3)
+
+    async def actual_operation(self, *, video=False, fingerprint='a'*64, enforce_runtime=False, source_path=None, source_sha256=None, window=None, project_id=None, capture=False, refuse_preview=None, silent_preview=None):
         root=Path(__file__).resolve().parents[4]
         with tempfile.TemporaryDirectory() as directory:
             base=Path(directory);original=Path(source_path) if source_path is not None else base/('original.mp4' if video else 'original.wav');work=base/'work';work.mkdir()
@@ -98,6 +104,8 @@ class ClipPreparationRuntimeTests(unittest.IsolatedAsyncioTestCase):
                         else:data=payload[start:end+1]
                         return TransferResponse(206,{'etag':'"source"','content-length':str(end-start+1),'content-range':f'bytes {start}-{end}/{source_size}'},data)
                     artifact_id,part_number=grant.url.rsplit('/',2)[-2:]
+                    if silent_preview is not None and artifact_id==outputs[0]['artifactId']:
+                        silent_preview.append(part_number);raise MultipartTransferError('multipart_transport_failed')
                     upload_parts.setdefault(artifact_id,{})[int(part_number)]=bytes(body)
                     uploads[artifact_id]=b''.join(value for _,value in sorted(upload_parts[artifact_id].items()))
                     return TransferResponse(200,{'ETag':hashlib.md5(body,usedforsecurity=False).hexdigest()},b'')
