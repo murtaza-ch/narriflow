@@ -6,7 +6,7 @@ import { withServiceEnvironment } from "@narriflow/services/runtime-environment"
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import type { PrismaClient } from "@prisma/client";
 import type { ApiWorkerBindings } from "../worker-bindings";
-import { dispatchContinuationInstanceId } from "./protocol";
+import { dispatchBackupInstanceId, dispatchContinuationInstanceId } from "./protocol";
 import { createExecutorWakeDelivery, createWorkerExecutionScheduler, deliverLocalFetchReference } from "./scheduler";
 import { canRunWhileFenced } from "./execution-fence";
 import { EXECUTION_RESTORE_PHASES } from "@narriflow/services/execution-restore";
@@ -121,4 +121,39 @@ test("a stale-preparation wake reaches an errored original instance and still re
   const result = await createWorkerExecutionScheduler(bindings).deliver({ reference: preparation, ...identity, dueAt: new Date(), mode: "wake", wakeKind, deadlineKind: null, observedDeadlineAt: null });
   expect(result).toEqual({ status: "confirmed_notified", destinationId: dispatchContinuationInstanceId(preparation) });
   expect(registered).toEqual([dispatchContinuationInstanceId(preparation)]);
+});
+
+/** A wake whose original instance answers with this status after it accepted the event. */
+async function wakeWith(input: { kind?: "operation_driver" | "render_run"; subject: ExecutionDispatchReference["subject"]; wakeKind: string; status?: string; refuses?: boolean }) {
+  const target: ExecutionDispatchReference = { ...reference, kind: input.kind ?? "operation_driver", subject: input.subject };
+  const registered: string[] = [];
+  let events = 0;
+  const waiter = { get: async (id: string) => ({ id, sendEvent: async () => { if (input.refuses) throw new Error("Closed"); events++; },
+    status: async () => { if (!input.status) throw new Error("Unavailable"); return { status: input.status }; } }) };
+  const bindings = { OPERATION_DRIVER: waiter, RENDER_RUN: waiter, MAINTENANCE: { create: async ({ id }: { id: string }) => { registered.push(id); return { id }; } } } as unknown as ApiWorkerBindings;
+  const result = await createWorkerExecutionScheduler(bindings).deliver({ reference: target, ...await executionDispatchIdentity({ ...target, wakeKind: input.wakeKind }), dueAt: new Date(), mode: "wake",
+    wakeKind: input.wakeKind, deadlineKind: null, observedDeadlineAt: null });
+  expect(registered).toEqual([result.destinationId]);
+  return { events, backup: result.destinationId === dispatchBackupInstanceId(target), immediate: result.destinationId === dispatchContinuationInstanceId(target) };
+}
+const hex = "c".repeat(32), group = { kind: "render_group" as const, id: crypto.randomUUID() }, run = { kind: "workflow_run" as const, id: crypto.randomUUID() };
+
+test("a wake a live waiter accepted still registers a guarantee, but one that lets the waiter go first", async () => {
+  for (const wake of [{ subject: group, wakeKind: "execution_finished" }, { subject: group, wakeKind: "preparation_outcome" }, { subject: run, wakeKind: `sel_${hex}` },
+    { kind: "render_run" as const, subject: run, wakeKind: `group_${hex}` }]) {
+    for (const status of ["queued", "running", "waiting"]) expect(await wakeWith({ ...wake, status })).toEqual({ events: 1, backup: true, immediate: false });
+  }
+});
+
+test("the guarantee runs at once when the waiter refused, closed, stopped or cannot be read", async () => {
+  const wake = { subject: group, wakeKind: "execution_finished" };
+  expect(await wakeWith({ ...wake, refuses: true, status: "waiting" })).toEqual({ events: 0, backup: false, immediate: true });
+  for (const status of ["complete", "errored", "terminated", "paused", "waitingForPause", "unknown", undefined]) expect(await wakeWith({ ...wake, status })).toEqual({ events: 1, backup: false, immediate: true });
+});
+
+test("a wake that carries its own work never waits behind another instance", async () => {
+  for (const wake of [{ subject: { kind: "clip_preparation" as const, id: crypto.randomUUID() }, wakeKind: `groups_${hex}` }, { subject: group, wakeKind: `cap_${hex}` },
+    { subject: run, wakeKind: "execution_finished" }, { subject: { kind: "clip_selection_window" as const, id: crypto.randomUUID() }, wakeKind: `sel_${hex}` }]) {
+    expect(await wakeWith({ ...wake, status: "waiting" })).toMatchObject({ backup: false, immediate: true });
+  }
 });

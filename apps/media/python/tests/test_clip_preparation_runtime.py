@@ -6,10 +6,12 @@ from pathlib import Path
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from uuid import uuid4
 
 from narriflow_media.clip_preparation_runtime import preparation_phases, run_prepare_clip
+from narriflow_media.control import ExecutionControlError
 from narriflow_media.multipart import TransferResponse
 from narriflow_media.transfer import load_work_package
 
@@ -20,10 +22,18 @@ class ClipPreparationRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(preparation_phases(b'not json\n'+line.encode()),{'faces':12})
         self.assertEqual(preparation_phases(b'{"message":"other"}'),{})
 
-    async def test_actual_bun_child_starts_before_conditional_source_reads_and_commits_real_outputs_in_order(self):
+    async def test_actual_bun_child_starts_before_conditional_source_reads_and_commits_each_real_output_once(self):
         await self.actual_operation()
 
-    async def actual_operation(self, *, video=False, fingerprint='a'*64, enforce_runtime=False, source_path=None, source_sha256=None, window=None, project_id=None, capture=False):
+    async def test_a_refused_preview_waits_for_the_commit_a_sibling_already_sent(self):
+        committed=[]
+        with self.assertRaises(ExecutionControlError) as refused:
+            await self.actual_operation(refuse_preview=committed)
+        self.assertEqual(refused.exception.code,'execution_completion_unconfirmed')
+        self.assertEqual(committed[:1],['sent'])
+        self.assertEqual(committed.count('sent'),committed.count('answered'))
+
+    async def actual_operation(self, *, video=False, fingerprint='a'*64, enforce_runtime=False, source_path=None, source_sha256=None, window=None, project_id=None, capture=False, refuse_preview=None):
         root=Path(__file__).resolve().parents[4]
         with tempfile.TemporaryDirectory() as directory:
             base=Path(directory);original=Path(source_path) if source_path is not None else base/('original.mp4' if video else 'original.wav');work=base/'work';work.mkdir()
@@ -42,7 +52,7 @@ class ClipPreparationRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 **({'window':{'startMs':round(window[0]*1000),'endMs':round(window[1]*1000)}} if window is not None else {}),
                 'source':{'storageKey':'execution/frozen/original','etag':'"source"','byteLength':source_size,'sha256':source_sha}}
             prepared=subprocess.run(['bun','-e',script],input=json.dumps(raw).encode(),capture_output=True,cwd=root,timeout=20,check=True)
-            command=json.loads(prepared.stdout);uploads={};upload_parts={};calls=[];starts=[]
+            command=json.loads(prepared.stdout);uploads={};upload_parts={};calls=[];starts=[];commit_sent=threading.Event()
             capsule=json.dumps(command,separators=(',',':'),ensure_ascii=False).encode()
             outputs=[{'artifactId':str(uuid4()),'role':role,'bindingHash':command['bindingHash'],'contentType':mime,'contentTypes':[mime],'maxBytes':limit}
                 for role,mime,limit in [('clip_preview','video/mp4',512*1024**2),('preview_peaks','application/json',256*1024),('layout_evidence','application/json',1024**2)]]
@@ -60,15 +70,21 @@ class ClipPreparationRuntimeTests(unittest.IsolatedAsyncioTestCase):
                     elif action=='source-read':
                         assert starts
                         result={'disposition':'source_read','sourceId':'original','object':command['source'],'grant':{'url':'https://scoped.invalid/original','headers':{'if-match':'"source"'}}}
-                    elif action=='upload-initialize':result={'disposition':'upload_ready','artifactId':fields['artifactId'],'uploadId':'fixture','byteLength':fields['byteLength'],'partSizeBytes':16777216,'partCount':(fields['byteLength']+16777215)//16777216}
+                    elif action=='upload-initialize':result={'disposition':'upload_ready','artifactId':fields['artifactId'],'uploadId':'fixture','byteLength':fields['byteLength'],'partSizeBytes':16777216,'partCount':(fields['byteLength']+16777215)//16777216,
+                        'grants':[{'partNumber':part['partNumber'],'url':'https://scoped.invalid/'+fields['artifactId']+'/'+str(part['partNumber']),'headers':{}} for part in fields['parts']]}
                     elif action=='upload-parts':result={'disposition':'upload_parts','artifactId':fields['artifactId'],'grants':[{'partNumber':part['partNumber'],'url':'https://scoped.invalid/'+fields['artifactId']+'/'+str(part['partNumber']),'headers':{}} for part in fields['parts']]}
                     elif action=='upload-complete':
                         output=next(value for value in outputs if value['artifactId']==fields['artifactId'])
+                        if refuse_preview is not None and output['role']=='clip_preview':
+                            assert commit_sent.wait(10)
+                            raise ExecutionControlError('execution_completion_unconfirmed')
                         result={'disposition':'upload_completed','artifactId':output['artifactId'],'object':{'key':'execution/'+output['artifactId'],'etag':'"sealed"','byteLength':fields['byteLength'],'sha256':fields['sha256'],'contentType':output['contentType']}}
                     else:raise AssertionError(action)
                     return type('Result',(),{'disposition':result})()
                 def command(self,action,**fields):
                     calls.append((action,fields));assert action=='commit-artifact' and starts
+                    if refuse_preview is not None:
+                        refuse_preview.append('sent');commit_sent.set();time.sleep(0.2);refuse_preview.append('answered')
                     return type('Result',(),{'disposition':{'disposition':'committed','artifactId':fields['artifact']['artifactId']}})()
             class Storage:
                 async def request(self,grant,method,body,headers,*_):
@@ -90,7 +106,9 @@ class ClipPreparationRuntimeTests(unittest.IsolatedAsyncioTestCase):
             measurements=await run_prepare_clip(session,package,work,transport=Storage(),source_transport=Storage(),**({} if enforce_runtime else {'verify_runtime':verified_runtime}))
             self.assertEqual(len(starts),1)
             commits=[fields['artifact'] for action,fields in calls if action=='commit-artifact']
-            self.assertEqual([value['role'] for value in commits],['clip_preview','preview_peaks','layout_evidence'])
+            # Each output commits once, as soon as its own upload completes.
+            self.assertEqual(sorted(value['role'] for value in commits),['clip_preview','layout_evidence','preview_peaks'])
+            commits.sort(key=lambda value:['clip_preview','preview_peaks','layout_evidence'].index(value['role']))
             self.assertTrue(all(hashlib.sha256(uploads[value['artifactId']]).hexdigest()==value['sha256'] for value in commits))
             result=json.loads(uploads[outputs[-1]['artifactId']])
             self.assertEqual(result['preview']['artifactId'],outputs[0]['artifactId'])

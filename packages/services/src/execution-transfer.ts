@@ -89,19 +89,35 @@ export function createExecutionTransfer<TRef, TPrepared = undefined>(options: Op
   }
   async function begin(verified: VerifiedExecutionRequest, command: ExecutionTransferCommand) {
     return db.$transaction(async tx => {
-      const [epoch] = await tx.$queryRaw<Array<{ epoch: number; now: Date }>>`SELECT "epoch",clock_timestamp() AT TIME ZONE 'UTC' AS "now" FROM "ExecutionEpoch" WHERE "id"=1 FOR SHARE`;
+      const [epoch] = await tx.$queryRaw<Array<{ epoch: number }>>`SELECT "epoch" FROM "ExecutionEpoch" WHERE "id"=1 FOR SHARE`;
       if (!epoch || epoch.epoch !== command.fence.reference.deploymentEpoch) throw new ExecutorControlError("authority_lost");
       const lock = `executor-inbox:${verified.metadata.audience}:${verified.metadata.deliveryId}`;
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lock},0)) IS NULL AS "locked"`;
-      const prior = await tx.executionInboxReceipt.findUnique({ where: { audience_deliveryId: { audience: verified.metadata.audience, deliveryId: verified.metadata.deliveryId } } });
-      if (prior) {
-        if (prior.requestHash !== verified.requestHash) throw new ExecutorControlError("replay_conflict");
-        return isPending(prior.disposition) || isGranted(prior.disposition) ? null : executionTransferDispositionSchema.parse(prior.disposition);
-      }
-      await tx.executionInboxReceipt.create({ data: { audience: verified.metadata.audience, deliveryId: verified.metadata.deliveryId, requestHash: verified.requestHash,
-        keyId: verified.metadata.keyId, disposition: pending, committedAt: epoch.now, expiresAt: new Date(epoch.now.getTime() + 7 * 24 * 60 * 60_000) } });
-      return null;
+      return openReceipt(tx, verified);
     });
+  }
+  /** The caller holds this delivery's inbox lock. Returns the recorded answer of an exact replay. */
+  async function openReceipt(tx: Tx, verified: VerifiedExecutionRequest): Promise<ExecutionTransferDisposition | null> {
+    const prior = await tx.executionInboxReceipt.findUnique({ where: { audience_deliveryId: { audience: verified.metadata.audience, deliveryId: verified.metadata.deliveryId } } });
+    if (prior) {
+      if (prior.requestHash !== verified.requestHash) throw new ExecutorControlError("replay_conflict");
+      return isPending(prior.disposition) || isGranted(prior.disposition) ? null : executionTransferDispositionSchema.parse(prior.disposition);
+    }
+    const [clock] = await tx.$queryRaw<Array<{ now: Date }>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS "now"`;
+    if (!clock) throw new ExecutorControlError("authority_lost");
+    await tx.executionInboxReceipt.create({ data: { audience: verified.metadata.audience, deliveryId: verified.metadata.deliveryId, requestHash: verified.requestHash,
+      keyId: verified.metadata.keyId, disposition: pending, committedAt: clock.now, expiresAt: new Date(clock.now.getTime() + 7 * 24 * 60 * 60_000) } });
+    return null;
+  }
+  /** Records the answer in the transaction that made it true. The first recorded answer stands. */
+  async function closeReceipt(tx: Tx, verified: VerifiedExecutionRequest, result: ExecutionTransferDisposition): Promise<ExecutionTransferDisposition> {
+    const value = executionTransferDispositionSchema.parse(result);
+    if (new TextEncoder().encode(JSON.stringify(value)).byteLength > 64 * 1024) throw new ExecutorControlError("artifact_invalid");
+    const identity = { audience: verified.metadata.audience, deliveryId: verified.metadata.deliveryId };
+    await tx.executionInboxReceipt.updateMany({ where: { ...identity, requestHash: verified.requestHash, disposition: { equals: pending } }, data: { disposition: value as Prisma.InputJsonValue } });
+    const winner = await tx.executionInboxReceipt.findUniqueOrThrow({ where: { audience_deliveryId: identity } });
+    if (winner.requestHash !== verified.requestHash) throw new ExecutorControlError("replay_conflict");
+    return executionTransferDispositionSchema.parse(winner.disposition);
   }
   async function finish(verified: VerifiedExecutionRequest, command: ExecutionTransferCommand, result: ExecutionTransferDisposition) {
     const value = executionTransferDispositionSchema.parse(result);
@@ -118,36 +134,72 @@ export function createExecutionTransfer<TRef, TPrepared = undefined>(options: Op
         if(!isGranted(receipt.disposition))throw new ExecutorControlError("artifact_invalid");
         return value;
       }
-      await tx.executionInboxReceipt.updateMany({ where: { ...where, disposition: { equals: pending } }, data: { disposition: value as Prisma.InputJsonValue } });
-      const winner = await tx.executionInboxReceipt.findUniqueOrThrow({ where: { audience_deliveryId: { audience: where.audience, deliveryId: where.deliveryId } } });
-      if (winner.requestHash !== verified.requestHash) throw new ExecutorControlError("replay_conflict");
-      return executionTransferDispositionSchema.parse(winner.disposition);
+      return closeReceipt(tx, verified, value);
     });
   }
-  async function initialize(command: Extract<ExecutionTransferCommand, { action: "upload-initialize" }>) {
+  async function initialize(command: Extract<ExecutionTransferCommand, { action: "upload-initialize" }>, verified: VerifiedExecutionRequest): Promise<ExecutionTransferDisposition> {
     let firstAttempt = false;
-    let record = await options.authority.withAuthority(command.fence, true, async (tx, authority) => {
+    // The opened upload, its part grants and the delivery's answer commit together.
+    const ready = async (tx: Tx, found: ExecutionArtifact, authority: ExecutorLiveAuthority): Promise<ExecutionTransferDisposition> => {
+      const value = assignment(found);
+      const opened = { disposition: "upload_ready" as const, artifactId: found.id, uploadId: value.uploadId, byteLength: value.byteLength, partSizeBytes: EXECUTION_TRANSFER_PART_BYTES,
+        partCount: Math.ceil(value.byteLength / EXECUTION_TRANSFER_PART_BYTES) };
+      if (!command.parts) return closeReceipt(tx, verified, opened);
+      return recordParts(tx, found, authority, command.parts, verified, grants => ({ ...opened, grants }));
+    };
+    const started = await options.authority.withAuthority(command.fence, true, async (tx, authority) => {
+      const replay = await openReceipt(tx, verified);
+      if (replay) return { answer: replay };
       const found = await row(tx, command.artifactId, authority);
       firstAttempt = found.uploadByteLength === null;
       if (found.committedAt || found.multipartCompleteIntentAt || found.multipartAbortIntentAt || !contentTypes[found.role]?.includes(command.contentType) || BigInt(command.byteLength) > found.maxBytes ||
         (found.sourceByteLength !== null && found.sourceByteLength !== BigInt(command.byteLength)) ||
         (found.uploadByteLength !== null && (found.uploadByteLength !== BigInt(command.byteLength) || found.contentType !== command.contentType))) return invalid();
-      return found.uploadByteLength !== null ? found : tx.executionArtifact.update({ where: { id: found.id }, data: { uploadByteLength: BigInt(command.byteLength), contentType: command.contentType, multipartPartChecksums: [] } });
-    });
-    if (!record.multipartUploadId) {
-      // Only an earlier attempt that recorded its length can have left an upload behind.
-      const existing = firstAttempt ? [] : await options.storage.findUnfinished(record.storageKey);
-      const created = existing[0]?.uploadId ?? (await options.storage.create({ artifactId: record.id, storageKey: record.storageKey, bindingHash: record.bindingHash, contentType: record.contentType, byteLength: command.byteLength })).uploadId;
-      record = await options.authority.withAuthority(command.fence, true, async (tx, authority) => {
-        const current = await row(tx, command.artifactId, authority);
-        if (current.committedAt || current.multipartCompleteIntentAt || current.multipartAbortIntentAt) return invalid();
-        return current.multipartUploadId ? current : tx.executionArtifact.update({ where: { id: current.id }, data: { multipartUploadId: created } });
-      });
-      if (record.multipartUploadId !== created && !existing.length) await options.storage.abort({ ...assignment(record), uploadId: created });
+      if (found.multipartUploadId) return { answer: await ready(tx, found, authority) };
+      return { record: found.uploadByteLength !== null ? found : await tx.executionArtifact.update({ where: { id: found.id }, data: { uploadByteLength: BigInt(command.byteLength), contentType: command.contentType, multipartPartChecksums: [] } }) };
+    }, verified);
+    if (started.answer) return started.answer;
+    const { record } = started;
+    // Only an earlier attempt that recorded its length can have left an upload behind.
+    const existing = firstAttempt ? [] : await options.storage.findUnfinished(record.storageKey);
+    const created = existing[0]?.uploadId ?? (await options.storage.create({ artifactId: record.id, storageKey: record.storageKey, bindingHash: record.bindingHash, contentType: record.contentType, byteLength: command.byteLength })).uploadId;
+    const { adopted, answer } = await options.authority.withAuthority(command.fence, true, async (tx, authority) => {
+      const current = await row(tx, command.artifactId, authority);
+      if (current.committedAt || current.multipartCompleteIntentAt || current.multipartAbortIntentAt) return invalid();
+      const adopted = current.multipartUploadId ? current : await tx.executionArtifact.update({ where: { id: current.id }, data: { multipartUploadId: created } });
+      return { adopted, answer: await ready(tx, adopted, authority) };
+    }, verified);
+    if (adopted.multipartUploadId !== created && !existing.length) await options.storage.abort({ ...assignment(adopted), uploadId: created });
+    return answer;
+  }
+  type RequestedParts = Extract<ExecutionTransferCommand, { action: "upload-parts" }>["parts"];
+  type PartGrants = Extract<ExecutionTransferDisposition, { disposition: "upload_parts" }>["grants"];
+  /** Plans these parts and signs their grants. Grants answer this call only; the inbox records that they were given. */
+  async function recordParts(tx: Tx, found: ExecutionArtifact, authority: ExecutorLiveAuthority, requested: RequestedParts, verified: VerifiedExecutionRequest,
+    answer: (grants: PartGrants) => ExecutionTransferDisposition) {
+    const assigned = assignment(found), parts: ExecutionPartPlan = executionPartPlanSchema.parse(found.multipartPartChecksums ?? []);
+    for (const part of requested) {
+      if (part.byteLength !== partBytes(found, part.partNumber)) return invalid();
+      while (parts.length < part.partNumber) parts.push(null);
+      const tuple: [number, string, string] = [part.byteLength, part.checksumMd5, part.checksumSha256];
+      const prior = parts[part.partNumber - 1];
+      if (prior && JSON.stringify(prior) !== JSON.stringify(tuple)) return invalid();
+      parts[part.partNumber - 1] = tuple;
     }
-    const value = assignment(record);
-    return { disposition: "upload_ready" as const, artifactId: record.id, uploadId: value.uploadId, byteLength: value.byteLength, partSizeBytes: EXECUTION_TRANSFER_PART_BYTES,
-      partCount: Math.ceil(value.byteLength / EXECUTION_TRANSFER_PART_BYTES) };
+    const grants = await Promise.all(requested.map(async part => ({ partNumber: part.partNumber,
+      ...wireGrant(await options.storage.signPart(assigned, { ...part, leaseExpiresAt: authority.leaseExpiresAt, operationDeadlineAt: authority.operationDeadlineAt })) })));
+    return retainGrant(tx, found, authority, verified, answer(grants), grants.map(item => Date.parse(item.expiresAt)), parts);
+  }
+  async function retainGrant(tx: Tx, found: ExecutionArtifact, authority: ExecutorLiveAuthority, verified: VerifiedExecutionRequest, result: ExecutionTransferDisposition,
+    expires: readonly number[], parts?: ExecutionPartPlan) {
+    const value = executionTransferDispositionSchema.parse(result);
+    if (new TextEncoder().encode(JSON.stringify(value)).byteLength > 64 * 1024) return invalid();
+    await tx.executionArtifact.update({ where: { id: found.id }, data: {
+      ...(parts ? { multipartPartChecksums: parts } : {}),
+      grantExpiresAt: new Date(Math.max(found.grantExpiresAt.getTime(), ...expires)),
+    } });
+    await recordGrant(tx, verified, authority, expires);
+    return value;
   }
   async function grant(command: Extract<ExecutionTransferCommand, { action: "upload-parts" | "source-range" }>, verified: VerifiedExecutionRequest) {
     // Only local presigning runs while these locks are held. Storage mutations
@@ -155,40 +207,13 @@ export function createExecutionTransfer<TRef, TPrepared = undefined>(options: Op
     return options.authority.withAuthority(command.fence, true, async (tx, authority) => {
       const found = await row(tx, command.artifactId, authority);
       if (found.committedAt || found.multipartCompleteIntentAt || found.multipartAbortIntentAt) return invalid();
-      const assigned = assignment(found);
-      let parts: ExecutionPartPlan | undefined;
-      let result: ExecutionTransferDisposition;
-      if (command.action === "upload-parts") {
-        parts = executionPartPlanSchema.parse(found.multipartPartChecksums ?? []);
-        for (const part of command.parts) {
-          if (part.byteLength !== partBytes(found, part.partNumber)) return invalid();
-          while (parts.length < part.partNumber) parts.push(null);
-          const tuple: [number, string, string] = [part.byteLength, part.checksumMd5, part.checksumSha256];
-          const prior = parts[part.partNumber - 1];
-          if (prior && JSON.stringify(prior) !== JSON.stringify(tuple)) return invalid();
-          parts[part.partNumber - 1] = tuple;
-        }
-        const grants = await Promise.all(command.parts.map(async part => ({ partNumber: part.partNumber,
-          ...wireGrant(await options.storage.signPart(assigned, { ...part, leaseExpiresAt: authority.leaseExpiresAt, operationDeadlineAt: authority.operationDeadlineAt })) })));
-        result = { disposition: "upload_parts", artifactId: found.id, grants };
-      } else {
-        if (!options.resolvePinSource) return invalid();
-        const frozen = await options.resolvePinSource(found, authority, tx);
-        if (frozen.etag !== found.sourceEtag || BigInt(frozen.byteLength) !== found.sourceByteLength) return invalid();
-        const start = (command.partNumber - 1) * EXECUTION_TRANSFER_PART_BYTES;
-        result = { disposition: "source_range", artifactId: found.id, partNumber: command.partNumber,
-          grant: wireGrant(await options.storage.signSourceRange(assigned, frozen, { start, end: start + partBytes(found, command.partNumber), ...authority })) };
-      }
-      const value = executionTransferDispositionSchema.parse(result);
-      if (new TextEncoder().encode(JSON.stringify(value)).byteLength > 64 * 1024) return invalid();
-      const expires = value.disposition === "upload_parts" ? value.grants.map(item => Date.parse(item.expiresAt))
-        : value.disposition === "source_range" ? [Date.parse(value.grant.expiresAt)] : invalid();
-      await tx.executionArtifact.update({ where: { id: found.id }, data: {
-        ...(parts ? { multipartPartChecksums: parts } : {}),
-        grantExpiresAt: new Date(Math.max(found.grantExpiresAt.getTime(), ...expires)),
-      } });
-      await recordGrant(tx, verified, authority, expires);
-      return value;
+      if (command.action === "upload-parts") return recordParts(tx, found, authority, command.parts, verified, grants => ({ disposition: "upload_parts", artifactId: found.id, grants }));
+      if (!options.resolvePinSource) return invalid();
+      const frozen = await options.resolvePinSource(found, authority, tx);
+      if (frozen.etag !== found.sourceEtag || BigInt(frozen.byteLength) !== found.sourceByteLength) return invalid();
+      const start = (command.partNumber - 1) * EXECUTION_TRANSFER_PART_BYTES;
+      const range = wireGrant(await options.storage.signSourceRange(assignment(found), frozen, { start, end: start + partBytes(found, command.partNumber), ...authority }));
+      return retainGrant(tx, found, authority, verified, { disposition: "source_range", artifactId: found.id, partNumber: command.partNumber, grant: range }, [Date.parse(range.expiresAt)]);
     }, verified);
   }
   async function recordGrant(tx: Tx, verified: VerifiedExecutionRequest, authority: ExecutorLiveAuthority, expires: readonly number[], permissionExpiresAt?: Date) {
@@ -208,17 +233,21 @@ export function createExecutionTransfer<TRef, TPrepared = undefined>(options: Op
       throw new ExecutionStorageError("storage_grant_expired");
     }
   }
-  async function complete(command: Extract<ExecutionTransferCommand, { action: "upload-complete" }>) {
+  async function complete(command: Extract<ExecutionTransferCommand, { action: "upload-complete" }>, verified: VerifiedExecutionRequest): Promise<ExecutionTransferDisposition> {
     let firstAttempt = false;
-    const record = await options.authority.withAuthority(command.fence, true, async (tx, authority) => {
+    const started = await options.authority.withAuthority(command.fence, true, async (tx, authority) => {
+      const replay = await openReceipt(tx, verified);
+      if (replay) return { answer: replay };
       const found = await row(tx, command.artifactId, authority);
       firstAttempt = found.multipartCompleteIntentAt === null;
       if (found.multipartAbortIntentAt || found.uploadByteLength !== BigInt(command.byteLength) || (found.checksumSha256 && found.checksumSha256 !== command.sha256)) return invalid();
       assignment(found);
       const parts = executionPartPlanSchema.parse(found.multipartPartChecksums);
       if (parts.length !== Math.ceil(command.byteLength / EXECUTION_TRANSFER_PART_BYTES) || parts.some(part => !part)) return invalid();
-      return found.multipartCompleteIntentAt ? found : tx.executionArtifact.update({ where: { id: found.id }, data: { multipartCompleteIntentAt: new Date(), checksumSha256: command.sha256 } });
-    });
+      return { record: found.multipartCompleteIntentAt ? found : await tx.executionArtifact.update({ where: { id: found.id }, data: { multipartCompleteIntentAt: new Date(), checksumSha256: command.sha256 } }) };
+    }, verified);
+    if (started.answer) return started.answer;
+    const { record } = started;
     const upload = assignment(record);
     // Completion never starts before its intent is recorded, so a first attempt has no object to find.
     let target = firstAttempt ? null : await options.storage.head(upload);
@@ -232,14 +261,14 @@ export function createExecutionTransfer<TRef, TPrepared = undefined>(options: Op
       }
     }
     const sealed = target;
-    await options.authority.withAuthority(command.fence, true, async (tx, authority) => {
+    return options.authority.withAuthority(command.fence, true, async (tx, authority) => {
       const current = await row(tx, command.artifactId, authority);
       if (current.checksumSha256 !== command.sha256 || current.uploadByteLength !== BigInt(sealed.byteLength)) return invalid();
       if (current.etag && (current.etag !== sealed.etag || current.byteLength !== BigInt(sealed.byteLength))) return invalid();
       if (!current.committedAt) await tx.executionArtifact.update({ where: { id: current.id }, data: { etag: sealed.etag, byteLength: BigInt(sealed.byteLength) } });
-    });
-    return { disposition: "upload_completed" as const, artifactId: record.id,
-      object: { key: sealed.key, etag: sealed.etag, byteLength: sealed.byteLength, contentType: sealed.contentType, sha256: command.sha256 } };
+      return closeReceipt(tx, verified, { disposition: "upload_completed", artifactId: record.id,
+        object: { key: sealed.key, etag: sealed.etag, byteLength: sealed.byteLength, contentType: sealed.contentType, sha256: command.sha256 } });
+    }, verified);
   }
   async function assignOutputs(tx: Tx, live: ExecutorLiveAuthority, descriptors: readonly ExecutionOutputDescriptor[]) {
     const values = [], cleanupKeys: string[] = [];
@@ -331,6 +360,8 @@ export function createExecutionTransfer<TRef, TPrepared = undefined>(options: Op
     if ((command.action === "work-package" || command.action === "source-read") && options.resolvePackageWithinAuthority) return localPackageGrant(command, verified);
     const replay = await readReceipt(verified);
     if (replay) return replay;
+    if (command.action === "upload-initialize") return initialize(command, verified);
+    if (command.action === "upload-complete") return complete(command, verified);
     const recorded = await begin(verified, command);
     if (recorded) return recorded;
     let result: ExecutionTransferDisposition;
@@ -343,9 +374,7 @@ export function createExecutionTransfer<TRef, TPrepared = undefined>(options: Op
       if (!source) return invalid();
       const { name: _name, ...object } = source;
       result = { disposition: "source_read", sourceId: command.sourceId, object, grant: wireGrant(await options.storage.signSource(source, authority)) };
-    } else if (command.action === "upload-initialize") result = await initialize(command);
-    else if (command.action === "upload-complete") result = await complete(command);
-    else {
+    } else {
       const found = await options.authority.withAuthority(command.fence, true, async (tx, authority) => {
         const current = await row(tx, command.artifactId, authority);
         if (current.committedAt || current.multipartCompleteIntentAt) throw new ExecutionStorageError("storage_completion_unconfirmed");

@@ -82,6 +82,13 @@ export function executionDispatchContinuationId(reference: { dispatchId: string 
   return `nf_dispatch_${reference.dispatchId}`;
 }
 
+/** The continuation of a wake that a live waiter has already been told about. It
+ * waits before it reads, so it repeats the command only if the waiter did not act. */
+export function executionDispatchBackupId(reference: { dispatchId: string }): string {
+  validateId(reference.dispatchId);
+  return `nf_backup_${reference.dispatchId}`;
+}
+
 /** Owns redelivery of one committed obligation. It never runs the domain command. */
 export function executionDispatchRetryId(reference: { dispatchId: string }): string {
   validateId(reference.dispatchId);
@@ -259,6 +266,10 @@ interface Settings {
   concurrency: number;
 }
 
+/** Another command is confirming this dispatch right now, which takes about a second.
+ * Only a command that died holds it for the whole lease. */
+const LEASED_RECHECK_MS = 2_000;
+
 function settings(options: ExecutionDispatchOptions): Settings {
   const value: Settings = { deliveryLeaseMs: 30_000, retryBaseMs: 1_000, retryMaxMs: 15 * 60_000, maxDeliveryAttempts: 20, concurrency: 4, ...options };
   for (const [name, max] of [["deliveryLeaseMs", 120_000], ["retryBaseMs", 60_000], ["retryMaxMs", 24 * 60 * 60_000], ["maxDeliveryAttempts", 100], ["concurrency", 8]] as const) {
@@ -308,7 +319,7 @@ export function createExecutionDispatch(input: {
       if (settled) return settled;
       const now = await databaseNow(tx);
       if (row.deliveryLeaseExpiresAt && row.deliveryLeaseExpiresAt > now) {
-        return { status: "pending", dispatchId: id, reason: "leased", retryAt: row.deliveryLeaseExpiresAt };
+        return { status: "pending", dispatchId: id, reason: "leased", retryAt: new Date(Math.min(row.deliveryLeaseExpiresAt.getTime(), now.getTime() + LEASED_RECHECK_MS)) };
       }
       if (row.nextDeliveryAt > now) return { status: "pending", dispatchId: id, reason: "not_due", retryAt: row.nextDeliveryAt };
       if (row.deliveryAttempts >= config.maxDeliveryAttempts) {

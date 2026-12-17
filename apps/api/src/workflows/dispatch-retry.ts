@@ -3,11 +3,12 @@ import {ExecutionDispatchPendingError} from '@narriflow/services/execution-dispa
 import {isExpectedDomainFailure} from '@narriflow/services/expected-domain-failure';
 import {WorkflowAttemptLost} from '@narriflow/services/workflow-attempt-contract';
 import type {WorkflowDirective} from './protocol';
-/** The operation unwinds its database scope before this durable sleep is
- * returned. Uncertain failures retain ordinary Workflow failure handling. */
-export async function runWorkflowCommand(operation:()=>Promise<WorkflowDirective>):Promise<WorkflowDirective>{
+/** The operation unwinds its database scope before this durable wait is
+ * returned. It is a wait, not a sleep: a wake that arrives meanwhile is acted on
+ * at once. Uncertain failures retain ordinary Workflow failure handling. */
+export async function runWorkflowCommand(deliveryId:string,operation:()=>Promise<WorkflowDirective>):Promise<WorkflowDirective>{
  try{return await operation();}catch(error){
-  if(error instanceof ExecutionDispatchPendingError)return{type:'sleep',until:error.retryAt.toISOString()};
+  if(error instanceof ExecutionDispatchPendingError)return{type:'wait',until:error.retryAt.toISOString(),deliveryId};
   throw error;
  }
 }

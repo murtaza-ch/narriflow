@@ -10,7 +10,7 @@ import { withExecutionDispatches } from "@narriflow/services/execution-dispatch-
 import { canRunWhileFenced } from "./execution-fence";
 import type { ApiWorkerBindings } from "../worker-bindings";
 import { workflowDispatchRedelivery, workflowDomainRegistry } from "./domain-runtime";
-import { assertMetadataBound, dispatchContinuationInstanceId, workflowDirectiveSchema, workflowDispatchEventSchema, WORKFLOW_COMMAND_STEP, WORKFLOW_DISPATCH_EVENT, WORKFLOW_SELECTION_COMMAND_STEP, type WorkflowHandlerRegistry, type WorkflowKind, type WorkflowWake } from "./protocol";
+import { assertMetadataBound, dispatchBackupInstanceId, dispatchContinuationInstanceId, WAKE_BACKUP_DELAY_MS, workflowDirectiveSchema, workflowDispatchEventSchema, WORKFLOW_COMMAND_STEP, WORKFLOW_DISPATCH_EVENT, WORKFLOW_SELECTION_COMMAND_STEP, type WorkflowHandlerRegistry, type WorkflowKind, type WorkflowWake } from "./protocol";
 
 const MAX_COMMAND_STEPS = 512;
 /** Only one command is inside a scope. Workflows, not JavaScript timers, owns
@@ -26,14 +26,16 @@ export abstract class ScopedDomainWorkflow extends WorkflowEntrypoint<ApiWorkerB
     catch { throw new NonRetryableError("invalid_workflow_reference"); }
     if (this.env.ADMISSION_STATE === "fenced" && !canRunWhileFenced(reference)) throw new NonRetryableError("execution_fenced");
     const redelivery = this.workflowKind === "maintenance" && event.instanceId === executionDispatchRetryId(reference);
-    const continuation = redelivery || (this.workflowKind === "maintenance" && event.instanceId === dispatchContinuationInstanceId(reference));
+    const backup = this.workflowKind === "maintenance" && event.instanceId === dispatchBackupInstanceId(reference);
+    const continuation = redelivery || backup || (this.workflowKind === "maintenance" && event.instanceId === dispatchContinuationInstanceId(reference));
     if (!continuation && reference.kind !== this.workflowKind && !(this.workflowKind === "maintenance" && reference.kind === "project_progress")) throw new NonRetryableError("wrong_workflow_entrypoint");
     if (!continuation && event.instanceId !== (await executionDispatchIdentity(reference)).instanceId) throw new NonRetryableError("wrong_workflow_instance");
     const commandStep = !redelivery && reference.subject.kind === "clip_selection_window" ? WORKFLOW_SELECTION_COMMAND_STEP : WORKFLOW_COMMAND_STEP;
+    if (backup) await step.sleep("waiter-first", WAKE_BACKUP_DELAY_MS);
     let wake: WorkflowWake = { type: "start" };
     for (let index = 0; index < MAX_COMMAND_STEPS; index++) {
       const input = { reference, wake, instanceId: event.instanceId };
-      const directive = await step.do(`command-${index}`, commandStep, () => runWorkflowCommand(() =>
+      const directive = await step.do(`command-${index}`, commandStep, () => runWorkflowCommand(reference.dispatchId, () =>
         withWorkerServices(this.env, workerServiceEnvironment(this.env), () => withDatabaseScope(this.scope(), () => withExecutionDispatches(async () => {
           // Construct the registry after entering the new scope. A factory may
           // resolve service ports here but cannot retain a prior step's client.
@@ -45,7 +47,7 @@ export abstract class ScopedDomainWorkflow extends WorkflowEntrypoint<ApiWorkerB
             catch { throw new NonRetryableError("invalid_workflow_directive"); }
           } catch (failure) {
             // Non-faults are rethrown unlogged; the health check sees stuck work. A busy database stays a
-            // plain retryable failure: a sleep directive would replace a dispatch wake with a timer wake.
+            // plain retryable failure, so the step keeps its wake.
             if (workflowCommandFault(failure)) logFailure("workflow_command_failed", failure, { kind: reference.kind, subjectKind: reference.subject.kind });
             throw failure;
           }

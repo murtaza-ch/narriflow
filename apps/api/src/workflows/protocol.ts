@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { executionDeadlineSchema, executionDispatchReferenceSchema, type ExecutionDispatchKind, type ExecutionDispatchReference, type ExecutionSubjectKind } from "@narriflow/validators/execution";
-import { executionDispatchContinuationId } from "@narriflow/services/execution-dispatch";
+import { executionDispatchBackupId, executionDispatchContinuationId } from "@narriflow/services/execution-dispatch";
 
 export const WORKFLOW_METADATA_MAX_BYTES = 64 * 1024;
 export const WORKFLOW_DISPATCH_EVENT = "dispatch";
@@ -16,6 +16,21 @@ export type WorkflowKind = "import_pipeline" | "render_run" | "operation_driver"
  * Workflow has completed. The dispatch UUID is their durable identity. */
 export function dispatchContinuationInstanceId(reference: ExecutionDispatchReference): string {
   return executionDispatchContinuationId(reference);
+}
+/** One executor lease: long enough for the waiter to finish the same command, and the
+ * longest a wake is delayed when that waiter was lost after it accepted the event. */
+export const WAKE_BACKUP_DELAY_MS = 120_000;
+/** These wakes only ask the subject's own waiting instance to read the ledger again. Any other
+ * wake carries its own work (a cursor, a deadline, a claim) and always runs at once. */
+export function wakeRepeatsWaiter(reference: ExecutionDispatchReference, wakeKind: string | null): boolean {
+  if (wakeKind === null) return false;
+  if (reference.kind === "render_run") return reference.subject.kind === "workflow_run" && /^group_[a-f0-9]{32}$/.test(wakeKind);
+  if (reference.kind !== "operation_driver") return false;
+  if (reference.subject.kind === "render_group") return wakeKind === "execution_finished" || wakeKind === "preparation_outcome";
+  return reference.subject.kind === "workflow_run" && /^sel_[a-f0-9]{32}$/.test(wakeKind);
+}
+export function dispatchBackupInstanceId(reference: ExecutionDispatchReference): string {
+  return executionDispatchBackupId(reference);
 }
 export const workflowDispatchEventSchema = z.strictObject({
   reference: executionDispatchReferenceSchema,

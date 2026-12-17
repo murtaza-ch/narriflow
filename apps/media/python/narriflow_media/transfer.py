@@ -21,6 +21,8 @@ from .multipart import (CompletedObject, MultipartDestination, MultipartTransfer
 
 TARGET = '/api/execution/transfer'
 MAX_BYTES = 10 * 1024**3
+# A file of at most four parts starts every part at once, so its grants come with the upload itself.
+OPENING_PARTS = 4
 SHA = re.compile(r'[a-f0-9]{64}')
 MIME = re.compile(r'[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*')
 ROLES = {'source_audio', 'source_video', 'source_thumbnail_small', 'source_thumbnail_large', 'layout_evidence', 'render_variant', 'render_outcome', 'clip_preview', 'preview_peaks', 'probe', 'thumbnail',
@@ -100,6 +102,18 @@ def _storage_object(value, *, completed=False):
         _text(value['contentType'], 128, MIME)
 
 
+def _part_grants(value):
+    if not isinstance(value, list) or not 1 <= len(value) <= 16:
+        _invalid()
+    numbers = set()
+    for grant in value:
+        _grant(grant, additional={'partNumber'})
+        number = _integer(grant['partNumber'], 640)
+        if number in numbers:
+            _invalid()
+        numbers.add(number)
+
+
 def validate_transfer_command(command):
     action = command.get('action') if isinstance(command, dict) else None
     fields = {'work-package': set(), 'source-read': {'sourceId'}, 'upload-initialize': {'artifactId', 'byteLength', 'contentType'},
@@ -107,7 +121,7 @@ def validate_transfer_command(command):
         'upload-complete': {'artifactId', 'byteLength', 'sha256'}, 'upload-abort': {'artifactId'}}
     if not isinstance(action, str) or action not in fields:
         _invalid()
-    _object(command, {'action', 'fence'} | fields[action])
+    _object(command, {'action', 'fence'} | fields[action], {'parts'} if action == 'upload-initialize' else ())
     if 'artifactId' in command:
         _id(command['artifactId'])
     if 'byteLength' in command:
@@ -144,7 +158,7 @@ def parse_transfer_disposition(value):
         'upload_completed': {'artifactId', 'object'}, 'upload_aborted': {'artifactId'}}
     if not isinstance(kind, str) or kind not in fields:
         _invalid()
-    _object(value, {'disposition'} | fields[kind], {'publication'} if kind=='work_package' else ())
+    _object(value, {'disposition'} | fields[kind], {'work_package': {'publication'}, 'upload_ready': {'grants'}}.get(kind, ()))
     if 'artifactId' in value:
         _id(value['artifactId'])
     if kind == 'upload_ready':
@@ -152,16 +166,10 @@ def parse_transfer_disposition(value):
         _integer(value['byteLength'], MAX_BYTES)
         if value['partSizeBytes'] != PART_SIZE_BYTES or value['partCount'] != (value['byteLength']+PART_SIZE_BYTES-1)//PART_SIZE_BYTES:
             _invalid()
+        if 'grants' in value:
+            _part_grants(value['grants'])
     elif kind == 'upload_parts':
-        if not isinstance(value['grants'], list) or not 1 <= len(value['grants']) <= 16:
-            _invalid()
-        numbers = set()
-        for grant in value['grants']:
-            _grant(grant, additional={'partNumber'})
-            number = _integer(grant['partNumber'], 640)
-            if number in numbers:
-                _invalid()
-            numbers.add(number)
+        _part_grants(value['grants'])
     elif kind == 'source_range':
         _integer(value['partNumber'], 640)
         _grant(value['grant'])
@@ -277,7 +285,7 @@ def check_transfer_response(command, result):
             _invalid()
     if command['action'] == 'upload-complete' and any(command[name] != value['object'][name] for name in ('byteLength','sha256')):
         _invalid()
-    if command['action'] == 'upload-parts' and {part['partNumber'] for part in command['parts']} != {grant['partNumber'] for grant in value['grants']}:
+    if command['action'] in {'upload-initialize', 'upload-parts'} and {part['partNumber'] for part in command.get('parts', [])} != {grant['partNumber'] for grant in value.get('grants', [])}:
         _invalid()
     grants = ([value['grant']] if 'grant' in value else value.get('grants', []))
     if value['disposition'] == 'work_package':
@@ -365,8 +373,26 @@ async def load_work_package(session: ExecutorSession, *, transport=None) -> Work
     raise ExecutionControlError('execution_input_unavailable')
 
 
+def opening_parts(path, byte_length: int):
+    """The checksums of a file small enough to start all its parts at once, or none."""
+    if byte_length > OPENING_PARTS * PART_SIZE_BYTES:
+        return None
+    parts = []
+    try:
+        with open(path, 'rb') as source:
+            for start in range(0, byte_length, PART_SIZE_BYTES):
+                body = source.read(min(PART_SIZE_BYTES, byte_length - start))
+                parts.append({'partNumber': len(parts)+1, 'byteLength': len(body),
+                    'checksumMd5': base64.b64encode(hashlib.md5(body, usedforsecurity=False).digest()).decode('ascii'),
+                    'checksumSha256': base64.b64encode(hashlib.sha256(body).digest()).decode('ascii')})
+    except OSError:
+        return None
+    # A missing or shrunk file is refused by the upload itself, which reports it as changed.
+    return parts if sum(part['byteLength'] for part in parts) == byte_length else None
+
+
 class ScopedMultipartControl:
-    def __init__(self, session, destination, *, content_type, source_etag=None):
+    def __init__(self, session, destination, *, content_type, source_etag=None, opened=()):
         self._session, self.destination, self._source_etag = session, destination, source_etag
         self._content_type = content_type
         self.completion_started = False
@@ -377,15 +403,25 @@ class ScopedMultipartControl:
         self._part_flush = None
         self._part_batches = {}
         self._part_aborted = False
+        # Each grant that came with the upload serves one attempt of its exact part.
+        self._opened = list(opened)
 
     @classmethod
     async def initialize(cls, session: ExecutorSession, *, artifact_id: str, byte_length: int, content_type: str,
-                         source_etag: str | None = None):
-        result = await asyncio.to_thread(session.transfer, 'upload-initialize', artifactId=artifact_id,
-                                         byteLength=byte_length, contentType=content_type)
+                         source_etag: str | None = None, parts=None):
+        fields = {'artifactId': artifact_id, 'byteLength': byte_length, 'contentType': content_type}
+        try:
+            result = await asyncio.to_thread(session.transfer, 'upload-initialize', **fields, **({'parts': parts} if parts else {}))
+        except ExecutionControlError as error:
+            # The upload is open and only its first grants arrived too late. Each part asks for its own.
+            if not parts or error.code != 'execution_grant_expired':
+                raise
+            result = await asyncio.to_thread(session.transfer, 'upload-initialize', **fields)
         value = result.disposition
+        grants = {grant['partNumber']: SignedGrant(grant['url'], grant['headers']) for grant in value.get('grants', [])}
         return cls(session, MultipartDestination(artifact_id, value['uploadId'], byte_length, value['partSizeBytes']),
-                   content_type=content_type, source_etag=source_etag)
+                   content_type=content_type, source_etag=source_etag,
+                   opened=[(part, grants[part['partNumber']]) for part in parts or [] if part['partNumber'] in grants])
 
     async def _call(self, action, **fields):
         try:
@@ -427,16 +463,20 @@ class ScopedMultipartControl:
                     waiter.set_result(by_number[part['partNumber']])
 
     async def authorize_part(self, part_number, byte_length, checksum_sha256, checksum_md5):
+        part = {'partNumber':part_number, 'byteLength':byte_length,
+                'checksumMd5':checksum_md5, 'checksumSha256':checksum_sha256}
         async with self._part_slots:
             if self._part_aborted:
                 raise MultipartTransferError('multipart_cancelled')
+            opened = next((item for item in self._opened if item[0] == part), None)
+            if opened is not None:
+                self._opened.remove(opened)
+                return opened[1]
             waiter = asyncio.get_running_loop().create_future()
             # Concurrent duplicate part calls retain their separate immutable
             # command identities instead of creating an invalid duplicate array.
             if any(part['partNumber'] == part_number for part, _ in self._part_pending):
                 self._flush_part_batch()
-            part = {'partNumber':part_number, 'byteLength':byte_length,
-                    'checksumMd5':checksum_md5, 'checksumSha256':checksum_sha256}
             self._part_pending.append((part, waiter))
             if len(self._part_pending) == 4:
                 self._flush_part_batch()

@@ -166,7 +166,8 @@ class RenderRuntimeTests(unittest.IsolatedAsyncioTestCase):
                         assert starts
                         name=fields['sourceId'];frozen=preparation['source'] if name=='original' else next(item['object'] for item in audio if item['name']==name)
                         result={'disposition':'source_read','sourceId':name,'object':frozen,'grant':{'url':'https://scoped.invalid/'+name,'headers':{'if-match':frozen['etag']}}}
-                    elif action=='upload-initialize':result={'disposition':'upload_ready','artifactId':fields['artifactId'],'uploadId':'fixture','byteLength':fields['byteLength'],'partSizeBytes':16777216,'partCount':(fields['byteLength']+16777215)//16777216}
+                    elif action=='upload-initialize':result={'disposition':'upload_ready','artifactId':fields['artifactId'],'uploadId':'fixture','byteLength':fields['byteLength'],'partSizeBytes':16777216,'partCount':(fields['byteLength']+16777215)//16777216,
+                        'grants':[{'partNumber':part['partNumber'],'url':'https://scoped.invalid/'+fields['artifactId']+'/'+str(part['partNumber']),'headers':{}} for part in fields['parts']]}
                     elif action=='upload-parts':result={'disposition':'upload_parts','artifactId':fields['artifactId'],'grants':[{'partNumber':part['partNumber'],'url':'https://scoped.invalid/'+fields['artifactId']+'/'+str(part['partNumber']),'headers':{}} for part in fields['parts']]}
                     elif action=='upload-complete':
                         output=next(item for item in outputs if item['artifactId']==fields['artifactId'])

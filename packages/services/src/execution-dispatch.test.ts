@@ -34,6 +34,19 @@ describe("Execution Dispatch admission boundaries", () => {
     }
   });
 
+  test("a dispatch another command is confirming is checked again within seconds, and never after its lease ends", async () => {
+    const now = new Date("2026-12-17T12:00:00.000Z"), id = crypto.randomUUID();
+    const recheck = async (leaseMs: number) => {
+      const answers = [[{ epoch: 1 }], [{ id, deploymentEpoch: 1, deliveryLeaseExpiresAt: new Date(now.getTime() + leaseMs) }], [{ now }]];
+      const database = { $transaction: async (work: (tx: unknown) => unknown) => work({ $queryRaw: async () => answers.shift() }) } as unknown as ExecutionDispatchDatabase;
+      const result = await createExecutionDispatch({ database, scheduler: { deliver: async () => { throw new Error("scheduler must not be called"); } } }).deliver(id);
+      if (result.status !== "pending") throw new Error(result.status);
+      return { reason: result.reason, afterMs: result.retryAt.getTime() - now.getTime() };
+    };
+    expect(await recheck(29_000)).toEqual({ reason: "leased", afterMs: 2_000 });
+    expect(await recheck(500)).toEqual({ reason: "leased", afterMs: 500 });
+  });
+
   test("keeps the exact committed receipt when registration cannot reach the database", async () => {
     const database = { $transaction: async () => { throw new Error("injected database unavailable"); } } as unknown as ExecutionDispatchDatabase;
     const dispatch = createExecutionDispatch({ database, scheduler: { deliver: async () => { throw new Error("scheduler must not be called"); } } });

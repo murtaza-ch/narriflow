@@ -13,7 +13,7 @@ from .control import ExecutionControlError, ExecutorSession
 from .fetch import FileSnapshot
 from .multipart import CompletedObject, SignedHttpTransport, upload_file
 from .transfer import (WorkPackage, ScopedMultipartControl, SHA, MIME, _id, _integer,
-                       _object, _text)
+                       _object, _text, opening_parts)
 
 
 class ArtifactRoleFacts(TypedDict, total=False):
@@ -133,7 +133,7 @@ class AssignedArtifacts:
             self._in_flight.add(artifact_id)
         try:
             control = await ScopedMultipartControl.initialize(self._session, artifact_id=artifact_id,
-                byte_length=byte_length, content_type=content_type)
+                byte_length=byte_length, content_type=content_type, parts=await asyncio.to_thread(opening_parts, path, byte_length))
             try:
                 completed = await upload_file(path, control.destination, control=control,
                     transport=transport if transport is not None else SignedHttpTransport(),

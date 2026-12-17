@@ -13,18 +13,20 @@ const base64Digest = (bytes: number) => z.string().refine(value => {
 const md5 = base64Digest(16), sha256 = base64Digest(32);
 const partNumber = z.number().int().min(1).max(EXECUTION_TRANSFER_MAX_PARTS);
 const artifact = { fence: executorFenceSchema, artifactId: z.string().uuid() };
+const partChecksums = z.array(z.strictObject({ partNumber, byteLength: z.number().int().positive().max(EXECUTION_TRANSFER_PART_BYTES), checksumMd5: md5, checksumSha256: sha256 })).min(1).max(16)
+  .refine(parts => new Set(parts.map(part => part.partNumber)).size === parts.length, "Duplicate part");
 export const executionTransferCommandSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("work-package"), fence: executorFenceSchema }),
   z.strictObject({ action: z.literal("source-read"), fence: executorFenceSchema, sourceId: z.string().regex(/^[a-z][a-z0-9_]{0,159}$/) }),
-  z.strictObject({ action: z.literal("upload-initialize"), ...artifact, byteLength, contentType: mime }),
-  z.strictObject({ action: z.literal("upload-parts"), ...artifact,
-    parts: z.array(z.strictObject({ partNumber, byteLength: z.number().int().positive().max(EXECUTION_TRANSFER_PART_BYTES), checksumMd5: md5, checksumSha256: sha256 })).min(1).max(16)
-      .refine(parts => new Set(parts.map(part => part.partNumber)).size === parts.length, "Duplicate part") }),
+  // Checksums that are already known get their part grants in the same answer.
+  z.strictObject({ action: z.literal("upload-initialize"), ...artifact, byteLength, contentType: mime, parts: partChecksums.optional() }),
+  z.strictObject({ action: z.literal("upload-parts"), ...artifact, parts: partChecksums }),
   z.strictObject({ action: z.literal("source-range"), ...artifact, partNumber }),
   z.strictObject({ action: z.literal("upload-complete"), ...artifact, byteLength, sha256: sha256Hex }),
   z.strictObject({ action: z.literal("upload-abort"), ...artifact }),
 ]);
 const grant = z.strictObject({ url: z.url().max(8192).refine(value => new URL(value).protocol === "https:"), headers: z.record(z.string(), z.string().max(1024)), expiresAt: z.iso.datetime() });
+const partGrants = z.array(grant.extend({ partNumber })).min(1).max(16);
 export const executionOutputDescriptorSchema = z.strictObject({ role: executionArtifactRoleSchema, bindingHash: sha256Hex, maxBytes: byteLength,
   contentType: mime, sourceEtag: z.string().min(1).max(160).optional(), sourceByteLength: byteLength.optional() });
 export const executionTransferDispositionSchema = z.discriminatedUnion("disposition", [
@@ -39,8 +41,8 @@ export const executionTransferDispositionSchema = z.discriminatedUnion("disposit
   }).superRefine((value,context)=>{if((value.functionName==="publication")!==(value.publication!==undefined))context.addIssue({code:"custom",path:["publication"],message:"Publication credentials require the publication function"});}),
   z.strictObject({ disposition: z.literal("source_read"), sourceId: z.string().max(160), grant, object: z.strictObject({ storageKey: z.string().max(1024), etag: z.string().max(160), byteLength, sha256: sha256Hex.optional() }) }),
   z.strictObject({ disposition: z.literal("upload_ready"), artifactId: z.string().uuid(), uploadId: z.string().min(1).max(2048), byteLength,
-    partSizeBytes: z.literal(EXECUTION_TRANSFER_PART_BYTES), partCount: partNumber }),
-  z.strictObject({ disposition: z.literal("upload_parts"), artifactId: z.string().uuid(), grants: z.array(grant.extend({ partNumber })).min(1).max(16) }),
+    partSizeBytes: z.literal(EXECUTION_TRANSFER_PART_BYTES), partCount: partNumber, grants: partGrants.optional() }),
+  z.strictObject({ disposition: z.literal("upload_parts"), artifactId: z.string().uuid(), grants: partGrants }),
   z.strictObject({ disposition: z.literal("source_range"), artifactId: z.string().uuid(), partNumber, grant }),
   z.strictObject({ disposition: z.literal("upload_completed"), artifactId: z.string().uuid(), object: executionObjectIdentitySchema.extend({ contentType: mime }) }),
   z.strictObject({ disposition: z.literal("upload_aborted"), artifactId: z.string().uuid() }),

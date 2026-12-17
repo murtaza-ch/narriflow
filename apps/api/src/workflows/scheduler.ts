@@ -9,9 +9,11 @@ import { requireLocalFetchDevelopment } from "@narriflow/services/local-fetch-de
 import { executionKeyRing } from "../execution-keys";
 import { executionDispatchReferenceSchema, type ExecutionDispatchReference } from "@narriflow/validators/execution";
 import type { ApiWorkerBindings } from "../worker-bindings";
-import { assertMetadataBound, dispatchContinuationInstanceId, workflowDispatchEventSchema, WORKFLOW_DISPATCH_EVENT } from "./protocol";
+import { assertMetadataBound, dispatchBackupInstanceId, dispatchContinuationInstanceId, wakeRepeatsWaiter, workflowDispatchEventSchema, WORKFLOW_DISPATCH_EVENT } from "./protocol";
 import { canRunWhileFenced } from "./execution-fence";
 
+/** The instance can still read an event it has accepted. */
+const LIVE = new Set(["queued", "running", "waiting"]);
 const REGISTERED = new Set(["queued", "running", "paused", "errored", "terminated", "complete", "waiting", "waitingForPause"]);
 /** A reconnect may redeliver an acknowledged mailbox message. Only the
  * database acquire command can grant the device an executor owner. */
@@ -97,14 +99,18 @@ export function createWorkerExecutionScheduler(bindings: ApiWorkerBindings): Exe
       if (delivery.mode === "registration") return createConfirmed(binding, delivery.instanceId, reference);
       const payload = workflowDispatchEventSchema.parse({ reference, wakeKind: delivery.wakeKind, deadlineKind: delivery.deadlineKind, observedDeadlineAt: delivery.observedDeadlineAt?.toISOString() ?? null });
       assertMetadataBound(payload);
+      let waiterTold = false;
       try {
         const instance = await binding.get(delivery.instanceId);
         await instance.sendEvent({ type: WORKFLOW_DISPATCH_EVENT, payload });
+        waiterTold = wakeRepeatsWaiter(reference, delivery.wakeKind) && LIVE.has((await instance.status()).status);
       } catch { /* The independently registered command owns delivery. */ }
       // sendEvent can acknowledge an event after the instance has closed. It
       // accelerates the original waiter, but only an independently confirmed
-      // command guarantees that this committed obligation will be re-read.
-      const confirmed = await independent();
+      // command guarantees that this committed obligation will be re-read. A
+      // live waiter acts within a second, so its backup reads later instead of
+      // competing with it for the same locks.
+      const confirmed = waiterTold ? await createConfirmed(bindings.MAINTENANCE, dispatchBackupInstanceId(reference), reference) : await independent();
       return { status: "confirmed_notified", destinationId: confirmed.destinationId };
     },
   };

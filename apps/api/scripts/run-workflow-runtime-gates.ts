@@ -87,7 +87,7 @@ try {
   const pending=reference("pending");await call("/create",pending);
   await until(async()=>(await call("/status",pending)).status==="complete");
   const pendingLog=await call("/stats",pending) as Log;allClosed(pendingLog);
-  assert.deepEqual(pendingLog.filter(row=>row.kind==="query").map(row=>row.detail),["start","timer"]);
+  assert.deepEqual(pendingLog.filter(row=>row.kind==="query").map(row=>row.detail),["start","deadline"]);
   checks.push("persisted_scheduler_retry_sleeps_without_step_failure_or_open_sql_scope");
   }
   const owner = await database.user.create({ data: { clerkId: `workflow-progress-gate:${randomUUID()}` } });

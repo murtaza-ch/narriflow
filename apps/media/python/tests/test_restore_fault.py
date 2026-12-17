@@ -152,7 +152,8 @@ class ActualRestoreFaultProducerTests(unittest.IsolatedAsyncioTestCase):
                     'input': {'kind': 'inline', 'command': {'kind': 'thumbnail', 'expected': {'contentType': 'video/mp4', 'byteLength': len(payload), 'sha256': digest}, 'sourceTimeMs': 500}},
                     'sources': [{'name': 'asset_source', 'storageKey': 'frozen/png', 'etag': '"png"', 'byteLength': len(payload), 'sha256': digest, 'url': f'https://127.0.0.1:{server.server_port}/png', 'headers': {'If-Match': '"png"'}, 'expiresAt': instant(now + 90)}], 'outputs': outputs}
                 elif action == 'process-start': state['started'] = True; result = {'disposition': 'started'}
-                elif action == 'upload-initialize': result = {'disposition': 'upload_ready', 'artifactId': command['artifactId'], 'uploadId': 'private', 'byteLength': command['byteLength'], 'partSizeBytes': 16777216, 'partCount': 1}
+                elif action == 'upload-initialize': result = {'disposition': 'upload_ready', 'artifactId': command['artifactId'], 'uploadId': 'private', 'byteLength': command['byteLength'], 'partSizeBytes': 16777216, 'partCount': 1,
+                    'grants': [{'partNumber': 1, 'url': f'https://r2.example/{command["artifactId"]}', 'headers': {}, 'expiresAt': instant(now + 60)}]}
                 elif action == 'upload-parts': result = {'disposition': 'upload_parts', 'artifactId': command['artifactId'], 'grants': [{'partNumber': 1, 'url': f'https://r2.example/{command["artifactId"]}', 'headers': {}, 'expiresAt': instant(now + 60)}]}
                 elif action == 'upload-complete':
                     assigned = next(item for item in outputs if item['artifactId'] == command['artifactId']); result = {'disposition': 'upload_completed', 'artifactId': assigned['artifactId'], 'object': {'key': f'execution/{assigned["artifactId"]}', 'etag': '"sealed"', 'byteLength': command['byteLength'], 'sha256': command['sha256'], 'contentType': assigned['contentType']}}

@@ -79,7 +79,8 @@ class NativeOperationTests(unittest.IsolatedAsyncioTestCase):
                     state['started']=True
                     if mode=='lost_start_ack':raise TimeoutError('private start acknowledgement')
                     result={'disposition':'started'}
-                elif action=='upload-initialize':result={'disposition':'upload_ready','artifactId':command['artifactId'],'uploadId':'private','byteLength':command['byteLength'],'partSizeBytes':16777216,'partCount':1}
+                elif action=='upload-initialize':result={'disposition':'upload_ready','artifactId':command['artifactId'],'uploadId':'private','byteLength':command['byteLength'],'partSizeBytes':16777216,'partCount':1,
+                    'grants':[{'partNumber':1,'url':f'https://r2.example/{command["artifactId"]}','headers':{},'expiresAt':instant(now+60)}]}
                 elif action=='upload-parts':result={'disposition':'upload_parts','artifactId':command['artifactId'],'grants':[{'partNumber':1,'url':f'https://r2.example/{command["artifactId"]}','headers':{},'expiresAt':instant(now+60)}]}
                 elif action=='upload-complete':
                     output=next(v for v in outputs if v['artifactId']==command['artifactId']);result={'disposition':'upload_completed','artifactId':output['artifactId'],'object':{'key':f'execution/{output["artifactId"]}','etag':'"sealed"','byteLength':command['byteLength'],'sha256':command['sha256'],'contentType':output['contentType']}}
@@ -181,7 +182,8 @@ class NativeOperationTests(unittest.IsolatedAsyncioTestCase):
                 if action=='acquire':result={'disposition':'acquired','fence':{key:command[key] for key in ['reference','attemptToken','owner']},'serverTime':instant(now),'leaseExpiresAt':instant(now+120),'operationDeadlineAt':instant(now+600)}
                 elif action=='work-package':result={'disposition':'work_package','functionName':'outbound_delivery','inputHash':'a'*64,'input':{'kind':'inline','command':{'kind':'rss_feed','url':'https://feed.example/rss','etag':None,'lastModified':None}},'sources':[],'outputs':[{'artifactId':artifact,'role':'outbound_receipt','contentType':'application/json','contentTypes':['application/json'],'maxBytes':4194304,'bindingHash':'a'*64}]}
                 elif action=='process-start':time.sleep(1);marker.write_text('acknowledged');result={'disposition':'started'}
-                elif action=='upload-initialize':result={'disposition':'upload_ready','artifactId':artifact,'uploadId':'private','byteLength':command['byteLength'],'partSizeBytes':16777216,'partCount':1}
+                elif action=='upload-initialize':result={'disposition':'upload_ready','artifactId':artifact,'uploadId':'private','byteLength':command['byteLength'],'partSizeBytes':16777216,'partCount':1,
+                    'grants':[{'partNumber':1,'url':'https://r2.example/rss','headers':{},'expiresAt':instant(now+60)}]}
                 elif action=='upload-parts':result={'disposition':'upload_parts','artifactId':artifact,'grants':[{'partNumber':1,'url':'https://r2.example/rss','headers':{},'expiresAt':instant(now+60)}]}
                 elif action=='upload-complete':result={'disposition':'upload_completed','artifactId':artifact,'object':{'key':'execution/assigned','etag':'"sealed"','byteLength':command['byteLength'],'sha256':command['sha256'],'contentType':'application/json'}}
                 elif action=='commit-artifact':state['completed']=True;result={'disposition':'committed','artifactId':artifact}
@@ -250,7 +252,8 @@ class AssetValidationProtocolTests(unittest.IsolatedAsyncioTestCase):
                     'sources':[{'name':'asset_source','storageKey':'frozen/asset','etag':'"asset"','byteLength':len(payload),'sha256':digest,
                         'url':f'https://127.0.0.1:{server.server_port}/asset','headers':{'If-Match':'"asset"'},'expiresAt':instant(now+90)}],'outputs':outputs}
                 elif action=='process-start':result={'disposition':'started'}
-                elif action=='upload-initialize':result={'disposition':'upload_ready','artifactId':request['artifactId'],'uploadId':'private','byteLength':request['byteLength'],'partSizeBytes':16777216,'partCount':1}
+                elif action=='upload-initialize':result={'disposition':'upload_ready','artifactId':request['artifactId'],'uploadId':'private','byteLength':request['byteLength'],'partSizeBytes':16777216,'partCount':1,
+                    'grants':[{'partNumber':1,'url':f'https://r2.example/{request["artifactId"]}','headers':{},'expiresAt':instant(now+60)}]}
                 elif action=='upload-parts':result={'disposition':'upload_parts','artifactId':request['artifactId'],'grants':[{'partNumber':1,'url':f'https://r2.example/{request["artifactId"]}','headers':{},'expiresAt':instant(now+60)}]}
                 elif action=='upload-complete':
                     output=next(v for v in outputs if v['artifactId']==request['artifactId'])
