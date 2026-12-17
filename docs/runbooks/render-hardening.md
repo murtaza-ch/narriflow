@@ -86,7 +86,7 @@ window. Include original-source reads made by preview, peaks and layout
 analysis, plus rendering; a render-only window is not the aggregate gate.
 Report source provenance and encoded size, all completed outputs, upstream
 bytes, index/header bytes, encoded payload bytes and the configured profiles.
-The preparation profile is2 CPU / 4 GiB; rendering is4 CPU / 8 GiB. The per-operation
+Preparation and rendering share one profile: 2 CPU / 2 GiB guaranteed, up to 8 CPU / 8 GiB. The per-operation
 immutable source cache is bounded at 64 MiB and 128 entries. Cache hits still
 require live owner permission. Successful socket writes do not prove FFmpeg
 consumed those bytes; upstream bytes remain the transfer denominator.

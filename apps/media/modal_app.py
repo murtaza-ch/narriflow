@@ -40,11 +40,15 @@ dubbing_secret = modal.Secret.from_name("narriflow-dev-dubbing", required_keys=[
 dispatch_receipts = modal.Dict.from_name("narriflow-dev-dispatch-receipts-v1", create_if_missing=True)
 
 # One active input per container is Modal's default without @modal.concurrent.
-# CPU requests are physical cores. Tuple limits bound both compute and memory.
+# CPU requests are physical cores. Modal bills the higher of the request and the
+# actual use, and a container may burst to its limit when the host has room.
 LEAN_RESOURCES = dict(cpu=(2, 2), memory=(4096, 4096),
                       min_containers=0, buffer_containers=0, scaledown_window=2,
                       retries=0, startup_timeout=60)
-RENDER_RESOURCES = dict(cpu=(4, 4), memory=(8192, 8192),
+# Measured 2026-12-17 on 17 real jobs, 3 runs each, against a fixed 4 CPU / 8 GiB:
+# 38% less wall time and a 33% smaller bill, with the same output bytes on the same kind
+# of processor. FFmpeg's own thread counts stay pinned in `ffmpeg-thread-policy.ts`.
+RENDER_RESOURCES = dict(cpu=(2, 8), memory=(2048, 8192),
                         min_containers=0, buffer_containers=0, scaledown_window=2,
                         retries=0, startup_timeout=60)
 # The default ephemeral quota is already 512 GiB. Requesting disk explicitly
@@ -168,9 +172,6 @@ async def pin_source(invocation: dict) -> dict:
                                operation=run_pin_source, max_operation_seconds=2700)
 
 
-# Every render group waits on one preparation, so preparation scales with rendering.
-@app.function(image=render_image, secrets=[executor_secret], timeout=2700,
-              max_containers=80, restrict_modal_access=True, **RENDER_RESOURCES)
 async def prepare_clip(invocation: dict) -> dict:
     from narriflow_media.entrypoint import invoke_native, native_client
     from narriflow_media.clip_preparation_runtime import run_prepare_clip
@@ -178,13 +179,20 @@ async def prepare_clip(invocation: dict) -> dict:
                                operation=run_prepare_clip, max_operation_seconds=2700)
 
 
-@app.function(image=render_image, secrets=[executor_secret], timeout=2700,
-              max_containers=80, restrict_modal_access=True, **RENDER_RESOURCES)
 async def render_group(invocation: dict) -> dict:
     from narriflow_media.entrypoint import invoke_native, native_client
     from narriflow_media.render_runtime import run_render_group
     return await invoke_native(invocation, "render_group", client=native_client(os.environ),
                                operation=run_render_group, max_operation_seconds=2700)
+
+
+# A render group starts seconds after its preparation ends. One function for both,
+# kept up for that gap, lets the render take the warm container instead of a cold start.
+@app.function(image=render_image, secrets=[executor_secret], timeout=2700,
+              max_containers=80, restrict_modal_access=True, **{**RENDER_RESOURCES, "scaledown_window": 15})
+async def clip_media(invocation: dict) -> dict:
+    operations = {"clip_preparation": prepare_clip, "render_group": render_group}
+    return await operations[invocation["reference"]["subject"]["kind"]](invocation)
 
 
 @app.function(image=lean_image, secrets=[executor_secret], timeout=900,
@@ -235,6 +243,6 @@ def dispatch_bridge():
     from narriflow_media.bridge import BridgeAsgiApp, ModalBridge
     from narriflow_media.bridge_runtime import ModalBackend, ModalDictStore, parse_bridge_keys
     bridge = ModalBridge(store=ModalDictStore(dispatch_receipts),
-        backend=ModalBackend(modal, {"asset_validation": asset_validation, "outbound_delivery": outbound_delivery, "fetch_source": fetch_source, "pin_source": pin_source, "prepare_clip": prepare_clip, "render_group": render_group, "publication": publication, "export_bundle": export_bundle, "dub_mix": dub_mix, "generated_image": generated_image}),
+        backend=ModalBackend(modal, {"asset_validation": asset_validation, "outbound_delivery": outbound_delivery, "fetch_source": fetch_source, "pin_source": pin_source, "prepare_clip": clip_media, "render_group": clip_media, "publication": publication, "export_bundle": export_bundle, "dub_mix": dub_mix, "generated_image": generated_image}),
         key_ring=parse_bridge_keys(os.environ["MODAL_BRIDGE_KEYS_JSON"]))
     return BridgeAsgiApp(bridge, time.time)

@@ -1,5 +1,5 @@
-/** The render container has four physical CPUs. Six x264 frame workers retain
- * the pinned four-CPU encoder output; decoder and filter pools use four.
+/** Six x264 frame workers, and four threads for each decoder and filter pool.
+ * The encoder's output depends on these counts, not on the container's CPUs.
  * These are per-pool limits, not a count of all OS threads in FFmpeg. */
 export const RENDER_FFMPEG_THREAD_POLICY = Object.freeze({
   id: "render-4cpu-v1",

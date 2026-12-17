@@ -9,8 +9,8 @@
  * grey frame (no source, no encode). Each template is timed against Headline on the SAME words, alternating the two
  * runs so machine load hits both, best of N (default 3). Prints events, ASS size, CPU (user + sys) and wall seconds
  * of each, and both ratios; judge by the CPU ratio when the machine is loaded. libass is one thread in front of a
- * multi-threaded encoder, so the wall ratio reads higher than the CPU ratio; `--threads 4` caps x264 at the render
- * container's 4 vCPUs (`modal_app.py` `RENDER_RESOURCES`) to read the wall ratio a user waits for.
+ * multi-threaded encoder, so the wall ratio reads higher than the CPU ratio; `--threads 6` gives x264 the render
+ * container's own count (`ffmpeg-thread-policy.ts`) to read the wall ratio a user waits for.
  */
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -86,7 +86,7 @@ const captionsOnly = args.includes("--captions-only");
 const runsFlag = args.indexOf("--runs");
 const RUNS = runsFlag >= 0 ? Number(args[runsFlag + 1]) : 3;
 const threadsFlag = args.indexOf("--threads");
-/** The render container has 4 vCPUs (`RENDER_RESOURCES`): `--threads 4` lets x264 use no more, so the wall ratio is the container's. */
+/** The render container encodes with six x264 threads, so `--threads 6` gives its wall ratio. */
 const THREADS = threadsFlag >= 0 ? Number(args[threadsFlag + 1]) : null;
 const requested = args.filter((arg, index) => !arg.startsWith("--") && args[index - 1] !== "--runs" && args[index - 1] !== "--threads");
 const names = (requested.length > 0 ? requested : CAPTION_SCENE_NAMES) as Parameters<typeof captionSceneDemo>[0][];

@@ -10,18 +10,23 @@ from unittest.mock import AsyncMock, Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import modal_app
 
-NATIVE_FUNCTIONS = ("asset_validation", "outbound_delivery", "fetch_source", "pin_source", "prepare_clip",
-                    "render_group", "publication", "export_bundle", "dub_mix", "generated_image")
+NATIVE_FUNCTIONS = ("asset_validation", "outbound_delivery", "fetch_source", "pin_source",
+                    "publication", "export_bundle", "dub_mix", "generated_image")
+CLIP_OPERATIONS = {"clip_preparation": "run_prepare_clip", "render_group": "run_render_group"}
 
 
 class ModalOperationWiringTests(unittest.IsolatedAsyncioTestCase):
     async def test_operations_accept_the_arguments_invoke_native_passes(self):
-        for name in NATIVE_FUNCTIONS:
-            with self.subTest(function=name):
+        calls = [(name, {}, None) for name in NATIVE_FUNCTIONS]
+        calls += [("clip_media", {"reference": {"subject": {"kind": kind}}}, operation) for kind, operation in CLIP_OPERATIONS.items()]
+        for name, invocation, operation in calls:
+            with self.subTest(function=name, operation=operation):
                 invoke = AsyncMock(return_value={"disposition": "completed"})
                 with patch("narriflow_media.entrypoint.invoke_native", invoke), \
                         patch("narriflow_media.entrypoint.native_client", Mock()):
-                    await getattr(modal_app, name).local({})
+                    await getattr(modal_app, name).local(invocation)
+                if operation:
+                    self.assertEqual(invoke.call_args.kwargs["operation"].__name__, operation)
                 # A required keyword here is a TypeError inside invoke_native,
                 # which reports it as a retryable media_execution_failed.
                 inspect.signature(invoke.call_args.kwargs["operation"]).bind(object(), object(), Path("work"))

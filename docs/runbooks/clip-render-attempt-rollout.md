@@ -1,6 +1,6 @@
 # Clip Render Attempt deployment and recovery
 
-Clip Render Attempt is the render execution path. It runs as the Modal `render_group` Function (`apps/media/modal_app.py`), reached through a signed executor-control acquisition. The Render Run Workflow waits without a lease or a container; there is no worker pool to start or drain.
+Clip Render Attempt is the render execution path. It runs in the Modal `clip_media` Function (`apps/media/modal_app.py`), which also prepares clips so a render can take over the warm container, reached through a signed executor-control acquisition. The Render Run Workflow waits without a lease or a container; there is no worker pool to start or drain.
 
 Narriflow is pre-production. Deploy the API Worker, services and media image from the same revision after applying migrations.
 
@@ -36,7 +36,7 @@ Narriflow is pre-production. Deploy the API Worker, services and media image fro
 
 ## Recovery drills
 
-- **Abandoned attempt:** stop one `render_group` call after claim, let the
+- **Abandoned attempt:** stop one `clip_media` render call after claim, let the
   Workflow Run lease expire, and confirm the maintenance chain
   (`redispatch_groups`) or the Workflow's own wake starts a new Workflow Attempt
   that resumes only retryable/interrupted variants.
