@@ -618,12 +618,13 @@ export class RenderGroupLifecycle {
     const initial = await tx.renderGroup.findUnique({ where: { id: reference.subject.id } });
     const state = await this.executionState(tx, reference, initial?.attemptToken ?? reference.dispatchId);
     if (state.kind === "terminal") return { kind: state.disposition.disposition === "superseded" ? "superseded" : "terminal", dispatchIds: await this.recordedExecutionWakes(tx, reference) };
-    const { parent, now, ref } = state;
+    // `executionState` locked and read every member row, and nothing below changes one before its last use here.
+    const { parent, now, ref, members } = state;
     let { group } = state;
     const project = await tx.project.findFirst({ where: { id: parent.projectId, ...accessibleProjectWhere(now), workspace: { status: "active" } }, select: { id: true, workspaceId: true, workspace: { select: { pricingTier: true } } } });
     if (!project) return { kind: "superseded", dispatchIds: [] };
     if (!group.operationDeadlineAt && group.status === "queued" && this.maxAdmittedGroups !== undefined) {
-      const unsettled = deriveRenderGroupSettlement({ members: await memberSnapshot(tx, ref), chargedAttemptCount: group.chargedAttemptCount, databaseNow: now }).status === "queued";
+      const unsettled = deriveRenderGroupSettlement({ members, chargedAttemptCount: group.chargedAttemptCount, databaseNow: now }).status === "queued";
       const slot = unsettled ? await admitRenderCapacityWithinTransaction(tx, { group, workspaceId: project.workspaceId, tier: project.workspace.pricingTier, maxAdmittedGroups: this.maxAdmittedGroups }) : null;
       if (slot && !slot.admitted) {
         // Only the group's own driver keeps the timer. Any other wake has done its job.
@@ -645,7 +646,7 @@ export class RenderGroupLifecycle {
       return { kind: "terminal", dispatchIds: [...dispatchIds, ...("dispatchIds" in expired ? expired.dispatchIds ?? [] : [])] };
     }
     if (group.status === "queued") {
-      const members = await memberSnapshot(tx, ref), decision = deriveRenderGroupSettlement({ members, chargedAttemptCount: group.chargedAttemptCount, databaseNow: now });
+      const decision = deriveRenderGroupSettlement({ members, chargedAttemptCount: group.chargedAttemptCount, databaseNow: now });
       if (decision.status !== "queued") {
         await tx.renderGroup.update({ where: { id: group.id }, data: { status: decision.status, nextAttemptAt: null, settledAt: now } });
         return { kind: "terminal", dispatchIds: [...dispatchIds, ...(await this.executionWakes(tx, ref, reference.inputHash, false)).dispatchIds] };

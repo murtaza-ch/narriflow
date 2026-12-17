@@ -1,7 +1,7 @@
 import {expect,test} from 'bun:test';
 import type {Prisma,PrismaClient} from '@prisma/client';
-import {ExecutionDispatchPendingError} from './execution-dispatch';
-import {collectExecutionDispatch,withExecutionDispatches,executionRegistrationReceipt,ExecutionRegistrationPendingError} from './execution-dispatch-runtime';
+import {ExecutionDispatchPendingError,type ExecutionDispatchDeliveryResult} from './execution-dispatch';
+import {deliverDispatchesRolling,withoutAcknowledgedDispatches,collectExecutionDispatch,withExecutionDispatches,executionRegistrationReceipt,ExecutionRegistrationPendingError} from './execution-dispatch-runtime';
 const id='00000000-0000-0000-0000-000000000001';
 const tx={} as Prisma.TransactionClient;
 const database={executionDispatch:{findMany:async()=>[{id}]}} as unknown as PrismaClient;
@@ -52,4 +52,45 @@ test('registration receipts retain REST upload and accepted-operation references
 test('first-party export registration failure retains the same export and operation receipt only', () => {
  const exportId='66666666-6666-4666-8666-666666666666',receiptId='77777777-7777-4777-8777-777777777777';
  expect(executionRegistrationReceipt({export:{id:exportId,downloadUrl:'PRIVATE_GRANT',variants:[{transcript:'PRIVATE_TEXT'}]},receiptId,private:'PRIVATE_PROVIDER'})).toEqual({exportId,receiptId,operation:{kind:'export',id:exportId}});
+});
+
+/** Deliveries a test ends one by one. */
+function deliveries(){
+ const started:string[]=[],waiting=new Map<string,{resolve(result:ExecutionDispatchDeliveryResult):void;reject(error:Error):void}>();
+ const settle=async()=>{await new Promise(resolve=>setTimeout(resolve,0));};
+ return {started,deliver:(dispatchId:string)=>{started.push(dispatchId);return new Promise<ExecutionDispatchDeliveryResult>((resolve,reject)=>{waiting.set(dispatchId,{resolve,reject});});},
+  end:async(dispatchId:string,result:Partial<ExecutionDispatchDeliveryResult>={status:'acknowledged'})=>{waiting.get(dispatchId)!.resolve({dispatchId,...result} as ExecutionDispatchDeliveryResult);await settle();},
+  fail:async(dispatchId:string)=>{waiting.get(dispatchId)!.reject(Error('network'));await settle();}};
+}
+test('a finished delivery starts the next one at once, with at most four in flight',async()=>{
+ const run=deliveries(),done=deliverDispatchesRolling(['a','b','c','d','e','f'],run.deliver);
+ expect(run.started).toEqual(['a','b','c','d']);
+ await run.end('c');expect(run.started).toEqual(['a','b','c','d','e']);
+ await run.end('a',{status:'superseded'});expect(run.started).toEqual(['a','b','c','d','e','f']);
+ for(const item of ['b','d','e','f'])await run.end(item);
+ await expect(done).resolves.toBeUndefined();
+});
+test('after a pending delivery nothing new starts, the claimed ones still finish, and the earliest retry wins',async()=>{
+ const run=deliveries(),late=new Date(90_000),early=new Date(60_000);let settled=false;
+ const done=deliverDispatchesRolling(['a','b','c','d','e'],run.deliver).catch(error=>{settled=true;return error;});
+ await run.end('a',{status:'pending',reason:'leased',retryAt:late} as Partial<ExecutionDispatchDeliveryResult>);
+ await run.end('b');expect(settled).toBe(false);
+ await run.end('c',{status:'pending',reason:'leased',retryAt:early} as Partial<ExecutionDispatchDeliveryResult>);await run.end('d');
+ const error=await done;expect(error).toBeInstanceOf(ExecutionDispatchPendingError);expect((error as ExecutionDispatchPendingError).retryAt).toEqual(early);
+ expect(run.started).toEqual(['a','b','c','d']);
+});
+test('an unavailable, missing or dead-lettered delivery outranks a pending one and stops new starts',async()=>{
+ for(const ending of ['rejected','missing','dead_lettered'] as const){
+  const run=deliveries(),done=deliverDispatchesRolling(['a','b','c','d','e'],run.deliver).catch(error=>error);
+  await run.end('a',{status:'pending',reason:'leased',retryAt:new Date(1)} as Partial<ExecutionDispatchDeliveryResult>);
+  if(ending==='rejected')await run.fail('b');else await run.end('b',{status:ending,errorCode:null} as Partial<ExecutionDispatchDeliveryResult>);
+  await run.end('c');await run.end('d');
+  expect(await done).toMatchObject({code:'scheduler_unavailable'});expect(run.started).toEqual(['a','b','c','d']);
+ }
+});
+test('a large delivery drops only confirmed dispatches and keeps the order and any missing one',async()=>{
+ const wheres:unknown[]=[];
+ const store={executionDispatch:{findMany:async(input:{where:unknown})=>{wheres.push(input.where);return [{id:'b'},{id:'d'}];}}} as unknown as PrismaClient;
+ expect(await withoutAcknowledgedDispatches(store,['a','b','missing','d','e'])).toEqual(['a','missing','e']);
+ expect(wheres).toEqual([{id:{in:['a','b','missing','d','e']},acknowledgedAt:{not:null},destinationId:{not:null}}]);
 });

@@ -477,12 +477,14 @@ describe("lock modes", () => {
   const advisory = (statements: Array<{ sql: string; values: unknown[] }>) => statements.filter(({ sql }) => sql.includes("pg_advisory_xact_lock"))
     .map(({ sql, values }) => `${sql.includes("_shared") ? "shared" : "exclusive"} ${String(values[0]).startsWith("processing_usage:") ? "usage" : "project"}`);
 
-  test("a window command takes the Workspace usage lock shared, then the Project lock exclusive", async () => {
+  test("a window command takes the Workspace usage lock shared, then the Project lock shared, so sibling windows run side by side", async () => {
     const reference = { dispatchId: id(1), deploymentEpoch: 1, kind: "operation_driver" as const, subject: { kind: "clip_selection_window" as const, id: id(2) }, generation: 1, inputHash: "a".repeat(64) };
     restores.push(spyOn(executionDispatch, "readExecutionDispatch").mockImplementation((async () => ({ reference })) as never));
     const { tx, statements, stop } = recordingTx({ id: id(2), projectId: id(5), workflowRunId: id(6), workflowRun: { project: { workspaceId: id(9) } } });
     await expect(lockClipSelectionWindow(tx, reference)).rejects.toBe(stop);
-    expect(advisory(statements)).toEqual(["shared usage", "exclusive project"]);
+    expect(advisory(statements)).toEqual(["shared usage", "shared project"]);
+    const rows = statements.flatMap(({ sql }) => /FROM "(Project|WorkflowRun|ClipSelectionWindow)".*(FOR .*)$/.exec(sql)?.slice(1).join(" ") ?? []);
+    expect(rows).toEqual(["Project FOR KEY SHARE", "WorkflowRun FOR SHARE", "ClipSelectionWindow FOR UPDATE"]);
   });
 
   test("a parent pass keeps the Workspace usage lock exclusive", async () => {

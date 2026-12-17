@@ -119,6 +119,8 @@ export function createPreparationLinkRestore(service:ClipPreparationService):Exe
         AND g."createdAt"<=(${page.cutoff}::timestamp) ${after} ORDER BY g."createdAt",g.id LIMIT ${limit+1}`;
     const selected=rows.slice(0,limit);await lockExecutionRecoveryParents(tx,selected);
     for(const id of [...new Set(selected.map(row=>row.workflowRunId))].sort())await tx.$queryRaw`SELECT id FROM "WorkflowRun" WHERE id=${id}::uuid FOR UPDATE`;
+    // Up to eight Clips' preparation locks in one transaction, with row locks between them: safe only because
+    // lockExecutionRecoveryParents holds every Project here exclusive.
     for(const row of [...selected].sort((a,b)=>a.id.localeCompare(b.id))){
       const state=await service.restoreInputForGroup(tx,row.id,page),job=await service.adoptableForRestore(tx,state);
       if(!job)continue;

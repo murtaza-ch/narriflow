@@ -204,9 +204,11 @@ export async function lockClipSelectionWindow(tx: Tx, value: ExecutionDispatchRe
   // Shared: a window command never touches the ledger, capacity inputs or Workspace access, and it never
   // later asks for exclusive on this key. Billing and closure still exclude it (ADR 0012).
   await lockWorkspaceUsage(tx, initial.workflowRun.project.workspaceId, "shared");
-  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${initial.projectId}, 0)) IS NULL AS "locked"`;
-  await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${initial.projectId}::uuid FOR UPDATE`;
-  await tx.$queryRaw`SELECT id FROM "WorkflowRun" WHERE id = ${initial.workflowRunId}::uuid FOR UPDATE`;
+  // Also shared: it writes its own window row and attempt, and only reads the Project and the parent run. The parent,
+  // cancellation and source replacement still exclude it, while sibling windows no longer queue behind each other.
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${initial.projectId}, 0)) IS NULL AS "locked"`;
+  await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${initial.projectId}::uuid FOR KEY SHARE`;
+  await tx.$queryRaw`SELECT id FROM "WorkflowRun" WHERE id = ${initial.workflowRunId}::uuid FOR SHARE`;
   await tx.$queryRaw`SELECT id FROM "ClipSelectionWindow" WHERE id = ${initial.id}::uuid FOR UPDATE`;
   const row = await tx.clipSelectionWindow.findUniqueOrThrow({ where: { id: initial.id } }), now = await databaseNow(tx);
   if (row.deploymentEpoch !== value.deploymentEpoch || row.generation !== value.generation || row.inputHash !== value.inputHash) return null;
@@ -277,9 +279,13 @@ async function replayWakes(tx: Tx, reference: ExecutionDispatchReference): Promi
   return row.status === "running" ? [await leaseWake(tx, row, reference)] : [];
 }
 
+/** Every Project shares this one account lock, so a command that only changes its own row takes it without the counts. */
+async function lockCapacity(tx: Tx): Promise<void> {
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${CAPACITY_LOCK}, 0)) IS NULL AS "locked"`;
+}
 /** No other Project or window row is locked while holding this account lock. */
 async function capacity(tx: Tx, deploymentEpoch: number, now: Date) {
-  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${CAPACITY_LOCK}, 0)) IS NULL AS "locked"`;
+  await lockCapacity(tx);
   // The account lock may have waited behind another Project.
   now = await databaseNow(tx);
   const current = Prisma.sql`run.status = 'waiting' AND run.generation = w."workflowGeneration" AND run."deploymentEpoch" = w."deploymentEpoch"
@@ -323,7 +329,7 @@ export async function appendClipSelectionCapacityWake(tx: Tx, deploymentEpoch: n
 async function retireSupersededWindow(tx: Tx, state: { row: ClipSelectionWindow; now: Date }): Promise<string[]> {
   const { row, now } = state;
   if (!["queued", "running"].includes(row.status)) return [await parentWake(tx, row)];
-  await capacity(tx, row.deploymentEpoch, now);
+  await lockCapacity(tx);
   if (row.attemptToken) {
     await tx.$queryRaw`SELECT "attemptToken" FROM "ExecutionAttempt" WHERE "attemptToken" = ${row.attemptToken}::uuid FOR UPDATE`;
     await tx.executionAttempt.updateMany({ where: { attemptToken: row.attemptToken, status: { in: ["admitted", "running"] } }, data: { status: "superseded", failureCode: "selection_source_superseded", revokedAt: now, finishedAt: now } });
@@ -334,7 +340,7 @@ async function retireSupersededWindow(tx: Tx, state: { row: ClipSelectionWindow;
 
 /** Caller holds the Project/parent locks; finished results remain reusable. */
 export async function cancelClipSelectionWindowsWithinTransaction(tx: Tx, input: { projectId: string; workflowRunId?: string; deploymentEpoch: number; errorCode: string; now: Date; cause: string }): Promise<string[]> {
-  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${CAPACITY_LOCK}, 0)) IS NULL AS "locked"`;
+  await lockCapacity(tx);
   const active = await tx.clipSelectionWindow.findMany({ where: { projectId: input.projectId, deploymentEpoch: input.deploymentEpoch,
     ...(input.workflowRunId ? { workflowRunId: input.workflowRunId } : {}), status: { in: ["queued", "running"] } }, orderBy: { id: "asc" }, select: { id: true, attemptToken: true } });
   const tokens = active.flatMap(row => row.attemptToken ? [row.attemptToken] : []).sort();
@@ -357,8 +363,8 @@ export function createClipSelectionLifecycle(config: { database: () => PrismaCli
   if (!Number.isSafeInteger(config.maxInFlightRequests) || config.maxInFlightRequests <= 0 || !Number.isSafeInteger(config.maxEstimatedTokens) || config.maxEstimatedTokens <= 0) throw new RangeError("Explicit selection provider request and token limits are required");
   const transaction = <T>(body: (tx: Tx) => Promise<T>) => config.database().$transaction(body, { maxWait: 10_000, timeout: 30_000 });
 
-  async function finish(tx: Tx, row: ClipSelectionWindow, observedAt: Date, input: { failureCode: string; dueAt?: Date; requireLiveOwner?: boolean }): Promise<ClipSelectionWindowSettlement> {
-    await capacity(tx, row.deploymentEpoch, observedAt);
+  async function finish(tx: Tx, row: ClipSelectionWindow, input: { failureCode: string; dueAt?: Date; requireLiveOwner?: boolean }): Promise<ClipSelectionWindowSettlement> {
+    await lockCapacity(tx);
     if (row.attemptToken) {
       await tx.$queryRaw`SELECT "attemptToken" FROM "ExecutionAttempt" WHERE "attemptToken" = ${row.attemptToken}::uuid FOR UPDATE`;
     }
@@ -387,22 +393,22 @@ export function createClipSelectionLifecycle(config: { database: () => PrismaCli
         if (!state.current) return { kind: "superseded", dispatchIds: await retireSupersededWindow(tx, state) };
         const { row, now } = state;
         if (["completed", "failed", "cancelled"].includes(row.status)) return { kind: row.status as "completed" | "failed" | "cancelled", dispatchIds: [await parentWake(tx, row)] };
-        if (row.operationDeadlineAt <= now && !editorCallSpent(row, now)) return { ...await finish(tx, row, now, { failureCode: "operation_deadline_exceeded" }), kind: "failed" };
+        if (row.operationDeadlineAt <= now && !editorCallSpent(row, now)) return { ...await finish(tx, row, { failureCode: "operation_deadline_exceeded" }), kind: "failed" };
         if (row.status === "running") {
           // Each attempt has its own generation and `start` counts the paid ones, so the difference is the uncharged ones, this one included.
           const lost = row.executorOwner === invocation.owner && row.generation - row.attemptCount <= UNCHARGED_FAST_RECOVERIES;
           if (lost || row.leaseExpiresAt! <= now) {
-            const ended = await finish(tx, row, now, { failureCode: lost ? "executor_lost" : "executor_lease_expired", dueAt: now });
+            const ended = await finish(tx, row, { failureCode: lost ? "executor_lost" : "executor_lease_expired", dueAt: now });
             return { kind: "superseded", dispatchIds: ended.dispatchIds };
           }
           return { kind: "wait", dueAt: row.leaseExpiresAt!, dispatchIds: [await leaseWake(tx, row, reference)] };
         }
-        if (row.attemptCount >= row.maxAttempts) return { ...await finish(tx, row, now, { failureCode: "selection_attempts_exhausted" }), kind: "failed" };
+        if (row.attemptCount >= row.maxAttempts) return { ...await finish(tx, row, { failureCode: "selection_attempts_exhausted" }), kind: "failed" };
         if (row.retryAt && row.retryAt > now && row.errorCode !== CLIP_SELECTION_CAPACITY_WAIT) return { kind: "wait", dueAt: row.retryAt, dispatchIds: [] };
         // No amount of waiting admits a request above the cap, so the window fails now.
-        if (row.estimatedTokens > config.maxEstimatedTokens) return { ...await finish(tx, row, now, { failureCode: "selection_request_too_large" }), kind: "failed" };
+        if (row.estimatedTokens > config.maxEstimatedTokens) return { ...await finish(tx, row, { failureCode: "selection_request_too_large" }), kind: "failed" };
         const used = await capacity(tx, row.deploymentEpoch, now);
-        if (row.operationDeadlineAt <= used.now) return { ...await finish(tx, row, used.now, { failureCode: "operation_deadline_exceeded" }), kind: "failed" };
+        if (row.operationDeadlineAt <= used.now) return { ...await finish(tx, row, { failureCode: "operation_deadline_exceeded" }), kind: "failed" };
         if (used.head?.id !== row.id || used.requests >= config.maxInFlightRequests || used.tokens + row.estimatedTokens > config.maxEstimatedTokens) {
           const dueAt = new Date(Math.min(row.operationDeadlineAt.getTime(), used.dueAt?.getTime() ?? used.head?.operationDeadlineAt.getTime() ?? row.operationDeadlineAt.getTime()));
           await tx.clipSelectionWindow.update({ where: { id: row.id }, data: { errorCode: CLIP_SELECTION_CAPACITY_WAIT, retryAt: dueAt } });
@@ -411,7 +417,7 @@ export function createClipSelectionLifecycle(config: { database: () => PrismaCli
           return { kind: "wait", dueAt, dispatchIds };
         }
         const activeNow = await databaseNow(tx);
-        if (row.operationDeadlineAt <= activeNow) return { ...await finish(tx, row, activeNow, { failureCode: "operation_deadline_exceeded" }), kind: "failed" };
+        if (row.operationDeadlineAt <= activeNow) return { ...await finish(tx, row, { failureCode: "operation_deadline_exceeded" }), kind: "failed" };
         const { leaseMs } = CLIP_SELECTION_ROLE_BUDGET[isEditorSlot(row) ? "editor" : "proposer"];
         const token = crypto.randomUUID(), leaseExpiresAt = new Date(Math.min(activeNow.getTime() + leaseMs, row.operationDeadlineAt.getTime()));
         await tx.executionAttempt.create({ data: { attemptToken: token, dispatchId: reference.dispatchId, deploymentEpoch: row.deploymentEpoch, generation: row.generation,
@@ -452,7 +458,7 @@ export function createClipSelectionLifecycle(config: { database: () => PrismaCli
         const state = await lockClipSelectionWindow(tx, reference);
         if (state && !state.current) return { kind: "superseded", dispatchIds: await retireSupersededWindow(tx, state) };
         if (!state || state.row.status !== "queued") return { kind: "superseded", dispatchIds: await replayWakes(tx, reference) };
-        return finish(tx, state.row, state.now, { failureCode: "selection_input_invalid" });
+        return finish(tx, state.row, { failureCode: "selection_input_invalid" });
       });
     },
     async planResultWrite(attempt: ClipSelectionWindowAttempt, sha256: string): Promise<{ storageKey: string }> {
@@ -484,7 +490,7 @@ export function createClipSelectionLifecycle(config: { database: () => PrismaCli
           return { kind: "completed", dispatchIds: [await parentWake(tx, row), ...await appendClipSelectionCapacityWake(tx, row.deploymentEpoch, attempt.token, now)] };
         }
         if (row.status !== "running" || row.attemptToken !== attempt.token || row.executorOwner !== attempt.owner || row.leaseExpiresAt! <= now || row.operationDeadlineAt <= now) return { kind: "superseded", dispatchIds: [] };
-        await capacity(tx, row.deploymentEpoch, now);
+        await lockCapacity(tx);
         await tx.$queryRaw`SELECT "attemptToken" FROM "ExecutionAttempt" WHERE "attemptToken" = ${attempt.token}::uuid FOR UPDATE`;
         await lockPlannedExecutionObject(tx, { origin: "selection_execution", storageKey: result.storageKey });
         // The commit fence follows the last lock that can wait: cleanup may hold this row past the lease.
@@ -504,7 +510,7 @@ export function createClipSelectionLifecycle(config: { database: () => PrismaCli
         const state = await lockClipSelectionWindow(tx, attempt.reference);
         if (state && !state.current) return { kind: "superseded", dispatchIds: await retireSupersededWindow(tx, state) };
         if (!state || state.row.status !== "running" || state.row.attemptToken !== attempt.token || state.row.executorOwner !== attempt.owner || state.row.leaseExpiresAt! <= state.now || state.row.operationDeadlineAt <= state.now) return { kind: "superseded", dispatchIds: await replayWakes(tx, attempt.reference) };
-        return finish(tx, state.row, state.now, { failureCode: failure.code, dueAt: failure.dueAt, requireLiveOwner: true });
+        return finish(tx, state.row, { failureCode: failure.code, dueAt: failure.dueAt, requireLiveOwner: true });
       });
     },
     async expire(reference: ExecutionDispatchReference): Promise<ClipSelectionWindowAdmission> {
@@ -515,9 +521,9 @@ export function createClipSelectionLifecycle(config: { database: () => PrismaCli
         const { row, now } = state;
         if (["completed", "failed", "cancelled"].includes(row.status)) return { kind: row.status as "completed" | "failed" | "cancelled", dispatchIds: [await parentWake(tx, row)] };
         const spent = editorCallSpent(row, now);
-        if (row.operationDeadlineAt <= now && !spent) return { ...await finish(tx, row, now, { failureCode: "operation_deadline_exceeded" }), kind: "failed" };
-        if (row.status === "running" && row.leaseExpiresAt! <= now) return { kind: "superseded", dispatchIds: (await finish(tx, row, now, { failureCode: "executor_lease_expired", dueAt: now })).dispatchIds };
-        if (spent) return { ...await finish(tx, row, now, { failureCode: "selection_attempts_exhausted" }), kind: "failed" };
+        if (row.operationDeadlineAt <= now && !spent) return { ...await finish(tx, row, { failureCode: "operation_deadline_exceeded" }), kind: "failed" };
+        if (row.status === "running" && row.leaseExpiresAt! <= now) return { kind: "superseded", dispatchIds: (await finish(tx, row, { failureCode: "executor_lease_expired", dueAt: now })).dispatchIds };
+        if (spent) return { ...await finish(tx, row, { failureCode: "selection_attempts_exhausted" }), kind: "failed" };
         return { kind: "wait", dueAt: row.leaseExpiresAt ?? row.operationDeadlineAt, dispatchIds: [] };
       });
     },

@@ -28,6 +28,31 @@ describe("admission query (a)", () => {
   });
 });
 
+describe("lock modes", () => {
+  const source = read("./clip-preparation.ts");
+  const body = (from: string, to: string) => { const start = source.indexOf(from), end = source.indexOf(to, start); expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start); return source.slice(start, end); };
+  const order = (text: string, parts: string[]) => { const at = parts.map(part => text.indexOf(part)); expect(at).not.toContain(-1); expect(at).toEqual([...at].sort((a, b) => a - b)); };
+  const admission = body("private async inputForGroupIdentity(", "const rows = await tx.$queryRaw<InputSnapshotRead[]>");
+  const command = body("private async lockPreparation(", "private async liveInput(");
+
+  test("group admission shares the Workspace, Project and run, and holds only its Clip's lock and its own rows exclusive", () => {
+    order(admission, ['lockWorkspaceUsage(tx, run.project.workspaceId, "shared")', `pg_advisory_xact_lock_shared(hashtextextended(\${run.projectId}, 0))`, "lockClipPreparations(tx, initial.clipId)",
+      `FROM "Project" WHERE id = \${run.projectId}::uuid FOR KEY SHARE`, `FROM "WorkflowRun" WHERE id = \${initial.workflowRunId}::uuid FOR SHARE`, "FOR UPDATE OF g", "FOR UPDATE OF c"]);
+    expect(admission).not.toContain("pg_advisory_xact_lock(");
+  });
+
+  test("a preparation command takes the same Clip lock at the same place, before its row", () => {
+    order(command, ['preparation."clipId"', 'lockWorkspaceUsage(tx, initial.workspaceId, "shared")', `pg_advisory_xact_lock_shared(hashtextextended(\${initial.projectId}, 0))`,
+      "lockClipPreparations(tx, initial.clipId)", "FOR KEY SHARE", "FOR UPDATE OF preparation"]);
+    expect(command).not.toContain("pg_advisory_xact_lock(");
+  });
+
+  test("the Clip lock is exclusive and named by the Clip alone", () => {
+    expect(body("async function lockClipPreparations(", "/** Owns immutable")).toContain("pg_advisory_xact_lock(hashtextextended($" + "{`clip_preparation:$" + "{clipId}`}, 0))");
+    expect(source.match(/lockClipPreparations\(tx, initial\.clipId\)/g)).toHaveLength(2);
+  });
+});
+
 describe("restore candidate SQL", () => {
   const source = read("./execution-preparation-restore.ts");
   const candidates = source.slice(source.indexOf("const candidates=await"), source.indexOf("const target=candidates[0]"));

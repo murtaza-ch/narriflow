@@ -2,7 +2,7 @@ import { logFailure } from "./log-failure";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { getPrismaClient } from "@narriflow/db/client";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createExecutionDispatch, ExecutionDispatchError, ExecutionDispatchPendingError, type ExecutionDispatchOptions, type ExecutionDispatchScheduler } from "./execution-dispatch";
+import { createExecutionDispatch, ExecutionDispatchError, ExecutionDispatchPendingError, type ExecutionDispatchDeliveryResult, type ExecutionDispatchOptions, type ExecutionDispatchScheduler } from "./execution-dispatch";
 
 type Tx = Prisma.TransactionClient;
 
@@ -175,15 +175,40 @@ export function getExecutionDispatch(scheduler = scheduling.getStore(), options?
 export async function deliverExecutionDispatches(ids: readonly string[]): Promise<void> {
   if (ids.length > 128) throw new ExecutionDispatchError("invalid_dispatch");
   if (!ids.length) return;
-  const dispatch = getExecutionDispatch();
-  const unique = [...new Set(ids)];
-  for (let offset = 0; offset < unique.length; offset += 4) {
-    const results = await Promise.allSettled(unique.slice(offset, offset + 4).map(id => dispatch.deliver(id)));
-    for (const result of results) if (result.status === "fulfilled" && result.value.status === "dead_lettered") {
-      logFailure("execution_dispatch_dead_lettered", Object.assign(new Error("A dispatch ran out of delivery attempts"), { code: result.value.errorCode }), { dispatchId: result.value.dispatchId });
+  const dispatch = getExecutionDispatch(), unique = [...new Set(ids)];
+  // Up to four are claimed side by side, so a read first would only add a round trip.
+  const open = unique.length > DELIVERY_CONCURRENCY ? await withoutAcknowledgedDispatches(getPrismaClient()!, unique) : unique;
+  await deliverDispatchesRolling(open, id => dispatch.deliver(id));
+}
+
+const DELIVERY_CONCURRENCY = 4;
+
+/** A parent hands over all its children's dispatches on every wake, and most were confirmed long ago. Delivering one
+ * of those changes nothing but costs a claim transaction, so one read drops them. Missing IDs stay and still fail. */
+export async function withoutAcknowledgedDispatches(database: Pick<PrismaClient, "executionDispatch">, ids: readonly string[]): Promise<string[]> {
+  const acknowledged = new Set((await database.executionDispatch.findMany({
+    where: { id: { in: [...ids] }, acknowledgedAt: { not: null }, destinationId: { not: null } }, select: { id: true } })).map(row => row.id));
+  return ids.filter(id => !acknowledged.has(id));
+}
+
+/** Four deliveries at a time, the next one starting as soon as one ends. After the first delivery that is not
+ * settled no new one starts, but those already claimed finish: an abandoned claim holds its dispatch for a full
+ * lease. The outcome covers every started delivery, and an unavailable one outranks a pending one. */
+export async function deliverDispatchesRolling(ids: readonly string[], deliver: (id: string) => Promise<ExecutionDispatchDeliveryResult>): Promise<void> {
+  const retryTimes: number[] = [];
+  let cursor = 0, unavailable = false;
+  await Promise.all(Array.from({ length: Math.min(DELIVERY_CONCURRENCY, ids.length) }, async () => {
+    while (cursor < ids.length && !unavailable && !retryTimes.length) {
+      const id = ids[cursor++]!;
+      let result: ExecutionDispatchDeliveryResult;
+      try { result = await deliver(id); } catch { unavailable = true; return; }
+      if (result.status === "pending") retryTimes.push(result.retryAt.getTime());
+      else if (result.status !== "acknowledged" && result.status !== "superseded") unavailable = true;
+      if (result.status === "dead_lettered") {
+        logFailure("execution_dispatch_dead_lettered", Object.assign(new Error("A dispatch ran out of delivery attempts"), { code: result.errorCode }), { dispatchId: result.dispatchId });
+      }
     }
-    if(results.some(result=>result.status==="rejected" || !["acknowledged","superseded","pending"].includes(result.value.status)))throw new ExecutionDispatchError("scheduler_unavailable");
-    const retryTimes=results.flatMap(result=>result.status==="fulfilled"&&result.value.status==="pending"?[result.value.retryAt.getTime()]:[]);
-    if(retryTimes.length)throw new ExecutionDispatchPendingError(new Date(Math.min(...retryTimes)));
-  }
+  }));
+  if (unavailable) throw new ExecutionDispatchError("scheduler_unavailable");
+  if (retryTimes.length) throw new ExecutionDispatchPendingError(new Date(Math.min(...retryTimes)));
 }

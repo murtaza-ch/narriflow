@@ -221,6 +221,17 @@ export function validateClipPreparationManifest(input: ClipPreparationInput, raw
 }
 
 
+/**
+ * Group admission and preparation commands of one Clip take turns; those of different Clips run side by side.
+ * Both hold the Project lock shared, so this is all that keeps them apart. Without it a command locks its row and
+ * waits for the Clip while an admission holds the Clip and links that row (a deadlock), or a command supersedes a
+ * row that an admission is linking to, and neither wakes that group (a lost render). Order: usage, Project, this,
+ * then rows. One Clip per transaction, unless the caller holds the Project lock exclusive, as restore does.
+ */
+async function lockClipPreparations(tx: Tx, clipId: string): Promise<void> {
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`clip_preparation:${clipId}`}, 0)) IS NULL AS locked`;
+}
+
 /** Owns immutable preparation admission and publication. Native code receives
  * one sealed capsule and assigned artifacts; it never reads domain tables. */
 export class ClipPreparationService {
@@ -236,29 +247,28 @@ export class ClipPreparationService {
     return this.inputForGroupIdentity(tx, { id: reference.subject.id, generation: reference.generation, deploymentEpoch: epoch.epoch });
   }
 
-  private async inputForGroupIdentity(tx: Tx, identity: { id: string; generation: number; deploymentEpoch: number }, locked?: { group: RenderGroup; projectId: string }, options: { readOnly?: boolean } = {}) {
+  private async inputForGroupIdentity(tx: Tx, identity: { id: string; generation: number; deploymentEpoch: number }, options: { readOnly?: boolean } = {}) {
     const epoch = { epoch: identity.deploymentEpoch }, reference = { subject: { id: identity.id }, generation: identity.generation };
-    const initial = locked?.group ?? await tx.renderGroup.findUnique({ where: { id: reference.subject.id } });
+    const initial = await tx.renderGroup.findUnique({ where: { id: reference.subject.id } });
     if (!initial) throw new ClipPreparationError("clip_preparation_input_invalid");
-    if (!locked) {
-      const run = await tx.workflowRun.findUniqueOrThrow({ where: { id: initial.workflowRunId }, include: { project: true } });
-      // Shared: group preparation admission writes no ledger, capacity input or access, and never asks for
-      // exclusive later in this transaction. Billing and closure still exclude it (ADR 0012).
-      await lockWorkspaceUsage(tx, run.project.workspaceId, "shared");
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${run.projectId}, 0)) IS NULL AS locked`;
-      await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${run.projectId}::uuid FOR UPDATE`;
-    }
-    // Preparation commands only read the parent and group. Shared locks fence
-    // cancellation while distinct Clips can authorize concurrently. Keep the
-    // Clip exclusive because publishing preparation results updates its preview.
-    // Admission retains exclusive locks. Each materialized lock consumes the
-    // prior row, preserving WorkflowRun -> RenderGroup -> Clip lock order.
+    const run = await tx.workflowRun.findUniqueOrThrow({ where: { id: initial.workflowRunId }, include: { project: true } });
+    // Shared: group preparation admission writes no ledger, capacity input or access, and never asks for
+    // exclusive later in this transaction. Billing and closure still exclude it (ADR 0012).
+    await lockWorkspaceUsage(tx, run.project.workspaceId, "shared");
+    // Also shared: admission only reads the Project and the run. Source replacement, cancellation and settlement
+    // still exclude it, while the groups of one run no longer queue behind each other.
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${run.projectId}, 0)) IS NULL AS locked`;
+    await lockClipPreparations(tx, initial.clipId);
+    await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${run.projectId}::uuid FOR KEY SHARE`;
+    // The run is shared because sibling groups admit at the same time. The group is exclusive because admission links
+    // its preparation, and the Clip because a live document edit must wait for that choice. Each materialized lock
+    // consumes the prior row, preserving WorkflowRun -> RenderGroup -> Clip lock order.
     await tx.$queryRaw`
       WITH run_lock AS MATERIALIZED (
-        SELECT id FROM "WorkflowRun" WHERE id = ${initial.workflowRunId}::uuid ${locked ? Prisma.sql`FOR SHARE` : Prisma.sql`FOR UPDATE`}
+        SELECT id FROM "WorkflowRun" WHERE id = ${initial.workflowRunId}::uuid FOR SHARE
       ), group_lock AS MATERIALIZED (
         SELECT g.id, g."clipId" FROM "RenderGroup" g JOIN run_lock r ON r.id = g."workflowRunId"
-        WHERE g.id = ${initial.id}::uuid ${locked ? Prisma.sql`FOR SHARE OF g` : Prisma.sql`FOR UPDATE OF g`}
+        WHERE g.id = ${initial.id}::uuid FOR UPDATE OF g
       )
       SELECT c.id FROM "Clip" c JOIN group_lock g ON g."clipId" = c.id FOR UPDATE OF c`;
     // READ COMMITTED's statement snapshot precedes any lock wait. This MUST
@@ -300,7 +310,7 @@ export class ClipPreparationService {
     const project = snapshot.projectIdChecked ? { id: snapshot.projectIdChecked, sourceStorageKey: snapshot.projectSourceStorageKey,
       sourceSizeBytes: snapshot.projectSourceSizeBytes, sourceRevision: snapshot.projectSourceRevision, sourceProbe: snapshot.projectSourceProbe,
       ingestStatus: snapshot.projectIngestStatus, expiresAt: snapshot.projectExpiresAt } : null;
-    if (!project || !clip || (locked && project.id !== locked.projectId) || project.ingestStatus !== "ready" || !project.sourceStorageKey || group.deploymentEpoch !== epoch.epoch || group.generation !== reference.generation ||
+    if (!project || !clip || project.ingestStatus !== "ready" || !project.sourceStorageKey || group.deploymentEpoch !== epoch.epoch || group.generation !== reference.generation ||
       group.runDeploymentEpoch !== epoch.epoch || group.runStage !== "clip_rendering" || !["waiting", "queued"].includes(group.runStatus) ||
       group.runLeaseOwner || group.runAttemptId || !["queued", "running"].includes(group.status) ||
       group.memberIds.length === 0 || group.invalidatedMemberCount !== 0) throw new ClipPreparationError("clip_preparation_input_invalid");
@@ -331,7 +341,7 @@ export class ClipPreparationService {
     if ((group.status === "running" && group.preparationId === null)) throw new ClipPreparationError("clip_preparation_input_invalid");
     // A linked preparation must already have the deadline frozen by admission, and an unlinked one by render
     // capacity: this transaction never writes it, so it cannot take a render slot or upgrade a shared lock.
-    const groupDeadlineAt = groupDeadlineFor(group, clock, { readOnly: options.readOnly && !locked });
+    const groupDeadlineAt = groupDeadlineFor(group, clock, options);
     // Speech shares describe the whole analysed range, so they read the source transcript, not the clip's caption slice.
     // The reader reads only the windows a caller asks for; each caller maps malformed speech to its own outcome.
     const live: PreparationLiveFacts = { projectId: project.id, clipId: clip.id, sourceRevision: project.sourceRevision, source: liveSource.source, sourceProbe: probe,
@@ -347,7 +357,7 @@ export class ClipPreparationService {
     await assertExecutionRestorePage(tx,page);
     const group=await tx.renderGroup.findUniqueOrThrow({where:{id:groupId},select:{generation:true,deploymentEpoch:true}});
     if(group.deploymentEpoch!==page.deploymentEpoch)throw new ClipPreparationError("clip_preparation_input_invalid");
-    return this.inputForGroupIdentity(tx,{id:groupId,generation:group.generation,deploymentEpoch:group.deploymentEpoch},undefined,{readOnly:true});
+    return this.inputForGroupIdentity(tx,{id:groupId,generation:group.generation,deploymentEpoch:group.deploymentEpoch},{readOnly:true});
   }
 
   /** This service's engine, which a restore filters its candidates by. */
@@ -495,8 +505,8 @@ export class ClipPreparationService {
     if (!parsed.success || JSON.stringify(parsed.data) !== JSON.stringify(reference)) return null;
     // Dispatch subjects are generic strings; this domain alone requires a UUID.
     if (!clipPreparationInputFields.shape.preparationId.safeParse(reference.subject.id).success) return null;
-    const [initial] = await tx.$queryRaw<Array<Pick<ClipPreparation, "id" | "projectId" | "inputHash" | "generation" | "deploymentEpoch"> & { workspaceId: string; currentEpoch: number; wakeKind: string | null }>>`
-      SELECT preparation.id, preparation."projectId", preparation."inputHash", preparation.generation, preparation."deploymentEpoch", project."workspaceId", epoch.epoch AS "currentEpoch"
+    const [initial] = await tx.$queryRaw<Array<Pick<ClipPreparation, "id" | "projectId" | "clipId" | "inputHash" | "generation" | "deploymentEpoch"> & { workspaceId: string; currentEpoch: number; wakeKind: string | null }>>`
+      SELECT preparation.id, preparation."projectId", preparation."clipId", preparation."inputHash", preparation.generation, preparation."deploymentEpoch", project."workspaceId", epoch.epoch AS "currentEpoch"
         , dispatch."wakeKind"
       FROM "ClipPreparation" preparation JOIN "Project" project ON project.id = preparation."projectId"
       JOIN "ExecutionDispatch" dispatch ON dispatch.id = ${reference.dispatchId}::uuid
@@ -512,6 +522,7 @@ export class ClipPreparationService {
     // Protect Project deletion without blocking its event-counter updates.
     await lockWorkspaceUsage(tx, initial.workspaceId, "shared");
     await tx.$queryRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${initial.projectId}, 0)) IS NULL AS locked`;
+    await lockClipPreparations(tx, initial.clipId);
     const [job] = await tx.$queryRaw<ClipPreparation[]>`
       WITH project_lock AS MATERIALIZED (
         SELECT id FROM "Project" WHERE id = ${initial.projectId}::uuid FOR KEY SHARE
