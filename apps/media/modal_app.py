@@ -55,9 +55,10 @@ RENDER_RESOURCES = dict(cpu=(2, 8), memory=(2048, 8192),
 # increases the billed memory request and is unnecessary for bounded scratch.
 # ASGI endpoints reject an explicit retries option, including 0.
 # The bridge only awaits Modal's API, so one container serves a burst of spawns.
-# Staying up for a minute keeps a burst off cold starts and the Worker's 15s timeout.
+# Staying up for five minutes keeps a whole run off cold starts (3.5-4.7s against 1.2-1.5s, measured
+# 2026-12-17). It asks for little and bursts to 2 cores, so five idle minutes cost less than one did.
 BRIDGE_RESOURCES = {**{key: value for key, value in LEAN_RESOURCES.items() if key != "retries"},
-                    "scaledown_window": 60}
+                    "cpu": (0.125, 2), "memory": (512, 2048), "scaledown_window": 300}
 BRIDGE_MAX_INPUTS = 64
 
 
