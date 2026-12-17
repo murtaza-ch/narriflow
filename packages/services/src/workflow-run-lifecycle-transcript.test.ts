@@ -1,9 +1,10 @@
 import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test";
+import { buildGenerationContentPack } from "@narriflow/validators";
 import * as mediaCleanup from "./media-cleanup";
 import * as libraryIndex from "./library-index";
 import { WorkflowRunLifecycle } from "./workflow-run-lifecycle";
 
-const PROJECT = "00000000-0000-4000-8000-000000000001", RUN = "00000000-0000-4000-8000-000000000002", ATTEMPT = "00000000-0000-4000-8000-000000000003";
+const PROJECT = "00000000-0000-4000-8000-000000000001", RUN = "00000000-0000-4000-8000-000000000002", ATTEMPT = "00000000-0000-4000-8000-000000000003", PACK_ID = "00000000-0000-4000-8000-000000000004";
 
 const spies: Array<{ mockRestore(): void }> = [];
 afterEach(() => { for (const spy of spies.splice(0)) spy.mockRestore(); setSystemTime(); });
@@ -49,4 +50,64 @@ test("transcribing again schedules the replaced raw result for deletion, which n
 test("a first result, or the same one again, schedules nothing", async () => {
   expect(await complete(null, "projects/p/transcripts/new.json")).toEqual([]);
   expect(await complete("projects/p/transcripts/new.json", "projects/p/transcripts/new.json")).toEqual([]);
+});
+
+/** Admits a generation over a stored transcript and reports which run it dispatched and what it wrote. */
+async function regenerate(change: { transcript?: Record<string, unknown> | null; project?: Record<string, unknown>; audioId?: string | null; languageCode?: string | null; captionedVideo?: unknown } = {}) {
+  const queued: unknown[] = [], languages: unknown[] = [], dispatched: string[] = [], completed: unknown[] = [], children: unknown[] = [];
+  const transcript = change.transcript === null ? null : { status: "completed", provider: "elevenlabs", providerModel: "scribe_v3", languageCode: "en", sourceRevision: 1, sourceAudioId: "audio", ...change.transcript };
+  const run = { id: RUN, projectId: PROJECT, idempotencyKey: "again", deploymentEpoch: 1, contentPackId: PACK_ID };
+  const audioId = change.audioId === undefined ? "audio" : change.audioId;
+  const tx = {
+    $queryRaw: async () => [],
+    contentPack: { create: async () => ({ id: PACK_ID }), findUnique: async () => ({ ...buildGenerationContentPack({ maxClips: 5 }), ...(change.captionedVideo ? { mode: "caption_only", captionedVideo: change.captionedVideo } : {}) }) },
+    project: {
+      findUniqueOrThrow: async () => ({ languageCode: "en", sourceRevision: 1, sourceProbe: null, ...change.project, transcript }),
+      update: async ({ data }: { data: { languageCode: string | null } }) => { languages.push(data.languageCode); },
+    },
+    sourceAudio: { findUnique: async () => audioId ? { id: audioId } : null },
+    transcript: { upsert: async ({ update }: { update: unknown }) => { queued.push(update); } },
+    workflowRun: {
+      findUnique: async () => null, findFirst: async () => null, findUniqueOrThrow: async () => run,
+      upsert: async ({ create }: { create: unknown }) => { children.push(create); return { id: "child", attemptId: null }; },
+      updateMany: async ({ where, data }: { where: unknown; data: { status: string } }) => { completed.push({ where, status: data.status }); return { count: 1 }; },
+    },
+  };
+  const lifecycle = new WorkflowRunLifecycle({ prisma: {} as never });
+  for (const [method, answer] of [["appendEvent", { id: "event" }], ["lockAdmissionProject", undefined], ["admitWithinTransaction", { id: RUN, created: true }]] as const)
+    spies.push(spyOn(lifecycle as never, method as never).mockImplementation((async () => answer) as never));
+  spies.push(spyOn(lifecycle, "dispatchRunWithinTransaction").mockImplementation((async (_tx: unknown, id: string) => { dispatched.push(id); return { reference: { dispatchId: id } }; }) as never));
+  const admitted = await lifecycle.admitTranscript({ projectId: PROJECT, idempotencyKey: "again", contentPack: buildGenerationContentPack({ maxClips: 5 }),
+    ...(change.languageCode === undefined ? { languageCode: "en" } : { languageCode: change.languageCode }), transcriptProvider: "elevenlabs", transcriptProviderModel: "scribe_v3" }, tx as never);
+  expect(admitted).toEqual({ id: RUN, created: true });
+  return { queued, languages, dispatched, completed, children };
+}
+
+test("clips made again from the same audio and language start from the saved transcript", async () => {
+  const again = await regenerate();
+  expect(again.dispatched).toEqual(["child"]);
+  expect(again.completed).toEqual([{ where: { id: RUN, status: "queued" }, status: "completed" }]);
+  expect(again.children).toEqual([{ deploymentEpoch: 1, projectId: PROJECT, idempotencyKey: "again__moment_detection", stage: "moment_detection", status: "queued", progress: 0, contentPackId: PACK_ID }]);
+  // The transcript stays completed, so a failure later never loses it.
+  expect(again.queued).toEqual([]);
+  expect(again.languages).toEqual([]);
+});
+
+test("a transcript made with automatic detection is kept, whether or not its language was pinned", async () => {
+  for (const transcript of [{ providerModel: "scribe_v2", languageCode: "ur" }, { providerModel: "scribe_v2", languageCode: "en" }, { providerModel: "scribe_v3", languageCode: "en" }])
+    expect((await regenerate({ project: { languageCode: null }, languageCode: null, transcript })).dispatched).toEqual(["child"]);
+});
+
+test("anything that could change the words transcribes again", async () => {
+  const changes: Array<Parameters<typeof regenerate>[0]> = [
+    { transcript: null }, { transcript: { status: "failed" } }, { transcript: { provider: "supplied_captions", providerModel: null } }, { transcript: { provider: "none", providerModel: null } },
+    { transcript: { sourceRevision: 0 } }, { transcript: { sourceAudioId: null } }, { audioId: "other" }, { audioId: null },
+    { languageCode: "ur" }, { languageCode: null }, { project: { languageCode: null } },
+    { transcript: { providerModel: "scribe_v1" } }, { transcript: { providerModel: null } }, { transcript: { providerModel: "scribe_v2" } },
+    { captionedVideo: { framing: "fit", aspectRatios: ["9:16"], resolution: "1080p", captions: { source: "none" } } },
+  ];
+  for (const change of changes) {
+    const again = await regenerate(change);
+    expect({ change, dispatched: again.dispatched, queued: again.queued.length, completed: again.completed.length }).toEqual({ change, dispatched: [RUN], queued: 1, completed: 0 });
+  }
 });

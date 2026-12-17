@@ -44,3 +44,7 @@ Urdu stays on Scribe v2, and so do unpinned audio and the language probe:
 `scribeModelForLanguage` in `packages/validators/src/language.ts` makes the choice, and the accepted submission records its model on the Transcript (`providerModel`).
 
 Re-test Urdu on each new Scribe release and drop the exception once v3 or a successor writes Urdu script.
+
+## Amendment 2026-12-17: generating again keeps the transcript
+
+Generating a Project again used to send its whole audio to Scribe a second time, which cost money and 6 to 13 seconds for the same words. Admission now starts moment detection from the saved Transcript when nothing that shapes it changed: it is a completed Scribe Transcript of the current Source Audio, the generation asks for the Project's current source language, and its model is still one we would choose for that language. The speech-to-text Workflow Run is still written, already completed, because a generation's status, cancellation and Finishing all start from it. Any difference transcribes again, so changing the language is how a person asks for new words, and a change of Scribe model replaces old Transcripts the next time they are used.

@@ -13,7 +13,7 @@ import { getPrismaClient } from "@narriflow/db/client";
 import {
   SCRIBE_MODEL_ID,
   workflowStageUpdatedEventSchema,
-  planTranscript, parseStoredContentPack, sourceProbeSchema, fitSuppliedUtterances, toProviderLanguageCode,
+  planTranscript, parseStoredContentPack, sourceProbeSchema, fitSuppliedUtterances, scribeModelForLanguage, toProviderLanguageCode,
   clipAspectRatioToDb, resolvePricingTier,
 } from "@narriflow/validators";
 import type {
@@ -1087,6 +1087,11 @@ export class WorkflowRunLifecycle {
         contentPackId,
       });
       if (!admitted.created) return admitted;
+      if (await this.savedTranscriptServes(tx, input, contentPackId)) {
+        const run = await tx.workflowRun.findUniqueOrThrow({ where: { id: admitted.id } });
+        await this.handOffTranscript(tx, run, run.id, { id: run.id, status: "queued" });
+        return admitted;
+      }
 
       if (input.languageCode !== undefined) {
         await tx.project.update({
@@ -1129,6 +1134,29 @@ export class WorkflowRunLifecycle {
     } catch (error) {
       return this.recoverAdmissionConflict({ ...input, stage: "stt" }, error);
     }
+  }
+
+  /**
+   * Whether the Project's completed Transcript already is what this generation would transcribe: the same source
+   * audio, the same requested language and a Scribe model still chosen for it. Reads `languageCode` before this
+   * admission writes it: only a generation's settings change it, and each one that did transcribed in it.
+   */
+  private async savedTranscriptServes(tx: TransactionClient, input: AdmitTranscriptWorkflowRunInput, contentPackId: string | null): Promise<boolean> {
+    const project = await tx.project.findUniqueOrThrow({ where: { id: input.projectId }, select: { languageCode: true, sourceRevision: true, sourceProbe: true,
+      transcript: { select: { status: true, provider: true, providerModel: true, languageCode: true, sourceRevision: true, sourceAudioId: true } } } });
+    const transcript = project.transcript;
+    if (transcript?.status !== "completed" || transcript.provider !== input.transcriptProvider || !transcript.sourceAudioId || transcript.sourceRevision !== project.sourceRevision) return false;
+    if (input.languageCode !== undefined && input.languageCode !== project.languageCode) return false;
+    const audio = await tx.sourceAudio.findUnique({ where: { projectId_sourceRevision: { projectId: input.projectId, sourceRevision: project.sourceRevision } }, select: { id: true } });
+    if (audio?.id !== transcript.sourceAudioId) return false;
+    // Automatic detection submits with the language its probe pinned, or with none.
+    const requested = toProviderLanguageCode(project.languageCode);
+    const models = requested ? [scribeModelForLanguage(requested)] : [scribeModelForLanguage(null), scribeModelForLanguage(toProviderLanguageCode(transcript.languageCode))];
+    if (!transcript.providerModel || !models.includes(transcript.providerModel)) return false;
+    // Supplied or switched-off captions replace speech-to-text, so their own plan writes the Transcript.
+    const pack = contentPackId ? await tx.contentPack.findUnique({ where: { id: contentPackId } }) : null;
+    const probe = sourceProbeSchema.safeParse(project.sourceProbe);
+    return planTranscript({ captionedVideo: pack ? parseStoredContentPack(pack).captionedVideo : undefined, sourceProbe: probe.success ? probe.data : null }).kind === "speech_to_text";
   }
 
   async findReusableGenerationRun(
@@ -2350,6 +2378,17 @@ export class WorkflowRunLifecycle {
       });
     }
 
+    return this.handOffTranscript(tx, run, attempt.attemptId, owned);
+  }
+
+  /** Completes a speech-to-text run whose Transcript is stored and starts its moment detection. Returns the detection's dispatch ID. */
+  private async handOffTranscript(
+    tx: TransactionClient,
+    run: Pick<WorkflowRun, "id" | "projectId" | "idempotencyKey" | "deploymentEpoch" | "contentPackId" | "attemptCount">,
+    attemptId: string,
+    owned: Prisma.WorkflowRunWhereInput,
+  ): Promise<string> {
+    const attempt: WorkflowAttemptRef = { workflowRunId: run.id, projectId: run.projectId, stage: "stt", attemptId, attemptCount: run.attemptCount };
     const childIdempotencyKey = `${run.idempotencyKey}__moment_detection`;
     const child = await tx.workflowRun.upsert({
       where: {
