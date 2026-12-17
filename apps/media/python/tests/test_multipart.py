@@ -6,6 +6,8 @@ import hashlib
 from contextlib import redirect_stderr
 from io import StringIO
 import json
+import os
+import socket
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import tracemalloc
 from pathlib import Path
@@ -69,6 +71,66 @@ class NativeMultipartTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(received), 1)
         finally:
             server.shutdown(); server.server_close(); thread.join(2)
+
+    async def put_to(self, serve, body):
+        """Sends one PUT to a raw socket, so a test controls when bytes are read."""
+        listener, released = socket.create_server(('127.0.0.1', 0)), threading.Event()
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
+        def accept():
+            connection, _ = listener.accept()
+            with connection: serve(connection, released)
+        thread = threading.Thread(target=accept, daemon=True); thread.start()
+        began = time.monotonic(); logs = StringIO()
+        try:
+            with redirect_stderr(logs):
+                try:
+                    result = await SignedHttpTransport(allow_loopback_http=True).request(
+                        SignedGrant(f'http://127.0.0.1:{listener.getsockname()[1]}/part'), 'PUT', body,
+                        {'Content-Length': str(len(body))}, 1024, lambda: False)
+                except MultipartTransferError as error:
+                    result = error.code
+            return result, time.monotonic() - began, logs.getvalue()
+        finally:
+            released.set(); listener.close(); thread.join(5)
+
+    async def test_a_frozen_upload_is_abandoned_long_before_the_request_deadline(self):
+        body = b'x' * (16 * 1024 * 1024)
+        def frozen(connection, released):
+            connection.recv(1024)
+            released.wait(10)
+        with patch('narriflow_media.multipart.SEND_STALL_SECONDS', .3):
+            result, elapsed, logs = await self.put_to(frozen, body)
+        self.assertEqual(result, 'multipart_transport_failed')
+        self.assertLess(elapsed, 3)
+        record = json.loads(logs)
+        self.assertEqual((record['phase'], record['failureKind']), ('request', 'timeout'))
+        self.assertLess(record['sentRequestBytes'], len(body))
+
+    async def test_a_missing_upload_reply_is_abandoned_long_before_the_request_deadline(self):
+        with patch('narriflow_media.multipart.PUT_REPLY_SECONDS', .3):
+            result, elapsed, logs = await self.put_to(lambda _connection, released: released.wait(10), b'small')
+        self.assertEqual(result, 'multipart_transport_failed')
+        self.assertLess(elapsed, 3)
+        record = json.loads(logs)
+        self.assertEqual((record['phase'], record['sentRequestBytes']), ('response_headers', 5))
+
+    async def test_a_slow_upload_that_keeps_moving_outlives_the_stall_limit(self):
+        body = os.urandom(24 * 1024 * 1024)
+        received = hashlib.sha256()
+        def slow(connection, _released):
+            head = b''
+            while b'\r\n\r\n' not in head: head += connection.recv(65536)
+            first = head.split(b'\r\n\r\n', 1)[1]; received.update(first); total = len(first); paused = total
+            while total < len(body):
+                data = connection.recv(65536); received.update(data); total += len(data)
+                if total - paused >= 1024 * 1024:
+                    paused = total; time.sleep(.1)
+            connection.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n')
+        with patch('narriflow_media.multipart.SEND_STALL_SECONDS', .5):
+            result, elapsed, _ = await self.put_to(slow, body)
+        self.assertEqual(result.status, 200)
+        self.assertGreater(elapsed, 1)
+        self.assertEqual(received.digest(), hashlib.sha256(body).digest())
 
     async def test_cancellation_interrupts_a_stalled_response_when_the_server_closes_connections(self):
         requested, release, cancelled = threading.Event(), threading.Event(), threading.Event()

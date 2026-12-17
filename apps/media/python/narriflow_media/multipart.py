@@ -25,6 +25,13 @@ from .manifest import MAX_SOURCE_BYTES
 PART_SIZE_BYTES = 16 * 1024 * 1024
 MIN_PART_SIZE_BYTES = 5 * 1024 * 1024
 MAX_CONCURRENCY = 8
+SEND_CHUNK_BYTES = 64 * 1024
+# Some hosts' connections to storage freeze for a minute or more, while a fresh
+# connection usually works. Replaying 3,054 measured uploads, giving up on silence
+# and reconnecting beat waiting out the request deadline, in time and in failures.
+SEND_STALL_SECONDS = 10
+PUT_REPLY_SECONDS = 20
+PART_ATTEMPTS = 6
 
 
 class MultipartTransferError(RuntimeError):
@@ -174,16 +181,28 @@ class SignedHttpTransport:
                     return
         watcher = Thread(target=monitor, daemon=True)
         watcher.start()
-        phase, status, size = 'request', None, 0
+        phase, status, size, sent = 'request', None, 0, 0
         response = None
+        def chunks():
+            # Each chunk restarts the socket timeout, so it measures silence
+            # instead of the whole body.
+            nonlocal sent
+            view = memoryview(body)
+            while sent < len(view):
+                yield view[sent:sent + SEND_CHUNK_BYTES]
+                sent = min(sent + SEND_CHUNK_BYTES, len(view))
         try:
             if cancelled():
                 raise MultipartTransferError('multipart_cancelled')
             target = parsed.path or '/'
             if parsed.query:
                 target += '?' + parsed.query
-            connection.request(method, target, body=body, headers=combined)
+            if body is not None:
+                connection.timeout = min(self._timeout, SEND_STALL_SECONDS)
+            connection.request(method, target, body=None if body is None else chunks(), headers=combined)
             active_socket = connection.sock
+            if body is not None:
+                active_socket.settimeout(min(self._timeout, PUT_REPLY_SECONDS))
             phase = 'response_headers'
             response = connection.getresponse()
             status = response.status
@@ -217,7 +236,7 @@ class SignedHttpTransport:
             print(json.dumps({'level': 'warn', 'message': 'native_storage_transport_failed', 'method': method,
                 'phase': phase, 'failureKind': kind, 'status': status, 'abortReason': abort_reason,
                 'errno': error.errno if isinstance(error, OSError) and type(error.errno) is int else None,
-                'bufferedResponseBytes': size, 'maxResponseBytes': max_response_bytes,
+                'sentRequestBytes': sent, 'bufferedResponseBytes': size, 'maxResponseBytes': max_response_bytes,
                 'elapsedMs': round((time.monotonic() - started) * 1000)}), file=sys.stderr, flush=True)
             raise MultipartTransferError('multipart_transport_failed') from None
         finally:
@@ -259,7 +278,7 @@ async def _transfer(destination: MultipartDestination, *, read: Callable[[int, i
         start = (number - 1) * destination.part_size_bytes
         end = min(start + destination.part_size_bytes, destination.byte_length)
         body = None
-        for attempt in range(3):
+        for attempt in range(PART_ATTEMPTS):
             live()
             try:
                 if body is None:
@@ -283,7 +302,7 @@ async def _transfer(destination: MultipartDestination, *, read: Callable[[int, i
                     raise MultipartTransferError('multipart_part_checksum_mismatch')
                 return CompletedPart(number, etag, checksum, checksum_md5), body
             except MultipartTransferError as error:
-                if error.code != 'multipart_transport_failed' or attempt == 2:
+                if error.code != 'multipart_transport_failed' or attempt == PART_ATTEMPTS - 1:
                     raise
         raise MultipartTransferError('multipart_transport_failed')
     async def guarded_part(number: int):
