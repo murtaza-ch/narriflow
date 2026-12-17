@@ -36,12 +36,11 @@ export default {
       check(new URL(upload.url).searchParams.get("X-Amz-SignedHeaders") === "content-length;content-md5;host", "sigv4_part_checksum_and_length");
       const range = await storage.signSourceRange(assignment, { storageKey: "uploads/verified", etag: '"source"', byteLength: 3 }, { ...window, start: 0, end: 3 });
       check(new URL(range.url).searchParams.get("X-Amz-SignedHeaders") === "host;if-match;range", "sigv4_exact_source_condition");
-      const receipts = [{ partNumber: 1, etag: "900150983cd24fb0d6963f7d28e17f72", checksumSha256: checksum, checksumMd5: md5 }];
-      const completed = await storage.complete(assignment, receipts);
+      const completed = await storage.complete(assignment, [md5]);
       check(completed.byteLength === 3 && completed.etag === "final-etag", "complete_then_exact_head");
       failComplete = true;
       let code = "";
-      try { await storage.complete(assignment, receipts); } catch (error) { code = error instanceof Error ? error.message : ""; }
+      try { await storage.complete(assignment, [md5]); } catch (error) { code = error instanceof Error ? error.message : ""; }
       check(code === "storage_completion_unconfirmed", "embedded_http200_error_keeps_uncertain_object");
       check(!methods.includes("DELETE"), "no_abort_after_ambiguous_complete");
       return Response.json({ runtime: "workerd", checks, passed: checks.length, provider: "injected_s3_transport" });

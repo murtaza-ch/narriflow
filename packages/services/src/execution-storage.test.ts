@@ -93,7 +93,7 @@ test("concrete S3 control creates checksum MPU, verifies every listed receipt, c
   expect(created).toEqual(smallAssignment);
   expect(requests[0]?.headers["x-amz-checksum-algorithm"]).toBeUndefined();
   expect(requests[0]?.headers["x-amz-checksum-type"]).toBeUndefined();
-  expect(await storage.complete(created, [{ partNumber: 1, etag: "900150983cd24fb0d6963f7d28e17f72", checksumSha256: partChecksum, checksumMd5: partMd5 }])).toEqual({
+  expect(await storage.complete(created, [partMd5])).toEqual({
     key: smallObject.storageKey, etag: "final-etag", byteLength: 3, contentType: "video/mp4",
   });
   expect(requests.map(request => request.method)).toEqual(["POST", "GET", "POST", "HEAD"]);
@@ -110,7 +110,7 @@ test("missing provider part checksums refuse completion and embedded HTTP 200 er
       return { xml: "<Error><Code>InvalidPart</Code><Message>private storage diagnostic</Message></Error>" };
     });
     const storage = createExecutionStorage(config, { client });
-    await expect(storage.complete(smallAssignment, [{ partNumber: 1, etag: "900150983cd24fb0d6963f7d28e17f72", checksumSha256: partChecksum, checksumMd5: partMd5 }])).rejects.toMatchObject({
+    await expect(storage.complete(smallAssignment, [partMd5])).rejects.toMatchObject({
       code: missingChecksum ? "storage_part_checksum_unavailable" : "storage_completion_unconfirmed",
     });
     expect(methods).toEqual(missingChecksum ? ["GET"] : ["GET", "POST"]);
@@ -157,7 +157,7 @@ test("abort suppresses only exact NoSuchUpload and changed part receipts never c
   await storage.abort(smallAssignment);
   missing = "NoSuchKey";
   await expect(storage.abort(smallAssignment)).rejects.toMatchObject({ code: "storage_object_missing" });
-  await expect(storage.complete(smallAssignment, [{ partNumber: 1, etag: "changed", checksumSha256: partChecksum, checksumMd5: partMd5 }])).rejects.toMatchObject({ code: "storage_parts_invalid" });
+  await expect(storage.complete(smallAssignment, ["1B2M2Y8AsgTpgAmY7PhCfg=="])).rejects.toMatchObject({ code: "storage_parts_invalid" });
   expect(methods).toEqual(["DELETE", "DELETE", "GET"]);
   client.destroy();
 });

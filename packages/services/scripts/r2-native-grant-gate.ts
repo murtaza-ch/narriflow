@@ -67,10 +67,9 @@ const server=Bun.serve({hostname:'127.0.0.1',port:0,idleTimeout:120,async fetch(
   if(action==='/complete'){
    if(record.completed){if(record.sha256!==text(input,'sha256'))throw Error('gate_completion_conflict');return Response.json({...record.result,sha256:record.sha256});}
    if(integer(input,'byteLength')!==assignment.byteLength||!/^[a-f0-9]{64}$/.test(text(input,'sha256')))throw Error('gate_completion_invalid');
-   const inventory=await storage.listParts(assignment);
-   const parts=inventory.map(part=>{const plan=record.parts.get(part.partNumber);if(!plan||plan[0]!==part.byteLength||plan[1]!==part.checksumMd5)throw Error('gate_part_changed');return {...part,checksumSha256:plan[2]};});
+   const checksums=Array.from({length:record.parts.size},(_,index)=>{const plan=record.parts.get(index+1);if(!plan)throw Error('gate_part_changed');return plan[1];});
    record.completing=true;record.sha256=text(input,'sha256');await persist();
-   record.result=await storage.complete(assignment,parts);record.completed=true;await persist();
+   record.result=await storage.complete(assignment,checksums);record.completed=true;await persist();
    return Response.json({...record.result,sha256:record.sha256});
   }
   if(action==='/head')return Response.json(await storage.head(assignment));

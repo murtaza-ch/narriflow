@@ -29,7 +29,6 @@ export interface ExecutionStorageObject {
 }
 export interface ExecutionPinSource { storageKey: string; etag: string; byteLength: number }
 export interface ExecutionMultipartAssignment extends ExecutionStorageObject { uploadId: string; partSizeBytes: number }
-export interface ExecutionPartReceipt { partNumber: number; etag: string; checksumSha256: string; checksumMd5: string }
 export interface ExecutionStorageGrant { url: string; headers: Record<string, string>; expiresAt: Date }
 export interface ExecutionStoredObject { key: string; etag: string; byteLength: number; contentType: string }
 export interface ExecutionGrantWindow { leaseExpiresAt: Date; operationDeadlineAt: Date }
@@ -116,7 +115,7 @@ export function createExecutionStorage(config: ExecutionStorageConfig, options: 
   }
   async function listParts(value: ExecutionMultipartAssignment, signal?: AbortSignal) {
     assignment(value);
-    const parts: Array<Omit<ExecutionPartReceipt, "checksumSha256"> & { byteLength: number }> = [];
+    const parts: Array<{ partNumber: number; etag: string; checksumMd5: string; byteLength: number }> = [];
     let marker: string | undefined;
     for (let page = 0; page < 2; page++) {
       const result = await provider(abortSignal => client.send(new ListPartsCommand({ Bucket: bucket, Key: value.storageKey,
@@ -209,15 +208,15 @@ export function createExecutionStorage(config: ExecutionStorageConfig, options: 
       return { url, headers: { "If-Match": frozen.etag, Range: range }, expiresAt: ttl.expiresAt };
     },
     listParts,
-    async complete(value: ExecutionMultipartAssignment, receipts: readonly ExecutionPartReceipt[], signal?: AbortSignal) {
+    /** Completes only when the stored parts are exactly the planned ones, in order. */
+    async complete(value: ExecutionMultipartAssignment, partChecksumsMd5: readonly string[], signal?: AbortSignal) {
       assignment(value);
       const count = Math.ceil(value.byteLength / value.partSizeBytes);
-      if (receipts.length !== count || receipts.some((part, index) => part.partNumber !== index + 1 || !etag(part.etag) || !checksum(part.checksumSha256) || !checksum(part.checksumMd5, 16))) throw new ExecutionStorageError("storage_parts_invalid");
-      const inventory = await listParts(value, signal);
-      if (inventory.length !== count || inventory.some((part, index) => part.partNumber !== receipts[index]?.partNumber ||
-        part.etag !== receipts[index]?.etag || part.checksumMd5 !== receipts[index]?.checksumMd5)) throw new ExecutionStorageError("storage_parts_invalid");
+      if (partChecksumsMd5.length !== count || partChecksumsMd5.some(md5 => !checksum(md5, 16))) throw new ExecutionStorageError("storage_parts_invalid");
+      const parts = await listParts(value, signal);
+      if (parts.length !== count || parts.some((part, index) => part.partNumber !== index + 1 || part.checksumMd5 !== partChecksumsMd5[index])) throw new ExecutionStorageError("storage_parts_invalid");
       await provider(abortSignal => client.send(new CompleteMultipartUploadCommand({ Bucket: bucket, Key: value.storageKey, UploadId: value.uploadId,
-        MultipartUpload: { Parts: receipts.map(part => ({ PartNumber: part.partNumber, ETag: part.etag })) } }), { abortSignal }), signal, true);
+        MultipartUpload: { Parts: parts.map(part => ({ PartNumber: part.partNumber, ETag: part.etag })) } }), { abortSignal }), signal, true);
       const target = await head(value, signal);
       if (!target) throw new ExecutionStorageError("storage_completion_unconfirmed");
       return target;

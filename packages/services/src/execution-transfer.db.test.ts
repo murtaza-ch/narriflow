@@ -75,7 +75,6 @@ suite("Scoped executor transfer authority", () => {
         return { url: "https://private-storage.test/part?public-test-token=1".padEnd(provider.grantUrlLength, "x"), headers: {},
           expiresAt: provider.grantExpiryForPart?.(window.partNumber) ?? new Date(Math.min(Date.now() + 60_000, window.leaseExpiresAt.getTime(), window.operationDeadlineAt.getTime())) };
       },
-      async listParts() { return [{ partNumber: 1, etag: '"01010101010101010101010101010101"', byteLength: 128, checksumMd5: md5 }]; },
       async complete() { provider.completes++; sealed = true; if (provider.loseCompleteAck) throw new ExecutionStorageError("storage_completion_unconfirmed"); return (await storage.head())!; },
       async head() { return sealed && created ? { key: created.storageKey, contentType: created.contentType, byteLength: created.byteLength, etag: '"sealed"' } : null; },
       async abort() { provider.aborts++; },

@@ -125,15 +125,18 @@ export function createExecutionTransfer<TRef, TPrepared = undefined>(options: Op
     });
   }
   async function initialize(command: Extract<ExecutionTransferCommand, { action: "upload-initialize" }>) {
+    let firstAttempt = false;
     let record = await options.authority.withAuthority(command.fence, true, async (tx, authority) => {
       const found = await row(tx, command.artifactId, authority);
+      firstAttempt = found.uploadByteLength === null;
       if (found.committedAt || found.multipartCompleteIntentAt || found.multipartAbortIntentAt || !contentTypes[found.role]?.includes(command.contentType) || BigInt(command.byteLength) > found.maxBytes ||
         (found.sourceByteLength !== null && found.sourceByteLength !== BigInt(command.byteLength)) ||
         (found.uploadByteLength !== null && (found.uploadByteLength !== BigInt(command.byteLength) || found.contentType !== command.contentType))) return invalid();
       return found.uploadByteLength !== null ? found : tx.executionArtifact.update({ where: { id: found.id }, data: { uploadByteLength: BigInt(command.byteLength), contentType: command.contentType, multipartPartChecksums: [] } });
     });
     if (!record.multipartUploadId) {
-      const existing = await options.storage.findUnfinished(record.storageKey);
+      // Only an earlier attempt that recorded its length can have left an upload behind.
+      const existing = firstAttempt ? [] : await options.storage.findUnfinished(record.storageKey);
       const created = existing[0]?.uploadId ?? (await options.storage.create({ artifactId: record.id, storageKey: record.storageKey, bindingHash: record.bindingHash, contentType: record.contentType, byteLength: command.byteLength })).uploadId;
       record = await options.authority.withAuthority(command.fence, true, async (tx, authority) => {
         const current = await row(tx, command.artifactId, authority);
@@ -206,8 +209,10 @@ export function createExecutionTransfer<TRef, TPrepared = undefined>(options: Op
     }
   }
   async function complete(command: Extract<ExecutionTransferCommand, { action: "upload-complete" }>) {
+    let firstAttempt = false;
     const record = await options.authority.withAuthority(command.fence, true, async (tx, authority) => {
       const found = await row(tx, command.artifactId, authority);
+      firstAttempt = found.multipartCompleteIntentAt === null;
       if (found.multipartAbortIntentAt || found.uploadByteLength !== BigInt(command.byteLength) || (found.checksumSha256 && found.checksumSha256 !== command.sha256)) return invalid();
       assignment(found);
       const parts = executionPartPlanSchema.parse(found.multipartPartChecksums);
@@ -215,17 +220,11 @@ export function createExecutionTransfer<TRef, TPrepared = undefined>(options: Op
       return found.multipartCompleteIntentAt ? found : tx.executionArtifact.update({ where: { id: found.id }, data: { multipartCompleteIntentAt: new Date(), checksumSha256: command.sha256 } });
     });
     const upload = assignment(record);
-    let target = await options.storage.head(upload);
+    // Completion never starts before its intent is recorded, so a first attempt has no object to find.
+    let target = firstAttempt ? null : await options.storage.head(upload);
     if (!target) {
       try {
-        const inventory = await options.storage.listParts(upload);
-        const parts = executionPartPlanSchema.parse(record.multipartPartChecksums);
-        const receipts = inventory.map(part => {
-          const frozen = parts[part.partNumber - 1];
-          if (!frozen || frozen[0] !== part.byteLength || frozen[1] !== part.checksumMd5) return invalid();
-          return { ...part, checksumSha256: frozen[2] };
-        });
-        target = await options.storage.complete(upload, receipts);
+        target = await options.storage.complete(upload, executionPartPlanSchema.parse(record.multipartPartChecksums).map(part => part ? part[1] : invalid()));
       } catch (error) {
         if (!(error instanceof ExecutionStorageError) || !["storage_completion_unconfirmed", "storage_upload_missing"].includes(error.code)) throw error;
         target = await options.storage.head(upload);
