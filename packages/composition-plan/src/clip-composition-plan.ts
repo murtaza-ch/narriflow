@@ -56,7 +56,6 @@ import {
   type LogoPosition,
   type StudioMotionGraphic,
   type StudioTextLayer,
-  TITLE_POSITIONS,
   type TranscriptWord,
 } from "@narriflow/validators";
 import { compositionBackgroundBlurSigmaPx } from "./background-blur";
@@ -420,8 +419,8 @@ export interface CompositionActiveRange {
   readonly endSec: number;
 }
 
-/** A Text Layer as the plan draws it: the stored layer, plus the top-edge anchor of a seam title (plan only, never stored). */
-export type CompositionTextLayerValue = StudioTextLayer & { readonly positionYEdge?: "top" };
+/** A Text Layer as the plan draws it: the stored layer, plus a Gameplay title's floor for its top edge (plan only, never stored). */
+export type CompositionTextLayerValue = StudioTextLayer & { readonly minTopY?: number };
 
 export interface CompositionTextVisualLayer {
   readonly id: string;
@@ -433,11 +432,11 @@ export interface CompositionTextVisualLayer {
   readonly opacity: 1;
   readonly zIndex: 30;
   /**
-   * The layer as drawn: its range clamped to the edited timeline and its `positionY` resolved. A title still at the
-   * default Top place (`TITLE_POSITIONS.top`) hangs from the cam/game seam when Gameplay scenes cover more than half of
-   * its range (a tie keeps Top), for its whole range, from the first such scene's seam: `positionY` (and `anchor.yPct`)
-   * is the seam and `positionYEdge: "top"` makes it the frame's top edge, so the title grows down into the game by its
-   * own height. Every other layer keeps its stored place, centred.
+   * The layer as drawn: its range clamped to the edited timeline. A title over Gameplay scenes that cover more than half
+   * of its range (a tie does not) gets `minTopY`, the first such scene's cam/game seam as a percent of the target height:
+   * a floor for its frame's top edge, decided once for its whole range. A title placed above the seam sits on it and grows
+   * down into the game by its own height, so no title covers the facecam; a title wholly below it keeps its place.
+   * `positionY` (and `anchor.yPct`) stay as stored. A body layer and every other layout have no floor.
    * Painters lay it out as given.
    */
   readonly value: CompositionTextLayerValue;
@@ -3261,7 +3260,7 @@ function sceneCaptionSeamY(scene: CompositionScene): number | null {
   return scene.layout ? sceneLayoutCaptionSeamY(scene.layout.kind, sceneTileRects(scene)) : null;
 }
 
-/** Where the top edge of a title at the default Top place sits over a scene, canvas px: Gameplay's cam/game seam, else null. */
+/** The floor for a title's top edge over a scene, canvas px: Gameplay's cam/game seam, else null. */
 function sceneTitleSeamY(scene: CompositionScene): number | null {
   return scene.layout ? sceneLayoutTitleSeamY(scene.layout.kind, sceneTileRects(scene)) : null;
 }
@@ -3374,11 +3373,11 @@ function visualLayersForTarget(input: {
       Math.min(duration, layer.endSec ?? duration),
     );
     if (endSec <= startSec) continue;
-    // A title still at Top hangs from Gameplay's cam/game seam by its top edge when scenes with a seam cover more than
-    // half of its range, from the first such scene's seam; a tie keeps the stored place. Decided once: never cut, never moved.
+    // A title over Gameplay gets the cam/game seam as a floor for its top edge when scenes with a seam cover more than
+    // half of its range, from the first such scene's seam; a tie gets none. Decided once: never cut, never moved.
     let seamCoverSec = 0;
     let firstSeamY: number | null = null;
-    if (layer.role === "title" && layer.positionY === TITLE_POSITIONS.top) {
+    if (layer.role === "title") {
       for (const scene of scenesAt.ordered) {
         const overlapSec = Math.min(scene.endSec, endSec) - Math.max(scene.startSec, startSec);
         const seamY = overlapSec > 0 ? sceneTitleSeamY(scene) : null;
@@ -3388,14 +3387,13 @@ function visualLayersForTarget(input: {
       }
     }
     const titleSeamY = seamCoverSec > (endSec - startSec) / 2 + 1e-9 ? firstSeamY : null;
-    const positionY = titleSeamY === null ? layer.positionY : titleSeamY / target.height * 100;
-    // The layer as drawn: its clamped range and resolved place. Its layout is built where it is painted (`layoutTextLayer`).
-    const value: CompositionTextLayerValue = { ...layer, startSec, endSec, positionY, ...(titleSeamY === null ? {} : { positionYEdge: "top" as const }) };
+    // The layer as drawn: its clamped range and its floor. Its layout is built where it is painted (`layoutTextLayer`).
+    const value: CompositionTextLayerValue = { ...layer, startSec, endSec, ...(titleSeamY === null ? {} : { minTopY: (titleSeamY * 100) / target.height }) };
     visualLayers.push({
       id: `layer:text:${layer.id}:${target.id}`,
       kind: "text",
       activeRange: { startSec, endSec },
-      anchor: { xPct: layer.positionX, yPct: positionY },
+      anchor: { xPct: layer.positionX, yPct: layer.positionY },
       destination,
       rotationDeg: 0,
       opacity: 1,

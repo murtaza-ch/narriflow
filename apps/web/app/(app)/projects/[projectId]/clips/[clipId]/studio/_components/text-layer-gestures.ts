@@ -41,26 +41,42 @@ export function keepTextLayerReachable(positionX: number, positionY: number, rea
   };
 }
 
+/** A centre at least `minPositionY` (a floored layer's centre with its frame's top edge on the floor), never past the canvas. */
+const floorCentre = (positionY: number, minPositionY: number | undefined) => (minPositionY === undefined ? positionY : Math.min(100, Math.max(positionY, minPositionY)));
+
 /**
  * A drag by `dxPct, dyPct` of the canvas: the centre snaps to the guides, then is held so part of
- * the frame stays on the canvas (`keepTextLayerReachable`; without a reach, the centre stays inside).
+ * the frame stays on the canvas (`keepTextLayerReachable`; without a reach, the centre stays inside),
+ * then held at or below `minPositionY`, so a floored layer's place is where it is drawn. A centre
+ * dragged onto or above the floor skips the vertical snap, so a sideways move keeps it on the floor.
  */
-export function dragTextLayer(start: Pick<TextLayerGeometry, "positionX" | "positionY">, dxPct: number, dyPct: number, reach?: TextLayerReach): { positionX: number; positionY: number; guides: SnapGuide[] } {
-  const snapped = computeSnap(clamp(start.positionX + dxPct, 0, 100), clamp(start.positionY + dyPct, 0, 100));
+export function dragTextLayer(
+  start: Pick<TextLayerGeometry, "positionX" | "positionY">,
+  dxPct: number,
+  dyPct: number,
+  reach?: TextLayerReach,
+  minPositionY?: number,
+): { positionX: number; positionY: number; guides: SnapGuide[] } {
+  const rawY = clamp(start.positionY + dyPct, 0, 100);
+  const snapped = computeSnap(clamp(start.positionX + dxPct, 0, 100), rawY);
+  // A layer pushed onto its floor stays on it: a guide just below must not pull it off the floor.
+  const onFloor = minPositionY !== undefined && rawY <= minPositionY + 0.01;
   const kept = keepTextLayerReachable(snapped.x, snapped.y, reach ?? { widthPct: 0, heightPct: 0, overlapXPct: 0, overlapYPct: 0 });
-  // A guide shows only where the layer actually sits.
-  const guides = snapped.guides.filter((guide) => (guide.axis === "x" ? kept.positionX : kept.positionY) === guide.position);
-  return { ...kept, guides };
+  const place = { positionX: kept.positionX, positionY: onFloor ? minPositionY : floorCentre(kept.positionY, minPositionY) };
+  // A guide shows only where the layer actually sits (to the 0.01 grid the place is rounded to).
+  const guides = snapped.guides.filter((guide) => Math.abs((guide.axis === "x" ? place.positionX : place.positionY) - guide.position) < 0.01);
+  return { ...place, guides };
 }
 
-/** An arrow-key nudge: no snapping, the same reach rule as a drag. */
-export function nudgeTextLayer(start: Pick<TextLayerGeometry, "positionX" | "positionY">, dxPct: number, dyPct: number, reach: TextLayerReach): { positionX: number; positionY: number } {
-  return keepTextLayerReachable(start.positionX + dxPct, start.positionY + dyPct, reach);
+/** An arrow-key nudge: no snapping, the same reach and floor rules as a drag. */
+export function nudgeTextLayer(start: Pick<TextLayerGeometry, "positionX" | "positionY">, dxPct: number, dyPct: number, reach: TextLayerReach, minPositionY?: number): { positionX: number; positionY: number } {
+  const kept = keepTextLayerReachable(start.positionX + dxPct, start.positionY + dyPct, reach);
+  return { positionX: kept.positionX, positionY: floorCentre(kept.positionY, minPositionY) };
 }
 
 /**
  * A corner grip: font size and wrap width scale together by `factor` about the layer's anchor: the
- * frame's centre, or the top edge of a title hanging from the seam, so the text keeps its line
+ * frame's centre, or the top edge of a title floored at the seam, so the text keeps its line
  * breaks. The factor is held where either would leave its range, so the two never drift apart.
  */
 export function cornerResizeTextLayer(start: Pick<TextLayerGeometry, "fontSize" | "widthPct">, factor: number): { fontSize: number; widthPct: number } {

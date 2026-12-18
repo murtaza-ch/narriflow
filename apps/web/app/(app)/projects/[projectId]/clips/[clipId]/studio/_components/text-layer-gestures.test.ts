@@ -31,6 +31,37 @@ describe("Text Layer canvas gestures", () => {
     expect(nudgeTextLayer({ positionX: 2.5, positionY: 50 }, -1, 0, reach)).toEqual({ positionX: 2, positionY: 50 });
   });
 
+  test("a snap to a one-third line shows its guide, though the place is rounded to 0.01", () => {
+    const y = dragTextLayer({ positionX: 50, positionY: 30 }, 0, 3);
+    expect(y.positionY).toBe(33.33);
+    expect(y.guides).toContainEqual({ axis: "y", position: 33.333 });
+    const x = dragTextLayer({ positionX: 60, positionY: 50 }, 6, 0);
+    expect(x.positionX).toBe(66.67);
+    expect(x.guides).toContainEqual({ axis: "x", position: 66.667 });
+  });
+
+  test("a floor holds the centre at or below minPositionY, after the snap, and hides a guide it moved off", () => {
+    const reach = { widthPct: 40, heightPct: 9.25, overlapXPct: 5, overlapYPct: 2 };
+    // Up past the floor: held on it.
+    expect(dragTextLayer({ positionX: 50, positionY: 40 }, 0, -25, reach, 34.625).positionY).toBe(34.625);
+    expect(nudgeTextLayer({ positionX: 50, positionY: 34.625 }, 0, -1, reach, 34.625)).toEqual({ positionX: 50, positionY: 34.625 });
+    // Snapped up to 33.333, then held on the floor: no y guide, since the layer is not on it.
+    const sideways = dragTextLayer({ positionX: 50, positionY: 34.625 }, 5, 0, reach, 34.625);
+    expect(sideways.positionY).toBe(34.625);
+    expect(sideways.guides.filter((guide) => guide.axis === "y")).toEqual([]);
+    // On a floor just above the 1/3 guide (a default one-line title): a sideways drag keeps it on the floor.
+    const oneLine = dragTextLayer({ positionX: 50, positionY: 31.625 }, 5, 0, reach, 31.625);
+    expect(oneLine.positionY).toBe(31.625);
+    expect(oneLine.guides.filter((guide) => guide.axis === "y")).toEqual([]);
+    // Dragged up past that floor: held on it, not snapped down to the guide.
+    expect(dragTextLayer({ positionX: 50, positionY: 40 }, 0, -20, reach, 31.625).positionY).toBe(31.625);
+    // Dragged near the guide but below the floor: ordinary snapping.
+    expect(dragTextLayer({ positionX: 50, positionY: 40 }, 0, -7, reach, 31.625).positionY).toBe(33.33);
+    // Below the floor: untouched.
+    expect(dragTextLayer({ positionX: 50, positionY: 40 }, 0, 5, reach, 34.625).positionY).toBe(45);
+    expect(nudgeTextLayer({ positionX: 50, positionY: 40 }, 0, 1, reach, 34.625).positionY).toBe(41);
+  });
+
   test("a corner scales font size and width together", () => {
     expect(cornerResizeTextLayer({ fontSize: 48, widthPct: 80 }, 1.25)).toEqual({ fontSize: 60, widthPct: 100 });
     expect(cornerResizeTextLayer({ fontSize: 48, widthPct: 60 }, 0.5)).toEqual({ fontSize: 24, widthPct: 30 });

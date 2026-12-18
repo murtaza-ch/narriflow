@@ -154,32 +154,18 @@ describe("placement", () => {
     expect(evaluatePiece(texts(centre.pieces)[0]!, WINDOW.fromMs).x).toBeCloseTo(540, 6);
   });
 
-  test("a top-anchored layer puts its frame's top edge on the position, for one, two and three lines", () => {
+  test("minTopY floors the frame's top edge: a layer that would rise above it sits on it, a lower one is untouched", () => {
     const TALL = { width: 1080, height: 1920 };
-    for (const text of ["one", "one\ntwo", "one\ntwo\nthree"]) {
-      const layer = make(text, {}, { positionY: 30 });
-      const centred = layoutTextLayer(layer, TALL, measure, WINDOW, 0);
-      const top = layoutTextLayer({ ...layer, positionYEdge: "top" }, TALL, measure, WINDOW, 0);
-      expect(top.frame.y1).toBeCloseTo(0.3 * 1920, 6);
-      // The centred layout moved down by half its height: same x, frame height and line pitch.
-      const half = (centred.frame.y2 - centred.frame.y1) / 2;
-      expect(top.frame.x1).toBeCloseTo(centred.frame.x1, 6);
-      expect(top.frame.x2).toBeCloseTo(centred.frame.x2, 6);
-      expect(top.frame.y1).toBeCloseTo(centred.frame.y1 + half, 6);
-      expect(top.frame.y2).toBeCloseTo(centred.frame.y2 + half, 6);
-      expect(top.lines.length).toBe(centred.lines.length);
-      top.lines.forEach((line, index) => {
-        const was = centred.lines[index]!;
-        expect(line.baselineY).toBeCloseTo(was.baselineY + half, 6);
-        expect(line.x1).toBeCloseTo(was.x1, 6);
-        expect(line.x2).toBeCloseTo(was.x2, 6);
-      });
-      const boxes = plates(top.pieces);
-      plates(centred.pieces).forEach((box, index) => {
-        expect(boxes[index]!.y1).toBeCloseTo(box.y1 + half, 6);
-        expect(boxes[index]!.x1).toBeCloseTo(box.x1, 6);
-      });
+    const unfloored = (positionY: number) => layoutTextLayer(make("one\ntwo", {}, { positionY }), TALL, measure, WINDOW, 0);
+    const floored = (positionY: number) => layoutTextLayer({ ...make("one\ntwo", {}, { positionY }), minTopY: 30 }, TALL, measure, WINDOW, 0);
+    const height = (frame: { y1: number; y2: number }) => frame.y2 - frame.y1;
+    for (const positionY of [12, 19, 30, 31]) {
+      const { frame } = floored(positionY);
+      expect(unfloored(positionY).frame.y1).toBeLessThan(576);
+      expect(frame.y1).toBe(576);
+      expect(height(frame)).toBeCloseTo(height(unfloored(positionY).frame), 6);
     }
+    for (const positionY of [40, 50, 80]) expect(floored(positionY)).toEqual(unfloored(positionY));
   });
 
   test("sizes are in units of the canvas's short side over 1080", () => {

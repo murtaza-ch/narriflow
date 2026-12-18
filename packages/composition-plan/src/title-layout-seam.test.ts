@@ -4,9 +4,10 @@ import { type CompositionTextVisualLayer, planClipComposition } from "./clip-com
 import { layoutEvidenceFixture } from "./layout-evidence.fixtures";
 
 /**
- * A title still at its default Top place hangs from Gameplay's cam/game seam by its top edge (ADR 0027, "Captions
- * follow the layout") when Gameplay scenes cover more than half of its range, decided once for its whole range. Every
- * other layer, layout and ratio keeps the stored place. Painters draw `value` as given, so preview and export agree.
+ * In a Gameplay scene the cam/game seam is a floor for a title's top edge (ADR 0027, "Captions follow the layout"): the
+ * plan gives a title `minTopY` when Gameplay scenes cover more than half of its range, decided once for its whole range,
+ * and leaves its stored place alone. A title placed above the seam is drawn on it; one wholly below keeps its place.
+ * Body layers, other layouts and other ratios get no floor. Painters draw `value` as given, so preview and export agree.
  */
 
 const SOURCE = { identity: "source:title-seam", kind: "video" as const, width: 1920, height: 1080 };
@@ -26,11 +27,9 @@ type Layer = { role?: "title" | "body"; startSec?: number; endSec?: number; posi
 const gameplay = (startSec: number, endSec: number): Scene => ({ startSec, endSec, subjects: CAM, facecam: true });
 const fill = (startSec: number, endSec: number): Scene => ({ startSec, endSec, subjects: ONE });
 
-function textLayers(
-  scenes: readonly Scene[] | null,
-  layers: readonly Layer[],
-  options: { readonly aspect?: ClipAspectRatio; readonly pin?: LayoutKind; readonly audio?: boolean } = {},
-): CompositionTextVisualLayer[] {
+type Options = { readonly aspect?: ClipAspectRatio; readonly pin?: LayoutKind; readonly audio?: boolean; readonly paddingPct?: number };
+
+function planTarget(scenes: readonly Scene[] | null, layers: readonly Layer[], options: Options = {}) {
   const aspect = options.aspect ?? "9:16";
   const document = editorDocumentSchema.parse({
     version: 1,
@@ -41,6 +40,9 @@ function textLayers(
     studioEdits: studioEditsSchema.parse({
       textLayers: layers.map((layer, index) => ({ id: `t${index}`, role: "title", text: "A title", startSec: 0, endSec: 5, ...layer })),
       ...(options.pin ? { layout: { scenes: [{ id: "pin", aspectRatio: aspect, startSec: 0, endSec: 5, layout: options.pin }] } } : {}),
+      ...(options.paddingPct
+        ? { background: { imageUrl: null, scenes: [{ id: "pad", aspectRatio: aspect, startSec: 0, endSec: 5, style: "blur", blur: 30, color: null, cornerPct: 0, paddingPct: options.paddingPct }] } }
+        : {}),
     }),
     brollUrl: null,
     deletedRanges: [],
@@ -59,75 +61,111 @@ function textLayers(
     targets: [{ id: "target", aspectRatio: aspect, ...TARGETS[aspect] }],
   });
   if (result.status === "invalid") throw new Error(result.error.code);
-  return result.plan.targets[0]!.visualLayers.filter((layer): layer is CompositionTextVisualLayer => layer.kind === "text");
+  return result.plan.targets[0]!;
 }
 
-/** Each layer's drawn `positionY`, its anchor, and whether it hangs from that place by its top edge. */
-const places = (layers: readonly CompositionTextVisualLayer[]) => layers.map((layer) => [layer.value.positionY, layer.anchor.yPct, layer.value.positionYEdge]);
+function textLayers(scenes: readonly Scene[] | null, layers: readonly Layer[], options: Options = {}): CompositionTextVisualLayer[] {
+  return planTarget(scenes, layers, options).visualLayers.filter((layer): layer is CompositionTextVisualLayer => layer.kind === "text");
+}
 
-describe("a default title over a Gameplay opening", () => {
-  test("hangs from the cam/game seam by its top edge, 30% of a 1080 × 1920 frame", () => {
-    expect(TITLE_POSITIONS.top).toBe(12);
-    expect(places(textLayers([gameplay(0, 5)], [{}]))).toEqual([[30, 30, "top"]]);
+/** Each layer's `positionY` and its floor; the anchor is always the stored place. */
+const places = (layers: readonly CompositionTextVisualLayer[]) =>
+  layers.map((layer) => {
+    expect(layer.anchor.yPct).toBe(layer.value.positionY);
+    return [layer.value.positionY, layer.value.minTopY];
   });
 
-  test("a title starting at 3 s inside a Gameplay scene hangs from the seam", () => {
-    expect(places(textLayers([fill(0, 2), gameplay(2, 5)], [{ startSec: 3 }]))).toEqual([[30, 30, "top"]]);
+describe("a title over a Gameplay majority keeps its place and gets the seam (30% of 1080 × 1920) as a floor", () => {
+  test("Top, a brand template's Custom 19, and a Custom 40 below the seam", () => {
+    expect(TITLE_POSITIONS.top).toBe(12);
+    expect(places(textLayers([gameplay(0, 5)], [{}, { positionY: 19 }, { positionY: 40 }]))).toEqual([
+      [12, 30],
+      [19, 30],
+      [40, 30],
+    ]);
+  });
+
+  test("a Custom 19 over a padded Gameplay scene: the floor is the middle of the gap between the cam and the game", () => {
+    const target = planTarget([gameplay(0, 5)], [{ positionY: 19 }], { paddingPct: 4 });
+    expect(target.scenes[0]!.layout?.kind).toBe("gameplay");
+    const tiles = target.scenes[0]!.layers.flatMap((layer) => (layer.kind === "source-video" ? [layer] : []));
+    const cam = tiles.find((tile) => tile.tile.index === 0)!.destination;
+    const game = tiles.find((tile) => tile.tile.index === 1)!.destination;
+    expect(game.y).toBeGreaterThan(cam.y + cam.height);
+    const [[positionY, minTopY]] = places(target.visualLayers.filter((layer): layer is CompositionTextVisualLayer => layer.kind === "text")) as [[number, number]];
+    expect(positionY).toBe(19);
+    expect(minTopY).toBeCloseTo(((cam.y + cam.height + game.y) / 2 / TARGETS["9:16"].height) * 100, 9);
+    // The padding opens a gap on both sides of the unpadded seam, so its middle stays at 30%.
+    expect(minTopY).toBeCloseTo(30, 9);
+  });
+
+  test("a title starting at 3 s inside a Gameplay scene", () => {
+    expect(places(textLayers([fill(0, 2), gameplay(2, 5)], [{ startSec: 3 }]))).toEqual([[12, 30]]);
   });
 });
 
 describe("a majority of the title's own range decides, once", () => {
-  test("Fill to 2 s, then Gameplay: Gameplay covers 3 of 5 s, one layer hanging from the seam", () => {
-    expect(places(textLayers([fill(0, 2), gameplay(2, 5)], [{}]))).toEqual([[30, 30, "top"]]);
-  });
-
-  test("Gameplay to 2 s, then Fill: Gameplay covers 2 of 5 s, one layer at 12", () => {
-    expect(places(textLayers([gameplay(0, 2), fill(2, 5)], [{}]))).toEqual([[12, 12, undefined]]);
-  });
-
-  test("a 0.5 s Fill opening before Gameplay does not keep it at Top", () => {
-    expect(places(textLayers([fill(0, 0.5), gameplay(0.5, 5)], [{}]))).toEqual([[30, 30, "top"]]);
-  });
-
-  test("a 1 s Gameplay opening before Fill does not hang it", () => {
-    expect(places(textLayers([gameplay(0, 1), fill(1, 5)], [{}]))).toEqual([[12, 12, undefined]]);
-  });
-
-  test("the title's range decides, not the clip's: a 0–2 s title over Gameplay to 1.5 s hangs", () => {
-    expect(places(textLayers([gameplay(0, 1.5), fill(1.5, 5)], [{ endSec: 2 }]))).toEqual([[30, 30, "top"]]);
-  });
-
-  test("Gameplay split around Fill, 3.2 of 5 s: still one layer hanging from the seam", () => {
-    expect(places(textLayers([gameplay(0, 1.2), fill(1.2, 3), gameplay(3, 5)], [{}]))).toEqual([[30, 30, "top"]]);
-  });
-});
-
-describe("left where it is stored", () => {
-  test("a title the user moved, even slightly", () => {
-    expect(places(textLayers([gameplay(0, 5)], [{ positionY: 12.5 }, { positionY: 40 }]))).toEqual([
-      [12.5, 12.5, undefined],
-      [40, 40, undefined],
+  test("Fill to 2 s, then Gameplay: Gameplay covers 3 of 5 s", () => {
+    expect(places(textLayers([fill(0, 2), gameplay(2, 5)], [{}, { positionY: 19 }]))).toEqual([
+      [12, 30],
+      [19, 30],
     ]);
   });
 
-  test("a body layer at 12", () => {
-    expect(places(textLayers([gameplay(0, 5)], [{ role: "body" }]))).toEqual([[12, 12, undefined]]);
+  test("a minority: Gameplay to 2 s, then Fill", () => {
+    expect(places(textLayers([gameplay(0, 2), fill(2, 5)], [{}, { positionY: 19 }]))).toEqual([
+      [12, undefined],
+      [19, undefined],
+    ]);
+  });
+
+  test("a tie gets no floor; just over half does", () => {
+    expect(places(textLayers([gameplay(0, 2.5), fill(2.5, 5)], [{ positionY: 19 }]))).toEqual([[19, undefined]]);
+    expect(places(textLayers([gameplay(0, 2.6), fill(2.6, 5)], [{ positionY: 19 }]))).toEqual([[19, 30]]);
+  });
+
+  test("a 0.5 s Fill opening before Gameplay, and a 1 s Gameplay opening before Fill", () => {
+    expect(places(textLayers([fill(0, 0.5), gameplay(0.5, 5)], [{}]))).toEqual([[12, 30]]);
+    expect(places(textLayers([gameplay(0, 1), fill(1, 5)], [{}]))).toEqual([[12, undefined]]);
+  });
+
+  test("the title's range decides, not the clip's: a 0–2 s title over Gameplay to 1.5 s", () => {
+    expect(places(textLayers([gameplay(0, 1.5), fill(1.5, 5)], [{ endSec: 2 }]))).toEqual([[12, 30]]);
+  });
+
+  test("Gameplay split around Fill, 3.2 of 5 s", () => {
+    expect(places(textLayers([gameplay(0, 1.2), fill(1.2, 3), gameplay(3, 5)], [{}]))).toEqual([[12, 30]]);
+  });
+});
+
+describe("no floor", () => {
+  test("body layers", () => {
+    expect(places(textLayers([gameplay(0, 5)], [{ role: "body" }, { role: "body", positionY: 19 }]))).toEqual([
+      [12, undefined],
+      [19, undefined],
+    ]);
   });
 
   test("every other 9:16 layout", () => {
     for (const kind of LAYOUT_KINDS.filter((kind) => kind !== "gameplay")) {
-      expect(places(textLayers([gameplay(0, 5)], [{}], { pin: kind }))).toEqual([[12, 12, undefined]]);
+      expect(places(textLayers([gameplay(0, 5)], [{}, { positionY: 19 }], { pin: kind }))).toEqual([
+        [12, undefined],
+        [19, undefined],
+      ]);
     }
   });
 
   test("no layout evidence, and a source with no layout", () => {
-    expect(places(textLayers(null, [{}]))).toEqual([[12, 12, undefined]]);
-    expect(places(textLayers([gameplay(0, 5)], [{}], { audio: true }))).toEqual([[12, 12, undefined]]);
+    expect(places(textLayers(null, [{}]))).toEqual([[12, undefined]]);
+    expect(places(textLayers([gameplay(0, 5)], [{}], { audio: true }))).toEqual([[12, undefined]]);
   });
 
   test("other ratios", () => {
     for (const aspect of ["16:9", "1:1", "4:5"] as const) {
-      expect(places(textLayers([gameplay(0, 5)], [{}], { aspect }))).toEqual([[12, 12, undefined]]);
+      expect(places(textLayers([gameplay(0, 5)], [{}, { positionY: 19 }], { aspect }))).toEqual([
+        [12, undefined],
+        [19, undefined],
+      ]);
     }
   });
 });

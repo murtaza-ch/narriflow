@@ -4,10 +4,12 @@ import type { CompositionTextLayerValue } from "@narriflow/composition-plan";
 import { studioTextLayerSchema } from "@narriflow/validators";
 
 /**
- * A gesture starts from where the plan draws a layer, not the stored place. A default title over a Gameplay opening is
- * stored at Top (12%) and drawn hanging from the cam/game seam (top edge at 30%, `positionYEdge: "top"`): a move or nudge
- * starts from its drawn frame's centre and commits an ordinary centred place, so the box follows the pointer exactly; a
- * resize commits no place and keeps it hanging. Real React, Chakra and the Text Layer layout in happy-dom.
+ * A gesture starts from where the plan draws a layer, not the stored place. A title over a Gameplay opening carries the
+ * cam/game seam as a floor for its top edge (`minTopY: 30`), so one stored above it (Top 12%, or a Custom 19%) is drawn
+ * on the seam. A move or nudge starts from its drawn frame's centre and is held at the floor: moving up stops at the
+ * seam, moving down follows the pointer, and what is committed draws exactly where the draft did. A move that changes
+ * nothing commits nothing, and one that leaves the drawn height alone keeps the stored place. A resize commits no
+ * place. Real React, Chakra and the Text Layer layout in happy-dom.
  */
 
 const win = new Window({ url: "http://localhost:3000/" });
@@ -42,11 +44,10 @@ afterAll(async () => {
 
 const CANVAS = { width: 1080, height: 1920 };
 const SEAM_PX = 576;
-/** The plan's value for a default title over a Gameplay opening: stored at 12, drawn with its top edge at 30. */
-const seamTitle = (text = "A title"): CompositionTextLayerValue => ({
-  ...studioTextLayerSchema.parse({ id: "t", role: "title", text, startSec: 0, endSec: 5 }),
-  positionY: 30,
-  positionYEdge: "top",
+/** The plan's value for a title over a Gameplay opening: its stored place (12 by default) and the seam as its floor. */
+const seamTitle = (text = "A title", storedY?: number): CompositionTextLayerValue => ({
+  ...studioTextLayerSchema.parse({ id: "t", role: "title", text, startSec: 0, endSec: 5, ...(storedY === undefined ? {} : { positionY: storedY }) }),
+  minTopY: 30,
 });
 
 async function mountCanvas(initial: CompositionTextLayerValue) {
@@ -74,10 +75,16 @@ async function mountCanvas(initial: CompositionTextLayerValue) {
           timeSec={1}
           selectedId="t"
           onSelect={() => undefined}
-          onCommit={(id, patch, gesture) => commits.push({ id, patch, gesture })}
+          onCommit={(id, patch, gesture) => {
+            commits.push({ id, patch, gesture });
+            // The Studio stores the patch; the plan keeps the floor.
+            const { fontSize, ...place } = patch;
+            setLayer((stored) => ({ ...stored, ...place, ...(fontSize === undefined ? {} : { style: { ...stored.style, fontSize } }) }));
+          }}
           onNudge={(_id, place) => {
             nudges.push(place);
-            setLayer(({ positionYEdge: _edge, ...stored }) => ({ ...stored, ...place }));
+            // The Studio stores the place; the plan keeps the floor.
+            setLayer((stored) => ({ ...stored, ...place }));
           }}
           onNudgeEnd={() => nudges.push("end")}
         />
@@ -122,36 +129,93 @@ async function mountCanvas(initial: CompositionTextLayerValue) {
   };
 }
 
-describe("a title the plan hangs from the seam", () => {
-  test("carries the flag and its hit box's top is on the seam at 576", async () => {
+describe("a title floored at the seam", () => {
+  test("stored at Top or a Custom 19, its hit box's top is on the seam at 576", async () => {
+    for (const storedY of [12, 19]) {
+      const canvas = await mountCanvas(seamTitle("A title", storedY));
+      expect(canvas.hitBox().top).toBeCloseTo(SEAM_PX, 6);
+      await canvas.unmount();
+    }
+  });
+
+  test("ArrowUp on the seam writes nothing; ArrowDown then moves 1%", async () => {
     const canvas = await mountCanvas(seamTitle());
-    expect(seamTitle().positionYEdge).toBe("top");
+    const { centrePct } = canvas.hitBox();
+    for (let press = 0; press < 3; press++) {
+      await canvas.keyDown("ArrowUp");
+      await canvas.settle();
+      expect(canvas.hitBox().top).toBeCloseTo(SEAM_PX, 6);
+    }
+    await canvas.keyUp("ArrowUp");
+    // No place, so no undo step and the Top preset stays.
+    expect(canvas.nudges).toEqual(["end"]);
+    await canvas.keyDown("ArrowDown");
+    await canvas.keyUp("ArrowDown");
+    await canvas.settle();
+    expect((canvas.nudges[1] as { positionY: number }).positionY).toBeCloseTo(centrePct + 1, 1);
+    expect(canvas.hitBox().top).toBeCloseTo(SEAM_PX + 0.01 * CANVAS.height, 0);
+    await canvas.unmount();
+  });
+
+  test("on the seam, dragged up, the draft stays and nothing is committed", async () => {
+    const canvas = await mountCanvas(seamTitle());
+    const before = canvas.hitBox();
+    const y = before.top + before.height / 2;
+    await canvas.press(540, y);
+    await canvas.move(540, y - 0.1 * CANVAS.height);
+    await canvas.settle();
     expect(canvas.hitBox().top).toBeCloseTo(SEAM_PX, 6);
+    await canvas.release(540, y - 0.1 * CANVAS.height);
+    expect(canvas.commits).toEqual([]);
+    await canvas.unmount();
+  });
+
+  test("stored below the seam and dragged −10% past it, the draft stops on the seam and that drawn centre is committed", async () => {
+    const canvas = await mountCanvas(seamTitle("A title", 40));
+    const before = canvas.hitBox();
+    expect(before.centrePct).toBeCloseTo(40, 6);
+    const y = before.top + before.height / 2;
+    const dy = -0.1 * CANVAS.height;
+    await canvas.press(540, y);
+    await canvas.move(540, y + dy);
+    await canvas.settle();
+    const draft = canvas.hitBox();
+    expect(draft.top).toBeCloseTo(SEAM_PX, 6);
+    expect(draft.height).toBeCloseTo(before.height, 6);
+    await canvas.release(540, y + dy);
+    expect(canvas.commits).toHaveLength(1);
+    // The drawn centre, not 30: the place renders where the draft was with or without the floor.
+    expect(canvas.commits[0]!.patch.positionY as number).toBeCloseTo(draft.centrePct, 6);
+    await canvas.settle();
+    expect(canvas.hitBox().top).toBeCloseTo(draft.top, 6);
     await canvas.unmount();
   });
 
   test("dragged +10% commits its frame centre + 10, and the draft box moves exactly with the pointer", async () => {
-    const canvas = await mountCanvas(seamTitle());
-    const before = canvas.hitBox();
-    const y = before.top + before.height / 2;
-    const dy = 0.1 * CANVAS.height;
-    await canvas.press(540, y);
-    await canvas.move(540, y + dy);
-    await canvas.settle();
-    // While dragging the layer is drawn centred at its new place: the box moved by the pointer's delta, no jump
-    // (to within the gesture's 0.01% grid).
-    expect(Math.abs(canvas.hitBox().top - (before.top + dy))).toBeLessThanOrEqual((0.01 / 100) * CANVAS.height);
-    expect(canvas.hitBox().height).toBeCloseTo(before.height, 6);
-    await canvas.release(540, y + dy);
-    expect(canvas.commits).toHaveLength(1);
-    expect(canvas.commits[0]!.gesture).toBe("move");
-    expect(canvas.commits[0]!.patch.positionY).toBeCloseTo(before.centrePct + 10, 1);
-    expect(canvas.commits[0]!.patch).not.toHaveProperty("positionYEdge");
-    await canvas.unmount();
+    for (const storedY of [12, 19]) {
+      const canvas = await mountCanvas(seamTitle("A title", storedY));
+      const before = canvas.hitBox();
+      const y = before.top + before.height / 2;
+      const dy = 0.1 * CANVAS.height;
+      await canvas.press(540, y);
+      await canvas.move(540, y + dy);
+      await canvas.settle();
+      const draft = canvas.hitBox();
+      // No jump from the stored place: the box moved by the pointer's delta (to within the gesture's 0.01% grid).
+      expect(Math.abs(draft.top - (before.top + dy))).toBeLessThanOrEqual((0.01 / 100) * CANVAS.height);
+      expect(draft.height).toBeCloseTo(before.height, 6);
+      await canvas.release(540, y + dy);
+      expect(canvas.commits).toHaveLength(1);
+      expect(canvas.commits[0]!.gesture).toBe("move");
+      expect(canvas.commits[0]!.patch.positionY).toBeCloseTo(before.centrePct + 10, 1);
+      await canvas.settle();
+      expect(canvas.hitBox().top).toBeCloseTo(draft.top, 6);
+      await canvas.unmount();
+    }
   });
 
-  test("dragged sideways only, commits its frame centre for positionY", async () => {
-    // Four lines: the centre (about 36%) is clear of the one-third snap guide, which any drag applies.
+  test("dragged sideways only, keeps its stored positionY", async () => {
+    // Four lines: the centre (about 36%) is clear of the one-third snap guide.
     const canvas = await mountCanvas(seamTitle("one\ntwo\nthree\nfour"));
     const before = canvas.hitBox();
     expect(before.top).toBeCloseTo(SEAM_PX, 6);
@@ -160,11 +224,35 @@ describe("a title the plan hangs from the seam", () => {
     await canvas.move(640, y);
     await canvas.release(640, y);
     expect(canvas.commits).toHaveLength(1);
-    expect(canvas.commits[0]!.patch.positionY).toBeCloseTo(before.centrePct, 1);
+    // 100 px of 1080 to the right, on the 0.01 grid.
+    expect(canvas.commits[0]!.patch.positionX as number).toBeCloseTo(59.26, 6);
+    expect(canvas.commits[0]!.patch.positionY).toBe(12);
+    await canvas.settle();
+    expect(canvas.hitBox().top).toBeCloseTo(SEAM_PX, 6);
     await canvas.unmount();
   });
 
-  test("a corner resize commits no positionY and keeps hanging from the seam", async () => {
+  test("three lines on the seam sit inside the one-third snap band: a sideways drag does not snap up to a hidden place", async () => {
+    const canvas = await mountCanvas(seamTitle("one\ntwo\nthree"));
+    const before = canvas.hitBox();
+    expect(before.top).toBeCloseTo(SEAM_PX, 6);
+    // Within 2 points of 33.333, above which the floor holds it.
+    expect(before.centrePct).toBeGreaterThan(33.333);
+    expect(before.centrePct).toBeLessThan(35.333);
+    const y = before.top + before.height / 2;
+    await canvas.press(540, y);
+    await canvas.move(640, y);
+    await canvas.settle();
+    expect(canvas.hitBox().top).toBeCloseTo(SEAM_PX, 6);
+    await canvas.release(640, y);
+    expect(canvas.commits).toHaveLength(1);
+    expect(canvas.commits[0]!.patch.positionY).toBe(12);
+    await canvas.settle();
+    expect(canvas.hitBox().top).toBeCloseTo(SEAM_PX, 6);
+    await canvas.unmount();
+  });
+
+  test("a corner resize commits no positionY and keeps its top on the seam", async () => {
     const canvas = await mountCanvas(seamTitle());
     const before = canvas.hitBox();
     const x = before.left + (CANVAS.width - 2 * before.left);
@@ -182,17 +270,14 @@ describe("a title the plan hangs from the seam", () => {
     await canvas.unmount();
   });
 
-  test("an arrow-key burst starts from the frame centre and ends once", async () => {
-    const canvas = await mountCanvas(seamTitle());
-    const { centrePct } = canvas.hitBox();
-    await canvas.keyDown("ArrowDown");
-    await canvas.settle();
-    await canvas.keyDown("ArrowDown");
-    await canvas.keyUp("ArrowDown");
-    expect(canvas.nudges).toHaveLength(3);
-    expect((canvas.nudges[0] as { positionY: number }).positionY).toBeCloseTo(centrePct + 1, 1);
-    expect((canvas.nudges[1] as { positionY: number }).positionY).toBeCloseTo(centrePct + 2, 1);
-    expect(canvas.nudges[2]).toBe("end");
+  test("a title stored wholly below the seam is drawn and nudged from its own place", async () => {
+    const canvas = await mountCanvas(seamTitle("A title", 40));
+    const { centrePct, top } = canvas.hitBox();
+    expect(top).toBeGreaterThan(SEAM_PX);
+    expect(centrePct).toBeCloseTo(40, 6);
+    await canvas.keyDown("ArrowUp");
+    await canvas.keyUp("ArrowUp");
+    expect((canvas.nudges[0] as { positionY: number }).positionY).toBeCloseTo(39, 6);
     await canvas.unmount();
   });
 

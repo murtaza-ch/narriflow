@@ -240,9 +240,9 @@ describe.skipIf(!hasLibass)("against real libass", () => {
   });
 });
 
-describe("a default title over a Gameplay plan", () => {
-  // The plan's Gameplay title as the worker lays it out: its top edge on the cam/game seam, growing down into the game.
-  const seamTitle = (text: string, paddingPct = 0) => {
+describe("a title over a Gameplay plan", () => {
+  // The plan's Gameplay title as the worker lays it out: its top edge floored at the cam/game seam, growing down into the game.
+  const seamTitle = (text: string, paddingPct = 0, positionY?: number) => {
     const document = editorDocumentSchema.parse({
       version: 1,
       clipStartSec: 0,
@@ -250,7 +250,7 @@ describe("a default title over a Gameplay plan", () => {
       captionPreset: captionPresetSchema.parse({}),
       transcriptSlice: [],
       studioEdits: studioEditsSchema.parse({
-        textLayers: [{ id: "t", role: "title", text, startSec: 0, endSec: 5, style: DEFAULT_TITLE_STYLE }],
+        textLayers: [{ id: "t", role: "title", text, startSec: 0, endSec: 5, style: DEFAULT_TITLE_STYLE, ...(positionY === undefined ? {} : { positionY }) }],
         ...(paddingPct > 0
           ? { background: { imageUrl: null, scenes: [{ id: "pad", aspectRatio: "9:16", startSec: 0, endSec: 5, style: "blur", blur: 30, color: null, cornerPct: 0, paddingPct }] } }
           : {}),
@@ -277,14 +277,27 @@ describe("a default title over a Gameplay plan", () => {
     if (result.status === "invalid") throw new Error(result.error.code);
     const target = result.plan.targets[0]!;
     expect(target.scenes[0]!.layout?.kind).toBe("gameplay");
-    expect(document.studioEdits.textLayers[0]!.positionY).toBe(12);
+    expect(document.studioEdits.textLayers[0]!.positionY).toBe(positionY ?? 12);
     const tiles = target.scenes[0]!.layers.flatMap((layer) => (layer.kind === "source-video" ? [layer] : []));
     const cam = tiles.find((tile) => tile.tile.index === 0)!.destination;
     const game = tiles.find((tile) => tile.tile.index === 1)!.destination;
     const layer = target.visualLayers.find((candidate): candidate is CompositionTextVisualLayer => candidate.kind === "text")!;
     const laid = layoutTextLayer(layer.value, CANVAS, measurer().measure, { fromMs: 0, toMs: 5000 }, 0);
-    return { frame: laid.frame, lines: laid.lines.length, camBottom: cam.y + cam.height, gameTop: game.y };
+    return { layer, frame: laid.frame, lines: laid.lines.length, camBottom: cam.y + cam.height, gameTop: game.y };
   };
+
+  test("the burned script draws the floored layout: the same events as the layer centred where the floor puts it", () => {
+    for (const positionY of [12, 19]) {
+      const { layer, frame } = seamTitle("A much longer title that has to wrap onto several lines of the frame", 0, positionY);
+      expect(layer.value.minTopY).toBe(30);
+      expect(frame.y1).toBe(576);
+      const { minTopY: _floor, ...stored } = layer.value;
+      const centredAtFloor = { ...stored, positionY: (((frame.y1 + frame.y2) / 2) * 100) / CANVAS.height };
+      const burned = renderTextLayerTrack({ layers: [layer], canvas: CANVAS }).ass;
+      expect(burned).toBe(renderTextLayerTrack({ layers: [{ ...layer, value: centredAtFloor }], canvas: CANVAS }).ass);
+      expect(burned).not.toBe(renderTextLayerTrack({ layers: [{ ...layer, value: stored }], canvas: CANVAS }).ass);
+    }
+  });
 
   test("lays out from the plan's value, its top edge on the cam/game seam at y 576", () => {
     for (const text of ["A much longer title that has to wrap onto several lines of the frame", "Short"]) {

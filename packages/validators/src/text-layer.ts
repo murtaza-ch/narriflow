@@ -195,8 +195,8 @@ export function resolveTextLayerFace(style: Pick<TextLayerStyle, "font" | "bold"
 
 /**
  * The title's place choices, as the vertical centre of its frame (percent of the frame height). Top is also the stored
- * default: a title still at Top hangs from the cam/game seam in a Gameplay scene, its top edge on the seam and growing
- * down into the game (the composition plan decides).
+ * default. In a Gameplay scene the cam/game seam is a floor for a title's top edge: a title placed higher (Top, or a
+ * Custom place over the facecam) sits on the seam and grows down into the game (the composition plan decides).
  */
 export const TITLE_POSITIONS = { top: 12, middle: 50, bottom: 80 } as const;
 

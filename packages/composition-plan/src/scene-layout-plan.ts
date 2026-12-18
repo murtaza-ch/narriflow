@@ -596,11 +596,11 @@ export function sceneLayoutCaptionSeamY(
 }
 
 /**
- * Where the top edge of a title still at its default Top place sits: on
- * Gameplay, the seam between the facecam strip and the game (576 px of 1920
- * unpadded, the middle of the gap with padding). The title hangs from it and
- * grows down into the top of the game by its own height, so it never reaches
- * the streamer's face. Null for every other layout.
+ * The floor for a title's top edge: on Gameplay, the seam between the facecam
+ * strip and the game (576 px of 1920 unpadded, the middle of the gap with
+ * padding). A title placed higher sits on it and grows down into the game by
+ * its own height, so it never covers the streamer's face. Null for every other
+ * layout.
  */
 export function sceneLayoutTitleSeamY(
   kind: LayoutKind,

@@ -14,9 +14,11 @@
  * same topmost-layer hit test as anywhere else, and moves the selected layer only when that layer is
  * the one hit. With a layer selected and focused, the arrow keys nudge it (1%, Shift 5%).
  *
- * A plan's seam title hangs from its `positionY` (`positionYEdge: "top"`). A move or nudge starts
- * from its drawn frame's centre and drops the flag, so it moves exactly with the pointer and commits
- * an ordinary centred place; a resize keeps the flag, so the title keeps hanging from the seam.
+ * A plan's Gameplay title carries `minTopY`, a floor for its frame's top edge at the cam/game seam.
+ * A move or nudge starts from its drawn frame's centre and is held where the frame's top edge meets
+ * the floor, so dragging or nudging up stops at the seam and what is committed is drawn exactly where
+ * the draft was. A move that leaves the drawn centre's height alone keeps the stored `positionY`, and
+ * one that changes nothing commits nothing.
  */
 
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -36,7 +38,7 @@ export interface TextLayerCanvasEntry {
    * layer's id; each piece is its own entry (its own window), laid out under this key.
    */
   readonly key: string;
-  /** The layer as the plan draws it (a seam title hangs from `positionY` by its top edge). */
+  /** The layer as the plan draws it (a Gameplay title's top edge is floored at `minTopY`). */
   readonly layer: CompositionTextLayerValue;
   /** Clip ms the layer is on screen, start inclusive, end exclusive. */
   readonly window: { readonly fromMs: number; readonly toMs: number };
@@ -76,11 +78,29 @@ interface Draft {
   readonly patch: TextLayerGesturePatch;
 }
 
-/** A gesture's draft drawn on the layer. A new `positionY` is a centre, so it drops the top-edge anchor; a resize keeps it. */
+/** A gesture's draft drawn on the layer. It keeps the layer's `minTopY`, so a draft is floored as the plan floors the commit. */
 function applyPatch(layer: CompositionTextLayerValue, patch: TextLayerGesturePatch): CompositionTextLayerValue {
   const { fontSize, ...place } = patch;
-  const { positionYEdge, ...centred } = layer;
-  return { ...(place.positionY === undefined ? layer : centred), ...place, ...(fontSize !== undefined ? { style: { ...layer.style, fontSize } } : {}) };
+  return { ...layer, ...place, ...(fontSize !== undefined ? { style: { ...layer.style, fontSize } } : {}) };
+}
+
+/** The lowest centre a move may give a floored layer: its frame's top edge on `minTopY`. None without a floor. */
+function minPositionYOf(layer: CompositionTextLayerValue, reach: TextLayerReach): number | undefined {
+  return layer.minTopY === undefined ? undefined : layer.minTopY + reach.heightPct / 2;
+}
+
+/**
+ * A move's result as the layer stores it, from the centre it started at: where the drawn centre's height did not
+ * change (within the gesture's 0.01 grid, since a floored layer starts from its unrounded drawn centre), the stored
+ * `positionY` stays, so a floored title moved sideways keeps its own place.
+ */
+function storedPlace(layer: CompositionTextLayerValue, from: { positionY: number }, next: { positionX: number; positionY: number }): { positionX: number; positionY: number } {
+  return { positionX: next.positionX, positionY: Math.abs(next.positionY - from.positionY) < 0.01 ? layer.positionY : next.positionY };
+}
+
+/** Whether a move's place is the layer's stored place. */
+function samePlace(layer: CompositionTextLayerValue, place: Pick<TextLayerGesturePatch, "positionX" | "positionY">): boolean {
+  return place.positionX === layer.positionX && place.positionY === layer.positionY;
 }
 
 const CORNERS = [
@@ -126,10 +146,10 @@ export function TextLayerCanvas({ entries, canvas, scale, timeSource, timeSec, s
   const selected = onScreen.find((entry) => entry.layer.id === selectedId) ?? null;
   const selectedFrame = selected ? built?.layouts.get(selected.key)?.frame : undefined;
 
-  /** Where a move or nudge starts this entry from: its place, or for a top-anchored layer its drawn frame's centre. */
+  /** Where a move or nudge starts this entry from: its place, or for a floored layer its drawn frame's centre. */
   const centredPlace = useCallback(
     (entry: TextLayerCanvasEntry): { positionX: number; positionY: number } => {
-      const frame = entry.layer.positionYEdge === "top" ? built?.layouts.get(entry.key)?.frame : undefined;
+      const frame = entry.layer.minTopY === undefined ? undefined : built?.layouts.get(entry.key)?.frame;
       return { positionX: entry.layer.positionX, positionY: frame ? ((frame.y1 + frame.y2) / 2 / canvas.height) * 100 : entry.layer.positionY };
     },
     [built, canvas.height],
@@ -165,6 +185,7 @@ export function TextLayerCanvas({ entries, canvas, scale, timeSource, timeSec, s
       const widthPx = canvas.width * scale;
       const heightPx = canvas.height * scale;
       const start = { ...centredPlace(entry), widthPct: layer.widthPct, fontSize: layer.style.fontSize };
+      const minPositionY = minPositionYOf(layer, reach);
       const centre = { x: rect.left + (start.positionX / 100) * widthPx, y: rect.top + (start.positionY / 100) * heightPx };
       const startDistance = Math.max(1, Math.hypot(event.clientX - centre.x, event.clientY - centre.y));
       const origin = { x: event.clientX, y: event.clientY };
@@ -174,8 +195,8 @@ export function TextLayerCanvas({ entries, canvas, scale, timeSource, timeSec, s
         if (!moved && Math.hypot(pointer.clientX - origin.x, pointer.clientY - origin.y) < 3) return;
         moved = true;
         if (kind === "move") {
-          const next = dragTextLayer(start, ((pointer.clientX - origin.x) / widthPx) * 100, ((pointer.clientY - origin.y) / heightPx) * 100, reach);
-          latest = { positionX: next.positionX, positionY: next.positionY };
+          const next = dragTextLayer(start, ((pointer.clientX - origin.x) / widthPx) * 100, ((pointer.clientY - origin.y) / heightPx) * 100, reach, minPositionY);
+          latest = storedPlace(layer, start, next);
           setGuides(next.guides);
         } else if (kind === "corner") {
           latest = cornerResizeTextLayer(start, Math.hypot(pointer.clientX - centre.x, pointer.clientY - centre.y) / startDistance);
@@ -190,7 +211,7 @@ export function TextLayerCanvas({ entries, canvas, scale, timeSource, timeSec, s
         window.removeEventListener("pointercancel", cancel);
         setGuides([]);
         setDraft(null);
-        if (commit && moved && latest) onCommit(layer.id, latest, kind);
+        if (commit && moved && latest && !(kind === "move" && samePlace(layer, latest))) onCommit(layer.id, latest, kind);
       };
       const up = () => end(true);
       const cancel = () => end(false);
@@ -205,7 +226,11 @@ export function TextLayerCanvas({ entries, canvas, scale, timeSource, timeSec, s
     const step = ARROWS[event.key];
     if (!step || !onNudge || entry.layer.id !== selectedId) return false;
     const by = event.shiftKey ? 5 : 1;
-    onNudge(entry.layer.id, nudgeTextLayer(centredPlace(entry), step[0] * by, step[1] * by, reachOf(entry.key)));
+    const reach = reachOf(entry.key);
+    const from = centredPlace(entry);
+    const place = storedPlace(entry.layer, from, nudgeTextLayer(from, step[0] * by, step[1] * by, reach, minPositionYOf(entry.layer, reach)));
+    // Against the floor or an edge nothing moves: no write and no undo step, but the key is still the layer's.
+    if (!samePlace(entry.layer, place)) onNudge(entry.layer.id, place);
     return true;
   };
 
