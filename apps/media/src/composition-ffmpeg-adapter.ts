@@ -1942,9 +1942,18 @@ export function compileCompositionPlanVideo(input: {
 			const trimLabel = `[composition_scene_${sceneIndex}_trim]`;
 			const sceneOutput = `[composition_scene_${sceneIndex}]`;
 			sceneOutputs.push(sceneOutput);
+			// On the edited clock a scene keeps each frame's time from its own start
+			// (`layScenesOnEditedClock`); an image background scene is drawn on the
+			// background's frame clock, which starts at the scene start.
+			const sceneClock =
+				input.videoClockIsEdited &&
+				!hasInsertedScenes &&
+				!imageBackgroundSceneIndexes.includes(sceneIndex)
+					? `PTS-${sourceRange.startSec.toFixed(6)}/TB`
+					: "PTS-STARTPTS";
 			parts.push(
 				`${sceneInputs[sceneIndex]}trim=start=${sourceRange.startSec.toFixed(6)}:` +
-					`end=${sourceRange.endSec.toFixed(6)},setpts=PTS-STARTPTS${trimLabel}`,
+					`end=${sourceRange.endSec.toFixed(6)},setpts=${sceneClock}${trimLabel}`,
 			);
 			const layers = [...scene.layers]
 				.filter((layer) => layer.kind === "source-video")
@@ -2180,17 +2189,23 @@ export function compileCompositionPlanVideo(input: {
 			parts.push(
 				`${sceneOutputs[0]}format=yuv420p${baseSuffix}${baseOutputLabel}`,
 			);
+		} else if (input.videoClockIsEdited) {
+			parts.push(
+				...layScenesOnEditedClock({
+					scenes: target.scenes,
+					labels: sceneOutputs,
+					durationSec: input.plan.editedDurationSec,
+					output: `format=yuv420p${baseSuffix}${baseOutputLabel}`,
+				}),
+			);
 		} else {
 			// Camera scenes partition one continuous, constant-rate source. Concat
 			// can give a one-frame segment zero duration, so output frame syncing
 			// drops frames at repeated timestamps. Restore that source clock from
-			// frame ordinals. Cuts retain their authored edited-time spacing.
-			const sourceClock = input.videoClockIsEdited
-				? ""
-				: `setpts=N/(${generatedFrameRate(input.fps)})/TB,`;
+			// frame ordinals.
 			parts.push(
 				`${sceneOutputs.join("")}concat=n=${sceneOutputs.length}:v=1:a=0,` +
-					`${sourceClock}format=yuv420p${baseSuffix}${baseOutputLabel}`,
+					`setpts=N/(${generatedFrameRate(input.fps)})/TB,format=yuv420p${baseSuffix}${baseOutputLabel}`,
 			);
 		}
 		return finalize({
@@ -2198,6 +2213,51 @@ export function compileCompositionPlanVideo(input: {
 			backgroundImageInputRequired: imageBackgroundSceneIndexes.length > 0,
 		});
 	}
+}
+
+/** The sample rate of each scene's silent length; atrim cuts it to the sample. */
+const SCENE_LENGTH_SAMPLE_RATE = 48000;
+
+/**
+ * Lays scenes end to end on the edited clock, every frame at its planned time.
+ * A cut leaves kept frames a fraction of a frame off the frame grid, and the
+ * encoder's constant rate holds or drops a frame where those fractions add up,
+ * so the picture keeps the length of the cut audio. Concat alone cannot carry
+ * that: it starts each segment where the last one's final frame plus its mean
+ * frame spacing falls. A scene then loses the time before its first frame, and
+ * a cut joined at a scene edge loses its gap.
+ *
+ * Each scene keeps its frames' time from its own start, and a silent companion
+ * exactly the scene's planned length sets where the next segment begins:
+ * concat ends a segment where its later stream ends, and the picture runs one
+ * clip length early through concat, so the companion is always the later one.
+ */
+function layScenesOnEditedClock(input: {
+	scenes: readonly { startSec: number; endSec: number }[];
+	labels: readonly string[];
+	durationSec: number;
+	output: string;
+}): string[] {
+	const early = input.durationSec.toFixed(6);
+	const sample = (sec: number) => Math.round(sec * SCENE_LENGTH_SAMPLE_RATE);
+	const parts: string[] = [];
+	let segments = "";
+	input.scenes.forEach((scene, index) => {
+		const picture = `[composition_scene_${index}_early]`;
+		const length = `[composition_scene_${index}_length]`;
+		parts.push(
+			`${input.labels[index]}settb=AVTB,setpts=PTS-${early}/TB${picture}`,
+			`anullsrc=r=${SCENE_LENGTH_SAMPLE_RATE}:cl=mono,` +
+				`atrim=end_sample=${sample(scene.endSec) - sample(scene.startSec)}${length}`,
+		);
+		segments += picture + length;
+	});
+	parts.push(
+		`${segments}concat=n=${input.scenes.length}:v=1:a=1[composition_scenes_laid][composition_scene_lengths]`,
+		"[composition_scene_lengths]anullsink",
+		`[composition_scenes_laid]setpts=PTS+${early}/TB,${input.output}`,
+	);
+	return parts;
 }
 
 /** The scene's own source as a blurred, cover-fit backdrop. Blurring at a
