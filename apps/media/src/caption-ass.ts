@@ -830,7 +830,7 @@ function cueGeometry(
 	const anchorX = (cue.anchor.xPct / 100) * canvas.width;
 	const anchorY = (cue.anchor.yPct / 100) * canvas.height;
 	const tiltDeg = motion.tilt
-		? CAPTION_CUE_TILTS_DEG[cue.cueIndex % CAPTION_CUE_TILTS_DEG.length]!
+		? CAPTION_CUE_TILTS_DEG[cue.lookIndex % CAPTION_CUE_TILTS_DEG.length]!
 		: 0;
 	const lineWords: CaptionLineWord[] = plans.map((plan) => ({
 		parts: plan.parts.map((part) => ({ text: part.text, fontPath: part.face.path, spaced: part.spaced, inked: part.face !== requested || isShapingSensitiveText(part.text) })),

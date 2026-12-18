@@ -121,6 +121,8 @@ export function lineCueBox(
 /** What the cue box of a classic line or a Caption Block reads of its plan caption layer (`CompositionCaptionVisualLayer`). */
 export interface CaptionEmojiPlanCue {
   readonly cueIndex: number;
+  /** The plan cue's look number, shared by its pieces: the tilt reads it. */
+  readonly lookIndex: number;
   readonly activeRange: { readonly startSec: number; readonly endSec: number };
   readonly anchor: { readonly xPct: number; readonly yPct: number };
   readonly words: readonly { readonly text: string }[];
@@ -159,7 +161,7 @@ export function classicLineCueBox(cue: CaptionEmojiPlanCue, line: ClassicLineMea
   const anchorY = (cue.anchor.yPct / 100) * canvas.height;
   const stroke = ((preset.outlineWidth + (preset.outerOutlineWidth ?? 0)) * line.px) / preset.fontSize;
   const halfHeight = (line.heightEm * line.px) / 2 + stroke;
-  const tiltDeg = CAPTION_MOTIONS[captionClassicAnimation(preset)].tilt ? CAPTION_CUE_TILTS_DEG[cue.cueIndex % CAPTION_CUE_TILTS_DEG.length]! : 0;
+  const tiltDeg = CAPTION_MOTIONS[captionClassicAnimation(preset)].tilt ? CAPTION_CUE_TILTS_DEG[cue.lookIndex % CAPTION_CUE_TILTS_DEG.length]! : 0;
   return lineCueBox(
     { centerX: anchorX, top: anchorY - halfHeight, bottom: anchorY + halfHeight, width: line.widthEm * line.px + 2 * stroke, tiltDeg, pivot: { x: anchorX, y: anchorY } },
     planCueTiming(cue, line.px, captionEmojiCueDirection(cue.words, cue.language)),

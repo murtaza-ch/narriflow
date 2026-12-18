@@ -1,7 +1,7 @@
 import type { DemoScript } from "../demo";
 import { EASES, type Frames, prog } from "../ease";
 import { sampleFrames } from "../frames";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { lookCountsBefore, type SceneCue, sceneCueLook, type SceneInput, type SceneProgram } from "../input";
 import { clampToSafeArea, cueDirection, fitScale, greedyRows, lastSpokenMs, sceneSpace } from "../layout";
 import { type SceneCapabilities, type SceneExtraColour, sceneColour, sceneElements } from "../look";
 import type { Clip, PathCmd, Piece, ShapePiece, TextPiece } from "../scene";
@@ -180,7 +180,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
   const space = sceneSpace(input, ANCHOR_Y);
   const { u, canvas } = space;
   const dir = cueDirection(cue) === "rtl" ? -1 : 1;
-  const dark = cueNumber % 2 === 1;
+  const dark = sceneCueLook(cue) % 2 === 1;
   const cardColour = dark ? input.colours.accent : input.colours.primary;
   // With the card hidden the words sit on the footage in the light colour; with the chip hidden the key word takes the cue's ink.
   const cardHidden = ELEMENTS.hidden(input, "card");
@@ -546,8 +546,8 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
   if (stickerFrom < tOff) {
     const counterIndex = heroItem ? counters.hero++ : counters.plain++ + 1;
     const kind: Kind = counterIndex % 2 === 0 ? "toggle" : "tile";
-    const jitter = cursorHash(`${cue.index}|${cue.words[0]!.text}|${cue.words.length}`);
-    const jitterY = cursorHash(`${cue.words[cue.words.length - 1]!.text}|${cueNumber}`);
+    const jitter = cursorHash(`${sceneCueLook(cue)}|${cue.words[0]!.text}|${cue.words.length}`);
+    const jitterY = cursorHash(`${cue.words[cue.words.length - 1]!.text}|${sceneCueLook(cue)}`);
     const rest = -8 + (jitter - 0.5) * 8;
     const nudgeX = (jitter - 0.5) * 20 * k;
     const nudgeY = (jitterY - 0.5) * 12 * k;
@@ -665,7 +665,6 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
 
 export const cursorProgram: SceneProgram = {
   build(input) {
-    const counters = { hero: 0, plain: 0 };
-    return { pieces: input.cues.flatMap((cue, number) => (cue.words.length === 0 ? [] : buildCue(cue, number, counters, input))) };
+    return { pieces: input.cues.flatMap((cue, number) => (cue.words.length === 0 ? [] : buildCue(cue, number, lookCountsBefore(input.cues, number), input))) };
   },
 };

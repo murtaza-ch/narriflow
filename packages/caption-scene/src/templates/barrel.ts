@@ -1,3 +1,4 @@
+import { sceneCueLook } from "../input";
 import type { DemoScript } from "../demo";
 import { clamp, EASES, prog } from "../ease";
 import { paintedFrameCount } from "../frame-grid";
@@ -37,7 +38,7 @@ export const BARREL_CAPABILITIES: SceneCapabilities = {
 };
 
 export const barrelProgram = galleryScene("barrel", 1290, (ctx) => {
-  const { cue, index, from, to } = ctx.window;
+  const { cue, from, to } = ctx.window;
   const c = ctx.input.colours;
   const u = ctx.space.u;
   const cx = ctx.space.x(540);
@@ -49,7 +50,7 @@ export const barrelProgram = galleryScene("barrel", 1290, (ctx) => {
     const lead = previous ? clamp((word.startMs - previous.startMs) / 2, 0, 90) : 60;
     return { word, text: sceneCase(ctx.input, word.text, () => caps(word, cue)), entry: ctx.enter(word, at === 0 ? 220 : 200, lead) };
   });
-  const tilt = (index % 2 ? 1.6 : -2.2) * ctx.side;
+  const tilt = (sceneCueLook(cue) % 2 ? 1.6 : -2.2) * ctx.side;
   const [cos, sin] = rotatePoint(1, 0, tilt);
   const clip = rectClip(from, { x1: cx - 430 * u, x2: cx + 430 * u, y1: cy - 265 * u, y2: cy + 250 * u });
   const drum = ctx.rect("drum", from, cx, cy, 900 * u, 560 * u, 34 * u, c.accent, { rz: [[from, tilt]] });

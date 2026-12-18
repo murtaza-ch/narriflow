@@ -1,7 +1,7 @@
 import type { DemoScript } from "../demo";
 import { type Frames, EASES, clamp, kf, lerp, prog } from "../ease";
 import { sampleFrames } from "../frames";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { lookCountsBefore, type SceneCue, sceneCueLook, type SceneInput, type SceneProgram } from "../input";
 import { clampToSafeArea, cueDirection, exitAfterSpeech, fitScale, greedyRows, rowVisualOrder, sceneSpace } from "../layout";
 import type { Piece, TextPiece } from "../scene";
 import { type SceneCapabilities, sceneCase } from "../look";
@@ -309,7 +309,7 @@ function buildCue(cue: SceneCue, cueNumber: number, heroNumber: number, input: S
     const pivotY = heroTop + HERO_PIVOT * heroH;
     const baseline = heroTop + baselineOf(heroSize / u, HERO_LINE_HEIGHT * heroSize / u) * u;
     const shaped = shape(hero.text);
-    const lean = (heroNumber % 2 === 0 ? 1 : -1) * (2.4 + 2.2 * stretchHash(cue.index, hero.text));
+    const lean = (heroNumber % 2 === 0 ? 1 : -1) * (2.4 + 2.2 * stretchHash(sceneCueLook(cue), hero.text));
     const leanAt = (t: number) => kf(t - heroStart, [[-HERO_LEAD_MS, lean], [160, -0.4 * lean, "out"], [290, 0.15 * lean, "inOut"], [SPRING_END, 0, "inOut"]]) * (1 - out(t));
     const from = heroOn;
     const apart = exitFrom >= heroStart + SPRING_END;
@@ -348,13 +348,6 @@ function buildCue(cue: SceneCue, cueNumber: number, heroNumber: number, input: S
 
 export const stretchProgram: SceneProgram = {
   build(input) {
-    let heroes = 0;
-    return {
-      pieces: input.cues.flatMap((cue, number) => {
-        if (cue.words.length === 0) return [];
-        const hasHero = cue.words.some((word) => word.role === "hero");
-        return buildCue(cue, number, hasHero ? heroes++ : heroes, input);
-      }),
-    };
+    return { pieces: input.cues.flatMap((cue, number) => (cue.words.length === 0 ? [] : buildCue(cue, number, lookCountsBefore(input.cues, number).hero, input))) };
   },
 };

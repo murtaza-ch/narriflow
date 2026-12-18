@@ -148,7 +148,7 @@ export function projectLayoutEvidence(input: ProjectLayoutEvidenceInput): Layout
         endSec: item.endSec,
         sourceStartSec: sourceAt(item.startSec),
         gap: true,
-        scene: { startSec: item.startSec, endSec: item.endSec, content: "camera", group: false, facecam: false, subjects: [] },
+        scene: { startSec: item.startSec, endSec: item.endSec, group: false, facecam: false, subjects: [], dividers: [] },
         slices: [{ startSec: item.startSec, endSec: item.endSec, tracks: new Map() }],
       };
     }

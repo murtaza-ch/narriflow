@@ -5,7 +5,7 @@ import { cutAtInsertedScenes } from "./inserted-scenes";
 import { memoMeasure } from "./measure-memo";
 import { type SceneCapabilities, type SceneLookPaint, applySceneLook, sceneLookKey, faceMappedMeasure, remapPieceFaces, sceneFaceMap, sceneFacesKey, sceneLocked } from "./look";
 import type { CaptionScene, Measure, Piece, UploadedFace } from "./scene";
-import type { SceneCue, SceneInput, SceneProgram, SceneWord } from "./input";
+import { type SceneCue, sceneCueLook, type SceneInput, type SceneProgram, type SceneWord } from "./input";
 import { vendoredFaceNamed } from "./text-layer/fonts";
 import { BOOM_CAPABILITIES, BOOM_DEMO, boomProgram } from "./templates/boom";
 import { BULLETIN_CAPABILITIES, BULLETIN_DEMO, bulletinProgram } from "./templates/bulletin";
@@ -445,7 +445,7 @@ export function sceneInputFromPreset(
 }
 
 /**
- * What a scene's program stage is a function of, as a string: the style, its cues (times, texts, roles, keys, speakers), the canvas, the anchor, the
+ * What a scene's program stage is a function of, as a string: the style, its cues (looks, times, texts, roles, keys, speakers), the canvas, the anchor, the
  * colours, the size scale, the language, the frame rate when given, when there are any, the inserted scenes it is cut at, and the
  * Scene Look's program inputs (faces, case, extra colours, hidden elements). The look stage has its own key (`sceneLookBuildKey`). Two inputs with the same key build the same scene, whatever else about the clip's
  * document changed (a volume, a logo drag), so a renderer rebuilds when the key changes and not when an object does.
@@ -464,7 +464,7 @@ export function sceneBuildKey(name: CaptionSceneName, input: Omit<SceneInput, "m
     colours.accent,
     colours.shadow,
     scale,
-    input.cues.map((cue) => [cue.index, cue.startMs, cue.endMs, cue.speaker, cue.language, cue.words.map((word) => [word.text, word.startMs, word.endMs, word.role, word.key])]),
+    input.cues.map((cue) => [cue.index, sceneCueLook(cue), cue.startMs, cue.endMs, cue.speaker, cue.language, cue.words.map((word) => [word.text, word.startMs, word.endMs, word.role, word.key])]),
     input.fps ?? null,
     // The cues a scene layout moved off the target's anchor, only when there are any (the key of a plain build is unchanged).
     ...(runsMoved(input) ? [input.cues.map((cue) => (cue.anchor ? [cue.anchor.xPct, cue.anchor.yPct] : null))] : []),

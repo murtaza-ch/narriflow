@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { chooseSceneLayout } from "@narriflow/composition-plan";
-import { clipLayoutEvidenceSchema, LAYOUT_KINDS } from "@narriflow/validators";
+import { clipLayoutEvidenceSchema, DEFAULT_LAYOUT_PREFERENCES, LAYOUT_KINDS } from "@narriflow/validators";
+import gameplayCutoutFacecam from "../__fixtures__/layout-samples/gameplay-cutout-facecam.json";
 import gameplayFacecam from "../__fixtures__/layout-samples/gameplay-facecam.json";
 import gameplayNoFacecam from "../__fixtures__/layout-samples/gameplay-no-facecam.json";
 import groupOfFour from "../__fixtures__/layout-samples/group-of-four.json";
@@ -20,13 +21,14 @@ interface SampleFixture {
   durationSec: number;
   sceneCuts: number[];
   pip: { movingPxFrac: number | null; insufficientSamples: boolean; candidates: never[] };
-  samples: MultiFaceSample[];
+  /** Recorded before the detector emitted seams; none of these sources is a composite. */
+  samples: Omit<MultiFaceSample, "seams">[];
 }
 
 function evidenceOf(fixture: unknown): SceneEvidence {
   const f = fixture as SampleFixture;
   const evidence = buildSceneEvidence({
-    samples: f.samples,
+    samples: f.samples.map((sample) => ({ ...sample, seams: [] })),
     sceneCuts: f.sceneCuts,
     words: [],
     durationSec: f.durationSec,
@@ -36,7 +38,7 @@ function evidenceOf(fixture: unknown): SceneEvidence {
   // Every real-footage result must satisfy the stored envelope's invariants.
   clipLayoutEvidenceSchema.parse({
     version: 2,
-    engine: "scene-evidence-v2",
+    engine: "scene-evidence-v3",
     sourceIdentity: "source:fixture",
     analyzedAtISO: "2026-12-04T00:00:00.000Z",
     rangeStartSec: 0,
@@ -71,6 +73,22 @@ describe("gameplay facecam on real footage", () => {
   it("AI picks Gameplay for every scene", () => {
     for (let index = 0; index < evidence.scenes.length; index++) {
       expect(layoutOf(evidence, index)).toBe("gameplay");
+    }
+  });
+
+  it("a cut-out streamer drifting in the corner of a stream is the facecam, and every scene picks Gameplay", () => {
+    const cutout = evidenceOf(gameplayCutoutFacecam);
+    expect(cutout.contentMotion).toBe("moving");
+    const rect = cutout.facecam!;
+    expect(rect).not.toBeNull();
+    // The streamer's face sits at about (0.20, 0.74), bottom left.
+    expect(rect.x).toBeLessThan(0.2);
+    expect(rect.x + rect.w).toBeGreaterThan(0.2);
+    expect(rect.y).toBeLessThan(0.74);
+    expect(rect.y + rect.h).toBeGreaterThan(0.74);
+    expect(cutout.scenes.length).toBeGreaterThan(5);
+    for (let index = 0; index < cutout.scenes.length; index++) {
+      expect(layoutOf(cutout, index)).toBe("gameplay");
     }
   });
 
@@ -154,7 +172,7 @@ describe("3–4 subject recall on a real four-person wide shot", () => {
     const evidence = evidenceOf(groupOfFour);
     for (let index = 0; index < evidence.scenes.length; index++) {
       expect(
-        chooseSceneLayout(evidence.scenes[index]!, withSource(evidence), ["fill", "fit", "split"], "9:16"),
+        chooseSceneLayout(evidence.scenes[index]!, withSource(evidence), DEFAULT_LAYOUT_PREFERENCES["9:16"].layouts, "9:16"),
       ).toBe("fit");
     }
   });
@@ -163,7 +181,8 @@ describe("3–4 subject recall on a real four-person wide shot", () => {
   // tile shows only about 0.063 either side of it and no neighbour's face is in it.
   it("AI picks Four for the whole clip", () => {
     const evidence = evidenceOf(groupOfFour);
-    expect(evidence.scenes.length).toBeGreaterThan(1);
+    // One wide shot with no source cut is one scene.
+    expect(evidence.scenes).toHaveLength(1);
     for (let index = 0; index < evidence.scenes.length; index++) {
       expect(layoutOf(evidence, index)).toBe("four");
     }

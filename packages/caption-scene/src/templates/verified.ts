@@ -3,7 +3,7 @@ import type { DemoScript } from "../demo";
 import { type Ease, type Frames, EASES, prog } from "../ease";
 import { exportFrameAtOrAfter } from "../frame-grid";
 import { sampleFrames } from "../frames";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { lookCountsBefore, type SceneCue, sceneCueLook, type SceneInput, type SceneProgram } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, fitScale, lastSpokenMs, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import type { Clip, PathCmd, Piece, ShapePiece, TextPiece } from "../scene";
 import { ellipsePath, pathBounds, polygonPath, polylinePath, rectPath, roundedRectPath } from "../shapes";
@@ -127,10 +127,10 @@ export function verifiedCase(text: string): string {
   return OTHER_SCRIPT.test(text) ? text : text.toUpperCase();
 }
 
-/** A stable number in [0, 1) from a cue's index and text (FNV-1a), for small jitter that must not change between builds. */
-export function verifiedHash(cue: Pick<SceneCue, "index" | "words">): number {
+/** A stable number in [0, 1) from a cue's look and text (FNV-1a), for small jitter that must not change between builds. */
+export function verifiedHash(cue: Pick<SceneCue, "index" | "look" | "words">): number {
   let h = 2166136261;
-  for (const ch of `${cue.index}:${cue.words.map((word) => word.text).join(" ")}`) {
+  for (const ch of `${sceneCueLook(cue)}:${cue.words.map((word) => word.text).join(" ")}`) {
     h ^= ch.codePointAt(0)!;
     h = Math.imul(h, 16777619);
   }
@@ -702,7 +702,6 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
 
 export const verifiedProgram: SceneProgram = {
   build(input) {
-    const counters: Counters = { hero: 0, plain: 0 };
-    return { pieces: input.cues.flatMap((cue, number) => (cue.words.length === 0 ? [] : buildCue(cue, number, input, counters))) };
+    return { pieces: input.cues.flatMap((cue, number) => (cue.words.length === 0 ? [] : buildCue(cue, number, input, lookCountsBefore(input.cues, number)))) };
   },
 };

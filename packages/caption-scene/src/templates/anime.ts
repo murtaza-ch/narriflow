@@ -1,3 +1,4 @@
+import { sceneCueLook } from "../input";
 import type { DemoScript } from "../demo";
 import { EASES, clamp, prog } from "../ease";
 import type { Frames } from "../ease";
@@ -209,14 +210,14 @@ interface Main {
 }
 
 export const animeProgram = galleryScene("anime", ANCHOR, (ctx) => {
-  const { cue, index, to } = ctx.window;
+  const { cue, to } = ctx.window;
   const c = ctx.input.colours;
   const { safe } = ctx.space;
   const side = ctx.side;
   const measure = ctx.input.measure;
   const texts = cue.words.map((word) => sceneCase(ctx.input, word.text, (text) => toCaptionUpperCase(text, cue.language)));
   const heroAt = cue.words.findIndex((word) => word.role === "hero");
-  const key = hash(`${index}:${texts.join(" ")}`);
+  const key = hash(`${sceneCueLook(cue)}:${texts.join(" ")}`);
   const width100 = texts.map((text) => measure(text, FACE, 100, SPACING).advance);
   // The caption band the sample's speed lines are clipped to (y 880..1630 of 1920, moving with the anchor), inside the safe area.
   // Inset by the 3 px margin the shared safe-area shift keeps, so that shift never has to move the stack (and its stamp) out of the band.
@@ -299,7 +300,7 @@ export const animeProgram = galleryScene("anime", ANCHOR, (ctx) => {
 
     const lines: Line[] = geometry.map((g, r) => {
       const slabW = g.right - g.left + 2 * padX;
-      const parity = (index + r) % 2 === 0 ? -1 : 1;
+      const parity = (sceneCueLook(cue) + r) % 2 === 0 ? -1 : 1;
       const shift = g.hero ? 0 : (parity < 0 ? -36 : 40) * u * side;
       const mid = (g.left + g.right) / 2 + shift;
       const lo = safe.x1 + 4 + slabW / 2;
@@ -480,7 +481,7 @@ export const animeProgram = galleryScene("anime", ANCHOR, (ctx) => {
   }
   const meets = (a: Box, b: Box) => a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1;
   const firstFrom = enters[0]?.from ?? ctx.window.from;
-  const counter = index;
+  const counter = sceneCueLook(cue);
   const lineOfWord = (at: number) => lines.find((l) => l.words.some(({ unit }) => unit.word === at))!;
   const frames2 = (from: number, until: number) => paintedFrameCount(from, until, ctx.fps) >= 2;
 
@@ -604,7 +605,7 @@ export const animeProgram = galleryScene("anime", ANCHOR, (ctx) => {
     const dur = Math.min(220, to - from);
     if (!frames2(from, from + dur)) continue;
     const top = line.r % 2 === 0;
-    const lean = ((index + line.r) % 2 === 0 ? -1 : 1) * side;
+    const lean = ((sceneCueLook(cue) + line.r) % 2 === 0 ? -1 : 1) * side;
     const corner = { x: line.cx + lean * (line.slabW / 2), y: line.cy + (top ? -1 : 1) * (line.h / 2) };
     const dashes: PathCmd[] = [];
     let fits = 0;

@@ -410,7 +410,7 @@ dbDescribe("WorkflowRunLifecycle PostgreSQL invariants", () => {
     const clip = await clipFixture(project.id, run.id);
     await prisma.clip.update({
       where: { id: clip.id },
-      data: { layoutEvidence: { version: 2, engine: "scene-evidence-v2" } },
+      data: { layoutEvidence: { version: 2, engine: "scene-evidence-v3" } },
     });
     const pending = await prisma.clipRender.create({
       data: { clipId: clip.id, aspectRatio: "ratio_9_16" },
@@ -451,7 +451,7 @@ dbDescribe("WorkflowRunLifecycle PostgreSQL invariants", () => {
     );
     expect(state?.pendingRenders[0]?.clip.layoutEvidence).toEqual({
       version: 2,
-      engine: "scene-evidence-v2",
+      engine: "scene-evidence-v3",
     });
   })));
 

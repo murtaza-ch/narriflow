@@ -263,6 +263,13 @@ class BrowserStudioMediaAdapter implements StudioBrowserMediaAdapter {
     return display;
   }
 
+  presentedFrameMediaTime(): number | null {
+    if (!this.latestLoad || !bindingsEqual(this.latestLoad.binding, this.binding)) return null;
+    const active = this.active();
+    if (!active.element || !active.metadata) return null;
+    return this.presentedMediaTime ?? active.element.currentTime;
+  }
+
   activeVideoElement(): HTMLVideoElement | null {
     return this.active().element;
   }

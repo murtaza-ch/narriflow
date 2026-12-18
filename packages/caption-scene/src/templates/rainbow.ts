@@ -1,3 +1,4 @@
+import { sceneCueLook } from "../input";
 import type { DemoScript } from "../demo";
 import { clamp, EASES, lerp, prog } from "../ease";
 import { captionColourContrast } from "@narriflow/validators";
@@ -164,7 +165,6 @@ export const rainbowProgram = galleryScene("rainbow", 1290, (ctx) => {
   const { exit, exitAt, fps, side } = ctx;
   const c = ctx.input.colours;
   const u = ctx.space.u;
-  const index = ctx.window.index;
   const seed = hash(cue.words.map((word) => word.text).join(" "));
   const tiltSign = (seed < 0.5 ? 1 : -1) * side;
   const dirX = side * DIR.x;
@@ -507,13 +507,13 @@ export const rainbowProgram = galleryScene("rainbow", 1290, (ctx) => {
     return area + out1 * 4000;
   };
   const accents = [0, 1].map((k) => {
-    const shape = (index + k) % 2 === 0 ? "heart" : "star";
+    const shape = (sceneCueLook(cue) + k) % 2 === 0 ? "heart" : "star";
     const size = ACCENT_PX[k]! * u;
     const r = size / 2;
     const host = k === 0 ? anchorCell : cells[0]!;
     const start = (k === 0 ? 0 : 1) * 0.0;
     const pool = [...spots(host, r), ...(k === 1 ? spots(anchorCell, r) : [])];
-    const pick = pool.map((spot, i) => ({ ...spot, score: hits(spot.x, spot.y, r) + i * 3 + (((i + index + k) * 7) % 5) * 0.6 })).reduce((best, spot) => (spot.score < best.score ? spot : best));
+    const pick = pool.map((spot, i) => ({ ...spot, score: hits(spot.x, spot.y, r) + i * 3 + (((i + sceneCueLook(cue) + k) * 7) % 5) * 0.6 })).reduce((best, spot) => (spot.score < best.score ? spot : best));
     placed.push({ x: pick.x, y: pick.y, r });
     return { shape, size, r, x: pick.x, y: pick.y, k, start };
   });
@@ -524,8 +524,8 @@ export const rainbowProgram = galleryScene("rainbow", 1290, (ctx) => {
     const a0 = roomAfter >= 6 && paintedFrameCount(pop, to, fps) >= 4 ? pop : anchorEnter.from;
     const motion = a0 > anchorEnter.from || anchorEnter.motion;
     const landed = motion ? Math.min(a0 + 190, exitAt) : a0;
-    const rot = (k === 0 ? -1 : 1) * (10 + 8 * hash(`${index}:${k}:${wordStart}`)) * side;
-    const colour = BANDS[ACCENT_BANDS[(index + k * 2) % ACCENT_BANDS.length]!]!;
+    const rot = (k === 0 ? -1 : 1) * (10 + 8 * hash(`${sceneCueLook(cue)}:${k}:${wordStart}`)) * side;
+    const colour = BANDS[ACCENT_BANDS[(sceneCueLook(cue) + k * 2) % ACCENT_BANDS.length]!]!;
     const twinkle = (t: number) => {
       if (landed >= exitAt - 400) return 1;
       const period = REPEAT_MS;

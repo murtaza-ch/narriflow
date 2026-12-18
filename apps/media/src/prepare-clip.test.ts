@@ -48,7 +48,7 @@ test("native preparation produces a validated preview, peaks and layout evidence
     const result = clipPreparationResultSchema.parse(JSON.parse(await readFile(output.layoutPath, "utf8")));
     expect(result).toMatchObject({ preparationId: input.preparationId, bindingHash: input.bindingHash, peaks: { state: "ready" } });
     // No faces were detected, so detection cannot speak for the clip.
-    expect(result.layout).toMatchObject({ engine: "scene-evidence-v2", state: "failed", reason: "detection_unavailable" });
+    expect(result.layout).toMatchObject({ engine: "scene-evidence-v3", state: "failed", reason: "detection_unavailable" });
     expect((await worker.inspectMedia({ sourcePath: output.previewPath, signal, deadlineMs: 10000 })).height).toBe(540);
     expect(JSON.parse(await readFile(output.peaksPath!, "utf8")).peaksPerSec).toBe(20);
     const foreign = { ...input, engineHash: "f".repeat(64) };
@@ -91,7 +91,7 @@ test("native preparation normalizes a valid VFR preview without moving its sourc
         headers: { "Content-Length": String(end-start+1), "Accept-Ranges": "bytes", ETag: '"source"', ...(range ? { "Content-Range": `bytes ${start}-${end}/${raw.source.byteLength}` } : {}) } });
     } });
     // One person on screen for the whole padded window (6..24 s of the source), cut at 15 s.
-    const seenFaces = { detectMultiFacePath: async () => ({ samples: Array.from({ length: 72 }, (_, index) => ({ t: index * 0.25, faces: [{ cx: 0.5, cy: 0.4, w: 0.1, h: 0.2, score: 0.95 }] })) }),
+    const seenFaces = { detectMultiFacePath: async () => ({ samples: Array.from({ length: 72 }, (_, index) => ({ t: index * 0.25, faces: [{ cx: 0.5, cy: 0.4, w: 0.1, h: 0.2, score: 0.95 }], seams: [] })) }),
       detectPipPath: async () => ({ movingPxFrac: 0, insufficientSamples: false, candidates: [] }), detectSceneCuts: async () => [9] };
     try {
       const output = await prepareClip({ input, sourcePath: `http://127.0.0.1:${server.port}/original`, work,
@@ -105,7 +105,7 @@ test("native preparation normalizes a valid VFR preview without moving its sourc
       expect(preview.facts?.audios[0]).toMatchObject({ startTimeSec: 0, durationSec: 18, sampleRate: 48000, channels: 1 });
       expect(JSON.parse(await readFile(output.peaksPath!, "utf8"))).toMatchObject({ startSec: 6, durationSec: 18, peaksPerSec: 20 });
       // Layout evidence is source-time over the whole padded window: cuts inside the clip never change it.
-      expect(output.result.layout).toMatchObject({ engine: "scene-evidence-v2", rangeStartSec: 6, rangeEndSec: 24 });
+      expect(output.result.layout).toMatchObject({ engine: "scene-evidence-v3", rangeStartSec: 6, rangeEndSec: 24 });
       const cut = structuredClone(document);
       cut.deletedRanges = [{ startSec: 12, endSec: 13 }];
       const cutInput = await inputFor(cut);
@@ -124,7 +124,7 @@ test("native preparation normalizes a valid VFR preview without moving its sourc
       const talking = (t: number) => t >= 4 && t < 14; // A speaks 10..20 s of the source
       const twoPeople = { ...seenFaces, detectSceneCuts: async () => [], detectMultiFacePath: async () => ({ samples: Array.from({ length: 72 }, (_, index) => {
         const t = index * 0.25;
-        return { t, faces: [{ cx: 0.3, cy: 0.4, w: 0.225, h: 0.3, score: 0.99, m: talking(t) ? 0.08 : 0.02, fm: 0.03 }, { cx: 0.75, cy: 0.4, w: 0.113, h: 0.15, score: 0.99, m: talking(t) ? 0.02 : 0.08, fm: 0.03 }] };
+        return { t, faces: [{ cx: 0.3, cy: 0.4, w: 0.225, h: 0.3, score: 0.99, m: talking(t) ? 0.08 : 0.02, fm: 0.03 }, { cx: 0.75, cy: 0.4, w: 0.113, h: 0.15, score: 0.99, m: talking(t) ? 0.02 : 0.08, fm: 0.03 }], seams: [] };
       }) }) };
       const sharesFor = async (name: string, speech: unknown[]) => {
         await mkdir(join(work, name));

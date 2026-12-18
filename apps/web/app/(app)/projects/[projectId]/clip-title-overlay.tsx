@@ -6,6 +6,8 @@
  * static Caption Scene in the selected format's canvas pixels (once per layer and format, after its
  * faces load), and `CaptionSceneLayers` paints it at the card's scale from the player's time mapped
  * to the clip's edited timeline. A card resize only changes the scale; nothing is rebuilt per frame.
+ * It draws the stored place: the card shows raw footage with no layouts, so a title the plan hangs
+ * from Gameplay's seam is drawn at Top here.
  */
 
 import { useMemo } from "react";

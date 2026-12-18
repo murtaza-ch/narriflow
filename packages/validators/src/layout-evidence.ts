@@ -16,11 +16,13 @@ import { normalizedRectSchema } from "./scene-layout";
  */
 
 export const LAYOUT_EVIDENCE_VERSION = 2 as const;
-export const LAYOUT_EVIDENCE_ENGINE = "scene-evidence-v2" as const;
+export const LAYOUT_EVIDENCE_ENGINE = "scene-evidence-v3" as const;
 
 export const LAYOUT_EVIDENCE_MAX_SCENES = 128;
 export const LAYOUT_EVIDENCE_MAX_SUBJECTS = 4;
 export const LAYOUT_EVIDENCE_MAX_TRACK_KEYS = 24;
+/** Three bars split a frame into four panels, one per subject. */
+export const LAYOUT_EVIDENCE_MAX_DIVIDERS = LAYOUT_EVIDENCE_MAX_SUBJECTS - 1;
 
 /** Float slack for scene boundaries written by the media worker. */
 const TIME_EPSILON_SEC = 1e-3;
@@ -47,17 +49,27 @@ export const layoutEvidenceSubjectSchema = z.strictObject({
   track: z.array(layoutEvidenceTrackKeySchema).max(LAYOUT_EVIDENCE_MAX_TRACK_KEYS),
 });
 
+/**
+ * A Divider: the vertical bar or gap that splits a composite source into
+ * side-by-side camera panels. `x` is its centre and `w` its width, both as
+ * fractions of the source width.
+ */
+export const layoutEvidenceDividerSchema = z.strictObject({
+  x: unitSchema,
+  w: unitSchema,
+});
+
 export const layoutEvidenceSceneSchema = z.strictObject({
   startSec: z.number().finite().min(0),
   endSec: z.number().finite(),
-  /** Majority of the scene's samples show camera footage or graphics. */
-  content: z.enum(["camera", "graphics"]),
-  /** More than four faces seen, or seats not co-observed. */
+  /** More than four faces seen, seats not co-observed, or a face the subject's track never reaches. */
   group: z.boolean(),
   /** The clip's facecam face is on screen in this scene. */
   facecam: z.boolean(),
   /** Co-observed subjects only, left to right. */
   subjects: z.array(layoutEvidenceSubjectSchema).max(LAYOUT_EVIDENCE_MAX_SUBJECTS),
+  /** The scene's Dividers, left to right, each between two subjects; [] when the source is not a composite. */
+  dividers: z.array(layoutEvidenceDividerSchema).max(LAYOUT_EVIDENCE_MAX_DIVIDERS),
 });
 
 const envelopeIdentity = {
@@ -95,6 +107,7 @@ export const clipLayoutEvidenceFailureSchema = z.strictObject({
 
 export type LayoutEvidenceTrackKey = z.infer<typeof layoutEvidenceTrackKeySchema>;
 export type LayoutEvidenceSubject = z.infer<typeof layoutEvidenceSubjectSchema>;
+export type LayoutEvidenceDivider = z.infer<typeof layoutEvidenceDividerSchema>;
 export type LayoutEvidenceScene = z.infer<typeof layoutEvidenceSceneSchema>;
 export type ClipLayoutEvidence = z.infer<typeof clipLayoutEvidenceSchema>;
 export type ClipLayoutEvidenceFailure = z.infer<typeof clipLayoutEvidenceFailureSchema>;
@@ -104,8 +117,9 @@ type EvidenceIssue = { message: string; path: (string | number)[] };
 
 /**
  * The cross-field rules zod fields cannot state: scenes are contiguous over
- * the analysed range, and each scene's subjects are unique, left to right,
- * with tracks inside the scene in increasing time.
+ * the analysed range, each scene's subjects are unique, left to right,
+ * with tracks inside the scene in increasing time, and its dividers run left
+ * to right.
  */
 function layoutEvidenceIssue(
   evidence: Pick<ClipLayoutEvidence, "rangeStartSec" | "rangeEndSec" | "scenes">,
@@ -125,6 +139,10 @@ function layoutEvidenceIssue(
     const subjectIssue = sceneSubjectsIssue(scene);
     if (subjectIssue) {
       return { message: subjectIssue.message, path: [...path, "subjects", ...subjectIssue.path] };
+    }
+    const unordered = scene.dividers.findIndex((divider, i) => i > 0 && divider.x <= scene.dividers[i - 1]!.x);
+    if (unordered >= 0) {
+      return { message: "dividers must be ordered left to right", path: [...path, "dividers", unordered, "x"] };
     }
     expectedStart = scene.endSec;
   }

@@ -23,16 +23,16 @@ const subject = (overrides: Record<string, unknown> = {}) => ({
 const scene = (startSec: number, endSec: number, overrides: Record<string, unknown> = {}) => ({
   startSec,
   endSec,
-  content: "camera",
   group: false,
   facecam: false,
   subjects: [],
+  dividers: [],
   ...overrides,
 });
 
 const evidence = (overrides: Record<string, unknown> = {}) => ({
   version: 2,
-  engine: "scene-evidence-v2",
+  engine: "scene-evidence-v3",
   sourceIdentity: "source:abc",
   analyzedAtISO: "2026-12-04T10:00:00.000Z",
   rangeStartSec: 6,
@@ -41,13 +41,13 @@ const evidence = (overrides: Record<string, unknown> = {}) => ({
   sourceHeight: 1080,
   facecam: null,
   contentMotion: "moving",
-  scenes: [scene(6, 10, { subjects: [subject()] }), scene(10, 15, { content: "graphics" })],
+  scenes: [scene(6, 10, { subjects: [subject()] }), scene(10, 15)],
   ...overrides,
 });
 
 const failure = {
   version: 2,
-  engine: "scene-evidence-v2",
+  engine: "scene-evidence-v3",
   state: "failed",
   reason: "detection_unavailable",
   sourceIdentity: "source:abc",
@@ -143,6 +143,20 @@ describe("clipLayoutEvidenceSchema", () => {
     expect(
       clipLayoutEvidenceSchema.safeParse(withTrack([{ timeSec: 12, cx: 0.3, cy: 0.4 }])).success,
     ).toBe(false);
+  });
+
+  test("requires each scene's dividers, in frame and left to right", () => {
+    const { dividers: _, ...withoutDividers } = scene(6, 15);
+    expect(clipLayoutEvidenceSchema.safeParse(evidence({ scenes: [withoutDividers] })).success).toBe(false);
+    const withDividers = (dividers: unknown[]) => evidence({ scenes: [scene(6, 15, { dividers })] });
+    expect(clipLayoutEvidenceSchema.safeParse(withDividers([{ x: 0.5, w: 0.01 }])).success).toBe(true);
+    expect(clipLayoutEvidenceSchema.safeParse(withDividers([{ x: 1.2, w: 0.01 }])).success).toBe(false);
+    expect(clipLayoutEvidenceSchema.safeParse(withDividers([{ x: 0.5 }])).success).toBe(false);
+    expect(
+      clipLayoutEvidenceSchema.safeParse(withDividers([{ x: 0.66, w: 0 }, { x: 0.33, w: 0 }])).success,
+    ).toBe(false);
+    const four = [0.2, 0.4, 0.6, 0.8].map((x) => ({ x, w: 0.01 }));
+    expect(clipLayoutEvidenceSchema.safeParse(withDividers(four)).success).toBe(false);
   });
 
   test("rejects unknown fields and out-of-frame coordinates", () => {

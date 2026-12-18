@@ -85,7 +85,7 @@ describe("scene layouts in the composition plan", () => {
     const result = plan(makeDocument(), { targets: [VERTICAL, WIDE] });
     expect(result.status).toBe("ready");
     const [vertical, wide] = result.plan.targets;
-    // Default 9:16 preferences allow Fill, Fit and Split (not Four); 16:9 allows Fill and Fit.
+    // Default 9:16 preferences allow Fill, Fit, Split, ScreenShare and Gameplay (not Three or Four); 16:9 allows Fill and Fit.
     expect(vertical!.scenes.map((scene) => scene.layout?.kind)).toEqual(["fill", "split", "fit"]);
     expect(vertical!.scenes.every((scene) => scene.layout?.source === "ai" && scene.layout.editId === null)).toBe(true);
     expect(sourceLayers(vertical!, 1)).toHaveLength(2);
@@ -278,7 +278,7 @@ describe("scene layouts in the composition plan", () => {
   describe("without usable evidence the scene follows the allowed set", () => {
     const failed = {
       version: 2 as const,
-      engine: "scene-evidence-v2" as const,
+      engine: "scene-evidence-v3" as const,
       sourceIdentity: SOURCE.identity,
       analyzedAtISO: "2026-12-04T00:00:00.000Z",
       state: "failed" as const,
@@ -368,6 +368,18 @@ describe("scene layouts in the composition plan", () => {
         });
       });
     }
+
+    test("a measured scene with no subject is Fit, while the uncovered tail after it stays Fill", () => {
+      const document = withPreferences(["fill", "fit", "split"]);
+      const evidence = layoutEvidenceFixture({
+        sourceIdentity: SOURCE.identity,
+        document,
+        range: { startSec: 0, endSec: 3 },
+        scenes: [{ startSec: 0, endSec: 3 }],
+      });
+      const vertical = plan(document, { evidence }).plan.targets[0]!;
+      expect(vertical.scenes.map((scene) => scene.layout.kind)).toEqual(["fit", "fill"]);
+    });
 
     test("the same plan serves another ratio: a 16:9 clip allowing Fit only is Fit", () => {
       const document = makeDocument(captionedVideoFramingEdits("fit"));

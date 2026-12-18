@@ -2,7 +2,7 @@ import { captionTextClusters } from "@narriflow/caption-fonts/caption-block";
 import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast, captionSceneMeta, toCaptionUpperCase } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
 import { exportFrameAfter, exportFrameAtOrAfter, exportFrameAtOrBefore, exportFrameTimes, paintedFrameCount } from "../frame-grid";
-import type { SceneCue } from "../input";
+import { looksBefore } from "../input";
 import { balancedRows, cueDirection, rowVisualOrder } from "../layout";
 import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 import { type Clip, type ColourFrames, type Frames, mixColour, type PathCmd, type Piece, SCENE_PIECE_BUDGET, type ShapePiece, type TextPiece } from "../scene";
@@ -237,22 +237,6 @@ export function scoreboardGrid(text: string): ScoreboardGrid | null {
   return grid;
 }
 
-/** Key-word cues before each cue, counted once per cue list (key words alternate amber and red by it, as the sample's did). */
-const counterCache = new WeakMap<readonly SceneCue[], number[]>();
-function heroCuesBefore(cues: readonly SceneCue[]): number[] {
-  let hit = counterCache.get(cues);
-  if (!hit) {
-    let count = 0;
-    hit = cues.map((cue) => {
-      const before = count;
-      if (cue.words.some((word) => word.role === "hero")) count++;
-      return before;
-    });
-    counterCache.set(cues, hit);
-  }
-  return hit;
-}
-
 /** Bulb paths are rounded to 0.1 px: a long word's lattice is hundreds of circles, and the export writes every digit. */
 const tenth = (v: number) => Math.round(v * 10) / 10;
 /** A circle, clockwise on screen, or against that direction (`hole`: a hole in the clockwise lattice rectangle under the non-zero and the even-odd rule alike). */
@@ -326,7 +310,7 @@ export const scoreboardProgram = galleryScene("scoreboard", ANCHOR, (ctx) => {
   // The picked module is kept whenever a bulb colour reads on it (the picked one, else the style's); only then the palette resets.
   const housing = reads(c.primary, chosenModule) || reads(defaults.primary, chosenModule) ? chosenModule : MODULE.default;
   const ink = reads(c.primary, housing) ? c.primary : defaults.primary;
-  const alternate = heroCuesBefore(input.cues)[index]! % 2 === 1;
+  const alternate = looksBefore(input.cues, index).filter((look) => look.words.some((word) => word.role === "hero")).length % 2 === 1;
   // A key colour is kept when it reads on the module; a slot with none takes the other key colour, then the bulbs' own. The key
   // word's tint and its flush then get shallower until they read, each checked at the value drawn (along a mix the luminance is
   // not always monotonic, a blue module toward amber), as the dim does.

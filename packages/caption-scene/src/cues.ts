@@ -10,9 +10,13 @@ export const SCENE_CUE_MIN_LAST_WORD_MS = 100;
 export interface SceneLayerLike {
   readonly activeRange: { readonly startSec: number; readonly endSec: number };
   readonly cueIndex: number;
+  /** The plan cue's look number (`CompositionCaptionVisualLayer.lookIndex`), shared by its pieces. */
+  readonly lookIndex: number;
   readonly language: string | null;
   /** The plan's anchor for this cue (a scene layout may have moved it). */
   readonly anchor?: { readonly xPct: number; readonly yPct: number };
+  /** The latest the cue's text may stay after its window: the next layout boundary that moves captions. */
+  readonly holdUntilSec?: number;
   readonly words: readonly { readonly text: string; readonly startSec: number; readonly endSec: number }[];
   /** Present only for a Scene Style preset's layers. */
   readonly scene?: {
@@ -25,7 +29,8 @@ export interface SceneLayerLike {
 /**
  * The cues a scene is built from: a caption target's layers, in order. A cue leaves when the next
  * one starts, or a short tail after its last word when the pause before the next one is longer
- * (a long pause is not captioned with a frozen cue). When the next cue starts before this one's last
+ * (a long pause is not captioned with a frozen cue), and never past its `holdUntilSec` (a layout boundary
+ * that moves captions, so the tail is not left at the old place). When the next cue starts before this one's last
  * word ends (overlapping speakers), this one still leaves at the next start, so its exit is over
  * before the next cue enters; it never leaves before its own last word has started and read for
  * `SCENE_CUE_MIN_LAST_WORD_MS`.
@@ -36,12 +41,14 @@ export function sceneCuesFromLayers(layers: readonly SceneLayerLike[]): SceneCue
     const next = sorted[at + 1];
     const startMs = layer.activeRange.startSec * 1000;
     const lastEndMs = layer.activeRange.endSec * 1000;
-    const tailEndMs = lastEndMs + SCENE_CUE_TAIL_MS;
+    const holdMs = layer.holdUntilSec === undefined ? Number.POSITIVE_INFINITY : Math.max(lastEndMs, layer.holdUntilSec * 1000);
+    const tailEndMs = Math.min(lastEndMs + SCENE_CUE_TAIL_MS, holdMs);
     const nextStartMs = next ? next.activeRange.startSec * 1000 : Number.POSITIVE_INFINITY;
     const lastWordStartMs = layer.words.length > 0 ? layer.words[layer.words.length - 1]!.startSec * 1000 : startMs;
     const earliestEndMs = Math.min(lastEndMs, Math.max(startMs, lastWordStartMs) + SCENE_CUE_MIN_LAST_WORD_MS);
     return {
       index: layer.cueIndex,
+      look: layer.lookIndex,
       startMs,
       endMs: Math.max(earliestEndMs, Math.min(tailEndMs, nextStartMs)),
       speaker: layer.scene?.speaker ?? null,

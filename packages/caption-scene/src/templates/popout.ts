@@ -4,7 +4,7 @@ import type { DemoScript } from "../demo";
 import { EASES, type Frames, kf, prog } from "../ease";
 import { exportFrameAtOrAfter, exportFrameTimes, paintedFrameCount, sceneSampleRate } from "../frame-grid";
 import { sampleFrames } from "../frames";
-import type { SceneCue } from "../input";
+import { looksBefore } from "../input";
 import { balancedRows, cueDirection, rowVisualOrder } from "../layout";
 import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
 import { type Piece, SCENE_PIECE_BUDGET, type TextPiece, type Track } from "../scene";
@@ -164,22 +164,6 @@ interface Item {
   readonly inkBottom: number;
 }
 
-/** Key-word cues before each cue, counted once per cue list (the key colour alternates per key-word cue). */
-const counterCache = new WeakMap<readonly SceneCue[], number[]>();
-function keyCuesBefore(cues: readonly SceneCue[]): number[] {
-  let hit = counterCache.get(cues);
-  if (!hit) {
-    let count = 0;
-    hit = cues.map((cue) => {
-      const before = count;
-      if (cue.words.some((word) => word.role === "hero")) count++;
-      return before;
-    });
-    counterCache.set(cues, hit);
-  }
-  return hit;
-}
-
 /** Side copies for a depth in sample px. */
 const copiesFor = (depth: number, least: number) => Math.max(least, Math.ceil(depth / STEP - 1e-9));
 const popDepthOf = (size: number) => Math.max(POP_DEPTH, POP_DEPTH_EM * size);
@@ -198,7 +182,7 @@ export const popoutProgram = galleryScene("popout", 1290, (ctx) => {
   const reads = (colour: string) => captionColourContrast(colour, SIDE) >= CAPTION_SCENE_BRAND_MIN_CONTRAST;
   const pick = (slot: "primary" | "highlight" | "accent") => (reads(input.colours[slot]) ? input.colours[slot] : defaults[slot]);
   const wordFill = pick("primary");
-  const keyFill = keyCuesBefore(input.cues)[index]! % 2 === 0 ? pick("highlight") : pick("accent");
+  const keyFill = looksBefore(input.cues, index).filter((look) => look.words.some((word) => word.role === "hero")).length % 2 === 0 ? pick("highlight") : pick("accent");
 
   // Measurements per 100 sample px, on composed text.
   const memo = new Map<string, { advance: number; inkTop: number; inkBottom: number }>();

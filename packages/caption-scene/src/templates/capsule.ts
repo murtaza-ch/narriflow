@@ -1,3 +1,4 @@
+import { looksBefore, sceneCueLook } from "../input";
 import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast, captionSceneMeta } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
 import { clamp, EASES, type Ease, lerp, prog } from "../ease";
@@ -295,8 +296,9 @@ export const capsuleProgram = galleryScene("capsule", 1290, (ctx) => {
   const heroAt = heroPlan ? candidate : -1;
   const demoted = candidate >= 0 && !heroPlan ? candidate : -1;
   const hasHero = heroAt >= 0;
-  const heroOrdinal = ctx.input.cues.slice(0, index).filter((other) => other.words.some((word) => word.role === "hero")).length;
-  const plainOrdinal = index - heroOrdinal;
+  const earlier = looksBefore(ctx.input.cues, index);
+  const heroOrdinal = earlier.filter((other) => other.words.some((word) => word.role === "hero")).length;
+  const plainOrdinal = earlier.length - heroOrdinal;
   const textWords = words.flatMap((_, at) => (at === heroAt ? [] : [at]));
   const fs = capSize((hasHero ? BODY : textWords.length <= 2 ? FEW : SOLO) * u);
 
@@ -427,7 +429,7 @@ export const capsuleProgram = galleryScene("capsule", 1290, (ctx) => {
     const rim = Math.max(2, 0.065 * size);
     // Stickers scale with one line of the capsule, so a two-line key word does not grow a giant burst.
     const k = clamp(unitH / (166 * u), 0.7, 1.2) * u;
-    const settle = -(4.5 + 3 * hash(index, texts[heroAt]!));
+    const settle = -(4.5 + 3 * hash(sceneCueLook(cue), texts[heroAt]!));
     const s = word.startMs;
     const cf = capsuleFrom;
     // A key word that paints on a single frame (back-to-back 70 ms words) is drawn whole and still on its capsule.
@@ -687,7 +689,7 @@ export const capsuleProgram = galleryScene("capsule", 1290, (ctx) => {
     const ref = fs;
     const rx = 0.3 * ref;
     const ry = 0.15 * ref;
-    const tilt = (index % 2 ? 1 : -1) * (24 + 10 * hash(index, "blob"));
+    const tilt = (sceneCueLook(cue) % 2 ? 1 : -1) * (24 + 10 * hash(sceneCueLook(cue), "blob"));
     // Beside real ink: the first row's top corners, the last row's (or the capsule's) bottom corners, in reading order.
     const firstBox = textRows.length ? union(textRows[0]!.map(cellBox)) : block;
     const own = capsuleOwn as Box | null;

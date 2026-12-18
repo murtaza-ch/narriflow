@@ -1,3 +1,4 @@
+import { sceneCueLook } from "../input";
 import type { DemoScript } from "../demo";
 import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 import type { Piece } from "../scene";
@@ -38,7 +39,7 @@ export const DIECUT_CAPABILITIES: SceneCapabilities = {
 };
 
 export const diecutProgram = galleryScene("diecut", 1290, (ctx) => {
-  const { cue, index } = ctx.window;
+  const { cue } = ctx.window;
   const c = ctx.input.colours;
   const navy = sceneColour(ctx.input, NAVY);
   const groups = roleRows(cue, 2);
@@ -61,7 +62,7 @@ export const diecutProgram = galleryScene("diecut", 1290, (ctx) => {
     const entry = ctx.enter(word, hero ? 275 : 205);
     const letters = hero ? letterCells(cell, ctx.input, Math.min(14, letterBudget)) : [cell];
     if (letters.length > 1) letterBudget -= letters.length;
-    const turned = index % 5 === 0 ? c.highlight : sceneColour(ctx.input, FILLS[index % 5 - 1]!);
+    const turned = sceneCueLook(cue) % 5 === 0 ? c.highlight : sceneColour(ctx.input, FILLS[sceneCueLook(cue) % 5 - 1]!);
     for (const [i, part] of letters.entries()) {
       const delay = Math.min(20 * i, Math.max(0, entry.settled - entry.from - 35) * i / Math.max(1, letters.length - 1));
       const from = entry.from + delay;

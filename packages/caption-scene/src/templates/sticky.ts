@@ -1,3 +1,4 @@
+import { sceneCueLook } from "../input";
 import type { DemoScript } from "../demo";
 import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 import type { Box, PathCmd, Piece } from "../scene";
@@ -187,7 +188,7 @@ export const stickyProgram = galleryScene("sticky", 1290, (ctx) => {
     const small = cue.words[cell.at]!.role === "minor";
     const w = cell.width + (hero ? 68 : small ? 36 : 48) * u;
     const h = Math.max(cell.size + (hero ? 28 : small ? 16 : 24) * u, (cell.inkBottom - cell.inkTop) + 16 * u);
-    const tilt = (hero ? (index % 2 ? 5 : -5) : [-5, 4, -3, 6, -6, 3, -4, 5][(cell.at + index) % 8]!) * ctx.side;
+    const tilt = (hero ? (sceneCueLook(cue) % 2 ? 5 : -5) : [-5, 4, -3, 6, -6, 3, -4, 5][(cell.at + sceneCueLook(cue)) % 8]!) * ctx.side;
     const radians = Math.abs(tilt) * Math.PI / 180;
     return {
       cell, hero, small, w, h, tilt,
@@ -195,7 +196,7 @@ export const stickyProgram = galleryScene("sticky", 1290, (ctx) => {
       halfH: (w / 2) * Math.sin(radians) + (h / 2) * Math.cos(radians),
     };
   });
-  const { placed, icons } = arrange(tags, u, ctx.side, index, ctx.window.bounds);
+  const { placed, icons } = arrange(tags, u, ctx.side, sceneCueLook(cue), ctx.window.bounds);
   const pieces: Piece[] = [];
   let heroes = ctx.input.cues.slice(0, index).reduce((sum, prior) => sum + prior.words.filter((word) => word.role === "hero").length, 0);
   for (const tag of tags) {
@@ -203,7 +204,7 @@ export const stickyProgram = galleryScene("sticky", 1290, (ctx) => {
     const place = placed.get(tag.cell.at)!;
     const cell: SpeechCell = { ...tag.cell, x: place.x, baseline: tag.cell.baseline + place.dy };
     const word = cue.words[cell.at]!;
-    const g = cell.at + index;
+    const g = cell.at + sceneCueLook(cue);
     const cy = inkCentre(cell);
     const { from, settled, motion } = ctx.enter(word, 245);
     const fill = hero ? (heroes % 3 === 1 ? palette.red : c.highlight) : small ? sceneColour(ctx.input, SMALL) : fills[g % fills.length]!;

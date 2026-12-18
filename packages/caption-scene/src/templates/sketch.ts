@@ -1,3 +1,4 @@
+import { sceneCueLook } from "../input";
 import { captionTextClusters } from "@narriflow/caption-fonts/caption-block";
 import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
@@ -216,7 +217,8 @@ export const sketchProgram = galleryScene(
   "sketch",
   ANCHOR,
   (ctx) => {
-    const { cue, index: cueIndex, from: cueFrom, to, bounds } = ctx.window;
+    const { cue, from: cueFrom, to, bounds } = ctx.window;
+    const look = sceneCueLook(cue);
     const { exit, exitAt, fps, rtl, space } = ctx;
     const pieces: Piece[] = [];
     const words = cue.words;
@@ -608,7 +610,7 @@ export const sketchProgram = galleryScene(
 
       // The loop and its fainter echo, on the word's slot, under all the text.
       const box = loopBox(cell);
-      const seed = cueIndex * 17 + at * 5.3 + cell.part * 2.9 + 1.1 + textHash(cell.text) * 10;
+      const seed = look * 17 + at * 5.3 + cell.part * 2.9 + 1.1 + textHash(cell.text) * 10;
       const mainPath = sketchLoopPath(box.w, box.h, seed);
       const echoPath = sketchLoopPath(box.w * 0.97, box.h * 1.03, seed + 40, 2.5, box.w * 0.015, -box.h * 0.015);
       const reach = (path: readonly PathCmd[], width: number) => {
@@ -744,7 +746,7 @@ export const sketchProgram = galleryScene(
       // As many as the last line spaces out (each loop needs about 70 px of it), at least one.
       const count = Math.max(1, Math.min(heroed ? 3 : 2, Math.floor((lineRight - lineLeft) / (70 * k))));
       for (let j = 0; j < count; j++) {
-        const h = hash(cueIndex * 31 + burst * 7 + j * 3 + textSeed * 50);
+        const h = hash(look * 31 + burst * 7 + j * 3 + textSeed * 50);
         const from = t0 + j * 40;
         const until = Math.min(settleEnd, from + BUBBLE_MS);
         const painted = paintedFrameCount(from, until, fps);

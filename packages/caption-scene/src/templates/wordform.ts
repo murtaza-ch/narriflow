@@ -1,6 +1,6 @@
 import type { DemoScript } from "../demo";
 import { EASES, type Frames, kf, lerp, prog } from "../ease";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { type SceneCue, sceneCueLook, type SceneInput, type SceneProgram } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, exitAfterSpeech, fitScale, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import type { Piece, ShapePiece, TextPiece } from "../scene";
 import { roundedRectPath } from "../shapes";
@@ -182,7 +182,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
     const ti = cs + ((i + 0.5) / BARS) * dur;
     const span = spans.find((s) => ti >= s.from && ti < s.to);
     const role = span?.word.role ?? null;
-    const heightPx = role && span ? Math.max(DOT + 4, ROLE_H[role] * lerp(0.7, 1.15, wordformHash(`${span.word.text}:${cue.index}:${i}`))) : DOT;
+    const heightPx = role && span ? Math.max(DOT + 4, ROLE_H[role] * lerp(0.7, 1.15, wordformHash(`${span.word.text}:${sceneCueLook(cue)}:${i}`))) : DOT;
     const growStart = cs - 120 + i * 4;
     const growEnd = growStart + 240;
     const foldStart = exitAt((BARS - 1 - i) * 1.6);

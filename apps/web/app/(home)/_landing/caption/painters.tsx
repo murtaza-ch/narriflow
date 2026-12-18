@@ -190,7 +190,7 @@ function ClassicPainter({ planned, scale, timeSource, still, onBox, onDrawn }: P
           scale={scale}
           frameWidth={canvas.width * scale}
           cueKey={layer.id}
-          cueIndex={layer.cueIndex}
+          lookIndex={layer.lookIndex}
           reducedMotion={still}
           preformatted
           language={layer.language}

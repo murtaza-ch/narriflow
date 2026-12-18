@@ -1,3 +1,4 @@
+import { sceneCueLook } from "../input";
 import type { DemoScript } from "../demo";
 import { EASES, type Frames, kf, prog } from "../ease";
 import { sampleFrames } from "../frames";
@@ -359,7 +360,7 @@ export const liquidProgram = galleryScene("liquid", 1290, (ctx) => {
     });
 
     // A glint on the top rim, riding the capsule's moving end.
-    const side = hash(`${cue.index}:${row[0]}:${items[row[0]!]!.text}`) < 0.5 ? -1 : 1;
+    const side = hash(`${sceneCueLook(cue)}:${row[0]}:${items[row[0]!]!.text}`) < 0.5 ? -1 : 1;
     const glintAt = Math.max(capStart + 60, Math.min(rowLast + 20, limit - 340));
     const gd = Math.min(340, limit - glintAt);
     if (gd >= 100) {

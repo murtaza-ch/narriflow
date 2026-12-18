@@ -295,6 +295,35 @@ describe("browser media adapter", () => {
     expect(held).toBeGreaterThan(1 + 2 / 30 - 1e-5);
   });
 
+  test("the frame on screen is the presented frame while the display time runs ahead of it, currentTime before one", () => {
+    const adapter = createBrowserStudioMediaAdapter();
+    const a = Object.assign(new FakeVideoElement(), {
+      callbacks: [] as ((now: number, metadata: { mediaTime: number }) => void)[],
+      requestVideoFrameCallback(callback: (now: number, metadata: { mediaTime: number }) => void) {
+        this.callbacks.push(callback);
+        return this.callbacks.length;
+      },
+      cancelVideoFrameCallback() {},
+    });
+    adapter.attachDeck(0, a as unknown as HTMLVideoElement);
+    expect(adapter.presentedFrameMediaTime()).toBeNull();
+    load(adapter, { mediaTimeSec: 1 });
+    a.loadMetadata();
+    a.settleSeek();
+    // No frame presented yet: the element's time.
+    expect(adapter.presentedFrameMediaTime()).toBe(1);
+    a.callbacks.at(-1)?.(0, { mediaTime: 1 });
+    a.callbacks.at(-1)?.(0, { mediaTime: 1 + 1 / 30 });
+    a.paused = false;
+    a.advance(0.02 + 1 / 30, false);
+    const display = adapter.tick(0)!;
+    expect(display).toBeGreaterThan(1 + 1 / 30);
+    expect(adapter.presentedFrameMediaTime()).toBe(1 + 1 / 30);
+    // A seek forgets the presented frame until the next one arrives.
+    adapter.command({ type: "seek", binding, mediaTimeSec: 4 });
+    expect(adapter.presentedFrameMediaTime()).toBe(4);
+  });
+
   test("detaching decks pauses playback and clears sources before a deferred unload", async () => {
     const { adapter, a, b } = await playingTowardCut();
     expect(a.paused).toBe(false);

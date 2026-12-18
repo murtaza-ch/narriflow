@@ -90,7 +90,7 @@ describe("classic line box (the browser's advance, the faces' line box)", () => 
   test("a tilting motion turns the box with the cue's tilt", () => {
     const tilting = Object.entries(CAPTION_MOTIONS).find(([, motion]) => motion.tilt)![0] as CaptionAnimationName;
     const tilted = classicLineEmojiCueBox({ ...layer, preset: { ...layer.preset, animation: tilting } }, { width: 150, scale: 0.5 }, face)!;
-    expect(tilted.tiltDeg).toBe(CAPTION_CUE_TILTS_DEG[layer.cueIndex % CAPTION_CUE_TILTS_DEG.length]!);
+    expect(tilted.tiltDeg).toBe(CAPTION_CUE_TILTS_DEG[layer.lookIndex % CAPTION_CUE_TILTS_DEG.length]!);
     expect(tilted.box.x2 - tilted.box.x1).toBeGreaterThan(300 + 2 * stroke);
   });
 

@@ -172,8 +172,8 @@ export interface CaptionCueProps {
   frameWidth?: number;
   /** Remount key: entrance animations replay per cue. */
   cueKey: string | number;
-  /** Cue number within the clip; picks the tilt of playful styles. */
-  cueIndex?: number;
+  /** The cue's look number (`lookIndex`, shared by the pieces of one cue); picks the tilt of playful styles. */
+  lookIndex?: number;
   /** From the consumer's useReducedMotion() — renders static final frames. */
   reducedMotion?: boolean;
   /** The words already went through the composition plan's cue formatting
@@ -307,7 +307,7 @@ export function CaptionCue({
   scale,
   frameWidth,
   cueKey,
-  cueIndex = 0,
+  lookIndex = 0,
   reducedMotion = false,
   preformatted = false,
   language = null,
@@ -417,7 +417,7 @@ export function CaptionCue({
     frameWidth && naturalWidth > 0
       ? Math.min(1, (CAPTION_FIT_WIDTH_FRACTION * frameWidth) / (naturalWidth + 2 * (stroke + outer)))
       : 1;
-  const tilt = spec.tilt ? CAPTION_CUE_TILTS_DEG[cueIndex % CAPTION_CUE_TILTS_DEG.length]! : 0;
+  const tilt = spec.tilt ? CAPTION_CUE_TILTS_DEG[lookIndex % CAPTION_CUE_TILTS_DEG.length]! : 0;
   const animated = !reducedMotion;
   const perspectivePx = ASS_CAMERA_DISTANCE_PX * scale;
 

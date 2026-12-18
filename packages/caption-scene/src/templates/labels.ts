@@ -2,7 +2,7 @@ import type { DemoScript } from "../demo";
 import { type Frames, EASES, clamp, lerp, prog } from "../ease";
 import { SCENE_DEFAULT_FPS, exportFrameAtOrBefore, paintedFrameCount, sceneSampleRate } from "../frame-grid";
 import { sampleFrames } from "../frames";
-import type { SceneCue, SceneInput, SceneProgram, SceneWord } from "../input";
+import { lookCountsBefore, looksBefore, type SceneCue, type SceneInput, type SceneProgram, type SceneWord } from "../input";
 import { type SceneSpace, balancedRows, clampToSafeArea, cueDirection, rowVisualOrder, sceneSpace } from "../layout";
 import { type Box, type Piece, type ShapePiece, type TextPiece, type Track, evaluatePiece, pieceBounds } from "../scene";
 import { polygonPath, polylinePath, rectPath } from "../shapes";
@@ -221,6 +221,8 @@ function layoutCue(cue: SceneCue, number: number, heroCount: number, input: Scen
 
   // Exact label geometry at the final sizes.
   let keyNumber = heroCount;
+  // The cue's place among the looks: both pieces of a cut cue share its tilts, sides and row shifts.
+  const place = looksBefore(input.cues, number).length;
   const sized = words.map((word, k) => {
     const key = word.role === "hero";
     const qk = q * ws[k]!;
@@ -231,8 +233,8 @@ function layoutCue(cue: SceneCue, number: number, heroCount: number, input: Scen
     const offset = pad.t * qk + BASELINE_EM * fs;
     const above = Math.max(offset, -m.inkTop + 4 * qk);
     const below = Math.max(1.1 * fs + (pad.t + pad.b) * qk - offset, m.inkBottom + 4 * qk);
-    const tilt = key ? (keyNumber++ % 2 === 0 ? -1 : 1) * (5 + 1.2 * unit("tilt", number, word.text)) : 0;
-    return { k, key, qk, fs, w, h: above + below, baseline: above, textCx: pad.x * qk + m.advance / 2, tilt, side: (k + number) % 2 === 0 ? (-1 as const) : (1 as const) };
+    const tilt = key ? (keyNumber++ % 2 === 0 ? -1 : 1) * (5 + 1.2 * unit("tilt", place, word.text)) : 0;
+    return { k, key, qk, fs, w, h: above + below, baseline: above, textCx: pad.x * qk + m.advance / 2, tilt, side: (k + place) % 2 === 0 ? (-1 as const) : (1 as const) };
   });
 
   const direction = rtl ? "rtl" : "ltr";
@@ -244,7 +246,7 @@ function layoutCue(cue: SceneCue, number: number, heroCount: number, input: Scen
   rows.forEach((row, r) => {
     const order = rowVisualOrder(row.map((k) => words[k]!.text), direction).map((at) => row[at]!);
     const rowW = order.reduce((sum, k) => sum + sized[k]!.w, 0) + GAP * q * (order.length - 1);
-    let left = centreX + ROW_SHIFT[(r + number) % ROW_SHIFT.length]! * q - rowW / 2;
+    let left = centreX + ROW_SHIFT[(r + place) % ROW_SHIFT.length]! * q - rowW / 2;
     const centreY = blockTop + (r + 0.5) * ROW_H * q;
     const line: Label[] = [];
     order.forEach((k, col) => {
@@ -452,7 +454,7 @@ function cuePieces(layout: CueLayout, heroNumberOf: ReadonlyMap<number, number>,
   // ---- Recurring beats ----
   const decoEnd = exit ? exit.start : release;
   const fits2 = (from: number, to: number) => to > from && paintedFrameCount(from, to, fps) >= 2;
-  const seed = `${number}|${words.map((w) => w.text).join(" ")}`;
+  const seed = `${looksBefore(input.cues, number).length}|${words.map((w) => w.text).join(" ")}`;
   const topRow = rows[0]!;
 
   // TAPE: a zig-zag-ended strip across a top corner of the first or last label of the top row.
@@ -598,13 +600,12 @@ export const labelsProgram: SceneProgram = {
     const layouts: CueLayout[] = [];
     const heroNumberOf = new Map<number, number>();
     let heroCount = 0;
-    let heroCues = 0;
     for (const window of speechWindows(input, space.safe, LEAD, READ)) {
       const { cue, index: number, start, spokenEnd, from, to, bounds } = window;
       const lane = speechLaneSpace(space, bounds, ANCHOR_LINE);
       const laid = layoutCue(cue, number, heroCount, input, lane);
       const heroes = cue.words.filter((w) => w.role === "hero").length;
-      if (heroes > 0) heroNumberOf.set(number, heroCues++);
+      if (heroes > 0) heroNumberOf.set(number, lookCountsBefore(input.cues, number).hero);
       heroCount += heroes;
       layouts.push({ cue, number, labels: laid.labels, rows: laid.rows, q: laid.q, box: laid.box, start, spoken: spokenEnd, lead: start - from, release: to, space: lane });
     }

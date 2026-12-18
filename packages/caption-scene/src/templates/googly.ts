@@ -3,7 +3,7 @@ import type { DemoScript } from "../demo";
 import { EASES, type Frames, clamp, prog } from "../ease";
 import { SCENE_DEFAULT_FPS, paintedFrameCount, sceneSampleRate } from "../frame-grid";
 import { sampleFrames } from "../frames";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { lookCountsBefore, looksBefore, type SceneCue, type SceneInput, type SceneProgram } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, rowVisualOrder, sceneSpace } from "../layout";
 import type { Box, Piece, ShapePiece, TextPiece, Track } from "../scene";
 import { ellipsePath, polygonPath, roundedRectPath, sparklePath, starPath } from "../shapes";
@@ -345,7 +345,9 @@ function buildCue(n: number, cue: SceneCue, geo: Geo, plan: Plan, stickers: read
   const heroCells = cells.filter((cell) => cell.hero);
   const eyeHero = geo.eyes ? heroCells[0] : undefined;
   const safeRoom = (by: number): Box => ({ x1: space.safe.x1 + by, y1: space.safe.y1 + by, x2: space.safe.x2 - by, y2: space.safe.y2 - by });
-  const seed = `${n}|${cue.words.map((word) => word.text).join(" ")}`;
+  // The cue's place among the looks seeds its jitter, confetti and fire: both pieces of a cut cue alike.
+  const place = looksBefore(input.cues, n).length;
+  const seed = `${place}|${cue.words.map((word) => word.text).join(" ")}`;
   const obstacles: Box[] = [];
   const zones: Box[] = [];
   /** How far each plain word's measured ink rises above the Latin caps' (0 for Latin). */
@@ -364,8 +366,8 @@ function buildCue(n: number, cue: SceneCue, geo: Geo, plan: Plan, stickers: read
     const p: Fn = (t) => prog(t, t0, pop);
     const step = (t: number) => Math.floor(Math.min(t, exitStart) / BOIL_MS);
     const boil = (t: number) => (t >= settled ? 1 : 0);
-    const boilR: Fn = (t) => boil(t) * (hash(step(t), cell.at + 7 * n) - 0.5) * 2.4;
-    const boilY: Fn = (t) => boil(t) * (hash(step(t) + 31, cell.at + 3 * n) - 0.5) * 3.2 * k;
+    const boilR: Fn = (t) => boil(t) * (hash(step(t), cell.at + 7 * place) - 0.5) * 2.4;
+    const boilY: Fn = (t) => boil(t) * (hash(step(t) + 31, cell.at + 3 * place) - 0.5) * 3.2 * k;
     const cuts: number[] = [];
     for (let t = Math.ceil((settled + 1) / BOIL_MS) * BOIL_MS; t < Math.min(exitStart, to); t += BOIL_MS) cuts.push(t);
     const size = FS * k;
@@ -676,12 +678,12 @@ function buildCue(n: number, cue: SceneCue, geo: Geo, plan: Plan, stickers: read
         if (spots.some((s) => Math.hypot(s.x - c.x, s.y - c.y) < 30 * k)) continue;
         spots.push(c);
       }
-      const fire = n + (heroCells.length ? 1 : 0);
+      const fire = place + (heroCells.length ? 1 : 0);
       spots.forEach((spot, i) => {
         const kind = (fire + i) % 4;
         const r = (kind === 1 ? 14 : kind === 2 ? 15 : 11) * k * (0.9 + 0.2 * seeded(seed, 70 + i));
         const spin = (seeded(seed, 90 + i) < 0.5 ? -1 : 1) * (80 + 70 * seeded(seed, 95 + i));
-        const colour = sceneColour(input, CONFETTI[(n * 3 + i) % CONFETTI.length]!);
+        const colour = sceneColour(input, CONFETTI[(place * 3 + i) % CONFETTI.length]!);
         const path =
           kind === 0 ? ellipsePath(r, r, r)
           : kind === 1 ? polygonPath([[r * 0.36, 0], [r * 0.64, 0], [r * 0.64, r * 0.36], [r, r * 0.36], [r, r * 0.64], [r * 0.64, r * 0.64], [r * 0.64, r], [r * 0.36, r], [r * 0.36, r * 0.64], [0, r * 0.64], [0, r * 0.36], [r * 0.36, r * 0.36]])
@@ -757,9 +759,8 @@ export const googlyProgram: SceneProgram = {
     const space = sceneSpace(input, ANCHOR);
     const fps = input.fps ?? SCENE_DEFAULT_FPS;
 
-    // Which cues get eyes: every other key-word cue, by a counter.
-    let heroCues = 0;
-    const eyes = input.cues.map((cue) => (cue.words.some((word) => word.role === "hero") ? heroCues++ % 2 === 0 : false));
+    // Which cues get eyes: every other key-word look, by a counter (both pieces of a cut cue alike).
+    const eyes = input.cues.map((cue, n) => cue.words.some((word) => word.role === "hero") && lookCountsBefore(input.cues, n).hero % 2 === 0);
     const stickers: Sticker[] = [
       { outer: input.colours.highlight, pill: input.colours.accent },
       ...STICKERS.map(({ outer, pill }) => ({ outer: sceneColour(input, outer), pill: sceneColour(input, pill) })),

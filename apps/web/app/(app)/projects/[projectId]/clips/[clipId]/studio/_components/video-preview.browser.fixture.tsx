@@ -92,6 +92,7 @@ function makeClock() {
     getSnapshot: () => time,
     getServerSnapshot: () => time,
     isPlaying: () => true,
+    presentedTime: () => time,
     activeVideoElement: () => null,
     subscribe: (listener: () => void) => {
       listeners.add(listener);

@@ -1,7 +1,7 @@
 import { captionTextClusters } from "@narriflow/caption-fonts/caption-block";
 import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast, captionSceneMeta, toCaptionUpperCase } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
-import type { SceneCue } from "../input";
+import { looksBefore, sceneCueLook } from "../input";
 import { EASES, kf, prog } from "../ease";
 import { exportFrameAtOrAfter, exportFrameTimes, paintedFrameCount } from "../frame-grid";
 import { sampleFrames } from "../frames";
@@ -214,22 +214,6 @@ const ARROW_OUTLINE_POINTS: readonly (readonly [number, number])[] = (() => {
   });
 })();
 
-/** Key-word cues before each cue, counted once per cue list (the frame goes on every other one). */
-const counterCache = new WeakMap<readonly SceneCue[], number[]>();
-function heroCuesBefore(cues: readonly SceneCue[]): number[] {
-  let hit = counterCache.get(cues);
-  if (!hit) {
-    let count = 0;
-    hit = cues.map((cue) => {
-      const before = count;
-      if (cue.words.some((word) => word.role === "hero")) count++;
-      return before;
-    });
-    counterCache.set(cues, hit);
-  }
-  return hit;
-}
-
 /** A word's visible state on one stretch of time. */
 interface Segment {
   readonly a: number;
@@ -304,7 +288,7 @@ export const arcadeProgram = galleryScene("arcade", 1290, (ctx) => {
     [sceneColour(input, NEON3), NEON3.default],
     [sceneColour(input, NEON4), NEON4.default],
   ] as const;
-  const [chosen, fallback] = neons[cue.index % neons.length]!;
+  const [chosen, fallback] = neons[sceneCueLook(cue) % neons.length]!;
   const tube = reads(chosen, GLASS) ? chosen : fallback;
   // The resting core is tinted toward the tube, unless the tint would no longer read on the glass.
   const tinted = mixColour(core, tube, HOT_TINT);
@@ -447,7 +431,7 @@ export const arcadeProgram = galleryScene("arcade", 1290, (ctx) => {
   const glowLayers = cells.length * (perCell + 2) + DECOR_PIECES <= BUDGET ? 2 : cells.length * (perCell + 1) + DECOR_PIECES <= BUDGET ? 1 : 0;
 
   // Decorations of the last key word: frame on every other key-word cue, the arrow on each.
-  const framed = decorated >= 0 && heroCuesBefore(input.cues)[index]! % 2 === 0;
+  const framed = decorated >= 0 && looksBefore(input.cues, index).filter((look) => look.words.some((word) => word.role === "hero")).length % 2 === 0;
   const heroRows = new Set(rows.flatMap((row, r) => (row.some((cell) => cell.word === decorated) ? [r] : [])));
   const firstHeroRow = Math.min(...heroRows);
   const lastHeroRow = Math.max(...heroRows);

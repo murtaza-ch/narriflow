@@ -1266,7 +1266,7 @@ describe("Clip Composition Plan", () => {
       evidence: {
         layout: {
           version: 2,
-          engine: "scene-evidence-v2",
+          engine: "scene-evidence-v3",
           sourceIdentity: "source:fidelity",
           analyzedAtISO: "2026-12-04T00:00:00.000Z",
           state: "failed",
@@ -1826,11 +1826,12 @@ describe("Clip Composition Plan", () => {
       scene.endSec,
       scene.layers.map((layer) => layer.kind),
     ])).toEqual([
-      [0, 2, ["source-video"]],
-      [2, 5.5, ["source-video", "broll-video"]],
-      [5.5, 8, ["source-video"]],
+      // The faceless evidence scene is Fit, so its blurred background sits under the source.
+      [0, 2, ["background", "source-video"]],
+      [2, 5.5, ["background", "source-video", "broll-video"]],
+      [5.5, 8, ["background", "source-video"]],
     ]);
-    expect(result.plan.targets[0]?.scenes[1]?.layers[1]).toEqual({
+    expect(result.plan.targets[0]?.scenes[1]?.layers.find((layer) => layer.kind === "broll-video")).toEqual({
       id: "layer:broll:manual-1:vertical",
       kind: "broll-video",
       sourceRef: "broll:manual-1",
@@ -1883,7 +1884,7 @@ describe("Clip Composition Plan", () => {
 
     expect(result.status).toBe("ready");
     if (result.status === "invalid") throw new Error(result.error.code);
-    expect(result.plan.targets[0]?.scenes[1]?.layers[1]).toMatchObject({
+    expect(result.plan.targets[0]?.scenes[1]?.layers.find((layer) => layer.kind === "broll-image")).toMatchObject({
       kind: "broll-image",
       sourceRef: "visual_asset:still",
       activeRange: { startSec: 2, endSec: 6 },

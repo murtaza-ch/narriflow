@@ -330,14 +330,14 @@ describe("toggleAllowedLayout", () => {
 
   test("unchecking clears that ratio's scene edits only", () => {
     const result = toggleAllowedLayout(layout, "9:16", "split");
-    expect(result?.layout.preferences["9:16"].layouts).toEqual(["fill", "fit"]);
+    expect(result?.layout.preferences["9:16"].layouts).toEqual(["fill", "fit", "screenshare", "gameplay"]);
     expect(result?.layout.scenes.map((edit) => edit.id)).toEqual(["b"]);
     expect(result?.reset).toBe(true);
   });
 
   test("checking also clears, in canonical order", () => {
     const result = toggleAllowedLayout(layout, "9:16", "three");
-    expect(result?.layout.preferences["9:16"].layouts).toEqual(["fill", "fit", "split", "three"]);
+    expect(result?.layout.preferences["9:16"].layouts).toEqual(["fill", "fit", "split", "three", "screenshare", "gameplay"]);
     expect(result?.reset).toBe(true);
   });
 

@@ -1,3 +1,4 @@
+import { sceneCueLook } from "../input";
 import type { DemoScript } from "../demo";
 import { EASES, type Frames, clamp, lerp, prog } from "../ease";
 import { sampleFrames } from "../frames";
@@ -98,7 +99,7 @@ interface Unit {
 }
 
 export const tunnelProgram = galleryScene("tunnel", 1290, (ctx) => {
-  const { cue, index, to } = ctx.window;
+  const { cue, to } = ctx.window;
   const c = ctx.input.colours;
   const measure = ctx.input.measure;
   const hasHero = cue.words.some((word) => word.role === "hero");
@@ -320,7 +321,7 @@ export const tunnelProgram = galleryScene("tunnel", 1290, (ctx) => {
   }
 
   // Beat 1, every cue: speed streaks radiate from the vanishing point around the block as the cue arrives.
-  const key = hash(`${index}:${cue.words.map((word) => word.text).join(" ")}`);
+  const key = hash(`${sceneCueLook(cue)}:${cue.words.map((word) => word.text).join(" ")}`);
   const streakFrom = first.from;
   const streakFor = Math.min(380, to - streakFrom);
   const count = 10 + (key & 1);

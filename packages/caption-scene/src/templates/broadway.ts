@@ -1,3 +1,4 @@
+import { sceneCueLook } from "../input";
 import type { DemoScript } from "../demo";
 import { EASES, type Frames, clamp, lerp, prog } from "../ease";
 import { sampleFrames } from "../frames";
@@ -134,7 +135,7 @@ interface Unit {
 }
 
 export const broadwayProgram = galleryScene("broadway", 1290, (ctx) => {
-  const { cue, index, to } = ctx.window;
+  const { cue, to } = ctx.window;
   const c = ctx.input.colours;
   const measure = ctx.input.measure;
   const heroAt = cue.words.findIndex((word) => word.role === "hero");
@@ -473,7 +474,7 @@ export const broadwayProgram = galleryScene("broadway", 1290, (ctx) => {
     });
     return out;
   };
-  const key = hash(`${index}:${cue.words.map((word) => word.text).join(" ")}`);
+  const key = hash(`${sceneCueLook(cue)}:${cue.words.map((word) => word.text).join(" ")}`);
   const discs = (points: readonly { x: number; y: number }[], radius: number): PathCmd[] => points.flatMap(({ x, y }) => ellipsePath(x, y, radius));
   // The rings are drawn last, once the budget they may spend is known (below), and placed here in the piece order.
   const ringSlot = pieces.length;

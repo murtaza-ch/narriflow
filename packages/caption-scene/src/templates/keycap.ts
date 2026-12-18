@@ -1,6 +1,6 @@
 import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast, captionSceneMeta } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
-import type { SceneCue } from "../input";
+import { looksBefore, type SceneCue, sceneCueLook } from "../input";
 import { type Ease, EASES, kf, lerp, prog } from "../ease";
 import { paintedFrameCount } from "../frame-grid";
 import { sampleFrames } from "../frames";
@@ -188,18 +188,18 @@ const translate = (path: readonly PathCmd[], dx: number, dy: number): PathCmd[] 
     return [cmd[0], cmd[1] + dx, cmd[2] + dy];
   });
 
-/** Key words and cues without one before each cue, counted once per cue list (the click mark's variant counters). */
+/**
+ * Key words and looks without one before each cue, counted once per cue list (the click mark's variant counters). Key words
+ * count per word, so a cut cue's second piece goes on from its first; looks without one count per look, so both pieces share it.
+ */
 const counterCache = new WeakMap<readonly SceneCue[], { heroesBefore: number; plainBefore: number }[]>();
 function cueCounters(cues: readonly SceneCue[]) {
   let hit = counterCache.get(cues);
   if (!hit) {
     let heroes = 0;
-    let plain = 0;
-    hit = cues.map((cue) => {
-      const entry = { heroesBefore: heroes, plainBefore: plain };
-      const count = cue.words.filter((word) => word.role === "hero").length;
-      heroes += count;
-      if (!count) plain++;
+    hit = cues.map((cue, at) => {
+      const entry = { heroesBefore: heroes, plainBefore: looksBefore(cues, at).filter((look) => !look.words.some((word) => word.role === "hero")).length };
+      heroes += cue.words.filter((word) => word.role === "hero").length;
       return entry;
     });
     counterCache.set(cues, hit);
@@ -615,7 +615,7 @@ export const keycapProgram = galleryScene("keycap", 1290, (ctx) => {
     const painted = paintedFrameCount(at, end, fps);
     if (painted < 2) return;
     const still = painted < 4;
-    const spread = CLICK_SPREAD_MAX * (0.78 + 0.22 * hash(index, word.text));
+    const spread = CLICK_SPREAD_MAX * (0.78 + 0.22 * hash(sceneCueLook(cue), word.text));
     const base = spot.angle;
     const d0 = CLICK_D0 * size;
     const len = CLICK_LEN * size;

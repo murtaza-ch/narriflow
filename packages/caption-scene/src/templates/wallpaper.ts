@@ -1,7 +1,7 @@
 import type { DemoScript } from "../demo";
 import { EASES, type Frames, clamp, lerp, prog } from "../ease";
 import { sampleFrames } from "../frames";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { lookCountsBefore, looksBefore, type SceneCue, sceneCueLook, type SceneInput, type SceneProgram } from "../input";
 import { SAFE_INSET, balancedRows, clampToSafeArea, cueDirection, fitScale, lastSpokenMs, sceneSpace } from "../layout";
 import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
 import type { Clip, Piece, ShapePiece, TextPiece } from "../scene";
@@ -194,11 +194,11 @@ function buildCue(cue: SceneCue, cueNumber: number, heroNumber: number, plainNum
   const rtl = cueDirection(cue) === "rtl";
   const schemes = wallpaperSchemes(input.colours);
   // Without its panel every cue takes the charcoal colourway's light text, so the cream colourway's dark text never sits bare on the footage.
-  const scheme = schemes[ELEMENTS.hidden(input, "panel") ? 0 : Math.floor(cueNumber / 2) % 2]!;
+  const scheme = schemes[ELEMENTS.hidden(input, "panel") ? 0 : Math.floor(looksBefore(input.cues, cueNumber).length / 2) % 2]!;
   const band = cueNumber * 10;
   const heroAt = cue.words.findIndex((word) => word.role === "hero");
   const hasHero = heroAt >= 0;
-  const jitter = wallpaperHash(`${cue.index}:${cue.words.map((word) => word.text).join(" ")}`);
+  const jitter = wallpaperHash(`${sceneCueLook(cue)}:${cue.words.map((word) => word.text).join(" ")}`);
 
   // The zone, in sample px: the wrap width and the panel never pass the safe area, at any size scale or canvas.
   const safeW = (input.canvas.width * (1 - 2 * SAFE_INSET)) / u;
@@ -574,15 +574,12 @@ function buildCue(cue: SceneCue, cueNumber: number, heroNumber: number, plainNum
 
 export const wallpaperProgram: SceneProgram = {
   build(input) {
-    let heroNumber = 0;
-    let plainNumber = 0;
     const pieces: Piece[] = [];
     input.cues.forEach((cue, number) => {
       if (cue.words.length === 0) return;
       const hero = cue.words.some((word) => word.role === "hero");
-      pieces.push(...buildCue(cue, number, hero ? heroNumber : 0, hero ? 0 : plainNumber, input));
-      if (hero) heroNumber++;
-      else plainNumber++;
+      const looks = lookCountsBefore(input.cues, number);
+      pieces.push(...buildCue(cue, number, hero ? looks.hero : 0, hero ? 0 : looks.plain, input));
     });
     return { pieces };
   },

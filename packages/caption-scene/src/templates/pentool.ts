@@ -2,7 +2,7 @@ import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast, captionSceneMe
 import type { DemoScript } from "../demo";
 import { clamp, EASES, type Frames, kf, lerp, prog } from "../ease";
 import { exportFrameAtOrAfter, exportFrameAtOrBefore, exportFrameTimes, paintedFrameCount, SCENE_DEFAULT_FPS, sceneSampleRate } from "../frame-grid";
-import type { SceneCue, SceneInput, SceneProgram, SceneWord } from "../input";
+import { looksBefore, type SceneCue, sceneCueLook, type SceneInput, type SceneProgram, type SceneWord } from "../input";
 import { type SceneCapabilities, type SceneExtraColour, sceneColour, sceneElements } from "../look";
 import { type Box, type Clip, type PathCmd, type Piece, pieceBounds, type ShapePiece, type TextPiece } from "../scene";
 import { ellipsePath, rectPath, roundedRectPath } from "../shapes";
@@ -170,12 +170,12 @@ function stepped(points: readonly (readonly [number, number])[]): Frames {
 }
 
 function cueSeed(cue: SceneCue): number {
-  let hash = cue.index + 1;
+  let hash = sceneCueLook(cue) + 1;
   for (const word of cue.words) for (const char of word.text) hash = Math.imul(hash ^ char.codePointAt(0)!, 16777619);
   return (hash >>> 0) / 2 ** 32;
 }
 
-const hasHero = (cue: SceneCue) => cue.words.some((word) => word.role === "hero");
+const hasHero = (cue: { readonly words: readonly SceneWord[] }) => cue.words.some((word) => word.role === "hero");
 
 export function pentoolChipLabel(word: SceneWord, language: string | null): string {
   const bare = word.text.replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, "").replace(/['’ʼ]/gu, "") || word.text;
@@ -245,7 +245,7 @@ const pentoolScene = galleryScene("pentool", ANCHOR, (ctx) => {
   const chips = [reads(c.highlight) ? c.highlight : defaults.highlight, sceneColour(ctx.input, LIME), lilac];
 
   // Counters over the whole clip, so the variants keep cycling however many cues there are.
-  const earlier = ctx.input.cues.slice(0, index).filter((other) => other.words.length > 0);
+  const earlier = looksBefore(ctx.input.cues, index).filter((other) => other.words.length > 0);
   const heroed = hasHero(cue);
   const ordinal = earlier.filter((other) => hasHero(other) === heroed).length;
   const seed = cueSeed(cue);

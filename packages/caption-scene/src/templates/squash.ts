@@ -3,7 +3,7 @@ import type { DemoScript } from "../demo";
 import { EASES, type Frames, clamp, kf, lerp, prog } from "../ease";
 import { exportFrameAtOrAfter, exportFrameAtOrBefore, paintedFrameCount, SCENE_DEFAULT_FPS } from "../frame-grid";
 import { sampleFrames } from "../frames";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { lookCountsBefore, looksBefore, type SceneCue, type SceneInput, type SceneProgram } from "../input";
 import { clampToSafeArea, cueDirection, rowVisualOrder, sceneSpace, type SceneSpace } from "../layout";
 import { type Box, type Piece, type ShapePiece, type TextPiece, sceneBoundsAt } from "../scene";
 import { ellipsePath, rectPath, roundedRectPath } from "../shapes";
@@ -243,12 +243,14 @@ function buildCue(input: SceneInput, space: SceneSpace, cue: SceneCue, number: n
   const safeW = space.safe.x2 - space.safe.x1;
   const upper = cue.words.map((word) => sceneCase(input, word.text, (text) => toCaptionUpperCase(text, cue.language)));
   const heroCue = cue.words.some((word) => word.role === "hero");
-  const dark = number % 2 === 0;
+  // The cue's place among the looks: both pieces of a cut cue share its colourway and seed.
+  const place = looksBefore(input.cues, number).length;
+  const dark = place % 2 === 0;
   // Without the plate every cue's words are drawn in the primary colour, so a dark cue does not vanish into the video.
   const plateHidden = ELEMENTS.hidden(input, "plate");
   const fg = dark || plateHidden ? input.colours.primary : input.colours.accent;
   const plateColour = dark ? input.colours.accent : input.colours.primary;
-  const seed = squashHash(`${number}:${cue.words.map((word) => word.text).join(" ")}`);
+  const seed = squashHash(`${place}:${cue.words.map((word) => word.text).join(" ")}`);
   const rand = mulberry32(seed);
   const variant = heroCue ? counters.hero++ : counters.plain++;
   const { from, to } = plan;
@@ -640,7 +642,6 @@ export const squashProgram: SceneProgram = {
     const fps = input.fps ?? SCENE_DEFAULT_FPS;
     const space = sceneSpace(input, BOTTOM);
     const plans = squashPlans(input.cues, fps);
-    const counters = { hero: 0, plain: 0 };
     const built: { box: Box | null; plan: SquashPlan }[] = [];
     const pieces: Piece[] = [];
     input.cues.forEach((cue, number) => {
@@ -649,7 +650,7 @@ export const squashProgram: SceneProgram = {
       // Cues still being spoken when this one starts keep their spot; this one stacks outside them.
       const blockers = built.filter((other) => other.plan.spokenEnd > cue.words[0]!.startMs && other.box).map((other) => other.box!);
       const plan: SquashPlan = { ...base, blockers };
-      const result = buildCue(input, space, cue, number, plan, counters, fps);
+      const result = buildCue(input, space, cue, number, plan, lookCountsBefore(input.cues, number), fps);
       built.push({ box: result.box, plan });
       pieces.push(...result.pieces);
     });

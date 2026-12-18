@@ -1,6 +1,6 @@
 import type { DemoScript } from "../demo";
 import { type Frames, EASES, clamp, lerp, prog } from "../ease";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { type SceneCue, sceneCueLook, type SceneInput, type SceneProgram } from "../input";
 import { clampToSafeArea, cueDirection, exitAfterSpeech, fitScale, rowVisualOrder, sceneSpace } from "../layout";
 import { type PathCmd, type Piece, type ShapePiece, type TextPiece, mixColour } from "../scene";
 import { ellipsePath, pathBounds, polygonPath } from "../shapes";
@@ -293,7 +293,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput): Piece[] 
     const wx = last.left + last.width / 2;
     const rx = last.width / u / 2 + 120;
     const ry = SOLO * 0.5 + 92;
-    burst(7 + cue.index, 3 + cue.index, rx, ry, 12, 0.6, [1.14, 1.16], wx, lastRow.cy - SOLO * 0.05 * u, cue.words[last.index]!.startMs, false);
+    burst(7 + sceneCueLook(cue), 3 + sceneCueLook(cue), rx, ry, 12, 0.6, [1.14, 1.16], wx, lastRow.cy - SOLO * 0.05 * u, cue.words[last.index]!.startMs, false);
   } else {
     const word = cue.words[heroAt]!;
     const lead = cue.words.slice(0, heroAt).map((_, at) => at);
@@ -311,7 +311,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput): Piece[] 
     const botExt = tail.length ? tailOff + SUPPORT / 2 : ry;
     const hy = CENTER_Y + (topExt - botExt) / 2;
     originY = space.y(hy);
-    burst(11 + cue.index, 29 + cue.index, rx, ry, 16, 0.64, [1.1, 1.16], ox, space.y(hy), word.startMs, true);
+    burst(11 + sceneCueLook(cue), 29 + sceneCueLook(cue), rx, ry, 16, 0.64, [1.1, 1.16], ox, space.y(hy), word.startMs, true);
 
     // Speed lines: tapered wedges, thin end toward the hero, flying out along the burst's ellipse for 220 ms.
     const since0 = word.startMs - 60;

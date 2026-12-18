@@ -1,7 +1,7 @@
 import type { DemoScript } from "../demo";
 import { detectPunchlines } from "../detect";
 import { type Frames, EASES, clamp, kf, lerp, prog } from "../ease";
-import type { SceneCue, SceneInput, SceneProgram, SceneWord } from "../input";
+import { looksBefore, type SceneCue, type SceneInput, type SceneProgram, type SceneWord } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, exitAfterSpeech, rowVisualOrder, sceneSpace, shiftPiece, type SceneSpace } from "../layout";
 import { type SceneCapabilities, type SceneExtraColour, sceneColour, sceneElements } from "../look";
 import { type Box, type PathCmd, type Piece, type ShapePiece, type TextPiece, sceneBoundsAt } from "../scene";
@@ -284,7 +284,7 @@ function stickerWord(item: Placed, cue: SceneCue, cueNumber: number, end: number
   const ws = item.word.startMs - 40;
   const from = ws;
   if (end <= from) return null;
-  const tilt = stickerTilt(cueNumber, item.index);
+  const tilt = stickerTilt(looksBefore(input.cues, cueNumber).length, item.index);
   const exit = punchlineExit(cue, end);
   const out = (rest: number, gone: number): Frames => (exit.durMs > 0 ? [[exit.fromMs, rest], [end, gone, "in"]] : []);
   const sx: Frames = exit.fromMs > ws + 170
@@ -332,7 +332,7 @@ function burstPieces(cue: SceneCue, cueNumber: number, block: Block, end: number
   // The sample caps the height at 320; a stack taller than that (three rows) keeps its star around it.
   // The fit narrows the star first: it is the width that meets the safe area; the height only on a short canvas.
   const ry = clamp(Math.max(sampleRx * 0.62, block.height * 0.98), 0, Math.max(320 * u, block.height * 0.98)) * fitBurst.y;
-  const points = punchStarPoints(rx, ry, cueNumber * 7 + 3);
+  const points = punchStarPoints(rx, ry, looksBefore(input.cues, cueNumber).length * 7 + 3);
   const path = polygonPath(points);
   const from = cs - 60;
   const exit = punchlineExit(cue, end);

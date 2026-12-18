@@ -1,3 +1,4 @@
+import { looksBefore, sceneCueLook } from "../input";
 import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
 import { clamp, type Frames } from "../ease";
@@ -200,11 +201,11 @@ export const vibesProgram = galleryScene("vibes", 1290, (ctx) => {
   const heroed = hero.length > 0;
 
   // Counters: hero cues and plain cues each cycle on their own.
-  const earlier = ctx.input.cues.slice(0, index).filter((other) => other.words.length > 0);
+  const earlier = looksBefore(ctx.input.cues, index).filter((other) => other.words.length > 0);
   const count = earlier.filter((other) => other.words.some((word) => word.role === "hero") === heroed).length;
   const flip = count % 2 === 1;
   const pastelNow = [count % 2 === 0 ? c.highlight : mixColour(c.highlight, PINK_ALT, 0.6), c.highlight, DEFAULT_PASTEL].find((colour) => reads(colour, ink)) ?? DEFAULT_PASTEL;
-  const seed = hash(`${index}:${cue.words.map((word) => word.text).join(" ")}`);
+  const seed = hash(`${sceneCueLook(cue)}:${cue.words.map((word) => word.text).join(" ")}`);
 
   // ---- Measuring, in sample px (the layout is in a block centred on the anchor). ----
   const measure = (text: string, face: Item["face"], size: number, spacing: number) => {

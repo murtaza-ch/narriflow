@@ -1,7 +1,7 @@
 import type { DemoScript } from "../demo";
 import { clamp, type Frames, lerp } from "../ease";
 import { exportFrameAtOrBefore, exportFrameTimes } from "../frame-grid";
-import type { SceneColours } from "../input";
+import { type SceneColours, sceneCueLook } from "../input";
 import { rowsFromRoles } from "../layout";
 import { type SceneCapabilities, sceneElements } from "../look";
 import { type Box, mixColour, type Piece, type PathCmd, type ShapePiece, type TextPiece, type Track } from "../scene";
@@ -171,10 +171,10 @@ interface Column {
 
 // Words paint on their spoken onset, so a cue's window opens there (lead 0) and the cue before keeps the time up to it for its exit.
 export const halftoneProgram = galleryScene("halftone", 1290, (ctx) => {
-  const { cue, to, bounds, index } = ctx.window;
+  const { cue, to, bounds } = ctx.window;
   const { exit, exitAt, fps, side } = ctx;
   const space = ctx.space;
-  const pal = palettes(ctx.input.colours)[PALETTE_ORDER[index % PALETTE_ORDER.length]!]!;
+  const pal = palettes(ctx.input.colours)[PALETTE_ORDER[sceneCueLook(cue) % PALETTE_ORDER.length]!]!;
   const pieces: Piece[] = [];
 
   const { lead, hero, tail } = rowsFromRoles(cue.words.map((word) => word.role));
@@ -264,7 +264,7 @@ export const halftoneProgram = galleryScene("halftone", 1290, (ctx) => {
   const buildGroups = (ownRow?: (at: number) => boolean) => [...groupsOf(lead, ownRow), ...groupsOf(hero, ownRow), ...groupsOf(tail, ownRow)];
   let groups = buildGroups();
 
-  const blockTilt = BLOCK_TILT[index % BLOCK_TILT.length]!;
+  const blockTilt = BLOCK_TILT[sceneCueLook(cue) % BLOCK_TILT.length]!;
   const tightFrame = space.canvas.width > space.canvas.height || laned;
 
   const laidAt = (f: number, rowGroups: readonly number[][] = groups) =>

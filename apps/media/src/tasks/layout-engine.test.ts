@@ -4,7 +4,6 @@ import {
   analyzeShot,
   assignSeatsToSpeakers,
   buildSpeakerTurns,
-  deriveFaceDiscontinuityCuts,
   filterAutomaticFaceSamples,
   segmentShots,
   speechWordsFromUtterances,
@@ -58,7 +57,7 @@ function samplesOver(
 ): MultiFaceSample[] {
   const out: MultiFaceSample[] = [];
   for (let t = 0; t < duration; t += 1 / fps) {
-    out.push({ t: Math.round(t * 1000) / 1000, faces: at(t) });
+    out.push({ t: Math.round(t * 1000) / 1000, faces: at(t), seams: [] });
   }
   return out;
 }
@@ -160,8 +159,8 @@ describe("segmentShots", () => {
 describe("filterAutomaticFaceSamples", () => {
   it("rejects a lower-confidence static false positive while retaining a real face", () => {
     const samples: MultiFaceSample[] = [
-      { t: 0, faces: [face(0.46, 0.39, 0.36), { ...face(0.74, 0.7, 0.41), score: 0.76 }] },
-      { t: 0.25, faces: [face(0.45, 0.4, 0.35), { ...face(0.74, 0.7, 0.41), score: 0.82 }] },
+      { t: 0, faces: [face(0.46, 0.39, 0.36), { ...face(0.74, 0.7, 0.41), score: 0.76 }], seams: [] },
+      { t: 0.25, faces: [face(0.45, 0.4, 0.35), { ...face(0.74, 0.7, 0.41), score: 0.82 }], seams: [] },
     ];
     const admitted = filterAutomaticFaceSamples(samples);
     expect(admitted.map((sample) => sample.faces.length)).toEqual([1, 1]);
@@ -170,9 +169,9 @@ describe("filterAutomaticFaceSamples", () => {
 
   it("allows a weaker detection only as a continuation of a recent strong track", () => {
     const admitted = filterAutomaticFaceSamples([
-      { t: 0, faces: [face(0.3)] },
-      { t: 0.25, faces: [{ ...face(0.32), score: 0.7 }] },
-      { t: 0.5, faces: [{ ...face(0.8), score: 0.7 }] },
+      { t: 0, faces: [face(0.3)], seams: [] },
+      { t: 0.25, faces: [{ ...face(0.32), score: 0.7 }], seams: [] },
+      { t: 0.5, faces: [{ ...face(0.8), score: 0.7 }], seams: [] },
     ]);
     expect(admitted.map((sample) => sample.faces.length)).toEqual([1, 1, 0]);
   });
@@ -220,7 +219,8 @@ describe("analyzeShot", () => {
     );
     const analysis = analyzeShot(shot, samples);
     expect(analysis.kind).toBe("solo");
-    expect(analysis.seats.length).toBe(1);
+    // Both seats stay listed for the caller's missed-cut check; only one is a subject.
+    expect(analysis.seats.length).toBe(2);
     expect(analysis.subjectSeats).toHaveLength(1);
   });
 
@@ -271,32 +271,6 @@ describe("analyzeShot", () => {
   });
 });
 
-describe("deriveFaceDiscontinuityCuts", () => {
-  it("emits a cut on a single-face cx jump", () => {
-    const samples = samplesOver(4, (t) =>
-      t < 2 ? [face(0.3)] : [face(0.72)],
-    );
-    const cuts = deriveFaceDiscontinuityCuts(samples);
-    expect(cuts.length).toBe(1);
-    expect(cuts[0]!).toBeCloseTo(2, 1);
-  });
-
-  it("emits a cut on a persistent face-count change but not a one-sample dropout", () => {
-    const twoFaces = [face(0.3, 0.4, 0.13), face(0.7, 0.42, 0.13)];
-    const samples = samplesOver(6, (t) => {
-      if (Math.abs(t - 1.44) < 0.01) return [face(0.3, 0.4, 0.13)]; // dropout
-      return t < 4 ? twoFaces : [face(0.5, 0.42, 0.3)];
-    });
-    const cuts = deriveFaceDiscontinuityCuts(samples);
-    expect(cuts.some((c) => Math.abs(c - 4) < 0.3)).toBe(true);
-    expect(cuts.some((c) => Math.abs(c - 1.44) < 0.2)).toBe(false);
-  });
-
-  it("stays silent on a stable track", () => {
-    expect(deriveFaceDiscontinuityCuts(samplesOver(8, () => [face(0.5)]))).toEqual([]);
-  });
-});
-
 describe("assignSeatsToSpeakers", () => {
   const seats = [
     { cx: 0.25, cy: 0.4, h: 0.13, presence: 1 },
@@ -340,5 +314,49 @@ describe("assignSeatsToSpeakers", () => {
       { speaker: "B", startSec: 0, endSec: 3 },
     ];
     expect(assignSeatsToSpeakers(seats, shot, samples, overlap).size).toBe(0);
+  });
+});
+
+describe("assignSeatsToSpeakers liveness floor", () => {
+  const seats = [
+    { cx: 0.25, cy: 0.4, h: 0.13, presence: 1 },
+    { cx: 0.75, cy: 0.42, h: 0.13, presence: 1 },
+  ];
+  const shot = { startSec: 0, endSec: 16 };
+  const narration = [{ speaker: "N", startSec: 0, endSec: 16 }];
+  /** A face whose mean activity `m / (fm + 0.01)` is `activity`. */
+  const withActivity = (cx: number, activity: number) => face(cx, 0.4, 0.13, activity * 0.04, 0.03);
+
+  it("maps no speaker to a still face (a photo) during narration", () => {
+    // Narrator off screen: the photo's face edges out the other by margin,
+    // but neither face is talking (activity 0.3 vs 0.2, as on MEMÓRIA).
+    const samples = samplesOver(16, () => [withActivity(0.25, 0.3), withActivity(0.75, 0.2)]);
+    expect(assignSeatsToSpeakers(seats, shot, samples, narration).size).toBe(0);
+  });
+
+  it("still maps a moving face just above the floor", () => {
+    const samples = samplesOver(16, () => [withActivity(0.25, 0.52), withActivity(0.75, 0.2)]);
+    expect(assignSeatsToSpeakers(seats, shot, samples, narration).get("N")).toBe(0);
+  });
+
+  it("gives the seat with the most activity between two live seats", () => {
+    const samples = samplesOver(16, () => [withActivity(0.25, 0.7), withActivity(0.75, 1.4)]);
+    expect(assignSeatsToSpeakers(seats, shot, samples, narration).get("N")).toBe(1);
+  });
+
+  it("refuses only the speaker whose best seat is still", () => {
+    // A talks on seat 0; B narrates over a still photo on seat 1.
+    const samples = samplesOver(16, (t) =>
+      t < 8
+        ? [withActivity(0.25, 1.2), withActivity(0.75, 0.2)]
+        : [withActivity(0.25, 0.1), withActivity(0.75, 0.3)],
+    );
+    const turns = [
+      { speaker: "A", startSec: 0, endSec: 7.8 },
+      { speaker: "B", startSec: 8.1, endSec: 16 },
+    ];
+    const map = assignSeatsToSpeakers(seats, shot, samples, turns);
+    expect(map.get("A")).toBe(0);
+    expect(map.has("B")).toBe(false);
   });
 });

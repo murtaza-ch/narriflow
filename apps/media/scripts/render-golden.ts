@@ -451,7 +451,7 @@ function buildEvidence(definition: Dict, name: string | undefined, input: { sour
   if (!entry) throw new Error(`unknown evidence ${name}`);
   return clipLayoutEvidenceSchema.parse({
     version: 2,
-    engine: "scene-evidence-v2",
+    engine: "scene-evidence-v3",
     sourceIdentity: input.sourceIdentity,
     analyzedAtISO: "2026-12-04T00:00:00.000Z",
     rangeStartSec: input.clipStartSec,

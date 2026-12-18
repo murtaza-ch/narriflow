@@ -1,7 +1,7 @@
 import type { DemoScript } from "../demo";
 import { type Frames, EASES, clamp, lerp, prog } from "../ease";
 import { sampleFrames } from "../frames";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { lookCountsBefore, type SceneCue, sceneCueLook, type SceneInput, type SceneProgram } from "../input";
 import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 import { clampToSafeArea, cueDirection, fitScale, greedyRows, lastSpokenMs, rowVisualOrder, sceneSpace } from "../layout";
 import { type ColourFrames, type Piece, type TextPiece, SCENE_PERSPECTIVE_PX, sceneBoundsOver } from "../scene";
@@ -137,7 +137,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
   const hasHero = hero.some(Boolean);
   const heroCounter = hasHero ? counters.hero++ : 0;
   const plainCounter = hasHero ? 0 : counters.plain++;
-  const seed = arthouseHash(cue.index, words.map((word) => word.text).join(" "));
+  const seed = arthouseHash(sceneCueLook(cue), words.map((word) => word.text).join(" "));
   const cx = space.x(540);
   const cy = space.y(CENTER_Y);
   const safeW = safe.x2 - safe.x1;
@@ -156,7 +156,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
 
   const tilt = TILTS[(hasHero ? heroCounter : plainCounter + 2) % TILTS.length]! + ((seed % 5) - 2) * 0.4;
   const tiltMax = Math.abs(tilt) * 1.3 + 1;
-  const sign = cueNumber % 2 === 0 ? 1 : -1;
+  const sign = sceneCueLook(cue) % 2 === 0 ? 1 : -1;
   const fringeFlip = (seed >>> 3) & 1;
   const chars = words.reduce((sum, word) => sum + length(word.text) + 1, 0);
   let size = arthouseSize(chars) * u * (nonCased ? NON_CASED_SCALE : 1);
@@ -464,7 +464,6 @@ function fittedCue(cue: SceneCue, cueNumber: number, counters: { hero: number; p
 
 export const arthouseProgram: SceneProgram = {
   build(input) {
-    const counters = { hero: 0, plain: 0 };
-    return { pieces: input.cues.flatMap((cue, number) => (cue.words.length === 0 ? [] : fittedCue(cue, number, counters, input))) };
+    return { pieces: input.cues.flatMap((cue, number) => (cue.words.length === 0 ? [] : fittedCue(cue, number, lookCountsBefore(input.cues, number), input))) };
   },
 };

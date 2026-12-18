@@ -8,7 +8,6 @@
         {
           "startSec": 0,
           "endSec": 4,
-          "content": "camera",
           "group": false,
           "facecam": false,
           "subjects": [
@@ -21,7 +20,8 @@
               "speechShare": null,
               "track": []
             }
-          ]
+          ],
+          "dividers": []
         }
       ]
     },
@@ -32,7 +32,6 @@
         {
           "startSec": 0,
           "endSec": 4,
-          "content": "camera",
           "group": false,
           "facecam": false,
           "subjects": [
@@ -54,7 +53,8 @@
               "speechShare": null,
               "track": []
             }
-          ]
+          ],
+          "dividers": []
         }
       ]
     },
@@ -65,7 +65,6 @@
         {
           "startSec": 0,
           "endSec": 4,
-          "content": "camera",
           "group": false,
           "facecam": false,
           "subjects": [
@@ -96,7 +95,8 @@
               "speechShare": null,
               "track": []
             }
-          ]
+          ],
+          "dividers": []
         }
       ]
     },
@@ -107,7 +107,6 @@
         {
           "startSec": 0,
           "endSec": 4,
-          "content": "camera",
           "group": false,
           "facecam": false,
           "subjects": [
@@ -147,7 +146,8 @@
               "speechShare": null,
               "track": []
             }
-          ]
+          ],
+          "dividers": []
         }
       ]
     },
@@ -163,7 +163,6 @@
         {
           "startSec": 0,
           "endSec": 4,
-          "content": "graphics",
           "group": false,
           "facecam": true,
           "subjects": [
@@ -176,7 +175,8 @@
               "speechShare": null,
               "track": []
             }
-          ]
+          ],
+          "dividers": []
         }
       ]
     },
@@ -192,7 +192,6 @@
         {
           "startSec": 0,
           "endSec": 4,
-          "content": "graphics",
           "group": false,
           "facecam": true,
           "subjects": [
@@ -205,10 +204,11 @@
               "speechShare": null,
               "track": []
             }
-          ]
+          ],
+          "dividers": []
         }
       ]
     }
   },
-  "description": "Clip layout evidence per case (scene-evidence-v1). The harness adds the envelope's identity, clip window and source geometry."
+  "description": "Clip layout evidence per case (scene-evidence-v3). The harness adds the envelope's identity, clip window and source geometry."
 }

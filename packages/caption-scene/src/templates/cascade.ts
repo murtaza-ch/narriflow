@@ -3,7 +3,7 @@ import type { DemoScript } from "../demo";
 import { EASES, type Frames, clamp, lerp, prog } from "../ease";
 import { SCENE_DEFAULT_FPS, exportFrameAtOrAfter, exportFrameAtOrBefore, exportFrameTimes, sceneSampleRate } from "../frame-grid";
 import { sampleFrames } from "../frames";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { lookCountsBefore, type SceneCue, sceneCueLook, type SceneInput, type SceneProgram } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, rowVisualOrder, rowsFromRoles, sceneSpace } from "../layout";
 import { type Box, type Clip, type Measure, type Piece, type TextPiece, type Track, evaluatePiece, pieceBounds, pieceLocalBox } from "../scene";
 import { polygonPath, rectPath } from "../shapes";
@@ -212,7 +212,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, variant: 
   const Py = space.y(CENTER_Y) + ctl.dy;
   const Cx = space.x(540);
   const band = cueNumber * 16;
-  const seed = cascadeHash(`${cue.index}|${cue.words.map((word) => word.text).join(" ")}`);
+  const seed = cascadeHash(`${sceneCueLook(cue)}|${cue.words.map((word) => word.text).join(" ")}`);
   const colours = input.colours;
   const WHITE = colours.primary;
   const SPLIT_A = colours.highlight;
@@ -1013,11 +1013,10 @@ function orchestrate(input: SceneInput, probes: readonly Piece[][], variants: re
 
 export const cascadeProgram: SceneProgram = {
   build(input) {
-    let heroes = 0;
-    let lockups = 0;
-    const variants = input.cues.map((cue) => {
+    const variants = input.cues.map((cue, number) => {
       if (cue.words.length === 0) return { hero: 0, lockup: 0 };
-      return cue.words.some((word) => word.role === "hero") ? { hero: heroes++, lockup: 0 } : { hero: 0, lockup: lockups++ };
+      const looks = lookCountsBefore(input.cues, number);
+      return cue.words.some((word) => word.role === "hero") ? { hero: looks.hero, lockup: 0 } : { hero: 0, lockup: looks.plain };
     });
     const probes = input.cues.map((cue, number) => (cue.words.length === 0 ? [] : buildCue(cue, number, input, variants[number]!)));
     return { pieces: orchestrate(input, probes, variants).flat() };

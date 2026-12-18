@@ -42,10 +42,10 @@ describe("layout vocabulary per aspect", () => {
 });
 
 describe("layoutPreferencesSchema", () => {
-  test("defaults to Fill, Fit, Split on 9:16 and Fill, Fit elsewhere, Original crop", () => {
+  test("defaults to Fill, Fit, Split, ScreenShare, Gameplay on 9:16 and Fill, Fit elsewhere, Original crop", () => {
     const parsed = layoutPreferencesSchema.parse(undefined);
     expect(parsed).toEqual(DEFAULT_LAYOUT_PREFERENCES);
-    expect(parsed["9:16"].layouts).toEqual(["fill", "fit", "split"]);
+    expect(parsed["9:16"].layouts).toEqual(["fill", "fit", "split", "screenshare", "gameplay"]);
     expect(parsed["4:5"]).toEqual({ layouts: ["fill", "fit"], fitCrop: "original" });
   });
 
@@ -56,8 +56,10 @@ describe("layoutPreferencesSchema", () => {
       "fill",
       "fit",
       "split",
+      "screenshare",
+      "gameplay",
     ]);
-    expect(DEFAULT_LAYOUT_PREFERENCES["9:16"].layouts).toEqual(["fill", "fit", "split"]);
+    expect(DEFAULT_LAYOUT_PREFERENCES["9:16"].layouts).toEqual(["fill", "fit", "split", "screenshare", "gameplay"]);
   });
 
   test("rejects an empty, duplicated or unavailable selection", () => {
@@ -114,15 +116,15 @@ describe("toggleAllowedLayout", () => {
 
   test("checks a layout in canonical order without touching other ratios", () => {
     const next = toggleAllowedLayout(preferences, "9:16", "three");
-    expect(next["9:16"].layouts).toEqual(["fill", "fit", "split", "three"]);
+    expect(next["9:16"].layouts).toEqual(["fill", "fit", "split", "three", "screenshare", "gameplay"]);
     expect(next["16:9"]).toBe(preferences["16:9"]);
-    expect(preferences["9:16"].layouts).toEqual(["fill", "fit", "split"]);
+    expect(preferences["9:16"].layouts).toEqual(["fill", "fit", "split", "screenshare", "gameplay"]);
   });
 
   test("unchecks a layout and keeps the Fit crop", () => {
     const withCrop = { ...preferences, "9:16": { layouts: preferences["9:16"].layouts, fitCrop: "4:3" as const } };
     const next = toggleAllowedLayout(withCrop, "9:16", "fit");
-    expect(next["9:16"]).toEqual({ layouts: ["fill", "split"], fitCrop: "4:3" });
+    expect(next["9:16"]).toEqual({ layouts: ["fill", "split", "screenshare", "gameplay"], fitCrop: "4:3" });
   });
 
   test("refuses to uncheck the last layout", () => {

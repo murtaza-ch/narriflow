@@ -3,11 +3,13 @@ import { join } from "node:path";
 import {
 	compositionAssetRef,
 	planClipComposition,
+	SCENE_LAYOUT_MIN_AUTO_SEC,
 } from "@narriflow/composition-plan";
 import {
 	buildClipCutPlan,
 	captionPresetSchema,
 	editorDocumentSchema,
+	sourceToEdited,
 	studioEditsSchema,
 } from "@narriflow/validators";
 import {
@@ -116,6 +118,8 @@ type Scenario = {
 	sliver?: boolean;
 	/** Moves the clip window after analysis, as a Studio trim does. */
 	trim?: boolean;
+	/** Whether the plan must hold the wide shot at the solo layout around it (`holdShortLayoutDepartures`). */
+	held?: boolean;
 };
 
 const cfrSource = (outputTsOffset: number) => (sourcePath: string) => [
@@ -144,6 +148,14 @@ const constantRateSpecs: Spec[] = [
 	startSecs: [startSec],
 	trim: () => ({ startSec: 4.3, endSec: 7.0 }),
 	sourceArgs: cfrSource(outputTsOffset),
+	// The short-layout rule: a cut inside the 1.27 s wide shot leaves it 0.77 s on the edited timeline, between two
+	// solo shots, so it keeps the solo shots' Fill and frames its own first subject from its first frame to its last.
+	extraScenarios: (spec: Spec): Record<string, Scenario> => ({
+		"held-departure": {
+			durationSec: 3.2, padded: false, held: true,
+			deletedRanges: () => [{ startSec: spec.videoStartSec + (spec.cameraFrames[0] + 11.5) * spec.frameSec, endSec: spec.videoStartSec + (spec.cameraFrames[0] + 41.5) * spec.frameSec }],
+		},
+	}),
 }));
 
 /** A variable-rate fixture's clock: native frame `index` is at `index / fps`
@@ -425,7 +437,7 @@ for (const spec of [...constantRateSpecs, ...variableRateSpecs]) {
 						const [firstCut, secondCut] = boundaries.map((boundary) => boundary - analysisStartSec) as [number, number];
 						const samples = Array.from({ length: Math.floor(rangeDurationSec * 4) }, (_, index) => {
 							const t = index / 4;
-							return { t, faces: t >= firstCut && t < secondCut ? [face(0.16, 0.15), face(0.84, 0.15)] : [face(0.5, 0.3)] };
+							return { t, faces: t >= firstCut && t < secondCut ? [face(0.16, 0.15), face(0.84, 0.15)] : [face(0.5, 0.3)], seams: [] };
 						});
 						const analysisWorker: WorkerProcessModule = {
 							inspectMedia: (request) => worker.inspectMedia(request),
@@ -455,7 +467,7 @@ for (const spec of [...constantRateSpecs, ...variableRateSpecs]) {
 								now: Date.now,
 								delay: async () => {},
 							},
-							createLayoutEvidenceDetectors({ workerProcess: analysisWorker, config: parseRenderConfig({ REFRAME_SCENE_THRESHOLD: "0.1" }), signal }),
+							createLayoutEvidenceDetectors({ workerProcess: analysisWorker, config: parseRenderConfig({}), signal }),
 						);
 						if ("state" in evidence) throw new Error(`camera evidence ${evidence.reason}`);
 						// Halfway between the old shot's last frame (grid slot for a
@@ -526,6 +538,17 @@ for (const spec of [...constantRateSpecs, ...variableRateSpecs]) {
 					expect(Math.abs(output.facts!.audios[0]!.startTimeSec!)).toBeLessThan(0.001);
 					// A slot longer than 50 ms rounds the length by up to one slot.
 					expect(Math.abs(output.durationSec! - result.plan.editedDurationSec)).toBeLessThan(Math.max(0.05, spec.frameSec));
+					// The layout the plan shows for a kept source frame, found at its edited time. The wide shot is Split, or, when a cut leaves it a departure
+					// from the solo Fill shorter than SCENE_LAYOUT_MIN_AUTO_SEC on the edited timeline, held at Fill on its own
+					// first (red) subject. Either way every frame of it must show its own subjects: a crop that switches a frame
+					// early or late shows black, the other subject or the blue solo frame.
+					const sourceScenes = result.plan.targets[0]!.scenes.filter((scene) => scene.layout);
+					const layoutAt = (sourceFrame: number) => {
+						const editedSec = sourceToEdited(cutPlan.map, spec.videoStartSec + sourceFrame * spec.frameSec);
+						return sourceScenes.find((scene) => scene.layout!.range.startSec <= editedSec && editedSec < scene.layout!.range.endSec)?.layout;
+					};
+					const wideLayouts = new Map<string, NonNullable<ReturnType<typeof layoutAt>>>();
+					let wideFrames = 0;
 					for (let frame = 0; frame < frameCount; frame += 1) {
 						if (insertedFrames && frame >= insertionFrame && frame < insertionFrame + insertedFrames) {
 							const rgb = [...decoded.stdout.subarray(frame * bytesPerFrame, frame * bytesPerFrame + 3)];
@@ -534,10 +557,30 @@ for (const spec of [...constantRateSpecs, ...variableRateSpecs]) {
 						}
 						const sourceFrame = sourceFrames[frame - (insertedFrames && frame >= insertionFrame ? insertedFrames : 0)]! + firstFrame;
 						const wide = sourceFrame >= spec.cameraFrames[0] && sourceFrame < spec.cameraFrames[1];
-						for (const [offset, channel] of [[0, wide ? 0 : 2], [12, wide ? 1 : 2]]) {
-							const rgb = [...decoded.stdout.subarray(frame * bytesPerFrame + offset!, frame * bytesPerFrame + offset! + 3)];
-							if (rgb[channel!]! < Math.max(...rgb.filter((_, index) => index !== channel)) + 40) incorrectFrames.push(`seek ${clipStartSec} frame ${frame} (source slot ${sourceFrame}, wide ${wide}) rgb ${rgb}`);
+						const layout = layoutAt(sourceFrame);
+						if (wide && layout) {
+							wideFrames += 1;
+							wideLayouts.set(`${layout.kind} ${layout.range.startSec}`, layout);
 						}
+						const held = wide && layout?.kind === "fill";
+						for (const [offset, channel] of [[0, wide ? 0 : 2], [12, wide && !held ? 1 : wide ? 0 : 2]]) {
+							const rgb = [...decoded.stdout.subarray(frame * bytesPerFrame + offset!, frame * bytesPerFrame + offset! + 3)];
+							if (rgb[channel!]! < Math.max(...rgb.filter((_, index) => index !== channel)) + 40) incorrectFrames.push(`seek ${clipStartSec} frame ${frame} (source slot ${sourceFrame}, wide ${wide}, ${layout?.kind}) rgb ${rgb}`);
+						}
+					}
+					// One layout scene for the whole wide shot, Split or held Fill, and the hold follows the rule: only a
+					// shot under the limit is held, and one under it between two solo shots always is.
+					const [wideLayout, ...otherLayouts] = [...wideLayouts.values()];
+					if (!wideLayout || otherLayouts.length) incorrectFrames.push(`seek ${clipStartSec}: wide shot layouts ${[...wideLayouts.keys()]}`);
+					else if (wideLayout.kind !== "split" && wideLayout.kind !== "fill") incorrectFrames.push(`seek ${clipStartSec}: wide shot shows ${wideLayout.kind}`);
+					else {
+						const held = wideLayout.kind === "fill";
+						const wideSec = wideFrames * spec.frameSec;
+						const between = sourceScenes.some((scene) => scene.layout!.range.endSec <= wideLayout.range.startSec + 1e-6) &&
+							sourceScenes.some((scene) => scene.layout!.range.startSec >= wideLayout.range.endSec - 1e-6);
+						if (held && wideSec >= SCENE_LAYOUT_MIN_AUTO_SEC + spec.frameSec / 2) incorrectFrames.push(`seek ${clipStartSec}: a ${wideSec} s wide shot held`);
+						if (!held && between && !insertedFrames && wideSec < SCENE_LAYOUT_MIN_AUTO_SEC - spec.frameSec / 2) incorrectFrames.push(`seek ${clipStartSec}: a ${wideSec} s wide shot between solo shots not held`);
+						if (scenario.held !== undefined && held !== scenario.held) incorrectFrames.push(`seek ${clipStartSec}: wide shot held ${held}, expected ${scenario.held}`);
 					}
 				}
 				expect([...new Set(incorrectFrames)]).toEqual([]);
@@ -768,7 +811,7 @@ for (const [label, clipSpec, rangeStarts] of [
 			const probe = await worker.inspectMedia({ sourcePath, signal, deadlineMs: 120000 });
 			const frameRate = probe.videoClock!.constantRate!;
 			const rate = frameRate.numerator / frameRate.denominator;
-			const detectors = createLayoutEvidenceDetectors({ workerProcess: worker, config: parseRenderConfig({ REFRAME_SCENE_THRESHOLD: "0.1" }), signal });
+			const detectors = createLayoutEvidenceDetectors({ workerProcess: worker, config: parseRenderConfig({}), signal });
 			const detect = async (startSec: number) =>
 				(await detectors.detectSceneCuts({ sourcePath, startSec, durationSec: 9.5 - startSec, frameRate })).map((time) => time + startSec);
 			// Where a from-0 run puts them: halfway between the two slots at each switch.

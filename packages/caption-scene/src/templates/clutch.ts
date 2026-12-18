@@ -3,7 +3,7 @@ import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast, captionSceneMe
 import type { DemoScript } from "../demo";
 import { clamp, EASES, type Frames, kf, prog } from "../ease";
 import { exportFrameAtOrAfter, exportFrameTimes, paintedFrameCount } from "../frame-grid";
-import type { SceneCue } from "../input";
+import { type SceneCue, sceneCueLook } from "../input";
 import { balancedRows, cueDirection, rowVisualOrder } from "../layout";
 import { type SceneCapabilities, sceneElements } from "../look";
 import { type Box, type PathCmd, type Piece, type ShapePiece, SCENE_PIECE_BUDGET, type TextPiece, type Track } from "../scene";
@@ -332,7 +332,7 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
       const base = kind === "hero" ? HERO : kind === "small" ? SMALL : kind === "big" ? BIG : BODY;
       const floor = Math.min(base, FLOOR[kind]);
       const text = texts[w]!;
-      const rot = hero ? heroTilt.get(w)!.tilt : ((w * 7 + index * 3) % 5) - 2;
+      const rot = hero ? heroTilt.get(w)!.tilt : ((w * 7 + sceneCueLook(cue) * 3) % 5) - 2;
       const make = (part: number, parts: number, piece: string, size: number): Item => {
         const m = metric(piece);
         return {
@@ -465,7 +465,7 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
     y: number;
   }
   const boxesOf = (it: Item) => [restBox(it), ...(markBox(it) ? [markBox(it)!] : [])];
-  const startSign = hash(index, 1, texts.join(" ")) < 0.5 ? -1 : 1;
+  const startSign = hash(sceneCueLook(cue), 1, texts.join(" ")) < 0.5 ? -1 : 1;
   const placeRows = (): Placed[] => {
     const placed: Placed[] = [];
     const rowY: number[] = [];
@@ -481,7 +481,7 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
         here.push(p);
       }
       const span = unionOf(here.flatMap((p) => boxesOf(p.it).map((b) => moveBox(b, p.x, 0))));
-      const stagger = rowsOf.length > 1 ? startSign * (r % 2 ? -1 : 1) * (STAGGER_MIN + (STAGGER_MAX - STAGGER_MIN) * hash(index, r + 2, texts.join(" "))) : 0;
+      const stagger = rowsOf.length > 1 ? startSign * (r % 2 ? -1 : 1) * (STAGGER_MIN + (STAGGER_MAX - STAGGER_MIN) * hash(sceneCueLook(cue), r + 2, texts.join(" "))) : 0;
       let dx = stagger - (span.x1 + span.x2) / 2;
       dx = Math.min(Math.max(dx, -column / 2 - span.x1), column / 2 - span.x2);
       for (const p of here) p.x += dx;

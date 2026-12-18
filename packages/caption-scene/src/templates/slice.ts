@@ -1,7 +1,7 @@
 import type { DemoScript } from "../demo";
 import { type Ease, type Frames, EASES, clamp, prog } from "../ease";
 import { sampleFrames } from "../frames";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { lookCountsBefore, type SceneCue, sceneCueLook, type SceneInput, type SceneProgram } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, lastSpokenMs, rowVisualOrder, rowsFromRoles, sceneSpace } from "../layout";
 import type { Clip, PathCmd, Piece, ShapePiece, TextPiece } from "../scene";
 import { pathBounds, roundedRectPath, starPath } from "../shapes";
@@ -234,7 +234,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, heroCount
   const hasHero = split.hero.length > 0;
   const counter = hasHero ? heroCount : plainCount;
   const stairMirrored = hasHero && heroCount % 2 === 1;
-  const diagMirrored = Math.floor(counter / 2) % 2 === 1 && cueNumber > 0;
+  const diagMirrored = Math.floor(counter / 2) % 2 === 1 && heroCount + plainCount > 0;
   const star = hasHero ? null : STARS[plainCount % STARS.length]!;
   const fromLeft = rtl === diagMirrored;
   const band = cueNumber * 8;
@@ -502,7 +502,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, heroCount
     const begin = lastWord.startMs - 40;
     const from = begin + 4;
     const to = exitBase + EXIT_MS * g;
-    const jitter = ((sliceHash(cue.index, cue.words[0]!.text) % 1000) / 1000 - 0.5) * (360 / star.points);
+    const jitter = ((sliceHash(sceneCueLook(cue), cue.words[0]!.text) % 1000) / 1000 - 0.5) * (360 / star.points);
     const spring = (t: number) => EASES.spring(prog(t, begin, 520));
     const out = (t: number) => EASES.in(prog(t, exitBase, EXIT_MS * g));
     const edges = sorted(from, begin + 520, exitBase, to).filter((t) => t >= from && t <= to);
@@ -528,15 +528,11 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, heroCount
 
 export const sliceProgram: SceneProgram = {
   build(input) {
-    let heroes = 0;
-    let plain = 0;
     const pieces: Piece[] = [];
     input.cues.forEach((cue, number) => {
       if (cue.words.length === 0) return;
-      const hasHero = cue.words.some((word) => word.role === "hero");
-      pieces.push(...buildCue(cue, number, input, heroes, plain));
-      if (hasHero) heroes++;
-      else plain++;
+      const looks = lookCountsBefore(input.cues, number);
+      pieces.push(...buildCue(cue, number, input, looks.hero, looks.plain));
     });
     return { pieces };
   },

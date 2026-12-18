@@ -32,7 +32,7 @@ function makeDocument(startSec = 10, endSec = 40): EditorDocument {
 function makeLayoutEvidence(): ClipLayoutEvidence {
   return {
     version: 2,
-    engine: "scene-evidence-v2",
+    engine: "scene-evidence-v3",
     sourceIdentity: compositionAssetRef("source", "project"),
     analyzedAtISO: "2026-12-04T00:00:00.000Z",
     rangeStartSec: 6,
@@ -45,10 +45,10 @@ function makeLayoutEvidence(): ClipLayoutEvidence {
       {
         startSec: 6,
         endSec: 44,
-        content: "camera",
         group: false,
         facecam: false,
         subjects: [],
+        dividers: [],
       },
     ],
   };
@@ -621,7 +621,7 @@ describe("StudioEditingSession preview eligibility seam", () => {
   describe("layout evidence follows the data, not a clock", () => {
     const failure = (): ClipLayoutEvidenceFailure => ({
       version: 2,
-      engine: "scene-evidence-v2",
+      engine: "scene-evidence-v3",
       sourceIdentity: compositionAssetRef("source", "project"),
       analyzedAtISO: "2026-12-05T00:00:00.000Z",
       state: "failed",

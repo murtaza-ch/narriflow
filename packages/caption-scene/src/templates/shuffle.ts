@@ -3,7 +3,7 @@ import type { DemoScript } from "../demo";
 import { EASES, type Frames, clamp, kf, lerp, prog } from "../ease";
 import { SCENE_DEFAULT_FPS, exportFrameAtOrBefore, paintedFrameCount, sceneSampleRate } from "../frame-grid";
 import { sampleFrames } from "../frames";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { looksBefore, type SceneCue, type SceneInput, type SceneProgram } from "../input";
 import { type SceneSpace, balancedRows, clampToSafeArea, cueDirection, rowVisualOrder, sceneSpace } from "../layout";
 import { type Piece, type ShapePiece, type TextPiece, type Track, SCENE_PERSPECTIVE_PX, sceneBoundsAt } from "../scene";
 import { roundedRectPath } from "../shapes";
@@ -293,7 +293,7 @@ function wordInfo(ctx: Ctx, cue: SceneCue, cueNumber: number, at: number, name: 
     ctx.wordCache.set(key, metrics);
   }
   const hero = word.role === "hero";
-  const order = letters && hero ? shuffleOrder(units, shuffleRng(shuffleHash(`${cueNumber}:${at}:${text}`))) : units.map((_, i) => i);
+  const order = letters && hero ? shuffleOrder(units, shuffleRng(shuffleHash(`${looksBefore(ctx.input.cues, cueNumber).length}:${at}:${text}`))) : units.map((_, i) => i);
   return { at, text, hero, units, letters, adv: metrics.adv, pen: metrics.pen, ink: metrics.ink, spec, ls, order, loose: hero && letters && loose };
 }
 
@@ -416,9 +416,11 @@ function cuePieces(ctx: Ctx, plan: Plan): Piece[] {
   const { input } = ctx;
   const S = ctx.u * layout.k;
   const band = plan.index * 512;
+  // The cue's place among the looks seeds its beats, tiles and chips: both pieces of a cut cue alike.
+  const seat = looksBefore(input.cues, plan.index).length;
   const to = plan.to;
   const shadow = input.colours.shadow;
-  const rng = shuffleRng(cueSeed(cue, plan.index, "beats"));
+  const rng = shuffleRng(cueSeed(cue, seat, "beats"));
   const pieces: Piece[] = [];
   const fromOf = (s: number) => (s <= plan.start ? plan.from : Math.max(plan.from, s - LEAD));
 
@@ -540,7 +542,7 @@ function cuePieces(ctx: Ctx, plan: Plan): Piece[] {
     const hd = HOP_MS * c;
     const wd = WAVE_MS * c;
     const parts = layout.items.filter((other) => other.word === wi).sort((p, q) => p.part - q.part);
-    const tr = shuffleRng(shuffleHash(`${plan.index}:${wi.at}:${wi.text}:tiles`));
+    const tr = shuffleRng(shuffleHash(`${seat}:${wi.at}:${wi.text}:tiles`));
     // Slots of the scrambled row: the same runs of tiles, centred on their run.
     const slotOf: { x: number; y: number }[] = [];
     for (const part of parts) {
@@ -564,7 +566,7 @@ function cuePieces(ctx: Ctx, plan: Plan): Piece[] {
       fallX: (tr() - 0.5) * 160,
     }));
     const keep = Math.max(1, Math.ceil(n / MAX_CHIPS));
-    const offset = shuffleHash(`${plan.index}:${wi.at}`) % keep;
+    const offset = shuffleHash(`${seat}:${wi.at}`) % keep;
     const hopHeight = item.h * (layout.rows.length > 1 ? 0.4 : 1);
     for (let i = item.a; i < item.b; i++) {
       const tile = item.tiles[i - item.a]!;
@@ -627,7 +629,7 @@ function cuePieces(ctx: Ctx, plan: Plan): Piece[] {
     if (dur < ctx.minMotion + 20) return;
     const size = chip.h * (0.13 + 0.05 * rng());
     // A bonus tile ends its row: its chips go outward, never over a neighbour.
-    const side = chip.low ? (cueDirection(cue) === "rtl" ? -1 : 1) : (n + (shuffleHash(`${plan.index}`) & 1)) % 2 === 0 ? 1 : -1;
+    const side = chip.low ? (cueDirection(cue) === "rtl" ? -1 : 1) : (n + (shuffleHash(`${seat}`) & 1)) % 2 === 0 ? 1 : -1;
     const [r1, r2, r3] = [rng(), rng(), rng()];
     const dx = side * chip.h * (chip.low ? 0.1 + 0.3 * r1 : 0.25 + 0.5 * r1);
     const rise = chip.h * (chip.low ? 0.2 : 0.38 + 0.14 * r2);

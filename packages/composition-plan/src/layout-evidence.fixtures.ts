@@ -31,7 +31,7 @@ export function layoutEvidenceFixture(input: {
   const scenes: readonly SceneInput[] = input.scenes ?? [range];
   return {
     version: 2,
-    engine: "scene-evidence-v2",
+    engine: "scene-evidence-v3",
     sourceIdentity: input.sourceIdentity,
     analyzedAtISO: "2026-12-04T00:00:00.000Z",
     rangeStartSec: range.startSec,
@@ -43,7 +43,6 @@ export function layoutEvidenceFixture(input: {
     scenes: scenes.map((scene, sceneIndex) => ({
       startSec: scene.startSec,
       endSec: scene.endSec,
-      content: scene.content ?? "camera",
       group: scene.group ?? false,
       facecam: scene.facecam ?? false,
       subjects: (scene.subjects ?? []).map((subject, index) => ({
@@ -55,6 +54,7 @@ export function layoutEvidenceFixture(input: {
         speechShare: subject.speechShare ?? null,
         track: [...(subject.track ?? [])],
       })),
+      dividers: [...(scene.dividers ?? [])],
     })),
   };
 }

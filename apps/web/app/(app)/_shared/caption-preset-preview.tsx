@@ -88,7 +88,7 @@ export function ClassicSample({
       justifyContent="center"
       data-preview-part="caption"
     >
-      <CaptionCue preset={preset} words={words} scale={scale} frameWidth={frameWidth} cueKey={cueIndex} cueIndex={cueIndex} reducedMotion={reducedMotion} />
+      <CaptionCue preset={preset} words={words} scale={scale} frameWidth={frameWidth} cueKey={cueIndex} lookIndex={cueIndex} reducedMotion={reducedMotion} />
     </Box>
   );
 }

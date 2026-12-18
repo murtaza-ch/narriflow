@@ -1,4 +1,5 @@
 /** Multi-face detector samples (`reframe_detect.py --multi`). Scene evidence reads them. */
+import type { Seam } from "./scene-dividers";
 
 // ---------------------------------------------------------------------------
 // Detector types (mirrors reframe_detect.py's --multi JSON output)
@@ -21,18 +22,10 @@ export interface DetectedFace {
   fm?: number | null;
 }
 
-/** Whole-frame graphics evidence from reframe_detect.py's "content" field. */
-export interface FrameContent {
-  /** Share of non-flat pixels that are hard edges. */
-  edge: number;
-  /** Frame area covered by text-line shaped components. */
-  text: number;
-}
-
-/** One detector sample in `--multi` mode: zero or more faces, sorted by cx. */
+/** One detector sample in `--multi` mode: zero or more faces, sorted by cx,
+ *  and the frame's divider-bar edge candidates, sorted by x. */
 export interface MultiFaceSample {
   t: number;
   faces: DetectedFace[];
-  /** Absent on detector output that predates the signal. */
-  content?: FrameContent;
+  seams: Seam[];
 }

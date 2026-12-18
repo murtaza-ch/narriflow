@@ -46,6 +46,17 @@ describe("overlapping cues leave when the next one starts (fix 4)", () => {
     expect(sceneCuesFromLayers([layer(0, 1, 3)])[0]!.endMs).toBe(2200 + SCENE_CUE_TAIL_MS);
   });
 
+  test("the tail stops at the layout boundary that moves captions (`holdUntilSec`), never before the cue's window ends", () => {
+    const held = (holdUntilSec: number) => sceneCuesFromLayers([{ ...layer(0, 1, 3), holdUntilSec }, layer(1, 5, 3)])[0]!.endMs;
+    expect(held(2.5)).toBe(2500);
+    expect(held(2.2)).toBe(2200);
+    // Further than the tail, or before the window's end (a boundary the cue overran by less than a piece), changes nothing more.
+    expect(held(4)).toBe(2200 + SCENE_CUE_TAIL_MS);
+    expect(held(2.1)).toBe(2200);
+    // The next cue still wins when it comes first.
+    expect(sceneCuesFromLayers([{ ...layer(0, 1, 3), holdUntilSec: 2.6 }, layer(1, 2.4, 3)])[0]!.endMs).toBe(2400);
+  });
+
   const area = (box: Box) => Math.max(0, box.x2 - box.x1) * Math.max(0, box.y2 - box.y1);
   const intersection = (a: Box, b: Box) => area({ x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1), x2: Math.min(a.x2, b.x2), y2: Math.min(a.y2, b.y2) });
   const union = (boxes: Box[]): Box | null =>

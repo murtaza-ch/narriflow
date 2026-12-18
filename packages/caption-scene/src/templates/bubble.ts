@@ -3,7 +3,7 @@ import type { DemoScript } from "../demo";
 import { EASES, type Frames, clamp, lerp, prog } from "../ease";
 import { SCENE_DEFAULT_FPS, paintedFrameCount, sceneSampleRate } from "../frame-grid";
 import { sampleFrames } from "../frames";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { lookCountsBefore, type SceneCue, sceneCueLook, type SceneInput, type SceneProgram } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, rowVisualOrder, sceneSpace } from "../layout";
 import { type Box, type Clip, type Piece, type ShapePiece, type TextPiece, type Track, mixColour, pieceBounds } from "../scene";
 import { ellipsePath, polygonPath, roundedRectPath, sparklePath } from "../shapes";
@@ -705,10 +705,10 @@ function bubblePieces(n: number, cue: SceneCue, geo: Geo, bubble: BubbleGeo, pla
   const side = seeded(cue.words.map((word) => word.text).join(" "), 31) < 0.5 ? -1 : 1;
   const ringAt = doneAt + 40;
   for (let i = 0; i < 2; i++) {
-    const phi = ((-62 + i * 24 + (seeded(`${cue.index}`, 41 + i) - 0.5) * 12) * Math.PI) / 180;
+    const phi = ((-62 + i * 24 + (seeded(`${sceneCueLook(cue)}`, 41 + i) - 0.5) * 12) * Math.PI) / 180;
     const x = bx + side * Math.cos(phi) * d.rx * 1.12;
     const y = by + Math.sin(phi) * d.ry * 1.12;
-    const r = (9 + 7 * seeded(`${cue.index}r`, 51 + i)) * S;
+    const r = (9 + 7 * seeded(`${sceneCueLook(cue)}r`, 51 + i)) * S;
     const at = ringAt + i * 110;
     const to = Math.min(goneAt, at + 640);
     if (paintedFrameCount(at, to, fps) >= 3) out.push(ringPiece(n, i, x, y, r, at, to, [side * 6 * S, -34 * S], palette, S, z + 7));
@@ -716,7 +716,7 @@ function bubblePieces(n: number, cue: SceneCue, geo: Geo, bubble: BubbleGeo, pla
   const tw = doneAt + 60;
   const twTo = Math.min(goneAt, tw + 640);
   if (paintedFrameCount(tw, twTo, fps) >= 4) {
-    const sr = (16 + 8 * seeded(`${cue.index}s`, 61)) * S;
+    const sr = (16 + 8 * seeded(`${sceneCueLook(cue)}s`, 61)) * S;
     // The sparkle sits on the bubble's upper edge, upper-left by default; a pill's label fills its edge, so the sparkle takes the
     // first spot on the outline (or just outside it) that no letter's box reaches, and is left out when there is none.
     const letters = out.flatMap((piece) => (piece.kind === "text" && /^bubble:\d+:w\d+l\d+$/.test(piece.id) ? [piece] : []));
@@ -761,14 +761,13 @@ export const bubbleProgram: SceneProgram = {
       { tube: input.colours.accent, core: lighter(input.colours.accent, "#FFE04A", SAMPLE_FIRE) },
       { tube: sceneColour(input, COOL), core: lighter(sceneColour(input, COOL), "#4DF3FF", COOL_TUBE) },
     ];
-    let heroCount = 0;
     const pieces: Piece[] = [];
     for (const window of speechWindows(input, space.safe, LEAD, HOLD)) {
       const { cue, index: n, start, spokenEnd, from, to, bounds } = window;
       const lane = speechLaneSpace(space, bounds, ANCHOR);
-      const geo = layoutCue(cue, input, lane, heroCount);
+      // The bubble kind and palette cycle by the key-word looks before this cue's (a cue with a key word always gets a bubble).
+      const geo = layoutCue(cue, input, lane, lookCountsBefore(input.cues, n).hero);
       if (!geo) continue;
-      if (geo.bubble) heroCount++;
       const plan: Plan = { dy: 0, from, end: to, first: start, last: spokenEnd, box: geo.box };
       const ctx: Ctx = { input, u: space.u, fps, frameMs: 1000 / sceneSampleRate(fps), space: lane };
       pieces.push(...buildCue(n, cue, geo, plan, pal, ctx));

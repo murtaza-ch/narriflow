@@ -1,6 +1,6 @@
 import type { DemoScript } from "../demo";
 import { type Frames, EASES, kf, lerp, prog } from "../ease";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { type SceneCue, sceneCueLook, type SceneInput, type SceneProgram } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, exitAfterSpeech, fitScale, rowVisualOrder, sceneSpace } from "../layout";
 import type { Clip, PathCmd, Piece, ShapePiece, TextPiece } from "../scene";
 import { polygonPath, roundedRectPath } from "../shapes";
@@ -211,7 +211,7 @@ function buildCue(cue: SceneCue, input: SceneInput, number: number): Piece[] {
       return item;
     });
     const top = blockTop + ri * (height + ROW_GAP * f);
-    return { top, left, width, indent, items, tilt: dossierTilt(number, ri), pivot: { x: rtl ? left + width : left, y: top + height / 2 } };
+    return { top, left, width, indent, items, tilt: dossierTilt(sceneCueLook(cue), ri), pivot: { x: rtl ? left + width : left, y: top + height / 2 } };
   });
   const reach = Math.max(...rows.map((row) => row.indent + row.width));
   const heroRow = heroAt >= 0 ? rows.findIndex((row) => row.items.some((item) => item.index === heroAt)) : -1;
@@ -307,8 +307,8 @@ function buildCue(cue: SceneCue, input: SceneInput, number: number): Piece[] {
       const barH = BAR_HEIGHT_EM * size;
       const c0x = item.left + item.boxWidth / 2;
       const c0y = spanTop + (BAR_TOP_EM + BAR_HEIGHT_EM / 2) * size;
-      const own = (hash(number * 10 + item.index) - 0.5) * 1.2;
-      const dy = (hash(number * 10 + item.index + 5) - 0.5) * 4 * f;
+      const own = (hash(sceneCueLook(cue) * 10 + item.index) - 0.5) * 1.2;
+      const dy = (hash(sceneCueLook(cue) * 10 + item.index + 5) - 0.5) * 4 * f;
       const [rx, ry] = rotate(c0x - pivot.x, c0y - pivot.y, -own);
       const rest = { x: c0x + (rx - (c0x - pivot.x)), y: c0y + (ry - (c0y - pivot.y)) + dy };
       const barEnd = Math.min(tearTo, toMs);

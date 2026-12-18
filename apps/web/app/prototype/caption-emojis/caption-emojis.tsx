@@ -104,7 +104,7 @@ function ClassicFrame({ layers, clock, scale, debug }: FrameProps) {
             scale={scale}
             frameWidth={CANVAS.width * scale}
             cueKey={layer.id}
-            cueIndex={layer.cueIndex}
+            lookIndex={layer.lookIndex}
             preformatted
             language={layer.language}
             onLineSize={(width) => setLine((previous) => (previous?.cueId === layer.id && previous.width === width && previous.scale === scale ? previous : { cueId: layer.id, width, scale }))}

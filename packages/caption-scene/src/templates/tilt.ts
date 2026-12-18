@@ -1,3 +1,4 @@
+import { sceneCueLook } from "../input";
 import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
 import { clamp, kf, type Frames } from "../ease";
@@ -188,7 +189,7 @@ interface Item {
 }
 
 export const tiltProgram = galleryScene("tilt", 1290, (ctx) => {
-  const { cue, to, bounds, index } = ctx.window;
+  const { cue, to, bounds } = ctx.window;
   const { exit, exitAt, fps, side, input, space } = ctx;
   const pieces: Piece[] = [];
   // Brand guard: each colour is checked against the navy keyline it is actually drawn on, and falls back to the default palette.
@@ -316,7 +317,7 @@ export const tiltProgram = galleryScene("tilt", 1290, (ctx) => {
     return best;
   };
   const groups = wideRows() ?? [...groupsOf(lead), ...groupsOf(hero), ...groupsOf(tail)];
-  const blockTilt = TILTS[index % TILTS.length]!;
+  const blockTilt = TILTS[sceneCueLook(cue) % TILTS.length]!;
 
   const laidAt = (f: number) =>
     ctx.layout({
@@ -436,8 +437,8 @@ export const tiltProgram = galleryScene("tilt", 1290, (ctx) => {
     timing.set(at, made);
     return made;
   };
-  const phase = (index * 2.399) % (Math.PI * 2);
-  const heroFace = (k: number) => fills[(k + index) % fills.length]!;
+  const phase = (sceneCueLook(cue) * 2.399) % (Math.PI * 2);
+  const heroFace = (k: number) => fills[(k + sceneCueLook(cue)) % fills.length]!;
 
   // How many faces each word draws, so the ids are `w3` for a whole word and `w3l0 ...` for pieces.
   // Per-letter colours are decided from the whole word before any wrapping: a long or shaped word swings whole, a wrapped
@@ -545,7 +546,7 @@ export const tiltProgram = galleryScene("tilt", 1290, (ctx) => {
       running.set(item.word, number + 1);
       const id = multi ? `${ctx.id}:w${item.word}l${number}` : `${ctx.id}:w${item.word}`;
       const letters = heroLetters.get(item.word) ?? 0;
-      const fill = isHero ? (letters > 1 ? heroFace(number) : fills[(index + 1) % fills.length]!) : body;
+      const fill = isHero ? (letters > 1 ? heroFace(number) : fills[(sceneCueLook(cue) + 1) % fills.length]!) : body;
       const track: Track = { ...base };
       if (isHero && letters > 1 && motion) {
         // The lettering rolls across the word in 45 ms: each letter flips from the body red to its own fill.
@@ -622,7 +623,7 @@ export const tiltProgram = galleryScene("tilt", 1290, (ctx) => {
   // Sparkles: four around a key word, two on the last word of a cue without one, alternating corners, twinkling all hold.
   {
     const S = targetSize;
-    const mirror = index % 2 === 1;
+    const mirror = sceneCueLook(cue) % 2 === 1;
     const corners: readonly (readonly [number, number, number])[] = heroed
       ? [[-0.08, -0.02, 0.2], [1.06, -0.1, 0.27], [0.86, 1.02, 0.17], [0.1, 1.04, 0.15]]
       : mirror
@@ -656,7 +657,7 @@ export const tiltProgram = galleryScene("tilt", 1290, (ctx) => {
         sx: grow,
         sy: grow,
         rz: [[t0, 0], [lifeEnd, (lifeEnd - t0) * 0.03]],
-      }, SPARK[(si + index) % SPARK.length]!);
+      }, SPARK[(si + sceneCueLook(cue)) % SPARK.length]!);
       pieces.push({ ...shape, z: 7, stroke: { widthPx: 3 * u, colour: ink }, element: element("sparkles") });
     });
   }
@@ -667,7 +668,7 @@ export const tiltProgram = galleryScene("tilt", 1290, (ctx) => {
     const box = first.box;
     const S = first.cell.size;
     const t0 = timed(first.word).from;
-    const corners = side * (index % 2 ? -1 : 1) > 0
+    const corners = side * (sceneCueLook(cue) % 2 ? -1 : 1) > 0
       ? [{ x: box.x2, y: box.y1, dir: -45 }, { x: box.x1, y: box.y1, dir: -135 }, { x: box.x2, y: box.y2, dir: 45 }, { x: box.x1, y: box.y2, dir: 135 }]
       : [{ x: box.x1, y: box.y1, dir: -135 }, { x: box.x2, y: box.y1, dir: -45 }, { x: box.x1, y: box.y2, dir: 135 }, { x: box.x2, y: box.y2, dir: 45 }];
     const len = 0.17 * S;

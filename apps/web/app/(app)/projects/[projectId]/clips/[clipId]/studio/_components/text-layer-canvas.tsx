@@ -13,10 +13,15 @@
  * Only the grips capture the pointer over the selected frame: a press inside it goes through the
  * same topmost-layer hit test as anywhere else, and moves the selected layer only when that layer is
  * the one hit. With a layer selected and focused, the arrow keys nudge it (1%, Shift 5%).
+ *
+ * A plan's seam title hangs from its `positionY` (`positionYEdge: "top"`). A move or nudge starts
+ * from its drawn frame's centre and drops the flag, so it moves exactly with the pointer and commits
+ * an ordinary centred place; a resize keeps the flag, so the title keeps hanging from the seam.
  */
 
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Box, Portal } from "@chakra-ui/react";
+import type { CompositionTextLayerValue } from "@narriflow/composition-plan";
 import type { StudioTextLayer } from "@narriflow/validators";
 import type { CaptionTimeSource } from "./caption-block-painter";
 import { CaptionSceneLayers } from "./caption-scene-painter";
@@ -31,7 +36,8 @@ export interface TextLayerCanvasEntry {
    * layer's id; each piece is its own entry (its own window), laid out under this key.
    */
   readonly key: string;
-  readonly layer: StudioTextLayer;
+  /** The layer as the plan draws it (a seam title hangs from `positionY` by its top edge). */
+  readonly layer: CompositionTextLayerValue;
   /** Clip ms the layer is on screen, start inclusive, end exclusive. */
   readonly window: { readonly fromMs: number; readonly toMs: number };
 }
@@ -70,9 +76,11 @@ interface Draft {
   readonly patch: TextLayerGesturePatch;
 }
 
-function applyPatch(layer: StudioTextLayer, patch: TextLayerGesturePatch): StudioTextLayer {
+/** A gesture's draft drawn on the layer. A new `positionY` is a centre, so it drops the top-edge anchor; a resize keeps it. */
+function applyPatch(layer: CompositionTextLayerValue, patch: TextLayerGesturePatch): CompositionTextLayerValue {
   const { fontSize, ...place } = patch;
-  return { ...layer, ...place, ...(fontSize !== undefined ? { style: { ...layer.style, fontSize } } : {}) };
+  const { positionYEdge, ...centred } = layer;
+  return { ...(place.positionY === undefined ? layer : centred), ...place, ...(fontSize !== undefined ? { style: { ...layer.style, fontSize } } : {}) };
 }
 
 const CORNERS = [
@@ -118,6 +126,15 @@ export function TextLayerCanvas({ entries, canvas, scale, timeSource, timeSec, s
   const selected = onScreen.find((entry) => entry.layer.id === selectedId) ?? null;
   const selectedFrame = selected ? built?.layouts.get(selected.key)?.frame : undefined;
 
+  /** Where a move or nudge starts this entry from: its place, or for a top-anchored layer its drawn frame's centre. */
+  const centredPlace = useCallback(
+    (entry: TextLayerCanvasEntry): { positionX: number; positionY: number } => {
+      const frame = entry.layer.positionYEdge === "top" ? built?.layouts.get(entry.key)?.frame : undefined;
+      return { positionX: entry.layer.positionX, positionY: frame ? ((frame.y1 + frame.y2) / 2 / canvas.height) * 100 : entry.layer.positionY };
+    },
+    [built, canvas.height],
+  );
+
   /** How far this entry's frame may leave the canvas (`TextLayerReach`). */
   const reachOf = useCallback(
     (key: string): TextLayerReach => {
@@ -147,7 +164,7 @@ export function TextLayerCanvas({ entries, canvas, scale, timeSource, timeSec, s
       const rect = root.getBoundingClientRect();
       const widthPx = canvas.width * scale;
       const heightPx = canvas.height * scale;
-      const start = { positionX: layer.positionX, positionY: layer.positionY, widthPct: layer.widthPct, fontSize: layer.style.fontSize };
+      const start = { ...centredPlace(entry), widthPct: layer.widthPct, fontSize: layer.style.fontSize };
       const centre = { x: rect.left + (start.positionX / 100) * widthPx, y: rect.top + (start.positionY / 100) * heightPx };
       const startDistance = Math.max(1, Math.hypot(event.clientX - centre.x, event.clientY - centre.y));
       const origin = { x: event.clientX, y: event.clientY };
@@ -181,14 +198,14 @@ export function TextLayerCanvas({ entries, canvas, scale, timeSource, timeSec, s
       window.addEventListener("pointerup", up);
       window.addEventListener("pointercancel", cancel);
     },
-    [canvas.width, canvas.height, scale, onSelect, onCommit, reachOf],
+    [canvas.width, canvas.height, scale, onSelect, onCommit, reachOf, centredPlace],
   );
 
   const nudge = (event: React.KeyboardEvent, entry: TextLayerCanvasEntry): boolean => {
     const step = ARROWS[event.key];
     if (!step || !onNudge || entry.layer.id !== selectedId) return false;
     const by = event.shiftKey ? 5 : 1;
-    onNudge(entry.layer.id, nudgeTextLayer(entry.layer, step[0] * by, step[1] * by, reachOf(entry.key)));
+    onNudge(entry.layer.id, nudgeTextLayer(centredPlace(entry), step[0] * by, step[1] * by, reachOf(entry.key)));
     return true;
   };
 

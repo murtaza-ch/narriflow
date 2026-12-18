@@ -1,3 +1,4 @@
+import { looksBefore, sceneCueLook } from "../input";
 import type { DemoScript } from "../demo";
 import { EASES, lerp, prog } from "../ease";
 import { exportFrameTimes, paintedFrameCount, sceneSampleRate } from "../frame-grid";
@@ -369,7 +370,7 @@ export const snipsnapProgram = galleryScene("snipsnap", ANCHOR, (ctx) => {
       const widths = ids.map((i) => items[i]!.perPx * size);
       const textW = widths.reduce((sum, w) => sum + w, 0) + gap * (ids.length - 1);
       const width = textW + 2 * PAD_X * u;
-      const style = (index + li) % 4;
+      const style = (sceneCueLook(cue) + li) % 4;
       const shift = hero ? 0 : (li % 2 === 0 ? -52 : 56) * u * side;
       const rot = (hero ? -3.2 : li % 2 === 0 ? -4.2 : 3.4) * side;
       // Keep the whole label (tilt, pennant, the peeking label) inside the safe area.
@@ -389,8 +390,8 @@ export const snipsnapProgram = galleryScene("snipsnap", ANCHOR, (ctx) => {
       }
       const slot = li % 2 === 0 ? 1 : -1;
       return {
-        items: ids, hero, size, h: row.h, cx, cy, left, width, cells, rot, style, seed: index * 7 + li * 3 + 1,
-        set: sets[(index + li * 2 + (hero ? 1 : 0)) % sets.length]!,
+        items: ids, hero, size, h: row.h, cx, cy, left, width, cells, rot, style, seed: sceneCueLook(cue) * 7 + li * 3 + 1,
+        set: sets[(sceneCueLook(cue) + li * 2 + (hero ? 1 : 0)) % sets.length]!,
         peek: [24 * u * slot * side, -19 * u], peekRot: slot * 5 * side,
       };
     });
@@ -587,7 +588,7 @@ export const snipsnapProgram = galleryScene("snipsnap", ANCHOR, (ctx) => {
   const anchorRow = rows.find((row) => row.hero) ?? rows.at(-1)!;
   const anchorLi = rows.indexOf(anchorRow);
   const anchorWord = cue.words[items[anchorRow.items[0]!]!.at]!;
-  const doodlesBefore = input.cues.slice(0, index).reduce((sum, prior) => sum + (prior.words.length === 0 ? 0 : prior.words.some((word) => word.role === "hero") ? 2 : 1), 0);
+  const doodlesBefore = looksBefore(input.cues, index).reduce((sum, prior) => sum + (prior.words.length === 0 ? 0 : prior.words.some((word) => word.role === "hero") ? 2 : 1), 0);
   const taken: { x: number; y: number; r: number }[] = [];
 
   // The corners of a label, in the order a doodle tries them (the sample's top right, then bottom left).
@@ -631,9 +632,9 @@ export const snipsnapProgram = galleryScene("snipsnap", ANCHOR, (ctx) => {
     const when = showing(anchorWord.startMs + 50 + di * 120, 340, ready);
     if (!when) continue;
     taken.push({ x: spot.x, y: spot.y, r: reach * (spot.size / 100) * 1.07 + 6 * u });
-    const hash = rnd(index * 5 + di, 3);
+    const hash = rnd(sceneCueLook(cue) * 5 + di, 3);
     const angle = (di % 2 ? -1 : 1) * (10 + 20 * (hash * 0.5 + 0.5)) * side;
-    const phase = rnd(index * 5 + di, 7) * Math.PI;
+    const phase = rnd(sceneCueLook(cue) * 5 + di, 7) * Math.PI;
     const { onset, dur } = when;
     const { x: spotX, y: spotY, size: spotSize } = spot;
     const kk = spotSize / 100;
@@ -670,7 +671,7 @@ export const snipsnapProgram = galleryScene("snipsnap", ANCHOR, (ctx) => {
   {
     const row = rows[0]!;
     const holderOf = holderFor(row);
-    const hash = rnd(index * 3 + 1, 5);
+    const hash = rnd(sceneCueLook(cue) * 3 + 1, 5);
     // The fixed edge of the growing label: left for a left-to-right cue, right for right-to-left. The strip crosses the corner.
     const angle = -side * (38 + 14 * Math.abs(hash));
     const [lx, ly] = rotatePoint(-side * (row.width / 2 - 6 * u), -row.h / 2 + 2 * u, row.rot);
@@ -697,7 +698,7 @@ export const snipsnapProgram = galleryScene("snipsnap", ANCHOR, (ctx) => {
         x: bake((t) => at(t)[0], 0.2, onset, edges), y: bake((t) => at(t)[1], 0.2, onset, edges), sx: scale, sy: scale,
         rz: bake((t) => holderOf.pose(t).r - row.rot + angle * (0.5 + 0.5 * q(t)), 0.12, onset, edges), o: fade(onset),
       };
-      const colour = TAPE_COLOURS[(index + (hash > 0 ? 1 : 0)) % TAPE_COLOURS.length]!;
+      const colour = TAPE_COLOURS[(sceneCueLook(cue) + (hash > 0 ? 1 : 0)) % TAPE_COLOURS.length]!;
       pieces.push({ ...ctx.shape("tape", onset, polygonPath(TAPE.map(([x, y]): Pt => [x * u, y * u])), track), element: element("tape"), fill: { colour, alpha: 0.9 }, z: 20, toMs: to });
     }
   }
@@ -706,7 +707,7 @@ export const snipsnapProgram = galleryScene("snipsnap", ANCHOR, (ctx) => {
   // stack, a wide key word) a ring of spots at growing distances, so a cue keeps at least one scrap wherever any room exists.
   {
     const row = anchorRow;
-    const base = Math.floor((rnd(index * 11 + anchorLi, 2) * 0.5 + 0.5) * 8);
+    const base = Math.floor((rnd(sceneCueLook(cue) * 11 + anchorLi, 2) * 0.5 + 0.5) * 8);
     let placed = 0;
     const scrap = (angle: number, margin: number, radius: number, n: number): boolean => {
       const x = row.cx + Math.cos(angle) * (row.width / 2 + margin) * side;
@@ -718,7 +719,7 @@ export const snipsnapProgram = galleryScene("snipsnap", ANCHOR, (ctx) => {
       taken.push({ x, y, r: radius * 1.3 });
       const { onset: start, dur } = when;
       const q = (t: number) => (dur > 0 ? EASES.outExpo(prog(t, start, dur)) : 1);
-      const turn = (rnd(index * 13 + n, 6) > 0 ? 1 : -1) * (180 + 120 * Math.abs(rnd(index + n * 5, 8)));
+      const turn = (rnd(sceneCueLook(cue) * 13 + n, 6) > 0 ? 1 : -1) * (180 + 120 * Math.abs(rnd(sceneCueLook(cue) + n * 5, 8)));
       const edges = [start, start + dur];
       const fromX = row.cx;
       const fromY = row.cy;
@@ -727,13 +728,13 @@ export const snipsnapProgram = galleryScene("snipsnap", ANCHOR, (ctx) => {
         x: bake((t) => lerp(fromX, x, q(t)), 0.2, start, edges), y: bake((t) => lerp(fromY, y, q(t)), 0.2, start, edges), sx: scale, sy: scale,
         rz: bake((t) => turn * (1 - q(t)) + 30 * n, 0.12, start, edges), o: fade(start),
       };
-      const colour = [c.primary, c.highlight, c.accent, lime][(index + n) % 4]!;
+      const colour = [c.primary, c.highlight, c.accent, lime][(sceneCueLook(cue) + n) % 4]!;
       pieces.push({ ...ctx.shape(`scrap${placed}`, start, scrapPath(n, radius), track, colour), element: element("scraps"), z: 18, toMs: to });
       placed++;
       return true;
     };
     for (let n = 0; n < 8 && placed < 4; n++) {
-      scrap((((base + n * 3) % 8) * Math.PI) / 4 + rnd(index + n, 9) * 0.25, (30 + 14 * (rnd(index * 7 + n, 4) * 0.5 + 0.5)) * u, 20 * u, n);
+      scrap((((base + n * 3) % 8) * Math.PI) / 4 + rnd(sceneCueLook(cue) + n, 9) * 0.25, (30 + 14 * (rnd(sceneCueLook(cue) * 7 + n, 4) * 0.5 + 0.5)) * u, 20 * u, n);
     }
     for (const margin of [26, 44, 70, 100, 140]) {
       for (let step = 0; step < 24 && placed === 0; step++) scrap(((base + step) * Math.PI) / 12, margin * u, 14 * u, step);

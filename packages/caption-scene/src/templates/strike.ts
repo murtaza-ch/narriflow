@@ -2,7 +2,7 @@ import { captionColourContrast, normalizeProviderLanguageCode, toCaptionUpperCas
 import type { DemoScript } from "../demo";
 import { clamp, type Frames } from "../ease";
 import { exportFrameAtOrBefore, paintedFrameCount } from "../frame-grid";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { lookCountsBefore, type SceneCue, sceneCueLook, type SceneInput, type SceneProgram } from "../input";
 import { cueDirection, fitScale, greedyRows, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import { type ColourFrames, mixColour, type Piece, type ShapePiece, type TextPiece, type Track } from "../scene";
 import { roundedRectPath } from "../shapes";
@@ -143,7 +143,7 @@ function inkFor(fill: string, primary: string): string {
 }
 
 function cueSeed(cue: SceneCue): number {
-  let hash = cue.index;
+  let hash = sceneCueLook(cue);
   for (const word of cue.words) {
     for (const char of word.text) hash = Math.imul(hash ^ char.codePointAt(0)!, 16777619);
   }
@@ -349,12 +349,11 @@ export const strikeProgram: SceneProgram = {
       for (const { timing: before } of collisions) before.to = Math.min(before.to, timing.from);
       active.push(current);
     }
-    let heroCount = 0;
-    let plainCount = 0;
     return {
       pieces: placed.flatMap(({ timing, layout, top }) => {
         const hasHero = timing.cue.words.some((word) => word.role === "hero");
-        const beat = hasHero ? heroCount++ : plainCount++;
+        const looks = lookCountsBefore(input.cues, input.cues.indexOf(timing.cue));
+        const beat = hasHero ? looks.hero : looks.plain;
         return cuePieces(timing, layout, top, beat, input);
       }),
     };

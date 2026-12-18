@@ -1,6 +1,6 @@
 import type { DemoScript } from "../demo";
 import { type Frames, EASES, clamp, lerp, prog } from "../ease";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { type SceneCue, sceneCueLook, type SceneInput, type SceneProgram } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, lastSpokenMs, rowVisualOrder, sceneSpace } from "../layout";
 import type { CaptionFontName } from "@narriflow/validators";
 import { type ColourFrames, type Piece, type ShapePiece, type TextPiece, mixColour } from "../scene";
@@ -652,7 +652,7 @@ export const auraProgram: SceneProgram = {
       const hero = g.heroAt >= 0;
       const counter = hero ? heroCount++ : soloCount++;
       const arrangement = (counter + (hero ? 0 : 1)) % ARRANGEMENTS.length;
-      const mirror = (hash(`${cue.index}:${cue.words[0]!.text}`) & 1) === 1;
+      const mirror = (hash(`${sceneCueLook(cue)}:${cue.words[0]!.text}`) & 1) === 1;
       layouts.set(number, orbLayout(g, arrangement, mirror, space.u));
       centreX.set(number, space.x(CX) + dx);
       geometries.push(g);

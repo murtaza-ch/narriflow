@@ -5,7 +5,7 @@ import { renderCaptionTrack } from "./caption-ass";
 
 test("a classic caption ends at its cue boundary even when the final word overlaps the next cue", () => {
   const layer: CompositionCaptionVisualLayer = {
-    id: "caption:0", kind: "caption", emojis: [], cueIndex: 0,
+    id: "caption:0", kind: "caption", emojis: [], cueIndex: 0, lookIndex: 0,
     activeRange: { startSec: 0, endSec: 0.6 },
     anchor: { xPct: 50, yPct: 72 },
     destination: { x: 0, y: 0, width: 1080, height: 1920 },
@@ -27,7 +27,7 @@ test("a classic caption ends at its cue boundary even when the final word overla
 function render(id: string, texts = ["READY", "TO", "GO"]) {
   const preset = getCaptionPresetById(id)!.preset;
   const cue: CompositionCaptionVisualLayer = {
-    id: "caption:0", kind: "caption", emojis: [], cueIndex: 0,
+    id: "caption:0", kind: "caption", emojis: [], cueIndex: 0, lookIndex: 0,
     activeRange: { startSec: 0, endSec: 1.5 },
     anchor: { xPct: 50, yPct: 72 },
     destination: { x: 0, y: 0, width: 1080, height: 1920 },
@@ -40,7 +40,7 @@ function render(id: string, texts = ["READY", "TO", "GO"]) {
 function track(id: string, words: Array<{ text: string }>) {
   const preset = getCaptionPresetById(id)!.preset;
   const cue: CompositionCaptionVisualLayer = {
-    id: "caption:0", kind: "caption", emojis: [], cueIndex: 0,
+    id: "caption:0", kind: "caption", emojis: [], cueIndex: 0, lookIndex: 0,
     activeRange: { startSec: 0, endSec: words.length * 0.5 },
     anchor: { xPct: 50, yPct: 72 },
     destination: { x: 0, y: 0, width: 1080, height: 1920 },
@@ -53,7 +53,7 @@ function track(id: string, words: Array<{ text: string }>) {
 function cue(id: string, words: Array<string | { text: string; spaceBefore?: boolean }>, options: { language?: string | null; yPct?: number } = {}) {
   const preset = getCaptionPresetById(id)!.preset;
   const layer: CompositionCaptionVisualLayer = {
-    id: "caption:0", kind: "caption", emojis: [], cueIndex: 0,
+    id: "caption:0", kind: "caption", emojis: [], cueIndex: 0, lookIndex: 0,
     activeRange: { startSec: 0, endSec: words.length * 0.5 },
     anchor: { xPct: 50, yPct: options.yPct ?? 72 },
     destination: { x: 0, y: 0, width: 1080, height: 1920 },
@@ -140,7 +140,7 @@ describe("caption ASS paint contract", () => {
   test("libass-reported code points are forced out of the text on a re-render", () => {
     const preset = getCaptionPresetById("electric")!.preset;
     const cue: CompositionCaptionVisualLayer = {
-      id: "caption:0", kind: "caption", emojis: [], cueIndex: 2, activeRange: { startSec: 0, endSec: 1 }, anchor: { xPct: 50, yPct: 72 },
+      id: "caption:0", kind: "caption", emojis: [], cueIndex: 2, lookIndex: 2, activeRange: { startSec: 0, endSec: 1 }, anchor: { xPct: 50, yPct: 72 },
       destination: { x: 0, y: 0, width: 1080, height: 1920 }, rotationDeg: 0, opacity: 1, zIndex: 40, preset,
       words: [{ text: "AB\u2605", startSec: 0, endSec: 1 }],
     };
@@ -298,7 +298,7 @@ describe("classic preset snapshot", () => {
     const layers = fixture.map((entry, cueIndex): CompositionCaptionVisualLayer => {
       const cueStartSec = cueIndex * 2;
       return {
-        id: `caption:${cueIndex}`, kind: "caption", emojis: [], cueIndex,
+        id: `caption:${cueIndex}`, kind: "caption", emojis: [], cueIndex, lookIndex: cueIndex,
         activeRange: { startSec: cueStartSec, endSec: cueStartSec + 1.5 },
         anchor: { xPct: 50, yPct: 72 },
         destination: { x: 0, y: 0, width: 1080, height: 1920 },

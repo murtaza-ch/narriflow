@@ -1,3 +1,4 @@
+import { sceneCueLook } from "../input";
 import type { DemoScript } from "../demo";
 import type { Frames } from "../ease";
 import { paintedFrameCount } from "../frame-grid";
@@ -38,7 +39,7 @@ export const PIXEL_CAPABILITIES: SceneCapabilities = {
 const GLYPHS = "ABCDEFGHKMNOPRSTUVWXZ0123456789#%&*/<>=+?";
 
 export const pixelProgram = galleryScene("pixel", 1290, (ctx) => {
-  const { cue, index } = ctx.window;
+  const { cue } = ctx.window;
   const c = ctx.input.colours;
   const labelInk = sceneColour(ctx.input, INK);
   // Without its lime label the hero is drawn in the label's colour, so dark ink never lands on the footage.
@@ -61,7 +62,7 @@ export const pixelProgram = galleryScene("pixel", 1290, (ctx) => {
     const inkY = Math.max((b.y2 - b.y1) / 2, ...row.map((cell) => cell.size * 0.5));
     const w = inkX + (hero ? 48 : 32) * u;
     const h = Math.max((hero ? 90 : 46) * u, inkY + 12 * u);
-    const tilt = hero ? (index % 2 ? 3.6 : -3.6) * ctx.side : 0;
+    const tilt = hero ? (sceneCueLook(cue) % 2 ? 3.6 : -3.6) * ctx.side : 0;
     const [cos, sin] = rotatePoint(1, 0, tilt);
     const [sparkX, sparkY] = rotatePoint((w - 6 * u) * ctx.side, -h + 6 * u, tilt);
     const [bracketX, bracketY] = rotatePoint((w + 10 * u) * ctx.side, h + 12 * u, tilt);
@@ -130,7 +131,7 @@ export const pixelProgram = galleryScene("pixel", 1290, (ctx) => {
           if (paintedFrameCount(at, end, ctx.fps) < 2) break;
           const text = [...cell.text].map((char, slot) => {
             if (slot < Math.floor(cell.text.length * tick / 3)) return char;
-            const glyph = GLYPHS[(index * 11 + cell.at * 7 + slot * 13 + tick * 19) % GLYPHS.length]!;
+            const glyph = GLYPHS[(sceneCueLook(cue) * 11 + cell.at * 7 + slot * 13 + tick * 19) % GLYPHS.length]!;
             return hero ? glyph : glyph.toLowerCase();
           }).join("");
           const ink = ctx.input.measure(text, cell.face, cell.size, cell.spacing);

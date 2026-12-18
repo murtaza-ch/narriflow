@@ -827,7 +827,7 @@ describe("cue boxes for the other caption paths", () => {
 
   test("a classic line from a plan cue: the line box and advance centred on the anchor, grown by the outline at the fitted size", () => {
     const preset = { ...getCaptionPresetById("bold-pop")!.preset, outlineWidth: 6, outerOutlineWidth: 4 };
-    const planCue = { cueIndex: 1, activeRange: { startSec: 2, endSec: 3 }, anchor: { xPct: 50, yPct: 70 }, words: [{ text: "more" }, { text: "money" }], language: "en", preset };
+    const planCue = { cueIndex: 1, lookIndex: 1, activeRange: { startSec: 2, endSec: 3 }, anchor: { xPct: 50, yPct: 70 }, words: [{ text: "more" }, { text: "money" }], language: "en", preset };
     const px = preset.fontSize * 0.5;
     const line = classicLineCueBox(planCue, { widthEm: 4, heightEm: 1.5, px }, CANVAS);
     const stroke = 10 * 0.5;

@@ -91,6 +91,7 @@ function layer(frame: FrameCase): CompositionCaptionVisualLayer {
     id: "caption:0",
     kind: "caption",
     cueIndex: 0,
+    lookIndex: 0,
     activeRange: { startSec: 0, endSec: words.length * 0.5 },
     anchor: { xPct: 50, yPct: frame.yPct ?? 70 },
     destination: { x: 0, y: 0, width: CANVAS.width, height: CANVAS.height },

@@ -3,7 +3,7 @@ import type { DemoScript } from "../demo";
 import { EASES, kf, lerp, prog } from "../ease";
 import { paintedFrameCount } from "../frame-grid";
 import { sampleFrames } from "../frames";
-import type { SceneInput, SceneProgram } from "../input";
+import { sceneCueLook, type SceneInput, type SceneProgram } from "../input";
 import { type SceneSpace, sceneSpace } from "../layout";
 import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 import type { Box, Frames, Piece } from "../scene";
@@ -108,7 +108,7 @@ interface Unit {
 
 function comboCuesFor(grow: number): SceneProgram {
   return galleryScene("combo", 1320, (ctx) => {
-  const { cue, index, to } = ctx.window;
+  const { cue, to } = ctx.window;
   const { safe } = ctx.space;
   const c = ctx.input.colours;
   const ink = c.accent;
@@ -288,7 +288,7 @@ function comboCuesFor(grow: number): SceneProgram {
     const burst = Math.min(1, (to - from) / 360);
     if (paintedFrameCount(from, to, ctx.fps) < 2) continue;
     const { cx, cy, size } = wordBox[at]!;
-    const h = seeded(index, at, cue.words[at]!.text);
+    const h = seeded(sceneCueLook(cue), at, cue.words[at]!.text);
     const reach = (ox: number, oy: number) => Math.min(cx - safe.x1 + ox, safe.x2 - cx + ox, cy - safe.y1 + oy, safe.y2 - cy + oy);
     const end = (dur: number) => Math.min(to, Math.max(from + dur * burst, from + 2 * frame));
     const ringBase = 0.6 * size;

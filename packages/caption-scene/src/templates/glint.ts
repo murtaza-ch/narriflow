@@ -1,3 +1,4 @@
+import { sceneCueLook } from "../input";
 import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast, captionSceneMeta, toCaptionUpperCase } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
 import { clamp, type Ease } from "../ease";
@@ -183,7 +184,7 @@ const aabb = (cx: number, cy: number, w: number, h: number, angle: number): Box 
 const overlapArea = (a: Box, b: Box) => Math.max(0, Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1)) * Math.max(0, Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1));
 
 export const glintProgram = galleryScene("glint", 1290, (ctx) => {
-  const { cue, index, to, bounds } = ctx.window;
+  const { cue, to, bounds } = ctx.window;
   const { exit, exitAt, fps, space } = ctx;
   const c = ctx.input.colours;
   const { words } = cue;
@@ -275,7 +276,7 @@ export const glintProgram = galleryScene("glint", 1290, (ctx) => {
 
   // Row pitch from the painted depth above, the outline below, and what the rows' different tilts take at their ends.
   const rowTilt = (r: number) => ROW_TILT[r % 2]!;
-  const tilt = BLOCK_TILT[index % BLOCK_TILT.length]!;
+  const tilt = BLOCK_TILT[sceneCueLook(cue) % BLOCK_TILT.length]!;
   const shift: number[] = [0];
   rows.forEach((row, r) => {
     if (r === 0) return;
@@ -475,9 +476,9 @@ export const glintProgram = galleryScene("glint", 1290, (ctx) => {
       if (frames < 2 || end <= start) continue;
       const span = end - start;
       const still = frames < 4;
-      const heart = (index + j + pair) % 3 === 0 && pair === 1;
+      const heart = (sceneCueLook(cue) + j + pair) % 3 === 0 && pair === 1;
       const path = heart ? heartPath(radius * 0.9) : sparklePath(radius, 0, 0, 0.32);
-      const turn = ((index + j + pair) % 2 ? -1 : 1) * (heart ? 14 : 8);
+      const turn = ((sceneCueLook(cue) + j + pair) % 2 ? -1 : 1) * (heart ? 14 : 8);
       const shape = ctx.shape(`tw${target}-${j}${pair}`, start, path, {
         x: [[start, spot.x]], y: [[start, spot.y]],
         sx: still ? [[start, 0.8]] : [[start, 0.2], [start + 0.35 * span, 1, "out"], [end, 0, "in"]],

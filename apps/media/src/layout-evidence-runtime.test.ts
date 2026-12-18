@@ -32,14 +32,24 @@ describe("layout detector process boundary", () => {
 
   test("unreadable detector input retries and malformed JSON cannot become empty evidence", async () => {
     await expect(detectors(async () => ({ exitCode: 4, stdout: Buffer.from('{"error":"cannot open video"}') })).detectMultiFacePath(detection)).rejects.toMatchObject({ code: "analysis_input_unavailable", disposition: "retryable" });
-    for (const out of ["not json", '{}', '{"samples":[{"t":"bad","faces":[]}]}', '{"samples":[{"t":0,"faces":[],"content":{"edge":"x","text":0}}]}']) {
+    for (const out of ["not json", '{}', '{"samples":[{"t":"bad","faces":[]}]}']) {
       await expect(detectors(async () => ({ exitCode: 0, stdout: Buffer.from(out) })).detectMultiFacePath(detection)).rejects.toMatchObject({ code: "analysis_output_invalid", disposition: "retryable" });
     }
   });
 
-  test("frame content evidence reaches the layout engine", async () => {
-    const d = detectors(async () => ({ exitCode: 0, stdout: Buffer.from('{"samples":[{"t":0,"faces":[],"content":{"edge":0.41,"text":0.12}},{"t":0.25,"faces":[]}]}') }));
-    expect(await d.detectMultiFacePath(detection)).toEqual({ samples: [{ t: 0, faces: [], content: { edge: 0.41, text: 0.12 } }, { t: 0.25, faces: [] }] });
+  test("faces and seams reach the layout engine: other per-sample fields are not read", async () => {
+    const d = detectors(async () => ({ exitCode: 0, stdout: Buffer.from('{"samples":[{"t":0,"faces":[],"seams":[{"x":0.495,"h":0.98},{"x":0.505,"h":0.97}],"extra":{"edge":0.41}},{"t":0.25,"faces":[],"seams":[]}]}') }));
+    expect(await d.detectMultiFacePath(detection)).toEqual({ samples: [
+      { t: 0, faces: [], seams: [{ x: 0.495, h: 0.98 }, { x: 0.505, h: 0.97 }] },
+      { t: 0.25, faces: [], seams: [] },
+    ] });
+  });
+
+  test("missing or malformed seams fail like any malformed sample", async () => {
+    for (const seams of ['', ',"seams":{}', ',"seams":[{"x":0.5}]', ',"seams":[{"x":1.2,"h":0.9}]', ',"seams":[{"x":0.5,"h":-0.1}]', ',"seams":[null]']) {
+      const out = `{"samples":[{"t":0,"faces":[]${seams}}]}`;
+      await expect(detectors(async () => ({ exitCode: 0, stdout: Buffer.from(out) })).detectMultiFacePath(detection)).rejects.toMatchObject({ code: "analysis_output_invalid", disposition: "retryable" });
+    }
   });
 
   test("successful empty content remains available, with no camera cuts", async () => {
@@ -63,6 +73,8 @@ describe("layout detector process boundary", () => {
     const filter = args[args.indexOf("-vf") + 1]!;
     expect(filter).not.toContain("STARTPTS");
     expect(filter).toContain("(PTS+PREV_INPTS)/2");
+    // Every frame's score is printed; the peak rule, not ffmpeg, picks the cuts.
+    expect(filter.endsWith(",select='gte(scene,0)',metadata=print:key=lavfi.scene_score:file=-")).toBe(true);
     // "Seek + pts" is the one clock the render and the plan share: `-copyts` or
     // `-seek_timestamp` would hand back container timestamps, so adding the seek
     // again would move every camera boundary.
@@ -73,6 +85,18 @@ describe("layout detector process boundary", () => {
     // An ordinary source's analysis clock is seek + pts: no grid input option is present.
     expect(args).not.toContain("-itsoffset");
     expect(args).not.toContain("-noaccurate_seek");
+  });
+
+  test("camera cuts are score peaks among every printed frame, read under the worker's largest stdout cap", async () => {
+    let limit: number | undefined;
+    // 30 fps: 0.005 noise, a soft hard cut of 0.12 at frame 40, motion of 0.06 beside a 0.09 at frame 70 (not 3x its neighbours).
+    const scores = Array.from({ length: 90 }, (_, index) => index === 40 ? 0.12 : index === 70 ? 0.09 : index > 60 && index < 80 ? 0.06 : 0.005);
+    const d = detectors(async (request) => {
+      limit = request.maxStdoutBytes;
+      return { exitCode: 0, stdout: Buffer.from(scores.map((score, index) => `frame:${index} pts:${Math.round(index * 1_000_000 / 30)} pts_time:${(index / 30).toFixed(6)}\nlavfi.scene_score=${score.toFixed(6)}\n`).join("")) };
+    });
+    expect(await d.detectSceneCuts(detection)).toEqual([1.333333]);
+    expect(limit).toBe(64 * 1024 * 1024);
   });
 
   test("a variable-rate source is read on the same frame grid the render and the proxy use", async () => {

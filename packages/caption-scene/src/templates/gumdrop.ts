@@ -1,3 +1,4 @@
+import { sceneCueLook } from "../input";
 import type { DemoScript } from "../demo";
 import { paintedFrameCount } from "../frame-grid";
 import type { Piece } from "../scene";
@@ -40,10 +41,10 @@ const THEMES = [
 ] as const;
 
 export const gumdropProgram = galleryScene("gumdrop", 1290, (ctx) => {
-  const { cue, index, to } = ctx.window;
+  const { cue, to } = ctx.window;
   const c = ctx.input.colours;
   const ink = c.accent;
-  const theme = THEMES[index % THEMES.length]!.map((colour) => sceneColour(ctx.input, colour)) as [string, string, string, string];
+  const theme = THEMES[sceneCueLook(cue) % THEMES.length]!.map((colour) => sceneColour(ctx.input, colour)) as [string, string, string, string];
   const hasHero = cue.words.some((word) => word.role === "hero");
   const { cells, unit: u } = ctx.layout({
     column: 860, gap: 38, padding: 87, groups: roleRows(cue, 2),
@@ -70,7 +71,7 @@ export const gumdropProgram = galleryScene("gumdrop", 1290, (ctx) => {
     const { from, settled, motion } = ctx.enter(word, 230);
     const y = centreOf(cell);
     const sx = motion ? [[from, 0.5], [settled, 1, "outBack"]] as const : [[from, 1]] as const;
-    const base = ctx.face(cell, from, hero ? (index % THEMES.length ? theme[0] : c.highlight) : hasHero ? c.primary : theme[3], {
+    const base = ctx.face(cell, from, hero ? (sceneCueLook(cue) % THEMES.length ? theme[0] : c.highlight) : hasHero ? c.primary : theme[3], {
       y: ctx.drift(from, y, motion ? 19 * u : 0, settled, 34 * u), rz: [[from, -6 * ctx.side]], sx, sy: sx,
     });
     base.origin = { dx: 0, dy: (cell.inkTop + cell.inkBottom) / 2 };

@@ -1,6 +1,6 @@
 import type { DemoScript } from "../demo";
 import { EASES, type Frames, clamp, lerp, prog } from "../ease";
-import type { SceneCue, SceneInput, SceneProgram, SceneWord } from "../input";
+import { type SceneCue, sceneCueLook, type SceneInput, type SceneProgram, type SceneWord } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, exitAfterSpeech, fitScale, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import type { PathCmd, Piece, ShapePiece, TextPiece } from "../scene";
 import { pathBounds } from "../shapes";
@@ -438,7 +438,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
       const w = (probeW * size) / HERO_MAX;
       const radiusX = w / 2 + 66;
       const radiusY = (size * 0.78) / 2 + 58;
-      const loop = loopPoints(CX, 0, radiusX, radiusY, 1.3 + cueNumber * 0.9);
+      const loop = loopPoints(CX, 0, radiusX, radiusY, 1.3 + sceneCueLook(cue) * 0.9);
       // A tick overshoots to SPRING_PEAK of its size about its first point while it pops.
       const ticks = tickPoints(CX, 0, radiusX, radiusY).map((pts) => pts.map((q): Pt => [pts[0]![0] + (q[0] - pts[0]![0]) * SPRING_PEAK, pts[0]![1] + (q[1] - pts[0]![1]) * SPRING_PEAK]));
       const reach = pathBounds([...smoothPath(loop.top), ...smoothPath(loop.bottom), ...ticks.flatMap((pts) => smoothPath(pts))]);
@@ -482,7 +482,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
     const written = hs + hd;
 
     // Loop: top half left to right, then bottom half right to left.
-    const lp = loopPoints(CX, hy - 8, rx, ry, 1.3 + cueNumber * 0.9);
+    const lp = loopPoints(CX, hy - 8, rx, ry, 1.3 + sceneCueLook(cue) * 0.9);
     marks.push(strokeMark("loopTop", "circle", "wipeR", written + 20, 180, [smoothPath(lp.top)], lp.top));
     marks.push(strokeMark("loopBottom", "circle", "wipeL", written + 200, 180, [smoothPath(lp.bottom)], lp.bottom));
 

@@ -1,3 +1,4 @@
+import { sceneCueLook } from "../input";
 import { CAPTION_SCENE_BRAND_MIN_CONTRAST, type CaptionFontName, captionColourContrast, captionSceneMeta } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
 import { clamp, type Ease, EASES, kf, prog } from "../ease";
@@ -413,7 +414,7 @@ export const heliumProgram = galleryScene("helium", CY, (ctx) => {
 
   // One hue per cue, cycling cobalt, coral, mint (the preset's primary, highlight and accent).
   const defaults = captionSceneMeta("helium").colours;
-  const slot = (["primary", "highlight", "accent"] as const)[index % 3]!;
+  const slot = (["primary", "highlight", "accent"] as const)[sceneCueLook(cue) % 3]!;
   const pal = heliumPalette(input.colours[slot], defaults[slot]);
   const band = mixColour(pal.face, "#FFFFFF", 0.27);
 
@@ -649,7 +650,7 @@ export const heliumProgram = galleryScene("helium", CY, (ctx) => {
   const pose = (unit: Unit, t: number): Pose => {
     const keys = keysOf.get(unit)!;
     if (unit.hero) return heroPose(unit, t, unit.px, unit.py, kf(t, keys.y), kf(t, keys.s));
-    const b = bob(t, unit.spoken, unit.word * 1.7 + index, unit.fragment);
+    const b = bob(t, unit.spoken, unit.word * 1.7 + sceneCueLook(cue), unit.fragment);
     const m = move(t);
     const nudge = unit.nudge ? unit.nudge.dir * 5 * lu * Math.sin(Math.PI * prog(t, unit.nudge.at, 280)) : 0;
     const puff = unit.puff ? kf(t - unit.onset, [[0, 1], [150, 1.06, "out"], [380, 1, "inOut"]]) : 1;
@@ -846,7 +847,7 @@ export const heliumProgram = galleryScene("helium", CY, (ctx) => {
   }
 
   // --- two small balloons released beside the cue on every cue, inside the frames the cue really has ---
-  const seed = heliumHash(`${index}|${texts.join(" ")}`);
+  const seed = heliumHash(`${sceneCueLook(cue)}|${texts.join(" ")}`);
   const lastRow = rows.length - 1;
   const releaseUnit = heroed ? heroUnits[heroUnits.length - 1]! : units[units.length - 1]!;
   const stop = exitOn ? exitFrom : to;
@@ -873,7 +874,7 @@ export const heliumProgram = galleryScene("helium", CY, (ctx) => {
   };
   const wanted = (26 + (seed % 9)) * lu;
   const drift = (38 + ((seed >>> 3) % 24)) * lu;
-  const firstSide = (index % 2 === 0 ? 1 : -1) * (ctx.rtl ? -1 : 1);
+  const firstSide = (sceneCueLook(cue) % 2 === 0 ? 1 : -1) * (ctx.rtl ? -1 : 1);
   const frames0 = paintedFrameCount(release, Math.min(stop, release + BALLOON_MS), fps);
   // Beside the last row, the key word's row, then any row, this cue's side first: the largest pair (or single balloon) that
   // fits the room beside the row, clear of every word on its way up, inside the band.

@@ -104,7 +104,7 @@ function LiveCuePreview({ sticky = false }: { sticky?: boolean }) {
           scale={scale}
           frameWidth={stage.width}
           cueKey={layer.id}
-          cueIndex={layer.cueIndex}
+          lookIndex={layer.lookIndex}
           reducedMotion={reducedMotion}
           preformatted
           language={layer.language}

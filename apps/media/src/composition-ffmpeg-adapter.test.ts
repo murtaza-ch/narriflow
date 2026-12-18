@@ -75,7 +75,7 @@ interface EvidenceSubjectInput {
 	track?: { timeSec: number; cx: number; cy: number }[];
 }
 
-/** A `scene-evidence-v2` envelope whose analysed range is an uncut clip that starts at 0. */
+/** A `scene-evidence-v3` envelope whose analysed range is an uncut clip that starts at 0. */
 function layoutEvidence(input: {
 	sourceIdentity: string;
 	clipEndSec: number;
@@ -85,14 +85,13 @@ function layoutEvidence(input: {
 		endSec: number;
 		subjects?: EvidenceSubjectInput[];
 		facecam?: boolean;
-		content?: "camera" | "graphics";
 	}>;
 	facecam?: { x: number; y: number; w: number; h: number } | null;
 	contentMotion?: "static" | "moving" | null;
 }) {
 	return clipLayoutEvidenceSchema.parse({
 		version: 2,
-		engine: "scene-evidence-v2",
+		engine: "scene-evidence-v3",
 		sourceIdentity: input.sourceIdentity,
 		analyzedAtISO: "2026-12-04T00:00:00.000Z",
 		rangeStartSec: 0,
@@ -104,7 +103,6 @@ function layoutEvidence(input: {
 		scenes: input.scenes.map((scene) => ({
 			startSec: scene.startSec,
 			endSec: scene.endSec,
-			content: scene.content ?? "camera",
 			group: false,
 			facecam: scene.facecam ?? false,
 			subjects: (scene.subjects ?? []).map((subject) => ({
@@ -116,6 +114,7 @@ function layoutEvidence(input: {
 				speechShare: null,
 				track: subject.track ?? [],
 			})),
+			dividers: [],
 		})),
 	});
 }
@@ -499,7 +498,6 @@ function planScreenShare() {
 					{
 						startSec: 0,
 						endSec: 5,
-						content: "graphics",
 						facecam: true,
 						subjects: [{ id: "host", cx: 0.82, cy: 0.79, h: 0.1 }],
 					},
@@ -1922,8 +1920,8 @@ describe("composition FFmpeg adapter", () => {
 				"[0:v]settb=AVTB[composition_source_clock]",
 				"[composition_source_clock]trim=start=0.000000:end=5.000000,setpts=PTS-STARTPTS[composition_scene_0_trim]",
 				"[composition_scene_0_trim]split=2[composition_scene_0_layer_0_src][composition_scene_0_layer_1_src]",
-				"[composition_scene_0_layer_0_src]crop=934:830:12:192,scale=1080:960[composition_scene_0_layer_0]",
-				"[composition_scene_0_layer_1_src]crop=934:830:972:192,scale=1080:960[composition_scene_0_layer_1]",
+				"[composition_scene_0_layer_0_src]crop=486:432:238:358,scale=1080:960[composition_scene_0_layer_0]",
+				"[composition_scene_0_layer_1_src]crop=486:432:1198:358,scale=1080:960[composition_scene_0_layer_1]",
 				"[composition_scene_0_layer_0][composition_scene_0_layer_1]vstack=inputs=2,setsar=1,format=yuv420p[composition_scene_0]",
 				"[composition_scene_0]format=yuv420p[outv]",
 			],
@@ -1943,7 +1941,8 @@ describe("composition FFmpeg adapter", () => {
 			"[composition_source_clock]trim=start=0.000000:end=5.000000,setpts=PTS-STARTPTS[composition_scene_0_trim]",
 			"[composition_scene_0_trim]split=2[composition_scene_0_layer_0_src][composition_scene_0_layer_1_src]",
 			"[composition_scene_0_layer_0_src]crop=268:238:1440:734,scale=1080:960[composition_scene_0_layer_0]",
-			"[composition_scene_0_layer_1_src]crop=1216:1080:352:0,scale=1080:960[composition_scene_0_layer_1]",
+			// The screen crop slides left until it ends at the facecam rect (x 0.72 = 1382.4 px).
+			"[composition_scene_0_layer_1_src]crop=1216:1080:166:0,scale=1080:960[composition_scene_0_layer_1]",
 			"[composition_scene_0_layer_0][composition_scene_0_layer_1]vstack=inputs=2,setsar=1,format=yuv420p[composition_scene_0]",
 			"[composition_scene_0]format=yuv420p[outv]",
 		]);
@@ -3234,7 +3233,7 @@ describe("composition FFmpeg adapter", () => {
       outputLabel: "[outv]",
     });
     expect(compiled.filterParts.join(";")).toContain(
-      "x='if(lt(t,5.000),2*floor((12+(100-12)*(t-0.000)/5.000)/2),100)'",
+      "x='if(lt(t,5.000),2*floor((238+(100-238)*(t-0.000)/5.000)/2),100)'",
     );
   });
 
@@ -3415,8 +3414,9 @@ test("compiles 128 tracked Split scenes for four targets within the independent 
         startSec: index,
         endSec: index + 1,
         subjects: [
-          { id: `left-${index}`, cx: 0.27, track: [{ timeSec: index, cx: 0.25, cy: 0.5 }, { timeSec: index + 1, cx: 0.3, cy: 0.5 }] },
-          { id: `right-${index}`, cx: 0.73, track: [{ timeSec: index, cx: 0.75, cy: 0.5 }, { timeSec: index + 1, cx: 0.7, cy: 0.5 }] },
+          // Each face crosses more than its crop's hold margin, so every tile keeps a track.
+          { id: `left-${index}`, cx: 0.27, track: [{ timeSec: index, cx: 0.2, cy: 0.5 }, { timeSec: index + 1, cx: 0.35, cy: 0.5 }] },
+          { id: `right-${index}`, cx: 0.73, track: [{ timeSec: index, cx: 0.8, cy: 0.5 }, { timeSec: index + 1, cx: 0.65, cy: 0.5 }] },
         ],
       })),
     });

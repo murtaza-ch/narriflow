@@ -370,9 +370,11 @@ function FootageCanvasLayer({
     if (!footage?.available) return;
     footage.resize(cssWidth, cssHeight, dpr);
     const paint = () => {
+      // Effects animate at display cadence; the scene, layout and crops follow the frame on screen (a camera boundary
+      // sits between two frames, so the display time crosses it while the old frame is still uploaded).
       const timeSec = clock.getSnapshot();
       footage.draw(
-        drawListAt ? drawListAt(timeSec) : null,
+        drawListAt ? drawListAt(clock.presentedTime()) : null,
         clock.activeVideoElement(),
         clock.activeVideoFrameKey?.(),
         effectsAt(timeSec, clock.isPlaying()),

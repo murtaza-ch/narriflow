@@ -1,3 +1,4 @@
+import { sceneCueLook } from "../input";
 import type { CaptionFontName } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
 import { paintedFrameCount } from "../frame-grid";
@@ -37,7 +38,7 @@ export const MATCH_CAPABILITIES: SceneCapabilities = {
 };
 
 export const matchProgram = galleryScene("match", 1290, (ctx) => {
-  const { cue, index, to } = ctx.window;
+  const { cue, to } = ctx.window;
   const { colours, measure } = ctx.input;
   const gap = 24;
   const boxPad = 30;
@@ -90,7 +91,7 @@ export const matchProgram = galleryScene("match", 1290, (ctx) => {
         const start = from + i * 100;
         const end = Math.min(start + 100, ends);
         if (paintedFrameCount(start, end, ctx.fps) < 2) break;
-        const cut = CUTS[(i + index * 3) % CUTS.length]!;
+        const cut = CUTS[(i + sceneCueLook(cue) * 3) % CUTS.length]!;
         const sizePx = cell.size * cut.scale;
         const metric = measure(cell.text, cut.face, sizePx, cut.spacing);
         snapshots.push({ ...base, id: `${base.id}cut${i}`, element: element("font-flicker"), copy: true, z: 7, fromMs: start, toMs: end,

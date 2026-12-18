@@ -1,3 +1,4 @@
+import { sceneCueLook } from "../input";
 import { captionTextClusters } from "@narriflow/caption-fonts/caption-block";
 import { CAPTION_SCENE_BRAND_MIN_CONTRAST, type CaptionFontName, captionColourContrast, captionSceneMeta, toCaptionUpperCase } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
@@ -289,7 +290,7 @@ function steps(points: readonly (readonly [number, number])[]): Frames {
 }
 
 export const controllerProgram = galleryScene("controller", ANCHOR, (ctx) => {
-  const { cue, index, from: windowFrom, to, bounds } = ctx.window;
+  const { cue, from: windowFrom, to, bounds } = ctx.window;
   const { space, fps, input, rtl, side } = ctx;
   const u = space.u;
   const words = cue.words;
@@ -331,7 +332,7 @@ export const controllerProgram = galleryScene("controller", ANCHOR, (ctx) => {
     const base = kind === "solo" ? (heavy ? SOLO : SOLO_MINOR) : heavy ? BODY : MINOR;
     return { face: heavy ? HEAVY : LIGHT, base, floor: heavy ? FLOOR.heavy : FLOOR.light, spacing: heavy ? SPACING.heavy : SPACING.light, side: EDGE };
   };
-  const glyphKind = GLYPHS[index % GLYPHS.length]!;
+  const glyphKind = GLYPHS[sceneCueLook(cue) % GLYPHS.length]!;
   const reach = glyphReach(glyphKind);
   /** The gap between a glyph and the footprint beside it, so the glyph at its largest stays clear of the ink (sample px). */
   const glyphGapFor = (size: number, gap: number, pad: number) => Math.max(gap, reach.hx * size - size / 2 - pad + 0.06 * size);

@@ -3,7 +3,7 @@ import type { DemoScript } from "../demo";
 import { EASES, clamp, lerp, prog } from "../ease";
 import { SCENE_DEFAULT_FPS, exportFrameAtOrAfter, exportFrameAtOrBefore, paintedFrameCount, sceneSampleRate } from "../frame-grid";
 import { sampleFrames } from "../frames";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { lookCountsBefore, type SceneCue, sceneCueLook, type SceneInput, type SceneProgram } from "../input";
 import { balancedRows, cueDirection, lastSpokenMs, rowVisualOrder, sceneSpace, shiftPiece } from "../layout";
 import { type Box, type Clip, type Frames, type PathCmd, type Piece, type ShapePiece, type TextPiece, type Track, pieceBounds, sceneBoundsOver } from "../scene";
 import { pathBounds, polygonPath, rectPath, roundedRectPath } from "../shapes";
@@ -238,9 +238,6 @@ function cubePaths(cx: number, cy: number, half: number, dx: number, dy: number)
 interface Counters {
   /** The lead (ms before its first word) this cue's entrance uses: shorter when the cue before is squeezed against it. */
   lead: number;
-  cues: number;
-  heroes: number;
-  plain: number;
   /** The cue before: where its lockup is and when its last word ends (a cue that starts inside it stacks beside it). */
   prev: { box: Box; lastEnd: number } | null;
 }
@@ -305,16 +302,17 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
   const m = rtl ? -1 : 1;
   const texts = cue.words.map((word) => sceneCase(input, word.text, ledgeCase));
   const inkColour = sceneColour(input, INK);
-  const seed = ledgeHash(`${cue.index}|${cue.words.map((word) => word.text).join(" ")}`);
+  const seed = ledgeHash(`${sceneCueLook(cue)}|${cue.words.map((word) => word.text).join(" ")}`);
   const rng = ledgeRng(seed);
-  const turn = counters.cues++;
+  const looks = lookCountsBefore(input.cues, cueNumber);
+  const turn = looks.hero + looks.plain;
   const tilt = TILTS[turn % TILTS.length]! + (rng() - 0.5) * 1.4;
   const stepSign = turn % 2 === 0 ? 1 : -1;
   const step = STEPS[turn % STEPS.length]! * (0.9 + 0.2 * rng());
   const heroIndexes = cue.words.map((word, index) => (word.role === "hero" ? index : -1)).filter((index) => index >= 0);
   const hasHero = heroIndexes.length > 0;
-  const heroNumber = hasHero ? counters.heroes++ : 0;
-  const plainNumber = hasHero ? 0 : counters.plain++;
+  const heroNumber = hasHero ? looks.hero : 0;
+  const plainNumber = hasHero ? 0 : looks.plain;
 
   // --- bars: a run of key words, or of other words, wraps into balanced bars of at most 720 px ---
   const boxOf = (index: number, size: number) => input.measure(texts[index]!, FACE, size, LS).advance + LS * size;
@@ -980,7 +978,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
 
 export const ledgeProgram: SceneProgram = {
   build(input) {
-    const counters: Counters = { lead: REVEAL_LEAD, cues: 0, heroes: 0, plain: 0, prev: null };
+    const counters: Counters = { lead: REVEAL_LEAD, prev: null };
     return { pieces: input.cues.flatMap((cue, number) => (cue.words.length === 0 ? [] : buildCue(cue, number, input, counters))) };
   },
 };

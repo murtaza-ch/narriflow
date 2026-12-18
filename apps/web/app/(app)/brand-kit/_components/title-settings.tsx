@@ -12,7 +12,7 @@ import { Flex, Stack, Text } from "@chakra-ui/react";
 import { NumberInput } from "@narriflow/ui/components/number-input";
 import { SegmentedControl } from "@narriflow/ui/components/segmented-control";
 import { Switch } from "@narriflow/ui/components/switch";
-import type { BrandTitle, StudioTextLayer, TextLayerStyle } from "@narriflow/validators";
+import { type BrandTitle, type StudioTextLayer, TITLE_POSITIONS, type TextLayerStyle } from "@narriflow/validators";
 import { TextControlsAppTone, TextStyleControls } from "@/app/(app)/projects/[projectId]/clips/[clipId]/studio/_components/tool-panels/text-style-controls";
 import { TextLayerFramePreview } from "@/app/(app)/projects/[projectId]/clips/[clipId]/studio/_components/text-layer-sample";
 import { Panel } from "./brand-kit-ui";
@@ -22,8 +22,6 @@ const DURATION_CHOICES = [3, 5, 10] as const;
 const DURATION_RANGE = { min: 1, max: 600 } as const;
 const CUSTOM_DURATION_START = 15;
 
-/** Top / middle / bottom as the title's vertical centre (percent of the frame height). */
-export const TITLE_POSITIONS = { top: 12, middle: 50, bottom: 80 } as const;
 type TitlePosition = keyof typeof TITLE_POSITIONS;
 
 const isChoice = (durationSec: number | null) => durationSec === null || (DURATION_CHOICES as readonly number[]).includes(durationSec);

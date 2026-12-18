@@ -37,8 +37,13 @@ export interface TextLayerCanvas {
   readonly height: number;
 }
 
-/** What the layout reads of a layer. */
-export type TextLayerInput = Pick<StudioTextLayer, "id" | "text" | "positionX" | "positionY" | "widthPct" | "style">;
+/**
+ * What the layout reads of a layer. `positionYEdge: "top"` puts the frame's top edge, not its centre, at
+ * `positionY`: the plan's Gameplay title hangs from the cam/game seam and grows down into the game by its own height.
+ */
+export type TextLayerInput = Pick<StudioTextLayer, "id" | "text" | "positionX" | "positionY" | "widthPct" | "style"> & {
+  readonly positionYEdge?: "top" | undefined;
+};
 
 /** One laid-out line, canvas px. A blank line has empty text and a zero-width extent at its anchor. */
 export interface TextLayerLine {
@@ -53,7 +58,10 @@ export interface TextLayerLine {
 
 export interface TextLayerLayout {
   readonly pieces: Piece[];
-  /** The wrap box: `widthPct` of the canvas wide, as tall as the text block with its boxes, centred on the layer's position. */
+  /**
+   * The wrap box: `widthPct` of the canvas wide, as tall as the text block with its boxes, centred on the layer's
+   * position (its top edge on `positionY` when `positionYEdge` is `"top"`).
+   */
   readonly frame: Box;
   readonly lines: readonly TextLayerLine[];
 }
@@ -81,7 +89,7 @@ export function layoutTextLayer(layer: TextLayerInput, canvas: TextLayerCanvas, 
   const pitch = style.lineHeight * size;
   const plateHeight = PLATE_HEIGHT_EM * size;
   const blockHeight = plateHeight + (texts.length - 1) * pitch;
-  const top = (layer.positionY / 100) * canvas.height - blockHeight / 2;
+  const top = (layer.positionY / 100) * canvas.height - (layer.positionYEdge === "top" ? 0 : blockHeight / 2);
   const lines: TextLayerLine[] = texts.map((text, index) => {
     const baselineY = top + plateHeight / 2 + index * pitch + cap / 2;
     if (text === "") return { text, blank: true, baselineY, x1: centreX, x2: centreX };

@@ -55,17 +55,13 @@
     "portrait": [{"startSec": 0, "endSec": 8, "layout": "fill"}, {"startSec": 8, "endSec": 16, "layout": "fit"}, {"startSec": 16, "endSec": 24, "layout": "fill"}],
     "square": [{"startSec": 0, "endSec": 8, "layout": "fill"}, {"startSec": 8, "endSec": 16, "layout": "fit"}, {"startSec": 16, "endSec": 24, "layout": "fill"}]
   },
-  "faceless footage between person shots": {
-    "portrait": [{"startSec": 0, "endSec": 8, "layout": "fill"}, {"startSec": 8, "endSec": 16, "layout": "fill"}, {"startSec": 16, "endSec": 24, "layout": "fill"}],
-    "square": [{"startSec": 0, "endSec": 8, "layout": "fill"}, {"startSec": 8, "endSec": 16, "layout": "fill"}, {"startSec": 16, "endSec": 24, "layout": "fill"}]
-  },
   "faceless article after a person": {
     "portrait": [{"startSec": 0, "endSec": 8, "layout": "fill"}, {"startSec": 8, "endSec": 16, "layout": "fit"}],
     "square": [{"startSec": 0, "endSec": 8, "layout": "fill"}, {"startSec": 8, "endSec": 16, "layout": "fit"}]
   },
   "faceless clip with footage then article": {
-    "portrait": [{"startSec": 0, "endSec": 10, "layout": "fill"}, {"startSec": 10, "endSec": 20, "layout": "fit"}],
-    "square": [{"startSec": 0, "endSec": 10, "layout": "fill"}, {"startSec": 10, "endSec": 20, "layout": "fit"}]
+    "portrait": [{"startSec": 0, "endSec": 10, "layout": "fit"}, {"startSec": 10, "endSec": 20, "layout": "fit"}],
+    "square": [{"startSec": 0, "endSec": 10, "layout": "fit"}, {"startSec": 10, "endSec": 20, "layout": "fit"}]
   },
   "source cuts a few frames inside the clip edges": {
     "portrait": [{"startSec": 0, "endSec": 12, "layout": "fill"}],

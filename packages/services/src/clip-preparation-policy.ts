@@ -14,7 +14,7 @@ export const DEFAULT_PREVIEW_PEAKS_PER_SEC = 20;
 export const DEFAULT_CLIP_PREVIEW_PADDING_SEC = DEFAULT_PREVIEW_PADDING_SEC;
 
 export const CLIP_PREPARATION_POLICY = Object.freeze({
-  version: 10,
+  version: 11,
   sourceTiming: "clip-render-timing-v1",
   preview: Object.freeze({ paddingSec: DEFAULT_PREVIEW_PADDING_SEC, maxHeight: DEFAULT_PREVIEW_MAX_HEIGHT,
     videoClock: "source-frame-grid-v1",
@@ -24,7 +24,11 @@ export const CLIP_PREPARATION_POLICY = Object.freeze({
   peaks: Object.freeze({ sampleRateHz: DEFAULT_PEAKS_PCM_SAMPLE_RATE_HZ, peaksPerSec: DEFAULT_PREVIEW_PEAKS_PER_SEC,
     deadlineMs: DEFAULT_PREVIEW_FFMPEG_TIMEOUT_MS }),
   observations: Object.freeze({ layout: LAYOUT_EVIDENCE_ENGINE,
-    sampleFps: 4, sceneThreshold: 0.3, pipMotionThreshold: 0.12, probeTimeoutMs: 120_000,
+    sampleFps: 4, pipMotionThreshold: 0.12, probeTimeoutMs: 120_000,
+    // A camera cut is a frame whose ffmpeg scene score reaches minScore, is at
+    // least peakRatio times the mean of the other frames within windowSec, and
+    // is the highest in that window (apps/media/src/tasks/scene-cuts.ts).
+    sceneCuts: Object.freeze({ minScore: 0.05, peakRatio: 3, windowSec: 0.5 }),
     python: "python3", modelPath: "/usr/local/share/narriflow/face_yunet.onnx" }),
 });
 export async function clipPreparationEngineHash(toolchainFingerprint: string): Promise<string> {

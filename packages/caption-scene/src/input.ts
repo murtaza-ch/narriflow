@@ -3,7 +3,14 @@ import type { CaptionScene, Measure, SceneWindow } from "./scene";
 
 /** One caption cue of a target as a scene program sees it, in clip ms. */
 export interface SceneCue {
+  /** The cue's place in the scene's cues, unique: piece ids, emoji boxes and lookups key by it. */
   readonly index: number;
+  /**
+   * The look number of the plan cue this cue is a piece of (`lookIndex`): shared by every piece of one cue. Absent, the cue
+   * is its own look (`index`). Every seed, alternation or palette a template picks per cue reads `sceneCueLook`, never `index`
+   * or the cue's position, so the pieces of one sentence look alike and a cut never changes a later cue's look.
+   */
+  readonly look?: number;
   readonly startMs: number;
   /** When the cue leaves: the next cue's start, or a short tail after the last word. */
   readonly endMs: number;
@@ -16,6 +23,91 @@ export interface SceneCue {
    * seam, say). Absent, the cue sits at `SceneInput.anchor`. `buildSceneProgram` lays each run of cues out at its own anchor.
    */
   readonly anchor?: { readonly xPct: number; readonly yPct: number };
+}
+
+/** The number a cue's look is picked by (`SceneCue.look`): the plan cue's, shared by its pieces. */
+export function sceneCueLook(cue: Pick<SceneCue, "index" | "look">): number {
+  return cue.look ?? cue.index;
+}
+
+/** One look of a cue list: every piece of one plan cue taken together. */
+export interface SceneLook {
+  readonly look: number;
+  /** The words of all its pieces, in cue order. */
+  readonly words: readonly SceneWord[];
+}
+
+interface LookList {
+  readonly looks: SceneLook[];
+  /** Each cue's look, as its place in `looks`. */
+  readonly at: number[];
+  /** The key-word and plain looks before each look (`lookCountsBefore`), counted once on first use. */
+  counts?: { hero: number; plain: number }[];
+}
+
+const lookLists = new WeakMap<readonly SceneCue[], LookList>();
+function lookList(cues: readonly SceneCue[]): LookList {
+  let hit = lookLists.get(cues);
+  if (!hit) {
+    const looks: { look: number; words: SceneWord[] }[] = [];
+    const place = new Map<number, number>();
+    const at = cues.map((cue) => {
+      const look = sceneCueLook(cue);
+      if (!place.has(look)) place.set(look, looks.push({ look, words: [] }) - 1);
+      const n = place.get(look)!;
+      looks[n]!.words.push(...cue.words);
+      return n;
+    });
+    hit = { looks, at };
+    lookLists.set(cues, hit);
+  }
+  return hit;
+}
+
+/** The place of cue `index`'s look in `sceneLooks(cues)`. Throws for an index that is not a cue's. */
+export function cueLookPlace(cues: readonly SceneCue[], index: number): number {
+  const place = lookList(cues).at[index];
+  if (place === undefined) throw new RangeError(`No cue ${index} in a list of ${cues.length}`);
+  return place;
+}
+
+/** Every look of the cue list, in order of its first piece. Uncut, one per cue. */
+export function sceneLooks(cues: readonly SceneCue[]): readonly SceneLook[] {
+  return lookList(cues).looks;
+}
+
+/**
+ * The looks before cue `index`'s own, in order: each earlier plan cue once, however many pieces it was cut into. A counter over
+ * earlier cues (an alternating key-word frame, a palette step) counts these, so both pieces of a cut cue get one count and a
+ * cut never shifts a later cue's. Uncut, this is the earlier cues themselves.
+ */
+export function looksBefore(cues: readonly SceneCue[], index: number): readonly SceneLook[] {
+  return lookList(cues).looks.slice(0, cueLookPlace(cues, index));
+}
+
+/**
+ * The looks before cue `index`'s own with a key word (`hero`) and with words but none (`plain`): the counters a template
+ * alternates key-word cues and plain cues by. Uncut, the earlier cues counted.
+ */
+export function lookCountsBefore(cues: readonly SceneCue[], index: number): { hero: number; plain: number } {
+  const list = lookList(cues);
+  const place = cueLookPlace(cues, index);
+  if (!list.counts) {
+    let hero = 0;
+    let plain = 0;
+    list.counts = list.looks.map((look) => {
+      const before = { hero, plain };
+      if (look.words.some((word) => word.role === "hero")) hero++;
+      else if (look.words.length > 0) plain++;
+      return before;
+    });
+  }
+  return { ...list.counts[place]! };
+}
+
+/** Cue `index`'s look: its words together with those of the other pieces of its plan cue. Uncut, the cue's own words. */
+export function cueLookOf(cues: readonly SceneCue[], index: number): SceneLook {
+  return lookList(cues).looks[cueLookPlace(cues, index)]!;
 }
 
 /**

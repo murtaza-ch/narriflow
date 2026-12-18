@@ -1,7 +1,7 @@
 import type { DemoScript } from "../demo";
 import { EASES, type Frames, clamp, kf, lerp, prog } from "../ease";
 import { sampleFrames } from "../frames";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { lookCountsBefore, type SceneCue, sceneCueLook, type SceneInput, type SceneProgram } from "../input";
 import { SCENE_DEFAULT_FPS, exportFrameAtOrAfter, exportFrameAtOrBefore, exportFrameTimes, paintedFrameCount, sceneSampleRate } from "../frame-grid";
 import { balancedRows, cueDirection, rowVisualOrder, rowWidth, sceneSpace, shiftPiece } from "../layout";
 import { type Box, type Clip, type Measure, type PathCmd, type Piece, type ShapePiece, type TextPiece, type Track, pieceBounds } from "../scene";
@@ -287,7 +287,7 @@ function buildCue(cue: SceneCue, cueNumber: number, variant: { hero: number; pla
   const rtl = cueDirection(cue) === "rtl";
   const hasHero = cue.words.some((word) => word.role === "hero");
   const counter = hasHero ? variant.hero : variant.plain;
-  const rng = trailRng(trailHash(`${cue.index}|${cue.words.map((word) => word.text).join(" ")}`));
+  const rng = trailRng(trailHash(`${sceneCueLook(cue)}|${cue.words.map((word) => word.text).join(" ")}`));
   const band = cueNumber * 48;
   const { highlight, accent, primary } = input.colours;
   const keyline = sceneColour(input, KEYLINE);
@@ -1123,9 +1123,10 @@ function resolveCollisions(pieces: Piece[], measure: Measure, grid: Grid): Piece
 export const trailProgram: SceneProgram = {
   build(input) {
     const grid = gridOf(input.fps);
-    let heroes = 0;
-    let plains = 0;
-    const variants = input.cues.map((cue) => (cue.words.length === 0 ? { hero: 0, plain: 0 } : cue.words.some((word) => word.role === "hero") ? { hero: heroes++, plain: 0 } : { hero: 0, plain: plains++ }));
+    const variants = input.cues.map((cue, number) => {
+      const looks = lookCountsBefore(input.cues, number);
+      return cue.words.length === 0 ? { hero: 0, plain: 0 } : cue.words.some((word) => word.role === "hero") ? { hero: looks.hero, plain: 0 } : { hero: 0, plain: looks.plain };
+    });
     type Built = { pieces: Piece[]; meta: CueMeta };
     const empty: Built = { pieces: [], meta: { landed: 0, shiftRoom: 0, exitStart: 0, end: 0, spoken: 0 } };
     const make = (number: number, ctl: Control, probe = false): Built => {

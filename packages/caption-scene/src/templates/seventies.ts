@@ -4,7 +4,7 @@ import type { DemoScript } from "../demo";
 import { EASES, type Frames, clamp, lerp, prog } from "../ease";
 import { SCENE_DEFAULT_FPS, exportFrameAtOrBefore, paintedFrameCount } from "../frame-grid";
 import { sampleFrames } from "../frames";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { lookCountsBefore, type SceneCue, sceneCueLook, type SceneInput, type SceneProgram } from "../input";
 import { cueDirection, fitScale, greedyRows, rowVisualOrder, rowWidth, sceneSpace, shiftPiece } from "../layout";
 import type { Box, PathCmd, Piece, ShapePiece, TextPiece, Track } from "../scene";
 import { ellipsePath, pathBounds, polygonPath, sparklePath } from "../shapes";
@@ -126,7 +126,7 @@ function makeLayout(plan: Placement, input: SceneInput, u: number, maxWidth: num
   const space = sceneSpace(input, ANCHOR);
   const direction = cueDirection(cue);
   const side = direction === "rtl" ? -1 : 1;
-  const seed = `${cue.index}:${cue.words.map((word) => word.text).join(" ")}`;
+  const seed = `${sceneCueLook(cue)}:${cue.words.map((word) => word.text).join(" ")}`;
   const textWidth = Math.max(1, Math.min(620 * u, (maxWidth - 100 * u) / 1.38));
   const body = cue.words.flatMap((word, at) => {
     if (at === hero) return [];
@@ -444,15 +444,15 @@ export const seventiesProgram: SceneProgram = {
     const width = space.safe.x2 - space.safe.x1;
     const height = space.safe.y2 - space.safe.y1;
     let spoken = -Infinity;
-    let heroes = 0;
-    let plain = 0;
-    const plans: Placement[] = input.cues.filter((cue) => cue.words.length).map((cue) => {
+    const plans: Placement[] = input.cues.flatMap((cue, number) => {
+      if (!cue.words.length) return [];
       const start = cue.words[0]!.startMs;
       const from = Math.max(0, start - LEAD, spoken <= start ? Math.min(start, spoken + READ) : -Infinity);
       const last = Math.max(...cue.words.map((word) => word.endMs));
       spoken = Math.max(spoken, last);
       const hero = cue.words.findIndex((word) => word.role === "hero");
-      return { cue, from, end: Math.max(last, cue.endMs), spoken: last, hero, variant: hero < 0 ? plain++ : heroes++, lane: 0 };
+      const looks = lookCountsBefore(input.cues, number);
+      return [{ cue, from, end: Math.max(last, cue.endMs), spoken: last, hero, variant: hero < 0 ? looks.plain : looks.hero, lane: 0 }];
     });
     for (const [i, plan] of plans.entries()) {
       // An incoming cue with room for a lead takes over before its spoken start. Overlapping speech gets a lane.

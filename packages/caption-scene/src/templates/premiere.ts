@@ -2,7 +2,7 @@ import type { DemoScript } from "../demo";
 import { type Frames, EASES, clamp, prog } from "../ease";
 import { exportFrameAtOrAfter } from "../frame-grid";
 import { sampleFrames } from "../frames";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { lookCountsBefore, type SceneCue, sceneCueLook, type SceneInput, type SceneProgram } from "../input";
 import { clampToSafeArea, cueDirection, exitAfterSpeech, fitScale, greedyRows, lastSpokenMs, rowVisualOrder, sceneSpace } from "../layout";
 import { type Clip, type PathCmd, type Piece, type ShapePiece, type TextPiece, mixColour } from "../scene";
 import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
@@ -174,7 +174,7 @@ function buildCue(cue: SceneCue, previous: SceneCue | undefined, cueNumber: numb
   const lead = cue.words.map((_, at) => at).filter((at) => (hero ? at < heroAt : true));
   const tail = hero ? cue.words.map((_, at) => at).filter((at) => at > heroAt) : [];
   const capsIndices = cue.words.map((_, at) => at).filter((at) => at !== heroAt);
-  const seed = premiereHash(cue.index, cue.words.map((word) => word.text).join(" "));
+  const seed = premiereHash(sceneCueLook(cue), cue.words.map((word) => word.text).join(" "));
   const heroCounter = hero ? counters.hero++ : 0;
   const plainCounter = hero ? 0 : counters.plain++;
   const maxW = Math.min(MAX_W * u, safe.x2 - safe.x1);
@@ -536,12 +536,11 @@ function buildCue(cue: SceneCue, previous: SceneCue | undefined, cueNumber: numb
 
 export const premiereProgram: SceneProgram = {
   build(input) {
-    const counters = { hero: 0, plain: 0 };
     let previous: SceneCue | undefined;
     return {
       pieces: input.cues.flatMap((cue, number) => {
         if (cue.words.length === 0) return [];
-        const pieces = buildCue(cue, previous, number, counters, input);
+        const pieces = buildCue(cue, previous, number, lookCountsBefore(input.cues, number), input);
         previous = cue;
         return pieces;
       }),

@@ -3,7 +3,7 @@ import type { DemoScript } from "../demo";
 import { EASES, type Frames, clamp, prog } from "../ease";
 import { paintedFrameCount } from "../frame-grid";
 import { sampleFrames } from "../frames";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { lookCountsBefore, type SceneCue, type SceneInput, type SceneProgram } from "../input";
 import { clampToSafeArea, cueDirection, greedyRows, rowVisualOrder, sceneSpace } from "../layout";
 import type { PathCmd, Piece, ShapePiece, TextPiece } from "../scene";
 import { ellipsePath, pathBounds, polylinePath, starPath } from "../shapes";
@@ -276,10 +276,6 @@ function buildCue(cue: SceneCue, number: number, heroNumber: number, end: number
 
 export const orbitProgram: SceneProgram = {
   build(input) {
-    let heroNumber = 0;
-    return { pieces: input.cues.flatMap((cue, number) => {
-      const hero = cue.words.some((word) => word.role === "hero");
-      return buildCue(cue, number, hero ? heroNumber++ : heroNumber, Math.min(cue.endMs, input.cues[number + 1]?.startMs ?? cue.endMs), input);
-    }) };
+    return { pieces: input.cues.flatMap((cue, number) => buildCue(cue, number, lookCountsBefore(input.cues, number).hero, Math.min(cue.endMs, input.cues[number + 1]?.startMs ?? cue.endMs), input)) };
   },
 };

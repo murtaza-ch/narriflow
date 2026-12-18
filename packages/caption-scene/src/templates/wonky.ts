@@ -1,6 +1,6 @@
 import type { DemoScript } from "../demo";
 import { EASES, clamp, prog } from "../ease";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { lookCountsBefore, looksBefore, type SceneCue, sceneCueLook, type SceneInput, type SceneProgram } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, exitAfterSpeech, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import { sampleFrames } from "../frames";
 import type { PathCmd, Piece, ShapePiece, TextPiece, Track } from "../scene";
@@ -288,7 +288,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
   const space = sceneSpace(input, CY);
   const { u } = space;
   const rtl = cueDirection(cue) === "rtl";
-  const seed = wonkyHash(`${cue.index}|${cue.words.map((word) => word.text).join(" ")}`);
+  const seed = wonkyHash(`${sceneCueLook(cue)}|${cue.words.map((word) => word.text).join(" ")}`);
   const rng = wonkyRng(seed);
   const letterRng = wonkyRng(seed ^ 0x9e3779b9);
   const texts = cue.words.map((word) => sceneCase(input, word.text, wonkyDisplay));
@@ -357,7 +357,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
       const widths = order.map((at) => wordWidth(at, sizeC));
       const width = widths.reduce((sum, w) => sum + w, 0) + gap * (order.length - 1);
       // Tilt alternates by row and cue (the demo's -, +, - then +, - pattern); its size and the shift come from the hash.
-      const sign = (cueNumber + ri) % 2 === 0 ? -1 : 1;
+      const sign = (looksBefore(input.cues, cueNumber).length + ri) % 2 === 0 ? -1 : 1;
       const tilt = sign * (3 + Math.round(rng() * 4) / 2);
       const wanted = plans.length === 1 ? 0 : sign * (18 + Math.round(rng() * 28));
       const rad = (Math.abs(tilt) * Math.PI) / 180;
@@ -583,7 +583,6 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
 
 export const wonkyProgram: SceneProgram = {
   build(input) {
-    const counters = { hero: 0, plain: 0 };
-    return { pieces: input.cues.flatMap((cue, number) => (cue.words.length === 0 ? [] : buildCue(cue, number, counters, input))) };
+    return { pieces: input.cues.flatMap((cue, number) => (cue.words.length === 0 ? [] : buildCue(cue, number, lookCountsBefore(input.cues, number), input))) };
   },
 };

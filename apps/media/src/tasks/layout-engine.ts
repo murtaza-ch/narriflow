@@ -12,7 +12,7 @@
  */
 import { FACE_FRAME_HEADROOM_FRACTION, type FrameFaceOptions } from "@narriflow/composition-plan";
 import type { TranscriptUtterance } from "@narriflow/validators";
-import type { DetectedFace, FrameContent, MultiFaceSample } from "./two-up";
+import type { DetectedFace, MultiFaceSample } from "./two-up";
 
 // ---------------------------------------------------------------------------
 // Speech timebase conversion + turns
@@ -140,47 +140,6 @@ export function segmentShots(
   }));
 }
 
-/**
- * Second cut source (adversarial review M5/C1): a hard camera cut between
- * two framings of the SAME set can score under ffmpeg's scene threshold —
- * especially on the crf30 360p detection proxy — but the detector sees it
- * plainly as a discontinuity in face position or face count. Emits a cut at
- * every consecutive-sample jump: single-face cx moving further than
- * `minCxJump` (a head can't teleport a quarter of the frame in one sample),
- * or the face count changing and staying changed for the next sample too
- * (the persistence check keeps a single-frame YuNet dropout from minting a
- * cut). Merged with scdet's cuts by the caller; duplicate boundaries are
- * harmless and source cuts remain intact.
- */
-export function deriveFaceDiscontinuityCuts(
-  samples: MultiFaceSample[],
-  options: { minCxJump?: number } = {},
-): number[] {
-  const minCxJump = options.minCxJump ?? 0.18;
-  const cuts: number[] = [];
-  for (let i = 1; i < samples.length; i++) {
-    const prev = samples[i - 1]!;
-    const curr = samples[i]!;
-    if (prev.faces.length === 1 && curr.faces.length === 1) {
-      if (Math.abs(curr.faces[0]!.cx - prev.faces[0]!.cx) >= minCxJump) {
-        cuts.push(curr.t);
-      }
-      continue;
-    }
-    if (prev.faces.length !== curr.faces.length) {
-      const next = samples[i + 1];
-      if (next && next.faces.length === curr.faces.length) {
-        cuts.push(curr.t);
-      }
-    }
-  }
-  // Face discontinuities are only an auxiliary cut source. Debounce their
-  // own detector jitter without ever suppressing supplied scene cuts.
-  return cuts.filter(
-    (cut, index) => index === 0 || cut - cuts[index - 1]! >= 0.6,
-  );
-}
-
 export interface FilterAutomaticFaceSamplesOptions {
   /** YuNet scores below this do not start a new automatic framing track. */
   minStartScore?: number;
@@ -257,7 +216,7 @@ export function filterAutomaticFaceSamples(
         tracks.push({ face, t: sample.t });
       }
     }
-    return { t: sample.t, faces };
+    return { t: sample.t, faces, seams: sample.seams };
   });
 }
 
@@ -281,7 +240,9 @@ export type ShotKind = "solo" | "multi" | "none";
 export interface ShotAnalysis {
   shot: Shot;
   kind: ShotKind;
-  /** Sorted by descending face size. Empty iff kind === "none". */
+  /** Sorted by descending face size. Empty iff kind === "none". A seat that
+   *  is not in `subjectSeats` (a missed cut's other close-up, a face never
+   *  seen with the others) makes the scene evidence call the shot a group. */
   seats: ShotSeat[];
   /** Stable, simultaneously observed people available to explicit scene
    * layouts. Left-to-right order is deterministic within this shot. */
@@ -309,8 +270,11 @@ export interface AnalyzeShotOptions {
   minCoOccurrence?: number;
 }
 
+/** Faces in one shot further apart than this, as a share of the frame width, sit in different seats. */
+export const SHOT_SEAT_GAP_NORM = 0.12;
+
 const ANALYZE_DEFAULTS: Required<AnalyzeShotOptions> = {
-  seatGapNorm: 0.12,
+  seatGapNorm: SHOT_SEAT_GAP_NORM,
   minSeatPresence: 0.35,
   minFaceSampleFraction: 0.4,
   minCoOccurrence: 0.5,
@@ -433,14 +397,14 @@ export function analyzeShot(
   if (seats.length > 1 && !coOccurs) {
     // Two-plus lateral positions but rarely on screen together: this is a
     // missed camera cut alternating between close-ups, not a two-shot.
-    // Demote to solo on the most-present seat — the safe direction (a
-    // slightly-off single crop beats a two-up of one person's face and
-    // their empty chair).
+    // Demote to solo on the most-present seat, never a two-up of one
+    // person's face and their empty chair. The other seats stay listed, so
+    // the caller can tell the shot has faces outside its subject.
     const dominant = [...seats].sort((a, b) => b.presence - a.presence)[0]!;
     return {
       shot,
       kind: "solo",
-      seats: [dominant],
+      seats,
       subjectSeats: [dominant],
       sampleCount,
     };
@@ -470,14 +434,29 @@ export interface AssignSeatsOptions {
   /** Minimum evidence samples (per speaker, on their best seat) — below
    *  this the mapping is refused rather than guessed. */
   minSamples?: number;
+  /** Minimum mean activity on a speaker's best seat. Below it no face on
+   *  screen is talking, so the voice is off screen (a narrator over a photo
+   *  or a projection) and the speaker maps to no seat. */
+  minActivity?: number;
   /** Small constant added to the upper-face normalizer so a perfectly
    *  still head can't divide by ~zero. */
   normalizerEps?: number;
 }
 
+/**
+ * The liveness floor for a speaker's best seat, as mean `m / (fm + 0.01)`.
+ * Calibrated on 30 eye-checked samples (.scratch/autoframing-vs-opus/
+ * speaker-activity-v1.md): the 18 correct maps sit at 0.574 and up, and 4 of
+ * the 5 wrong ones (a narrator or stage voice on a still face) at 0.424 and
+ * below. 0.5 is the midpoint of that gap. The fifth wrong one (1.110) is a
+ * moving face, which activity cannot tell apart.
+ */
+export const SPEAKER_SEAT_MIN_ACTIVITY = 0.5;
+
 const ASSIGN_DEFAULTS: Required<AssignSeatsOptions> = {
   minMargin: 1.25,
   minSamples: 8,
+  minActivity: SPEAKER_SEAT_MIN_ACTIVITY,
   normalizerEps: 0.01,
 };
 
@@ -494,7 +473,8 @@ const ASSIGN_DEFAULTS: Required<AssignSeatsOptions> = {
  * Only samples where EXACTLY ONE speaker is diarized active contribute —
  * crosstalk samples can't attribute activity to a seat. Assignments are
  * greedy by margin and one-to-one; a speaker whose margin or evidence is
- * too thin simply doesn't get a seat; callers retain the shot's observed
+ * too thin, or whose best seat is too still to be talking
+ * (`SPEAKER_SEAT_MIN_ACTIVITY`), simply doesn't get a seat; callers retain the shot's observed
  * topology rather than guessing a speaker crop.
  */
 export function assignSeatsToSpeakers(
@@ -504,7 +484,7 @@ export function assignSeatsToSpeakers(
   turns: SpeakerTurn[],
   options: AssignSeatsOptions = {},
 ): Map<string, number> {
-  const { minMargin, minSamples, normalizerEps } = {
+  const { minMargin, minSamples, minActivity, normalizerEps } = {
     ...ASSIGN_DEFAULTS,
     ...options,
   };
@@ -540,7 +520,7 @@ export function assignSeatsToSpeakers(
           best = i;
         }
       }
-      if (best === -1 || bestDist > 0.12) continue;
+      if (best === -1 || bestDist > SHOT_SEAT_GAP_NORM) continue;
       let rows = evidence.get(speaker);
       if (!rows) {
         rows = seats.map(() => []);
@@ -560,6 +540,7 @@ export function assignSeatsToSpeakers(
       .sort((a, b) => b.mean - a.mean);
     const bestRow = rows[order[0]!.seat]!;
     if (bestRow.length < minSamples) continue;
+    if (order[0]!.mean < minActivity) continue;
     const second = order[1]?.mean ?? 0;
     const margin = order[0]!.mean / Math.max(second, 1e-6);
     if (margin < minMargin) continue;
@@ -687,55 +668,4 @@ export function speechShareInWindow(
     shares.set(turn.speaker, (shares.get(turn.speaker) ?? 0) + (e - s));
   }
   return shares;
-}
-
-export interface FacelessShotOptions {
-  /** A frame whose hard-edge share reaches this is rendered graphics. */
-  graphicsEdgeMin?: number;
-  /** Text-line area that, with `textEdgeMin`, also marks graphics. */
-  textAreaMin?: number;
-  textEdgeMin?: number;
-}
-
-// Calibrated on detector output for 31 faceless shots from real clips:
-// product and stage B-roll (including bright screens in dark rooms) peaked at
-// 0.22, while articles, tables, diagrams and title cards started at 0.25 or
-// carried text lines.
-const FACELESS_DEFAULTS: Required<FacelessShotOptions> = {
-  graphicsEdgeMin: 0.24,
-  textAreaMin: 0.02,
-  textEdgeMin: 0.15,
-};
-
-function isGraphicsFrame(content: FrameContent, options: Required<FacelessShotOptions>): boolean {
-  return content.edge >= options.graphicsEdgeMin
-    || (content.text >= options.textAreaMin && content.edge >= options.textEdgeMin);
-}
-
-/**
- * Whether a faceless shot shows rendered graphics (slides, articles, screen
- * captures) that a portrait crop would cut. Decided by the majority of the
- * shot's samples, and a tie counts as graphics because fit never loses
- * content; a shot too short to be sampled uses the nearest sample. Without
- * content evidence the shot keeps full-source fit, the safe choice.
- */
-export function shotShowsGraphics(
-  shot: Shot,
-  samples: readonly MultiFaceSample[],
-  options: FacelessShotOptions = {},
-): boolean {
-  const settings = { ...FACELESS_DEFAULTS, ...options };
-  const evidence = samples.filter((sample) => sample.content);
-  let inShot = evidence.filter((sample) => sample.t >= shot.startSec && sample.t < shot.endSec);
-  if (inShot.length === 0) {
-    const mid = (shot.startSec + shot.endSec) / 2;
-    const nearest = evidence.reduce<MultiFaceSample | undefined>(
-      (best, sample) => (!best || Math.abs(sample.t - mid) < Math.abs(best.t - mid) ? sample : best),
-      undefined,
-    );
-    if (!nearest) return true;
-    inShot = [nearest];
-  }
-  const graphics = inShot.filter((sample) => isGraphicsFrame(sample.content!, settings)).length;
-  return graphics * 2 >= inShot.length;
 }

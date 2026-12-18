@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { layoutTextLayer, type Piece } from "@narriflow/caption-scene";
-import type { CompositionTextVisualLayer } from "@narriflow/composition-plan";
-import { DEFAULT_TITLE_STYLE, type StudioTextLayer, studioTextLayerSchema } from "@narriflow/validators";
+import { type CompositionTextVisualLayer, layoutEvidenceFixture, planClipComposition } from "@narriflow/composition-plan";
+import { captionPresetSchema, DEFAULT_TITLE_STYLE, editorDocumentSchema, type StudioTextLayer, studioEditsSchema, studioTextLayerSchema } from "@narriflow/validators";
 import { type RawFrame, renderAssRaw } from "../scripts/caption-scene-probe";
 import { CAPTION_FONTS_DIRECTORY } from "@narriflow/caption-fonts";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -237,5 +237,70 @@ describe.skipIf(!hasLibass)("against real libass", () => {
     // the model at 72 units on a 1080 canvas (measured 2026-11-27, ticket 02). Guard it from growing.
     expect(Math.abs(mixed.atBaseline)).toBeLessThan(5);
     expect(Math.abs(mixed.at38px - mixed.expectedAt38px)).toBeLessThan(6);
+  });
+});
+
+describe("a default title over a Gameplay plan", () => {
+  // The plan's Gameplay title as the worker lays it out: its top edge on the cam/game seam, growing down into the game.
+  const seamTitle = (text: string, paddingPct = 0) => {
+    const document = editorDocumentSchema.parse({
+      version: 1,
+      clipStartSec: 0,
+      clipEndSec: 5,
+      captionPreset: captionPresetSchema.parse({}),
+      transcriptSlice: [],
+      studioEdits: studioEditsSchema.parse({
+        textLayers: [{ id: "t", role: "title", text, startSec: 0, endSec: 5, style: DEFAULT_TITLE_STYLE }],
+        ...(paddingPct > 0
+          ? { background: { imageUrl: null, scenes: [{ id: "pad", aspectRatio: "9:16", startSec: 0, endSec: 5, style: "blur", blur: 30, color: null, cornerPct: 0, paddingPct }] } }
+          : {}),
+      }),
+      brollUrl: null,
+      deletedRanges: [],
+    });
+    const source = { identity: "source:gameplay-title", kind: "video" as const, width: 1920, height: 1080 };
+    const result = planClipComposition({
+      document,
+      source,
+      evidence: {
+        layout: layoutEvidenceFixture({
+          sourceIdentity: source.identity,
+          document,
+          facecam: { x: 0.75, y: 0.7, w: 0.2, h: 0.25 },
+          contentMotion: "moving",
+          scenes: [{ startSec: 0, endSec: 5, facecam: true, subjects: [{ cx: 0.85, cy: 0.82, h: 0.12 }] }],
+        }),
+      },
+      assets: { backgroundImage: { state: "missing" } },
+      targets: [{ id: "t", aspectRatio: "9:16", ...CANVAS }],
+    });
+    if (result.status === "invalid") throw new Error(result.error.code);
+    const target = result.plan.targets[0]!;
+    expect(target.scenes[0]!.layout?.kind).toBe("gameplay");
+    expect(document.studioEdits.textLayers[0]!.positionY).toBe(12);
+    const tiles = target.scenes[0]!.layers.flatMap((layer) => (layer.kind === "source-video" ? [layer] : []));
+    const cam = tiles.find((tile) => tile.tile.index === 0)!.destination;
+    const game = tiles.find((tile) => tile.tile.index === 1)!.destination;
+    const layer = target.visualLayers.find((candidate): candidate is CompositionTextVisualLayer => candidate.kind === "text")!;
+    const laid = layoutTextLayer(layer.value, CANVAS, measurer().measure, { fromMs: 0, toMs: 5000 }, 0);
+    return { frame: laid.frame, lines: laid.lines.length, camBottom: cam.y + cam.height, gameTop: game.y };
+  };
+
+  test("lays out from the plan's value, its top edge on the cam/game seam at y 576", () => {
+    for (const text of ["A much longer title that has to wrap onto several lines of the frame", "Short"]) {
+      const { frame, camBottom } = seamTitle(text);
+      expect(camBottom).toBe(576);
+      expect(frame.y1).toBeCloseTo(576, 6);
+      expect(frame.y1).toBeGreaterThanOrEqual(camBottom);
+    }
+    expect(seamTitle("A much longer title that has to wrap onto several lines of the frame").lines).toBeGreaterThan(1);
+    expect(seamTitle("Short").lines).toBe(1);
+  });
+
+  test("with tile padding, its top edge is the middle of the gap, below the cam tile", () => {
+    const { frame, camBottom, gameTop } = seamTitle("A much longer title that has to wrap onto several lines of the frame", 5);
+    expect(gameTop).toBeGreaterThan(camBottom);
+    expect(frame.y1).toBeCloseTo((camBottom + gameTop) / 2, 6);
+    expect(frame.y1).toBeGreaterThanOrEqual(camBottom);
   });
 });

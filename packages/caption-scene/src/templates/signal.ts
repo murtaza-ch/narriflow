@@ -1,6 +1,6 @@
 import type { DemoScript } from "../demo";
 import { EASES, type Ease, type Frames, prog } from "../ease";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { looksBefore, type SceneCue, type SceneInput, type SceneProgram, sceneLooks } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, endAtCue, exitAfterSpeech, fitScale, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import type { Clip, Piece, ShapePiece, TextPiece } from "../scene";
 import { centredRect, polygonPath } from "../shapes";
@@ -456,7 +456,7 @@ function buildCue(cue: SceneCue, input: SceneInput, number: number, total: numbe
         fromMs: counterFrom,
         toMs: exitTo,
         track: { x: still(counterFrom, left), y: still(counterFrom, top - (COUNTER.rise - COUNTER.baseline) * u), o: windowed((t) => 1 - prog(t, exitFrom, collapseMs), [{ from: exitFrom, to: exitTo, ease: "linear" }], counterFrom, exitTo) },
-        text: `${String(number + 1).padStart(2, "0")}/${String(total).padStart(2, "0")}`,
+        text: `${String(looksBefore(input.cues, number).length + 1).padStart(2, "0")}/${String(total).padStart(2, "0")}`,
         face: MONO,
         sizePx: COUNTER.size * u,
         letterSpacingEm: COUNTER.spacing,
@@ -500,6 +500,6 @@ function buildCue(cue: SceneCue, input: SceneInput, number: number, total: numbe
 
 export const signalProgram: SceneProgram = {
   build(input) {
-    return { pieces: input.cues.flatMap((cue, number) => buildCue(cue, input, number, input.cues.length)) };
+    return { pieces: input.cues.flatMap((cue, number) => buildCue(cue, input, number, sceneLooks(input.cues).length)) };
   },
 };

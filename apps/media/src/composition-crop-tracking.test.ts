@@ -35,16 +35,17 @@ test("tracked Split uses the final scene clock across an inserted block in actua
     "-t", "5", "-c:v", "libx264", "-pix_fmt", "yuv420p", sourcePath,
   ]);
   const sourceIdentity = "source:tracked-insert";
-  // Two subjects that swap sides at 2 s: each Split tile follows its own face.
-  const subject = (id: string, from: number, to: number) => ({
-    id, cx: from, cy: 0.5, h: 0.2, presence: 1, speechShare: null,
-    track: [{ timeSec: 0, cx: from, cy: 0.5 }, { timeSec: 2, cx: to, cy: 0.5 }, { timeSec: 5, cx: to, cy: 0.5 }],
+  // The left face holds until 1 s, then crosses from the red third into the green one by 1.5 s; its Split tile follows
+  // within its lane (which ends at 0.575, midway between the faces). The right face stays in the blue third.
+  const subject = (id: string, cx: number, from: number, to: number) => ({
+    id, cx, cy: 0.5, h: 0.2, presence: 1, speechShare: null,
+    track: [{ timeSec: 0, cx: from, cy: 0.5 }, { timeSec: 1, cx: from, cy: 0.5 }, { timeSec: 1.5, cx: to, cy: 0.5 }, { timeSec: 5, cx: to, cy: 0.5 }],
   });
   const evidence = clipLayoutEvidenceSchema.parse({
-    version: 2, engine: "scene-evidence-v2", sourceIdentity,
+    version: 2, engine: "scene-evidence-v3", sourceIdentity,
     analyzedAtISO: "2026-10-04T00:00:00.000Z", rangeStartSec: 0, rangeEndSec: 5, sourceWidth: 320, sourceHeight: 180,
     facecam: null, contentMotion: "moving",
-    scenes: [{ startSec: 0, endSec: 5, content: "camera", group: false, facecam: false, subjects: [subject("left", 0.25, 0.75), subject("right", 0.75, 0.25)] }],
+    scenes: [{ startSec: 0, endSec: 5, group: false, facecam: false, subjects: [subject("left", 0.2, 0.2, 0.45), subject("right", 0.95, 0.95, 0.95)], dividers: [] }],
   });
   const document = editorDocumentSchema.parse({
     version: 1, clipStartSec: 0, clipEndSec: 5,
@@ -70,7 +71,8 @@ test("tracked Split uses the final scene clock across an inserted block in actua
     const offset = (y * 90 + 45) * 3;
     return [...output.stdout.subarray(offset, offset + 3)];
   };
-  for (const [timeSec, expectedTop, expectedBottom] of [[0.1, "red", "blue"], [0.9, "green", "green"], [2.1, "green", "green"], [2.9, "blue", "red"], [5.7, "blue", "red"]] as const) {
+  // After the 1 s block, edited 2.1 s is source 1.1 s: still red. Read on the edited clock (source 2.1 s) it would be green.
+  for (const [timeSec, expectedTop, expectedBottom] of [[0.1, "red", "blue"], [0.9, "red", "blue"], [2.1, "red", "blue"], [2.9, "green", "blue"], [5.7, "green", "blue"]] as const) {
     const scene = target.scenes.find((candidate) => timeSec >= candidate.startSec && timeSec < candidate.endSec)!;
     const layers = scene.layers.filter((layer): layer is CompositionSourceVideoLayer => layer.kind === "source-video");
     expect(layers).toHaveLength(2);
@@ -97,18 +99,20 @@ test("a maximal projected track passes the final plan and FFmpeg: 48 keys per la
   const execute = (args: string[]) => productionWorkerProcessModule.execute({ command: "ffmpeg", args, signal, deadlineMs: 30_000, captureStdout: true });
   await execute(["-y", "-f", "lavfi", "-i", "color=blue:s=320x180:r=24", "-t", "20", "-c:v", "libx264", "-pix_fmt", "yuv420p", sourcePath]);
   const sourceIdentity = "source:maximal-track";
-  // Two people drifting slowly across a 20 s shot; 24 keys each. Forty cuts of 0.05 s add two join keys each.
-  const drift = (id: string, start: number) => ({
-    id, cx: start, cy: 0.5, h: 0.2, presence: 1, speechShare: null,
-    track: Array.from({ length: 24 }, (_, index) => ({ timeSec: (index * 20) / 23, cx: start + index * 0.004, cy: 0.5 })),
+  // One person whose face is taller than the Fill crop, so the crop holds only within the 1% deadzone, drifting from
+  // cx 0.2 to 0.8 across a 20 s shot. Sixty cuts of 0.05 s give 62 projected keys (thinned to 48), at least 0.3 s
+  // and 2.9 px of drift apart: every key leaves the deadzone, so the hold keeps all 48.
+  const drift = (id: string) => ({
+    id, cx: 0.5, cy: 0.5, h: 0.95, presence: 1, speechShare: null,
+    track: [{ timeSec: 0, cx: 0.2, cy: 0.5 }, { timeSec: 20, cx: 0.8, cy: 0.5 }],
   });
   const evidence = clipLayoutEvidenceSchema.parse({
-    version: 2, engine: "scene-evidence-v2", sourceIdentity,
+    version: 2, engine: "scene-evidence-v3", sourceIdentity,
     analyzedAtISO: "2026-12-04T00:00:00.000Z", rangeStartSec: 0, rangeEndSec: 20, sourceWidth: 320, sourceHeight: 180,
     facecam: null, contentMotion: "moving",
-    scenes: [{ startSec: 0, endSec: 20, content: "camera", group: false, facecam: false, subjects: [drift("left", 0.25), drift("right", 0.7)] }],
+    scenes: [{ startSec: 0, endSec: 20, group: false, facecam: false, subjects: [drift("speaker")], dividers: [] }],
   });
-  const deletedRanges = Array.from({ length: 40 }, (_, index) => ({ startSec: 1 + index * 0.4, endSec: 1.05 + index * 0.4 }));
+  const deletedRanges = Array.from({ length: 60 }, (_, index) => ({ startSec: 1 + index * 0.3, endSec: 1.05 + index * 0.3 }));
   const document = editorDocumentSchema.parse({
     version: 1, clipStartSec: 0, clipEndSec: 20,
     captionPreset: captionPresetSchema.parse({ visible: false }), transcriptSlice: [],
@@ -124,7 +128,7 @@ test("a maximal projected track passes the final plan and FFmpeg: 48 keys per la
   const target = result.plan.targets[0]!;
   const tracked = target.scenes.flatMap((scene) => scene.layers).filter((layer): layer is CompositionSourceVideoLayer => layer.kind === "source-video");
   expect(tracked.length).toBeGreaterThan(0);
-  // The projection capped every slice at the adapter's limit, and the cut-heavy shot reached it.
+  // The projection capped the slice at the adapter's limit, and the hold kept every key.
   expect(Math.max(...tracked.map((layer) => layer.sourceCropTrack?.length ?? 0))).toBe(48);
   const compiled = compileCompositionPlanVideo({ plan: result.plan, targetId: target.id, videoInputLabel: "[0:v]", outputLabel: "[outv]", fps: 24 });
   await writeFile(graphPath, compiled.filterParts.join(";"));

@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { chooseSceneLayout } from "@narriflow/composition-plan";
 import { WorkflowFailure } from "@narriflow/services/workflow-attempt-contract";
 import { isClipLayoutEvidenceFailure, type ClipLayoutEvidence } from "@narriflow/validators";
 import {
@@ -12,7 +11,7 @@ import {
 import { WorkerProcessFailure } from "./worker-process";
 
 const face = (cx: number) => ({ cx, cy: 0.35, w: 0.1, h: 0.2, score: 0.95 });
-const twoShot = Array.from({ length: 72 }, (_, i) => ({ t: i * 0.25, faces: [face(0.3), face(0.7)] }));
+const twoShot = Array.from({ length: 72 }, (_, i) => ({ t: i * 0.25, faces: [face(0.3), face(0.7)], seams: [] }));
 
 function input(overrides: Partial<AnalyzeLayoutEvidenceInput> = {}): AnalyzeLayoutEvidenceInput {
   return {
@@ -51,7 +50,7 @@ describe("analyzeLayoutEvidence", () => {
     const d = detectors();
     const result = evidence(await analyzeLayoutEvidence(input(), d.value));
     expect(result).toMatchObject({
-      version: 2, engine: "scene-evidence-v2", sourceIdentity: "source:project-1",
+      version: 2, engine: "scene-evidence-v3", sourceIdentity: "source:project-1",
       analyzedAtISO: "2023-11-14T22:13:20.000Z", rangeStartSec: 6, rangeEndSec: 24,
       sourceWidth: 1920, sourceHeight: 1080, contentMotion: "moving", facecam: null,
     });
@@ -97,7 +96,7 @@ describe("analyzeLayoutEvidence", () => {
     const samples = Array.from({ length: 72 }, (_, index) => {
       const t = index / 4;
       const leftTalking = t >= 4 && t < 14;
-      return { t, faces: [person(0.3, 0.3, leftTalking), person(0.75, 0.15, !leftTalking)] };
+      return { t, faces: [person(0.3, 0.3, leftTalking), person(0.75, 0.15, !leftTalking)], seams: [] };
     });
     const said = (speakerLabel: string, index: number, startSec: number, endSec: number) => ({
       index, speaker: index, speakerLabel, startSec, endSec, text: "w", confidence: 1,
@@ -106,26 +105,25 @@ describe("analyzeLayoutEvidence", () => {
     const clipOnly = [said("A", 1, 10, 20)];
     const wholeRange = [said("B", 0, 6, 10), said("A", 1, 10, 20), said("B", 2, 20, 24)];
     const detect = detectors({ detectMultiFacePath: async () => ({ samples }), detectPipPath: async () => null, detectSceneCuts: async () => [] }).value;
-    const layoutFor = async (utterances: typeof wholeRange) => {
+    // Speech share orders Split's tiles and picks the primary subject; it never chooses the layout kind (ADR 0027).
+    const sharesFor = async (utterances: typeof wholeRange) => {
       const result = evidence(await analyzeLayoutEvidence(input({ clip: { id: "clip-1", utterances: utterances as never } }), detect));
-      const scene = result.scenes[0]!;
-      return { shares: scene.subjects.map((subject) => subject.speechShare), layout: chooseSceneLayout(scene, result, ["fill", "fit", "split"], "9:16") };
+      return result.scenes[0]!.subjects.map((subject) => subject.speechShare);
     };
-    // The clip's own slice would make the left person the only speaker and choose Fill.
-    expect(await layoutFor(clipOnly)).toEqual({ shares: [1, 0], layout: "fill" });
-    // Both speakers count over the analysed range, so the shot is a conversation.
-    const whole = await layoutFor(wholeRange);
-    expect(whole.shares[0]).toBeCloseTo(10 / 18, 6);
-    expect(whole.shares[1]).toBeCloseTo(8 / 18, 6);
-    expect(whole.layout).toBe("split");
+    // The clip's own slice would make the left person the only speaker.
+    expect(await sharesFor(clipOnly)).toEqual([1, 0]);
+    // Both speakers count over the analysed range: neither reaches Split's 0.6 speaker share.
+    const whole = await sharesFor(wholeRange);
+    expect(whole[0]).toBeCloseTo(10 / 18, 6);
+    expect(whole[1]).toBeCloseTo(8 / 18, 6);
     // A clip that later extends into the padding sees the same envelope: speech is range input, not clip input.
-    expect(await layoutFor(wholeRange)).toEqual(whole);
+    expect(await sharesFor(wholeRange)).toEqual(whole);
   });
 
   test("detection that cannot speak for the clip is detection_unavailable", async () => {
     const result = await analyzeLayoutEvidence(input(), detectors({ detectMultiFacePath: async () => ({ samples: [] }) }).value);
     expect(result).toEqual({
-      version: 2, engine: "scene-evidence-v2", sourceIdentity: "source:project-1",
+      version: 2, engine: "scene-evidence-v3", sourceIdentity: "source:project-1",
       analyzedAtISO: "2023-11-14T22:13:20.000Z", state: "failed", reason: "detection_unavailable",
     });
     const nothing = await analyzeLayoutEvidence(input(), detectors({ detectMultiFacePath: async () => null }).value);

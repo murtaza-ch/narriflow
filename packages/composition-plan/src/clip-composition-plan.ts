@@ -56,6 +56,7 @@ import {
   type LogoPosition,
   type StudioMotionGraphic,
   type StudioTextLayer,
+  TITLE_POSITIONS,
   type TranscriptWord,
 } from "@narriflow/validators";
 import { compositionBackgroundBlurSigmaPx } from "./background-blur";
@@ -91,9 +92,13 @@ import {
 } from "./media-overlay-plan";
 import {
   chooseSceneLayout,
+  classifySceneForLayout,
   even,
+  holdShortLayoutDepartures,
+  SCENE_LAYOUT_RANKINGS,
   sceneLayoutCaptionSeamY,
   sceneLayoutTiles,
+  sceneLayoutTitleSeamY,
 } from "./scene-layout-plan";
 
 export const CLIP_COMPOSITION_PLAN_VERSION = 1 as const;
@@ -415,6 +420,9 @@ export interface CompositionActiveRange {
   readonly endSec: number;
 }
 
+/** A Text Layer as the plan draws it: the stored layer, plus the top-edge anchor of a seam title (plan only, never stored). */
+export type CompositionTextLayerValue = StudioTextLayer & { readonly positionYEdge?: "top" };
+
 export interface CompositionTextVisualLayer {
   readonly id: string;
   readonly kind: "text";
@@ -424,7 +432,15 @@ export interface CompositionTextVisualLayer {
   readonly rotationDeg: 0;
   readonly opacity: 1;
   readonly zIndex: 30;
-  readonly value: StudioTextLayer;
+  /**
+   * The layer as drawn: its range clamped to the edited timeline and its `positionY` resolved. A title still at the
+   * default Top place (`TITLE_POSITIONS.top`) hangs from the cam/game seam when Gameplay scenes cover more than half of
+   * its range (a tie keeps Top), for its whole range, from the first such scene's seam: `positionY` (and `anchor.yPct`)
+   * is the seam and `positionYEdge: "top"` makes it the frame's top edge, so the title grows down into the game by its
+   * own height. Every other layer keeps its stored place, centred.
+   * Painters lay it out as given.
+   */
+  readonly value: CompositionTextLayerValue;
 }
 
 /**
@@ -478,7 +494,17 @@ export interface CompositionCaptionVisualLayer {
   readonly rotationDeg: 0;
   readonly opacity: 1;
   readonly zIndex: 40;
+  /**
+   * The layer's place in the target's caption layers: unique and consecutive, for lookups (the next cue is `cueIndex + 1`,
+   * Scene Style pieces and emoji boxes are keyed by it).
+   */
   readonly cueIndex: number;
+  /**
+   * The cue's place in cue order before any drawn-piece cut (a layout change, an inserted Scene Block, a motion graphic
+   * hiding captions): every piece of one cue keeps it. Everything a cue's number styles (a tilt, a Scene Style's seed or
+   * alternation) reads this, so the pieces of one sentence look alike and a cut never changes a later cue's look.
+   */
+  readonly lookIndex: number;
   readonly words: readonly CompositionCaptionWord[];
   /**
    * The cue's Caption Emojis in time order, for every preset kind; empty when the preset's
@@ -495,6 +521,12 @@ export interface CompositionCaptionVisualLayer {
   readonly block?: CompositionCaptionBlock;
   /** Present only for a Scene Style preset and a timed cue: what the scene program reads of this cue. */
   readonly scene?: CompositionCaptionScene;
+  /**
+   * The latest a Scene Style may hold this cue's text after its window ends (composition clock, never before the window's
+   * end): the next layout boundary that moves default-position captions (`captionsFollowingLayout`). Absent, only the next
+   * cue bounds the hold.
+   */
+  readonly holdUntilSec?: number;
 }
 
 /** A cue of a Scene Style: roles parallel to `words`, Word Keys, and the utterance's diarized speaker. */
@@ -1045,7 +1077,9 @@ function backgroundFill(
  * slices of it where a tracked subject jumps at a cut join. Each scene's
  * layout is chosen once, from the whole source shot: the user's edit that
  * covers its midpoint, else the one AI chooses from the ratio's allowed
- * layouts. Its tiles and crops come from `sceneLayoutTiles`. Before usable
+ * layouts. An automatic departure from the layout on screen that returns to
+ * it in under `SCENE_LAYOUT_MIN_AUTO_SEC` does not happen: those scenes keep
+ * the layout on screen (`holdShortLayoutDepartures`). Its tiles and crops come from `sceneLayoutTiles`. Before usable
  * evidence exists the whole clip is one centred scene, Fill when the ratio allows it, else Fit.
  */
 function layoutScenesForTarget(input: {
@@ -1068,7 +1102,8 @@ function layoutScenesForTarget(input: {
     input.projection?.scenes ?? [
       { index: 0, startSec: 0, endSec: input.editedDurationSec, slices: [{ startSec: 0, endSec: input.editedDurationSec, tracks: new Map() }] },
     ];
-  return planned.flatMap((projected) => {
+  const usable = (kind: LayoutKind) => preferences.layouts.includes(kind) && offered.includes(kind);
+  const choices = planned.map((projected) => {
     const scene = projected.scene ?? null;
     const midSec = (projected.startSec + projected.endSec) / 2;
     // With no usable evidence (still analysing, failed, or footage the analysis never reached) nothing was
@@ -1078,9 +1113,25 @@ function layoutScenesForTarget(input: {
     const measured = Boolean(scene && evidence && !uncovered);
     const covering = edits.find((candidate) => candidate.startSec <= midSec && midSec < candidate.endSec) ?? null;
     const edit = measured || (covering && (covering.layout === "fill" || covering.layout === "fit")) ? covering : null;
-    const kind: LayoutKind = measured
-      ? edit?.layout ?? chooseSceneLayout(scene!, evidence!, preferences.layouts, aspect)
-      : edit?.layout ?? (preferences.layouts.includes("fill") ? "fill" : "fit");
+    const own: LayoutKind | null = measured
+      ? (edit?.layout ?? chooseSceneLayout(scene!, evidence!, preferences.layouts, aspect))
+      : null;
+    const ranking = measured ? SCENE_LAYOUT_RANKINGS[classifySceneForLayout(scene!, evidence!, aspect)] : [];
+    return {
+      projected,
+      scene,
+      uncovered,
+      measured,
+      edit,
+      own,
+      durationSec: projected.endSec - projected.startSec,
+      keeps: edit ? null : (kind: LayoutKind) => ranking.includes(kind) && usable(kind),
+    };
+  });
+  const shown = holdShortLayoutDepartures(choices);
+  return choices.flatMap(({ projected, scene, uncovered, measured, edit }, choiceIndex) => {
+    const kind: LayoutKind =
+      shown[choiceIndex] ?? edit?.layout ?? (preferences.layouts.includes("fill") ? "fill" : "fit");
     const look = backgroundLookAt(background, aspect, projected.startSec, projected.endSec);
     const fill = backgroundFill(input.input, target, look);
     const showsBackground = kind === "fit" || look.paddingPct > 0 || look.cornerPct > 0;
@@ -1604,7 +1655,13 @@ function retimeVisualLayersForInsertedScenes(
       const id = `${layer.id}:scene-slice:${index}`;
       if (layer.kind === "caption") {
         const cue = captionCueSlice(layer, slice, id);
-        if (cue) slices.push(cue);
+        if (!cue) return;
+        // No text holds into an inserted Scene Block: a piece cut at one, or a cue ending before one, holds at most to its start.
+        const held = cue.holdUntilSec === undefined ? Number.POSITIVE_INFINITY : baseEditedToOutputSec(cue.holdUntilSec, anchors, "end");
+        const baseEndSec = Math.min(slice.endSec, layer.activeRange.endSec);
+        const nextAnchor = anchors.find(({ baseAnchorSec }) => baseAnchorSec >= baseEndSec - 1e-9);
+        const holdUntilSec = Math.min(held, nextAnchor ? baseEditedToOutputSec(nextAnchor.baseAnchorSec, anchors, "end") : Number.POSITIVE_INFINITY);
+        slices.push(holdUntilSec === Number.POSITIVE_INFINITY ? cue : { ...cue, holdUntilSec });
         return;
       }
       if (layer.kind === "media-overlay") {
@@ -1617,7 +1674,7 @@ function retimeVisualLayersForInsertedScenes(
     });
     return slices;
   });
-  return numberCaptionCues(retimed);
+  return numberCaptionPieces(retimed);
 }
 
 /**
@@ -1647,7 +1704,8 @@ function captionCueSlice(
       endSec: Math.min(word.endSec, endSec) + shiftSec,
     })),
     emojis: layer.emojis
-      .filter((emoji) => emoji.atSec >= startSec && emoji.atSec < endSec)
+      // On the side its word is on (`captionCueSliceWords`): a boundary within 1e-9 of it is at it.
+      .filter((emoji) => emoji.atSec >= startSec - 1e-9 && emoji.atSec < endSec - 1e-9)
       .map((emoji) => ({ ...emoji, atSec: emoji.atSec + shiftSec })),
     ...(layer.scene ? { scene: { ...layer.scene, roles: pick(layer.scene.roles), keys: pick(layer.scene.keys) } } : {}),
     ...(layer.block
@@ -1672,15 +1730,22 @@ function captionCueSliceWords(
   { startSec, endSec, closesRange }: ReturnType<typeof sourceRangeSlicesForInsertions>[number],
 ): number[] {
   // A word that starts where the cue's last piece ends (the next cue took its time) shows in it, as
-  // the whole cue's text shows when no scene cuts it; a word that starts at a scene shows after it.
-  return layer.words.flatMap((word, at) => (word.endSec > startSec && (word.startSec < endSec || (closesRange && word.startSec <= endSec + 1e-9)) ? [at] : []));
+  // the whole cue's text shows when no scene cuts it; a word that starts at a scene shows after it. A word and a
+  // boundary at one source instant can land float noise apart in edited time, so they meet within 1e-9.
+  return layer.words.flatMap((word, at) =>
+    (word.endSec > startSec + 1e-9 && (word.startSec < endSec - 1e-9 || (closesRange && word.startSec <= endSec + 1e-9)) ? [at] : []));
+}
+
+/** A target's cues in order, each `cueIndex` and `lookIndex` its place in that order: before any cue is cut into drawn pieces. */
+function numberCaptionCues(layers: CompositionCaptionVisualLayer[]): CompositionCaptionVisualLayer[] {
+  return layers.map((layer, at) => (layer.cueIndex === at && layer.lookIndex === at ? layer : { ...layer, cueIndex: at, lookIndex: at }));
 }
 
 /**
- * A target's caption layers in cue order, each `cueIndex` its place in that order: Scene Styles,
- * the emoji layer and the worker key a cue's pieces and boxes by it, so it must be unique.
+ * A target's caption layers after a cut into drawn pieces, each `cueIndex` its place in that order: Scene Styles, the emoji
+ * layer and the worker key a cue's pieces and boxes by it, so it must be unique. `lookIndex` stays the cue's.
  */
-function numberCaptionCues<T extends CompositionVisualLayer>(layers: T[]): T[] {
+function numberCaptionPieces<T extends CompositionVisualLayer>(layers: T[]): T[] {
   let next = 0;
   return layers.map((layer) => {
     if (layer.kind !== "caption") return layer;
@@ -1723,7 +1788,7 @@ function hideCaptionsUnderMotionGraphics(layers: CompositionVisualLayer[]): {
   ];
   const inside = (sec: number, gap: CompositionActiveRange) => sec >= gap.startSec && sec < gap.endSec;
   let cut = false;
-  const visualLayers = numberCaptionCues(layers.flatMap((layer): CompositionVisualLayer[] => {
+  const visualLayers = numberCaptionPieces(layers.flatMap((layer): CompositionVisualLayer[] => {
     if (layer.kind !== "caption" || layer.words.length === 0) return [layer];
     const shown = { startSec: Math.min(layer.words[0]!.startSec, layer.activeRange.startSec), endSec: layer.activeRange.endSec };
     if (!hidden.some((range) => range.startSec < shown.endSec && range.endSec > shown.startSec)) return [layer];
@@ -2190,11 +2255,11 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
   // unless it is spoken across it. The clip end cuts it for good: there is no video after it to pad into.
   const windowEnd = (startSec: number, endSec: number, padded: number) =>
     Math.max(startSec, Math.min(padded, cueLimits.endSec, ...hardBoundaries(cueLimits).filter((at) => at > startSec + 1e-9 && at >= endSec - 1e-9)));
-  // A cue lasts 0.1 s or to its last word's end, within its words' windows. When a hard boundary inside
+  // A cue lasts CAPTION_CUE_LEAST_SEC or to its last word's end, within its words' windows. When a hard boundary inside
   // it comes before its last word, that word cannot borrow time from the other side: the cue runs to
   // the end of its window.
   const cueEnd = (startSec: number, last: { readonly startSec: number; readonly endSec: number }, wordEnds: readonly number[]) => {
-    const end = Math.min(Math.max(startSec + 0.1, last.endSec), Math.max(...wordEnds));
+    const end = Math.min(Math.max(startSec + CAPTION_CUE_LEAST_SEC, last.endSec), Math.max(...wordEnds));
     const afterBoundary = hardBoundaries(cueLimits).some((at) => at > startSec + 1e-9 && at <= last.startSec + 1e-9);
     return afterBoundary ? Math.max(end, wordEnds[wordEnds.length - 1]!) : end;
   };
@@ -2243,7 +2308,7 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
         const startSec = group[0]!.word.startSec;
         const wordEnds = group.map((entry, index) => windowEnd(entry.word.startSec, entry.word.endSec, index + 1 < group.length
           ? Math.max(entry.word.startSec + 0.05, group[index + 1]!.word.startSec)
-          : Math.max(entry.word.startSec + 0.1, entry.word.endSec)));
+          : Math.max(entry.word.startSec + CAPTION_CUE_LEAST_SEC, entry.word.endSec)));
         const endSec = cueEnd(startSec, group[group.length - 1]!.word, wordEnds);
         pending.push({
           layerIndex: layers.length,
@@ -2263,6 +2328,7 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
           opacity: 1,
           zIndex: 40,
           cueIndex: layers.length,
+          lookIndex: layers.length,
           words: group.map((entry, index) => ({
             text: entry.formatted,
             ...(entry.word.spaceBefore === undefined ? {} : { spaceBefore: entry.word.spaceBefore }),
@@ -2345,7 +2411,7 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
         const startSec = group[0]!.range.startSec;
         const wordEnds = group.map((entry, index) => windowEnd(entry.range.startSec, entry.range.endSec, index + 1 < group.length
           ? Math.max(entry.range.startSec + 0.05, group[index + 1]!.range.startSec)
-          : Math.max(entry.range.startSec + 0.1, entry.range.endSec)));
+          : Math.max(entry.range.startSec + CAPTION_CUE_LEAST_SEC, entry.range.endSec)));
         const endSec = cueEnd(startSec, group[group.length - 1]!.range, wordEnds);
         group.forEach((entry, wordIndex) => {
           if (entry.emoji) pendingEmojis.push({ layerIndex: cueIndex, wordIndex, ref: entry.emoji });
@@ -2368,6 +2434,7 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
           opacity: 1,
           zIndex: 40,
           cueIndex,
+          lookIndex: cueIndex,
           words: group.map((entry, index) => ({
             text: entry.formatted,
             ...(entry.word.spaceBefore === undefined ? {} : { spaceBefore: entry.word.spaceBefore }),
@@ -2422,6 +2489,7 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
       opacity: 1,
       zIndex: 40,
       cueIndex: layers.length,
+      lookIndex: layers.length,
       words: [
         {
           text,
@@ -2444,6 +2512,12 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
  * 24 fps (41.7 ms) and every faster rate. Sidecars and the Studio rows show the same cues.
  */
 export const MIN_CAPTION_CUE_SEC = 0.06;
+
+/**
+ * The least a cue's last word shows when it is spoken shorter, and the shortest piece a layout cut leaves of a cue
+ * (`captionsFollowingLayout`): a boundary closer than this to a cue's edge does not cut it.
+ */
+const CAPTION_CUE_LEAST_SEC = 0.1;
 
 /** Frame rates exports are made at: a burned-in cue must hold a frame at each. */
 const CAPTION_FRAME_RATES = [24, 25, 30, 60] as const;
@@ -3176,20 +3250,103 @@ function plannableMotionGraphics(document: EditorDocument, durationSec: number, 
   return { graphics, unknown, unavailableImages };
 }
 
-/** The caption seam of the first scene overlapping `range` whose layout has one. */
-function captionSeamY(scenes: readonly CompositionScene[], range: CompositionActiveRange): number | null {
-  for (const scene of scenes) {
-    if (!scene.layout || scene.startSec >= range.endSec || scene.endSec <= range.startSec) continue;
-    const tiles = scene.layers.flatMap((layer) =>
-      layer.kind === "source-video" ? [{ index: layer.tile.index, rect: layer.destination }] : [],
-    );
-    const seam = sceneLayoutCaptionSeamY(
-      scene.layout.kind,
-      tiles.sort((left, right) => left.index - right.index).map((tile) => tile.rect),
-    );
-    if (seam !== null) return seam;
+/** A scene's tile rects in tile order, canvas px. */
+function sceneTileRects(scene: CompositionScene): CompositionRect[] {
+  const tiles = scene.layers.flatMap((layer) => (layer.kind === "source-video" ? [{ index: layer.tile.index, rect: layer.destination }] : []));
+  return tiles.sort((left, right) => left.index - right.index).map((tile) => tile.rect);
+}
+
+/** Where default-position captions sit over a scene, canvas px: its layout's seam, or null when it has none. */
+function sceneCaptionSeamY(scene: CompositionScene): number | null {
+  return scene.layout ? sceneLayoutCaptionSeamY(scene.layout.kind, sceneTileRects(scene)) : null;
+}
+
+/** Where the top edge of a title at the default Top place sits over a scene, canvas px: Gameplay's cam/game seam, else null. */
+function sceneTitleSeamY(scene: CompositionScene): number | null {
+  return scene.layout ? sceneLayoutTitleSeamY(scene.layout.kind, sceneTileRects(scene)) : null;
+}
+
+/** The scenes in time order with a lookup of the one at an edited instant: the last to start at or before it (the first before any). */
+function scenesByTime(scenes: readonly CompositionScene[]) {
+  const ordered = [...scenes].sort((left, right) => left.startSec - right.startSec);
+  const starts = ordered.map((scene) => scene.startSec);
+  return { ordered, indexAt: (sec: number) => Math.max(0, countBelow(starts, sec + 1e-9) - 1) };
+}
+
+/** How many of `sorted` (ascending) are below `value`. */
+function countBelow(sorted: readonly number[], value: number): number {
+  let low = 0;
+  let high = sorted.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (sorted[middle]! < value) low = middle + 1;
+    else high = middle;
   }
-  return null;
+  return low;
+}
+
+/**
+ * Default-position captions follow the layout (ADR 0027): over a scene whose layout has a seam (Split, Three, Four,
+ * ScreenShare) a cue sits on it, elsewhere at the preset's anchor. A cue that runs across a scene boundary where that place
+ * changes (a move) is cut there into drawn pieces, the way an inserted scene cuts one (`captionCueSlice`, no shift): each
+ * piece shows its side's words and sits where the scene at its start puts it, so the caption never changes place mid-piece
+ * or lags a cut. A move closer than CAPTION_CUE_LEAST_SEC to a cue's edge (or to the cut before it) cuts nothing: one just
+ * after a piece's start, in its first half, sets that piece's place; one later is overrun by less than that. A cut is kept
+ * only where the places on its two sides differ, so a layout flicker shorter than a cut leaves the cue whole. A move at an
+ * inserted Scene Block's anchor (`insertedAnchors`, base edited time) always cuts: the block cuts the cue there anyway.
+ * Each piece holds its text at most until the next move after its end, or not past its end when a move inside it has
+ * already left its place (`holdUntilSec`, base edited time here), so a Scene Style's tail never shows at the old place. Cues are cut only here, after grouping, so
+ * `deriveCaptionCues` and subtitles never see it.
+ */
+function captionsFollowingLayout(
+  captions: readonly CompositionCaptionVisualLayer[],
+  scenes: readonly CompositionScene[],
+  canvasHeight: number,
+  insertedAnchors: readonly number[], // ascending
+): CompositionCaptionVisualLayer[] {
+  const { ordered, indexAt } = scenesByTime(scenes);
+  const seams = ordered.map(sceneCaptionSeamY);
+  if (seams.every((seam) => seam === null)) return [...captions];
+  const moves = ordered.flatMap((scene, at) => (at > 0 && seams[at] !== seams[at - 1] ? [scene.startSec] : []));
+  const seamAt = (sec: number) => seams[indexAt(sec)] ?? null;
+  // The instant whose scene places a piece [from, until]: a move too close after `from` to cut, in the piece's first half,
+  // brings the next scene in; a later one leaves the piece on the side it spends more time on.
+  const placedAt = (from: number, until: number) => {
+    const latest = moves[countBelow(moves, Math.min(from + CAPTION_CUE_LEAST_SEC, (from + until) / 2) - 1e-9) - 1];
+    return latest !== undefined && latest > from + 1e-9 ? latest : from;
+  };
+  const place = (caption: CompositionCaptionVisualLayer, from: number, until: number): CompositionCaptionVisualLayer => {
+    const seam = seamAt(placedAt(from, until));
+    // A move inside the piece that it was not cut at has already left its place by its end: no tail.
+    const hold = seamAt(until) !== seam ? until : moves[countBelow(moves, until + 1e-9)];
+    return {
+      ...caption,
+      ...(seam === null ? {} : { anchor: { ...caption.anchor, yPct: seam / canvasHeight * 100 } }),
+      ...(hold === undefined ? {} : { holdUntilSec: Math.max(until, hold) }),
+    };
+  };
+  const anchored = (move: number) => (insertedAnchors[countBelow(insertedAnchors, move - 1e-9)] ?? Number.POSITIVE_INFINITY) <= move + 1e-9;
+  return numberCaptionPieces(captions.flatMap((caption): CompositionCaptionVisualLayer[] => {
+    const { startSec, endSec } = caption.activeRange;
+    const cuts: number[] = [];
+    for (let at = countBelow(moves, startSec + 1e-9); at < moves.length && moves[at]! < endSec - 1e-9; at++) {
+      const move = moves[at]!;
+      const from = cuts.at(-1) ?? startSec;
+      const spaced = move - from >= CAPTION_CUE_LEAST_SEC - 1e-9 && endSec - move >= CAPTION_CUE_LEAST_SEC - 1e-9;
+      // The piece after the cut is judged to the cue's end: a later cut is at least CAPTION_CUE_LEAST_SEC after this one.
+      if ((spaced || anchored(move)) && seamAt(placedAt(from, move)) !== seamAt(placedAt(move, endSec))) cuts.push(move);
+    }
+    if (cuts.length === 0 || caption.words.length === 0) return [place(caption, startSec, endSec)];
+    // Open-ended outer sides, as hidden ranges cut a cue: every word and emoji of the cue lands on one side.
+    const bounds = [Number.NEGATIVE_INFINITY, ...cuts, Number.POSITIVE_INFINITY];
+    return bounds.slice(0, -1).flatMap((from, index) => {
+      const until = bounds[index + 1]!;
+      const outputRange = { startSec: Math.max(from, startSec), endSec: Math.min(until, endSec) };
+      const slice = { startSec: from, endSec: until, shiftSec: 0, outputRange, closesRange: false };
+      const piece = captionCueSlice(caption, slice, `${caption.id}:layout-slice:${index}`);
+      return piece ? [place(piece, outputRange.startSec, outputRange.endSec)] : [];
+    });
+  }));
 }
 
 function visualLayersForTarget(input: {
@@ -3209,6 +3366,7 @@ function visualLayersForTarget(input: {
   // Media Overlays (z 28) come first: above the scene stack, below Text Layers.
   const visualLayers: CompositionVisualLayer[] = [...input.mediaOverlays];
 
+  const scenesAt = scenesByTime(input.scenes);
   for (const layer of document.studioEdits.textLayers) {
     const startSec = Math.max(0, Math.min(duration, layer.startSec));
     const endSec = Math.max(
@@ -3216,13 +3374,28 @@ function visualLayersForTarget(input: {
       Math.min(duration, layer.endSec ?? duration),
     );
     if (endSec <= startSec) continue;
-    // The layer as drawn: its clamped range. Its layout is built where it is painted (`layoutTextLayer`).
-    const value = { ...layer, startSec, endSec };
+    // A title still at Top hangs from Gameplay's cam/game seam by its top edge when scenes with a seam cover more than
+    // half of its range, from the first such scene's seam; a tie keeps the stored place. Decided once: never cut, never moved.
+    let seamCoverSec = 0;
+    let firstSeamY: number | null = null;
+    if (layer.role === "title" && layer.positionY === TITLE_POSITIONS.top) {
+      for (const scene of scenesAt.ordered) {
+        const overlapSec = Math.min(scene.endSec, endSec) - Math.max(scene.startSec, startSec);
+        const seamY = overlapSec > 0 ? sceneTitleSeamY(scene) : null;
+        if (seamY === null) continue;
+        firstSeamY ??= seamY;
+        seamCoverSec += overlapSec;
+      }
+    }
+    const titleSeamY = seamCoverSec > (endSec - startSec) / 2 + 1e-9 ? firstSeamY : null;
+    const positionY = titleSeamY === null ? layer.positionY : titleSeamY / target.height * 100;
+    // The layer as drawn: its clamped range and resolved place. Its layout is built where it is painted (`layoutTextLayer`).
+    const value: CompositionTextLayerValue = { ...layer, startSec, endSec, positionY, ...(titleSeamY === null ? {} : { positionYEdge: "top" as const }) };
     visualLayers.push({
       id: `layer:text:${layer.id}:${target.id}`,
       kind: "text",
       activeRange: { startSec, endSec },
-      anchor: { xPct: layer.positionX, yPct: layer.positionY },
+      anchor: { xPct: layer.positionX, yPct: positionY },
       destination,
       rotationDeg: 0,
       opacity: 1,
@@ -3251,18 +3424,11 @@ function visualLayersForTarget(input: {
     language: captionLanguage,
     captionOverride,
   });
+  // Default bottom captions would sit on the lower tile's face, so they follow the layout's seam; a placed preset stays put.
   const useLayoutSeam = document.captionPreset.position === "bottom" &&
     document.captionPreset.positionY === undefined;
-  for (const caption of captions) {
-    // Default bottom captions would sit on the lower tile's face. Over a scene
-    // whose layout has a seam (Split, Three, Four, ScreenShare) the cue moves
-    // to that seam, keeping the canonical cue intact.
-    const seam = useLayoutSeam ? captionSeamY(input.scenes, caption.activeRange) : null;
-    visualLayers.push(seam === null ? caption : {
-      ...caption,
-      anchor: { ...caption.anchor, yPct: seam / target.height * 100 },
-    });
-  }
+  const insertedAnchors = insertedBaseAnchors(document.sceneBlocks).map(({ baseAnchorSec }) => baseAnchorSec);
+  visualLayers.push(...(useLayoutSeam ? captionsFollowingLayout(captions, input.scenes, target.height, insertedAnchors) : captions));
 
   if (logo?.state === "available" && logo.settings.enabled) {
     visualLayers.push({

@@ -1,3 +1,4 @@
+import { looksBefore, sceneCueLook } from "../input";
 import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast, captionSceneMeta, toCaptionUpperCase } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
 import { clamp, type Ease, ease, kf, lerp, prog } from "../ease";
@@ -296,13 +297,13 @@ export const splatProgram = galleryScene("splat", 1290, (ctx) => {
   const { lead, hero: heroAt, tail } = rowsFromRoles(words.map((word) => word.role));
   const heroed = heroAt.length > 0;
   const heroWord = heroed ? heroAt[0]! : -1;
-  const earlier = input.cues.slice(0, index).filter((other) => other.words.length > 0);
+  const earlier = looksBefore(input.cues, index).filter((other) => other.words.length > 0);
   const heroCount = earlier.filter((other) => other.words.some((word) => word.role === "hero")).length;
   const plainCount = earlier.length - heroCount;
   const look = looks[heroCount % looks.length]!;
   // Canonical composition first: a decomposed accent (U+0301) measures, breaks and splits like its precomposed letter.
   const texts = words.map((word) => sceneCase(input, word.text, (text) => toCaptionUpperCase(text, cue.language)).normalize("NFC"));
-  const seed = index * 7919 + textSeed(texts.join(" "));
+  const seed = sceneCueLook(cue) * 7919 + textSeed(texts.join(" "));
   const direction = ctx.rtl ? "rtl" : "ltr";
 
   // ---- sizes: body words at the sample's size (larger on a cue without a key word); the key word at most 205 px and small

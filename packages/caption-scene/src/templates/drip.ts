@@ -2,7 +2,7 @@ import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast } from "@narrif
 import type { DemoScript } from "../demo";
 import { clamp, EASES, type Frames } from "../ease";
 import { exportFrameAtOrAfter, exportFrameAtOrBefore, exportFrameTimes, paintedFrameCount } from "../frame-grid";
-import type { SceneCue, SceneWord } from "../input";
+import { looksBefore, type SceneCue, sceneCueLook, type SceneWord } from "../input";
 import { type SceneCapabilities, sceneElements } from "../look";
 import { type Box, type Clip, type PathCmd, type Piece, SCENE_PIECE_BUDGET, type ShapePiece, type TextPiece } from "../scene";
 import { ellipsePath } from "../shapes";
@@ -152,12 +152,12 @@ const graphemes = (text: string) => [...GRAPHEMES.segment(text)].map((part) => p
 type Key = [number, number, ("out" | "outBack" | "in")?];
 
 function cueSeed(cue: SceneCue): number {
-  let hash = (cue.index + 1) * 2654435761;
+  let hash = (sceneCueLook(cue) + 1) * 2654435761;
   for (const word of cue.words) for (const char of word.text.normalize("NFC")) hash = Math.imul(hash ^ char.codePointAt(0)!, 16777619);
   return (hash >>> 0) / 2 ** 32;
 }
 
-const hasHero = (cue: SceneCue) => cue.words.some((word) => word.role === "hero");
+const hasHero = (cue: { readonly words: readonly SceneWord[] }) => cue.words.some((word) => word.role === "hero");
 
 /**
  * A fat tapered brush stroke along +x from 0 to `length`, centred on y = 0: a round-ish loaded head, then a taper to a dry
@@ -240,7 +240,7 @@ export const dripProgram = galleryScene("drip", ANCHOR, (ctx) => {
   const coral = captionColourContrast(c.accent, faceFill) >= 1.5 ? c.accent : CORAL;
 
   // Counters over the whole clip, so the variants keep cycling however many cues there are.
-  const earlier = ctx.input.cues.slice(0, index).filter((other) => other.words.length > 0);
+  const earlier = looksBefore(ctx.input.cues, index).filter((other) => other.words.length > 0);
   // The key word: the first hero of the cue (a second hero the scorer picks reads as an ordinary word).
   const heroAt = words.findIndex((word) => word.role === "hero");
   const heroed = heroAt >= 0;

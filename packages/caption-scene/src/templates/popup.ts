@@ -1,7 +1,7 @@
 import type { DemoScript } from "../demo";
 import { EASES, type Frames, prog } from "../ease";
 import { sampleFrames } from "../frames";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { lookCountsBefore, type SceneCue, type SceneInput, type SceneProgram } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, fitScale, lastSpokenMs, rowVisualOrder, sceneSpace } from "../layout";
 import { type Box, type PathCmd, type Piece, type ShapePiece, type TextPiece, type Track, sceneBoundsAt } from "../scene";
 import { ellipsePath, pathBounds, polygonPath, roundedRectPath } from "../shapes";
@@ -171,18 +171,6 @@ function anchored(path: readonly PathCmd[], pivot = { x: 0, y: 0 }): { path: Pat
 /** The sample's pop of a body word, `p` 0..1 over 380 ms: scale, rise in sample px, tilt in degrees (before the word's tilt). */
 export function popupWordPop(p: number): { scale: number; rise: number; tilt: number } {
   return { scale: Math.max(0, EASES.spring(p)), rise: (1 - EASES.outExpo(p)) * 40, tilt: 1 - EASES.out(p) };
-}
-
-/** Cue counters of the two cycles: how many cues before this one had a hero, and how many had none. */
-function cycleCounters(cues: readonly SceneCue[]): { hero: number; plain: number }[] {
-  let hero = 0;
-  let plain = 0;
-  return cues.map((cue) => {
-    const counters = { hero, plain };
-    if (cue.words.some((word) => word.role === "hero")) hero++;
-    else plain++;
-    return counters;
-  });
 }
 
 interface Ctx {
@@ -587,7 +575,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
 
 export const popupProgram: SceneProgram = {
   build(input) {
-    const counters = cycleCounters(input.cues);
-    return { pieces: input.cues.flatMap((cue, number) => (cue.words.length === 0 ? [] : buildCue(cue, number, counters[number]!, input))) };
+    // The two cycles' counters: how many looks before this cue's had a hero, and how many had none.
+    return { pieces: input.cues.flatMap((cue, number) => (cue.words.length === 0 ? [] : buildCue(cue, number, lookCountsBefore(input.cues, number), input))) };
   },
 };

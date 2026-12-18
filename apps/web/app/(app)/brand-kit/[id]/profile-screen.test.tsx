@@ -478,7 +478,7 @@ describe("the Layout section", () => {
     expect(section).toContain(">Layout<");
     expect(section).toContain(LAYOUT_SECTION_COPY);
     expect(section.match(/data-layout-ratio="/g)).toHaveLength(4);
-    expect(section).toContain('aria-label="9:16 layouts: Fill, Fit, Split"');
+    expect(section).toContain('aria-label="9:16 layouts: Fill, Fit, Split, ScreenShare, Gameplay"');
     expect(section).toContain('aria-label="16:9 layouts: Fill, Fit"');
     expect(section).toContain('aria-label="1:1 layouts: Fill, Fit"');
     expect(section).toContain('aria-label="4:5 layouts: Fit"');
@@ -488,7 +488,7 @@ describe("the Layout section", () => {
   test("a viewer reads the summaries with no picker to open", () => {
     const section = layoutOf(render("viewer"));
     expect(section.match(/data-layout-ratio="/g)).toHaveLength(4);
-    expect(section).toContain(">Fill, Fit, Split<");
+    expect(section).toContain(">Fill, Fit, Split, ScreenShare, Gameplay<");
     expect(section).not.toContain("aria-haspopup");
   });
 
@@ -518,7 +518,7 @@ describe("the Layout section", () => {
 
   test("choosing a crop changes only that ratio and keeps it while Fit is off", () => {
     const next = withFitCrop(DEFAULT_LAYOUT_PREFERENCES, "9:16", "1:1");
-    expect(next["9:16"]).toEqual({ layouts: ["fill", "fit", "split"], fitCrop: "1:1" });
+    expect(next["9:16"]).toEqual({ layouts: ["fill", "fit", "split", "screenshare", "gameplay"], fitCrop: "1:1" });
     expect(next["16:9"]).toBe(DEFAULT_LAYOUT_PREFERENCES["16:9"]);
     expect(withFitCrop(next, "9:16", "1:1")).toBe(next);
   });

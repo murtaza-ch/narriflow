@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CAPTION_FONT_FACES, captionPresetSchema } from "@narriflow/validators";
+import { CAPTION_CUE_TILTS_DEG, CAPTION_FONT_FACES, captionPresetSchema } from "@narriflow/validators";
 import { CaptionCue, captionFontStyle } from "./caption-style-engine";
 
 describe("caption preview font faces", () => {
@@ -152,5 +152,21 @@ describe("caption cues in other languages", () => {
     expect(family("en")).not.toContain("Nastaliq");
     expect(family("en").endsWith('"Noto Sans Symbols 2", "Noto Emoji", sans-serif')).toBe(true);
     expect(captionFontStyle("Montserrat").fontSynthesis).toBe("none");
+  });
+});
+
+describe("caption cue tilt", () => {
+  // A playful style tilts a cue by its look number, which every drawn piece of one cue shares (`lookIndex`): two pieces of
+  // a cue cut at a layout change are two cue numbers and one look, and render at one angle, as the burn-in draws them.
+  const render = (cueKey: string, lookIndex: number) =>
+    renderToStaticMarkup(
+      createElement(CaptionCue, { preset: captionPresetSchema.parse({ animation: "jelly" }), words: [{ word: "money", isActive: true, durationMs: 400 }], scale: 1, cueKey, lookIndex, reducedMotion: true }),
+    );
+  const turn = (html: string) => /rotate\((-?[\d.]+)deg\)/.exec(html)?.[1];
+
+  test("the pieces of one cue share its tilt, and the next look turns the other way", () => {
+    expect(turn(render("caption:1:layout-slice:0", 1))).toBe(String(CAPTION_CUE_TILTS_DEG[1]));
+    expect(turn(render("caption:1:layout-slice:1", 1))).toBe(String(CAPTION_CUE_TILTS_DEG[1]));
+    expect(turn(render("caption:2", 2))).toBe(String(CAPTION_CUE_TILTS_DEG[2]));
   });
 });

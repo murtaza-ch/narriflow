@@ -3,7 +3,7 @@ import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast, captionSceneMe
 import type { DemoScript } from "../demo";
 import { clamp, type Frames } from "../ease";
 import { exportFrameAfter, exportFrameAtOrAfter, exportFrameAtOrBefore, exportFrameTimes, SCENE_DEFAULT_FPS } from "../frame-grid";
-import { type SceneCue, type SceneInput, type SceneProgram, sameCueAnchor } from "../input";
+import { looksBefore, type SceneCue, type SceneInput, type SceneProgram, sameCueAnchor } from "../input";
 import { balancedRows, cueDirection, rowVisualOrder, sceneSpace } from "../layout";
 import { type Box, type Clip, mixColour, type PathCmd, type Piece, type ShapePiece, type TextPiece, type Track } from "../scene";
 import { rectPath, roundedRectPath } from "../shapes";
@@ -547,11 +547,8 @@ export const handheldProgram: SceneProgram = {
     const ink = screenHidden ? screen : textInk;
     const heroInk = screenHidden ? screen : keyInk;
     const edge = SCREEN_EDGE[screen.toUpperCase()] ?? mixColour(screen, "#000000", 0.2);
-    // Per-cue counters: cues with a key word and cues without count apart.
-    const counters: number[] = [];
-    let heroCues = 0;
-    let plainCues = 0;
-    for (const cue of input.cues) counters.push(cue.words.some((word) => word.role === "hero") ? heroCues++ : plainCues++);
+    // Per-cue counters: earlier looks with a key word and without count apart.
+    const hasHero = (look: { readonly words: readonly { readonly role: string }[] }) => look.words.some((word) => word.role === "hero");
 
     return galleryScene("handheld", ANCHOR, (ctx) => {
       const { cue, index, from: windowFrom } = ctx.window;
@@ -703,7 +700,7 @@ export const handheldProgram: SceneProgram = {
       // Beat: a refresh band scans the glass in four hard steps when the cue's first word lands.
       const firstLanding = Math.max(openAt, Math.min(...landings.values()));
       const band = Math.max(8 * u, 0.08 * (inner.y2 - inner.y1));
-      const down = counters[index]! % 2 === 0;
+      const down = looksBefore(input.cues, index).filter((look) => hasHero(look) === hasHero(cue)).length % 2 === 0;
       let scanTimes = [0, 45, 90, 135].map((d) => exportFrameAtOrAfter(firstLanding + d, fps)).filter((t, k, all) => k === 0 || t > all[k - 1]!);
       let scanEnd = exportFrameAfter(scanTimes.at(-1)!, fps);
       if (scanTimes.length < 3 || scanEnd > stop) {

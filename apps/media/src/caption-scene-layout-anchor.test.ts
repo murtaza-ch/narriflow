@@ -16,14 +16,25 @@ const SOURCE = { identity: "layout-anchor", kind: "video" as const, width: 1920,
 const WORDS = Array.from({ length: 12 }, (_, index) => ({ word: `word${index}`, startSec: index * 0.5 + 0.05, endSec: index * 0.5 + 0.45, confidence: 1 }));
 
 function layersFor(presetOverrides: Record<string, unknown> = {}, pinThree = true) {
+  return planned({ presetOverrides, three: pinThree ? { startSec: 2, endSec: 4 } : null });
+}
+
+/** The vertical target's caption layers of a Fill clip with a Three scene over `three` (pinned, or chosen when null). */
+function planned(input: {
+  readonly presetOverrides?: Record<string, unknown>;
+  readonly three: { readonly startSec: number; readonly endSec: number } | null;
+  readonly words?: typeof WORDS;
+}) {
+  const three = input.three ?? { startSec: 2, endSec: 4 };
+  const words = input.words ?? WORDS;
   const base = editorDocumentSchema.parse({
     version: 1,
     clipStartSec: 0,
     clipEndSec: 6,
-    captionPreset: captionPresetSchema.parse({ ...getCaptionPresetById("doodle")!.preset, wordsPerCue: 2, ...presetOverrides }),
-    transcriptSlice: [{ index: 0, speaker: 0, speakerLabel: "A", startSec: 0.05, endSec: 5.95, text: WORDS.map((w) => w.word).join(" "), confidence: 1, words: WORDS }],
+    captionPreset: captionPresetSchema.parse({ ...getCaptionPresetById("doodle")!.preset, wordsPerCue: 2, ...input.presetOverrides }),
+    transcriptSlice: [{ index: 0, speaker: 0, speakerLabel: "A", startSec: words[0]!.startSec, endSec: words.at(-1)!.endSec, text: words.map((w) => w.word).join(" "), confidence: 1, words }],
     studioEdits: studioEditsSchema.parse(
-      pinThree ? { layout: { scenes: [{ id: "three", aspectRatio: "9:16", startSec: 2, endSec: 4, layout: "three" }] } } : {},
+      input.three ? { layout: { scenes: [{ id: "three", aspectRatio: "9:16", ...three, layout: "three" }] } } : {},
     ),
     brollUrl: null,
     deletedRanges: [],
@@ -37,9 +48,9 @@ function layersFor(presetOverrides: Record<string, unknown> = {}, pinThree = tru
         sourceIdentity: SOURCE.identity,
         document: base,
         scenes: [
-          { startSec: 0, endSec: 2, subjects: [{ cx: 0.5 }] },
-          { startSec: 2, endSec: 4, subjects: [{ cx: 0.2 }, { cx: 0.5 }, { cx: 0.8 }] },
-          { startSec: 4, endSec: 6, subjects: [{ cx: 0.5 }] },
+          { startSec: 0, endSec: three.startSec, subjects: [{ cx: 0.5 }] },
+          { ...three, subjects: [{ cx: 0.2 }, { cx: 0.5 }, { cx: 0.8 }] },
+          { startSec: three.endSec, endSec: 6, subjects: [{ cx: 0.5 }] },
         ],
       }),
     },
@@ -102,5 +113,63 @@ describe("Scene Style captions follow the planned anchor of each cue", () => {
     const spread = [0, 2, pinned.length - 1].map((cue) => cueY(scene, cue));
     expect(spread[1]).toBeCloseTo(spread[0]!, 0);
     expect(spread[2]).toBeCloseTo(spread[0]!, 0);
+  });
+});
+
+/**
+ * Layout changes inside cues (decision C, `.scratch/autoframing-vs-opus/report.md`): Fill → Three at 2.5 s and Three → Fill
+ * at 4.5 s, each in the middle of a cue. The cue is cut there into pieces, each painted where the scene at its start puts it,
+ * and no cue's text (its tail included) stays on screen past the change at the old place.
+ */
+describe("Scene Style captions across a layout change inside a cue", () => {
+  const THREE = { startSec: 2.5, endSec: 4.5 };
+  const layers = planned({ three: THREE });
+  const fillY = layers[0]!.anchor.yPct;
+  const seamY = layers.find((layer) => layer.activeRange.startSec >= THREE.startSec)!.anchor.yPct;
+  const placeAt = (sec: number) => (sec >= THREE.startSec && sec < THREE.endSec ? seamY : fillY);
+
+  test("the cues the changes cross are cut there, each piece at the place of the scene at its start", () => {
+    expect(seamY).not.toBe(fillY);
+    for (const change of [THREE.startSec, THREE.endSec]) {
+      expect(layers.some((layer) => Math.abs(layer.activeRange.endSec - change) < 1e-9)).toBe(true);
+      expect(layers.some((layer) => Math.abs(layer.activeRange.startSec - change) < 1e-9)).toBe(true);
+      expect(layers.every((layer) => !(layer.activeRange.startSec < change - 1e-9 && layer.activeRange.endSec > change + 1e-9))).toBe(true);
+    }
+    for (const layer of layers) expect(layer.anchor.yPct).toBe(placeAt(layer.activeRange.startSec));
+    expect(layers.map((layer) => layer.cueIndex)).toEqual(layers.map((_, index) => index));
+  });
+
+  test("the export's scene keeps each cue on screen only at its own place", () => {
+    const { name, input } = sceneInputForLayers(layers, CANVAS, measurer().measure);
+    for (const cue of input.cues) {
+      expect(cue.anchor?.yPct).toBe(placeAt(cue.startMs / 1000));
+      const next = [THREE.startSec, THREE.endSec].map((sec) => sec * 1000).find((ms) => ms > cue.startMs + 1e-6) ?? Number.POSITIVE_INFINITY;
+      expect(cue.endMs).toBeLessThanOrEqual(next + 1e-6);
+    }
+    const scene = buildCaptionScene(name, input);
+    // The same cues all at the Fill place: the piece after the cut at 2.5 s is painted a seam's move from there, the one before it not at all.
+    const flat = buildCaptionScene(name, { ...input, cues: input.cues.map((cue) => ({ ...cue, anchor: layers[0]!.anchor })) });
+    const shift = ((seamY - fillY) / 100) * CANVAS.height;
+    const before = layers.findIndex((layer) => Math.abs(layer.activeRange.endSec - THREE.startSec) < 1e-9);
+    expect(cueY(scene, before) - cueY(flat, before)).toBeCloseTo(0, 0);
+    expect(cueY(scene, before + 1) - cueY(flat, before + 1)).toBeCloseTo(shift, 0);
+  });
+
+  test("a cue that ends in a pause before the change holds no tail past it", () => {
+    // Four words, then a pause from 1.95 s to 3.05 s across the change at 2.2 s.
+    const words = WORDS.filter((_, index) => index < 4 || index >= 6);
+    const paused = planned({ three: { startSec: 2.2, endSec: 4.5 }, words });
+    const { input } = sceneInputForLayers(paused, CANVAS, measurer().measure);
+    const last = input.cues.findLast((cue) => cue.startMs < 2200)!;
+    expect(last.endMs).toBe(2200);
+    // Without the change its tail would run on into the pause.
+    const flat = sceneInputForLayers(planned({ three: null, words, presetOverrides: { positionY: 60 } }), CANVAS, measurer().measure).input;
+    expect(flat.cues.findLast((cue) => cue.startMs < 2200)!.endMs).toBeGreaterThan(2200);
+  });
+
+  test("the Studio builds the scene the export builds", () => {
+    const worker = sceneInputForLayers(layers, CANVAS, measurer().measure);
+    const studio = sceneInputFromPreset(layers[0]!.preset, { cues: sceneCuesFromLayers(layers), canvas: CANVAS, measure: measurer().measure, anchor: layers[0]!.anchor });
+    expect(JSON.stringify(buildCaptionScene(worker.name, studio))).toBe(JSON.stringify(buildCaptionScene(worker.name, worker.input)));
   });
 });

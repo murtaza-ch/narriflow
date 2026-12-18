@@ -3,7 +3,7 @@ import { EASES, clamp, lerp, prog } from "../ease";
 import { exportFrameAtOrAfter, paintedFrameCount } from "../frame-grid";
 import { sampleFrames } from "../frames";
 import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast } from "@narriflow/validators";
-import type { SceneCue } from "../input";
+import { looksBefore, type SceneCue, sceneCueLook } from "../input";
 import { balancedRows, cueDirection, rowVisualOrder, rowWidth } from "../layout";
 import { type SceneCapabilities, type SceneExtraColour, sceneColour, sceneElements } from "../look";
 import { READABLE_OPACITY, READABLE_SCALE } from "../readable";
@@ -174,6 +174,8 @@ export const bentoProgram = galleryScene("bento", ANCHOR, (ctx) => {
 
   /** A cue's layout: its cards laid out at `u` px per sample px (packed rows, centred, with the total height). */
   const layoutOf = (target: SceneCue, targetIndex: number) => {
+    // The cue's place among the looks: both pieces of a cut cue cycle the card styles alike.
+    const place = looksBefore(input.cues, targetIndex).length;
     const direction = cueDirection(target);
     const texts = target.words.map((word) => word.text);
     return (u: number, wide: boolean) => {
@@ -204,7 +206,7 @@ export const bentoProgram = galleryScene("bento", ANCHOR, (ctx) => {
       let bodyCards = 0;
       const sizeOf = (ids: readonly number[]) => {
         if (ids.some((at) => target.words[at]!.role === "hero")) return HERO;
-        if (ids.some((at) => target.words[at]!.role === "body")) return BODY[(targetIndex + bodyCards++) % BODY.length]!;
+        if (ids.some((at) => target.words[at]!.role === "body")) return BODY[(place + bodyCards++) % BODY.length]!;
         return MINOR;
       };
 
@@ -397,10 +399,10 @@ export const bentoProgram = galleryScene("bento", ANCHOR, (ctx) => {
   const pieces: Piece[] = [];
   const cueHasHero = cue.words.some((word) => word.role === "hero");
   const keyCard = Math.max(0, cueHasHero ? cards.findIndex((card) => card.hero) : cards.length - 1);
-  const counter = index * 3;
+  const counter = sceneCueLook(cue) * 3;
   // Every second card besides the key card wears a badge (at least one when there is another card): each badge is an animated piece or two on screen.
   const others = cards.map((_, k) => k).filter((k) => k !== keyCard);
-  const badged = new Set(others.filter((_, j) => (j + index) % 2 === 0));
+  const badged = new Set(others.filter((_, j) => (j + sceneCueLook(cue)) % 2 === 0));
   if (badged.size === 0 && others.length > 0) badged.add(others[0]!);
   // A card's own ink; with the cards hidden every word is set in the primary, on the footage.
   const cardsHidden = ELEMENTS.hidden(input, "cards");
@@ -545,7 +547,7 @@ export const bentoProgram = galleryScene("bento", ANCHOR, (ctx) => {
 
     // Extra beat 2: a round badge pinned to the leading top corner; dot, plus and check take turns by cue.
     const addBadge = () => {
-      const kind = index + 2 * k + Math.floor(index / 3);
+      const kind = sceneCueLook(cue) + 2 * k + Math.floor(sceneCueLook(cue) / 3);
       const r = clamp(card.size * 0.26, 14 * u, 22 * u);
       const onset = Math.max(from, Math.min(cue.words[card.ids[0]!]!.startMs + 120, to - 100));
       const badgeMs = Math.min(340, Math.max(67, (to - onset) * 0.75));

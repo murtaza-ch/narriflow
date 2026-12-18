@@ -4,11 +4,11 @@ import { chooseRenderLayoutEvidence, shouldPublishLayoutEvidence } from "./clip-
 
 const SOURCE = "source:abc";
 const evidence = (rangeStartSec: number, rangeEndSec: number, overrides: Partial<ClipLayoutEvidence> = {}): ClipLayoutEvidence => ({
-  version: 2, engine: "scene-evidence-v2", sourceIdentity: SOURCE, analyzedAtISO: "2026-12-04T00:00:00.000Z",
+  version: 2, engine: "scene-evidence-v3", sourceIdentity: SOURCE, analyzedAtISO: "2026-12-04T00:00:00.000Z",
   rangeStartSec, rangeEndSec, sourceWidth: 1920, sourceHeight: 1080, facecam: null, contentMotion: null,
-  scenes: [{ startSec: rangeStartSec, endSec: rangeEndSec, content: "camera", group: false, facecam: false, subjects: [] }], ...overrides,
+  scenes: [{ startSec: rangeStartSec, endSec: rangeEndSec, group: false, facecam: false, subjects: [], dividers: [] }], ...overrides,
 });
-const failure: ClipLayoutEvidenceFailure = { engine: "scene-evidence-v2", version: 2, sourceIdentity: SOURCE, analyzedAtISO: "2026-12-04T00:00:00.000Z", state: "failed", reason: "analysis_unavailable" };
+const failure: ClipLayoutEvidenceFailure = { engine: "scene-evidence-v3", version: 2, sourceIdentity: SOURCE, analyzedAtISO: "2026-12-04T00:00:00.000Z", state: "failed", reason: "analysis_unavailable" };
 const window = { startSec: 10, endSec: 30 };
 
 describe("shouldPublishLayoutEvidence", () => {

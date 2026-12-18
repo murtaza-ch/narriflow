@@ -38,7 +38,7 @@ export async function prepareClip(options: {
     inspectMedia: native.inspectMedia.bind(native), withScratchDirectory: native.withScratchDirectory.bind(native),
   };
   const policy = CLIP_PREPARATION_POLICY;
-  const config = { ...options.config, reframeSampleFps: policy.observations.sampleFps, reframeSceneThreshold: policy.observations.sceneThreshold,
+  const config = { ...options.config, reframeSampleFps: policy.observations.sampleFps,
     pipMotionThreshold: policy.observations.pipMotionThreshold, probeCommandTimeoutMs: policy.observations.probeTimeoutMs,
     reframePython: policy.observations.python, reframeModelPath: policy.observations.modelPath };
   signal.throwIfAborted();

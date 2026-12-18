@@ -1,7 +1,7 @@
 import type { DemoScript } from "../demo";
 import { EASES, clamp, lerp, prog } from "../ease";
 import { sampleFrames } from "../frames";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { lookCountsBefore, type SceneCue, sceneCueLook, type SceneInput, type SceneProgram } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, greedyRows, lastSpokenMs, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import type { Clip, PathCmd, Piece, ShapePiece, TextPiece, Track } from "../scene";
 import { ellipsePath, pathBounds, rectPath } from "../shapes";
@@ -221,7 +221,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
   const edge = rtl ? space.x(1080 - LEFT) : space.x(LEFT);
   const PY = space.y(CENTER_Y);
   const band = cueNumber * 12;
-  const seed = beatHash(`${cue.index}|${cue.words.map((word) => word.text).join(" ")}`);
+  const seed = beatHash(`${sceneCueLook(cue)}|${cue.words.map((word) => word.text).join(" ")}`);
   const hasHero = cue.words.some((word) => word.role === "hero");
   const heroNumber = hasHero ? counters.heroes++ : 0;
 
@@ -600,7 +600,6 @@ function sampleCut(frames: Frames_, from: number, to: number): Frames_ {
 
 export const beatProgram: SceneProgram = {
   build(input) {
-    const counters: Counters = { heroes: 0 };
-    return { pieces: input.cues.flatMap((cue, number) => (cue.words.length === 0 ? [] : buildCue(cue, number, input, counters))) };
+    return { pieces: input.cues.flatMap((cue, number) => (cue.words.length === 0 ? [] : buildCue(cue, number, input, { heroes: lookCountsBefore(input.cues, number).hero }))) };
   },
 };

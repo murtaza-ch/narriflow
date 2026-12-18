@@ -194,6 +194,13 @@ export function resolveTextLayerFace(style: Pick<TextLayerStyle, "font" | "bold"
 }
 
 /**
+ * The title's place choices, as the vertical centre of its frame (percent of the frame height). Top is also the stored
+ * default: a title still at Top hangs from the cam/game seam in a Gameplay scene, its top edge on the seam and growing
+ * down into the game (the composition plan decides).
+ */
+export const TITLE_POSITIONS = { top: 12, middle: 50, bottom: 80 } as const;
+
+/**
  * A Text Layer. `startSec`/`endSec` are edited-timeline seconds (start inclusive, end exclusive;
  * absent or null end = until the clip ends). `positionX`/`positionY` place the centre of the
  * layer's frame and `widthPct` is its wrap width, percentages of the canvas.
@@ -206,7 +213,7 @@ export const studioTextLayerSchema = z
     startSec: z.number().min(0).default(0),
     endSec: z.number().min(0).nullable().optional(),
     positionX: z.number().min(0).max(100).default(50),
-    positionY: z.number().min(0).max(100).default(12),
+    positionY: z.number().min(0).max(100).default(TITLE_POSITIONS.top),
     widthPct: z.number().min(10).max(100).default(86),
     style: textLayerStyleSchema.prefault({}),
   })
@@ -230,7 +237,7 @@ export const brandTitleSchema = z.object({
   enabled: z.boolean().default(true),
   durationSec: z.number().min(1).max(600).nullable().default(5),
   positionX: z.number().min(0).max(100).default(50),
-  positionY: z.number().min(0).max(100).default(12),
+  positionY: z.number().min(0).max(100).default(TITLE_POSITIONS.top),
   widthPct: z.number().min(10).max(100).default(86),
   /** A whole style; a partial stored style is filled from the default title style (not the body defaults). */
   style: z.preprocess((value) => (value === undefined ? DEFAULT_TITLE_STYLE : typeof value === "object" && value !== null ? { ...DEFAULT_TITLE_STYLE, ...value } : value), textLayerStyleSchema),

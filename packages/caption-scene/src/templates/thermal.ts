@@ -2,7 +2,7 @@ import { captionTextClusters } from "@narriflow/caption-fonts/caption-block";
 import type { DemoScript } from "../demo";
 import { EASES, type Frames, clamp } from "../ease";
 import { SCENE_DEFAULT_FPS, exportFrameAtOrBefore, paintedFrameCount } from "../frame-grid";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { lookCountsBefore, type SceneCue, sceneCueLook, type SceneInput, type SceneProgram } from "../input";
 import { type SceneSpace, cueDirection, fitScale, greedyRows, rowVisualOrder, sceneSpace } from "../layout";
 import { type Box, type ColourFrames, type Piece, SCENE_PIECE_BUDGET, type ShapePiece, type TextPiece, mixColour } from "../scene";
 import { centredRect } from "../shapes";
@@ -340,7 +340,7 @@ function accents(plan: CuePlan, input: SceneInput, fps: number, exit: number, va
   const { highlight, accent } = input.colours;
   const first = layout.words[0]!;
   const key = layout.words.find((word) => word.hero) ?? layout.words.at(-1)!;
-  let hash = cue.index;
+  let hash = sceneCueLook(cue);
   for (const word of cue.words) for (const char of word.text) hash = Math.imul(hash ^ char.codePointAt(0)!, 16777619);
   const nudge = ((hash >>> 0) % 17) / 17;
   const direction = layout.rtl ? -1 : 1;
@@ -383,12 +383,11 @@ export const thermalProgram: SceneProgram = {
   build(input) {
     const fps = input.fps ?? SCENE_DEFAULT_FPS;
     const space = sceneSpace(input, ANCHOR);
-    let heroCount = 0;
-    let plainCount = 0;
     return { pieces: planCues(input, space).flatMap((plan) => {
       const exitStart = Math.max(plan.last + READ_MS, plan.end - 140);
       const exit = paintedFrameCount(exitStart, plan.end, fps) >= 2 ? exitStart : plan.end;
-      const variant = (plan.layout.words.some((word) => word.hero) ? heroCount++ : plainCount++) % 2;
+      const looks = lookCountsBefore(input.cues, plan.number);
+      const variant = (plan.layout.words.some((word) => word.hero) ? looks.hero : looks.plain) % 2;
       return [...heatText(plan, input, fps, exit), ...accents(plan, input, fps, exit, variant)];
     }) };
   },

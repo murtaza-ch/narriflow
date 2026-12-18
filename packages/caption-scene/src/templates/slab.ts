@@ -3,7 +3,7 @@ import type { DemoScript } from "../demo";
 import { EASES, type Frames, clamp, prog } from "../ease";
 import { SCENE_DEFAULT_FPS, exportFrameAtOrBefore, paintedFrameCount, sceneSampleRate } from "../frame-grid";
 import { sampleFrames } from "../frames";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { lookCountsBefore, looksBefore, type SceneCue, type SceneInput, type SceneProgram } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, rowVisualOrder, sceneSpace } from "../layout";
 import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 import { type Box, type Clip, type Piece, type ShapePiece, type TextPiece, type Track, mixColour } from "../scene";
@@ -465,9 +465,11 @@ function buildCue(n: number, cue: SceneCue, geo: Geo, plan: Plan, palette: Palet
 
   // The rule under the last row: wiped in from the side the slabs do not come from, leaving with the last row's exit.
   const lastIndex = rows.length - 1;
-  const variant = n % 3;
+  // The cue's place among the looks: both pieces of a cut cue share its rule and bullet.
+  const place = looksBefore(input.cues, n).length;
+  const variant = place % 3;
   const lastWidth = lastRow.right - lastRow.left;
-  const ruleWidth = variant === 0 ? lastWidth : lastWidth * (0.34 + 0.16 * seeded(cue.words.map((word) => word.text).join(" "), n));
+  const ruleWidth = variant === 0 ? lastWidth : lastWidth * (0.34 + 0.16 * seeded(cue.words.map((word) => word.text).join(" "), place));
   const flushRight = variant === 0 ? false : (variant === 1) === rtl;
   const ruleLo = flushRight ? lastRow.right - ruleWidth : lastRow.left;
   const ruleHi = ruleLo + ruleWidth;
@@ -496,7 +498,7 @@ function buildCue(n: number, cue: SceneCue, geo: Geo, plan: Plan, palette: Palet
   // The bullet: a key-colour square before the first row, where the safe area leaves room for it.
   const first = rows[0]!;
   const bulletSize = BULLET * u * f;
-  const diamond = n % 2 === 1;
+  const diamond = place % 2 === 1;
   const reach = bulletSize * (diamond ? 1.45 : 1.15);
   const bulletX = rtl ? first.right + BULLET_GAP * u * f + reach / 2 : first.left - BULLET_GAP * u * f - reach / 2;
   const canvas = input.canvas;
@@ -527,8 +529,6 @@ export const slabProgram: SceneProgram = {
     const space = sceneSpace(input, ANCHOR);
     const fps = input.fps ?? SCENE_DEFAULT_FPS;
     const keys = [input.colours.highlight, input.colours.accent, MINT, BLUE];
-    let heroCount = 0;
-    let plainCount = 0;
     const pieces: Piece[] = [];
     for (const window of speechWindows(input, space.safe, LEAD, HOLD)) {
       const { cue, index: n, start, spokenEnd, from, to, bounds } = window;
@@ -538,12 +538,11 @@ export const slabProgram: SceneProgram = {
       const plan: Plan = { dy: 0, from, end: to, first: start, last: spokenEnd, box: geo.box };
       const ctx: Ctx = { input, u: space.u, fps, frameMs: 1000 / sceneSampleRate(fps), space: lane };
       const hero = cue.words.some((word) => word.role === "hero");
+      const { hero: heroCount, plain: plainCount } = lookCountsBefore(input.cues, n);
       const key = keys[heroCount % keys.length]!;
       const ink = sceneColour(input, INK);
       const palette: Palette = { key, keyInk: inkOn(key, ink), ink, deco: hero ? key : keys[(plainCount + 1) % keys.length]! };
       pieces.push(...buildCue(n, cue, geo, plan, palette, ctx));
-      if (hero) heroCount++;
-      else plainCount++;
     }
     return { pieces };
   },

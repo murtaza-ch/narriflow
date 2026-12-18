@@ -85,7 +85,7 @@ export type LayoutPreference = z.infer<typeof layoutPreferenceSchema>;
 export type LayoutPreferences = Record<ClipAspectRatio, LayoutPreference>;
 
 export const DEFAULT_LAYOUT_PREFERENCES: LayoutPreferences = {
-  "9:16": { layouts: ["fill", "fit", "split"], fitCrop: "original" },
+  "9:16": { layouts: ["fill", "fit", "split", "screenshare", "gameplay"], fitCrop: "original" },
   "16:9": { layouts: ["fill", "fit"], fitCrop: "original" },
   "1:1": { layouts: ["fill", "fit"], fitCrop: "original" },
   "4:5": { layouts: ["fill", "fit"], fitCrop: "original" },

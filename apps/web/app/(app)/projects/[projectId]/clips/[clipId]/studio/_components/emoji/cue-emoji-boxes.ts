@@ -10,7 +10,7 @@ import type { CaptionBlockPaint } from "../caption-block-painter";
  * are the shared definitions the export uses (`classicLineCueBox`, `captionBlockCueBox`).
  */
 
-type CueLayer = Pick<CompositionCaptionVisualLayer, "cueIndex" | "anchor" | "activeRange" | "preset" | "words" | "language" | "destination">;
+type CueLayer = Pick<CompositionCaptionVisualLayer, "cueIndex" | "lookIndex" | "anchor" | "activeRange" | "preset" | "words" | "language" | "destination">;
 
 /** A classic line's advance width as the browser laid it out: offset width, display px, before the line's fit and tilt. */
 export interface ClassicLineSize {

@@ -59,9 +59,9 @@ export function nudgeTextLayer(start: Pick<TextLayerGeometry, "positionX" | "pos
 }
 
 /**
- * A corner grip: font size and wrap width scale together by `factor` about the frame's centre, so
- * the text keeps its line breaks. The factor is held where either would leave its range, so the two
- * never drift apart.
+ * A corner grip: font size and wrap width scale together by `factor` about the layer's anchor: the
+ * frame's centre, or the top edge of a title hanging from the seam, so the text keeps its line
+ * breaks. The factor is held where either would leave its range, so the two never drift apart.
  */
 export function cornerResizeTextLayer(start: Pick<TextLayerGeometry, "fontSize" | "widthPct">, factor: number): { fontSize: number; widthPct: number } {
   const low = Math.max(TEXT_LAYER_FONT_SIZE.min / start.fontSize, TEXT_LAYER_WIDTH_PCT.min / start.widthPct);

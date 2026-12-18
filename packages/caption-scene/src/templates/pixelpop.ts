@@ -2,7 +2,7 @@ import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast, captionSceneMe
 import type { DemoScript } from "../demo";
 import { clamp, type Frames } from "../ease";
 import { exportFrameAfter, exportFrameAtOrAfter, exportFrameTimes, paintedFrameCount } from "../frame-grid";
-import type { SceneWord } from "../input";
+import { looksBefore, type SceneWord } from "../input";
 import { rowsFromRoles } from "../layout";
 import { type Box, type PathCmd, type Piece, SCENE_PIECE_BUDGET, type Shadow, type TextPiece } from "../scene";
 import { caps, galleryScene, rowBounds, rowsOf } from "./gallery-layout";
@@ -291,7 +291,7 @@ export const pixelpopProgram = galleryScene("pixelpop", 1290, (ctx) => {
   const anchorBox = rowBox(heroRow);
 
   // Counters: hero cues and plain cues each cycle on their own.
-  const earlier = ctx.input.cues.slice(0, index).filter((other) => other.words.length > 0);
+  const earlier = looksBefore(ctx.input.cues, index).filter((other) => other.words.length > 0);
   const count = earlier.filter((other) => other.words.some((word) => word.role === "hero") === heroed).length;
   const flip = count % 2 === 1;
 

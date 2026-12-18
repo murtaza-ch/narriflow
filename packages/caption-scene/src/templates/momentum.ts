@@ -1,3 +1,4 @@
+import { sceneCueLook } from "../input";
 import { captionTextClusters } from "@narriflow/caption-fonts/caption-block";
 import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast, captionSceneMeta, toCaptionUpperCase } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
@@ -230,7 +231,7 @@ interface Cap {
 }
 
 export const momentumProgram = galleryScene("momentum", 1290, (ctx) => {
-  const { cue, index, to, bounds, from: windowFrom } = ctx.window;
+  const { cue, to, bounds, from: windowFrom } = ctx.window;
   const { space, fps, input } = ctx;
   const u = space.u;
   const c = input.colours;
@@ -246,7 +247,7 @@ export const momentumProgram = galleryScene("momentum", 1290, (ctx) => {
   const bandHidden = ELEMENTS.hidden(input, "band");
   const chevA = sceneColour(input, CHEVRON_A);
   const chevB = sceneColour(input, CHEVRON_B);
-  const [outerColour, innerColour] = index % 2 ? [chevB, chevA] : [chevA, chevB];
+  const [outerColour, innerColour] = sceneCueLook(cue) % 2 ? [chevB, chevA] : [chevA, chevB];
 
   const texts = words.map((word) => sceneCase(input, word.text.normalize("NFC"), (text) => toCaptionUpperCase(text, cue.language)));
 

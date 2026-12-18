@@ -16,7 +16,6 @@ export interface RenderConfig {
   readonly reframePython: string;
   readonly reframeModelPath: string;
   readonly reframeSampleFps: number;
-  readonly reframeSceneThreshold: number;
   readonly autoLayoutBatchSize: number;
   readonly autoLayoutLeaseMs: number;
   readonly autoLayoutFailureBackoffMs: number;
@@ -136,15 +135,6 @@ export function parseRenderConfig(
     });
   }
 
-  const reframeSceneThreshold = positiveNumber(
-    environment,
-    "REFRAME_SCENE_THRESHOLD",
-    0.3,
-  );
-  if (reframeSceneThreshold > 1) {
-    throw new Error("REFRAME_SCENE_THRESHOLD must be at most 1");
-  }
-
   const pipMotionThreshold = positiveNumber(
     environment,
     "WORKER_PIP_MOTION_THRESHOLD",
@@ -214,7 +204,6 @@ export function parseRenderConfig(
       "REFRAME_SAMPLE_FPS",
       4,
     ),
-    reframeSceneThreshold,
     autoLayoutBatchSize: boundedInteger(environment, "WORKER_AUTO_LAYOUT_BATCH_SIZE", 2, 1, 10),
     autoLayoutLeaseMs: boundedInteger(environment, "WORKER_AUTO_LAYOUT_LEASE_MS", 180_000, 30_000, 900_000),
     autoLayoutFailureBackoffMs: boundedInteger(environment, "WORKER_AUTO_LAYOUT_FAILURE_BACKOFF_MS", 300_000, 0),

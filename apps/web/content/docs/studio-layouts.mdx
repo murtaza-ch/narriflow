@@ -15,8 +15,8 @@ A layout arranges a scene's footage on the output frame. Narriflow splits each c
 | **Split** | Two people, one above the other, each on half the frame. | 9:16 |
 | **Three** | The main speaker on the top half, two people side by side below. | 9:16 |
 | **Four** | Four people in a 2 × 2 grid. | 9:16 |
-| **ScreenShare** | The speaker on the top half, the screen on the bottom half. | 9:16 |
-| **Gameplay** | The facecam in a strip across the top 30%, the game below. | 9:16 |
+| **ScreenShare** | The speaker on the top half, the screen on the bottom half, cropped beside the camera inset so it isn't shown twice. | 9:16 |
+| **Gameplay** | The facecam in a strip across the top 30%, the game below, cropped beside the facecam so it isn't shown twice. | 9:16 |
 
 9:16 offers all seven. 16:9, 1:1 and 4:5 offer Fill and Fit.
 
@@ -24,19 +24,19 @@ A layout arranges a scene's footage on the output frame. Narriflow splits each c
 
 **Tracking.** A tile that shows a person follows them as they move. Fit, the screen in ScreenShare, the game in Gameplay, and any tile you have cropped by hand stay still.
 
-**Captions.** On Split, Three, Four and ScreenShare, captions move to the seam in the middle of the frame, unless you have moved them yourself.
+**Captions.** On Split, Three, Four and ScreenShare, captions move to the seam in the middle of the frame, unless you have moved them yourself. On Gameplay, a title at the top sits just below the facecam, over the top of the game, unless you have moved it. It keeps one place for its whole time on screen: below the facecam when most of that time is Gameplay.
 
 ## How AI picks a layout
 
 Each format has a set of layouts AI can use. For each scene, AI picks the one that keeps every detected person on screen without repeating anyone:
 
 - One person speaking: **Fill**.
-- Two people: **Split**. In a two-person shot where one voice does most of the talking and that face is clearly larger, **Fill**.
+- Two people: **Split**, so both stay on screen.
 - Three or four people: **Three** or **Four**.
 - A camera inset over a screen recording: **ScreenShare**. Over moving footage, such as a game: **Gameplay**.
 - A crowd, slides or graphics: **Fit**.
 
-When the best layout isn't allowed, AI takes the next one that still shows everyone. If Split is off, a two-person scene becomes Gameplay, then ScreenShare, then Fit. When you allow only one layout, every scene uses it.
+When the best layout isn't allowed, AI takes the next one that still shows everyone. If Split is off, a two-person scene becomes Fit. When you allow only one layout, every scene uses it.
 
 Narriflow analyses your footage once per clip, when the clip is first rendered. Until then, Studio shows **Layout: Analyzing…** while a render or export is running, or says layouts are chosen when you export if none is, and the preview shows a centred crop: Fill, or Fit if Fill isn't one of the layouts AI can use. Trimming, cutting, removing silences or filler words does not start a new analysis: layouts follow your edits. If you extend a clip by more than a few seconds, the new part gets the same centred crop until you export again. If the analysis fails, every scene keeps it, and you can pick Fill or Fit for any scene yourself. Other layouts need the analysis, so they aren't offered until it finishes.
 
@@ -47,7 +47,7 @@ Open your brand in **Brand kit** and find **Layout**. Each of the four formats h
 - **Layouts AI can use.** Select every layout you want for this format. If you select more than one, AI picks the best one for each scene. At least one stays selected.
 - **Fit layout: Crop ratio.** Shown while Fit is selected. It only applies when AI uses Fit.
 
-A new brand starts with Fill, Fit and Split on 9:16, Fill and Fit on the other formats, and the Original crop everywhere.
+A new brand starts with Fill, Fit, Split, ScreenShare and Gameplay on 9:16, Fill and Fit on the other formats, and the Original crop everywhere. ScreenShare and Gameplay only appear in scenes where Narriflow finds a camera inset.
 
 A new clip copies the layouts from the brand its Project was imported with. Changing the brand later doesn't change clips that already exist. Captioned videos use the [framing](/docs/api/caption-ai-shorts) their request names, and caption-only imports use Fit.
 

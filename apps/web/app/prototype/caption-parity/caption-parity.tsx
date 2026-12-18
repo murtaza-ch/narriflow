@@ -82,7 +82,7 @@ export function CaptionParity({ presetId, time }: { presetId: string; time: numb
             scale={width / 1080}
             frameWidth={width}
             cueKey={cue.index}
-            cueIndex={cue.index}
+            lookIndex={cue.index}
             reducedMotion
           />
         </div>

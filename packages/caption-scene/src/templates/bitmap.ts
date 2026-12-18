@@ -1,3 +1,4 @@
+import { sceneCueLook } from "../input";
 import { captionTextClusters } from "@narriflow/caption-fonts/caption-block";
 import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast, captionSceneMeta, toCaptionUpperCase } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
@@ -255,7 +256,7 @@ export const bitmapProgram = galleryScene(
   "bitmap",
   ANCHOR,
   (ctx) => {
-    const { cue, index, to, bounds } = ctx.window;
+    const { cue, to, bounds } = ctx.window;
     const { space, input } = ctx;
     const fps = input.fps ?? SCENE_DEFAULT_FPS;
     const u = space.u;
@@ -481,7 +482,7 @@ export const bitmapProgram = galleryScene(
         const left = px - (cell.advance * u) / 2;
         const top = py - mask.above * p;
         for (const [k, stage] of stages.entries()) {
-          const runs = blockRuns(mask, stage.grid, ctx.window.index * 101 + at * 13 + 7 + cell.part * 577 + k * 31);
+          const runs = blockRuns(mask, stage.grid, sceneCueLook(ctx.window.cue) * 101 + at * 13 + 7 + cell.part * 577 + k * 31);
           if (!runs.length) continue;
           const path: PathCmd[] = runs.flatMap(([x, y0, w, h]): PathCmd[] => [["M", x * p, y0 * p], ["L", (x + w) * p, y0 * p], ["L", (x + w) * p, (y0 + h) * p], ["L", x * p, (y0 + h) * p], ["Z"]]);
           const from = lead[stage.from]!;
@@ -517,7 +518,7 @@ export const bitmapProgram = galleryScene(
           const cx = rtl ? cell.x - cell.advance / 2 - gap - s / 2 : cell.x + cell.advance / 2 + gap + s / 2;
           const cy = cell.baseline - 0.7 * size + s / 2;
           const cellPx = (s / 7) * u;
-          const kind = ICON_ORDER[(index + cells.filter((other) => other.icon && other.word < at).length) % ICON_ORDER.length]!;
+          const kind = ICON_ORDER[(sceneCueLook(cue) + cells.filter((other) => other.icon && other.word < at).length) % ICON_ORDER.length]!;
           const map = ICONS[kind].map((row) => (rtl && kind === "arrow" ? [...row].reverse().join("") : row));
           const path: PathCmd[] = [];
           map.forEach((row, ry) => {

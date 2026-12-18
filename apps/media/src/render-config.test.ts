@@ -76,9 +76,9 @@ describe("RenderConfig", () => {
 });
 
 test("validates background layout configuration and every detector setting", () => {
-  expect(parseRenderConfig({ WORKER_AUTO_LAYOUT_BATCH_SIZE: "10", WORKER_AUTO_LAYOUT_LEASE_MS: "240000", WORKER_AUTO_LAYOUT_FAILURE_BACKOFF_MS: "0", REFRAME_SAMPLE_FPS: "2", REFRAME_SCENE_THRESHOLD: "0.4" })).toMatchObject({ autoLayoutBatchSize: 10, autoLayoutLeaseMs: 240000, autoLayoutFailureBackoffMs: 0, reframeSampleFps: 2, reframeSceneThreshold: 0.4 });
+  expect(parseRenderConfig({ WORKER_AUTO_LAYOUT_BATCH_SIZE: "10", WORKER_AUTO_LAYOUT_LEASE_MS: "240000", WORKER_AUTO_LAYOUT_FAILURE_BACKOFF_MS: "0", REFRAME_SAMPLE_FPS: "2" })).toMatchObject({ autoLayoutBatchSize: 10, autoLayoutLeaseMs: 240000, autoLayoutFailureBackoffMs: 0, reframeSampleFps: 2 });
   for (const [name, invalid] of [
-    ["WORKER_AUTO_LAYOUT_BATCH_SIZE", "11"], ["WORKER_AUTO_LAYOUT_BATCH_SIZE", "1.5"], ["WORKER_AUTO_LAYOUT_LEASE_MS", "0"], ["WORKER_AUTO_LAYOUT_LEASE_MS", "29999"], ["WORKER_AUTO_LAYOUT_LEASE_MS", "900001"], ["WORKER_AUTO_LAYOUT_FAILURE_BACKOFF_MS", "-1"], ["REFRAME_SAMPLE_FPS", "NaN"], ["REFRAME_SCENE_THRESHOLD", "1.1"],
+    ["WORKER_AUTO_LAYOUT_BATCH_SIZE", "11"], ["WORKER_AUTO_LAYOUT_BATCH_SIZE", "1.5"], ["WORKER_AUTO_LAYOUT_LEASE_MS", "0"], ["WORKER_AUTO_LAYOUT_LEASE_MS", "29999"], ["WORKER_AUTO_LAYOUT_LEASE_MS", "900001"], ["WORKER_AUTO_LAYOUT_FAILURE_BACKOFF_MS", "-1"], ["REFRAME_SAMPLE_FPS", "NaN"],
   ]) expect(() => parseRenderConfig({ [name!]: invalid })).toThrow(name);
 });
 

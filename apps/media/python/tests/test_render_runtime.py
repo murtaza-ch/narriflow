@@ -136,7 +136,7 @@ class RenderRuntimeTests(unittest.IsolatedAsyncioTestCase):
             else:
                 preparation=prepared_bundle['preparation'];preview_window=prepared_bundle['ready']['result']['preview'];edit=prepared_bundle['edit']
                 self.assertEqual(preparation['source']['byteLength'],source_size);self.assertEqual(preparation['source']['sha256'],source_sha)
-            layout={'version':2,'engine':'scene-evidence-v2','sourceIdentity':source_sha,'analyzedAtISO':'2026-01-01T00:00:00.000Z','state':'failed','reason':'analysis_unavailable'}
+            layout={'version':2,'engine':'scene-evidence-v3','sourceIdentity':source_sha,'analyzedAtISO':'2026-01-01T00:00:00.000Z','state':'failed','reason':'analysis_unavailable'}
             render_id=str(uuid4());group_id=str(uuid4());hash='d'*64
             command={'version':1,'kind':'render_group','watermark':True,'dub':None,'groupId':group_id,'workflowRunId':str(uuid4()),'workSetGeneration':str(uuid4()),'preparation':preparation,'edit':edit,
                 'prepared':{'result':{'version':1,'preparationId':preparation['preparationId'],'bindingHash':preparation['bindingHash'],

@@ -1,3 +1,4 @@
+import { sceneCueLook } from "../input";
 import type { DemoScript } from "../demo";
 import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 import type { Piece } from "../scene";
@@ -41,7 +42,7 @@ export const SCRIBBLE_CAPABILITIES: SceneCapabilities = {
 };
 
 export const scribbleProgram = galleryScene("scribble", 1290, (ctx) => {
-  const { cue, index, to } = ctx.window;
+  const { cue, to } = ctx.window;
   const c = ctx.input.colours;
   const { cells, unit: u } = ctx.layout({
     column: 760, padding: 64, gap: 22, groups: roleRows(cue, 4),
@@ -93,7 +94,7 @@ export const scribbleProgram = galleryScene("scribble", 1290, (ctx) => {
         if (ctx.rtl) clip.x2 = [...clip.x2, [ctx.exitAt, right], [to, left, "in"]];
         else clip.x1 = [...clip.x1, [ctx.exitAt, left], [to, right, "in"]];
       }
-      const colour = hero ? c.highlight : sceneColour(ctx.input, PASTELS[index % PASTELS.length]!);
+      const colour = hero ? c.highlight : sceneColour(ctx.input, PASTELS[sceneCueLook(cue) % PASTELS.length]!);
       const stroke = ctx.rect(`leg${cell.at}`, from, cell.x, cy, 2 * (halfLength + radius), 2 * radius, radius, colour, { rz: [[from, tilt]] });
       pieces.push({ ...stroke, clip });
       // Put all shadows under all fills, so neighbouring strokes join into a single pastel ribbon.
@@ -110,7 +111,7 @@ export const scribbleProgram = galleryScene("scribble", 1290, (ctx) => {
       pieces.push({ ...ctx.shape(`star${cell.at}`, badgeAt, starPath(11, badgeRadius, 49 * u), {
         x: [[badgeAt, x]], y: [[badgeAt, badgeY]], sx: scale, sy: scale,
       }, c.accent), element: element("star"), z: 8, shadows: [{ dx: 0, dy: 7 * u, blur: 0, alpha: 0.17, colour: "#1A1033" }] });
-      const mark = BADGES[index % BADGES.length];
+      const mark = BADGES[sceneCueLook(cue) % BADGES.length];
       if (mark) {
         const sizePx = 78 * u;
         const metric = ctx.input.measure(mark, cell.face, sizePx, cell.spacing);

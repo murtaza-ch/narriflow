@@ -1,3 +1,4 @@
+import { looksBefore, sceneCueLook } from "../input";
 import { CAPTION_SCENE_BRAND_MIN_CONTRAST, type CaptionFontName, captionColourContrast, captionSceneMeta } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
 import { type Frames, ease } from "../ease";
@@ -263,13 +264,13 @@ export const marqueeProgram = galleryScene("marquee", 1280, (ctx) => {
   const roles = cue.words.map((word) => word.role);
   const { lead, hero, tail } = rowsFromRoles(roles);
   const heroed = hero.length > 0;
-  const earlier = ctx.input.cues.slice(0, index).filter((other) => other.words.length > 0);
+  const earlier = looksBefore(ctx.input.cues, index).filter((other) => other.words.length > 0);
   const count = earlier.filter((other) => other.words.some((word) => word.role === "hero") === heroed).length;
   const flip = count % 2 === 1;
   const plateColour = flip ? red : teal;
   const discColour = flip ? navy : red;
   const rayColour = mixColour(plateColour, "#FFFFFF", 0.1);
-  const seed = hash(`${cue.words.map((word) => word.text).join(" ")}|${index}`);
+  const seed = hash(`${cue.words.map((word) => word.text).join(" ")}|${sceneCueLook(cue)}`);
 
   const meas = (text: string, face: CaptionFontName, size: number, spacing = 0) => {
     const m = ctx.input.measure(text, face, size * u, spacing);

@@ -1,7 +1,7 @@
 import type { DemoScript } from "../demo";
 import { EASES, type Frames, clamp, lerp, prog } from "../ease";
 import { sampleFrames } from "../frames";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { lookCountsBefore, type SceneCue, sceneCueLook, type SceneInput, type SceneProgram } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, lastSpokenMs, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import { type PathCmd, type Piece, type ShapePiece, type TextPiece, type Track, pieceBounds } from "../scene";
 import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
@@ -185,7 +185,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
   const space = sceneSpace(input, CY);
   const { u } = space;
   const rtl = cueDirection(cue) === "rtl";
-  const seed = hypeHash(`${cue.index}|${cue.words.map((word) => word.text).join(" ")}`);
+  const seed = hypeHash(`${sceneCueLook(cue)}|${cue.words.map((word) => word.text).join(" ")}`);
   const rng = hypeRng(seed);
   const hasHero = cue.words.some((word) => word.role === "hero");
   const heroCounter = hasHero ? counters.hero++ : 0;
@@ -196,7 +196,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
   const lone = cue.words.length === 1 && !hasHero;
   const band = cueNumber * 4;
   const phase = rng() * Math.PI * 2;
-  const theta0 = TILTS[cueNumber % TILTS.length]! + (rng() - 0.5) * 0.8;
+  const theta0 = TILTS[sceneCueLook(cue) % TILTS.length]! + (rng() - 0.5) * 0.8;
   const mirror = (heroCounter + plainCounter) % 2 === 1;
 
   const items: Item[] = cue.words.map((word, index) => {
@@ -473,7 +473,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
     for (const geo of row.items) {
       const word = cue.words[geo.item.index]!;
       if (!geo.item.hero) {
-        makeWord(`w${geo.item.index}`, geo.item.text, ri, geo, geo.left, geo.width, input.colours.primary, HYPE_BODY_STEPS, word.startMs - 50, BODY_POP, (geo.item.index + cueNumber) % 2 === 0 ? -5 : 5);
+        makeWord(`w${geo.item.index}`, geo.item.text, ri, geo, geo.left, geo.width, input.colours.primary, HYPE_BODY_STEPS, word.startMs - 50, BODY_POP, (geo.item.index + sceneCueLook(cue)) % 2 === 0 ? -5 : 5);
         continue;
       }
       heroItemRows.push({ ri, geo });
@@ -574,7 +574,6 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
 
 export const hypeProgram: SceneProgram = {
   build(input) {
-    const counters = { hero: 0, plain: 0 };
-    return { pieces: input.cues.flatMap((cue, number) => (cue.words.length === 0 ? [] : buildCue(cue, number, counters, input))) };
+    return { pieces: input.cues.flatMap((cue, number) => (cue.words.length === 0 ? [] : buildCue(cue, number, lookCountsBefore(input.cues, number), input))) };
   },
 };

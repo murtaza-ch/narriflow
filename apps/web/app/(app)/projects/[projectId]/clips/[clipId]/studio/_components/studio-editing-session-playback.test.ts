@@ -14,6 +14,7 @@ import {
   type StudioMediaEvent,
   type StudioSessionDependencies,
 } from "./studio-editing-session";
+import { compositionSceneAt } from "./composition-preview-adapter";
 import { createDisplayClock, type DisplayFrameScheduler } from "./playback-clock";
 import { createBrowserStudioMediaAdapter } from "./studio-editing-session-media-browser";
 import { FakeVideoElement } from "./studio-media-deck.fixture";
@@ -871,14 +872,34 @@ class ManualFrames implements DisplayFrameScheduler {
 
 const DISPLAY_SEC = 1 / 60;
 
+type FrameCallback = (now: number, metadata: { mediaTime: number }) => void;
+
+/** A fake deck with `requestVideoFrameCallback`: `present` delivers a frame, as the browser does before its rAF. */
+function withFrameCallbacks(element: FakeVideoElement) {
+  return Object.assign(element, {
+    callbacks: [] as FrameCallback[],
+    requestVideoFrameCallback(callback: FrameCallback) {
+      this.callbacks.push(callback);
+      return this.callbacks.length;
+    },
+    cancelVideoFrameCallback() {},
+    present(mediaTime: number) {
+      this.callbacks.at(-1)?.(0, { mediaTime });
+    },
+  });
+}
+
 /**
  * The real session, the real two-deck browser adapter over fake `<video>` elements, and the display clock on manual
  * frames. The proxy starts at source 6 s, so media seconds are source seconds minus 6; the clip is source 10–40 s.
  */
-async function decks(deletedRanges: Array<{ startSec: number; endSec: number }>) {
+async function decks(
+  deletedRanges: Array<{ startSec: number; endSec: number }>,
+  { frameCallbacks = false }: { frameCallbacks?: boolean } = {},
+) {
   const adapter = createBrowserStudioMediaAdapter();
-  const a = new FakeVideoElement();
-  const b = new FakeVideoElement();
+  const a = frameCallbacks ? withFrameCallbacks(new FakeVideoElement()) : new FakeVideoElement();
+  const b = frameCallbacks ? withFrameCallbacks(new FakeVideoElement()) : new FakeVideoElement();
   adapter.attachDeck(0, a as unknown as HTMLVideoElement);
   adapter.attachDeck(1, b as unknown as HTMLVideoElement);
   const handoffs: number[] = [];
@@ -1089,6 +1110,201 @@ describe("two decks hand playback across cuts (decisions.md D18)", () => {
     expect(view.a.seeks.at(-1)).toBe(16);
     expect(view.session.getSnapshot().playback.state).toBe("playing");
     expect(view.session.getSnapshot().playback.editedTimeSec).toBeGreaterThan(10);
+    view.stop();
+  });
+});
+
+describe("the footage scene follows the presented frame (autoframing report finding 6, decision D)", () => {
+  test("a camera boundary between two frames switches footage and captions on the frame that crosses it", async () => {
+    // No cuts: edited t is source 10 + t, media t + 4. Frames every 1/30 s from media 6 (edited 2).
+    const view = await decks([], { frameCallbacks: true });
+    const frameSec = 1 / 30;
+    const firstPts = 6;
+    const editedOf = (mediaTimeSec: number) => mediaTimeSec - 4;
+    // Layout Evidence puts a camera boundary at the midpoint between the old shot's last frame and the new one's first.
+    const boundary = editedOf(firstPts + 10 * frameSec) + frameSec / 2;
+    const scenes = [
+      { id: "old-shot", startSec: 0, endSec: boundary },
+      { id: "new-shot", startSec: boundary, endSec: 30 },
+    ];
+    const sceneAt = (timeSec: number) => compositionSceneAt(scenes, timeSec)?.id;
+    view.seek(2);
+    await view.play();
+    expect(view.session.getSnapshot().playback.state).toBe("playing");
+    const deck = view.a as ReturnType<typeof withFrameCallbacks>;
+    let presentedPts = firstPts;
+    deck.present(presentedPts);
+    const ticksPerFrame = 4;
+    let now = 0;
+    let displayAheadOfFrame = false;
+    for (let tick = 1; tick <= 20 * ticksPerFrame; tick += 1) {
+      deck.advance(frameSec / ticksPerFrame, false);
+      // The browser runs the frame callbacks before the animation frame that uploads the frame.
+      if (tick % ticksPerFrame === 0) {
+        presentedPts = firstPts + (tick / ticksPerFrame) * frameSec;
+        deck.present(presentedPts);
+      }
+      now += (frameSec / ticksPerFrame) * 1_000;
+      view.frames.run(now);
+      const content = sceneAt(editedOf(presentedPts));
+      const footage = sceneAt(view.display.presentedTime());
+      const captions = sceneAt(view.session.getSnapshot().playback.editedTimeSec);
+      expect({ tick, footage, captions }).toEqual({ tick, footage: content, captions: content });
+      if (sceneAt(view.display.getSnapshot()) !== content) displayAheadOfFrame = true;
+    }
+    // The display clock alone would have drawn the old frame with the new layout on some tick.
+    expect(displayAheadOfFrame).toBe(true);
+    expect(sceneAt(view.display.presentedTime())).toBe("new-shot");
+    view.stop();
+  });
+
+  test("before the first frame after a seek the footage follows the element's time; paused it is the playhead", async () => {
+    const view = await decks([], { frameCallbacks: true });
+    view.seek(2);
+    expect(view.display.presentedTime()).toBe(2);
+    await view.play();
+    view.active().advance(0.05, false);
+    view.frames.run(16);
+    // No frame presented yet: the deck's own time (media 6.05 is edited 2.05).
+    expect(view.display.presentedTime()).toBeCloseTo(2.05, 9);
+    view.session.dispatch({ type: "playback.pause" });
+    expect(view.display.presentedTime()).toBe(view.session.getSnapshot().playback.editedTimeSec);
+    view.stop();
+  });
+
+  /** What the footage canvas paints on each notification: the scene of the frame on screen and the deck it uploads. */
+  const paintsOf = (view: Awaited<ReturnType<typeof decks>>, sceneAt: (timeSec: number) => string | undefined) => {
+    const painted: { scene: string | undefined; presentedSec: number; deck: unknown }[] = [];
+    const unsubscribe = view.display.subscribe(() =>
+      painted.push({
+        scene: sceneAt(view.display.presentedTime()),
+        presentedSec: view.display.presentedTime(),
+        deck: view.display.activeVideoElement(),
+      }),
+    );
+    return { painted, unsubscribe };
+  };
+
+  test("a frame presented while the display time is pinned repaints the footage across a camera boundary", async () => {
+    // No cuts: edited t is media t − 4. 34 ms then 33 ms frames; the camera boundary sits between media 6.034 and 6.067.
+    const view = await decks([], { frameCallbacks: true });
+    const boundary = 6.0505 - 4;
+    const sceneAt = (timeSec: number) =>
+      compositionSceneAt(
+        [
+          { id: "old-shot", startSec: 0, endSec: boundary },
+          { id: "new-shot", startSec: boundary, endSec: 30 },
+        ],
+        timeSec,
+      )?.id;
+    view.seek(2);
+    await view.play();
+    const deck = view.a as ReturnType<typeof withFrameCallbacks>;
+    const { painted, unsubscribe } = paintsOf(view, sceneAt);
+    deck.present(6);
+    deck.advance(0.034, false);
+    deck.present(6.034);
+    // The adapter learned 34 ms frames, so the display runs on to 6.0675 inside the 6.034 frame.
+    deck.advance(0.0335, false);
+    view.frames.run(16);
+    const pinned = view.display.getSnapshot();
+    expect(painted.at(-1)?.scene).toBe("old-shot");
+    // The next frame comes 33 ms later, behind the display time: the display stays pinned, the frame on screen changes.
+    deck.present(6.067);
+    view.frames.run(32);
+    expect(view.display.getSnapshot()).toBe(pinned);
+    expect(sceneAt(view.display.presentedTime())).toBe("new-shot");
+    expect(painted.at(-1)?.scene).toBe("new-shot");
+    unsubscribe();
+    view.stop();
+  });
+
+  test("without requestVideoFrameCallback the footage follows the element's time and repaints only when it moves", async () => {
+    const view = await decks([]);
+    view.seek(2);
+    await view.play();
+    const { painted, unsubscribe } = paintsOf(view, () => undefined);
+    view.a.advance(0.02, false);
+    view.frames.run(16);
+    expect(view.display.presentedTime()).toBeCloseTo(2.02, 9);
+    expect(painted.at(-1)?.presentedSec).toBeCloseTo(2.02, 9);
+    const count = painted.length;
+    // A display tick on which the element did not move paints nothing new.
+    view.frames.run(24);
+    expect(painted.length).toBe(count);
+    view.a.advance(0.02, false);
+    view.frames.run(32);
+    expect(painted.length).toBe(count + 1);
+    expect(painted.at(-1)?.presentedSec).toBeCloseTo(2.04, 9);
+    unsubscribe();
+    view.stop();
+  });
+
+  test("a deck swap or a new decoded frame at an unchanged edited time still repaints", async () => {
+    const view = await decks([]);
+    view.seek(2);
+    await view.play();
+    const outgoing = {} as HTMLVideoElement;
+    const incoming = {} as HTMLVideoElement;
+    let element = outgoing;
+    let frameKey = 1;
+    // Media that stays at one time: the display and the presented frame both map to edited 2.5 on every tick.
+    const media = {
+      tick: () => 6.5,
+      presentedFrameMediaTime: () => 6.5,
+      activeVideoElement: () => element,
+      activeVideoFrameKey: () => frameKey,
+    };
+    const frames = new ManualFrames();
+    const clock = createDisplayClock(view.session, media, frames);
+    const stop = clock.start();
+    let paints = 0;
+    clock.subscribe(() => {
+      paints += 1;
+    });
+    frames.run(16);
+    const settled = paints;
+    frames.run(32);
+    expect(paints).toBe(settled);
+    element = incoming;
+    frames.run(48);
+    expect(paints).toBe(settled + 1);
+    frameKey = 2;
+    frames.run(64);
+    expect(paints).toBe(settled + 2);
+    expect(clock.getSnapshot()).toBe(2.5);
+    stop();
+    view.stop();
+  });
+
+  test("across a two-deck hand-off the footage reads the incoming deck's frame with the incoming deck", async () => {
+    // Source 20–22 removed: media 14–16. Edited 10 is source 22, the incoming deck's media 16.
+    const view = await decks([{ startSec: 20, endSec: 22 }], { frameCallbacks: true });
+    view.seek(9.5);
+    await view.play();
+    const { painted, unsubscribe } = paintsOf(view, () => undefined);
+    const frameSec = 1 / 30;
+    let now = 0;
+    for (let tick = 0; tick < 60; tick += 1) {
+      const deck = view.active() as ReturnType<typeof withFrameCallbacks>;
+      deck.advance(DISPLAY_SEC, false);
+      // Each deck presents its frames on the 1/30 s grid of its own media time.
+      deck.present(Math.floor(deck.currentTime / frameSec + 1e-9) * frameSec);
+      now += DISPLAY_SEC * 1_000;
+      view.frames.run(now);
+      view.standby().settleSeek();
+      await Promise.resolve();
+    }
+    unsubscribe();
+    expect(view.handoffs).toEqual([16]);
+    expect(painted.some((paint) => paint.deck === view.b)).toBe(true);
+    // Before the hand-off every paint reads the outgoing deck and a frame before the cut; from it on, the incoming.
+    for (const paint of painted) {
+      expect({ incoming: paint.deck === view.b, pastCut: paint.presentedSec >= 10 - 1e-9 }).toEqual({
+        incoming: paint.presentedSec >= 10 - 1e-9,
+        pastCut: paint.deck === view.b,
+      });
+    }
     view.stop();
   });
 });

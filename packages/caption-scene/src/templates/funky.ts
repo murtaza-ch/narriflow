@@ -1,3 +1,4 @@
+import { looksBefore, sceneCueLook } from "../input";
 import { CAPTION_SCENE_BRAND_MIN_CONTRAST, type CaptionFontName, captionColourContrast, captionFontFace, captionSceneMeta, toCaptionUpperCase } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
 import { clamp, type Ease, ease, type Frames, lerp, prog } from "../ease";
@@ -325,7 +326,7 @@ export const funkyProgram = galleryScene("funky", 1290, (ctx) => {
     const text = texts[at]!;
     const hero = word.role === "hero";
     const cap = (hero ? HERO_CAP : word.role === "minor" ? MINOR_CAP : BODY_CAP) * u;
-    const seed = index * 11 + at * 5 + 3 + textSeed(text);
+    const seed = sceneCueLook(cue) * 11 + at * 5 + 3 + textSeed(text);
     const whole = !lettered || !LETTERS.test(text);
     const glyphs: Glyph[] = [];
     if (whole) {
@@ -460,7 +461,7 @@ export const funkyProgram = galleryScene("funky", 1290, (ctx) => {
       const excursion = (LETTER_DROP + 0.04) * capMax;
       const above = Math.max(...glyphs.map(({ glyph, own }) => -glyph.top * own * scale), capMax) + OUTLINE_EM * capMax + excursion;
       const below = Math.max(0, ...glyphs.map(({ glyph, own }) => glyph.bottom * own * scale)) + OUTLINE_EM * capMax + 1.2 * SHADOW_EM * capMax + excursion;
-      const tilt = ((r + index) % 2 === 1 ? 1 : -1) * ROW_TILT;
+      const tilt = ((r + sceneCueLook(cue)) % 2 === 1 ? 1 : -1) * ROW_TILT;
       const reach = Math.abs(Math.sin(rad(tilt))) * ((wide * scale) / 2);
       // Between two rows: their tilts' reach (the ends of neighbouring rows lean towards each other), the lower row's hop, and a
       // visible gap. The first row's reach is room at the top.
@@ -737,7 +738,7 @@ export const funkyProgram = galleryScene("funky", 1290, (ctx) => {
     }
     return null;
   };
-  const counter = ctx.input.cues.slice(0, index).filter((other) => other.words.length > 0).length;
+  const counter = looksBefore(ctx.input.cues, index).filter((other) => other.words.length > 0).length;
   const heroOnset = heroed ? motions[heroAt[0]!]!.from : motions[cue.words.length - 1]!.from;
   const heroSettle = heroed ? motions[heroAt[0]!]!.settled : motions[cue.words.length - 1]!.settled;
   const capBlock = Math.max(...rows.map((row) => Math.max(...row.units.map((unit) => unit.word.cap * unit.word.scale)) * row.scale));
@@ -788,12 +789,12 @@ export const funkyProgram = galleryScene("funky", 1290, (ctx) => {
       const bottom = spread.map((f) => [block.x1 + f * (block.x2 - block.x1 - w), block.y2 + clear] as const);
       const ends = rows.flatMap((row) => [[row.box.x1 - clear - w, (row.box.y1 + row.box.y2 - h) / 2], [row.box.x2 + clear, (row.box.y1 + row.box.y2 - h) / 2]] as const);
       const all = [...top, ...bottom, ...ends];
-      const turn = (index * 3 + k * 2) % all.length;
+      const turn = (sceneCueLook(cue) * 3 + k * 2) % all.length;
       return [...all.slice(turn), ...all.slice(0, turn)];
     };
     for (let k = 0; k < count && decorationBudget - 4 - 2 * k >= 2; k++) {
-      const kind = kinds[(index + k) % kinds.length]!;
-      const size = sizes[kind] * u * (0.92 + 0.16 * Math.abs(rand(index * 17 + 5, k)));
+      const kind = kinds[(sceneCueLook(cue) + k) % kinds.length]!;
+      const size = sizes[kind] * u * (0.92 + 0.16 * Math.abs(rand(sceneCueLook(cue) * 17 + 5, k)));
       // The pop overshoots to 112 %: the spot is claimed for that.
       const room = size * 1.14;
       const spot = claim(room, room, around(room, room, k));
@@ -804,7 +805,7 @@ export const funkyProgram = galleryScene("funky", 1290, (ctx) => {
       const scale: [number, number, Ease?][] = pop ? [[at, 0.05], [at + 90, 1.12, "out"], [at + 170, 1, "inOut"]] : [[at, 1]];
       let twinkles = 0;
       for (let tt = at + 170 + ((k * 130) % 450); pop && tt + 450 < bandHold - 80 && twinkles < 8; tt += 450, twinkles++) scale.push([tt + 225, 0.72, "inOut"], [tt + 450, 1, "inOut"]);
-      const spin = rand(index * 17 + 5, k * 2) * 40;
+      const spin = rand(sceneCueLook(cue) * 17 + 5, k * 2) * 40;
       const end = scale[scale.length - 1]![0];
       const shape = ctx.shape(`conf${k}`, at, confettiPath(kind, size), {
         x: [[at, (spot.x1 + spot.x2) / 2]],
@@ -812,7 +813,7 @@ export const funkyProgram = galleryScene("funky", 1290, (ctx) => {
         sx: scale,
         sy: scale,
         rz: [[at, spin], [Math.max(at + 1, Math.min(end, bandHold)), spin + (Math.max(0, Math.min(end, bandHold) - at) / 1000) * 24]],
-      }, swatches[(k * 3 + index) % swatches.length]!.colour);
+      }, swatches[(k * 3 + sceneCueLook(cue)) % swatches.length]!.colour);
       pieces.push({ ...shape, element: element("confetti"), z: 2, stroke: { widthPx: 0.08 * size, colour: ink } });
       drawn += 2;
     }

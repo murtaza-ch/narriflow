@@ -2,7 +2,7 @@ import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast, toCaptionUpper
 import type { DemoScript } from "../demo";
 import { clamp, type Ease, type Frames, kf } from "../ease";
 import { exportFrameAtOrAfter, paintedFrameCount } from "../frame-grid";
-import type { SceneCue } from "../input";
+import { lookCountsBefore, sceneCueLook } from "../input";
 import { balancedRows, rowVisualOrder } from "../layout";
 import type { Box, PathCmd, Piece, ShapePiece, TextPiece, Track } from "../scene";
 import { ellipsePath, sparklePath } from "../shapes";
@@ -199,22 +199,6 @@ const textHash = (text: string) => {
   return (h >>> 0) / 4294967296;
 };
 
-/** Per cue index: its place among all cues, and how many cues with a key word came before it (the variant counters). */
-const ORDINALS = new WeakMap<readonly SceneCue[], Map<number, { n: number; hero: number }>>();
-function ordinalOf(cues: readonly SceneCue[], index: number) {
-  let map = ORDINALS.get(cues);
-  if (!map) {
-    map = new Map();
-    let heroes = 0;
-    for (const [n, cue] of cues.entries()) {
-      map.set(cue.index, { n, hero: heroes });
-      if (cue.words.some((word) => word.role === "hero")) heroes++;
-    }
-    ORDINALS.set(cues, map);
-  }
-  return map.get(index) ?? { n: index, hero: index };
-}
-
 /** Width profile with an early peak and a long tail: a brush-stroke belly, not a symmetric lens (the sample's). */
 const belly = (u: number, peak: number, k = 0.8) => (u < peak ? (u / peak) ** k : ((1 - u) / (1 - peak)) ** (k * 1.4));
 
@@ -331,7 +315,7 @@ export const toonProgram = galleryScene(
   "toon",
   ANCHOR,
   (ctx) => {
-    const { cue, index: cueIndex, from: cueFrom, to, bounds } = ctx.window;
+    const { cue, from: cueFrom, to, bounds } = ctx.window;
     const { exit, exitAt, fps, rtl, space } = ctx;
     const pieces: Piece[] = [];
     const words = cue.words;
@@ -344,7 +328,8 @@ export const toonProgram = galleryScene(
       lower: keep(ctx.input.colours.accent, DEFAULT.accent),
       ribbon: keep(ctx.input.colours.highlight, DEFAULT.highlight),
     };
-    const ord = ordinalOf(ctx.input.cues, cueIndex);
+    // The look number and the key-word looks before it: the pieces of one plan cue share both, so a cut never flips a variant.
+    const ord = { n: sceneCueLook(cue), hero: lookCountsBefore(ctx.input.cues, ctx.window.index).hero };
     const isHero = (at: number) => words[at]!.role === "hero";
     const heroAt = words.findIndex((word) => word.role === "hero");
     const heroed = heroAt >= 0;
@@ -503,7 +488,7 @@ export const toonProgram = galleryScene(
     const restOf = (item: Item, order: number) => {
       if (isHero(item.word)) return (ord.hero % 2 ? 2.5 : -2.5) * (rtl ? -1 : 1);
       const sign = (ord.n + item.word + item.part) % 2 ? 1 : -1;
-      return item.small ? 4 * sign : sign * (1.2 + 0.8 * hash(cueIndex * 13 + order * 3.7 + textSeed * 40));
+      return item.small ? 4 * sign : sign * (1.2 + 0.8 * hash(sceneCueLook(cue) * 13 + order * 3.7 + textSeed * 40));
     };
 
     /** The painted box of a word at rest around its pivot (ink + rim + drop, slanted and tilted). */

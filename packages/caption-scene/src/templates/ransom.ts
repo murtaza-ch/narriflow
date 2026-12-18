@@ -2,7 +2,7 @@ import type { DemoScript } from "../demo";
 import { EASES, type Frames, clamp, kf, lerp, prog } from "../ease";
 import { sampleFrames } from "../frames";
 import { SCENE_DEFAULT_FPS, exportFrameAtOrAfter, exportFrameTimes, sceneSampleRate } from "../frame-grid";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { cueLookOf, lookCountsBefore, type SceneCue, sceneCueLook, type SceneInput, type SceneProgram } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, greedyRows, rowVisualOrder, sceneSpace, shiftPiece } from "../layout";
 import { type CaptionScene, type Clip, type PathCmd, type Piece, type ShapePiece, type TextPiece, type Track, evaluatePiece, pieceBounds, pieceLocalBox } from "../scene";
 import { polygonPath, polylinePath, roundedRectPath } from "../shapes";
@@ -320,7 +320,19 @@ export function ransomNeedMs(cue: SceneCue, notBefore = Number.NEGATIVE_INFINITY
   return Math.max(land + HOLD, ...cue.words.map((word) => word.endMs));
 }
 
-function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters: Counters, handoff: number, notBefore: number, forceSpeed?: number, offsetY = 0): Piece[] {
+/**
+ * Builds one cue's pieces, stepping `counters`. `rowsOnly` lays the cue out and steps `rows` and `strips` by its printed rows,
+ * nothing else: what a whole look would print (`ransomProgram` starts each look's row and strip counters from these).
+ */
+function buildCue(
+  cue: SceneCue,
+  cueNumber: number,
+  input: SceneInput,
+  counters: Counters,
+  handoff: number,
+  notBefore: number,
+  { forceSpeed, offsetY = 0, rowsOnly = false }: { forceSpeed?: number; offsetY?: number; rowsOnly?: boolean } = {},
+): Piece[] {
   const space = sceneSpace(input, CY);
   const { u, safe } = space;
   const rtl = cueDirection(cue) === "rtl";
@@ -334,7 +346,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
   const ROLL_MIN = twoFramesMs(fps);
   const frameAt = (t: number) => exportFrameAtOrAfter(t, fps);
   const framesIn = (from: number, to: number) => exportFrameTimes(from, to, fps);
-  const seed = ransomHash(`${cue.index}|${cue.words.map((word) => word.text).join(" ")}`);
+  const seed = ransomHash(`${sceneCueLook(cue)}|${cue.words.map((word) => word.text).join(" ")}`);
   const hl = input.colours.highlight;
   const paper = input.colours.primary;
   const [magenta, teal, yellow, cream, navy] = [MAGENTA, TEAL, YELLOW, CREAM, NAVY].map((colour) => sceneColour(input, colour)) as [string, string, string, string, string];
@@ -528,6 +540,11 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
     layout = lay(k);
   }
   const { rows } = layout;
+  if (rowsOnly) {
+    counters.rows += rows.length;
+    counters.strips += rows.filter((row) => row.kind === "strip").length;
+    return [];
+  }
   const hasHero = rows.some((row) => row.kind === "hero");
   const blockTop = BY - layout.height / 2;
   const blockBottom = BY + layout.height / 2;
@@ -1081,11 +1098,31 @@ export const ransomProgram: SceneProgram = {
     // when the outgoing cue cannot be waited out (its last word is still being spoken when the next one starts) the next cue is
     // moved above or below it (a speaker overlap stacks); otherwise the incoming lead shrinks toward 0 until the outgoing cue
     // has been spoken and has had its HOLD; the cut is then the first painted frame where the ink still meets.
+    // Rows and strips count on across the clip by look: each look starts from what every earlier look prints as a whole cue, so a
+    // cut early in the clip never moves a later cue's row tilt or strip colour. A cut look's pieces count on from its start.
+    let lookAt: number | null = null;
+    let lookTo: { rows: number; strips: number } | null = null;
     live.forEach(({ cue, number }, at) => {
-      snapshots[at] = { ...counters };
+      // The scrap's counters count the looks before this cue's, so a cut cue's pieces share them.
+      const looks = lookCountsBefore(input.cues, number);
+      const look = sceneCueLook(cue);
+      if (look !== lookAt) {
+        // A whole cue's own build counts its rows; a cut look's are counted on its words together.
+        const from = lookAt === null ? { rows: 0, strips: 0 } : (lookTo ?? counters);
+        const whole = cueLookOf(input.cues, number);
+        lookTo = null;
+        if (whole.words.length !== cue.words.length) {
+          const counted = { rows: from.rows, strips: from.strips, heroes: looks.hero, plains: looks.plain };
+          buildCue({ ...cue, words: whole.words }, number, input, counted, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, { rowsOnly: true });
+          lookTo = { rows: counted.rows, strips: counted.strips };
+        }
+        counters = { ...counters, rows: from.rows, strips: from.strips };
+        lookAt = look;
+      }
+      snapshots[at] = { ...counters, heroes: looks.hero, plains: looks.plain };
       const probe = (notBefore: number, offsetY = 0) => {
         const c = { ...snapshots[at]! };
-        return { pieces: buildCue(cue, number, input, c, Math.max(cue.endMs, spokenEnd(cue)) + CLEAR, notBefore, speedMinOf(fps), offsetY), c };
+        return { pieces: buildCue(cue, number, input, c, Math.max(cue.endMs, spokenEnd(cue)) + CLEAR, notBefore, { forceSpeed: speedMinOf(fps), offsetY }), c };
       };
       let chosenLead = Number.NEGATIVE_INFINITY;
       let chosenLift = 0;
@@ -1134,7 +1171,7 @@ export const ransomProgram: SceneProgram = {
     for (let at = live.length - 1; at >= 0; at--) {
       const { cue, number } = live[at]!;
       let cut = cutAt[at]!;
-      let pieces = buildCue(cue, number, input, { ...snapshots[at]! }, cut, lead[at]!, undefined, lift[at]!);
+      let pieces = buildCue(cue, number, input, { ...snapshots[at]! }, cut, lead[at]!, { offsetY: lift[at]! });
       for (let tries = 0; tries < 3; tries++) {
         const end = Math.max(...pieces.map((piece) => piece.toMs));
         let worst = Number.POSITIVE_INFINITY;
@@ -1145,7 +1182,7 @@ export const ransomProgram: SceneProgram = {
         }
         if (worst >= end) break;
         cut = Math.min(cut, worst);
-        pieces = buildCue(cue, number, input, { ...snapshots[at]! }, cut, lead[at]!, undefined, lift[at]!);
+        pieces = buildCue(cue, number, input, { ...snapshots[at]! }, cut, lead[at]!, { offsetY: lift[at]! });
       }
       finals[at] = pieces;
     }

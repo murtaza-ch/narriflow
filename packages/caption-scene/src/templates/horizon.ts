@@ -3,7 +3,7 @@ import type { DemoScript } from "../demo";
 import { clamp, type Ease, type Frames } from "../ease";
 import { exportFrameAfter, exportFrameAtOrAfter, exportFrameAtOrBefore, exportFrameTimes, paintedFrameCount } from "../frame-grid";
 import { sampleFrames } from "../frames";
-import type { SceneCue } from "../input";
+import { cueLookPlace, type SceneCue, sceneCueLook, sceneLooks } from "../input";
 import { rowVisualOrder } from "../layout";
 import { type Clip, mixColour, type PathCmd, type Piece, type Shadow, type TextPiece, type Track } from "../scene";
 import { polygonPath } from "../shapes";
@@ -194,26 +194,25 @@ interface Group {
   readonly chunks: readonly string[] | null;
 }
 
-const paletteMemo = new WeakMap<readonly SceneCue[], number[]>();
-/** The palette each cue takes: one step on the first cue and on every cue that starts after a pause, none on back-to-back speech. */
-function paletteSteps(cues: readonly SceneCue[]): number[] {
-  const known = paletteMemo.get(cues);
-  if (known) return known;
-  const steps: number[] = [];
-  let n = 0;
-  let previousEnd = Number.NEGATIVE_INFINITY;
-  cues.forEach((cue, at) => {
-    if (cue.words.length === 0) {
-      steps[at] = Math.max(0, n - 1);
-      return;
-    }
-    const start = Math.min(...cue.words.map((word) => word.startMs));
-    if (n === 0 || start - previousEnd >= PAUSE_MS) n++;
-    steps[at] = n - 1;
-    previousEnd = Math.max(previousEnd, ...cue.words.map((word) => word.endMs));
-  });
-  paletteMemo.set(cues, steps);
-  return steps;
+const paletteSteps = new WeakMap<readonly SceneCue[], number[]>();
+
+/** The palette a cue takes: one step on the first look and on every look that starts after a pause, none on back-to-back speech; the pieces of a cut cue take their look's. */
+function paletteStep(cues: readonly SceneCue[], index: number): number {
+  let steps = paletteSteps.get(cues);
+  if (!steps) {
+    let n = 0;
+    let previousEnd = Number.NEGATIVE_INFINITY;
+    steps = sceneLooks(cues).map((look) => {
+      if (look.words.length > 0) {
+        const start = Math.min(...look.words.map((word) => word.startMs));
+        if (n === 0 || start - previousEnd >= PAUSE_MS) n++;
+        previousEnd = Math.max(previousEnd, ...look.words.map((word) => word.endMs));
+      }
+      return Math.max(0, n - 1);
+    });
+    paletteSteps.set(cues, steps);
+  }
+  return steps[cueLookPlace(cues, index)]!;
 }
 
 export const horizonProgram = galleryScene("horizon", 1290, (ctx) => {
@@ -241,7 +240,7 @@ export const horizonProgram = galleryScene("horizon", 1290, (ctx) => {
   const texts = cue.words.map((word) => sceneCase(input, word.text, () => caps(word, cue)));
 
   // The palette steps on a pause, so a run of back-to-back cues stays one colour and the colour changes on a real beat.
-  const base = THEMES[THEME_ORDER[paletteSteps(input.cues)[index]! % THEME_ORDER.length]!]!;
+  const base = THEMES[THEME_ORDER[paletteStep(input.cues, index) % THEME_ORDER.length]!]!;
   const custom = neon !== defaults.highlight;
   const th = {
     ...base,
@@ -691,11 +690,11 @@ export const horizonProgram = galleryScene("horizon", 1290, (ctx) => {
     for (let g = 0; g < 3; g++) {
       const path: PathCmd[] = [];
       for (let i = g; i < 22; i += 3) {
-        const h = 10 + 36 * Math.abs(Math.sin(i * 1.7 + index * 2.3));
+        const h = 10 + 36 * Math.abs(Math.sin(i * 1.7 + sceneCueLook(cue) * 2.3));
         const x = (-273 + i * 25.5) * b;
         path.push(...rectPath(x, -h * b, x + 16 * b, 0));
       }
-      const phase = g * 2.1 + hash(index + 5) * 2;
+      const phase = g * 2.1 + hash(sceneCueLook(cue) + 5) * 2;
       const fn = (t: number) => 0.8 + 0.2 * Math.sin(t / 380 + phase);
       const sy: Frames = wave ? sampleFrames(fn, [tOpen, bandHold], 0.02, { range: [tOpen, bandHold], wholeMs: true, simplify: true }) : [[cueFrom, 0.92]];
       const bars = ctx.shape(`bars${g}`, cueFrom, path, { x: [[cueFrom, cx]], y: [[cueFrom, cy + base0]], sy }, th.bars);

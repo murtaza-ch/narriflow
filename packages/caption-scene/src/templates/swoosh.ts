@@ -1,3 +1,4 @@
+import { lookCountsBefore, sceneCueLook } from "../input";
 import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast, captionSceneMeta } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
 import { clamp, EASES, type Frames, prog } from "../ease";
@@ -245,7 +246,7 @@ interface Placed extends Item {
 }
 
 export const swooshProgram = galleryScene("swoosh", 1290, (ctx) => {
-  const { cue, index, to, bounds, spokenEnd } = ctx.window;
+  const { cue, to, bounds, spokenEnd } = ctx.window;
   const windowFrom = ctx.window.from;
   const { fps, space, rtl, side } = ctx;
   const u = space.u;
@@ -273,14 +274,8 @@ export const swooshProgram = galleryScene("swoosh", 1290, (ctx) => {
   const tintShare = [TINT, 0.4, 0.2].find((share) => pathReads(mixColour(faceColour, brush, share), faceColour)) ?? 0;
   const tintOf = (colour: string) => mixColour(colour, brush, tintShare);
 
-  // Counters over the clip: hero cues and cues without one cycle their variants independently.
-  const heroed = (k: number) => ctx.input.cues[k]!.words.some((word) => word.role === "hero");
-  let heroCount = 0;
-  let plainCount = 0;
-  for (let k = 0; k < ctx.input.cues.length && ctx.input.cues[k]!.index < cue.index; k++) {
-    if (heroed(k)) heroCount++;
-    else plainCount++;
-  }
+  // Counters over the clip: hero looks and looks without one cycle their variants independently.
+  const { hero: heroCount, plain: plainCount } = lookCountsBefore(ctx.input.cues, ctx.window.index);
   const hasHero = words.some((word) => word.role === "hero");
 
   // ---- Sizes: the sample's; a word wider than the column shrinks to a floor, then breaks into the fewest even rows. ----
@@ -475,7 +470,7 @@ export const swooshProgram = galleryScene("swoosh", 1290, (ctx) => {
 
   // Swoosh direction for the first key word: down toward the reading end, jittered per cue, mirrored in RTL.
   let swooshDir = side;
-  let theta = 20 + 12 * hash(index, cue.words.map((word) => word.text).join(" "));
+  let theta = 20 + 12 * hash(sceneCueLook(cue), cue.words.map((word) => word.text).join(" "));
   let swooshL = 0;
   let swooshHw = 0;
   // The brush hangs from the key word's lower half: its needle sits under the word, and its whole drawing stays below the
@@ -488,7 +483,7 @@ export const swooshProgram = galleryScene("swoosh", 1290, (ctx) => {
   };
   if (firstHero) {
     const box = { x1: bounds.x1 + 12 * u, y1: bounds.y1 + 12 * u, x2: bounds.x2 - 12 * u, y2: bounds.y2 - 12 * u };
-    const turned = (L: number, hw: number, angle: number, dir: number) => swooshPaths(L, hw, u, index, dir < 0).flatMap((path) => path.points.map(([x, y]) => rotate(x, y, dir * angle)));
+    const turned = (L: number, hw: number, angle: number, dir: number) => swooshPaths(L, hw, u, sceneCueLook(cue), dir < 0).flatMap((path) => path.points.map(([x, y]) => rotate(x, y, dir * angle)));
     const fits = (L: number, hw: number, angle: number, dir: number) => {
       const points = turned(L, hw, angle, dir);
       const lift = -Math.min(...points.map((point) => point[1])) + 4 * u;
@@ -631,7 +626,7 @@ export const swooshProgram = galleryScene("swoosh", 1290, (ctx) => {
     const flies = paintedFrameCount(lead0, s - 10, fps) >= 3;
     if (oneFrame) {
       const [hx, hy] = brushAnchor(item, brushLift, dir);
-      for (const [n, path] of swooshPaths(swooshL, swooshHw, u, index, dir < 0).entries()) {
+      for (const [n, path] of swooshPaths(swooshL, swooshHw, u, sceneCueLook(cue), dir < 0).entries()) {
         pieces.push({
           id: `${ctx.id}:w${item.word}l${90 + n}`, kind: "shape", element: element("swoosh"), z: path.coral ? 2 : 3, fromMs: heroFrom, toMs: to,
           path: polygonPath(path.points), fill: { colour: path.coral ? coral : brush },
@@ -668,7 +663,7 @@ export const swooshProgram = galleryScene("swoosh", 1290, (ctx) => {
       sy: still ? [[A, 0.8]] : st((t) => Math.max(0.02, (0.45 + 0.55 * fly(t)) * (1 - eat(t)) ** 0.9), 0.004),
       o: still ? [[A, 1]] : st((t) => (flies ? Math.min(1, prog(t, A, F - A) * 1.6) : 1) * (1 - EASES.in(prog(t, E0 + 0.64 * (E1 - E0), 0.36 * (E1 - E0)))), 0.01),
     };
-    const paths = swooshPaths(swooshL, swooshHw, u, index, dir < 0);
+    const paths = swooshPaths(swooshL, swooshHw, u, sceneCueLook(cue), dir < 0);
     for (const path of paths) {
       pieces.push({
         id: `${ctx.id}:sw${item.word}${path.suffix}`, kind: "shape", element: element("swoosh"), z: path.coral ? 2 : 3, fromMs: A, toMs: E1,
@@ -697,13 +692,13 @@ export const swooshProgram = galleryScene("swoosh", 1290, (ctx) => {
         const cornerY = up > 0 ? hb.y2 - 0.3 * (hb.y2 - hb.y1) : hb.y1 + 0.3 * (hb.y2 - hb.y1);
         const hairs = [];
         for (let j = 0; j < count; j++) {
-          const jitter = (hash(index * 7 + j, word.text) - 0.5) * 8;
+          const jitter = (hash(sceneCueLook(cue) * 7 + j, word.text) - 0.5) * 8;
           const a = theta + spreads[j]! + jitter;
           const dx = trailing * Math.cos((a * Math.PI) / 180);
           const dy = up * Math.sin((a * Math.PI) / 180);
           const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
-          const len = (30 + 14 * hash(index + 31 * j, word.text)) * u;
-          const travel2 = (30 + 14 * hash(index + 13 * j, word.text)) * u;
+          const len = (30 + 14 * hash(sceneCueLook(cue) + 31 * j, word.text)) * u;
+          const travel2 = (30 + 14 * hash(sceneCueLook(cue) + 13 * j, word.text)) * u;
           const sx0 = cornerX + dx * 10 * u;
           const sy0 = cornerY + dy * 10 * u;
           const ex = sx0 + dx * travel2;
@@ -749,8 +744,8 @@ export const swooshProgram = galleryScene("swoosh", 1290, (ctx) => {
     const L = clamp(0.84 * W, 60 * u, 420 * u);
     const hw = clamp(0.065 * size, 6 * u, 10 * u);
     const startX = rtl ? x2 - 0.06 * W : x1 + 0.06 * W;
-    const angle = tilt + (hash(index, words[last]!.text) - 0.6) * 4 * side;
-    const opts = { bow: 4, flick: 7, seed: index };
+    const angle = tilt + (hash(sceneCueLook(cue), words[last]!.text) - 0.6) * 4 * side;
+    const opts = { bow: 4, flick: 7, seed: sceneCueLook(cue) };
     const outline = [...brushPoints(L, hw, u, { ...opts, mirror: rtl }), ...brushPoints(L, hw, u, { ...opts, dx: 3 * u, dy: 5 * u, mirror: rtl })];
     const wordBoxes = placed.map(boxOf);
     // Under the words with a little air, lowered until its turned box clears every word's box.

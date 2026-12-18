@@ -2,7 +2,7 @@ import { toCaptionUpperCase } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
 import { type Frames, EASES, clamp, lerp, prog } from "../ease";
 import { sampleFrames } from "../frames";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { lookCountsBefore, type SceneCue, sceneCueLook, type SceneInput, type SceneProgram } from "../input";
 import { clampToSafeArea, cueDirection, fitScale, greedyRows, lastSpokenMs, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import type { PathCmd, Piece, ShapePiece, Shadow } from "../scene";
 import { pathBounds, polylinePath } from "../shapes";
@@ -176,7 +176,7 @@ function buildCue(cue: SceneCue, cueNumber: number, seq: number, input: SceneInp
   const { u } = space;
   const rtl = cueDirection(cue) === "rtl";
   const band = cueNumber * 10;
-  const seed = `${cue.index}:${cue.words.map((word) => word.text).join(" ")}`;
+  const seed = `${sceneCueLook(cue)}:${cue.words.map((word) => word.text).join(" ")}`;
   const heroAt = cue.words.findIndex((word) => word.role === "hero");
   const hero = heroAt >= 0 ? cue.words[heroAt]! : null;
   const upper = (text: string) => sceneCase(input, text, (value) => toCaptionUpperCase(value, cue.language));
@@ -574,14 +574,12 @@ function buildCue(cue: SceneCue, cueNumber: number, seq: number, input: SceneInp
 
 export const heftProgram: SceneProgram = {
   build(input) {
-    // Hero cues and plain cues each count their own, so the variants cycle however the clip's cues fall.
-    let heroSeq = 0;
-    let plainSeq = 0;
+    // Hero cues and plain cues each count their own looks, so the variants cycle however the clip's cues fall.
     return {
       pieces: input.cues.flatMap((cue, number) => {
         if (cue.words.length === 0) return [];
-        const seq = cue.words.some((word) => word.role === "hero") ? heroSeq++ : plainSeq++;
-        return buildCue(cue, number, seq, input);
+        const looks = lookCountsBefore(input.cues, number);
+        return buildCue(cue, number, cue.words.some((word) => word.role === "hero") ? looks.hero : looks.plain, input);
       }),
     };
   },

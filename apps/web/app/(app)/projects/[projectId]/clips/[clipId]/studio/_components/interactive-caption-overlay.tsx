@@ -351,7 +351,7 @@ export function InteractiveCaptionOverlay({
             scale={displayScale}
             frameWidth={containerWidth > 0 ? containerWidth : undefined}
             cueKey={layer.id}
-            cueIndex={layer.cueIndex}
+            lookIndex={layer.lookIndex}
             reducedMotion={reducedMotion}
             preformatted
             language={layer.language}

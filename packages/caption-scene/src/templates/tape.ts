@@ -1,7 +1,7 @@
 import type { DemoScript } from "../demo";
 import { type Frames, EASES, clamp, lerp, prog } from "../ease";
 import { sampleFrames } from "../frames";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { lookCountsBefore, type SceneCue, sceneCueLook, type SceneInput, type SceneProgram } from "../input";
 import { clampToSafeArea, cueDirection, greedyRows, lastSpokenMs, rowVisualOrder, sceneSpace, shiftPiece } from "../layout";
 import { type Box, type Piece, type ShapePiece, type TextPiece, type Track, pieceBounds } from "../scene";
 import { polygonPath, roundedRectPath } from "../shapes";
@@ -202,7 +202,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
   const cap = safeW / PUSH_MAX;
   const limit = Math.min(ROW_MAX * u, cap);
   const band = cueNumber * 10;
-  const cueSeed = tapeHash(`${cue.index}|${cue.words.map((word) => word.text).join(" ")}`);
+  const cueSeed = tapeHash(`${sceneCueLook(cue)}|${cue.words.map((word) => word.text).join(" ")}`);
 
   const words: Word[] = cue.words.map((word, index) => {
     const text = sceneCase(input, word.text, tapeCase);
@@ -638,7 +638,14 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
 
 export const tapeProgram: SceneProgram = {
   build(input) {
+    // Hero words count on across the clip (a cut cue's second piece goes on from its first); cues without one count per look.
     const counters: Counters = { heroes: 0, plains: 0 };
-    return { pieces: input.cues.flatMap((cue, number) => (cue.words.length === 0 ? [] : buildCue(cue, number, input, counters))) };
+    return {
+      pieces: input.cues.flatMap((cue, number) => {
+        if (cue.words.length === 0) return [];
+        counters.plains = lookCountsBefore(input.cues, number).plain;
+        return buildCue(cue, number, input, counters);
+      }),
+    };
   },
 };
