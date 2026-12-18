@@ -27,7 +27,9 @@ test("CFR render and preview argument arrays remain byte-identical to the commit
   try {
     const previous = await priorModule("apps/media/src/composition-ffmpeg-adapter.ts", directory);
     const preview = await priorModule("apps/media/src/tasks/clip-preview.ts", directory);
-    for (const scenario of dubScenarios) {
+    // A cut clip's Scene Block sequence has since been laid on the edited clock
+    // (`layScenesOnEditedClock`); the recorded arguments pin it instead.
+    for (const scenario of dubScenarios.filter((candidate) => !(candidate.scenes && candidate.cut && candidate.builder !== "audiogram"))) {
       const plan = planScenario(scenario);
       const schedule = current.compileCompositionPlanAudioSchedule(plan);
       for (const dub of [false, true]) {

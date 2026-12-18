@@ -1567,8 +1567,11 @@ describe("composition FFmpeg adapter", () => {
 			filterParts: [
 				"[0:v]settb=AVTB[composition_source_clock]",
 				"[composition_source_clock]trim=start=0.000000:end=5.000000,setpts=PTS-STARTPTS[composition_scene_0_trim]",
-				"[1:v]loop=loop=-1:size=1:start=0,trim=duration=5.000,setpts=PTS-STARTPTS,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30[composition_scene_0_base]",
-				"[composition_scene_0_trim]crop=1918:1080:2:0,scale=1080:608[composition_scene_0_layer_0]",
+				"[composition_scene_0_trim]split=2[composition_scene_0_base_src][composition_scene_0_layer_0_src]",
+				"[composition_scene_0_base_src]scale=1080:1920[composition_scene_0_canvas]",
+				"[1:v]trim=end_frame=1,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,format=yuv420p[composition_scene_0_background_image]",
+				"[composition_scene_0_canvas][composition_scene_0_background_image]overlay=0:0:eof_action=repeat[composition_scene_0_base]",
+				"[composition_scene_0_layer_0_src]crop=1918:1080:2:0,scale=1080:608[composition_scene_0_layer_0]",
 				"[composition_scene_0_base][composition_scene_0_layer_0]overlay=0:656:shortest=1:format=auto,setsar=1,format=yuv420p[composition_scene_0]",
 				"[composition_scene_0]format=yuv420p[outv]",
 			],
@@ -1636,11 +1639,11 @@ describe("composition FFmpeg adapter", () => {
 				expect(graph).toContain("color=0x123456");
 			} else if (renderCase.label === "fit image") {
 				expect(graph).toContain(
-					"[1:v]loop=loop=-1:size=1:start=0,trim=duration=0.500",
+					"[1:v]trim=end_frame=1,scale=180:320:force_original_aspect_ratio=increase,crop=180:320",
 				);
 			} else if (renderCase.label === "one fill per scene") {
 				expect(graph).toContain("color=0x112233");
-				expect(graph).toContain("[1:v]loop=loop=-1:size=1:start=0,trim=duration=0.500");
+				expect(graph).toContain("[1:v]trim=end_frame=1,scale=180:320:force_original_aspect_ratio=increase,crop=180:320");
 				expect(graph).toContain("gblur=sigma=");
 			} else {
 				expect(graph).toContain("overlay=");

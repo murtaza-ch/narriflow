@@ -1204,6 +1204,8 @@ function compileInsertedSceneSequence(input: {
 	>;
 	resolvedSceneFonts?: Readonly<Record<string, string>>;
 	sceneInputStartIndex?: number;
+	/** Source scenes keep their frames' time from their own start (`layScenesOnEditedClock`). */
+	videoClockIsEdited?: boolean;
 }) {
 	const target = input.plan.targets.find(
 		(candidate) => candidate.id === input.targetId,
@@ -1353,8 +1355,16 @@ function compileInsertedSceneSequence(input: {
 		);
 	});
 	const trailingSuffix = input.trailingChain ? `,${input.trailingChain}` : "";
+	const output = `format=yuv420p${trailingSuffix}${input.outputLabel}`;
 	parts.push(
-		`${outputs.join("")}concat=n=${outputs.length}:v=1:a=0,format=yuv420p${trailingSuffix}${input.outputLabel}`,
+		...(input.videoClockIsEdited
+			? layScenesOnEditedClock({
+					scenes: target.scenes,
+					labels: outputs,
+					durationSec: input.plan.editedDurationSec,
+					output,
+				})
+			: [`${outputs.join("")}concat=n=${outputs.length}:v=1:a=0,${output}`]),
 	);
 	return { filterParts: parts, sceneInputs };
 }
@@ -1943,14 +1953,10 @@ export function compileCompositionPlanVideo(input: {
 			const sceneOutput = `[composition_scene_${sceneIndex}]`;
 			sceneOutputs.push(sceneOutput);
 			// On the edited clock a scene keeps each frame's time from its own start
-			// (`layScenesOnEditedClock`); an image background scene is drawn on the
-			// background's frame clock, which starts at the scene start.
-			const sceneClock =
-				input.videoClockIsEdited &&
-				!hasInsertedScenes &&
-				!imageBackgroundSceneIndexes.includes(sceneIndex)
-					? `PTS-${sourceRange.startSec.toFixed(6)}/TB`
-					: "PTS-STARTPTS";
+			// (`layScenesOnEditedClock`).
+			const sceneClock = input.videoClockIsEdited
+				? `PTS-${sourceRange.startSec.toFixed(6)}/TB`
+				: "PTS-STARTPTS";
 			parts.push(
 				`${sceneInputs[sceneIndex]}trim=start=${sourceRange.startSec.toFixed(6)}:` +
 					`end=${sourceRange.endSec.toFixed(6)},setpts=${sceneClock}${trimLabel}`,
@@ -2120,21 +2126,17 @@ export function compileCompositionPlanVideo(input: {
 				if (!backgroundInput) {
 					throw new Error("clip_composition_background_input_missing");
 				}
-				if (layers.length === 1) {
-					layerSources[0] = trimLabel;
-				} else {
-					parts.push(
-						`${trimLabel}split=${layers.length}${layerSources.join("")}`,
-					);
-				}
-				const fps = generatedFrameRate(input.fps);
-				const durationSec = scene.endSec - scene.startSec;
+				// The image is drawn over the scene's own frames, so the backdrop
+				// keeps the source frame clock; overlay repeats its one frame.
+				const canvas = `[composition_scene_${sceneIndex}_canvas]`;
+				const image = `[composition_scene_${sceneIndex}_background_image]`;
 				parts.push(
-					`${backgroundInput}loop=loop=-1:size=1:start=0,` +
-						`trim=duration=${durationSec.toFixed(3)},` +
-						`setpts=PTS-STARTPTS,scale=${target.canvas.width}:${target.canvas.height}:` +
+					`${trimLabel}split=${layers.length + 1}${baseSource}${layerSources.join("")}`,
+					`${baseSource}scale=${target.canvas.width}:${target.canvas.height}${canvas}`,
+					`${backgroundInput}trim=end_frame=1,scale=${target.canvas.width}:${target.canvas.height}:` +
 						`force_original_aspect_ratio=increase,crop=${target.canvas.width}:` +
-						`${target.canvas.height},fps=${fps}${composite}`,
+						`${target.canvas.height},format=yuv420p${image}`,
+					`${canvas}${image}overlay=0:0:eof_action=repeat${composite}`,
 				);
 			} else {
 				const backgroundColor =
@@ -2183,6 +2185,7 @@ export function compileCompositionPlanVideo(input: {
 				resolvedSceneAssets: input.resolvedSceneAssets,
 				resolvedSceneFonts: input.resolvedSceneFonts,
 				sceneInputStartIndex: input.sceneInputStartIndex,
+				videoClockIsEdited: input.videoClockIsEdited,
 			});
 			parts.push(...sequence.filterParts);
 		} else if (sceneOutputs.length === 1) {
