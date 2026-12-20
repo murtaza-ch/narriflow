@@ -83,3 +83,19 @@ test("keys in waves after the drain cutoff are not started, and an expired outer
   expect(await storage.deleteBatch(["projects/0.mp4"], { signal: expired.signal })).toEqual(new Set());
   expect(r2.calls).toEqual([["projects/0.mp4"]]);
 });
+
+test("a wave of stalled listings costs only the per-key cap, so a later healthy key is listed and deleted", async () => {
+  const r2 = bucket(), listed: string[] = [];
+  const stalled = Array.from({ length: 8 }, (_, index) => `projects/stalled-${index}.mp4`), healthy = "projects/healthy.mp4";
+  const storage = createMediaCleanupStorage(config, r2.value, { drainBudgetMs: 2_000, keyDrainMs: 20, client: { async send(command: unknown) {
+    if (!(command instanceof ListMultipartUploadsCommand)) throw new Error("unexpected");
+    listed.push(command.input.Prefix!);
+    return command.input.Prefix === healthy ? empty : new Promise(() => {});
+  } } as unknown as S3Client });
+  // A retry orders the same eight stalled keys first; the healthy key still runs.
+  for (const keys of [[...stalled, healthy], [...stalled, healthy]]) {
+    expect(await storage.deleteBatch(keys, { signal: signal() })).toEqual(new Set([healthy]));
+  }
+  expect(listed.filter(key => key === healthy)).toHaveLength(2);
+  expect(r2.calls).toEqual([[healthy], [healthy]]);
+});

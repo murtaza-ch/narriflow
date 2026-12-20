@@ -1,3 +1,8 @@
+-- DEPLOY PRECONDITION: apply only when no execution restore is in progress.
+-- A restore slice's only cleanup wake may be a dispatch retired here. If a
+-- restore is running, finish it first; once Cron resumes, the hourly sweep
+-- recovers any open cleanup row. (docs/runbooks/execution-restore.md)
+--
 -- Media cleanup runs as batched maintenance pages (ADR 0010, 2026-12-20).
 --
 -- Two dispatch shapes are retired:

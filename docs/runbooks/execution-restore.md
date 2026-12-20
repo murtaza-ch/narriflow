@@ -9,6 +9,11 @@ and snapshots followed by additional execution history are refused. An epoch
 alone cannot show that an older snapshot contains every charged start or provider
 intent. This procedure captures those facts before replacing the database.
 
+Migration precondition: apply `20261220010000_media_cleanup_batch_pages` only
+when no execution restore is in progress. It retires old cleanup dispatches, and
+a restore slice's only cleanup wake may be one of them. If a restore is running,
+finish it first; once Cron resumes, the hourly sweep recovers any open cleanup row.
+
 1. Deploy the configured API in `fenced` mode. Verify its exact version through
    `GET ${API_ORIGIN}/api/health`: `{ok:true, service:"narriflow-api", version,
    admissionState:"fenced"}` with `Cache-Control: no-store`. Stop legacy workers,
