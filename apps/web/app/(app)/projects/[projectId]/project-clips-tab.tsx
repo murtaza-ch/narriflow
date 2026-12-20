@@ -128,7 +128,6 @@ function ClipsTabLayout({
 				detect={view.detect}
 				render={view.render}
 				mode={view.generationMode}
-				workflowRunId={view.activeRun?.workflowRunId ?? null}
 				quotaBlockedMessage={view.quotaBlockedMessage}
 				quotaUpgrade={view.quotaUpgrade}
 				advancedSettingsProps={view.advancedSettings}

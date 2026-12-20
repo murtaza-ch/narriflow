@@ -178,8 +178,6 @@ export function rememberBoundedIdentity(
 
 // --- Processing checklist (Phase 2a) ---------------------------------
 
-/** Ingest stage word for the checklist's Import node — stage words only,
- *  never a percent (ingest emits milestone progress, not a smooth %). */
 export type IngestRecoveryAction = "retry" | "new_upload";
 
 /** Provider access denials are deterministic for the same link and worker
@@ -203,47 +201,94 @@ export function ingestRecoveryLabel(fromDrivePicker = false): string {
   return fromDrivePicker ? "Choose the file again" : "Upload video instead";
 }
 
-const INGEST_LIVE_STAGE_WORDS: Record<string, string> = {
+/** What an ingest event says the import is doing, as the Project's `ingestStatus`. */
+const INGEST_EVENT_STATUS: Partial<Record<string, string>> = {
+  ingest_queued: "queued",
+  ingest_downloading: "downloading",
+  ingest_normalizing: "normalizing",
+  ingest_retrying: "queued",
+  ingest_ready: "ready",
+};
+
+const INGEST_EVENT_WORDS: Partial<Record<string, string>> = {
   ingest_queued: "Queued",
   ingest_downloading: "Downloading",
   ingest_normalizing: "Normalizing",
   ingest_retrying: "Retrying",
-  ingest_ready: "Ready",
-  ingest: "Queued",
 };
 
-/** Freshest ingest stage word from the live SSE stream, falling back to the
- *  server-rendered ingestStatus when no live ingest event has arrived yet. */
-export function liveIngestStageWord(
+const INGEST_EVENT_STAGES = [
+  "ingest_queued",
+  "ingest_downloading",
+  "ingest_normalizing",
+  "ingest_retrying",
+  "ingest_ready",
+  "ingest",
+] as const;
+
+/** The newest ingest event of any ingest stage. */
+export function latestIngestEvent(
   latestByStage: Record<string, WorkflowStageUpdatedEvent>,
-  fallbackIngestStatus: string,
-): string {
-  const ids = [
-    "ingest_queued",
-    "ingest_downloading",
-    "ingest_normalizing",
-    "ingest_retrying",
-    "ingest_ready",
-    "ingest",
-  ];
+): WorkflowStageUpdatedEvent | null {
   let latest: WorkflowStageUpdatedEvent | null = null;
-  for (const id of ids) {
+  for (const id of INGEST_EVENT_STAGES) {
     const candidate = latestByStage[id];
-    if (candidate && (!latest || candidate.seq > latest.seq)) {
-      latest = candidate;
-    }
+    if (candidate && (!latest || candidate.seq > latest.seq)) latest = candidate;
   }
-  if (!latest) return ingestStageWord(fallbackIngestStatus);
-  return INGEST_LIVE_STAGE_WORDS[latest.stage] ?? ingestStageWord(fallbackIngestStatus);
+  return latest;
 }
 
-/** Merge only events belonging to the current snapshot's Workflow Run. */
+export interface IngestPhase {
+  /** The import's status: the snapshot's, or a newer live event's. */
+  status: string;
+  /** The phase word for an import in progress (Queued, Downloading, Normalizing, Retrying). */
+  word: string;
+}
+
+/**
+ * The import's status and phase word under the same sequence rule as the
+ * workflow stages: an event the snapshot already covers (`seq <= lastSeq`)
+ * loses to it. Ingest has one job at a time and a retry's job starts after the
+ * previous one ended, so a newer ingest event always belongs to the current
+ * job. The snapshot's "queued" says nothing about an automatic retry, so a
+ * retry event it covers still names the phase.
+ */
+export function mergeIngestWithLiveEvent(
+  serverStatus: string,
+  live: WorkflowStageUpdatedEvent | null,
+  lastSeq: number,
+): IngestPhase {
+  const newer = live !== null && live.seq > lastSeq;
+  const liveStatus = live ? (live.status === "failed" ? "failed" : INGEST_EVENT_STATUS[live.stage]) : undefined;
+  const status = newer && liveStatus ? liveStatus : serverStatus;
+  const liveWord = live && liveStatus === status ? INGEST_EVENT_WORDS[live.stage] : undefined;
+  return { status, word: liveWord ?? ingestStageWord(status) };
+}
+
+const TERMINAL_STAGE_STATUSES = new Set(["completed", "partial", "failed"]);
+
+/**
+ * Live/snapshot merge for one workflow stage, against the snapshot's sequence:
+ * 1. `seq <= lastSeq`: the snapshot already covers the event, so it wins.
+ * 2. Same run and newer: the live event wins.
+ * 3. Another run's terminal event: the snapshot wins; the hub refetches on terminal.
+ * 4. Another run's non-terminal event: the live event wins; it is the next stage starting.
+ */
+export function liveEventWins(
+  live: WorkflowStageUpdatedEvent | undefined,
+  snapshot: { lastSeq: number; workflowRunId: string | null },
+): live is WorkflowStageUpdatedEvent {
+  if (!live || live.seq <= snapshot.lastSeq) return false;
+  if (live.workflowRunId === snapshot.workflowRunId) return true;
+  return !TERMINAL_STAGE_STATUSES.has(live.status);
+}
+
 export function mergeStageWithLiveEvent(
   server: ProcessingStageInput,
   live: WorkflowStageUpdatedEvent | undefined,
-  workflowRunId: string | null,
+  snapshot: { lastSeq: number; workflowRunId: string | null },
 ): ProcessingStageInput {
-  if (!workflowRunId || !live || live.workflowRunId !== workflowRunId) return server;
+  if (!liveEventWins(live, snapshot)) return server;
   return { status: live.status, progress: live.progress, errorCode: live.errorCode };
 }
 

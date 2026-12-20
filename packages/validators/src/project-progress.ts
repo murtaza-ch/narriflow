@@ -140,11 +140,10 @@ export interface ProcessingNode {
   id: ProcessingNodeId;
   label: string;
   state: PipelineStepState;
-  /** "est. 43%" (transcribe, elapsed-time based), "67%" (detect/render), or
-   *  an ingest stage word — null when there's nothing to show. */
+  /** An active step's phase word (the import's stage word, or "Queued"), or
+   *  the done step's closing line; null when there's nothing to say. Percent
+   *  lives in the panel's one overall estimate, never per step. */
   detail: string | null;
-  /** Known percent for an active stage (0 < p < 100); null when unknown. */
-  progress: number | null;
   errorCode: string | null;
 }
 
@@ -177,9 +176,9 @@ export function deriveProcessingChecklist(
         ? "failed"
         : "active";
 
-  const transcribeState: PipelineStepState = stageToStepState(input.transcribe);
-  const detectState: PipelineStepState = stageToStepState(input.detect);
-  const renderState: PipelineStepState = stageToStepState(input.render);
+  const transcribeState: PipelineStepState = processingStageState(input.transcribe);
+  const detectState: PipelineStepState = processingStageState(input.detect);
+  const renderState: PipelineStepState = processingStageState(input.render);
 
   const renderLabel =
     input.mode === "caption_only" ? "Render (captioned video)" : "Render";
@@ -192,41 +191,33 @@ export function deriveProcessingChecklist(
   const isDone = importState === "done" && transcribeState === "done"
     && detectState === "done" && renderState === "done";
 
-  const transcribeProgress = activeProgress(transcribeState, input.transcribe);
-  const detectProgress = activeProgress(detectState, input.detect);
-  const renderProgress = activeProgress(renderState, input.render);
-
   return withOneActiveStep([
     {
       id: "import",
       label: "Import",
       state: importState,
       detail: importState === "active" ? ingestStageWord(input.ingestStatus) : null,
-      progress: null,
       errorCode: null,
     },
     {
       id: "transcribe",
       label: "Transcribe",
       state: transcribeState,
-      detail: transcribeProgress === null ? null : `est. ${Math.round(transcribeProgress)}%`,
-      progress: transcribeProgress,
+      detail: phaseWord(transcribeState, input.transcribe),
       errorCode: input.transcribe.errorCode,
     },
     {
       id: "detect",
       label: "Find best moments",
       state: detectState,
-      detail: detectProgress === null ? null : `${Math.round(detectProgress)}%`,
-      progress: detectProgress,
+      detail: phaseWord(detectState, input.detect),
       errorCode: input.detect.errorCode,
     },
     {
       id: "render",
       label: renderLabel,
       state: renderState,
-      detail: renderProgress === null ? null : `${Math.round(renderProgress)}%`,
-      progress: renderProgress,
+      detail: phaseWord(renderState, input.render),
       errorCode: input.render.errorCode,
     },
     {
@@ -234,7 +225,6 @@ export function deriveProcessingChecklist(
       label: "Done",
       state: isDone ? "done" : "todo",
       detail: isDone ? doneCopy : null,
-      progress: null,
       errorCode: null,
     },
   ]);
@@ -250,16 +240,17 @@ function withOneActiveStep(nodes: ProcessingNode[]): ProcessingNode[] {
   const current = nodes.map((node) => node.state).lastIndexOf("active");
   return nodes.map((node, index) =>
     node.state === "active" && index < current
-      ? { ...node, state: "done", detail: null, progress: null }
+      ? { ...node, state: "done", detail: null }
       : node,
   );
 }
 
-function activeProgress(state: PipelineStepState, stage: ProcessingStageInput): number | null {
-  return state === "active" && stage.progress > 0 && stage.progress < 100 ? stage.progress : null;
+function phaseWord(state: PipelineStepState, stage: ProcessingStageInput): string | null {
+  return state === "active" && stage.status === "queued" ? "Queued" : null;
 }
 
-function stageToStepState(stage: ProcessingStageInput): PipelineStepState {
+/** A stage's step state from its status alone, before the checklist folds overlapping steps into one active step. */
+export function processingStageState(stage: ProcessingStageInput): PipelineStepState {
   if (stage.status === "completed" || stage.status === "partial") return "done";
   if (stage.status === "failed") return "failed";
   if (
@@ -313,9 +304,9 @@ export function deriveProjectPipeline(input: {
     : livePosts.some(post => post.status === "failed" || post.status === "needs_attention") ? "failed" : "todo";
   return {
     ingest: input.ingestStatus === "ready" ? "done" as const : input.ingestStatus === "failed" ? "failed" as const : "active" as const,
-    transcribe: stageToStepState(transcribe),
-    detect: stageToStepState(detect),
-    render: stageToStepState(render),
+    transcribe: processingStageState(transcribe),
+    detect: processingStageState(detect),
+    render: processingStageState(render),
     publish,
     hasUnfinishedProcessing: [transcribe, detect, render].some(stage =>
       stage.status !== null && ["queued", "running", "waiting", "failed"].includes(stage.status)),

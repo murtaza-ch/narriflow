@@ -52,6 +52,13 @@ type ProgressSnapshot = Pick<ProjectSnapshotData, "lastSeq" | "activeRun" | "pro
   project: Pick<NonNullable<ProjectSnapshotData["project"]>, "ingestStatus"> | null;
 };
 
+/** The snapshot the page rendered from, with the anchors the progress estimate starts its clocks from. */
+type ProviderSnapshot = ProgressSnapshot & {
+  project: Pick<NonNullable<ProjectSnapshotData["project"]>, "ingestStatus" | "createdAt"> | null;
+};
+
+export type SnapshotRun = NonNullable<ProjectSnapshotData["activeRun"]>;
+
 /**
  * What the Project page shows of a run, from the snapshot alone: the newest
  * event, the run, its stage and status, and the import. Progress percentages
@@ -133,6 +140,12 @@ interface ProjectEventsContextValue {
   latestByStage: Record<string, WorkflowStageUpdatedEvent>;
   /** The Project's progress stream is open and its replay is current, so reads it covers need no polling. */
   streamOpen: boolean;
+  /** The newest event the rendered snapshot covers; a live event at or below it loses to the snapshot. */
+  lastSeq: number;
+  /** The rendered snapshot's Workflow Run (active, else newest), whose `createdAt` starts its stage's clock. */
+  activeRun: SnapshotRun | null;
+  /** When the Project was created: the import's clock starts here. */
+  projectCreatedAt: string | null;
 }
 
 const ProjectEventsContext = createContext<ProjectEventsContextValue | null>(
@@ -156,7 +169,7 @@ const ProjectEventsContext = createContext<ProjectEventsContextValue | null>(
 export function ProjectEventsProvider(props: {
   projectId: string;
   /** The snapshot the page rendered from; the stream resumes after its `lastSeq`. */
-  snapshot: ProgressSnapshot;
+  snapshot: ProviderSnapshot;
   initialEvents: WorkflowStageUpdatedEvent[];
   /** The Project has work in progress, so the page must keep updating. */
   working: boolean;
@@ -174,7 +187,7 @@ function ProjectEventsState({
   children,
 }: {
   projectId: string;
-  snapshot: ProgressSnapshot;
+  snapshot: ProviderSnapshot;
   initialEvents: WorkflowStageUpdatedEvent[];
   working: boolean;
   children: ReactNode;
@@ -286,9 +299,12 @@ function ProjectEventsState({
     if (finished && !streamOpen && scope) void invalidateAfterTerminalProgress(runtime.queryClient, scope, projectId);
   }, [working, streamOpen, runtime, scope, projectId]);
 
+  const lastSeq = snapshot.lastSeq;
+  const activeRun = snapshot.activeRun;
+  const projectCreatedAt = snapshot.project?.createdAt ?? null;
   const value = useMemo<ProjectEventsContextValue>(
-    () => ({ events, latestByStage, streamOpen }),
-    [events, latestByStage, streamOpen],
+    () => ({ events, latestByStage, streamOpen, lastSeq, activeRun, projectCreatedAt }),
+    [events, latestByStage, streamOpen, lastSeq, activeRun, projectCreatedAt],
   );
 
   return (
