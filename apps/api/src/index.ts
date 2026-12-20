@@ -16,7 +16,7 @@ export default {
       return createProductionApp(loadApiConfig(environment), environment, runInvocation);
     },
   }),
-  scheduled: createMaintenanceScheduledHandler({ createRuntime: getWorkerMaintenanceRuntime, checkHealth: runOperationalHealthCheck,
+  scheduled: createMaintenanceScheduledHandler({ createRuntime: getWorkerMaintenanceRuntime, checkHealth: scheduledAt => runOperationalHealthCheck({ scheduledAt }),
     forwardEvents: scheduledAt => forwardProductEvents({ scheduledAt, send: sendProductEvents }),
     summarizeDay: scheduledAt => runDailySummary({ scheduledAt }) }),
 };

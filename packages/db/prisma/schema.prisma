@@ -3191,7 +3191,6 @@ model PublicationAnalyticsIntent {
 
   @@index([deliveredAt, createdAt])
   @@index([projectId, createdAt])
-  @@index([kind, createdAt])
 }
 
 /// Tracked Video: one directly published video whose public counts are read

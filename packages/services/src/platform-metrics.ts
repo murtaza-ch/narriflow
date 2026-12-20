@@ -8,8 +8,9 @@ import { MODAL_FUNCTION_SIZES, modalUsdPerSecond, PROVIDER_INVOICES, TRANSCRIPTI
  * never disagree. No rollup table: every source is read where it lives.
  *
  * Retention bounds what a window can see. Workspace Events and Execution Dispatches
- * are kept 30 days and Execution Attempts 90, so a window that starts earlier than
- * that lists the affected sections in `incomplete`. */
+ * are kept 30 days and Execution Attempts 90, and a Free Project is deleted with
+ * its Clips, Transcripts, Ingest Jobs and analytics rows after 72 hours. A window
+ * that starts earlier than one of those lists the sections it affects in `incomplete`. */
 
 type Database = Pick<PrismaClient, "$queryRaw">;
 
@@ -22,6 +23,8 @@ export interface TimeWindow { from: Date; to: Date; }
 const WORKSPACE_EVENT_RETENTION_DAYS = 30;
 const DISPATCH_RETENTION_DAYS = 30;
 const ATTEMPT_RETENTION_DAYS = 90;
+/** The shortest Project retention: a Free Project and the rows it owns go after this. */
+const PROJECT_PURGE_HOURS = Math.min(...Object.values(PLAN_CATALOG).flatMap(plan => plan.limits.projectRetentionHours ?? []));
 /** Prices are monthly; a window's share of one is its length over the average month. */
 const AVERAGE_MONTH_MS = 30.4375 * DAY_MS;
 const TOP_FAILURES = 5;
@@ -41,7 +44,7 @@ export function metricWindows(name: MetricWindowName, end: Date): { current: Tim
 // ---------------------------------------------------------------------------
 // Definitions shared with the hourly alerts (`operational-health.ts`).
 
-/** SQL bounds, so the alerts can pass the database clock and reports pass a fixed window. */
+/** A window as SQL timestamps: from inclusive, to exclusive. */
 export interface SqlBounds { from: Prisma.Sql; to: Prisma.Sql; }
 export const sqlBounds = (window: TimeWindow): SqlBounds => ({ from: Prisma.sql`(${window.from}::timestamp)`, to: Prisma.sql`(${window.to}::timestamp)` });
 const within = (column: Prisma.Sql, bounds: SqlBounds) => Prisma.sql`${column} >= ${bounds.from} AND ${column} < ${bounds.to}`;
@@ -50,23 +53,71 @@ const uuidOrNull = (text: Prisma.Sql) => Prisma.sql`(CASE WHEN ${text} ~* '^[0-9
 
 /** Operation outcomes. A cancel is neither a success nor a failure. */
 export const FINISHED_STATES = ["completed", "partial", "failed"] as const;
-/** The `generation_failures` alert reads intake and generation outcomes together. */
-export const GENERATION_ALERT_KINDS = ["intake", "generation"] as const;
 const sqlList = (values: readonly string[]) => Prisma.join(values.map(value => Prisma.sql`${value}`));
+
+/** A cancelled render or run is stored as failed with one of these codes;
+ * `operation-status.ts` reports it as a cancel. Neither predicate below counts it as a failure. */
+export const CANCELLATION_CODES = ["MCP_CANCELLED"] as const;
+export const isCancellationCode = (code: string | null | undefined) => code != null && (CANCELLATION_CODES as readonly string[]).includes(code);
+export const notCancelled = (code: Prisma.Sql) => Prisma.sql`(${code} IS NULL OR ${code} NOT IN (${sqlList(CANCELLATION_CODES)}))`;
+
+/** One finished render outcome group: status, error code, count. */
+export interface RenderOutcome { status: string; code: string | null; count: number; }
+export function countRenders(outcomes: readonly RenderOutcome[] | null): { failed: number; finished: number } {
+  let failed = 0, finished = 0;
+  for (const outcome of outcomes ?? []) {
+    if (outcome.status === "failed" && isCancellationCode(outcome.code)) continue;
+    finished += outcome.count;
+    if (outcome.status === "failed") failed += outcome.count;
+  }
+  return { failed, finished };
+}
+
+/** One post that went live or reached an inbox: how late it was, whether the
+ * publisher put it live by itself, and whether a person confirmed it by hand. */
+export interface PublishDelay { seconds: number; direct: boolean; manual: boolean; }
+function percentile(sorted: readonly number[], fraction: number): number | null {
+  if (!sorted.length) return null;
+  const index = (sorted.length - 1) * fraction, low = Math.floor(index), high = Math.ceil(index);
+  return sorted[low]! + (sorted[high]! - sorted[low]!) * (index - low);
+}
+/** p95 of posted minus scheduled, over automated direct posts only. A TikTok inbox
+ * delivery or a post a person confirmed ends when that person acts, so it stays in the
+ * published totals but not here. Same interpolation as `percentile_cont`. */
+export function publishDelayP95Seconds(delays: readonly PublishDelay[] | null): number | null {
+  return percentile((delays ?? []).filter(delay => delay.direct && !delay.manual).map(delay => delay.seconds).sort((a, b) => a - b), 0.95);
+}
+
+const succeededGeneration = (event: string) => Prisma.sql`${Prisma.raw(event)}.type = 'operation.finished' AND ${Prisma.raw(event)}.subject -> 'operation' ->> 'kind' = 'generation'
+  AND ${Prisma.raw(event)}.subject ->> 'state' IN ('completed', 'partial')`;
+/** The id an `operation.finished` dedupe key ends with (`operation-finished.ts`). */
+const operationKeyId = (event: string) => uuidOrNull(Prisma.sql`split_part(${Prisma.raw(event)}."dedupeKey", ':', 3)`);
 
 export const sharedMetricSql = {
   deadLettered: (bounds: SqlBounds) => Prisma.sql`(SELECT COUNT(*)::int FROM "ExecutionDispatch" WHERE ${within(Prisma.sql`"deadLetteredAt"`, bounds)})`,
   expiredAttempts: (bounds: SqlBounds) => Prisma.sql`(SELECT COUNT(*)::int FROM "ExecutionAttempt" WHERE status = 'expired' AND ${within(Prisma.sql`"finishedAt"`, bounds)})`,
-  failedRenders: (bounds: SqlBounds) => Prisma.sql`(SELECT COUNT(*)::int FROM "ClipRender" WHERE status = 'failed' AND ${within(Prisma.sql`"completedAt"`, bounds)})`,
-  finishedRenders: (bounds: SqlBounds) => Prisma.sql`(SELECT COUNT(*)::int FROM "ClipRender" WHERE status IN ('completed', 'failed') AND ${within(Prisma.sql`"completedAt"`, bounds)})`,
-  generationOutcomes: (bounds: SqlBounds, states: readonly string[]) => Prisma.sql`(SELECT COUNT(*)::int FROM "WorkspaceEvent"
-    WHERE type = 'operation.finished' AND subject -> 'operation' ->> 'kind' IN (${sqlList(GENERATION_ALERT_KINDS)})
-      AND subject ->> 'state' IN (${sqlList(states)}) AND ${within(Prisma.sql`"createdAt"`, bounds)})`,
-  publishFailures: (bounds: SqlBounds) => Prisma.sql`(SELECT COUNT(*)::int FROM "PublicationAnalyticsIntent" WHERE kind = 'social_failed' AND ${within(Prisma.sql`"createdAt"`, bounds)})`,
-  /** Posted minus scheduled, for posts published in the window. */
-  publishDelayP95Seconds: (bounds: SqlBounds) => Prisma.sql`(SELECT (percentile_cont(0.95) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM post."postedAt" - post."scheduledFor")))::double precision
-    FROM "ProjectAnalyticsEvent" event JOIN "SocialPost" post ON post.id = ${uuidOrNull(Prisma.sql`event.metadata ->> 'socialPostId'`)}
-    WHERE event.type = 'social_posted' AND ${within(Prisma.sql`event."createdAt"`, bounds)} AND post."scheduledFor" IS NOT NULL AND post."postedAt" IS NOT NULL)`,
+  /** Finished renders by status and code, for `countRenders`. */
+  renderOutcomes: (bounds: SqlBounds) => Prisma.sql`(SELECT COALESCE(json_agg(json_build_object('status', status, 'code', code, 'count', count)), '[]'::json)
+    FROM (SELECT status::text AS status, "errorCode" AS code, COUNT(*)::int AS count FROM "ClipRender"
+      WHERE status IN ('completed', 'failed') AND ${within(Prisma.sql`"completedAt"`, bounds)} GROUP BY 1, 2) outcome)`,
+  /** Intake and generation outcomes, one vote each: an intake that handed off to a
+   * generation finishes with it, so only the generation counts. An intake that ended
+   * before handing off, an upload that never became a Project included, counts as itself. */
+  generationOutcomes: (bounds: SqlBounds, states: readonly string[]) => Prisma.sql`(SELECT COUNT(*)::int FROM "WorkspaceEvent" event
+    WHERE event.type = 'operation.finished' AND event.subject ->> 'state' IN (${sqlList(states)}) AND ${within(Prisma.sql`event."createdAt"`, bounds)}
+      AND (event.subject -> 'operation' ->> 'kind' = 'generation' OR (event.subject -> 'operation' ->> 'kind' = 'intake' AND NOT EXISTS (
+        SELECT 1 FROM "IngestJob" job WHERE job."generationRunId" IS NOT NULL AND (job.id = ${operationKeyId("event")} OR job."uploadSessionId" = ${operationKeyId("event")})))))`,
+  /** Every path that fails a Social Post ends with this event, with or without an attempt. */
+  publishFailures: (bounds: SqlBounds) => Prisma.sql`(SELECT COUNT(*)::int FROM "WorkspaceEvent"
+    WHERE type = 'social_post.finished' AND subject ->> 'state' = 'failed' AND ${within(Prisma.sql`"createdAt"`, bounds)})`,
+  /** Posts that went live or reached an inbox in the window, for `publishDelayP95Seconds`. */
+  publishDelays: (bounds: SqlBounds) => Prisma.sql`(SELECT COALESCE(json_agg(json_build_object(
+      'seconds', EXTRACT(EPOCH FROM post."postedAt" - post."scheduledFor")::double precision,
+      'direct', event.subject ->> 'state' = 'posted' AND post."deliveryMode" = 'direct',
+      'manual', EXISTS (SELECT 1 FROM "PublicationManualDecision" decision WHERE decision."socialPostId" = post.id AND decision.kind = 'confirmed_published'))), '[]'::json)
+    FROM "WorkspaceEvent" event JOIN "SocialPost" post ON post.id = ${uuidOrNull(Prisma.sql`event.subject ->> 'socialPostId'`)}
+    WHERE event.type = 'social_post.finished' AND event.subject ->> 'state' IN ('posted', 'sent_to_inbox') AND ${within(Prisma.sql`event."createdAt"`, bounds)}
+      AND post."scheduledFor" IS NOT NULL AND post."postedAt" IS NOT NULL)`,
 };
 
 // ---------------------------------------------------------------------------
@@ -78,7 +129,8 @@ export type OutcomeState = "completed" | "partial" | "failed" | "cancelled";
 export type Outcomes = Record<OutcomeState, number>;
 export interface OutcomeBreakdown extends Outcomes { byTier: Record<string, Outcomes>; bySourceType: Record<string, Outcomes>; }
 export interface Percentiles { count: number; p50: number | null; p90: number | null; }
-export interface SocialCounts { scheduled: number; published: number; failed: number; }
+/** Published counts direct posts, inbox deliveries and posts a person confirmed. */
+export interface SocialCounts { scheduled: number; published: number; sentToInbox: number; failed: number; needsAttention: number; }
 export interface FailureReason { kind: string; code: string; count: number; }
 export interface SubscriptionChanges { new: number; upgraded: number; downgraded: number; cancelled: number; }
 export interface PlanMargin { workspaces: number; revenueUsd: number; costUsd: number; marginUsd: number; }
@@ -87,10 +139,13 @@ export interface InvoiceScale { provider: CostProvider; month: string; invoiceUs
 
 export interface CostMetrics {
   modalUsd: number; transcriptionUsd: number; sharedUsd: number; totalUsd: number;
+  /** All revenue less all cost, unattributed cost included. */
+  revenueUsd: number; marginUsd: number;
   /** Cost that no Workspace could be named for: maintenance work, or a pruned dispatch. */
   unattributedUsd: number;
   clipsRendered: number;
   costPerClipUsd: { modal: number | null; transcription: number | null; shared: number | null; total: number | null };
+  /** By each Workspace's plan at the window's start. */
   byPlan: Record<string, PlanMargin>;
   worstWorkspaces: WorkspaceMargin[];
   scaling: InvoiceScale[];
@@ -111,13 +166,19 @@ export interface WindowMetrics {
   /** Successes over successes plus failures, per job kind. Null with neither. */
   successRate: Record<string, number | null>;
   failures: FailureReason[];
+  /** Project created to its first successful generation, for first results in the window. */
   timeToClipsSeconds: Percentiles;
+  /** Signups in the window whose Workspace reached first clips, or a first export, by the window's end. */
+  activation: { signups: number; firstClips: number; firstExport: number; firstClipsShare: number | null; firstExportShare: number | null };
+  /** Workspaces paid at the window's start that were not paid at its end, by their plan at the start. */
+  churn: ChurnCounts & { byTier: Record<string, ChurnCounts> };
   queueWaitSeconds: Record<string, Percentiles>;
   lostJobs: { deadLettered: number; expiredAttempts: number };
   subscriptions: SubscriptionChanges & { byTier: Record<string, SubscriptionChanges> };
   cost: CostMetrics;
 }
 
+export interface ChurnCounts { paidAtStart: number; leftPaid: number; rate: number | null; }
 export interface MrrMetrics { totalUsd: number; byTier: Record<string, { workspaces: number; mrrUsd: number }>; }
 export interface PlatformMetrics { window: MetricWindowName; generatedAt: string; mrr: MrrMetrics; current: WindowMetrics; previous: WindowMetrics; }
 
@@ -136,7 +197,10 @@ function entry<Value>(record: Record<string, Value>, key: string, create: () => 
 const emptyPlan = (): PlanMargin => ({ workspaces: 0, revenueUsd: 0, costUsd: 0, marginUsd: 0 });
 const emptyOutcomes = (): Outcomes => ({ completed: 0, partial: 0, failed: 0, cancelled: 0 });
 const emptyOutcomeBreakdown = (): OutcomeBreakdown => ({ ...emptyOutcomes(), byTier: {}, bySourceType: {} });
-const emptySocial = (): SocialCounts => ({ scheduled: 0, published: 0, failed: 0 });
+const emptySocial = (): SocialCounts => ({ scheduled: 0, published: 0, sentToInbox: 0, failed: 0, needsAttention: 0 });
+const emptyChurn = (): ChurnCounts => ({ paidAtStart: 0, leftPaid: 0, rate: null });
+/** Paid means a paid tier on an active Workspace, as MRR counts it. */
+const isPaid = (tier: string, status: string) => tier !== "free" && status === "active";
 const emptyChanges = (): SubscriptionChanges => ({ new: 0, upgraded: 0, downgraded: 0, cancelled: 0 });
 const rate = (good: number, bad: number) => good + bad > 0 ? good / (good + bad) : null;
 const cents = (usd: number) => Math.round(usd * 100) / 100;
@@ -188,7 +252,11 @@ export interface OperationRow { kind: string; state: string; tier: string | null
 export interface CreationRow { source: "project" | "import" | "clip"; sourceType: string; tier: string; count: number; }
 export interface PeopleRow { signups: number; activeWorkspaces: number; activeUsers: number; }
 export interface RenderRow { tier: string; completed: number; failed: number; }
-export interface RenderTimingRow { count: number; p50: number | null; p90: number | null; deadLettered: number; publishDelayP95Seconds: number | null; }
+export interface RenderTimingRow { count: number; p50: number | null; p90: number | null; deadLettered: number; publishDelays: PublishDelay[] | null; }
+export interface TimeToClipsRow extends Percentiles { uncertain: number; }
+export interface ActivationRow { signups: number; firstClips: number; firstExport: number; }
+/** Workspaces grouped by plan at the window's start and end. Interval and seats are today's. */
+export interface PlanRow { startTier: string; startStatus: string; endTier: string; endStatus: string; interval: string | null; workspaces: number; seats: number; }
 export interface LedgerRow { type: string; platform: string; count: number; }
 export interface AttemptRow { functionName: string; count: number; waitP50: number | null; waitP90: number | null; expired: number; }
 export interface SubscriptionRow { previousTier: string; nextTier: string; count: number; }
@@ -198,7 +266,8 @@ export interface UsageRow { item: string; amount: number; }
 
 export interface WindowRows {
   operations: OperationRow[]; creations: CreationRow[]; people: PeopleRow; renders: RenderRow[]; timing: RenderTimingRow;
-  timeToClips: Percentiles; ledger: LedgerRow[]; failures: FailureReason[]; attempts: AttemptRow[]; subscriptions: SubscriptionRow[]; cost: CostRow[];
+  timeToClips: TimeToClipsRow; activation: ActivationRow; ledger: LedgerRow[]; failures: FailureReason[]; attempts: AttemptRow[]; subscriptions: SubscriptionRow[];
+  plans: PlanRow[]; cost: CostRow[];
 }
 
 // ---------------------------------------------------------------------------
@@ -213,7 +282,7 @@ async function query<Row>(database: Database, sql: Prisma.Sql): Promise<Row[]> {
 export async function readWindowRows(database: Database, window: TimeWindow): Promise<WindowRows> {
   const bounds = sqlBounds(window);
   const at = (column: string) => within(Prisma.raw(column), bounds);
-  const [operations, creations, people, renders, timing, timeToClips, ledger, failures, attempts, subscriptions, cost] = [
+  const [operations, creations, people, renders, timing, timeToClips, activation, ledger, failures, attempts, subscriptions, plans, cost] = [
     await query<OperationRow>(database, Prisma.sql`/* metric:operations */
       SELECT event.subject -> 'operation' ->> 'kind' AS kind, event.subject ->> 'state' AS state, workspace."pricingTier"::text AS tier, project."sourceType"::text AS "sourceType", COUNT(*)::int AS count
       FROM "WorkspaceEvent" event JOIN "Workspace" workspace ON workspace.id = event."workspaceId"
@@ -236,36 +305,65 @@ export async function readWindowRows(database: Database, window: TimeWindow): Pr
     await query<RenderRow>(database, Prisma.sql`/* metric:renders */
       SELECT workspace."pricingTier"::text AS tier, COUNT(*) FILTER (WHERE render.status = 'completed')::int AS completed, COUNT(*) FILTER (WHERE render.status = 'failed')::int AS failed
       FROM "ClipRender" render JOIN "Clip" clip ON clip.id = render."clipId" JOIN "Project" project ON project.id = clip."projectId" JOIN "Workspace" workspace ON workspace.id = project."workspaceId"
-      WHERE render.status IN ('completed', 'failed') AND ${at(`render."completedAt"`)} GROUP BY 1`),
+      WHERE render.status IN ('completed', 'failed') AND ${notCancelled(Prisma.sql`render."errorCode"`)} AND ${at(`render."completedAt"`)} GROUP BY 1`),
     (await query<RenderTimingRow>(database, Prisma.sql`/* metric:timing */
       SELECT COUNT(*)::int AS count,
         (percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM "completedAt" - "startedAt")))::double precision AS p50,
         (percentile_cont(0.9) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM "completedAt" - "startedAt")))::double precision AS p90,
-        ${sharedMetricSql.deadLettered(bounds)} AS "deadLettered", ${sharedMetricSql.publishDelayP95Seconds(bounds)} AS "publishDelayP95Seconds"
-      FROM "ClipRender" WHERE status = 'completed' AND "startedAt" IS NOT NULL AND ${at(`"completedAt"`)}`))[0] ?? { count: 0, p50: null, p90: null, deadLettered: 0, publishDelayP95Seconds: null },
-    // Project created to its first finished generation. Projects from the day before
-    // the window count, so a long job that finishes just inside it is not dropped.
-    (await query<Percentiles>(database, Prisma.sql`/* metric:time_to_clips */
-      SELECT COUNT(*)::int AS count, (percentile_cont(0.5) WITHIN GROUP (ORDER BY seconds))::double precision AS p50, (percentile_cont(0.9) WITHIN GROUP (ORDER BY seconds))::double precision AS p90
-      FROM (SELECT DISTINCT ON (project.id) EXTRACT(EPOCH FROM event."occurredAt" - project."createdAt") AS seconds
-        FROM "WorkspaceEvent" event JOIN "Project" project ON project.id = ${uuidOrNull(Prisma.sql`event.subject ->> 'projectId'`)}
-        WHERE event.type = 'operation.finished' AND event.subject -> 'operation' ->> 'kind' = 'generation' AND event.subject ->> 'state' IN ('completed', 'partial')
-          AND ${at(`event."createdAt"`)} AND project."createdAt" >= ${bounds.from} - interval '1 day'
-        ORDER BY project.id, event."occurredAt") first_generation`))[0] ?? { count: 0, p50: null, p90: null },
+        ${sharedMetricSql.deadLettered(bounds)} AS "deadLettered", ${sharedMetricSql.publishDelays(bounds)} AS "publishDelays"
+      FROM "ClipRender" WHERE status = 'completed' AND "startedAt" IS NOT NULL AND ${at(`"completedAt"`)}`))[0] ?? { count: 0, p50: null, p90: null, deadLettered: 0, publishDelays: [] },
+    // A Project's first successful generation over its whole retained history, counted
+    // when that first result falls in the window, so a rerun never counts again. Dedupe
+    // keys outlive their events: a key whose event is gone is an older outcome that
+    // retention hides, so that Project's first result is uncertain and is not counted.
+    // Candidates are read a little either side of the window, because the bounds
+    // apply to when the generation finished, not to when its event was written.
+    (await query<TimeToClipsRow>(database, Prisma.sql`/* metric:time_to_clips */
+      WITH candidate AS (
+        SELECT DISTINCT ${uuidOrNull(Prisma.sql`event.subject ->> 'projectId'`)} AS id FROM "WorkspaceEvent" event
+        WHERE ${succeededGeneration("event")} AND event."createdAt" >= ${bounds.from} - interval '1 hour' AND event."createdAt" < ${bounds.to} + interval '1 hour'
+      ), history AS (
+        SELECT candidate.id, MIN(event."occurredAt") FILTER (WHERE ${succeededGeneration("event")}) AS "firstAt", MIN(key."createdAt") FILTER (WHERE event.id IS NULL) AS "hiddenSince"
+        FROM candidate JOIN "WorkspaceEventKey" key ON key."projectId" = candidate.id AND key."dedupeKey" LIKE 'operation.finished:generation:%'
+          LEFT JOIN "WorkspaceEvent" event ON event."dedupeKey" = key."dedupeKey"
+        GROUP BY 1
+      ), first_result AS (
+        SELECT EXTRACT(EPOCH FROM history."firstAt" - project."createdAt") AS seconds, COALESCE(history."hiddenSince" <= history."firstAt", false) AS hidden
+        FROM history JOIN "Project" project ON project.id = history.id
+        WHERE history."firstAt" >= ${bounds.from} AND history."firstAt" < ${bounds.to}
+      )
+      SELECT COUNT(*) FILTER (WHERE NOT hidden)::int AS count,
+        (percentile_cont(0.5) WITHIN GROUP (ORDER BY seconds) FILTER (WHERE NOT hidden))::double precision AS p50,
+        (percentile_cont(0.9) WITHIN GROUP (ORDER BY seconds) FILTER (WHERE NOT hidden))::double precision AS p90,
+        COUNT(*) FILTER (WHERE hidden)::int AS uncertain
+      FROM first_result`))[0] ?? { count: 0, p50: null, p90: null, uncertain: 0 },
+    // Through Workspace membership and Workspace Events, which a Project purge leaves alone.
+    (await query<ActivationRow>(database, Prisma.sql`/* metric:activation */
+      SELECT COUNT(*)::int AS signups,
+        COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM "WorkspaceMember" member JOIN "WorkspaceEvent" event ON event."workspaceId" = member."workspaceId"
+          WHERE member."userId" = person.id AND ${succeededGeneration("event")} AND event."createdAt" >= person."createdAt" AND event."createdAt" < ${bounds.to}))::int AS "firstClips",
+        COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM "WorkspaceMember" member JOIN "WorkspaceEvent" event ON event."workspaceId" = member."workspaceId"
+          WHERE member."userId" = person.id AND event.type = 'operation.finished' AND event.subject -> 'operation' ->> 'kind' = 'export'
+            AND event.subject ->> 'state' IN ('completed', 'partial') AND event."createdAt" >= person."createdAt" AND event."createdAt" < ${bounds.to}))::int AS "firstExport"
+      FROM "User" person WHERE person."deletedAt" IS NULL AND ${at(`person."createdAt"`)}`))[0] ?? { signups: 0, firstClips: 0, firstExport: 0 },
     await query<LedgerRow>(database, Prisma.sql`/* metric:ledger */
       SELECT type::text AS type, COALESCE(platform::text, '') AS platform, COUNT(*)::int AS count FROM "ProjectAnalyticsEvent"
-        WHERE type IN ('download_opened', 'social_scheduled', 'social_posted') AND ${at(`"createdAt"`)} GROUP BY 1, 2
-      UNION ALL SELECT 'social_failed', post.platform::text, COUNT(*)::int FROM "PublicationAnalyticsIntent" intent JOIN "SocialPost" post ON post.id = intent."socialPostId"
-        WHERE intent.kind = 'social_failed' AND ${at(`intent."createdAt"`)} GROUP BY 2
+        WHERE type IN ('download_opened', 'social_scheduled') AND ${at(`"createdAt"`)} GROUP BY 1, 2
+      UNION ALL SELECT 'social_' || (subject ->> 'state'), COALESCE(subject ->> 'platform', ''), COUNT(*)::int FROM "WorkspaceEvent"
+        WHERE type = 'social_post.finished' AND ${at(`"createdAt"`)} GROUP BY 1, 2
       UNION ALL SELECT 'dub_' || status::text, '', COUNT(*)::int FROM "ClipDub" WHERE status IN ('completed', 'failed') AND ${at(`"updatedAt"`)} GROUP BY 1
       UNION ALL SELECT 'image_' || COALESCE(metadata ->> 'outcome', 'unknown'), '', COUNT(*)::int FROM "ProgramAnalyticsEvent"
         WHERE type = 'generated_asset_settled' AND ${at(`"createdAt"`)} GROUP BY 1`),
     await query<FailureReason>(database, Prisma.sql`/* metric:failures */
       SELECT kind, code, count FROM (SELECT kind, code, count, ROW_NUMBER() OVER (PARTITION BY kind ORDER BY count DESC, code) AS rank FROM (
-        SELECT 'workflow:' || stage AS kind, COALESCE("errorCode", 'unknown') AS code, COUNT(*)::int AS count FROM "WorkflowRun" WHERE status = 'failed' AND ${at(`"updatedAt"`)} GROUP BY 1, 2
+        SELECT 'workflow:' || stage AS kind, COALESCE("errorCode", 'unknown') AS code, COUNT(*)::int AS count FROM "WorkflowRun"
+          WHERE status = 'failed' AND ${notCancelled(Prisma.sql`"errorCode"`)} AND ${at(`"updatedAt"`)} GROUP BY 1, 2
         UNION ALL SELECT 'execution:' || "functionName", COALESCE("failureCode", status), COUNT(*)::int FROM "ExecutionAttempt" WHERE status IN ('failed', 'expired') AND ${at(`"finishedAt"`)} GROUP BY 1, 2
-        UNION ALL SELECT 'render', COALESCE("errorCode", 'unknown'), COUNT(*)::int FROM "ClipRender" WHERE status = 'failed' AND ${at(`"completedAt"`)} GROUP BY 1, 2
-        UNION ALL SELECT 'publish', COALESCE(payload ->> 'code', 'unknown'), COUNT(*)::int FROM "PublicationAnalyticsIntent" WHERE kind = 'social_failed' AND ${at(`"createdAt"`)} GROUP BY 1, 2
+        UNION ALL SELECT 'render', COALESCE("errorCode", 'unknown'), COUNT(*)::int FROM "ClipRender"
+          WHERE status = 'failed' AND ${notCancelled(Prisma.sql`"errorCode"`)} AND ${at(`"completedAt"`)} GROUP BY 1, 2
+        UNION ALL SELECT 'publish', COALESCE(post."errorCode", 'unknown'), COUNT(*)::int FROM "WorkspaceEvent" event
+          LEFT JOIN "SocialPost" post ON post.id = ${uuidOrNull(Prisma.sql`event.subject ->> 'socialPostId'`)}
+          WHERE event.type = 'social_post.finished' AND event.subject ->> 'state' = 'failed' AND ${at(`event."createdAt"`)} GROUP BY 1, 2
         UNION ALL SELECT 'dub', COALESCE("errorCode", 'unknown'), COUNT(*)::int FROM "ClipDub" WHERE status = 'failed' AND ${at(`"updatedAt"`)} GROUP BY 1, 2
       ) reasons) ranked WHERE rank <= ${TOP_FAILURES} ORDER BY kind, count DESC, code`),
     // Queue wait is admission to the process starting: Modal's queue and cold start.
@@ -278,23 +376,43 @@ export async function readWindowRows(database: Database, window: TimeWindow): Pr
     await query<SubscriptionRow>(database, Prisma.sql`/* metric:subscriptions */
       SELECT "previousTier"::text AS "previousTier", "nextTier"::text AS "nextTier", COUNT(*)::int AS count FROM "WorkspaceBillingTransition"
       WHERE "previousTier" <> "nextTier" AND ${at(`"effectiveAt"`)} GROUP BY 1, 2`),
+    await query<PlanRow>(database, Prisma.sql`/* metric:plans */
+      WITH plan_start AS (${planSince(bounds.from)}), plan_end AS (${planSince(bounds.to)})
+      SELECT ${planAt("plan_start", bounds.from, "tier")} AS "startTier", ${planAt("plan_start", bounds.from, "status")} AS "startStatus",
+        ${planAt("plan_end", bounds.to, "tier")} AS "endTier", ${planAt("plan_end", bounds.to, "status")} AS "endStatus",
+        account."billingInterval" AS interval, COUNT(*)::int AS workspaces, COALESCE(SUM(COALESCE(account."synchronizedAdditionalSeats", 0)), 0)::int AS seats
+      FROM "Workspace" workspace LEFT JOIN "WorkspaceBillingAccount" account ON account."workspaceId" = workspace.id
+        LEFT JOIN plan_start ON plan_start."billingAccountId" = account.id LEFT JOIN plan_end ON plan_end."billingAccountId" = account.id
+      WHERE workspace."createdAt" < ${bounds.to} AND (workspace."pricingTier" <> 'free' OR plan_start."billingAccountId" IS NOT NULL)
+      GROUP BY 1, 2, 3, 4, 5`),
     await readCostRows(database, bounds),
   ];
-  return { operations, creations, people, renders, timing, timeToClips, ledger, failures, attempts, subscriptions, cost };
+  return { operations, creations, people, renders, timing, timeToClips, activation, ledger, failures, attempts, subscriptions, plans, cost };
 }
 
-/** Modal seconds, transcribed audio seconds and rendered clips per Workspace. An attempt
- * finds its Workspace through its dispatch's subject. */
+/** Each billing account's plan just before its first transition at or after `at`.
+ * An account with no such transition is on the plan it has now. */
+const planSince = (at: Prisma.Sql) => Prisma.sql`SELECT DISTINCT ON ("billingAccountId") "billingAccountId", "previousTier"::text AS tier, "previousStatus"::text AS status
+  FROM "WorkspaceBillingTransition" WHERE "effectiveAt" >= ${at} ORDER BY "billingAccountId", "effectiveAt", "createdAt", id`;
+/** A Workspace's plan at `at`: free before it existed. */
+const planAt = (plan: string, at: Prisma.Sql, field: "tier" | "status") => field === "tier"
+  ? Prisma.sql`(CASE WHEN workspace."createdAt" >= ${at} THEN 'free' ELSE COALESCE(${Prisma.raw(plan)}.tier, workspace."pricingTier"::text) END)`
+  : Prisma.sql`(CASE WHEN workspace."createdAt" >= ${at} THEN 'active' ELSE COALESCE(${Prisma.raw(plan)}.status, workspace.status::text) END)`;
+
+/** Modal seconds, transcribed audio seconds and rendered clips per Workspace, with the
+ * Workspace's plan at the window's start. Only attempts that ran on Modal are billed
+ * as Modal: a laptop fetch shares `fetch_source` but runs under a `local_fetch` dispatch.
+ * An attempt finds its Workspace through its dispatch's subject. */
 function readCostRows(database: Database, bounds: SqlBounds): Promise<CostRow[]> {
   const subject = (kind: string) => Prisma.sql`attempt."subjectKind" = ${kind} AND`;
   return query<CostRow>(database, Prisma.sql`/* metric:cost */
-    WITH attempt AS (
+    WITH plan_start AS (${planSince(bounds.from)}), attempt AS (
       SELECT run."functionName", EXTRACT(EPOCH FROM run."finishedAt" - run."processStartedAt")::double precision AS seconds, dispatch."subjectKind", ${uuidOrNull(Prisma.sql`dispatch."subjectId"`)} AS subject
-      FROM "ExecutionAttempt" run LEFT JOIN "ExecutionDispatch" dispatch ON dispatch.id = run."dispatchId"
-      WHERE ${within(Prisma.sql`run."finishedAt"`, bounds)} AND run."processStartedAt" IS NOT NULL AND run."functionName" IN (${sqlList(MODAL_FUNCTIONS)})
+      FROM "ExecutionAttempt" run JOIN "ExecutionDispatch" dispatch ON dispatch.id = run."dispatchId"
+      WHERE ${within(Prisma.sql`run."finishedAt"`, bounds)} AND ${modalAttempt("run", "dispatch")}
     ), located AS (
       SELECT attempt."functionName" AS item, attempt.seconds AS amount,
-        COALESCE(group_run."projectId", preparation."projectId", job."projectId", workflow."projectId", post."projectId", media."projectId") AS "projectId"
+        COALESCE(group_run."projectId", preparation."projectId", job."projectId", workflow."projectId", post."projectId", media."projectId", thumbnail."projectId") AS "projectId"
       FROM attempt
         LEFT JOIN "RenderGroup" render_group ON ${subject("render_group")} render_group.id = attempt.subject
         LEFT JOIN "WorkflowRun" group_run ON group_run.id = render_group."workflowRunId"
@@ -303,17 +421,23 @@ function readCostRows(database: Database, bounds: SqlBounds): Promise<CostRow[]>
         LEFT JOIN "WorkflowRun" workflow ON ${subject("workflow_run")} workflow.id = attempt.subject
         LEFT JOIN "SocialPost" post ON ${subject("social_publication")} post.id = attempt.subject
         LEFT JOIN "GeneratedMediaJob" media ON ${subject("generated_media")} media.id = attempt.subject
+        LEFT JOIN "ThumbnailFrameOperation" thumbnail ON ${subject("thumbnail_frame")} thumbnail.id = attempt.subject
       UNION ALL SELECT 'transcription', "durationSeconds"::double precision, "projectId" FROM "Transcript"
         WHERE status = 'completed' AND provider = 'elevenlabs' AND "durationSeconds" IS NOT NULL AND ${within(Prisma.sql`"completedAt"`, bounds)}
       UNION ALL SELECT 'clip', 1, clip."projectId" FROM "ClipRender" render JOIN "Clip" clip ON clip.id = render."clipId"
         WHERE render.status = 'completed' AND ${within(Prisma.sql`render."completedAt"`, bounds)}
     )
-    SELECT workspace.id::text AS "workspaceId", workspace."pricingTier"::text AS tier, workspace.status::text AS status, account."billingInterval" AS interval,
+    SELECT workspace.id::text AS "workspaceId", ${planAt("plan_start", bounds.from, "tier")} AS tier, ${planAt("plan_start", bounds.from, "status")} AS status, account."billingInterval" AS interval,
       COALESCE(account."synchronizedAdditionalSeats", 0)::int AS seats, located.item, SUM(located.amount)::double precision AS amount
     FROM located LEFT JOIN "Project" project ON project.id = located."projectId" LEFT JOIN "Workspace" workspace ON workspace.id = project."workspaceId"
       LEFT JOIN "WorkspaceBillingAccount" account ON account."workspaceId" = workspace.id
+      LEFT JOIN plan_start ON plan_start."billingAccountId" = account.id
     GROUP BY 1, 2, 3, 4, 5, 6`);
 }
+
+/** An attempt Modal ran and bills for. */
+const modalAttempt = (run: string, dispatch: string) => Prisma.sql`${Prisma.raw(dispatch)}.kind = 'modal_execution' AND ${Prisma.raw(run)}."processStartedAt" IS NOT NULL
+  AND ${Prisma.raw(run)}."functionName" IN (${sqlList(MODAL_FUNCTIONS)})`;
 
 /** Active paid Workspaces now. Pending and restricted Workspaces are not counted as revenue. */
 export function readMrrRows(database: Database): Promise<MrrRow[]> {
@@ -327,8 +451,9 @@ export function readMrrRows(database: Database): Promise<MrrRow[]> {
 export function readMonthUsage(database: Database, month: TimeWindow): Promise<UsageRow[]> {
   const bounds = sqlBounds(month);
   return query<UsageRow>(database, Prisma.sql`/* metric:invoice_month */
-    SELECT "functionName" AS item, COALESCE(SUM(EXTRACT(EPOCH FROM "finishedAt" - "processStartedAt")), 0)::double precision AS amount FROM "ExecutionAttempt"
-      WHERE ${within(Prisma.sql`"finishedAt"`, bounds)} AND "processStartedAt" IS NOT NULL AND "functionName" IN (${sqlList(MODAL_FUNCTIONS)}) GROUP BY 1
+    SELECT run."functionName" AS item, COALESCE(SUM(EXTRACT(EPOCH FROM run."finishedAt" - run."processStartedAt")), 0)::double precision AS amount
+      FROM "ExecutionAttempt" run JOIN "ExecutionDispatch" dispatch ON dispatch.id = run."dispatchId"
+      WHERE ${within(Prisma.sql`run."finishedAt"`, bounds)} AND ${modalAttempt("run", "dispatch")} GROUP BY 1
     UNION ALL SELECT 'transcription', COALESCE(SUM("durationSeconds"), 0)::double precision FROM "Transcript"
       WHERE status = 'completed' AND provider = 'elevenlabs' AND ${within(Prisma.sql`"completedAt"`, bounds)}`);
 }
@@ -373,8 +498,9 @@ export function costScales(usage: Map<string, UsageRow[]>, invoices: Map<CostPro
 
 /** Cost and margin for one window. Modal and transcription are estimated from use and
  * scaled to the latest invoice when one is entered. Shared invoices are spread over the
- * month and split by rendered clip. */
-export function buildCost(input: { window: TimeWindow; rows: CostRow[]; mrr: MrrRow[]; invoices: Map<CostProvider, ProviderInvoice>; scales: InvoiceScale[] }): CostMetrics {
+ * month and split by rendered clip. Revenue is each Workspace's plan at the window's
+ * start, at today's billing interval and seats. */
+export function buildCost(input: { window: TimeWindow; rows: CostRow[]; plans: PlanRow[]; invoices: Map<CostProvider, ProviderInvoice>; scales: InvoiceScale[] }): CostMetrics {
   const windowMs = input.window.to.getTime() - input.window.from.getTime();
   const share = windowMs / AVERAGE_MONTH_MS;
   const factor = (provider: CostProvider) => input.scales.find(scale => scale.provider === provider)?.factor ?? 1;
@@ -398,10 +524,13 @@ export function buildCost(input: { window: TimeWindow; rows: CostRow[]; mrr: Mrr
   if (clipsRendered === 0) unattributedUsd += shared;
   const byPlan: Record<string, PlanMargin> = {};
   for (const tier of PRICING_TIER_ORDER) byPlan[tier] = emptyPlan();
-  for (const row of input.mrr) {
-    const plan = entry(byPlan, row.tier, emptyPlan);
+  let revenueUsd = 0;
+  for (const row of input.plans) {
+    if (!isPaid(row.startTier, row.startStatus)) continue;
+    const plan = entry(byPlan, row.startTier, emptyPlan), usd = monthlyRevenueUsd({ tier: row.startTier, interval: row.interval, workspaces: row.workspaces, seats: row.seats }) * share;
     plan.workspaces += row.workspaces;
-    plan.revenueUsd += monthlyRevenueUsd(row) * share;
+    plan.revenueUsd += usd;
+    revenueUsd += usd;
   }
   const margins: WorkspaceMargin[] = [];
   for (const [workspaceId, spend] of workspaces) {
@@ -418,7 +547,8 @@ export function buildCost(input: { window: TimeWindow; rows: CostRow[]; mrr: Mrr
   const totalUsd = modalUsd + transcriptionUsd + shared;
   const perClip = (usd: number) => clipsRendered > 0 ? Math.round(usd / clipsRendered * 10_000) / 10_000 : null;
   return {
-    modalUsd: cents(modalUsd), transcriptionUsd: cents(transcriptionUsd), sharedUsd: cents(shared), totalUsd: cents(totalUsd), unattributedUsd: cents(unattributedUsd), clipsRendered,
+    modalUsd: cents(modalUsd), transcriptionUsd: cents(transcriptionUsd), sharedUsd: cents(shared), totalUsd: cents(totalUsd),
+    revenueUsd: cents(revenueUsd), marginUsd: cents(revenueUsd - totalUsd), unattributedUsd: cents(unattributedUsd), clipsRendered,
     costPerClipUsd: { modal: perClip(modalUsd), transcription: perClip(transcriptionUsd), shared: perClip(shared), total: perClip(totalUsd) },
     byPlan,
     worstWorkspaces: margins.sort((a, b) => a.marginUsd - b.marginUsd || a.workspaceId.localeCompare(b.workspaceId)).slice(0, WORST_WORKSPACES),
@@ -439,28 +569,50 @@ export function buildMrr(rows: MrrRow[]): MrrMetrics {
   return { totalUsd: cents(totalUsd), byTier };
 }
 
+/** Sections that read rows a Free Project's deletion takes with it. Social outcomes,
+ * operations and generated images read events that outlive the Project instead. */
+export const PURGEABLE_SECTIONS = ["projectsCreated", "importsSubmitted", "clipsSelected", "renders", "downloads", "socialScheduled", "publishDelay",
+  "dubs", "failures", "timeToClips", "activeUsers", "sourceTypes", "cost"] as const;
+
 /** Sections whose sources a window reaches past retention for. */
 export function incompleteSections(window: TimeWindow, asOf: Date): string[] {
-  const before = (days: number) => window.from.getTime() < asOf.getTime() - days * DAY_MS;
-  return [
-    ...(before(WORKSPACE_EVENT_RETENTION_DAYS) ? ["imports", "generations", "exports", "activeWorkspaces", "timeToClips"] : []),
-    ...(before(DISPATCH_RETENTION_DAYS) ? ["lostJobs", "costAttribution"] : []),
-    ...(before(ATTEMPT_RETENTION_DAYS) ? ["queueWait", "failures", "cost"] : []),
-  ];
+  const before = (ms: number) => window.from.getTime() < asOf.getTime() - ms;
+  const sections = new Set([
+    ...(before(PROJECT_PURGE_HOURS * HOUR_MS) ? PURGEABLE_SECTIONS : []),
+    ...(before(WORKSPACE_EVENT_RETENTION_DAYS * DAY_MS) ? ["imports", "generations", "exports", "activeWorkspaces", "social", "timeToClips", "activation"] : []),
+    ...(before(DISPATCH_RETENTION_DAYS * DAY_MS) ? ["lostJobs", "costAttribution"] : []),
+    ...(before(ATTEMPT_RETENTION_DAYS * DAY_MS) ? ["queueWait", "failures", "cost"] : []),
+  ]);
+  return [...sections];
 }
 
-export function buildWindowMetrics(input: { window: TimeWindow; asOf: Date; rows: WindowRows; mrr: MrrRow[]; invoices: Map<CostProvider, ProviderInvoice>; scales: InvoiceScale[] }): WindowMetrics {
+function buildChurn(plans: readonly PlanRow[]): WindowMetrics["churn"] {
+  const churn = { ...emptyChurn(), byTier: {} as Record<string, ChurnCounts> };
+  for (const row of plans) {
+    if (!isPaid(row.startTier, row.startStatus)) continue;
+    const tier = entry(churn.byTier, row.startTier, emptyChurn), left = isPaid(row.endTier, row.endStatus) ? 0 : row.workspaces;
+    tier.paidAtStart += row.workspaces; tier.leftPaid += left;
+    churn.paidAtStart += row.workspaces; churn.leftPaid += left;
+  }
+  for (const counts of [churn, ...Object.values(churn.byTier)]) counts.rate = counts.paidAtStart > 0 ? counts.leftPaid / counts.paidAtStart : null;
+  return churn;
+}
+
+export function buildWindowMetrics(input: { window: TimeWindow; asOf: Date; rows: WindowRows; invoices: Map<CostProvider, ProviderInvoice>; scales: InvoiceScale[] }): WindowMetrics {
   const { rows } = input;
   const imports = outcomeBreakdown(rows.operations, "intake"), generations = outcomeBreakdown(rows.operations, "generation"), exports = outcomeBreakdown(rows.operations, "export");
   const renderByTier: WindowMetrics["renders"]["byTier"] = {};
   let rendersCompleted = 0, rendersFailed = 0;
   for (const row of rows.renders) { renderByTier[row.tier] = { completed: row.completed, failed: row.failed }; rendersCompleted += row.completed; rendersFailed += row.failed; }
-  const social = { total: emptySocial(), byPlatform: {} as Record<string, SocialCounts>, publishDelayP95Seconds: rows.timing.publishDelayP95Seconds };
+  const social = { total: emptySocial(), byPlatform: {} as Record<string, SocialCounts>, publishDelayP95Seconds: publishDelayP95Seconds(rows.timing.publishDelays) };
+  const socialFields: Record<string, Array<keyof SocialCounts>> = {
+    social_scheduled: ["scheduled"], social_posted: ["published"], social_sent_to_inbox: ["published", "sentToInbox"], social_failed: ["failed"], social_needs_attention: ["needsAttention"],
+  };
   let downloads = 0;
   const dubs = { completed: 0, failed: 0 }, generatedImages = { completed: 0, failed: 0 };
   for (const row of rows.ledger) {
-    const field = row.type === "social_scheduled" ? "scheduled" : row.type === "social_posted" ? "published" : row.type === "social_failed" ? "failed" : null;
-    if (field) { social.total[field] += row.count; entry(social.byPlatform, row.platform || "unknown", emptySocial)[field] += row.count; }
+    const fields = socialFields[row.type];
+    if (fields) for (const field of fields) { social.total[field] += row.count; entry(social.byPlatform, row.platform || "unknown", emptySocial)[field] += row.count; }
     else if (row.type === "download_opened") downloads += row.count;
     else if (row.type === "dub_completed") dubs.completed += row.count;
     else if (row.type === "dub_failed") dubs.failed += row.count;
@@ -478,8 +630,11 @@ export function buildWindowMetrics(input: { window: TimeWindow; asOf: Date; rows
     entry(subscriptions.byTier, change === "cancelled" || change === "downgraded" ? row.previousTier : row.nextTier, emptyChanges)[change] += row.count;
   }
   const succeeded = (outcomes: Outcomes) => outcomes.completed + outcomes.partial;
+  const incomplete = incompleteSections(input.window, input.asOf);
+  if (rows.timeToClips.uncertain > 0 && !incomplete.includes("timeToClips")) incomplete.push("timeToClips");
+  const share = (count: number) => rows.activation.signups > 0 ? count / rows.activation.signups : null;
   return {
-    from: input.window.from.toISOString(), to: input.window.to.toISOString(), incomplete: incompleteSections(input.window, input.asOf),
+    from: input.window.from.toISOString(), to: input.window.to.toISOString(), incomplete,
     signups: rows.people.signups, activeWorkspaces: rows.people.activeWorkspaces, activeUsers: rows.people.activeUsers,
     projectsCreated: creationBreakdown(rows.creations, "project"), importsSubmitted: creationBreakdown(rows.creations, "import"), clipsSelected: creationBreakdown(rows.creations, "clip"),
     imports, generations, exports,
@@ -490,10 +645,13 @@ export function buildWindowMetrics(input: { window: TimeWindow; asOf: Date; rows
       render: rate(rendersCompleted, rendersFailed), publish: rate(social.total.published, social.total.failed),
       dub: rate(dubs.completed, dubs.failed), generatedImage: rate(generatedImages.completed, generatedImages.failed),
     },
-    failures: rows.failures, timeToClipsSeconds: rows.timeToClips, queueWaitSeconds,
+    failures: rows.failures, timeToClipsSeconds: { count: rows.timeToClips.count, p50: rows.timeToClips.p50, p90: rows.timeToClips.p90 },
+    activation: { ...rows.activation, firstClipsShare: share(rows.activation.firstClips), firstExportShare: share(rows.activation.firstExport) },
+    churn: buildChurn(rows.plans),
+    queueWaitSeconds,
     lostJobs: { deadLettered: rows.timing.deadLettered, expiredAttempts },
     subscriptions,
-    cost: buildCost({ window: input.window, rows: rows.cost, mrr: input.mrr, invoices: input.invoices, scales: input.scales }),
+    cost: buildCost({ window: input.window, rows: rows.cost, plans: rows.plans, invoices: input.invoices, scales: input.scales }),
   };
 }
 
@@ -510,7 +668,7 @@ export async function readPlatformMetrics(database: Database, input: { window: M
     usage.set(invoice.month, await readMonthUsage(database, month));
   }
   const scales = costScales(usage, invoices);
-  const mrr = await readMrrRows(database);
-  const build = async (window: TimeWindow) => buildWindowMetrics({ window, asOf, rows: await readWindowRows(database, window), mrr, invoices, scales });
-  return { window: input.window, generatedAt: asOf.toISOString(), mrr: buildMrr(mrr), current: await build(windows.current), previous: await build(windows.previous) };
+  const mrr = buildMrr(await readMrrRows(database));
+  const build = async (window: TimeWindow) => buildWindowMetrics({ window, asOf, rows: await readWindowRows(database, window), invoices, scales });
+  return { window: input.window, generatedAt: asOf.toISOString(), mrr, current: await build(windows.current), previous: await build(windows.previous) };
 }

@@ -8,8 +8,9 @@ import { withWorkerServices, workerServiceEnvironment } from "../worker-services
 type MaintenanceRuntime = Pick<Awaited<ReturnType<typeof createExecutionMaintenanceRuntime>>, "scheduled">;
 interface ScheduledDependencies {
   createRuntime(): Promise<MaintenanceRuntime>;
-  /** Hourly, after registration is confirmed, so a failed run sends no healthy ping. */
-  checkHealth?(): Promise<void>;
+  /** Hourly, after registration is confirmed, so a failed run sends no healthy ping.
+   * Its counted windows end at `scheduledAt`, so consecutive ticks neither gap nor overlap. */
+  checkHealth?(scheduledAt: Date): Promise<void>;
   /** Hourly even after a failed run, because each window is read only once. */
   forwardEvents?(scheduledAt: Date): Promise<void>;
   /** Daily even after a failed run: the summary reads committed rows, not the run. */
@@ -35,7 +36,7 @@ export function createMaintenanceScheduledHandler(dependencies: ScheduledDepende
         const hourly = cadence === "hourly";
         try {
           await withExecutionDispatches(async () => { await (await dependencies.createRuntime()).scheduled({ cadence, scheduledAt, admissionState }); });
-          if (hourly) await dependencies.checkHealth?.();
+          if (hourly) await dependencies.checkHealth?.(scheduledAt);
         } catch (error) {
           logFailure("maintenance_cron_failed", error, { kind: cadence });
           throw error;

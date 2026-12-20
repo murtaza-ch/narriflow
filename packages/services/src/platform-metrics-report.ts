@@ -31,35 +31,57 @@ function rate(current: number | null, previous: number | null): string {
 const succeeded = (outcomes: Outcomes) => outcomes.completed + outcomes.partial;
 
 /** One line per measure: the last 24 hours against the day before, then the last 7
- * days against the week before. Aggregates only, so it is safe in a shared channel. */
+ * days against the week before. Aggregates only, so it is safe in a shared channel.
+ * A 7-day figure whose rows a Free Project purge removes is marked and shows no change:
+ * the week before has lost more of them, so the change would be the purge, not the trend. */
 export function formatDailySummary(day: PlatformMetrics, week: PlatformMetrics): string {
   const d = day.current, dp = day.previous, w = week.current, wp = week.previous;
-  const both = (label: string, pick: (metrics: WindowMetrics) => number) => `${label}: ${count(pick(d), pick(dp))} · 7d ${count(pick(w), pick(wp))}`;
+  const partial = new Set([...w.incomplete, ...wp.incomplete]);
+  let marked = false;
+  /** The 7-day part of a line: its change, or a mark when the section is incomplete. */
+  const weekly = (section: string, value: string, change: string) => {
+    if (!partial.has(section)) return `${value} (${change})`;
+    marked = true;
+    return `${value}*`;
+  };
+  const both = (label: string, section: string, pick: (metrics: WindowMetrics) => number) =>
+    `${label}: ${count(pick(d), pick(dp))} · 7d ${weekly(section, String(pick(w)), signed(pick(w) - pick(wp)))}`;
+  const weeklyRate = (section: string, kind: string) => {
+    const current = w.successRate[kind] ?? null, previous = wp.successRate[kind] ?? null;
+    if (current === null) return "–";
+    return previous === null ? weekly(section, percent(current), "–") : weekly(section, percent(current), signed(Math.round((current - previous) * 1000) / 10, " pt"));
+  };
   const job = (label: string, pick: (metrics: WindowMetrics) => Outcomes, kind: string) =>
     `${label}: ${succeeded(pick(d))} done, ${pick(d).failed} failed, ${rate(d.successRate[kind] ?? null, dp.successRate[kind] ?? null)} · 7d ${rate(w.successRate[kind] ?? null, wp.successRate[kind] ?? null)}`;
+  const share = (part: number, whole: number, noun: string, value: number | null) => `${part} of ${whole} ${noun}${value === null ? "" : ` (${percent(value)})`}`;
   const failures = d.failures.slice().sort((a, b) => b.count - a.count).slice(0, 5).map(failure => `${failure.kind} \`${failure.code}\` ×${failure.count}`);
   const mrrTiers = PRICING_TIER_ORDER.filter(tier => day.mrr.byTier[tier]).map(tier => `${tier} ${usd(day.mrr.byTier[tier]!.mrrUsd)}`);
-  const margin = Object.values(w.cost.byPlan).reduce((sum, plan) => sum + plan.marginUsd, 0);
+  const churnTiers = PRICING_TIER_ORDER.filter(tier => w.churn.byTier[tier]).map(tier => `${tier} ${w.churn.byTier[tier]!.leftPaid}/${w.churn.byTier[tier]!.paidAtStart}`);
   const lines = [
     `**Narriflow daily summary** · 24h to ${d.to.slice(0, 16).replace("T", " ")} UTC`,
     "_Each line: last 24h (change on the day before) · last 7 days (change on the week before)_",
-    both("Signups", m => m.signups),
-    both("Active Workspaces", m => m.activeWorkspaces),
-    both("Active users", m => m.activeUsers),
-    both("Projects", m => m.projectsCreated.total),
-    both("Clips selected", m => m.clipsSelected.total),
+    both("Signups", "signups", m => m.signups),
+    `First clips: ${share(d.activation.firstClips, d.activation.signups, "signups", d.activation.firstClipsShare)} · 7d ${share(w.activation.firstClips, w.activation.signups, "signups", w.activation.firstClipsShare)}`,
+    `First export: ${share(d.activation.firstExport, d.activation.signups, "signups", d.activation.firstExportShare)} · 7d ${share(w.activation.firstExport, w.activation.signups, "signups", w.activation.firstExportShare)}`,
+    both("Active Workspaces", "activeWorkspaces", m => m.activeWorkspaces),
+    both("Active users", "activeUsers", m => m.activeUsers),
+    both("Projects", "projectsCreated", m => m.projectsCreated.total),
+    both("Clips selected", "clipsSelected", m => m.clipsSelected.total),
     job("Imports", m => m.imports, "import"),
     job("Generations", m => m.generations, "generation"),
     job("Exports", m => m.exports, "export"),
-    `Renders: ${d.renders.completed} done, ${d.renders.failed} failed, ${rate(d.successRate.render ?? null, dp.successRate.render ?? null)} · p90 ${formatDuration(d.renders.durationSeconds.p90)} · 7d ${rate(w.successRate.render ?? null, wp.successRate.render ?? null)}`,
+    `Renders: ${d.renders.completed} done, ${d.renders.failed} failed, ${rate(d.successRate.render ?? null, dp.successRate.render ?? null)} · p90 ${formatDuration(d.renders.durationSeconds.p90)} · 7d ${weeklyRate("renders", "render")}`,
     `Posts: ${d.social.total.published} published, ${d.social.total.failed} failed · p95 delay ${formatDuration(d.social.publishDelayP95Seconds)} · 7d ${w.social.total.published} published, ${w.social.total.failed} failed`,
-    both("Downloads", m => m.downloads),
-    `Time to clips: p50 ${formatDuration(d.timeToClipsSeconds.p50)}, p90 ${formatDuration(d.timeToClipsSeconds.p90)} · 7d p90 ${formatDuration(w.timeToClipsSeconds.p90)} (was ${formatDuration(wp.timeToClipsSeconds.p90)})`,
-    both("Lost jobs", m => m.lostJobs.deadLettered + m.lostJobs.expiredAttempts),
+    both("Downloads", "downloads", m => m.downloads),
+    `Time to clips: p50 ${formatDuration(d.timeToClipsSeconds.p50)}, p90 ${formatDuration(d.timeToClipsSeconds.p90)} · 7d p90 ${weekly("timeToClips", formatDuration(w.timeToClipsSeconds.p90), `was ${formatDuration(wp.timeToClipsSeconds.p90)}`)}`,
+    both("Lost jobs", "lostJobs", m => m.lostJobs.deadLettered + m.lostJobs.expiredAttempts),
     `Top failures 24h: ${failures.length ? failures.join(" · ") : "none"}`,
     `Subscriptions 7d: ${w.subscriptions.new} new · ${w.subscriptions.upgraded} upgraded · ${w.subscriptions.downgraded} downgraded · ${w.subscriptions.cancelled} cancelled`,
+    `Churn 7d: ${share(w.churn.leftPaid, w.churn.paidAtStart, "paid Workspaces", w.churn.rate)} left paid${churnTiers.length ? ` · ${churnTiers.join(" · ")}` : ""}`,
     `Estimated MRR: ${usd(day.mrr.totalUsd)}${mrrTiers.length ? ` (${mrrTiers.join(" · ")})` : ""}`,
-    `Cost 7d: ${usd(w.cost.totalUsd)} · ${w.cost.costPerClipUsd.total === null ? "no clips" : `${usd(w.cost.costPerClipUsd.total)} a clip`} · margin ${usd(margin)}${w.cost.scaling.length ? "" : " · estimate, no invoice entered"}`,
+    `Cost 7d${partial.has("cost") ? "*" : ""}: ${usd(w.cost.totalUsd)} · ${w.cost.costPerClipUsd.total === null ? "no clips" : `${usd(w.cost.costPerClipUsd.total)} a clip`} · margin ${usd(w.cost.marginUsd)}${w.cost.scaling.length ? "" : " · estimate, no invoice entered"}`,
+    // Evaluated after every line above, so it sees each mark they set.
+    ...(marked || partial.has("cost") ? ["_* Free Projects are deleted after 72 hours, so a marked 7-day figure misses theirs and shows no change_"] : []),
     "Full tables: `bun run metrics:report -- --window 7d`",
   ];
   const message = lines.join("\n");
@@ -94,7 +116,7 @@ export function formatMetricsTables(metrics: PlatformMetrics): string {
   const pair = (label: string, a: number, b: number) => [label, a, b, signed(a - b)];
   const sections = [
     `Platform metrics, ${metrics.window}: ${c.from} to ${c.to} (previous ${p.from} to ${p.to})`,
-    ...(c.incomplete.length || p.incomplete.length ? [`Past retention, so incomplete: current [${c.incomplete.join(", ")}] previous [${p.incomplete.join(", ")}]`] : []),
+    ...(c.incomplete.length || p.incomplete.length ? [`Past retention or the Free Project purge, so incomplete: current [${c.incomplete.join(", ")}] previous [${p.incomplete.join(", ")}]`] : []),
     `Activity\n${formatTable(["", "current", "previous", "change"], [
       pair("signups", c.signups, p.signups), pair("active Workspaces", c.activeWorkspaces, p.activeWorkspaces), pair("active users", c.activeUsers, p.activeUsers),
       pair("projects created", c.projectsCreated.total, p.projectsCreated.total), pair("imports submitted", c.importsSubmitted.total, p.importsSubmitted.total),
@@ -104,6 +126,11 @@ export function formatMetricsTables(metrics: PlatformMetrics): string {
       pair("images completed", c.generatedImages.completed, p.generatedImages.completed), pair("images failed", c.generatedImages.failed, p.generatedImages.failed),
       pair("dead-lettered dispatches", c.lostJobs.deadLettered, p.lostJobs.deadLettered), pair("expired attempts", c.lostJobs.expiredAttempts, p.lostJobs.expiredAttempts),
     ])}`,
+    `Activation (signups that reached it by the window's end)\n${formatTable(["", "current", "share", "previous", "share"], [
+      ["signups", c.activation.signups, "", p.activation.signups, ""],
+      ["first clips", c.activation.firstClips, percent(c.activation.firstClipsShare), p.activation.firstClips, percent(p.activation.firstClipsShare)],
+      ["first export", c.activation.firstExport, percent(c.activation.firstExportShare), p.activation.firstExport, percent(p.activation.firstExportShare)],
+    ])}`,
     `Created, by tier and source\n${formatTable(["", "projects", "imports", "clips"], [
       ...keys(c.projectsCreated.byTier, c.importsSubmitted.byTier, c.clipsSelected.byTier).map(tier => [`tier ${tier}`, c.projectsCreated.byTier[tier] ?? 0, c.importsSubmitted.byTier[tier] ?? 0, c.clipsSelected.byTier[tier] ?? 0]),
       ...keys(c.projectsCreated.bySourceType, c.importsSubmitted.bySourceType, c.clipsSelected.bySourceType).map(source => [`source ${source}`, c.projectsCreated.bySourceType[source] ?? 0, c.importsSubmitted.bySourceType[source] ?? 0, c.clipsSelected.bySourceType[source] ?? 0]),
@@ -112,9 +139,12 @@ export function formatMetricsTables(metrics: PlatformMetrics): string {
     outcomeTable("Clip generations", c, p, m => m.generations),
     outcomeTable("Exports", c, p, m => m.exports),
     `Success rate\n${formatTable(["kind", "current", "previous"], keys(c.successRate, p.successRate).map(kind => [kind, percent(c.successRate[kind] ?? null), percent(p.successRate[kind] ?? null)]))}`,
-    `Social posts, by platform\n${formatTable(["platform", "scheduled", "published", "failed", "previous published", "previous failed"],
-      keys(c.social.byPlatform, p.social.byPlatform).map(platform => [platform, c.social.byPlatform[platform]?.scheduled ?? 0, c.social.byPlatform[platform]?.published ?? 0, c.social.byPlatform[platform]?.failed ?? 0, p.social.byPlatform[platform]?.published ?? 0, p.social.byPlatform[platform]?.failed ?? 0]))}
-publish delay p95: ${formatDuration(c.social.publishDelayP95Seconds)} (previous ${formatDuration(p.social.publishDelayP95Seconds)})`,
+    `Social posts, by platform (published includes inbox deliveries and posts confirmed by hand)\n${formatTable(["platform", "scheduled", "published", "to inbox", "failed", "needs attention", "previous published", "previous failed"],
+      keys(c.social.byPlatform, p.social.byPlatform).map(platform => {
+        const now = c.social.byPlatform[platform], before = p.social.byPlatform[platform];
+        return [platform, now?.scheduled ?? 0, now?.published ?? 0, now?.sentToInbox ?? 0, now?.failed ?? 0, now?.needsAttention ?? 0, before?.published ?? 0, before?.failed ?? 0];
+      }))}
+publish delay p95, automated direct posts: ${formatDuration(c.social.publishDelayP95Seconds)} (previous ${formatDuration(p.social.publishDelayP95Seconds)})`,
     `Timing\n${formatTable(["", "count", "p50", "p90"], [
       ["time to clips", ...pct(c.timeToClipsSeconds)], ["time to clips, previous", ...pct(p.timeToClipsSeconds)],
       ["render duration", ...pct(c.renders.durationSeconds)], ["render duration, previous", ...pct(p.renders.durationSeconds)],
@@ -126,7 +156,12 @@ publish delay p95: ${formatDuration(c.social.publishDelayP95Seconds)} (previous 
       ["previous", p.subscriptions.new, p.subscriptions.upgraded, p.subscriptions.downgraded, p.subscriptions.cancelled],
       ...Object.keys(c.subscriptions.byTier).sort().map(tier => [`tier ${tier}`, c.subscriptions.byTier[tier]!.new, c.subscriptions.byTier[tier]!.upgraded, c.subscriptions.byTier[tier]!.downgraded, c.subscriptions.byTier[tier]!.cancelled]),
     ])}`,
-    `Estimated MRR (list prices; Stripe is the source of truth): ${usd(metrics.mrr.totalUsd)}\n${formatTable(["tier", "Workspaces", "MRR"],
+    `Churn (paid at the window's start, not paid at its end)\n${formatTable(["tier", "paid at start", "left paid", "rate", "previous rate"], [
+      ["all", c.churn.paidAtStart, c.churn.leftPaid, percent(c.churn.rate), percent(p.churn.rate)],
+      ...PRICING_TIER_ORDER.filter(tier => c.churn.byTier[tier] || p.churn.byTier[tier]).map(tier => [tier, c.churn.byTier[tier]?.paidAtStart ?? 0, c.churn.byTier[tier]?.leftPaid ?? 0,
+        percent(c.churn.byTier[tier]?.rate ?? null), percent(p.churn.byTier[tier]?.rate ?? null)]),
+    ])}`,
+    `Estimated MRR now (list prices; Stripe is the source of truth): ${usd(metrics.mrr.totalUsd)}\n${formatTable(["tier", "Workspaces", "MRR"],
       PRICING_TIER_ORDER.filter(tier => metrics.mrr.byTier[tier]).map(tier => [tier, metrics.mrr.byTier[tier]!.workspaces, usd(metrics.mrr.byTier[tier]!.mrrUsd)]))}`,
     `Cost${c.cost.scaling.length ? `, scaled to invoices ${c.cost.scaling.map(scale => `${scale.provider} ${scale.month} ×${scale.factor.toFixed(2)}`).join(", ")}` : ", estimated from rates (no invoice entered)"}\n${formatTable(["", "current", "previous", "per clip"], [
       ["compute (Modal)", usd(c.cost.modalUsd), usd(p.cost.modalUsd), c.cost.costPerClipUsd.modal === null ? "–" : usd(c.cost.costPerClipUsd.modal)],
@@ -134,8 +169,10 @@ publish delay p95: ${formatDuration(c.social.publishDelayP95Seconds)} (previous 
       ["shared invoices", usd(c.cost.sharedUsd), usd(p.cost.sharedUsd), c.cost.costPerClipUsd.shared === null ? "–" : usd(c.cost.costPerClipUsd.shared)],
       ["total", usd(c.cost.totalUsd), usd(p.cost.totalUsd), c.cost.costPerClipUsd.total === null ? "–" : usd(c.cost.costPerClipUsd.total)],
       ["no Workspace named", usd(c.cost.unattributedUsd), usd(p.cost.unattributedUsd), ""],
+      ["revenue", usd(c.cost.revenueUsd), usd(p.cost.revenueUsd), ""],
+      ["margin, all cost", usd(c.cost.marginUsd), usd(p.cost.marginUsd), ""],
     ])}`,
-    `Margin by plan (revenue is the window's share of list price)\n${formatTable(["tier", "paid Workspaces", "revenue", "cost", "margin"],
+    `Margin by plan at the window's start (revenue is the window's share of list price at today's interval and seats; cost excludes "no Workspace named")\n${formatTable(["tier", "paid Workspaces", "revenue", "cost", "margin"],
       PRICING_TIER_ORDER.map(tier => c.cost.byPlan[tier]).flatMap((plan, index) => plan ? [[PRICING_TIER_ORDER[index]!, plan.workspaces, usd(plan.revenueUsd), usd(plan.costUsd), usd(plan.marginUsd)]] : []))}`,
     `Worst margin, 10 Workspaces\n${c.cost.worstWorkspaces.length ? formatTable(["Workspace", "tier", "revenue", "cost", "margin"], c.cost.worstWorkspaces.map(row => [row.workspaceId, row.tier, usd(row.revenueUsd), usd(row.costUsd), usd(row.marginUsd)])) : "none"}`,
   ];

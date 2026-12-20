@@ -19,21 +19,23 @@ Every failure also reaches PostHog error tracking through `logFailure`. Product 
 
 The hourly check lives in `packages/services/src/operational-health.ts`, which holds the thresholds. Its counted alerts read the same definitions as the [platform metrics](platform-metrics.md), so an alert and the metrics never disagree.
 
+"The last hour" is the hour that ends at the tick's scheduled time, `[scheduledAt − 1h, scheduledAt)`, not at the moment the query runs. The next tick starts where this one ended, so a late run neither skips nor recounts anything. The 2-hour window has the same end. Stuck-work ages use the database clock.
+
 | Alert | Severity | Fires when |
 | --- | --- | --- |
 | `dispatch_dead_lettered` | Critical | Any dispatch dead-lettered in the last 2 hours |
 | `dispatch_undelivered` | Critical | A current-epoch dispatch waits over 75 minutes for delivery. The limit is longer than the cron because the hourly reconcile redelivers a failed dispatch. |
 | `render_queue_stuck` | Critical | A current-epoch render in an active Workspace waits over 60 minutes for a slot. Shorter waits are normal for lower tiers on a busy day. |
 | `health_check_failed` | Critical | The check itself could not run |
-| `render_failures` | Warning | At least 3 failures and 20% of the last hour's renders |
+| `render_failures` | Warning | At least 3 failures and 20% of the last hour's renders. A cancelled render is stored as failed with `MCP_CANCELLED` and counts as neither. |
 | `attempts_expired` | Warning | At least 3 attempts expired in the last hour |
-| `generation_failures` | Warning | At least 3 failures and 20% of the last hour's intake and generation outcomes. Cancels count as neither. An intake that handed off to its generation finishes with it, so one failed Project can count twice. |
-| `publish_failures` | Warning | At least 3 social posts failed in the last hour |
-| `publish_delay` | Warning | Posts published in the last hour went out more than 600 seconds after their scheduled time at p95. A post takes 30 to 45 seconds, so a clean batch of 10 stays under it. |
+| `generation_failures` | Warning | At least 3 failures and 20% of the last hour's intake and generation outcomes, one vote per outcome. An intake that handed off to a generation finishes with it and is counted only as that generation. An intake that failed before handing off, including an upload that never became a Project, counts as the intake. Cancels count as neither. |
+| `publish_failures` | Warning | At least 3 `social_post.finished` events with state `failed` in the last hour. Every path that fails a post emits one: an attempt's settlement, a provider webhook, the publisher's own stops, an export that failed before any attempt, and recovery. |
+| `publish_delay` | Warning | Automated direct posts that went live in the last hour did so more than 600 seconds after their scheduled time at p95. A TikTok inbox delivery and a post a person confirmed by hand end when that person acts, so they are left out. A post takes 30 to 45 seconds, so a clean batch of 10 stays under it. |
 
 Each hour with an alert posts one Discord message that lists them all. A healthy hour posts nothing. Critical alerts also send a failure signal to Healthchecks.io, which posts to the same channel. A missed heartbeat means the Worker cron, maintenance or the database did not run.
 
-Discord messages are capped at 2000 characters and can never ping anyone. A `429` from Discord is retried once after its `retry_after`. Any other failure is logged as `discord_post_failed` and the cron carries on.
+Discord messages are capped at 2000 characters and can never ping anyone. The API adds `wait=true` to the webhook URL, keeping any other query parameter, so Discord answers `200` with the message it created. Only that answer counts as delivered. A bare `204` is logged as `discord_unconfirmed`. A `429` from Discord is retried once after its `retry_after`. Any failure is logged as `discord_post_failed` and the cron carries on.
 
 **Planned fences look like an outage.** While `ADMISSION_STATE` is `fenced` the cron stops before the check, so no heartbeat arrives and Healthchecks.io reports the check down after 1 hour 15 minutes. Pause both checks in Healthchecks.io for the length of a cutover.
 
@@ -52,7 +54,7 @@ The product-events forwarder still sends `social_post_fail` to PostHog until its
    - Run `bunx wrangler secret put ALERT_WEBHOOK_URL` from `apps/api`, using the API's webhook URL. The URL holds the webhook token, so it is a secret.
 2. **Healthchecks.io.** Add the Discord integration with its webhook. Leave email off for these checks.
    - Hourly check: 1-hour period, 15-minute grace. Run `bunx wrangler secret put HEARTBEAT_URL` with its ping URL.
-   - Daily summary check: 1-day period, 1-hour grace. Run `bunx wrangler secret put SUMMARY_HEARTBEAT_URL` with its ping URL. It fails when Discord refuses the summary or the summary cannot be built, and goes down when no summary arrives.
+   - Daily summary check: 1-day period, 1-hour grace. Run `bunx wrangler secret put SUMMARY_HEARTBEAT_URL` with its ping URL. It is pinged healthy only once Discord returns the created message. It fails when Discord refuses or does not confirm the summary, or the summary cannot be built, and goes down when no summary arrives.
 3. **UptimeRobot.** On the free plan, add two HTTP monitors at a 5-minute interval: the web origin and `${API_ORIGIN}/api/health`. Do not probe `/api/ready`: it queries Postgres and would keep Neon Free awake. Add the Discord integration with its webhook.
 4. **PostHog.** Create a US Cloud project.
    - Set `NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN` in Vercel and redeploy web.

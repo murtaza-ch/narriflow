@@ -70,7 +70,7 @@ function monitored(run: () => Promise<void>) {
   const scheduled = createMaintenanceScheduledHandler({
     createScope: () => createDatabaseScope({ createClient: () => ({ client: {} as unknown as NonNullable<ReturnType<typeof getPrismaClient>>, dispose: async () => {} }) }),
     createRuntime: async () => ({ scheduled: async () => { order.push("maintenance"); await run(); } }),
-    checkHealth: async () => { order.push("health"); },
+    checkHealth: async scheduledAt => { order.push(`health:${scheduledAt.toISOString()}`); },
     forwardEvents: async () => { order.push("events"); },
     summarizeDay: async scheduledAt => { order.push(`summary:${scheduledAt.toISOString()}`); },
   });
@@ -80,7 +80,7 @@ function monitored(run: () => Promise<void>) {
 test("the hourly run checks health only after maintenance is confirmed, and only the daily run posts the summary", async () => {
   const hourly = monitored(async () => {});
   await hourly.invoke("0 * * * *");
-  expect(hourly.order).toEqual(["maintenance", "health", "events"]);
+  expect(hourly.order).toEqual(["maintenance", "health:2026-10-31T02:00:00.000Z", "events"]);
   const daily = monitored(async () => {});
   await daily.invoke("0 0 * * *");
   expect(daily.order).toEqual(["maintenance", "summary:2026-10-31T02:00:00.000Z"]);
