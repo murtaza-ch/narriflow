@@ -231,11 +231,10 @@ export class IsolateSlots {
     }
   }
 
-  /** A slot now, for optional work, only with no one waiting and while a slot stays free after it. */
+  /** A slot now, for optional work, only with no one waiting and while a slot stays free after it. It never
+   * reclaims: optional work can be skipped, so a long-lived permit is only reclaimed at capacity by `acquire`. */
   spare(): IsolateSlotPermit | null {
-    const now = this.now();
-    this.prune(now);
-    if (this.held.size >= this.capacity - 1) this.reclaim(now);
+    this.prune(this.now());
     return this.queued === 0 && this.held.size < this.capacity - 1 ? this.take() : null;
   }
 

@@ -819,6 +819,17 @@ test("savepoints are counted as the adapter sends them", async () => {
   await adapter.dispose();
 });
 
+test("optional work never reclaims a long-lived permit; only authoritative acquisition at capacity does", () => {
+  let now = 0;
+  const slots = new IsolateSlots({ capacity: 3, reclaimMs: 1_000, clock: () => now });
+  const longLived = slots.take();
+  now = 5_000;
+  slots.take();
+  expect(slots.spare()).toBeNull();
+  expect(slots.holds(longLived)).toBe(true);
+  expect(slots.live).toBe(2);
+});
+
 test("a detached scope never borrows from the scope that started it, never waits, and always leaves one slot free", async () => {
   await quietly(async (calls) => {
     const slots = new IsolateSlots({ capacity: 3, waitMs: { request: 1_000, background: 1_000 } });
