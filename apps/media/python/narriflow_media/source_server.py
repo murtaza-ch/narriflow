@@ -198,7 +198,7 @@ class ScopedSourceServer:
                 if unanswered:self._session.note_transport_fault()
                 raise ExecutionControlError('execution_source_unavailable') from None
             self._assert_readable();facts={key.lower():value for key,value in response.headers.items()}
-            if response.status in {403,408,429,500,502,503,504}:
+            if response.status in {403,408,429} or 500<=response.status<600:
                 # Storage answered but was unavailable. That is not a changed
                 # source, so siblings keep their authority even on the last try.
                 rejected=grant if response.status==403 else None;unanswered=False

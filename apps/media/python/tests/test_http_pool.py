@@ -337,7 +337,9 @@ class ConnectionPoolTests(unittest.TestCase):
         threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True).start()
         try:
             url = f'http://127.0.0.1:{server.server_address[1]}/source'
-            transport = SignedHttpTransport(timeout_seconds=0.18, allow_loopback_http=True, pool=ConnectionPool())
+            pool = ConnectionPool()
+            self.addCleanup(pool.clear)
+            transport = SignedHttpTransport(timeout_seconds=0.18, allow_loopback_http=True, pool=pool)
             with patch('sys.stderr', new_callable=io.StringIO):
                 with self.assertRaises(MultipartTransferError) as slow:
                     asyncio.run(transport.request(SignedGrant(url, {}), 'GET', None, {}, 20, lambda: False))
@@ -358,7 +360,9 @@ class ConnectionPoolTests(unittest.TestCase):
                 Slow.requests.clear()
                 cancelled = threading.Event()
                 threading.Timer(0.08, cancelled.set).start()
-                patient = SignedHttpTransport(timeout_seconds=5, allow_loopback_http=True, pool=ConnectionPool())
+                patient_pool = ConnectionPool()
+                self.addCleanup(patient_pool.clear)
+                patient = SignedHttpTransport(timeout_seconds=5, allow_loopback_http=True, pool=patient_pool)
                 with self.assertRaises(MultipartTransferError) as stopped:
                     asyncio.run(patient.request(SignedGrant(url, {}), 'GET', None, {}, 20, cancelled.is_set))
                 self.assertEqual((stopped.exception.code, stopped.exception.network), ('multipart_cancelled', False))

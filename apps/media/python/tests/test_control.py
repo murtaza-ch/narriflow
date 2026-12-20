@@ -414,14 +414,19 @@ class SignedControlTests(unittest.TestCase):
                          ('progress', 'command_disposition', 'superseded', 'execution_authority_lost'))
         session.close()
 
-    def authority_read(self, *, renewed):
-        """A live authority read starts with 200 ms of lease left; its first attempt takes 250 ms and fails."""
+    @staticmethod
+    def lease_left(session, seconds, *, wall=None):
+        with session._state_lock:
+            session._lease = time.monotonic() + seconds
+            session._lease_wall = session._client._clock() + (seconds if wall is None else wall)
+
+    def authority_read(self, first):
+        """A live authority read starts with 200 ms of lease left. `first(session)` plays its first reply."""
         def instant(seconds):
             return datetime.fromtimestamp(seconds, timezone.utc).isoformat().replace('+00:00', 'Z')
         holder, reads = [], []
-        def lease_left(session, seconds):
-            with session._state_lock:
-                session._lease, session._lease_wall = time.monotonic() + seconds, session._client._clock() + seconds
+        def started():
+            return ControlResponse(200, {'X-Execution-Server-Time': instant(time.time())}, b'{"disposition":"started"}')
         def transport(origin, target, body, headers, timeout):
             command, now = json.loads(body), time.time()
             if command['action'] == 'acquire':
@@ -430,31 +435,45 @@ class SignedControlTests(unittest.TestCase):
                             'serverTime': instant(now), 'leaseExpiresAt': instant(now + 120), 'operationDeadlineAt': instant(now + 2700)}
                 return ControlResponse(200, {'X-Execution-Server-Time': instant(now)}, json.dumps(response).encode())
             reads.append((body, headers['X-Execution-Signature']))
-            if len(reads) == 1:
-                time.sleep(0.25)
-                # The renewal thread installs its new lease while the read is on the wire.
-                if renewed: lease_left(holder[0], 120)
-                raise ConnectionResetError()
-            return ControlResponse(200, {'X-Execution-Server-Time': instant(now)}, b'{"disposition":"started"}')
+            return first(holder[0], started) if len(reads) == 1 else started()
         client = ExecutionControlClient(origin='https://api.example', key_id='dev', key=b'k' * 32, transport=transport, retry_delay_seconds=0)
         session = ExecutorSession.acquire(client, reference={'dispatchId': 'fixture'}, attempt_token='fixture')
         holder.append(session)
-        lease_left(session, 0.2)
+        self.lease_left(session, 0.2)
         return session, reads
 
-    def test_a_renewal_that_lands_during_a_live_authority_read_keeps_the_work(self):
-        session, reads = self.authority_read(renewed=True)
+    def test_a_reply_after_the_old_cutoff_counts_when_a_renewal_landed_in_time(self):
+        def first(session, started):
+            time.sleep(0.1)
+            # The renewal thread installs its new lease while the read is on the wire.
+            self.lease_left(session, 120)
+            time.sleep(0.15)
+            return started()
+        session, reads = self.authority_read(first)
         with patch('narriflow_media.control._diagnostics.put_nowait') as emitted:
             self.assertEqual(session.confirm_started().disposition, {'disposition': 'started'})
         emitted.assert_not_called()
         self.assertFalse(session.cancel_event.is_set())
-        # The retry replays the same signed delivery.
+        self.assertEqual(len(reads), 1)
+        session.close()
+
+    def test_a_retry_after_a_renewal_replays_the_same_signed_delivery(self):
+        def first(session, started):
+            time.sleep(0.25)
+            self.lease_left(session, 120)
+            raise ConnectionResetError()
+        session, reads = self.authority_read(first)
+        self.assertEqual(session.confirm_started().disposition, {'disposition': 'started'})
+        self.assertFalse(session.cancel_event.is_set())
         self.assertEqual(len(reads), 2)
         self.assertEqual(reads[0], reads[1])
         session.close()
 
     def test_a_lease_that_really_ran_out_during_a_live_authority_read_stops_the_work(self):
-        session, reads = self.authority_read(renewed=False)
+        def first(session, started):
+            time.sleep(0.25)
+            raise ConnectionResetError()
+        session, reads = self.authority_read(first)
         with patch('narriflow_media.control._diagnostics.put_nowait') as emitted:
             with self.assertRaisesRegex(ExecutionControlError, 'execution_command_deadline'):
                 session.confirm_started()
@@ -463,6 +482,24 @@ class SignedControlTests(unittest.TestCase):
         record = json.loads(emitted.call_args.args[0])
         self.assertEqual((record['action'], record['stage'], record['errorCode']), ('authority', 'authority_rpc', 'execution_command_deadline'))
         session.close()
+
+    def test_a_started_reply_is_refused_when_permission_ended_while_it_was_in_flight(self):
+        def wall_clock_lease_ended(session, started):
+            # Monotonic time still allows the reply; the wall-clock lease does not.
+            self.lease_left(session, 120, wall=-1)
+            return started()
+        def cancelled(session, started):
+            session.cancel_event.set()
+            return started()
+        for name, first in (('wall_clock', wall_clock_lease_ended), ('cancelled', cancelled)):
+            with self.subTest(name):
+                session, reads = self.authority_read(first)
+                with patch('narriflow_media.control._diagnostics.put_nowait'):
+                    with self.assertRaisesRegex(ExecutionControlError, 'execution_authority_lost'):
+                        session.confirm_started()
+                self.assertTrue(session.cancel_event.is_set())
+                self.assertEqual(len(reads), 1)
+                session.close()
 
     def test_a_late_renewal_reply_racing_the_first_cancellation_line_is_kept(self):
         # The sink is still writing an earlier line when both new ones arrive.

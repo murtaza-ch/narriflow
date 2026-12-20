@@ -244,24 +244,47 @@ class SourceServerTests(unittest.TestCase):
                 # Only storage that failed every attempt makes Modal retire the container.
                 self.assertEqual(session.transport_faulted, expected_calls == 3)
 
-    def test_a_short_range_that_exhausts_its_retries_on_503_leaves_sibling_reads_working(self):
+    def busy_first(self, statuses):
         source, session, transport = self.fixture(b'0123456789abcdef')
-        original, busy = transport.request, [3]
+        original, busy = transport.request, list(statuses)
         async def request(grant, method, body, headers, maximum, cancelled):
-            if busy[0]:
-                busy[0] -= 1
+            if busy:
                 transport.requests.append((grant, method, dict(headers), maximum))
-                return TransferResponse(503, {}, b'')
+                return TransferResponse(busy.pop(0), {}, b'')
             return await original(grant, method, body, headers, maximum, cancelled)
         transport.request = request
+        return source, session, transport
+
+    def test_a_short_range_that_exhausts_its_retries_on_5xx_leaves_sibling_reads_working(self):
+        for statuses in ((503, 503, 503), (503, 503, 524), (507, 520, 524), (408, 429, 500)):
+            with self.subTest(statuses=statuses):
+                source, session, transport = self.busy_first(statuses)
+                with ScopedSourceServer(session, [source], transport=transport) as server:
+                    server.allow_reads()
+                    self.assertEqual(self.get(server, range='bytes=0-3')[0], 502)
+                    # Busy storage is not a changed source: the next read still works.
+                    self.assertFalse(session.cancel_event.is_set())
+                    self.assertEqual(self.get(server, range='bytes=4-7')[2], b'4567')
+                self.assertEqual(len(transport.requests), 4)
+                self.assertFalse(session.transport_faulted)
+
+    def test_any_5xx_on_an_early_attempt_is_retried(self):
+        for status in (500, 507, 520, 524):
+            with self.subTest(status=status):
+                source, session, transport = self.busy_first((status,))
+                with ScopedSourceServer(session, [source], transport=transport) as server:
+                    server.allow_reads()
+                    self.assertEqual(self.get(server, range='bytes=0-3')[2], b'0123')
+                self.assertFalse(session.cancel_event.is_set())
+                self.assertEqual(len(transport.requests), 2)
+
+    def test_a_precondition_failure_still_cancels_as_a_source_change(self):
+        source, session, transport = self.busy_first((412,))
         with ScopedSourceServer(session, [source], transport=transport) as server:
             server.allow_reads()
             self.assertEqual(self.get(server, range='bytes=0-3')[0], 502)
-            # Busy storage is not a changed source: the next read still works.
-            self.assertFalse(session.cancel_event.is_set())
-            self.assertEqual(self.get(server, range='bytes=4-7')[2], b'4567')
-        self.assertEqual(len(transport.requests), 4)
-        self.assertFalse(session.transport_faulted)
+        self.assertTrue(session.cancel_event.is_set())
+        self.assertEqual(len(transport.requests), 1)
 
     def test_transport_recovery_rechecks_the_frozen_source_before_another_request(self):
         source, session, _ = self.fixture(b'0123456789abcdef')
