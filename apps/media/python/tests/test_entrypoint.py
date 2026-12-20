@@ -73,7 +73,14 @@ class NativeEntrypointTests(unittest.IsolatedAsyncioTestCase):
             elif action == "progress":
                 result = {"disposition": "progress_recorded"}
             elif action == "renew":
+                if "hold_renewal" in state:
+                    # Keep this renewal on the wire until the disposition is read, or two seconds pass.
+                    state["renewing"].set()
+                    state["hold_renewal"].wait(2)
                 result = {"disposition": state["renew"]} if "renew" in state else {"disposition": "renewed", "leaseExpiresAt": instant(now+120)}
+            elif action == "read-disposition" and "hold_renewal" in state:
+                state["hold_renewal"].set()
+                result = {"disposition": "completed"}
             elif action == "read-disposition" and "read" in state:
                 result = {"disposition": state["read"]}
             elif action == "read-disposition":
@@ -212,6 +219,21 @@ class NativeEntrypointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, {"disposition": "superseded"})
         actions = [call["action"] for call in calls]
         self.assertEqual(actions[-2:], ["renew", "read-disposition"])
+
+    async def test_a_renewal_still_on_the_wire_when_the_work_returns_means_the_disposition_is_read(self):
+        invocation, client, state, calls = self.fixture()
+        state["renderGroup"] = {"status": "completed", "requested": 1, "succeeded": 1, "failed": 0, "superseded": 0}
+        state["hold_renewal"], state["renewing"] = threading.Event(), threading.Event()
+        async def operation(session, *args):
+            session.on_process_start(os.getpid())
+            await asyncio.to_thread(session.command, "commit-artifact", artifact={"artifactId": str(uuid4())})
+            # Return while a renewal sent after the commit has not been answered.
+            self.assertTrue(await asyncio.to_thread(state["renewing"].wait, 5))
+        with patch("narriflow_media.control.RENEW_INTERVAL_SECONDS", 0.05):
+            result = await invoke_native(invocation, "asset_validation", client=client, operation=operation, max_operation_seconds=600)
+        self.assertEqual(result, {"disposition": "completed"})
+        actions = [call["action"] for call in calls]
+        self.assertEqual(actions[actions.index("commit-artifact") + 1:], ["renew", "read-disposition"])
 
     async def test_a_commit_reply_that_lands_after_a_later_call_began_is_not_trusted(self):
         invocation, client, state, calls = self.fixture()

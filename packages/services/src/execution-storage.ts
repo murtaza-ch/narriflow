@@ -14,7 +14,7 @@ const REQUEST_TIMEOUT_MS = 10_000;
 export class ExecutionStorageError extends Error {
   constructor(readonly code: "storage_configuration_invalid" | "storage_assignment_invalid" | "storage_grant_expired" |
     "storage_object_missing" | "storage_upload_missing" | "storage_source_changed" | "storage_provider_failed" |
-    "storage_parts_invalid" | "storage_part_checksum_unavailable" | "storage_completion_unconfirmed" | "storage_object_mismatch") {
+    "storage_parts_invalid" | "storage_part_checksum_unavailable" | "storage_completion_unconfirmed" | "storage_object_mismatch" | "storage_object_missing") {
     super(code); this.name = "ExecutionStorageError";
   }
 }

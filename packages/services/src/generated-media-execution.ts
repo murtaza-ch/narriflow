@@ -1520,7 +1520,11 @@ export class GeneratedMediaExecution
 				!prior ||
 				!length ||
 				!prior.checksumSha256 ||
-				length > BigInt(snapshot.outputByteLimit)
+				length > BigInt(snapshot.outputByteLimit) ||
+				// A committed probe fixed the image's bytes; recovery adopts only those, as a commit would.
+				(evidence?.outcome === "completed" &&
+					(evidence.image.sha256 !== prior.checksumSha256 ||
+						BigInt(evidence.image.byteLength) !== length))
 			)
 				throw new GeneratedMediaJobError(
 					"generated_media_provider_result_unavailable",

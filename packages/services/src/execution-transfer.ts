@@ -273,11 +273,13 @@ export function createExecutionTransfer<TRef, TPrepared = undefined>(options: Op
     }, verified);
     if (started.answer) return started.answer;
     const { record } = started;
-    // Nothing stored means the PUT this completion vouches for never landed.
-    const sealed = "single" in started ? await options.storage.headPut(stored(record), base64Sha256(command.sha256)) ?? invalid() : await sealMultipart(record, firstAttempt);
+    const sealed = "single" in started ? await options.storage.headPut(stored(record), base64Sha256(command.sha256)) : await sealMultipart(record, firstAttempt);
     return options.authority.withAuthority(command.fence, true, async (tx, authority) => {
       const current = await row(tx, command.artifactId, authority);
-      if (current.multipartAbortIntentAt || current.checksumSha256 !== command.sha256 || current.uploadByteLength !== BigInt(sealed.byteLength)) return invalid();
+      if (current.multipartAbortIntentAt || current.checksumSha256 !== command.sha256 || current.uploadByteLength !== BigInt(sealed?.byteLength ?? command.byteLength)) return invalid();
+      // Nothing at the key: the PUT this completion vouches for never landed. Said only once this owner's
+      // authority and assignment held again, so an executor may keep working on this answer alone.
+      if (!sealed) throw new ExecutionStorageError("storage_object_missing");
       if (current.etag && (current.etag !== sealed.etag || current.byteLength !== BigInt(sealed.byteLength))) return invalid();
       if (!current.committedAt) await tx.executionArtifact.update({ where: { id: current.id }, data: { etag: sealed.etag, byteLength: BigInt(sealed.byteLength) } });
       return closeReceipt(tx, verified, { disposition: "upload_completed", artifactId: record.id,

@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { signExecutionRequest } from "@narriflow/services/execution-signature";
+import { ExecutionStorageError } from "@narriflow/services/execution-storage";
+import { ExecutorControlError } from "@narriflow/services/executor-control";
 import { createExecutionRoutes } from "./routes";
 
 const now = 1_793_406_000;
@@ -72,5 +74,16 @@ describe("independently signed executor HTTP commands", () => {
     expect(valid.status).toBe(200);
     expect(await valid.json()).toEqual({ disposition: "upload_aborted", artifactId: transferCommand.artifactId });
     expect(transfers).toBe(1);
+  });
+
+  test("only a still-empty single-PUT key is answered 404; other transfer refusals keep their status", async () => {
+    const transferCommand = { action: "upload-complete", fence: command.fence, artifactId: crypto.randomUUID(), byteLength: 5, sha256: "a".repeat(64) };
+    for (const [error, status] of [[new ExecutionStorageError("storage_object_missing"), 404], [new ExecutionStorageError("storage_object_mismatch"), 409],
+      [new ExecutorControlError("artifact_invalid"), 422], [new ExecutorControlError("authority_lost"), 409]] as const) {
+      const app = createExecutionRoutes({ keyRing: () => new Map([["v1", key]]), nowSeconds: () => now,
+        execute: async () => { throw new Error("Control domain was not expected"); }, transfer: async () => { throw error; } });
+      const response = await app.fetch(await request(JSON.stringify(transferCommand), key, "/execution/transfer"));
+      expect([error.code, response.status]).toEqual([error.code, status]);
+    }
   });
 });

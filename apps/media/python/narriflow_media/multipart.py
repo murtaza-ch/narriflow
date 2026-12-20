@@ -485,9 +485,10 @@ async def put_file(path: Path, byte_length: int, *, control: SinglePutControl, t
             if response.status == 412:
                 # The key already holds an object: this PUT's own, whose answer was lost, or one we must not accept.
                 return exact(await control.confirm(), key)
-            if response.status in {408, 500, 502, 503, 504}:
-                maybe_stored = True
-            if response.status in {403, 408, 429, 500, 502, 503, 504}:
+            # 408 and any 5xx may have stored the bytes; 403 and 429 refused them first. All are retried.
+            ambiguous = response.status == 408 or 500 <= response.status < 600
+            maybe_stored = maybe_stored or ambiguous
+            if ambiguous or response.status in {403, 429}:
                 raise MultipartTransferError('multipart_transport_failed')
             raise MultipartTransferError('multipart_part_refused')
         except MultipartTransferError as error:

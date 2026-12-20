@@ -371,7 +371,7 @@ class ExecutorSession:
         # Renewal and helper threads can outlive this invocation's binding.
         self._log_fields = log_context.fields()
         self.transport_faulted = False
-        # Every command, transfer and live authority check is a numbered exchange.
+        # Every command, transfer, renewal and live authority check is a numbered exchange.
         # A commit's render group status counts only while it is still the latest.
         self._exchanges = 0
         self._commit_outcome: tuple[int, str] | None = None
@@ -455,7 +455,7 @@ class ExecutorSession:
     def commit_outcome(self) -> str | None:
         """The render group status reported by a commit that is still this session's latest exchange.
 
-        A later command, transfer or authority check, or a reply that arrives after a newer call
+        A later command, transfer, renewal or authority check, or a reply that arrives after a newer call
         started, leaves nothing, so the caller reads the disposition instead."""
         with self._state_lock:
             if self._commit_outcome is None or self._commit_outcome[0] != self._exchanges:
@@ -548,8 +548,9 @@ class ExecutorSession:
             # An old inbox grant can be refreshed while this owner is still
             # live. Refused authority or an unconfirmed control exchange stops
             # all native siblings through the same permission event.
-            # A read-back may ask without stopping the work on the API's 422 ("nothing at this key").
-            spared = not refusal_cancels and error.code == 'execution_command_refused' and error.status == 422
+            # A read-back may ask without stopping the work on the API's 404: nothing at this key, said only
+            # after the API rechecked this owner's authority.
+            spared = not refusal_cancels and error.code == 'execution_command_refused' and error.status == 404
             if error.code != 'execution_grant_expired' and not spared:
                 self._cancel('source-read' if action == 'source-read' else 'transfer', stage, error, started)
             raise
@@ -597,6 +598,8 @@ class ExecutorSession:
             try:
                 self.assert_live()
                 stage = 'renew_rpc'
+                # A renewal is an exchange too: a commit's outcome stops counting once one is on the wire.
+                self._begin_exchange()
                 result = self._client.command({'action': 'renew', 'fence': self._fence, 'leaseSeconds': 120},
                                               deadline_monotonic=min(self._deadline, self._lease))
                 stage, reply = 'renew_disposition', result.disposition['disposition']

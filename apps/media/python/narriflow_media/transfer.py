@@ -444,13 +444,14 @@ class ScopedSinglePut:
 
     async def read_back(self):
         """After every PUT failed and one of them may have landed: the stored object, or None when the key holds
-        nothing (the API's 422). Nothing is known to be stored, so this is not a started completion, and that
-        answer does not stop the session. A foreign object or lost authority (409) still does."""
+        nothing. The API answers that with 404 only after rechecking this owner's authority, so it does not stop
+        the session, and nothing is known to be stored, so this is not a started completion. Any other refusal
+        (a foreign object, lost authority, an invalid assignment) still stops it."""
         try:
             value = (await asyncio.to_thread(self._session.transfer, 'upload-complete', refusal_cancels=False,
                 artifactId=self.artifact_id, byteLength=self._byte_length, sha256=self._sha256)).disposition
         except ExecutionControlError as error:
-            if error.code == 'execution_command_refused' and error.status == 422:
+            if error.code == 'execution_command_refused' and error.status == 404:
                 return None
             raise
         return self._stored(value)

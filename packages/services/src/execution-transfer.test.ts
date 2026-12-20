@@ -3,6 +3,7 @@ import type { ExecutorLiveAuthority } from "./executor-control";
 import type { VerifiedExecutionRequest } from "./execution-signature";
 import { ExecutionStorageError } from "./execution-storage";
 import { createExecutionTransfer } from "./execution-transfer";
+import { ExecutorControlError } from "./executor-control";
 
 const md5 = "AQEBAQEBAQEBAQEBAQEBAQ==", sha = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
 const PART = 16 * 1024 * 1024, LARGE = PART + 128;
@@ -33,7 +34,7 @@ function fixture(stored: Record<string, unknown> = {}) {
     },
   };
   const target = () => ({ key: String(artifact.storageKey), etag: '"sealed"', byteLength: Number(artifact.uploadByteLength ?? LARGE), contentType: "video/mp4" });
-  let putStored: "own" | "other" | null = null, duringHead = () => {};
+  let putStored: "own" | "other" | null = null, duringHead = () => {}, revoked = false;
   const storage = {
     async findUnfinished() { calls.push("findUnfinished"); return [{ uploadId: "left-behind", initiatedAt: new Date() }]; },
     async signPart(_upload: unknown, part: { partNumber: number }) { calls.push(`sign:${part.partNumber}`); return { url: `https://r2.example/private-${part.partNumber}`, headers: {}, expiresAt: new Date(Date.now() + 60_000) }; },
@@ -61,8 +62,9 @@ function fixture(stored: Record<string, unknown> = {}) {
   const locked: Array<string | null> = [];
   const live = { fence, leaseExpiresAt: new Date(Date.now() + 120_000), operationDeadlineAt: new Date(Date.now() + 600_000) } as unknown as ExecutorLiveAuthority;
   const transfer = createExecutionTransfer({ database: database as never, storage: storage as never,
-    authority: { authorize: async () => live, withAuthority: async (_fence: unknown, _started: boolean, work: never, verified?: VerifiedExecutionRequest) => { transactions++; locked.push(verified?.metadata.deliveryId ?? null); return (work as (tx: unknown, authority: unknown) => never)(database, live); } } as never });
-  return { calls, artifact, receipts, locked, transactions: () => transactions, loseAck() { loseAck = true; }, seal() { sealed = true; }, storePut(value: "own" | "other") { putStored = value; }, duringHead(work: () => void) { duringHead = work; },
+    authority: { authorize: async () => live, withAuthority: async (_fence: unknown, _started: boolean, work: never, verified?: VerifiedExecutionRequest) => { transactions++;
+      if (revoked) throw new ExecutorControlError("authority_lost"); locked.push(verified?.metadata.deliveryId ?? null); return (work as (tx: unknown, authority: unknown) => never)(database, live); } } as never });
+  return { calls, artifact, receipts, locked, transactions: () => transactions, loseAck() { loseAck = true; }, seal() { sealed = true; }, storePut(value: "own" | "other") { putStored = value; }, duringHead(work: () => void) { duringHead = work; }, revoke() { revoked = true; },
     run: (command: object, deliveryId: string = crypto.randomUUID()) => transfer.execute({ command: { ...command, fence, artifactId },
       verifiedRequest: { requestHash: "c".repeat(64), metadata: { audience: "executor-control", deliveryId, keyId: "key" } } as unknown as VerifiedExecutionRequest }) };
 }
@@ -167,7 +169,7 @@ test("a single PUT completes only when R2 holds its exact length and SHA-256, ne
   await expect(other.run(confirm)).rejects.toMatchObject({ code: "storage_object_mismatch" });
   expect(other.artifact.etag).toBeNull();
   const nothing = fixture(granted);
-  await expect(nothing.run(confirm)).rejects.toMatchObject({ code: "artifact_invalid" });
+  await expect(nothing.run(confirm)).rejects.toMatchObject({ code: "storage_object_missing" });
   // A completion for bytes other than the granted ones never reaches storage.
   const changed = fixture(granted);
   await expect(changed.run({ ...confirm, sha256: "e".repeat(64) })).rejects.toMatchObject({ code: "artifact_invalid" });
@@ -217,4 +219,19 @@ test("an abort recorded while a completion reads storage stops that completion",
   f.duringHead(() => { f.artifact.multipartAbortIntentAt = new Date(); });
   await expect(f.run({ action: "upload-complete", byteLength: PART, sha256: hex })).rejects.toMatchObject({ code: "artifact_invalid" });
   expect(f.artifact.etag).toBeNull();
+});
+
+test("an empty key is reported as missing only to an owner whose authority held after the read", async () => {
+  const confirm = { action: "upload-complete", byteLength: PART, sha256: hex };
+  const owned = fixture({ uploadByteLength: BigInt(PART), checksumSha256: hex });
+  await expect(owned.run(confirm)).rejects.toMatchObject({ code: "storage_object_missing" });
+  expect(owned.transactions()).toBe(2);
+  // Revoked while storage was read: the authority refusal wins, so the executor stops.
+  const revoked = fixture({ uploadByteLength: BigInt(PART), checksumSha256: hex });
+  revoked.duringHead(() => revoked.revoke());
+  await expect(revoked.run(confirm)).rejects.toMatchObject({ code: "authority_lost" });
+  // Any other refusal after the read keeps its own error.
+  const aborted = fixture({ uploadByteLength: BigInt(PART), checksumSha256: hex });
+  aborted.duringHead(() => { aborted.artifact.multipartAbortIntentAt = new Date(); });
+  await expect(aborted.run(confirm)).rejects.toMatchObject({ code: "artifact_invalid" });
 });

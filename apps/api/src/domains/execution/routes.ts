@@ -60,7 +60,8 @@ export function executionCommandHandler(deps: ExecutionRouteDependencies, kind: 
       if (error instanceof ExecutionSignatureError) return refuse(401, "execution_signature_invalid", "Execution signature is invalid");
       if (error instanceof ExecutionStorageError) {
         const unavailable = ["storage_configuration_invalid", "storage_provider_failed", "storage_completion_unconfirmed"].includes(error.code);
-        return refuse(unavailable ? 503 : 409, error.code, "Execution transfer was refused");
+        // 404 only for a single PUT's key that is still empty after authority was rechecked.
+        return refuse(unavailable ? 503 : error.code === "storage_object_missing" ? 404 : 409, error.code, "Execution transfer was refused");
       }
       if (error instanceof ExecutorControlError) {
         const status = error.code === "storage_unavailable" || error.code === "scheduler_unavailable" || error.code === "epoch_unavailable" || error.code === "keys_unavailable" ? 503

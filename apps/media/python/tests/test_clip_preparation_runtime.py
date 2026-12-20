@@ -88,8 +88,8 @@ class ClipPreparationRuntimeTests(unittest.IsolatedAsyncioTestCase):
                     elif action=='upload-parts':result={'disposition':'upload_parts','artifactId':fields['artifactId'],'grants':[{'partNumber':part['partNumber'],'url':'https://scoped.invalid/'+fields['artifactId']+'/'+str(part['partNumber']),'headers':{}} for part in fields['parts']]}
                     elif action=='upload-complete':
                         output=next(value for value in outputs if value['artifactId']==fields['artifactId'])
-                        # As the API: nothing at the key is refused with 422.
-                        if output['artifactId'] not in uploads:raise ExecutionControlError('execution_command_refused',422)
+                        # As the API: an empty key is answered 404.
+                        if output['artifactId'] not in uploads:raise ExecutionControlError('execution_command_refused',404)
                         result={'disposition':'upload_completed','artifactId':output['artifactId'],'object':{'key':'execution/'+output['artifactId'],'etag':'"sealed"','byteLength':fields['byteLength'],'sha256':fields['sha256'],'contentType':output['contentType']}}
                     else:raise AssertionError(action)
                     return type('Result',(),{'disposition':result})()

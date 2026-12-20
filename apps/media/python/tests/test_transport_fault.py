@@ -68,7 +68,7 @@ class TransportFaultCauseTests(unittest.IsolatedAsyncioTestCase):
                 result = put_grant(command, expires_at=expires)
             elif action == 'upload-complete':
                 # The read-back after the retries: these tests never store anything at the key.
-                return ControlResponse(422, {}, b'{"code":"artifact_invalid"}')
+                return ControlResponse(404, {}, b'{"code":"storage_object_missing"}')
             else:
                 raise AssertionError(action)
             return ControlResponse(200, {'X-Execution-Server-Time': instant(now)}, json.dumps(result).encode())

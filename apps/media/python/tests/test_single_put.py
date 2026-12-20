@@ -29,7 +29,7 @@ class Storage:
     """R2 behind the grants. A single PUT is create-only; `script` replaces answers in order. Parts are kept by
     number until completion assembles them."""
     def __init__(self, script=()):
-        self.script, self.requests, self.objects, self.parts = list(script), [], {}, {}
+        self.script, self.requests, self.objects, self.parts, self.revoked = list(script), [], {}, {}, False
 
     async def request(self, grant, method, body, headers, *args):
         headers = {name.lower(): value for name, value in grant.headers.items()}
@@ -44,6 +44,14 @@ class Storage:
             raise MultipartTransferError('multipart_transport_failed', network=True)
         if step == 'refuse':
             return TransferResponse(400, {}, b'')
+        if step == 'stored_then_524':
+            # R2 stored the bytes; the edge in front of it timed out with a 524.
+            self.objects[grant.url] = bytes(body)
+            return TransferResponse(524, {}, b'')
+        if step == 'revoked_then_busy':
+            # The owner lost the attempt while this last PUT got only a 503.
+            self.revoked = True
+            return TransferResponse(503, {}, b'')
         if step == 'other_then_busy':
             # Another writer's bytes landed at the key, and this PUT got only a 503.
             self.objects[grant.url] = b'other bytes'
@@ -80,9 +88,12 @@ class SinglePutTests(unittest.IsolatedAsyncioTestCase):
                 # R2's own copy of these exact bytes completes.
                 stored = (b''.join(storage.parts[number] for number in sorted(storage.parts)) if storage.parts
                           else storage.objects.get(PUT_URL))
-                # As the API: nothing at the key is `artifact_invalid` (422), other bytes `storage_object_mismatch` (409).
+                # As the API: lost authority is 409 first; then an empty key is `storage_object_missing` (404)
+                # and other bytes `storage_object_mismatch` (409).
+                if storage.revoked:
+                    return ControlResponse(409, {}, b'{"code":"authority_lost"}')
                 if stored is None:
-                    return ControlResponse(422, {}, b'{"code":"artifact_invalid"}')
+                    return ControlResponse(404, {}, b'{"code":"storage_object_missing"}')
                 if hashlib.sha256(stored).hexdigest() != command['sha256'] or len(stored) != command['byteLength']:
                     return ControlResponse(409, {}, b'{"code":"storage_object_mismatch"}')
                 result = {'disposition': 'upload_completed', 'artifactId': output['artifactId'], 'object': {'key': KEY, 'etag': '"stored"',
@@ -163,6 +174,23 @@ class SinglePutTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((error.code, error.network), ('multipart_transport_failed', False))
         self.assertEqual(actions, ['upload-put'] * PART_ATTEMPTS + ['upload-complete'])
         self.assertFalse(self.stopped)
+
+    async def test_any_5xx_may_have_stored_the_bytes_so_a_final_524_is_read_back(self):
+        content = b'hello'
+        completed, actions, _ = await self.upload(content, Storage([503] * (PART_ATTEMPTS - 1) + ['stored_then_524']))
+        self.assertEqual(actions, ['upload-put'] * PART_ATTEMPTS + ['upload-complete'])
+        self.assertEqual((completed.key, completed.sha256), (KEY, hashlib.sha256(content).hexdigest()))
+        error, actions, _ = await self.upload(content, Storage([503] * (PART_ATTEMPTS - 1) + [524]), expect_error=True)
+        self.assertIsInstance(error, MultipartTransferError)
+        self.assertEqual((error.code, error.network), ('multipart_transport_failed', False))
+        self.assertEqual(actions, ['upload-put'] * PART_ATTEMPTS + ['upload-complete'])
+        self.assertFalse(self.stopped)
+
+    async def test_a_read_back_after_revocation_stops_the_session(self):
+        error, actions, _ = await self.upload(b'hello', Storage([503] * (PART_ATTEMPTS - 1) + ['revoked_then_busy']), expect_error=True)
+        self.assertIsInstance(error, MultipartTransferError)
+        self.assertEqual(actions, ['upload-put'] * PART_ATTEMPTS + ['upload-complete'])
+        self.assertTrue(self.stopped)
 
     async def test_a_read_back_that_finds_other_bytes_fails_and_stops_the_session(self):
         error, actions, _ = await self.upload(b'hello', Storage([503] * (PART_ATTEMPTS - 1) + ['other_then_busy']), expect_error=True)
