@@ -8,6 +8,7 @@ import {
   IsolateSlots,
   type DatabaseSlotPriority,
   databaseIsolateId,
+  databaseStatementCount,
   getPrismaClient,
   releaseDatabaseClient,
   withDatabaseScope,
@@ -743,4 +744,26 @@ test("importing the client module makes no isolate id; the first client does, an
   expect(calls).toBe(1);
   expect(isolates.length).toBe(2);
   expect(isolates[0]).toBe(isolates[1]);
+});
+
+test("a scope counts the statements its clients send, including a transaction's BEGIN and COMMIT", async () => {
+  await quietly(async () => {
+    const outer = gated(new IsolateSlots({ capacity: 2 }));
+    let nested = -1;
+    const counted = await withDatabaseScope(outer, async () => {
+      await query();
+      await getPrismaClient()!.$transaction(async (tx) => { await tx.$queryRaw`SELECT 1`; await tx.$executeRaw`SELECT 2`; });
+      // Releasing keeps the count; the reopened client adds to it.
+      await releaseDatabaseClient();
+      await query();
+      const inner = gated(new IsolateSlots({ capacity: 2 }));
+      await withDatabaseScope(inner, async () => { await query(); nested = databaseStatementCount()!; });
+      return databaseStatementCount();
+    });
+    // SELECT 1; BEGIN, two statements, COMMIT; SELECT 1 after release; one nested SELECT 1.
+    expect(counted).toBe(7);
+    expect(nested).toBe(1);
+    expect(outer.statements).toBe(7);
+  });
+  expect(databaseStatementCount()).toBeUndefined();
 });

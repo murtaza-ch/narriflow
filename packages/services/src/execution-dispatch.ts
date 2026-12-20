@@ -342,7 +342,9 @@ export function createExecutionDispatch(input: {
 
   async function settle(claimed: { row: DispatchRow; token: string }, confirmation: ExecutionDispatchConfirmation | null, errorCode: ExecutionDispatchFailureCode): Promise<ExecutionDispatchDeliveryResult> {
     const id = claimed.row.id;
-    return database.$transaction(async (tx) => {
+    // Which check found the lease gone. Logged after the transaction; counting these is reliability step 1.
+    let leaseLost: "lease_check" | "acknowledge" | "defer" | undefined;
+    const result = await database.$transaction(async (tx): Promise<ExecutionDispatchDeliveryResult> => {
       const currentEpoch = await epoch(tx, true);
       const row = await locked(tx, id);
       if (!row) return { status: "missing", dispatchId: id };
@@ -350,6 +352,7 @@ export function createExecutionDispatch(input: {
       if (settled) return settled;
       const now = await databaseNow(tx);
       if (row.deliveryToken !== claimed.token || !row.deliveryLeaseExpiresAt || row.deliveryLeaseExpiresAt <= now) {
+        leaseLost = "lease_check";
         return { status: "pending", dispatchId: id, reason: "lease_lost", retryAt: row.deliveryLeaseExpiresAt ?? row.nextDeliveryAt };
       }
       if (confirmation) {
@@ -358,8 +361,9 @@ export function createExecutionDispatch(input: {
             "deliveryToken" = NULL, "deliveryLeaseExpiresAt" = NULL, "errorCode" = NULL, "updatedAt" = clock_timestamp() AT TIME ZONE 'UTC'
           WHERE "id" = ${id}::uuid AND "deliveryToken" = ${claimed.token}::uuid AND "deliveryLeaseExpiresAt" > (clock_timestamp() AT TIME ZONE 'UTC')
         `;
-        return updated ? { status: "acknowledged", dispatchId: id, destinationId: confirmation.destinationId }
-          : { status: "pending", dispatchId: id, reason: "lease_lost", retryAt: row.deliveryLeaseExpiresAt };
+        if (updated) return { status: "acknowledged", dispatchId: id, destinationId: confirmation.destinationId };
+        leaseLost = "acknowledge";
+        return { status: "pending", dispatchId: id, reason: "lease_lost", retryAt: row.deliveryLeaseExpiresAt };
       }
       const delay = Math.min(config.retryBaseMs * 2 ** Math.min(row.deliveryAttempts - 1, 20), config.retryMaxMs);
       const [deferred] = await tx.$queryRaw<DispatchRow[]>`
@@ -369,10 +373,20 @@ export function createExecutionDispatch(input: {
           "updatedAt" = clock_timestamp() AT TIME ZONE 'UTC'
         WHERE "id" = ${id}::uuid AND "deliveryToken" = ${claimed.token}::uuid AND "deliveryLeaseExpiresAt" > (clock_timestamp() AT TIME ZONE 'UTC') RETURNING *
       `;
-      if (!deferred) return { status: "pending", dispatchId: id, reason: "lease_lost", retryAt: row.deliveryLeaseExpiresAt };
+      if (!deferred) {
+        leaseLost = "defer";
+        return { status: "pending", dispatchId: id, reason: "lease_lost", retryAt: row.deliveryLeaseExpiresAt };
+      }
       return deferred.deadLetteredAt ? { status: "dead_lettered", dispatchId: id, errorCode: deferred.errorCode }
         : { status: "pending", dispatchId: id, reason: "delivery_failed", retryAt: deferred.nextDeliveryAt };
     });
+    // The delivery token is a lease credential, so it is never logged.
+    if (leaseLost) {
+      console.warn(JSON.stringify({ level: "warn", message: "dispatch_lease_lost", dispatchId: id, kind: claimed.row.kind,
+        subjectKind: claimed.row.subjectKind, subjectId: claimed.row.subjectId, check: leaseLost,
+        delivered: confirmation !== null, deliveryAttempts: claimed.row.deliveryAttempts }));
+    }
+    return result;
   }
 
   async function deliver(id: string): Promise<ExecutionDispatchDeliveryResult> {

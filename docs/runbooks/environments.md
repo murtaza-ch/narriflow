@@ -16,6 +16,7 @@ The owner-directed development switch is in progress as of 2026-11-04. The origi
 | Hyperdrive | `52c739ac003143d8b1fc07d2603b68ad`, caching off, origin limit 30 | `89ce779c45464717afa3398590d531c5`, caching off |
 | Modal | Workspace `murtazach275`, environment `main`, app `narriflow-media-dev` | Workspace `murtazach275`, environment `main`, app `narriflow-media-gates` |
 | Storage | Private R2 `narriflow-dev` | Same bucket, exact owned fixture namespaces |
+| API metrics | Analytics Engine dataset `narriflow_api_dev`, binding `API_METRICS` | Not configured |
 | Web | `https://narriflow-dev.vercel.app` | Local web or explicit candidate origin |
 
 Cloudflare account `5359f28d385b8632c3abee12d1f5b011` belongs to `murtazach275@gmail.com`. Use that account for Wrangler, bindings and R2. The candidate has admission closed. Shared Workflows are `narriflow-import-dev`, `narriflow-render-dev`, `narriflow-operation-dev` and `narriflow-maintenance-dev`. Its bridge is `https://murtazach275--narriflow-media-dev-bridge.us-east.modal.run`. Both HTTP and PostgreSQL admission remain closed during migration and deployment wiring; the final versioned configuration reopens HTTP for the owner-directed switch. Do not use a shared-database local API with the isolated candidate's scheduler binding.

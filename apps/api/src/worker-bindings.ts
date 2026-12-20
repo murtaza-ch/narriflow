@@ -2,6 +2,7 @@ import type { ProjectProgress } from "./durable-objects/project-progress";
 import type { RateLimiter } from "./durable-objects/rate-limiter";
 import type { LocalFetchMailbox } from "./durable-objects/local-fetch-mailbox";
 import type { DevelopmentCloudPort } from "./development-cloud-port";
+import type { ApiMetricsDataset } from "@narriflow/services/api-metrics";
 /** Bindings are supplied to an invocation. They are never copied into process.env. */
 export interface ApiWorkerBindings {
   [name: string]: unknown;
@@ -17,4 +18,6 @@ export interface ApiWorkerBindings {
   RATE_LIMITER: DurableObjectNamespace<RateLimiter>;
   LOCAL_FETCH_MAILBOX: DurableObjectNamespace<LocalFetchMailbox>;
   CF_VERSION_METADATA?: { readonly id: string; readonly tag?: string; readonly timestamp?: string };
+  /** Workers Analytics Engine: one point per request (`@narriflow/services/api-metrics`). */
+  API_METRICS?: ApiMetricsDataset;
 }

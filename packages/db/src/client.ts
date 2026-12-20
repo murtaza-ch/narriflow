@@ -281,6 +281,39 @@ export function gateAdapterFactory(factory: DatabaseAdapterFactory, acquire: () 
   };
 }
 
+/** Counts every SQL statement a client sends: plain queries, statements inside a transaction, and the
+ * `BEGIN` (and isolation level) the adapter issues itself. Prisma sends `COMMIT` and `ROLLBACK` through
+ * the transaction, so they count too. Read-only: each call is passed through unchanged. */
+export function countingAdapterFactory(factory: DatabaseAdapterFactory, count: () => void): DatabaseAdapterFactory {
+  const counted = <T extends object>(target: T, wrap: Record<string, (original: (...args: never[]) => unknown) => unknown>): T =>
+    new Proxy(target, {
+      get(object, property, receiver) {
+        const value = Reflect.get(object, property, receiver);
+        if (typeof value !== "function") return value;
+        const original = value.bind(object) as (...args: never[]) => unknown;
+        return typeof property === "string" && wrap[property] ? wrap[property](original) : original;
+      },
+    });
+  const statement = (original: (...args: never[]) => unknown) => (...args: never[]) => { count(); return original(...args); };
+  return {
+    provider: factory.provider,
+    adapterName: factory.adapterName,
+    async connect() {
+      const adapter = await factory.connect();
+      return counted(adapter, {
+        queryRaw: statement,
+        executeRaw: statement,
+        startTransaction: (original) => async (...args: never[]) => {
+          count();
+          if (args[0]) count();
+          const transaction = await original(...args) as object;
+          return counted(transaction, { queryRaw: statement, executeRaw: statement });
+        },
+      });
+    },
+  };
+}
+
 interface ScopeResource extends DatabaseClientResource {
   holdsSlot?(): boolean;
   /** Returns this resource's slot, if it took one, and reports whether it held one. */
@@ -314,8 +347,17 @@ export class DatabaseScope {
   /** A released client held a slot. Reopening is never refused: selection releases before a paid
    * provider call and must be able to settle its result. */
   private reopening = false;
+  private statementCount = 0;
 
   constructor(private readonly options: DatabaseScopeOptions) {}
+
+  /** SQL statements this scope's clients have sent, across releases, with those of scopes nested in it.
+   * Injected clients are not counted. */
+  get statements(): number { return this.statementCount; }
+
+  private countStatement() {
+    for (let scope: DatabaseScope | undefined = this; scope; scope = scope.parent) scope.statementCount++;
+  }
 
   client(): PrismaClient {
     if (this.closed) throw new Error("Database scope is closed");
@@ -360,7 +402,7 @@ export class DatabaseScope {
       ? options.adapter
       : new PrismaPg({ connectionString: options.connectionString, ...DATABASE_POOL_DEFAULTS, ...options.pool });
     const client = new PrismaClient({
-      adapter: gateAdapterFactory(factory, async () => { permit = await this.admit(slots, priority); }),
+      adapter: countingAdapterFactory(gateAdapterFactory(factory, async () => { permit = await this.admit(slots, priority); }), () => this.countStatement()),
       log: ["error"],
       transactionOptions: { timeout: 30_000, maxWait: 10_000 },
     });
@@ -416,6 +458,11 @@ export function withDatabaseScope<T>(scope: DatabaseScope, operation: () => T | 
 /** Reads only the injected invocation scope. There is no process-env fallback. */
 export function getPrismaClient(): PrismaClient | null {
   return currentDatabaseScope.getStore()?.client() ?? null;
+}
+
+/** SQL statements the invocation scope has sent so far, or undefined outside a scope. */
+export function databaseStatementCount(): number | undefined {
+  return currentDatabaseScope.getStore()?.statements;
 }
 
 /** Releases the invocation scope's client, if it has one. A caller must hold no reference to the old

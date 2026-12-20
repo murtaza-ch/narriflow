@@ -166,6 +166,10 @@
       "types": "./src/product-events.ts",
       "default": "./src/product-events.ts"
     },
+    "./api-metrics": {
+      "types": "./src/api-metrics.ts",
+      "default": "./src/api-metrics.ts"
+    },
     "./operational-health": {
       "types": "./src/operational-health.ts",
       "default": "./src/operational-health.ts"

@@ -2,8 +2,9 @@ import type { FailureRecord, FailureReporter } from "@narriflow/services/log-fai
 
 const WINDOW_MS = 60_000;
 const MAX_PER_WINDOW = 10;
-/** A context is free-form, so only these reach a third party. */
-const SHARED_CONTEXT = ["requestId", "method", "route", "kind", "subjectKind"];
+/** A context is free-form, so only these reach a third party. Identifiers only: never an
+ * `attemptToken`, which an executor presents to take ownership. */
+const SHARED_CONTEXT = ["requestId", "method", "route", "kind", "subjectKind", "subjectId", "dispatchId"];
 
 export interface FailureClient {
   captureExceptionImmediate(error: unknown, distinctId?: string, properties?: Record<string, unknown>): Promise<void>;

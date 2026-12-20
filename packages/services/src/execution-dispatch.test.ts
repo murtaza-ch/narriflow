@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { executionDispatchIdentity, createExecutionDispatch, type ExecutionDispatchDatabase } from "./execution-dispatch";
 
@@ -45,6 +45,31 @@ describe("Execution Dispatch admission boundaries", () => {
     };
     expect(await recheck(29_000)).toEqual({ reason: "leased", afterMs: 2_000 });
     expect(await recheck(500)).toEqual({ reason: "leased", afterMs: 500 });
+  });
+
+  test("a settle that finds its lease gone logs one line with the dispatch, never the delivery token", async () => {
+    const now = new Date("2026-12-20T12:00:00.000Z"), id = crypto.randomUUID();
+    const row = {
+      id, kind: "import_pipeline", subjectKind: "ingest_job", subjectId: registration.subject.id, generation: 1, deploymentEpoch: 1,
+      inputHash: "a".repeat(64), deliveryKey: "key", dueAt: now, nextDeliveryAt: now, deliveryToken: null, deliveryLeaseExpiresAt: null,
+      deliveryAttempts: 0, acknowledgedAt: null, destinationId: null, wakeKind: null, deadlineKind: null, observedDeadlineAt: null,
+      deadLetteredAt: null, errorCode: null,
+    };
+    let token = "";
+    const claimed = () => { token = crypto.randomUUID(); return [{ ...row, deliveryToken: token, deliveryAttempts: 1, deliveryLeaseExpiresAt: new Date(now.getTime() + 30_000) }]; };
+    // Claim: epoch, row, clock, claimed row. Settle: epoch, a row another delivery re-claimed, clock.
+    const answers: Array<() => unknown> = [() => [{ epoch: 1 }], () => [row], () => [{ now }], claimed,
+      () => [{ epoch: 1 }], () => [{ ...row, deliveryToken: crypto.randomUUID(), deliveryLeaseExpiresAt: new Date(now.getTime() + 30_000) }], () => [{ now }]];
+    const database = { $transaction: async (work: (tx: unknown) => unknown) => work({ $queryRaw: async () => answers.shift()!() }) } as unknown as ExecutionDispatchDatabase;
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const result = await createExecutionDispatch({ database, scheduler: { deliver: async (delivery) => ({ status: "confirmed_created", destinationId: delivery.instanceId }) } }).deliver(id);
+      expect(result).toMatchObject({ status: "pending", reason: "lease_lost" });
+      const lines = warn.mock.calls.map(([line]) => JSON.parse(String(line)));
+      expect(lines).toEqual([{ level: "warn", message: "dispatch_lease_lost", dispatchId: id, kind: "import_pipeline", subjectKind: "ingest_job",
+        subjectId: registration.subject.id, check: "lease_check", delivered: true, deliveryAttempts: 1 }]);
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(token);
+    } finally { warn.mockRestore(); }
   });
 
   test("keeps the exact committed receipt when registration cannot reach the database", async () => {

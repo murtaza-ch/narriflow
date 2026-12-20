@@ -13,6 +13,7 @@
     "dev:mcp": "bun --filter @narriflow/mcp-server dev",
     "mcp:upload": "bun run --cwd apps/mcp upload",
     "env:check": "bun run scripts/env-check.ts",
+    "job:timeline": "bun run --cwd packages/db job:timeline",
     "audio-library": "bun scripts/audio-library/cli.ts",
     "check:web-split": "bun scripts/check-web-backend-imports.ts",
     "build": "turbo run build",
