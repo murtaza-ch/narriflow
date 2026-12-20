@@ -13,20 +13,34 @@ import pg from "pg";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Rows owned by the Project that a dispatch can name as its subject, by subject kind. */
-const SUBJECTS_SQL = `
+/**
+ * Rows owned by the Project that a dispatch can name as its subject, keyed by subject kind. Each
+ * selects one `id` column, given `runs` (the Project's Workflow Runs). It covers the retention
+ * inventory (`project-retention-execution.ts`, `projectSubjects`) plus the kinds retention does not
+ * purge: upload sessions, finishing, workflow events and the Project's Workspace Events.
+ */
+export const PROJECT_SUBJECT_SOURCES = {
+  ingest_job: `SELECT "id" FROM "IngestJob" WHERE "projectId" = $1::uuid`,
+  workflow_run: `SELECT "id" FROM runs`,
+  render_group: `SELECT "id" FROM "RenderGroup" WHERE "workflowRunId" IN (SELECT "id" FROM runs)`,
+  clip_preparation: `SELECT "id" FROM "ClipPreparation" WHERE "projectId" = $1::uuid`,
+  clip_selection_window: `SELECT "id" FROM "ClipSelectionWindow" WHERE "projectId" = $1::uuid`,
+  generated_media: `SELECT "id" FROM "GeneratedMediaJob" WHERE "projectId" = $1::uuid`,
+  thumbnail_frame: `SELECT "id" FROM "ThumbnailFrameOperation" WHERE "projectId" = $1::uuid`,
+  dubbing: `SELECT "id" FROM "ClipDub" WHERE "projectId" = $1::uuid`,
+  social_publication: `SELECT "id" FROM "SocialPost" WHERE "projectId" = $1::uuid`,
+  export_bundle: `SELECT bundle."id" FROM "ExportBundle" bundle JOIN "CampaignOperation" operation ON operation."id" = bundle."operationId" WHERE operation."projectId" = $1::uuid`,
+  upload_session: `SELECT "id" FROM "UploadSession" WHERE "preallocatedProjectId" = $1::uuid`,
+  generation_finishing: `SELECT "id" FROM "GenerationFinishing" WHERE "projectId" = $1::uuid`,
+  workflow_event: `SELECT "id" FROM "WorkflowEvent" WHERE "projectId" = $1::uuid`,
+  workspace_event: `SELECT event."id" FROM "WorkspaceEvent" event JOIN "Project" project ON project."workspaceId" = event."workspaceId"
+    WHERE project."id" = $1::uuid AND event."subject"->>'projectId' = $1::uuid::text`,
+} as const;
+
+/** (kind, id) for every subject in `PROJECT_SUBJECT_SOURCES`. */
+export const SUBJECTS_SQL = `
   WITH runs AS (SELECT "id" FROM "WorkflowRun" WHERE "projectId" = $1::uuid)
-  SELECT 'workflow_run' AS kind, "id"::text AS id FROM runs
-  UNION ALL SELECT 'ingest_job', "id"::text FROM "IngestJob" WHERE "projectId" = $1::uuid
-  UNION ALL SELECT 'upload_session', "id"::text FROM "UploadSession" WHERE "preallocatedProjectId" = $1::uuid
-  UNION ALL SELECT 'clip_selection_window', "id"::text FROM "ClipSelectionWindow" WHERE "projectId" = $1::uuid
-  UNION ALL SELECT 'clip_preparation', "id"::text FROM "ClipPreparation" WHERE "projectId" = $1::uuid
-  UNION ALL SELECT 'generation_finishing', "id"::text FROM "GenerationFinishing" WHERE "projectId" = $1::uuid
-  UNION ALL SELECT 'dubbing', "id"::text FROM "ClipDub" WHERE "projectId" = $1::uuid
-  UNION ALL SELECT 'thumbnail_frame', "id"::text FROM "ThumbnailFrameOperation" WHERE "projectId" = $1::uuid
-  UNION ALL SELECT 'render_group', "id"::text FROM "RenderGroup" WHERE "workflowRunId" IN (SELECT "id" FROM runs)
-  UNION ALL SELECT 'export_bundle', "id"::text FROM "ExportBundle" WHERE "workflowRunId" IN (SELECT "id" FROM runs)
-  UNION ALL SELECT 'workflow_event', "id"::text FROM "WorkflowEvent" WHERE "projectId" = $1::uuid`;
+  ${Object.entries(PROJECT_SUBJECT_SOURCES).map(([kind, sql]) => `SELECT '${kind}'::text AS kind, source."id"::text AS id FROM (${sql}) source`).join("\n  UNION ALL ")}`;
 
 /** Each query takes the Project id as $1. All are SELECTs; the test checks it. */
 export const TIMELINE_QUERIES = {
@@ -35,7 +49,7 @@ export const TIMELINE_QUERIES = {
     FROM "WorkflowEvent" WHERE "projectId" = $1::uuid`,
   workspaceEvents: `SELECT event."id", event."seq"::text AS "seq", event."type", event."occurredAt"
     FROM "WorkspaceEvent" event JOIN "Project" project ON project."workspaceId" = event."workspaceId"
-    WHERE project."id" = $1::uuid AND event."subject"->>'projectId' = $1::text`,
+    WHERE project."id" = $1::uuid AND event."subject"->>'projectId' = $1::uuid::text`,
   dispatches: `WITH subjects AS (${SUBJECTS_SQL})
     SELECT dispatch."id", dispatch."kind", dispatch."subjectKind", dispatch."subjectId", dispatch."wakeKind", dispatch."deadlineKind",
       dispatch."deliveryAttempts", dispatch."errorCode", dispatch."createdAt", dispatch."acknowledgedAt", dispatch."deadLetteredAt"
@@ -62,6 +76,13 @@ const time = (value: unknown) => (value instanceof Date ? value : value ? new Da
 const short = (id: unknown) => String(id).slice(0, 8);
 const detail = (parts: Array<string | false | null | undefined>) => parts.filter(Boolean).join(" ");
 
+/** A wake kind can end in another attempt's token (`cap_<hex>`, `stt_<hex>`) or a cursor, so only its
+ * fixed prefix before the first `_` or `.` is printed. */
+export function wakeCategory(wakeKind: string): string {
+  const prefix = wakeKind.split(/[_.]/, 1)[0] ?? "";
+  return /^[a-z]{1,40}$/.test(prefix) ? prefix : "other";
+}
+
 /** One entry per recorded moment: a row with a start and an end appears twice. Oldest first. */
 export function buildTimeline(rows: TimelineRows): TimelineEntry[] {
   const entries: TimelineEntry[] = [];
@@ -74,7 +95,7 @@ export function buildTimeline(rows: TimelineRows): TimelineEntry[] {
   }
   for (const row of rows.workspaceEvents) add(row.occurredAt, "WorkspaceEvent", row.id, detail([`#${row.seq}`, String(row.type)]));
   for (const row of rows.dispatches) {
-    const what = detail([`${row.kind}`, `${row.subjectKind}:${short(row.subjectId)}`, row.wakeKind ? `wake=${row.wakeKind}` : null, row.deadlineKind ? `deadline=${row.deadlineKind}` : null]);
+    const what = detail([`${row.kind}`, `${row.subjectKind}:${short(row.subjectId)}`, row.wakeKind ? `wake=${wakeCategory(String(row.wakeKind))}` : null, row.deadlineKind ? `deadline=${row.deadlineKind}` : null]);
     add(row.createdAt, "ExecutionDispatch", row.id, `created ${what}`);
     add(row.acknowledgedAt, "ExecutionDispatch", row.id, `acknowledged after ${row.deliveryAttempts} delivery attempt(s)`);
     add(row.deadLetteredAt, "ExecutionDispatch", row.id, `dead-lettered error=${row.errorCode}`);

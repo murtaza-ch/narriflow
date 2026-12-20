@@ -52,8 +52,10 @@ describe("readApiMetrics", () => {
     expect(sent?.url).toBe("https://api.cloudflare.com/client/v4/accounts/acct/analytics_engine/sql");
     expect(sent?.init.headers).toEqual({ Authorization: "Bearer token" });
     expect(sent?.init.body).toBe(apiMetricsQuery("narriflow_api_dev", 1));
-    expect(String(sent?.init.body)).toContain("SUM(_sample_interval * double3)");
-    expect(String(sent?.init.body)).toContain("quantileExactWeighted(0.95)(double1, _sample_interval * double3)");
+    expect(String(sent?.init.body)).toContain("SUM(_sample_interval * toUInt32(double3))");
+    expect(String(sent?.init.body)).toContain("sumIf(_sample_interval * toUInt32(double3), blob3 = '5xx')");
+    expect(String(sent?.init.body)).toContain("quantileExactWeighted(0.95)(double1, _sample_interval * toUInt32(double3))");
+    expect(String(sent?.init.body)).not.toMatch(/\* double3\b/);
   });
 
   test("a refused query throws, and a dataset name cannot carry SQL", async () => {

@@ -8,7 +8,7 @@
  *
  * The Worker keeps one 2xx response in ten and writes weight 10 for it. Analytics Engine may sample
  * again on its own and records that in `_sample_interval`, so every count and quantile weighs a row
- * by `_sample_interval * double3`. Its docs offer no way to set `_sample_interval` on write.
+ * by `_sample_interval * toUInt32(double3)`, an integer as the weighted quantile requires. Its docs offer no way to set `_sample_interval` on write.
  */
 
 /** Share of 2xx responses written. Every other status class is written in full. */
@@ -75,7 +75,9 @@ export interface ReadApiMetricsOptions {
 export function apiMetricsQuery(dataset: string, windowHours: number): string {
   if (!/^[A-Za-z0-9_]{1,64}$/.test(dataset)) throw new Error("Invalid Analytics Engine dataset name");
   if (!Number.isSafeInteger(windowHours) || windowHours < 1 || windowHours > 24 * 90) throw new Error("Invalid metrics window");
-  const weight = "_sample_interval * double3";
+  // The weighted quantile takes an unsigned integer weight, and every double is a Float64. double3 is
+  // always 1 or 10, so the conversion is exact.
+  const weight = "_sample_interval * toUInt32(double3)";
   return `SELECT blob1 AS route, SUM(${weight}) AS requests, sumIf(${weight}, blob3 = '5xx') AS serverErrors, `
     + `quantileExactWeighted(0.95)(double1, ${weight}) AS p95Ms FROM ${dataset} `
     + `WHERE timestamp > NOW() - INTERVAL '${windowHours}' HOUR GROUP BY route ORDER BY requests DESC FORMAT JSON`;

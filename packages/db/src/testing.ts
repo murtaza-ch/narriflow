@@ -1,5 +1,6 @@
 import { PrismaPg } from "@prisma/adapter-pg";
 import type { PrismaClient } from "@prisma/client";
+import { EventEmitter } from "node:events";
 import pg from "pg";
 import { createDatabaseScope, withDatabaseScope } from "./client";
 
@@ -15,6 +16,35 @@ class EmptyPool extends pg.Pool {
 export function emptyPgAdapter(): PrismaPg {
   // The adapter types its own copy of `pg`; the pool is the same at runtime.
   return new PrismaPg(new EmptyPool() as never);
+}
+
+/** A pg connection with no server that records each statement it is sent. */
+class RecordingConnection extends EventEmitter {
+  _queryable = true;
+  _ending = false;
+  constructor(private readonly sent: string[], private readonly refuse: boolean) { super(); }
+  connect(callback: (error?: Error) => void) { setTimeout(() => callback(this.refuse ? new Error("connect refused") : undefined), 0); }
+  query(config: string | { text: string }, values?: unknown, callback?: (error: Error | null, result: unknown) => void) {
+    this.sent.push(typeof config === "string" ? config : config.text);
+    const result = { command: "SELECT", fields: [], rows: [], rowCount: 0 };
+    const done = typeof values === "function" ? values as typeof callback : callback;
+    if (done) { setTimeout(() => done(null, result), 0); return undefined; }
+    return Promise.resolve(result);
+  }
+  end(callback?: () => void) { this._ending = true; this.emit("end"); callback?.(); return Promise.resolve(); }
+  ref() {}
+  unref() {}
+}
+
+/** The real Prisma adapter over a real pg pool whose connections record what they are sent, so a test
+ * can compare the statement count with the SQL that reached the driver. `refuseConnections` fails
+ * every checkout. */
+export function recordingPgAdapter(options: { refuseConnections?: boolean } = {}): { adapter: PrismaPg; sent: string[] } {
+  const sent: string[] = [];
+  const refuse = options.refuseConnections ?? false;
+  class Connection extends RecordingConnection { constructor() { super(sent, refuse); } }
+  const pool = new pg.Pool({ Client: Connection as never, max: 4, idleTimeoutMillis: 1, allowExitOnIdle: true });
+  return { adapter: new PrismaPg(pool as never), sent };
 }
 
 /** A fixture owns its client until afterAll. Each callback gets its own scope.

@@ -24,7 +24,7 @@ import {
 } from "./http/errors";
 import { ipRateLimit, limitRequestEnvelope, RATE_TIERS, trustedIngressIp } from "./http/limits";
 import { socketAddress } from "./server-hooks";
-import { apiRequestId, requestLogger } from "./http/logging";
+import { apiRequestId, requestObserver } from "./http/logging";
 import { requireJsonContentType } from "./http/route";
 import type { RequestPolicyRuntime } from "./http/request-policy-runtime";
 
@@ -69,7 +69,7 @@ export function createApiApp(deps: ApiAppDependencies): Hono<ApiEnv> {
 
   app.use("*", async (c, next) => { c.set("requestStartedAt", Date.now()); await next(); });
   app.use("*", apiRequestId());
-  app.use("*", requestLogger({ skipRoutes: ["/api/health", "/api/ready"] }));
+  app.use("*", requestObserver({ skipRoutes: ["/api/health", "/api/ready"] }));
   app.use("*", apiSecurityHeaders({ production: config.nodeEnv === "production" }));
   const refusalHeaders = firstPartyRefusalHeaders(config.corsAllowedOrigins);
   app.use("*", drainGate({ isDraining: deps.health.isDraining, isFenced: () => deps.health.admissionState?.() === "fenced", refusalHeaders }));

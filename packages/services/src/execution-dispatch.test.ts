@@ -72,6 +72,31 @@ describe("Execution Dispatch admission boundaries", () => {
     } finally { warn.mockRestore(); }
   });
 
+  test("a lost lease on a maintenance continuation logs neither its cursor nor the attempt token in it", async () => {
+    const now = new Date("2026-12-20T12:00:00.000Z"), id = crypto.randomUUID();
+    const attemptToken = crypto.randomUUID(), compact = attemptToken.replaceAll("-", "");
+    const row = {
+      id, kind: "maintenance", subjectKind: "maintenance", subjectId: `mt1.h.1766232000000.deadlines.1766231000000.${compact}`, generation: 1, deploymentEpoch: 1,
+      inputHash: "b".repeat(64), deliveryKey: "key", dueAt: now, nextDeliveryAt: now, deliveryToken: null, deliveryLeaseExpiresAt: null,
+      deliveryAttempts: 0, acknowledgedAt: null, destinationId: null, wakeKind: null, deadlineKind: null, observedDeadlineAt: null,
+      deadLetteredAt: null, errorCode: null,
+    };
+    const claimed = () => [{ ...row, deliveryToken: crypto.randomUUID(), deliveryAttempts: 1, deliveryLeaseExpiresAt: new Date(now.getTime() + 30_000) }];
+    const answers: Array<() => unknown> = [() => [{ epoch: 1 }], () => [row], () => [{ now }], claimed,
+      () => [{ epoch: 1 }], () => [{ ...row, deliveryToken: crypto.randomUUID(), deliveryLeaseExpiresAt: new Date(now.getTime() + 30_000) }], () => [{ now }]];
+    const database = { $transaction: async (work: (tx: unknown) => unknown) => work({ $queryRaw: async () => answers.shift()!() }) } as unknown as ExecutionDispatchDatabase;
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await createExecutionDispatch({ database, scheduler: { deliver: async (delivery) => ({ status: "confirmed_created", destinationId: delivery.instanceId }) } }).deliver(id);
+      const text = JSON.stringify(warn.mock.calls);
+      expect(JSON.parse(String(warn.mock.calls[0]?.[0]))).toMatchObject({ message: "dispatch_lease_lost", dispatchId: id, subjectKind: "maintenance" });
+      expect(JSON.parse(String(warn.mock.calls[0]?.[0]))).not.toHaveProperty("subjectId");
+      expect(text).not.toContain(attemptToken);
+      expect(text).not.toContain(compact);
+      expect(text).not.toMatch(/[0-9a-f]{32}/);
+    } finally { warn.mockRestore(); }
+  });
+
   test("keeps the exact committed receipt when registration cannot reach the database", async () => {
     const database = { $transaction: async () => { throw new Error("injected database unavailable"); } } as unknown as ExecutionDispatchDatabase;
     const dispatch = createExecutionDispatch({ database, scheduler: { deliver: async () => { throw new Error("scheduler must not be called"); } } });

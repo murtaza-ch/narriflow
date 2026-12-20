@@ -225,3 +225,48 @@ test("a busy failure outside Hono is a 503 with refusal headers, and a preflight
     expect(slots.live).toBe(0);
   } finally { warn.mockRestore(); }
 });
+
+test("a 202 that dispatch registration turns into a 503 is logged and measured as the 503 the client gets", async () => {
+  const { collectExecutionDispatch } = await import("@narriflow/services/execution-dispatch-runtime");
+  const { apiRequestId, noteRequestProject, requestObserver } = await import("./http/logging");
+  const points: Array<{ blobs: string[]; doubles: number[] }> = [];
+  const failing = { executionDispatch: { findMany: async () => { throw new Error("dispatch lookup failed"); } } };
+  const worker = createApiWorker({
+    createScope: () => createDatabaseScope({ createClient: () => ({ client: failing as unknown as NonNullable<ReturnType<typeof getPrismaClient>>, dispose: async () => {} }) }),
+    createApp: () => {
+      const app = new Hono<ApiEnv>();
+      app.use("*", apiRequestId());
+      app.use("*", requestObserver());
+      app.post("/api/ingest/link", (c) => {
+        collectExecutionDispatch({} as never, crypto.randomUUID());
+        noteRequestProject(c, "project-9");
+        return c.json({ project: { id: "project-9" } }, 202);
+      });
+      return app;
+    },
+  });
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const metrics = { ...bindings("k"), API_METRICS: { writeDataPoint: (point: { blobs: string[]; doubles: number[] }) => { points.push(point); } } } as unknown as ApiWorkerBindings;
+    const response = await worker.fetch(new Request("https://api.test/api/ingest/link", { method: "POST", headers: { "x-request-id": "req-9" } }), metrics, context);
+    expect(response.status).toBe(503);
+    const lines = warn.mock.calls.map(([line]) => { try { return JSON.parse(String(line)); } catch { return {}; } }).filter((line) => line.message === "http_request");
+    expect(lines).toEqual([{ level: "error", message: "http_request", requestId: "req-9", method: "POST", route: "/api/ingest/link", status: 503,
+      durationMs: expect.any(Number), projectId: "project-9", dbStatements: 0 }]);
+    expect(points).toHaveLength(1);
+    expect(points[0]?.blobs).toEqual(["/api/ingest/link", "POST", "5xx"]);
+    expect(points[0]?.doubles.slice(1)).toEqual([503, 1]);
+  } finally { warn.mockRestore(); }
+});
+
+test("a failure before Hono answered is logged under the fixed Worker route", async () => {
+  const worker = createApiWorker({ createApp: () => { throw new Error("config exploded"); } });
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const response = await worker.fetch(new Request("https://api.test/api/projects/secret-id"), bindings("k"), context);
+    expect(response.status).toBe(500);
+    const line = warn.mock.calls.map(([text]) => { try { return JSON.parse(String(text)); } catch { return {}; } }).find((entry) => entry.message === "http_request");
+    expect(line).toMatchObject({ route: "(worker)", status: 500, method: "GET", requestId: response.headers.get("X-Request-ID") ?? expect.any(String) });
+    expect(JSON.stringify(line)).not.toContain("secret-id");
+  } finally { warn.mockRestore(); }
+});

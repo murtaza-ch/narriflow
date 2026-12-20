@@ -58,3 +58,37 @@ test("a wake interrupts a command that is waiting for a busy delivery", async ()
   await workflow.run({ instanceId: (await executionDispatchIdentity(reference)).instanceId, payload: reference }, step);
   expect(commands).toEqual(["start", "dispatch"]);
 });
+
+test("a failed maintenance command reports its dispatch, never the cursor or the attempt token in it", async () => {
+  const { installFailureReporter } = await import("@narriflow/services/log-failure");
+  const { createFailureReporter } = await import("../failure-reporter");
+  const attemptToken = crypto.randomUUID(), compact = attemptToken.replaceAll("-", "");
+  const maintenance: ExecutionDispatchReference = { dispatchId: crypto.randomUUID(), kind: "maintenance", deploymentEpoch: 1, generation: 1, inputHash: "c".repeat(64),
+    subject: { kind: "maintenance", id: `mt1.h.1766232000000.deadlines.1766231000000.${compact}` } };
+  class Probe extends ScopedDomainWorkflow {
+    protected readonly workflowKind = "maintenance" as const;
+    protected override registry(): WorkflowHandlerRegistry {
+      return { maintenance: { maintenance: async () => { throw new TypeError("page failed"); } } };
+    }
+    protected override scope() { return new DatabaseScope({ createClient: () => ({ client: {} as PrismaClient, dispose: async () => {} }) }); }
+  }
+  const reported: unknown[] = [];
+  installFailureReporter(createFailureReporter({ settings: () => ({ token: "phc_test" }), waitUntil: () => {},
+    createClient: () => ({ captureExceptionImmediate: async (_error, _id, properties) => { reported.push(properties); }, shutdown: () => {} }) }));
+  const lines: string[] = [];
+  const warn = console.warn;
+  console.warn = (line: unknown) => { lines.push(String(line)); };
+  try {
+    const step = { do: (_name: string, _options: unknown, work: () => unknown) => work() };
+    const workflow = new (Probe as unknown as new (context: unknown, env: unknown) => { run(event: unknown, step: unknown): Promise<unknown> })({}, {});
+    await expect(workflow.run({ instanceId: (await executionDispatchIdentity(maintenance)).instanceId, payload: maintenance }, step)).rejects.toThrow("page failed");
+  } finally { console.warn = warn; installFailureReporter(undefined); }
+  const logged = lines.map(line => JSON.parse(line)).find(line => line.message === "workflow_command_failed");
+  expect(logged).toMatchObject({ dispatchId: maintenance.dispatchId, kind: "maintenance", subjectKind: "maintenance" });
+  expect(reported[0]).toMatchObject({ dispatchId: maintenance.dispatchId, subjectKind: "maintenance" });
+  for (const output of [JSON.stringify(logged), JSON.stringify(reported)]) {
+    expect(output).not.toContain(attemptToken);
+    expect(output).not.toContain(compact);
+    expect(output).not.toMatch(/[0-9a-f]{32}/);
+  }
+});

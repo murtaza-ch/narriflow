@@ -1,5 +1,21 @@
 import { expect, test } from "bun:test";
-import { buildTimeline, formatTimeline, logFilters, TIMELINE_QUERIES } from "./job-timeline";
+import { readFileSync } from "node:fs";
+import { buildTimeline, formatTimeline, logFilters, PROJECT_SUBJECT_SOURCES, TIMELINE_QUERIES, wakeCategory, type TimelineRows } from "./job-timeline";
+
+const repo = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
+
+test("the timeline's subjects cover every kind Project retention inventories, and only real kinds", () => {
+  const retention = repo("packages/services/src/project-retention-execution.ts");
+  const inventory = /function projectSubjects[\s\S]*?\)`;\n\}/.exec(retention)?.[0] ?? "";
+  const retained = [...inventory.matchAll(/SELECT '([a-z_]+)'/g)].map((match) => match[1]);
+  expect(retained.length).toBeGreaterThanOrEqual(10);
+  for (const kind of retained) expect(Object.keys(PROJECT_SUBJECT_SOURCES)).toContain(kind);
+  const validators = repo("packages/validators/src/execution.ts");
+  const kinds = /executionSubjectKindSchema = z\.enum\(\[([\s\S]*?)\]\)/.exec(validators)?.[1] ?? "";
+  for (const kind of Object.keys(PROJECT_SUBJECT_SOURCES)) expect(kinds).toContain(`"${kind}"`);
+  for (const kind of ["social_publication", "generated_media", "workspace_event"]) expect(PROJECT_SUBJECT_SOURCES).toHaveProperty(kind);
+  for (const sql of Object.values(PROJECT_SUBJECT_SOURCES)) expect(sql).toMatch(/^SELECT /);
+});
 
 test("every timeline query is a SELECT", () => {
   for (const sql of Object.values(TIMELINE_QUERIES)) {
@@ -29,4 +45,21 @@ test("rows from every table come out in time order, with the log filters for the
   const filters = logFilters("p1", ["d1000000", "d1000000"]).join("\n");
   expect(filters).toContain('dispatchId IN ("d1000000")');
   expect(filters).toContain('projectId = "p1"');
+});
+
+const emptyRows = (): TimelineRows => ({ workflowEvents: [], workspaceEvents: [], dispatches: [], attempts: [], renderGroups: [], clipRenders: [] });
+
+test("a wake kind prints only its fixed prefix, never the attempt token in a transcription wake", () => {
+  const token = crypto.randomUUID().replaceAll("-", "");
+  const at = new Date(Date.UTC(2026, 11, 20, 12));
+  const dispatch = (id: string, wakeKind: string) => ({ id, kind: "import_pipeline", subjectKind: "workflow_run", subjectId: crypto.randomUUID(), wakeKind,
+    deadlineKind: null, deliveryAttempts: 1, errorCode: null, createdAt: at, acknowledgedAt: null, deadLetteredAt: null });
+  const output = formatTimeline(buildTimeline({ ...emptyRows(), dispatches: [dispatch("d1", `cap_${token}`), dispatch("d2", `stt_${token}`)] })).join("\n");
+  expect(output).toContain("wake=cap");
+  expect(output).toContain("wake=stt");
+  expect(output).not.toContain(token);
+  expect(output).not.toMatch(/[0-9a-f]{32}/);
+  expect(wakeCategory("hourly_deadline.172800000")).toBe("hourly");
+  expect(wakeCategory("audio_ready")).toBe("audio");
+  expect(wakeCategory("1234_x")).toBe("other");
 });

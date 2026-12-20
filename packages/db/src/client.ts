@@ -281,35 +281,30 @@ export function gateAdapterFactory(factory: DatabaseAdapterFactory, acquire: () 
   };
 }
 
-/** Counts every SQL statement a client sends: plain queries, statements inside a transaction, and the
- * `BEGIN` (and isolation level) the adapter issues itself. Prisma sends `COMMIT` and `ROLLBACK` through
- * the transaction, so they count too. Read-only: each call is passed through unchanged. */
+/** A pg connection as the pool hands it out; only `query` matters here. */
+interface CountedConnection { query: (...args: never[]) => unknown }
+
+/** Counts each statement the client hands to a PostgreSQL connection. The pinned adapter sends
+ * queries, `BEGIN`, `SET TRANSACTION`, `COMMIT`, `ROLLBACK` and savepoints all through the
+ * connection's `query`, so each counts once when it is sent. The pool emits `connect` only after a
+ * physical connection opens, so a failed checkout counts nothing. An external pool (tests) that
+ * never emits `connect` counts nothing. Read-only: every call passes through unchanged. */
 export function countingAdapterFactory(factory: DatabaseAdapterFactory, count: () => void): DatabaseAdapterFactory {
-  const counted = <T extends object>(target: T, wrap: Record<string, (original: (...args: never[]) => unknown) => unknown>): T =>
-    new Proxy(target, {
-      get(object, property, receiver) {
-        const value = Reflect.get(object, property, receiver);
-        if (typeof value !== "function") return value;
-        const original = value.bind(object) as (...args: never[]) => unknown;
-        return typeof property === "string" && wrap[property] ? wrap[property](original) : original;
-      },
-    });
-  const statement = (original: (...args: never[]) => unknown) => (...args: never[]) => { count(); return original(...args); };
   return {
     provider: factory.provider,
     adapterName: factory.adapterName,
     async connect() {
       const adapter = await factory.connect();
-      return counted(adapter, {
-        queryRaw: statement,
-        executeRaw: statement,
-        startTransaction: (original) => async (...args: never[]) => {
+      const pool = (adapter as { underlyingDriver?(): unknown }).underlyingDriver?.() as
+        { on?(event: "connect", listener: (connection: CountedConnection) => void): unknown } | undefined;
+      pool?.on?.("connect", (connection) => {
+        const send = connection.query;
+        connection.query = function (this: unknown, ...args: never[]) {
           count();
-          if (args[0]) count();
-          const transaction = await original(...args) as object;
-          return counted(transaction, { queryRaw: statement, executeRaw: statement });
-        },
+          return send.apply(this, args);
+        };
       });
+      return adapter;
     },
   };
 }
@@ -351,8 +346,8 @@ export class DatabaseScope {
 
   constructor(private readonly options: DatabaseScopeOptions) {}
 
-  /** SQL statements this scope's clients have sent, across releases, with those of scopes nested in it.
-   * Injected clients are not counted. */
+  /** SQL statements this scope's clients have sent to PostgreSQL, across releases, with those of
+   * scopes nested in it. Injected clients are not counted. */
   get statements(): number { return this.statementCount; }
 
   private countStatement() {

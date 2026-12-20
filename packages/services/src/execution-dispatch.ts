@@ -1,6 +1,7 @@
 import { executionDispatchReferenceSchema, type ExecutionDispatchKind, type ExecutionDispatchReference, type ExecutionSubject } from "@narriflow/validators/execution";
 import { Prisma, type PrismaClient, type ExecutionDispatch as DispatchRow } from "@prisma/client";
 import { databaseNow } from "./execution-clock";
+import { dispatchLogContext } from "./execution-log-context";
 
 type Tx = Prisma.TransactionClient;
 type QueryClient = Pick<Tx, "$queryRaw">;
@@ -380,10 +381,10 @@ export function createExecutionDispatch(input: {
       return deferred.deadLetteredAt ? { status: "dead_lettered", dispatchId: id, errorCode: deferred.errorCode }
         : { status: "pending", dispatchId: id, reason: "delivery_failed", retryAt: deferred.nextDeliveryAt };
     });
-    // The delivery token is a lease credential, so it is never logged.
+    // The delivery token is a lease credential, and a subject id can be a cursor: only safe fields are logged.
     if (leaseLost) {
-      console.warn(JSON.stringify({ level: "warn", message: "dispatch_lease_lost", dispatchId: id, kind: claimed.row.kind,
-        subjectKind: claimed.row.subjectKind, subjectId: claimed.row.subjectId, check: leaseLost,
+      const dispatch = dispatchLogContext({ dispatchId: id, kind: claimed.row.kind, subject: { kind: claimed.row.subjectKind, id: claimed.row.subjectId } });
+      console.warn(JSON.stringify({ level: "warn", message: "dispatch_lease_lost", ...dispatch, check: leaseLost,
         delivered: confirmation !== null, deliveryAttempts: claimed.row.deliveryAttempts }));
     }
     return result;

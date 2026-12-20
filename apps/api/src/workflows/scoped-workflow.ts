@@ -4,6 +4,7 @@ import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloud
 import { NonRetryableError } from "cloudflare:workflows";
 import { createDatabaseScope, withDatabaseScope, type DatabaseScope } from "@narriflow/db/client";
 import { executionDispatchIdentity, executionDispatchRetryId } from "@narriflow/services/execution-dispatch";
+import { dispatchLogContext } from "@narriflow/services/execution-log-context";
 import { executionDispatchReferenceSchema, type ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { withWorkerServices, workerServiceEnvironment } from "../worker-services";
 import { withExecutionDispatches } from "@narriflow/services/execution-dispatch-runtime";
@@ -48,7 +49,7 @@ export abstract class ScopedDomainWorkflow extends WorkflowEntrypoint<ApiWorkerB
           } catch (failure) {
             // Non-faults are rethrown unlogged; the health check sees stuck work. A busy database stays a
             // plain retryable failure, so the step keeps its wake.
-            if (workflowCommandFault(failure)) logFailure("workflow_command_failed", failure, { kind: reference.kind, subjectKind: reference.subject.kind, subjectId: reference.subject.id, dispatchId: reference.dispatchId });
+            if (workflowCommandFault(failure)) logFailure("workflow_command_failed", failure, { ...dispatchLogContext(reference) });
             throw failure;
           }
         })))),
