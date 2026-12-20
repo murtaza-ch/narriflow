@@ -48,6 +48,8 @@ function fakeService() {
     project: { findFirst: async (args: { select?: Record<string, unknown> }) => { reads.push("project"); return selected(args.select, projectRow); } },
     workflowRun: { findFirst: async (args: { select?: Record<string, unknown> }) => { reads.push("workflowRun"); return selected(args.select, runRow); } },
     ingestJob: { count: async () => 1, findFirst: async () => ({ jobType: "youtube_import" }) },
+    // No render event past the row: the run keeps its own percent.
+    workflowEvent: { findFirst: async () => null },
   };
   const service = {
     requirePrisma: () => prisma,
