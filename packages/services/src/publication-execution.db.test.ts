@@ -730,7 +730,10 @@ suite("Revision-bound publication execution", () => {
 		expect(attempt).toMatchObject({phase:"retry_scheduled",outcome:null,failureCode:null,currentClaimId:null,nativeStartCount:0,providerCallCount:0,nextActionAt:end,idempotencyKey:`publication:${f.post.id}:1`,budgetTakenAt:null,budgetWaitMs:0});
 		// Nothing is credited or moved until the wait settles.
 		expect(attempt.budgetDeferredSince).not.toBeNull();
-		expect(attempt.processingDeadline.getTime()).toBeLessThan(end.getTime());
+		// The deadlines keep the values the attempt was created with at the first denial,
+		// even when the window ends sooner (the last hour of the Pacific day).
+		expect(attempt.processingDeadline.getTime()).toBe(attempt.budgetDeferredSince!.getTime()+3600000);
+		expect(attempt.reconciliationDeadline.getTime()).toBe(attempt.budgetDeferredSince!.getTime()+7200000);
 		expect(await db.publicationClaim.count({where:{attemptId:attempt.id}})).toBe(0);
 		expect((await db.publicationBudgetWindow.findUniqueOrThrow({where:{platform_scopeKey:youtubeBudget}})).used).toBe(budget.limit);
 		await fillBudget(youtubeBudget,1,new Date(now.getTime()-2*86400000));
@@ -828,18 +831,20 @@ suite("Revision-bound publication execution", () => {
 		const attempt=await db.socialPublicationAttempt.findFirstOrThrow({where:{socialPostId:f.post.id}});
 		expect(attempt.budgetTakenAt).not.toBeNull();
 		expect((await db.publicationBudgetWindow.findUniqueOrThrow({where:{platform_scopeKey:youtubeBudget}})).used).toBe(1);
-		await fillBudget(youtubeBudget,budget.limit,await db.$transaction(tx=>databaseNow(tx)));
 		let claimId=p.fence.attemptToken,reference=f.reference;
 		for(let round=0;round<2;round++){
+			// Round one leaves room in the window, so a second charge would show in the counter;
+			// round two fills it, so a deferral would show in the status.
+			if(round===1)await fillBudget(youtubeBudget,budget.limit,await db.$transaction(tx=>databaseNow(tx)));
 			reference=await interrupt(f,claimId,reference);
 			const prepared=await f.domain.prepareExecution(reference);
 			expect(prepared.kind).toBe("waiting");
 			expect(await db.socialPost.findUniqueOrThrow({where:{id:f.post.id}})).toMatchObject({status:"publishing"});
 			const current=await db.socialPublicationAttempt.findUniqueOrThrow({where:{id:attempt.id}});
 			expect(current).toMatchObject({budgetTakenAt:attempt.budgetTakenAt,budgetDeferredSince:null,budgetWaitMs:0,processingDeadline:attempt.processingDeadline});
+			expect((await db.publicationBudgetWindow.findUniqueOrThrow({where:{platform_scopeKey:youtubeBudget}})).used).toBe(round===0?1:budget.limit);
 			claimId=current.currentClaimId!;
 		}
-		expect((await db.publicationBudgetWindow.findUniqueOrThrow({where:{platform_scopeKey:youtubeBudget}})).used).toBe(budget.limit);
 	});
 
 	test("a start restored between its upload-init grant and its checkpoint is never Scheduled and takes no unit",async()=>{
