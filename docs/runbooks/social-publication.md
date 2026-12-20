@@ -31,6 +31,25 @@ Facebook Reels publishing is on (`facebook_reels.publishingEnabled` in `packages
 
 First provider run, 2026-11-05: the production adapter (`createNativePublicationPlatformRegistry` at `3cda7346`), with the flag enabled only in a local script, published an 8-second 9:16 H.264/AAC clip from a signed R2 URL to the Narriflow Page (`1355166031021910`) on Graph v24.0, as app `1420111250164816` in development mode with a current-Pages-only grant. Start, upload and finish all returned 200, reconcile reached `accepted` on the second poll, and Meta reported `video_status: ready` and `publish_status: published`. Receipt `3328007577396665`. Not exercised: the queue, Workflow dispatch, the Modal runtime and its provider transport allowlist, retry and resume paths, and playback for a signed-out viewer.
 
+## Publishing budgets
+
+Before a fresh start leases its claim, it takes one unit of its platform's Publishing Budget (`SOCIAL_PUBLICATION_BUDGETS` in `packages/services/src/publication-budget.ts`; ADR 0007, amendment 2026-12-20). Apply migration `20261220010000_publication_budget_window` before deploying the API Worker. Resume and reconciliation take no unit.
+
+| Platform | Scope | Window | Limit | Provider figure | Verified |
+| --- | --- | --- | ---: | --- | --- |
+| YouTube Shorts | whole app | Pacific day | 90 | 100 `videos.insert` a day per Cloud project ([videos.insert](https://developers.google.com/youtube/v3/docs/videos/insert), [quota](https://developers.google.com/youtube/data/determine_quota_cost)) | yes |
+| TikTok | account | 6 h (UTC-aligned) | 3 | about 15 Direct Posts a day per creator, said to vary ([guidelines](https://developers.tiktok.com/docs/en/content-sharing-guidelines)); 6 init calls a minute ([Direct Post](https://developers.tiktok.com/docs/en/content-posting-api-reference-direct-post)) | no / yes |
+| Instagram Reels | account | 4 h | 7 | 50 posts per rolling 24 h; Meta's guide says 100 ([limit](https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user/content_publishing_limit), [guide](https://developers.facebook.com/docs/instagram-platform/content-publishing/)) | no |
+| Facebook Reels | account | 4 h | 4 | 30 reels per rolling 24 h ([Reels](https://developers.facebook.com/documentation/video-api/guides/reels-publishing)) | no |
+| LinkedIn | account | UTC day | 10 | 150 requests per member per UTC day; about 15 per video post is our estimate ([Share on LinkedIn](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/share-on-linkedin), [rate limits](https://learn.microsoft.com/en-us/linkedin/shared/api-guide/concepts/rate-limits)) | no |
+| X | account | 1 h | 50 | 100 `POST /2/tweets` per 15 min per user; the guide says 200 ([rate limits](https://docs.x.com/x-api/fundamentals/rate-limits)) | no |
+
+A spent budget defers, it does not fail. The post stays Scheduled, the attempt keeps its idempotency key, and both move to the window's end; a `social_publication_budget_deferred` log names the post, attempt, platform and time. Many deferred YouTube posts wake together at Pacific midnight and the first 90 start.
+
+- Check a budget: `SELECT * FROM "PublicationBudgetWindow" WHERE "platform" = 'youtube_shorts';`. `scopeKey` is `application` or a Social Account ID; `used` counts starts since `windowStart`.
+- Never edit `used` or `windowStart` to force a start: the provider would refuse it. When YouTube grants more quota, raise its limit in `publication-budget.ts` and the provider figure beside it, then deploy; the test refuses a limit above the figure.
+- The TikTok inbox's 5 pending shares per 24 hours depend on the creator acting, so no budget models them; `spam_risk_too_many_pending_share` is still handled as a refusal. Read-side quota (YouTube `videos.list`, status polls) is not budgeted here.
+
 Provider recovery contracts:
 
 - YouTube: `youtube.upload`; resumable upload sessions use bounded chunks and are status-probed with the total byte count before resuming the provider-reported range. A confirmed video ID settles Posted immediately. The publication execution then enriches the retained receipt from `videos.list`, recording processing success or failure and observed privacy without uploading again. Audit-enforced accounts stay private.
@@ -96,6 +115,7 @@ bun test packages/services/src/social-publication-scheduling.test.ts
 bun test packages/services/src/social-publication-attempt.test.ts
 bun test packages/services/src/social-publication-tiktok-webhook.test.ts
 bun test packages/services/src/social-publication-config.test.ts
+bun test packages/services/src/publication-budget.test.ts
 bun test packages/mcp-core/src/index.test.ts
 bun run typecheck
 bun run lint

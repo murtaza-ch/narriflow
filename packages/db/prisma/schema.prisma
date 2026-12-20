@@ -3143,6 +3143,19 @@ model PublicationClaim {
   @@index([leaseExpiresAt, releasedAt])
 }
 
+/// The current window's count of publication starts for one platform budget
+/// (`packages/services/src/publication-budget.ts`). `scopeKey` is a Social
+/// Account ID, or `application` for a budget the provider sets per app. A
+/// later window resets `used` in the same statement that takes a unit.
+model PublicationBudgetWindow {
+  platform    SocialPlatform
+  scopeKey    String         @db.VarChar(64)
+  windowStart DateTime
+  used        Int
+
+  @@id([platform, scopeKey])
+}
+
 model ProviderReceipt {
   deliveryMode                  SocialDeliveryMode @default(direct)
   inboxDeliveredAt              DateTime?

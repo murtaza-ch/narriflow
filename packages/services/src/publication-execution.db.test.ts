@@ -18,11 +18,13 @@ import {
 import { publicationInputPayloadSchema } from "@narriflow/validators/publication-input";
 import { createCipheriv } from "node:crypto";
 import { PublicationExecution } from "./publication-execution";
+import { SOCIAL_PUBLICATION_BUDGETS, publicationBudgetWindow, takePublicationBudget } from "./publication-budget";
+import { databaseNow } from "./execution-clock";
 import { createPublicationCheckpointCipher } from "./social-publication-checkpoint-cipher";
 import { createDatabaseTestContext } from "@narriflow/db/testing";
 import { withServiceEnvironment } from "./runtime-environment";
 import { socialPublicationRecovery } from "./social-publication-recovery";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
 import { assertExecutionDatabaseTestTarget } from "./execution-db-test-support";
@@ -57,6 +59,10 @@ suite("Revision-bound publication execution", () => {
 	});
 	afterAll(async () => {
 		await db?.$disconnect();
+	});
+	// The disposable schema keeps budget rows across tests; each test starts with an unspent budget.
+	beforeEach(async () => {
+		await db.publicationBudgetWindow.deleteMany();
 	});
 	async function fixture(ready = true) {
 		const suffix = crypto.randomUUID(),
@@ -699,6 +705,31 @@ suite("Revision-bound publication execution", () => {
 		await expect(f.domain.prepareExecution(f.reference)).resolves.toMatchObject({kind:"superseded"});
 		expect((await db.executionDispatch.findUniqueOrThrow({where:{id:pending[0]!.id}})).acknowledgedAt).not.toBeNull();
 		expect(await db.socialPublicationAttempt.count({where:{socialPostId:post.id}})).toBe(1);
+	});
+
+	test("a spent platform budget defers the start to the next window, two starts never share the last unit, and the next window resets",async()=>{
+		const f=await active(),budget=SOCIAL_PUBLICATION_BUDGETS.youtube_shorts,now=await db.$transaction(tx=>databaseNow(tx));
+		const {start,end}=publicationBudgetWindow(budget,now),row={platform_scopeKey:{platform:"youtube_shorts" as const,scopeKey:"application"}};
+		const takeOne=(hold?:Promise<void>)=>db.$transaction(async tx=>{const taken=await takePublicationBudget(tx,{platform:"youtube_shorts",socialAccountId:null,now});await hold;return taken;});
+		try{
+			await db.publicationBudgetWindow.upsert({where:row,create:{platform:"youtube_shorts",scopeKey:"application",windowStart:start,used:budget.limit},update:{windowStart:start,used:budget.limit}});
+			expect(await f.domain.prepareExecution(f.reference)).toEqual({kind:"sleep",dueAt:end});
+			expect(await db.socialPost.findUniqueOrThrow({where:{id:f.post.id}})).toMatchObject({status:"scheduled",errorCode:null,nextAttemptAt:end});
+			const attempt=await db.socialPublicationAttempt.findFirstOrThrow({where:{socialPostId:f.post.id}});
+			expect(attempt).toMatchObject({phase:"retry_scheduled",outcome:null,failureCode:null,currentClaimId:null,nativeStartCount:0,providerCallCount:0,nextActionAt:end,idempotencyKey:`publication:${f.post.id}:1`});
+			expect(attempt.processingDeadline.getTime()).toBe(end.getTime()+3600000);
+			expect(await db.publicationClaim.count({where:{attemptId:attempt.id}})).toBe(0);
+			expect((await db.publicationBudgetWindow.findUniqueOrThrow({where:row})).used).toBe(budget.limit);
+
+			await db.publicationBudgetWindow.update({where:row,data:{used:budget.limit-1}});
+			let commit!:()=>void;const open=new Promise<void>(resolve=>{commit=resolve;});
+			const first=takeOne(open);await Bun.sleep(200);
+			const second=takeOne();await Bun.sleep(200);commit();
+			expect(await Promise.all([first,second])).toEqual([{taken:true,used:budget.limit},{taken:false,until:end}]);
+
+			await db.publicationBudgetWindow.update({where:row,data:{windowStart:new Date(start.getTime()-86400000),used:budget.limit}});
+			expect(await takeOne()).toEqual({taken:true,used:1});
+		}finally{await db.publicationBudgetWindow.deleteMany({where:{platform:"youtube_shorts",scopeKey:"application"}});}
 	});
 
  test("an occupied account confirms its peer deadline and an independent targeted continuation without polling",async()=>{

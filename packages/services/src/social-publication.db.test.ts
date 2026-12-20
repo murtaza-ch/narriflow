@@ -69,7 +69,8 @@ dbDescribe("Social Publication PostgreSQL invariants", () => {
 	let previousGlobalPrisma: PrismaClient | undefined;
 	const prismaGlobal = createDatabaseTestContext();
   const knownPosts=new Set<string>();
-  beforeEach(()=>{knownPosts.clear();});
+  // The disposable schema keeps budget rows across tests; each test starts with an unspent budget.
+  beforeEach(async()=>{knownPosts.clear();await prisma?.publicationBudgetWindow.deleteMany();});
   const executor=()=>createPublicationTestRuntime(prisma,knownPosts,claimConfig);
 
 	beforeAll(bindServiceTestEnvironment(prismaGlobal.bind(async () => {
