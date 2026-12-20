@@ -203,10 +203,11 @@ describe("pipeline status copy", () => {
       status: "queued" as const,
       progress: 40,
     };
-    expect(mergeIngestWithLiveEvent("queued", retrying, 1)).toEqual({ status: "queued", word: "Retrying" });
-    expect(mergeIngestWithLiveEvent("queued", retrying, 2)).toEqual({ status: "queued", word: "Retrying" });
+    const at = (lastSeq: number) => ({ lastSeq, ingestJobId: FIRST_RUN_ID });
+    expect(mergeIngestWithLiveEvent("queued", retrying, at(1))).toEqual({ status: "queued", word: "Retrying", jobId: FIRST_RUN_ID });
+    expect(mergeIngestWithLiveEvent("queued", retrying, at(2))).toEqual({ status: "queued", word: "Retrying", jobId: FIRST_RUN_ID });
     // The snapshot moved past it: its own status names the phase.
-    expect(mergeIngestWithLiveEvent("downloading", retrying, 5)).toEqual({ status: "downloading", word: "Downloading" });
+    expect(mergeIngestWithLiveEvent("downloading", retrying, at(5))).toEqual({ status: "downloading", word: "Downloading", jobId: FIRST_RUN_ID });
   });
 });
 
@@ -275,13 +276,28 @@ describe("live/snapshot merge by sequence", () => {
       status,
       progress: 0,
     });
+    const snapshot = { lastSeq: 3, ingestJobId: FIRST_RUN_ID };
     // Covered by the snapshot: the snapshot's status stands.
-    expect(mergeIngestWithLiveEvent("queued", ingest(3, "ingest_ready", "completed"), 3).status).toBe("queued");
+    expect(mergeIngestWithLiveEvent("queued", ingest(3, "ingest_ready", "completed"), snapshot).status).toBe("queued");
     // Newer: the event wins.
-    expect(mergeIngestWithLiveEvent("queued", ingest(4, "ingest_downloading", "running"), 3)).toEqual({ status: "downloading", word: "Downloading" });
-    expect(mergeIngestWithLiveEvent("normalizing", ingest(4, "ingest_ready", "completed"), 3).status).toBe("ready");
-    expect(mergeIngestWithLiveEvent("normalizing", ingest(4, "ingest", "failed"), 3).status).toBe("failed");
-    expect(mergeIngestWithLiveEvent("pending", null, 3)).toEqual({ status: "pending", word: "Queued" });
+    expect(mergeIngestWithLiveEvent("queued", ingest(4, "ingest_downloading", "running"), snapshot)).toEqual({ status: "downloading", word: "Downloading", jobId: FIRST_RUN_ID });
+    expect(mergeIngestWithLiveEvent("normalizing", ingest(4, "ingest_ready", "completed"), snapshot).status).toBe("ready");
+    expect(mergeIngestWithLiveEvent("normalizing", ingest(4, "ingest", "failed"), snapshot).status).toBe("failed");
+    expect(mergeIngestWithLiveEvent("pending", null, snapshot)).toEqual({ status: "pending", word: "Queued", jobId: FIRST_RUN_ID });
+  });
+
+  test("another ingest job's terminal never overrides the snapshot's job", () => {
+    const failed = { ...workflowEvent(FIRST_RUN_ID, 10), workflowRunId: null, ingestJobId: FIRST_RUN_ID, stage: "ingest" as const, status: "failed" as const, progress: 100 };
+    // The cursor stopped at 9, before job A failed at 10; the Project read already saw job B queued.
+    const snapshot = { lastSeq: 9, ingestJobId: SECOND_RUN_ID };
+    expect(mergeIngestWithLiveEvent("queued", failed, snapshot)).toEqual({ status: "queued", word: "Queued", jobId: SECOND_RUN_ID });
+    // An earlier job's event the snapshot covers counts for nothing either.
+    const oldPhase = { ...failed, seq: 8, stage: "ingest_downloading" as const, status: "running" as const };
+    expect(mergeIngestWithLiveEvent("queued", oldPhase, snapshot)).toEqual({ status: "queued", word: "Queued", jobId: SECOND_RUN_ID });
+    // A newer job's start after the snapshot moves the import to that job.
+    const third = "44444444-4444-4444-8444-444444444444";
+    const started = { ...failed, seq: 12, ingestJobId: third, stage: "ingest_downloading" as const, status: "running" as const };
+    expect(mergeIngestWithLiveEvent("queued", started, snapshot)).toEqual({ status: "downloading", word: "Downloading", jobId: third });
   });
 
   test("the latest ingest event is the newest of any ingest stage", () => {

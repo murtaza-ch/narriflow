@@ -549,6 +549,7 @@ export class ProjectService {
 				lastSeq: 0,
 				ingestAttemptCount: 0,
 				ingestJobType: null,
+				ingestJob: null,
 			};
 		const [
 			activeWorkflowRun,
@@ -574,11 +575,12 @@ export class ProjectService {
 				// page decide whether "Retry ingest" is still allowed.
 				prisma.ingestJob.count({ where: { projectId } }),
 				// The latest job's type decides recovery: a Drive Picker import
-				// can't be retried, only chosen again.
+				// can't be retried, only chosen again. Its identity tells the page
+				// which job's events the import's status and clock follow.
 				prisma.ingestJob.findFirst({
 					where: { projectId },
 					orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-					select: { jobType: true },
+					select: { jobType: true, id: true, createdAt: true },
 				}),
 				this.hasRenderedVideo(projectId),
 			]);
@@ -597,6 +599,7 @@ export class ProjectService {
 			lastSeq,
 			ingestAttemptCount,
 			ingestJobType: latestIngestJob?.jobType ?? null,
+			ingestJob: latestIngestJob ? { id: latestIngestJob.id, createdAt: latestIngestJob.createdAt.toISOString() } : null,
 		};
 	}
 

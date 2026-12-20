@@ -16,7 +16,7 @@ const pipeline = (overrides: Partial<ProcessingPipelineInput> = {}): ProcessingP
 });
 const run = (stageId: string, status: string) => ({ workflowRunId: RUN, stage: stageId, status, progress: 0, createdAt: "2026-12-21T10:00:00.000Z", updatedAt: "2026-12-21T10:00:00.000Z" });
 const derive = (input: ProcessingPipelineInput, latestByStage: Record<string, WorkflowStageUpdatedEvent> = {}, activeRun = run("moment_detection", "waiting")) =>
-  deriveProcessingProgress({ pipeline: input, lastSeq: 10, activeRun, projectCreatedAt: "2026-12-21T09:59:00.000Z", latestByStage, records: {} });
+  deriveProcessingProgress({ pipeline: input, lastSeq: 10, activeRun, projectCreatedAt: "2026-12-21T09:59:00.000Z", ingestJob: null, latestByStage, records: {} });
 
 describe("the processing progress model", () => {
   test("a captioned video prepares the video instead of finding moments", () => {

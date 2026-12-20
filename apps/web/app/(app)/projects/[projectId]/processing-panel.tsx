@@ -82,6 +82,7 @@ function StepMeter({ clock, stage, sourceSeconds }: { clock: StageClock; stage: 
   return (
     <Box aria-hidden="true" h="3px" borderRadius="full" bg="bg.muted" overflow="hidden">
       <Box
+        data-step-meter-fill
         h="full"
         bg="accent.solid"
         borderRadius="full"
@@ -523,8 +524,9 @@ export function ProcessingPanel(props: ProcessingPanelProps) {
       <ChecklistStepper nodes={nodes} recovery={recovery} clocks={clocks} sourceSeconds={sourceSeconds} />
 
       {/* Once a step has stopped, nothing continues in the background; the
-          stopped step's recovery is the next step. */}
-      {!progress.stopped ? (
+          stopped step's recovery is the next step. Once every step is done,
+          nothing is left to keep going. */}
+      {!progress.stopped && !progress.complete ? (
         <Flex
           align="center"
           justify="space-between"

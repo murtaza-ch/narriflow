@@ -29,6 +29,8 @@ import { useDocumentVisible } from "@/lib/use-document-visible";
 import { PROJECT_EVENT_ROW_LIMIT } from "@/lib/project-state";
 import {
   displayFinished,
+  displayJourney,
+  finishAnimates,
   type ProgressDisplay,
   readStoredDisplay,
   resumeDisplay,
@@ -67,6 +69,8 @@ type ProgressSnapshot = Pick<ProjectSnapshotData, "lastSeq" | "activeRun" | "pro
 /** The snapshot the page rendered from, with the anchors the progress estimate starts its clocks from. */
 type ProviderSnapshot = ProgressSnapshot & {
   project: Pick<NonNullable<ProjectSnapshotData["project"]>, "ingestStatus" | "createdAt"> | null;
+  /** The current ingest job: the import follows its events and its clock starts with it. */
+  ingestJob?: ProjectSnapshotData["ingestJob"];
 };
 
 /**
@@ -319,9 +323,20 @@ function ProjectEventsState({
   const lastSeq = snapshot.lastSeq;
   const activeRun = snapshot.activeRun;
   const projectCreatedAt = snapshot.project?.createdAt ?? null;
+  const ingestJobId = snapshot.ingestJob?.id ?? null;
+  const ingestJobCreatedAt = snapshot.ingestJob?.createdAt ?? null;
   const progress = useMemo(
-    () => deriveProcessingProgress({ pipeline, lastSeq, activeRun, projectCreatedAt, latestByStage, records }),
-    [pipeline, lastSeq, activeRun, projectCreatedAt, latestByStage, records],
+    () =>
+      deriveProcessingProgress({
+        pipeline,
+        lastSeq,
+        activeRun,
+        projectCreatedAt,
+        ingestJob: ingestJobId && ingestJobCreatedAt ? { id: ingestJobId, createdAt: ingestJobCreatedAt } : null,
+        latestByStage,
+        records,
+      }),
+    [pipeline, lastSeq, activeRun, projectCreatedAt, ingestJobId, ingestJobCreatedAt, latestByStage, records],
   );
   const { display, now, finishing } = useProgressDisplay({ projectId, progress, working, visible });
 
@@ -357,16 +372,20 @@ function useProgressDisplay({
   visible: boolean;
 }): { display: ProgressDisplay; now: number; finishing: boolean } {
   const targetAt = (at: number) => overallTarget(progress.clocks, progress.sourceSeconds, at);
+  // The saved value belongs to this processing journey: a new ingest job starts another.
+  const journey = displayJourney(projectId, progress.ingestJobId);
   const [state, setState] = useState(() => {
     const now = Date.now();
-    return { now, display: startDisplay(seedDisplay(readStoredDisplay(projectId), targetAt(now))) };
+    const seed = seedDisplay(readStoredDisplay(journey), { target: targetAt(now), stopped: progress.stopped });
+    return { now, display: startDisplay(seed) };
   });
 
-  // Adjusted during render, so the first frame of resumed work already shows the new floor.
+  // Adjusted during render, so the first frame of resumed work already shows
+  // the new floor: work resuming after a stop or a finish, or a new job.
   const held = progress.stopped || progress.complete;
-  const [wasHeld, setWasHeld] = useState(held);
-  if (wasHeld !== held) {
-    setWasHeld(held);
+  const [seen, setSeen] = useState({ held, journey });
+  if (seen.held !== held || seen.journey !== journey) {
+    setSeen({ held, journey });
     if (!held) {
       const now = Date.now();
       setState((current) => ({ now, display: resumeDisplay(current.display, targetAt(now)) }));
@@ -376,7 +395,9 @@ function useProgressDisplay({
   const [sawWork, setSawWork] = useState(working);
   if (working && !sawWork) setSawWork(true);
 
-  const finishing = sawWork && visible && progress.complete && !displayFinished(state.display);
+  // Close to 100 the bar finishes under its cap; further away the results take over at once.
+  const finishing =
+    sawWork && visible && progress.complete && finishAnimates(state.display) && !displayFinished(state.display);
   const frozen = progress.stopped || progress.retrying;
   const ticking = visible && !frozen && (finishing || (working && !progress.complete));
 
@@ -400,9 +421,10 @@ function useProgressDisplay({
     return () => clearInterval(timer);
   }, [ticking]);
 
+  const stopped = progress.stopped;
   useEffect(() => {
-    storeDisplay(projectId, state.display.value);
-  }, [projectId, state.display.value]);
+    storeDisplay(journey, { value: state.display.value, stopped });
+  }, [journey, state.display.value, stopped]);
 
   return { display: state.display, now: state.now, finishing };
 }
@@ -418,6 +440,11 @@ export function useProjectStreamCurrent(): boolean {
 /** Every stage just finished and the bar is finishing to 100. False outside the Project page. */
 export function useProjectProgressFinishing(): boolean {
   return useContext(ProjectEventsContext)?.finishing ?? false;
+}
+
+/** Every stage is done, by the snapshot or a newer live event. False outside the Project page. */
+export function useProjectProgressComplete(): boolean {
+  return useContext(ProjectEventsContext)?.progress.complete ?? false;
 }
 
 /** The displayed overall percent and the tick's time. Must be used within a ProjectEventsProvider. */

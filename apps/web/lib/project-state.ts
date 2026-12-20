@@ -243,30 +243,42 @@ export interface IngestPhase {
   status: string;
   /** The phase word for an import in progress (Queued, Downloading, Normalizing, Retrying). */
   word: string;
+  /** The ingest job the import follows: the snapshot's, or a newer job a live event started. */
+  jobId: string | null;
 }
 
 /**
  * The import's status and phase word under the same sequence rule as the
  * workflow stages: an event the snapshot already covers (`seq <= lastSeq`)
- * loses to it. Ingest has one job at a time and a retry's job starts after the
- * previous one ended, so a newer ingest event always belongs to the current
- * job: a re-admission takes the Project row lock before it checks the failed
- * status and writes the fresh job and its event
+ * loses to it. The snapshot names the current ingest job. Ingest has one job
+ * at a time: a re-admission takes the Project row lock before it checks the
+ * failed status and writes the fresh job and its event
  * (`packages/services/src/ingest-job-lifecycle.ts`, the `FOR UPDATE` near line
- * 796), so two jobs' events never interleave. The snapshot's "queued" says
- * nothing about an automatic retry, so a retry event it covers still names the
- * phase.
+ * 796), so two jobs' events never interleave. The snapshot's reads can still
+ * straddle a re-admission: its cursor may stop before the previous job's
+ * failure while its job is already the new one. So another job's event counts
+ * only when it is newer than the snapshot and starts or moves a job (a newer
+ * job admitted since); another job's terminal is a previous job's ending. The
+ * snapshot's "queued" says nothing about an automatic retry, so a retry event
+ * it covers still names the phase.
  */
 export function mergeIngestWithLiveEvent(
   serverStatus: string,
   live: WorkflowStageUpdatedEvent | null,
-  lastSeq: number,
+  snapshot: { lastSeq: number; ingestJobId: string | null },
 ): IngestPhase {
-  const newer = live !== null && live.seq > lastSeq;
-  const liveStatus = live ? (live.status === "failed" ? "failed" : INGEST_EVENT_STATUS[live.stage]) : undefined;
+  const otherJob = live?.ingestJobId !== undefined && snapshot.ingestJobId !== null && live.ingestJobId !== snapshot.ingestJobId;
+  const counts = live !== null && !(otherJob && (live.seq <= snapshot.lastSeq || TERMINAL_STAGE_STATUSES.has(live.status)));
+  const event = counts ? live : null;
+  const newer = event !== null && event.seq > snapshot.lastSeq;
+  const liveStatus = event ? (event.status === "failed" ? "failed" : INGEST_EVENT_STATUS[event.stage]) : undefined;
   const status = newer && liveStatus ? liveStatus : serverStatus;
-  const liveWord = live && liveStatus === status ? INGEST_EVENT_WORDS[live.stage] : undefined;
-  return { status, word: liveWord ?? ingestStageWord(status) };
+  const liveWord = event && liveStatus === status ? INGEST_EVENT_WORDS[event.stage] : undefined;
+  return {
+    status,
+    word: liveWord ?? ingestStageWord(status),
+    jobId: otherJob && event ? (event.ingestJobId ?? null) : (snapshot.ingestJobId ?? live?.ingestJobId ?? null),
+  };
 }
 
 const TERMINAL_STAGE_STATUSES = new Set(["completed", "partial", "failed"]);

@@ -46,6 +46,8 @@ export interface ProcessingProgressModel {
   stopped: boolean;
   /** The step in progress is in an automatic retry's backoff: the bar holds. */
   retrying: boolean;
+  /** The ingest job the run's import follows; the display's saved value belongs to it. */
+  ingestJobId: string | null;
   /** The step the run is on, or stopped at, and how the header names it. */
   current: { node: ProcessingNode | null; stage: ProgressStage | null; label: string };
   /** Every stage is done. */
@@ -89,14 +91,17 @@ export function deriveProcessingProgress(input: {
   lastSeq: number;
   activeRun: ProgressSnapshotRun | null;
   projectCreatedAt: string | null;
+  /** The snapshot's current ingest job. */
+  ingestJob: { id: string; createdAt: string } | null;
   latestByStage: Record<string, WorkflowStageUpdatedEvent>;
   records: RunRecords;
 }): ProcessingProgressModel {
-  const { pipeline, lastSeq, activeRun, projectCreatedAt, latestByStage, records } = input;
+  const { pipeline, lastSeq, activeRun, projectCreatedAt, ingestJob, latestByStage, records } = input;
   const snapshot = { lastSeq, workflowRunId: activeRun?.workflowRunId ?? null };
 
   const ingestEvent = latestIngestEvent(latestByStage);
-  const ingest = mergeIngestWithLiveEvent(pipeline.ingestStatus, ingestEvent, lastSeq);
+  const ingest = mergeIngestWithLiveEvent(pipeline.ingestStatus, ingestEvent, { lastSeq, ingestJobId: ingestJob?.id ?? null });
+  const currentJob = ingest.jobId === null ? null : { id: ingest.jobId, createdAt: ingest.jobId === ingestJob?.id ? ingestJob.createdAt : null };
   const transcribe = mergeStageWithLiveEvent(pipeline.transcribe, latestByStage.stt, snapshot);
   const detect = mergeStageWithLiveEvent(pipeline.detect, latestByStage.moment_detection, snapshot);
   const render = mergeStageWithLiveEvent(pipeline.render, latestByStage.clip_rendering, snapshot);
@@ -115,7 +120,7 @@ export function deriveProcessingProgress(input: {
     });
   };
   const clocks: Record<ProgressStage, StageClock> = {
-    import: ingestStageClock({ state: ingestStepState(ingest.status), projectCreatedAt, latest: ingestEvent, records }),
+    import: ingestStageClock({ state: ingestStepState(ingest.status), projectCreatedAt, job: currentJob, records }),
     transcribe: workflowClock("stt", transcribe),
     detect: workflowClock("moment_detection", detect),
     render: workflowClock("clip_rendering", render),
@@ -147,6 +152,7 @@ export function deriveProcessingProgress(input: {
     clocks,
     sourceSeconds: pipeline.sourceSeconds,
     stopped: nodes.some((node) => node.state === "failed"),
+    ingestJobId: ingest.jobId,
     retrying: currentNode?.state === "active" && currentStage !== null && stageRetrying(clocks[currentStage]),
     current: { node: currentNode, stage: currentStage, label: headerLabel(currentNode?.id ?? "done", pipeline.mode) },
     complete: Object.values(clocks).every((clock) => clock.state === "done"),

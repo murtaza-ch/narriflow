@@ -14,6 +14,7 @@ import { DeleteProjectButton } from "../_components/delete-project-button";
 import { ProjectExpiration } from "../_components/project-expiration";
 import { FinishingStatus } from "./finishing-status";
 import { PipelineStepper } from "./pipeline-stepper";
+import { useProjectProgressComplete, useProjectProgressFinishing } from "./project-events-provider";
 import { ProjectBrandPicker } from "./project-brand-picker";
 import { ProjectShareButton } from "./project-share-button";
 import type { PlanFacts, ProjectDetailData, ProjectRecord, ProjectView } from "./project-view-model";
@@ -40,7 +41,7 @@ export function ProjectHeader({
 	view,
 	plan,
 	actor,
-	processingPanelVisible,
+	clipsTabActive,
 }: {
 	projectId: string;
 	project: ProjectRecord;
@@ -48,9 +49,16 @@ export function ProjectHeader({
 	view: ProjectView;
 	plan: PlanFacts;
 	actor: ProjectActor;
-	processingPanelVisible: boolean;
+	/** The Clips tab is open, so its processing panel shows the pipeline while work runs or finishes. */
+	clipsTabActive: boolean;
 }) {
 	const { finishing, clips } = detail;
+	// The same visibility the Clips tab uses, the finish to 100 included.
+	const progressFinishing = useProjectProgressFinishing();
+	const processingPanelVisible = clipsTabActive && (view.showProcessingPanel || progressFinishing);
+	// A confirmed success outdates the snapshot's "processing" badge before the refetch does.
+	const complete = useProjectProgressComplete();
+	const headerBadge = view.headerBadge && !(complete && view.headerBadge.status !== "failed") ? view.headerBadge : null;
 	const durationSec = project.sourceDurationSeconds;
 	const hasDuration = typeof durationSec === "number" && durationSec > 0;
 	const brandChoices = detail.tab === "clips" ? detail.tabData.brandChoices : [];
@@ -91,7 +99,7 @@ export function ProjectHeader({
 							{formatDate(project.createdAt)}
 						</Text>
 						{project.expiresAt ? <ProjectExpiration expiresAt={project.expiresAt} /> : null}
-						{view.headerBadge && <StatusBadge status={view.headerBadge.status} label={view.headerBadge.label} />}
+						{headerBadge && <StatusBadge status={headerBadge.status} label={headerBadge.label} />}
 					</Flex>
 				</Stack>
 				<Flex gap="2" align="center" flexShrink={0} wrap="wrap">

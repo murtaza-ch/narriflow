@@ -109,3 +109,53 @@ describe("the snapshot cursor is a lower bound of the facts it covers", () => {
     expect(snapshot?.lastSeq).toBe(11);
   });
 });
+
+describe("a single run's cursor is a lower bound of the run it covers", () => {
+  /**
+   * After the access check, the run fails (event 12) between the first read
+   * and the next. Reads run concurrently: a run read samples when it starts,
+   * the cursor read when it returns, so a cursor read started alongside the run
+   * read would cover a failure the run read missed.
+   */
+  function racingRunDatabase() {
+    let committed = false;
+    let scheduled = false;
+    const commitSoon = () => {
+      if (scheduled) return;
+      scheduled = true;
+      setTimeout(() => {
+        committed = true;
+      }, 0);
+    };
+    const run = () => ({ id: RUN, projectId: PROJECT, stage: "moment_detection", status: committed ? "failed" : "running", progress: 40, errorCode: committed ? "detection_failed" : null, createdAt: NOW, updatedAt: NOW });
+    const prisma = {
+      ...database(),
+      project: { findFirst: async () => ({ id: PROJECT }) },
+      workflowRun: {
+        findFirst: async () => {
+          commitSoon();
+          return run();
+        },
+      },
+    };
+    spies.push(spyOn(workflowService, "getLastWorkflowSeq").mockImplementation((async () => {
+      commitSoon();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      return committed ? 12 : 11;
+    }) as never));
+    return { requirePrisma: () => prisma, resolveProjectScope: async () => ({}) } as unknown as ProjectService;
+  }
+
+  test("getWorkflowRun never pairs a cursor past the failure with the running run", async () => {
+    const { run, lastSeq } = await ProjectService.prototype.getWorkflowRun.call(racingRunDatabase(), scope, PROJECT, RUN);
+    expect(lastSeq === 12 ? run?.status === "failed" : lastSeq === 11).toBe(true);
+  });
+});
+
+test("the Project snapshot names the current ingest job, so the page follows that job's events", async () => {
+  const JOB = "00000000-0000-4000-8000-0000000000b1";
+  const prisma = { ...database(), ingestJob: { count: async () => 2, findFirst: async () => ({ jobType: "upload", id: JOB, createdAt: NOW }) } };
+  const snapshot = await ProjectService.prototype.getProjectSnapshot.call(service(prisma as never, 5), scope, PROJECT);
+  expect(snapshot.ingestJob).toEqual({ id: JOB, createdAt: NOW.toISOString() });
+  expect((await ProjectService.prototype.getProjectSnapshot.call(service(database(), 5), scope, PROJECT)).ingestJob).toBeNull();
+});

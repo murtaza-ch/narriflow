@@ -234,10 +234,10 @@ interface RunMark {
 }
 
 /**
- * What a run (or an ingest job) needs for its clock, bounded and lossless for
- * the estimate: the milestones no other dominates (a higher percent reported
- * earlier dominates), every retry with the phase event that ended it, and the
- * import's newest start.
+ * What a run (or an ingest job) needs for its clock: the milestones no other
+ * dominates (a higher percent reported earlier dominates), its phase, queued
+ * and retry marks in order, and the import's newest start. Folding is
+ * order-free, and joining two records equals folding their events once.
  */
 export interface RunRecord {
   frontier: readonly Milestone[];
@@ -292,27 +292,13 @@ function addMilestone(frontier: readonly Milestone[], next: Milestone): readonly
 }
 
 /**
- * Keeps every retry and admission (`queued`) mark and the phase events that
- * bound them: the first phase event, and the first after each retry or
- * admission. Whether a workflow `queued` is a retry depends on a phase event
- * before it, which another part of the history may hold, so the record keeps
- * it as it came and `runPauses` decides. Compacting a part keeps every phase
- * event the whole needs, so live and history records merge losslessly.
+ * The run's marks in sequence order, each once. Marks are kept as they came:
+ * whether a `queued` is a retry, and which phase event ends a backoff, depends
+ * on marks another source (history or the stream) may hold, so only
+ * `runPauses` reads them, over the joined list.
  */
-function compactMarks(marks: readonly RunMark[]): RunMark[] {
-  const bySeq = [...new Map(marks.map((mark) => [mark.seq, mark])).values()].sort((left, right) => left.seq - right.seq);
-  const kept: RunMark[] = [];
-  let boundary = true;
-  for (const mark of bySeq) {
-    if (mark.kind !== "phase") {
-      kept.push(mark);
-      boundary = true;
-    } else if (boundary) {
-      kept.push(mark);
-      boundary = false;
-    }
-  }
-  return kept;
+function orderedMarks(marks: readonly RunMark[]): RunMark[] {
+  return [...new Map(marks.map((mark) => [mark.seq, mark])).values()].sort((left, right) => left.seq - right.seq);
 }
 
 function foldEvent(record: RunRecord, event: ClockEvent): RunRecord {
@@ -321,7 +307,7 @@ function foldEvent(record: RunRecord, event: ClockEvent): RunRecord {
   const { milestone, mark, start } = classify(event);
   return {
     frontier: milestone ? addMilestone(record.frontier, { percent: event.progress, at }) : record.frontier,
-    marks: mark ? compactMarks([...record.marks, { seq: event.seq, at, kind: mark }]) : record.marks,
+    marks: mark ? orderedMarks([...record.marks, { seq: event.seq, at, kind: mark }]) : record.marks,
     earliestAt: record.earliestAt === null ? at : Math.min(record.earliestAt, at),
     newestStart: start && (!record.newestStart || event.seq > record.newestStart.seq) ? { seq: event.seq, at } : record.newestStart,
   };
@@ -343,7 +329,7 @@ function mergeRecord(left: RunRecord, right: RunRecord): RunRecord {
   const earliest = [left.earliestAt, right.earliestAt].filter((at) => at !== null);
   return {
     frontier: right.frontier.reduce(addMilestone, left.frontier),
-    marks: compactMarks([...left.marks, ...right.marks]),
+    marks: orderedMarks([...left.marks, ...right.marks]),
     earliestAt: earliest.length ? Math.min(...earliest) : null,
     newestStart: starts.length ? starts.reduce((newest, start) => (start.seq > newest.seq ? start : newest)) : null,
   };
@@ -426,32 +412,27 @@ export function workflowStageClock(input: {
 }
 
 /**
- * The import's clock covers the current ingest job: the one the newest ingest
- * event belongs to. It starts at that job's newest start or phase event, or
- * with the Project when none is known. A finished job's events say nothing
- * about a new import except that it started after them, so an import in
- * progress whose newest event is terminal starts from that event, with none of
- * the old job's milestones. A failed import keeps its job's clock, where it
- * stopped.
+ * The import's clock covers the current ingest job (`mergeIngestWithLiveEvent`
+ * names it). It starts at that job's newest start or phase event, else at the
+ * job's own creation, and runs on that job's milestones only: a previous job's
+ * events and elapsed time never count for it. The Project's creation is the
+ * fallback when no job is known.
  */
 export function ingestStageClock(input: {
   state: StageClockState;
   projectCreatedAt: string | null;
-  /** The newest ingest event of any ingest stage. */
-  latest: ClockEvent | null;
+  /** The current ingest job; `createdAt` is known for the snapshot's job. */
+  job: { id: string; createdAt: string | null } | null;
   records: RunRecords;
 }): StageClock {
-  const { state, projectCreatedAt, latest, records } = input;
+  const { state, projectCreatedAt, job, records } = input;
   if (state === "todo" || state === "done") return { state, ...IDLE };
+  const record = job ? records[`ingest:${job.id}`] : undefined;
+  const jobStart = job?.createdAt ? epoch(job.createdAt) : null;
   const projectStart = projectCreatedAt === null ? null : epoch(projectCreatedAt);
-  if (!latest) return { state, startedAt: projectStart, milestones: [], pauses: [] };
-  if (state === "active" && (latest.status === "completed" || latest.status === "failed")) {
-    return { state, startedAt: epoch(latest.emittedAt) ?? projectStart, milestones: [], pauses: [] };
-  }
-  const record = records[runRecordKey(latest)];
   return {
     state,
-    startedAt: record?.newestStart?.at ?? projectStart,
+    startedAt: record?.newestStart?.at ?? jobStart ?? record?.earliestAt ?? projectStart,
     milestones: record?.frontier ?? [],
     pauses: runPauses(record),
   };

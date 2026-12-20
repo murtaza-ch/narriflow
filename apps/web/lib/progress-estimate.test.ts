@@ -24,7 +24,7 @@ import {
   STAGE_WEIGHTS,
   workflowStageClock,
 } from "./progress-estimate";
-import { displayFinished, startDisplay, stepDisplay } from "./progress-display";
+import { displayFinished, finishAnimates, startDisplay, stepDisplay } from "./progress-display";
 
 const clock = (partial: Partial<StageClock>): StageClock => ({ state: "active", startedAt: 0, milestones: [], pauses: [], ...partial });
 const shape = (E: number, tailRate = 85 / E) => ({ E, tailRate });
@@ -237,6 +237,18 @@ describe("run records", () => {
     expect(runPauses(mergeRunRecords(history, resumed)[`clip_rendering:${RUN}`])).toEqual([[at(iso(40)), at(iso(70))]]);
   });
 
+  test("a requeue only the history holds, and a restart only the stream delivered, join as one fold", () => {
+    const render = (seq: number, seconds: number, status: string) => event(seq, seconds, 0, { stage: "clip_rendering", status });
+    const all = [render(12, 0, "queued"), render(13, 2, "running"), render(14, 10, "running"), render(15, 20, "running"), render(16, 30, "queued"), render(17, 60, "running")];
+    // The stream delivered 14, then the tab hid; the refetched detail reached 16; the stream resumed with 17.
+    const history = foldRunEvents({}, all.slice(0, 5));
+    const live = foldRunEvents({}, [all[2]!, all[5]!]);
+    const joined = mergeRunRecords(history, live);
+    expect(joined).toEqual(foldRunEvents({}, all));
+    expect(runPauses(joined[`clip_rendering:${RUN}`])).toEqual([[at(iso(30)), at(iso(60))]]);
+    expect(mergeRunRecords(live, history)).toEqual(joined);
+  });
+
   test("an ingest retry's 40% is not a milestone, and the next attempt's phase event ends the pause", () => {
     const events = [
       ingest(1, 0, "ingest_queued", 5),
@@ -301,12 +313,13 @@ describe("clocks from the payload", () => {
     expect(workflowStageClock({ state: "todo", stage: "stt", live: undefined, liveWins: false, run: null, records: {} })).toEqual({ state: "todo", ...idle });
   });
 
-  test("the import starts at the current job's newest start or phase event, with the Project as fallback", () => {
+  test("the import starts at the current job's newest start or phase event, else at the job's creation", () => {
     const projectCreatedAt = iso(-10);
     const queued = ingest(1, 1, "ingest_queued", 5);
     const downloading = ingest(2, 20, "ingest_downloading", 10);
     const records = foldRunEvents({}, [downloading, queued]);
-    expect(ingestStageClock({ state: "active", projectCreatedAt, latest: downloading, records })).toEqual({
+    const job = { id: OLD_JOB, createdAt: iso(0) };
+    expect(ingestStageClock({ state: "active", projectCreatedAt, job, records })).toEqual({
       state: "active",
       startedAt: at(downloading.emittedAt),
       milestones: [
@@ -315,42 +328,30 @@ describe("clocks from the payload", () => {
       ],
       pauses: [],
     });
-    expect(ingestStageClock({ state: "active", projectCreatedAt, latest: null, records: {} })).toEqual({ state: "active", startedAt: at(projectCreatedAt), milestones: [], pauses: [] });
-    expect(ingestStageClock({ state: "active", projectCreatedAt: "not a date", latest: null, records: {} }).startedAt).toBeNull();
+    expect(ingestStageClock({ state: "active", projectCreatedAt, job, records: {} }).startedAt).toBe(at(iso(0)));
+    expect(ingestStageClock({ state: "active", projectCreatedAt, job: null, records: {} })).toEqual({ state: "active", startedAt: at(projectCreatedAt), milestones: [], pauses: [] });
+    expect(ingestStageClock({ state: "active", projectCreatedAt: "not a date", job: null, records: {} }).startedAt).toBeNull();
   });
 
-  test("a manual re-import starts its import near 0, whatever the failed job had reached", () => {
-    const projectCreatedAt = iso(-3600);
-    const history = [
-      ingest(1, -3599, "ingest_queued", 5),
-      ingest(2, -3300, "ingest_normalizing", 75),
-      ingest(3, -3060, "ingest", 100, { status: "failed" }),
-      ingest(4, 0, "ingest_queued", 5, { ingestJobId: NEW_JOB }),
-    ];
-    const records = foldRunEvents({}, history);
-    const current = ingestStageClock({ state: "active", projectCreatedAt, latest: history[3]!, records });
-    expect(current).toEqual({ state: "active", startedAt: at(iso(0)), milestones: [{ percent: 5, at: at(iso(0)) }], pauses: [] });
-    expect(stageLocalPercent(current, stageShape("import", 600), at(iso(1)))).toBeLessThan(7);
+  test("a re-import starts at its own job, never at the previous job's failure or milestones", () => {
+    const failedJob = [ingest(1, -3599, "ingest_queued", 5), ingest(2, -3300, "ingest_normalizing", 75), ingest(3, -3590, "ingest", 100, { status: "failed" })];
+    const records = foldRunEvents({}, failedJob);
+    // Job B was created an hour after A failed and has no event yet.
+    const job = { id: NEW_JOB, createdAt: iso(0) };
+    const current = ingestStageClock({ state: "active", projectCreatedAt: iso(-3600), job, records });
+    expect(current).toEqual({ state: "active", startedAt: at(iso(0)), milestones: [], pauses: [] });
+    expect(stageLocalPercent(current, stageShape("import", 600), at(iso(1)))).toBeLessThan(2);
+    const started = foldRunEvents(records, [ingest(4, 0.5, "ingest_queued", 5, { ingestJobId: NEW_JOB })]);
+    expect(ingestStageClock({ state: "active", projectCreatedAt: iso(-3600), job, records: started }).milestones).toEqual([{ percent: 5, at: at(iso(0.5)) }]);
   });
 
   test("a failed import keeps its job's clock where it stopped", () => {
     const normalizing = ingest(2, -100, "ingest_normalizing", 75);
     const failed = ingest(3, -60, "ingest", 100, { status: "failed" });
     const records = foldRunEvents({}, [normalizing, failed]);
-    expect(ingestStageClock({ state: "failed", projectCreatedAt: iso(-3600), latest: failed, records }).milestones).toEqual([
+    expect(ingestStageClock({ state: "failed", projectCreatedAt: iso(-3600), job: { id: OLD_JOB, createdAt: iso(-200) }, records }).milestones).toEqual([
       { percent: 75, at: at(normalizing.emittedAt) },
     ]);
-  });
-
-  test("an import in progress whose newest event ended a job starts from that event, with none of its milestones", () => {
-    const failed = ingest(3, -60, "ingest", 100, { status: "failed" });
-    const records = foldRunEvents({}, [ingest(2, -100, "ingest_normalizing", 75), failed]);
-    expect(ingestStageClock({ state: "active", projectCreatedAt: iso(-3600), latest: failed, records })).toEqual({
-      state: "active",
-      startedAt: at(failed.emittedAt),
-      milestones: [],
-      pauses: [],
-    });
   });
 });
 
@@ -379,6 +380,8 @@ interface ReplaySample {
   onPace: boolean;
   overrunning: boolean;
   retrying: boolean;
+  /** Every stage is done too far from 100 to animate: the results take over at once. */
+  handedOff: boolean;
 }
 
 const WIRE: Record<ProgressStage, string> = { import: "ingest", transcribe: "stt", detect: "moment_detection", render: "clip_rendering" };
@@ -406,7 +409,7 @@ function clocksAt(events: readonly (ClockEvent & { replay: ReplayEvent })[], t: 
     const state = !latest ? (stage === "import" ? "active" : "todo") : latest.status === "completed" ? "done" : latest.status === "failed" ? "failed" : "active";
     clocks[stage] =
       stage === "import"
-        ? ingestStageClock({ state, projectCreatedAt: new Date(0).toISOString(), latest: latest ?? null, records })
+        ? ingestStageClock({ state, projectCreatedAt: new Date(0).toISOString(), job: { id: "job", createdAt: new Date(0).toISOString() }, records })
         : workflowStageClock({ state, stage: WIRE[stage], live: latest, liveWins: true, run: null, records });
   }
   return clocks;
@@ -416,7 +419,9 @@ function clocksAt(events: readonly (ClockEvent & { replay: ReplayEvent })[], t: 
  * Plays a timeline through the estimator on the panel's 250 ms tick, as the
  * provider does: each tick rebuilds every clock from the events received so
  * far and moves the display one step; a retry's backoff holds it; once every
- * stage is done it finishes to 100. Ticks inside a `hidden` window do not run.
+ * stage is done it finishes to 100 under the cap, or hands off to the results
+ * at once when further than 10 points away. Ticks inside a `hidden` window do
+ * not run.
  */
 function replay(events: readonly ReplayEvent[], options: { sourceSeconds: number | null; hidden?: readonly [number, number][] }): ReplaySample[] {
   const clockEvents = toClockEvents(events);
@@ -431,8 +436,9 @@ function replay(events: readonly ReplayEvent[], options: { sourceSeconds: number
     const active = PROGRESS_STAGES.filter((stage) => clocks[stage].state === "active");
     const retrying = active.some((stage) => stageRetrying(clocks[stage]));
     const complete = PROGRESS_STAGES.every((stage) => clocks[stage].state === "done");
+    const handedOff = display !== null && complete && !finishAnimates(display);
     if (display === null) display = startDisplay(target);
-    else if (!retrying) display = stepDisplay(display, { target, complete });
+    else if (!retrying && !handedOff) display = stepDisplay(display, { target, complete });
     samples.push({
       t,
       target,
@@ -442,8 +448,9 @@ function replay(events: readonly ReplayEvent[], options: { sourceSeconds: number
       onPace: active.every((stage) => stageLocalPercent(clocks[stage], stageShape(stage, options.sourceSeconds), ms) < 95),
       overrunning: active.some((stage) => stageOverrunning(clocks[stage], stageShape(stage, options.sourceSeconds), ms)),
       retrying,
+      handedOff,
     });
-    if (displayFinished(display)) break;
+    if (displayFinished(display) || handedOff) break;
   }
   return samples;
 }
@@ -546,7 +553,7 @@ function expectCoreInvariants(samples: ReplaySample[]) {
   for (let index = 1; index < samples.length; index += 1) {
     const rise = samples[index]!.display - samples[index - 1]!.display;
     expect(rise).toBeGreaterThanOrEqual(0);
-    if (!samples[index]!.terminal) expect(rise).toBeLessThanOrEqual(MAX_RISE_PER_TICK + 1e-9);
+    expect(rise).toBeLessThanOrEqual(MAX_RISE_PER_TICK + 1e-9);
   }
   const firstTerminal = samples.findIndex((sample) => sample.terminal);
   expect(firstTerminal).toBeGreaterThan(0);
@@ -554,10 +561,19 @@ function expectCoreInvariants(samples: ReplaySample[]) {
     expect(sample.target).toBeLessThan(98);
     expect(sample.display).toBeLessThan(98);
   }
-  const terminalAt = samples[firstTerminal]!.t;
+  const terminal = samples[firstTerminal]!;
+  const last = samples.at(-1)!;
+  if (100 - samples[firstTerminal - 1]!.display > 10) {
+    // Too far to animate under the cap: the results take over at once, with no jump drawn.
+    expect(last).toBe(terminal);
+    expect(last.handedOff).toBe(true);
+    return;
+  }
+  // Within 10 points: 100 within a second, shown for one tick, then the results.
   const finished = samples.find((sample) => sample.display === 100);
   expect(finished).toBeDefined();
-  expect(finished!.t - terminalAt).toBeLessThanOrEqual(1);
+  expect(finished!.t - samples[firstTerminal - 1]!.t).toBeLessThanOrEqual(1);
+  expect(last.t - finished!.t).toBe(DISPLAY_TICK_MS / 1000);
 }
 
 describe("replay over Packet B's server schedule", () => {
@@ -568,6 +584,7 @@ describe("replay over Packet B's server schedule", () => {
 
       test("never moves backwards, rises at most 2.5 a tick, stays below 98 until done, then shows 100 within 1 s", () => {
         expectCoreInvariants(samples);
+        expect(samples.at(-1)!.handedOff).toBe(false);
       });
 
       test("the target strictly increases while a stage is active", () => {
@@ -698,6 +715,8 @@ describe("adversarial timelines", () => {
     const sample = (t: number) => samples.find((candidate) => candidate.t === t)!;
     expect(sample(30).target).toBeGreaterThan(sample(29.75).target);
     expectCoreInvariants(samples);
+    // Detection and render finish together, far from 100: the results take over without a jump.
+    expect(samples.at(-1)!.handedOff).toBe(true);
   });
 
   test("duplicate and out-of-order events change nothing", () => {

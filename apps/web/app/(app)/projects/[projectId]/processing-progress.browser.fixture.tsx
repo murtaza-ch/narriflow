@@ -50,6 +50,11 @@ mock.module("./render-clips-button", () => ({ RetryIngestButton: () => <button t
 mock.module("./advanced-clip-settings", () => ({ AdvancedClipSettings: () => null }));
 mock.module("./use-project-generation", () => ({ useProjectGeneration: () => ({ pending: false, error: null, onSubmit: () => {} }) }));
 mock.module("./source-thumb", () => ({ SourceThumb: () => null }));
+mock.module("./pipeline-stepper", () => ({ PipelineStepper: () => <div data-pipeline-stepper /> }));
+mock.module("./project-share-button", () => ({ ProjectShareButton: () => null }));
+mock.module("./project-brand-picker", () => ({ ProjectBrandPicker: () => null }));
+mock.module("./finishing-status", () => ({ FinishingStatus: () => null }));
+mock.module("../_components/delete-project-button", () => ({ DeleteProjectButton: () => null }));
 
 const realNow = Date.now;
 let now = T0;
@@ -125,6 +130,8 @@ interface PageState {
   clips: number;
   showProcessingPanel: boolean;
   tab: "clips" | "activity";
+  /** The snapshot's current ingest job; job A, created with the Project, unless given. */
+  ingestJob?: { id: string; createdAt: string } | null;
 }
 
 let seq = 0;
@@ -213,6 +220,7 @@ async function loadPage() {
   const { QueryClientProvider } = await import("@tanstack/react-query");
   const { ProjectClipsTab } = await import("./project-clips-tab");
   const { ProjectEventsProvider } = await import("./project-events-provider");
+  const { ProjectHeader } = await import("./project-header");
   const { UpgradeProvider } = await import("../../_components/upgrade");
   type Tab = Parameters<typeof ProjectClipsTab>[0];
   Page = ({ state }) => {
@@ -230,7 +238,9 @@ async function loadPage() {
       activeRun: state.activeRun,
       progress: { status: "processing", active: true },
       project: { ingestStatus: state.ingestStatus, createdAt: iso(0) },
+      ingestJob: state.ingestJob === undefined ? { id: JOB, createdAt: iso(0) } : state.ingestJob,
     } as unknown as Parameters<typeof ProjectEventsProvider>[0]["snapshot"];
+    const project = { id: PROJECT, title: "Show", ingestStatus: state.ingestStatus, ingestErrorCode: null, sourceDurationSeconds: 600, sourceType: "upload", sourceProvider: null, sourceInput: null, sourceMediaUrl: "", thumbnail: null, notifyOnComplete: false, languageCode: "en", createdAt: iso(0), expiresAt: null } as unknown as Tab["project"];
     const view = {
       isDraftPack: false,
       showProcessingPanel: state.showProcessingPanel,
@@ -244,6 +254,11 @@ async function loadPage() {
       ingestRetryLimitMessage: "",
       quotaBlockedMessage: null,
       quotaUpgrade: null,
+      // The snapshot's badge says "Rendering" while it reports work in flight.
+      headerBadge: state.showProcessingPanel ? { status: "processing", label: "Rendering" } : null,
+      runInFlight: true,
+      steps: [],
+      canManageReview: false,
       advancedSettings: { sourceDurationSec: 600, sourceFrames: [], defaultProcessingStartSec: null, defaultProcessingEndSec: null, defaultCaptionPreset: "brand_default" },
     } as unknown as Tab["view"];
     return (
@@ -251,11 +266,20 @@ async function loadPage() {
         <ChakraProvider value={system}>
           <UpgradeProvider currentTier="pro" billingMode="change_plan" canManageBilling={false}>
             <ProjectEventsProvider projectId={PROJECT} snapshot={snapshot} initialEvents={state.history} pipeline={pipeline} working={state.showProcessingPanel}>
+              <ProjectHeader
+                projectId={PROJECT}
+                project={project}
+                detail={{ finishing: null, clips: [], tab: "clips", tabData: { brandChoices: [] }, access: { role: "owner" } } as unknown as Tab["detail"]}
+                view={view}
+                plan={{} as Parameters<typeof ProjectHeader>[0]["plan"]}
+                actor={{ firstName: null, lastName: null, email: null, imageUrl: null }}
+                clipsTabActive={state.tab === "clips"}
+              />
               {state.tab === "clips" ? (
                 <ProjectClipsTab
                   projectId={PROJECT}
                   detail={{ clips: Array.from({ length: state.clips }, (_, index) => ({ id: `clip-${index}`, renderVariants: [] })) } as unknown as Tab["detail"]}
-                  project={{ id: PROJECT, title: "Show", ingestStatus: state.ingestStatus, sourceDurationSeconds: 600, sourceType: "upload", sourceInput: null, sourceMediaUrl: "", thumbnail: null, notifyOnComplete: false, languageCode: "en" } as unknown as Tab["project"]}
+                  project={project}
                   view={view}
                   campaign={{ availability: {}, upgradePrompts: {} } as unknown as Tab["campaign"]}
                   sourceVideoUrl={null}
@@ -322,10 +346,23 @@ async function live(...events: WorkflowStageUpdatedEvent[]) {
 const bar = (host: HTMLElement) => host.querySelector('[role="progressbar"]');
 const percent = (host: HTMLElement) => Number(bar(host)?.getAttribute("aria-valuenow"));
 const width = (host: HTMLElement) => Number.parseFloat((bar(host)?.firstElementChild as HTMLElement | null)?.style.width ?? "NaN");
+const badge = (host: HTMLElement) => [...host.querySelectorAll("h1 ~ div *")].some((node) => node.textContent === "Rendering");
+const pipelineShown = (host: HTMLElement) => host.querySelector("[data-pipeline-stepper]") !== null;
 const status = (host: HTMLElement) => host.querySelector("[data-progress-status]")?.textContent ?? "";
 const footer = (host: HTMLElement) => host.textContent?.includes("Safe to leave this page; processing keeps going.") ?? false;
-const meter = (host: HTMLElement) =>
-  Number.parseFloat((host.querySelector('[aria-current="step"] [aria-hidden="true"] > div') as HTMLElement | null)?.style.width ?? "NaN");
+/** The active step's meter fill width; a meter must be drawn. */
+const meter = (host: HTMLElement) => {
+  const value = Number.parseFloat((host.querySelector('[aria-current="step"] [data-step-meter-fill]') as HTMLElement | null)?.style.width ?? "NaN");
+  expect(Number.isFinite(value)).toBe(true);
+  expect(value).toBeGreaterThan(0);
+  return value;
+};
+async function setVisible(next: boolean) {
+  await act(async () => {
+    visibility.value = next;
+    for (const listener of visibility.listeners) listener();
+  });
+}
 
 /** Widths across ticks never fall and rise at most 2.5. */
 async function expectSmooth(host: HTMLElement, ticks: number) {
@@ -412,34 +449,76 @@ describe("the processing bar on the real Clips tab", () => {
     expect(width(reloaded.host)).toBeGreaterThan(shown);
   });
 
+  /** The success refetch: the clips are in and the view no longer asks for the panel. */
+  const succeeded = (state: PageState, completed: WorkflowStageUpdatedEvent): PageState => ({
+    ...state,
+    render: stage("completed", 100),
+    activeRun: { ...state.activeRun!, status: "completed", progress: 100, updatedAt: completed.emittedAt },
+    lastSeq: completed.seq,
+    history: [...state.history, completed],
+    clips: 3,
+    showProcessingPanel: false,
+  });
+
   for (const firstSignal of ["a live completion", "the success refetch"] as const) {
-    test(`a fast success shows 100% before the clips, within 1 s, after ${firstSignal}`, async () => {
-      now = T0 + 230_000;
+    test(`a success close to 100 animates under the cap, shows 100 for a tick, then the clips, after ${firstSignal}`, async () => {
+      now = T0 + 300_000;
       const state = rendering();
       const page = await mount(state);
       await tick(8);
-      const completed = event(231, "clip_rendering", "completed", 100);
-      now = T0 + 231_000;
-      if (firstSignal === "a live completion") await live(completed);
+      const start = width(page.host);
+      expect(100 - start).toBeLessThanOrEqual(10);
+      const completed = event(301, "clip_rendering", "completed", 100);
+      now = T0 + 301_000;
+      // The heading's pipeline stays folded while the panel shows it.
+      expect(pipelineShown(page.host)).toBe(false);
+      expect(badge(page.host)).toBe(true);
+      if (firstSignal === "a live completion") {
+        await live(completed);
+        // A confirmed success outdates the badge, and nothing is left to keep going.
+        expect(badge(page.host)).toBe(false);
+        expect(footer(page.host)).toBe(false);
+      }
       // 100 ms later the refetch has the clips and no panel.
       now += 100;
-      await page.show({
-        ...state,
-        render: stage("completed", 100),
-        activeRun: { ...state.activeRun!, status: "completed", progress: 100, updatedAt: iso(231) },
-        lastSeq: completed.seq,
-        history: [...state.history, completed],
-        clips: 3,
-        showProcessingPanel: false,
-      });
+      await page.show(succeeded(state, completed));
       expect(bar(page.host)).not.toBeNull();
       expect(page.host.querySelector("[data-clips]")).toBeNull();
-      const seen: number[] = [];
-      for (let index = 0; index < 4 && bar(page.host); index += 1) {
+      let previous = width(page.host);
+      let ticks = 0;
+      while (bar(page.host) && width(page.host) < 100) {
         await tick();
-        if (bar(page.host)) seen.push(percent(page.host));
+        ticks += 1;
+        expect(width(page.host) - previous).toBeLessThanOrEqual(2.5 + 1e-9);
+        previous = width(page.host);
       }
-      expect(seen).toContain(100);
+      expect(ticks).toBeLessThanOrEqual(4);
+      expect(percent(page.host)).toBe(100);
+      expect(page.host.querySelector("[data-clips]")).toBeNull();
+      // The panel still shows the pipeline while it finishes; the heading does not repeat it.
+      expect(pipelineShown(page.host)).toBe(false);
+      await tick();
+      expect(bar(page.host)).toBeNull();
+      expect(pipelineShown(page.host)).toBe(true);
+      expect(page.host.querySelector("[data-clips]")?.textContent).toBe("3 clips");
+    });
+
+    test(`a success far from 100 hands off to the clips without drawing a jump, after ${firstSignal}`, async () => {
+      now = T0 + 200_000;
+      const state = rendering();
+      const page = await mount(state);
+      await tick(8);
+      const shown = width(page.host);
+      expect(100 - shown).toBeGreaterThan(10);
+      const completed = event(201, "clip_rendering", "completed", 100);
+      now = T0 + 201_000;
+      if (firstSignal === "a live completion") {
+        await live(completed);
+        // Still on screen until the refetch, holding where it was.
+        await tick(3);
+        expect(width(page.host)).toBe(shown);
+      }
+      await page.show(succeeded(state, completed));
       expect(bar(page.host)).toBeNull();
       expect(page.host.querySelector("[data-clips]")?.textContent).toBe("3 clips");
     });
@@ -481,6 +560,86 @@ describe("the processing bar on the real Clips tab", () => {
     await expectSmooth(page.host, 8);
   });
 
+  /** Job A failed at 10 s on a 600 s source; the page shows it stopped. */
+  function failedImportState(): PageState {
+    seq = 0;
+    const failedImport: PageState = {
+      ingestStatus: "failed",
+      transcribe: none,
+      detect: none,
+      render: none,
+      activeRun: null,
+      lastSeq: 0,
+      history: [event(0, "ingest_queued", "queued", 5), event(2, "ingest_downloading", "running", 10), event(10, "ingest", "failed", 100, { errorCode: "ingest_failed" })],
+      clips: 0,
+      showProcessingPanel: true,
+      tab: "clips",
+    };
+    failedImport.lastSeq = seq;
+    return failedImport;
+  }
+
+  for (const order of ["the mixed response first", "the complete response first"] as const) {
+    test(`a re-import an hour after the failure starts at its own job, with ${order}`, async () => {
+      now = T0 + 20_000;
+      const failed = failedImportState();
+      const page = await mount(failed);
+      expect(status(page.host)).toStartWith("Stopped at");
+      const failure = failed.history.at(-1)!;
+      // Job B was admitted at 3599 s. The mixed response: the cursor read stopped
+      // before A's failure, the history still ends with it, the Project read sees B queued.
+      const jobB = { id: NEW_JOB, createdAt: iso(3599) };
+      const mixed: PageState = { ...failed, ingestStatus: "queued", ingestJob: jobB, lastSeq: failure.seq - 1 };
+      const queuedB = event(3599.5, "ingest_queued", "queued", 5, { ingestJobId: NEW_JOB });
+      const complete: PageState = { ...mixed, lastSeq: queuedB.seq, history: [...failed.history, queuedB] };
+      now = T0 + 3_600_000;
+      for (const response of order === "the mixed response first" ? [mixed, complete] : [complete, mixed]) {
+        await page.show(response);
+        // Another job's failure never stops B, and none of A's time or progress counts for it.
+        expect(status(page.host)).toStartWith("Importing your video");
+        expect(width(page.host)).toBeLessThan(2.5);
+        expect(meter(page.host)).toBeLessThan(10);
+      }
+      await expectSmooth(page.host, 8);
+      expect(width(page.host)).toBeLessThan(5);
+    });
+  }
+
+  test("a saved value from an earlier job is ignored while a new job retries", async () => {
+    seq = 0;
+    // Job A running at its start: the page shows about 1% and saves it.
+    const jobA: PageState = { ...failedImportState(), ingestStatus: "downloading", history: [event(0, "ingest_queued", "queued", 5), event(2, "ingest_downloading", "running", 10)] };
+    jobA.lastSeq = seq;
+    now = T0 + 3_000;
+    const first = await mount(jobA);
+    expect(width(first.host)).toBeLessThan(5);
+    await first.unmount();
+    // A failed later; job B was admitted at 100 s, downloaded and is now in a retry's backoff.
+    const jobB: PageState = {
+      ...jobA,
+      ingestStatus: "queued",
+      ingestJob: { id: NEW_JOB, createdAt: iso(100) },
+      history: [
+        ...jobA.history,
+        event(10, "ingest", "failed", 100),
+        event(100, "ingest_queued", "queued", 5, { ingestJobId: NEW_JOB }),
+        event(101, "ingest_downloading", "running", 10, { ingestJobId: NEW_JOB }),
+        event(130, "ingest_downloading", "running", 60, { ingestJobId: NEW_JOB }),
+        event(160, "ingest_retrying", "queued", 40, { ingestJobId: NEW_JOB }),
+      ],
+    };
+    jobB.lastSeq = seq;
+    now = T0 + 161_000;
+    const reopened = await mount(jobB);
+    const resumed = width(reopened.host);
+    await reopened.unmount();
+    browser.sessionStorage.clear();
+    const fresh = await mount(jobB);
+    expect(status(fresh.host)).toContain("Retrying");
+    expect(resumed).toBe(width(fresh.host));
+    expect(resumed).toBeGreaterThan(10);
+  });
+
   test("a failed import re-imported by a refetch, with no live event, starts near 0 instead of the old job's floor", async () => {
     seq = 0;
     const failedImport: PageState = {
@@ -509,7 +668,7 @@ describe("the processing bar on the real Clips tab", () => {
     expect(status(page.host)).toStartWith("Stopped at");
     const retried = event(600, "ingest_queued", "queued", 5, { ingestJobId: NEW_JOB });
     now = T0 + 601_000;
-    await page.show({ ...failedImport, ingestStatus: "queued", lastSeq: retried.seq, history: [...failedImport.history, retried] });
+    await page.show({ ...failedImport, ingestStatus: "queued", ingestJob: { id: NEW_JOB, createdAt: iso(600) }, lastSeq: retried.seq, history: [...failedImport.history, retried] });
     expect(status(page.host)).toStartWith("Importing your video");
     expect(width(page.host)).toBeLessThan(5);
     await expectSmooth(page.host, 4);
@@ -560,5 +719,44 @@ describe("the processing bar on the real Clips tab", () => {
     expect(status(page.host)).not.toContain("Retrying");
     await tick(8);
     expect(width(page.host)).toBeGreaterThan(held);
+    expect(meter(page.host)).toBeGreaterThan(heldMeter);
+  });
+
+  test("a hidden tab runs no display tick, and coming back resumes at the capped pace", async () => {
+    now = T0 + 160_000;
+    const state = rendering();
+    const page = await mount(state);
+    await tick(4);
+    expect(displayTicks.size).toBe(1);
+    await setVisible(false);
+    expect(displayTicks.size).toBe(0);
+    const hidden = width(page.host);
+    now += 60_000;
+    await tick(4);
+    expect(width(page.host)).toBe(hidden);
+    await setVisible(true);
+    expect(displayTicks.size).toBe(1);
+    expect(width(page.host)).toBe(hidden);
+    const back = width(page.host);
+    await tick();
+    expect(width(page.host) - back).toBeCloseTo(2.5, 9);
+    await expectSmooth(page.host, 8);
+  });
+
+  test("a success while the tab is hidden, far from 100, hands off to the clips on return without animating", async () => {
+    now = T0 + 200_000;
+    const state = rendering();
+    const page = await mount(state);
+    await tick(8);
+    await setVisible(false);
+    expect(100 - width(page.host)).toBeGreaterThan(10);
+    const completed = event(260, "clip_rendering", "completed", 100);
+    now = T0 + 260_000;
+    await page.show(succeeded(state, completed));
+    expect(displayTicks.size).toBe(0);
+    await setVisible(true);
+    expect(bar(page.host)).toBeNull();
+    expect(displayTicks.size).toBe(0);
+    expect(page.host.querySelector("[data-clips]")?.textContent).toBe("3 clips");
   });
 });

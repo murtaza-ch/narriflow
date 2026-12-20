@@ -193,7 +193,7 @@ function ProjectBody({
 					view={view}
 					plan={plan}
 					actor={actor}
-					processingPanelVisible={activeTab === "clips" && view.showProcessingPanel}
+					clipsTabActive={activeTab === "clips"}
 				/>
 				{view.viewOnlyNote ? (
 					<Flex
