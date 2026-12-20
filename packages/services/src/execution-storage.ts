@@ -2,7 +2,7 @@ import { isExecutionInputKey } from "./execution-input-key";
 import {
   AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CopyObjectCommand,
   CreateMultipartUploadCommand, GetObjectCommand, HeadObjectCommand,
-  ListMultipartUploadsCommand, ListPartsCommand, S3Client, UploadPartCommand,
+  ListMultipartUploadsCommand, ListPartsCommand, PutObjectCommand, S3Client, UploadPartCommand,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { createFetchR2Client } from "./r2-fetch-client";
@@ -14,7 +14,7 @@ const REQUEST_TIMEOUT_MS = 10_000;
 export class ExecutionStorageError extends Error {
   constructor(readonly code: "storage_configuration_invalid" | "storage_assignment_invalid" | "storage_grant_expired" |
     "storage_object_missing" | "storage_upload_missing" | "storage_source_changed" | "storage_provider_failed" |
-    "storage_parts_invalid" | "storage_part_checksum_unavailable" | "storage_completion_unconfirmed") {
+    "storage_parts_invalid" | "storage_part_checksum_unavailable" | "storage_completion_unconfirmed" | "storage_object_mismatch") {
     super(code); this.name = "ExecutionStorageError";
   }
 }
@@ -72,9 +72,9 @@ function partBytes(value: ExecutionMultipartAssignment, number: number) {
   return Math.min(value.partSizeBytes, value.byteLength - (number - 1) * value.partSizeBytes);
 }
 
-/** Content-MD5 is the one proven R2 UploadPart checksum plan. SHA256 remains
- * executor-measured evidence; neither ListParts nor HEAD independently verifies
- * the full-object SHA256. Provider operations only. Callers must authorize fences and persist create/complete intent before calling. */
+/** Content-MD5 is the one proven R2 UploadPart checksum plan, so a multipart
+ * object's SHA256 remains executor-measured evidence. A single PUT signs its
+ * SHA256: R2 refuses other bytes, and HEAD reads the checksum back. Provider operations only. Callers must authorize fences and persist create/complete intent before calling. */
 export function createExecutionStorage(config: ExecutionStorageConfig, options: { client?: S3Client; now?: () => Date } = {}) {
   if (!/^[a-f0-9]{32}$/.test(config.accountId) || !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(config.bucket) ||
     typeof config.accessKeyId !== "string" || !config.accessKeyId || typeof config.secretAccessKey !== "string" || !config.secretAccessKey) throw new ExecutionStorageError("storage_configuration_invalid");
@@ -206,6 +206,39 @@ export function createExecutionStorage(config: ExecutionStorageConfig, options: 
         expiresIn: ttl.seconds, signingDate: ttl.issuedAt, signableHeaders: new Set(["if-match", "range"]),
       }));
       return { url, headers: { "If-Match": frozen.etag, Range: range }, expiresAt: ttl.expiresAt };
+    },
+    /** One create-only PUT of a whole output of at most one part. Its length, type, metadata, SHA-256 and
+     * `If-None-Match: *` are signed headers: R2 refuses other bytes (400 BadDigest), a request without them (403),
+     * and any write once the key exists (412). The checksum and metadata stay out of the query string so they stay signed. */
+    async signPut(value: ExecutionStorageObject, input: ExecutionGrantWindow & { checksumSha256: string }): Promise<ExecutionStorageGrant> {
+      object(value);
+      if (value.byteLength > EXECUTION_PART_SIZE_BYTES || !checksum(input.checksumSha256)) throw new ExecutionStorageError("storage_assignment_invalid");
+      const ttl = expiry(input);
+      const url = await provider(() => getSignedUrl(client, new PutObjectCommand({ Bucket: bucket, Key: value.storageKey, ContentType: value.contentType,
+        ContentLength: value.byteLength, ChecksumSHA256: input.checksumSha256, IfNoneMatch: "*", Metadata: metadata(value) }), {
+        expiresIn: ttl.seconds, signingDate: ttl.issuedAt, signableHeaders: new Set(["content-length", "content-type", "if-none-match"]),
+        unhoistableHeaders: new Set(["x-amz-checksum-sha256", "x-amz-meta-execution-artifact-id", "x-amz-meta-execution-binding-hash"]),
+      }));
+      return { url, headers: { "Content-Length": String(value.byteLength), "Content-Type": value.contentType, "If-None-Match": "*",
+        "x-amz-checksum-sha256": input.checksumSha256, "x-amz-meta-execution-artifact-id": value.artifactId,
+        "x-amz-meta-execution-binding-hash": value.bindingHash }, expiresAt: ttl.expiresAt };
+    },
+    /** The single PUT stored at this assignment, only when R2 holds exactly these bytes: the planned length, type and
+     * metadata, and the SHA-256 R2 verified on write. Null when nothing is stored; other stored bytes are a refusal. */
+    async headPut(value: ExecutionStorageObject, checksumSha256: string, signal?: AbortSignal): Promise<ExecutionStoredObject | null> {
+      object(value);
+      if (!checksum(checksumSha256)) throw new ExecutionStorageError("storage_assignment_invalid");
+      try {
+        const found = await provider(abortSignal => client.send(new HeadObjectCommand({ Bucket: bucket, Key: value.storageKey, ChecksumMode: "ENABLED" }), { abortSignal }), signal);
+        if (!etag(found.ETag) || found.ContentLength !== value.byteLength || found.ContentType !== value.contentType || found.ChecksumSHA256 !== checksumSha256 ||
+          found.Metadata?.["execution-artifact-id"] !== value.artifactId || found.Metadata?.["execution-binding-hash"] !== value.bindingHash) {
+          throw new ExecutionStorageError("storage_object_mismatch");
+        }
+        return { key: value.storageKey, etag: found.ETag, byteLength: found.ContentLength, contentType: found.ContentType };
+      } catch (error) {
+        if (error instanceof ExecutionStorageError && error.code === "storage_object_missing") return null;
+        throw error;
+      }
     },
     listParts,
     /** Completes only when the stored parts are exactly the planned ones, in order. */

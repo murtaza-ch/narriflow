@@ -10,7 +10,8 @@ import { createAssignedArtifactStorage } from "./artifact-storage";
 async function prepare(stage: "translation_intent" | "translation_result", maxBytes: number, textLength = 0) {
   const attemptToken = randomUUID(), owner = randomUUID(), artifactId = randomUUID(), bindingHash = "a".repeat(64);
   const reference = { dispatchId: randomUUID(), deploymentEpoch: 1, generation: 1, kind: "modal_execution", subject: { kind: "workflow_run", id: randomUUID() }, inputHash: "b".repeat(64) } as const;
-  const assignment = { id: artifactId, attemptToken, owner, role: "probe", bindingHash, contentType: "application/json", maxBytes: BigInt(maxBytes), storageKey: `execution/1/${attemptToken}/${owner}/${artifactId}`, committedAt: null };
+  const assignment = { id: artifactId, attemptToken, owner, role: "probe", bindingHash, contentType: "application/json", maxBytes: BigInt(maxBytes), storageKey: `execution/1/${attemptToken}/${owner}/${artifactId}`, committedAt: null,
+    uploadByteLength: null, checksumSha256: null, sourceEtag: null };
   const value = { version: 1, kind: "dubbing_checkpoint", stage, dubId: randomUUID(), requestHash: "c".repeat(64),
     ...(stage === "translation_intent" ? { bodySha256: "d".repeat(64) } : { segments: Array.from({ length: Math.ceil(textLength / 10_000) }, () => "e".repeat(10_000)), providerRequestId: "resp_offline" }) };
   const bytes = new TextEncoder().encode(JSON.stringify(value)), sha256 = createHash("sha256").update(bytes).digest("hex");

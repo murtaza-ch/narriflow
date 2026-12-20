@@ -19,6 +19,11 @@ from .transfer import WorkPackage, load_work_package
 
 NativeOperation = Callable[[ExecutorSession, WorkPackage, Path], Awaitable[None]]
 _TERMINAL = {"completed", "failed", "cancelled", "expired", "superseded", "released", "retry_due"}
+# Every render group status a commit reply can carry, and the disposition a
+# trailing read would then report for the attempt. A group still `queued` is
+# being retried, so its attempt's end is read, as is any status not listed.
+_COMMITTED_OUTCOME = {"completed": "completed", "partial": "completed", "failed": "failed",
+                      "superseded": "superseded", "queued": None}
 _logger = logging.getLogger(__name__)
 
 
@@ -156,4 +161,7 @@ async def _run(session: ExecutorSession, function_name: str, operation: NativeOp
             pass
         return await _observe(session)
     else:
-        return await _observe(session)
+        # A final commit that reported its group's terminal outcome already
+        # answered what the trailing read would. Anything else still reads.
+        outcome = _COMMITTED_OUTCOME.get(session.commit_outcome)
+        return {"disposition": outcome} if outcome is not None else await _observe(session)

@@ -2,7 +2,7 @@ import { admitMediaCleanupObligations } from "./media-cleanup-admission";
 import { publicationEphemeralSchema, type PublicationEphemeral } from "@narriflow/validators/publication-execution";
 import type { ExecutionArtifact, Prisma, PrismaClient } from "@prisma/client";
 import { executionOutputDescriptorSchema, executionPartPlanSchema, executionTransferCommandSchema, executionTransferDispositionSchema,
-  EXECUTION_TRANSFER_PART_BYTES, type ExecutionOutputDescriptor, type ExecutionPartPlan, type ExecutionTransferCommand, type ExecutionTransferDisposition } from "@narriflow/validators/execution-transfer";
+  EXECUTION_TRANSFER_PART_BYTES, EXECUTION_TRANSFER_SINGLE_PUT_MAX_BYTES, isExecutionSinglePut, type ExecutionOutputDescriptor, type ExecutionPartPlan, type ExecutionTransferCommand, type ExecutionTransferDisposition } from "@narriflow/validators/execution-transfer";
 import { executionMediaFunctionSchema } from "@narriflow/validators/execution";
 import { uploadMimeTypes } from "@narriflow/validators";
 import type { ExecutorLiveAuthority } from "./executor-control";
@@ -62,6 +62,11 @@ const granted = { disposition: "transfer_granted" };
 function isGranted(value: Prisma.JsonValue) { return value !== null && typeof value === "object" && !Array.isArray(value) && value.disposition === "transfer_granted"; }
 function isPending(value: Prisma.JsonValue) { return value !== null && typeof value === "object" && !Array.isArray(value) && value.disposition === "transfer_pending"; }
 function wireGrant(value: { url: string; headers: Record<string, string>; expiresAt: Date }) { return { ...value, expiresAt: value.expiresAt.toISOString() }; }
+function base64Sha256(hex: string) { return btoa(String.fromCharCode(...(hex.match(/../g) ?? []).map(pair => Number.parseInt(pair, 16)))); }
+function stored(row: ExecutionArtifact) {
+  if (!row.uploadByteLength) return invalid();
+  return { artifactId: row.id, storageKey: row.storageKey, bindingHash: row.bindingHash, contentType: row.contentType, byteLength: Number(row.uploadByteLength) };
+}
 function assignment(row: ExecutionArtifact): ExecutionMultipartAssignment {
   if (!row.multipartUploadId || !row.uploadByteLength) return invalid();
   return { artifactId: row.id, storageKey: row.storageKey, bindingHash: row.bindingHash, contentType: row.contentType,
@@ -152,6 +157,8 @@ export function createExecutionTransfer<TRef, TPrepared = undefined>(options: Op
       if (replay) return { answer: replay };
       const found = await row(tx, command.artifactId, authority);
       firstAttempt = found.uploadByteLength === null;
+      // An output of at most one part is a single PUT. Only a source pin keeps multipart at that size.
+      if (found.sourceEtag === null && command.byteLength <= EXECUTION_TRANSFER_SINGLE_PUT_MAX_BYTES) return invalid();
       if (found.committedAt || found.multipartCompleteIntentAt || found.multipartAbortIntentAt || !contentTypes[found.role]?.includes(command.contentType) || BigInt(command.byteLength) > found.maxBytes ||
         (found.sourceByteLength !== null && found.sourceByteLength !== BigInt(command.byteLength)) ||
         (found.uploadByteLength !== null && (found.uploadByteLength !== BigInt(command.byteLength) || found.contentType !== command.contentType))) return invalid();
@@ -201,12 +208,13 @@ export function createExecutionTransfer<TRef, TPrepared = undefined>(options: Op
     await recordGrant(tx, verified, authority, expires);
     return value;
   }
-  async function grant(command: Extract<ExecutionTransferCommand, { action: "upload-parts" | "source-range" }>, verified: VerifiedExecutionRequest) {
+  async function grant(command: Extract<ExecutionTransferCommand, { action: "upload-parts" | "source-range" | "upload-put" }>, verified: VerifiedExecutionRequest) {
     // Only local presigning runs while these locks are held. Storage mutations
     // retain their existing persisted-intent phases outside the transaction.
     return options.authority.withAuthority(command.fence, true, async (tx, authority) => {
       const found = await row(tx, command.artifactId, authority);
       if (found.committedAt || found.multipartCompleteIntentAt || found.multipartAbortIntentAt) return invalid();
+      if (command.action === "upload-put") return grantPut(tx, found, authority, command, verified);
       if (command.action === "upload-parts") return recordParts(tx, found, authority, command.parts, verified, grants => ({ disposition: "upload_parts", artifactId: found.id, grants }));
       if (!options.resolvePinSource) return invalid();
       const frozen = await options.resolvePinSource(found, authority, tx);
@@ -215,6 +223,19 @@ export function createExecutionTransfer<TRef, TPrepared = undefined>(options: Op
       const range = wireGrant(await options.storage.signSourceRange(assignment(found), frozen, { start, end: start + partBytes(found, command.partNumber), ...authority }));
       return retainGrant(tx, found, authority, verified, { disposition: "source_range", artifactId: found.id, partNumber: command.partNumber, grant: range }, [Date.parse(range.expiresAt)]);
     }, verified);
+  }
+  /** The first grant fixes the output's length, type and SHA-256. Every later grant for its key signs the same
+   * values, so R2 can only ever hold these bytes there, and `If-None-Match: *` stops any second write. */
+  async function grantPut(tx: Tx, found: ExecutionArtifact, authority: ExecutorLiveAuthority, command: Extract<ExecutionTransferCommand, { action: "upload-put" }>,
+    verified: VerifiedExecutionRequest) {
+    if (found.sourceEtag !== null || found.multipartUploadId || !contentTypes[found.role]?.includes(command.contentType) || BigInt(command.byteLength) > found.maxBytes ||
+      (found.uploadByteLength !== null && (found.uploadByteLength !== BigInt(command.byteLength) || found.contentType !== command.contentType || found.checksumSha256 !== command.sha256))) return invalid();
+    const current = found.uploadByteLength !== null ? found : await tx.executionArtifact.update({ where: { id: found.id },
+      data: { uploadByteLength: BigInt(command.byteLength), contentType: command.contentType, checksumSha256: command.sha256 } });
+    if (!isExecutionSinglePut(current)) return invalid();
+    const put = wireGrant(await options.storage.signPut(stored(current), { ...authority, checksumSha256: base64Sha256(command.sha256) }));
+    return retainGrant(tx, current, authority, verified, { disposition: "upload_put", artifactId: current.id, key: current.storageKey,
+      byteLength: command.byteLength, sha256: command.sha256, grant: put }, [Date.parse(put.expiresAt)]);
   }
   async function recordGrant(tx: Tx, verified: VerifiedExecutionRequest, authority: ExecutorLiveAuthority, expires: readonly number[], permissionExpiresAt?: Date) {
     const [recordClock] = await tx.$queryRaw<Array<{ now: Date }>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS "now"`;
@@ -233,6 +254,8 @@ export function createExecutionTransfer<TRef, TPrepared = undefined>(options: Op
       throw new ExecutionStorageError("storage_grant_expired");
     }
   }
+  /** Seals a multipart upload. For a single PUT it only reads back what R2 stored: an executor that lost its PUT
+   * answer, or met 412 on a retry, learns here whether the stored object is exactly its own. */
   async function complete(command: Extract<ExecutionTransferCommand, { action: "upload-complete" }>, verified: VerifiedExecutionRequest): Promise<ExecutionTransferDisposition> {
     let firstAttempt = false;
     const started = await options.authority.withAuthority(command.fence, true, async (tx, authority) => {
@@ -241,6 +264,8 @@ export function createExecutionTransfer<TRef, TPrepared = undefined>(options: Op
       const found = await row(tx, command.artifactId, authority);
       firstAttempt = found.multipartCompleteIntentAt === null;
       if (found.multipartAbortIntentAt || found.uploadByteLength !== BigInt(command.byteLength) || (found.checksumSha256 && found.checksumSha256 !== command.sha256)) return invalid();
+      // A single PUT's grant recorded its SHA-256, so the check above already bound it.
+      if (isExecutionSinglePut(found)) return { record: found, single: true };
       assignment(found);
       const parts = executionPartPlanSchema.parse(found.multipartPartChecksums);
       if (parts.length !== Math.ceil(command.byteLength / EXECUTION_TRANSFER_PART_BYTES) || parts.some(part => !part)) return invalid();
@@ -248,19 +273,8 @@ export function createExecutionTransfer<TRef, TPrepared = undefined>(options: Op
     }, verified);
     if (started.answer) return started.answer;
     const { record } = started;
-    const upload = assignment(record);
-    // Completion never starts before its intent is recorded, so a first attempt has no object to find.
-    let target = firstAttempt ? null : await options.storage.head(upload);
-    if (!target) {
-      try {
-        target = await options.storage.complete(upload, executionPartPlanSchema.parse(record.multipartPartChecksums).map(part => part ? part[1] : invalid()));
-      } catch (error) {
-        if (!(error instanceof ExecutionStorageError) || !["storage_completion_unconfirmed", "storage_upload_missing"].includes(error.code)) throw error;
-        target = await options.storage.head(upload);
-        if (!target) throw new ExecutionStorageError("storage_completion_unconfirmed");
-      }
-    }
-    const sealed = target;
+    // Nothing stored means the PUT this completion vouches for never landed.
+    const sealed = "single" in started ? await options.storage.headPut(stored(record), base64Sha256(command.sha256)) ?? invalid() : await sealMultipart(record, firstAttempt);
     return options.authority.withAuthority(command.fence, true, async (tx, authority) => {
       const current = await row(tx, command.artifactId, authority);
       if (current.checksumSha256 !== command.sha256 || current.uploadByteLength !== BigInt(sealed.byteLength)) return invalid();
@@ -269,6 +283,18 @@ export function createExecutionTransfer<TRef, TPrepared = undefined>(options: Op
       return closeReceipt(tx, verified, { disposition: "upload_completed", artifactId: record.id,
         object: { key: sealed.key, etag: sealed.etag, byteLength: sealed.byteLength, contentType: sealed.contentType, sha256: command.sha256 } });
     }, verified);
+  }
+  async function sealMultipart(record: ExecutionArtifact, firstAttempt: boolean) {
+    const upload = assignment(record);
+    // Completion never starts before its intent is recorded, so a first attempt has no object to find.
+    const found = firstAttempt ? null : await options.storage.head(upload);
+    if (found) return found;
+    try {
+      return await options.storage.complete(upload, executionPartPlanSchema.parse(record.multipartPartChecksums).map(part => part ? part[1] : invalid()));
+    } catch (error) {
+      if (!(error instanceof ExecutionStorageError) || !["storage_completion_unconfirmed", "storage_upload_missing"].includes(error.code)) throw error;
+      return await options.storage.head(upload) ?? (() => { throw new ExecutionStorageError("storage_completion_unconfirmed"); })();
+    }
   }
   async function assignOutputs(tx: Tx, live: ExecutorLiveAuthority, descriptors: readonly ExecutionOutputDescriptor[]) {
     const values = [], cleanupKeys: string[] = [];
@@ -356,7 +382,7 @@ export function createExecutionTransfer<TRef, TPrepared = undefined>(options: Op
   async function execute(input: { command: unknown; verifiedRequest: VerifiedExecutionRequest }): Promise<ExecutionTransferDisposition> {
     const command = executionTransferCommandSchema.parse(input.command), verified = input.verifiedRequest;
     if (!["executor-control", "dev-device"].includes(verified.metadata.audience)) throw new ExecutorControlError("invalid_audience");
-    if (command.action === "upload-parts" || command.action === "source-range") return grant(command, verified);
+    if (command.action === "upload-parts" || command.action === "source-range" || command.action === "upload-put") return grant(command, verified);
     if ((command.action === "work-package" || command.action === "source-read") && options.resolvePackageWithinAuthority) return localPackageGrant(command, verified);
     const replay = await readReceipt(verified);
     if (replay) return replay;

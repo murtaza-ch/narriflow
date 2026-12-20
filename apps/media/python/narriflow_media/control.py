@@ -371,6 +371,9 @@ class ExecutorSession:
         # Renewal and helper threads can outlive this invocation's binding.
         self._log_fields = log_context.fields()
         self.transport_faulted = False
+        # The render group status the last control exchange reported, when it was
+        # a commit that carried one. Any later command or transfer clears it.
+        self.commit_outcome: str | None = None
         self.cancel_event = _PermissionEvent(self._permission_live)
         self._started = False
         self._renewal: Thread | None = None
@@ -459,6 +462,7 @@ class ExecutorSession:
         # a reply to a command sent while work runs is a cancellation worth a line.
         live = action not in {'read-disposition', 'fail', 'release'}
         started = time.monotonic()
+        self.commit_outcome = None
         try:
             result = self._client.command({'action': action, 'fence': self._fence, **fields},
                 deadline_monotonic=None if action == 'read-disposition' else min(self._deadline, self._lease))
@@ -473,6 +477,8 @@ class ExecutorSession:
             if live:
                 self._cancel(action, 'command_disposition', ExecutionControlError('execution_authority_lost'), started, reply)
             self.cancel_event.set()
+        if action == 'commit-artifact' and reply == 'committed' and 'renderGroup' in result.disposition:
+            self.commit_outcome = result.disposition['renderGroup']['status']
         return result
 
     def confirm_started(self) -> CommandResult:
@@ -509,6 +515,7 @@ class ExecutorSession:
             raise ExecutionControlError('execution_transfer_invalid')
         command = {'action': action, 'fence': self.fence, **fields}
         validate_transfer_command(command)
+        self.commit_outcome = None
         stage, started = 'transfer_rpc', time.monotonic()
         try:
             result = self._client._post(TRANSFER_TARGET, command, parse_transfer_disposition,

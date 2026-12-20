@@ -24,6 +24,8 @@ from .http_pool import POOL, ConnectionPool, fresh_connection
 from .manifest import MAX_SOURCE_BYTES
 
 PART_SIZE_BYTES = 16 * 1024 * 1024
+# A file of at most one part is one create-only PUT. Larger files are multipart.
+SINGLE_PUT_MAX_BYTES = PART_SIZE_BYTES
 MIN_PART_SIZE_BYTES = 5 * 1024 * 1024
 MAX_CONCURRENCY = 8
 SEND_CHUNK_BYTES = 64 * 1024
@@ -90,6 +92,11 @@ class MultipartControl(Protocol):
     async def authorize_part(self, part_number: int, byte_length: int, checksum_sha256: str, checksum_md5: str) -> SignedGrant: ...
     async def complete(self, parts: tuple[CompletedPart, ...], sha256: str) -> CompletedObject: ...
     async def abort(self, reason: str) -> None: ...
+
+
+class SinglePutControl(Protocol):
+    async def authorize_put(self) -> tuple[str, SignedGrant]: ...
+    async def confirm(self) -> CompletedObject: ...
 
 
 class PinControl(MultipartControl, Protocol):
@@ -427,6 +434,61 @@ async def upload_file(path: Path, destination: MultipartDestination, *, control:
         raise
     finally:
         os.close(handle)
+
+
+async def put_file(path: Path, byte_length: int, *, control: SinglePutControl, transport: TransferTransport,
+                   assert_owned: Callable[[], None], cancel_event: Event, expected_sha256: str,
+                   attempts: int = PART_ATTEMPTS) -> CompletedObject:
+    """One create-only PUT. A retry after a lost answer meets 412, and only the API's
+    read-back of the stored length and SHA-256 turns that into success."""
+    if type(byte_length) is not int or not 0 < byte_length <= SINGLE_PUT_MAX_BYTES or not 1 <= attempts <= PART_ATTEMPTS:
+        raise MultipartTransferError('multipart_configuration_invalid')
+    def live():
+        if cancel_event.is_set():
+            raise MultipartTransferError('multipart_cancelled')
+        assert_owned()
+    live()
+    try:
+        handle = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
+    except OSError:
+        raise MultipartTransferError('multipart_source_invalid') from None
+    try:
+        snapshot = FileSnapshot.read(path)
+        if snapshot.size != byte_length or os.fstat(handle).st_ino != snapshot.inode:
+            raise MultipartTransferError('multipart_source_changed')
+        body = await asyncio.to_thread(os.pread, handle, byte_length, 0)
+        if len(body) != byte_length or FileSnapshot.read(path) != snapshot or hashlib.sha256(body).hexdigest() != expected_sha256:
+            raise MultipartTransferError('multipart_source_changed')
+    finally:
+        os.close(handle)
+    unanswered = True
+    for attempt in range(attempts):
+        live()
+        try:
+            # Every retry follows a failure and opens new connections.
+            with fresh_connection(attempt > 0):
+                key, grant = await control.authorize_put()
+                live()
+                response = await transport.request(grant, 'PUT', body, {}, 65536, cancel_event.is_set)
+            if response.status == 200:
+                return CompletedObject(key, _etag(_header(response.headers, 'etag')), byte_length, expected_sha256)
+            if response.status == 412:
+                # The key already holds an object: this PUT's own, whose answer was lost, or one we must not accept.
+                completed = await control.confirm()
+                if completed.key != key or completed.byte_length != byte_length or completed.sha256 != expected_sha256:
+                    raise MultipartTransferError('multipart_completion_unconfirmed')
+                return completed
+            if response.status in {403, 408, 429, 500, 502, 503, 504}:
+                raise MultipartTransferError('multipart_transport_failed')
+            raise MultipartTransferError('multipart_part_refused')
+        except MultipartTransferError as error:
+            # An HTTP answer, a refused grant or a busy API on any attempt
+            # shows this container could reach its peers.
+            unanswered = unanswered and error.network
+            if error.code != 'multipart_transport_failed' or attempt == attempts - 1:
+                error.network = unanswered
+                raise
+    raise MultipartTransferError('multipart_transport_failed')
 
 
 async def pin_source(destination: MultipartDestination, *, source_etag: str, control: PinControl,

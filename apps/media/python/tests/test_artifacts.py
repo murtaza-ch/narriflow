@@ -13,6 +13,7 @@ from narriflow_media.artifacts import AssignedArtifacts, ArtifactCommitUnconfirm
 from narriflow_media.control import ControlResponse, ExecutionControlClient, ExecutionControlError, ExecutorSession
 from narriflow_media.multipart import TransferResponse,CompletedObject
 from narriflow_media.transfer import load_work_package
+from transfer_fakes import is_single_put, put_grant
 
 
 def instant(seconds):
@@ -31,9 +32,11 @@ class AssignedArtifactTests(unittest.IsolatedAsyncioTestCase):
             elif action=='work-package':
                 result={'disposition':'work_package','functionName':'thumbnail','inputHash':'0'*64,
                     'input':{'kind':'inline','command':{'immutable':'input'}},'sources':[],'outputs':[output]}
+            elif action=='upload-put':
+                result=put_grant(command,expires_at=instant(now+60))
             elif action=='upload-initialize':
                 result={'disposition':'upload_ready','artifactId':output['artifactId'],'uploadId':'private-upload',
-                    'byteLength':command['byteLength'],'partSizeBytes':16777216,'partCount':1,
+                    'byteLength':command['byteLength'],'partSizeBytes':16777216,'partCount':(command['byteLength']+16777215)//16777216,
                     'grants':[{'partNumber':part['partNumber'],'url':'https://r2.example/private','headers':{},'expiresAt':instant(now+60)} for part in command['parts']]}
             elif action=='upload-parts':
                 result={'disposition':'upload_parts','artifactId':output['artifactId'],'grants':[{'partNumber':1,
@@ -54,7 +57,8 @@ class AssignedArtifactTests(unittest.IsolatedAsyncioTestCase):
         class Storage:
             async def request(self,grant,method,body,headers,*args):
                 stored.append(body)
-                return TransferResponse(200,{'ETag':hashlib.md5(body,usedforsecurity=False).hexdigest()},b'')
+                # A single PUT answers with the stored object's ETag; a part with its MD5.
+                return TransferResponse(200,{'ETag':'"sealed"' if is_single_put(grant) else hashlib.md5(body,usedforsecurity=False).hexdigest()},b'')
         client=ExecutionControlClient(origin='https://api.example',key_id='dev',key=b'k'*32,transport=transport,retry_delay_seconds=0)
         return ExecutorSession.acquire(client,reference={'dispatchId':'fixture','inputHash':'0'*64},attempt_token='fixture'),calls,stored,Storage()
 
@@ -162,17 +166,19 @@ class AssignedArtifactTests(unittest.IsolatedAsyncioTestCase):
                     sha256=hashlib.sha256(b'hello').hexdigest(),transport=storage)
             self.assertEqual(uncertain.exception.artifact_id,output['artifactId'])
             self.assertEqual(str(uncertain.exception),'artifact_commit_unconfirmed')
-        self.assertEqual([call[1]['action'] for call in calls],['acquire','work-package','upload-initialize','upload-complete']+['commit-artifact']*4)
+        self.assertEqual([call[1]['action'] for call in calls],['acquire','work-package','upload-put']+['commit-artifact']*4)
         commits=calls[-3:]
         self.assertTrue(all(call[2:]==commits[0][2:] for call in commits))
 
     async def test_unknown_multipart_completion_is_control_uncertainty_without_abort_or_second_mutation(self):
-        output={'artifactId':str(uuid4()),'role':'thumbnail','bindingHash':'1'*64,'maxBytes':10,'contentType':'image/png','contentTypes':['image/png']}
+        output={'artifactId':str(uuid4()),'role':'thumbnail','bindingHash':'1'*64,'maxBytes':32*1024**2,'contentType':'image/png','contentTypes':['image/png']}
         session,calls,_stored,storage=self.session(output,lost_complete=True)
+        # One byte over one part is multipart, the only upload the API completes.
+        content=b'x'*(16*1024**2+1)
         with session,tempfile.TemporaryDirectory() as directory:
-            artifacts=AssignedArtifacts(session,await load_work_package(session));path=Path(directory)/'file';path.write_bytes(b'hello')
+            artifacts=AssignedArtifacts(session,await load_work_package(session));path=Path(directory)/'file';path.write_bytes(content)
             with self.assertRaises(ExecutionControlError) as uncertainty:
-                await artifacts.upload(output['artifactId'],path,content_type='image/png',byte_length=5,sha256=hashlib.sha256(b'hello').hexdigest(),transport=storage)
+                await artifacts.upload(output['artifactId'],path,content_type='image/png',byte_length=len(content),sha256=hashlib.sha256(content).hexdigest(),transport=storage)
             self.assertEqual(uncertainty.exception.code,'execution_completion_unconfirmed')
         self.assertEqual([call[1]['action'] for call in calls],['acquire','work-package','upload-initialize']+['upload-complete']*4)
         self.assertEqual(calls[-1][2:],calls[-2][2:])

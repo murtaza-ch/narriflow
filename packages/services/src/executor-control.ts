@@ -3,6 +3,7 @@ import {
   executionCommandSchema, executionDispositionSchema, executionDeadlineSchema, executorFenceSchema,
   type ExecutionCommand, type ExecutionDispatchReference, type ExecutionDisposition, type ExecutionSubjectKind,
 } from "@narriflow/validators/execution";
+import { isExecutionSinglePut } from "@narriflow/validators/execution-transfer";
 import type { VerifiedExecutionRequest } from "./execution-signature";
 import { flushProjectProgressDrains } from "./progress-outbox";
 import { takeExecutionDispatchIds } from "./execution-dispatch-runtime";
@@ -136,9 +137,15 @@ export function createExecutorControl<TRef, TArtifact extends ExecutorArtifactCo
         }
       } else {
         if (!options.artifacts) throw new ExecutorControlError("storage_unavailable");
+        // A transferred upload commits only the length and SHA-256 its grants were planned with.
+        if (assignment.uploadByteLength !== null && (assignment.uploadByteLength !== BigInt(command.artifact.byteLength) || assignment.checksumSha256 !== command.artifact.sha256)) {
+          throw new ExecutorControlError("artifact_invalid");
+        }
         const head = await options.artifacts.head(assignment);
+        // A single PUT signed its SHA-256 and R2 checked it on write, so the stored checksum must be there to read back.
         if (!head || head.etag !== command.artifact.etag || head.contentType !== assignment.contentType ||
-          head.byteLength !== BigInt(command.artifact.byteLength) || (head.sha256 !== undefined && head.sha256 !== command.artifact.sha256)) throw new ExecutorControlError("artifact_invalid");
+          head.byteLength !== BigInt(command.artifact.byteLength) || (head.sha256 !== undefined && head.sha256 !== command.artifact.sha256) ||
+          (head.sha256 === undefined && isExecutionSinglePut(assignment))) throw new ExecutorControlError("artifact_invalid");
         const artifact: ExecutorArtifactCommit = {
           artifactId: assignment.id, role: command.artifact.role, storageKey: assignment.storageKey, contentType: assignment.contentType,
           byteLength: head.byteLength, sha256: command.artifact.sha256, etag: head.etag, bindingHash: assignment.bindingHash,

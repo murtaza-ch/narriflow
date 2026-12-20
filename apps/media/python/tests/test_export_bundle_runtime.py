@@ -15,6 +15,7 @@ from narriflow_media.artifacts import ArtifactCommitUnconfirmed
 from narriflow_media.control import ExecutionControlError
 from narriflow_media.multipart import TransferResponse
 from narriflow_media.transfer import load_work_package
+from transfer_fakes import put_grant
 
 
 class ExportBundleRuntimeTests(unittest.IsolatedAsyncioTestCase):
@@ -51,6 +52,7 @@ class ExportBundleRuntimeTests(unittest.IsolatedAsyncioTestCase):
                     assert starts
                     source=next(source for source in sources if source['name']==fields['sourceId'])
                     result={'disposition':'source_read','sourceId':source['name'],'object':source['object'],'grant':{'url':'https://scoped.invalid/'+source['name'],'headers':{}}}
+                elif action=='upload-put':result=put_grant(fields,key='execution/frozen/bundle.zip',url='https://scoped.invalid/output')
                 elif action=='upload-initialize':result={'disposition':'upload_ready','artifactId':artifact_id,'uploadId':'fixture','byteLength':fields['byteLength'],'partSizeBytes':16777216,'partCount':1}
                 elif action=='upload-parts':result={'disposition':'upload_parts','artifactId':artifact_id,'grants':[{'partNumber':1,'url':'https://scoped.invalid/output','headers':{}}]}
                 elif action=='upload-complete':result={'disposition':'upload_completed','artifactId':artifact_id,'object':{'key':'execution/frozen/bundle.zip','etag':'"complete"','byteLength':fields['byteLength'],'sha256':fields['sha256'],'contentType':'application/zip'}}

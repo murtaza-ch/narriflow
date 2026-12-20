@@ -1,6 +1,6 @@
 """Only a failure with no HTTP answer marks the container for retirement.
 
-These run the real session, multipart adapter and part retry loop. Refusals,
+These run the real session, single-PUT adapter and its retry loop. Refusals,
 expired grants, a busy API and bad bodies are answers: the container reached
 its peers, so it stays warm.
 """
@@ -19,6 +19,7 @@ from narriflow_media.artifacts import AssignedArtifacts
 from narriflow_media.control import ControlResponse, ExecutionControlClient, ExecutionControlError, ExecutorSession
 from narriflow_media.multipart import MultipartTransferError, TransferResponse
 from narriflow_media.transfer import load_work_package
+from transfer_fakes import put_grant
 
 
 def instant(seconds):
@@ -45,7 +46,7 @@ class Storage:
 
 
 class TransportFaultCauseTests(unittest.IsolatedAsyncioTestCase):
-    def session(self, *, grants_expired=False, parts_busy_after=None, package_input=None):
+    def session(self, *, grants_expired=False, grants_busy_after=None, package_input=None):
         calls = []
         def transport(origin, target, body, headers, timeout):
             command, now = json.loads(body), time.time()
@@ -61,19 +62,10 @@ class TransportFaultCauseTests(unittest.IsolatedAsyncioTestCase):
                           'sources': [], 'outputs': [OUTPUT]}
                 if package_input is not None:
                     result['input'] = {**package_input, 'expiresAt': instant(now + 60)}
-            elif action == 'upload-initialize':
-                result = {'disposition': 'upload_ready', 'artifactId': OUTPUT['artifactId'], 'uploadId': 'private-upload',
-                          'byteLength': command['byteLength'], 'partSizeBytes': 16777216, 'partCount': 1}
-                if 'parts' in command:
-                    result['grants'] = [{'partNumber': part['partNumber'], 'url': 'https://r2.example/private', 'headers': {},
-                                         'expiresAt': expires} for part in command['parts']]
-            elif action == 'upload-parts':
-                if parts_busy_after is not None and calls.count('upload-parts') > parts_busy_after:
+            elif action == 'upload-put':
+                if grants_busy_after is not None and calls.count('upload-put') > grants_busy_after:
                     return ControlResponse(503, {}, b'{}')
-                result = {'disposition': 'upload_parts', 'artifactId': OUTPUT['artifactId'], 'grants': [
-                    {'partNumber': 1, 'url': 'https://r2.example/private', 'headers': {}, 'expiresAt': expires}]}
-            elif action == 'upload-abort':
-                result = {'disposition': 'upload_aborted', 'artifactId': OUTPUT['artifactId']}
+                result = put_grant(command, expires_at=expires)
             else:
                 raise AssertionError(action)
             return ControlResponse(200, {'X-Execution-Server-Time': instant(now)}, json.dumps(result).encode())
@@ -97,19 +89,19 @@ class TransportFaultCauseTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(MultipartTransferError, 'multipart_transport_failed'):
                 await self.upload(session, storage, part_attempts=3)
             self.assertFalse(session.transport_faulted)
-        self.assertEqual(calls.count('upload-parts'), 3)
+        self.assertEqual(calls.count('upload-put'), 3)
         self.assertEqual(storage.requests, [])
 
     async def test_refused_puts_then_a_busy_api_are_not_a_fault(self):
-        # The opening grant and one more serve the two 403s; the API then answers 503 on every attempt.
-        session, calls = self.session(parts_busy_after=1)
+        # Two grants serve the two 403s; the API then answers 503 on every attempt.
+        session, calls = self.session(grants_busy_after=2)
         storage = Storage([403, 403])
         with session:
             with self.assertRaisesRegex(MultipartTransferError, 'multipart_transport_failed'):
                 await self.upload(session, storage, part_attempts=3)
             self.assertFalse(session.transport_faulted)
         self.assertEqual(storage.requests, ['PUT', 'PUT'])
-        self.assertEqual(calls.count('upload-parts'), 1 + 4)
+        self.assertEqual(calls.count('upload-put'), 2 + 4)
 
     async def test_storage_refusing_every_put_is_not_a_fault(self):
         for status in (403, 429, 503):

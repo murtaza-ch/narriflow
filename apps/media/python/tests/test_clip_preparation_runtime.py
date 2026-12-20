@@ -14,6 +14,7 @@ from narriflow_media.clip_preparation_runtime import preparation_phases, run_pre
 from narriflow_media.control import ExecutionControlError
 from narriflow_media.multipart import MultipartTransferError, TransferResponse
 from narriflow_media.transfer import load_work_package
+from transfer_fakes import put_grant
 
 
 class ClipPreparationRuntimeTests(unittest.IsolatedAsyncioTestCase):
@@ -76,14 +77,17 @@ class ClipPreparationRuntimeTests(unittest.IsolatedAsyncioTestCase):
                     elif action=='source-read':
                         assert starts
                         result={'disposition':'source_read','sourceId':'original','object':command['source'],'grant':{'url':'https://scoped.invalid/original','headers':{'if-match':'"source"'}}}
+                    elif action=='upload-put':
+                        output=next(value for value in outputs if value['artifactId']==fields['artifactId'])
+                        if refuse_preview is not None and output['role']=='clip_preview':
+                            assert commit_sent.wait(10)
+                            raise ExecutionControlError('execution_completion_unconfirmed')
+                        result=put_grant(fields,key='execution/'+fields['artifactId'],url='https://scoped.invalid/'+fields['artifactId']+'/1')
                     elif action=='upload-initialize':result={'disposition':'upload_ready','artifactId':fields['artifactId'],'uploadId':'fixture','byteLength':fields['byteLength'],'partSizeBytes':16777216,'partCount':(fields['byteLength']+16777215)//16777216,
                         'grants':[{'partNumber':part['partNumber'],'url':'https://scoped.invalid/'+fields['artifactId']+'/'+str(part['partNumber']),'headers':{}} for part in fields['parts']]}
                     elif action=='upload-parts':result={'disposition':'upload_parts','artifactId':fields['artifactId'],'grants':[{'partNumber':part['partNumber'],'url':'https://scoped.invalid/'+fields['artifactId']+'/'+str(part['partNumber']),'headers':{}} for part in fields['parts']]}
                     elif action=='upload-complete':
                         output=next(value for value in outputs if value['artifactId']==fields['artifactId'])
-                        if refuse_preview is not None and output['role']=='clip_preview':
-                            assert commit_sent.wait(10)
-                            raise ExecutionControlError('execution_completion_unconfirmed')
                         result={'disposition':'upload_completed','artifactId':output['artifactId'],'object':{'key':'execution/'+output['artifactId'],'etag':'"sealed"','byteLength':fields['byteLength'],'sha256':fields['sha256'],'contentType':output['contentType']}}
                     else:raise AssertionError(action)
                     return type('Result',(),{'disposition':result})()
