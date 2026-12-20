@@ -57,7 +57,7 @@ const TIMELINE_DOWNLOADS = [
 
 type TimelineTarget = (typeof TIMELINE_DOWNLOADS)[number]["format"] | "source";
 
-/** Older than this, a snapshot's signed file URLs are close to their 15-minute expiry. */
+/** Older than this, a snapshot read on return to the tab is refreshed. Its file URLs are signed for an hour, or less near retention. */
 const SNAPSHOT_RESUME_AGE_MS = 10 * 60_000;
 function statusCopy(status: ClipExportSnapshot["status"]) {
 	switch (status) {
@@ -149,7 +149,12 @@ export function ExportDeliveryClient({
 		...detailOptions,
 		refetchOnMount: false,
 		refetchOnWindowFocus: false,
-		refetchInterval: (query) => exportFallbackPollMs({ status: query.state.data?.status, streamOpen }),
+		refetchInterval: (query) =>
+			exportFallbackPollMs({
+				status: query.state.data?.status,
+				streamOpen,
+				hasFiles: query.state.data?.variants.some((variant) => variant.hasAsset) ?? false,
+			}),
 	});
 	// The last good read; the screen unmounts this view in the render where the read is gone.
 	const lastRead = useRef<ClipExportDetailData>({ ...initialExport, lastSeq: initialSeq } as ClipExportDetailData);
@@ -170,8 +175,8 @@ export function ExportDeliveryClient({
 		);
 	}, [data.variants]);
 
-	// Snapshot file URLs expire in 15 minutes: after a long absence (a hidden
-	// tab, a sleeping laptop) read the export again before anyone clicks one.
+	// Snapshot file URLs expire after an hour (sooner near retention): after a long
+	// absence (a hidden tab, a sleeping laptop) read the export again before anyone clicks one.
 	const dataUpdatedAt = useRef(detail.dataUpdatedAt);
 	dataUpdatedAt.current = detail.dataUpdatedAt;
 	useEffect(() => {

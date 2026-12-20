@@ -7,7 +7,7 @@ import type {
   WorkspaceExportProjects,
   WorkspaceExportsQuery,
 } from "@narriflow/validators/api/exports";
-import { POLL_INTERVAL_MS, scopedKey, STALE_TIME, type WorkspaceScope } from "../core";
+import { CLIENT_ERROR_CODES, isApiError, POLL_INTERVAL_MS, scopedKey, STALE_TIME, type WorkspaceScope } from "../core";
 import type { ExportsClient } from "./index";
 
 type Ok<Endpoint extends (...args: never[]) => Promise<unknown>> = InferResponseType<Endpoint, 200>;
@@ -45,6 +45,49 @@ export const ACTIVE_EXPORT_POLL_MS = 5_000;
  * elsewhere shows on terminal progress, focus or the next open.
  */
 const RENDER_STATE_POLL_MS = POLL_INTERVAL_MS.min;
+/**
+ * While the Project's progress stream is current it refreshes render states on
+ * events, but it cannot cover everything: an event can land during the read it
+ * should refresh (and join it), a refresh can fail after the event is consumed,
+ * and a teammate's clip save changes the present revision with no Project event
+ * at all. A slow poll bounds each of those while anything still renders.
+ */
+export const RENDER_STATE_SAFETY_POLL_MS = 30_000;
+/** The longest wait between reads that keep failing. */
+export const RENDER_STATE_RETRY_CAP_MS = 5 * 60_000;
+
+/** A read failure worth retrying: the network, a timeout, throttling or a server fault. A refusal is permanent. */
+function transientReadFailure(error: unknown): error is { retryAfterSeconds?: number } {
+  if (!isApiError(error)) return false;
+  if (error.code === CLIENT_ERROR_CODES.scopeChanged) return false;
+  if (error.code === CLIENT_ERROR_CODES.network) return true;
+  return error.status === 408 || error.status === 429 || (error.status >= 500 && error.status !== 501 && error.status !== 505);
+}
+
+export interface RenderStatesReadState {
+  status: "pending" | "error" | "success";
+  data?: { exports: readonly { status: string }[] };
+  error: unknown;
+  dataUpdatedAt: number;
+}
+
+/**
+ * When render states are read again: every 2 s while something renders and the
+ * stream is not current, every 30 s while it is, never once all have settled. A
+ * failed read is retried at that interval, backing off to the time since the
+ * last good read (capped at 5 minutes) and never sooner than `Retry-After`. A
+ * refusal (forbidden, missing) stops; the drawer shows it.
+ */
+export function renderStatesPollMs(state: RenderStatesReadState, streamCurrent: boolean, now: number = Date.now()): number | false {
+  const base = streamCurrent ? RENDER_STATE_SAFETY_POLL_MS : RENDER_STATE_POLL_MS;
+  if (state.status === "error") {
+    if (!transientReadFailure(state.error)) return false;
+    const failingFor = state.dataUpdatedAt > 0 ? now - state.dataUpdatedAt : 0;
+    const backoff = Math.min(RENDER_STATE_RETRY_CAP_MS, Math.max(base, failingFor));
+    return Math.max(backoff, (state.error.retryAfterSeconds ?? 0) * 1_000);
+  }
+  return state.data?.exports.some((item) => ACTIVE_EXPORT_STATUSES.has(item.status)) ? base : false;
+}
 
 /** Exports Download Grants are never queries: they expire in minutes (a bundle's in one), so they are fetched on the click that uses them. */
 export const exportQueries = {
@@ -101,9 +144,11 @@ export const exportQueries = {
 
   /**
    * Every export of the clips' present revisions in any status, for a surface
-   * following renders. Polls while one renders, unless the Project's progress
-   * stream is current: every format that starts, finishes or fails is an event,
-   * and the progress hub refreshes this read on events.
+   * following renders. While the Project's progress stream is current, the hub
+   * refreshes this read on every format that starts, finishes or fails, and it
+   * polls only as the slow safety net of `renderStatesPollMs`. A clip revision
+   * saved elsewhere writes no Project event: only that safety poll and focus
+   * pick it up.
    */
   renderStates(client: ExportsClient, scope: WorkspaceScope, projectId: string, live: { streamCurrent?: boolean } = {}) {
     return queryOptions({
@@ -111,8 +156,7 @@ export const exportQueries = {
       staleTime: STALE_TIME.live,
       queryFn: async ({ signal }): Promise<ProjectRenderStatesData> =>
         (await client.projects[":id"].exports["render-states"].$get({ param: { id: projectId } }, withSignal(signal))).json(),
-      refetchInterval: (query) =>
-        !live.streamCurrent && query.state.data?.exports.some((item) => ACTIVE_EXPORT_STATUSES.has(item.status)) ? RENDER_STATE_POLL_MS : false,
+      refetchInterval: (query) => renderStatesPollMs(query.state, live.streamCurrent ?? false),
     });
   },
 

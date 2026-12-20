@@ -9,7 +9,9 @@ import { PROJECT_RESOURCES } from "../projects/queries";
  * Project's screen, finishing, clip list and previews, the intake snapshot,
  * the Project's open export pages and its render states. The hub calls it
  * behind the 5-second trailing throttle, so no consumer needs to refetch on
- * events itself, and none of these reads polls while the stream is current.
+ * events itself. While the stream is current, these reads keep only a slow
+ * safety poll for what an event cannot reach (a refresh that joined an older
+ * read or failed, or a change that writes no Project event).
  */
 export async function invalidateAfterProgress(
   queryClient: QueryClient,
