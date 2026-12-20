@@ -250,8 +250,12 @@ export interface IngestPhase {
  * workflow stages: an event the snapshot already covers (`seq <= lastSeq`)
  * loses to it. Ingest has one job at a time and a retry's job starts after the
  * previous one ended, so a newer ingest event always belongs to the current
- * job. The snapshot's "queued" says nothing about an automatic retry, so a
- * retry event it covers still names the phase.
+ * job: a re-admission takes the Project row lock before it checks the failed
+ * status and writes the fresh job and its event
+ * (`packages/services/src/ingest-job-lifecycle.ts`, the `FOR UPDATE` near line
+ * 796), so two jobs' events never interleave. The snapshot's "queued" says
+ * nothing about an automatic retry, so a retry event it covers still names the
+ * phase.
  */
 export function mergeIngestWithLiveEvent(
   serverStatus: string,

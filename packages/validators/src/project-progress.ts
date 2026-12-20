@@ -208,7 +208,8 @@ export function deriveProcessingChecklist(
     },
     {
       id: "detect",
-      label: "Find best moments",
+      // A captioned video keeps the whole source as one clip: nothing is selected.
+      label: input.mode === "caption_only" ? "Prepare your video" : "Find best moments",
       state: detectState,
       detail: phaseWord(detectState, input.detect),
       errorCode: input.detect.errorCode,

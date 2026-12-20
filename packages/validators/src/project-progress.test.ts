@@ -228,6 +228,17 @@ describe("processing checklist workflow states", () => {
 		expect(Object.keys(render ?? {})).not.toContain("progress");
 	});
 
+	test("a captioned video prepares the source instead of finding moments", () => {
+		const input = {
+			ingestStatus: "ready",
+			transcribe: { status: "completed" as const, progress: 100, errorCode: null },
+			detect: { status: "running" as const, progress: 20, errorCode: null },
+			render: { status: null, progress: 0, errorCode: null },
+		};
+		expect(deriveProcessingChecklist({ ...input, mode: "caption_only" }).find((node) => node.id === "detect")?.label).toBe("Prepare your video");
+		expect(deriveProcessingChecklist({ ...input, mode: "clip" }).find((node) => node.id === "detect")?.label).toBe("Find best moments");
+	});
+
 	test("the stage state ignores how far a stage has got", () => {
 		expect(processingStageState({ status: "running", progress: 0, errorCode: null })).toBe("active");
 		expect(processingStageState({ status: "waiting", progress: 100, errorCode: null })).toBe("active");

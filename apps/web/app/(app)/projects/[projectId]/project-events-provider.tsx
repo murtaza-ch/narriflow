@@ -26,11 +26,23 @@ import {
 import type { WorkflowStageUpdatedEvent } from "@narriflow/validators";
 import { useApiRuntime, useWorkspaceScope } from "@/app/_components/api-provider";
 import { useDocumentVisible } from "@/lib/use-document-visible";
+import { PROJECT_EVENT_ROW_LIMIT } from "@/lib/project-state";
 import {
-  PROJECT_EVENT_ROW_LIMIT,
-  rememberBoundedIdentity,
-  workflowEventRowIdentity,
-} from "@/lib/project-state";
+  displayFinished,
+  type ProgressDisplay,
+  readStoredDisplay,
+  resumeDisplay,
+  seedDisplay,
+  startDisplay,
+  stepDisplay,
+  storeDisplay,
+} from "@/lib/progress-display";
+import { DISPLAY_TICK_MS, foldRunEvents, mergeRunRecords, overallTarget, type RunRecords } from "@/lib/progress-estimate";
+import {
+  deriveProcessingProgress,
+  type ProcessingPipelineInput,
+  type ProcessingProgressModel,
+} from "@/lib/processing-progress";
 
 /** How often a page with work in progress reads the Project's snapshot while it has no stream. */
 const REFRESH_WITHOUT_STREAM_MS = 8_000;
@@ -56,8 +68,6 @@ type ProgressSnapshot = Pick<ProjectSnapshotData, "lastSeq" | "activeRun" | "pro
 type ProviderSnapshot = ProgressSnapshot & {
   project: Pick<NonNullable<ProjectSnapshotData["project"]>, "ingestStatus" | "createdAt"> | null;
 };
-
-export type SnapshotRun = NonNullable<ProjectSnapshotData["activeRun"]>;
 
 /**
  * What the Project page shows of a run, from the snapshot alone: the newest
@@ -107,12 +117,14 @@ export async function refreshFromSnapshot(deps: {
   }
 }
 
-function sortAndCapEvents(
-  events: readonly WorkflowStageUpdatedEvent[],
+/** The newest Activity rows of both lists, each event once. */
+function activityRows(
+  history: readonly WorkflowStageUpdatedEvent[],
+  live: readonly WorkflowStageUpdatedEvent[],
 ): WorkflowStageUpdatedEvent[] {
-  return [...events]
-    .sort((left, right) => left.seq - right.seq)
-    .slice(-PROJECT_EVENT_ROW_LIMIT);
+  const bySeq = new Map<number, WorkflowStageUpdatedEvent>();
+  for (const event of [...history, ...live]) bySeq.set(event.seq, event);
+  return [...bySeq.values()].sort((left, right) => left.seq - right.seq).slice(-PROJECT_EVENT_ROW_LIMIT);
 }
 
 function latestStageMap(
@@ -120,16 +132,33 @@ function latestStageMap(
   base: Record<string, WorkflowStageUpdatedEvent> = {},
 ): Record<string, WorkflowStageUpdatedEvent> {
   const map = { ...base };
-  for (const event of [...events].sort((a, b) => a.seq - b.seq)) {
+  for (const event of events) {
     const existing = map[event.stage];
     if (!existing || existing.seq < event.seq) map[event.stage] = event;
   }
   return map;
 }
 
+/** What the stream delivered since the page mounted, bounded: the Activity rows, the newest event per stage, each run's record. */
+interface LiveState {
+  rows: WorkflowStageUpdatedEvent[];
+  latest: Record<string, WorkflowStageUpdatedEvent>;
+  records: RunRecords;
+}
+
+const NO_LIVE: LiveState = { rows: [], latest: {}, records: {} };
+
+function withLiveEvent(live: LiveState, event: WorkflowStageUpdatedEvent): LiveState {
+  if (live.rows.some((row) => row.seq === event.seq)) return live;
+  return {
+    rows: activityRows([], [...live.rows, event]),
+    latest: latestStageMap([event], live.latest),
+    records: foldRunEvents(live.records, [event]),
+  };
+}
+
 interface ProjectEventsContextValue {
-  /** Bounded, ascending-by-seq event history — same list ProjectEvents
-   *  (Activity tab) rendered before this was extracted into a provider. */
+  /** The newest Activity rows (at most PROJECT_EVENT_ROW_LIMIT), ascending by seq: history and live, each once. */
   events: WorkflowStageUpdatedEvent[];
   /** Most recent event per workflow stage, for consumers (e.g. the
    *  processing checklist) that only care about "where is this stage right
@@ -140,24 +169,31 @@ interface ProjectEventsContextValue {
   latestByStage: Record<string, WorkflowStageUpdatedEvent>;
   /** The Project's progress stream is open and its replay is current, so reads it covers need no polling. */
   streamOpen: boolean;
-  /** The newest event the rendered snapshot covers; a live event at or below it loses to the snapshot. */
-  lastSeq: number;
-  /** The rendered snapshot's Workflow Run (active, else newest), whose `createdAt` starts its stage's clock. */
-  activeRun: SnapshotRun | null;
-  /** When the Project was created: the import's clock starts here. */
-  projectCreatedAt: string | null;
+  /** The processing panel's model: the merged steps and each stage's clock. */
+  progress: ProcessingProgressModel;
+  /** Every stage just finished and the bar is still finishing to 100: the panel stays until it has shown it. */
+  finishing: boolean;
+}
+
+/** The overall percent on screen and the display tick's time. Changes on every tick, so only the bar and the active meter read it. */
+interface ProgressDisplayContextValue {
+  value: number;
+  now: number;
 }
 
 const ProjectEventsContext = createContext<ProjectEventsContextValue | null>(
   null,
 );
+const ProgressDisplayContext = createContext<ProgressDisplayContextValue | null>(null);
 
 /**
  * Feeds the Project page's live workflow state. The connection belongs to the
  * shared progress stream (one per Project, also used by the upload and export
  * pages), which also refreshes the Project's cached reads on its 5-second
- * trailing throttle and once per terminal outcome. This provider only holds
- * the bounded event history and the latest event per stage for its consumers.
+ * trailing throttle and once per terminal outcome. This provider holds what
+ * the stream delivered, joins it with the rendered history, and owns the
+ * processing panel's displayed percent, so a panel that remounts (a tab
+ * switch, a layout change) picks the bar up where it was.
  *
  * The socket is open whenever the tab is visible, so work started from another
  * tab, device or integration shows up on a page that was idle. A hidden tab
@@ -170,7 +206,10 @@ export function ProjectEventsProvider(props: {
   projectId: string;
   /** The snapshot the page rendered from; the stream resumes after its `lastSeq`. */
   snapshot: ProviderSnapshot;
+  /** The rendered detail's history, newest last (up to the API's fetch limit). */
   initialEvents: WorkflowStageUpdatedEvent[];
+  /** The stored pipeline facts the progress model merges live events into. */
+  pipeline: ProcessingPipelineInput;
   /** The Project has work in progress, so the page must keep updating. */
   working: boolean;
   children: ReactNode;
@@ -183,61 +222,39 @@ function ProjectEventsState({
   projectId,
   snapshot,
   initialEvents,
+  pipeline,
   working,
   children,
 }: {
   projectId: string;
   snapshot: ProviderSnapshot;
   initialEvents: WorkflowStageUpdatedEvent[];
+  pipeline: ProcessingPipelineInput;
   working: boolean;
   children: ReactNode;
 }) {
   const initialSeq = snapshot.lastSeq;
   const runtime = useApiRuntime();
   const scope = useWorkspaceScope();
-  const [events, setEvents] = useState<WorkflowStageUpdatedEvent[]>(() =>
-    sortAndCapEvents(initialEvents),
-  );
-  const [latestByStage, setLatestByStage] = useState<
-    Record<string, WorkflowStageUpdatedEvent>
-  >(() => latestStageMap(initialEvents));
+  const [live, setLive] = useState<LiveState>(NO_LIVE);
   const visible = useDocumentVisible();
   const [streamOpen, setStreamOpen] = useState(false);
   // The newest event this page holds, so a resumed stream replays only what it missed.
   const cursor = useRef(initialSeq);
-  const seenEventRows = useRef<Set<string> | null>(null);
-  if (seenEventRows.current === null) {
-    seenEventRows.current = new Set();
-    for (const event of initialEvents) {
-      rememberBoundedIdentity(seenEventRows.current, workflowEventRowIdentity(event));
-    }
-  }
 
-  // A refetched Project brings its history up to date; merge it rather than
-  // replace, so a live event the refetch has not caught up with is not lost.
-  useEffect(() => {
-    const seen = seenEventRows.current;
-    if (!seen) return;
-    const fresh = initialEvents.filter((event) =>
-      rememberBoundedIdentity(seen, workflowEventRowIdentity(event)),
-    );
-    if (fresh.length === 0) return;
-    setEvents((current) => sortAndCapEvents([...current, ...fresh]));
-    setLatestByStage((current) => latestStageMap(fresh, current));
-  }, [initialEvents]);
+  // History and live join in render, so the first render after a refetch
+  // already reads the run the refetch reported, never the one before it. A
+  // live event the refetch has not caught up with is kept.
+  const historyRecords = useMemo(() => foldRunEvents({}, initialEvents), [initialEvents]);
+  const records = useMemo(() => mergeRunRecords(historyRecords, live.records), [historyRecords, live.records]);
+  const latestByStage = useMemo(() => latestStageMap(initialEvents, live.latest), [initialEvents, live.latest]);
+  const events = useMemo(() => activityRows(initialEvents, live.rows), [initialEvents, live.rows]);
 
   const onEvent = useCallback(
     (event: WorkflowStageUpdatedEvent) => {
       if (event.projectId !== projectId) return;
-      const seen = seenEventRows.current;
-      if (!seen || !rememberBoundedIdentity(seen, workflowEventRowIdentity(event))) return;
       cursor.current = Math.max(cursor.current, event.seq);
-      setEvents((current) => sortAndCapEvents([...current, event]));
-      setLatestByStage((current) => {
-        const existing = current[event.stage];
-        if (existing && existing.seq >= event.seq) return current;
-        return { ...current, [event.stage]: event };
-      });
+      setLive((current) => withLiveEvent(current, event));
     },
     [projectId],
   );
@@ -302,16 +319,92 @@ function ProjectEventsState({
   const lastSeq = snapshot.lastSeq;
   const activeRun = snapshot.activeRun;
   const projectCreatedAt = snapshot.project?.createdAt ?? null;
-  const value = useMemo<ProjectEventsContextValue>(
-    () => ({ events, latestByStage, streamOpen, lastSeq, activeRun, projectCreatedAt }),
-    [events, latestByStage, streamOpen, lastSeq, activeRun, projectCreatedAt],
+  const progress = useMemo(
+    () => deriveProcessingProgress({ pipeline, lastSeq, activeRun, projectCreatedAt, latestByStage, records }),
+    [pipeline, lastSeq, activeRun, projectCreatedAt, latestByStage, records],
   );
+  const { display, now, finishing } = useProgressDisplay({ projectId, progress, working, visible });
+
+  const value = useMemo<ProjectEventsContextValue>(
+    () => ({ events, latestByStage, streamOpen, progress, finishing }),
+    [events, latestByStage, streamOpen, progress, finishing],
+  );
+  const displayValue = useMemo<ProgressDisplayContextValue>(() => ({ value: display.value, now }), [display.value, now]);
 
   return (
     <ProjectEventsContext.Provider value={value}>
-      {children}
+      <ProgressDisplayContext.Provider value={displayValue}>{children}</ProgressDisplayContext.Provider>
     </ProjectEventsContext.Provider>
   );
+}
+
+/**
+ * The page's displayed percent. One 250 ms tick, only while the tab is visible
+ * and the run moves; a stop or a retry's backoff holds it. A reload resumes
+ * from the value this tab last showed, never jumping ahead of it to the
+ * estimate. When work resumes after a stop or after finishing, the floor gives
+ * way to the new estimate.
+ */
+function useProgressDisplay({
+  projectId,
+  progress,
+  working,
+  visible,
+}: {
+  projectId: string;
+  progress: ProcessingProgressModel;
+  working: boolean;
+  visible: boolean;
+}): { display: ProgressDisplay; now: number; finishing: boolean } {
+  const targetAt = (at: number) => overallTarget(progress.clocks, progress.sourceSeconds, at);
+  const [state, setState] = useState(() => {
+    const now = Date.now();
+    return { now, display: startDisplay(seedDisplay(readStoredDisplay(projectId), targetAt(now))) };
+  });
+
+  // Adjusted during render, so the first frame of resumed work already shows the new floor.
+  const held = progress.stopped || progress.complete;
+  const [wasHeld, setWasHeld] = useState(held);
+  if (wasHeld !== held) {
+    setWasHeld(held);
+    if (!held) {
+      const now = Date.now();
+      setState((current) => ({ now, display: resumeDisplay(current.display, targetAt(now)) }));
+    }
+  }
+  // The panel finishes to 100 only for work this page showed running.
+  const [sawWork, setSawWork] = useState(working);
+  if (working && !sawWork) setSawWork(true);
+
+  const finishing = sawWork && visible && progress.complete && !displayFinished(state.display);
+  const frozen = progress.stopped || progress.retrying;
+  const ticking = visible && !frozen && (finishing || (working && !progress.complete));
+
+  const latest = useRef(progress);
+  useEffect(() => {
+    latest.current = progress;
+  });
+  useEffect(() => {
+    if (!ticking) return;
+    const timer = setInterval(() => {
+      const now = Date.now();
+      const model = latest.current;
+      setState((current) => ({
+        now,
+        display: stepDisplay(current.display, {
+          target: overallTarget(model.clocks, model.sourceSeconds, now),
+          complete: model.complete,
+        }),
+      }));
+    }, DISPLAY_TICK_MS);
+    return () => clearInterval(timer);
+  }, [ticking]);
+
+  useEffect(() => {
+    storeDisplay(projectId, state.display.value);
+  }, [projectId, state.display.value]);
+
+  return { display: state.display, now: state.now, finishing };
 }
 
 /**
@@ -320,6 +413,18 @@ function ProjectEventsState({
  */
 export function useProjectStreamCurrent(): boolean {
   return useContext(ProjectEventsContext)?.streamOpen ?? false;
+}
+
+/** Every stage just finished and the bar is finishing to 100. False outside the Project page. */
+export function useProjectProgressFinishing(): boolean {
+  return useContext(ProjectEventsContext)?.finishing ?? false;
+}
+
+/** The displayed overall percent and the tick's time. Must be used within a ProjectEventsProvider. */
+export function useProgressDisplayValue(): ProgressDisplayContextValue {
+  const context = useContext(ProgressDisplayContext);
+  if (!context) throw new Error("useProgressDisplayValue must be used within ProjectEventsProvider");
+  return context;
 }
 
 /** Read the shared live workflow event stream. Must be used within a

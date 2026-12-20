@@ -1,11 +1,11 @@
 "use client";
 
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useState } from "react";
 import Link from "next/link";
 import { Box, Flex, Stack, Text, VisuallyHidden } from "@chakra-ui/react";
 import { Button } from "@narriflow/ui/components/button";
 import { Switch } from "@narriflow/ui/components/switch";
-import { deriveProcessingChecklist, processingStageState, userErrorMessage, type PipelineStepState, type ProcessingNode, type ProcessingNodeId, type ProcessingStageInput, type CaptionPresetId } from "@narriflow/validators";
+import { userErrorMessage, type PipelineStepState, type ProcessingNode, type ProcessingNodeId, type CaptionPresetId } from "@narriflow/validators";
 import {
   AlertTriangle,
   AudioLines,
@@ -17,26 +17,16 @@ import {
   RotateCcw,
   ScanSearch,
 } from "lucide-react";
+import { ingestRecoveryAction, ingestRecoveryLabel } from "@/lib/project-state";
 import {
-  ingestRecoveryAction,
-  ingestRecoveryLabel,
-  latestIngestEvent,
-  liveEventWins,
-  mergeIngestWithLiveEvent,
-  mergeStageWithLiveEvent,
-} from "@/lib/project-state";
-import {
-  advanceDisplay,
   DISPLAY_TICK_MS,
-  expectedStageSeconds,
-  ingestStageClock,
-  overallTarget,
   type ProgressStage,
   type StageClock,
   stageLocalPercent,
   stageOverrunning,
-  workflowStageClock,
+  stageShape,
 } from "@/lib/progress-estimate";
+import type { ProcessingProgressModel } from "@/lib/processing-progress";
 import { PlanLimitNotice } from "../../_components/plan-limit-notice";
 import type { UpgradePrompt } from "../../_components/upgrade";
 import {
@@ -49,7 +39,7 @@ import { requireClipApi, useClipApi } from "@/lib/clip-media";
 import { apiFailureMessage } from "@/lib/publishing-client";
 import { RetryIngestButton } from "./render-clips-button";
 import { useEmptyRunNotes } from "./more-moments";
-import { type SnapshotRun, useProjectEvents } from "./project-events-provider";
+import { useProgressDisplayValue, useProjectEvents } from "./project-events-provider";
 import { AdvancedClipSettings } from "./advanced-clip-settings";
 import { type GenerationKind, useProjectGeneration } from "./use-project-generation";
 
@@ -84,42 +74,11 @@ const PROGRESS_STAGE_OF: Partial<Record<ProcessingNodeId, ProgressStage>> = {
 
 type StageClocks = Record<ProgressStage, StageClock>;
 
-/** Wall-clock time on the panel's display tick; stops while `enabled` is false. */
-function useTick(enabled: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!enabled) return;
-    const timer = setInterval(() => setNow(Date.now()), DISPLAY_TICK_MS);
-    return () => clearInterval(timer);
-  }, [enabled]);
-  return now;
-}
-
-/** The overall percent on screen: starts at the estimate, then rises toward it on each tick and never falls. */
-function useDisplayedPercent(target: (now: number) => number, frozen: boolean) {
-  const latestTarget = useRef(target);
-  useEffect(() => {
-    latestTarget.current = target;
-  });
-  const [state, setState] = useState(() => {
-    const now = Date.now();
-    return { now, display: target(now) };
-  });
-  useEffect(() => {
-    if (frozen) return;
-    const timer = setInterval(() => {
-      const now = Date.now();
-      setState((current) => ({ now, display: advanceDisplay(current.display, latestTarget.current(now)) }));
-    }, DISPLAY_TICK_MS);
-    return () => clearInterval(timer);
-  }, [frozen]);
-  return state;
-}
-
 /** The active step's own meter: thin, determinate, no number. The overall bar carries the percent. */
-function StepMeter({ clock, expectedSeconds }: { clock: StageClock; expectedSeconds: number }) {
-  const now = useTick(true);
-  const local = stageLocalPercent(clock, expectedSeconds, now);
+function StepMeter({ clock, stage, sourceSeconds }: { clock: StageClock; stage: ProgressStage; sourceSeconds: number | null }) {
+  // The page's one display tick: it holds while the run is stopped or retrying.
+  const { now } = useProgressDisplayValue();
+  const local = stageLocalPercent(clock, stageShape(stage, sourceSeconds), now);
   return (
     <Box aria-hidden="true" h="3px" borderRadius="full" bg="bg.muted" overflow="hidden">
       <Box
@@ -237,7 +196,7 @@ function ChecklistStepper({
                 )}
               </Flex>
               {node.state === "active" && stage ? (
-                <StepMeter clock={clocks[stage]} expectedSeconds={expectedStageSeconds(stage, sourceSeconds)} />
+                <StepMeter clock={clocks[stage]} stage={stage} sourceSeconds={sourceSeconds} />
               ) : null}
               {failure}
             </Stack>
@@ -256,27 +215,24 @@ function ChecklistStepper({
 function ProgressHeader({
   mediaWell,
   title,
-  clocks,
-  sourceSeconds,
-  stoppedAt,
-  current,
+  progress,
 }: {
   mediaWell: ReactNode;
   title: string;
-  clocks: StageClocks;
-  sourceSeconds: number | null;
-  /** The step the run stopped at; the bar holds. */
-  stoppedAt: string | null;
-  /** The step in progress and how the header names it. */
-  current: { stage: ProgressStage | null; label: string };
+  progress: ProcessingProgressModel;
 }) {
-  const stopped = stoppedAt !== null;
-  const { now, display } = useDisplayedPercent((at) => overallTarget(clocks, sourceSeconds, at), stopped);
-  const percent = Math.floor(display);
+  const { value, now } = useProgressDisplayValue();
+  const { stopped, retrying, current } = progress;
+  const percent = Math.floor(value);
   const overrunning =
-    !stopped && current.stage !== null
-      ? stageOverrunning(clocks[current.stage], expectedStageSeconds(current.stage, sourceSeconds), now)
+    !stopped && !retrying && current.stage !== null
+      ? stageOverrunning(progress.clocks[current.stage], stageShape(current.stage, progress.sourceSeconds), now)
       : false;
+  const status = stopped
+    ? `Stopped at ${current.node?.label ?? current.label}`
+    : retrying
+      ? `${current.label} · Retrying · ${percent}%`
+      : `${current.label} · ${percent}%`;
   return (
     <Stack gap="5">
       <Flex gap="4" align="center" direction={{ base: "column", sm: "row" }} textAlign={{ base: "center", sm: "left" }}>
@@ -293,10 +249,10 @@ function ProgressHeader({
               flexShrink={0}
               borderRadius="full"
               bg={stopped ? "danger.solid" : "accent.solid"}
-              animation={stopped ? undefined : "pulse 1.6s ease-in-out infinite"}
+              animation={stopped || retrying ? undefined : "pulse 1.6s ease-in-out infinite"}
             />
-            <Text as="span" truncate fontVariantNumeric="tabular-nums">
-              {stopped ? `Stopped at ${stoppedAt}` : `${current.label} · ${percent}%`}
+            <Text as="span" truncate fontVariantNumeric="tabular-nums" data-progress-status>
+              {status}
             </Text>
           </Flex>
           {overrunning ? (
@@ -322,7 +278,7 @@ function ProgressHeader({
           borderRadius="full"
           bg={stopped ? "danger.solid" : "accent.solid"}
           transition={`width ${DISPLAY_TICK_MS}ms linear`}
-          style={{ width: `${Math.max(2, display)}%` }}
+          style={{ width: `${Math.max(2, value)}%` }}
         />
       </Box>
     </Stack>
@@ -422,17 +378,11 @@ export interface ProcessingPanelProps {
   mediaWell: ReactNode;
   projectTitle: string;
   notifyOnComplete: boolean;
-  ingestStatus: string;
-  ingestErrorCode: string | null;
   ingestAttemptsExhausted: boolean;
   /** The latest ingest was a Google Drive Picker import, which only a new pick can recover. */
   ingestFromDrivePicker: boolean;
   /** Pre-formatted "Retry limit reached (N/MAX)…" copy, from the Project screen's view model. */
   ingestRetryLimitMessage: string;
-  transcribe: ProcessingStageInput;
-  detect: ProcessingStageInput;
-  render: ProcessingStageInput;
-  mode: "clip" | "caption_only";
   quotaBlockedMessage: string | null;
   /** The plan that would clear the quota block; `null` when none does (the top plan). */
   quotaUpgrade: UpgradePrompt | null;
@@ -451,81 +401,17 @@ export interface ProcessingPanelProps {
 
 /**
  * Phase 2a — replaces the Step 01/02 form cards in the Clips tab while a run
- * is in flight, or ingest is still running with a committed pack. Consumes
- * the shared progress context (ProjectEventsProvider) directly so live progress
- * shows without a second connection; the provider also refreshes the Project's
- * queries on its existing 5s throttle.
+ * is in flight, or ingest is still running with a committed pack. Reads the
+ * page's progress model and displayed percent from ProjectEventsProvider, so
+ * live progress shows without a second connection and a remount keeps the bar
+ * where it was.
  */
-const HEADER_LABELS: Record<ProcessingNodeId, string> = {
-  import: "Importing your video",
-  transcribe: "Transcribing",
-  detect: "Finding the best moments",
-  render: "Rendering clips",
-  done: "Finishing up",
-};
-
-function ingestStepState(status: string): PipelineStepState {
-  return status === "ready" ? "done" : status === "failed" ? "failed" : "active";
-}
-
-function isIngestEvent(event: { stage: string }): boolean {
-  return event.stage === "ingest" || event.stage.startsWith("ingest_");
-}
-
-function runOfStage(run: SnapshotRun | null, stage: string): SnapshotRun | null {
-  return run?.stage === stage ? run : null;
-}
-
 export function ProcessingPanel(props: ProcessingPanelProps) {
-  const { events, latestByStage, lastSeq, activeRun, projectCreatedAt } = useProjectEvents();
-  // Live events merge against the snapshot's sequence (`project-state.ts`).
-  const snapshot = { lastSeq, workflowRunId: activeRun?.workflowRunId ?? null };
-
-  const ingestEvent = latestIngestEvent(latestByStage);
-  const ingest = mergeIngestWithLiveEvent(props.ingestStatus, ingestEvent, lastSeq);
-  const isIngestFailed = ingest.status === "failed";
-  const ingestErrorCode = props.ingestErrorCode ?? ingestEvent?.errorCode ?? null;
-
-  const transcribeMerged = mergeStageWithLiveEvent(props.transcribe, latestByStage.stt, snapshot);
-  const detectMerged = mergeStageWithLiveEvent(props.detect, latestByStage.moment_detection, snapshot);
-  const renderMerged = mergeStageWithLiveEvent(props.render, latestByStage.clip_rendering, snapshot);
-
-  const nodes = deriveProcessingChecklist({
-    ingestStatus: ingest.status,
-    transcribe: transcribeMerged,
-    detect: detectMerged,
-    render: renderMerged,
-    mode: props.mode,
-  });
-
-  // The Import node names its phase from the live merge too (Retrying lives only in events).
-  const displayNodes = nodes.map((node) =>
-    node.id === "import" && node.state === "active" ? { ...node, detail: ingest.word } : node,
-  );
-
-  // Each stage's clock reads its own state, before the checklist folds an
-  // import that is still finishing into the transcription that overlaps it.
-  const workflowClock = (stage: string, merged: ProcessingStageInput) => {
-    const live = latestByStage[stage];
-    return workflowStageClock({
-      state: processingStageState(merged),
-      events: events.filter((event) => event.stage === stage),
-      live,
-      liveWins: liveEventWins(live, snapshot),
-      run: runOfStage(activeRun, stage),
-    });
-  };
-  const clocks: StageClocks = {
-    import: ingestStageClock({
-      state: ingestStepState(ingest.status),
-      projectCreatedAt,
-      events: ingestEvent ? [...events.filter(isIngestEvent), ingestEvent] : events.filter(isIngestEvent),
-    }),
-    transcribe: workflowClock("stt", transcribeMerged),
-    detect: workflowClock("moment_detection", detectMerged),
-    render: workflowClock("clip_rendering", renderMerged),
-  };
-  const sourceSeconds = props.advancedSettingsProps.sourceDurationSec;
+  const { progress } = useProjectEvents();
+  const { nodes, clocks, sourceSeconds, ingestErrorCode } = progress;
+  const transcribeMerged = progress.transcribe;
+  const detectMerged = progress.detect;
+  const isIngestFailed = progress.ingest.status === "failed";
 
   const noClipsDetected =
     detectMerged.status === "failed" && detectMerged.errorCode === "no_clips_detected";
@@ -539,16 +425,6 @@ export function ProcessingPanel(props: ProcessingPanelProps) {
         ? "detect"
         : null;
 
-  const stopped = isIngestFailed || noClipsDetected || genericFailureStage !== null;
-  // The step the run is on, or stopped at: what the header talks about.
-  const currentNode = displayNodes.find((node) => node.state === "failed" || node.state === "active") ?? null;
-  const currentLabel = currentNode
-    ? currentNode.id === "render" && props.mode === "caption_only"
-      ? "Rendering your captioned video"
-      : HEADER_LABELS[currentNode.id]
-    : HEADER_LABELS.done;
-  // Any failed step holds the bar, a failed render included.
-  const stoppedAt = currentNode?.state === "failed" ? currentNode.label : null;
 
   const detectionSettings = (
     <AdvancedClipSettings
@@ -642,22 +518,13 @@ export function ProcessingPanel(props: ProcessingPanelProps) {
       borderWidth="1px"
       borderColor="border.card"
     >
-      {/* A stop resets the session floor: the bar restarts from the estimate when work resumes. */}
-      <ProgressHeader
-        key={`${props.projectId}:${stoppedAt === null ? "running" : "stopped"}`}
-        mediaWell={props.mediaWell}
-        title={props.projectTitle}
-        clocks={clocks}
-        sourceSeconds={sourceSeconds}
-        stoppedAt={stoppedAt}
-        current={{ stage: currentNode ? (PROGRESS_STAGE_OF[currentNode.id] ?? null) : null, label: currentLabel }}
-      />
+      <ProgressHeader mediaWell={props.mediaWell} title={props.projectTitle} progress={progress} />
 
-      <ChecklistStepper nodes={displayNodes} recovery={recovery} clocks={clocks} sourceSeconds={sourceSeconds} />
+      <ChecklistStepper nodes={nodes} recovery={recovery} clocks={clocks} sourceSeconds={sourceSeconds} />
 
       {/* Once a step has stopped, nothing continues in the background; the
           stopped step's recovery is the next step. */}
-      {!stopped ? (
+      {!progress.stopped ? (
         <Flex
           align="center"
           justify="space-between"

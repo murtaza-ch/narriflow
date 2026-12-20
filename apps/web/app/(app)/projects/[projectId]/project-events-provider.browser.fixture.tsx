@@ -58,6 +58,7 @@ const descriptors = new Map<string, PropertyDescriptor | undefined>();
 const originalSetInterval = globalThis.setInterval;
 const originalClearInterval = globalThis.clearInterval;
 const intervals = new Map<number, () => void>();
+const displayTicks = new Set<number>();
 let nextTimer = 1;
 const roots = new Set<Root>();
 const cleanups: Array<() => void> = [];
@@ -67,13 +68,19 @@ beforeAll(() => {
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
   }
   globalThis.setInterval = ((callback: () => void, delay: number, ...args: unknown[]) => {
+    // The display tick never runs here; only the streamless refresh is driven.
+    if (delay === 250) {
+      const id = nextTimer++;
+      displayTicks.add(id);
+      return id;
+    }
     if (delay !== 8_000) return originalSetInterval(callback, delay, ...args);
     const id = nextTimer++;
     intervals.set(id, callback);
     return id;
   }) as typeof setInterval;
   globalThis.clearInterval = ((id: number) => {
-    if (!intervals.delete(id)) originalClearInterval(id);
+    if (!intervals.delete(id) && !displayTicks.delete(id)) originalClearInterval(id);
   }) as typeof clearInterval;
 });
 afterEach(async () => {
@@ -104,13 +111,22 @@ async function flap() {
   await act(async () => stream.onStatus({ state: "reconnecting" }));
   expect(intervals.size).toBe(1);
 }
+const pipeline = {
+  ingestStatus: "ready",
+  ingestErrorCode: null,
+  transcribe: { status: "running", progress: 0, errorCode: null },
+  detect: { status: null, progress: 0, errorCode: null },
+  render: { status: null, progress: 0, errorCode: null },
+  mode: "clip",
+  sourceSeconds: 600,
+} as const;
 async function mount() {
   const node = document.createElement("div");
   document.body.append(node);
   const root = createRoot(node);
   roots.add(root);
   const render = async (seq: number) => act(async () => root.render(
-    <ProjectEventsProvider projectId="p" snapshot={snapshot(seq)} initialEvents={[]} working><span /></ProjectEventsProvider>,
+    <ProjectEventsProvider projectId="p" snapshot={snapshot(seq)} initialEvents={[]} pipeline={pipeline} working><span /></ProjectEventsProvider>,
   ));
   await render(4);
   return { render, unmount: async () => { await act(async () => root.unmount()); roots.delete(root); } };

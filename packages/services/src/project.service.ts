@@ -533,6 +533,10 @@ export class ProjectService {
 		const prisma = this.requirePrisma();
 
 		const projectWhere = await this.resolveProjectScope(scope);
+		// The cursor is read before every fact it covers, so it is a lower bound of
+		// what the snapshot reflects: an event committed between the reads stays
+		// above it and is replayed to the client instead of being masked.
+		const lastSeq = await getLastWorkflowSeq(projectId);
 		const row = await prisma.project.findFirst({
 			where: { id: projectId, AND: [projectWhere, accessibleProjectWhere()] },
 			select: projectSnapshotSelect,
@@ -549,7 +553,6 @@ export class ProjectService {
 		const [
 			activeWorkflowRun,
 			latestRun,
-			lastSeq,
 			ingestAttemptCount,
 			latestIngestJob,
 			hasRenderedVideo,
@@ -567,7 +570,6 @@ export class ProjectService {
 					orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
 					select: workflowRunSnapshotSelect,
 				}),
-				getLastWorkflowSeq(projectId),
 				// Total ingest attempts so far (original + retries) — lets the project
 				// page decide whether "Retry ingest" is still allowed.
 				prisma.ingestJob.count({ where: { projectId } }),
@@ -624,7 +626,9 @@ export class ProjectService {
 	async getIngestSnapshot(scope: ActorScope, projectId: string) {
 		await this.requireActor(scope, "content.view");
 		const prisma = this.requirePrisma();
-		const [row, activeWorkflowRun, latestRun, lastSeq, hasRenderedVideo] = await Promise.all([
+		// Read before the facts it covers: a lower bound of what the snapshot reflects.
+		const lastSeq = await getLastWorkflowSeq(projectId);
+		const [row, activeWorkflowRun, latestRun, hasRenderedVideo] = await Promise.all([
 			prisma.project.findFirst({
 				where: {
 					id: projectId,
@@ -643,7 +647,6 @@ export class ProjectService {
 				orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
 				select: workflowRunSnapshotSelect,
 			}),
-			getLastWorkflowSeq(projectId),
 			this.hasRenderedVideo(projectId),
 		]);
 
@@ -761,15 +764,14 @@ export class ProjectService {
 			select: { id: true },
 		});
 		if (!project) return { run: null, lastSeq: 0 };
-		const [dbRun, lastSeq] = await Promise.all([
-			// Scope by projectId so a run from another tenant's project can't be read
-			// by passing a foreign workflowRunId to an owned project's route.
-			prisma.workflowRun.findFirst({
-				where: { id: workflowRunId, projectId },
-				select: workflowRunSnapshotSelect,
-			}),
-			getLastWorkflowSeq(projectId),
-		]);
+		// Read before the run it covers: a lower bound of what the snapshot reflects.
+		const lastSeq = await getLastWorkflowSeq(projectId);
+		// Scope by projectId so a run from another tenant's project can't be read
+		// by passing a foreign workflowRunId to an owned project's route.
+		const dbRun = await prisma.workflowRun.findFirst({
+			where: { id: workflowRunId, projectId },
+			select: workflowRunSnapshotSelect,
+		});
 
 		const run = await withRenderEventProgress(prisma, dbRun, lastSeq);
 		return {

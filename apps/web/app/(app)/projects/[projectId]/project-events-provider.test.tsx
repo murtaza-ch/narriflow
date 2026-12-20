@@ -29,10 +29,20 @@ function snapshot(overrides: { lastSeq?: number; runStatus?: string; stage?: str
   } as unknown as Snapshot;
 }
 
+const pipeline = {
+  ingestStatus: "ready",
+  ingestErrorCode: null,
+  transcribe: { status: "running", progress: 0, errorCode: null },
+  detect: { status: null, progress: 0, errorCode: null },
+  render: { status: null, progress: 0, errorCode: null },
+  mode: "clip",
+  sourceSeconds: 600,
+} as const;
+
 function render() {
   streams.length = 0;
   renderToStaticMarkup(
-    <ProjectEventsProvider projectId="p" snapshot={snapshot()} initialEvents={[]} working={false}>
+    <ProjectEventsProvider projectId="p" snapshot={snapshot()} initialEvents={[]} pipeline={pipeline} working={false}>
       <span />
     </ProjectEventsProvider>,
   );
@@ -57,7 +67,7 @@ describe("Project events stream", () => {
     expect(current).toBe(false);
     visible = true;
     renderToStaticMarkup(
-      <ProjectEventsProvider projectId="p" snapshot={snapshot()} initialEvents={[]} working={false}>
+      <ProjectEventsProvider projectId="p" snapshot={snapshot()} initialEvents={[]} pipeline={pipeline} working={false}>
         <Probe />
       </ProjectEventsProvider>,
     );
