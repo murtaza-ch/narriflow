@@ -19,6 +19,35 @@ from narriflow_media.native_runtime import NativeOperationFailure
 from narriflow_media.process import ProcessResult
 
 
+class RenderControlHangupTests(unittest.TestCase):
+    def test_a_child_that_hangs_up_leaves_no_traceback_but_a_real_fault_still_does(self):
+        from http.server import BaseHTTPRequestHandler
+        import http.client
+        from narriflow_media.render_runtime import _ControlHttpServer
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version='HTTP/1.1'
+            def log_message(self,*_):pass
+            def do_POST(self):raise ConnectionResetError(54,'Connection reset by peer')
+            def do_GET(self):raise ValueError('a real fault')
+        server=_ControlHttpServer(('127.0.0.1',0),Handler);server.daemon_threads=True
+        thread=threading.Thread(target=server.serve_forever,kwargs={'poll_interval':0.05},daemon=True);thread.start()
+        try:
+            for method,traced in (('POST',False),('GET',True)):
+                with self.subTest(method=method):
+                    logs=StringIO()
+                    with redirect_stderr(logs):
+                        connection=http.client.HTTPConnection('127.0.0.1',server.server_address[1],timeout=3)
+                        connection.request(method,'/',body=b'{}' if method=='POST' else None)
+                        with self.assertRaises((http.client.RemoteDisconnected,ConnectionError)):connection.getresponse()
+                        connection.close()
+                        for _ in range(100):
+                            if logs.getvalue() or not traced:break
+                            threading.Event().wait(.01)
+                    self.assertEqual('Traceback' in logs.getvalue(),traced)
+        finally:
+            server.shutdown();server.server_close();thread.join(1)
+
+
 class RenderRuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_actual_renderer_uploads_measured_bytes_then_waits_for_real_final_ack(self):
         await self.actual_operation()

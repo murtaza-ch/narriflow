@@ -7,7 +7,6 @@ from collections import deque
 from dataclasses import dataclass, field
 import hashlib
 import http.client
-import json
 import os
 from pathlib import Path
 import re
@@ -19,7 +18,9 @@ import time
 from typing import Awaitable, Callable, Mapping, Protocol
 from urllib.parse import urlsplit
 
+from . import log_context
 from .fetch import FileSnapshot
+from .http_pool import POOL, ConnectionPool
 from .manifest import MAX_SOURCE_BYTES
 
 PART_SIZE_BYTES = 16 * 1024 * 1024
@@ -104,10 +105,10 @@ def _etag(value: object):
 
 class SignedHttpTransport:
     """No redirects, environment proxies, credentials or unbounded response bodies."""
-    def __init__(self, *, timeout_seconds: float = 60, allow_loopback_http: bool = False):
+    def __init__(self, *, timeout_seconds: float = 60, allow_loopback_http: bool = False, pool: ConnectionPool = POOL):
         if not 0 < timeout_seconds <= 60:
             raise MultipartTransferError('multipart_configuration_invalid')
-        self._timeout, self._local = timeout_seconds, allow_loopback_http
+        self._timeout, self._local, self._pool = timeout_seconds, allow_loopback_http, pool
 
     async def request(self, grant, method, body, headers, max_response_bytes, cancelled):
         stopped = Event()
@@ -154,9 +155,9 @@ class SignedHttpTransport:
                 raise ValueError()
         except (ValueError, TypeError):
             raise MultipartTransferError('multipart_grant_invalid') from None
-        connection = (http.client.HTTPConnection(parsed.hostname, parsed.port or 80, timeout=self._timeout) if local else
-                      http.client.HTTPSConnection(parsed.hostname, parsed.port or 443, timeout=self._timeout,
-                                                  context=ssl.create_default_context()))
+        connection = self._pool.take('http' if local else 'https', parsed.hostname, parsed.port or (80 if local else 443),
+            min(self._timeout, SEND_STALL_SECONDS) if body is not None else self._timeout)
+        reused = connection.sock is not None
         finished = Event()
         started = time.monotonic()
         deadline = started + self._timeout
@@ -182,7 +183,7 @@ class SignedHttpTransport:
         watcher = Thread(target=monitor, daemon=True)
         watcher.start()
         phase, status, size, sent = 'request', None, 0, 0
-        response = None
+        response, reusable = None, False
         def chunks():
             # Each chunk restarts the socket timeout, so it measures silence
             # instead of the whole body.
@@ -197,8 +198,6 @@ class SignedHttpTransport:
             target = parsed.path or '/'
             if parsed.query:
                 target += '?' + parsed.query
-            if body is not None:
-                connection.timeout = min(self._timeout, SEND_STALL_SECONDS)
             connection.request(method, target, body=None if body is None else chunks(), headers=combined)
             active_socket = connection.sock
             if body is not None:
@@ -220,6 +219,7 @@ class SignedHttpTransport:
             # declared Content-Length still has bytes outstanding.
             if response.length is not None and response.length > 0:
                 raise http.client.IncompleteRead(b'', response.length)
+            reusable = True
             return TransferResponse(response.status, dict(response.getheaders()), memoryview(buffer)[:size])
         except (OSError, http.client.HTTPException) as error:
             if isinstance(error, ssl.SSLCertVerificationError): kind = 'tls_certificate'
@@ -233,18 +233,20 @@ class SignedHttpTransport:
             else: kind = 'os'
             # Do not log exception text, URLs, keys or headers. These fixed
             # facts distinguish network failures from owner/deadline shutdown.
-            print(json.dumps({'level': 'warn', 'message': 'native_storage_transport_failed', 'method': method,
+            print(log_context.line({'level': 'warn', 'message': 'native_storage_transport_failed', 'method': method,
                 'phase': phase, 'failureKind': kind, 'status': status, 'abortReason': abort_reason,
                 'errno': error.errno if isinstance(error, OSError) and type(error.errno) is int else None,
                 'sentRequestBytes': sent, 'bufferedResponseBytes': size, 'maxResponseBytes': max_response_bytes,
-                'elapsedMs': round((time.monotonic() - started) * 1000)}), file=sys.stderr, flush=True)
+                'reusedConnection': reused, 'elapsedMs': round((time.monotonic() - started) * 1000)}), file=sys.stderr, flush=True)
             raise MultipartTransferError('multipart_transport_failed') from None
         finally:
             finished.set()
-            if response is not None:
-                response.close()
-            connection.close()
-            watcher.join(timeout=0.1)
+            # The watchdog must be gone before a connection can serve another request.
+            watcher.join(timeout=1)
+            if not (reusable and abort_reason is None and not watcher.is_alive() and self._pool.give(connection, response)):
+                if response is not None:
+                    response.close()
+                connection.close()
 
 
 def _validate(destination: MultipartDestination, concurrency: int):

@@ -106,7 +106,8 @@ class NativeOperationTests(unittest.IsolatedAsyncioTestCase):
                     else:await run_asset_validation(session,package,work,transport=Storage())
                 outcome=await invoke_native(invocation,function_name,client=client,operation=operation,max_operation_seconds=600)
                 if mode=='lost_start_ack':
-                    self.assertEqual(outcome,{'disposition':'unconfirmed'});self.assertNotIn('get_after_start',state);self.assertEqual(uploads,{})
+                    # The start acknowledgement got no HTTP answer: a transport fault, so Modal retires the container.
+                    self.assertEqual(outcome,{'disposition':'unconfirmed','transportFault':True});self.assertNotIn('get_after_start',state);self.assertEqual(uploads,{})
                     self.assertNotIn('fail',[c['action'] for c in calls]);return
                 if mode=='notification_changed_binding':
                     self.assertEqual(outcome,{'disposition':'failed'});self.assertNotIn('get_after_start',state);self.assertEqual(uploads,{})
@@ -115,7 +116,8 @@ class NativeOperationTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(outcome,{'disposition':'failed'});self.assertEqual(uploads,{})
                     self.assertNotIn('upload-initialize',[c['action'] for c in calls]);return
                 if mode=='lost_commit_ack':
-                    self.assertEqual(outcome,{'disposition':'unconfirmed'});self.assertEqual(set(uploads),{outputs[0]['artifactId']})
+                    # The commit acknowledgement got no HTTP answer: a transport fault.
+                    self.assertEqual(outcome,{'disposition':'unconfirmed','transportFault':True});self.assertEqual(set(uploads),{outputs[0]['artifactId']})
                     self.assertEqual(uploads[outputs[0]['artifactId']][:2],b'\xff\xd8')
                     self.assertEqual([c['action'] for c in calls].count('commit-artifact'),4)
                     self.assertNotIn('fail',[c['action'] for c in calls]);self.assertNotIn('upload-abort',[c['action'] for c in calls]);return

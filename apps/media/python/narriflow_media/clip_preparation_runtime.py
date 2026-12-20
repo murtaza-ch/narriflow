@@ -9,6 +9,7 @@ import re
 import sys
 import time
 
+from . import log_context
 from .artifacts import AssignedArtifacts
 from .control import ExecutionControlError
 from .native_runtime import NativeOperationFailure, _environment, _file_facts, _json, _work
@@ -100,7 +101,7 @@ async def run_prepare_clip(session,package,work:Path,*,transport=None,source_tra
                         detail=failure['errorCode']
                 except (ValueError,AttributeError):pass
             # The CLI's fixed code says which phase failed; nothing else from stderr is logged.
-            print(json.dumps({'level':'warn','message':'clip_preparation_child_failed','exitCode':result.returncode,'errorCode':detail,
+            print(log_context.line({'level':'warn','message':'clip_preparation_child_failed','exitCode':result.returncode,'errorCode':detail,
                 'phaseMs':preparation_phases(result.stderr),'sourceBytesTransferred':sources.bytes_transferred,'sourceRequests':sources.upstream_requests}),file=sys.stderr)
             raise NativeOperationFailure(code,retryable)
         returned=_json(result.stdout,65536)
@@ -140,6 +141,6 @@ async def run_prepare_clip(session,package,work:Path,*,transport=None,source_tra
                 if not task.done() and task not in committing:task.cancel()
             await asyncio.gather(*tasks,return_exceptions=True)
             raise
-        print(json.dumps({'level':'info','message':'clip_preparation_metrics','phaseMs':{**preparation_phases(result.stderr),
+        print(log_context.line({'level':'info','message':'clip_preparation_metrics','phaseMs':{**preparation_phases(result.stderr),
             'upload':round((time.monotonic()-upload_started)*1000)},'sourceBytesTransferred':sources.bytes_transferred,'sourceRequests':sources.upstream_requests}),file=sys.stderr)
         return {'bytesTransferred':sources.bytes_transferred,'upstreamRequests':sources.upstream_requests,'sourceBytes':original[0]['byteLength']}

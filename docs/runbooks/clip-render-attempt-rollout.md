@@ -34,6 +34,14 @@ Narriflow is pre-production. Deploy the API Worker, services and media image fro
 3. Preserve Render Work Sets, attempt-unique objects, and committed Workflow Events. Keep the event dispatcher available until notification-required events have delivery acknowledgements.
 4. Fix and verify the current implementation, then reopen. Do not restore obsolete render helpers, compatibility readers, or a second renderer. If a local fixture uses an obsolete shape, reset that fixture with processes stopped.
 
+## Modal logs and container retirement
+
+Every line an executor writes (`apps/media/python/narriflow_media/log_context.py`) carries `dispatchId`, `subjectKind`, `subjectId` (the render group or preparation ID) and `functionName`. Search Modal logs for a `dispatchId` to find a job's lines. They never carry the attempt token, because executors present it to take ownership.
+
+`native_execution_cancelled` is written once per invocation when a command reply or a failed exchange stops live work. `action` names the command (`renew`, `process-start`, `commit-artifact`, `progress`, `source-read`, `transfer` or `permission`), and `replyDisposition` gives the API's reply, such as `superseded` or `completed`. The suspected cause of most cancellations is a race at the end of a job: a `renew` that is answered `completed` or `superseded` just after the job's last commit. Before calling a cancellation harmless, check that its time matches that commit.
+
+A `clip_media` container takes no further input only when its result carries `transportFault: true`, meaning the invocation could not reach the API (no HTTP answer at all) or storage (every attempt failed). An ordinary failure, a 5xx from a busy API, or a lost lease keeps the warm container. Executors reuse kept-alive HTTPS connections per container (`http_pool.py`). A connection that failed in any way is closed, never reused.
+
 ## Recovery drills
 
 - **Abandoned attempt:** stop one `clip_media` render call after claim, let the

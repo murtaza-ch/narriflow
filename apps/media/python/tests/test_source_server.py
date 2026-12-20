@@ -16,7 +16,8 @@ from narriflow_media.source_server import ScopedSourceServer
 
 class Session:
     def __init__(self, source):
-        self.source=source;self.cancel_event=threading.Event();self.grants=[]
+        self.source=source;self.cancel_event=threading.Event();self.grants=[];self.transport_faulted=False
+    def note_transport_fault(self):self.transport_faulted=True
     def assert_live(self):
         if self.cancel_event.is_set():raise RuntimeError('lost')
     def transfer(self, action, **fields):
@@ -56,6 +57,23 @@ class SourceServerTests(unittest.TestCase):
             self.assertEqual(server.bytes_transferred,20)
             self.assertEqual(self.get(server,path='/arbitrary')[0],404)
             self.assertEqual(len(transport.requests),1)
+
+    def test_a_source_that_came_with_the_work_package_reads_on_its_package_grant(self):
+        data=bytes(range(256))*64;source,session,transport=self.fixture(data)
+        def expires(seconds):return datetime.fromtimestamp(time.time()+seconds,timezone.utc).isoformat()
+        packaged={**source,'url':'https://scoped.invalid/package','headers':{'if-match':source['etag']},'expiresAt':expires(600)}
+        with ScopedSourceServer(session,[packaged],transport=transport) as server:
+            server.allow_reads()
+            self.assertEqual(self.get(server)[2],data[7:27])
+        self.assertEqual(session.grants,[])
+        self.assertEqual(transport.requests[0][0].url,'https://scoped.invalid/package')
+        # A package grant too close to expiry is refreshed through source-read as before.
+        source,session,transport=self.fixture(data)
+        with ScopedSourceServer(session,[{**packaged,'expiresAt':expires(20)}],transport=transport) as server:
+            server.allow_reads()
+            self.assertEqual(self.get(server)[2],data[7:27])
+        self.assertEqual(session.grants,[('source-read',{'sourceId':'original'})])
+        self.assertEqual(transport.requests[0][0].url,'https://scoped.invalid/source')
 
     def test_three_readers_that_each_hold_two_connections_are_all_served(self):
         source,session,transport=self.fixture(bytes(8*1024**2))
@@ -222,6 +240,8 @@ class SourceServerTests(unittest.TestCase):
                     if cancel: self.assertEqual(self.get(server, range='bytes=4-7')[0], 503)
                 self.assertEqual(len(requests), expected_calls)
                 self.assertEqual(len(session.grants), expected_calls)
+                # Only storage that failed every attempt makes Modal retire the container.
+                self.assertEqual(session.transport_faulted, expected_calls == 3)
 
     def test_transport_recovery_rechecks_the_frozen_source_before_another_request(self):
         source, session, _ = self.fixture(b'0123456789abcdef')

@@ -17,6 +17,7 @@ from threading import Event
 from typing import Awaitable, Callable
 from urllib.parse import urlsplit
 
+from . import log_context
 from .control import ExecutionControlError
 from .fetch import SourceFetchFailure
 from .process import ChildCancellation, MediaProcessError, run_owned_process_async
@@ -73,7 +74,7 @@ def curl_request(*, work: Path, on_start: Callable[[int], None], cancel_event: E
 
 
 def _log(outcome: str, **facts):
-    _logger.warning(json.dumps({"level": "info" if outcome == "resolved" else "warn",
+    _logger.warning(log_context.line({"level": "info" if outcome == "resolved" else "warn",
                                 "message": "youtube_download_service", "outcome": outcome, **facts}))
 
 

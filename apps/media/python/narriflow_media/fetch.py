@@ -18,6 +18,7 @@ import stat
 import tempfile
 from typing import Any, Mapping, Protocol
 
+from . import log_context
 from .manifest import MAX_SOURCE_BYTES, SourceManifestError, MediaSource,YouTubeSource, build_audio_manifest
 from .proxy import BoundProxySession, ProxyConfigurationError, proxy_routes
 
@@ -234,7 +235,7 @@ def _log_route(session: BoundProxySession, outcome: str, code: str | None = None
              "message": "youtube_fetch_route", "route": session.route, "outcome": outcome}
     if code is not None:
         entry["code"] = code
-    _logger.warning(json.dumps(entry))
+    _logger.warning(log_context.line(entry))
 
 
 def verify_source_audio_binding(audio: SourceAudioEvidence, video: VerifiedSourceFile):

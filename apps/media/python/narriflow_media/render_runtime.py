@@ -12,6 +12,7 @@ import secrets
 import sys
 from threading import BoundedSemaphore, Event, Lock, Thread
 
+from . import log_context
 from .artifacts import AssignedArtifacts
 from .clip_preparation_runtime import environment, verify_prepare_runtime
 from .control import ExecutionControlError
@@ -24,6 +25,14 @@ from .source_server import ScopedSourceServer, CHUNK_BYTES
 def artifact_binding(input_hash, render_id, role):
     value={'version':1,'kind':'render_artifact','role':role,'renderId':render_id,'inputHash':input_hash}
     return hashlib.sha256(json.dumps(value,separators=(',',':')).encode()).hexdigest()
+
+
+class _ControlHttpServer(ThreadingHTTPServer):
+    def handle_error(self,request,client_address):
+        # A render child that is cancelled or exits hangs up mid-exchange. That
+        # is its own outcome, already handled, not a server fault worth a traceback.
+        if isinstance(sys.exc_info()[1],ConnectionError):return
+        super().handle_error(request,client_address)
 
 
 class RenderControlServer:
@@ -72,7 +81,7 @@ class RenderControlServer:
                 self.send_response(status);self.send_header('Content-Length',str(len(raw)));self.send_header('Content-Type','application/json');self.send_header('Connection','close');self.end_headers()
                 try:self.wfile.write(raw)
                 except (OSError,ConnectionError):pass
-        self._server=ThreadingHTTPServer(('127.0.0.1',0),Handler);self._server.daemon_threads=True;self._server.block_on_close=False
+        self._server=_ControlHttpServer(('127.0.0.1',0),Handler);self._server.daemon_threads=True;self._server.block_on_close=False
         self._thread=Thread(target=self._server.serve_forever,kwargs={'poll_interval':0.05},daemon=True,name='render-control')
         self.url=f'http://127.0.0.1:{self._server.server_address[1]}'+self._path
 
@@ -128,8 +137,9 @@ class RenderControlServer:
             assigned=self.outputs[render_id,'render_variant'];path=self.path(command['path'],exists=True)
             size,sha=_file_facts(path,self.session,assigned['maxBytes']);path.chmod(0o400)
             try:completed=asyncio.run(self.artifacts.upload_only(assigned['artifactId'],path,content_type='video/mp4',byte_length=size,sha256=sha,transport=self.transport))
-            except MultipartTransferError:
+            except MultipartTransferError as error:
                 # A lost upload fails its variant. Only lost authority stops the siblings.
+                if error.code=='multipart_transport_failed':self.session.note_transport_fault()
                 if self.session.cancel_event.is_set():raise
                 return {'uploadFailed':True}
             with self._lock:self.uploaded[render_id]=completed
@@ -192,7 +202,7 @@ async def run_render_group(session,package,work:Path,*,transport=None,source_tra
                     for key in ('expectedDurationSec','videoDurationSec','videoEndSec','videoFrames','audioDurationSec'):
                         value=diagnostic.get(key)
                         if type(value) in {int,float} and math.isfinite(value) and 0<=value<=36_000_000:safe[key]=value
-                    print(json.dumps(safe),file=sys.stderr)
+                    print(log_context.line(safe),file=sys.stderr)
                 value=diagnostic.get('counts',{}).get('detectorExecutions')
                 if diagnostic.get('message')=='clip_render_attempt_metrics' and type(value) is int and 0<=value<=32:detector_executions=value
                 if diagnostic.get('message')=='clip_render_attempt_metrics' and isinstance(diagnostic.get('phaseMs'),dict):
@@ -200,9 +210,9 @@ async def run_render_group(session,package,work:Path,*,transport=None,source_tra
                         and type(value) in {int,float} and math.isfinite(value) and 0<=value<=36_000_000}
             except (ValueError,AttributeError):pass
         if result.returncode or control.outcome is None or _json(result.stdout,65536)!=control.outcome:
-            print(json.dumps({'level':'error','message':'render_native_child_unconfirmed','exitCode':result.returncode,'phaseMs':phases,
+            print(log_context.line({'level':'error','message':'render_native_child_unconfirmed','exitCode':result.returncode,'phaseMs':phases,
                 'controlOperations':control.operations,'sourceBytesTransferred':source_server.bytes_transferred,'sourceRequests':source_server.upstream_requests}),file=sys.stderr)
             raise NativeOperationFailure('render_result_unconfirmed',True)
-        print(json.dumps({'level':'info','message':'render_group_metrics','phaseMs':phases,'controlOperations':control.operations,
+        print(log_context.line({'level':'info','message':'render_group_metrics','phaseMs':phases,'controlOperations':control.operations,
             'sourceBytesTransferred':source_server.bytes_transferred,'sourceRequests':source_server.upstream_requests}),file=sys.stderr)
         return {'outcome':control.outcome,'bytesTransferred':source_server.bytes_transferred,'upstreamRequests':source_server.upstream_requests,'detectorExecutions':detector_executions}

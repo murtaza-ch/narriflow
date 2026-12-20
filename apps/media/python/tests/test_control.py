@@ -16,7 +16,8 @@ import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from narriflow_media.control import ControlResponse, ExecutionControlClient, ExecutionControlError, ExecutorSession
+from narriflow_media import log_context
+from narriflow_media.control import ControlResponse, ExecutionControlClient, ExecutionControlError, ExecutorSession, is_network_fault
 from narriflow_media.process import MediaProcessError, run_owned_process
 from narriflow_media.signing import verify_execution_request
 
@@ -338,7 +339,9 @@ class SignedControlTests(unittest.TestCase):
                         response = {'disposition': 'started' if command['action'] == 'process-start' else 'superseded'}
                     return ControlResponse(200, {'X-Execution-Server-Time': instant(now)}, json.dumps(response).encode())
                 client = ExecutionControlClient(origin='https://api.example', key_id='dev', key=b'k' * 32, transport=transport)
-                with self.assertLogs('narriflow_media.control',level='WARNING') as logs, ExecutorSession.acquire(client, reference={'dispatchId': 'fixture'}, attempt_token='fixture') as session:
+                log_context.bind({'dispatchId': 'fixture-dispatch', 'subject': {'kind': 'render_group', 'id': 'fixture-group'}}, 'render_group')
+                self.addCleanup(log_context.clear)
+                with self.assertLogs('narriflow_media.control',level='WARNING') as logs, ExecutorSession.acquire(client, reference={'dispatchId': 'fixture'}, attempt_token='fixture-attempt-token') as session:
                     def started(pid):
                         children.append(pid)
                         session.on_process_start(pid)
@@ -359,6 +362,12 @@ class SignedControlTests(unittest.TestCase):
                     ('renew','renew_rpc','transport') if mode == 'transport' else ('renew','renew_disposition','authority'))
                 self.assertEqual(record['errorCode'],'execution_transport_unavailable' if mode == 'transport' else 'execution_authority_lost')
                 self.assertNotIn('private',logs.output[0])
+                # Every renew reply other than renewed still stops the work, and the line names it.
+                self.assertEqual(record['replyDisposition'], None if mode == 'transport' else 'superseded')
+                self.assertEqual({key: record[key] for key in ('dispatchId', 'subjectKind', 'subjectId', 'functionName')},
+                    {'dispatchId': 'fixture-dispatch', 'subjectKind': 'render_group', 'subjectId': 'fixture-group', 'functionName': 'render_group'})
+                self.assertNotIn('fixture-attempt-token', logs.output[0])
+                self.assertEqual(session.transport_faulted, mode == 'transport')
                 self.assertGreater(record['leaseRemainingMs'],0)
                 self.assertGreaterEqual(record['rpcElapsedMs'],0)
                 if sys.platform == 'linux':
@@ -369,6 +378,61 @@ class SignedControlTests(unittest.TestCase):
                 else:
                     state = subprocess.run(['ps', '-p', str(children[0]), '-o', 'stat='], capture_output=True).stdout.strip()
                 self.assertTrue(not state or state.startswith(b'Z'))
+
+    def session_replying(self, replies):
+        def instant(seconds):
+            return datetime.fromtimestamp(seconds, timezone.utc).isoformat().replace('+00:00', 'Z')
+        def transport(origin, target, body, headers, timeout):
+            command, now = json.loads(body), time.time()
+            if command['action'] == 'acquire':
+                response = {'disposition': 'acquired',
+                            'fence': {'reference': command['reference'], 'attemptToken': command['attemptToken'], 'owner': command['owner']},
+                            'serverTime': instant(now), 'leaseExpiresAt': instant(now + 120), 'operationDeadlineAt': instant(now + 2700)}
+            else:
+                response = replies[command['action']]
+            return ControlResponse(200, {'X-Execution-Server-Time': instant(now)}, json.dumps(response).encode())
+        client = ExecutionControlClient(origin='https://api.example', key_id='dev', key=b'k' * 32, transport=transport)
+        return ExecutorSession.acquire(client, reference={'dispatchId': 'fixture'}, attempt_token='fixture')
+
+    def wait_for(self, logs):
+        for _ in range(100):
+            if logs.records: break
+            time.sleep(.01)
+
+    def test_a_reply_that_stops_live_work_logs_its_command_and_disposition_once(self):
+        session = self.session_replying({'progress': {'disposition': 'superseded'}, 'commit-artifact': {'disposition': 'expired'}})
+        with self.assertLogs('narriflow_media.control', level='WARNING') as logs:
+            session.command('progress', stage='encode')
+            self.assertTrue(session.cancel_event.is_set())
+            self.wait_for(logs)
+        self.assertEqual(len(logs.records), 1)
+        record = json.loads(logs.records[0].getMessage())
+        self.assertEqual((record['action'], record['stage'], record['replyDisposition'], record['errorCode']),
+                         ('progress', 'command_disposition', 'superseded', 'execution_authority_lost'))
+        session.close()
+
+    def test_a_terminal_reply_after_the_work_stopped_writes_no_cancellation_line(self):
+        session = self.session_replying({'read-disposition': {'disposition': 'completed'}, 'fail': {'disposition': 'retry_due', 'dueAt': None}})
+        with patch('narriflow_media.control._diagnostics.put_nowait') as emitted:
+            session.command('fail', failureCode='media_execution_failed', retryable=True)
+            session.command('read-disposition')
+        self.assertTrue(session.cancel_event.is_set())
+        emitted.assert_not_called()
+        session.close()
+
+    def test_only_an_exchange_with_no_http_answer_is_a_network_fault(self):
+        for failure, status, network in ((TimeoutError(), None, True), (ConnectionResetError(), None, True),
+                                         (ControlResponse(503, {}, b'{}'), 503, False)):
+            with self.subTest(failure=type(failure).__name__):
+                def transport(*_args):
+                    if isinstance(failure, BaseException): raise failure
+                    return failure
+                client = ExecutionControlClient(origin='https://api.example', key_id='dev', key=b'k' * 32,
+                                                transport=transport, retry_delay_seconds=0)
+                with self.assertRaises(ExecutionControlError) as raised:
+                    client.command({'action': 'process-start', 'fence': {}})
+                self.assertEqual((raised.exception.code, raised.exception.status), ('execution_transport_unavailable', status))
+                self.assertEqual(is_network_fault(raised.exception), network)
 
     def test_duplicate_invocations_get_distinct_owners_and_neither_busy_response_starts_work(self):
         owners = []

@@ -30,7 +30,8 @@ class ScopedSourceServer:
 
     No source URL is handed to FFmpeg. Each source reuses one verified scoped
     grant across chunks until 30s before its expiresAt (and is refreshed on
-    expiry or a 403); every chunk still sends If-Match and checks the local
+    expiry or a 403). A source that arrived with the work package starts with
+    that package's grant, so its first read asks source-read for nothing. Every chunk still sends If-Match and checks the local
     owner with assert_live(). A grant with no readable expiresAt is never reused. A 64MiB/128-entry LRU reuses verified immutable intervals
     within this operation, plus at most twelve 1MiB response buffers.
     The actual Popen start acknowledgement must precede allow_reads().
@@ -50,6 +51,11 @@ class ScopedSourceServer:
         self._cache_lock=Lock();self._cache=OrderedDict();self._cache_bytes=0
         self._connection_lock=Lock();self._connections=set()
         self._grants={};self._grant_locks={name:Lock() for name in self._sources}
+        for name,source in self._sources.items():
+            # The work package signs each of its sources with the same grant
+            # source-read returns, for the same verified object.
+            if {'url','headers','expiresAt'}<=source.keys():
+                self._remember(name,{key:source[key] for key in ('url','headers','expiresAt')})
         self._nonce=secrets.token_urlsafe(32)
         owner=self
         class Handler(BaseHTTPRequestHandler):
@@ -157,11 +163,13 @@ class ScopedSourceServer:
             result=self._session.transfer('source-read',sourceId=source['name']).disposition
             if result.get('object')!=expected:
                 self._session.cancel_event.set();raise ExecutionControlError('execution_source_changed')
-            grant=result['grant']
-            try:usable_until=datetime.fromisoformat(grant['expiresAt']).timestamp()-GRANT_SAFETY_MARGIN_SECONDS
-            except (KeyError,TypeError,ValueError):usable_until=None
-            if usable_until is not None:self._grants[source['name']]=(usable_until,grant)
+            grant=result['grant'];self._remember(source['name'],grant)
             return grant
+
+    def _remember(self,name,grant):
+        try:usable_until=datetime.fromisoformat(grant['expiresAt']).timestamp()-GRANT_SAFETY_MARGIN_SECONDS
+        except (KeyError,TypeError,ValueError):usable_until=None
+        if usable_until is not None:self._grants[name]=(usable_until,grant)
 
     def _read_uncached(self,source,start,end):
         self._assert_readable()
@@ -178,6 +186,7 @@ class ScopedSourceServer:
                 self._assert_readable()
                 if error.code!='multipart_transport_failed':raise
                 if attempt<2:continue
+                self._session.note_transport_fault()
                 raise ExecutionControlError('execution_source_unavailable') from None
             self._assert_readable();facts={key.lower():value for key,value in response.headers.items()}
             if response.status in {403,408,429,500,502,503,504} and attempt<2:

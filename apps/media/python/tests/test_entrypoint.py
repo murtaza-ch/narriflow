@@ -17,14 +17,23 @@ from narriflow_media.multipart import CompletedObject
 from narriflow_media.fetch import SourceFetchFailure
 from narriflow_media.native_runtime import NativeOperationFailure
 from narriflow_media.process import MediaProcessError, run_owned_process_async
+from narriflow_media.multipart import MultipartTransferError
+from narriflow_media import log_context
+import threading
 
 
 def instant(seconds):
     return datetime.fromtimestamp(seconds, timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def ids(invocation, function_name="asset_validation"):
+    reference = invocation["reference"]
+    return {"dispatchId": reference["dispatchId"], "subjectKind": reference["subject"]["kind"],
+            "subjectId": reference["subject"]["id"], "functionName": function_name}
+
+
 class NativeEntrypointTests(unittest.IsolatedAsyncioTestCase):
-    def fixture(self, *, duplicate=False, package_function="asset_validation"):
+    def fixture(self, *, duplicate=False, package_function="asset_validation", unreachable=()):
         state, calls = {"completed": False}, []
         invocation = {"reference": {"dispatchId": str(uuid4()), "deploymentEpoch": 1, "kind": "modal_execution",
             "subject": {"kind": "thumbnail_frame", "id": str(uuid4())}, "generation": 1, "inputHash": "a"*64}, "attemptToken": str(uuid4())}
@@ -32,6 +41,10 @@ class NativeEntrypointTests(unittest.IsolatedAsyncioTestCase):
             command, now = json.loads(body), time.time()
             calls.append(command)
             action = command["action"]
+            if action in unreachable:
+                raise ConnectionResetError()
+            if action == "fail" and state.get("busy"):
+                return ControlResponse(503, {}, b"{}")
             if action == "acquire":
                 result = {"disposition": "busy", "leaseExpiresAt": instant(now+120)} if duplicate else {
                     "disposition": "acquired", "fence": {key: command[key] for key in ["reference", "attemptToken", "owner"]},
@@ -85,12 +98,13 @@ class NativeEntrypointTests(unittest.IsolatedAsyncioTestCase):
         invocation, client, state, calls = self.fixture()
         async def operation(*args): raise ExecutionControlError("execution_transport_unavailable")
         with self.assertLogs("narriflow_media.entrypoint", level="WARNING") as logs:
+            # No HTTP answer at all is a transport fault, so Modal retires this container.
             self.assertEqual(await invoke_native(invocation, "asset_validation", client=client, operation=operation,
-                max_operation_seconds=600), {"disposition": "unconfirmed"})
+                max_operation_seconds=600), {"disposition": "unconfirmed", "transportFault": True})
         record = json.loads(logs.records[0].getMessage())
         self.assertEqual(record, {"level": "warn", "message": "native_control_unconfirmed",
             "functionName": "asset_validation", "stage": "operation",
-            "errorCode": "execution_transport_unavailable", "status": None})
+            "errorCode": "execution_transport_unavailable", "status": None, **ids(invocation)})
         self.assertNotIn(invocation["attemptToken"], logs.output[0])
         self.assertEqual([call["action"] for call in calls], ["acquire", "work-package", "read-disposition"])
 
@@ -101,7 +115,7 @@ class NativeEntrypointTests(unittest.IsolatedAsyncioTestCase):
             result = await invoke_native(invocation, "asset_validation", client=client, operation=operation, max_operation_seconds=600)
         self.assertEqual(result, {"disposition": "failed"})
         self.assertEqual(json.loads(logs.records[0].getMessage()), {"level": "warn", "message": "native_operation_failed",
-            "functionName": "asset_validation", "stage": "operation", "errorType": "RuntimeError"})
+            "functionName": "asset_validation", "stage": "operation", "errorType": "RuntimeError", **ids(invocation)})
         self.assertNotIn("private", logs.output[0])
         self.assertNotIn("private", json.dumps(calls))
         self.assertEqual(next(call for call in calls if call["action"] == "fail")["failureCode"], "media_execution_failed")
@@ -179,3 +193,69 @@ class NativeEntrypointTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result, {"disposition": "released"})
             self.assertEqual(state["released"], "shutdown")
             self.assertNotIn("fail", [call["action"] for call in calls])
+
+
+class TransportFaultTests(unittest.IsolatedAsyncioTestCase):
+    """Modal retires a container only when its invocation reports a transport fault."""
+    fixture = NativeEntrypointTests.fixture
+
+    async def test_an_ordinary_failure_reports_no_transport_fault(self):
+        for error in (NativeOperationFailure("render_command_invalid", False), RuntimeError("bug"),
+                      SourceFetchFailure("source_provider_access_denied", False)):
+            with self.subTest(error=type(error).__name__):
+                invocation, client, state, calls = self.fixture()
+                async def operation(*args): raise error
+                result = await invoke_native(invocation, "asset_validation", client=client, operation=operation, max_operation_seconds=600)
+                self.assertEqual(result, {"disposition": "failed"})
+
+    async def test_an_unreachable_api_reports_a_transport_fault(self):
+        invocation, client, state, calls = self.fixture(unreachable={"fail", "read-disposition"})
+        async def operation(*args): raise NativeOperationFailure("render_command_invalid", False)
+        self.assertEqual(await invoke_native(invocation, "asset_validation", client=client, operation=operation,
+            max_operation_seconds=600), {"disposition": "unconfirmed", "transportFault": True})
+
+    async def test_an_unreachable_acquire_reports_a_transport_fault(self):
+        invocation, client, state, calls = self.fixture(unreachable={"acquire"})
+        async def operation(*args): self.fail("Unacquired work ran")
+        with self.assertLogs("narriflow_media.entrypoint", level="WARNING"):
+            self.assertEqual(await invoke_native(invocation, "asset_validation", client=client, operation=operation,
+                max_operation_seconds=600), {"disposition": "unconfirmed", "transportFault": True})
+
+    async def test_a_busy_api_is_not_a_transport_fault(self):
+        # The API answered 503 on every attempt. It was reachable, only busy.
+        invocation, client, state, calls = self.fixture()
+        state["busy"] = True
+        async def operation(*args): raise NativeOperationFailure("render_command_invalid", False)
+        result = await invoke_native(invocation, "asset_validation", client=client, operation=operation, max_operation_seconds=600)
+        self.assertEqual(result, {"disposition": "unconfirmed"})
+
+    async def test_storage_that_failed_every_attempt_reports_a_transport_fault(self):
+        for error in (MultipartTransferError("multipart_transport_failed"), ExecutionControlError("execution_source_unavailable"),
+                      ExecutionControlError("execution_input_unavailable")):
+            with self.subTest(code=error.code):
+                invocation, client, state, calls = self.fixture()
+                async def operation(*args): raise error
+                with self.assertLogs("narriflow_media.entrypoint", level="WARNING"):
+                    result = await invoke_native(invocation, "asset_validation", client=client, operation=operation, max_operation_seconds=600)
+                self.assertTrue(result["transportFault"])
+
+    async def test_a_fault_recorded_during_the_work_is_reported_even_after_completion(self):
+        invocation, client, state, calls = self.fixture()
+        async def operation(session, package, work):
+            session.note_transport_fault()
+            state["completed"] = True
+        self.assertEqual(await invoke_native(invocation, "asset_validation", client=client, operation=operation,
+            max_operation_seconds=600), {"disposition": "completed", "transportFault": True})
+
+    async def test_log_lines_from_other_threads_carry_the_ids_and_never_the_attempt_token(self):
+        invocation, client, state, calls = self.fixture()
+        seen = []
+        async def operation(*args):
+            await asyncio.to_thread(lambda: seen.append(log_context.line({"message": "probe"})))
+            thread = threading.Thread(target=lambda: seen.append(log_context.line({"message": "probe"})))
+            thread.start(); thread.join()
+            state["completed"] = True
+        await invoke_native(invocation, "asset_validation", client=client, operation=operation, max_operation_seconds=600)
+        self.assertEqual([json.loads(line) for line in seen], [{"message": "probe", **ids(invocation)}] * 2)
+        self.assertNotIn(invocation["attemptToken"], "".join(seen))
+        self.assertEqual(log_context.fields(), {})

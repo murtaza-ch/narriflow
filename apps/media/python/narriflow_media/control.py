@@ -14,13 +14,14 @@ import math
 from queue import Full, Queue
 import re
 import socket
-import ssl
 from threading import Event, Lock, Thread
 import time
 from typing import Any, Callable, Mapping, Protocol
 from urllib.parse import urlsplit
 from uuid import uuid4, UUID
 
+from . import log_context
+from .http_pool import POOL, ConnectionPool
 from .signing import COMMAND_MAX_BYTES, sign_execution_request
 
 TARGET = '/api/execution/command'
@@ -64,6 +65,14 @@ class ExecutionControlError(RuntimeError):
         self.code, self.status = code, status
 
 
+def is_network_fault(error: BaseException) -> bool:
+    """No attempt of the exchange got any HTTP answer from the API.
+
+    An exhausted retry that ended on a 5xx carries that status: the API was
+    reachable and only busy, which says nothing about this container."""
+    return isinstance(error, ExecutionControlError) and error.code == 'execution_transport_unavailable' and error.status is None
+
+
 @dataclass(frozen=True)
 class ControlResponse:
     status: int
@@ -96,12 +105,13 @@ class ControlTransport(Protocol):
                  headers: Mapping[str, str], timeout: float) -> ControlResponse: ...
 
 
-def _https(origin: str, target: str, body: bytes, headers: Mapping[str, str], timeout: float):
+def _https(origin: str, target: str, body: bytes, headers: Mapping[str, str], timeout: float, *, pool: ConnectionPool = POOL):
     parsed = urlsplit(origin)
-    connection = http.client.HTTPSConnection(parsed.hostname, parsed.port or 443,
-                                              timeout=timeout, context=ssl.create_default_context())
-    active_socket = None
+    connection = pool.take('https', parsed.hostname, parsed.port or 443, timeout)
+    active_socket, response, reusable = None, None, False
+    interrupted = Event()
     def interrupt():
+        interrupted.set()
         sock = connection.sock or active_socket
         if sock is not None:
             try:
@@ -128,11 +138,14 @@ def _https(origin: str, target: str, body: bytes, headers: Mapping[str, str], ti
             if size > MAX_RESPONSE_BYTES:
                 raise ExecutionControlError('execution_response_too_large')
             chunks.append(chunk)
+        reusable = True
         return ControlResponse(response.status, dict(response.getheaders()), b''.join(chunks))
     finally:
         finished.set()
-        connection.close()
-        watcher.join(timeout=0.1)
+        # The watchdog must be gone before a connection can serve another command.
+        watcher.join(timeout=1)
+        if not (reusable and not interrupted.is_set() and not watcher.is_alive() and pool.give(connection, response)):
+            connection.close()
 
 
 def _instant(value: object) -> float:
@@ -263,6 +276,7 @@ class ExecutionControlClient:
         # a transport retry. The whole sequence is shorter than the 300s window.
         initial_mono, initial_wall = time.monotonic(), self._clock()
         end = min(initial_mono + COMMAND_WINDOW_SECONDS, deadline_monotonic or float('inf'))
+        answered = None
         for attempt in range(self._attempts):
             if abs((self._clock() - initial_wall) - (time.monotonic() - initial_mono)) > 1:
                 raise ExecutionControlError('execution_clock_changed')
@@ -292,9 +306,11 @@ class ExecutionControlClient:
                     raise ExecutionControlError('execution_response_invalid') from None
             if response is not None and response.status not in {408, 425, 429, 500, 502, 503, 504}:
                 raise ExecutionControlError('execution_command_refused', response.status)
+            if response is not None:
+                answered = response.status
             if attempt + 1 < self._attempts:
                 time.sleep(min(self._delay * (2 ** attempt), max(0, end - time.monotonic())))
-        raise ExecutionControlError('execution_transport_unavailable')
+        raise ExecutionControlError('execution_transport_unavailable', answered)
 
 
 class ExecutorSession:
@@ -330,6 +346,7 @@ class ExecutorSession:
         self._stop = Event()
         self._state_lock, self._start_lock = Lock(), Lock()
         self._diagnostic_lock, self._cancel_logged = Lock(), False
+        self.transport_faulted = False
         self.cancel_event = _PermissionEvent(self._permission_live)
         self._started = False
         self._renewal: Thread | None = None
@@ -358,7 +375,15 @@ class ExecutorSession:
                 ExecutionControlError('execution_clock_changed' if reason == 'clock' else 'execution_authority_lost'))
         return permitted
 
-    def _cancel(self, action, stage, error, started=None):
+    def note_transport_fault(self):
+        """This container could not reach the API or storage. Modal then retires it."""
+        self.transport_faulted = True
+
+    def _note(self, error):
+        if is_network_fault(error):
+            self.transport_faulted = True
+
+    def _cancel(self, action, stage, error, started=None, reply=None):
         # Cancel first. Diagnostics must never delay permission loss or change
         # the original exception, even if a logging handler fails.
         already_cancelled = Event.is_set(self.cancel_event)
@@ -377,8 +402,11 @@ class ExecutorSession:
                     'operationRemainingMs': bounded_ms(min(self._deadline-mono, self._deadline_wall-wall)),
                     'clockDriftMs': bounded_ms((wall-self._anchor_wall)-(mono-self._anchor_mono)),
                     'rpcElapsedMs': bounded_ms(max(0, mono-started)) if started is not None else None}
-            record = json.dumps({'level':'warn','message':'native_execution_cancelled','action':action,'stage':stage,
-                'errorCode':code,'failureKind':_CANCELLATION_ERRORS.get(code,'unexpected'),'status':status,**metrics}, separators=(',',':'))
+            # The reply disposition tells a late renewal racing a finished job
+            # (completed, superseded) from a lease the API really took away.
+            record = log_context.line({'level':'warn','message':'native_execution_cancelled','action':action,'stage':stage,
+                'errorCode':code,'failureKind':_CANCELLATION_ERRORS.get(code,'unexpected'),'status':status,
+                'replyDisposition':reply if isinstance(reply, str) and re.fullmatch(r'[a-z][a-z_]{0,39}', reply) else None,**metrics})
             try:
                 _diagnostics.put_nowait(record)
             except Full:
@@ -399,13 +427,23 @@ class ExecutorSession:
         # the API's fence, not this event, decides whether they still land.
         if action not in {'read-disposition', 'fail', 'release'}:
             self.assert_live()
+        # Fail, release and read-disposition come after the work stopped. Only
+        # a reply to a command sent while work runs is a cancellation worth a line.
+        live = action not in {'read-disposition', 'fail', 'release'}
+        started = time.monotonic()
         try:
             result = self._client.command({'action': action, 'fence': self._fence, **fields},
                 deadline_monotonic=None if action == 'read-disposition' else min(self._deadline, self._lease))
-        except ExecutionControlError:
+        except ExecutionControlError as error:
+            self._note(error)
+            if live:
+                self._cancel(action, 'command_rpc', error, started)
             self.cancel_event.set()
             raise
-        if result.disposition['disposition'] in {'expired', 'superseded', 'cancelled', 'failed', 'completed', 'released', 'retry_due'}:
+        reply = result.disposition['disposition']
+        if reply in {'expired', 'superseded', 'cancelled', 'failed', 'completed', 'released', 'retry_due'}:
+            if live:
+                self._cancel(action, 'command_disposition', ExecutionControlError('execution_authority_lost'), started, reply)
             self.cancel_event.set()
         return result
 
@@ -426,6 +464,7 @@ class ExecutorSession:
             check_transfer_response(command, result)
             return result
         except ExecutionControlError as error:
+            self._note(error)
             # An old inbox grant can be refreshed while this owner is still
             # live. Refused authority or an unconfirmed control exchange stops
             # all native siblings through the same permission event.
@@ -441,16 +480,19 @@ class ExecutorSession:
             self.assert_live()
             if self._started:
                 return
+            started, reply = time.monotonic(), None
             try:
                 result = self._client.command({'action': 'process-start', 'fence': self._fence},
                                               deadline_monotonic=min(self._deadline, self._lease))
-                if result.disposition['disposition'] != 'started':
+                reply = result.disposition['disposition']
+                if reply != 'started':
                     raise ExecutionControlError('execution_authority_lost')
                 self.assert_live()
-            except BaseException:
+            except BaseException as error:
                 # The server may already have recorded the native start. This
                 # is never reported as a proven uncharged startup rejection.
-                self.cancel_event.set()
+                self._note(error)
+                self._cancel('process-start', 'process_start', error, started, reply)
                 raise
             self._started = True
             self._renewal = Thread(target=self._renew, name='execution-renewal', daemon=True)
@@ -468,14 +510,15 @@ class ExecutorSession:
                 return
             if self._stop.wait(min(30, remaining)):
                 return
-            stage, started = 'renew_permission', time.monotonic()
+            stage, started, reply = 'renew_permission', time.monotonic(), None
             try:
                 self.assert_live()
                 stage = 'renew_rpc'
                 result = self._client.command({'action': 'renew', 'fence': self._fence, 'leaseSeconds': 120},
                                               deadline_monotonic=min(self._deadline, self._lease))
-                stage = 'renew_disposition'
-                if result.disposition['disposition'] != 'renewed':
+                stage, reply = 'renew_disposition', result.disposition['disposition']
+                # Any other reply stops the work, as before. The line records which one.
+                if reply != 'renewed':
                     raise ExecutionControlError('execution_authority_lost')
                 stage = 'renew_permission'
                 self.assert_live()
@@ -488,7 +531,8 @@ class ExecutorSession:
                     self._anchor_mono, self._anchor_wall = time.monotonic(), self._client._clock()
                     self._lease_wall = min(result.received_wall + lease - result.received_monotonic, self._deadline_wall)
             except BaseException as error:
-                self._cancel('renew', stage, error, started)
+                self._note(error)
+                self._cancel('renew', stage, error, started, reply)
                 return
 
     def close(self):

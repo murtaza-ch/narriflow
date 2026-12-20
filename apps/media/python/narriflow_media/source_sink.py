@@ -9,6 +9,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import log_context
 from .artifacts import AssignedArtifacts, valid_quiet_ranges
 from .control import ExecutionControlError, ExecutorSession
 from .fetch import ExistingSourceAudio, VerifiedSourceFile
@@ -207,7 +208,7 @@ class ScopedSourceSink:
             # Source publication remains authoritative. Cancellation and lost
             # ownership still stop it at the next live-authority check.
             self.session.assert_live()
-            print(json.dumps({'level': 'warn', 'message': 'source_thumbnail_unavailable'}), file=sys.stderr)
+            print(log_context.line({'level': 'warn', 'message': 'source_thumbnail_unavailable'}), file=sys.stderr)
 
     async def video_ready(self, artifact: VerifiedSourceFile, audio, *, completed=None):
         self._check(artifact)
