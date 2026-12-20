@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { getPrismaClient } from "@narriflow/db/client";
 import { logFailure } from "./log-failure";
+import { FINISHED_STATES, sharedMetricSql } from "./platform-metrics";
 import { accessibleProjectSql } from "./project-access";
 import { readServiceEnvironment } from "./runtime-environment";
 
@@ -11,6 +12,11 @@ const STUCK_RENDER_SECONDS = 60 * 60;
 const MIN_RENDER_FAILURES = 3;
 const RENDER_FAILURE_RATE = 0.2;
 const MIN_EXPIRED_ATTEMPTS = 3;
+const MIN_GENERATION_FAILURES = 3;
+const GENERATION_FAILURE_RATE = 0.2;
+const MIN_PUBLISH_FAILURES = 3;
+/** A post takes 30 to 45 seconds, so a clean batch of 10 stays under it. */
+const PUBLISH_DELAY_P95_SECONDS = 600;
 const HEARTBEAT_TIMEOUT_MS = 10_000;
 
 export interface OperationalSnapshot {
@@ -20,6 +26,12 @@ export interface OperationalSnapshot {
   expiredAttempts: number;
   failedRenders: number;
   finishedRenders: number;
+  /** Intake and generation outcomes in the last hour. Cancels are neither. */
+  failedGenerations: number;
+  finishedGenerations: number;
+  publishFailures: number;
+  /** p95 of posted minus scheduled for posts published in the last hour; null with none. */
+  publishDelayP95Seconds: number | null;
 }
 export interface OperationalAlert { key: string; severity: "critical" | "warning"; summary: string; }
 
@@ -33,32 +45,46 @@ export function evaluateOperationalHealth(snapshot: OperationalSnapshot): Operat
     alerts.push({ key: "render_failures", severity: "warning", summary: `${snapshot.failedRenders} of ${snapshot.finishedRenders} renders failed in the last hour` });
   }
   if (snapshot.expiredAttempts >= MIN_EXPIRED_ATTEMPTS) alerts.push({ key: "attempts_expired", severity: "warning", summary: `${snapshot.expiredAttempts} execution attempts expired in the last hour` });
+  if (snapshot.failedGenerations >= MIN_GENERATION_FAILURES && snapshot.failedGenerations / Math.max(1, snapshot.finishedGenerations) >= GENERATION_FAILURE_RATE) {
+    alerts.push({ key: "generation_failures", severity: "warning", summary: `${snapshot.failedGenerations} of ${snapshot.finishedGenerations} intakes and generations failed in the last hour` });
+  }
+  if (snapshot.publishFailures >= MIN_PUBLISH_FAILURES) alerts.push({ key: "publish_failures", severity: "warning", summary: `${snapshot.publishFailures} social posts failed in the last hour` });
+  if (snapshot.publishDelayP95Seconds !== null && snapshot.publishDelayP95Seconds > PUBLISH_DELAY_P95_SECONDS) {
+    alerts.push({ key: "publish_delay", severity: "warning", summary: `Posts published in the last hour went out ${Math.round(snapshot.publishDelayP95Seconds / 60)} minutes late at p95` });
+  }
   return alerts;
 }
 
 /** Runs inside the hourly cron, so it never wakes a suspended database by itself.
  * Work from a superseded epoch never leaves these tables as acknowledged, so both
- * stuck-work reads stay on the current epoch or one cutover would alarm forever. */
+ * stuck-work reads stay on the current epoch or one cutover would alarm forever.
+ * Counted alerts read `sharedMetricSql`, so they agree with the platform metrics. */
 export async function readOperationalSnapshot(database: Pick<PrismaClient, "$queryRaw">): Promise<OperationalSnapshot> {
+  const hour = { from: Prisma.sql`clock.now - interval '1 hour'`, to: Prisma.sql`clock.now` };
+  const twoHours = { from: Prisma.sql`clock.now - interval '2 hours'`, to: Prisma.sql`clock.now` };
   const [row] = await database.$queryRaw<OperationalSnapshot[]>`
     WITH clock AS (SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now)
     SELECT
-      (SELECT COUNT(*)::int FROM "ExecutionDispatch", clock WHERE "deadLetteredAt" > clock.now - interval '2 hours') AS "deadLettered",
-      COALESCE((SELECT EXTRACT(EPOCH FROM clock.now - MIN("nextDeliveryAt"))::int FROM "ExecutionDispatch", clock
+      ${sharedMetricSql.deadLettered(twoHours)} AS "deadLettered",
+      COALESCE((SELECT EXTRACT(EPOCH FROM clock.now - MIN("nextDeliveryAt"))::int FROM "ExecutionDispatch"
         WHERE "deploymentEpoch" = (SELECT epoch FROM "ExecutionEpoch" WHERE id = 1)
-          AND "acknowledgedAt" IS NULL AND "deadLetteredAt" IS NULL AND "nextDeliveryAt" < clock.now GROUP BY clock.now), 0) AS "oldestUndeliveredSeconds",
+          AND "acknowledgedAt" IS NULL AND "deadLetteredAt" IS NULL AND "nextDeliveryAt" < clock.now), 0) AS "oldestUndeliveredSeconds",
       COALESCE((SELECT EXTRACT(EPOCH FROM clock.now - MIN(render_group."capacityWaitSince"))::int
         FROM "RenderGroup" render_group
         JOIN "WorkflowRun" run ON run.id = render_group."workflowRunId"
         JOIN "Project" project ON project.id = run."projectId"
         JOIN "Workspace" workspace ON workspace.id = project."workspaceId"
-        CROSS JOIN clock
         WHERE render_group."deploymentEpoch" = (SELECT epoch FROM "ExecutionEpoch" WHERE id = 1) AND render_group.status = 'queued'
           AND render_group."capacityWaitSince" IS NOT NULL AND workspace.status = 'active'
-          AND ${accessibleProjectSql("project", Prisma.sql`clock.now`)} GROUP BY clock.now), 0) AS "oldestRenderWaitSeconds",
-      (SELECT COUNT(*)::int FROM "ExecutionAttempt", clock WHERE status = 'expired' AND "finishedAt" > clock.now - interval '1 hour') AS "expiredAttempts",
-      (SELECT COUNT(*)::int FROM "ClipRender", clock WHERE status = 'failed' AND "completedAt" > clock.now - interval '1 hour') AS "failedRenders",
-      (SELECT COUNT(*)::int FROM "ClipRender", clock WHERE status IN ('completed', 'failed') AND "completedAt" > clock.now - interval '1 hour') AS "finishedRenders"`;
+          AND ${accessibleProjectSql("project", Prisma.sql`clock.now`)}), 0) AS "oldestRenderWaitSeconds",
+      ${sharedMetricSql.expiredAttempts(hour)} AS "expiredAttempts",
+      ${sharedMetricSql.failedRenders(hour)} AS "failedRenders",
+      ${sharedMetricSql.finishedRenders(hour)} AS "finishedRenders",
+      ${sharedMetricSql.generationOutcomes(hour, ["failed"])} AS "failedGenerations",
+      ${sharedMetricSql.generationOutcomes(hour, FINISHED_STATES)} AS "finishedGenerations",
+      ${sharedMetricSql.publishFailures(hour)} AS "publishFailures",
+      ${sharedMetricSql.publishDelayP95Seconds(hour)} AS "publishDelayP95Seconds"
+    FROM clock`;
   if (!row) throw new Error("Operational snapshot unavailable");
   return row;
 }
@@ -72,17 +98,68 @@ export async function pingHeartbeat(url: string | undefined, failure: string | n
   } catch (error) { logFailure("heartbeat_ping_failed", error); }
 }
 
+/** Discord's `content` limit, https://docs.discord.com/developers/resources/webhook#execute-webhook. */
+export const DISCORD_CONTENT_LIMIT = 2000;
+/** A 429 asking for a longer wait than this gives up: the cron has other work to finish. */
+const DISCORD_MAX_RETRY_WAIT_MS = 30_000;
+
+/** `allowed_mentions` with no types means a message can never ping, so a summary cannot @everyone. */
+export function discordPayload(message: string): { content: string; allowed_mentions: { parse: never[] } } {
+  const content = message.length > DISCORD_CONTENT_LIMIT ? `${message.slice(0, DISCORD_CONTENT_LIMIT - 1)}…` : message;
+  return { content, allowed_mentions: { parse: [] } };
+}
+
+const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+/** Seconds, as Discord's rate-limit body documents it: https://docs.discord.com/developers/topics/rate-limits. */
+async function retryAfterMs(response: Response): Promise<number | null> {
+  const body = await response.json().catch(() => null) as { retry_after?: unknown } | null;
+  const seconds = typeof body?.retry_after === "number" ? body.retry_after : Number(response.headers.get("retry-after"));
+  return Number.isFinite(seconds) && seconds >= 0 ? Math.ceil(seconds * 1000) : null;
+}
+
+/** Optional, like the heartbeat: with no `ALERT_WEBHOOK_URL` nothing is posted. A 429 is
+ * honoured once. Any other failure is logged and never breaks the cron. True once Discord took it. */
+export async function postToDiscord(url: string | undefined, message: string, options: { request?: typeof fetch; sleep?: (ms: number) => Promise<void> } = {}): Promise<boolean> {
+  if (!url) return false;
+  const request = options.request ?? fetch;
+  const send = () => request(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(discordPayload(message)), signal: AbortSignal.timeout(HEARTBEAT_TIMEOUT_MS) });
+  try {
+    let response = await send();
+    if (response.status === 429) {
+      const delay = await retryAfterMs(response);
+      if (delay === null || delay > DISCORD_MAX_RETRY_WAIT_MS) throw Object.assign(new Error("Discord asked for a longer wait than the cron allows"), { code: "discord_rate_limited" });
+      await (options.sleep ?? wait)(delay);
+      response = await send();
+    }
+    if (!response.ok) throw Object.assign(new Error(`Discord webhook answered ${response.status}`), { code: response.status === 429 ? "discord_rate_limited" : "discord_webhook_rejected" });
+    return true;
+  } catch (error) { logFailure("discord_post_failed", error); return false; }
+}
+
+export function formatAlertMessage(alerts: OperationalAlert[]): string {
+  return alerts.map(alert => `${alert.severity === "critical" ? "🔴 Critical" : "🟠 Warning"} \`${alert.key}\`: ${alert.summary}`).join("\n");
+}
+
+/** Criticals reach Discord twice: through the webhook and through the heartbeat's
+ * failure ping, which Healthchecks.io posts there. Warnings reach Discord through the
+ * webhook only. Every alert also reaches the error feed. */
 export async function runOperationalHealthCheck(dependencies: { database?: Pick<PrismaClient, "$queryRaw">; request?: typeof fetch } = {}): Promise<void> {
-  const url = readServiceEnvironment().HEARTBEAT_URL;
+  const environment = readServiceEnvironment();
+  const heartbeat = environment.HEARTBEAT_URL, discord = environment.ALERT_WEBHOOK_URL;
+  let alerts: OperationalAlert[];
   try {
     const database = dependencies.database ?? getPrismaClient();
     if (!database) throw new Error("Health check requires a database scope");
-    const alerts = evaluateOperationalHealth(await readOperationalSnapshot(database));
-    for (const alert of alerts) logFailure(`operational_${alert.severity}`, Object.assign(new Error(alert.summary), { code: alert.key }));
-    const critical = alerts.filter(alert => alert.severity === "critical").map(alert => alert.summary);
-    await pingHeartbeat(url, critical.length ? critical.join("\n") : null, dependencies.request);
+    alerts = evaluateOperationalHealth(await readOperationalSnapshot(database));
   } catch (error) {
     logFailure("operational_health_check_failed", error);
-    await pingHeartbeat(url, "The operational health check could not run", dependencies.request);
+    alerts = [{ key: "health_check_failed", severity: "critical", summary: "The operational health check could not run" }];
   }
+  for (const alert of alerts) if (alert.key !== "health_check_failed") logFailure(`operational_${alert.severity}`, Object.assign(new Error(alert.summary), { code: alert.key }));
+  const critical = alerts.filter(alert => alert.severity === "critical").map(alert => alert.summary);
+  await Promise.all([
+    pingHeartbeat(heartbeat, critical.length ? critical.join("\n") : null, dependencies.request),
+    alerts.length ? postToDiscord(discord, formatAlertMessage(alerts), { request: dependencies.request }) : undefined,
+  ]);
 }

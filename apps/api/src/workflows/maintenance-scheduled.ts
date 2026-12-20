@@ -12,6 +12,8 @@ interface ScheduledDependencies {
   checkHealth?(): Promise<void>;
   /** Hourly even after a failed run, because each window is read only once. */
   forwardEvents?(scheduledAt: Date): Promise<void>;
+  /** Daily even after a failed run: the summary reads committed rows, not the run. */
+  summarizeDay?(scheduledAt: Date): Promise<void>;
   createScope?(connectionString: string, priority: DatabaseSlotPriority): DatabaseScope;
 }
 
@@ -39,6 +41,7 @@ export function createMaintenanceScheduledHandler(dependencies: ScheduledDepende
           throw error;
         } finally {
           if (hourly) await dependencies.forwardEvents?.(scheduledAt);
+          else await dependencies.summarizeDay?.(scheduledAt);
         }
       },
     ));
