@@ -8,6 +8,7 @@ import { PROJECT_HELD_REVISIT_MS } from "./media-cleanup-contract";
 import { notificationBodyRetainUntil } from "./delivery-body-cleanup";
 import { tryDerivePeaksStorageKey } from "./clip-preview-storage";
 import { brandRowOwnerWorkspaceWhere } from "./brand-ownership";
+import { executionUploadMayBeStored } from "./execution-upload-evidence";
 
 type Tx = Prisma.TransactionClient;
 /** Which kind of reference holds a row, and so how long until it is asked again.
@@ -131,10 +132,10 @@ async function assignedReferenceHeld(tx: Tx, artifact: ExecutionArtifact, now: D
 }
 /** A generated image whose upload completed but whose acknowledgement was lost is
  * never committed, yet reconciliation adopts exactly this artifact (validated,
- * checksummed, multipart complete) as the next run's recovery source. Until the
- * job settles it may be the only copy, so the job holds it. */
+ * checksummed, multipart complete or a planned single PUT) as the next run's
+ * recovery source. Until the job settles it may be the only copy, so the job holds it. */
 async function recoverableGeneratedOutputHeld(tx: Tx, artifact: ExecutionArtifact): Promise<HoldKind | null> {
-  if (artifact.role !== "validated_asset" || !artifact.checksumSha256 || !artifact.multipartCompleteIntentAt) return null;
+  if (artifact.role !== "validated_asset" || !artifact.checksumSha256 || !executionUploadMayBeStored(artifact)) return null;
   const attempt = await tx.executionAttempt.findUnique({ where: { attemptToken: artifact.attemptToken }, select: { dispatch: { select: { subjectKind: true, subjectId: true } } } });
   if (attempt?.dispatch.subjectKind !== "generated_media") return null;
   const job = await tx.generatedMediaJob.findUnique({ where: { id: attempt.dispatch.subjectId }, select: { projectId: true, usageStatus: true, outcomeUnknown: true, status: true } });

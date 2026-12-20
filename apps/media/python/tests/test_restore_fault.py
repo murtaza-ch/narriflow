@@ -10,6 +10,7 @@ from uuid import uuid4
 from apps.media.python.gates.restore_fault import RestoreCommitFaultClient, RestoreFaultGate
 from narriflow_media.control import ControlResponse, ExecutionControlError
 from narriflow_media.signing import verify_execution_request
+from transfer_fakes import put_grant
 
 
 class RestoreFaultTests(unittest.TestCase):
@@ -152,6 +153,7 @@ class ActualRestoreFaultProducerTests(unittest.IsolatedAsyncioTestCase):
                     'input': {'kind': 'inline', 'command': {'kind': 'thumbnail', 'expected': {'contentType': 'video/mp4', 'byteLength': len(payload), 'sha256': digest}, 'sourceTimeMs': 500}},
                     'sources': [{'name': 'asset_source', 'storageKey': 'frozen/png', 'etag': '"png"', 'byteLength': len(payload), 'sha256': digest, 'url': f'https://127.0.0.1:{server.server_port}/png', 'headers': {'If-Match': '"png"'}, 'expiresAt': instant(now + 90)}], 'outputs': outputs}
                 elif action == 'process-start': state['started'] = True; result = {'disposition': 'started'}
+                elif action == 'upload-put': result = put_grant(command, key=f'execution/{command["artifactId"]}', url=f'https://r2.example/{command["artifactId"]}', expires_at=instant(now + 60))
                 elif action == 'upload-initialize': result = {'disposition': 'upload_ready', 'artifactId': command['artifactId'], 'uploadId': 'private', 'byteLength': command['byteLength'], 'partSizeBytes': 16777216, 'partCount': 1,
                     'grants': [{'partNumber': 1, 'url': f'https://r2.example/{command["artifactId"]}', 'headers': {}, 'expiresAt': instant(now + 60)}]}
                 elif action == 'upload-parts': result = {'disposition': 'upload_parts', 'artifactId': command['artifactId'], 'grants': [{'partNumber': 1, 'url': f'https://r2.example/{command["artifactId"]}', 'headers': {}, 'expiresAt': instant(now + 60)}]}

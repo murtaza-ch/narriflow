@@ -11,6 +11,9 @@ import { generatedImageProviderConfigured } from "./generation-usage";
 import { generatedMediaPromptProtectionFromEnv } from "./generated-media-prompt-protection";
 import { summarizeGenerationUsage } from "./generated-media-usage-ledger";
 import { headObject, putObjectBytes, presignDownloadUrl } from "./r2-storage";
+import { isExecutionSinglePut } from "@narriflow/validators/execution-transfer";
+import type { ExecutionArtifact } from "@prisma/client";
+import type { ExecutorArtifactHead } from "./executor-control";
 import {
 	readServiceEnvironment,
 	type ServiceEnvironment,
@@ -110,34 +113,49 @@ export function getGeneratedMediaExecution(
 				}
 			},
 		},
-		headArtifact: async (row) => {
-			try {
-				const value = await headObject(row.storageKey);
-				if (
-					!value.etag ||
-					value.sizeBytes === null ||
-					value.metadata["execution-artifact-id"] !== row.id ||
-					value.metadata["execution-binding-hash"] !== row.bindingHash
-				)
-					throw new GeneratedMediaJobError(
-						"generated_media_provider_result_unavailable",
-					);
-				return {
-					etag: value.etag,
-					byteLength: BigInt(value.sizeBytes),
-					contentType: value.contentType ?? "",
-				};
-			} catch (error) {
-				if (
-					(error as { $metadata?: { httpStatusCode?: number } }).$metadata
-						?.httpStatusCode === 404
-				)
-					return null;
-				throw error;
-			}
-		},
+		headArtifact: generatedMediaArtifactHead(headObject),
 		assetUrl: (key) => presignDownloadUrl({ key }).catch(() => null),
 	});
+}
+
+/** Reads an uncommitted generated image's assigned object back for recovery: its own artifact and binding metadata,
+ * and for a single PUT the SHA-256 R2 stored (base64 there, hex here). A missing key is null. */
+export function generatedMediaArtifactHead(head: typeof headObject) {
+	return async (row: Readonly<ExecutionArtifact>): Promise<ExecutorArtifactHead | null> => {
+		// A single PUT stored the SHA-256 its grant signed; read it back so recovery adopts only those bytes.
+		const single = isExecutionSinglePut(row);
+		try {
+			const value = await head(row.storageKey, { checksum: single });
+			if (
+				!value.etag ||
+				value.sizeBytes === null ||
+				value.metadata["execution-artifact-id"] !== row.id ||
+				value.metadata["execution-binding-hash"] !== row.bindingHash
+			)
+				throw new GeneratedMediaJobError(
+					"generated_media_provider_result_unavailable",
+				);
+			const checksum =
+				single && value.checksumSha256
+					? Buffer.from(value.checksumSha256, "base64")
+					: null;
+			return {
+				etag: value.etag,
+				byteLength: BigInt(value.sizeBytes),
+				contentType: value.contentType ?? "",
+				...(checksum?.length === 32
+					? { sha256: checksum.toString("hex") }
+					: {}),
+			};
+		} catch (error) {
+			if (
+				(error as { $metadata?: { httpStatusCode?: number } }).$metadata
+					?.httpStatusCode === 404
+			)
+				return null;
+			throw error;
+		}
+	};
 }
 
 export class GeneratedMediaService {

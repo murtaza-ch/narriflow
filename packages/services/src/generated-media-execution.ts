@@ -26,6 +26,8 @@ import type {
 	ExecutionDispatchReference,
 } from "@narriflow/validators/execution";
 import type { BrandActorScope } from "./brand-ownership";
+import { isExecutionSinglePut } from "@narriflow/validators/execution-transfer";
+import { executionUploadMayBeStoredWhere } from "./execution-upload-evidence";
 import {
 	GeneratedMediaJobError,
 	generatedMediaPublicJob,
@@ -1509,7 +1511,7 @@ export class GeneratedMediaExecution
 					checksumSha256: { not: null },
 					OR: [
 						{ committedAt: { not: null } },
-						{ multipartCompleteIntentAt: { not: null } },
+						...executionUploadMayBeStoredWhere,
 					],
 				},
 			});
@@ -1518,7 +1520,11 @@ export class GeneratedMediaExecution
 				!prior ||
 				!length ||
 				!prior.checksumSha256 ||
-				length > BigInt(snapshot.outputByteLimit)
+				length > BigInt(snapshot.outputByteLimit) ||
+				// A committed probe fixed the image's bytes; recovery adopts only those, as a commit would.
+				(evidence?.outcome === "completed" &&
+					(evidence.image.sha256 !== prior.checksumSha256 ||
+						BigInt(evidence.image.byteLength) !== length))
 			)
 				throw new GeneratedMediaJobError(
 					"generated_media_provider_result_unavailable",
@@ -1529,7 +1535,9 @@ export class GeneratedMediaExecution
 				found.contentType !== "image/png" ||
 				found.byteLength !== length ||
 				(prior.etag && found.etag !== prior.etag) ||
-				(found.sha256 && found.sha256 !== prior.checksumSha256)
+				(found.sha256 && found.sha256 !== prior.checksumSha256) ||
+				// A single PUT's grant signed its SHA-256, so the stored object must read it back.
+				(!found.sha256 && isExecutionSinglePut(prior))
 			)
 				throw new GeneratedMediaJobError(
 					"generated_media_provider_result_unavailable",

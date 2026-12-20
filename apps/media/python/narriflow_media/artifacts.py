@@ -11,8 +11,9 @@ from typing import Any, Callable, TypedDict
 
 from .control import ExecutionControlError, ExecutorSession
 from .fetch import FileSnapshot
-from .multipart import PART_ATTEMPTS, CompletedObject, MultipartTransferError, SignedHttpTransport, upload_file
-from .transfer import (WorkPackage, ScopedMultipartControl, SHA, MIME, _id, _integer,
+from .multipart import (PART_ATTEMPTS, SINGLE_PUT_MAX_BYTES, CompletedObject, MultipartTransferError,
+                        SignedHttpTransport, put_file, upload_file)
+from .transfer import (WorkPackage, ScopedMultipartControl, ScopedSinglePut, SHA, MIME, _id, _integer,
                        _object, _text, opening_parts)
 
 
@@ -133,13 +134,20 @@ class AssignedArtifacts:
                 raise ExecutionControlError('execution_artifact_already_claimed')
             self._in_flight.add(artifact_id)
         try:
-            control = await ScopedMultipartControl.initialize(self._session, artifact_id=artifact_id,
-                byte_length=byte_length, content_type=content_type, parts=await asyncio.to_thread(opening_parts, path, byte_length))
-            try:
-                completed = await upload_file(path, control.destination, control=control,
-                    transport=transport if transport is not None else SignedHttpTransport(),
+            storage = transport if transport is not None else SignedHttpTransport()
+            if byte_length <= SINGLE_PUT_MAX_BYTES:
+                control = ScopedSinglePut(self._session, artifact_id=artifact_id, byte_length=byte_length,
+                    content_type=content_type, sha256=sha256)
+                upload = put_file(path, byte_length, control=control, transport=storage, assert_owned=self._session.assert_live,
+                    cancel_event=self._session.cancel_event, expected_sha256=sha256, attempts=part_attempts)
+            else:
+                control = await ScopedMultipartControl.initialize(self._session, artifact_id=artifact_id,
+                    byte_length=byte_length, content_type=content_type, parts=await asyncio.to_thread(opening_parts, path, byte_length))
+                upload = upload_file(path, control.destination, control=control, transport=storage,
                     assert_owned=self._session.assert_live, cancel_event=self._session.cancel_event, expected_sha256=sha256,
                     part_attempts=part_attempts)
+            try:
+                completed = await upload
             except BaseException as error:
                 # Storage that never answered any attempt of a part is a fault
                 # of this container's network. Modal retires it after this input.
