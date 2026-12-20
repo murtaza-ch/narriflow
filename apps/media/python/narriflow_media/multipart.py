@@ -228,8 +228,12 @@ class SignedHttpTransport:
                 size += received
                 if size > max_response_bytes:
                     raise MultipartTransferError('multipart_response_too_large')
-            if cancelled() or time.monotonic() >= deadline or time.time() >= wall_deadline:
+            if cancelled():
                 raise MultipartTransferError('multipart_cancelled')
+            if abort_reason == 'deadline' or time.monotonic() >= deadline or time.time() >= wall_deadline:
+                # The watchdog cut a body that was still arriving. That is a slow
+                # exchange, not cancelled work: it is retried as a network failure.
+                raise TimeoutError()
             # readinto() can return EOF without raising IncompleteRead while a
             # declared Content-Length still has bytes outstanding.
             if response.length is not None and response.length > 0:

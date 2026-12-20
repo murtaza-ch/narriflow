@@ -244,6 +244,25 @@ class SourceServerTests(unittest.TestCase):
                 # Only storage that failed every attempt makes Modal retire the container.
                 self.assertEqual(session.transport_faulted, expected_calls == 3)
 
+    def test_a_short_range_that_exhausts_its_retries_on_503_leaves_sibling_reads_working(self):
+        source, session, transport = self.fixture(b'0123456789abcdef')
+        original, busy = transport.request, [3]
+        async def request(grant, method, body, headers, maximum, cancelled):
+            if busy[0]:
+                busy[0] -= 1
+                transport.requests.append((grant, method, dict(headers), maximum))
+                return TransferResponse(503, {}, b'')
+            return await original(grant, method, body, headers, maximum, cancelled)
+        transport.request = request
+        with ScopedSourceServer(session, [source], transport=transport) as server:
+            server.allow_reads()
+            self.assertEqual(self.get(server, range='bytes=0-3')[0], 502)
+            # Busy storage is not a changed source: the next read still works.
+            self.assertFalse(session.cancel_event.is_set())
+            self.assertEqual(self.get(server, range='bytes=4-7')[2], b'4567')
+        self.assertEqual(len(transport.requests), 4)
+        self.assertFalse(session.transport_faulted)
+
     def test_transport_recovery_rechecks_the_frozen_source_before_another_request(self):
         source, session, _ = self.fixture(b'0123456789abcdef')
         requests = []

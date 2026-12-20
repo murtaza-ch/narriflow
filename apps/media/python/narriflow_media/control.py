@@ -34,9 +34,10 @@ RENEW_INTERVAL_SECONDS = 30
 # a cancellation line, even when the work had already stopped.
 _CONTINUING_REPLIES = {'renewed', 'started'}
 _logger = logging.getLogger(__name__)
-# One blocked sink can retain only one active and one pending sanitized
-# record. Native permission, renewal and close paths never wait for a flush.
-_diagnostics: Queue[str] = Queue(maxsize=1)
+# One blocked sink can retain only one active and two pending sanitized
+# records: room for a first cancellation and a late reply that races it.
+# Native permission, renewal and close paths never wait for a flush.
+_diagnostics: Queue[str] = Queue(maxsize=2)
 
 
 def _dispatch_diagnostics():
@@ -136,6 +137,10 @@ def _https(origin: str, target: str, body: bytes, headers: Mapping[str, str], ti
         connection.request('POST', target, body=body, headers=dict(headers))
         active_socket = connection.sock
         response = connection.getresponse()
+        if response.status >= 400:
+            # A refusal carries its status, never a command result. Its body is
+            # not read, so a cut error body still counts as an HTTP answer.
+            return ControlResponse(response.status, dict(response.getheaders()), b'')
         chunks, size = [], 0
         while chunk := response.read1(min(8192, MAX_RESPONSE_BYTES + 1 - size)):
             size += len(chunk)
@@ -259,11 +264,12 @@ class ExecutionControlClient:
         self._timeout, self._attempts, self._delay = timeout_seconds, max_attempts, retry_delay_seconds
         self._device_session_token = device_session_token
 
-    def command(self, command: Mapping[str, Any], *, deadline_monotonic: float | None = None) -> CommandResult:
+    def command(self, command: Mapping[str, Any], *,
+                deadline_monotonic: float | Callable[[], float] | None = None) -> CommandResult:
         return self._post(TARGET, command, _disposition, deadline_monotonic=deadline_monotonic)
 
     def _post(self, target: str, command: Mapping[str, Any], parse: Callable[[object], Mapping[str, Any]],
-              *, deadline_monotonic: float | None = None) -> CommandResult:
+              *, deadline_monotonic: float | Callable[[], float] | None = None) -> CommandResult:
         if self._device_session_token is not None:
             if target not in {'/api/execution/command', '/api/execution/transfer'}:
                 raise ExecutionControlError('execution_client_invalid')
@@ -284,9 +290,14 @@ class ExecutionControlClient:
         # A delivery's exact bytes, signature timestamp and ID never change on
         # a transport retry. The whole sequence is shorter than the 300s window.
         initial_mono, initial_wall = time.monotonic(), self._clock()
-        end = min(initial_mono + COMMAND_WINDOW_SECONDS, deadline_monotonic or float('inf'))
+        # A callable deadline is read again before each attempt and before a
+        # reply is accepted, so a lease renewed meanwhile extends it.
+        def limit():
+            current = deadline_monotonic() if callable(deadline_monotonic) else deadline_monotonic
+            return min(initial_mono + COMMAND_WINDOW_SECONDS, current or float('inf'))
         answered = None
         for attempt in range(self._attempts):
+            end = limit()
             if abs((self._clock() - initial_wall) - (time.monotonic() - initial_mono)) > 1:
                 raise ExecutionControlError('execution_clock_changed')
             remaining = min(end - time.monotonic(), COMMAND_WINDOW_SECONDS - (self._clock() - initial_wall))
@@ -303,7 +314,7 @@ class ExecutionControlClient:
             if abs((received_wall - began_wall) - (received - began)) > 1:
                 raise ExecutionControlError('execution_clock_changed')
             if response is not None and response.status == 200:
-                if received >= end or received_wall - initial_wall >= COMMAND_WINDOW_SECONDS or len(response.body) > MAX_RESPONSE_BYTES:
+                if received >= limit() or received_wall - initial_wall >= COMMAND_WINDOW_SECONDS or len(response.body) > MAX_RESPONSE_BYTES:
                     raise ExecutionControlError('execution_command_deadline')
                 try:
                     disposition = parse(json.loads(response.body))
@@ -320,7 +331,7 @@ class ExecutionControlClient:
             if response is not None:
                 answered = response.status
             if attempt + 1 < self._attempts:
-                time.sleep(min(self._delay * (2 ** attempt), max(0, end - time.monotonic())))
+                time.sleep(min(self._delay * (2 ** attempt), max(0, limit() - time.monotonic())))
         raise ExecutionControlError('execution_transport_unavailable', answered)
 
 
@@ -468,12 +479,16 @@ class ExecutorSession:
         """Running work asks whether its attempt still stands. Anything but `started` stops it.
 
         Unlike the final `read-disposition` after work ends, this check is live:
-        a refusal or an unanswered RPC cancels the work and logs the reply."""
+        a refusal or an unanswered RPC cancels the work and logs the reply. Its
+        retries follow the current lease, so a renewal that lands while the
+        read is on the wire keeps the work alive."""
         self.assert_live()
         started = time.monotonic()
+        def lease():
+            with self._state_lock:
+                return min(self._deadline, self._lease)
         try:
-            result = self._client.command({'action': 'read-disposition', 'fence': self._fence},
-                                          deadline_monotonic=min(self._deadline, self._lease))
+            result = self._client.command({'action': 'read-disposition', 'fence': self._fence}, deadline_monotonic=lease)
         except ExecutionControlError as error:
             self._note(error)
             self._cancel('authority', 'authority_rpc', error, started)
@@ -483,6 +498,8 @@ class ExecutorSession:
             error = ExecutionControlError('execution_authority_lost')
             self._cancel('authority', 'authority_disposition', error, started, reply)
             raise error
+        # A lease that really ran out fails closed here, with its own line.
+        self.assert_live()
         return result
 
     def transfer(self, action: str, **fields: Any) -> CommandResult:

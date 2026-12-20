@@ -24,7 +24,7 @@ import hashlib
 import json
 
 from narriflow_media import log_context
-from narriflow_media.control import ExecutionControlClient, _https
+from narriflow_media.control import ExecutionControlClient, ExecutionControlError, _https, is_network_fault
 from narriflow_media.http_pool import ConnectionPool
 from narriflow_media.multipart import (CompletedObject, MultipartDestination, MultipartTransferError, SignedGrant,
                                        SignedHttpTransport, upload_file)
@@ -136,14 +136,24 @@ class Quiet(ThreadingHTTPServer):
             super().handle_error(request, client_address)
 
 
-def warm(transport, origin, count, warmed):
-    """Leave `count` idle connections in the pool: hold each warm-up reply until all are open."""
-    async def run():
-        grant = SignedGrant(f'http://127.0.0.1:{origin.port}/warm', {})
-        return await asyncio.gather(*(transport.request(grant, 'GET', None, {}, 64, lambda: False) for _ in range(count)))
-    responses = asyncio.run(run())
-    assert [response.status for response in responses] == [200] * count
-    warmed.set()
+class Warmup:
+    """Leave `count` idle connections in the pool: each warm-up reply waits until all are open."""
+    def __init__(self, count):
+        self.count, self.done = count, threading.Event()
+        self._barrier = threading.Barrier(count)
+
+    def reply(self):
+        self._barrier.wait(5)
+        return (200, {}, b'')
+
+    def run(self, transport, origin):
+        async def run():
+            grant = SignedGrant(f'http://127.0.0.1:{origin.port}/warm', {})
+            return await asyncio.gather(*(transport.request(grant, 'GET', None, {}, 64, lambda: False) for _ in range(self.count)))
+        responses = asyncio.run(run())
+        assert [response.status for response in responses] == [200] * self.count
+        assert len(origin.counts) == self.count
+        self.done.set()
 
 
 class ScopedRead:
@@ -283,11 +293,83 @@ class ConnectionPoolTests(unittest.TestCase):
             finally:
                 pool.clear()
 
+    @unittest.skipUnless(shutil.which('openssl'), 'TLS fixture certificate requires openssl')
+    def test_a_truncated_control_refusal_keeps_its_status(self):
+        # Complete headers, then an error body cut short: the API still answered.
+        with tempfile.TemporaryDirectory() as directory:
+            cert, context = tls_context(directory)
+            pool = ConnectionPool()
+            try:
+                with trusted(cert), Origin(lambda *_: (503, {}, b'{"e', 100), tls=context) as origin:
+                    client = ExecutionControlClient(origin=f'https://127.0.0.1:{origin.port}', key_id='dev', key=b'k' * 32,
+                        transport=lambda *args: _https(*args, pool=pool), retry_delay_seconds=0)
+                    with self.assertRaises(ExecutionControlError) as busy:
+                        client.command({'action': 'process-start', 'fence': {}})
+                self.assertEqual((busy.exception.code, busy.exception.status), ('execution_transport_unavailable', 503))
+                self.assertFalse(is_network_fault(busy.exception))
+                self.assertEqual(len(origin.seen), 4)
+                self.assertEqual(pool._idle, {})
+            finally:
+                pool.clear()
+
+    def test_a_body_still_arriving_at_the_deadline_is_a_retryable_network_failure(self):
+        data = bytes(range(20))
+        source = {'name': 'original', 'storageKey': 'execution/1/source', 'etag': '"source"', 'byteLength': len(data), 'sha256': 'a' * 64}
+        class Slow(BaseHTTPRequestHandler):
+            protocol_version = 'HTTP/1.1'
+            requests = []
+            def log_message(self, *_): pass
+            def do_GET(self):
+                Slow.requests.append(self.path)
+                self.send_response(206)
+                for name, value in (('ETag', '"source"'), ('Content-Range', f'bytes 0-19/{len(data)}'), ('Content-Length', '20')):
+                    self.send_header(name, value)
+                self.end_headers()
+                try:
+                    for index in range(len(data)):
+                        self.wfile.write(data[index:index + 1]); self.wfile.flush()
+                        # The first reply trickles one byte every 30 ms; later ones arrive at once.
+                        if len(Slow.requests) == 1: time.sleep(0.03)
+                except OSError:
+                    self.close_connection = True
+        server = Quiet(('127.0.0.1', 0), Slow)
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True).start()
+        try:
+            url = f'http://127.0.0.1:{server.server_address[1]}/source'
+            transport = SignedHttpTransport(timeout_seconds=0.18, allow_loopback_http=True, pool=ConnectionPool())
+            with patch('sys.stderr', new_callable=io.StringIO):
+                with self.assertRaises(MultipartTransferError) as slow:
+                    asyncio.run(transport.request(SignedGrant(url, {}), 'GET', None, {}, 20, lambda: False))
+                self.assertEqual((slow.exception.code, slow.exception.network), ('multipart_transport_failed', True))
+                # Through a scoped read, the retry on a fresh connection recovers.
+                Slow.requests.clear()
+                session = ScopedRead(url, source)
+                with ScopedSourceServer(session, [source], transport=transport) as scoped:
+                    scoped.allow_reads()
+                    connection = http.client.HTTPConnection('127.0.0.1', scoped.port, timeout=5)
+                    connection.request('GET', scoped.path('original'), headers={'Range': 'bytes=0-19'})
+                    response = connection.getresponse()
+                    self.assertEqual((response.status, response.read()), (206, data))
+                    connection.close()
+                self.assertEqual(len(Slow.requests), 2)
+                self.assertFalse(session.transport_faulted)
+                # Work cancelled while the body arrives is still not a storage fault.
+                Slow.requests.clear()
+                cancelled = threading.Event()
+                threading.Timer(0.08, cancelled.set).start()
+                patient = SignedHttpTransport(timeout_seconds=5, allow_loopback_http=True, pool=ConnectionPool())
+                with self.assertRaises(MultipartTransferError) as stopped:
+                    asyncio.run(patient.request(SignedGrant(url, {}), 'GET', None, {}, 20, cancelled.is_set))
+                self.assertEqual((stopped.exception.code, stopped.exception.network), ('multipart_cancelled', False))
+        finally:
+            server.shutdown(); server.server_close()
+
     def test_a_retried_part_opens_a_new_connection_and_leaves_other_idle_sockets_alone(self):
-        warmed = threading.Event()
+        warmup = Warmup(2)
         def answer(connection, request, method, path, body):
-            if not warmed.is_set():
-                return (200, {}, b'')
+            if not warmup.done.is_set():
+                return warmup.reply()
             if connection < 2:
                 # A kept-alive connection from before now gets 503s; new ones work.
                 return (503, {}, b'<Error><Code>SlowDown</Code></Error>')
@@ -302,7 +384,7 @@ class ConnectionPoolTests(unittest.TestCase):
         pool = ConnectionPool()
         transport = SignedHttpTransport(allow_loopback_http=True, pool=pool)
         with Origin(answer) as origin, tempfile.TemporaryDirectory() as directory:
-            warm(transport, origin, 2, warmed)
+            warmup.run(transport, origin)
             path = Path(directory) / 'part'
             path.write_bytes(b'hello')
             completed = asyncio.run(upload_file(path, MultipartDestination('artifact', 'upload', 5), control=Control(),
@@ -313,19 +395,19 @@ class ConnectionPoolTests(unittest.TestCase):
         pool.clear()
 
     def test_three_idle_connections_that_fail_when_used_cost_one_attempt_of_a_scoped_read(self):
-        warmed = threading.Event()
+        warmup = Warmup(3)
         data = b'0123456789abcdef'
         source = {'name': 'original', 'storageKey': 'execution/1/source', 'etag': '"source"', 'byteLength': len(data), 'sha256': 'a' * 64}
         def answer(connection, request, method, path, body):
-            if not warmed.is_set():
-                return (200, {}, b'')
+            if not warmup.done.is_set():
+                return warmup.reply()
             if connection < 3:
                 return 'hangup'
             return (206, {'ETag': '"source"', 'Content-Range': f'bytes 0-3/{len(data)}'}, data[:4])
         pool = ConnectionPool()
         transport = SignedHttpTransport(allow_loopback_http=True, pool=pool)
         with Origin(answer) as origin:
-            warm(transport, origin, 3, warmed)
+            warmup.run(transport, origin)
             session = ScopedRead(f'http://127.0.0.1:{origin.port}/source', source)
             with patch('sys.stderr', new_callable=io.StringIO), ScopedSourceServer(session, [source], transport=transport) as server:
                 server.allow_reads()

@@ -198,8 +198,12 @@ class ScopedSourceServer:
                 if unanswered:self._session.note_transport_fault()
                 raise ExecutionControlError('execution_source_unavailable') from None
             self._assert_readable();facts={key.lower():value for key,value in response.headers.items()}
-            if response.status in {403,408,429,500,502,503,504} and attempt<2:
-                rejected=grant if response.status==403 else None;unanswered=False;continue
+            if response.status in {403,408,429,500,502,503,504}:
+                # Storage answered but was unavailable. That is not a changed
+                # source, so siblings keep their authority even on the last try.
+                rejected=grant if response.status==403 else None;unanswered=False
+                if attempt<2:continue
+                raise ExecutionControlError('execution_source_unavailable')
             if (response.status!=206 or facts.get('etag')!=source['etag'] or facts.get('content-length')!=str(end-start+1)
                     or facts.get('content-range')!=f'bytes {start}-{end}/{source["byteLength"]}' or len(response.body)!=end-start+1):
                 self._session.cancel_event.set();raise ExecutionControlError('execution_source_changed')

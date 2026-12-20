@@ -209,9 +209,10 @@ class SignedControlTests(unittest.TestCase):
             self.assertEqual(len(records),1)
             release.set()
             for _ in range(100):
-                if len(records)==2:break
+                if len(records)==3:break
                 time.sleep(.01)
-            self.assertEqual(len(records),2,'only one pending diagnostic may survive sink saturation')
+            time.sleep(.05)
+            self.assertEqual(len(records),3,'only two pending diagnostics may survive sink saturation')
         finally:
             release.set();owner.join(3);session.close();logger.removeHandler(handler)
 
@@ -411,6 +412,83 @@ class SignedControlTests(unittest.TestCase):
         record = json.loads(logs.records[0].getMessage())
         self.assertEqual((record['action'], record['stage'], record['replyDisposition'], record['errorCode']),
                          ('progress', 'command_disposition', 'superseded', 'execution_authority_lost'))
+        session.close()
+
+    def authority_read(self, *, renewed):
+        """A live authority read starts with 200 ms of lease left; its first attempt takes 250 ms and fails."""
+        def instant(seconds):
+            return datetime.fromtimestamp(seconds, timezone.utc).isoformat().replace('+00:00', 'Z')
+        holder, reads = [], []
+        def lease_left(session, seconds):
+            with session._state_lock:
+                session._lease, session._lease_wall = time.monotonic() + seconds, session._client._clock() + seconds
+        def transport(origin, target, body, headers, timeout):
+            command, now = json.loads(body), time.time()
+            if command['action'] == 'acquire':
+                response = {'disposition': 'acquired',
+                            'fence': {'reference': command['reference'], 'attemptToken': command['attemptToken'], 'owner': command['owner']},
+                            'serverTime': instant(now), 'leaseExpiresAt': instant(now + 120), 'operationDeadlineAt': instant(now + 2700)}
+                return ControlResponse(200, {'X-Execution-Server-Time': instant(now)}, json.dumps(response).encode())
+            reads.append((body, headers['X-Execution-Signature']))
+            if len(reads) == 1:
+                time.sleep(0.25)
+                # The renewal thread installs its new lease while the read is on the wire.
+                if renewed: lease_left(holder[0], 120)
+                raise ConnectionResetError()
+            return ControlResponse(200, {'X-Execution-Server-Time': instant(now)}, b'{"disposition":"started"}')
+        client = ExecutionControlClient(origin='https://api.example', key_id='dev', key=b'k' * 32, transport=transport, retry_delay_seconds=0)
+        session = ExecutorSession.acquire(client, reference={'dispatchId': 'fixture'}, attempt_token='fixture')
+        holder.append(session)
+        lease_left(session, 0.2)
+        return session, reads
+
+    def test_a_renewal_that_lands_during_a_live_authority_read_keeps_the_work(self):
+        session, reads = self.authority_read(renewed=True)
+        with patch('narriflow_media.control._diagnostics.put_nowait') as emitted:
+            self.assertEqual(session.confirm_started().disposition, {'disposition': 'started'})
+        emitted.assert_not_called()
+        self.assertFalse(session.cancel_event.is_set())
+        # The retry replays the same signed delivery.
+        self.assertEqual(len(reads), 2)
+        self.assertEqual(reads[0], reads[1])
+        session.close()
+
+    def test_a_lease_that_really_ran_out_during_a_live_authority_read_stops_the_work(self):
+        session, reads = self.authority_read(renewed=False)
+        with patch('narriflow_media.control._diagnostics.put_nowait') as emitted:
+            with self.assertRaisesRegex(ExecutionControlError, 'execution_command_deadline'):
+                session.confirm_started()
+        self.assertTrue(session.cancel_event.is_set())
+        self.assertEqual(len(reads), 1)
+        record = json.loads(emitted.call_args.args[0])
+        self.assertEqual((record['action'], record['stage'], record['errorCode']), ('authority', 'authority_rpc', 'execution_command_deadline'))
+        session.close()
+
+    def test_a_late_renewal_reply_racing_the_first_cancellation_line_is_kept(self):
+        # The sink is still writing an earlier line when both new ones arrive.
+        entered, release = threading.Event(), threading.Event()
+        class Busy(logging.Handler):
+            def emit(self, record):
+                if record.getMessage() == 'earlier':
+                    entered.set()
+                    release.wait(5)
+        from narriflow_media import control
+        session = self.session_replying({'read-disposition': {'disposition': 'superseded'}})
+        with self.assertLogs('narriflow_media.control', level='WARNING') as logs:
+            logging.getLogger('narriflow_media.control').addHandler(Busy())
+            control._diagnostics.put_nowait('earlier')
+            self.assertTrue(entered.wait(5))
+            with self.assertRaises(ExecutionControlError):
+                session.confirm_started()
+            # The renewal thread's own reply to its in-flight renew, as it reaches _cancel.
+            session._cancel('renew', 'renew_disposition', ExecutionControlError('execution_authority_lost'), time.monotonic(), 'superseded')
+            release.set()
+            for _ in range(200):
+                if len(logs.records) >= 3: break
+                time.sleep(.01)
+        records = [json.loads(record.getMessage()) for record in logs.records[1:]]
+        self.assertEqual([(record['action'], record['replyDisposition'], record['late']) for record in records],
+                         [('authority', 'superseded', False), ('renew', 'superseded', True)])
         session.close()
 
     def test_a_live_authority_check_logs_the_reply_that_stops_the_work(self):
