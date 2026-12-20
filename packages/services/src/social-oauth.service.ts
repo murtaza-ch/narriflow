@@ -216,6 +216,7 @@ export function eligibleFacebookPages(value: unknown): FacebookPageCandidate[] {
 		};
 		if (
 			typeof page.id !== "string" ||
+			!page.id.trim() ||
 			page.id.length > 200 ||
 			typeof page.access_token !== "string" ||
 			page.access_token.length > 4_096 ||
@@ -753,6 +754,10 @@ export class SocialOAuthService {
 			let used = await tx.socialAccount.count({ where: { workspaceId: scope.workspaceId, ...SOCIAL_DESTINATION_SLOT_WHERE } });
 			const saved: Parameters<typeof toSnapshot>[0][] = [];
 			let skipped = 0;
+			// The provider's account ID keys its Publishing Budget; a blank one would
+			// make unrelated accounts share one.
+			if (inputs.some((input) => !input.providerAccountId.trim()))
+				throw new SocialOAuthError("social_oauth_profile_missing", "The provider returned an account without an ID");
 			for (const input of inputs) {
 				const existing = await tx.socialAccount.findUnique({
 					where: {

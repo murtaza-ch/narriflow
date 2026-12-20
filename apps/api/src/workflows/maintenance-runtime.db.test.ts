@@ -5,11 +5,11 @@ import { createDatabaseScope, withDatabaseScope } from "@narriflow/db/client";
 import { withServiceEnvironment } from "@narriflow/services/runtime-environment";
 import { withExecutionDispatchScheduler } from "@narriflow/services/execution-dispatch-runtime";
 import { assertExecutionDatabaseTestTarget } from "@narriflow/services/execution-db-test-support";
-import { readExecutionDispatch } from "@narriflow/services/execution-dispatch";
-import { createMediaCleanupControl, queueMediaCleanupWithinTransaction } from "@narriflow/services/media-cleanup-control";
+import { executionDispatchIdentity, readExecutionDispatch } from "@narriflow/services/execution-dispatch";
+import { createMediaCleanupControl, queueMediaCleanupBatchWithinTransaction } from "@narriflow/services/media-cleanup-control";
 import { mediaCleanupObjectRetainUntil } from "@narriflow/services/media-cleanup-holds";
 import { createWorkerExecutionScheduler } from "./scheduler";
-import { dispatchContinuationInstanceId } from "./protocol";
+import { isMaintenanceRuntimeSubject } from "./maintenance-subjects";
 import type { ApiWorkerBindings } from "../worker-bindings";
 import { getWorkerMaintenanceRuntime } from "./maintenance-runtime";
 
@@ -45,10 +45,10 @@ suite("Production API Maintenance composition", () => {
     } finally { http.mockRestore(); }
   });
 
-  test("hourly cleanup recovery reaches an independent Maintenance command after its acknowledged driver errored", async () => {
+  test("hourly cleanup recovery registers a new cleanup page after the acknowledged one errored", async () => {
     const intent = await database.mediaCleanupObligation.create({ data: { origin: "clip_editor_document_persistence", cleanupClass: "mutable_render", objectKey: `fixture/${crypto.randomUUID()}.mp4`, nextAttemptAt: new Date(0) } });
-    const base = (await database.$transaction(tx => queueMediaCleanupWithinTransaction(tx, intent.id)))!;
-    await database.executionDispatch.update({ where: { id: base.dispatchId }, data: { acknowledgedAt: new Date(), destinationId: "errored-cleanup-driver" } });
+    const base = (await database.$transaction(tx => queueMediaCleanupBatchWithinTransaction(tx, [intent.id])))[0]!;
+    await database.executionDispatch.update({ where: { id: base.dispatchId }, data: { acknowledgedAt: new Date(), destinationId: "errored-cleanup-page" } });
     const before = await database.executionDispatch.findUniqueOrThrow({ where: { id: base.dispatchId } });
     const commands: Array<{ id: string; params: unknown }> = [];
     const bindings = { OPERATION_DRIVER: { get: async () => ({ sendEvent: async () => { throw Error("Errored original driver"); } }) },
@@ -59,18 +59,18 @@ suite("Production API Maintenance composition", () => {
     await invoke(async () => (await getWorkerMaintenanceRuntime()).scheduled({ cadence: "hourly", scheduledAt: new Date(), admissionState: "closed" }));
     for (let index = 0; index < commands.length; index++) {
       const command = commands[index]!;
-      if ((command.params as typeof base).subject.kind === "maintenance") await invoke(async () => (await getWorkerMaintenanceRuntime()).run(command.params as typeof base));
+      if (isMaintenanceRuntimeSubject((command.params as typeof base).subject.id)) await invoke(async () => (await getWorkerMaintenanceRuntime()).run(command.params as typeof base));
     }
-    const wake = commands.map(command => command.params as typeof base).find(reference => reference.subject.kind === "media_cleanup");
+    const wake = commands.map(command => command.params as typeof base).find(reference => reference.subject.id.startsWith("mc1.") && reference.dispatchId !== base.dispatchId);
     expect(wake).toBeDefined();
-    expect(commands.find(command => command.params === wake)?.id).toBe(dispatchContinuationInstanceId(wake!));
+    expect(commands.find(command => command.params === wake)?.id).toBe((await executionDispatchIdentity(wake!)).instanceId);
     expect(await database.executionDispatch.findUniqueOrThrow({ where: { id: base.dispatchId } })).toEqual(before);
     let deletes = 0;
-    const cleanup = createMediaCleanupControl({ database, register: async () => {}, hold: mediaCleanupObjectRetainUntil, storage: { deleteExact: async key => { expect(key).toBe(intent.objectKey); deletes++; } } });
-    expect(await cleanup.run(wake!)).toMatchObject({ kind: "complete" });
+    const cleanup = createMediaCleanupControl({ database, register: async () => {}, hold: mediaCleanupObjectRetainUntil, storage: { deleteBatch: async keys => { expect(keys).toEqual([intent.objectKey]); deletes++; return new Set(keys); } } });
+    expect(await cleanup.run(wake!)).toMatchObject({ kind: "complete", deleted: 1 });
     expect(deletes).toBe(1);
     expect((await database.mediaCleanupObligation.findUniqueOrThrow({ where: { id: intent.id } })).completedAt).not.toBeNull();
-    expect(await cleanup.run(wake!)).toMatchObject({ kind: "complete" });
+    expect(await cleanup.run(wake!)).toMatchObject({ kind: "complete", deleted: 0 });
     expect(deletes).toBe(1);
   });
 });

@@ -39,6 +39,7 @@ import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { ingestAcquisitionSchema } from "@narriflow/validators/execution";
 import type {
+	PrismaClient,
 	Project,
 	Transcript as PrismaTranscript,
 	WorkflowRun as PrismaWorkflowRun,
@@ -113,7 +114,7 @@ import {
 	exportTranscript,
 } from "./transcript.service";
 import { getLastWorkflowSeq, getRecentWorkflowEvents } from "./workflow.service";
-import { toProjectSnapshot, type ProjectSnapshot } from "./project-snapshot";
+import { projectSnapshotSelect, toProjectSnapshot, toWorkflowRunSnapshot, workflowRunSnapshotSelect, type ProjectSnapshot } from "./project-snapshot";
 import { projectRetentionService } from "./project-retention.service";
 import { accessibleProjectWhere } from "./project-access";
 import {
@@ -172,18 +173,23 @@ type IntakeGenerationContext = {
 	recipe?: AcceptedRecipe | null;
 };
 
-function toWorkflowRunSnapshot(row: PrismaWorkflowRun) {
-	return {
-		workflowRunId: row.id,
-		projectId: row.projectId,
-		stage: row.stage,
-		status: row.status,
-		progress: row.progress,
-		errorCode: row.errorCode,
-		createdAt: row.createdAt.toISOString(),
-		updatedAt: row.updatedAt.toISOString(),
-		lastSeq: 0,
-	};
+/** A render run's percent as its events report it. The parent's progress wake
+ * leaves the run row alone while children hold it, so the row can trail the
+ * latest render event; the event append keeps that percent monotonic. The read
+ * stops at the snapshot's cursor, so the percent belongs to an event the client
+ * already has and replay starts after it. */
+export async function withRenderEventProgress<Run extends Pick<PrismaWorkflowRun, "id" | "projectId" | "stage" | "progress">>(
+	prisma: Pick<PrismaClient, "workflowEvent">,
+	run: Run | null,
+	lastSeq: number,
+): Promise<Run | null> {
+	if (!run || run.stage !== "clip_rendering") return run;
+	const event = await prisma.workflowEvent.findFirst({
+		where: { projectId: run.projectId, workflowRunId: run.id, stage: "clip_rendering", seq: { lte: lastSeq } },
+		orderBy: { seq: "desc" },
+		select: { progress: true },
+	});
+	return event && event.progress > run.progress ? { ...run, progress: event.progress } : run;
 }
 
 function toTranscriptSnapshot(row: PrismaTranscript): TranscriptSnapshot {
@@ -529,6 +535,7 @@ export class ProjectService {
 		const projectWhere = await this.resolveProjectScope(scope);
 		const row = await prisma.project.findFirst({
 			where: { id: projectId, AND: [projectWhere, accessibleProjectWhere()] },
+			select: projectSnapshotSelect,
 		});
 		if (!row)
 			return {
@@ -553,10 +560,12 @@ export class ProjectService {
 						status: { in: ["queued", "running", "waiting"] },
 					},
 					orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+					select: workflowRunSnapshotSelect,
 				}),
 				prisma.workflowRun.findFirst({
 					where: { projectId },
 					orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+					select: workflowRunSnapshotSelect,
 				}),
 				getLastWorkflowSeq(projectId),
 				// Total ingest attempts so far (original + retries) — lets the project
@@ -573,7 +582,7 @@ export class ProjectService {
 			]);
 		const thumbnail = (await readProjectThumbnails(prisma, scope.workspaceId, [toProjectSnapshot(row)])).get(row.id) ?? null;
 		const project = { ...toProjectSnapshot(row), thumbnail };
-		const relevantRun = activeWorkflowRun ?? latestRun;
+		const relevantRun = await withRenderEventProgress(prisma, activeWorkflowRun ?? latestRun, lastSeq);
 
 		return {
 			project,
@@ -622,14 +631,17 @@ export class ProjectService {
 					workspaceId: scope.workspaceId,
 					...accessibleProjectWhere(),
 				},
+				select: projectSnapshotSelect,
 			}),
 			prisma.workflowRun.findFirst({
 				where: { projectId, status: { in: ["queued", "running", "waiting"] } },
 				orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+				select: workflowRunSnapshotSelect,
 			}),
 			prisma.workflowRun.findFirst({
 				where: { projectId },
 				orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+				select: workflowRunSnapshotSelect,
 			}),
 			getLastWorkflowSeq(projectId),
 			this.hasRenderedVideo(projectId),
@@ -639,7 +651,7 @@ export class ProjectService {
 			return null;
 		}
 
-		const relevantRun = activeWorkflowRun ?? latestRun;
+		const relevantRun = await withRenderEventProgress(prisma, activeWorkflowRun ?? latestRun, lastSeq);
 		return {
 			project: toProjectSnapshot(row),
 			progress: deriveProjectListProgress({
@@ -754,12 +766,14 @@ export class ProjectService {
 			// by passing a foreign workflowRunId to an owned project's route.
 			prisma.workflowRun.findFirst({
 				where: { id: workflowRunId, projectId },
+				select: workflowRunSnapshotSelect,
 			}),
 			getLastWorkflowSeq(projectId),
 		]);
 
+		const run = await withRenderEventProgress(prisma, dbRun, lastSeq);
 		return {
-			run: dbRun ? toWorkflowRunSnapshot(dbRun) : null,
+			run: run ? toWorkflowRunSnapshot(run) : null,
 			lastSeq,
 		};
 	}

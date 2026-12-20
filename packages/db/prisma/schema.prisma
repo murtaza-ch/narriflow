@@ -526,6 +526,7 @@ model Project {
   @@index([brandTemplateId])
   @@index([brandProfileId])
   @@index([expiresAt, purgeRetryAt, purgeLeaseExpiresAt])
+  @@index([createdAt])
 }
 
 /// Content-free proof that an expired project was removed. This deliberately
@@ -690,6 +691,7 @@ model WorkflowRun {
   @@index([status, nextPollAt])
   @@index([projectId, deploymentEpoch, status, errorCode, updatedAt, id], map: "WorkflowRun_source_cancellation_page_idx")
   @@index([contentPackId])
+  @@index([status, updatedAt])
 }
 
 enum RenderGroupStatus {
@@ -915,6 +917,7 @@ model Transcript {
   @@index([status, updatedAt])
   @@index([status, providerSubmissionDeadlineAt])
   @@index([status, providerResultDeadlineAt])
+  @@index([completedAt])
 }
 
 /// A 30 to 60 second span of a Transcript, embedded for library search. Rows
@@ -1071,6 +1074,8 @@ model WorkflowEvent {
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@unique([projectId, seq])
+  /// The render progress floor and snapshot overlay read the latest event of one run's stage.
+  @@index([projectId, workflowRunId, stage, seq])
 }
 
 model User {
@@ -1121,6 +1126,7 @@ model User {
   audioAssetFavorites             AudioAssetFavorite[]
   publicationManualDecisions      PublicationManualDecision[]
 
+  @@index([createdAt])
 }
 
 /// A Clerk identity that Clerk has deleted. Clerk ids are never reused, so the
@@ -1359,6 +1365,7 @@ model WorkspaceBillingTransition {
   billingAccount WorkspaceBillingAccount @relation(fields: [billingAccountId], references: [id], onDelete: Cascade)
 
   @@index([billingAccountId, createdAt])
+  @@index([effectiveAt])
 }
 
 model WorkspaceMember {
@@ -1810,6 +1817,7 @@ model Clip {
   @@unique([id, projectId])
   @@unique([projectId, workflowRunId, index])
   @@index([projectId, viralityScore(sort: Desc)])
+  @@index([createdAt])
 }
 
 /// A good moment the installed detection run found past its Clip Limit: a prepared Clip row that a person can add.
@@ -1904,6 +1912,7 @@ model ClipRender {
 
   @@index([clipId, aspectRatio])
   @@index([workflowRunId, createdAt, id])
+  @@index([completedAt])
 }
 
 /// Immutable delivery record for one exact editor revision and normalized
@@ -2372,6 +2381,7 @@ model ClipDub {
   @@index([clipId, targetLanguageCode, voice, aspectRatio, editorRevision, createdAt, id], map: "ClipDub_tuple_history_idx")
   @@index([projectId, status, createdAt])
   @@index([clipId, status])
+  @@index([status, updatedAt])
 }
 
 model BrandTemplate {
@@ -3079,6 +3089,13 @@ model SocialPublicationAttempt {
   checkpointEncrypted    String?
   currentClaimId         String?                        @unique @db.Uuid
   startedAt              DateTime                       @default(now())
+  /// Settled time this attempt waited on a spent Publishing Budget before it
+  /// took its unit. The retry elapsed cap leaves it out, up to a fixed credit.
+  budgetWaitMs           Int                            @default(0)
+  /// When this attempt took its one Publishing Budget unit; later leases skip the budget.
+  budgetTakenAt          DateTime?                      @db.Timestamptz(3)
+  /// Start of an unsettled budget wait; it settles into `budgetWaitMs` when a unit is taken.
+  budgetDeferredSince    DateTime?                      @db.Timestamptz(3)
   phaseStartedAt         DateTime                       @default(now())
   terminalAt             DateTime?
   createdAt              DateTime                       @default(now())
@@ -3145,6 +3162,20 @@ model PublicationClaim {
 
   @@index([attemptId, createdAt])
   @@index([leaseExpiresAt, releasedAt])
+}
+
+/// The current window's count of publication starts for one platform budget
+/// (`packages/services/src/publication-budget.ts`). `scopeKey` is a SHA-256 of
+/// the provider's own account ID (Page, channel, user), shared by every
+/// Workspace that connected it, or `application` for a budget the provider sets
+/// per app. A later window resets `used` in the same statement that takes a unit.
+model PublicationBudgetWindow {
+  platform    SocialPlatform
+  scopeKey    String         @db.VarChar(64)
+  windowStart DateTime
+  used        Int
+
+  @@id([platform, scopeKey])
 }
 
 model ProviderReceipt {
@@ -3680,6 +3711,7 @@ model ExecutionDispatch {
   @@index([acknowledgedAt, deadLetteredAt, nextDeliveryAt, deliveryLeaseExpiresAt])
   @@index([deploymentEpoch, subjectKind, subjectId, generation])
   @@index([subjectKind, subjectId, id], map: "ExecutionDispatch_subject_inventory_idx")
+  @@index([deadLetteredAt])
 }
 
 /// Executor ownership for an already-admitted domain token, never a retry or charge budget.
@@ -3711,6 +3743,7 @@ model ExecutionAttempt {
   @@index([status, operationDeadlineAt])
   @@index([dispatchId])
   @@index([inputStorageKey])
+  @@index([finishedAt])
 }
 
 /// Committed request dispositions are replayed only for the identical canonical digest.

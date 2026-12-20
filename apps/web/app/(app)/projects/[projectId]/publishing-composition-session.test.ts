@@ -7,9 +7,11 @@ import type {
 	SocialAccountSnapshot,
 	ThumbnailSelectionInput,
 } from "@narriflow/validators";
+import { ApiError } from "@narriflow/api-client";
 import {
 	ALL_SKIPPED_ISSUE,
 	createPublishingCompositionSession,
+	refusedForStaleRevision,
 	type PublishingCompositionFacts,
 	type PublishingCompositionStorage,
 } from "./publishing-composition-session";
@@ -811,4 +813,16 @@ test("opening another clip while a submission reads earlier posts never changes 
 	reread.resolve([]);
 	await submitting;
 	expect(sent.map((payload) => payload.items.map((item) => item.clipId))).toEqual([[clip.id]]);
+});
+
+test("a post refused for a stale clip revision asks for the current exports at once", () => {
+	const item = { clipId: id(2), accountId: id(3), socialPostId: null, retryable: false };
+	const outcome = (errorCode: string | null, status: "failed" | "ineligible" | "succeeded") =>
+		({ status: "partial", items: [{ ...item, status, errorCode }], counts: { succeeded: 0, failed: 0, ineligible: 1 } }) as BulkSocialScheduleOutcome;
+	expect(refusedForStaleRevision(outcome("editor_revision_conflict", "ineligible"))).toBe(true);
+	expect(refusedForStaleRevision(outcome("social_account_unavailable", "ineligible"))).toBe(false);
+	expect(refusedForStaleRevision(outcome(null, "succeeded"))).toBe(false);
+	expect(refusedForStaleRevision(null, new ApiError({ code: "editor_revision_conflict", message: "Changed", status: 409 }))).toBe(true);
+	expect(refusedForStaleRevision(null, new ApiError({ code: "rate_limited", message: "Wait", status: 429 }))).toBe(false);
+	expect(refusedForStaleRevision(null)).toBe(false);
 });

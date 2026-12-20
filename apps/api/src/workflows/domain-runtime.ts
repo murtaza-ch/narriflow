@@ -12,7 +12,7 @@ import { clipSelectionWindowOwner } from "@narriflow/services/clip-selection-win
 import { getGeneratedMediaExecution } from "@narriflow/services/generated-media-runtime";
 import { getClipPreparationService } from "@narriflow/services/clip-preparation-runtime";
 import { getBillingReconciliation } from "@narriflow/services/billing-reconciliation-runtime";
-import { getMediaCleanupControl, getMediaCleanupDrain } from "@narriflow/services/media-cleanup-runtime";
+import { getMediaCleanupControl } from "@narriflow/services/media-cleanup-runtime";
 import { getPublicationExecution } from "@narriflow/services/publication-execution-runtime";
 import { getPublicationObservations } from "@narriflow/services/publication-observations-runtime";
 import { isPublicationObservationReference } from "@narriflow/services/publication-observations";
@@ -256,11 +256,6 @@ export function workflowDomainRegistry(bindings: ApiWorkerBindings): WorkflowHan
     const result = await (await getWorkerMaintenanceRuntime()).run(reference);
     return result.kind === "sleep" ? { type: "sleep", until: result.dueAt.toISOString() } : { type: "complete", disposition: "terminal" };
   };
-  const cleanup: WorkflowCommandHandler = async ({ reference }) => {
-    const result = await getMediaCleanupControl().run(reference);
-    return result.kind === "wait" ? { type: "wait", until: result.until.toISOString(), deliveryId: reference.dispatchId }
-      : { type: "complete", disposition: result.kind === "superseded" ? "superseded" : "terminal" };
-  };
   const publication = createPublicationDriver({ now: Date.now,
     prepare: reference => getPublicationExecution().prepareExecution(reference),
     expire: async (deadline, deliveryId) => (await createWorkerExecutor(deadline.reference,bindings)).control.expireDeadline({ deadline, deliveryId }),
@@ -304,8 +299,9 @@ export function workflowDomainRegistry(bindings: ApiWorkerBindings): WorkflowHan
       return {type:"complete",disposition:result.kind==="superseded"?"superseded":"terminal"};
     }
     if (!reference.subject.id.startsWith("mc1.")) throw new NonRetryableError("unsupported_maintenance_subject");
-    const result = await getMediaCleanupDrain().run(reference);
-    return { type: "complete", disposition: result.kind === "superseded" ? "superseded" : "terminal" };
+    // A cleanup page claims and deletes one batch itself. It sleeps until its due time first.
+    const result = await getMediaCleanupControl(bindings.MEDIA_BUCKET).run(reference);
+    return result.kind === "sleep" ? { type: "sleep", until: result.until.toISOString() } : { type: "complete", disposition: result.kind === "superseded" ? "superseded" : "terminal" };
   };
   const bundleExpiry: WorkflowCommandHandler = async ({ reference }) => {
     const database = getPrismaClient();
@@ -323,7 +319,7 @@ export function workflowDomainRegistry(bindings: ApiWorkerBindings): WorkflowHan
   return { maintenance: { maintenance, export_bundle: bundleExpiry }, project_progress: { maintenance: progress, workflow_event: progress },
     import_pipeline: { ingest_job: native }, render_run: { workflow_run: render },
     operation_driver: { thumbnail_frame: native, outbound_probe: native, outbound_delivery: native, generated_media: native, clip_preparation: native, render_group: native, ingest_job: native,
-      workflow_run: workflow, clip_selection_window: selectionWindow, workspace_billing: billing, library_index: library, generation_finishing: finishing, notification: emailNotification, media_cleanup: cleanup, social_publication: publication, completion_callback: notification, webhook_subscription: notification,
+      workflow_run: workflow, clip_selection_window: selectionWindow, workspace_billing: billing, library_index: library, generation_finishing: finishing, notification: emailNotification, social_publication: publication, completion_callback: notification, webhook_subscription: notification,
       upload_session: maintenancePage, autopilot_rule: autopilot, zoom_notification: zoomNotification,
       workspace_event: notificationEvents, maintenance: notificationEvents } };
 }

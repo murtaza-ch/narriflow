@@ -18,7 +18,7 @@ import { prepareIngestSourceExecution } from "../src/ingest-source-execution";
 import { prismaUploadSessionPersistence } from "../src/upload-session.service";
 import { createExecutionStorage } from "../src/execution-storage";
 import { admitMediaCleanupObligations } from "../src/media-cleanup-admission";
-import { createExecutionDispatch, executionDispatchContinuationId, readExecutionDispatch } from "../src/execution-dispatch";
+import { createExecutionDispatch, readExecutionDispatch } from "../src/execution-dispatch";
 import { takeExecutionDispatchIds } from "../src/execution-dispatch-runtime";
 import { readRestoreResumeWorker } from "../src/execution-snapshot";
 import { cleanupWorkflowTarget, createGateCleanupScheduler } from "./executor-r2-cleanup-registration";
@@ -269,8 +269,8 @@ export async function main() {
       const cleanupTarget = cleanupWorkflowTarget(Bun.JSONC.parse(await readFile(options.configPath!, "utf8")), options.configPath!);
       await readRestoreResumeWorker(settings.API_ORIGIN ?? "", true);
       const registrationIds: string[] = [];
-      // One exact-row range per artifact cannot sweep a different producer's
-      // cleanup intents created between this fixture's rows.
+      // Each admission queues one producer page. A page claims any due row,
+      // which is why this phase runs only against the isolated candidate.
       for (const row of artifacts) registrationIds.push(...await db.$transaction(async tx => {
         await admitMediaCleanupObligations(tx, [{ origin: "assigned_execution_artifact", cleanupClass: "assigned_artifact", objectKey: row.storageKey,
           projectId: row.projectId, notBefore: new Date(notBefore) }]);
@@ -312,7 +312,7 @@ export async function main() {
         if (result.status !== "acknowledged") code("gate_cleanup_registration_pending");
       }
       const remaining = await db.mediaCleanupObligation.count({ where: { id: { in: intents.map(row => row.id) }, completedAt: null } });
-      if (remaining) { console.log(JSON.stringify({ cleanup: "pending", remaining, registeredRanges: references.length, localDeletes: 0 })); return; }
+      if (remaining) { console.log(JSON.stringify({ cleanup: "pending", remaining, registeredPages: references.length, localDeletes: 0 })); return; }
       client = new S3Client({ region: "auto", endpoint: `https://${config.accountId}.r2.cloudflarestorage.com`,
         credentials: { accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey }, maxAttempts: 1,
         requestHandler:new FetchHttpHandler({requestTimeout:30000}) });
@@ -325,18 +325,15 @@ export async function main() {
         if (!missing || uploads.IsTruncated || uploads.Uploads?.some(value => value.Key === artifact.storageKey)) code("gate_cleanup_storage_not_empty");
         const intent = await db.mediaCleanupObligation.findUniqueOrThrow({ where: { origin_cleanupClass_objectKey: {
           origin: "assigned_execution_artifact", cleanupClass: "assigned_artifact", objectKey: artifact.storageKey } } });
-        const timer = await db.executionDispatch.findFirst({ where: { subjectKind: "media_cleanup", subjectId: intent.id, kind: "operation_driver",
-          wakeKind: "cleanup_claimed", deadlineKind: "lease", createdAt: { lte: intent.completedAt! } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] });
-        proofs.push({ artifactId: artifact.id, intentId: intent.id, headStatus: 404, exactKeyMultipartUploads: 0,
-          latestLeaseTimerAcknowledgedBeforeCompletion: Boolean(timer?.acknowledgedAt && timer.acknowledgedAt <= intent.completedAt! &&
-            timer.destinationId === executionDispatchContinuationId({ dispatchId: timer.id })),
-          latestLeaseTimerDispatchId: timer?.id ?? null, latestLeaseTimerAcknowledgedAt: timer?.acknowledgedAt ?? null });
+        // No record ties a completed row to the page that claimed it, so the gate
+        // proves only what it checks itself: the row completed and R2 has no
+        // object and no exact-key multipart upload.
+        if (!intent.completedAt) code("gate_cleanup_intent_open");
+        proofs.push({ artifactId: artifact.id, intentId: intent.id, completedAt: intent.completedAt, headStatus: 404, exactKeyMultipartUploads: 0 });
       }
-      const productionCleanupRegistrationVerified = proofs.every(row => row.latestLeaseTimerAcknowledgedBeforeCompletion);
-      await save(`${options.journalPath}.cleanup.json`, { passed: productionCleanupRegistrationVerified, storageAbsenceVerified: true,
-        productionCleanupRegistrationVerified, proofs, fixtureRowsRetainedForAudit: true, localDeletes: 0 });
-      console.log(JSON.stringify({ cleanup: productionCleanupRegistrationVerified ? "passed" : "verified_absent_prior_registration_unproved",
-        objectsVerifiedAbsent: proofs.length, exactKeyMultipartUploads: 0, productionCleanupRegistrationVerified, localDeletes: 0 }));
+      await save(`${options.journalPath}.cleanup.json`, { passed: true, storageAbsenceVerified: true,
+        proofs, fixtureRowsRetainedForAudit: true, localDeletes: 0 });
+      console.log(JSON.stringify({ cleanup: "passed", objectsVerifiedAbsent: proofs.length, exactKeyMultipartUploads: 0, localDeletes: 0 }));
     }));
   } finally { client?.destroy(); await db.$disconnect(); }
 }

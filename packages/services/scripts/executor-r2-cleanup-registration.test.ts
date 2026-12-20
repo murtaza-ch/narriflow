@@ -7,8 +7,7 @@ const config = { name: "narriflow-api-candidate", account_id: "5359f28d385b8632c
   workflows: [{ binding: "MAINTENANCE", class_name: "Maintenance", name: "narriflow-maintenance-candidate" }] };
 const target = cleanupWorkflowTarget(config, "/private/candidate-closed.jsonc");
 async function fixture() {
-  const point = `1793500000000.${randomUUID().replaceAll("-", "")}`;
-  const reference = { dispatchId: randomUUID(), deploymentEpoch: 3, kind: "maintenance" as const, subject: { kind: "maintenance" as const, id: `mc1.${point}.${point}` }, generation: 1, inputHash: "a".repeat(64) };
+  const reference = { dispatchId: randomUUID(), deploymentEpoch: 3, kind: "maintenance" as const, subject: { kind: "maintenance" as const, id: `mc1.1793500000000.${randomUUID().replaceAll("-", "")}` }, generation: 1, inputHash: "a".repeat(64) };
   const delivery: ExecutionDispatchDelivery = { reference, ...await executionDispatchIdentity(reference), mode: "registration", dueAt: new Date(0), wakeKind: null, deadlineKind: null, observedDeadlineAt: null };
   return { reference, delivery };
 }
@@ -19,7 +18,7 @@ test("cleanup gate requires the isolated closed candidate and exact Maintenance 
     { ...config, triggers: { crons: ["0 * * * *"] } }, { ...config, account_id: "foreign-account" }]) expect(() => cleanupWorkflowTarget(value, "candidate.jsonc")).toThrow();
 });
 
-test("an exact single-row cleanup drain receives confirmed deployed registration", async () => {
+test("an exact producer cleanup page receives confirmed deployed registration", async () => {
   const { reference, delivery } = await fixture(); const calls: string[][] = [];
   const scheduler = createGateCleanupScheduler({ target, references: [reference], async run(args) {
     calls.push([...args]); return { id: delivery.instanceId };
@@ -45,13 +44,16 @@ test("foreign or unknown instance confirmation cannot acknowledge cleanup", asyn
   }
 });
 
-test("unknown references, broad ranges, wakes and changed hashes send no Wrangler command", async () => {
+test("unknown references, non-producer pages, wakes and changed hashes send no Wrangler command", async () => {
   const { reference, delivery } = await fixture(); let calls = 0;
   const scheduler = createGateCleanupScheduler({ target, references: [reference], async run() { calls++; return {}; } });
   for (const value of [{ ...delivery, reference: { ...reference, dispatchId: randomUUID() } }, { ...delivery, reference: { ...reference, inputHash: "b".repeat(64) } },
     { ...delivery, mode: "wake" as const, wakeKind: "cleanup_claimed" }, { ...delivery, instanceId: "foreign" }]) await expect(scheduler.deliver(value)).rejects.toThrow();
-  const broad = { ...reference, subject: { kind: "maintenance" as const, id: `${reference.subject.id.slice(0, -32)}${randomUUID().replaceAll("-", "")}` } };
-  const broader = createGateCleanupScheduler({ target, references: [broad], async run() { calls++; return {}; } });
-  await expect(broader.deliver({ ...delivery, reference: broad, ...await executionDispatchIdentity(broad) })).rejects.toThrow();
+  const tag = reference.subject.id.slice(-32), at = "1793500000000";
+  for (const other of [{ ...reference, subject: { kind: "maintenance" as const, id: `mc1.${at}.${tag}.${at}.${tag}` } },
+    { ...reference, subject: { kind: "maintenance" as const, id: `mc1.${at}.${"0".repeat(32)}` } }, { ...reference, generation: 2 }]) {
+    const foreign = createGateCleanupScheduler({ target, references: [other], async run() { calls++; return {}; } });
+    await expect(foreign.deliver({ ...delivery, reference: other, ...await executionDispatchIdentity(other) })).rejects.toThrow();
+  }
   expect(calls).toBe(0);
 });

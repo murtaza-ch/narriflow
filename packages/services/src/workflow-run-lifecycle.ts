@@ -4,7 +4,7 @@ export { WORKFLOW_LEASE_DURATION_MS, type WorkflowAttemptContext, WorkflowFailur
 import { randomUUID } from "node:crypto";
 import { readExecutionAdmission, assertExecutionAdmissionOpen } from "./execution-admission";
 import { queueLibraryIndex, recoverLibraryIndex } from "./library-index";
-import { cancelRenderGroupsWithinTransaction, admitRenderGroupsWithinTransaction, failUnfinishedRendersWithinTransaction, renderGroupParentSettlement, type RenderGroupAdmission } from "./render-group-lifecycle";
+import { cancelRenderGroupsWithinTransaction, admitRenderGroupsWithinTransaction, failUnfinishedRendersWithinTransaction, renderGroupParentProgress, renderGroupParentSettlement, type RenderGroupAdmission } from "./render-group-lifecycle";
 import { renderGroupExecutionInputHash, renderGroupExportIdentity, renderGroupConfigurationFromIdentity, partitionRenderGroups, retryableTransactionFailure, type RenderGroupRef } from "./render-group-contract";
 import { hasFeature } from "./plan-features";
 import { exportWithHistoryWhere } from "./clip-history";
@@ -47,6 +47,7 @@ import { executionDispatchReferenceSchema, type ExecutionDispatchReference, type
 const RENDER_PARENT_RECHECK_MS = 15 * 60_000;
 
 export type { ProviderAttemptReference } from "@narriflow/validators/execution";
+
 import { lockWorkspaceUsage } from "./processing-usage";
 import { appendExportBundleExpiry } from "./export-bundle-expiry";
 import type { ExecutorDomainLock, ExecutorMutationContext, ExecutorMutationResult, ExecutorFailureInput, ExecutorReleaseInput, ExecutorProgressInput, ExecutorArtifactCommit, ExecutorExpiryObservation, ExecutorExpiryResult } from "./executor-domain-control";
@@ -59,6 +60,46 @@ import { assertExportSnapshotFilesLive, detectedClipLibraryPlan, readExportSnaps
 import { admitCaptionedExportWithinTransaction, resolveClipExportOutput } from "./clip-export.service";
 import { clearProjectWatermarksWithinTransaction, type WatermarkClearanceResult } from "./watermark-clearance";
 import { assertSelectionProof, selectionProofPredatesRows, selectionSummaryOf, selectionWritableClips, type ClipSelectionEditorCounts, type ClipSelectionFinalizationResult, type PreparedClipSelectionFinalization } from "./clip-selection-finalization";
+
+type RenderProgressCounts = { requested: number; succeeded: number; failed: number; superseded: number };
+
+/** Settled share of the work set, held below 100 until the terminal event. */
+function renderRunProgress(counts: RenderProgressCounts): number {
+  return counts.requested > 0 ? Math.min(95, Math.round(90 * (counts.succeeded + counts.failed + counts.superseded) / counts.requested)) : 0;
+}
+
+type RenderDeadline = { reference: ExecutionDispatchReference; observedDeadlineAt: Date };
+
+/** The parent sleeps until the latest admitted group's deadline. With none admitted
+ * it rechecks, because a group waiting for a slot has no deadline to wake it. */
+function renderRunWait(reference: ExecutionDispatchReference, deadlines: RenderDeadline[], now: Date) {
+  const last = deadlines.reduce<RenderDeadline | null>((latest, value) => !latest || value.observedDeadlineAt > latest.observedDeadlineAt ? value : latest, null);
+  const wait = last ? { dueAt: last.observedDeadlineAt, deliveryId: last.reference.dispatchId } : { dueAt: new Date(now.getTime() + RENDER_PARENT_RECHECK_MS), deliveryId: reference.dispatchId };
+  return { ...wait, deadlines };
+}
+
+type LiveRenderGroup = { id: string; generation: number; deploymentEpoch: number; operationDeadlineAt: Date | null };
+type ObligationRow = { reference: ExecutionDispatchReference; acknowledgedAt: Date | null };
+
+/** Each live group's driver and, once admitted, its operation watchdog at the
+ * group's current generation. Reads only; a missing row is returned as null. */
+async function renderGroupObligations(db: Pick<PrismaClient, "executionDispatch">, groups: readonly LiveRenderGroup[]) {
+  const keys = await Promise.all(groups.map(async group => {
+    const identity = { deploymentEpoch: group.deploymentEpoch, kind: "operation_driver" as const, subject: { kind: "render_group" as const, id: group.id }, generation: group.generation };
+    return { group, driver: (await executionDispatchIdentity(identity)).deliveryKey,
+      watchdog: group.operationDeadlineAt ? (await executionDispatchIdentity({ ...identity, deadlineKind: "operation", observedDeadlineAt: group.operationDeadlineAt })).deliveryKey : null };
+  }));
+  const wanted = keys.flatMap(key => key.watchdog ? [key.driver, key.watchdog] : [key.driver]);
+  const rows = wanted.length ? await db.executionDispatch.findMany({ where: { deliveryKey: { in: wanted } },
+    select: { id: true, deliveryKey: true, deploymentEpoch: true, kind: true, subjectKind: true, subjectId: true, generation: true, inputHash: true, acknowledgedAt: true } }) : [];
+  const byKey = new Map(rows.map(row => [row.deliveryKey, { acknowledgedAt: row.acknowledgedAt, reference: executionDispatchReferenceSchema.parse({ dispatchId: row.id,
+    deploymentEpoch: row.deploymentEpoch, kind: row.kind, subject: { kind: row.subjectKind, id: row.subjectId }, generation: row.generation, inputHash: row.inputHash }) } satisfies ObligationRow]));
+  return {
+    drivers: keys.map(key => byKey.get(key.driver) ?? null),
+    watchdogs: keys.flatMap(key => key.watchdog && key.group.operationDeadlineAt
+      ? [{ group: key.group, observedDeadlineAt: key.group.operationDeadlineAt, row: byKey.get(key.watchdog) ?? null, driver: byKey.get(key.driver) ?? null }] : []),
+  };
+}
 /** An explicit release delays its next generation for physical process drain.
  * Ownership is already revoked; this delay never extends the old lease. */
 export const WORKFLOW_RELEASE_GRACE_MS = 30_000;
@@ -2600,26 +2641,32 @@ export class WorkflowRunLifecycle {
     return { run, project, now };
   }
 
-  /** A wake after the work set froze has nothing to admit: every live group has
-   * its acknowledged driver and watchdog. This read holds no lock, so outcome
-   * wakes do not queue behind the exclusive Workspace lock. Settlement re-reads
-   * under the locks; a stale true skips only work that was already committed. */
-  private async renderRunDispatched(reference: ExecutionDispatchReference): Promise<boolean> {
-    if (reference.kind !== "render_run" || reference.subject.kind !== "workflow_run") return false;
-    const run = await this.prisma.workflowRun.findUnique({ where: { id: reference.subject.id }, select: { stage: true, status: true, generation: true, deploymentEpoch: true, renderWorkSetFrozenAt: true,
-      project: { select: { ingestStatus: true, sourceStorageKey: true } } } });
-    if (run?.stage !== "clip_rendering" || run.status !== "waiting" || !run.renderWorkSetFrozenAt || run.generation !== reference.generation || run.deploymentEpoch !== reference.deploymentEpoch ||
-      run.project.ingestStatus !== "ready" || !run.project.sourceStorageKey) return false;
-    const groups = await this.prisma.renderGroup.findMany({ where: { workflowRunId: reference.subject.id, status: { in: ["queued", "running"] } },
+  /** Unlocked read of a frozen run's live groups and the obligations that keep
+   * each one moving: its acknowledged driver and, once admitted to a render slot,
+   * its acknowledged operation watchdog. A group waiting for a slot has no
+   * watchdog yet, and that is not undispatched work. Every command that admits a
+   * group or retries it commits that watchdog with it (`render-group-lifecycle.ts`),
+   * so `covered` is false only while a delivery is still pending. */
+  private async renderRunCoverage(reference: ExecutionDispatchReference) {
+    if (reference.kind !== "render_run" || reference.subject.kind !== "workflow_run") return null;
+    const run = await this.prisma.workflowRun.findUnique({ where: { id: reference.subject.id }, select: { id: true, projectId: true, stage: true, status: true, generation: true,
+      deploymentEpoch: true, requestedCount: true, renderWorkSetGeneration: true, renderWorkSetFrozenAt: true, project: { select: { ingestStatus: true, sourceStorageKey: true } } } });
+    if (run?.stage !== "clip_rendering" || run.status !== "waiting" || !run.renderWorkSetFrozenAt || !run.renderWorkSetGeneration || run.generation !== reference.generation ||
+      run.deploymentEpoch !== reference.deploymentEpoch || run.project.ingestStatus !== "ready" || !run.project.sourceStorageKey) return null;
+    const groups = await this.prisma.renderGroup.findMany({ where: { workflowRunId: run.id, status: { in: ["queued", "running"] } }, orderBy: { id: "asc" },
       select: { id: true, generation: true, deploymentEpoch: true, operationDeadlineAt: true } });
-    const keys: string[] = [];
-    for (const group of groups) {
-      const identity = { deploymentEpoch: group.deploymentEpoch, kind: "operation_driver" as const, subject: { kind: "render_group" as const, id: group.id }, generation: group.generation };
-      keys.push((await executionDispatchIdentity(identity)).deliveryKey);
-      // A group waiting for a slot has no watchdog yet, and that is not undispatched work.
-      if (group.operationDeadlineAt) keys.push((await executionDispatchIdentity({ ...identity, deadlineKind: "operation", observedDeadlineAt: group.operationDeadlineAt })).deliveryKey);
-    }
-    return await this.prisma.executionDispatch.count({ where: { deliveryKey: { in: keys }, acknowledgedAt: { not: null } } }) === keys.length;
+    const { drivers, watchdogs } = await renderGroupObligations(this.prisma, groups);
+    const covered = drivers.every(row => row?.acknowledgedAt) && watchdogs.every(watchdog => watchdog.row?.acknowledgedAt);
+    return { run: { ...run, renderWorkSetGeneration: run.renderWorkSetGeneration }, groups, watchdogs, covered };
+  }
+
+  /** A wake after the work set froze has nothing to admit when every live group
+   * is covered. This read holds no lock, so outcome wakes do not queue behind the
+   * exclusive Workspace lock. Settlement re-reads under the locks; a stale true
+   * skips only work that was already committed. */
+  private async renderRunDispatched(reference: ExecutionDispatchReference): Promise<boolean> {
+    const coverage = await this.renderRunCoverage(reference);
+    return coverage?.covered === true;
   }
 
   /** Short parent command: frozen membership and all child obligations commit together. */
@@ -2680,8 +2727,57 @@ export class WorkflowRunLifecycle {
     });
   }
 
-  /** Parent waits are durable Workflow waits; this command never acquires a SQL lease. */
+  /** Parent waits are durable Workflow waits; this command never acquires a SQL lease.
+   * A group outcome usually takes the light wake. The locked settlement runs only
+   * when no group is live, a deadline is due or a group is not yet covered. */
   async settleRenderRun(reference: ExecutionDispatchReference): Promise<RenderRunSettlement> {
+    return await this.lightRenderRunWake(reference) ?? this.settleRenderRunLocked(reference);
+  }
+
+  /** Reports progress while groups are still live. It takes no Workspace, parent,
+   * group or member lock and writes no WorkflowRun row: live children hold that
+   * row shared, so an UPDATE here would queue every later child behind it. It
+   * appends only the progress event, and only the Project row it orders events on.
+   * Null hands the wake to the locked settlement. */
+  private async lightRenderRunWake(reference: ExecutionDispatchReference): Promise<RenderRunSettlement | null> {
+    const coverage = await this.renderRunCoverage(reference);
+    if (!coverage?.covered || !coverage.groups.length) return null;
+    const { run } = coverage;
+    const [epoch] = await this.prisma.$queryRaw<Array<{ epoch: number }>>`SELECT "epoch" FROM "ExecutionEpoch" WHERE "id" = 1`;
+    const ledger = (await readExecutionDispatch(this.prisma, reference.dispatchId))?.reference;
+    if (epoch?.epoch !== reference.deploymentEpoch || !ledger || ledger.kind !== reference.kind || ledger.subject.kind !== reference.subject.kind ||
+      ledger.subject.id !== reference.subject.id || ledger.deploymentEpoch !== reference.deploymentEpoch || ledger.generation !== reference.generation ||
+      ledger.inputHash !== reference.inputHash) return null;
+    const now = await this.databaseNow(this.prisma as unknown as TransactionClient);
+    if (coverage.watchdogs.some(watchdog => watchdog.observedDeadlineAt <= now)) return null;
+    if (!await this.prisma.project.findFirst({ where: { id: run.projectId, ...accessibleProjectWhere(now), workspace: { status: "active" } }, select: { id: true } })) return null;
+    const counts = await renderGroupParentProgress(this.prisma, run.id);
+    const reported = await this.transaction(async (tx) => {
+      // The epoch first, as in `lockRenderRun`: the progress dispatch below joins
+      // the current epoch, so a fence that moved since the read above ends here.
+      const [fenced] = await tx.$queryRaw<Array<{ epoch: number }>>`SELECT "epoch" FROM "ExecutionEpoch" WHERE "id" = 1 FOR SHARE`;
+      if (fenced?.epoch !== reference.deploymentEpoch) return false;
+      // Events are ordered on the Project row. Holding it first orders this event
+      // against the terminal one, so a late wake never reports a finished run as live.
+      await tx.$queryRaw`SELECT "id" FROM "Project" WHERE "id" = ${run.projectId}::uuid FOR UPDATE`;
+      // The access check again, as `lockRenderRun` makes it: a Project that expired or a
+      // Workspace that closed while the counts were read goes to the locked settlement.
+      const lockedAt = await this.databaseNow(tx);
+      if (!await tx.project.findFirst({ where: { id: run.projectId, ...accessibleProjectWhere(lockedAt), workspace: { status: "active" } }, select: { id: true } })) return false;
+      const current = await tx.workflowRun.findUnique({ where: { id: run.id }, select: { status: true, generation: true, deploymentEpoch: true, renderWorkSetGeneration: true } });
+      if (current?.status !== "waiting" || current.generation !== run.generation || current.deploymentEpoch !== run.deploymentEpoch ||
+        current.renderWorkSetGeneration !== run.renderWorkSetGeneration) return false;
+      queueProjectProgressCatchup(tx, run.projectId);
+      await this.appendRenderProgressEvent(tx, { workflowRunId: run.id, projectId: run.projectId, eventId: run.renderWorkSetGeneration, status: "waiting" }, counts);
+      return true;
+    });
+    if (!reported) return null;
+    const deadlines = coverage.watchdogs.map(watchdog => ({ reference: watchdog.row!.reference, observedDeadlineAt: watchdog.observedDeadlineAt }));
+    return { kind: "settled", dispatchIds: [], wait: renderRunWait(reference, deadlines, now),
+      outcome: { status: "pending", requested: run.requestedCount ?? 0, succeeded: counts.succeeded, failed: counts.failed, superseded: counts.superseded, followUpWorkflowRunId: null } };
+  }
+
+  private async settleRenderRunLocked(reference: ExecutionDispatchReference): Promise<RenderRunSettlement> {
     return this.transaction(async (tx) => {
       const state = await this.lockRenderRun(tx, reference);
       if (!state) return { kind: "superseded", dispatchIds: [] };
@@ -2693,27 +2789,42 @@ export class WorkflowRunLifecycle {
         eventId: state.run.renderWorkSetGeneration });
       const dispatchIds = outcome.followUpWorkflowRunId ? [(await this.dispatchRunWithinTransaction(tx, outcome.followUpWorkflowRunId)).reference.dispatchId] : [];
       if (outcome.status === "pending") {
-        const groups = await tx.renderGroup.findMany({ where: { workflowRunId: state.run.id, status: { in: ["queued", "running"] } }, orderBy: { id: "asc" } });
-        const deadlines: { reference: ExecutionDispatchReference; observedDeadlineAt: Date }[] = [];
-        for (const group of groups) {
-          // Not yet admitted to a render slot: it has no deadline to watch.
-          if (!group.operationDeadlineAt) continue;
-          const identity = { deploymentEpoch: group.deploymentEpoch, generation: group.generation, kind: "operation_driver" as const, subject: { kind: "render_group" as const, id: group.id } };
-          const key = await executionDispatchIdentity(identity);
-          const driver = await tx.executionDispatch.findUniqueOrThrow({ where: { deliveryKey: key.deliveryKey } });
-          const watchdog = await appendExecutionDispatch(tx, { ...identity, inputHash: driver.inputHash, dueAt: group.operationDeadlineAt, deadlineKind: "operation", observedDeadlineAt: group.operationDeadlineAt });
-          dispatchIds.push(watchdog.reference.dispatchId);
-          deadlines.push({ reference: watchdog.reference, observedDeadlineAt: group.operationDeadlineAt });
-        }
-        const last = deadlines.reduce<typeof deadlines[number] | null>((latest, value) => !latest || value.observedDeadlineAt > latest.observedDeadlineAt ? value : latest, null);
+        const groups = await tx.renderGroup.findMany({ where: { workflowRunId: state.run.id, status: { in: ["queued", "running"] } }, orderBy: { id: "asc" },
+          select: { id: true, generation: true, deploymentEpoch: true, operationDeadlineAt: true } });
         if (!groups.length) throw new Error("render_parent_obligation_missing");
+        // Admission, every retry and the restore redispatch commit the group's
+        // watchdog, so this normally only reads them, and sends a pending delivery
+        // again. A watchdog that is still missing is re-armed here at the group's
+        // exact epoch and generation.
+        const deadlines: { reference: ExecutionDispatchReference; observedDeadlineAt: Date }[] = [];
+        for (const watchdog of (await renderGroupObligations(tx, groups)).watchdogs) {
+          let row = watchdog.row;
+          if (!row) {
+            console.warn(JSON.stringify({ level: "error", message: "render_group_watchdog_missing", workflowRunId: state.run.id, groupId: watchdog.group.id, rearmed: Boolean(watchdog.driver) }));
+            // Without its driver the group has no input hash to bind to; the next
+            // wake's preparation re-registers both under these locks.
+            if (!watchdog.driver) continue;
+            const { group, observedDeadlineAt } = watchdog;
+            row = { acknowledgedAt: null, reference: (await appendExecutionDispatch(tx, { deploymentEpoch: group.deploymentEpoch, generation: group.generation, kind: "operation_driver",
+              subject: { kind: "render_group", id: group.id }, inputHash: watchdog.driver.reference.inputHash, dueAt: observedDeadlineAt, deadlineKind: "operation", observedDeadlineAt })).reference };
+          }
+          if (!row.acknowledgedAt) dispatchIds.push(row.reference.dispatchId);
+          deadlines.push({ reference: row.reference, observedDeadlineAt: watchdog.observedDeadlineAt });
+        }
         // Every live group may still be waiting for a slot. A group outcome wakes the
-        // parent sooner; this timer only keeps the wait bounded.
-        const wait = last ? { dueAt: last.observedDeadlineAt, deliveryId: last.reference.dispatchId } : { dueAt: new Date((await this.databaseNow(tx)).getTime() + RENDER_PARENT_RECHECK_MS), deliveryId: reference.dispatchId };
-        return { kind: "settled", outcome, dispatchIds, wait: { ...wait, deadlines } };
+        // parent sooner; the recheck only keeps the wait bounded.
+        return { kind: "settled", outcome, dispatchIds, wait: renderRunWait(reference, deadlines, await this.databaseNow(tx)) };
       }
       return { kind: "settled", outcome, dispatchIds };
     });
+  }
+
+  /** The `groups_progress` event for one set of counts. The dedupe key carries the
+   * counts, so a repeated wake with nothing new appends nothing. */
+  private appendRenderProgressEvent(tx: TransactionClient, ref: { workflowRunId: string; projectId: string; eventId: string; status: WorkflowStatus },
+    counts: RenderProgressCounts) {
+    return this.appendEvent(tx, { workflowRunId: ref.workflowRunId, projectId: ref.projectId, stage: "clip_rendering", attemptId: ref.eventId, status: ref.status,
+      progress: renderRunProgress(counts), errorCode: null, transition: `groups_progress:${counts.succeeded}:${counts.failed}:${counts.superseded}` });
   }
 
   private async settleRenderWorkSetWithinTransaction(tx: TransactionClient, ref: { workflowRunId: string; projectId: string; eventId: string }): Promise<RenderWorkSetOutcome> {
@@ -2727,9 +2838,9 @@ export class WorkflowRunLifecycle {
     }
     const decision = await renderGroupParentSettlement(tx, ref.workflowRunId);
     if (!decision.eligible) {
-      const progress = decision.requested > 0 ? Math.min(95, Math.round(90 * (decision.succeeded + decision.failed + decision.superseded) / decision.requested)) : 0;
-      await tx.workflowRun.update({ where: { id: ref.workflowRunId }, data: { progress, succeededCount: decision.succeeded, failedCount: decision.failed } });
-      await this.appendEvent(tx, { ...event, status: run.status as WorkflowStatus, progress, errorCode: null, transition: `groups_progress:${decision.succeeded}:${decision.failed}:${decision.superseded}` });
+      // This path holds the parent row exclusively already, so its write adds no wait.
+      await tx.workflowRun.update({ where: { id: ref.workflowRunId }, data: { progress: renderRunProgress(decision), succeededCount: decision.succeeded, failedCount: decision.failed } });
+      await this.appendRenderProgressEvent(tx, { ...ref, status: run.status as WorkflowStatus }, decision);
       return { status: "pending", requested: run.requestedCount ?? 0, succeeded: decision.succeeded, failed: decision.failed, superseded: decision.superseded, followUpWorkflowRunId: null };
     }
     const members = await tx.renderGroupMember.findMany({ where: { workflowRunId: ref.workflowRunId, invalidatedAt: null }, select: { clipRenderId: true } });

@@ -118,10 +118,10 @@ describe("ingress", () => {
 
   test("a first-party route without a credential is a JSON 401 with the request ID", async () => {
     const response = await createInventoryApp().request("/api/recipes", {
-      headers: { origin: WEB, "x-request-id": "req-1" },
+      headers: { origin: WEB },
     });
     expect(response.status).toBe(401);
-    expect(await response.json()).toMatchObject({ error: "authentication_required", requestId: "req-1" });
+    expect(await response.json()).toMatchObject({ error: "authentication_required", requestId: response.headers.get("x-request-id") });
     expect(response.headers.get("access-control-allow-origin")).toBe(WEB);
     expect(response.headers.get("access-control-allow-credentials")).toBeNull();
   });
@@ -295,14 +295,14 @@ describe("draining", () => {
     expect((await app.request("/api/recipes", { headers: { origin: WEB } })).status).toBe(401);
     draining = true;
     const response = await app.request("/api/recipes", {
-      headers: { origin: WEB, "x-request-id": "req-drain" },
+      headers: { origin: WEB },
     });
     expect(response.status).toBe(503);
     expect(response.headers.get("retry-after")).toBe("5");
     expect(response.headers.get("access-control-allow-origin")).toBe(WEB);
     expect(await response.json()).toMatchObject({
       error: "server_draining",
-      requestId: "req-drain",
+      requestId: response.headers.get("x-request-id"),
       retryAfterSeconds: 5,
     });
     // Readiness is how the platform learns; liveness stays up.

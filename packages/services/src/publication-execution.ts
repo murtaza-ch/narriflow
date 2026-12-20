@@ -57,6 +57,7 @@ import { takeExecutionDispatchIds } from "./execution-dispatch-runtime";
 import { emitSocialPostFinished } from "./social-post-finished";
 import type { PublicationProviderOperation } from "./social-publication-platform";
 import { databaseNow } from "./execution-clock";
+import { awaitingPublicationBudget, deferPublicationForBudget, publicationBudgetScope, recordPublicationBudgetTaken, takePublicationBudget } from "./publication-budget";
 
 type Tx = Prisma.TransactionClient;
 const ended = ["succeeded", "failed", "needs_attention"];
@@ -214,10 +215,12 @@ export class PublicationExecution
 		if (post.socialAccountId) {
 			const account = await tx.socialAccount.findUnique({
 				where: { id: post.socialAccountId },
-				select: { workspaceId: true, status: true, platform: true },
+				select: { workspaceId: true, status: true, platform: true, providerAccountId: true },
 			});
 			if (
 				!account ||
+				// A blank provider ID cannot be published to, and would share a budget.
+				!account.providerAccountId.trim() ||
 				account.workspaceId !== post.workspaceId ||
 				account.status !== "active" ||
 				account.platform !== post.platform
@@ -481,6 +484,7 @@ export class PublicationExecution
   if(repaired.length)await this.ports.register(repaired);
 		await this.expireAccountSlot(reference);
 		let reconnectWake: { accountId: string; postId: string; now: Date } | null = null;
+		let budgetDeferral: { postId: string; attemptId: string; platform: string; until: Date } | null = null;
 		const snapshot = await this.database.$transaction(async (tx) => {
 			const epoch = await this.epoch(tx),
 				ledger = (await readExecutionDispatch(tx, reference.dispatchId))
@@ -664,7 +668,7 @@ export class PublicationExecution
 			if (
 				attempt.nativeStartCount >= attempt.nativeStartCeiling ||
 				attempt.providerCallCount >= attempt.providerCallCeiling ||
-				budgetDeadline(attempt) <= now
+				(!awaitingPublicationBudget(attempt) && budgetDeadline(attempt) <= now)
 			) {
 				await tx.socialPublicationAttempt.update({
 					where: { id: attempt.id },
@@ -721,6 +725,28 @@ export class PublicationExecution
      const resume=await appendPublicationDispatch(tx,post.id,{dueAt:watch.dueAt,wakeKind});
      return {kind:"dependency_wait" as const,dueAt:watch.dueAt,deadlineDispatchId:watch.reference.dispatchId,dispatchIds:[watch.reference.dispatchId,resume]};
     }
+			}
+			// A fresh start may call the provider's create endpoint, so it takes a unit
+			// of the platform's budget before its first lease; resume and reconcile
+			// reuse the operation already started. An attempt takes one unit, ever:
+			// a re-lease after an expiry, a restore or an interrupted start skips the
+			// budget and keeps the existing expiry and uncertainty handling.
+			const budgetScope = !sent && !attempt.operationKind && !attempt.budgetTakenAt
+				? await publicationBudgetScope(tx, { platform: post.platform, socialAccountId: post.socialAccountId, frozen: post.frozenState })
+				: null;
+			if (budgetScope) {
+				const budget = await takePublicationBudget(tx, budgetScope, now);
+				if (budget.taken) attempt = await recordPublicationBudgetTaken(tx, { attempt, now, deadlines: this.ports.config });
+				// The unit comes before the first claim, so a denied attempt has never
+				// claimed: nothing was sent and no provider permission exists, and the
+				// post can be Scheduled (and cancelled) again. Should an attempt with
+				// claims ever arrive here, it is not deferred.
+				else if ((await tx.publicationClaim.count({ where: { attemptId: attempt.id } })) === 0) {
+					await deferPublicationForBudget(tx, { postId: post.id, attempt, now, until: budget.until });
+					budgetDeferral = { postId: post.id, attemptId: attempt.id, platform: post.platform, until: budget.until };
+					return { kind: "sleep" as const, dueAt: budget.until };
+				} else
+					console.warn(JSON.stringify({ level: "warn", message: "social_publication_budget_guard_skipped", postId: post.id, attemptId: attempt.id, platform: post.platform }));
 			}
 			const until = new Date(
 				Math.min(
@@ -783,6 +809,10 @@ export class PublicationExecution
 			};
 		});
 		if (reconnectWake) await this.wakeAfterReconnectFailure(reference, reconnectWake);
+		// Assigned inside the transaction callback, which TypeScript cannot see.
+		const deferred = budgetDeferral as { postId: string; attemptId: string; platform: string; until: Date } | null;
+		if (deferred)
+			console.warn(JSON.stringify({ level: "info", message: "social_publication_budget_deferred", ...deferred, until: deferred.until.toISOString() }));
 		if (snapshot.kind !== "stage" && snapshot.kind !== "existing") {
 			if ("dispatchIds" in snapshot)
 				await this.ports.register(snapshot.dispatchIds ?? []);

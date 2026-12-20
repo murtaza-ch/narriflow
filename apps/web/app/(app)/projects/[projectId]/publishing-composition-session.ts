@@ -104,6 +104,15 @@ const incompleteOutcome =
 function message(error: unknown, fallback: string) {
 	return error instanceof Error ? error.message : fallback;
 }
+/**
+ * A post was refused because its clip changed since the drawer read its exports.
+ * The Project's progress stream never reports a clip save, so the caller must
+ * re-read render states now rather than wait for the safety poll.
+ */
+export function refusedForStaleRevision(result: BulkSocialScheduleOutcome | null, error?: unknown): boolean {
+	if (isApiError(error) && error.code === "editor_revision_conflict") return true;
+	return result?.items.some((item) => item.errorCode === "editor_revision_conflict") ?? false;
+}
 function acceptedKeys(result: BulkSocialScheduleOutcome | null) {
 	return new Set(
 		result?.items

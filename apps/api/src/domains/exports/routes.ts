@@ -306,15 +306,17 @@ export function createExportsRoutes(deps: ExportsRouteDeps) {
       uuidParams("id", "clipId", "exportId"),
       async (c) => {
         const projectId = c.req.param("id");
-        const [result, lastSeq] = await Promise.all([
-          clipExportService.getOwned(
-            getActor(c),
-            projectId,
-            c.req.param("clipId"),
-            c.req.param("exportId"),
-          ),
-          getLastWorkflowSeq(projectId),
-        ]);
+        // The cursor first, then the export: anything that commits in between is
+        // already in the export or is replayed after the cursor. Read together, a
+        // completion could land after the export read but before the cursor, and
+        // the page's stream would start past an event its snapshot never saw.
+        const lastSeq = await getLastWorkflowSeq(projectId);
+        const result = await clipExportService.getOwned(
+          getActor(c),
+          projectId,
+          c.req.param("clipId"),
+          c.req.param("exportId"),
+        );
         if (!result) return c.json({ error: "export_not_found" }, 404);
         const detail: ClipExportDetail = { ...result, lastSeq };
         return c.json(detail, 200, NO_STORE);
