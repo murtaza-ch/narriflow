@@ -4,7 +4,7 @@ Three IDs that already exist follow one piece of work from the browser to Modal.
 
 | ID | What it names | Where it appears |
 | --- | --- | --- |
-| `requestId` | One HTTP call. The API mints a UUID for it at ingress and returns it in `X-Request-ID`; an inbound `X-Request-ID` is ignored | The `http_request` log line, error responses, the browser `$exception` in PostHog |
+| `requestId` | One HTTP call. The API mints a UUID for it at ingress and returns it in `X-Request-ID` on ordinary responses (a handler's raw `Response`, such as the `/mcp` 403 or the progress socket's 426, goes out without it, but its log line still has the ID); an inbound `X-Request-ID` is ignored | The `http_request` log line, error responses, the browser `$exception` in PostHog |
 | `projectId` | The job | The `http_request` line of the request that created or admitted the Project's work, the timeline below |
 | `dispatchId` | One piece of scheduled work | Workflow failure reports (`workflow_command_failed`), `dispatch_lease_lost`, Modal lines |
 

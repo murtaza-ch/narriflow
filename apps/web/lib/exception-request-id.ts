@@ -14,7 +14,11 @@ interface Exception { type?: unknown; value?: unknown }
  * The id lives only for the event dispatch that observed it. PostHog captures synchronously inside
  * that dispatch, but its event carries no reference to the error object, so it cannot be keyed on
  * the error; instead it is dropped at the next task. If PostHog skips a capture (rate limit,
- * suppression rule), a later exception with the same name and message cannot inherit the id. */
+ * suppression rule), a later exception with the same name and message cannot inherit the id.
+ *
+ * One known limit: an exception raised and skipped inside another one's dispatch (re-entrant, same
+ * name and message) can lend its id to the outer capture. The id is a debugging hint, never proof;
+ * confirm it against the `http_request` line's route and time. */
 export function createExceptionRequestIds(options: { afterDispatch?: (clear: () => void) => void } = {}) {
   const afterDispatch = options.afterDispatch ?? ((clear: () => void) => { setTimeout(clear, 0); });
   let pending: { type: string; value: string; requestId: string } | undefined;

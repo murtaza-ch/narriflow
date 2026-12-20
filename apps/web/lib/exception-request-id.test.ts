@@ -26,6 +26,9 @@ test("an ApiError whose requestId is not the API's format is ignored", () => {
   const ids = createExceptionRequestIds();
   ids.observe(new ApiError({ code: "x", message: "bad", status: 500, requestId: "sam@example.com" }));
   expect(ids.attach(exception("ApiError", "bad")).properties).not.toHaveProperty("requestId");
+  // The old format, a prefixed random token, is no longer the API's.
+  ids.observe(new ApiError({ code: "x", message: "old", status: 500, requestId: `nf_${"a".repeat(43)}` }));
+  expect(ids.attach(exception("ApiError", "old")).properties).not.toHaveProperty("requestId");
 });
 
 test("a throwing getter cannot make the listener throw, and clears what an earlier error left", () => {
