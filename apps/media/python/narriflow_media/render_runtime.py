@@ -39,7 +39,7 @@ class RenderControlServer:
     def __init__(self,session,package,work,sources,*,transport=None):
         self.session=session;self.work=work;self.sources=sources;self.transport=transport
         self.artifacts=AssignedArtifacts(session,package);self.outputs={};self.uploaded={};self.settled=set()
-        self.outcome=None;self.error=None;self.operations={};self._lock=Lock();self._started=Event();self._slots=BoundedSemaphore(4)
+        self.outcome=None;self.error=None;self.operations={};self._lock=Lock();self._started=Event();self._slots=BoundedSemaphore(4);self._progress_slot=BoundedSemaphore(1)
         self._path='/'+secrets.token_urlsafe(32)
         command=package.command;self._command=command
         members={variant['renderId'] for variant in command['variants']}
@@ -65,25 +65,34 @@ class RenderControlServer:
                 with log_context.use(owner._log_fields):self.serve()
             def serve(self):
                 self.close_connection=True
+                # Progress is routed by path, before its body is read, so no
+                # failure of a cosmetic report can reach the command path below.
+                if self.path==owner._path+'/progress':return self.progress()
                 if self.path!=owner._path:return self.reply(404,{})
                 if not owner._slots.acquire(blocking=False):return self.reply(503,{})
                 try:
-                    try:
-                        raw=self.headers.get('Content-Length','')
-                        if not re.fullmatch(r'[0-9]{1,5}',raw) or not 0<int(raw)<=65536:raise ValueError()
-                        body=self.rfile.read(int(raw))
-                        if len(body)!=int(raw):raise ValueError()
-                        command=_json(body,65536)
+                    try:command=self.body()
                     except BaseException as error:return self.fail(error)
-                    if isinstance(command,dict) and command.get('operation')=='progress':return self.progress(command)
                     try:self.reply(200,owner.handle(command))
                     except BaseException as error:self.fail(error)
                 finally:owner._slots.release()
-            def progress(self,command):
-                # The encode percent is cosmetic: whatever happens to it, the
-                # reply included, it never records an error or stops the render.
+            def body(self):
+                raw=self.headers.get('Content-Length','')
+                if not re.fullmatch(r'[0-9]{1,5}',raw) or not 0<int(raw)<=65536:raise ValueError()
+                body=self.rfile.read(int(raw))
+                if len(body)!=int(raw):raise ValueError()
+                return _json(body,65536)
+            def progress(self):
+                # The encode percent is cosmetic. Its transport, read, parse,
+                # handler and reply all fail here, and none of them records an
+                # error or stops the render. It never takes a command slot.
                 try:
-                    owner.progress(command);self.reply(200,{})
+                    if not owner._progress_slot.acquire(blocking=False):return self.reply(503,{})
+                    try:
+                        try:owner.progress(self.body());status=200
+                        except Exception:status=400
+                    finally:owner._progress_slot.release()
+                    self.reply(status,{})
                 except Exception:pass
             def fail(self,error):
                 with owner._lock:
@@ -123,8 +132,8 @@ class RenderControlServer:
     def progress(self,command):
         """Hand a well-formed encode percent to the session's throttled reporter.
         Anything else is dropped: progress is never refused and never stops the render."""
-        value=command.get('progress')
-        if set(command)=={'operation','progress'} and type(value) in {int,float} and math.isfinite(value):
+        value=command.get('progress') if isinstance(command,dict) else None
+        if isinstance(command,dict) and set(command)=={'progress'} and type(value) in {int,float} and math.isfinite(value):
             with self._lock:self.operations['progress']=self.operations.get('progress',0)+1
             try:self.session.report_progress('encoding',value)
             except Exception:pass

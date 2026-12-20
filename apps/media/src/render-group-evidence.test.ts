@@ -66,7 +66,7 @@ test("the render composition input receives the capsule's selected evidence (A),
 test("an encode's split progress stdout reaches the bridge through the renderer's own adapter and reporter", async () => {
   const { input, renderId } = await fixtureInput();
   const bodies: unknown[] = [];
-  const bridge = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: async request => { bodies.push(await request.json()); return Response.json({}); } });
+  const bridge = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: async request => { bodies.push([new URL(request.url).pathname, await request.json()]); return Response.json({}); } });
   const work = await mkdtemp(join(tmpdir(), "render-progress-"));
   try {
     let clock = Date.parse("2026-01-01T00:00:00Z");
@@ -83,7 +83,7 @@ test("an encode's split progress stdout reaches the bridge through the renderer'
       // Six seconds pass between writes, so each rise is due.
       onStdout: chunk => { clock += 6_000; setSystemTime(new Date(clock)); progress.onStdout(chunk); } });
     for (let i = 0; i < 50 && bodies.length < 2; i++) await Bun.sleep(10);
-    expect(bodies).toEqual([{ operation: "progress", progress: 30 }, { operation: "progress", progress: 70 }]);
+    expect(bodies).toEqual([["/bridge/progress", { progress: 30 }], ["/bridge/progress", { progress: 70 }]]);
     control.close();
   } finally { bridge.stop(true); await rm(work, { recursive: true, force: true }); }
 });

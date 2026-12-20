@@ -1,7 +1,7 @@
 import { executionKeyRing } from "../../execution-keys";
 import type { ExecutionRouteDependencies } from "./routes";
 import { ExecutorControlError } from "@narriflow/services/executor-control";
-import { createDatabaseScope, getPrismaClient, withDatabaseScope } from "@narriflow/db/client";
+import { createDatabaseScope, type DatabaseScope, getPrismaClient, withDatabaseScope } from "@narriflow/db/client";
 import { readServiceEnvironment } from "@narriflow/services/runtime-environment";
 import { createExecutionStorage } from "@narriflow/services/execution-storage";
 import { createNativeValidationExecution } from "@narriflow/services/native-validation-execution";
@@ -48,16 +48,20 @@ async function workerWaitUntil(): Promise<((work: Promise<unknown>) => void) | n
 }
 
 /** Executor wakes. A `background` wake only moves the progress bar: it runs
- * after the response in its own services and database scope, because the
- * request's are released once it answers. Its obligation is already
- * committed, so a failure is left to the outbox's recovery. */
-export function executorWakeDelivery(bindings: ApiWorkerBindings, waitUntil: ((work: Promise<unknown>) => void) | null) {
-  const deliver = createExecutorWakeDelivery(bindings);
+ * after the response in its own services and a detached database scope,
+ * because the request's are released once it answers. That scope borrows
+ * nothing and never waits: with no spare slot the delivery is skipped, and
+ * the committed obligation is left to the outbox and maintenance catch-up. */
+export function executorWakeDelivery(bindings: ApiWorkerBindings, waitUntil: ((work: Promise<unknown>) => void) | null, options: {
+  deliver?: (ids: readonly string[]) => Promise<void>;
+  scope?: () => DatabaseScope;
+} = {}) {
+  const deliver = options.deliver ?? createExecutorWakeDelivery(bindings);
+  const scope = options.scope ?? (() => createDatabaseScope({ connectionString: bindings.HYPERDRIVE.connectionString, priority: "background", detached: true }));
   return async (ids: readonly string[], mode?: "background"): Promise<void> => {
     if (mode !== "background") return deliver(ids);
     if (!waitUntil) return;
-    waitUntil(withWorkerServices(bindings, workerServiceEnvironment(bindings), () => withDatabaseScope(
-      createDatabaseScope({ connectionString: bindings.HYPERDRIVE.connectionString, priority: "background" }), () => deliver(ids))).catch(() => undefined));
+    waitUntil(withWorkerServices(bindings, workerServiceEnvironment(bindings), () => withDatabaseScope(scope(), () => deliver(ids))).catch(() => undefined));
   };
 }
 

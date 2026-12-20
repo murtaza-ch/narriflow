@@ -17,21 +17,24 @@ function localUrl(value: unknown, directory = false) {
 const PROGRESS_REQUEST_MS = 2_000;
 
 /** The bridge's two kinds of request. A command shares the render's signal and
- *  its failure is the render's. A progress report has its own short timeout,
- *  and `close` aborts any still on the wire, so it never holds up the exit. */
+ *  its failure is the render's. A progress report goes to its own path, which
+ *  the bridge routes before reading the body, so nothing about it can fail the
+ *  render. It has its own short timeout, and `close` aborts any still on the
+ *  wire, so it never holds up the exit. */
 export function renderControlPorts(rpcUrl: URL, signal: AbortSignal) {
   const finished = new AbortController();
-  const post = (body: Record<string, unknown>, requestSignal: AbortSignal) =>
-    fetch(rpcUrl, { method: "POST", redirect: "error", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: requestSignal });
+  const progressUrl = new URL(`${rpcUrl.pathname}/progress`, rpcUrl);
+  const post = (url: URL, body: Record<string, unknown>, requestSignal: AbortSignal) =>
+    fetch(url, { method: "POST", redirect: "error", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: requestSignal });
   return {
     request: async (body: Record<string, unknown>): Promise<Record<string, unknown>> => {
-      const response = await post(body, signal);
+      const response = await post(rpcUrl, body, signal);
       if (response.status !== 200 || Number(response.headers.get("Content-Length")) > 65536) throw new Error("render_control_unavailable");
       const bytes = new Uint8Array(await response.arrayBuffer()); if (bytes.byteLength > 65536) invalid();
       return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     },
     progress: async (progress: number): Promise<void> => {
-      const response = await post({ operation: "progress", progress }, AbortSignal.any([signal, finished.signal, AbortSignal.timeout(PROGRESS_REQUEST_MS)]));
+      const response = await post(progressUrl, { progress }, AbortSignal.any([signal, finished.signal, AbortSignal.timeout(PROGRESS_REQUEST_MS)]));
       await response.body?.cancel();
     },
     close: () => finished.abort(),

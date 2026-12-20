@@ -50,7 +50,9 @@ async function watchdog(group: Group, acknowledged = true): Promise<Dispatch> {
 /** A render run with one group admitted to a slot and one still waiting for one.
  * Every statement and write is recorded; nothing here takes a lock it does not name. */
 async function world(change: { deadline?: Date; groups?: (groups: Group[]) => Group[]; dispatches?: (dispatches: Dispatch[], groups: Group[]) => Promise<Dispatch[]>;
-  runStatusAtLock?: string; events?: Event[]; epochAtLock?: number; accessLostAtLock?: boolean; lockedPath?: "real"; run?: Record<string, unknown> } = {}) {
+  runStatusAtLock?: string; events?: Event[]; epochAtLock?: number; accessLostAtLock?: boolean; lockedPath?: "real"; run?: Record<string, unknown>;
+  /** Runs as the wake takes the Project row: what committed while it waited for it. */
+  onProjectLock?: (events: Event[]) => void } = {}) {
   const admitted: Group = { id: ADMITTED, status: "running", generation: 2, deploymentEpoch: 1, operationDeadlineAt: change.deadline ?? new Date(NOW.getTime() + 30 * 60_000), chargedAttemptCount: 1 };
   const waiting: Group = { id: WAITING, status: "queued", generation: 1, deploymentEpoch: 1, operationDeadlineAt: null, chargedAttemptCount: 0 };
   const groups = change.groups ? change.groups([admitted, waiting]) : [admitted, waiting];
@@ -88,7 +90,7 @@ async function world(change: { deadline?: Date; groups?: (groups: Group[]) => Gr
   const query = async (strings: TemplateStringsArray, ...values: unknown[]) => {
     const text = strings.join("?");
     sql.push(text);
-    if (text.includes("FROM \"Project\"") && text.includes("FOR UPDATE")) locked = true;
+    if (text.includes("FROM \"Project\"") && text.includes("FOR UPDATE")) { locked = true; change.onProjectLock?.(events); }
     // The fence the operator advances: the locked read sees its current value.
     if (text.includes("SELECT \"epoch\" FROM \"ExecutionEpoch\"")) return [{ epoch: text.includes("FOR SHARE") ? change.epochAtLock ?? 1 : 1 }];
     if (text.includes("INSERT INTO \"ExecutionDispatch\"")) {
@@ -164,6 +166,24 @@ describe("the light parent wake", () => {
     await f.lifecycle.settleRenderRun(reference);
     expect(f.events).toHaveLength(1);
     expect(f.writes).toEqual(["workflowEvent.create"]);
+  }));
+
+  test("a parent recheck appends only when it raises the public render percent", bindServiceTestEnvironment(async () => {
+    const child = (seq: number, progress: number): Event => ({ seq, workflowRunId: RUN, stage: "clip_rendering", status: "waiting", progress,
+      dedupeKey: `${RUN}:token:child_progress:${progress}`, payload: {} });
+    // A child already published the wake's 30; the recheck sees the same counts and percent under another key.
+    quietOutbox();
+    let f = await world({ events: [child(1, 30)] });
+    expect(await f.lifecycle.settleRenderRun(reference)).toMatchObject({ kind: "settled", outcome: { status: "pending", succeeded: 1 } });
+    expect([f.writes, f.events.length]).toEqual([[], 1]);
+    // The wake read 30, then waited for the Project row while a child report published 45.
+    f = await world({ onProjectLock: events => { events.push(child(1, 45)); } });
+    expect(await f.lifecycle.settleRenderRun(reference)).toMatchObject({ kind: "settled", outcome: { status: "pending" } });
+    expect([f.writes, f.events.map(event => event.progress)]).toEqual([[], [45]]);
+    // Below the wake's percent, the child sets no ceiling: the wake publishes 30.
+    f = await world({ onProjectLock: events => { events.push(child(1, 20)); } });
+    await f.lifecycle.settleRenderRun(reference);
+    expect([f.writes, f.events.map(event => event.progress)]).toEqual([["workflowEvent.create"], [20, 30]]);
   }));
 
   test("keeps the 15-minute recheck while no group has been admitted to a slot", bindServiceTestEnvironment(async () => {

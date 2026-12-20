@@ -818,3 +818,35 @@ test("savepoints are counted as the adapter sends them", async () => {
   expect(statements).toBe(recorded.sent.length);
   await adapter.dispose();
 });
+
+test("a detached scope never borrows from the scope that started it, never waits, and always leaves one slot free", async () => {
+  await quietly(async (calls) => {
+    const slots = new IsolateSlots({ capacity: 3, waitMs: { request: 1_000, background: 1_000 } });
+    const detached = () => createDatabaseScope({ adapter: emptyPgAdapter(), slots, detached: true });
+    const holdersMayEnd = deferred();
+    const holders: Promise<unknown>[] = [];
+    let refusedAt = 0;
+    await withDatabaseScope(gated(slots, "request"), async () => {
+      await query();
+      // Opened inside a scope that holds a slot: it still takes its own, or none.
+      holders.push(withDatabaseScope(detached(), async () => { await query(); await holdersMayEnd.promise; }));
+      while (slots.live < 2) await settled();
+      const startedAt = performance.now();
+      const failure = await withDatabaseScope(detached(), query).then(() => undefined, (error: unknown) => error);
+      refusedAt = performance.now() - startedAt;
+      expect(failure).toSatisfy(databaseBusy);
+      expect(slots.live).toBe(2);
+    });
+    expect(refusedAt).toBeLessThan(200);
+    // With the request gone, one more fits, then the last slot stays for authoritative work.
+    holders.push(withDatabaseScope(detached(), async () => { await query(); await holdersMayEnd.promise; }));
+    while (slots.live < 2) await settled();
+    expect(await withDatabaseScope(detached(), query).then(() => "admitted", () => "refused")).toBe("refused");
+    await withDatabaseScope(gated(slots, "request"), async () => { await query(); expect(slots.live).toBe(3); });
+    holdersMayEnd.resolve();
+    await Promise.all(holders);
+    expect(slots.live).toBe(0);
+    expect(logged(calls(), "db_client_overdraft")).toEqual([]);
+    expect(logged(calls(), "db_client_skipped")).toHaveLength(2);
+  });
+});

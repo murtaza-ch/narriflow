@@ -73,6 +73,10 @@ type WaitingPriority = Exclude<DatabaseSlotPriority, "cron">;
 interface DatabaseScopeAdmission {
   /** Default "background". */
   priority?: DatabaseSlotPriority;
+  /** Optional work handed to `waitUntil`, which outlives the invocation that started it. It has no
+   * parent to borrow from and never waits: it takes a slot only while another stays free for
+   * authoritative work, and otherwise its first query fails at once with `DatabaseBusyError`. */
+  detached?: boolean;
   /** Default: this isolate's slots. */
   slots?: IsolateSlots;
 }
@@ -227,6 +231,14 @@ export class IsolateSlots {
     }
   }
 
+  /** A slot now, for optional work, only with no one waiting and while a slot stays free after it. */
+  spare(): IsolateSlotPermit | null {
+    const now = this.now();
+    this.prune(now);
+    if (this.held.size >= this.capacity - 1) this.reclaim(now);
+    return this.queued === 0 && this.held.size < this.capacity - 1 ? this.take() : null;
+  }
+
   /** Takes a slot without waiting, over the cap if need be. */
   take(): IsolateSlotPermit {
     const permit = { acquiredAt: this.now() };
@@ -374,7 +386,7 @@ export class DatabaseScope {
   async run<T>(operation: () => T | Promise<T>): Promise<T> {
     if (this.started) throw new Error("Database scope can only run once");
     this.started = true;
-    this.parent = currentDatabaseScope.getStore();
+    this.parent = "detached" in this.options && this.options.detached ? undefined : currentDatabaseScope.getStore();
     return currentDatabaseScope.run(this, async () => {
       try {
         return await operation();
@@ -399,7 +411,7 @@ export class DatabaseScope {
       ? options.adapter
       : new PrismaPg({ connectionString: options.connectionString, ...DATABASE_POOL_DEFAULTS, ...options.pool });
     const client = new PrismaClient({
-      adapter: countingAdapterFactory(gateAdapterFactory(factory, async () => { permit = await this.admit(slots, priority); }), () => this.countStatement()),
+      adapter: countingAdapterFactory(gateAdapterFactory(factory, async () => { permit = await this.admit(slots, priority, options.detached ?? false); }), () => this.countStatement()),
       log: ["error"],
       transactionOptions: { timeout: 30_000, maxWait: 10_000 },
     });
@@ -421,7 +433,16 @@ export class DatabaseScope {
   /** A scope nested in one that holds a slot borrows without waiting, which rules out deadlock. A reopened
    * scope (settling after a paid call) and cron (each window read once) must not fail: they wait at request
    * priority, then take a slot over the cap. Everyone else waits and may be refused. */
-  private async admit(slots: IsolateSlots, priority: DatabaseSlotPriority): Promise<IsolateSlotPermit> {
+  private async admit(slots: IsolateSlots, priority: DatabaseSlotPriority, detached: boolean): Promise<IsolateSlotPermit> {
+    if (detached) {
+      const permit = slots.spare();
+      if (!permit) {
+        log("info", "db_client_skipped", { live: slots.live, priority });
+        throw new DatabaseBusyError(priority === "request" ? "request" : "background", 0);
+      }
+      log("info", "db_client_open", { live: slots.live, priority, waitedMs: 0, detached: true });
+      return permit;
+    }
     const reason = priority === "cron" ? "cron" : this.parent?.holdsSlot() ? "nested" : this.reopening ? "reopen" : undefined;
     const startedAt = slots.now();
     const permit = reason === "nested" ? slots.take()

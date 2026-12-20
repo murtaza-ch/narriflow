@@ -2814,10 +2814,17 @@ export class WorkflowRunLifecycle {
     });
   }
 
-  /** The `groups_progress` event for one set of counts and percent. The dedupe
-   * key carries both, so a repeated wake with nothing new appends nothing. */
-  private appendRenderProgressEvent(tx: TransactionClient, ref: { workflowRunId: string; projectId: string; eventId: string; status: WorkflowStatus },
+  /** The `groups_progress` event for one set of counts and percent. The caller
+   * holds the Project row that orders events (`lockRenderRun` or the light
+   * wake), so the latest render event read here includes any child report that
+   * landed while the counts were read. The counts are not in the public event,
+   * so one that neither raises that percent nor changes its status appends
+   * nothing. The dedupe key still drops an exact repeat. */
+  private async appendRenderProgressEvent(tx: TransactionClient, ref: { workflowRunId: string; projectId: string; eventId: string; status: WorkflowStatus },
     counts: RenderProgressCounts) {
+    const latest = await tx.workflowEvent.findFirst({ where: { projectId: ref.projectId, workflowRunId: ref.workflowRunId, stage: "clip_rendering" },
+      orderBy: { seq: "desc" }, select: { progress: true, status: true } });
+    if (latest && latest.progress >= counts.progress && latest.status === ref.status) return;
     return this.appendEvent(tx, { workflowRunId: ref.workflowRunId, projectId: ref.projectId, stage: "clip_rendering", attemptId: ref.eventId, status: ref.status,
       progress: counts.progress, errorCode: null, transition: `groups_progress:${counts.succeeded}:${counts.failed}:${counts.superseded}:${counts.progress}` });
   }

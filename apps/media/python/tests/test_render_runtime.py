@@ -86,7 +86,7 @@ class RenderProgressBridgeTests(unittest.IsolatedAsyncioTestCase):
         session,server=await self.bridge(lambda phase,value:reported.append((phase,value)))
         def reset(self):raise ConnectionResetError(54,'Connection reset by peer')
         with server,patch.object(BaseHTTPRequestHandler,'end_headers',reset):
-            with self.assertRaises((http.client.RemoteDisconnected,ConnectionError)):self.post(server.url,{'operation':'progress','progress':40})
+            with self.assertRaises((http.client.RemoteDisconnected,ConnectionError)):self.post(server.url+'/progress',{'progress':40})
             for _ in range(100):
                 if reported:break
                 threading.Event().wait(.01)
@@ -102,7 +102,7 @@ class RenderProgressBridgeTests(unittest.IsolatedAsyncioTestCase):
         abandoned=[]
         def send():
             # The child gives up on the reply, as Bun's short progress timeout does.
-            try:self.post(server.url,{'operation':'progress','progress':40},.2)
+            try:self.post(server.url+'/progress',{'progress':40},.2)
             except Exception as error:abandoned.append(error)
         with server:
             sender=threading.Thread(target=send,daemon=True)
@@ -115,8 +115,38 @@ class RenderProgressBridgeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(server.error)
         # A malformed percent is dropped, not refused.
         session,server=await self.bridge(lambda *_:None)
-        with server:self.assertEqual(self.post(server.url,{'operation':'progress','progress':'x'}),200)
+        with server:self.assertEqual(self.post(server.url+'/progress',{'progress':'x'}),200)
         self.assertFalse(session.cancel_event.is_set())
+
+
+    async def test_a_progress_request_cut_two_bytes_short_neither_cancels_nor_records_an_error(self):
+        import socket
+        from urllib.parse import urlsplit
+        reported=[]
+        session,server=await self.bridge(lambda phase,value:reported.append((phase,value)))
+        parts=urlsplit(server.url);body=json.dumps({'progress':40}).encode()
+        def truncated(half_close):
+            connection=socket.create_connection((parts.hostname,parts.port),timeout=3)
+            try:
+                connection.sendall(f'POST {parts.path}/progress HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n'.encode()+body[:-2])
+                if not half_close:return b''
+                # The writer hangs up two bytes early; the bridge reads a short body.
+                connection.shutdown(socket.SHUT_WR)
+                return connection.recv(64)
+            finally:connection.close()
+        with server:
+            self.assertTrue(truncated(True).startswith(b'HTTP/1.1 400'))
+            truncated(False);threading.Event().wait(.3)
+            # The progress path is free again, and a whole report still reaches the session.
+            self.assertEqual(self.post(server.url+'/progress',{'progress':40}),200)
+        self.assertEqual(reported,[('encoding',40)])
+        self.assertFalse(session.cancel_event.is_set())
+        self.assertIsNone(server.error)
+
+    async def test_a_progress_body_on_the_command_path_is_a_command_failure(self):
+        session,server=await self.bridge(lambda *_:None)
+        with server:self.assertEqual(self.post(server.url,{'operation':'progress','progress':40}),502)
+        self.assertTrue(session.cancel_event.is_set())
 
 
 class RenderRuntimeTests(unittest.IsolatedAsyncioTestCase):
