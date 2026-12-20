@@ -85,3 +85,22 @@ export function toProjectSnapshot(row: Prisma.ProjectGetPayload<{ select: typeof
 		createdAt: row.createdAt.toISOString(),
 	};
 }
+
+/** Every WorkflowRun column a run snapshot and project progress read. Leaves out `selectionSummary` and the lease and dispatch columns. */
+export const workflowRunSnapshotSelect = {
+	id: true, projectId: true, stage: true, status: true, progress: true, errorCode: true, createdAt: true, updatedAt: true,
+} satisfies Prisma.WorkflowRunSelect;
+
+export function toWorkflowRunSnapshot(row: Prisma.WorkflowRunGetPayload<{ select: typeof workflowRunSnapshotSelect }>) {
+	return {
+		workflowRunId: row.id,
+		projectId: row.projectId,
+		stage: row.stage,
+		status: row.status,
+		progress: row.progress,
+		errorCode: row.errorCode,
+		createdAt: row.createdAt.toISOString(),
+		updatedAt: row.updatedAt.toISOString(),
+		lastSeq: 0,
+	};
+}

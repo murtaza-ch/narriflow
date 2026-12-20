@@ -17,8 +17,15 @@ export interface ProgressSocketOptions {
   sleep?(ms: number, signal: AbortSignal): Promise<void>;
   random?(): number;
   idleTimeoutMs?: number;
+  renewalGraceMs?: number;
 }
 export const MAX_STREAM_RETRY_AFTER_SECONDS = 300;
+/**
+ * How long a routine renewal may take before the stream reports it is no
+ * longer current. A renewal resumes from the applied cursor, so within this
+ * bound nothing is missed and consumers keep relying on the stream.
+ */
+export const RENEWAL_GRACE_MS = 10_000;
 const error = (code: string, message: string) => new ApiError({ code, message, status: 0 });
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -74,9 +81,16 @@ export async function runProgressSocket(options: ProgressSocketOptions): Promise
   const signal = tracked.signal;
   let cursor = options.initialCursor ?? 0;
   let attempt = 0;
+  // The previous connection was open and only its authorization ran out. The
+  // renewal keeps reporting "open": it replays from the cursor, so the stream
+  // stays current. It reports "connecting" only if it is not open again in time.
+  let renewing = false;
+  let grace: ReturnType<typeof setTimeout> | null = null;
+  const endGrace = () => { if (grace !== null) clearTimeout(grace); grace = null; };
   try {
     while (!signal.aborted) {
-      options.onStatus?.({ state: "connecting", attempt });
+      if (renewing) grace = setTimeout(() => { grace = null; renewing = false; options.onStatus?.({ state: "connecting", attempt }); }, options.renewalGraceMs ?? RENEWAL_GRACE_MS);
+      else options.onStatus?.({ state: "connecting", attempt });
       let failure: ApiError | null = null;
       let delivered = false;
       let opened = false;
@@ -98,7 +112,10 @@ export async function runProgressSocket(options: ProgressSocketOptions): Promise
             if (frame.projectId !== options.projectId || frame.cursor !== cursor) throw error("stream_protocol", "Progress cursor or Project changed.");
             // A good connection ends the failure streak: the next drop is a first retry.
             opened = true; attempt = 0;
-            options.onStatus?.({ state: "open", attempt }); continue;
+            endGrace();
+            if (renewing) renewing = false;
+            else options.onStatus?.({ state: "open", attempt });
+            continue;
           }
           if (frame.type === "event") {
             if (frame.event.projectId !== options.projectId) throw error("stream_protocol", "Progress crossed its Project scope.");
@@ -110,7 +127,8 @@ export async function runProgressSocket(options: ProgressSocketOptions): Promise
           if (frame.type === "event") { cursor = frame.event.seq; delivered = true; }
           if (frame.type === "reset") { cursor = frame.cursor; delivered = true; }
           if (frame.type === "revoked") {
-            if (frame.control.error === "authentication_required") break;
+            // The server ended the subscription at its expiry, racing our own timer: the same routine renewal.
+            if (frame.control.error === "authentication_required") { lifecycle.expired = true; break; }
             return { reason: "fatal", error: new ApiError({ code: frame.control.error, message: "Progress access ended.", status: 403 }) };
           }
         }
@@ -121,9 +139,11 @@ export async function runProgressSocket(options: ProgressSocketOptions): Promise
         const retryable = failure.code !== CLIENT_ERROR_CODES.scopeChanged && (failure.status === 0 || failure.status === 408 || failure.status === 429 || failure.status >= 500);
         if (!retryable || (failure.retryAfterSeconds ?? 0) > MAX_STREAM_RETRY_AFTER_SECONDS) return { reason: "fatal", error: failure };
       }
+      endGrace();
       if (signal.aborted) break;
       // Our own renewal of an open connection is not a failure: reconnect now.
-      if (lifecycle.expired && opened && failure === null) continue;
+      if (lifecycle.expired && opened && failure === null) { renewing = true; continue; }
+      renewing = false;
       attempt = delivered ? 0 : attempt + 1;
       const ceiling = Math.min(1_000 * 2 ** Math.min(Math.max(attempt - 1, 0), 5), 30_000);
       const retryInMs = Math.max(Math.round(ceiling * (0.5 + (options.random ?? Math.random)() / 2)), (failure?.retryAfterSeconds ?? 0) * 1_000);
@@ -131,5 +151,5 @@ export async function runProgressSocket(options: ProgressSocketOptions): Promise
       await (options.sleep ?? sleep)(retryInMs, signal);
     }
     return tracked.scopeAborted ? { reason: "fatal", error: scopeChangedError() } : { reason: "aborted" };
-  } finally { tracked.release(); options.onStatus?.({ state: "closed" }); }
+  } finally { endGrace(); tracked.release(); options.onStatus?.({ state: "closed" }); }
 }

@@ -85,14 +85,63 @@ describe("progress socket transport", () => {
     await runProgressSocket({ transport: h.bound, projectId, signal: abort.signal, createSocket: h.createSocket, onEvent: () => {}, sleep: async () => { retries += 1; abort.abort(); } });
     expect(retries).toBe(1); expect(h.sockets[0]?.readyState).toBe(3);
   });
-  test("a clean renewal at subscription expiry reconnects at once and keeps the backoff at zero", async () => {
+  test("a clean renewal at subscription expiry reconnects at once and stays open throughout", async () => {
     const connected = { type: "connected", projectId, cursor: 0 };
     const h = harness([[connected], [connected], [connected]], () => Response.json({ ticket: "short-ticket", ticketExpiresAt: Date.now() + 10, subscriptionExpiresAt: Date.now() + 20 }), true);
     const abort = new AbortController(); const statuses: string[] = []; let slept = 0;
-    await runProgressSocket({ transport: h.bound, projectId, signal: abort.signal, createSocket: h.createSocket, onEvent: () => {}, sleep: async () => { slept += 1; },
-      onStatus: (status) => { if (status.state === "open") { statuses.push(`open:${status.attempt}`); if (statuses.length === 3) abort.abort(); } },
+    const createSocket = (url: string) => { const socket = h.createSocket(url); if (h.urls.length === 3) setTimeout(() => abort.abort(), 40); return socket; };
+    await runProgressSocket({ transport: h.bound, projectId, signal: abort.signal, createSocket, onEvent: () => {}, sleep: async () => { slept += 1; },
+      onStatus: (status) => { statuses.push(`${status.state}:${"attempt" in status ? status.attempt : ""}`); },
     });
-    expect(slept).toBe(0); expect(statuses).toEqual(["open:0", "open:0", "open:0"]); expect(h.urls).toHaveLength(3);
+    // The replay of each renewal resumes from the cursor, so consumers never see the stream leave "open".
+    expect(slept).toBe(0); expect(statuses).toEqual(["connecting:0", "open:0", "closed:"]); expect(h.urls.length).toBeGreaterThanOrEqual(3);
+  });
+  test("a server-side expiry of an open socket is the same renewal", async () => {
+    const connected = { type: "connected", projectId, cursor: 0 };
+    const h = harness([[connected, { type: "revoked", control: { error: "authentication_required" } }], [connected]], undefined, true);
+    const abort = new AbortController(); const statuses: string[] = []; let slept = 0;
+    const createSocket = (url: string) => { const socket = h.createSocket(url); if (h.urls.length === 2) setTimeout(() => abort.abort(), 20); return socket; };
+    await runProgressSocket({ transport: h.bound, projectId, signal: abort.signal, createSocket, onEvent: () => {}, sleep: async () => { slept += 1; }, onStatus: (status) => statuses.push(status.state) });
+    expect(slept).toBe(0); expect(statuses).toEqual(["connecting", "open", "closed"]);
+  });
+  test("a renewal that is not open again within the grace reports the gap, then the reopen", async () => {
+    const connected = { type: "connected", projectId, cursor: 0 };
+    let minted = 0; let release = () => {};
+    const h = harness([[connected], [connected]], () => {
+      minted += 1;
+      return Response.json({ ticket: `ticket-${minted}`, ticketExpiresAt: Date.now() + 10, subscriptionExpiresAt: Date.now() + (minted === 1 ? 20 : 60_000) });
+    }, true);
+    const abort = new AbortController(); const statuses: string[] = [];
+    // The second connection opens only after the grace has run out.
+    const createSocket = (url: string) => {
+      if (h.urls.length === 0) return h.createSocket(url);
+      const pending = new EventTarget() as unknown as WebSocket;
+      release = () => { const socket = h.createSocket(url) as unknown as EventTarget; for (const type of ["message", "close", "error"]) socket.addEventListener(type, (event) => pending.dispatchEvent(new (event.constructor as typeof Event)(type, event))); };
+      Object.assign(pending, { readyState: 1, send: () => {}, close: () => {} });
+      return pending;
+    };
+    const running = runProgressSocket({ transport: h.bound, projectId, signal: abort.signal, createSocket, renewalGraceMs: 30, onEvent: () => {}, sleep: async () => {},
+      onStatus: (status) => { statuses.push(status.state); if (status.state === "open" && statuses.length > 2) abort.abort(); },
+    });
+    while (statuses.length < 3) await Bun.sleep(5);
+    release();
+    await running;
+    expect(statuses).toEqual(["connecting", "open", "connecting", "open", "closed"]);
+  });
+  test("a renewal that fails reports reconnecting at once", async () => {
+    const connected = { type: "connected", projectId, cursor: 0 };
+    let minted = 0;
+    const h = harness([[connected]], () => {
+      minted += 1;
+      return minted === 1
+        ? Response.json({ ticket: "short-ticket", ticketExpiresAt: Date.now() + 10, subscriptionExpiresAt: Date.now() + 20 })
+        : Response.json({ error: "unavailable", message: "Down", requestId: "r" }, { status: 503 });
+    }, true);
+    const abort = new AbortController(); const statuses: string[] = [];
+    await runProgressSocket({ transport: h.bound, projectId, signal: abort.signal, createSocket: h.createSocket, renewalGraceMs: 60_000, onEvent: () => {}, sleep: async () => { abort.abort(); },
+      onStatus: (status) => statuses.push(status.state),
+    });
+    expect(statuses).toEqual(["connecting", "open", "reconnecting", "closed"]);
   });
   test("a connection that opened starts the next backoff over", async () => {
     const connected = { type: "connected", projectId, cursor: 0 };

@@ -28,7 +28,13 @@ export const redispatchWorkflowPage=planner("WorkflowRun",Prisma.sql`d.status IN
 export const redispatchRenderGroupPage=planner("RenderGroup",Prisma.sql`d.status IN ('queued','running')`,async(tx,item)=>{
  const group=await tx.renderGroup.findUniqueOrThrow({where:{id:item.id},include:{members:{orderBy:{clipRenderId:"asc"},take:17},workflowRun:true}});if(group.members.length>16)throw Error("restore_render_group_membership_invalid");
  const project=await tx.project.findUniqueOrThrow({where:{id:group.workflowRun.projectId},select:{sourceRevision:true}}),parent=await readWorkflowRunInputHash(tx,group.workflowRun,project.sourceRevision),inputHash=await renderGroupExecutionInputHash({workflowRunId:group.workflowRunId,workSetGeneration:group.workSetGeneration,groupId:group.id,parentInputHash:parent,exportIdentity:group.exportIdentity,memberIds:group.members.map(row=>row.clipRenderId),configuration:renderGroupConfigurationFromIdentity(group.clipId,group.exportIdentity)});
- return [(await appendExecutionDispatch(tx,{kind:"operation_driver",subject:{kind:"render_group",id:group.id},generation:group.generation,deploymentEpoch:group.deploymentEpoch,inputHash,dueAt:group.createdAt})).reference.dispatchId];
+ const identity={kind:"operation_driver" as const,subject:{kind:"render_group" as const,id:group.id},generation:group.generation,deploymentEpoch:group.deploymentEpoch,inputHash};
+ const driver=(await appendExecutionDispatch(tx,{...identity,dueAt:group.createdAt})).reference.dispatchId;
+ // Restore advanced the generation and kept an admitted group's deadline, which
+ // fences out the old watchdog. Arm the new generation's watchdog with its driver.
+ if(!group.operationDeadlineAt)return [driver];
+ const watchdog=await appendExecutionDispatch(tx,{...identity,dueAt:group.operationDeadlineAt,deadlineKind:"operation",observedDeadlineAt:group.operationDeadlineAt});
+ return [driver,watchdog.reference.dispatchId];
 });
 export const redispatchSelectionPage=planner("ClipSelectionWindow",Prisma.sql`d.status IN ('queued','running')`,async(tx,item)=>{const row=await tx.clipSelectionWindow.findUniqueOrThrow({where:{id:item.id}}),reference=await registerClipSelectionWindow(tx,row),deadline=await appendExecutionDispatch(tx,{...reference,dueAt:row.operationDeadlineAt,wakeKind:"selection_deadline",deadlineKind:"operation",observedDeadlineAt:row.operationDeadlineAt});return [reference.dispatchId,deadline.reference.dispatchId];});
 function stored(table:"ClipPreparation"|"OutboundProbe"|"OutboundDelivery",kind:"clip_preparation"|"outbound_probe"|"outbound_delivery",active:Prisma.Sql){return planner(table,active,async(tx,item)=>{

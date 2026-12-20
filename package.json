@@ -24,6 +24,7 @@
     "clean": "turbo run clean && rm -rf .turbo node_modules",
     "test:mcp:integration": "bun test packages/mcp-core/src apps/mcp/src apps/api/src/integration-admission-parity.test.ts apps/api/src/domains/integrations/mcp.test.ts apps/api/src/domains/integrations/mcp-configuration.test.ts apps/api/src/domains/integrations/mcp-upload-http.test.ts apps/api/src/domains/integrations/mcp-upload-handoff.test.ts apps/api/src/domains/integrations/mcp-continuation-principal.test.ts",
     "fetch:local": "bun apps/media/src/local-fetch-agent.ts",
+    "metrics:report": "bun run --cwd packages/services metrics:report",
     "verify:local": "bun --no-env-file scripts/verify-local.ts"
   },
   "devDependencies": {
