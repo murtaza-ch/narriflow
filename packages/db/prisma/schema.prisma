@@ -1067,6 +1067,8 @@ model WorkflowEvent {
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@unique([projectId, seq])
+  /// The render progress floor and snapshot overlay read the latest event of one run's stage.
+  @@index([projectId, workflowRunId, stage, seq])
 }
 
 model User {

@@ -2760,6 +2760,10 @@ export class WorkflowRunLifecycle {
       // Events are ordered on the Project row. Holding it first orders this event
       // against the terminal one, so a late wake never reports a finished run as live.
       await tx.$queryRaw`SELECT "id" FROM "Project" WHERE "id" = ${run.projectId}::uuid FOR UPDATE`;
+      // The access check again, as `lockRenderRun` makes it: a Project that expired or a
+      // Workspace that closed while the counts were read goes to the locked settlement.
+      const lockedAt = await this.databaseNow(tx);
+      if (!await tx.project.findFirst({ where: { id: run.projectId, ...accessibleProjectWhere(lockedAt), workspace: { status: "active" } }, select: { id: true } })) return false;
       const current = await tx.workflowRun.findUnique({ where: { id: run.id }, select: { status: true, generation: true, deploymentEpoch: true, renderWorkSetGeneration: true } });
       if (current?.status !== "waiting" || current.generation !== run.generation || current.deploymentEpoch !== run.deploymentEpoch ||
         current.renderWorkSetGeneration !== run.renderWorkSetGeneration) return false;
@@ -2788,11 +2792,10 @@ export class WorkflowRunLifecycle {
         const groups = await tx.renderGroup.findMany({ where: { workflowRunId: state.run.id, status: { in: ["queued", "running"] } }, orderBy: { id: "asc" },
           select: { id: true, generation: true, deploymentEpoch: true, operationDeadlineAt: true } });
         if (!groups.length) throw new Error("render_parent_obligation_missing");
-        // Admission and every retry commit the group's watchdog, so this normally
-        // only reads them, and sends a pending delivery again. A restore advances a
-        // live group's generation and keeps its deadline but appends only its
-        // driver (`execution-source-recovery-pages.ts`), so a missing watchdog is
-        // re-armed here at the group's exact epoch and generation.
+        // Admission, every retry and the restore redispatch commit the group's
+        // watchdog, so this normally only reads them, and sends a pending delivery
+        // again. A watchdog that is still missing is re-armed here at the group's
+        // exact epoch and generation.
         const deadlines: { reference: ExecutionDispatchReference; observedDeadlineAt: Date }[] = [];
         for (const watchdog of (await renderGroupObligations(tx, groups)).watchdogs) {
           let row = watchdog.row;

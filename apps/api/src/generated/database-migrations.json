@@ -197,5 +197,6 @@
   "20261215020000_workflow_run_selection_summary",
   "20261215030000_spare_moments",
   "20261215040000_project_purge_inventory",
-  "20261217010000_drop_automatic_stock_credits"
+  "20261217010000_drop_automatic_stock_credits",
+  "20261221010000_workflow_event_run_stage_index"
 ]

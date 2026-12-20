@@ -50,7 +50,7 @@ async function watchdog(group: Group, acknowledged = true): Promise<Dispatch> {
 /** A render run with one group admitted to a slot and one still waiting for one.
  * Every statement and write is recorded; nothing here takes a lock it does not name. */
 async function world(change: { deadline?: Date; groups?: (groups: Group[]) => Group[]; dispatches?: (dispatches: Dispatch[], groups: Group[]) => Promise<Dispatch[]>;
-  runStatusAtLock?: string; events?: Event[]; epochAtLock?: number; lockedPath?: "real"; run?: Record<string, unknown> } = {}) {
+  runStatusAtLock?: string; events?: Event[]; epochAtLock?: number; accessLostAtLock?: boolean; lockedPath?: "real"; run?: Record<string, unknown> } = {}) {
   const admitted: Group = { id: ADMITTED, status: "running", generation: 2, deploymentEpoch: 1, operationDeadlineAt: change.deadline ?? new Date(NOW.getTime() + 30 * 60_000), chargedAttemptCount: 1 };
   const waiting: Group = { id: WAITING, status: "queued", generation: 1, deploymentEpoch: 1, operationDeadlineAt: null, chargedAttemptCount: 0 };
   const groups = change.groups ? change.groups([admitted, waiting]) : [admitted, waiting];
@@ -76,7 +76,8 @@ async function world(change: { deadline?: Date; groups?: (groups: Group[]) => Gr
     clipRender: { findMany: ({ where }: { where: { id?: { in: string[] } } }) => variants.filter(variant => !where.id || where.id.in.includes(variant.id)) },
     executionDispatch: { findMany: ({ where }: { where: { deliveryKey: { in: string[] } } }) => dispatches.filter(row => where.deliveryKey.in.includes(row.deliveryKey)),
       findFirstOrThrow: () => ({ id: PARENT_DISPATCH }) },
-    project: { findFirst: () => ({ id: PROJECT }) },
+    // An expiry or Workspace closure that commits while the counts are read is seen once the row is locked.
+    project: { findFirst: () => locked && change.accessLostAtLock ? null : { id: PROJECT } },
     workflowEvent: {
       findUnique: ({ where }: { where: { dedupeKey: string } }) => events.find(event => event.dedupeKey === where.dedupeKey) ?? null,
       findFirst: ({ where }: { where: { workflowRunId: string; stage: string } }) => events.filter(event => event.workflowRunId === where.workflowRunId && event.stage === where.stage)
@@ -143,6 +144,11 @@ describe("the light parent wake", () => {
     // The only row it writes is the event, ordered on the Project row.
     expect(f.writes).toEqual(["workflowEvent.create"]);
     expect(f.sql.filter(statement => statement.includes("FOR UPDATE"))).toEqual(["SELECT \"id\" FROM \"Project\" WHERE \"id\" = ?::uuid FOR UPDATE"]);
+    // The epoch first, then the Project row, as the locked settlement orders them.
+    const epoch = f.sql.findIndex(statement => statement.includes("\"ExecutionEpoch\"") && statement.includes("FOR SHARE"));
+    const project = f.sql.findIndex(statement => statement.includes("FROM \"Project\"") && statement.includes("FOR UPDATE"));
+    expect(epoch).toBeGreaterThan(-1);
+    expect(epoch).toBeLessThan(project);
     expect(f.events).toMatchObject([{ dedupeKey: `${RUN}:${WORK_SET}:groups_progress:1:0:0`, stage: "clip_rendering", status: "waiting", progress: 30 }]);
     const watch = f.dispatches[1]!;
     expect(settled).toEqual({ kind: "settled", dispatchIds: [],
@@ -201,16 +207,25 @@ describe("the light parent wake", () => {
     expect(f.writes).toEqual([]);
     expect(f.events).toEqual([]);
     expect(outbox()).toBe(0);
-    // The epoch is locked before the Project row, as the locked settlement orders them.
-    const epoch = f.sql.findIndex(statement => statement.includes("\"ExecutionEpoch\"") && statement.includes("FOR SHARE"));
-    expect(epoch).toBeGreaterThan(-1);
-    expect(f.sql.slice(epoch).some(statement => statement.includes("FROM \"Project\"") && statement.includes("FOR UPDATE"))).toBe(false);
+    // The mismatch ends the wake before it takes any Project lock.
+    expect(f.sql.some(statement => statement.includes("\"ExecutionEpoch\"") && statement.includes("FOR SHARE"))).toBe(true);
+    expect(f.sql.some(statement => statement.includes("\"Project\"") && statement.includes("FOR UPDATE"))).toBe(false);
   }));
 
-  test("the locked settlement re-arms a restored group's missing watchdog at its exact epoch and generation", bindServiceTestEnvironment(async () => {
+  test("a Project that expires or a Workspace that closes during the count read gets no event", bindServiceTestEnvironment(async () => {
+    const outbox = quietOutbox();
+    const f = await world({ accessLostAtLock: true });
+    expect(await f.lifecycle.settleRenderRun(reference)).toBe(f.lockedSettlement);
+    expect(f.lockedCalls()).toBe(1);
+    expect(f.writes).toEqual([]);
+    expect(f.events).toEqual([]);
+    expect(outbox()).toBe(0);
+  }));
+
+  test("the locked settlement re-arms a missing watchdog at the group's exact epoch and generation", bindServiceTestEnvironment(async () => {
     quietOutbox();
-    // A restore advanced the admitted group's generation, kept its deadline and
-    // appended only its driver.
+    // The admitted group moved to a new generation under its deadline, and only
+    // its driver exists there.
     const f = await world({ lockedPath: "real", groups: groups => groups.map(group => group.id === ADMITTED ? { ...group, status: "queued", generation: 3 } : group),
       dispatches: async (_rows, groups) => [await driver(groups[0]!), await driver(groups[1]!)] });
     const settled = await f.lifecycle.settleRenderRun(reference);

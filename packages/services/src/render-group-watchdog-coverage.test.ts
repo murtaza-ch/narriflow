@@ -12,7 +12,8 @@ import * as workflowDispatch from "./workflow-dispatch";
  * watchdog. That is safe because every command that gives a live group an
  * operation deadline, or a new generation under one, commits the watchdog for
  * exactly that (generation, deadline) in the same transaction:
- * slot admission, acquisition and a retry. These tests pin all three.
+ * slot admission, acquisition and a retry. These tests pin all three; the
+ * restore redispatch is pinned in `execution-redispatch-render-group.test.ts`.
  */
 
 const NOW = new Date("2026-12-20T12:00:00.000Z");
@@ -47,7 +48,8 @@ function recordDispatches() {
 }
 const watchdogs = (appended: Appended[]) => appended.filter(value => value.deadlineKind === "operation");
 
-/** One render group with one pending member, in the state the caller names. */
+/** One render group with one pending member, in the state the caller names.
+ * Writes to the group persist, so a test can read what a command stored. */
 function transaction(group: Record<string, unknown>) {
   const row = { id: GROUP, workflowRunId: RUN, workSetGeneration: WORK_SET, clipId: CLIP, exportIdentity, status: "queued", generation: 2, deploymentEpoch: 1,
     attemptToken: null, leaseOwner: null, leaseExpiresAt: null, heartbeatAt: null, nextAttemptAt: null, operationDeadlineAt: null, chargedAttemptCount: 0,
@@ -58,9 +60,12 @@ function transaction(group: Record<string, unknown>) {
     renderGroup: {
       findUnique: () => ({ ...row, workflowRun: { ...parent, project: { workspaceId: WORKSPACE, sourceRevision: 1 } },
         preparation: { projectId: PROJECT, clipId: CLIP, deploymentEpoch: 1, sourceRevision: 1 } }),
-      findUniqueOrThrow: () => row,
+      findUniqueOrThrow: () => ({ ...row }),
       findMany: () => [{ id: GROUP, clipId: CLIP, exportIdentity }],
-      update: ({ data }: { data: Record<string, unknown> }) => ({ ...row, ...data, generation: data.generation ? row.generation + 1 : row.generation }),
+      update: ({ data }: { data: Record<string, unknown> }) => {
+        const generation = data.generation ? row.generation + 1 : row.generation;
+        return { ...Object.assign(row, data, { generation }) };
+      },
     },
     renderGroupMember: { findMany: () => [{ groupId: GROUP, clipRenderId: RENDER, invalidatedAt: null }] },
     clipRender: { findMany: () => [{ id: RENDER, clipId: CLIP, workflowRunId: RUN, resolution: "1080p", editorRevision: null, clip: { editorRevision: 1 }, exportVariant: null,
@@ -97,7 +102,7 @@ function transaction(group: Record<string, unknown>) {
       });
     },
   });
-  return tx as Prisma.TransactionClient;
+  return { tx: tx as Prisma.TransactionClient, row };
 }
 
 const executionRef: RenderGroupExecutionReference = { groupId: GROUP, workflowRunId: RUN, workSetGeneration: WORK_SET, projectId: PROJECT, generation: 2, deploymentEpoch: 1, attemptToken: TOKEN };
@@ -105,18 +110,20 @@ const executionRef: RenderGroupExecutionReference = { groupId: GROUP, workflowRu
 describe("every admitted render group has a live watchdog", () => {
   test("admission to a render slot sets the deadline and commits its watchdog together", bindServiceTestEnvironment(async () => {
     const appended = recordDispatches();
-    const tx = transaction({});
+    const { tx, row } = transaction({});
     const lifecycle = new RenderGroupLifecycle({ prisma: tx as unknown as PrismaClient });
     const prepared = await lifecycle.prepareInputDeadline(driverReference);
     expect(prepared.kind).toBe("ready");
     const deadline = new Date(NOW.getTime() + 45 * 60_000);
+    // The stored deadline and the watchdog's observed deadline are one value.
+    expect(row.operationDeadlineAt).toEqual(deadline);
     expect(watchdogs(appended)).toEqual([{ deploymentEpoch: 1, generation: 2, kind: "operation_driver", subject: { kind: "render_group", id: GROUP }, inputHash: HASH,
       dueAt: deadline, deadlineKind: "operation", observedDeadlineAt: deadline }]);
   }));
 
   test("acquisition commits the watchdog for the deadline it records", bindServiceTestEnvironment(async () => {
     const appended = recordDispatches();
-    const tx = transaction({ operationDeadlineAt: DEADLINE });
+    const { tx } = transaction({ operationDeadlineAt: DEADLINE });
     const lifecycle = new RenderGroupLifecycle({ prisma: {} as PrismaClient });
     await lifecycle.acquireExecution(tx, executionRef, { reference: { ...driverReference, kind: "modal_execution" }, attemptToken: TOKEN, owner: "owner-1", functionName: "render_group",
       leaseExpiresAt: new Date(NOW.getTime() + 120_000), operationDeadlineAt: DEADLINE } as never);
@@ -126,9 +133,10 @@ describe("every admitted render group has a live watchdog", () => {
 
   test("a retry moves the group to a new generation and re-arms the same deadline at it", bindServiceTestEnvironment(async () => {
     const appended = recordDispatches();
-    const tx = transaction({ operationDeadlineAt: DEADLINE, nextAttemptAt: new Date(NOW.getTime() + 60_000) });
+    const { tx, row } = transaction({ operationDeadlineAt: DEADLINE, nextAttemptAt: new Date(NOW.getTime() + 60_000) });
     const lifecycle = new RenderGroupLifecycle({ prisma: {} as PrismaClient }) as unknown as { executionWakes(...args: unknown[]): Promise<{ dispatchIds: string[] }> };
     const wakes = await lifecycle.executionWakes(tx, executionRef, HASH, true);
+    expect(row.generation).toBe(3);
     // The old generation's watchdog is fenced out by the generation check; the new one is armed here.
     expect(watchdogs(appended)).toEqual([{ deploymentEpoch: 1, generation: 3, kind: "operation_driver", subject: { kind: "render_group", id: GROUP }, inputHash: HASH,
       dueAt: DEADLINE, deadlineKind: "operation", observedDeadlineAt: DEADLINE }]);
@@ -137,7 +145,7 @@ describe("every admitted render group has a live watchdog", () => {
 
   test("a retry of a group never admitted to a slot has no deadline to arm", bindServiceTestEnvironment(async () => {
     const appended = recordDispatches();
-    const tx = transaction({ nextAttemptAt: new Date(NOW.getTime() + 60_000) });
+    const { tx } = transaction({ nextAttemptAt: new Date(NOW.getTime() + 60_000) });
     const lifecycle = new RenderGroupLifecycle({ prisma: {} as PrismaClient }) as unknown as { executionWakes(...args: unknown[]): Promise<{ dispatchIds: string[] }> };
     await lifecycle.executionWakes(tx, executionRef, HASH, true);
     expect(watchdogs(appended)).toEqual([]);
