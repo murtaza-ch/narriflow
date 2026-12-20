@@ -8,6 +8,8 @@ const attemptToken = crypto.randomUUID(), owner = crypto.randomUUID(), artifactI
 const reference = { dispatchId: crypto.randomUUID(), deploymentEpoch: 1, generation: 1, kind: "modal_execution" as const,
   subject: { kind: "thumbnail_frame" as const, id: crypto.randomUUID() }, inputHash: "a".repeat(64) };
 const prefix = `execution/1/${attemptToken}/${owner}/`;
+/** How many times a commit read the stored object. */
+let heads = 0;
 
 /** The commit checks that run before any domain transaction: the assignment, its planned upload and the stored object. */
 function commit(row: Partial<ExecutionArtifact>, head: ExecutorArtifactHead | null, reported: { byteLength?: number; sha256?: string } = {}) {
@@ -24,7 +26,7 @@ function commit(row: Partial<ExecutionArtifact>, head: ExecutorArtifactHead | nu
   };
   const control = createExecutorControl({ database: database as never, subjectKind: "thumbnail_frame", domain: {} as never,
     // Reaching preparation means every storage check passed.
-    artifacts: { head: async () => head, prepare: async () => { throw new Error("verified"); } } });
+    artifacts: { head: async () => { heads++; return head; }, prepare: async () => { throw new Error("verified"); } } });
   return control.execute({ command: { action: "commit-artifact", fence: { reference, attemptToken, owner }, artifact: { artifactId, role: "thumbnail",
     bindingHash: "b".repeat(64), contentType: "image/png", byteLength: reported.byteLength ?? PART, sha256: reported.sha256 ?? sha, etag: '"stored"' } },
     verifiedRequest: { requestHash: "c".repeat(64), metadata: { audience: "executor-control", deliveryId: crypto.randomUUID(), keyId: "key" } } as unknown as VerifiedExecutionRequest });
@@ -42,8 +44,14 @@ test("a single PUT commits only when the stored object reads back its granted le
 });
 
 test("a commit reporting other bytes than the planned upload is refused before storage is read", async () => {
-  await expect(commit(single, { ...stored, sha256: sha }, { sha256: "e".repeat(64) })).rejects.toMatchObject({ code: "artifact_invalid" });
-  await expect(commit(single, { ...stored, sha256: sha }, { byteLength: PART - 1 })).rejects.toMatchObject({ code: "artifact_invalid" });
+  // Storage agrees with each wrong report, so only the plan can refuse it.
+  heads = 0;
+  const other = "e".repeat(64);
+  await expect(commit(single, { ...stored, sha256: other }, { sha256: other })).rejects.toMatchObject({ code: "artifact_invalid" });
+  await expect(commit(single, { ...stored, byteLength: BigInt(PART - 1), sha256: sha }, { byteLength: PART - 1 })).rejects.toMatchObject({ code: "artifact_invalid" });
+  const multipart = { uploadByteLength: BigInt(PART + 1), checksumSha256: sha, multipartUploadId: "upload" };
+  await expect(commit(multipart, { ...stored, byteLength: BigInt(PART + 1) }, { byteLength: PART + 1, sha256: other })).rejects.toMatchObject({ code: "artifact_invalid" });
+  expect(heads).toBe(0);
 });
 
 test("a multipart upload keeps today's check: its SHA-256 is executor evidence, compared only when storage reports one", async () => {

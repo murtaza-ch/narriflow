@@ -72,6 +72,10 @@ class NativeEntrypointTests(unittest.IsolatedAsyncioTestCase):
                           **({"renderGroup": state["renderGroup"]} if "renderGroup" in state else {})}
             elif action == "progress":
                 result = {"disposition": "progress_recorded"}
+            elif action == "renew":
+                result = {"disposition": state["renew"]} if "renew" in state else {"disposition": "renewed", "leaseExpiresAt": instant(now+120)}
+            elif action == "read-disposition" and "read" in state:
+                result = {"disposition": state["read"]}
             elif action == "read-disposition":
                 result = {"disposition": "released", "dueAt": None} if "released" in state else {
                     "disposition": "completed" if state["completed"] else "failed" if state.get("failed") else "started"}
@@ -166,11 +170,9 @@ class NativeEntrypointTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_queued_retry_no_outcome_or_an_unknown_status_still_reads(self):
         queued = {"status": "queued", "requested": 2, "succeeded": 1, "failed": 0, "superseded": 0}
-        async def unknown(session):
-            session.commit_outcome = "archived"
-        for outcome, after in [(queued, None), (None, None), (None, unknown)]:
-            with self.subTest(outcome=outcome, unknown=after is not None):
-                result, actions = await self.committed_then(outcome, after=after)
+        for outcome in [queued, None, {**queued, "status": "archived"}]:
+            with self.subTest(outcome=outcome):
+                result, actions = await self.committed_then(outcome)
                 self.assertEqual(result, {"disposition": "completed"})
                 self.assertEqual(actions, ["acquire", "work-package", "commit-artifact", "read-disposition"])
 
@@ -185,13 +187,51 @@ class NativeEntrypointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(actions[-1], "read-disposition")
 
     async def test_an_unanswered_commit_reads_instead_of_trusting_an_earlier_outcome(self):
-        invocation, client, state, calls = self.fixture(unreachable={"commit-artifact"})
+        unreachable = set()
+        invocation, client, state, calls = self.fixture(unreachable=unreachable)
+        state["renderGroup"] = {"status": "completed", "requested": 2, "succeeded": 2, "failed": 0, "superseded": 0}
         async def operation(session, *args):
-            session.commit_outcome = "completed"
+            await asyncio.to_thread(session.command, "commit-artifact", artifact={"artifactId": str(uuid4())})
+            unreachable.add("commit-artifact")
             await asyncio.to_thread(session.command, "commit-artifact", artifact={"artifactId": str(uuid4())})
         with self.assertLogs("narriflow_media.entrypoint", level="WARNING"):
             await invoke_native(invocation, "asset_validation", client=client, operation=operation, max_operation_seconds=600)
         self.assertEqual(calls[-1]["action"], "read-disposition")
+
+    async def test_a_renewal_refused_after_the_final_commit_reads_instead_of_trusting_it(self):
+        invocation, client, state, calls = self.fixture()
+        state["renderGroup"] = {"status": "completed", "requested": 1, "succeeded": 1, "failed": 0, "superseded": 0}
+        async def operation(session, *args):
+            session.on_process_start(os.getpid())
+            await asyncio.to_thread(session.command, "commit-artifact", artifact={"artifactId": str(uuid4())})
+            # The epoch moved on while the work wound down: the next renewal is answered `superseded`.
+            state["renew"] = state["read"] = "superseded"
+            await asyncio.to_thread(session.cancel_event.wait, 5)
+        with patch("narriflow_media.control.RENEW_INTERVAL_SECONDS", 0.05), self.assertLogs("narriflow_media.control", level="WARNING"):
+            result = await invoke_native(invocation, "asset_validation", client=client, operation=operation, max_operation_seconds=600)
+        self.assertEqual(result, {"disposition": "superseded"})
+        actions = [call["action"] for call in calls]
+        self.assertEqual(actions[-2:], ["renew", "read-disposition"])
+
+    async def test_a_commit_reply_that_lands_after_a_later_call_began_is_not_trusted(self):
+        invocation, client, state, calls = self.fixture()
+        state["renderGroup"] = {"status": "completed", "requested": 1, "succeeded": 1, "failed": 0, "superseded": 0}
+        state["completed"] = True
+        async def operation(session, *args):
+            original = client.command
+            def delayed(command, **kwargs):
+                if command["action"] == "commit-artifact":
+                    # A progress report starts while this commit is still on the wire.
+                    progress = threading.Thread(target=session.command, args=("progress",), kwargs={"phase": "uploading", "progress": 100})
+                    progress.start()
+                    progress.join(5)
+                return original(command, **kwargs)
+            with patch.object(client, "command", delayed):
+                await asyncio.to_thread(session.command, "commit-artifact", artifact={"artifactId": str(uuid4())})
+            self.assertIsNone(session.commit_outcome)
+        result = await invoke_native(invocation, "asset_validation", client=client, operation=operation, max_operation_seconds=600)
+        self.assertEqual(result, {"disposition": "completed"})
+        self.assertEqual([call["action"] for call in calls][-3:], ["progress", "commit-artifact", "read-disposition"])
 
     async def test_malformed_invocations_are_rejected_before_any_control_request(self):
         invocation, client, state, calls = self.fixture()

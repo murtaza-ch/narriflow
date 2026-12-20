@@ -26,6 +26,8 @@ import type {
 	ExecutionDispatchReference,
 } from "@narriflow/validators/execution";
 import type { BrandActorScope } from "./brand-ownership";
+import { isExecutionSinglePut } from "@narriflow/validators/execution-transfer";
+import { executionUploadMayBeStoredWhere } from "./execution-upload-evidence";
 import {
 	GeneratedMediaJobError,
 	generatedMediaPublicJob,
@@ -1509,7 +1511,7 @@ export class GeneratedMediaExecution
 					checksumSha256: { not: null },
 					OR: [
 						{ committedAt: { not: null } },
-						{ multipartCompleteIntentAt: { not: null } },
+						...executionUploadMayBeStoredWhere,
 					],
 				},
 			});
@@ -1529,7 +1531,9 @@ export class GeneratedMediaExecution
 				found.contentType !== "image/png" ||
 				found.byteLength !== length ||
 				(prior.etag && found.etag !== prior.etag) ||
-				(found.sha256 && found.sha256 !== prior.checksumSha256)
+				(found.sha256 && found.sha256 !== prior.checksumSha256) ||
+				// A single PUT's grant signed its SHA-256, so the stored object must read it back.
+				(!found.sha256 && isExecutionSinglePut(prior))
 			)
 				throw new GeneratedMediaJobError(
 					"generated_media_provider_result_unavailable",

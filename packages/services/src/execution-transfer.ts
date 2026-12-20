@@ -277,7 +277,7 @@ export function createExecutionTransfer<TRef, TPrepared = undefined>(options: Op
     const sealed = "single" in started ? await options.storage.headPut(stored(record), base64Sha256(command.sha256)) ?? invalid() : await sealMultipart(record, firstAttempt);
     return options.authority.withAuthority(command.fence, true, async (tx, authority) => {
       const current = await row(tx, command.artifactId, authority);
-      if (current.checksumSha256 !== command.sha256 || current.uploadByteLength !== BigInt(sealed.byteLength)) return invalid();
+      if (current.multipartAbortIntentAt || current.checksumSha256 !== command.sha256 || current.uploadByteLength !== BigInt(sealed.byteLength)) return invalid();
       if (current.etag && (current.etag !== sealed.etag || current.byteLength !== BigInt(sealed.byteLength))) return invalid();
       if (!current.committedAt) await tx.executionArtifact.update({ where: { id: current.id }, data: { etag: sealed.etag, byteLength: BigInt(sealed.byteLength) } });
       return closeReceipt(tx, verified, { disposition: "upload_completed", artifactId: record.id,
@@ -403,7 +403,9 @@ export function createExecutionTransfer<TRef, TPrepared = undefined>(options: Op
     } else {
       const found = await options.authority.withAuthority(command.fence, true, async (tx, authority) => {
         const current = await row(tx, command.artifactId, authority);
-        if (current.committedAt || current.multipartCompleteIntentAt) throw new ExecutionStorageError("storage_completion_unconfirmed");
+        // A planned single PUT has no multipart upload to abort and its object may already be stored; the key stays
+        // under its cleanup obligation, and an abort intent would only block its commit.
+        if (current.committedAt || current.multipartCompleteIntentAt || isExecutionSinglePut(current)) throw new ExecutionStorageError("storage_completion_unconfirmed");
         return current.multipartAbortIntentAt ? current : tx.executionArtifact.update({ where: { id: current.id }, data: { multipartAbortIntentAt: new Date() } });
       });
       if (found.multipartUploadId) await options.storage.abort(assignment(found));

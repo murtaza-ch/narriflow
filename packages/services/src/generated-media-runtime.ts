@@ -11,6 +11,7 @@ import { generatedImageProviderConfigured } from "./generation-usage";
 import { generatedMediaPromptProtectionFromEnv } from "./generated-media-prompt-protection";
 import { summarizeGenerationUsage } from "./generated-media-usage-ledger";
 import { headObject, putObjectBytes, presignDownloadUrl } from "./r2-storage";
+import { isExecutionSinglePut } from "@narriflow/validators/execution-transfer";
 import {
 	readServiceEnvironment,
 	type ServiceEnvironment,
@@ -111,8 +112,10 @@ export function getGeneratedMediaExecution(
 			},
 		},
 		headArtifact: async (row) => {
+			// A single PUT stored the SHA-256 its grant signed; read it back so recovery adopts only those bytes.
+			const single = isExecutionSinglePut(row);
 			try {
-				const value = await headObject(row.storageKey);
+				const value = await headObject(row.storageKey, { checksum: single });
 				if (
 					!value.etag ||
 					value.sizeBytes === null ||
@@ -122,10 +125,17 @@ export function getGeneratedMediaExecution(
 					throw new GeneratedMediaJobError(
 						"generated_media_provider_result_unavailable",
 					);
+				const checksum =
+					single && value.checksumSha256
+						? Buffer.from(value.checksumSha256, "base64")
+						: null;
 				return {
 					etag: value.etag,
 					byteLength: BigInt(value.sizeBytes),
 					contentType: value.contentType ?? "",
+					...(checksum?.length === 32
+						? { sha256: checksum.toString("hex") }
+						: {}),
 				};
 			} catch (error) {
 				if (

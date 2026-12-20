@@ -66,6 +66,9 @@ class TransportFaultCauseTests(unittest.IsolatedAsyncioTestCase):
                 if grants_busy_after is not None and calls.count('upload-put') > grants_busy_after:
                     return ControlResponse(503, {}, b'{}')
                 result = put_grant(command, expires_at=expires)
+            elif action == 'upload-complete':
+                # The read-back after the retries: these tests never store anything at the key.
+                return ControlResponse(422, {}, b'{"code":"artifact_invalid"}')
             else:
                 raise AssertionError(action)
             return ControlResponse(200, {'X-Execution-Server-Time': instant(now)}, json.dumps(result).encode())

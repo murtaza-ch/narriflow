@@ -162,6 +162,10 @@ async def _run(session: ExecutorSession, function_name: str, operation: NativeOp
         return await _observe(session)
     else:
         # A final commit that reported its group's terminal outcome already
-        # answered what the trailing read would. Anything else still reads.
-        outcome = _COMMITTED_OUTCOME.get(session.commit_outcome)
+        # answered what the trailing read would. Anything else still reads,
+        # including a session some reply stopped after that commit (a renewal
+        # answered `superseded`, for one). The return value is metadata only (the
+        # API spawns this call and never reads it), so it can say `completed` for a
+        # group whose parent run was superseded after the commit.
+        outcome = None if session.cancel_event.is_set() else _COMMITTED_OUTCOME.get(session.commit_outcome)
         return {"disposition": outcome} if outcome is not None else await _observe(session)

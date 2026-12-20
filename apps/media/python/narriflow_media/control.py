@@ -371,9 +371,10 @@ class ExecutorSession:
         # Renewal and helper threads can outlive this invocation's binding.
         self._log_fields = log_context.fields()
         self.transport_faulted = False
-        # The render group status the last control exchange reported, when it was
-        # a commit that carried one. Any later command or transfer clears it.
-        self.commit_outcome: str | None = None
+        # Every command, transfer and live authority check is a numbered exchange.
+        # A commit's render group status counts only while it is still the latest.
+        self._exchanges = 0
+        self._commit_outcome: tuple[int, str] | None = None
         self.cancel_event = _PermissionEvent(self._permission_live)
         self._started = False
         self._renewal: Thread | None = None
@@ -445,6 +446,22 @@ class ExecutorSession:
         except Exception:
             pass
 
+    def _begin_exchange(self) -> int:
+        with self._state_lock:
+            self._exchanges += 1
+            return self._exchanges
+
+    @property
+    def commit_outcome(self) -> str | None:
+        """The render group status reported by a commit that is still this session's latest exchange.
+
+        A later command, transfer or authority check, or a reply that arrives after a newer call
+        started, leaves nothing, so the caller reads the disposition instead."""
+        with self._state_lock:
+            if self._commit_outcome is None or self._commit_outcome[0] != self._exchanges:
+                return None
+            return self._commit_outcome[1]
+
     def assert_live(self):
         if self.cancel_event.is_set():
             raise ExecutionControlError('execution_authority_lost')
@@ -461,8 +478,7 @@ class ExecutorSession:
         # Fail, release and read-disposition come after the work stopped. Only
         # a reply to a command sent while work runs is a cancellation worth a line.
         live = action not in {'read-disposition', 'fail', 'release'}
-        started = time.monotonic()
-        self.commit_outcome = None
+        started, exchange = time.monotonic(), self._begin_exchange()
         try:
             result = self._client.command({'action': action, 'fence': self._fence, **fields},
                 deadline_monotonic=None if action == 'read-disposition' else min(self._deadline, self._lease))
@@ -478,7 +494,8 @@ class ExecutorSession:
                 self._cancel(action, 'command_disposition', ExecutionControlError('execution_authority_lost'), started, reply)
             self.cancel_event.set()
         if action == 'commit-artifact' and reply == 'committed' and 'renderGroup' in result.disposition:
-            self.commit_outcome = result.disposition['renderGroup']['status']
+            with self._state_lock:
+                self._commit_outcome = (exchange, result.disposition['renderGroup']['status'])
         return result
 
     def confirm_started(self) -> CommandResult:
@@ -490,6 +507,7 @@ class ExecutorSession:
         read is on the wire keeps the work alive."""
         self.assert_live()
         started = time.monotonic()
+        self._begin_exchange()
         def lease():
             with self._state_lock:
                 return min(self._deadline, self._lease)
@@ -508,14 +526,14 @@ class ExecutorSession:
         self.assert_live()
         return result
 
-    def transfer(self, action: str, **fields: Any) -> CommandResult:
+    def transfer(self, action: str, *, refusal_cancels: bool = True, **fields: Any) -> CommandResult:
         from .transfer import TARGET as TRANSFER_TARGET, validate_transfer_command, parse_transfer_disposition, check_transfer_response
         self.assert_live()
         if {'action', 'fence'} & fields.keys():
             raise ExecutionControlError('execution_transfer_invalid')
         command = {'action': action, 'fence': self.fence, **fields}
         validate_transfer_command(command)
-        self.commit_outcome = None
+        self._begin_exchange()
         stage, started = 'transfer_rpc', time.monotonic()
         try:
             result = self._client._post(TRANSFER_TARGET, command, parse_transfer_disposition,
@@ -530,7 +548,9 @@ class ExecutorSession:
             # An old inbox grant can be refreshed while this owner is still
             # live. Refused authority or an unconfirmed control exchange stops
             # all native siblings through the same permission event.
-            if error.code != 'execution_grant_expired':
+            # A read-back may ask without stopping the work on the API's 422 ("nothing at this key").
+            spared = not refusal_cancels and error.code == 'execution_command_refused' and error.status == 422
+            if error.code != 'execution_grant_expired' and not spared:
                 self._cancel('source-read' if action == 'source-read' else 'transfer', stage, error, started)
             raise
 
@@ -543,6 +563,7 @@ class ExecutorSession:
             if self._started:
                 return
             started, reply = time.monotonic(), None
+            self._begin_exchange()
             try:
                 result = self._client.command({'action': 'process-start', 'fence': self._fence},
                                               deadline_monotonic=min(self._deadline, self._lease))

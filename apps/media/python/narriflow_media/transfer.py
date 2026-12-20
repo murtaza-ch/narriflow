@@ -440,7 +440,22 @@ class ScopedSinglePut:
     async def confirm(self):
         # The API reads back what R2 holds at this key. A 412 alone proves nothing about whose bytes they are.
         self.completion_started = True
-        value = await _scoped_call(self._session, self.artifact_id, 'upload-complete', byteLength=self._byte_length, sha256=self._sha256)
+        return self._stored(await _scoped_call(self._session, self.artifact_id, 'upload-complete', byteLength=self._byte_length, sha256=self._sha256))
+
+    async def read_back(self):
+        """After every PUT failed and one of them may have landed: the stored object, or None when the key holds
+        nothing (the API's 422). Nothing is known to be stored, so this is not a started completion, and that
+        answer does not stop the session. A foreign object or lost authority (409) still does."""
+        try:
+            value = (await asyncio.to_thread(self._session.transfer, 'upload-complete', refusal_cancels=False,
+                artifactId=self.artifact_id, byteLength=self._byte_length, sha256=self._sha256)).disposition
+        except ExecutionControlError as error:
+            if error.code == 'execution_command_refused' and error.status == 422:
+                return None
+            raise
+        return self._stored(value)
+
+    def _stored(self, value):
         obj = value['object']
         if obj['contentType'] != self._content_type:
             raise MultipartTransferError('multipart_completion_unconfirmed')

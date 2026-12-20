@@ -33,7 +33,7 @@ function fixture(stored: Record<string, unknown> = {}) {
     },
   };
   const target = () => ({ key: String(artifact.storageKey), etag: '"sealed"', byteLength: Number(artifact.uploadByteLength ?? LARGE), contentType: "video/mp4" });
-  let putStored: "own" | "other" | null = null;
+  let putStored: "own" | "other" | null = null, duringHead = () => {};
   const storage = {
     async findUnfinished() { calls.push("findUnfinished"); return [{ uploadId: "left-behind", initiatedAt: new Date() }]; },
     async signPart(_upload: unknown, part: { partNumber: number }) { calls.push(`sign:${part.partNumber}`); return { url: `https://r2.example/private-${part.partNumber}`, headers: {}, expiresAt: new Date(Date.now() + 60_000) }; },
@@ -52,6 +52,7 @@ function fixture(stored: Record<string, unknown> = {}) {
     },
     async headPut(_value: unknown, checksum: string) {
       calls.push(`headPut:${checksum}`);
+      duringHead();
       if (putStored === "other") throw new ExecutionStorageError("storage_object_mismatch");
       return putStored ? target() : null;
     },
@@ -61,7 +62,7 @@ function fixture(stored: Record<string, unknown> = {}) {
   const live = { fence, leaseExpiresAt: new Date(Date.now() + 120_000), operationDeadlineAt: new Date(Date.now() + 600_000) } as unknown as ExecutorLiveAuthority;
   const transfer = createExecutionTransfer({ database: database as never, storage: storage as never,
     authority: { authorize: async () => live, withAuthority: async (_fence: unknown, _started: boolean, work: never, verified?: VerifiedExecutionRequest) => { transactions++; locked.push(verified?.metadata.deliveryId ?? null); return (work as (tx: unknown, authority: unknown) => never)(database, live); } } as never });
-  return { calls, artifact, receipts, locked, transactions: () => transactions, loseAck() { loseAck = true; }, seal() { sealed = true; }, storePut(value: "own" | "other") { putStored = value; },
+  return { calls, artifact, receipts, locked, transactions: () => transactions, loseAck() { loseAck = true; }, seal() { sealed = true; }, storePut(value: "own" | "other") { putStored = value; }, duringHead(work: () => void) { duringHead = work; },
     run: (command: object, deliveryId: string = crypto.randomUUID()) => transfer.execute({ command: { ...command, fence, artifactId },
       verifiedRequest: { requestHash: "c".repeat(64), metadata: { audience: "executor-control", deliveryId, keyId: "key" } } as unknown as VerifiedExecutionRequest }) };
 }
@@ -140,7 +141,6 @@ test("exactly one part is a single PUT grant that fixes length, type and SHA-256
   // A lost answer is signed again for the same bytes. Other bytes never get a grant for this key.
   expect(await f.run(put, delivery)).toMatchObject({ disposition: "upload_put", sha256: hex });
   await expect(f.run({ ...put, sha256: "e".repeat(64) })).rejects.toMatchObject({ code: "artifact_invalid" });
-  await expect(f.run({ ...put, contentType: "image/png" })).rejects.toMatchObject({ code: "artifact_invalid" });
   // An output of at most one part never opens multipart, and the schema refuses a single PUT of one byte more.
   await expect(fixture().run({ ...initialize, byteLength: PART })).rejects.toMatchObject({ code: "artifact_invalid" });
   await expect(fixture().run({ ...put, byteLength: PART + 1 })).rejects.toThrow();
@@ -172,4 +172,49 @@ test("a single PUT completes only when R2 holds its exact length and SHA-256, ne
   const changed = fixture(granted);
   await expect(changed.run({ ...confirm, sha256: "e".repeat(64) })).rejects.toMatchObject({ code: "artifact_invalid" });
   expect(changed.calls).toEqual([]);
+});
+
+test("a second type the role allows cannot replace the granted one", async () => {
+  const f = fixture({ role: "thumbnail", contentType: "image/png" });
+  expect(await f.run({ ...put, contentType: "image/png" })).toMatchObject({ disposition: "upload_put" });
+  await expect(f.run({ ...put, contentType: "image/jpeg" })).rejects.toMatchObject({ code: "artifact_invalid" });
+  expect(f.artifact.contentType).toBe("image/png");
+});
+
+test("one assignment never switches between a single PUT and multipart, in either direction", async () => {
+  const single = fixture();
+  await single.run(put);
+  await expect(single.run({ ...initialize, byteLength: PART + 1 })).rejects.toMatchObject({ code: "artifact_invalid" });
+  await expect(single.run({ ...put, byteLength: PART - 1 })).rejects.toMatchObject({ code: "artifact_invalid" });
+  expect(single.artifact).toMatchObject({ uploadByteLength: BigInt(PART), multipartUploadId: null });
+  const multipart = fixture();
+  await multipart.run(initialize);
+  await expect(multipart.run(put)).rejects.toMatchObject({ code: "artifact_invalid" });
+  await expect(multipart.run({ ...put, byteLength: 128 })).rejects.toMatchObject({ code: "artifact_invalid" });
+  // A multipart plan whose upload ID is not recorded yet refuses a PUT as well.
+  const waiting = fixture({ uploadByteLength: BigInt(LARGE), contentType: "video/mp4" });
+  await expect(waiting.run(put)).rejects.toMatchObject({ code: "artifact_invalid" });
+  expect([...multipart.calls, ...waiting.calls].filter(call => call.startsWith("signPut"))).toEqual([]);
+});
+
+test("a single PUT is never aborted, so a confirmed object stays committable", async () => {
+  const f = fixture({ uploadByteLength: BigInt(PART), checksumSha256: hex }), delivery = crypto.randomUUID();
+  const confirm = { action: "upload-complete", byteLength: PART, sha256: hex };
+  f.storePut("own");
+  expect(await f.run(confirm, delivery)).toMatchObject({ disposition: "upload_completed" });
+  await expect(f.run({ action: "upload-abort" })).rejects.toMatchObject({ code: "storage_completion_unconfirmed" });
+  expect(f.artifact.multipartAbortIntentAt).toBeNull();
+  expect(await f.run(confirm, delivery)).toMatchObject({ disposition: "upload_completed" });
+  // Granted but not yet confirmed: there is no multipart upload to abort either.
+  const planned = fixture({ uploadByteLength: BigInt(PART), checksumSha256: hex });
+  await expect(planned.run({ action: "upload-abort" })).rejects.toMatchObject({ code: "storage_completion_unconfirmed" });
+  expect(planned.artifact.multipartAbortIntentAt).toBeNull();
+});
+
+test("an abort recorded while a completion reads storage stops that completion", async () => {
+  const f = fixture({ uploadByteLength: BigInt(PART), checksumSha256: hex });
+  f.storePut("own");
+  f.duringHead(() => { f.artifact.multipartAbortIntentAt = new Date(); });
+  await expect(f.run({ action: "upload-complete", byteLength: PART, sha256: hex })).rejects.toMatchObject({ code: "artifact_invalid" });
+  expect(f.artifact.etag).toBeNull();
 });

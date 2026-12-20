@@ -97,6 +97,7 @@ class MultipartControl(Protocol):
 class SinglePutControl(Protocol):
     async def authorize_put(self) -> tuple[str, SignedGrant]: ...
     async def confirm(self) -> CompletedObject: ...
+    async def read_back(self) -> CompletedObject | None: ...
 
 
 class PinControl(MultipartControl, Protocol):
@@ -461,32 +462,51 @@ async def put_file(path: Path, byte_length: int, *, control: SinglePutControl, t
             raise MultipartTransferError('multipart_source_changed')
     finally:
         os.close(handle)
-    unanswered = True
+    def exact(completed, key):
+        # Only the API's read-back of the stored length and SHA-256 proves these bytes are at the key.
+        if (key is not None and completed.key != key) or completed.byte_length != byte_length or completed.sha256 != expected_sha256:
+            raise MultipartTransferError('multipart_completion_unconfirmed')
+        return completed
+    # `maybe_stored`: some PUT went out without a definite answer (none at all, 408 or 5xx), so R2 may hold it.
+    unanswered, maybe_stored, key = True, False, None
     for attempt in range(attempts):
         live()
+        sending = False
         try:
             # Every retry follows a failure and opens new connections.
             with fresh_connection(attempt > 0):
                 key, grant = await control.authorize_put()
                 live()
+                sending = True
                 response = await transport.request(grant, 'PUT', body, {}, 65536, cancel_event.is_set)
+                sending = False
             if response.status == 200:
                 return CompletedObject(key, _etag(_header(response.headers, 'etag')), byte_length, expected_sha256)
             if response.status == 412:
                 # The key already holds an object: this PUT's own, whose answer was lost, or one we must not accept.
-                completed = await control.confirm()
-                if completed.key != key or completed.byte_length != byte_length or completed.sha256 != expected_sha256:
-                    raise MultipartTransferError('multipart_completion_unconfirmed')
-                return completed
+                return exact(await control.confirm(), key)
+            if response.status in {408, 500, 502, 503, 504}:
+                maybe_stored = True
             if response.status in {403, 408, 429, 500, 502, 503, 504}:
                 raise MultipartTransferError('multipart_transport_failed')
             raise MultipartTransferError('multipart_part_refused')
         except MultipartTransferError as error:
+            maybe_stored = maybe_stored or sending
             # An HTTP answer, a refused grant or a busy API on any attempt
             # shows this container could reach its peers.
             unanswered = unanswered and error.network
             if error.code != 'multipart_transport_failed' or attempt == attempts - 1:
                 error.network = unanswered
+                if error.code == 'multipart_transport_failed' and maybe_stored:
+                    # An unanswered PUT may have landed. One read-back while authority holds decides;
+                    # nothing at the key, or no answer, leaves this failure as it was.
+                    try:
+                        live()
+                        stored = await control.read_back()
+                    except Exception:
+                        raise error from None
+                    if stored is not None:
+                        return exact(stored, key)
                 raise
     raise MultipartTransferError('multipart_transport_failed')
 
