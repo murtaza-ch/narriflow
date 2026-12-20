@@ -12,7 +12,7 @@ const ROW_SUBJECTS = {
   generated_media: true, thumbnail_frame: true, workflow_event: true, workspace_event: true,
   completion_callback: false, webhook_subscription: false, workspace_billing: false, autopilot_rule: false,
   zoom_notification: false, outbound_probe: false, outbound_delivery: false, library_index: false, notification: false,
-  media_cleanup: false, standing_grant: false, pending_workspace: false, retention: false, maintenance: false,
+  standing_grant: false, pending_workspace: false, retention: false, maintenance: false,
 } as const satisfies Record<ExecutionSubjectKind, boolean>;
 
 const ROW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
