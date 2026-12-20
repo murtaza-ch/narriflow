@@ -2,6 +2,10 @@ import { describe, expect, mock, test } from "bun:test";
 import { createHash } from "node:crypto";
 import type { SocialPlatform } from "@prisma/client";
 import {
+  awaitingPublicationBudget,
+  type BudgetedAttempt,
+  recordPublicationBudgetTaken,
+  settledBudgetWaitMs,
   PUBLICATION_BUDGET_WAIT_CREDIT_MAX_MS,
   PUBLICATION_WEBHOOK_CAPABILITY_VERSION,
   SOCIAL_PUBLICATION_BUDGETS,
@@ -194,46 +198,74 @@ describe("taking a unit", () => {
   });
 });
 
-describe("deferring a publication", () => {
+describe("deferring and settling a wait", () => {
   const NOW = new Date("2026-12-20T15:30:00.000Z"), UNTIL = new Date("2026-12-21T08:00:00.000Z");
-  function tx() {
-    return {
-      socialPublicationAttempt: { update: mock(async (_query: unknown) => ({})) },
-      socialPost: { update: mock(async (_query: unknown) => ({})) },
+  const deadlines = { processingDeadlineMs: HOUR, reconciliationDeadlineMs: 2 * HOUR };
+  /** A fake attempt row the helpers update, and the post row beside it. */
+  function rows(start: Partial<BudgetedAttempt> = {}) {
+    const attempt: BudgetedAttempt & { nextActionAt?: Date } = {
+      id: "attempt", processingDeadline: new Date("2026-12-20T16:00:00.000Z"), reconciliationDeadline: new Date("2026-12-20T17:00:00.000Z"),
+      budgetWaitMs: 0, budgetTakenAt: null, budgetDeferredSince: null, ...start,
     };
+    const post: Record<string, unknown> = { status: "publishing" };
+    const tx = {
+      socialPublicationAttempt: { update: mock(async (query: { data: Partial<typeof attempt> }) => Object.assign(attempt, query.data)) },
+      socialPost: { update: mock(async (query: { data: Record<string, unknown> }) => Object.assign(post, query.data)) },
+    };
+    return { attempt, post, tx: tx as never, calls: tx };
   }
-  const attempt = (overrides: Partial<{ processingDeadline: Date; reconciliationDeadline: Date; budgetWaitMs: number }> = {}) => ({
-    id: "attempt", processingDeadline: new Date("2026-12-20T16:00:00.000Z"), reconciliationDeadline: new Date("2026-12-20T17:00:00.000Z"), budgetWaitMs: 0, ...overrides,
+
+  test("a denial puts the post back to Scheduled, marks when the wait began, and credits nothing", async () => {
+    const { attempt, post, tx } = rows();
+    await deferPublicationForBudget(tx, { postId: "post", attempt, now: NOW, until: UNTIL });
+    expect(post).toEqual({ status: "scheduled", nextAttemptAt: UNTIL });
+    expect(attempt).toMatchObject({ nextActionAt: UNTIL, budgetDeferredSince: NOW, budgetWaitMs: 0, budgetTakenAt: null });
+    expect(attempt.processingDeadline).toEqual(new Date("2026-12-20T16:00:00.000Z"));
+    expect(awaitingPublicationBudget(attempt)).toBe(true);
   });
 
-  test("puts the post back to Scheduled, moves both to the window's end, and records the wait", async () => {
-    const fake = tx();
-    await deferPublicationForBudget(fake as never, {
-      postId: "post", now: NOW, until: UNTIL, attempt: attempt({ budgetWaitMs: 1000 }),
-      deadlines: { processingDeadlineMs: HOUR, reconciliationDeadlineMs: 2 * HOUR },
-    });
-    expect(fake.socialPublicationAttempt.update.mock.calls[0]![0]).toEqual({
-      where: { id: "attempt" },
-      data: {
-        nextActionAt: UNTIL,
-        processingDeadline: new Date(UNTIL.getTime() + HOUR),
-        reconciliationDeadline: new Date(UNTIL.getTime() + 2 * HOUR),
-        budgetWaitMs: 1000 + (UNTIL.getTime() - NOW.getTime()),
-      },
-    });
-    // Nothing that fails the attempt or touches its claims, counters or key.
-    expect(fake.socialPost.update.mock.calls[0]![0]).toEqual({ where: { id: "post" }, data: { status: "scheduled", nextAttemptAt: UNTIL } });
+  test("a second denial keeps the first one's start, so a wait across windows settles once", async () => {
+    const { attempt, tx } = rows();
+    await deferPublicationForBudget(tx, { postId: "post", attempt, now: NOW, until: UNTIL });
+    await deferPublicationForBudget(tx, { postId: "post", attempt, now: UNTIL, until: new Date(UNTIL.getTime() + DAY) });
+    expect(attempt.budgetDeferredSince).toEqual(NOW);
   });
 
-  test("never shortens a deadline that is already later, and caps the recorded wait", async () => {
-    const fake = tx(), far = new Date("2026-12-30T00:00:00.000Z");
-    await deferPublicationForBudget(fake as never, {
-      postId: "post", now: NOW, until: UNTIL, attempt: attempt({ processingDeadline: far, reconciliationDeadline: far, budgetWaitMs: PUBLICATION_BUDGET_WAIT_CREDIT_MAX_MS }),
-      deadlines: { processingDeadlineMs: HOUR, reconciliationDeadlineMs: HOUR },
+  test("taking a unit settles the elapsed wait and starts the deadlines from the take", async () => {
+    const { attempt, tx } = rows({ budgetDeferredSince: NOW, budgetWaitMs: 1000 });
+    const takenAt = new Date(NOW.getTime() + 5 * HOUR);
+    await recordPublicationBudgetTaken(tx, { attempt: { ...attempt }, now: takenAt, deadlines });
+    expect(attempt).toMatchObject({
+      budgetTakenAt: takenAt, budgetDeferredSince: null, budgetWaitMs: 1000 + 5 * HOUR,
+      processingDeadline: new Date(takenAt.getTime() + HOUR), reconciliationDeadline: new Date(takenAt.getTime() + 2 * HOUR),
     });
-    expect(fake.socialPublicationAttempt.update.mock.calls[0]![0]).toMatchObject({
-      data: { processingDeadline: far, reconciliationDeadline: far, budgetWaitMs: PUBLICATION_BUDGET_WAIT_CREDIT_MAX_MS },
-    });
+    expect(awaitingPublicationBudget(attempt)).toBe(false);
+  });
+
+  test("taking a unit with no wait changes no deadline and credits nothing", async () => {
+    const { attempt, calls, tx } = rows();
+    await recordPublicationBudgetTaken(tx, { attempt: { ...attempt }, now: NOW, deadlines });
+    expect(calls.socialPublicationAttempt.update.mock.calls[0]![0]).toEqual({ where: { id: "attempt" }, data: { budgetTakenAt: NOW, budgetDeferredSince: null, budgetWaitMs: 0 } });
+  });
+
+  test("the settled credit is capped", () => {
+    expect(settledBudgetWaitMs({ budgetWaitMs: PUBLICATION_BUDGET_WAIT_CREDIT_MAX_MS - 1000, budgetDeferredSince: NOW }, new Date(NOW.getTime() + DAY))).toBe(PUBLICATION_BUDGET_WAIT_CREDIT_MAX_MS);
+  });
+
+  test("two approvals with overlapping planned waits are credited only the time that actually passed", async () => {
+    const midnight = new Date("2026-12-21T00:00:00.000Z");
+    // The first approval is denied at 01:00 for a wait until midnight and retired at 01:05.
+    const first = rows();
+    await deferPublicationForBudget(first.tx, { postId: "post", attempt: first.attempt, now: new Date("2026-12-20T01:00:00.000Z"), until: midnight });
+    // The second, approved at 02:00, waits for the same midnight and takes its unit then.
+    const second = rows();
+    await deferPublicationForBudget(second.tx, { postId: "post", attempt: second.attempt, now: new Date("2026-12-20T02:00:00.000Z"), until: midnight });
+    await recordPublicationBudgetTaken(second.tx, { attempt: { ...second.attempt }, now: midnight, deadlines });
+    // A retired wait never settles; only the 22 hours the second waited count.
+    expect(first.attempt.budgetWaitMs + second.attempt.budgetWaitMs).toBe(22 * HOUR);
+    const startedAt = new Date("2026-12-20T01:00:00.000Z");
+    expect(publicationRetryLineageDeadline({ startedAt, budgetWaitMs: first.attempt.budgetWaitMs + second.attempt.budgetWaitMs, maxElapsedMs: HOUR }))
+      .toBe(startedAt.getTime() + HOUR + 22 * HOUR);
   });
 });
 

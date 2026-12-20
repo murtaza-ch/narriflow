@@ -3075,9 +3075,13 @@ model SocialPublicationAttempt {
   checkpointEncrypted    String?
   currentClaimId         String?                        @unique @db.Uuid
   startedAt              DateTime                       @default(now())
-  /// Time this attempt waited on a spent Publishing Budget before it started.
-  /// The retry elapsed cap leaves it out, up to a fixed credit.
+  /// Settled time this attempt waited on a spent Publishing Budget before it
+  /// took its unit. The retry elapsed cap leaves it out, up to a fixed credit.
   budgetWaitMs           Int                            @default(0)
+  /// When this attempt took its one Publishing Budget unit; later leases skip the budget.
+  budgetTakenAt          DateTime?                      @db.Timestamptz(3)
+  /// Start of an unsettled budget wait; it settles into `budgetWaitMs` when a unit is taken.
+  budgetDeferredSince    DateTime?                      @db.Timestamptz(3)
   phaseStartedAt         DateTime                       @default(now())
   terminalAt             DateTime?
   createdAt              DateTime                       @default(now())

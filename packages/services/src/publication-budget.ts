@@ -143,7 +143,9 @@ export async function publicationBudgetScope(
   if (SOCIAL_PUBLICATION_BUDGETS[post.platform].scope === "application") return { platform: post.platform, scopeKey: "application" };
   if (!post.socialAccountId) throw new Error("publication_budget_account_missing");
   const account = await tx.socialAccount.findUnique({ where: { id: post.socialAccountId }, select: { providerAccountId: true } });
-  if (!account) throw new Error("publication_budget_account_missing");
+  // A blank provider ID would make unrelated accounts share one budget. The
+  // actor check fails such a post as a destination needing reconnection first.
+  if (!account?.providerAccountId.trim()) throw new Error("publication_budget_account_missing");
   return { platform: post.platform, scopeKey: createHash("sha256").update(account.providerAccountId).digest("hex") };
 }
 
@@ -182,38 +184,78 @@ export async function takePublicationBudget(
   return { taken: false, until: end > window.end ? end : window.end };
 }
 
+/** The attempt fields the budget reads and writes. */
+export interface BudgetedAttempt {
+  id: string;
+  processingDeadline: Date;
+  reconciliationDeadline: Date;
+  budgetWaitMs: number;
+  budgetTakenAt: Date | null;
+  budgetDeferredSince: Date | null;
+}
+
+/** The credit an attempt holds once a deferred wait settles at `now`: only the
+ * time that actually elapsed, added to what is already settled, capped. */
+export function settledBudgetWaitMs(attempt: Pick<BudgetedAttempt, "budgetWaitMs" | "budgetDeferredSince">, now: Date) {
+  const elapsed = attempt.budgetDeferredSince ? Math.max(0, now.getTime() - attempt.budgetDeferredSince.getTime()) : 0;
+  return Math.min(PUBLICATION_BUDGET_WAIT_CREDIT_MAX_MS, attempt.budgetWaitMs + elapsed);
+}
+
+/**
+ * Records that this attempt took its one unit. An attempt takes a unit once,
+ * before its first claim; every later lease of it (after an expiry, a restore,
+ * an interrupted start) skips the budget. A wait that ends here settles: its
+ * elapsed time joins `budgetWaitMs`. A deferred attempt did no work while it
+ * waited, so its processing and reconciliation deadlines start from now, never
+ * earlier than they were.
+ */
+export async function recordPublicationBudgetTaken(
+  tx: Pick<Prisma.TransactionClient, "socialPublicationAttempt">,
+  input: { attempt: BudgetedAttempt; now: Date; deadlines: { processingDeadlineMs: number; reconciliationDeadlineMs: number } },
+) {
+  const { attempt, now } = input;
+  const from = (current: Date, ms: number) => new Date(Math.max(current.getTime(), now.getTime() + ms));
+  return tx.socialPublicationAttempt.update({
+    where: { id: attempt.id },
+    data: {
+      budgetTakenAt: now,
+      budgetDeferredSince: null,
+      budgetWaitMs: settledBudgetWaitMs(attempt, now),
+      ...(attempt.budgetDeferredSince
+        ? {
+            processingDeadline: from(attempt.processingDeadline, input.deadlines.processingDeadlineMs),
+            reconciliationDeadline: from(attempt.reconciliationDeadline, input.deadlines.reconciliationDeadlineMs),
+          }
+        : {}),
+    },
+  });
+}
+
 /**
  * Moves a publication whose budget is spent to the window's end. The caller
- * guarantees nothing has been sent and no provider permission exists, so this
- * is a wait and not a failure: the post goes back to Scheduled (cancellable),
- * and the attempt keeps its identity, idempotency key, claim history and
- * counters and holds no claim. Its processing and reconciliation deadlines move
- * out by the wait, as a scheduled retry's do, and the wait is added to
- * `budgetWaitMs`, which the retry elapsed cap leaves out. The post's own time
+ * guarantees the attempt has never claimed, so nothing was sent and no
+ * provider permission exists: the post goes back to Scheduled (cancellable),
+ * and the attempt keeps its identity and idempotency key, is not failed, and
+ * credits nothing yet. `budgetDeferredSince` keeps the first denial, so a wait
+ * that spans several windows settles once, as its elapsed time, when a unit is
+ * taken; a retired or cancelled attempt never settles it. The post's own time
  * moves too, so a slot release or the hourly re-drive does not wake it early.
  */
 export async function deferPublicationForBudget(
   tx: Pick<Prisma.TransactionClient, "socialPost" | "socialPublicationAttempt">,
-  input: {
-    postId: string;
-    attempt: { id: string; processingDeadline: Date; reconciliationDeadline: Date; budgetWaitMs: number };
-    now: Date;
-    until: Date;
-    deadlines: { processingDeadlineMs: number; reconciliationDeadlineMs: number };
-  },
+  input: { postId: string; attempt: Pick<BudgetedAttempt, "id" | "budgetDeferredSince">; now: Date; until: Date },
 ) {
-  const later = (current: Date, ms: number) => new Date(Math.max(current.getTime(), input.until.getTime() + ms));
-  const waited = Math.max(0, input.until.getTime() - input.now.getTime());
   await tx.socialPublicationAttempt.update({
     where: { id: input.attempt.id },
-    data: {
-      nextActionAt: input.until,
-      processingDeadline: later(input.attempt.processingDeadline, input.deadlines.processingDeadlineMs),
-      reconciliationDeadline: later(input.attempt.reconciliationDeadline, input.deadlines.reconciliationDeadlineMs),
-      budgetWaitMs: Math.min(PUBLICATION_BUDGET_WAIT_CREDIT_MAX_MS, input.attempt.budgetWaitMs + waited),
-    },
+    data: { nextActionAt: input.until, budgetDeferredSince: input.attempt.budgetDeferredSince ?? input.now },
   });
   await tx.socialPost.update({ where: { id: input.postId }, data: { status: "scheduled", nextAttemptAt: input.until } });
+}
+
+/** True while an attempt waits for its first unit: its deadlines start when
+ * it takes one, so the wait cannot expire it. */
+export function awaitingPublicationBudget(attempt: Pick<BudgetedAttempt, "budgetTakenAt" | "budgetDeferredSince">) {
+  return attempt.budgetTakenAt === null && attempt.budgetDeferredSince !== null;
 }
 
 /** When a lineage's automatic retries must stop: the elapsed cap counted from

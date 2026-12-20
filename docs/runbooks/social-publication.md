@@ -33,7 +33,7 @@ First provider run, 2026-11-05: the production adapter (`createNativePublication
 
 ## Publishing budgets
 
-Before a fresh start leases its claim, it takes one unit of its platform's Publishing Budget (`SOCIAL_PUBLICATION_BUDGETS` in `packages/services/src/publication-budget.ts`; ADR 0007, amendment 2026-12-20). Apply migration `20261220010000_publication_budget_window` before deploying the API Worker. Resume and reconciliation take no unit, nor do webhook posts or TikTok inbox deliveries.
+Each attempt takes one unit of its platform's Publishing Budget before its first claim (`SOCIAL_PUBLICATION_BUDGETS` in `packages/services/src/publication-budget.ts`; ADR 0007, amendment 2026-12-20), recorded as `SocialPublicationAttempt.budgetTakenAt`. A re-lease of the same attempt after an expiry or a restore takes none and is never deferred. Apply migration `20261220010000_publication_budget_window` before deploying the API Worker. Resume and reconciliation take no unit, nor do webhook posts or TikTok inbox deliveries.
 
 | Platform | Scope | Window | Limit | Provider figure | Verified |
 | --- | --- | --- | ---: | --- | --- |
@@ -48,9 +48,10 @@ Per-account limits are half or less of a rolling provider figure, so two adjacen
 
 YouTube headroom: the unit is taken when the claim is prepared and the upload starts moments later, so a claim prepared just before Pacific midnight can spend the next day's Google quota. 90 of 100 is that headroom (and room for a retried session start). When Google grants more quota, raise the limit in `publication-budget.ts` with the provider figure beside it, and keep at least that headroom; the test refuses a limit above the figure.
 
-A spent budget defers, it does not fail. The post shows Scheduled and can be cancelled; the attempt keeps its idempotency key, claim history and counters; both move to the window's end. The wait is recorded in `SocialPublicationAttempt.budgetWaitMs` and left out of the retry elapsed cap (up to 7 days in total), so a deferred post keeps its normal retries. A `social_publication_budget_deferred` log names the post, attempt, platform and time. Many deferred YouTube posts wake together at Pacific midnight and the first 90 start.
+A spent budget defers, it does not fail. Only an attempt that has never claimed is deferred: the post shows Scheduled and can be cancelled, the attempt keeps its idempotency key, `budgetDeferredSince` marks when the wait began, and both move to the window's end. Nothing is credited until the attempt takes its unit; then the elapsed wait settles into `budgetWaitMs`, which the retry elapsed cap leaves out (up to 7 days in total), and its processing deadline starts from the take. A post cancelled or retired while deferred credits nothing. A `social_publication_budget_deferred` log names the post, attempt, platform and time; `social_publication_budget_guard_skipped` means a denied attempt already had claims and was let through instead of deferred, which should not happen. Many deferred YouTube posts wake together at Pacific midnight and the first 90 start.
 
-- Check a budget: `SELECT * FROM "PublicationBudgetWindow" WHERE "platform" = 'youtube_shorts';`. `scopeKey` is `application` or the SHA-256 of the account's `providerAccountId`; `used` counts starts since `windowStart`.
+- Check a budget: `SELECT * FROM "PublicationBudgetWindow" WHERE "platform" = 'youtube_shorts';`. `scopeKey` is `application` or the SHA-256 of the account's `providerAccountId`; `used` counts attempts that took a unit since `windowStart`.
+- A Social Account with a blank `providerAccountId` is refused at connection; an existing one fails its posts with `social_account_reconnect_required`. Reconnect it.
 - Never edit `used` or `windowStart` to force a start: the provider would refuse it.
 - The TikTok inbox's 5 pending shares per 24 hours depend on the creator acting, so no budget models them; `spam_risk_too_many_pending_share` is still handled as a refusal. Read-side quota (YouTube `videos.list`, status polls) is not budgeted here.
 

@@ -65,7 +65,8 @@ suite("Revision-bound publication execution", () => {
 	beforeEach(async () => {
 		await db.publicationBudgetWindow.deleteMany();
 	});
-	async function fixture(ready = true) {
+	/** `webhook` inserts a webhook post (no account, webhook capability) with its frozen row. */
+	async function fixture(ready = true, webhook?: "facebook_reels" | "youtube_shorts") {
 		const suffix = crypto.randomUUID(),
 			user = await db.user.create({
 				data: { clerkId: `publication-execution:${suffix}` },
@@ -167,8 +168,8 @@ suite("Revision-bound publication execution", () => {
 				projectId: project.id,
 				createdByUserId: user.id,
 				clipId: clip.id,
-				socialAccountId: account.id,
-				platform: "youtube_shorts",
+				socialAccountId: webhook ? null : account.id,
+				platform: webhook ?? "youtube_shorts",
 				status: ready ? "scheduled" : "preparing_video",
 				clientIdempotencyKey: suffix,
 				immutableRequestHash: suffix,
@@ -179,14 +180,14 @@ suite("Revision-bound publication execution", () => {
       confirmedScheduleRevision:1,
 						clipExportId: exp.id,
 						clipExportVariantId: variant.id,
-						socialAccountId: account.id,
-						platform: "youtube_shorts",
+						socialAccountId: webhook ? null : account.id,
+						platform: webhook ?? "youtube_shorts",
 						editorRevision: clip.editorRevision,
 						exportFingerprint: suffix,
 						aspectRatio: "ratio_9_16",
 						caption: "Frozen private copy",
 						providerSettings: { confirmedBy: user.id },
-						capabilityVersion: "fixture",
+						capabilityVersion: webhook ? PUBLICATION_WEBHOOK_CAPABILITY_VERSION : "fixture",
 						scheduledFor: due,
 						...(ready
 							? {
@@ -212,8 +213,8 @@ suite("Revision-bound publication execution", () => {
 		return { post, record, variant };
 	}
 
-	async function active(ready = true) {
-		const f = await fixture(ready),
+	async function active(ready = true, webhook?: "facebook_reels" | "youtube_shorts") {
+		const f = await fixture(ready, webhook),
 			due = new Date(Date.now() - 1000);
 		const id = await db.$transaction(async (tx) => {
 			await tx.socialPost.update({
@@ -726,13 +727,36 @@ suite("Revision-bound publication execution", () => {
 		expect(await f.domain.prepareExecution(f.reference)).toEqual({kind:"sleep",dueAt:end});
 		expect(await db.socialPost.findUniqueOrThrow({where:{id:f.post.id}})).toMatchObject({status:"scheduled",errorCode:null,nextAttemptAt:end});
 		const attempt=await db.socialPublicationAttempt.findFirstOrThrow({where:{socialPostId:f.post.id}});
-		expect(attempt).toMatchObject({phase:"retry_scheduled",outcome:null,failureCode:null,currentClaimId:null,nativeStartCount:0,providerCallCount:0,nextActionAt:end,idempotencyKey:`publication:${f.post.id}:1`});
-		expect(attempt.processingDeadline.getTime()).toBe(end.getTime()+3600000);
-		expect(attempt.budgetWaitMs).toBeGreaterThan(0);
+		expect(attempt).toMatchObject({phase:"retry_scheduled",outcome:null,failureCode:null,currentClaimId:null,nativeStartCount:0,providerCallCount:0,nextActionAt:end,idempotencyKey:`publication:${f.post.id}:1`,budgetTakenAt:null,budgetWaitMs:0});
+		// Nothing is credited or moved until the wait settles.
+		expect(attempt.budgetDeferredSince).not.toBeNull();
+		expect(attempt.processingDeadline.getTime()).toBeLessThan(end.getTime());
 		expect(await db.publicationClaim.count({where:{attemptId:attempt.id}})).toBe(0);
 		expect((await db.publicationBudgetWindow.findUniqueOrThrow({where:{platform_scopeKey:youtubeBudget}})).used).toBe(budget.limit);
 		await fillBudget(youtubeBudget,1,new Date(now.getTime()-2*86400000));
 		expect(await takeOne()).toEqual({taken:true,used:1});
+	});
+
+	test("a deferred start that later takes its unit is credited only the time it waited, and its deadlines start then",async()=>{
+		const f=await active(),budget=SOCIAL_PUBLICATION_BUDGETS.youtube_shorts,now=await db.$transaction(tx=>databaseNow(tx));
+		await fillBudget(youtubeBudget,budget.limit,now);
+		expect((await f.domain.prepareExecution(f.reference)).kind).toBe("sleep");
+		const attempt=await db.socialPublicationAttempt.findFirstOrThrow({where:{socialPostId:f.post.id}});
+		// Three hours pass and the processing deadline the attempt was created with lapses.
+		const since=new Date(now.getTime()-3*3600000),past=new Date(now.getTime()-1000);
+		await db.socialPublicationAttempt.update({where:{id:attempt.id},data:{budgetDeferredSince:since,nextActionAt:past,processingDeadline:past}});
+		await db.socialPost.update({where:{id:f.post.id},data:{nextAttemptAt:past}});
+		await db.publicationBudgetWindow.deleteMany();
+		expect((await f.domain.prepareExecution(f.reference)).kind).toBe("waiting");
+		const taken=await db.socialPublicationAttempt.findUniqueOrThrow({where:{id:attempt.id}});
+		expect(taken.budgetDeferredSince).toBeNull();
+		expect(taken.budgetTakenAt).not.toBeNull();
+		const credited=taken.budgetTakenAt!.getTime()-since.getTime();
+		expect(taken.budgetWaitMs).toBe(credited);
+		expect(credited).toBeGreaterThanOrEqual(3*3600000);
+		expect(credited).toBeLessThan(3*3600000+60000);
+		expect(taken.processingDeadline.getTime()).toBe(taken.budgetTakenAt!.getTime()+3600000);
+		expect(await db.socialPost.findUniqueOrThrow({where:{id:f.post.id}})).toMatchObject({status:"publishing"});
 	});
 
 	const takeOne=(hold?:Promise<void>,signal?:(taken:PublicationBudgetTake)=>void,rollback=false)=>db.$transaction(async tx=>{
@@ -776,51 +800,93 @@ suite("Revision-bound publication execution", () => {
 
 	for(const platform of ["facebook_reels","youtube_shorts"] as const)
 	test(`a ${platform} webhook post claims normally against exhausted native budgets and writes no budget row`,async()=>{
-		const f=await active(),now=await db.$transaction(tx=>databaseNow(tx));
-		await db.socialPost.update({where:{id:f.post.id},data:{socialAccountId:null,platform}});
-		await db.frozenPublicationState.update({where:{socialPostId:f.post.id},data:{socialAccountId:null,platform,capabilityVersion:PUBLICATION_WEBHOOK_CAPABILITY_VERSION}});
-		const reference=(await readExecutionDispatch(db,await db.$transaction(tx=>appendPublicationDispatch(tx,f.post.id))))!.reference;
+		const f=await active(true,platform),now=await db.$transaction(tx=>databaseNow(tx));
+		expect(f.post.frozenState).toMatchObject({socialAccountId:null,platform,capabilityVersion:PUBLICATION_WEBHOOK_CAPABILITY_VERSION});
 		await fillBudget(youtubeBudget,SOCIAL_PUBLICATION_BUDGETS.youtube_shorts.limit,now);
 		await fillBudget({platform:"facebook_reels",scopeKey:"0".repeat(64)},SOCIAL_PUBLICATION_BUDGETS.facebook_reels.limit,now);
 		const before=await db.publicationBudgetWindow.findMany({orderBy:[{platform:"asc"},{scopeKey:"asc"}]});
-		expect((await f.domain.prepareExecution(reference)).kind).toBe("waiting");
+		expect((await f.domain.prepareExecution(f.reference)).kind).toBe("waiting");
 		expect(await db.publicationBudgetWindow.findMany({orderBy:[{platform:"asc"},{scopeKey:"asc"}]})).toEqual(before);
 		const attempt=await db.socialPublicationAttempt.findFirstOrThrow({where:{socialPostId:f.post.id}});
 		expect(attempt.currentClaimId).not.toBeNull();
+		expect(attempt.budgetTakenAt).toBeNull();
 		expect(await db.socialPost.findUniqueOrThrow({where:{id:f.post.id}})).toMatchObject({status:"publishing"});
 	});
 
-	test("an interrupted start deferred by its budget is Scheduled, cancellable, and never publishes after a stale wake",async()=>{
-		const f=await active(),p=await claimed(f),budget=SOCIAL_PUBLICATION_BUDGETS.youtube_shorts;
-		const attemptId=(await db.publicationClaim.findUniqueOrThrow({where:{id:p.fence.attemptToken}})).attemptId;
-		// The claim expires before any provider operation starts.
-		await db.publicationClaim.update({where:{id:p.fence.attemptToken},data:{leaseExpiresAt:new Date(Date.now()-1000)}});
-		await f.domain.prepareExecution(f.reference);
-		expect(await db.socialPost.findUniqueOrThrow({where:{id:f.post.id}})).toMatchObject({status:"publishing"});
+	/** Expires the current claim before any provider operation, as a lost executor would, and lets the retry fall due. */
+	const interrupt=async(f:Awaited<ReturnType<typeof active>>,claimId:string,reference:Awaited<ReturnType<typeof pendingReference>>)=>{
+		await db.publicationClaim.update({where:{id:claimId},data:{leaseExpiresAt:new Date(Date.now()-1000)}});
+		await f.domain.prepareExecution(reference);
 		const past=new Date(Date.now()-1000);
-		await db.socialPublicationAttempt.update({where:{id:attemptId},data:{nextActionAt:past}});
+		await db.socialPublicationAttempt.updateMany({where:{socialPostId:f.post.id},data:{nextActionAt:past}});
 		await db.socialPost.update({where:{id:f.post.id},data:{nextAttemptAt:past}});
-		const now=await db.$transaction(tx=>databaseNow(tx));
-		await fillBudget(youtubeBudget,budget.limit,now);
-		const retry=await pendingReference(f.post.id);
-		expect(await f.domain.prepareExecution(retry)).toEqual({kind:"sleep",dueAt:publicationBudgetWindow(budget,now).end});
-		const deferred=await db.socialPublicationAttempt.findUniqueOrThrow({where:{id:attemptId}});
-		expect(await db.socialPost.findUniqueOrThrow({where:{id:f.post.id}})).toMatchObject({status:"scheduled"});
-		expect(deferred.currentClaimId).toBeNull();
+		return pendingReference(f.post.id);
+	};
 
+	test("a re-lease after repeated pre-start expiry takes no unit and is never deferred",async()=>{
+		const f=await active(),p=await claimed(f),budget=SOCIAL_PUBLICATION_BUDGETS.youtube_shorts;
+		const attempt=await db.socialPublicationAttempt.findFirstOrThrow({where:{socialPostId:f.post.id}});
+		expect(attempt.budgetTakenAt).not.toBeNull();
+		expect((await db.publicationBudgetWindow.findUniqueOrThrow({where:{platform_scopeKey:youtubeBudget}})).used).toBe(1);
+		await fillBudget(youtubeBudget,budget.limit,await db.$transaction(tx=>databaseNow(tx)));
+		let claimId=p.fence.attemptToken,reference=f.reference;
+		for(let round=0;round<2;round++){
+			reference=await interrupt(f,claimId,reference);
+			const prepared=await f.domain.prepareExecution(reference);
+			expect(prepared.kind).toBe("waiting");
+			expect(await db.socialPost.findUniqueOrThrow({where:{id:f.post.id}})).toMatchObject({status:"publishing"});
+			const current=await db.socialPublicationAttempt.findUniqueOrThrow({where:{id:attempt.id}});
+			expect(current).toMatchObject({budgetTakenAt:attempt.budgetTakenAt,budgetDeferredSince:null,budgetWaitMs:0,processingDeadline:attempt.processingDeadline});
+			claimId=current.currentClaimId!;
+		}
+		expect((await db.publicationBudgetWindow.findUniqueOrThrow({where:{platform_scopeKey:youtubeBudget}})).used).toBe(budget.limit);
+	});
+
+	test("a start restored between its upload-init grant and its checkpoint is never Scheduled and takes no unit",async()=>{
+		const f=await active(),p=await claimed(f),budget=SOCIAL_PUBLICATION_BUDGETS.youtube_shorts;
+		const claim=await db.publicationClaim.findUniqueOrThrow({where:{id:p.fence.attemptToken}});
+		// The grant is recorded; the session checkpoint never lands.
+		await db.publicationClaim.update({where:{id:claim.id},data:{workState:{...(claim.workState as object),providerGrant:{operation:"initialize",purpose:"youtube_upload_session"}}}});
+		// What restorePublication does to an owned attempt (its epoch bump is global, so it is left out here).
+		await db.$transaction(async tx=>{
+			await tx.publicationClaim.update({where:{id:claim.id},data:{releasedAt:new Date(),accountSlotKey:null}});
+			await tx.socialPublicationAttempt.update({where:{id:claim.attemptId},data:{currentClaimId:null}});
+			await tx.socialPost.update({where:{id:f.post.id},data:{generation:{increment:1}}});
+			await appendPublicationDispatch(tx,f.post.id,{wakeKind:"publication_restored"});
+		});
+		await fillBudget(youtubeBudget,budget.limit,await db.$transaction(tx=>databaseNow(tx)));
+		const before=await db.publicationBudgetWindow.findMany();
+		const prepared=await f.domain.prepareExecution(await pendingReference(f.post.id));
+		expect(prepared.kind).not.toBe("sleep");
+		expect((await db.socialPost.findUniqueOrThrow({where:{id:f.post.id}})).status).not.toBe("scheduled");
+		expect(await db.socialPublicationAttempt.findUniqueOrThrow({where:{id:claim.attemptId}})).toMatchObject({budgetDeferredSince:null,budgetWaitMs:0});
+		expect(await db.publicationBudgetWindow.findMany()).toEqual(before);
+	});
+
+	test("a deferred post that is cancelled is credited nothing and never publishes after a stale wake",async()=>{
+		const f=await active(),budget=SOCIAL_PUBLICATION_BUDGETS.youtube_shorts,now=await db.$transaction(tx=>databaseNow(tx));
+		await fillBudget(youtubeBudget,budget.limit,now);
+		expect((await f.domain.prepareExecution(f.reference)).kind).toBe("sleep");
+		expect(await db.socialPost.findUniqueOrThrow({where:{id:f.post.id}})).toMatchObject({status:"scheduled"});
 		const context=createDatabaseTestContext();context.client=db;
 		const deliver=async(ids:readonly string[])=>{await db.executionDispatch.updateMany({where:{id:{in:[...ids]}},data:{acknowledgedAt:new Date()}});};
 		await expect(withServiceEnvironment({},context.bind(()=>withExecutionDispatches(()=>prismaPublicationSchedulingStore.cancel({workspaceId:f.post.workspaceId!,postId:f.post.id,now:new Date()}),{database:db,deliver}))))
 			.resolves.toMatchObject({status:"cancelled"});
-		// The claim history and counters stay with the attempt.
-		expect(await db.socialPublicationAttempt.findUniqueOrThrow({where:{id:attemptId}})).toMatchObject({nativeStartCount:deferred.nativeStartCount,providerCallCount:deferred.providerCallCount,budgetWaitMs:deferred.budgetWaitMs});
-		expect(await db.publicationClaim.count({where:{attemptId}})).toBe(1);
-
-		// Every earlier wake, and a full budget again, cannot start it.
+		// The never-claimed attempt goes with the cancellation; whatever remains holds no credit.
+		for(const row of await db.socialPublicationAttempt.findMany({where:{socialPostId:f.post.id}}))expect(row.budgetWaitMs).toBe(0);
 		await db.publicationBudgetWindow.deleteMany();
-		for(const stale of [f.reference,retry])expect(["superseded","terminal"]).toContain((await f.domain.prepareExecution(stale)).kind);
-		expect(await db.publicationClaim.count({where:{attempt:{socialPostId:f.post.id}}})).toBe(1);
+		for(const stale of [f.reference,await pendingReference(f.post.id)])expect(["superseded","terminal"]).toContain((await f.domain.prepareExecution(stale)).kind);
+		expect(await db.publicationClaim.count({where:{attempt:{socialPostId:f.post.id}}})).toBe(0);
 		expect(await db.socialPost.findUniqueOrThrow({where:{id:f.post.id}})).toMatchObject({status:"cancelled"});
+	});
+
+	test("an existing account row with a blank provider ID fails as a destination needing reconnection before taking a unit",async()=>{
+		const f=await active();
+		await db.socialAccount.update({where:{id:f.post.socialAccountId!},data:{providerAccountId:"  "}});
+		const before=await db.publicationBudgetWindow.findMany();
+		expect((await f.domain.prepareExecution(f.reference)).kind).toBe("terminal");
+		expect(await db.socialPost.findUniqueOrThrow({where:{id:f.post.id}})).toMatchObject({status:"failed",errorCode:"social_account_reconnect_required"});
+		expect(await db.publicationBudgetWindow.findMany()).toEqual(before);
 	});
 
  test("an occupied account confirms its peer deadline and an independent targeted continuation without polling",async()=>{

@@ -11,6 +11,11 @@ CREATE TABLE "PublicationBudgetWindow" (
     CONSTRAINT "PublicationBudgetWindow_used_positive" CHECK ("used" >= 1)
 );
 
--- Time an attempt waited on a spent budget; the retry elapsed cap leaves it out.
+-- One budget unit per attempt. budgetTakenAt marks the unit; budgetDeferredSince
+-- is an unsettled wait; budgetWaitMs holds only settled, elapsed waits, which
+-- the retry elapsed cap leaves out.
 ALTER TABLE "SocialPublicationAttempt" ADD COLUMN "budgetWaitMs" INTEGER NOT NULL DEFAULT 0,
-    ADD CONSTRAINT "SocialPublicationAttempt_budgetWaitMs_nonnegative" CHECK ("budgetWaitMs" >= 0);
+    ADD COLUMN "budgetTakenAt" TIMESTAMPTZ(3),
+    ADD COLUMN "budgetDeferredSince" TIMESTAMPTZ(3),
+    ADD CONSTRAINT "SocialPublicationAttempt_budgetWaitMs_nonnegative" CHECK ("budgetWaitMs" >= 0),
+    ADD CONSTRAINT "SocialPublicationAttempt_budget_wait_settled" CHECK ("budgetTakenAt" IS NULL OR "budgetDeferredSince" IS NULL);
