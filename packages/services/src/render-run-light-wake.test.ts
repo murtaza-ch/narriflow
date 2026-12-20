@@ -13,6 +13,7 @@ const PROJECT = "00000000-0000-4000-8000-000000000001";
 const CLIP = "00000000-0000-4000-8000-000000000002";
 const RUN = "00000000-0000-4000-8000-0000000000a1";
 const WORK_SET = "00000000-0000-4000-8000-0000000000a2";
+const WORKSPACE = "00000000-0000-4000-8000-000000000003";
 const PARENT_DISPATCH = "00000000-0000-4000-8000-0000000000a3";
 const ADMITTED = "00000000-0000-4000-8000-0000000000b1";
 const WAITING = "00000000-0000-4000-8000-0000000000b2";
@@ -28,8 +29,11 @@ type Event = { seq: number; workflowRunId: string; stage: string; status: string
 
 const spies: Array<{ mockRestore(): void }> = [];
 afterEach(() => { for (const spy of spies.splice(0)) spy.mockRestore(); });
+/** Stands in for the progress outbox and counts what reaches it. */
 function quietOutbox() {
-  spies.push(spyOn(progressOutbox, "appendProgressEventDispatch").mockImplementation((async () => ({})) as never));
+  const spy = spyOn(progressOutbox, "appendProgressEventDispatch").mockImplementation((async () => ({})) as never);
+  spies.push(spy);
+  return () => spy.mock.calls.length;
 }
 
 async function driver(group: Group, acknowledged = true): Promise<Dispatch> {
@@ -46,7 +50,7 @@ async function watchdog(group: Group, acknowledged = true): Promise<Dispatch> {
 /** A render run with one group admitted to a slot and one still waiting for one.
  * Every statement and write is recorded; nothing here takes a lock it does not name. */
 async function world(change: { deadline?: Date; groups?: (groups: Group[]) => Group[]; dispatches?: (dispatches: Dispatch[], groups: Group[]) => Promise<Dispatch[]>;
-  runStatusAtLock?: string; events?: Event[] } = {}) {
+  runStatusAtLock?: string; events?: Event[]; epochAtLock?: number; lockedPath?: "real"; run?: Record<string, unknown> } = {}) {
   const admitted: Group = { id: ADMITTED, status: "running", generation: 2, deploymentEpoch: 1, operationDeadlineAt: change.deadline ?? new Date(NOW.getTime() + 30 * 60_000), chargedAttemptCount: 1 };
   const waiting: Group = { id: WAITING, status: "queued", generation: 1, deploymentEpoch: 1, operationDeadlineAt: null, chargedAttemptCount: 0 };
   const groups = change.groups ? change.groups([admitted, waiting]) : [admitted, waiting];
@@ -57,18 +61,21 @@ async function world(change: { deadline?: Date; groups?: (groups: Group[]) => Gr
   const variants = [{ id: render(1), status: "completed" }, { id: render(2), status: "rendering" }, { id: render(3), status: "pending" }].map(variant => ({ ...variant,
     clipId: CLIP, workflowRunId: RUN, resolution: "1080p", editorRevision: null, failureDisposition: null, clip: { editorRevision: 1 }, exportVariant: null, exportVariantId: null }));
   const run = { id: RUN, projectId: PROJECT, stage: "clip_rendering", status: "waiting", generation: 1, deploymentEpoch: 1, requestedCount: 3, progress: 0,
-    renderWorkSetGeneration: WORK_SET, renderWorkSetFrozenAt: NOW, project: { ingestStatus: "ready", sourceStorageKey: "sources/a.mp4" } };
+    renderWorkSetGeneration: WORK_SET, renderWorkSetFrozenAt: NOW, attemptId: null, project: { ingestStatus: "ready", sourceStorageKey: "sources/a.mp4", workspaceId: WORKSPACE }, ...change.run };
   const events: Event[] = [...(change.events ?? [])];
   const sql: string[] = [];
   const writes: string[] = [];
   let locked = false;
   const rows: Record<string, Record<string, (args: never) => unknown>> = {
-    workflowRun: { findUnique: () => locked && change.runStatusAtLock ? { ...run, status: change.runStatusAtLock } : run },
-    renderGroup: { findMany: ({ where }: { where: { status?: { in: string[] } } }) => groups.filter(group => !where.status || where.status.in.includes(group.status))
-      .map(group => ({ ...group, workflowRunId: RUN, clipId: CLIP, exportIdentity })) },
+    workflowRun: { findUnique: () => locked && change.runStatusAtLock ? { ...run, status: change.runStatusAtLock } : run, findUniqueOrThrow: () => run,
+      update: ({ data }: { data: Record<string, unknown> }) => Object.assign(run, data) },
+    renderGroup: { findMany: ({ where }: { where: { status?: { in: string[] }; id?: { in: string[] } } }) => groups
+      .filter(group => (!where.status || where.status.in.includes(group.status)) && (!where.id || where.id.in.includes(group.id)))
+      .map(group => ({ leaseExpiresAt: null, nextAttemptAt: null, settledAt: null, workSetGeneration: WORK_SET, ...group, workflowRunId: RUN, clipId: CLIP, exportIdentity })) },
     renderGroupMember: { findMany: ({ where }: { where: { groupId: { in: string[] } } }) => members.filter(member => where.groupId.in.includes(member.groupId)) },
     clipRender: { findMany: ({ where }: { where: { id?: { in: string[] } } }) => variants.filter(variant => !where.id || where.id.in.includes(variant.id)) },
-    executionDispatch: { findMany: ({ where }: { where: { deliveryKey: { in: string[] } } }) => dispatches.filter(row => where.deliveryKey.in.includes(row.deliveryKey)) },
+    executionDispatch: { findMany: ({ where }: { where: { deliveryKey: { in: string[] } } }) => dispatches.filter(row => where.deliveryKey.in.includes(row.deliveryKey)),
+      findFirstOrThrow: () => ({ id: PARENT_DISPATCH }) },
     project: { findFirst: () => ({ id: PROJECT }) },
     workflowEvent: {
       findUnique: ({ where }: { where: { dedupeKey: string } }) => events.find(event => event.dedupeKey === where.dedupeKey) ?? null,
@@ -77,11 +84,21 @@ async function world(change: { deadline?: Date; groups?: (groups: Group[]) => Gr
       create: ({ data }: { data: Event }) => { events.push(data); return { ...data, id: crypto.randomUUID() }; },
     },
   };
-  const query = async (strings: TemplateStringsArray) => {
+  const query = async (strings: TemplateStringsArray, ...values: unknown[]) => {
     const text = strings.join("?");
     sql.push(text);
     if (text.includes("FROM \"Project\"") && text.includes("FOR UPDATE")) locked = true;
-    if (text.includes("SELECT \"epoch\" FROM \"ExecutionEpoch\"")) return [{ epoch: 1 }];
+    // The fence the operator advances: the locked read sees its current value.
+    if (text.includes("SELECT \"epoch\" FROM \"ExecutionEpoch\"")) return [{ epoch: text.includes("FOR SHARE") ? change.epochAtLock ?? 1 : 1 }];
+    if (text.includes("INSERT INTO \"ExecutionDispatch\"")) {
+      const [id, kind, subjectKind, subjectId, generation, deploymentEpoch, inputHash, deliveryKey, dueAt, wakeKind, deadlineKind, observedDeadlineAt] = values as [string, string, string, string, number, number, string, string, Date, string | null, string | null, Date | null];
+      const row = { id, kind, subjectKind, subjectId, generation, deploymentEpoch, inputHash, deliveryKey, dueAt, nextDeliveryAt: NOW, deliveryAttempts: 0, acknowledgedAt: null,
+        destinationId: null, wakeKind, deadlineKind, observedDeadlineAt, deadLetteredAt: null, errorCode: null };
+      dispatches.push(row);
+      writes.push("executionDispatch.insert");
+      return [row];
+    }
+    if (text.includes("SELECT kind, id FROM (")) return [{ kind: "workflow_run", id: RUN }];
     if (text.includes("clock_timestamp")) return [{ databaseNow: NOW, now: NOW }];
     if (text.includes("SELECT * FROM \"ExecutionDispatch\" WHERE \"id\"")) return [{ id: PARENT_DISPATCH, deploymentEpoch: 1, kind: "render_run", subjectKind: "workflow_run",
       subjectId: RUN, generation: 1, inputHash: HASH, deliveryKey: "ed_parent", dueAt: NOW, nextDeliveryAt: NOW, deliveryAttempts: 1, acknowledgedAt: NOW, destinationId: "d",
@@ -108,9 +125,10 @@ async function world(change: { deadline?: Date; groups?: (groups: Group[]) => Gr
   });
   const lifecycle = new WorkflowRunLifecycle({ prisma: db as unknown as PrismaClient });
   const lockedSettlement: RenderRunSettlement = { kind: "settled", dispatchIds: [], outcome: { status: "completed", requested: 3, succeeded: 3, failed: 0, superseded: 0, followUpWorkflowRunId: null } };
-  const locked_ = spyOn(lifecycle as never, "settleRenderRunLocked").mockImplementation((async () => lockedSettlement) as never);
+  const locked_ = spyOn(lifecycle as never, "settleRenderRunLocked");
+  if (change.lockedPath !== "real") locked_.mockImplementation((async () => lockedSettlement) as never);
   spies.push(locked_);
-  return { lifecycle, sql, writes, events, lockedCalls: () => locked_.mock.calls.length, lockedSettlement, dispatches };
+  return { lifecycle, db, sql, writes, events, lockedCalls: () => locked_.mock.calls.length, lockedSettlement, dispatches, run };
 }
 
 const LOCKS = [/pg_advisory_xact_lock/, /"WorkflowRun".*FOR (UPDATE|SHARE)/, /"RenderGroup".*FOR UPDATE/, /"RenderGroupMember".*FOR UPDATE/, /"ClipRender".*FOR UPDATE/];
@@ -176,6 +194,39 @@ describe("the light parent wake", () => {
     }
   }));
 
+  test("an epoch fence that advances after the counts are read stops the wake before any write", bindServiceTestEnvironment(async () => {
+    const outbox = quietOutbox();
+    const f = await world({ epochAtLock: 2 });
+    expect(await f.lifecycle.settleRenderRun(reference)).toBe(f.lockedSettlement);
+    expect(f.writes).toEqual([]);
+    expect(f.events).toEqual([]);
+    expect(outbox()).toBe(0);
+    // The epoch is locked before the Project row, as the locked settlement orders them.
+    const epoch = f.sql.findIndex(statement => statement.includes("\"ExecutionEpoch\"") && statement.includes("FOR SHARE"));
+    expect(epoch).toBeGreaterThan(-1);
+    expect(f.sql.slice(epoch).some(statement => statement.includes("FROM \"Project\"") && statement.includes("FOR UPDATE"))).toBe(false);
+  }));
+
+  test("the locked settlement re-arms a restored group's missing watchdog at its exact epoch and generation", bindServiceTestEnvironment(async () => {
+    quietOutbox();
+    // A restore advanced the admitted group's generation, kept its deadline and
+    // appended only its driver.
+    const f = await world({ lockedPath: "real", groups: groups => groups.map(group => group.id === ADMITTED ? { ...group, status: "queued", generation: 3 } : group),
+      dispatches: async (_rows, groups) => [await driver(groups[0]!), await driver(groups[1]!)] });
+    const settled = await f.lifecycle.settleRenderRun(reference);
+    expect(f.lockedCalls()).toBe(1);
+    const deadline = new Date(NOW.getTime() + 30 * 60_000);
+    const armed = f.dispatches.filter(row => (row as { deadlineKind?: string }).deadlineKind === "operation");
+    expect(armed).toMatchObject([{ kind: "operation_driver", subjectKind: "render_group", subjectId: ADMITTED, deploymentEpoch: 1, generation: 3, inputHash: HASH,
+      dueAt: deadline, observedDeadlineAt: deadline }]);
+    expect(armed[0]?.deliveryKey).toBe((await watchdog({ id: ADMITTED, status: "queued", generation: 3, deploymentEpoch: 1, operationDeadlineAt: deadline, chargedAttemptCount: 1 })).deliveryKey);
+    expect(settled).toMatchObject({ kind: "settled", outcome: { status: "pending" }, dispatchIds: [armed[0]!.id],
+      wait: { dueAt: deadline, deliveryId: armed[0]!.id, deadlines: [{ observedDeadlineAt: deadline, reference: { dispatchId: armed[0]!.id, generation: 3 } }] } });
+    // A second settlement finds the row it armed and appends nothing new.
+    await f.lifecycle.settleRenderRun(reference);
+    expect(f.dispatches.filter(row => (row as { deadlineKind?: string }).deadlineKind === "operation")).toHaveLength(1);
+  }));
+
   test("a run that settled while the wake read it reports nothing and defers to the locked settlement", bindServiceTestEnvironment(async () => {
     quietOutbox();
     const f = await world({ runStatusAtLock: "completed" });
@@ -207,12 +258,26 @@ describe("render progress never goes backwards", () => {
       errorCode: null, transition: `child_completed:${render(2)}` });
     expect(f.events.map(event => event.progress)).toEqual([30, 30]);
     expect(f.events[1]?.payload.progress).toBe(30);
-    // A higher percent passes, and the terminal event is never held back.
+    // A higher percent passes, and a terminal event that carries a lower one is held at it too.
     await appendWorkflowEvent(tx, { projectId: PROJECT, workflowRunId: RUN, attemptId: WORK_SET, stage: "clip_rendering", status: "waiting", progress: 60,
       errorCode: null, transition: "groups_progress:2:0:0" });
     await appendWorkflowEvent(tx, { projectId: PROJECT, workflowRunId: RUN, attemptId: WORK_SET, stage: "clip_rendering", status: "failed", progress: 10,
       errorCode: "x", transition: "terminal:failed" });
-    expect(f.events.map(event => event.progress)).toEqual([30, 30, 60, 10]);
+    expect(f.events.map(event => event.progress)).toEqual([30, 30, 60, 60]);
+  }));
+
+  test("source cancellation after a light wake keeps the reported percent", bindServiceTestEnvironment(async () => {
+    quietOutbox();
+    const f = await world();
+    await f.lifecycle.settleRenderRun(reference);
+    // The source changed. The run row still holds the 0 the light wake left alone.
+    Object.assign(f.run, { status: "cancelled", errorCode: "source_replaced" });
+    const lifecycle = f.lifecycle as unknown as { sourceCancellationPage(...args: unknown[]): Promise<{ dispatchIds: string[] }> };
+    spies.push(spyOn(lifecycle as never, "emitFinishedOperations").mockImplementation((async () => {}) as never));
+    spies.push(spyOn(lifecycle as never, "appendStableExecutionWake").mockImplementation((async () => ({ reference: { dispatchId: crypto.randomUUID() } })) as never));
+    await lifecycle.sourceCancellationPage(f.db, { projectId: PROJECT, deploymentEpoch: 1, errorCode: "source_replaced", cancelledAt: NOW });
+    expect(f.events.map(event => [event.status, event.progress])).toEqual([["waiting", 30], ["failed", 30]]);
+    expect(f.events[1]?.payload.progress).toBe(30);
   }));
 
   test("another run's events and other stages set no floor", bindServiceTestEnvironment(async () => {

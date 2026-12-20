@@ -97,7 +97,7 @@ async function renderGroupObligations(db: Pick<PrismaClient, "executionDispatch"
   return {
     drivers: keys.map(key => byKey.get(key.driver) ?? null),
     watchdogs: keys.flatMap(key => key.watchdog && key.group.operationDeadlineAt
-      ? [{ groupId: key.group.id, observedDeadlineAt: key.group.operationDeadlineAt, row: byKey.get(key.watchdog) ?? null }] : []),
+      ? [{ group: key.group, observedDeadlineAt: key.group.operationDeadlineAt, row: byKey.get(key.watchdog) ?? null, driver: byKey.get(key.driver) ?? null }] : []),
   };
 }
 /** An explicit release delays its next generation for physical process drain.
@@ -2753,6 +2753,10 @@ export class WorkflowRunLifecycle {
     if (!await this.prisma.project.findFirst({ where: { id: run.projectId, ...accessibleProjectWhere(now), workspace: { status: "active" } }, select: { id: true } })) return null;
     const counts = await renderGroupParentProgress(this.prisma, run.id);
     const reported = await this.transaction(async (tx) => {
+      // The epoch first, as in `lockRenderRun`: the progress dispatch below joins
+      // the current epoch, so a fence that moved since the read above ends here.
+      const [fenced] = await tx.$queryRaw<Array<{ epoch: number }>>`SELECT "epoch" FROM "ExecutionEpoch" WHERE "id" = 1 FOR SHARE`;
+      if (fenced?.epoch !== reference.deploymentEpoch) return false;
       // Events are ordered on the Project row. Holding it first orders this event
       // against the terminal one, so a late wake never reports a finished run as live.
       await tx.$queryRaw`SELECT "id" FROM "Project" WHERE "id" = ${run.projectId}::uuid FOR UPDATE`;
@@ -2784,16 +2788,25 @@ export class WorkflowRunLifecycle {
         const groups = await tx.renderGroup.findMany({ where: { workflowRunId: state.run.id, status: { in: ["queued", "running"] } }, orderBy: { id: "asc" },
           select: { id: true, generation: true, deploymentEpoch: true, operationDeadlineAt: true } });
         if (!groups.length) throw new Error("render_parent_obligation_missing");
-        // Admission and every retry commit the group's watchdog, so this only reads
-        // them. A pending delivery is sent again; the wait stays bounded either way.
+        // Admission and every retry commit the group's watchdog, so this normally
+        // only reads them, and sends a pending delivery again. A restore advances a
+        // live group's generation and keeps its deadline but appends only its
+        // driver (`execution-source-recovery-pages.ts`), so a missing watchdog is
+        // re-armed here at the group's exact epoch and generation.
         const deadlines: { reference: ExecutionDispatchReference; observedDeadlineAt: Date }[] = [];
         for (const watchdog of (await renderGroupObligations(tx, groups)).watchdogs) {
-          if (!watchdog.row) {
-            console.warn(JSON.stringify({ level: "error", message: "render_group_watchdog_missing", workflowRunId: state.run.id, groupId: watchdog.groupId }));
-            continue;
+          let row = watchdog.row;
+          if (!row) {
+            console.warn(JSON.stringify({ level: "error", message: "render_group_watchdog_missing", workflowRunId: state.run.id, groupId: watchdog.group.id, rearmed: Boolean(watchdog.driver) }));
+            // Without its driver the group has no input hash to bind to; the next
+            // wake's preparation re-registers both under these locks.
+            if (!watchdog.driver) continue;
+            const { group, observedDeadlineAt } = watchdog;
+            row = { acknowledgedAt: null, reference: (await appendExecutionDispatch(tx, { deploymentEpoch: group.deploymentEpoch, generation: group.generation, kind: "operation_driver",
+              subject: { kind: "render_group", id: group.id }, inputHash: watchdog.driver.reference.inputHash, dueAt: observedDeadlineAt, deadlineKind: "operation", observedDeadlineAt })).reference };
           }
-          if (!watchdog.row.acknowledgedAt) dispatchIds.push(watchdog.row.reference.dispatchId);
-          deadlines.push({ reference: watchdog.row.reference, observedDeadlineAt: watchdog.observedDeadlineAt });
+          if (!row.acknowledgedAt) dispatchIds.push(row.reference.dispatchId);
+          deadlines.push({ reference: row.reference, observedDeadlineAt: watchdog.observedDeadlineAt });
         }
         // Every live group may still be waiting for a slot. A group outcome wakes the
         // parent sooner; the recheck only keeps the wait bounded.

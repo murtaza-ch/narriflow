@@ -61,11 +61,15 @@ export async function appendWorkflowEvent(tx: Tx, input: WorkflowEventInput) {
   `;
   const project = projects[0];
   if (!project) throw new Error("Workflow event project unavailable");
-  // Render progress never goes backwards. The parent's progress wake writes no
-  // WorkflowRun row, so a child event can carry an older stored percent. The
-  // Project row above orders every event, so this read sees each earlier one.
+  // Render progress never goes backwards, whatever the status. The parent's
+  // progress wake writes no WorkflowRun row, so a child or cancellation event can
+  // carry an older stored percent. A run gets one work-set generation for its life
+  // (`admitRenderGroupsWithinTransaction`), and a fresh work set is a fresh run,
+  // so the run is the scope. Child events carry group tokens, not the work-set
+  // generation, so the attempt cannot be. The Project row above orders every
+  // event, so this read sees each earlier one.
   let progress = input.progress;
-  if (input.stage === "clip_rendering" && ["queued", "running", "waiting"].includes(input.status)) {
+  if (input.stage === "clip_rendering") {
     const latest = await tx.workflowEvent.findFirst({ where: { projectId: input.projectId, workflowRunId: input.workflowRunId, stage: "clip_rendering" },
       orderBy: { seq: "desc" }, select: { progress: true } });
     if (latest && latest.progress > progress) progress = latest.progress;
