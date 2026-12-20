@@ -1,5 +1,5 @@
 import posthog from "posthog-js";
-import { isUntrackedPath, scrubAnalyticsEvent } from "./lib/analytics";
+import { isUntrackedPath, keepAnalyticsEvent, scrubAnalyticsEvent } from "./lib/analytics";
 
 const token = process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN;
 
@@ -10,7 +10,13 @@ if (token && !isUntrackedPath(window.location.pathname)) {
     defaults: "2026-08-30",
     person_profiles: "identified_only",
     capture_exceptions: true,
-    before_send: scrubAnalyticsEvent,
+    // Milestones only: server events record what happened, so clicks, page exits,
+    // web vitals and dead clicks would only add billed volume.
+    autocapture: false,
+    capture_pageleave: false,
+    capture_performance: false,
+    capture_dead_clicks: false,
+    before_send: event => scrubAnalyticsEvent(keepAnalyticsEvent(event)),
     // Clicked text can be a title, caption or transcript, so it stays in the browser.
     mask_all_text: true,
     mask_all_element_attributes: true,

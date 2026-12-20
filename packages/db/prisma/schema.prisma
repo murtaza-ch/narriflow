@@ -3266,6 +3266,16 @@ model PerformanceGuidance {
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 }
 
+/// Product Event Cursor: the last ledger row the hourly forwarder sent to PostHog,
+/// in `(forwardedAt, forwardedId)` order. One row. It moves only after a send
+/// succeeds, so a missed or failed run is caught up by the next one.
+model ProductEventCursor {
+  id          String   @id
+  forwardedAt DateTime
+  forwardedId String
+  updatedAt   DateTime
+}
+
 model ProjectAnalyticsEvent {
   id        String             @id @default(uuid()) @db.Uuid
   projectId String             @db.Uuid

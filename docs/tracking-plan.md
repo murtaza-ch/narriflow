@@ -13,7 +13,12 @@ The catalog of product analytics events in PostHog. Change this file with the co
 
 ## How server events reach PostHog
 
-`packages/services/src/product-events.ts` runs in the hourly cron and forwards the previous hour from the existing ledgers, using each row's ID as the event `uuid`. Events appear up to an hour late. A missed cron run loses that hour, because windows never overlap: a re-sent event could be billed twice. To add an event, map its ledger row in that file.
+`packages/services/src/product-events.ts` runs in the hourly cron and forwards ledger rows to PostHog, using each row's ID as the event `uuid`. Events appear up to an hour late.
+
+- **Cursor.** One `ProductEventCursor` row holds the last row sent, ordered by write time then ID. Each run pages forward from it and stops two minutes before its scheduled time, leaving room for rows still committing. The cursor moves only after PostHog accepts a page. A missed run or a failed send is caught up by the next run.
+- **Bounds.** A run sends at most 10 pages of 2,000 rows and logs `product_events_backlog` when it stops at that limit. The next run continues from the cursor.
+- **Resends.** Two overlapping runs can send one page twice. PostHog deduplicates it by `uuid`. The first run with no cursor starts one hour back.
+- **Kept only.** The query reads only the rows it maps, so the run limit counts only events it sends. To add an event, map its ledger row in that file.
 
 ## Funnel
 
@@ -21,15 +26,12 @@ The catalog of product analytics events in PostHog. Change this file with the co
 | --- | --- | --- |
 | Acquisition | `user_sign_up` | User |
 | | `workspace_create` | Workspace |
-| Activation | `import_submit` | Browser |
+| Activation | `import_submit` (`source`: `link`, `drive`, `rss` or `file`) | Browser |
 | | `project_create` (`source_type`) | Project |
-| | `import_complete`, `import_partial`, `import_fail`, `import_cancel` | Operation |
+| | `import_fail`, `import_cancel` | Operation. An intake that stopped before a Project existed is attributed to its Upload Session's uploader |
 | | `clip_generation_complete`, `_partial`, `_fail`, `_cancel` | Operation |
-| | `clip_export_create` | Export |
 | | `clip_export_complete`, `_partial`, `_fail`, `_cancel` | Operation |
-| | `clip_render_complete` | Ledger |
-| | `clip_download_start` | Ledger |
-| Retention | `social_post_schedule`, `_publish` (`publish_delay_sec`), `_fail` (`error_code`), `_cancel`, all with `platform` | Ledger |
+| Retention | `social_post_schedule`, `social_post_publish` (`publish_delay_sec`), both with `platform` | Ledger |
 | Referral | `review_send`, `review_open`, `review_changes_request`, `review_item_approve` | Ledger |
 | | `campaign_schedule`, `campaign_approve` | Ledger |
 | Revenue | `upgrade_prompt_view` (`target_tier`) | Browser |
@@ -38,7 +40,21 @@ The catalog of product analytics events in PostHog. Change this file with the co
 
 Feature adoption: `brand_profile_create`, `brand_profile_apply`, `clip_dub_complete`, `social_copy_generate`, `generated_image_complete`.
 
-PostHog also records `$pageview` and autocapture in the browser, with text masked.
+### Kept in Postgres, not forwarded
+
+These repeat per clip or per person and would dominate the PostHog bill. Read them from Postgres.
+
+| Not forwarded | Read instead |
+| --- | --- |
+| `clip_render_complete` | `ClipRender`, `ProjectAnalyticsEvent` `render_completed` |
+| `clip_export_create` | `ClipExport` |
+| `clip_download_start` | `ProjectAnalyticsEvent` `download_opened` |
+| `import_complete`, `import_partial` | A handed-off intake finishes with its generation, so `clip_generation_complete` and `_partial` already count it |
+| `social_post_cancel`, `social_post_fail` | `SocialPost`, `PublicationAnalyticsIntent` |
+
+### Browser
+
+PostHog in the browser sends only `$exception`, the three intent events above, and `$pageview` on public pages: the landing page, `/pricing`, `/privacy`, `/terms`, `/connector`, `/docs` and `/blog`. Autocapture, `$pageleave`, web vitals and dead clicks are off. App pages send no pageview. Text stays masked and session replay is off.
 
 ## Recommended definitions
 

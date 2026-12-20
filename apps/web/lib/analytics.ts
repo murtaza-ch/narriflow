@@ -13,6 +13,9 @@ const client = () => (typeof window === "undefined" ? undefined : window.narrifl
 /** Their URLs grant access, and their visitors are outside recipients who never signed up. */
 const CAPABILITY_ROUTE = /\/(review|share|invite)\/[^/?#]+/;
 export const isUntrackedPath = (pathname: string) => /^\/(review|share|invite)(\/|$)/.test(pathname);
+/** The landing page, `(marketing)` pages, docs and blog: traffic and first touch come from
+ * these. Signed-in work is counted by server events, so app pageviews stay home. */
+export const isPublicPagePath = (pathname: string) => /^\/(?:(?:pricing|privacy|terms|connector)\/?|(?:blog|docs)(?:\/.*)?)?$/.test(pathname);
 
 const scrubLink = (value: string) => value.replace(CAPABILITY_ROUTE, "/$1/[token]").replace(/[?#].*$/, "");
 /** Recursive, because PostHog copies the page URL into nested objects such as web vitals. */
@@ -30,6 +33,13 @@ export function scrubAnalyticsEvent<Event extends { properties?: unknown; $set?:
   const scrubbed = { ...event };
   for (const section of ["properties", "$set", "$set_once"] as const) if (event[section]) scrubbed[section] = scrubLinks(event[section]);
   return scrubbed;
+}
+
+/** Drops app pageviews. Every other event passes, including `$exception`. */
+export function keepAnalyticsEvent<Event extends { event?: string; properties?: unknown } | null>(event: Event): Event | null {
+  if (event?.event !== "$pageview") return event;
+  const pathname = (event.properties as { $pathname?: unknown } | undefined)?.$pathname;
+  return typeof pathname === "string" && isPublicPagePath(pathname) ? event : null;
 }
 
 /** Intent only: what a person tried. What happened is recorded by the server, so
