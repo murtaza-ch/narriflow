@@ -79,9 +79,9 @@ export function formatDailySummary(day: PlatformMetrics, week: PlatformMetrics):
     `Subscriptions 7d: ${w.subscriptions.new} new · ${w.subscriptions.upgraded} upgraded · ${w.subscriptions.downgraded} downgraded · ${w.subscriptions.cancelled} cancelled`,
     `Churn 7d: ${share(w.churn.leftPaid, w.churn.paidAtStart, "paid Workspaces", w.churn.rate)} left paid${churnTiers.length ? ` · ${churnTiers.join(" · ")}` : ""}`,
     `Estimated MRR: ${usd(day.mrr.totalUsd)}${mrrTiers.length ? ` (${mrrTiers.join(" · ")})` : ""}`,
-    `Cost 7d${partial.has("cost") ? "*" : ""}: ${usd(w.cost.totalUsd)} · ${w.cost.costPerClipUsd.total === null ? "no clips" : `${usd(w.cost.costPerClipUsd.total)} a clip`} · margin ${usd(w.cost.marginUsd)}${w.cost.scaling.length ? "" : " · estimate, no invoice entered"}`,
+    `Cost 7d${partial.has("cost") ? "*" : ""}: ${usd(w.cost.totalUsd)} · ${w.cost.costPerClipUsd.total === null ? "no clips" : `${usd(w.cost.costPerClipUsd.total)} a clip`} · margin ${w.incomplete.includes("margin") ? "est. " : ""}${usd(w.cost.marginUsd)}${w.cost.scaling.length ? "" : " · estimate, no invoice entered"}`,
     // Evaluated after every line above, so it sees each mark they set.
-    ...(marked || partial.has("cost") ? ["_* Free Projects are deleted after 72 hours, so a marked 7-day figure misses theirs and shows no change_"] : []),
+    `_Free Projects are deleted after 72 h; counts read live rows.${marked || partial.has("cost") ? " A 7-day figure marked * misses them and shows no change." : ""}_`,
     "Full tables: `bun run metrics:report -- --window 7d`",
   ];
   const message = lines.join("\n");

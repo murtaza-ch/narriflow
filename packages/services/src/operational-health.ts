@@ -57,17 +57,26 @@ export function evaluateOperationalHealth(snapshot: OperationalSnapshot): Operat
 }
 
 const HOUR_MS = 60 * 60_000;
+/** Counted windows close this long before the tick: a row stamped just before it whose
+ * transaction commits a moment later is still read, by the next tick. */
+export const SETTLEMENT_GRACE_MS = 5 * 60_000;
+
+/** The counted window of `hours` that the tick at `scheduledAt` reads. */
+export function countedWindow(scheduledAt: Date, hours: number): { from: Date; to: Date } {
+  const to = new Date(scheduledAt.getTime() - SETTLEMENT_GRACE_MS);
+  return { from: new Date(to.getTime() - hours * HOUR_MS), to };
+}
 
 /** Runs inside the hourly cron, so it never wakes a suspended database by itself.
- * Counted windows end at the tick's `scheduledAt`, not at the query: the next tick
- * starts where this one ended, however late either ran. Stuck-work ages read the
+ * Counted windows end 5 minutes before the tick's `scheduledAt`, not at the query: the
+ * next tick starts where this one ended, however late either ran, and a late commit
+ * lands in a window not yet read. Stuck-work ages read the
  * database clock. Work from a superseded epoch never leaves these tables as
  * acknowledged, so both stuck-work reads stay on the current epoch or one cutover
  * would alarm forever. Counted alerts read `sharedMetricSql`, so they agree with
  * the platform metrics. */
 export async function readOperationalSnapshot(database: Pick<PrismaClient, "$queryRaw">, scheduledAt: Date): Promise<OperationalSnapshot> {
-  const hour = sqlBounds({ from: new Date(scheduledAt.getTime() - HOUR_MS), to: scheduledAt });
-  const twoHours = sqlBounds({ from: new Date(scheduledAt.getTime() - 2 * HOUR_MS), to: scheduledAt });
+  const hour = sqlBounds(countedWindow(scheduledAt, 1)), twoHours = sqlBounds(countedWindow(scheduledAt, 2));
   const [row] = await database.$queryRaw<SnapshotRow[]>`
     WITH clock AS (SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now)
     SELECT

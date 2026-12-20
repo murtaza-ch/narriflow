@@ -3,7 +3,7 @@ import { Prisma } from "@prisma/client";
 import { BUSINESS_ADDITIONAL_SEAT_PRICE_CENTS, PLAN_CATALOG } from "@narriflow/validators";
 import { modalUsdPerSecond, TRANSCRIPTION_USD_PER_HOUR } from "./operating-cost-rates";
 import {
-  buildCost, classifyTierChange, costScales, incompleteSections, latestInvoices, metricWindows, monthlyRevenueUsd, monthWindow, PURGEABLE_SECTIONS, readMonthUsage, readPlatformMetrics,
+  buildCost, classifyTierChange, missingPriceInputs, costScales, incompleteSections, latestInvoices, metricWindows, monthlyRevenueUsd, monthWindow, PURGEABLE_SECTIONS, readMonthUsage, readPlatformMetrics,
   readWindowRows, type CostRow, type PlanRow,
 } from "./platform-metrics";
 
@@ -49,7 +49,7 @@ describe("plans", () => {
     expect(classifyTierChange("legacy", "pro")).toBeNull();
   });
   test("revenue uses list prices: monthly, annual over twelve, and Business seats", () => {
-    expect(monthlyRevenueUsd({ tier: "creator", interval: "monthly", workspaces: 2, seats: 0 })).toBe(30);
+    expect(monthlyRevenueUsd({ tier: "creator", interval: "monthly", workspaces: 2, seats: 0, unknownSeats: 0 })).toBe(30);
     expect(monthlyRevenueUsd({ tier: "free", interval: null, workspaces: 9, seats: 3 })).toBe(0);
     expect(monthlyRevenueUsd({ tier: "business", interval: "monthly", workspaces: 1, seats: 2 })).toBe(59);
     expect(monthlyRevenueUsd({ tier: "business", interval: "annual", workspaces: 1, seats: 1 })).toBeCloseTo((PLAN_CATALOG.business.annualPriceCents + BUSINESS_ADDITIONAL_SEAT_PRICE_CENTS.annual) / 1200);
@@ -75,7 +75,7 @@ describe("invoices", () => {
 describe("buildCost", () => {
   const window = metricWindows("7d", end).current;
   const row = (input: Partial<CostRow> & Pick<CostRow, "item" | "amount">): CostRow => ({ workspaceId: "w-pro", tier: "pro", status: "active", interval: "monthly", seats: 0, ...input });
-  const plans: PlanRow[] = [{ startTier: "pro", startStatus: "active", endTier: "pro", endStatus: "active", interval: "monthly", workspaces: 1, seats: 0 }];
+  const plans: PlanRow[] = [{ startTier: "pro", startStatus: "active", endTier: "pro", endStatus: "active", interval: "monthly", workspaces: 1, seats: 0, unknownSeats: 0 }];
 
   test("compute and audio cost by Workspace, shared invoices split per clip, and the worst margin first", () => {
     const cost = buildCost({ window, plans, scales: [], invoices: latestInvoices([{ provider: "neon", month: "2026-11", usd: 30 }]), rows: [
@@ -108,9 +108,9 @@ describe("buildCost", () => {
 
   test("revenue is the plan at the window's start: a Workspace paid then but not now still earns, a new one does not yet", () => {
     const cost = buildCost({ window, scales: [], invoices: new Map(), rows: [], plans: [
-      { startTier: "creator", startStatus: "active", endTier: "free", endStatus: "active", interval: "monthly", workspaces: 1, seats: 0 },
-      { startTier: "free", startStatus: "active", endTier: "pro", endStatus: "active", interval: "monthly", workspaces: 1, seats: 0 },
-      { startTier: "pro", startStatus: "restricted", endTier: "pro", endStatus: "active", interval: "monthly", workspaces: 1, seats: 0 },
+      { startTier: "creator", startStatus: "active", endTier: "free", endStatus: "active", interval: "monthly", workspaces: 1, seats: 0, unknownSeats: 0 },
+      { startTier: "free", startStatus: "active", endTier: "pro", endStatus: "active", interval: "monthly", workspaces: 1, seats: 0, unknownSeats: 0 },
+      { startTier: "pro", startStatus: "restricted", endTier: "pro", endStatus: "active", interval: "monthly", workspaces: 1, seats: 0, unknownSeats: 0 },
     ] });
     expect(cost.byPlan.creator).toMatchObject({ workspaces: 1 });
     expect(cost.byPlan.pro).toMatchObject({ workspaces: 0, revenueUsd: 0 });
@@ -149,6 +149,29 @@ describe("cost reads", () => {
   });
 });
 
+describe("window reads", () => {
+  const texts = async () => {
+    const seen: string[] = [];
+    await readWindowRows({ $queryRaw: async (query: Prisma.Sql) => { seen.push(query.text); return []; } } as never, metricWindows("24h", end).current);
+    return (marker: string) => seen.find(text => text.includes(`metric:${marker}`))!;
+  };
+  test("activation follows each signup for its first 24 hours, in Workspaces it owns", async () => {
+    const activation = (await texts())("activation");
+    expect(activation).toContain(`person."createdAt" >= ($1::timestamp) - interval '24 hours' AND person."createdAt" < ($2::timestamp) - interval '24 hours'`);
+    expect(activation).toContain(`event."createdAt" < person."createdAt" + interval '24 hours'`);
+    expect(activation).toContain(`workspace."ownerUserId" = person.id`);
+    expect(activation).not.toContain("WorkspaceMember");
+  });
+  test("a Workspace closed in the window was active at its start and closed at its end", async () => {
+    const plans = (await texts())("plans");
+    expect(plans).toContain(`WHEN workspace."closedAt" <= `);
+    expect(plans).toContain(`COALESCE(NULLIF(COALESCE(plan_start.status, workspace.status::text), 'closed'), 'active')`);
+  });
+  test("published posts are grouped one row per post", async () => {
+    expect((await texts())("social_successes")).toContain("GROUP BY 1, 2");
+  });
+});
+
 describe("readPlatformMetrics", () => {
   const rows = {
     operations: [
@@ -164,20 +187,24 @@ describe("readPlatformMetrics", () => {
     time_to_clips: [{ count: 9, p50: 300, p90: 900, uncertain: 0 }],
     activation: [{ signups: 4, firstClips: 3, firstExport: 1 }],
     plans: [
-      { startTier: "creator", startStatus: "active", endTier: "creator", endStatus: "active", interval: "monthly", workspaces: 3, seats: 0 },
-      { startTier: "creator", startStatus: "active", endTier: "free", endStatus: "active", interval: "monthly", workspaces: 1, seats: 0 },
-      { startTier: "pro", startStatus: "active", endTier: "pro", endStatus: "restricted", interval: "annual", workspaces: 1, seats: 0 },
-      { startTier: "free", startStatus: "active", endTier: "pro", endStatus: "active", interval: "monthly", workspaces: 2, seats: 0 },
+      { startTier: "creator", startStatus: "active", endTier: "creator", endStatus: "active", interval: "monthly", workspaces: 3, seats: 0, unknownSeats: 0 },
+      { startTier: "creator", startStatus: "active", endTier: "free", endStatus: "active", interval: "monthly", workspaces: 1, seats: 0, unknownSeats: 0 },
+      { startTier: "pro", startStatus: "active", endTier: "pro", endStatus: "restricted", interval: "annual", workspaces: 1, seats: 0, unknownSeats: 0 },
+      { startTier: "free", startStatus: "active", endTier: "pro", endStatus: "active", interval: "monthly", workspaces: 2, seats: 0, unknownSeats: 0 },
+    ],
+    social_successes: [
+      ...["y1", "y2", "y3"].map(post => ({ post, platform: "youtube", inbox: false, earlier: false })),
+      { post: "t1", platform: "tiktok", inbox: true, earlier: false },
     ],
     ledger: [
-      { type: "social_posted", platform: "youtube", count: 3 }, { type: "social_sent_to_inbox", platform: "tiktok", count: 1 }, { type: "social_failed", platform: "youtube", count: 1 },
+      { type: "social_failed", platform: "youtube", count: 1 },
       { type: "social_needs_attention", platform: "youtube", count: 1 }, { type: "social_scheduled", platform: "tiktok", count: 2 },
       { type: "download_opened", platform: "", count: 7 }, { type: "dub_failed", platform: "", count: 1 }, { type: "image_succeeded", platform: "", count: 2 },
     ],
     failures: [{ kind: "render", code: "render_timeout", count: 2 }],
     attempts: [{ functionName: "render_group", count: 30, waitP50: 2, waitP90: 9, expired: 1 }],
     subscriptions: [{ previousTier: "free", nextTier: "creator", count: 2 }, { previousTier: "pro", nextTier: "free", count: 1 }],
-    mrr: [{ tier: "creator", interval: "monthly", workspaces: 2, seats: 0 }],
+    mrr: [{ tier: "creator", interval: "monthly", workspaces: 2, seats: 0, unknownSeats: 0 }],
   };
 
   test("assembles every section from its rows", async () => {
@@ -212,6 +239,29 @@ describe("readPlatformMetrics", () => {
     const metrics = await readPlatformMetrics(database, { window: "24h", end, invoices: [] });
     expect(metrics.current.timeToClipsSeconds).toEqual({ count: 2, p50: 60, p90: 90 });
     expect(metrics.current.incomplete).toEqual(["timeToClips"]);
+  });
+
+  test("a post counts as published once, in the window of its first success", async () => {
+    const published = async (social_successes: unknown[], failed = 0) => {
+      const { database } = fakeMetricsDatabase({ ...rows, social_successes, ledger: failed ? [{ type: "social_failed", platform: "tiktok", count: failed }] : [] });
+      const { current } = await readPlatformMetrics(database, { window: "24h", end, invoices: [] });
+      return { tiktok: current.social.byPlatform.tiktok, rate: current.successRate.publish };
+    };
+    // Inbox delivery and going live in the same window: one post, one success, one failure beside it.
+    expect(await published([{ post: "t1", platform: "tiktok", inbox: true, earlier: false }], 1)).toEqual({
+      tiktok: { scheduled: 0, published: 1, sentToInbox: 1, failed: 1, needsAttention: 0 }, rate: 0.5 });
+    // It went live the day after its inbox delivery: that day's success was already counted.
+    expect(await published([{ post: "t1", platform: "tiktok", inbox: false, earlier: true }])).toEqual({ tiktok: undefined, rate: null });
+  });
+
+  test("a paid Workspace without a billing interval, or a Business one without seats, makes margin incomplete", async () => {
+    const paid = { startTier: "creator", startStatus: "active", endTier: "creator", endStatus: "active", interval: "monthly", workspaces: 1, seats: 0, unknownSeats: 0 };
+    expect(missingPriceInputs([paid])).toBe(false);
+    expect(missingPriceInputs([{ ...paid, interval: null }])).toBe(true);
+    expect(missingPriceInputs([{ ...paid, startTier: "business", unknownSeats: 1 }])).toBe(true);
+    expect(missingPriceInputs([{ ...paid, startTier: "free", interval: null }])).toBe(false);
+    const { database } = fakeMetricsDatabase({ ...rows, plans: [{ ...paid, interval: null }] });
+    expect((await readPlatformMetrics(database, { window: "24h", end, invoices: [] })).current.incomplete).toEqual(["margin"]);
   });
 
   test("an invoice month is read once, and only while its attempts are retained", async () => {

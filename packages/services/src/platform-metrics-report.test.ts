@@ -21,14 +21,15 @@ const rows = {
   activation: [{ signups: 12, firstClips: 3, firstExport: 1 }],
   creations: [{ source: "project", sourceType: "youtube", tier: "pro", count: 9 }],
   plans: [
-    { startTier: "creator", startStatus: "active", endTier: "creator", endStatus: "active", interval: "monthly", workspaces: 3, seats: 0 },
-    { startTier: "creator", startStatus: "active", endTier: "free", endStatus: "active", interval: "monthly", workspaces: 1, seats: 0 },
+    { startTier: "creator", startStatus: "active", endTier: "creator", endStatus: "active", interval: "monthly", workspaces: 3, seats: 0, unknownSeats: 0 },
+    { startTier: "creator", startStatus: "active", endTier: "free", endStatus: "active", interval: "monthly", workspaces: 1, seats: 0, unknownSeats: 0 },
   ],
-  ledger: [{ type: "social_posted", platform: "youtube", count: 20 }, { type: "social_failed", platform: "tiktok", count: 1 }],
+  ledger: [{ type: "social_failed", platform: "tiktok", count: 1 }],
+  social_successes: Array.from({ length: 20 }, (_, index) => ({ post: `p${index}`, platform: "youtube", inbox: false, earlier: false })),
   failures: [{ kind: "render", code: "render_timeout", count: 2 }, { kind: "publish", code: "token_expired", count: 1 }],
   cost: [{ workspaceId: "5a8f3c1e-0000-4000-8000-000000000001", tier: "free", status: "active", interval: null, seats: 0, item: "render_group", amount: 90_000 },
     { workspaceId: "5a8f3c1e-0000-4000-8000-000000000001", tier: "free", status: "active", interval: null, seats: 0, item: "clip", amount: 300 }],
-  mrr: [{ tier: "creator", interval: "monthly", workspaces: 2, seats: 0 }, { tier: "pro", interval: "monthly", workspaces: 1, seats: 0 }],
+  mrr: [{ tier: "creator", interval: "monthly", workspaces: 2, seats: 0, unknownSeats: 0 }, { tier: "pro", interval: "monthly", workspaces: 1, seats: 0, unknownSeats: 0 }],
 };
 const metrics = async (window: "24h" | "7d") => readPlatformMetrics(fakeMetricsDatabase(rows).database, { window, end, invoices: [] });
 
@@ -66,9 +67,16 @@ test("the 7-day trend marks figures the Free Project purge thins, and keeps the 
   expect(lines).toContain("Downloads: 0 (±0) · 7d 0*");
   expect(lines.find(line => line.startsWith("Renders:"))).toEndWith("· 7d 99.0%*");
   expect(lines.find(line => line.startsWith("Cost 7d"))).toStartWith("Cost 7d*:");
-  expect(lines).toContain("_* Free Projects are deleted after 72 hours, so a marked 7-day figure misses theirs and shows no change_");
+  expect(lines).toContain("_Free Projects are deleted after 72 h; counts read live rows. A 7-day figure marked * misses them and shows no change._");
   // Operations read events a purge leaves alone, so their 7-day change stays.
   expect(lines).toContain("Generations: 18 done, 2 failed, 90.0% (±0 pt) · 7d 90.0% (±0 pt)");
+});
+
+test("a margin priced without billing inputs reads as an estimate", async () => {
+  const unpriced = { ...rows, plans: [{ startTier: "creator", startStatus: "active", endTier: "creator", endStatus: "active", interval: null, workspaces: 1, seats: 0, unknownSeats: 1 }] };
+  const read = (window: "24h" | "7d") => readPlatformMetrics(fakeMetricsDatabase(unpriced).database, { window, end, invoices: [] });
+  const cost = formatDailySummary(await read("24h"), await read("7d")).split("\n").find(line => line.startsWith("Cost 7d"));
+  expect(cost).toContain("margin est. $");
 });
 
 describe("formatMetricsTables", () => {

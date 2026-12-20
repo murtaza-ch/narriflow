@@ -88,6 +88,9 @@ export function publishDelayP95Seconds(delays: readonly PublishDelay[] | null): 
   return percentile((delays ?? []).filter(delay => delay.direct && !delay.manual).map(delay => delay.seconds).sort((a, b) => a - b), 0.95);
 }
 
+/** An event in the 24 hours after a person signed up. */
+const withinFirstDay = (person: string, event: string) => Prisma.sql`${Prisma.raw(event)}."createdAt" >= ${Prisma.raw(person)}."createdAt"
+  AND ${Prisma.raw(event)}."createdAt" < ${Prisma.raw(person)}."createdAt" + interval '24 hours'`;
 const succeededGeneration = (event: string) => Prisma.sql`${Prisma.raw(event)}.type = 'operation.finished' AND ${Prisma.raw(event)}.subject -> 'operation' ->> 'kind' = 'generation'
   AND ${Prisma.raw(event)}.subject ->> 'state' IN ('completed', 'partial')`;
 /** The id an `operation.finished` dedupe key ends with (`operation-finished.ts`). */
@@ -129,7 +132,8 @@ export type OutcomeState = "completed" | "partial" | "failed" | "cancelled";
 export type Outcomes = Record<OutcomeState, number>;
 export interface OutcomeBreakdown extends Outcomes { byTier: Record<string, Outcomes>; bySourceType: Record<string, Outcomes>; }
 export interface Percentiles { count: number; p50: number | null; p90: number | null; }
-/** Published counts direct posts, inbox deliveries and posts a person confirmed. */
+/** Published counts each post once, in the window of its first success: an inbox delivery,
+ * a direct post or one a person confirmed. Sent to inbox counts posts delivered to an inbox. */
 export interface SocialCounts { scheduled: number; published: number; sentToInbox: number; failed: number; needsAttention: number; }
 export interface FailureReason { kind: string; code: string; count: number; }
 export interface SubscriptionChanges { new: number; upgraded: number; downgraded: number; cancelled: number; }
@@ -168,7 +172,8 @@ export interface WindowMetrics {
   failures: FailureReason[];
   /** Project created to its first successful generation, for first results in the window. */
   timeToClipsSeconds: Percentiles;
-  /** Signups in the window whose Workspace reached first clips, or a first export, by the window's end. */
+  /** People whose first 24 hours after signup ended in the window, and how many of them reached
+   * first clips, or a first export, in a Workspace they own within those 24 hours. */
   activation: { signups: number; firstClips: number; firstExport: number; firstClipsShare: number | null; firstExportShare: number | null };
   /** Workspaces paid at the window's start that were not paid at its end, by their plan at the start. */
   churn: ChurnCounts & { byTier: Record<string, ChurnCounts> };
@@ -254,9 +259,11 @@ export interface PeopleRow { signups: number; activeWorkspaces: number; activeUs
 export interface RenderRow { tier: string; completed: number; failed: number; }
 export interface RenderTimingRow { count: number; p50: number | null; p90: number | null; deadLettered: number; publishDelays: PublishDelay[] | null; }
 export interface TimeToClipsRow extends Percentiles { uncertain: number; }
+/** A post that reached an inbox or went live in the window. */
+export interface SocialSuccessRow { post: string; platform: string; inbox: boolean; earlier: boolean; }
 export interface ActivationRow { signups: number; firstClips: number; firstExport: number; }
 /** Workspaces grouped by plan at the window's start and end. Interval and seats are today's. */
-export interface PlanRow { startTier: string; startStatus: string; endTier: string; endStatus: string; interval: string | null; workspaces: number; seats: number; }
+export interface PlanRow { startTier: string; startStatus: string; endTier: string; endStatus: string; interval: string | null; workspaces: number; seats: number; unknownSeats: number; }
 export interface LedgerRow { type: string; platform: string; count: number; }
 export interface AttemptRow { functionName: string; count: number; waitP50: number | null; waitP90: number | null; expired: number; }
 export interface SubscriptionRow { previousTier: string; nextTier: string; count: number; }
@@ -266,7 +273,7 @@ export interface UsageRow { item: string; amount: number; }
 
 export interface WindowRows {
   operations: OperationRow[]; creations: CreationRow[]; people: PeopleRow; renders: RenderRow[]; timing: RenderTimingRow;
-  timeToClips: TimeToClipsRow; activation: ActivationRow; ledger: LedgerRow[]; failures: FailureReason[]; attempts: AttemptRow[]; subscriptions: SubscriptionRow[];
+  timeToClips: TimeToClipsRow; activation: ActivationRow; ledger: LedgerRow[]; socialSuccesses: SocialSuccessRow[]; failures: FailureReason[]; attempts: AttemptRow[]; subscriptions: SubscriptionRow[];
   plans: PlanRow[]; cost: CostRow[];
 }
 
@@ -282,7 +289,7 @@ async function query<Row>(database: Database, sql: Prisma.Sql): Promise<Row[]> {
 export async function readWindowRows(database: Database, window: TimeWindow): Promise<WindowRows> {
   const bounds = sqlBounds(window);
   const at = (column: string) => within(Prisma.raw(column), bounds);
-  const [operations, creations, people, renders, timing, timeToClips, activation, ledger, failures, attempts, subscriptions, plans, cost] = [
+  const [operations, creations, people, renders, timing, timeToClips, activation, ledger, socialSuccesses, failures, attempts, subscriptions, plans, cost] = [
     await query<OperationRow>(database, Prisma.sql`/* metric:operations */
       SELECT event.subject -> 'operation' ->> 'kind' AS kind, event.subject ->> 'state' AS state, workspace."pricingTier"::text AS tier, project."sourceType"::text AS "sourceType", COUNT(*)::int AS count
       FROM "WorkspaceEvent" event JOIN "Workspace" workspace ON workspace.id = event."workspaceId"
@@ -337,23 +344,33 @@ export async function readWindowRows(database: Database, window: TimeWindow): Pr
         (percentile_cont(0.9) WITHIN GROUP (ORDER BY seconds) FILTER (WHERE NOT hidden))::double precision AS p90,
         COUNT(*) FILTER (WHERE hidden)::int AS uncertain
       FROM first_result`))[0] ?? { count: 0, p50: null, p90: null, uncertain: 0 },
-    // Through Workspace membership and Workspace Events, which a Project purge leaves alone.
+    // Each signup gets the same 24 hours: the cohort is people whose 24 hours ended in the
+    // window, and only Workspaces they own count. Workspace Events outlive a Project purge.
     (await query<ActivationRow>(database, Prisma.sql`/* metric:activation */
       SELECT COUNT(*)::int AS signups,
-        COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM "WorkspaceMember" member JOIN "WorkspaceEvent" event ON event."workspaceId" = member."workspaceId"
-          WHERE member."userId" = person.id AND ${succeededGeneration("event")} AND event."createdAt" >= person."createdAt" AND event."createdAt" < ${bounds.to}))::int AS "firstClips",
-        COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM "WorkspaceMember" member JOIN "WorkspaceEvent" event ON event."workspaceId" = member."workspaceId"
-          WHERE member."userId" = person.id AND event.type = 'operation.finished' AND event.subject -> 'operation' ->> 'kind' = 'export'
-            AND event.subject ->> 'state' IN ('completed', 'partial') AND event."createdAt" >= person."createdAt" AND event."createdAt" < ${bounds.to}))::int AS "firstExport"
-      FROM "User" person WHERE person."deletedAt" IS NULL AND ${at(`person."createdAt"`)}`))[0] ?? { signups: 0, firstClips: 0, firstExport: 0 },
+        COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM "Workspace" workspace JOIN "WorkspaceEvent" event ON event."workspaceId" = workspace.id
+          WHERE workspace."ownerUserId" = person.id AND ${succeededGeneration("event")} AND ${withinFirstDay("person", "event")}))::int AS "firstClips",
+        COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM "Workspace" workspace JOIN "WorkspaceEvent" event ON event."workspaceId" = workspace.id
+          WHERE workspace."ownerUserId" = person.id AND event.type = 'operation.finished' AND event.subject -> 'operation' ->> 'kind' = 'export'
+            AND event.subject ->> 'state' IN ('completed', 'partial') AND ${withinFirstDay("person", "event")}))::int AS "firstExport"
+      FROM "User" person WHERE person."deletedAt" IS NULL
+        AND person."createdAt" >= ${bounds.from} - interval '24 hours' AND person."createdAt" < ${bounds.to} - interval '24 hours'`))[0] ?? { signups: 0, firstClips: 0, firstExport: 0 },
     await query<LedgerRow>(database, Prisma.sql`/* metric:ledger */
       SELECT type::text AS type, COALESCE(platform::text, '') AS platform, COUNT(*)::int AS count FROM "ProjectAnalyticsEvent"
         WHERE type IN ('download_opened', 'social_scheduled') AND ${at(`"createdAt"`)} GROUP BY 1, 2
       UNION ALL SELECT 'social_' || (subject ->> 'state'), COALESCE(subject ->> 'platform', ''), COUNT(*)::int FROM "WorkspaceEvent"
-        WHERE type = 'social_post.finished' AND ${at(`"createdAt"`)} GROUP BY 1, 2
+        WHERE type = 'social_post.finished' AND subject ->> 'state' IN ('failed', 'needs_attention') AND ${at(`"createdAt"`)} GROUP BY 1, 2
       UNION ALL SELECT 'dub_' || status::text, '', COUNT(*)::int FROM "ClipDub" WHERE status IN ('completed', 'failed') AND ${at(`"updatedAt"`)} GROUP BY 1
       UNION ALL SELECT 'image_' || COALESCE(metadata ->> 'outcome', 'unknown'), '', COUNT(*)::int FROM "ProgramAnalyticsEvent"
         WHERE type = 'generated_asset_settled' AND ${at(`"createdAt"`)} GROUP BY 1`),
+    // One row per post with a success in the window; `earlier` when it already succeeded before.
+    await query<SocialSuccessRow>(database, Prisma.sql`/* metric:social_successes */
+      SELECT success.post, success.platform, bool_or(success.state = 'sent_to_inbox') AS inbox,
+        EXISTS (SELECT 1 FROM "WorkspaceEvent" earlier WHERE earlier.type = 'social_post.finished' AND earlier.subject ->> 'state' IN ('posted', 'sent_to_inbox')
+          AND earlier.subject ->> 'socialPostId' = success.post AND earlier."createdAt" < ${bounds.from}) AS earlier
+      FROM (SELECT subject ->> 'socialPostId' AS post, COALESCE(subject ->> 'platform', '') AS platform, subject ->> 'state' AS state FROM "WorkspaceEvent"
+        WHERE type = 'social_post.finished' AND subject ->> 'state' IN ('posted', 'sent_to_inbox') AND ${at(`"createdAt"`)}) success
+      GROUP BY 1, 2`),
     await query<FailureReason>(database, Prisma.sql`/* metric:failures */
       SELECT kind, code, count FROM (SELECT kind, code, count, ROW_NUMBER() OVER (PARTITION BY kind ORDER BY count DESC, code) AS rank FROM (
         SELECT 'workflow:' || stage AS kind, COALESCE("errorCode", 'unknown') AS code, COUNT(*)::int AS count FROM "WorkflowRun"
@@ -380,24 +397,28 @@ export async function readWindowRows(database: Database, window: TimeWindow): Pr
       WITH plan_start AS (${planSince(bounds.from)}), plan_end AS (${planSince(bounds.to)})
       SELECT ${planAt("plan_start", bounds.from, "tier")} AS "startTier", ${planAt("plan_start", bounds.from, "status")} AS "startStatus",
         ${planAt("plan_end", bounds.to, "tier")} AS "endTier", ${planAt("plan_end", bounds.to, "status")} AS "endStatus",
-        account."billingInterval" AS interval, COUNT(*)::int AS workspaces, COALESCE(SUM(COALESCE(account."synchronizedAdditionalSeats", 0)), 0)::int AS seats
+        account."billingInterval" AS interval, COUNT(*)::int AS workspaces, COALESCE(SUM(COALESCE(account."synchronizedAdditionalSeats", 0)), 0)::int AS seats,
+        COUNT(*) FILTER (WHERE account."synchronizedAdditionalSeats" IS NULL)::int AS "unknownSeats"
       FROM "Workspace" workspace LEFT JOIN "WorkspaceBillingAccount" account ON account."workspaceId" = workspace.id
         LEFT JOIN plan_start ON plan_start."billingAccountId" = account.id LEFT JOIN plan_end ON plan_end."billingAccountId" = account.id
       WHERE workspace."createdAt" < ${bounds.to} AND (workspace."pricingTier" <> 'free' OR plan_start."billingAccountId" IS NOT NULL)
       GROUP BY 1, 2, 3, 4, 5`),
     await readCostRows(database, bounds),
   ];
-  return { operations, creations, people, renders, timing, timeToClips, activation, ledger, failures, attempts, subscriptions, plans, cost };
+  return { operations, creations, people, renders, timing, timeToClips, activation, ledger, socialSuccesses, failures, attempts, subscriptions, plans, cost };
 }
 
 /** Each billing account's plan just before its first transition at or after `at`.
  * An account with no such transition is on the plan it has now. */
 const planSince = (at: Prisma.Sql) => Prisma.sql`SELECT DISTINCT ON ("billingAccountId") "billingAccountId", "previousTier"::text AS tier, "previousStatus"::text AS status
   FROM "WorkspaceBillingTransition" WHERE "effectiveAt" >= ${at} ORDER BY "billingAccountId", "effectiveAt", "createdAt", id`;
-/** A Workspace's plan at `at`: free before it existed. */
+/** A Workspace's plan at `at`: free before it existed, closed from its `closedAt`. Closing
+ * writes no billing transition, so a `closed` status read for a time before `closedAt`
+ * is the closure showing through, and the Workspace was active then. */
 const planAt = (plan: string, at: Prisma.Sql, field: "tier" | "status") => field === "tier"
   ? Prisma.sql`(CASE WHEN workspace."createdAt" >= ${at} THEN 'free' ELSE COALESCE(${Prisma.raw(plan)}.tier, workspace."pricingTier"::text) END)`
-  : Prisma.sql`(CASE WHEN workspace."createdAt" >= ${at} THEN 'active' ELSE COALESCE(${Prisma.raw(plan)}.status, workspace.status::text) END)`;
+  : Prisma.sql`(CASE WHEN workspace."createdAt" >= ${at} THEN 'active' WHEN workspace."closedAt" <= ${at} THEN 'closed'
+      ELSE COALESCE(NULLIF(COALESCE(${Prisma.raw(plan)}.status, workspace.status::text), 'closed'), 'active') END)`;
 
 /** Modal seconds, transcribed audio seconds and rendered clips per Workspace, with the
  * Workspace's plan at the window's start. Only attempts that ran on Modal are billed
@@ -586,6 +607,12 @@ export function incompleteSections(window: TimeWindow, asOf: Date): string[] {
   return [...sections];
 }
 
+/** True when a Workspace paid at the window's start has no billing interval, or a
+ * Business one no seat count: pricing it would be a guess, so margin is incomplete. */
+export function missingPriceInputs(plans: readonly PlanRow[]): boolean {
+  return plans.some(row => isPaid(row.startTier, row.startStatus) && (row.interval === null || (row.startTier === "business" && row.unknownSeats > 0)));
+}
+
 function buildChurn(plans: readonly PlanRow[]): WindowMetrics["churn"] {
   const churn = { ...emptyChurn(), byTier: {} as Record<string, ChurnCounts> };
   for (const row of plans) {
@@ -606,8 +633,13 @@ export function buildWindowMetrics(input: { window: TimeWindow; asOf: Date; rows
   for (const row of rows.renders) { renderByTier[row.tier] = { completed: row.completed, failed: row.failed }; rendersCompleted += row.completed; rendersFailed += row.failed; }
   const social = { total: emptySocial(), byPlatform: {} as Record<string, SocialCounts>, publishDelayP95Seconds: publishDelayP95Seconds(rows.timing.publishDelays) };
   const socialFields: Record<string, Array<keyof SocialCounts>> = {
-    social_scheduled: ["scheduled"], social_posted: ["published"], social_sent_to_inbox: ["published", "sentToInbox"], social_failed: ["failed"], social_needs_attention: ["needsAttention"],
+    social_scheduled: ["scheduled"], social_failed: ["failed"], social_needs_attention: ["needsAttention"],
   };
+  const countPost = (platform: string, field: keyof SocialCounts) => { social.total[field] += 1; entry(social.byPlatform, platform || "unknown", emptySocial)[field] += 1; };
+  for (const success of rows.socialSuccesses) {
+    if (!success.earlier) countPost(success.platform, "published");
+    if (success.inbox) countPost(success.platform, "sentToInbox");
+  }
   let downloads = 0;
   const dubs = { completed: 0, failed: 0 }, generatedImages = { completed: 0, failed: 0 };
   for (const row of rows.ledger) {
@@ -632,6 +664,7 @@ export function buildWindowMetrics(input: { window: TimeWindow; asOf: Date; rows
   const succeeded = (outcomes: Outcomes) => outcomes.completed + outcomes.partial;
   const incomplete = incompleteSections(input.window, input.asOf);
   if (rows.timeToClips.uncertain > 0 && !incomplete.includes("timeToClips")) incomplete.push("timeToClips");
+  if (missingPriceInputs(rows.plans)) incomplete.push("margin");
   const share = (count: number) => rows.activation.signups > 0 ? count / rows.activation.signups : null;
   return {
     from: input.window.from.toISOString(), to: input.window.to.toISOString(), incomplete,

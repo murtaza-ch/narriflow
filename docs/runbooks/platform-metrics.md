@@ -26,8 +26,8 @@ Windows use the row's own time column, `from <= time < to`, in UTC. Each source 
 | Metric | Definition | Source |
 | --- | --- | --- |
 | Signups | Users created, not deleted | `User.createdAt` |
-| First clips share | Signups in the window whose Workspace finished a successful generation after they signed up and before the window's end, over those signups | `User`, `WorkspaceMember`, `WorkspaceEvent` |
-| First export share | The same, for a completed or partial export | `User`, `WorkspaceMember`, `WorkspaceEvent` |
+| First clips share | People whose first 24 hours after signup ended in the window (signed up in `[from − 24h, to − 24h)`), and the share of them whose own Workspace (`Workspace.ownerUserId`) finished a successful generation within those 24 hours. Every signup gets the same follow-up, and a team's work never credits a member who joined it | `User`, `Workspace`, `WorkspaceEvent` |
+| First export share | The same, for a completed or partial export | `User`, `Workspace`, `WorkspaceEvent` |
 | Active Workspaces | Workspaces with any Workspace Event | `WorkspaceEvent.createdAt` |
 | Active users | People who created a Project or acted in a Workspace | `Project.createdByUserId`, `ProgramAnalyticsEvent.actorUserId` |
 | Projects created, by tier and source type | Projects created | `Project.createdAt` |
@@ -36,29 +36,31 @@ Windows use the row's own time column, `from <= time < to`, in UTC. Each source 
 | Clips selected | Clips created | `Clip.createdAt` |
 | Clips rendered, renders failed, render duration p50/p90 | Clip Renders that finished; duration is start to finish. A render cancelled with `MCP_CANCELLED` is stored as failed but counts as neither | `ClipRender.completedAt` |
 | Downloads | `download_opened` events | `ProjectAnalyticsEvent` |
-| Social posts, by platform | Scheduled: `social_scheduled` events. Published, to inbox, failed, needs attention: `social_post.finished` events by state. Published includes inbox deliveries and posts a person confirmed | `ProjectAnalyticsEvent`, `WorkspaceEvent` |
+| Social posts, by platform | Scheduled: `social_scheduled` events. Published: one per post, in the window of its first success (inbox delivery, direct post or a post a person confirmed), so a TikTok post delivered to an inbox and later live counts once. To inbox: posts delivered to an inbox in the window, a separate count. Failed and needs attention: `social_post.finished` events by state | `ProjectAnalyticsEvent`, `WorkspaceEvent` |
 | Publish delay p95 | Posted minus scheduled, over automated direct posts that went live in the window. TikTok inbox deliveries and posts confirmed by hand (`confirmed_published`) are left out | `social_post.finished` joined to `SocialPost`, `PublicationManualDecision` |
 | Dubs | Dubs that reached completed or failed | `ClipDub.updatedAt` |
 | Generated images | `generated_asset_settled` outcomes | `ProgramAnalyticsEvent` |
 | Success rate, per kind | Successes (completed or partial) over successes plus failures. Cancels count as neither | The rows above |
-| Failures by reason | Top 5 codes per kind: Workflow Run stage, Execution Attempt function, render, publish, dub. Cancellation codes are left out | `WorkflowRun.errorCode`, `ExecutionAttempt.failureCode`, `SocialPost.errorCode`, and the rows above |
+| Failures by reason | Top 5 codes per kind: Workflow Run stage, Execution Attempt function, render, publish, dub. Cancellation codes are left out. The `social_post.finished` event carries no error code, so a publish failure's reason is the post's current `errorCode`: a retry before the report clears it to `unknown` or replaces it with the retry's code | `WorkflowRun.errorCode`, `ExecutionAttempt.failureCode`, `SocialPost.errorCode`, and the rows above |
 | Time to clips p50/p90 | Project created to its first successful generation across the Project's retained history, counted when that first result falls in the window. A rerun never counts again. A Project whose older generation outcome retention already removed may have had an earlier first result, so it is left out and `timeToClips` is listed under `incomplete` | `WorkspaceEvent`, `WorkspaceEventKey`, `Project.createdAt` |
 | Queue wait p50/p90, per function | Attempt admitted to process started: Modal's queue and cold start | `ExecutionAttempt` |
 | Lost jobs | Dead-lettered dispatches plus expired attempts | `ExecutionDispatch.deadLetteredAt`, `ExecutionAttempt.finishedAt` |
 | Subscriptions | Tier changes: new (from Free), upgraded, downgraded, cancelled (to Free), by tier | `WorkspaceBillingTransition.effectiveAt` |
-| Churn, by plan | Workspaces paid at the window's start that were not paid at its end, over those paid at the start. Paid means a paid tier on an active Workspace, as MRR counts it, so a restricted Workspace has left paid | `WorkspaceBillingTransition`, `Workspace` |
+| Churn, by plan | Workspaces paid at the window's start that were not paid at its end, over those paid at the start. Paid means a paid tier on an active Workspace, as MRR counts it, so a restricted Workspace has left paid. A Workspace leaves at its `closedAt`: one paid at the start and closed in the window counts in the starting cohort and as churned | `WorkspaceBillingTransition`, `Workspace` |
 | Estimated MRR, by plan | Active paid Workspaces now, at list price, annual over twelve, Business seats added. A point-in-time figure, not history. Stripe's Billing overview is the true figure | `Workspace`, `WorkspaceBillingAccount`, `pricing.ts` |
 | Cost | Modal seconds of attempts that ran on Modal (a `modal_execution` dispatch) times the function's rate, transcribed audio times the Scribe rate, plus shared invoices. A laptop fetch shares `fetch_source` but is not billed | `ExecutionAttempt`, `ExecutionDispatch`, `Transcript`, `operating-cost-rates.ts` |
-| Revenue and margin | Revenue is the window's share of list price for each Workspace's plan at the window's start. Margin is all revenue less all cost, unattributed cost included | The rows above |
+| Revenue and margin | Revenue is the window's share of list price for each Workspace's plan at the window's start. Margin is all revenue less all cost, unattributed cost included. When a Workspace paid at the start has no billing interval, or a Business one no seat count (deleting the Stripe customer clears both), its price would be a guess: `margin` is listed under `incomplete` and Discord shows it as "est." | The rows above |
 | Margin by plan, worst 10 Workspaces | The same, per plan at the window's start and per Workspace. Cost here excludes "no Workspace named" | The rows above |
 
-A plan at the window's start is rebuilt from `WorkspaceBillingTransition`: the state before each Workspace's first transition at or after the start, else its plan now. Transitions record tier and status only, so billing interval and seats are today's.
+A plan at the window's start is rebuilt from `WorkspaceBillingTransition`: the state before each Workspace's first transition at or after the start, else its plan now. Transitions record tier and status only, so billing interval and seats are today's. Closing a Workspace writes no transition, so a Workspace is closed from its `closedAt`, and a `closed` status read for a time before it counts as active.
 
 ## Retention
 
 Workspace Events and Execution Dispatches are kept 30 days, Execution Attempts 90. A Free Project is deleted 72 hours after it is created, and the delete takes its Clips, Clip Renders, Transcripts, Ingest Jobs, Social Posts, dubs and analytics rows with it. A window that starts earlier than one of those limits lists the sections it cannot fully see under `incomplete`, and the script prints them. There are no rollup tables, by decision.
 
-The purge matters most. The 24-hour window and the day before it both start within 72 hours, so the daily comparison is whole. Every 7-day and 30-day window loses the Free Projects it started with, and the window before loses more, so a change between them shows the purge, not a trend. The Discord summary marks those 7-day figures `*` and drops their change. Operations, social outcomes, activation, active Workspaces and generated images read Workspace Events and Program Analytics Events, which a Project purge leaves alone, so their 7-day change stays.
+The purge matters most. The 24-hour window and the day before it both start within 72 hours, so the daily comparison is whole. Every 7-day and 30-day window loses the Free Projects it started with, and the window before loses more, so a change between them shows the purge, not a trend. The Discord summary marks those 7-day figures `*` and drops their change, and always ends with "Free Projects are deleted after 72 h; counts read live rows".
+
+The marks are by window start only. Live-row counts can also miss a recent day: a render or download on a Free Project near its 72nd hour is gone if the Project is purged before the report runs. Likewise, an invoice's scale divides by the month's surviving transcription usage, so purged Projects' audio makes the scale too large. Operations, social outcomes, activation, active Workspaces and generated images read Workspace Events and Program Analytics Events, which a Project purge leaves alone, so their 7-day change stays.
 
 ## Cost and margin
 

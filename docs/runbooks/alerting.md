@@ -19,7 +19,7 @@ Every failure also reaches PostHog error tracking through `logFailure`. Product 
 
 The hourly check lives in `packages/services/src/operational-health.ts`, which holds the thresholds. Its counted alerts read the same definitions as the [platform metrics](platform-metrics.md), so an alert and the metrics never disagree.
 
-"The last hour" is the hour that ends at the tick's scheduled time, `[scheduledAt − 1h, scheduledAt)`, not at the moment the query runs. The next tick starts where this one ended, so a late run neither skips nor recounts anything. The 2-hour window has the same end. Stuck-work ages use the database clock.
+"The last hour" is the hour that ends 5 minutes before the tick's scheduled time, `[scheduledAt − 1h − 5m, scheduledAt − 5m)`, not at the moment the query runs. The 2-hour window has the same end. The 5-minute lag is a settlement grace: a row is stamped before its transaction commits, so a failure stamped 09:59:59 that commits a second after the 10:00 query is still read, by the 11:00 tick. The next tick starts where this one ended, so a late run neither skips nor recounts anything. Counted alerts therefore report up to 5 minutes later than they could. Stuck-work ages use the database clock.
 
 | Alert | Severity | Fires when |
 | --- | --- | --- |
@@ -29,7 +29,7 @@ The hourly check lives in `packages/services/src/operational-health.ts`, which h
 | `health_check_failed` | Critical | The check itself could not run |
 | `render_failures` | Warning | At least 3 failures and 20% of the last hour's renders. A cancelled render is stored as failed with `MCP_CANCELLED` and counts as neither. |
 | `attempts_expired` | Warning | At least 3 attempts expired in the last hour |
-| `generation_failures` | Warning | At least 3 failures and 20% of the last hour's intake and generation outcomes, one vote per outcome. An intake that handed off to a generation finishes with it and is counted only as that generation. An intake that failed before handing off, including an upload that never became a Project, counts as the intake. Cancels count as neither. |
+| `generation_failures` | Warning | At least 3 failures and 20% of the last hour's intake and generation outcomes, one vote per outcome. An intake that handed off to a generation finishes with it and is counted only as that generation. An intake that failed before handing off, including an upload that never became a Project, counts as the intake. Cancels count as neither. The handoff is read from the Ingest Job, so if a Free Project is purged in the same hour its generation failed, that failure counts twice. Purge comes 72 hours after creation, so this is rare. |
 | `publish_failures` | Warning | At least 3 `social_post.finished` events with state `failed` in the last hour. Every path that fails a post emits one: an attempt's settlement, a provider webhook, the publisher's own stops, an export that failed before any attempt, and recovery. |
 | `publish_delay` | Warning | Automated direct posts that went live in the last hour did so more than 600 seconds after their scheduled time at p95. A TikTok inbox delivery and a post a person confirmed by hand end when that person acts, so they are left out. A post takes 30 to 45 seconds, so a clean batch of 10 stays under it. |
 

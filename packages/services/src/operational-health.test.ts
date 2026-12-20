@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { installFailureReporter } from "./log-failure";
-import { discordPayload, discordWebhookUrl, evaluateOperationalHealth, pingHeartbeat, postToDiscord, readOperationalSnapshot, runOperationalHealthCheck, type OperationalSnapshot } from "./operational-health";
+import { countedWindow, discordPayload, discordWebhookUrl, evaluateOperationalHealth, pingHeartbeat, postToDiscord, readOperationalSnapshot, runOperationalHealthCheck, type OperationalSnapshot } from "./operational-health";
 import { FINISHED_STATES, sharedMetricSql, sqlBounds, type PublishDelay, type RenderOutcome } from "./platform-metrics";
 import { withServiceEnvironment } from "./runtime-environment";
 
@@ -232,7 +232,7 @@ test("an intake that handed off to a generation is counted by that generation on
   expect(text).toContain(`job."generationRunId" IS NOT NULL`);
 });
 
-test("consecutive hourly ticks count adjacent windows, however late each query runs", async () => {
+test("consecutive hourly ticks count adjacent windows that close 5 minutes before the tick, however late each query runs", async () => {
   const hourOf = async (tick: Date, queriedAt: Date) => {
     setSystemTime(queriedAt);
     const { fragments, db } = capturing(snapshotRow(healthy));
@@ -243,8 +243,19 @@ test("consecutive hourly ticks count adjacent windows, however late each query r
   };
   const first = await hourOf(new Date("2026-12-20T10:00:00Z"), new Date("2026-12-20T10:00:07Z"));
   const second = await hourOf(new Date("2026-12-20T11:00:00Z"), new Date("2026-12-20T11:04:45Z"));
-  expect(first).toEqual(["2026-12-20T09:00:00.000Z", "2026-12-20T10:00:00.000Z"]);
-  expect(second).toEqual(["2026-12-20T10:00:00.000Z", "2026-12-20T11:00:00.000Z"]);
+  expect(first).toEqual(["2026-12-20T08:55:00.000Z", "2026-12-20T09:55:00.000Z"]);
+  expect(second).toEqual(["2026-12-20T09:55:00.000Z", "2026-12-20T10:55:00.000Z"]);
+});
+
+test("a failure stamped just before a tick but committed just after it is read by the next tick", () => {
+  // Stamped 09:59:59 in a transaction that commits at 10:00:01, after the 10:00 tick queried.
+  const stamped = new Date("2026-12-20T09:59:59Z").getTime(), committed = new Date("2026-12-20T10:00:01Z").getTime();
+  const ticks = ["2026-12-20T10:00:00Z", "2026-12-20T11:00:00Z"].map(tick => ({ queriedAt: new Date(tick).getTime(), window: countedWindow(new Date(tick), 1) }));
+  const readers = ticks.filter(tick => tick.window.from.getTime() <= stamped && stamped < tick.window.to.getTime());
+  expect(readers).toHaveLength(1);
+  expect(readers[0]!.queriedAt).toBeGreaterThan(committed);
+  // The 2-hour window has the same shape.
+  expect(countedWindow(new Date("2026-12-20T10:00:00Z"), 2)).toEqual({ from: new Date("2026-12-20T07:55:00Z"), to: new Date("2026-12-20T09:55:00Z") });
 });
 
 describe("cancelled renders", () => {
