@@ -14,32 +14,11 @@ from urllib.parse import urlsplit
 
 from .fetch import DownloadedSource, ProviderAccessBlocked, ResolvedSource, SourceFetchFailure, probe_failure
 from .manifest import MAX_SOURCE_BYTES, YouTubeSource, toolchain_versions
-from .process import FILE_SIZE_LIMIT_EXIT_CODE, ChildCancellation, run_owned_process_async
+from .process import FILE_SIZE_LIMIT_EXIT_CODE, PROGRESS_MARKER, ChildCancellation, printed_output, report_progress_line, run_owned_process_async
 from .proxy import BoundProxySession
 from .token_helper import OwnedTokenHelper
 
-# One line per progress report on stdout, beside the `--print` output. A
-# concurrent-fragment download may prefix it with its line number ("1: ").
-PROGRESS_MARKER = "narriflow-progress:"
-_PROGRESS_LINE = re.compile(rb"(?:\d+: )?" + PROGRESS_MARKER.encode() + rb"(\S*)")
 FORMAT_PREFERENCE = "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best/bestvideo[height<=1080]/bestvideo"
-
-
-def printed_output(stdout: bytes) -> bytes:
-    """The `--print` output alone, without the progress lines beside it."""
-    return b"\n".join(line for line in stdout.split(b"\n") if not _PROGRESS_LINE.fullmatch(line.rstrip(b"\r")))
-
-
-def _report_progress_line(line: bytes, report: Callable[[float], None]):
-    match = _PROGRESS_LINE.fullmatch(line.rstrip(b"\r"))
-    if match is None:
-        return
-    try:
-        value = float(match.group(1))
-    except ValueError:
-        return  # "NA" before the size is known.
-    if 0 <= value <= 100:
-        report(value)
 
 
 class YtDlpSourceRuntime:
@@ -131,7 +110,7 @@ class YtDlpSourceRuntime:
             # other, only that process stops; the next exit stays allowed.
             cancel_event=ChildCancellation(self._cancel),
             max_file_bytes=MAX_SOURCE_BYTES,
-            on_stdout_line=None if on_progress is None else lambda line: _report_progress_line(line, on_progress),
+            on_stdout_line=None if on_progress is None else lambda line: report_progress_line(line, on_progress),
         )
         if result.returncode:
             diagnostic = result.stderr.lower()

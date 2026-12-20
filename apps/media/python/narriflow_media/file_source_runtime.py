@@ -11,7 +11,7 @@ from typing import Sequence
 from .control import ExecutionControlError
 from .fetch import ExistingSourceAudio,FileSnapshot,VerifiedSourceFile,SourceFetchFailure,probe_failure,verify_source_audio_binding
 from .manifest import MediaSource,MAX_SOURCE_BYTES,build_audio_manifest
-from .process import MediaProcessError,run_owned_process_async
+from .process import MediaProcessError,printed_output,report_progress_line,run_owned_process_async
 from .source_sink import ScopedSourceSink,_environment
 
 MAX_DURATION_SECONDS=4*60*60
@@ -36,12 +36,12 @@ class NativeFileRuntime:
         self.session,self.bun,self.download_executable=session,bun_executable,download_executable
         self.source=Path(__file__).resolve().parents[2]/'src'
 
-    async def _run(self,argv,body,maximum=MAX_SOURCE_BYTES,timeout=2700):
+    async def _run(self,argv,body,maximum=MAX_SOURCE_BYTES,timeout=2700,on_stdout_line=None):
         self.session.assert_live()
         try:
             return await run_owned_process_async(argv,input_bytes=json.dumps(body,separators=(',',':'),allow_nan=False).encode(),
                 env=_environment(),timeout_seconds=min(timeout,self.session.remaining_seconds),max_file_bytes=maximum,
-                on_start=self.session.on_process_start,cancel_event=self.session.cancel_event)
+                on_start=self.session.on_process_start,cancel_event=self.session.cancel_event,on_stdout_line=on_stdout_line)
         except MediaProcessError as error:
             if error.code in {'media_process_start_unconfirmed','media_execution_cancelled'}:
                 raise ExecutionControlError('execution_start_unconfirmed' if error.code=='media_process_start_unconfirmed' else 'execution_authority_lost') from None
@@ -51,14 +51,16 @@ class NativeFileRuntime:
         path=work/'original.bin'
         body={'source':source,'outputPath':str(path.resolve()),'deadlineMs':max(1,int(min(2700,self.session.remaining_seconds)*1000))}
         if attempts is not None:body['attempts']=attempts
-        result=await self._run(list(self.download_executable) if self.download_executable is not None else [self.bun,str(self.source/'direct-source-cli.ts')],body)
+        # The downloader prints its percent when the length is declared; the session throttles what it sends.
+        report=lambda line:report_progress_line(line,lambda percent:self.session.report_progress('downloading',percent))
+        result=await self._run(list(self.download_executable) if self.download_executable is not None else [self.bun,str(self.source/'direct-source-cli.ts')],body,on_stdout_line=report)
         if result.returncode:
             try:
                 error=_json(result.stderr);code=error['errorCode']
                 if code not in {'drive_token_expired','drive_file_unavailable','zoom_recording_unavailable','remote_media_too_large','remote_media_invalid_content_type','remote_url_unsafe','remote_fetch_timeout','source_download_failed','remote_download_failed','worker_invalid_payload'}:raise ValueError()
                 raise SourceFetchFailure(code,error.get('retryable') is True)
             except (ValueError,KeyError):raise SourceFetchFailure('source_download_failed',True) from None
-        facts=_json(result.stdout)
+        facts=_json(printed_output(result.stdout).strip())
         if set(facts)!={'byteLength','contentType'} or type(facts['byteLength']) is not int or not 0<facts['byteLength']<=MAX_SOURCE_BYTES or path.is_symlink() or FileSnapshot.read(path).size!=facts['byteLength'] or not isinstance(facts['contentType'],str):
             raise SourceFetchFailure('source_download_failed',True)
         path.chmod(0o400)

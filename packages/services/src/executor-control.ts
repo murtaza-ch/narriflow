@@ -59,9 +59,16 @@ interface Options<TRef, TArtifact extends ExecutorArtifactCommit> {
   };
   /** Server-owned immutable work inputs supply expected render provenance. */
   prepareContext?(attempt: Readonly<AttemptRow>): Promise<ExecutorMutationContext["fingerprints"]>;
-  /** Confirmation is attempted after commit and retried with exact inbox replays. */
-  deliverWakes?(dispatchIds: readonly string[]): Promise<void>;
+  /** Confirmation is attempted after commit and retried with exact inbox replays.
+   * `background` wakes only move the progress bar: the caller does not wait for
+   * them, so a runtime may run them after its response. */
+  deliverWakes?(dispatchIds: readonly string[], mode?: "background"): Promise<void>;
 }
+
+/** A start or a progress report queues event drains that only move the
+ * progress bar. Their obligations are durable and the outbox recovers them, so
+ * delivering them never holds up the executor's acknowledgement. */
+const BACKGROUND_DRAIN_ACTIONS: ReadonlySet<ExecutionCommand["action"]> = new Set(["process-start", "progress"]);
 
 function referenceOf(command: ExecutionCommand) { return command.action === "acquire" ? command.reference : command.fence.reference; }
 function tokenOf(command: ExecutionCommand) { return command.action === "acquire" ? command.attemptToken : command.fence.attemptToken; }
@@ -108,10 +115,20 @@ export function createExecutorControl<TRef, TArtifact extends ExecutorArtifactCo
     return { disposition: executionDispositionSchema.parse(receipt.disposition), wakeDispatchIds: receipt.wakeDispatchIds };
   }
 
-  async function finish(result: { disposition: ExecutionDisposition; wakeDispatchIds: readonly string[] }): Promise<ExecutionDisposition> {
-    if (result.wakeDispatchIds.length) {
+  /** The receipt's wakes that are event drains, read again for an exact replay. */
+  async function eventDrains(ids: readonly string[]): Promise<string[]> {
+    if (!ids.length) return [];
+    return (await db.executionDispatch.findMany({ where: { id: { in: [...ids] }, kind: "project_progress", subjectKind: "maintenance", subjectId: { startsWith: "pe1." } },
+      select: { id: true } })).map(row => row.id);
+  }
+
+  async function finish(result: { disposition: ExecutionDisposition; wakeDispatchIds: readonly string[]; backgroundDispatchIds?: readonly string[] }): Promise<ExecutionDisposition> {
+    const background = new Set(result.backgroundDispatchIds ?? []);
+    const awaited = result.wakeDispatchIds.filter(id => !background.has(id));
+    if (background.size) void options.deliverWakes?.([...background], "background").catch(() => undefined);
+    if (awaited.length) {
       if (!options.deliverWakes) throw new ExecutorControlError("scheduler_unavailable");
-      await options.deliverWakes(result.wakeDispatchIds);
+      await options.deliverWakes(awaited);
     }
     return result.disposition;
   }
@@ -120,8 +137,10 @@ export function createExecutorControl<TRef, TArtifact extends ExecutorArtifactCo
     const command = executionCommandSchema.parse(input.command);
     const verified = input.verifiedRequest;
     if (!["executor-control", "dev-device"].includes(verified.metadata.audience)) throw new ExecutorControlError("invalid_audience");
+    const replayed = async (receipt: { disposition: ExecutionDisposition; wakeDispatchIds: readonly string[] }) =>
+      finish({ ...receipt, backgroundDispatchIds: BACKGROUND_DRAIN_ACTIONS.has(command.action) ? await eventDrains(receipt.wakeDispatchIds) : [] });
     const previous = await priorReceipt(db, verified);
-    if (previous) return finish(previous);
+    if (previous) return replayed(previous);
     const reference = referenceOf(command), attemptToken = tokenOf(command), owner = ownerOf(command);
     const initial = await db.executionAttempt.findUnique({ where: { attemptToken }, include: { dispatch: true } });
     assertReference(initial, reference, options.subjectKind);
@@ -160,24 +179,25 @@ export function createExecutorControl<TRef, TArtifact extends ExecutorArtifactCo
       const inboxKey = `executor-inbox:${verified.metadata.audience}:${verified.metadata.deliveryId}`;
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${inboxKey},0)) IS NULL AS "locked"`;
       const replay = await priorReceipt(tx, verified);
-      if (replay) return replay;
+      if (replay) return { ...replay, replay: true as const };
       const wakeDispatchIds: string[] = [];
       const track = (mutation: ExecutorMutationResult) => { if (mutation) wakeDispatchIds.push(...mutation.dispatchIds); };
 
       const record = async (value: ExecutionDisposition, now: Date) => {
         const disposition = executionDispositionSchema.parse(value);
         await flushWorkspaceEvents(tx);
-        wakeDispatchIds.push(...await flushProjectProgressDrains(tx));
+        const drains = await flushProjectProgressDrains(tx);
+        wakeDispatchIds.push(...drains);
         wakeDispatchIds.push(...takeExecutionDispatchIds(tx));
         const uniqueWakes = [...new Set(wakeDispatchIds)];
         if (uniqueWakes.length > 128) throw new ExecutorControlError("invalid_reference");
         await tx.executionInboxReceipt.create({ data: { audience: verified.metadata.audience, deliveryId: verified.metadata.deliveryId,
           requestHash: verified.requestHash, keyId: verified.metadata.keyId, disposition: disposition as Prisma.InputJsonValue,
           wakeDispatchIds: uniqueWakes, committedAt: now, expiresAt: new Date(now.getTime() + 7 * 24 * 60 * 60_000) } });
-        return { disposition, wakeDispatchIds: uniqueWakes };
+        return { disposition, wakeDispatchIds: uniqueWakes, backgroundDispatchIds: BACKGROUND_DRAIN_ACTIONS.has(command.action) ? drains : [] };
       };
       if (epoch.epoch !== reference.deploymentEpoch) return record({ disposition: "superseded" }, await databaseNow(tx));
-      const locked = await options.domain.lockExecution(tx, reference, attemptToken);
+      const locked = await options.domain.lockExecution(tx, reference, attemptToken, command.action === "progress" ? { progressOnly: true } : undefined);
       const attempt = await lockAttempt(tx, attemptToken);
       assertReference(attempt, reference, options.subjectKind);
       const now = await databaseNow(tx);
@@ -269,7 +289,7 @@ export function createExecutorControl<TRef, TArtifact extends ExecutorArtifactCo
       await tx.executionAttempt.update({ where: { attemptToken }, data: { status: "released", finishedAt: now } });
       return record({ disposition: "released", dueAt: null }, now);
     });
-    return finish(result);
+    return "replay" in result ? replayed(result) : finish(result);
   }
   /** Read fresh ownership before preparing a work package or scoped storage
    * grant. The caller rechecks after external I/O and never caches this result.

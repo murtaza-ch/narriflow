@@ -403,15 +403,15 @@ class SignedControlTests(unittest.TestCase):
             time.sleep(.01)
 
     def test_a_reply_that_stops_live_work_logs_its_command_and_disposition_once(self):
-        session = self.session_replying({'progress': {'disposition': 'superseded'}, 'commit-artifact': {'disposition': 'expired'}})
+        session = self.session_replying({'publication-command': {'disposition': 'superseded'}, 'commit-artifact': {'disposition': 'expired'}})
         with self.assertLogs('narriflow_media.control', level='WARNING') as logs:
-            session.command('progress', stage='encode')
+            session.command('publication-command', stage='encode')
             self.assertTrue(session.cancel_event.is_set())
             self.wait_for(logs)
         self.assertEqual(len(logs.records), 1)
         record = json.loads(logs.records[0].getMessage())
         self.assertEqual((record['action'], record['stage'], record['replyDisposition'], record['errorCode']),
-                         ('progress', 'command_disposition', 'superseded', 'execution_authority_lost'))
+                         ('publication-command', 'command_disposition', 'superseded', 'execution_authority_lost'))
         session.close()
 
     @staticmethod

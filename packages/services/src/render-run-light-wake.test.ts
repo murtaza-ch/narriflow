@@ -71,7 +71,7 @@ async function world(change: { deadline?: Date; groups?: (groups: Group[]) => Gr
       update: ({ data }: { data: Record<string, unknown> }) => Object.assign(run, data) },
     renderGroup: { findMany: ({ where }: { where: { status?: { in: string[] }; id?: { in: string[] } } }) => groups
       .filter(group => (!where.status || where.status.in.includes(group.status)) && (!where.id || where.id.in.includes(group.id)))
-      .map(group => ({ leaseExpiresAt: null, nextAttemptAt: null, settledAt: null, workSetGeneration: WORK_SET, ...group, workflowRunId: RUN, clipId: CLIP, exportIdentity })) },
+      .map(group => ({ leaseExpiresAt: null, nextAttemptAt: null, settledAt: null, attemptToken: null, attemptProgress: null, workSetGeneration: WORK_SET, ...group, workflowRunId: RUN, clipId: CLIP, exportIdentity })) },
     renderGroupMember: { findMany: ({ where }: { where: { groupId: { in: string[] } } }) => members.filter(member => where.groupId.in.includes(member.groupId)) },
     clipRender: { findMany: ({ where }: { where: { id?: { in: string[] } } }) => variants.filter(variant => !where.id || where.id.in.includes(variant.id)) },
     executionDispatch: { findMany: ({ where }: { where: { deliveryKey: { in: string[] } } }) => dispatches.filter(row => where.deliveryKey.in.includes(row.deliveryKey)),
@@ -149,7 +149,7 @@ describe("the light parent wake", () => {
     const project = f.sql.findIndex(statement => statement.includes("FROM \"Project\"") && statement.includes("FOR UPDATE"));
     expect(epoch).toBeGreaterThan(-1);
     expect(epoch).toBeLessThan(project);
-    expect(f.events).toMatchObject([{ dedupeKey: `${RUN}:${WORK_SET}:groups_progress:1:0:0`, stage: "clip_rendering", status: "waiting", progress: 30 }]);
+    expect(f.events).toMatchObject([{ dedupeKey: `${RUN}:${WORK_SET}:groups_progress:1:0:0:30`, stage: "clip_rendering", status: "waiting", progress: 30 }]);
     const watch = f.dispatches[1]!;
     expect(settled).toEqual({ kind: "settled", dispatchIds: [],
       outcome: { status: "pending", requested: 3, succeeded: 1, failed: 0, superseded: 0, followUpWorkflowRunId: null },

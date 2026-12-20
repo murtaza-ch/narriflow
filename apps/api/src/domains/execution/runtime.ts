@@ -1,7 +1,7 @@
 import { executionKeyRing } from "../../execution-keys";
 import type { ExecutionRouteDependencies } from "./routes";
 import { ExecutorControlError } from "@narriflow/services/executor-control";
-import { getPrismaClient } from "@narriflow/db/client";
+import { createDatabaseScope, getPrismaClient, withDatabaseScope } from "@narriflow/db/client";
 import { readServiceEnvironment } from "@narriflow/services/runtime-environment";
 import { createExecutionStorage } from "@narriflow/services/execution-storage";
 import { createNativeValidationExecution } from "@narriflow/services/native-validation-execution";
@@ -31,6 +31,7 @@ import type { ExecutionDispatchReference } from "@narriflow/validators/execution
 import type { ApiWorkerBindings } from "../../worker-bindings";
 import { createAssignedArtifactStorage } from "./artifact-storage";
 import { createExecutorWakeDelivery } from "../../workflows/scheduler";
+import { withWorkerServices, workerServiceEnvironment } from "../../worker-services";
 
 /** Parse the executor-to-Worker ring at the verification boundary, never at module import. */
 export function executorControlKeyRing(environment: Readonly<Record<string, string | undefined>>): ReadonlyMap<string, Uint8Array> {
@@ -39,6 +40,25 @@ export function executorControlKeyRing(environment: Readonly<Record<string, stri
 
 export function createExecutionDependencies(environment: Readonly<Record<string, string | undefined>>, execute: ExecutionRouteDependencies["execute"], transfer: ExecutionRouteDependencies["transfer"]): ExecutionRouteDependencies {
   return { keyRing: () => executorControlKeyRing(environment), nowSeconds: () => Math.floor(Date.now() / 1000), execute, transfer };
+}
+
+/** The Worker's `waitUntil`, read once per invocation. Absent outside workerd. */
+async function workerWaitUntil(): Promise<((work: Promise<unknown>) => void) | null> {
+  try { return (await import("cloudflare:workers")).waitUntil; } catch { return null; }
+}
+
+/** Executor wakes. A `background` wake only moves the progress bar: it runs
+ * after the response in its own services and database scope, because the
+ * request's are released once it answers. Its obligation is already
+ * committed, so a failure is left to the outbox's recovery. */
+export function executorWakeDelivery(bindings: ApiWorkerBindings, waitUntil: ((work: Promise<unknown>) => void) | null) {
+  const deliver = createExecutorWakeDelivery(bindings);
+  return async (ids: readonly string[], mode?: "background"): Promise<void> => {
+    if (mode !== "background") return deliver(ids);
+    if (!waitUntil) return;
+    waitUntil(withWorkerServices(bindings, workerServiceEnvironment(bindings), () => withDatabaseScope(
+      createDatabaseScope({ connectionString: bindings.HYPERDRIVE.connectionString, priority: "background" }), () => deliver(ids))).catch(() => undefined));
+  };
 }
 
 /** Called only after raw-byte signature verification, inside the request or
@@ -52,7 +72,7 @@ export async function createWorkerExecutor(reference: ExecutionDispatchReference
   const required = (name: string) => { const value = environment[name]; if (!value) throw new ExecutorControlError("storage_unavailable"); return value; };
   const storage = createExecutionStorage({ accountId: required("R2_ACCOUNT_ID"), bucket: required("R2_BUCKET"),
     accessKeyId: required("R2_ACCESS_KEY_ID"), secretAccessKey: required("R2_SECRET_ACCESS_KEY") });
-  const common = { database, storage, artifacts: createAssignedArtifactStorage(bindings.MEDIA_BUCKET), deliverWakes: createExecutorWakeDelivery(bindings) };
+  const common = { database, storage, artifacts: createAssignedArtifactStorage(bindings.MEDIA_BUCKET), deliverWakes: executorWakeDelivery(bindings, await workerWaitUntil()) };
   if (reference.subject.kind === "workflow_run") {
     const execution = await getWorkerWorkflowRunService(reference, bindings.MEDIA_BUCKET);
     return execution.stage === "dubbing" ? createDubbingExecution({ ...common, domain: execution.domain }) : createExportBundleExecution({ ...common, domain: execution.domain });

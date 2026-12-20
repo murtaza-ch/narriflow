@@ -59,8 +59,10 @@ export type ExecutorExpiryResult =
 export interface ExecutorDomainControl<TRef = unknown, TArtifact extends ExecutorArtifactCommit = ExecutorArtifactCommit> {
   publicationCommandExecution?(tx: ExecutorDomainTransaction, ref: TRef, context: ExecutorMutationContext, command: PublicationNativeCommand): Promise<{reply: PublicationNativeReply; dispatchIds?: readonly string[]; complete?: boolean}>;
   expireExecution?(tx: ExecutorDomainTransaction, reference: ExecutionDispatchReference, attemptToken: string, observation: ExecutorExpiryObservation): Promise<ExecutorExpiryResult>;
-  /** Epoch is already locked. Take owner-defined domain locks before the attempt lock. */
-  lockExecution(tx: ExecutorDomainTransaction, reference: ExecutionDispatchReference, attemptToken: string): Promise<ExecutorDomainLock<TRef>>;
+  /** Epoch is already locked. Take owner-defined domain locks before the attempt lock.
+   * `progressOnly` marks a progress report: it changes no usage, so a domain may
+   * take its usage lock shared, in the same order. */
+  lockExecution(tx: ExecutorDomainTransaction, reference: ExecutionDispatchReference, attemptToken: string, options?: { progressOnly?: boolean }): Promise<ExecutorDomainLock<TRef>>;
   acquireExecution(tx: ExecutorDomainTransaction, ref: TRef, context: ExecutorMutationContext): Promise<ExecutorMutationResult>;
   renewExecution(tx: ExecutorDomainTransaction, ref: TRef, context: ExecutorMutationContext): Promise<ExecutorMutationResult>;
   startExecution(tx: ExecutorDomainTransaction, ref: TRef, context: ExecutorMutationContext): Promise<ExecutorMutationResult>;

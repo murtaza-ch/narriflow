@@ -1,7 +1,7 @@
 import { RenderGroupAttemptLost } from "./render-group-contract";
 export { RenderGroupAttemptLost } from "./render-group-contract";
 import { randomUUID } from "node:crypto";
-import { Prisma, type PrismaClient, type ClipRender, type RenderGroup, type WorkflowRun } from "@prisma/client";
+import { Prisma, type PrismaClient, type ClipRender, type RenderGroup, type RenderGroupStatus, type WorkflowRun } from "@prisma/client";
 import { getPrismaClient } from "@narriflow/db/client";
 import type { ClipRenderCaptionDiagnostics } from "@narriflow/validators";
 import { accessibleProjectWhere } from "./project-access";
@@ -243,12 +243,13 @@ async function memberSnapshots(tx: Tx, groups: readonly RenderGroupRef[]): Promi
 }
 
 type MemberRow = { groupId: string; clipRenderId: string; invalidatedAt: Date | null };
-type VariantRow = ClipRender & { clip: { editorRevision: number }; exportVariant: { exportId: string; watermark: boolean } | null };
+type VariantRow = Pick<ClipRender, "id" | "workflowRunId" | "clipId" | "resolution" | "editorRevision" | "status" | "failureDisposition"> &
+  { clip: { editorRevision: number }; exportVariant: { exportId: string; watermark: boolean } | null };
 type GroupConfiguration = { id: string; workflowRunId: string; clipId: string; exportIdentity: string };
 
 /** One reading of membership for the locked settlement and the unlocked parent
  * wake: a member whose variant left the frozen configuration counts as superseded. */
-function classifyMembers(groups: readonly GroupConfiguration[], members: readonly MemberRow[], variants: readonly VariantRow[]) {
+function classifyMembers<Variant extends VariantRow>(groups: readonly GroupConfiguration[], members: readonly MemberRow[], variants: readonly Variant[]) {
   const variantsById = new Map(variants.map((variant) => [variant.id, variant]));
   const groupsById = new Map(groups.map((group) => [group.id, group]));
   const current = (member: MemberRow) => {
@@ -259,7 +260,7 @@ function classifyMembers(groups: readonly GroupConfiguration[], members: readonl
     return variant.resolution === configuration[3] && (variant.editorRevision ?? variant.clip.editorRevision) === configuration[2] &&
       (variant.exportVariant?.exportId ?? null) === configuration[1] && (!variant.exportVariant || variant.exportVariant.watermark === configuration[4]);
   };
-  const snapshots = new Map<string, MemberSnapshot[]>();
+  const snapshots = new Map<string, Array<Omit<MemberSnapshot, "variant"> & { variant: Variant | null }>>();
   const newlySuperseded: MemberRow[] = [];
   for (const member of members) {
     const isCurrent = current(member);
@@ -280,46 +281,71 @@ function classifyMembers(groups: readonly GroupConfiguration[], members: readonl
 
 type RenderCounts = { requested: number; succeeded: number; failed: number; superseded: number };
 
-/** Each group's settled members, read with no lock. Children hold the parent row
- * shared, so this read must neither lock nor write. The locked settlement decides
- * the outcome; these counts only report progress. */
-async function renderGroupCounts(db: Tx | PrismaClient, workflowRunId: string): Promise<Map<string, RenderCounts>> {
+/** One group's part of the run's render percent, in members. */
+export type RenderGroupProgress = { requested: number; settled: number; inFlight: number };
+const TERMINAL_GROUP_STATUSES: ReadonlySet<RenderGroupStatus> = new Set(["completed", "partial", "failed", "superseded"]);
+
+/** Members settled by their current outcome, plus the running attempt's encoded
+ * share of its assigned outputs. The attempt was assigned the members it still
+ * renders and those it already settled, so its share of all of them, less the
+ * ones it settled, is the work in flight. A live attempt is in flight even when
+ * it is the last one charged: exhaustion is decided only when the group settles. */
+export function renderGroupProgress(group: { status: RenderGroupStatus; attemptProgress: number | null },
+  members: readonly { status: MemberSnapshot["status"]; failureDisposition: ClipRender["failureDisposition"] }[], settledThisAttempt: number): RenderGroupProgress {
+  const requested = members.length;
+  if (TERMINAL_GROUP_STATUSES.has(group.status)) return { requested, settled: requested, inFlight: 0 };
+  const settled = members.filter(member => member.status === "completed" || member.status === "superseded" ||
+    (member.status === "failed" && member.failureDisposition !== "retryable")).length;
+  const rendering = members.filter(member => member.status === "pending" || member.status === "rendering").length;
+  if (group.status !== "running" || group.attemptProgress === null || !rendering) return { requested, settled, inFlight: 0 };
+  const share = Math.min(1, Math.max(0, group.attemptProgress));
+  return { requested, settled, inFlight: Math.min(rendering, Math.max(0, share * (rendering + settledThisAttempt) - settledThisAttempt)) };
+}
+
+/** The run's render percent, held below 100 until the terminal event. Reports,
+ * light parent wakes and the locked settlement all compute it here. */
+export function renderRunProgress(groups: Iterable<RenderGroupProgress>): number {
+  let requested = 0, done = 0;
+  for (const group of groups) { requested += group.requested; done += group.settled + group.inFlight; }
+  return requested > 0 ? Math.min(95, Math.round(90 * done / requested)) : 0;
+}
+
+/** Outcomes each running attempt has recorded so far, by attempt token. */
+async function settledThisAttempt(db: Tx | PrismaClient, groups: readonly { status: RenderGroupStatus; attemptToken: string | null; attemptProgress: number | null }[]) {
+  const tokens = groups.flatMap(group => group.status === "running" && group.attemptToken && group.attemptProgress !== null ? [group.attemptToken] : []);
+  const outcomes = tokens.length ? await db.renderGroupVariantOutcome.findMany({ where: { token: { in: tokens } }, select: { token: true } }) : [];
+  const counts = new Map<string, number>();
+  for (const outcome of outcomes) counts.set(outcome.token, (counts.get(outcome.token) ?? 0) + 1);
+  return (token: string | null) => token ? counts.get(token) ?? 0 : 0;
+}
+
+/** Membership, identity and outcome fields only: enough to classify members. */
+const PROGRESS_VARIANT_SELECT = { id: true, workflowRunId: true, clipId: true, resolution: true, editorRevision: true, status: true, failureDisposition: true,
+  clip: { select: { editorRevision: true } }, exportVariant: { select: { exportId: true, watermark: true } } } as const;
+
+/** The parent wake's settled counts and the run's render percent, in one
+ * compact read with no lock. Children hold the parent row shared, so this read
+ * must neither lock nor write. The locked settlement decides the outcome; these
+ * counts and this percent only report progress. */
+export async function renderGroupParentProgress(db: Tx | PrismaClient, workflowRunId: string): Promise<RenderCounts & { progress: number }> {
   const groups = await db.renderGroup.findMany({ where: { workflowRunId }, orderBy: { id: "asc" },
-    select: { id: true, workflowRunId: true, clipId: true, exportIdentity: true, chargedAttemptCount: true } });
+    select: { id: true, workflowRunId: true, clipId: true, exportIdentity: true, chargedAttemptCount: true, status: true, attemptToken: true, attemptProgress: true } });
   const members = groups.length ? await db.renderGroupMember.findMany({ where: { groupId: { in: groups.map(group => group.id) } },
     orderBy: [{ groupId: "asc" }, { clipRenderId: "asc" }], select: { groupId: true, clipRenderId: true, invalidatedAt: true } }) : [];
-  const variants = members.length ? await db.clipRender.findMany({ where: { id: { in: members.map(member => member.clipRenderId) } },
-    include: { clip: { select: { editorRevision: true } }, exportVariant: { select: { exportId: true, watermark: true } } } }) : [];
+  const variants = members.length ? await db.clipRender.findMany({ where: { id: { in: members.map(member => member.clipRenderId) } }, select: PROGRESS_VARIANT_SELECT }) : [];
   const { snapshots } = classifyMembers(groups, members, variants);
+  const settled = await settledThisAttempt(db, groups);
   const now = new Date();
-  const counts = new Map<string, RenderCounts>();
+  const sum = { requested: 0, succeeded: 0, failed: 0, superseded: 0 }, parts: RenderGroupProgress[] = [];
   for (const group of groups) {
     const groupMembers = snapshots.get(group.id) ?? [];
     if (!groupMembers.length) continue;
-    const { requested, succeeded, failed, superseded } = deriveRenderGroupSettlement({ members: groupMembers, chargedAttemptCount: group.chargedAttemptCount, databaseNow: now });
-    counts.set(group.id, { requested, succeeded, failed, superseded });
+    const counts = deriveRenderGroupSettlement({ members: groupMembers, chargedAttemptCount: group.chargedAttemptCount, databaseNow: now });
+    sum.requested += counts.requested; sum.succeeded += counts.succeeded; sum.failed += counts.failed; sum.superseded += counts.superseded;
+    parts.push(renderGroupProgress(group, groupMembers, settled(group.attemptToken)));
   }
-  return counts;
+  return { ...sum, progress: renderRunProgress(parts) };
 }
-
-/** The parent wake's count of settled members across the work set. */
-export async function renderGroupParentProgress(db: Tx | PrismaClient, workflowRunId: string): Promise<RenderCounts> {
-  let sum = { requested: 0, succeeded: 0, failed: 0, superseded: 0 };
-  for (const counts of (await renderGroupCounts(db, workflowRunId)).values()) sum = { requested: sum.requested + counts.requested,
-    succeeded: sum.succeeded + counts.succeeded, failed: sum.failed + counts.failed, superseded: sum.superseded + counts.superseded };
-  return sum;
-}
-
-/** Settled share of the work set plus the in-flight share of running groups,
- * held below 100 until the terminal event. */
-export function renderRunProgress(counts: RenderCounts, inFlight = 0): number {
-  return counts.requested > 0 ? Math.min(95, Math.round(90 * (counts.succeeded + counts.failed + counts.superseded + inFlight) / counts.requested)) : 0;
-}
-
-/** A running group's executor share is recorded in its progress event's dedupe
- * key: `<run>:<attempt token>:child_progress:<percent>`. */
-const childProgressTransition = (percent: number) => `child_progress:${percent}`;
-const childProgressPrefix = (workflowRunId: string, token: string) => `${workflowRunId}:${token}:child_progress:`;
 
 /** Caller holds the parent lock. Reconcile queued/terminal groups too, so
  * superseded settled members never masquerade as current successful outputs. */
@@ -334,7 +360,8 @@ export async function renderGroupParentSettlement(tx: Tx, workflowRunId: string)
     groupId: group.id, workflowRunId, workSetGeneration: group.workSetGeneration,
   })));
   const now = await databaseNow(tx);
-  const snapshots = [];
+  const settled = await settledThisAttempt(tx, groups);
+  const snapshots = [], parts: RenderGroupProgress[] = [];
   for (const group of groups) {
     const members = membersByGroup.get(group.id)!;
     const decision = deriveRenderGroupSettlement({
@@ -353,6 +380,8 @@ export async function renderGroupParentSettlement(tx: Tx, workflowRunId: string)
           settledAt: group.settledAt ?? now,
         },
       });
+    parts.push(renderGroupProgress({ status: group.status === "running" ? "running" : decision.status, attemptProgress: group.attemptProgress },
+      members, settled(group.attemptToken)));
     snapshots.push({
       ...decision,
       status: group.status === "running" ? ("running" as const) : decision.status,
@@ -376,6 +405,7 @@ export async function renderGroupParentSettlement(tx: Tx, workflowRunId: string)
   );
   return {
     ...counts,
+    progress: renderRunProgress(parts),
     ...deriveRenderParentSettlement({
       frozen: run.renderWorkSetGeneration !== null && run.renderWorkSetFrozenAt !== null,
       requestedCount: run.requestedCount ?? 0,
@@ -426,6 +456,7 @@ export async function cancelRenderGroupsWithinTransaction(
       data: {
         status: "superseded",
         attemptToken: null,
+        attemptProgress: null,
         leaseOwner: null,
         leaseExpiresAt: null,
         heartbeatAt: null,
@@ -551,7 +582,7 @@ export class RenderGroupLifecycle {
         await tx.renderGroupExecution.updateMany({ where: { groupId: group.id, token: group.attemptToken, finishedAt: null },
           data: { finishedAt: now, result: "interrupted", errorCode: "render_clip_deleted" } });
       }
-      await tx.renderGroup.update({ where: { id: group.id }, data: { status: "superseded", attemptToken: null, leaseOwner: null,
+      await tx.renderGroup.update({ where: { id: group.id }, data: { status: "superseded", attemptToken: null, attemptProgress: null, leaseOwner: null,
         leaseExpiresAt: null, heartbeatAt: null, nextAttemptAt: null, settledAt: now } });
       await tx.$queryRaw`SELECT "attemptToken" FROM "ExecutionAttempt" WHERE "attemptToken" = ${attemptToken}::uuid FOR UPDATE`;
       await tx.executionAttempt.updateMany({ where: { attemptToken, dispatchId: reference.dispatchId, generation: reference.generation,
@@ -610,7 +641,7 @@ export class RenderGroupLifecycle {
     const decision = deriveRenderGroupSettlement({ members, chargedAttemptCount: group.chargedAttemptCount, databaseNow: await databaseNow(tx) });
     if (decision.status !== "queued" || !decision.retryVariantIds.length) throw new RenderGroupAttemptLost(attempt);
     await tx.renderGroupExecution.create({ data: { token: attempt.token, groupId: group.id, owner: attempt.owner, claimedAt: now } });
-    await tx.renderGroup.update({ where: { id: group.id }, data: { status: "running", attemptToken: attempt.token, leaseOwner: attempt.owner,
+    await tx.renderGroup.update({ where: { id: group.id }, data: { status: "running", attemptToken: attempt.token, attemptProgress: null, leaseOwner: attempt.owner,
       leaseExpiresAt: context.leaseExpiresAt, heartbeatAt: now, nextAttemptAt: null, operationDeadlineAt: context.operationDeadlineAt } });
     const watchdog = await appendExecutionDispatch(tx, { deploymentEpoch: ref.deploymentEpoch, kind: "operation_driver", subject: { kind: "render_group", id: ref.groupId },
       generation: ref.generation, inputHash: context.reference.inputHash, dueAt: context.operationDeadlineAt, deadlineKind: "operation", observedDeadlineAt: context.operationDeadlineAt });
@@ -834,38 +865,27 @@ export class RenderGroupLifecycle {
     return this.executionWakes(tx, ref, context.reference.inputHash, group.status === "queued");
   }
 
-  /** The executor's share of this group's work moves the parent's percent:
-   * settled members plus each running group's last recorded share of its
-   * unsettled members. A report that does not raise the run's latest render
-   * percent writes nothing. Children never write the run row; the event append
-   * keeps render percent monotonic and the snapshot reads it from the events. */
+  /** The executor's encoded share of this attempt's assigned outputs. Only a
+   * share above the group's stored one writes, and then only that column of
+   * the group row this attempt already holds. The run's percent is decided on
+   * the Project row that orders events, so sibling reports serialize: one that
+   * would not raise the run's latest render percent appends nothing. Children
+   * never write the run row; the snapshot reads the percent from the events. */
   async progressExecution(tx: Tx, ref: RenderGroupExecutionReference, context: ExecutorMutationContext, progress: ExecutorProgressInput): Promise<ExecutorMutationResult> {
     const attempt = this.executionAttempt(ref, context);
-    const { parent } = await this.owned(tx, attempt);
-    const percent = Math.min(100, Math.max(0, Math.floor(progress.progress)));
-    const counts = await renderGroupCounts(tx, parent.id);
-    const running = await tx.renderGroup.findMany({ where: { workflowRunId: parent.id, status: "running", attemptToken: { not: null } }, select: { id: true, attemptToken: true } });
-    const prefixes = new Map(running.map(group => [group.id, childProgressPrefix(parent.id, group.attemptToken!)]));
-    const recorded = prefixes.size ? await tx.workflowEvent.findMany({ where: { projectId: parent.projectId, workflowRunId: parent.id, stage: "clip_rendering",
-      OR: [...prefixes.values()].map(prefix => ({ dedupeKey: { startsWith: prefix } })) }, select: { dedupeKey: true } }) : [];
-    const share = (groupId: string, prefix: string) => Math.max(0, groupId === attempt.groupId ? percent : 0,
-      ...recorded.flatMap(event => event.dedupeKey.startsWith(prefix) ? [Number(event.dedupeKey.slice(prefix.length))] : []).filter(Number.isFinite));
-    let inFlight = 0;
-    for (const [groupId, prefix] of prefixes) {
-      const group = counts.get(groupId);
-      // A group's share covers all its members; the ones it already settled count once, as settled.
-      if (group) inFlight += Math.max(0, share(groupId, prefix) / 100 * group.requested - (group.succeeded + group.failed + group.superseded));
-    }
-    let total = { requested: 0, succeeded: 0, failed: 0, superseded: 0 };
-    for (const group of counts.values()) total = { requested: total.requested + group.requested, succeeded: total.succeeded + group.succeeded,
-      failed: total.failed + group.failed, superseded: total.superseded + group.superseded };
-    const next = renderRunProgress(total, inFlight);
+    const { parent, group } = await this.owned(tx, attempt);
+    const share = Math.min(1, Math.max(0, progress.progress / 100));
+    if (!Number.isFinite(share) || share <= (group.attemptProgress ?? 0)) return undefined;
+    await tx.$queryRaw`SELECT "id" FROM "Project" WHERE "id" = ${parent.projectId}::uuid FOR UPDATE`;
+    // That lock can wait behind siblings. The group row stays ours, but its lease may have run out meanwhile.
+    if (!group.leaseExpiresAt || group.leaseExpiresAt <= await databaseNow(tx)) throw new RenderGroupAttemptLost(attempt);
+    await tx.renderGroup.updateMany({ where: { id: group.id, status: "running", attemptToken: attempt.token }, data: { attemptProgress: share } });
+    const next = (await renderGroupParentProgress(tx, parent.id)).progress;
     const latest = await tx.workflowEvent.findFirst({ where: { projectId: parent.projectId, workflowRunId: parent.id, stage: "clip_rendering" },
       orderBy: { seq: "desc" }, select: { progress: true } });
     if (next <= Math.max(parent.progress, latest?.progress ?? 0)) return undefined;
     await appendWorkflowEvent(tx, { projectId: parent.projectId, workflowRunId: parent.id, attemptId: attempt.token, stage: "clip_rendering",
-      status: parent.status as "queued" | "running" | "waiting", progress: next, errorCode: null,
-      transition: childProgressTransition(share(attempt.groupId, childProgressPrefix(parent.id, attempt.token))) });
+      status: parent.status as "queued" | "running" | "waiting", progress: next, errorCode: null, transition: `child_progress:${next}` });
     return undefined;
   }
 
@@ -1287,6 +1307,7 @@ export class RenderGroupLifecycle {
       data: {
         status: decision.status,
         attemptToken: null,
+        attemptProgress: null,
         leaseOwner: null,
         leaseExpiresAt: null,
         heartbeatAt: null,

@@ -4,7 +4,7 @@ export { WORKFLOW_LEASE_DURATION_MS, type WorkflowAttemptContext, WorkflowFailur
 import { randomUUID } from "node:crypto";
 import { readExecutionAdmission, assertExecutionAdmissionOpen } from "./execution-admission";
 import { queueLibraryIndex, recoverLibraryIndex } from "./library-index";
-import { cancelRenderGroupsWithinTransaction, admitRenderGroupsWithinTransaction, failUnfinishedRendersWithinTransaction, renderGroupParentProgress, renderGroupParentSettlement, renderRunProgress, type RenderGroupAdmission } from "./render-group-lifecycle";
+import { cancelRenderGroupsWithinTransaction, admitRenderGroupsWithinTransaction, failUnfinishedRendersWithinTransaction, renderGroupParentProgress, renderGroupParentSettlement, type RenderGroupAdmission } from "./render-group-lifecycle";
 import { renderGroupExecutionInputHash, renderGroupExportIdentity, renderGroupConfigurationFromIdentity, partitionRenderGroups, retryableTransactionFailure, type RenderGroupRef } from "./render-group-contract";
 import { hasFeature } from "./plan-features";
 import { exportWithHistoryWhere } from "./clip-history";
@@ -61,7 +61,7 @@ import { admitCaptionedExportWithinTransaction, resolveClipExportOutput } from "
 import { clearProjectWatermarksWithinTransaction, type WatermarkClearanceResult } from "./watermark-clearance";
 import { assertSelectionProof, selectionProofPredatesRows, selectionSummaryOf, selectionWritableClips, type ClipSelectionEditorCounts, type ClipSelectionFinalizationResult, type PreparedClipSelectionFinalization } from "./clip-selection-finalization";
 
-type RenderProgressCounts = { requested: number; succeeded: number; failed: number; superseded: number };
+type RenderProgressCounts = { requested: number; succeeded: number; failed: number; superseded: number; progress: number };
 
 type RenderDeadline = { reference: ExecutionDispatchReference; observedDeadlineAt: Date };
 
@@ -1267,7 +1267,7 @@ export class WorkflowRunLifecycle {
     if (groupIds.length) {
       await tx.renderGroupMember.updateMany({ where: { groupId: { in: groupIds }, invalidatedAt: null }, data: { invalidatedAt: input.now } });
       await tx.renderGroupExecution.updateMany({ where: { groupId: { in: groupIds }, finishedAt: null }, data: { finishedAt: input.now, result: "superseded", errorCode: input.errorCode } });
-      await tx.renderGroup.updateMany({ where: { id: { in: groupIds } }, data: { status: "superseded", errorCode: input.errorCode, attemptToken: null,
+      await tx.renderGroup.updateMany({ where: { id: { in: groupIds } }, data: { status: "superseded", errorCode: input.errorCode, attemptToken: null, attemptProgress: null,
         leaseOwner: null, leaseExpiresAt: null, heartbeatAt: null, nextAttemptAt: null, settledAt: input.now, updatedAt: input.now } });
     }
     // A render that never reached a group, or waits for a drain, has no other owner.
@@ -2814,12 +2814,12 @@ export class WorkflowRunLifecycle {
     });
   }
 
-  /** The `groups_progress` event for one set of counts. The dedupe key carries the
-   * counts, so a repeated wake with nothing new appends nothing. */
+  /** The `groups_progress` event for one set of counts and percent. The dedupe
+   * key carries both, so a repeated wake with nothing new appends nothing. */
   private appendRenderProgressEvent(tx: TransactionClient, ref: { workflowRunId: string; projectId: string; eventId: string; status: WorkflowStatus },
     counts: RenderProgressCounts) {
     return this.appendEvent(tx, { workflowRunId: ref.workflowRunId, projectId: ref.projectId, stage: "clip_rendering", attemptId: ref.eventId, status: ref.status,
-      progress: renderRunProgress(counts), errorCode: null, transition: `groups_progress:${counts.succeeded}:${counts.failed}:${counts.superseded}` });
+      progress: counts.progress, errorCode: null, transition: `groups_progress:${counts.succeeded}:${counts.failed}:${counts.superseded}:${counts.progress}` });
   }
 
   private async settleRenderWorkSetWithinTransaction(tx: TransactionClient, ref: { workflowRunId: string; projectId: string; eventId: string }): Promise<RenderWorkSetOutcome> {
@@ -2834,7 +2834,7 @@ export class WorkflowRunLifecycle {
     const decision = await renderGroupParentSettlement(tx, ref.workflowRunId);
     if (!decision.eligible) {
       // This path holds the parent row exclusively already, so its write adds no wait.
-      await tx.workflowRun.update({ where: { id: ref.workflowRunId }, data: { progress: renderRunProgress(decision), succeededCount: decision.succeeded, failedCount: decision.failed } });
+      await tx.workflowRun.update({ where: { id: ref.workflowRunId }, data: { progress: decision.progress, succeededCount: decision.succeeded, failedCount: decision.failed } });
       await this.appendRenderProgressEvent(tx, { ...ref, status: run.status as WorkflowStatus }, decision);
       return { status: "pending", requested: run.requestedCount ?? 0, succeeded: decision.succeeded, failed: decision.failed, superseded: decision.superseded, followUpWorkflowRunId: null };
     }

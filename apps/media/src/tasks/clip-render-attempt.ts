@@ -100,7 +100,7 @@ import {
 import { classifyRenderObjectKey } from "../render-object-key";
 import { compositionOutputExpectation, validateRenderOutput, type ValidatedRenderResult } from "../render-output-validation";
 import { guardMixPeak, mixPeakMeasureDeadlineMs, type MixPeakResult } from "../render-mix-peak";
-import { ffmpegProgressReader } from "../ffmpeg-progress";
+import { ffmpegEncodeProgress } from "../ffmpeg-progress";
 import {
 	type RenderClockAdapter,
 	type RenderWorkspaceAdapter,
@@ -1203,14 +1203,13 @@ async function executeRenderCommandInternal(input: {
 	encodeProgress?: { index: number; count: number; durationSec: number };
 }): Promise<void> {
 	let captionDiagnostics: readonly string[] = [];
-	const progress = input.encodeProgress;
+	// The progress flag is added at spawn: the recorded command stays the compiled one.
 	const reportProgress = requireExecutionContext().reportProgress;
-	// `-progress pipe:1` only adds FFmpeg's key=value report on stdout, which no
-	// encode here writes to; the recorded command stays the compiled one.
-	const progressArgs = (args: string[]) => progress ? ["-progress", "pipe:1", ...args] : args;
-	const onStdout = progress ? ffmpegProgressReader(progress.durationSec, (share) => {
-		reportProgress(100 * (progress.index + share) / progress.count).catch(() => undefined);
-	}) : undefined;
+	const encodeProgress = input.encodeProgress
+		? ffmpegEncodeProgress(input.encodeProgress, (percent) => { reportProgress(percent).catch(() => undefined); })
+		: undefined;
+	const progressArgs = (args: string[]) => encodeProgress ? encodeProgress.args(args) : args;
+	const onStdout = encodeProgress?.onStdout;
 	const execute = async (args: string[]): Promise<void> => {
 		assertCompositionCommandWithinBudget(args, input.context);
 		input.recordCommand?.(args);

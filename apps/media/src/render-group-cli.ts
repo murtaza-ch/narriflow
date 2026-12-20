@@ -13,6 +13,31 @@ function localUrl(value: unknown, directory = false) {
     !(directory ? /^\/[A-Za-z0-9_-]+\/$/ : /^\/[A-Za-z0-9_-]+$/).test(url.pathname)) return invalid();
   return url;
 }
+/** A progress report waits at most this long for the bridge. */
+const PROGRESS_REQUEST_MS = 2_000;
+
+/** The bridge's two kinds of request. A command shares the render's signal and
+ *  its failure is the render's. A progress report has its own short timeout,
+ *  and `close` aborts any still on the wire, so it never holds up the exit. */
+export function renderControlPorts(rpcUrl: URL, signal: AbortSignal) {
+  const finished = new AbortController();
+  const post = (body: Record<string, unknown>, requestSignal: AbortSignal) =>
+    fetch(rpcUrl, { method: "POST", redirect: "error", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: requestSignal });
+  return {
+    request: async (body: Record<string, unknown>): Promise<Record<string, unknown>> => {
+      const response = await post(body, signal);
+      if (response.status !== 200 || Number(response.headers.get("Content-Length")) > 65536) throw new Error("render_control_unavailable");
+      const bytes = new Uint8Array(await response.arrayBuffer()); if (bytes.byteLength > 65536) invalid();
+      return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    },
+    progress: async (progress: number): Promise<void> => {
+      const response = await post({ operation: "progress", progress }, AbortSignal.any([signal, finished.signal, AbortSignal.timeout(PROGRESS_REQUEST_MS)]));
+      await response.body?.cancel();
+    },
+    close: () => finished.abort(),
+  };
+}
+
 async function main() {
   const chunks: Buffer[] = []; let bytes = 0;
   for await (const chunk of process.stdin) { bytes += chunk.length; if (bytes > 65536) invalid(); chunks.push(chunk); }
@@ -29,6 +54,7 @@ async function main() {
   const { sourceProbe } = input.preparation, { document } = input.edit;
   const deadlineMs = renderGroupDeadlineMs({ editedDurationSec: document.clipEndSec - document.clipStartSec, sourceWidth: sourceProbe.video?.width ?? null,
     sourceHeight: sourceProbe.video?.height ?? null, hdr: false, variants: command.renderIds.length }, parseRenderConfig({}));
+  const control = renderControlPorts(rpcUrl, controller.signal);
   const timer = setTimeout(() => {
     console.error(JSON.stringify({ level: "warn", message: "render_group_deadline_exceeded", deadlineMs }));
     cancel();
@@ -38,15 +64,9 @@ async function main() {
   console.log = (...args) => console.error(...args);
   try {
     const outcome = await renderGroup({ input, work, signal: controller.signal, attemptToken: command.attemptToken,
-      ports: { renderIds: command.renderIds, sourceUrl: name => new URL(name, sourceBaseUrl).href,
-        request: async body => {
-          const response = await fetch(rpcUrl, { method: "POST", redirect: "error", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: controller.signal });
-          if (response.status !== 200 || Number(response.headers.get("Content-Length")) > 65536) throw new Error("render_control_unavailable");
-          const bytes = new Uint8Array(await response.arrayBuffer()); if (bytes.byteLength > 65536) invalid();
-          return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-        } } });
+      ports: { renderIds: command.renderIds, sourceUrl: name => new URL(name, sourceBaseUrl).href, request: control.request, progress: control.progress } });
     process.stdout.write(JSON.stringify(outcome) + "\n");
-  } finally { console.log = originalLog; clearTimeout(timer); process.removeListener("SIGTERM", cancel); process.removeListener("SIGINT", cancel); }
+  } finally { control.close(); console.log = originalLog; clearTimeout(timer); process.removeListener("SIGTERM", cancel); process.removeListener("SIGINT", cancel); }
 }
 if (import.meta.main) main().catch((error: unknown) => {
   const code = error && typeof error === "object" && "code" in error && typeof error.code === "string" && /^[a-z][a-z0-9_]{0,99}$/.test(error.code) ? error.code : "render_group_failed";

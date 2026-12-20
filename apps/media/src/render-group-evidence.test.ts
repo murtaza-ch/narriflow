@@ -1,4 +1,8 @@
-import { expect, mock, test } from "bun:test";
+import { afterEach, expect, mock, setSystemTime, test } from "bun:test";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ffmpegEncodeProgress } from "./ffmpeg-progress";
 import { compositionAssetRef, layoutEvidenceFixture } from "@narriflow/composition-plan";
 import { clipPreparationBinding } from "@narriflow/services/clip-preparation-input";
 import { clipPreparationEngineHash } from "@narriflow/services/clip-preparation-policy";
@@ -8,12 +12,21 @@ import documents from "./__fixtures__/render-golden/documents.json";
 
 /** The renderer's frozen clip view, captured where `renderGroup` hands it to the render attempt. */
 let captured: { state: { getFrozenRenderingStateForWorkSet(projectId: string, runId: string, ids: string[]): Promise<{ pendingRenders: Array<{ clip: { layoutEvidence: unknown } }> }> } } | null = null;
+/** The renderer adapters and the execution context `renderGroup` hands the attempt. */
+type WorkerExecute = (request: { command: string; args: string[]; signal: AbortSignal; deadlineMs: number; onStdout?(chunk: Buffer): void }) => Promise<unknown>;
+let adapters: { workerProcess: { execute: WorkerExecute } } | null = null;
+let context: { reportProgress(percent: number): Promise<void> } | null = null;
 mock.module("./tasks/clip-render-attempt-runtime", () => ({
-  createClipRenderAttempt: (options: { ports: typeof captured }) => { captured = options.ports; return { execute: async () => ({}) }; },
+  createClipRenderAttempt: (options: { ports: typeof captured; adapters: typeof adapters }) => {
+    captured = options.ports; adapters = options.adapters;
+    return { execute: async (_attempt: unknown, value: typeof context) => { context = value; return {}; } };
+  },
 }));
 const { renderGroup } = await import("./render-group");
+const { renderControlPorts } = await import("./render-group-cli");
+afterEach(() => { setSystemTime(); });
 
-test("the render composition input receives the capsule's selected evidence (A), not the preparation's (C)", async () => {
+async function fixtureInput() {
   const id = () => crypto.randomUUID(), object = { storageKey: "execution/source", etag: '"frozen"', byteLength: 100, sha256: "a".repeat(64) };
   const document = documents.cases["solo-auto-vertical"].document as unknown as Parameters<typeof layoutEvidenceFixture>[0]["document"];
   const projectId = id(), sourceIdentity = compositionAssetRef("source", projectId);
@@ -33,8 +46,13 @@ test("the render composition input receives the capsule's selected evidence (A),
     clip: { index: 0 },
     variants: [{ renderId, aspectRatio: "ratio_9_16", resolution: "720p", exportVariantId: id(), export: { id: id(), watermark: true } }],
     assets: { visuals: [], fonts: [], audio: [], logo: null } });
-  await renderGroup({ input, attemptToken: id(), work: "/tmp/unused", signal: new AbortController().signal,
-    ports: { request: async () => ({}), sourceUrl: name => `https://assets.example/${name}`, renderIds: [renderId] } });
+  return { input, renderId, projectId, A, C, document };
+}
+
+test("the render composition input receives the capsule's selected evidence (A), not the preparation's (C)", async () => {
+  const { input, renderId, projectId, A, C, document } = await fixtureInput();
+  await renderGroup({ input, attemptToken: crypto.randomUUID(), work: "/tmp/unused", signal: new AbortController().signal,
+    ports: { request: async () => ({}), progress: async () => {}, sourceUrl: name => `https://assets.example/${name}`, renderIds: [renderId] } });
   const frozen = await captured!.state.getFrozenRenderingStateForWorkSet(projectId, input.workflowRunId, [renderId]);
   // The attempt parses the clip's evidence exactly like this before composing.
   const received = parseClipLayoutEvidence(frozen.pendingRenders[0]!.clip.layoutEvidence);
@@ -43,4 +61,29 @@ test("the render composition input receives the capsule's selected evidence (A),
   // The renderer reads the frozen edit, not the preparation (which names no document), and no proxy.
   const clip = frozen.pendingRenders[0]!.clip as unknown as Record<string, unknown>;
   expect(clip).toMatchObject({ editorRevision: 4, wholeSource: true, llmModel: "edit-model", previewStorageKey: null, startSec: document.clipStartSec, endSec: document.clipEndSec });
+});
+
+test("an encode's split progress stdout reaches the bridge through the renderer's own adapter and reporter", async () => {
+  const { input, renderId } = await fixtureInput();
+  const bodies: unknown[] = [];
+  const bridge = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: async request => { bodies.push(await request.json()); return Response.json({}); } });
+  const work = await mkdtemp(join(tmpdir(), "render-progress-"));
+  try {
+    let clock = Date.parse("2026-01-01T00:00:00Z");
+    setSystemTime(new Date(clock));
+    const signal = new AbortController().signal, control = renderControlPorts(new URL(`http://127.0.0.1:${bridge.port}/bridge`), signal);
+    await renderGroup({ input, attemptToken: crypto.randomUUID(), work, signal,
+      ports: { request: async () => ({}), progress: control.progress, sourceUrl: name => `https://assets.example/${name}`, renderIds: [renderId] } });
+    // A stand-in encoder writes FFmpeg's progress lines, one split across writes.
+    const encoder = join(work, "encoder.sh");
+    await writeFile(encoder, "#!/bin/sh\nprintf 'frame=1\\nout_time_us=30'\nsleep 0.2\nprintf '00000\\nprogress=continue\\n'\nsleep 0.2\nprintf 'out_time_us=7000000\\nprogress=end\\n'\n");
+    await chmod(encoder, 0o755);
+    const progress = ffmpegEncodeProgress({ index: 0, count: 1, durationSec: 10 }, percent => { void context!.reportProgress(percent); });
+    await adapters!.workerProcess.execute({ command: encoder, args: progress.args([]), signal, deadlineMs: 10_000,
+      // Six seconds pass between writes, so each rise is due.
+      onStdout: chunk => { clock += 6_000; setSystemTime(new Date(clock)); progress.onStdout(chunk); } });
+    for (let i = 0; i < 50 && bodies.length < 2; i++) await Bun.sleep(10);
+    expect(bodies).toEqual([{ operation: "progress", progress: 30 }, { operation: "progress", progress: 70 }]);
+    control.close();
+  } finally { bridge.stop(true); await rm(work, { recursive: true, force: true }); }
 });

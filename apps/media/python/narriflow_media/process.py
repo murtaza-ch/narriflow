@@ -11,6 +11,7 @@ import ctypes
 import asyncio
 import json
 import os
+import re
 import selectors
 import signal
 import subprocess
@@ -27,6 +28,29 @@ MAX_ERROR_BYTES = 8192
 # A tapped stdout line longer than this is never one an observer reads.
 MAX_TAP_LINE_BYTES = 4096
 FILE_SIZE_LIMIT_EXIT_CODE = 73
+# A child reports its percent in its own stdout lines, beside its real output:
+# yt-dlp through its progress template, the Bun source downloader directly. A
+# concurrent-fragment yt-dlp download may prefix one with its line number ("1: ").
+PROGRESS_MARKER = "narriflow-progress:"
+_PROGRESS_LINE = re.compile(rb"(?:\d+: )?" + PROGRESS_MARKER.encode() + rb"(\S*)")
+
+
+def printed_output(stdout: bytes) -> bytes:
+    """A child's real output alone, without the progress lines beside it."""
+    return b"\n".join(line for line in stdout.split(b"\n") if not _PROGRESS_LINE.fullmatch(line.rstrip(b"\r")))
+
+
+def report_progress_line(line: bytes, report: Callable[[float], None]):
+    """Report the percent a progress line carries. "NA", before a size is known, and anything else is skipped."""
+    match = _PROGRESS_LINE.fullmatch(line.rstrip(b"\r"))
+    if match is None:
+        return
+    try:
+        value = float(match.group(1))
+    except ValueError:
+        return
+    if 0 <= value <= 100:
+        report(value)
 
 
 @dataclass(frozen=True)

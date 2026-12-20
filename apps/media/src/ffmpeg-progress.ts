@@ -15,3 +15,14 @@ export function ffmpegProgressReader(durationSec: number, report: (share: number
     }
   };
 }
+
+/** What an encode adds to report its percent: FFmpeg's `-progress pipe:1`
+ *  stream, which only writes key=value lines to a stdout no encode here uses,
+ *  and its reader. `index` and `count` place this output among the attempt's
+ *  assigned outputs, so the percent is `(index + encoded share) / count`. */
+export function ffmpegEncodeProgress(progress: { index: number; count: number; durationSec: number }, report: (percent: number) => void) {
+  return {
+    args: (args: readonly string[]) => ["-progress", "pipe:1", ...args],
+    onStdout: ffmpegProgressReader(progress.durationSec, share => report(100 * (progress.index + share) / progress.count)),
+  };
+}

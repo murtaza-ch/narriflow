@@ -745,6 +745,10 @@ model RenderGroup {
   heartbeatAt           DateTime?
   nextAttemptAt         DateTime?
   chargedAttemptCount   Int               @default(0)
+  /// The running attempt's encoded share (0 to 1) of the outputs assigned to it,
+  /// as its executor last reported. It only moves the run's progress. Null when
+  /// no attempt runs: attempt start and settlement clear it.
+  attemptProgress       Float?
   errorCode             String?
   failureDisposition    ClipRenderFailureDisposition?
   settledAt             DateTime?

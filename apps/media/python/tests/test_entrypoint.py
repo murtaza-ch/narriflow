@@ -70,8 +70,8 @@ class NativeEntrypointTests(unittest.IsolatedAsyncioTestCase):
             elif action == "commit-artifact":
                 result = {"disposition": "committed", "artifactId": command["artifact"]["artifactId"],
                           **({"renderGroup": state["renderGroup"]} if "renderGroup" in state else {})}
-            elif action == "progress":
-                result = {"disposition": "progress_recorded"}
+            elif action == "publication-command":
+                result = {"disposition": "publication_recorded", "result": {"kind": "recorded"}}
             elif action == "renew":
                 if "hold_renewal" in state:
                     # Keep this renewal on the wire until the disposition is read, or two seconds pass.
@@ -116,9 +116,9 @@ class NativeEntrypointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls[-1]["action"], "read-disposition")
 
     async def test_a_lost_control_ack_cannot_become_a_second_mutation(self):
-        invocation, client, state, calls = self.fixture(unreachable={"progress"})
+        invocation, client, state, calls = self.fixture(unreachable={"publication-command"})
         async def operation(session, *args):
-            await asyncio.to_thread(session.command, "progress", stage="encode")
+            await asyncio.to_thread(session.command, "publication-command", stage="encode")
         with self.assertLogs("narriflow_media.entrypoint", level="WARNING") as logs:
             # No HTTP answer at all is a transport fault, so Modal retires this container.
             self.assertEqual(await invoke_native(invocation, "asset_validation", client=client, operation=operation,
@@ -128,7 +128,7 @@ class NativeEntrypointTests(unittest.IsolatedAsyncioTestCase):
             "functionName": "asset_validation", "stage": "operation",
             "errorCode": "execution_transport_unavailable", "status": None, **ids(invocation)})
         self.assertNotIn(invocation["attemptToken"], logs.output[0])
-        self.assertEqual([call["action"] for call in calls], ["acquire", "work-package"] + ["progress"] * 4 + ["read-disposition"])
+        self.assertEqual([call["action"] for call in calls], ["acquire", "work-package"] + ["publication-command"] * 4 + ["read-disposition"])
 
     async def test_unexpected_failures_export_only_a_fixed_code(self):
         invocation, client, state, calls = self.fixture()
@@ -185,10 +185,10 @@ class NativeEntrypointTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_terminal_outcome_followed_by_another_command_or_a_failure_still_reads(self):
         completed = {"status": "completed", "requested": 1, "succeeded": 1, "failed": 0, "superseded": 0}
-        async def progress(session):
-            await asyncio.to_thread(session.command, "progress", phase="uploading", progress=100)
-        result, actions = await self.committed_then(completed, after=progress)
-        self.assertEqual(actions[-2:], ["progress", "read-disposition"])
+        async def another(session):
+            await asyncio.to_thread(session.command, "publication-command", stage="encode")
+        result, actions = await self.committed_then(completed, after=another)
+        self.assertEqual(actions[-2:], ["publication-command", "read-disposition"])
         with self.assertLogs("narriflow_media.entrypoint", level="WARNING"):
             result, actions = await self.committed_then(completed, raises=RuntimeError("after the commit"))
         self.assertEqual(actions[-1], "read-disposition")
@@ -243,17 +243,17 @@ class NativeEntrypointTests(unittest.IsolatedAsyncioTestCase):
             original = client.command
             def delayed(command, **kwargs):
                 if command["action"] == "commit-artifact":
-                    # A progress report starts while this commit is still on the wire.
-                    progress = threading.Thread(target=session.command, args=("progress",), kwargs={"phase": "uploading", "progress": 100})
-                    progress.start()
-                    progress.join(5)
+                    # Another authoritative command starts while this commit is still on the wire.
+                    other = threading.Thread(target=session.command, args=("publication-command",), kwargs={"stage": "encode"})
+                    other.start()
+                    other.join(5)
                 return original(command, **kwargs)
             with patch.object(client, "command", delayed):
                 await asyncio.to_thread(session.command, "commit-artifact", artifact={"artifactId": str(uuid4())})
             self.assertIsNone(session.commit_outcome)
         result = await invoke_native(invocation, "asset_validation", client=client, operation=operation, max_operation_seconds=600)
         self.assertEqual(result, {"disposition": "completed"})
-        self.assertEqual([call["action"] for call in calls][-3:], ["progress", "commit-artifact", "read-disposition"])
+        self.assertEqual([call["action"] for call in calls][-3:], ["publication-command", "commit-artifact", "read-disposition"])
 
     async def test_malformed_invocations_are_rejected_before_any_control_request(self):
         invocation, client, state, calls = self.fixture()

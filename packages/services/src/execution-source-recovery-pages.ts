@@ -203,6 +203,7 @@ export const restoreRenderGroupsPage: ExecutionRestorePhaseHandler = async (
         generation: { increment: 1 },
         status: "queued",
         attemptToken: null,
+        attemptProgress: null,
         leaseOwner: null,
         leaseExpiresAt: null,
         heartbeatAt: null,

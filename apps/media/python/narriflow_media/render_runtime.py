@@ -68,18 +68,28 @@ class RenderControlServer:
                 if self.path!=owner._path:return self.reply(404,{})
                 if not owner._slots.acquire(blocking=False):return self.reply(503,{})
                 try:
-                    raw=self.headers.get('Content-Length','')
-                    if not re.fullmatch(r'[0-9]{1,5}',raw) or not 0<int(raw)<=65536:raise ValueError()
-                    body=self.rfile.read(int(raw))
-                    if len(body)!=int(raw):raise ValueError()
-                    value=owner.handle(_json(body,65536))
-                    self.reply(200,value)
-                except BaseException as error:
-                    with owner._lock:
-                        if owner.error is None:owner.error=error
-                    owner.session.cancel_event.set()
-                    self.reply(502,{'errorCode':'render_control_unavailable'})
+                    try:
+                        raw=self.headers.get('Content-Length','')
+                        if not re.fullmatch(r'[0-9]{1,5}',raw) or not 0<int(raw)<=65536:raise ValueError()
+                        body=self.rfile.read(int(raw))
+                        if len(body)!=int(raw):raise ValueError()
+                        command=_json(body,65536)
+                    except BaseException as error:return self.fail(error)
+                    if isinstance(command,dict) and command.get('operation')=='progress':return self.progress(command)
+                    try:self.reply(200,owner.handle(command))
+                    except BaseException as error:self.fail(error)
                 finally:owner._slots.release()
+            def progress(self,command):
+                # The encode percent is cosmetic: whatever happens to it, the
+                # reply included, it never records an error or stops the render.
+                try:
+                    owner.progress(command);self.reply(200,{})
+                except Exception:pass
+            def fail(self,error):
+                with owner._lock:
+                    if owner.error is None:owner.error=error
+                owner.session.cancel_event.set()
+                self.reply(502,{'errorCode':'render_control_unavailable'})
             def reply(self,status,value):
                 raw=json.dumps(value,separators=(',',':'),allow_nan=False).encode()
                 self.send_response(status);self.send_header('Content-Length',str(len(raw)));self.send_header('Content-Type','application/json');self.send_header('Connection','close');self.end_headers()
@@ -110,15 +120,16 @@ class RenderControlServer:
                 if self.outcome is not None and self.outcome!=published.render_group:raise ExecutionControlError('execution_response_invalid')
                 self.outcome=published.render_group
 
+    def progress(self,command):
+        """Hand a well-formed encode percent to the session's throttled reporter.
+        Anything else is dropped: progress is never refused and never stops the render."""
+        value=command.get('progress')
+        if set(command)=={'operation','progress'} and type(value) in {int,float} and math.isfinite(value):
+            with self._lock:self.operations['progress']=self.operations.get('progress',0)+1
+            try:self.session.report_progress('encoding',value)
+            except Exception:pass
+
     def handle(self,command):
-        if isinstance(command,dict) and command.get('operation')=='progress':
-            # The encode percent is cosmetic: it is never refused and never stops the render.
-            value=command.get('progress')
-            if set(command)=={'operation','progress'} and type(value) in {int,float} and math.isfinite(value):
-                with self._lock:self.operations['progress']=self.operations.get('progress',0)+1
-                try:self.session.report_progress('encoding',value)
-                except Exception:pass
-            return {}
         if not self._started.is_set():raise ExecutionControlError('execution_start_unconfirmed')
         if not isinstance(command,dict):raise NativeOperationFailure('render_command_invalid')
         operation=command.get('operation')

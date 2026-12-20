@@ -287,13 +287,13 @@ export class IngestJobLifecycle {
     collectExecutionDispatch(tx,dispatch.reference.dispatchId);
     return dispatch.reference;
   }
-  private async executionState(tx: Tx, reference: ExecutionDispatchReference, attemptToken: string): Promise<
+  private async executionState(tx: Tx, reference: ExecutionDispatchReference, attemptToken: string, usage: "exclusive" | "shared" = "exclusive"): Promise<
     { kind: "current"; ref: IngestExecutionReference; job: IngestJob; now: Date } | { kind: "terminal"; disposition: ExecutionDisposition }
   > {
     if (reference.subject.kind !== "ingest_job") return { kind: "terminal", disposition: { disposition: "superseded" } };
     const initial = await tx.ingestJob.findUnique({ where: { id: reference.subject.id }, include: { project: { select: { workspaceId: true } } } });
     if (!initial) return { kind: "terminal", disposition: { disposition: "superseded" } };
-    await lockWorkspaceUsage(tx, initial.project.workspaceId);
+    await lockWorkspaceUsage(tx, initial.project.workspaceId, usage);
     await this.lockGeneration(tx, initial.projectId);
     await tx.$queryRaw`SELECT "id" FROM "IngestJob" WHERE "id" = ${initial.id}::uuid FOR UPDATE`;
     const job = await tx.ingestJob.findUnique({ where: { id: initial.id } });
@@ -309,8 +309,9 @@ export class IngestJobLifecycle {
     return { kind: "current", ref: { id: job.id, projectId: job.projectId, generation: job.generation, deploymentEpoch: job.deploymentEpoch, sourceRevision: job.sourceRevision, attemptToken }, job, now };
   }
 
-  async lockExecution(tx: Tx, reference: ExecutionDispatchReference, attemptToken: string): Promise<ExecutorDomainLock<IngestExecutionReference>> {
-    const state = await this.executionState(tx, reference, attemptToken);
+  async lockExecution(tx: Tx, reference: ExecutionDispatchReference, attemptToken: string, options?: { progressOnly?: boolean }): Promise<ExecutorDomainLock<IngestExecutionReference>> {
+    // A progress report changes no usage, so it never queues the Workspace's other imports.
+    const state = await this.executionState(tx, reference, attemptToken, options?.progressOnly ? "shared" : "exclusive");
     if (state.kind === "terminal") return state;
     const project = await tx.project.findFirst({ where: { id: state.ref.projectId, ...accessibleProjectWhere(state.now) }, select: { workspace: { select: { status: true } } } });
     if (!project) return { kind: "terminal", disposition: { disposition: "cancelled" } };
@@ -521,12 +522,16 @@ export class IngestJobLifecycle {
    * percent above the job's latest downloading event is written; anything else
    * (another phase, a repeat, a report after the download ended) writes nothing. */
   async progressExecution(tx: Tx, ref: IngestExecutionReference, context: ExecutorMutationContext, progress: ExecutorProgressInput): Promise<ExecutorMutationResult> {
-    const { claim, now } = await this.ownedExecution(tx, ref, context);
+    const { claim } = await this.ownedExecution(tx, ref, context);
     if (progress.phase !== "downloading") return undefined;
     const percent = ingestDownloadPercent(progress.progress);
     const latest = await tx.workflowEvent.findFirst({ where: { projectId: claim.projectId, workflowRunId: null, ingestJobId: claim.id },
       orderBy: { seq: "desc" }, select: { stage: true, progress: true } });
     if (latest?.stage !== "ingest_downloading" || latest.progress >= percent) return undefined;
+    // The event allocator locks the Project row, which other work may hold. The
+    // job row stays ours, but the claim's lease is checked again after the wait.
+    await tx.$queryRaw`SELECT "id" FROM "Project" WHERE "id" = ${claim.projectId}::uuid FOR UPDATE`;
+    const { now } = await this.ownedExecution(tx, ref, context);
     await this.event(tx, { ...claim, transition: `${claim.claimId}:downloading:${percent}`, stage: "ingest_downloading", status: "running", progress: percent }, now);
     return undefined;
   }

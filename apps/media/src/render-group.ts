@@ -15,6 +15,8 @@ import type { ClipRenderAttemptAdapters, ClipRenderingWorkflowAttempt } from "./
 
 export interface RenderInvocationPorts {
   request(command: Record<string, unknown>): Promise<Record<string, unknown>>;
+  /** Best-effort encode percent over its own short-lived request; a failure is the caller's to drop. */
+  progress(percent: number): Promise<void>;
   sourceUrl(name: string): string;
   /** Only pairs assigned to this current attempt are eligible to render. */
   renderIds: readonly string[];
@@ -115,7 +117,7 @@ export async function renderGroup(options: { input: RenderExecutionInput; attemp
   const { createNativeRenderAdapters } = await import("./render-media-adapters");
   const publicDownload = createNativeRenderAdapters({ config, signal: options.signal, diagnose: () => {} }).optionalAssets.downloadUrlToFile;
   const reportProgress = renderProgressReporter(async progress => {
-    if (!options.signal.aborted) await options.ports.request({ operation: "progress", progress });
+    if (!options.signal.aborted) await options.ports.progress(progress);
   });
   return renderer.execute(attempt, { signal: options.signal, reportProgress });
 }
@@ -123,7 +125,7 @@ export async function renderGroup(options: { input: RenderExecutionInput; attemp
 /** The encode percent a person watches, best-effort: a send never cancels the
  * render, never holds it up, and its failure is dropped. Only a rise of 10
  * points at least 5 s after the last send goes out, one at a time, at most
- * three for the clip. The server writes only a percent that moves the run. */
+ * three for the clip attempt. The server writes only a percent that moves the run. */
 export function renderProgressReporter(send: (progress: number) => Promise<unknown>, now: () => number = Date.now) {
   let sent = 0, last = 0, lastAt = now(), inFlight = false;
   return async (progress: number): Promise<void> => {

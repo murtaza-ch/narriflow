@@ -272,11 +272,12 @@ class ExecutionControlClient:
         self._device_session_token = device_session_token
 
     def command(self, command: Mapping[str, Any], *,
-                deadline_monotonic: float | Callable[[], float] | None = None) -> CommandResult:
-        return self._post(TARGET, command, _disposition, deadline_monotonic=deadline_monotonic)
+                deadline_monotonic: float | Callable[[], float] | None = None, max_attempts: int | None = None) -> CommandResult:
+        return self._post(TARGET, command, _disposition, deadline_monotonic=deadline_monotonic, max_attempts=max_attempts)
 
     def _post(self, target: str, command: Mapping[str, Any], parse: Callable[[object], Mapping[str, Any]],
-              *, deadline_monotonic: float | Callable[[], float] | None = None) -> CommandResult:
+              *, deadline_monotonic: float | Callable[[], float] | None = None, max_attempts: int | None = None) -> CommandResult:
+        attempts = self._attempts if max_attempts is None else max(1, min(self._attempts, max_attempts))
         if self._device_session_token is not None:
             if target not in {'/api/execution/command', '/api/execution/transfer'}:
                 raise ExecutionControlError('execution_client_invalid')
@@ -303,7 +304,7 @@ class ExecutionControlClient:
             current = deadline_monotonic() if callable(deadline_monotonic) else deadline_monotonic
             return min(initial_mono + COMMAND_WINDOW_SECONDS, current or float('inf'))
         answered = None
-        for attempt in range(self._attempts):
+        for attempt in range(attempts):
             end = limit()
             if abs((self._clock() - initial_wall) - (time.monotonic() - initial_mono)) > 1:
                 raise ExecutionControlError('execution_clock_changed')
@@ -337,7 +338,7 @@ class ExecutionControlClient:
                 raise ExecutionControlError('execution_command_refused', response.status)
             if response is not None:
                 answered = response.status
-            if attempt + 1 < self._attempts:
+            if attempt + 1 < attempts:
                 time.sleep(min(self._delay * (2 ** attempt), max(0, limit() - time.monotonic())))
         raise ExecutionControlError('execution_transport_unavailable', answered)
 
@@ -477,7 +478,8 @@ class ExecutorSession:
             raise ExecutionControlError('execution_authority_lost')
 
     def command(self, action: str, **fields: Any) -> CommandResult:
-        if action not in {'read-disposition', 'commit-artifact', 'fail', 'release', 'progress', 'publication-command'} or {'fence', 'action'} & fields.keys():
+        # Progress has its own non-cancelling path, `report_progress`.
+        if action not in {'read-disposition', 'commit-artifact', 'fail', 'release', 'publication-command'} or {'fence', 'action'} & fields.keys():
             raise ExecutionControlError('execution_command_invalid')
         # Auditing never restores permission and remains possible after local
         # cancellation or an uncertain acknowledgement. Other mutations require it.
@@ -509,10 +511,10 @@ class ExecutorSession:
         return result
 
     def report_progress(self, phase: str, percent: float) -> None:
-        """Best-effort percent of the running work. Unlike `command('progress')`
-        it never sets `cancel_event`, never raises and never waits: one daemon
-        thread sends it with a short deadline, and a failure or any reply is
-        dropped. The API fence still decides whether it lands."""
+        """Best-effort percent of the running work, and the only progress API.
+        It never sets `cancel_event`, never raises and never waits: one daemon
+        thread sends it once, with a short deadline and no transport retry, and
+        a failure or any reply is dropped. The API fence decides whether it lands."""
         try:
             if phase not in _PROGRESS_PHASES or type(percent) not in {int, float} or not math.isfinite(percent):
                 return
@@ -539,7 +541,7 @@ class ExecutorSession:
             with self._state_lock:
                 limit = min(self._deadline, self._lease)
             self._client.command({'action': 'progress', 'fence': self._fence, 'phase': phase, 'progress': value},
-                                 deadline_monotonic=min(limit, time.monotonic() + PROGRESS_COMMAND_SECONDS))
+                                 deadline_monotonic=min(limit, time.monotonic() + PROGRESS_COMMAND_SECONDS), max_attempts=1)
         except BaseException:
             pass  # A lost percent only leaves the bar on its estimate.
         finally:

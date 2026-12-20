@@ -1,7 +1,7 @@
 import { createWriteStream } from "node:fs";
 import { lstat,rm,stat } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
-import { Readable } from "node:stream";
+import { Readable,Transform } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { MAX_UPLOAD_SIZE_BYTES } from "@narriflow/validators/upload";
 import { ingestDirectReadSchema,type IngestDirectRead } from "@narriflow/validators/execution";
@@ -19,6 +19,8 @@ export async function downloadDirectSource(raw:IngestDirectRead,targetPath:strin
  fetch?:typeof guardedFetch;signal?:AbortSignal;deadlineMs?:number;maxBytes?:number;delay?:(milliseconds:number)=>Promise<void>;
  /** A one-shot link (limited opens) is read once; its caller resolves a new link to retry. */
  attempts?:number;
+ /** The whole percent read so far, each time it rises. Only when the length is declared. */
+ onProgress?:(percent:number)=>void;
 }={}){
  const input=ingestDirectReadSchema.parse(raw),maximum=options.maxBytes??MAX_UPLOAD_SIZE_BYTES;
  const deadline=options.deadlineMs??45*60_000,attempts=options.attempts??4;
@@ -42,8 +44,10 @@ export async function downloadDirectSource(raw:IngestDirectRead,targetPath:strin
    assertResponseContentLength(response,maximum);
    const contentType=response.headers.get("content-type")?.split(";",1)[0]?.trim().toLowerCase();
    if(!contentType||!contentType.startsWith("audio/")&&!contentType.startsWith("video/")&&!GENERIC_MEDIA_CONTENT_TYPES.has(contentType))throw new DirectSourceFailure("remote_media_invalid_content_type");
+   const declared=Number(response.headers.get("content-length")??""),progress=options.onProgress&&Number.isSafeInteger(declared)&&declared>0?byteProgress(declared,options.onProgress):null;
    const file=createWriteStream(targetPath,{flags:"wx",mode:0o600});created=true;
-   await pipeline(Readable.fromWeb(response.body as import("node:stream/web").ReadableStream),createByteLimitTransform(maximum),file,{signal});
+   const body=Readable.fromWeb(response.body as import("node:stream/web").ReadableStream),limit=createByteLimitTransform(maximum);
+   if(progress)await pipeline(body,limit,progress,file,{signal});else await pipeline(body,limit,file,{signal});
    const size=(await stat(targetPath)).size;if(!size)throw new DirectSourceFailure("source_download_failed",true);
    return {byteLength:size,contentType};
   }catch(error){
@@ -57,4 +61,16 @@ export async function downloadDirectSource(raw:IngestDirectRead,targetPath:strin
   }finally{if(response?.body&&!response.body.locked)await response.body.cancel().catch(()=>undefined);}
  }
  throw new DirectSourceFailure("source_download_failed",true);
+}
+
+/** Passes bytes through and reports the whole percent of `length` read, each
+ * time it rises: at most 101 reports, however the bytes arrive. */
+function byteProgress(length:number,report:(percent:number)=>void){
+ let received=0,last=-1;
+ return new Transform({transform(chunk:Uint8Array,_encoding,callback){
+  received+=chunk.byteLength;
+  const percent=Math.min(100,Math.floor(received*100/length));
+  if(percent>last){last=percent;try{report(percent);}catch{}}
+  callback(null,chunk);
+ }});
 }

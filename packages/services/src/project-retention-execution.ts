@@ -378,6 +378,7 @@ async function pageWork(tx: Tx, epoch: number, page: ReturnType<typeof parse>) {
         data: {
           status: "superseded",
           attemptToken: null,
+          attemptProgress: null,
           leaseOwner: null,
           leaseExpiresAt: null,
           heartbeatAt: null,

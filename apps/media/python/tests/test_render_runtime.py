@@ -49,6 +49,76 @@ class RenderControlHangupTests(unittest.TestCase):
             server.shutdown();server.server_close();thread.join(1)
 
 
+class RenderProgressBridgeTests(unittest.IsolatedAsyncioTestCase):
+    """The real bridge handler: an encode percent never cancels the render or holds it at exit."""
+    async def bridge(self,report):
+        from narriflow_media.render_runtime import RenderControlServer
+        identity,group_id=str(uuid4()),str(uuid4());input_hash='d'*64
+        source={'storageKey':'execution/frozen/original','etag':'"source"','byteLength':5,'sha256':'a'*64}
+        command={'version':1,'kind':'render_group','groupId':group_id,'preparation':{'source':source,'toolchainFingerprint':'a'*64},
+            'variants':[{'renderId':identity}],'assets':{'visuals':[],'fonts':[],'audio':[],'logo':None}}
+        outputs=[{'artifactId':str(uuid4()),'role':role,'bindingHash':artifact_binding(input_hash,identity,role),'contentType':mime,'contentTypes':[mime],'maxBytes':maximum}
+            for role,mime,maximum in [('render_variant','video/mp4',1024),('render_outcome','application/json',65536)]]
+        class Session:
+            fence={'reference':{'inputHash':input_hash,'subject':{'kind':'render_group','id':group_id}},'attemptToken':str(uuid4()),'owner':str(uuid4())}
+            remaining_seconds=60;cancel_event=threading.Event()
+            def assert_live(self):pass
+            def report_progress(self,phase,value):report(phase,value)
+            def transfer(self,action,**fields):
+                return type('Result',(),{'disposition':{'functionName':'render_group','inputHash':input_hash,'input':{'kind':'inline','command':command},'sources':[{'name':'original',**source}],'outputs':outputs}})()
+        session=Session();package=await load_work_package(session)
+        return session,RenderControlServer(session,package,Path(tempfile.gettempdir()),None)
+
+    @staticmethod
+    def post(url,body,timeout=3):
+        import http.client
+        from urllib.parse import urlsplit
+        parts=urlsplit(url);connection=http.client.HTTPConnection(parts.hostname,parts.port,timeout=timeout)
+        try:
+            connection.request('POST',parts.path,body=json.dumps(body).encode(),headers={'Content-Type':'application/json'})
+            return connection.getresponse().status
+        finally:connection.close()
+
+    async def test_a_failed_reply_header_write_neither_cancels_nor_records_an_error(self):
+        import http.client
+        from http.server import BaseHTTPRequestHandler
+        reported=[]
+        session,server=await self.bridge(lambda phase,value:reported.append((phase,value)))
+        def reset(self):raise ConnectionResetError(54,'Connection reset by peer')
+        with server,patch.object(BaseHTTPRequestHandler,'end_headers',reset):
+            with self.assertRaises((http.client.RemoteDisconnected,ConnectionError)):self.post(server.url,{'operation':'progress','progress':40})
+            for _ in range(100):
+                if reported:break
+                threading.Event().wait(.01)
+        self.assertEqual(reported,[('encoding',40)])
+        self.assertFalse(session.cancel_event.is_set())
+        self.assertIsNone(server.error)
+
+    async def test_a_progress_reply_still_pending_at_exit_neither_cancels_nor_holds_the_exit(self):
+        import time
+        release=threading.Event();entered=threading.Event()
+        def blocked(phase,value):entered.set();release.wait(5)
+        session,server=await self.bridge(blocked)
+        abandoned=[]
+        def send():
+            # The child gives up on the reply, as Bun's short progress timeout does.
+            try:self.post(server.url,{'operation':'progress','progress':40},.2)
+            except Exception as error:abandoned.append(error)
+        with server:
+            sender=threading.Thread(target=send,daemon=True)
+            sender.start();self.assertTrue(entered.wait(3))
+            began=time.monotonic()
+        self.assertLess(time.monotonic()-began,1.5)
+        sender.join(3);self.assertEqual(len(abandoned),1)
+        release.set()
+        self.assertFalse(session.cancel_event.is_set())
+        self.assertIsNone(server.error)
+        # A malformed percent is dropped, not refused.
+        session,server=await self.bridge(lambda *_:None)
+        with server:self.assertEqual(self.post(server.url,{'operation':'progress','progress':'x'}),200)
+        self.assertFalse(session.cancel_event.is_set())
+
+
 class RenderRuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_actual_renderer_uploads_measured_bytes_then_waits_for_real_final_ack(self):
         await self.actual_operation()
