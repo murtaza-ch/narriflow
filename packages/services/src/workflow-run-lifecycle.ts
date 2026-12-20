@@ -4,7 +4,7 @@ export { WORKFLOW_LEASE_DURATION_MS, type WorkflowAttemptContext, WorkflowFailur
 import { randomUUID } from "node:crypto";
 import { readExecutionAdmission, assertExecutionAdmissionOpen } from "./execution-admission";
 import { queueLibraryIndex, recoverLibraryIndex } from "./library-index";
-import { cancelRenderGroupsWithinTransaction, admitRenderGroupsWithinTransaction, failUnfinishedRendersWithinTransaction, renderGroupParentProgress, renderGroupParentSettlement, type RenderGroupAdmission } from "./render-group-lifecycle";
+import { cancelRenderGroupsWithinTransaction, admitRenderGroupsWithinTransaction, failUnfinishedRendersWithinTransaction, renderGroupParentProgress, renderGroupParentSettlement, renderRunProgress, type RenderGroupAdmission } from "./render-group-lifecycle";
 import { renderGroupExecutionInputHash, renderGroupExportIdentity, renderGroupConfigurationFromIdentity, partitionRenderGroups, retryableTransactionFailure, type RenderGroupRef } from "./render-group-contract";
 import { hasFeature } from "./plan-features";
 import { exportWithHistoryWhere } from "./clip-history";
@@ -62,11 +62,6 @@ import { clearProjectWatermarksWithinTransaction, type WatermarkClearanceResult 
 import { assertSelectionProof, selectionProofPredatesRows, selectionSummaryOf, selectionWritableClips, type ClipSelectionEditorCounts, type ClipSelectionFinalizationResult, type PreparedClipSelectionFinalization } from "./clip-selection-finalization";
 
 type RenderProgressCounts = { requested: number; succeeded: number; failed: number; superseded: number };
-
-/** Settled share of the work set, held below 100 until the terminal event. */
-function renderRunProgress(counts: RenderProgressCounts): number {
-  return counts.requested > 0 ? Math.min(95, Math.round(90 * (counts.succeeded + counts.failed + counts.superseded) / counts.requested)) : 0;
-}
 
 type RenderDeadline = { reference: ExecutionDispatchReference; observedDeadlineAt: Date };
 
@@ -2560,7 +2555,7 @@ export class WorkflowRunLifecycle {
         ?? (proposers.some(window => window.status === "completed") ? membership.editors.find(window => window.status === "failed") : proposers.find(window => window.status === "failed"));
       if (phase === "failed" && !failed) throw new Error("selection_failed_row_missing");
       if (phase === "proposing" || phase === "editing") {
-        const progress = phase === "editing" ? 75 : 20 + Math.round(proposers.filter(window => window.status !== "queued" && window.status !== "running").length / proposers.length * 50);
+        const progress = phase === "editing" ? 35 : 5 + Math.round(proposers.filter(window => window.status !== "queued" && window.status !== "running").length / proposers.length * 25);
         await tx.workflowRun.update({ where: { id: run.id }, data: { progress } });
         await this.appendEvent(tx, { projectId: project.id, workflowRunId: run.id, attemptId: origin.eventId, stage: "moment_detection", status: "waiting", progress,
           errorCode: null, transition: `selection_progress:${progress}` });

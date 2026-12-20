@@ -111,6 +111,14 @@ class RenderControlServer:
                 self.outcome=published.render_group
 
     def handle(self,command):
+        if isinstance(command,dict) and command.get('operation')=='progress':
+            # The encode percent is cosmetic: it is never refused and never stops the render.
+            value=command.get('progress')
+            if set(command)=={'operation','progress'} and type(value) in {int,float} and math.isfinite(value):
+                with self._lock:self.operations['progress']=self.operations.get('progress',0)+1
+                try:self.session.report_progress('encoding',value)
+                except Exception:pass
+            return {}
         if not self._started.is_set():raise ExecutionControlError('execution_start_unconfirmed')
         if not isinstance(command,dict):raise NativeOperationFailure('render_command_invalid')
         operation=command.get('operation')

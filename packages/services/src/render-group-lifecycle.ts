@@ -278,10 +278,12 @@ function classifyMembers(groups: readonly GroupConfiguration[], members: readonl
   return { snapshots, newlySuperseded };
 }
 
-/** The parent wake's count of settled members, read with no lock. Children
- * hold the parent row shared, so this read must neither lock nor write. The
- * locked settlement decides the outcome; these counts only report progress. */
-export async function renderGroupParentProgress(db: Tx | PrismaClient, workflowRunId: string): Promise<{ requested: number; succeeded: number; failed: number; superseded: number }> {
+type RenderCounts = { requested: number; succeeded: number; failed: number; superseded: number };
+
+/** Each group's settled members, read with no lock. Children hold the parent row
+ * shared, so this read must neither lock nor write. The locked settlement decides
+ * the outcome; these counts only report progress. */
+async function renderGroupCounts(db: Tx | PrismaClient, workflowRunId: string): Promise<Map<string, RenderCounts>> {
   const groups = await db.renderGroup.findMany({ where: { workflowRunId }, orderBy: { id: "asc" },
     select: { id: true, workflowRunId: true, clipId: true, exportIdentity: true, chargedAttemptCount: true } });
   const members = groups.length ? await db.renderGroupMember.findMany({ where: { groupId: { in: groups.map(group => group.id) } },
@@ -290,14 +292,34 @@ export async function renderGroupParentProgress(db: Tx | PrismaClient, workflowR
     include: { clip: { select: { editorRevision: true } }, exportVariant: { select: { exportId: true, watermark: true } } } }) : [];
   const { snapshots } = classifyMembers(groups, members, variants);
   const now = new Date();
-  return groups.reduce((sum, group) => {
+  const counts = new Map<string, RenderCounts>();
+  for (const group of groups) {
     const groupMembers = snapshots.get(group.id) ?? [];
-    if (!groupMembers.length) return sum;
-    const counts = deriveRenderGroupSettlement({ members: groupMembers, chargedAttemptCount: group.chargedAttemptCount, databaseNow: now });
-    return { requested: sum.requested + counts.requested, succeeded: sum.succeeded + counts.succeeded,
-      failed: sum.failed + counts.failed, superseded: sum.superseded + counts.superseded };
-  }, { requested: 0, succeeded: 0, failed: 0, superseded: 0 });
+    if (!groupMembers.length) continue;
+    const { requested, succeeded, failed, superseded } = deriveRenderGroupSettlement({ members: groupMembers, chargedAttemptCount: group.chargedAttemptCount, databaseNow: now });
+    counts.set(group.id, { requested, succeeded, failed, superseded });
+  }
+  return counts;
 }
+
+/** The parent wake's count of settled members across the work set. */
+export async function renderGroupParentProgress(db: Tx | PrismaClient, workflowRunId: string): Promise<RenderCounts> {
+  let sum = { requested: 0, succeeded: 0, failed: 0, superseded: 0 };
+  for (const counts of (await renderGroupCounts(db, workflowRunId)).values()) sum = { requested: sum.requested + counts.requested,
+    succeeded: sum.succeeded + counts.succeeded, failed: sum.failed + counts.failed, superseded: sum.superseded + counts.superseded };
+  return sum;
+}
+
+/** Settled share of the work set plus the in-flight share of running groups,
+ * held below 100 until the terminal event. */
+export function renderRunProgress(counts: RenderCounts, inFlight = 0): number {
+  return counts.requested > 0 ? Math.min(95, Math.round(90 * (counts.succeeded + counts.failed + counts.superseded + inFlight) / counts.requested)) : 0;
+}
+
+/** A running group's executor share is recorded in its progress event's dedupe
+ * key: `<run>:<attempt token>:child_progress:<percent>`. */
+const childProgressTransition = (percent: number) => `child_progress:${percent}`;
+const childProgressPrefix = (workflowRunId: string, token: string) => `${workflowRunId}:${token}:child_progress:`;
 
 /** Caller holds the parent lock. Reconcile queued/terminal groups too, so
  * superseded settled members never masquerade as current successful outputs. */
@@ -812,9 +834,38 @@ export class RenderGroupLifecycle {
     return this.executionWakes(tx, ref, context.reference.inputHash, group.status === "queued");
   }
 
-  async progressExecution(tx: Tx, ref: RenderGroupExecutionReference, context: ExecutorMutationContext, _progress: ExecutorProgressInput): Promise<ExecutorMutationResult> {
-    // Public render progress is derived from committed member outcomes.
-    await this.owned(tx, this.executionAttempt(ref, context));
+  /** The executor's share of this group's work moves the parent's percent:
+   * settled members plus each running group's last recorded share of its
+   * unsettled members. A report that does not raise the run's latest render
+   * percent writes nothing. Children never write the run row; the event append
+   * keeps render percent monotonic and the snapshot reads it from the events. */
+  async progressExecution(tx: Tx, ref: RenderGroupExecutionReference, context: ExecutorMutationContext, progress: ExecutorProgressInput): Promise<ExecutorMutationResult> {
+    const attempt = this.executionAttempt(ref, context);
+    const { parent } = await this.owned(tx, attempt);
+    const percent = Math.min(100, Math.max(0, Math.floor(progress.progress)));
+    const counts = await renderGroupCounts(tx, parent.id);
+    const running = await tx.renderGroup.findMany({ where: { workflowRunId: parent.id, status: "running", attemptToken: { not: null } }, select: { id: true, attemptToken: true } });
+    const prefixes = new Map(running.map(group => [group.id, childProgressPrefix(parent.id, group.attemptToken!)]));
+    const recorded = prefixes.size ? await tx.workflowEvent.findMany({ where: { projectId: parent.projectId, workflowRunId: parent.id, stage: "clip_rendering",
+      OR: [...prefixes.values()].map(prefix => ({ dedupeKey: { startsWith: prefix } })) }, select: { dedupeKey: true } }) : [];
+    const share = (groupId: string, prefix: string) => Math.max(0, groupId === attempt.groupId ? percent : 0,
+      ...recorded.flatMap(event => event.dedupeKey.startsWith(prefix) ? [Number(event.dedupeKey.slice(prefix.length))] : []).filter(Number.isFinite));
+    let inFlight = 0;
+    for (const [groupId, prefix] of prefixes) {
+      const group = counts.get(groupId);
+      // A group's share covers all its members; the ones it already settled count once, as settled.
+      if (group) inFlight += Math.max(0, share(groupId, prefix) / 100 * group.requested - (group.succeeded + group.failed + group.superseded));
+    }
+    let total = { requested: 0, succeeded: 0, failed: 0, superseded: 0 };
+    for (const group of counts.values()) total = { requested: total.requested + group.requested, succeeded: total.succeeded + group.succeeded,
+      failed: total.failed + group.failed, superseded: total.superseded + group.superseded };
+    const next = renderRunProgress(total, inFlight);
+    const latest = await tx.workflowEvent.findFirst({ where: { projectId: parent.projectId, workflowRunId: parent.id, stage: "clip_rendering" },
+      orderBy: { seq: "desc" }, select: { progress: true } });
+    if (next <= Math.max(parent.progress, latest?.progress ?? 0)) return undefined;
+    await appendWorkflowEvent(tx, { projectId: parent.projectId, workflowRunId: parent.id, attemptId: attempt.token, stage: "clip_rendering",
+      status: parent.status as "queued" | "running" | "waiting", progress: next, errorCode: null,
+      transition: childProgressTransition(share(attempt.groupId, childProgressPrefix(parent.id, attempt.token))) });
     return undefined;
   }
 

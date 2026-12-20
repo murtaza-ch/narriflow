@@ -18,14 +18,36 @@ from .process import FILE_SIZE_LIMIT_EXIT_CODE, ChildCancellation, run_owned_pro
 from .proxy import BoundProxySession
 from .token_helper import OwnedTokenHelper
 
+# One line per progress report on stdout, beside the `--print` output. A
+# concurrent-fragment download may prefix it with its line number ("1: ").
+PROGRESS_MARKER = "narriflow-progress:"
+_PROGRESS_LINE = re.compile(rb"(?:\d+: )?" + PROGRESS_MARKER.encode() + rb"(\S*)")
 FORMAT_PREFERENCE = "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best/bestvideo[height<=1080]/bestvideo"
+
+
+def printed_output(stdout: bytes) -> bytes:
+    """The `--print` output alone, without the progress lines beside it."""
+    return b"\n".join(line for line in stdout.split(b"\n") if not _PROGRESS_LINE.fullmatch(line.rstrip(b"\r")))
+
+
+def _report_progress_line(line: bytes, report: Callable[[float], None]):
+    match = _PROGRESS_LINE.fullmatch(line.rstrip(b"\r"))
+    if match is None:
+        return
+    try:
+        value = float(match.group(1))
+    except ValueError:
+        return  # "NA" before the size is known.
+    if 0 <= value <= 100:
+        report(value)
 
 
 class YtDlpSourceRuntime:
     def __init__(self, *, token_provider_url: str | None = None, on_process_start: Callable[[int], None],
                  deadline_seconds: float = 45 * 60, bun_executable: str = "bun",
                  cancel_event: Event | None = None, token_server_home: Path | None = None,
-                 assert_owned: Callable[[], None] | None = None, max_source_seconds: int | None = None):
+                 assert_owned: Callable[[], None] | None = None, max_source_seconds: int | None = None,
+                 on_download_progress: Callable[[float], None] | None = None):
         try:
             if (token_server_home is None) == (token_provider_url is None) or token_server_home is not None and not callable(assert_owned):
                 raise ValueError()
@@ -50,6 +72,7 @@ class YtDlpSourceRuntime:
         self._cancel = cancel_event if cancel_event is not None else Event()
         self._token_home, self._assert_owned = token_server_home, assert_owned
         self._max_source_seconds = max_source_seconds
+        self._on_download_progress = on_download_progress
         self._helper: OwnedTokenHelper | None = None
         self._session_directory: Path | None = None
         self._deadline = time.monotonic() + deadline_seconds
@@ -84,7 +107,11 @@ class YtDlpSourceRuntime:
 
     def _arguments(self, session: BoundProxySession | None):
         args = ["--ignore-config", "--no-playlist", "--no-plugin-dirs", "--plugin-dirs", self._plugins,
-                "--no-cache-dir", "--no-mtime", "--quiet", "--no-warnings", "--no-progress",
+                "--no-cache-dir", "--no-mtime", "--quiet", "--no-warnings",
+                # Quiet mode would hide progress. One parseable line at most every 2 s
+                # keeps it far below the captured-output cap of a 45-minute download.
+                "--progress", "--newline", "--progress-delta", "2",
+                "--progress-template", f"download:{PROGRESS_MARKER}%(progress._percent)s",
                 "--max-filesize", str(MAX_SOURCE_BYTES), "--socket-timeout", "30", "--retries", "3",
                 "--fragment-retries", "3", "--file-access-retries", "1", "--extractor-retries", "3",
                 "--concurrent-fragments", "4", "--abort-on-unavailable-fragments",
@@ -93,7 +120,8 @@ class YtDlpSourceRuntime:
                 "--extractor-args", f"youtubepot-bgutilhttp:base_url={self._token_url}"]
         return args + (session.yt_dlp_arguments() if session is not None else ["--proxy", ""])
 
-    async def _yt_dlp(self, args: list[str], session: BoundProxySession | None):
+    async def _yt_dlp(self, args: list[str], session: BoundProxySession | None,
+                      on_progress: Callable[[float], None] | None = None):
         if self._helper is not None:
             self._helper.assert_live()
         result = await run_owned_process_async(
@@ -103,6 +131,7 @@ class YtDlpSourceRuntime:
             # other, only that process stops; the next exit stays allowed.
             cancel_event=ChildCancellation(self._cancel),
             max_file_bytes=MAX_SOURCE_BYTES,
+            on_stdout_line=None if on_progress is None else lambda line: _report_progress_line(line, on_progress),
         )
         if result.returncode:
             diagnostic = result.stderr.lower()
@@ -180,9 +209,10 @@ class YtDlpSourceRuntime:
             args += ["--extract-audio", "--audio-format", "best"]
         else:
             args += ["--merge-output-format", "mp4"]
-        output = await self._yt_dlp(args, session)
+        # The video is the long transfer; its percent stands for the download.
+        output = await self._yt_dlp(args, session, None if audio else self._on_download_progress)
         try:
-            path = Path(output.decode().strip()).resolve()
+            path = Path(printed_output(output).decode().strip()).resolve()
             if not path.is_relative_to(work.resolve()) or not path.is_file() or not 0 < path.stat().st_size <= MAX_SOURCE_BYTES:
                 raise ValueError()
             path.chmod(0o400)

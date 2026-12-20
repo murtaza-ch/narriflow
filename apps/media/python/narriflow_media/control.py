@@ -30,6 +30,13 @@ MAX_RESPONSE_BYTES = 64 * 1024
 # clips arrive together, and a queue is not a reason to cancel healthy work.
 COMMAND_WINDOW_SECONDS = 90
 RENEW_INTERVAL_SECONDS = 30
+# Progress is a cosmetic signal with a fixed write budget: a rise of 10 points
+# at least 5 s after the last send, one at a time, at most 6 per execution.
+PROGRESS_STEP_POINTS = 10
+PROGRESS_INTERVAL_SECONDS = 5
+PROGRESS_MAX_SENDS = 6
+PROGRESS_COMMAND_SECONDS = 15
+_PROGRESS_PHASES = {'acquiring', 'downloading', 'uploading', 'preparing', 'encoding', 'delivering'}
 # Replies that let work go on. Any other reply ends the work and always gets
 # a cancellation line, even when the work had already stopped.
 _CONTINUING_REPLIES = {'renewed', 'started'}
@@ -374,6 +381,9 @@ class ExecutorSession:
         self.cancel_event = _PermissionEvent(self._permission_live)
         self._started = False
         self._renewal: Thread | None = None
+        self._progress_lock = Lock()
+        self._progress_busy, self._progress_sent = False, 0
+        self._progress_value, self._progress_at = 0, time.monotonic()
 
     @property
     def fence(self):
@@ -474,6 +484,44 @@ class ExecutorSession:
                 self._cancel(action, 'command_disposition', ExecutionControlError('execution_authority_lost'), started, reply)
             self.cancel_event.set()
         return result
+
+    def report_progress(self, phase: str, percent: float) -> None:
+        """Best-effort percent of the running work. Unlike `command('progress')`
+        it never sets `cancel_event`, never raises and never waits: one daemon
+        thread sends it with a short deadline, and a failure or any reply is
+        dropped. The API fence still decides whether it lands."""
+        try:
+            if phase not in _PROGRESS_PHASES or type(percent) not in {int, float} or not math.isfinite(percent):
+                return
+            value = int(min(100, max(0, percent)))
+            with self._progress_lock:
+                now = time.monotonic()
+                # The raw event read never runs the permission check that cancels.
+                if (not self._started or self._stop.is_set() or Event.is_set(self.cancel_event) or self._progress_busy
+                        or self._progress_sent >= PROGRESS_MAX_SENDS or value < self._progress_value + PROGRESS_STEP_POINTS
+                        or now - self._progress_at < PROGRESS_INTERVAL_SECONDS):
+                    return
+                self._progress_busy, self._progress_sent = True, self._progress_sent + 1
+                self._progress_value, self._progress_at = value, now
+            try:
+                Thread(target=self._send_progress, args=(phase, value), name='execution-progress', daemon=True).start()
+            except BaseException:
+                with self._progress_lock:
+                    self._progress_busy = False
+        except Exception:
+            pass
+
+    def _send_progress(self, phase: str, value: int) -> None:
+        try:
+            with self._state_lock:
+                limit = min(self._deadline, self._lease)
+            self._client.command({'action': 'progress', 'fence': self._fence, 'phase': phase, 'progress': value},
+                                 deadline_monotonic=min(limit, time.monotonic() + PROGRESS_COMMAND_SECONDS))
+        except BaseException:
+            pass  # A lost percent only leaves the bar on its estimate.
+        finally:
+            with self._progress_lock:
+                self._progress_busy = False
 
     def confirm_started(self) -> CommandResult:
         """Running work asks whether its attempt still stands. Anything but `started` stops it.

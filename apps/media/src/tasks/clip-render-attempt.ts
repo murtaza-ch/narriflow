@@ -100,6 +100,7 @@ import {
 import { classifyRenderObjectKey } from "../render-object-key";
 import { compositionOutputExpectation, validateRenderOutput, type ValidatedRenderResult } from "../render-output-validation";
 import { guardMixPeak, mixPeakMeasureDeadlineMs, type MixPeakResult } from "../render-mix-peak";
+import { ffmpegProgressReader } from "../ffmpeg-progress";
 import {
 	type RenderClockAdapter,
 	type RenderWorkspaceAdapter,
@@ -580,6 +581,8 @@ interface RenderExecutionContext {
 	/** Identity of the frozen source object; set once the snapshot is loaded. */
 	sourceFingerprint: string;
 	executionStarted: Promise<void> | null;
+	/** Best-effort percent of the attempt's encodes. Never awaited by the render. */
+	reportProgress: (progress: number) => Promise<void>;
 }
 
 const renderExecutionStorage = new AsyncLocalStorage<RenderExecutionContext>();
@@ -1195,8 +1198,19 @@ async function executeRenderCommandInternal(input: {
 		primary: MixPeakGuardMode;
 	};
 	recordMixPeak?(result: MixPeakResult | null): void;
+	/** This output's place among the attempt's outputs. Its encode reports
+	 *  `(index + encoded share) / count` of the attempt, best-effort. */
+	encodeProgress?: { index: number; count: number; durationSec: number };
 }): Promise<void> {
 	let captionDiagnostics: readonly string[] = [];
+	const progress = input.encodeProgress;
+	const reportProgress = requireExecutionContext().reportProgress;
+	// `-progress pipe:1` only adds FFmpeg's key=value report on stdout, which no
+	// encode here writes to; the recorded command stays the compiled one.
+	const progressArgs = (args: string[]) => progress ? ["-progress", "pipe:1", ...args] : args;
+	const onStdout = progress ? ffmpegProgressReader(progress.durationSec, (share) => {
+		reportProgress(100 * (progress.index + share) / progress.count).catch(() => undefined);
+	}) : undefined;
 	const execute = async (args: string[]): Promise<void> => {
 		assertCompositionCommandWithinBudget(args, input.context);
 		input.recordCommand?.(args);
@@ -1232,8 +1246,9 @@ async function executeRenderCommandInternal(input: {
 				),
 				fileBacked: transportedArgs.includes("-filter_complex_script"),
 			});
-			await execCommand("ffmpeg", transportedArgs, {
+			await execCommand("ffmpeg", progressArgs(transportedArgs), {
 				timeoutMs: input.deadlineMs,
+				onStdout,
 				recordResourceSample: safeRecordResourceSample,
 				onSpawn: () => {
 					void ensureExecutionStarted();
@@ -1333,6 +1348,7 @@ function runCommand(
 		/** Receives the libass/drawtext stderr lines of a successful run. */
 		onStderrLines?: (lines: readonly string[]) => void;
 		onSpawn?: () => void;
+		onStdout?: (chunk: Buffer) => void;
 	},
 ): Promise<string> {
 	return currentRenderAdapters()
@@ -1342,6 +1358,7 @@ function runCommand(
 			signal: currentRenderSignal() ?? new AbortController().signal,
 			deadlineMs: options.timeoutMs,
 			captureStdout: options.captureStdout,
+			...(options.onStdout ? { onStdout: options.onStdout } : {}),
 			recordResourceSample: options.recordResourceSample,
 			diagnose: (event) => {
                 if (event.operation === "spawn" && event.status === "completed") options.onSpawn?.();
@@ -1375,6 +1392,7 @@ async function execCommand(
 		recordResourceSample?: (rssBytes: number) => void;
 		onStderrLines?: (lines: readonly string[]) => void;
 		onSpawn?: () => void;
+		onStdout?: (chunk: Buffer) => void;
 	},
 ) {
 	await runCommand(command, args, {
@@ -1384,6 +1402,7 @@ async function execCommand(
 		recordResourceSample: options?.recordResourceSample,
 		onStderrLines: options?.onStderrLines,
 		onSpawn: options?.onSpawn,
+		onStdout: options?.onStdout,
 	});
 }
 
@@ -2073,6 +2092,7 @@ export class ClipRenderAttempt {
 				lifecycle: this.#lifecycle,
 				sourceFingerprint: "unresolved",
 				executionStarted: null,
+				reportProgress: context.reportProgress,
 			},
 			async () => {
 				const attemptStartedAtMs = currentTimeMs();
@@ -3747,6 +3767,7 @@ async function renderClipGroup(input: {
 					recordCommand: recordCompositionCommand,
 					recordSourceDecodeCompleted: recordCompositionSourceDecodeCompleted,
 					recordResourceSample: recordCompositionResourceSample,
+					encodeProgress: { index: outputs.indexOf(output), count: outputs.length, durationSec: compositionPlan.editedDurationSec },
 				}));
 				const encodeDurationMs =
 					recordCompositionEncodeCompleted(encodeStartedAtMs);
@@ -3893,6 +3914,7 @@ async function renderClipGroup(input: {
 					recordCommand: recordCompositionCommand,
 					recordSourceDecodeCompleted: recordCompositionSourceDecodeCompleted,
 					recordResourceSample: recordCompositionResourceSample,
+					encodeProgress: { index: outputs.indexOf(output), count: outputs.length, durationSec: compositionPlan.editedDurationSec },
 				}));
 				const encodeDurationMs =
 					recordCompositionEncodeCompleted(encodeStartedAtMs);

@@ -92,6 +92,13 @@ class NativeSourceRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(all("source.invalid" in path for path in requests))
                 self.assertEqual(len(starts), 2)
                 self.assertEqual(downloaded.path.stat().st_mode & 0o222, 0)
+                # The video download reports its percent live; its printed path stays clean.
+                percents = []
+                reporting = YtDlpSourceRuntime(token_provider_url="http://127.0.0.1:4416", on_process_start=starts.append,
+                                               on_download_progress=percents.append)
+                video = await reporting.download_video(selected, session, work / "video")
+                self.assertEqual(video.path.name, "video.wav")
+                self.assertTrue(percents and percents[-1] == 100 and all(0 <= value <= 100 for value in percents))
         finally:
             server.shutdown()
             server.server_close()

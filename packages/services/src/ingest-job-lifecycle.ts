@@ -64,6 +64,13 @@ export type IngestVideoValidator = (tx: Prisma.TransactionClient, input: {
 
 const PENDING_STT_PROVIDER_MODEL = SCRIBE_MODEL_ID;
 
+/** Ingest percent while the source downloads. Normalizing (75) and ready (100) come after it. */
+const INGEST_DOWNLOAD_BAND = { start: 10, end: 70 } as const;
+export function ingestDownloadPercent(downloaded: number): number {
+  const share = Math.min(100, Math.max(0, Number.isFinite(downloaded) ? downloaded : 0)) / 100;
+  return INGEST_DOWNLOAD_BAND.start + Math.round(share * (INGEST_DOWNLOAD_BAND.end - INGEST_DOWNLOAD_BAND.start));
+}
+
 function intakeKindFor(jobType: IngestJob["jobType"]) {
   return jobType === "upload_finalize"
     ? ("upload" as const)
@@ -351,9 +358,11 @@ export class IngestJobLifecycle {
   }
 
   async startExecution(tx: Tx, ref: IngestExecutionReference, context: ExecutorMutationContext): Promise<ExecutorMutationResult> {
-    const { job, now } = await this.ownedExecution(tx, ref, context);
+    const { claim, job, now } = await this.ownedExecution(tx, ref, context);
     if (job.startedAt) return undefined;
     await tx.ingestJob.update({ where: { id: ref.id }, data: { startedAt: now, attemptCount: { increment: 1 } } });
+    // A fetch starts downloading; an upload is already stored and starts normalizing.
+    await this.progressWithinTransaction(tx, claim, job.jobType === "upload_finalize" ? "normalizing" : "downloading");
     return undefined;
   }
 
@@ -508,9 +517,17 @@ export class IngestJobLifecycle {
     return this.executionWakes(tx, ref, context.reference.inputHash, "ingest_released", new Date(now.getTime() + (release.reason === "startup_rejected" ? 0 : 30_000)));
   }
 
+  /** The executor's download percent, mapped into the downloading band. Only a
+   * percent above the job's latest downloading event is written; anything else
+   * (another phase, a repeat, a report after the download ended) writes nothing. */
   async progressExecution(tx: Tx, ref: IngestExecutionReference, context: ExecutorMutationContext, progress: ExecutorProgressInput): Promise<ExecutorMutationResult> {
-    const { claim } = await this.ownedExecution(tx, ref, context);
-    await this.progressWithinTransaction(tx, claim, progress.phase === "downloading" ? "downloading" : "normalizing");
+    const { claim, now } = await this.ownedExecution(tx, ref, context);
+    if (progress.phase !== "downloading") return undefined;
+    const percent = ingestDownloadPercent(progress.progress);
+    const latest = await tx.workflowEvent.findFirst({ where: { projectId: claim.projectId, workflowRunId: null, ingestJobId: claim.id },
+      orderBy: { seq: "desc" }, select: { stage: true, progress: true } });
+    if (latest?.stage !== "ingest_downloading" || latest.progress >= percent) return undefined;
+    await this.event(tx, { ...claim, transition: `${claim.claimId}:downloading:${percent}`, stage: "ingest_downloading", status: "running", progress: percent }, now);
     return undefined;
   }
 
@@ -565,7 +582,7 @@ export class IngestJobLifecycle {
             ? "ingest_downloading"
             : "ingest_normalizing",
         status: "running",
-        progress: status === "downloading" ? 40 : 75,
+        progress: status === "downloading" ? INGEST_DOWNLOAD_BAND.start : 75,
       },
       now,
     );

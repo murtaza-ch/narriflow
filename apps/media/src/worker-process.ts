@@ -36,6 +36,8 @@ export interface WorkerProcessRequest {
    *  The bounded diagnostic tail drops early lines on a long encode, but a
    *  libass or drawtext warning is needed even when the process exits zero. */
   stderrLinePattern?: RegExp;
+  /** Sees each stdout chunk as it arrives, captured or not. A throw is ignored. */
+  onStdout?(chunk: Buffer): void;
   recordResourceSample?(rssBytes: number): void;
   diagnose?(event: WorkerProcessDiagnostic): void;
 }
@@ -996,7 +998,9 @@ class ProductionWorkerProcessModule implements WorkerProcessModule {
         void sampleResources();
       });
       child.stdout!.on("data", (chunk: Buffer) => {
-        if (!request.captureStdout || terminationReason) return;
+        if (terminationReason) return;
+        try { request.onStdout?.(chunk); } catch { /* an observer never fails the command */ }
+        if (!request.captureStdout) return;
         stdoutBytes += chunk.length;
         if (stdoutBytes > maxStdoutBytes) {
           beginTermination("output_limit");

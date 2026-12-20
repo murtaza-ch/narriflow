@@ -330,7 +330,7 @@ describe("an editor window that failed after its attempts", () => {
     const running = finalizeFixture({ windows: [...twoWindowRows, failedEditor(2), { ...doneEditor, id: "w-e3", windowIndex: 3, status: "running", leaseExpiresAt: new Date(Date.now() + 60_000) }] });
     const live = observe(running);
     expect(await running.lifecycle.finalizeClipSelection(finalizeReference, null)).toMatchObject({ kind: "wait" });
-    expect(live.runWrites).toMatchObject([{ progress: 75 }]);
+    expect(live.runWrites).toMatchObject([{ progress: 35 }]);
     expect(live.cancels).toEqual([]);
     for (const spy of restores.splice(0)) spy.mockRestore();
 
@@ -367,7 +367,7 @@ describe("a proposer that failed after its attempts", () => {
     const fixture = finalizeFixture({ windows: [failedProposer(0, "operation_deadline_exceeded"), { ...twoWindowRows[1], status: "running", leaseExpiresAt: new Date(Date.now() + 60_000) }] });
     const runWrites = observe(fixture);
     expect(await fixture.lifecycle.finalizeClipSelection(finalizeReference, null)).toMatchObject({ kind: "wait" });
-    expect(runWrites).toMatchObject([{ progress: 45 }]);
+    expect(runWrites).toMatchObject([{ progress: 18 }]);
   });
 
   test("a failed run takes the deciding row's code: the editors' when a proposer completed, the first proposer's when none did", async () => {

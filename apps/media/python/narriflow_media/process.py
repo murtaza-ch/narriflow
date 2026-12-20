@@ -24,6 +24,8 @@ from threading import Event
 MAX_INPUT_BYTES = 64 * 1024
 MAX_OUTPUT_BYTES = 1024 * 1024
 MAX_ERROR_BYTES = 8192
+# A tapped stdout line longer than this is never one an observer reads.
+MAX_TAP_LINE_BYTES = 4096
 FILE_SIZE_LIMIT_EXIT_CODE = 73
 
 
@@ -64,8 +66,14 @@ def run_owned_process(
     on_start: Callable[[int], None] | None = None,
     cancel_event: Event | None = None,
     max_file_bytes: int | None = None,
+    on_stdout_line: Callable[[bytes], None] | None = None,
 ) -> ProcessResult:
-    """Run one finite command; never include its argv or raw stderr in errors."""
+    """Run one finite command; never include its argv or raw stderr in errors.
+
+    `on_stdout_line` sees complete stdout lines while the command runs, best
+    effort: the supervisor copies stdout to a side pipe without ever blocking on
+    it, a full pipe drops a copy, and a callback error is ignored. The returned
+    stdout is unchanged."""
     if not argv or any(not isinstance(value, str) or "\x00" in value for value in argv):
         raise ValueError("invalid_media_command")
     # Native Bun children receive an explicit environment. Bun would otherwise
@@ -87,6 +95,29 @@ def run_owned_process(
     read_fd, write_fd = os.pipe()
     start_read_fd, start_write_fd = os.pipe()
     os.set_blocking(start_read_fd, False)
+    tap_read_fd, tap_write_fd = os.pipe() if on_stdout_line is not None else (-1, -1)
+    if tap_read_fd >= 0:
+        os.set_blocking(tap_read_fd, False)
+    tapped = b""
+    def observe_tap():
+        nonlocal tapped
+        if tap_read_fd < 0:
+            return
+        while True:
+            try:
+                chunk = os.read(tap_read_fd, 65536)
+            except (BlockingIOError, OSError):
+                return
+            if not chunk:
+                return
+            *lines, tapped = (tapped + chunk).split(b"\n")
+            tapped = tapped[-MAX_TAP_LINE_BYTES:]
+            for line in lines:
+                if len(line) <= MAX_TAP_LINE_BYTES:
+                    try:
+                        on_stdout_line(line)
+                    except Exception:
+                        pass
     observed_start = False
     def observe_start():
         nonlocal observed_start
@@ -119,9 +150,9 @@ def run_owned_process(
         try:
             supervisor = subprocess.Popen(
                 [sys.executable, str(Path(__file__).resolve()), "--supervise", str(read_fd),
-                 json.dumps(command), str(timeout_seconds), str(kill_grace_seconds), str(start_write_fd), str(max_file_bytes or 0)],
+                 json.dumps(command), str(timeout_seconds), str(kill_grace_seconds), str(start_write_fd), str(max_file_bytes or 0), str(tap_write_fd)],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                start_new_session=True, pass_fds=(read_fd, start_write_fd), env=child_env,
+                start_new_session=True, pass_fds=(read_fd, start_write_fd, *([tap_write_fd] if tap_write_fd >= 0 else [])), env=child_env,
             )
         except OSError:
             raise MediaProcessError("media_process_spawn_failed") from None
@@ -129,6 +160,9 @@ def run_owned_process(
         read_fd = -1
         os.close(start_write_fd)
         start_write_fd = -1
+        if tap_write_fd >= 0:
+            os.close(tap_write_fd)
+            tap_write_fd = -1
         try:
             parent_deadline = time.monotonic() + timeout_seconds + kill_grace_seconds + 5
             first = True
@@ -136,9 +170,11 @@ def run_owned_process(
                 if cancel_event is not None and cancel_event.is_set():
                     raise MediaProcessError("media_execution_cancelled")
                 observe_start()
+                observe_tap()
                 try:
                     stdout, stderr = supervisor.communicate(input_bytes if first else None, timeout=0.05)
                     observe_start()
+                    observe_tap()
                     break
                 except subprocess.TimeoutExpired:
                     first = False
@@ -165,6 +201,9 @@ def run_owned_process(
         os.close(start_read_fd)
         if start_write_fd >= 0:
             os.close(start_write_fd)
+        for fd in (tap_read_fd, tap_write_fd):
+            if fd >= 0:
+                os.close(fd)
         if supervisor is not None:
             for stream in (supervisor.stdin, supervisor.stdout, supervisor.stderr):
                 if stream is not None:
@@ -191,13 +230,14 @@ async def run_owned_process_async(argv: Sequence[str], *, input_bytes: bytes = b
                                   kill_grace_seconds: float = 5, env: Mapping[str, str] | None = None,
                                   on_start: Callable[[int], None] | None = None,
                                   cancel_event: Event | None = None,
-                                  max_file_bytes: int | None = None) -> ProcessResult:
+                                  max_file_bytes: int | None = None,
+                                  on_stdout_line: Callable[[bytes], None] | None = None) -> ProcessResult:
     """Cancellation is not complete until the native process group is reaped."""
     cancelled = cancel_event if cancel_event is not None else Event()
     task = asyncio.create_task(asyncio.to_thread(
         run_owned_process, argv, input_bytes=input_bytes, timeout_seconds=timeout_seconds,
         kill_grace_seconds=kill_grace_seconds, env=env, on_start=on_start, cancel_event=cancelled,
-        max_file_bytes=max_file_bytes,
+        max_file_bytes=max_file_bytes, on_stdout_line=on_stdout_line,
     ))
     try:
         return await asyncio.shield(task)
@@ -294,7 +334,7 @@ def _enable_subreaper() -> None:
             raise MediaProcessError("media_subreaper_unavailable")
 
 
-def _supervise(read_fd: int, argv: list[str], timeout: float, grace: float, start_fd: int, max_file_bytes: int) -> int:
+def _supervise(read_fd: int, argv: list[str], timeout: float, grace: float, start_fd: int, max_file_bytes: int, tap_fd: int = -1) -> int:
     _enable_subreaper()
     if max_file_bytes:
         import resource
@@ -319,6 +359,9 @@ def _supervise(read_fd: int, argv: list[str], timeout: float, grace: float, star
                              stderr=subprocess.PIPE, start_new_session=True)
     os.write(start_fd, str(child.pid).encode())
     os.close(start_fd)
+    if tap_fd >= 0:
+        # A copy for a live observer. A full or closed tap never stalls the child.
+        os.set_blocking(tap_fd, False)
     assert child.stdin and child.stdout and child.stderr
     selector = selectors.DefaultSelector()
     for stream, name in [(child.stdout, "stdout"), (child.stderr, "stderr")]:
@@ -405,6 +448,11 @@ def _supervise(read_fd: int, argv: list[str], timeout: float, grace: float, star
                         stream = sys.stdout.buffer if name == "stdout" else sys.stderr.buffer
                         stream.write(chunk[:available])
                         stream.flush()
+                    if name == "stdout" and tap_fd >= 0:
+                        try:
+                            os.write(tap_fd, chunk)
+                        except OSError:
+                            pass
                     sizes[name] += len(chunk)
                     if sizes[name] > caps[name]:
                         failure_code, stopping = 70, True
@@ -418,14 +466,16 @@ def _supervise(read_fd: int, argv: list[str], timeout: float, grace: float, star
         for stream in (child.stdin, child.stdout, child.stderr):
             if stream is not None:
                 stream.close()
+        if tap_fd >= 0:
+            os.close(tap_fd)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 8 or sys.argv[1] != "--supervise":
+    if len(sys.argv) != 9 or sys.argv[1] != "--supervise":
         raise SystemExit(64)
     try:
         raise SystemExit(_supervise(int(sys.argv[2]), json.loads(sys.argv[3]),
-                                   float(sys.argv[4]), float(sys.argv[5]), int(sys.argv[6]), int(sys.argv[7])))
+                                   float(sys.argv[4]), float(sys.argv[5]), int(sys.argv[6]), int(sys.argv[7]), int(sys.argv[8])))
     except Exception:
         # Raw exceptions can contain argv, URLs or caller payloads.
         raise SystemExit(70)

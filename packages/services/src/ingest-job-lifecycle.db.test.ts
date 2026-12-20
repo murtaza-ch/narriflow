@@ -246,13 +246,14 @@ dbDescribe("Ingest Job lifecycle PostgreSQL interface", () => {
     const execution = await start(lifecycle(), job.id);
     await prisma.ingestJob.update({ where: { id: job.id }, data: { claimId: randomUUID() } });
     const before = await prisma.project.findUniqueOrThrow({ where: { id: project.id } });
+    const events = await prisma.workflowEvent.count({ where: { projectId: project.id } });
     for (const command of [() => execution.command("renew", { leaseSeconds: 120 }),
       () => execution.command("progress", { phase: "downloading", progress: 40 }),
       () => execution.command("fail", { failureCode: "remote_url_unsafe", retryable: false }),
       () => execution.complete()]) expect(await command()).toMatchObject({ disposition: "superseded" });
     expect(await prisma.project.findUniqueOrThrow({ where: { id: project.id } })).toEqual(before);
     expect(await prisma.executionArtifact.findUniqueOrThrow({ where: { id: execution.assignment.id } })).toMatchObject({ committedAt: null });
-    expect(await prisma.workflowEvent.count({ where: { projectId: project.id } })).toBe(0);
+    expect(await prisma.workflowEvent.count({ where: { projectId: project.id } })).toBe(events);
   }));
 
   test("transient failure rotates the exact source generation and permanent failure records one notification", bindServiceTestEnvironment(async () => {
@@ -306,9 +307,10 @@ dbDescribe("Ingest Job lifecycle PostgreSQL interface", () => {
 
   test("outbox insertion failure rolls back actual Core progress, source acceptance, failure and expiry", bindServiceTestEnvironment(async () => {
     const { project, job } = await fixture();
-    const database = transactionFault("create", "workflowEvent");
+    // The start's own phase event commits; every later event write fails.
+    const database = transactionFault("create", "workflowEvent", args => !(args as { data: { dedupeKey: string } }).data.dedupeKey.endsWith(":downloading"));
     const execution = await start(lifecycle({ prisma: database }), job.id, database);
-    await expect(execution.command("progress", { phase: "preparing", progress: 75 })).rejects.toThrow("injected");
+    await expect(execution.command("progress", { phase: "downloading", progress: 50 })).rejects.toThrow("injected");
     await expect(execution.complete()).rejects.toThrow("injected");
     await expect(execution.command("fail", { failureCode: "remote_url_unsafe", retryable: false })).rejects.toThrow("injected");
     await expect(execution.expire()).rejects.toThrow("injected");
@@ -325,7 +327,7 @@ dbDescribe("Ingest Job lifecycle PostgreSQL interface", () => {
     expect(accepted).toMatchObject({ sourceMediaUrl: `r2://ingest-test/${execution.assignment.storageKey}`, sourceSizeBytes: 42n,
       ingestStatus: "ready", sourceProbe: { durationSec: 12.5, facts: { format: { name: "fixture" } } } });
     expect(await prisma.ingestJob.findUniqueOrThrow({ where: { id: job.id } })).toMatchObject({ generationHandoffAt: null, status: "completed" });
-    expect(await prisma.workflowEvent.findFirstOrThrow({ where: { ingestJobId: job.id } })).toMatchObject({ stage: "ingest_ready" });
+    expect(await prisma.workflowEvent.findFirstOrThrow({ where: { ingestJobId: job.id }, orderBy: { seq: "desc" } })).toMatchObject({ stage: "ingest_ready" });
   }));
 
   test("manual retry rolls back queued Project if job insertion fails", bindServiceTestEnvironment(async () => {

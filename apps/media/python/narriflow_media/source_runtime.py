@@ -81,7 +81,8 @@ async def run_fetch_source(session: ExecutorSession, package: WorkPackage, work:
             return selected
     runtime = SourceRuntime(token_server_home=token_server_home, on_process_start=session.on_process_start,
         deadline_seconds=min(2700, session.remaining_seconds), bun_executable=bun_executable,
-        cancel_event=session.cancel_event, assert_owned=session.assert_live, max_source_seconds=command["maxSourceSeconds"])
+        cancel_event=session.cancel_event, assert_owned=session.assert_live, max_source_seconds=command["maxSourceSeconds"],
+        on_download_progress=lambda percent: session.report_progress("downloading", percent))
     await fetch(YouTubeSource(command["mediaId"]), source_revision=command["sourceRevision"], mode=mode,
         development=development, work_directory=work, runtime=runtime, sink=sink,
         toolchain_fingerprint=fingerprint, proxy_template=proxy_template, static_proxy_urls=static_proxy_urls,
