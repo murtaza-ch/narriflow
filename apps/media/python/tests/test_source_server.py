@@ -232,7 +232,8 @@ class SourceServerTests(unittest.TestCase):
                     async def request(self, *args):
                         requests.append(args)
                         if cancel: session.cancel_event.set()
-                        raise MultipartTransferError(code)
+                        # A socket failure: storage gave no HTTP answer.
+                        raise MultipartTransferError(code, network=code == 'multipart_transport_failed')
                 with ScopedSourceServer(session, [source], transport=FailedTransport()) as server:
                     server.allow_reads()
                     self.assertEqual(self.get(server, range='bytes=0-3')[0], 502)

@@ -14,14 +14,11 @@ from .bridge import BridgeError, _parse
 from .bridge_runtime import parse_bridge_keys
 from .control import ExecutionControlClient, ExecutionControlError, ExecutorSession, is_network_fault
 from .fetch import SourceFetchFailure
-from .multipart import MultipartTransferError
 from .native_runtime import NativeOperationFailure
 from .transfer import WorkPackage, load_work_package
 
 NativeOperation = Callable[[ExecutorSession, WorkPackage, Path], Awaitable[None]]
 _TERMINAL = {"completed", "failed", "cancelled", "expired", "superseded", "released", "retry_due"}
-# Raised only after the storage reads behind them failed on every attempt.
-_STORAGE_UNAVAILABLE = {"execution_input_unavailable", "execution_source_unavailable"}
 _logger = logging.getLogger(__name__)
 
 
@@ -33,16 +30,13 @@ def _control_failure(function_name: str, stage: str, error: ExecutionControlErro
         "status": error.status}))
 
 
-def _transport_fault(error: BaseException) -> bool:
-    """The invocation ended because this container could not reach the API or storage."""
-    if isinstance(error, ExecutionControlError):
-        return is_network_fault(error) or error.code in _STORAGE_UNAVAILABLE
-    return isinstance(error, MultipartTransferError) and error.code == "multipart_transport_failed"
-
-
 def _result(disposition: dict, transport_fault: bool) -> dict:
     # Modal retires a container only on this flag. A failed render on a
-    # healthy connection keeps its warm container for the next input.
+    # healthy connection keeps its warm container for the next input. The flag
+    # comes from where the failure happened: the session records a control RPC
+    # that got no HTTP answer, and a storage operation records retries that all
+    # failed at the socket. An error code alone never sets it: a refusal, an
+    # expired grant or a busy API says nothing about this container.
     return {**disposition, "transportFault": True} if transport_fault else disposition
 
 
@@ -78,7 +72,7 @@ def native_client(environment: Mapping[str, str]) -> ExecutionControlClient:
         raise ExecutionControlError("execution_configuration_invalid") from None
 
 
-async def _observe(session: ExecutorSession, ending: BaseException | None = None) -> dict:
+async def _observe(session: ExecutorSession) -> dict:
     disposition = {"disposition": "unconfirmed"}
     try:
         result = (await asyncio.to_thread(session.command, "read-disposition")).disposition
@@ -88,7 +82,7 @@ async def _observe(session: ExecutorSession, ending: BaseException | None = None
             disposition = {"disposition": result["disposition"]}
     except ExecutionControlError:
         pass
-    return _result(disposition, session.transport_faulted or (ending is not None and _transport_fault(ending)))
+    return disposition
 
 
 async def invoke_native(value: object, function_name: str, *, client: ExecutionControlClient,
@@ -96,12 +90,9 @@ async def invoke_native(value: object, function_name: str, *, client: ExecutionC
     invocation = invocation_reference(value, function_name, reference_kind)
     # Every line this invocation writes, from any thread, carries these IDs.
     # The attempt token is a credential and is never bound.
-    log_context.bind(invocation["reference"], function_name)
-    try:
+    with log_context.bound(invocation["reference"], function_name):
         return await _invoke(invocation, function_name, client=client, operation=operation,
                              max_operation_seconds=max_operation_seconds)
-    finally:
-        log_context.clear()
 
 
 async def _invoke(invocation: dict, function_name: str, *, client: ExecutionControlClient,
@@ -115,6 +106,15 @@ async def _invoke(invocation: dict, function_name: str, *, client: ExecutionCont
             return {"disposition": "not_acquired"}
         _control_failure(function_name, "acquire", error)
         return _result({"disposition": "unconfirmed"}, is_network_fault(error))
+    try:
+        disposition = await _run(session, function_name, operation)
+    finally:
+        await asyncio.to_thread(session.close)
+    # Close joined renewal, so a fault it hit during teardown is counted.
+    return _result(disposition, session.transport_faulted)
+
+
+async def _run(session: ExecutorSession, function_name: str, operation: NativeOperation) -> dict:
     stage = "work_package"
     try:
         with tempfile.TemporaryDirectory(prefix="narriflow-execution-") as directory:
@@ -128,7 +128,7 @@ async def _invoke(invocation: dict, function_name: str, *, client: ExecutionCont
         # its missing acknowledgement into a failed domain result or delete it.
         if isinstance(error, ExecutionControlError):
             _control_failure(function_name, stage, error)
-        return await _observe(session, error)
+        return await _observe(session)
     except (SourceFetchFailure, NativeOperationFailure) as error:
         try:
             # Native adapters construct these from fixed failure codes.
@@ -154,8 +154,6 @@ async def _invoke(invocation: dict, function_name: str, *, client: ExecutionCont
             await asyncio.to_thread(session.command, "fail", failureCode="media_execution_failed", retryable=True)
         except ExecutionControlError:
             pass
-        return await _observe(session, error)
+        return await _observe(session)
     else:
         return await _observe(session)
-    finally:
-        await asyncio.to_thread(session.close)

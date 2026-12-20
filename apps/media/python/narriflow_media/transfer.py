@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from .control import ExecutionControlError, ExecutorSession, _instant
+from .http_pool import fresh_connection
 from .multipart import (CompletedObject, MultipartDestination, MultipartTransferError,
                         PART_SIZE_BYTES, SignedGrant, SignedHttpTransport)
 
@@ -333,11 +334,15 @@ def _wire(value):
 async def load_work_package(session: ExecutorSession, *, transport=None) -> WorkPackage:
     """Load only the input assigned by a freshly signed work-package response."""
     storage = transport if transport is not None else SignedHttpTransport()
+    # Storage that never answered any attempt is a fault of this container's
+    # network. A refusal, an expired grant or a bad body is not.
+    unanswered = True
     for attempt in range(3):
         try:
             value = (await asyncio.to_thread(session.transfer, 'work-package')).disposition
         except ExecutionControlError as error:
             if error.code == 'execution_grant_expired' and attempt < 2:
+                unanswered = False
                 continue
             raise
         if value['inputHash'] != session.fence['reference'].get('inputHash'):
@@ -347,14 +352,19 @@ async def load_work_package(session: ExecutorSession, *, transport=None) -> Work
             command = source['command']
         else:
             try:
-                response = await storage.request(SignedGrant(source['url'], source['headers']), 'GET', None,
-                    {'If-Match':source['etag']}, PART_SIZE_BYTES, session.cancel_event.is_set)
+                with fresh_connection(attempt > 0):
+                    response = await storage.request(SignedGrant(source['url'], source['headers']), 'GET', None,
+                        {'If-Match':source['etag']}, PART_SIZE_BYTES, session.cancel_event.is_set)
             except MultipartTransferError as error:
+                unanswered = unanswered and error.network
                 if error.code == 'multipart_transport_failed' and attempt < 2:
                     continue
+                if unanswered:
+                    session.note_transport_fault()
                 raise ExecutionControlError('execution_input_unavailable') from None
             session.assert_live()
             if response.status in {403, 408, 429, 500, 502, 503, 504} and attempt < 2:
+                unanswered = False
                 continue
             headers = {name.lower():content for name,content in response.headers.items()}
             if (response.status != 200 or headers.get('etag') != source['etag']

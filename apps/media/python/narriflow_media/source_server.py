@@ -11,7 +11,9 @@ import time
 from datetime import datetime
 from threading import BoundedSemaphore, Event, Lock, Thread
 
+from . import log_context
 from .control import ExecutionControlError
+from .http_pool import fresh_connection
 from .multipart import MultipartTransferError, SignedGrant, SignedHttpTransport
 
 CHUNK_BYTES = 1024 * 1024
@@ -57,6 +59,8 @@ class ScopedSourceServer:
             if {'url','headers','expiresAt'}<=source.keys():
                 self._remember(name,{key:source[key] for key in ('url','headers','expiresAt')})
         self._nonce=secrets.token_urlsafe(32)
+        # Handler threads can outlive the invocation; their lines keep its IDs.
+        self._log_fields=log_context.fields()
         owner=self
         class Handler(BaseHTTPRequestHandler):
             protocol_version='HTTP/1.1'
@@ -65,8 +69,10 @@ class ScopedSourceServer:
                 self.connection.setsockopt(socket.SOL_SOCKET,socket.SO_SNDBUF,SOCKET_SEND_BYTES)
                 self.connection.settimeout(30)
             def log_message(self,*_):pass
-            def do_HEAD(self):self.handle_source(True)
-            def do_GET(self):self.handle_source(False)
+            def do_HEAD(self):
+                with log_context.use(owner._log_fields):self.handle_source(True)
+            def do_GET(self):
+                with log_context.use(owner._log_fields):self.handle_source(False)
             def handle_source(self,head):
                 self.close_connection=True
                 prefix='/'+owner._nonce+'/'
@@ -174,23 +180,26 @@ class ScopedSourceServer:
     def _read_uncached(self,source,start,end):
         self._assert_readable()
         expected={key:source[key] for key in ('storageKey','etag','byteLength','sha256') if key in source}
-        rejected=None
+        # A fault only when storage gave no HTTP answer to any attempt.
+        rejected=None;unanswered=True
         for attempt in range(3):
             self._assert_readable()
             grant=self._grant(source,expected,rejected=rejected);rejected=None
             headers={'range':f'bytes={start}-{end}','if-match':source['etag'],'accept-encoding':'identity'}
             try:
-                response=asyncio.run(self._transport.request(SignedGrant(grant['url'],grant['headers']),'GET',None,headers,
-                    end-start+1,lambda:self._stopped.is_set() or self._session.cancel_event.is_set()))
+                # Every retry follows a failure and opens a new connection.
+                with fresh_connection(attempt>0):
+                    response=asyncio.run(self._transport.request(SignedGrant(grant['url'],grant['headers']),'GET',None,headers,
+                        end-start+1,lambda:self._stopped.is_set() or self._session.cancel_event.is_set()))
             except MultipartTransferError as error:
-                self._assert_readable()
+                self._assert_readable();unanswered=unanswered and error.network
                 if error.code!='multipart_transport_failed':raise
                 if attempt<2:continue
-                self._session.note_transport_fault()
+                if unanswered:self._session.note_transport_fault()
                 raise ExecutionControlError('execution_source_unavailable') from None
             self._assert_readable();facts={key.lower():value for key,value in response.headers.items()}
             if response.status in {403,408,429,500,502,503,504} and attempt<2:
-                rejected=grant if response.status==403 else None;continue
+                rejected=grant if response.status==403 else None;unanswered=False;continue
             if (response.status!=206 or facts.get('etag')!=source['etag'] or facts.get('content-length')!=str(end-start+1)
                     or facts.get('content-range')!=f'bytes {start}-{end}/{source["byteLength"]}' or len(response.body)!=end-start+1):
                 self._session.cancel_event.set();raise ExecutionControlError('execution_source_changed')

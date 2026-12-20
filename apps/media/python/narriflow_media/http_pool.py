@@ -5,14 +5,18 @@ for every request. A container now keeps the connections it finished with and
 hands them to the next request to the same origin.
 
 A connection goes back to the pool only after an exchange that ended cleanly:
-the whole response was read, the server did not ask to close, and no watchdog
-cut it off. Any failure closes it, so a retry always starts on a fresh
-connection. That keeps the measured rule that a stalled connection is dropped,
-not waited on (`multipart.SEND_STALL_SECONDS`). A pooled connection that sat
-idle too long, or that the server already closed, is discarded before use.
+the whole response was read, its status was below 400, the server did not ask
+to close, and no watchdog cut it off. Any failure closes it. Every retry after
+a failure runs inside `fresh_connection()` and opens a new connection, so it
+never lands on another idle socket from the same suspect period. That keeps the
+measured rule that a stalled connection is dropped, not waited on
+(`multipart.SEND_STALL_SECONDS`). A pooled connection that sat idle too long,
+or that the server already closed, is discarded before use.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 import http.client
 import select
 import ssl
@@ -22,6 +26,20 @@ from typing import Callable
 
 IDLE_SECONDS = 30
 MAX_IDLE_PER_ORIGIN = 16
+_fresh: ContextVar[bool] = ContextVar('narriflow_fresh_connection', default=False)
+
+
+@contextmanager
+def fresh_connection(enabled: bool = True):
+    """Requests made inside open a new connection instead of taking an idle one.
+
+    A context variable reaches the thread `asyncio.to_thread` runs a request
+    in, so retry loops need no new transport argument."""
+    token = _fresh.set(enabled)
+    try:
+        yield
+    finally:
+        _fresh.reset(token)
 
 
 def _dropped(connection: http.client.HTTPConnection) -> bool:
@@ -48,7 +66,7 @@ class ConnectionPool:
 
     def take(self, scheme: str, host: str, port: int, timeout: float) -> http.client.HTTPConnection:
         key = (scheme, host, port)
-        while True:
+        while not _fresh.get():
             with self._lock:
                 idle = self._idle.get(key)
                 entry = idle.pop() if idle else None
@@ -73,7 +91,8 @@ class ConnectionPool:
     def give(self, connection: http.client.HTTPConnection, response: http.client.HTTPResponse | None) -> bool:
         """Keep the connection if its exchange finished cleanly. False means the caller closes it."""
         key = getattr(connection, '_narriflow_pool_key', None)
-        if key is None or connection.sock is None or response is None or not response.isclosed() or response.will_close:
+        if (key is None or connection.sock is None or response is None or response.status >= 400
+                or not response.isclosed() or response.will_close):
             return False
         evicted = None
         with self._lock:

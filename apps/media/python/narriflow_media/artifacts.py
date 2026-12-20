@@ -11,7 +11,7 @@ from typing import Any, Callable, TypedDict
 
 from .control import ExecutionControlError, ExecutorSession
 from .fetch import FileSnapshot
-from .multipart import PART_ATTEMPTS, CompletedObject, SignedHttpTransport, upload_file
+from .multipart import PART_ATTEMPTS, CompletedObject, MultipartTransferError, SignedHttpTransport, upload_file
 from .transfer import (WorkPackage, ScopedMultipartControl, SHA, MIME, _id, _integer,
                        _object, _text, opening_parts)
 
@@ -140,7 +140,11 @@ class AssignedArtifacts:
                     transport=transport if transport is not None else SignedHttpTransport(),
                     assert_owned=self._session.assert_live, cancel_event=self._session.cancel_event, expected_sha256=sha256,
                     part_attempts=part_attempts)
-            except BaseException:
+            except BaseException as error:
+                # Storage that never answered any attempt of a part is a fault
+                # of this container's network. Modal retires it after this input.
+                if isinstance(error, MultipartTransferError) and error.network:
+                    self._session.note_transport_fault()
                 if control.completion_started:
                     raise ExecutionControlError('execution_completion_unconfirmed') from None
                 raise

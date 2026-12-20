@@ -19,7 +19,12 @@ from narriflow_media.native_runtime import NativeOperationFailure
 from narriflow_media.process import MediaProcessError, run_owned_process_async
 from narriflow_media.multipart import MultipartTransferError
 from narriflow_media import log_context
+from narriflow_media.http_pool import ConnectionPool
+from narriflow_media.multipart import SignedGrant, SignedHttpTransport
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import threading
+from unittest.mock import patch
 
 
 def instant(seconds):
@@ -95,8 +100,9 @@ class NativeEntrypointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls[-1]["action"], "read-disposition")
 
     async def test_a_lost_control_ack_cannot_become_a_second_mutation(self):
-        invocation, client, state, calls = self.fixture()
-        async def operation(*args): raise ExecutionControlError("execution_transport_unavailable")
+        invocation, client, state, calls = self.fixture(unreachable={"progress"})
+        async def operation(session, *args):
+            await asyncio.to_thread(session.command, "progress", stage="encode")
         with self.assertLogs("narriflow_media.entrypoint", level="WARNING") as logs:
             # No HTTP answer at all is a transport fault, so Modal retires this container.
             self.assertEqual(await invoke_native(invocation, "asset_validation", client=client, operation=operation,
@@ -106,7 +112,7 @@ class NativeEntrypointTests(unittest.IsolatedAsyncioTestCase):
             "functionName": "asset_validation", "stage": "operation",
             "errorCode": "execution_transport_unavailable", "status": None, **ids(invocation)})
         self.assertNotIn(invocation["attemptToken"], logs.output[0])
-        self.assertEqual([call["action"] for call in calls], ["acquire", "work-package", "read-disposition"])
+        self.assertEqual([call["action"] for call in calls], ["acquire", "work-package"] + ["progress"] * 4 + ["read-disposition"])
 
     async def test_unexpected_failures_export_only_a_fixed_code(self):
         invocation, client, state, calls = self.fixture()
@@ -229,15 +235,110 @@ class TransportFaultTests(unittest.IsolatedAsyncioTestCase):
         result = await invoke_native(invocation, "asset_validation", client=client, operation=operation, max_operation_seconds=600)
         self.assertEqual(result, {"disposition": "unconfirmed"})
 
-    async def test_storage_that_failed_every_attempt_reports_a_transport_fault(self):
+    async def test_an_error_code_alone_never_retires_the_container(self):
+        # Only the place that saw the failure knows whether anything answered.
+        # These codes also cover refusals, expired grants and a busy API.
         for error in (MultipartTransferError("multipart_transport_failed"), ExecutionControlError("execution_source_unavailable"),
-                      ExecutionControlError("execution_input_unavailable")):
+                      ExecutionControlError("execution_input_unavailable"), ExecutionControlError("execution_transport_unavailable")):
             with self.subTest(code=error.code):
                 invocation, client, state, calls = self.fixture()
                 async def operation(*args): raise error
                 with self.assertLogs("narriflow_media.entrypoint", level="WARNING"):
                     result = await invoke_native(invocation, "asset_validation", client=client, operation=operation, max_operation_seconds=600)
-                self.assertTrue(result["transportFault"])
+                self.assertNotIn("transportFault", result)
+
+    def renewing_fixture(self, renew_reply):
+        """A completed invocation whose last renewal is still on the wire when it closes."""
+        invocation = {"reference": {"dispatchId": str(uuid4()), "deploymentEpoch": 1, "kind": "modal_execution",
+            "subject": {"kind": "thumbnail_frame", "id": str(uuid4())}, "generation": 1, "inputHash": "a"*64}, "attemptToken": str(uuid4())}
+        renewing, held, renews = threading.Event(), [], []
+        def transport(origin, target, body, headers, timeout):
+            command, now = json.loads(body), time.time()
+            action = command["action"]
+            if action == "renew":
+                renews.append(action)
+                renewing.set()
+                # Hold the renewal until close() has begun, after the final disposition read.
+                held[0]._stop.wait(5)
+                if renew_reply is None:
+                    raise ConnectionResetError()
+                result = {"disposition": renew_reply}
+            elif action == "acquire":
+                result = {"disposition": "acquired", "fence": {key: command[key] for key in ["reference", "attemptToken", "owner"]},
+                    "serverTime": instant(now), "leaseExpiresAt": instant(now+120), "operationDeadlineAt": instant(now+600)}
+            elif action == "work-package":
+                result = {"disposition": "work_package", "functionName": "asset_validation", "inputHash": "a"*64,
+                    "input": {"kind": "inline", "command": {"kind": "font"}}, "sources": [], "outputs": []}
+            elif action == "process-start":
+                result = {"disposition": "started"}
+            elif action == "read-disposition":
+                result = {"disposition": "completed"}
+            else:
+                raise AssertionError(action)
+            return ControlResponse(200, {"X-Execution-Server-Time": instant(now)}, json.dumps(result).encode())
+        client = ExecutionControlClient(origin="https://api.example", key_id="fixture", key=b"k"*32,
+                                        transport=transport, retry_delay_seconds=0)
+        async def operation(session, package, work):
+            held.append(session)
+            session.on_process_start(os.getpid())
+            await asyncio.to_thread(renewing.wait, 5)
+        return invocation, client, operation, renews
+
+    async def test_a_renewal_that_fails_while_the_invocation_closes_still_retires_the_container(self):
+        invocation, client, operation, renews = self.renewing_fixture(None)
+        with patch("narriflow_media.control.RENEW_INTERVAL_SECONDS", 0.05):
+            result = await invoke_native(invocation, "asset_validation", client=client, operation=operation, max_operation_seconds=600)
+        self.assertEqual(renews, ["renew"] * 4)
+        self.assertEqual(result, {"disposition": "completed", "transportFault": True})
+
+    async def test_a_renewal_refused_after_the_work_stopped_is_logged_as_late(self):
+        invocation, client, operation, renews = self.renewing_fixture("superseded")
+        with patch("narriflow_media.control.RENEW_INTERVAL_SECONDS", 0.05), \
+                self.assertLogs("narriflow_media.control", level="WARNING") as logs:
+            result = await invoke_native(invocation, "asset_validation", client=client, operation=operation, max_operation_seconds=600)
+            for _ in range(100):
+                if logs.records: break
+                await asyncio.sleep(.01)
+        self.assertEqual(result, {"disposition": "completed"})
+        records = [json.loads(record.getMessage()) for record in logs.records]
+        self.assertEqual([(record["action"], record["stage"], record["replyDisposition"], record["late"]) for record in records],
+                         [("renew", "renew_disposition", "superseded", True)])
+        self.assertEqual({key: records[0][key] for key in ids(invocation)}, ids(invocation))
+
+    async def test_a_storage_failure_that_outlives_its_invocation_keeps_its_ids(self):
+        held, arrived = threading.Event(), threading.Event()
+        class Hangup(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+            def log_message(self, *_): pass
+            def do_GET(self):
+                arrived.set()
+                held.wait(5)
+                self.close_connection = True
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Hangup)
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        transport = SignedHttpTransport(allow_loopback_http=True, pool=ConnectionPool())
+        grant = SignedGrant(f"http://127.0.0.1:{server.server_address[1]}/object", {})
+        pending = []
+        first, client_a, state_a, _ = self.fixture()
+        async def start_and_leave(*args):
+            pending.append(asyncio.get_running_loop().create_task(transport.request(grant, "GET", None, {}, 64, lambda: False)))
+            await asyncio.to_thread(arrived.wait, 5)
+            state_a["completed"] = True
+        second, client_b, state_b, _ = self.fixture()
+        async def release_the_first(*args):
+            held.set()
+            with self.assertRaises(MultipartTransferError):
+                await pending[0]
+            state_b["completed"] = True
+        with patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            await invoke_native(first, "asset_validation", client=client_a, operation=start_and_leave, max_operation_seconds=600)
+            await invoke_native(second, "asset_validation", client=client_b, operation=release_the_first, max_operation_seconds=600)
+        lines = [json.loads(line) for line in stderr.getvalue().splitlines() if "native_storage_transport_failed" in line]
+        self.assertEqual(len(lines), 1)
+        self.assertEqual({key: lines[0][key] for key in ids(first)}, ids(first))
 
     async def test_a_fault_recorded_during_the_work_is_reported_even_after_completion(self):
         invocation, client, state, calls = self.fixture()

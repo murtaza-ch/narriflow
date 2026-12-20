@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4, UUID
 
 from . import log_context
-from .http_pool import POOL, ConnectionPool
+from .http_pool import POOL, ConnectionPool, fresh_connection
 from .signing import COMMAND_MAX_BYTES, sign_execution_request
 
 TARGET = '/api/execution/command'
@@ -29,6 +29,10 @@ MAX_RESPONSE_BYTES = 64 * 1024
 # One delivery keeps retrying for most of a 120s lease: commits from a batch of
 # clips arrive together, and a queue is not a reason to cancel healthy work.
 COMMAND_WINDOW_SECONDS = 90
+RENEW_INTERVAL_SECONDS = 30
+# Replies that let work go on. Any other reply ends the work and always gets
+# a cancellation line, even when the work had already stopped.
+_CONTINUING_REPLIES = {'renewed', 'started'}
 _logger = logging.getLogger(__name__)
 # One blocked sink can retain only one active and one pending sanitized
 # record. Native permission, renewal and close paths never wait for a flush.
@@ -138,6 +142,11 @@ def _https(origin: str, target: str, body: bytes, headers: Mapping[str, str], ti
             if size > MAX_RESPONSE_BYTES:
                 raise ExecutionControlError('execution_response_too_large')
             chunks.append(chunk)
+        # read1() returns EOF without raising while a declared Content-Length
+        # still has bytes outstanding. A cut reply is a transport failure: the
+        # caller replays the same signed delivery on a new connection.
+        if response.length is not None and response.length > 0:
+            raise http.client.IncompleteRead(b''.join(chunks), response.length)
         reusable = True
         return ControlResponse(response.status, dict(response.getheaders()), b''.join(chunks))
     finally:
@@ -285,7 +294,9 @@ class ExecutionControlClient:
                 raise ExecutionControlError('execution_command_deadline')
             began, began_wall = time.monotonic(), self._clock()
             try:
-                response = self._transport(self._origin, target, body, headers, min(self._timeout, remaining))
+                # A retry follows a failure, so it never takes another idle socket.
+                with fresh_connection(attempt > 0):
+                    response = self._transport(self._origin, target, body, headers, min(self._timeout, remaining))
             except (OSError, TimeoutError, http.client.HTTPException):
                 response = None
             received, received_wall = time.monotonic(), self._clock()
@@ -346,6 +357,8 @@ class ExecutorSession:
         self._stop = Event()
         self._state_lock, self._start_lock = Lock(), Lock()
         self._diagnostic_lock, self._cancel_logged = Lock(), False
+        # Renewal and helper threads can outlive this invocation's binding.
+        self._log_fields = log_context.fields()
         self.transport_faulted = False
         self.cancel_event = _PermissionEvent(self._permission_live)
         self._started = False
@@ -388,11 +401,14 @@ class ExecutorSession:
         # the original exception, even if a logging handler fails.
         already_cancelled = Event.is_set(self.cancel_event)
         self.cancel_event.set()
-        if already_cancelled: return
+        # The first local cause gets one line. A reply that ends the work always
+        # gets its own, marked late when something else had already stopped it.
+        ending_reply = isinstance(reply, str) and reply not in _CONTINUING_REPLIES
+        if already_cancelled and not ending_reply: return
         try:
             with self._diagnostic_lock:
-                if self._cancel_logged: return
-                self._cancel_logged = True
+                if self._cancel_logged and not ending_reply: return
+                late, self._cancel_logged = self._cancel_logged or already_cancelled, True
             code = error.code if isinstance(error, ExecutionControlError) and error.code in _CANCELLATION_ERRORS else 'execution_control_unexpected'
             status = error.status if isinstance(error, ExecutionControlError) and type(error.status) is int and 100 <= error.status <= 599 else None
             with self._state_lock:
@@ -406,7 +422,8 @@ class ExecutorSession:
             # (completed, superseded) from a lease the API really took away.
             record = log_context.line({'level':'warn','message':'native_execution_cancelled','action':action,'stage':stage,
                 'errorCode':code,'failureKind':_CANCELLATION_ERRORS.get(code,'unexpected'),'status':status,
-                'replyDisposition':reply if isinstance(reply, str) and re.fullmatch(r'[a-z][a-z_]{0,39}', reply) else None,**metrics})
+                'replyDisposition':reply if isinstance(reply, str) and re.fullmatch(r'[a-z][a-z_]{0,39}', reply) else None,
+                'late':late,**metrics}, self._log_fields)
             try:
                 _diagnostics.put_nowait(record)
             except Full:
@@ -445,6 +462,27 @@ class ExecutorSession:
             if live:
                 self._cancel(action, 'command_disposition', ExecutionControlError('execution_authority_lost'), started, reply)
             self.cancel_event.set()
+        return result
+
+    def confirm_started(self) -> CommandResult:
+        """Running work asks whether its attempt still stands. Anything but `started` stops it.
+
+        Unlike the final `read-disposition` after work ends, this check is live:
+        a refusal or an unanswered RPC cancels the work and logs the reply."""
+        self.assert_live()
+        started = time.monotonic()
+        try:
+            result = self._client.command({'action': 'read-disposition', 'fence': self._fence},
+                                          deadline_monotonic=min(self._deadline, self._lease))
+        except ExecutionControlError as error:
+            self._note(error)
+            self._cancel('authority', 'authority_rpc', error, started)
+            raise
+        reply = result.disposition['disposition']
+        if reply != 'started':
+            error = ExecutionControlError('execution_authority_lost')
+            self._cancel('authority', 'authority_disposition', error, started, reply)
+            raise error
         return result
 
     def transfer(self, action: str, **fields: Any) -> CommandResult:
@@ -508,7 +546,7 @@ class ExecutorSession:
             if self.cancel_event.is_set():
                 self.cancel_event.set()
                 return
-            if self._stop.wait(min(30, remaining)):
+            if self._stop.wait(min(RENEW_INTERVAL_SECONDS, remaining)):
                 return
             stage, started, reply = 'renew_permission', time.monotonic(), None
             try:

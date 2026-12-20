@@ -42,11 +42,15 @@ class DubbingControlServer:
             if output['role']!=role or output['contentType']!=mime or output['maxBytes']>maximum:raise NativeOperationFailure('native_assignment_invalid')
             self.outputs[stage]=output
         if 'final_result' not in self.outputs:raise NativeOperationFailure('native_assignment_invalid')
+        # Handler threads can outlive the invocation; their lines keep its IDs.
+        self._log_fields=log_context.fields()
         owner=self
         class Handler(BaseHTTPRequestHandler):
             protocol_version='HTTP/1.1'
             def log_message(self,*_):pass
             def do_POST(self):
+                with log_context.use(owner._log_fields):self.serve()
+            def serve(self):
                 self.close_connection=True
                 if self.path!=owner._path:return self.reply(404,{})
                 if not owner._lock.acquire(blocking=False):return self.reply(503,{})
@@ -91,8 +95,7 @@ class DubbingControlServer:
         if operation not in fields or set(value)!={'operation'}|fields[operation]:raise NativeOperationFailure('dubbing_command_invalid')
         self.session.assert_live()
         if operation=='authority':
-            if self.session.command('read-disposition').disposition.get('disposition')!='started':raise ExecutionControlError('execution_authority_lost')
-            return {}
+            self.session.confirm_started();return {}
         path=self.path(value['path'],exists=operation!='download')
         if operation=='download':
             source=self.sources._sources.get(value['sourceName']) if self.sources is not None else None

@@ -70,6 +70,7 @@ async def run_upload_pin(session,package,work:Path,*,bun_executable='bun',curl_e
             completed=await pin_source(control.destination,source_etag=source['etag'],control=control,transport=Tee(),
                 assert_owned=session.assert_live,cancel_event=session.cancel_event,expected_sha256=sources[0].get('sha256'))
         except MultipartTransferError as error:
+            if error.network:session.note_transport_fault()
             if control.completion_started:raise ExecutionControlError('execution_completion_unconfirmed') from None
             raise SourceFetchFailure('upload_source_changed' if error.code=='multipart_source_changed' else 'source_download_failed',error.code!='multipart_source_changed') from None
     finally:os.close(descriptor)

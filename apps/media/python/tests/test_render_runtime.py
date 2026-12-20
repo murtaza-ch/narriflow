@@ -203,6 +203,10 @@ class RenderRuntimeTests(unittest.IsolatedAsyncioTestCase):
                         result={'disposition':'upload_completed','artifactId':output['artifactId'],'object':{'key':'execution/'+output['artifactId'],'etag':'"sealed"','byteLength':fields['byteLength'],'sha256':fields['sha256'],'contentType':output['contentType']}}
                     else:raise AssertionError(action)
                     return type('Result',(),{'disposition':result})()
+                def confirm_started(self):
+                    if self.command('read-disposition').disposition['disposition']!='started':
+                        from narriflow_media.control import ExecutionControlError
+                        raise ExecutionControlError('execution_authority_lost')
                 def command(self,action,**fields):
                     calls.append((action,fields));assert starts
                     if action=='read-disposition':return type('Result',(),{'disposition':{'disposition':'started'}})()

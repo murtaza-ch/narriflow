@@ -55,11 +55,15 @@ class RenderControlServer:
         self.render_ids=sorted({value[0] for value in self.outputs})
         if not self.render_ids or any((identity,role) not in self.outputs for identity in self.render_ids for role in ('render_variant','render_outcome')):
             raise NativeOperationFailure('native_assignment_invalid')
+        # Handler threads can outlive the invocation; their lines keep its IDs.
+        self._log_fields=log_context.fields()
         owner=self
         class Handler(BaseHTTPRequestHandler):
             protocol_version='HTTP/1.1'
             def log_message(self,*_):pass
             def do_POST(self):
+                with log_context.use(owner._log_fields):self.serve()
+            def serve(self):
                 self.close_connection=True
                 if self.path!=owner._path:return self.reply(404,{})
                 if not owner._slots.acquire(blocking=False):return self.reply(503,{})
@@ -119,8 +123,7 @@ class RenderControlServer:
             return self.outcome
         self.session.assert_live()
         if operation=='authority':
-            if self.session.command('read-disposition').disposition.get('disposition')!='started':raise ExecutionControlError('execution_authority_lost')
-            return {}
+            self.session.confirm_started();return {}
         if operation=='download':
             name=command['sourceName'];source=self.sources._sources.get(name)
             if source is None or type(command['maxBytes']) is not int or not source['byteLength']<=command['maxBytes']<=10*1024**3:raise NativeOperationFailure('native_source_invalid')
@@ -137,9 +140,9 @@ class RenderControlServer:
             assigned=self.outputs[render_id,'render_variant'];path=self.path(command['path'],exists=True)
             size,sha=_file_facts(path,self.session,assigned['maxBytes']);path.chmod(0o400)
             try:completed=asyncio.run(self.artifacts.upload_only(assigned['artifactId'],path,content_type='video/mp4',byte_length=size,sha256=sha,transport=self.transport))
-            except MultipartTransferError as error:
+            except MultipartTransferError:
                 # A lost upload fails its variant. Only lost authority stops the siblings.
-                if error.code=='multipart_transport_failed':self.session.note_transport_fault()
+                # upload_only already recorded a transport fault if storage never answered.
                 if self.session.cancel_event.is_set():raise
                 return {'uploadFailed':True}
             with self._lock:self.uploaded[render_id]=completed

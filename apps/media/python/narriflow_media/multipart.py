@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 
 from . import log_context
 from .fetch import FileSnapshot
-from .http_pool import POOL, ConnectionPool
+from .http_pool import POOL, ConnectionPool, fresh_connection
 from .manifest import MAX_SOURCE_BYTES
 
 PART_SIZE_BYTES = 16 * 1024 * 1024
@@ -36,9 +36,17 @@ PART_ATTEMPTS = 6
 
 
 class MultipartTransferError(RuntimeError):
-    def __init__(self, code: str):
+    """`code` says whether to retry. `network` says why it failed.
+
+    `network` is true only when storage gave no HTTP answer: the socket failed,
+    the body was cut or the exchange ran out of time. A refusal, an expired
+    grant, a busy API or a cancellation is never network. A retry loop that
+    gives up keeps it true only if every attempt failed that way, and only then
+    does the caller record a transport fault that retires the container.
+    """
+    def __init__(self, code: str, *, network: bool = False):
         super().__init__(code)
-        self.code = code
+        self.code, self.network = code, network
 
 
 @dataclass(frozen=True)
@@ -112,9 +120,11 @@ class SignedHttpTransport:
 
     async def request(self, grant, method, body, headers, max_response_bytes, cancelled):
         stopped = Event()
+        # The request thread can outlive this invocation. Its diagnostics keep
+        # the IDs of the invocation that started it.
         task = asyncio.create_task(asyncio.to_thread(
             self._request, grant, method, body, headers, max_response_bytes,
-            lambda: stopped.is_set() or cancelled(),
+            lambda: stopped.is_set() or cancelled(), log_context.fields(),
         ))
         try:
             return await asyncio.shield(task)
@@ -133,7 +143,7 @@ class SignedHttpTransport:
                 pass
             raise
 
-    def _request(self, grant, method, body, headers, max_response_bytes, cancelled):
+    def _request(self, grant, method, body, headers, max_response_bytes, cancelled, log_fields=None):
         try:
             parsed = urlsplit(grant.url)
             local = self._local and parsed.scheme == 'http' and parsed.hostname in {'localhost', '127.0.0.1', '::1'}
@@ -205,6 +215,11 @@ class SignedHttpTransport:
             phase = 'response_headers'
             response = connection.getresponse()
             status = response.status
+            if status >= 400:
+                # Callers act on an error's status alone. Its body is never
+                # read, so a short range's size cap cannot hide a 403 that
+                # needs a fresh grant, and the unread connection is closed.
+                return TransferResponse(status, dict(response.getheaders()), b'')
             phase = 'response_body'
             if response.length is not None and response.length > max_response_bytes:
                 raise MultipartTransferError('multipart_response_too_large')
@@ -237,8 +252,10 @@ class SignedHttpTransport:
                 'phase': phase, 'failureKind': kind, 'status': status, 'abortReason': abort_reason,
                 'errno': error.errno if isinstance(error, OSError) and type(error.errno) is int else None,
                 'sentRequestBytes': sent, 'bufferedResponseBytes': size, 'maxResponseBytes': max_response_bytes,
-                'reusedConnection': reused, 'elapsedMs': round((time.monotonic() - started) * 1000)}), file=sys.stderr, flush=True)
-            raise MultipartTransferError('multipart_transport_failed') from None
+                'reusedConnection': reused, 'elapsedMs': round((time.monotonic() - started) * 1000)}, log_fields),
+                file=sys.stderr, flush=True)
+            # A socket cut because the work was cancelled is not a storage fault.
+            raise MultipartTransferError('multipart_transport_failed', network=abort_reason != 'cancelled') from None
         finally:
             finished.set()
             # The watchdog must be gone before a connection can serve another request.
@@ -281,31 +298,38 @@ async def _transfer(destination: MultipartDestination, *, read: Callable[[int, i
         start = (number - 1) * destination.part_size_bytes
         end = min(start + destination.part_size_bytes, destination.byte_length)
         body = None
+        unanswered = True
         for attempt in range(part_attempts):
             live()
             try:
-                if body is None:
-                    body = await read(start, end)
-                    if len(body) != end - start:
-                        raise MultipartTransferError('multipart_short_read')
-                checksum = base64.b64encode(hashlib.sha256(body).digest()).decode('ascii')
-                md5 = hashlib.md5(body, usedforsecurity=False).digest()
-                checksum_md5 = base64.b64encode(md5).decode("ascii")
-                grant = await control.authorize_part(number, len(body), checksum, checksum_md5)
-                live()
-                response = await transport.request(grant, 'PUT', body,
-                    {'Content-Length': str(len(body)), 'Content-MD5': checksum_md5}, 65536,
-                    lambda: failed.is_set() or cancel_event.is_set())
-                if response.status in {403, 408, 429, 500, 502, 503, 504}:
-                    raise MultipartTransferError('multipart_transport_failed')
-                if response.status != 200:
-                    raise MultipartTransferError('multipart_part_refused')
-                etag = _etag(_header(response.headers, 'etag'))
-                if etag not in {md5.hex(), f'"{md5.hex()}"'}:
-                    raise MultipartTransferError('multipart_part_checksum_mismatch')
-                return CompletedPart(number, etag, checksum, checksum_md5), body
+                # Every retry follows a failure and opens new connections.
+                with fresh_connection(attempt > 0):
+                    if body is None:
+                        body = await read(start, end)
+                        if len(body) != end - start:
+                            raise MultipartTransferError('multipart_short_read')
+                    checksum = base64.b64encode(hashlib.sha256(body).digest()).decode('ascii')
+                    md5 = hashlib.md5(body, usedforsecurity=False).digest()
+                    checksum_md5 = base64.b64encode(md5).decode("ascii")
+                    grant = await control.authorize_part(number, len(body), checksum, checksum_md5)
+                    live()
+                    response = await transport.request(grant, 'PUT', body,
+                        {'Content-Length': str(len(body)), 'Content-MD5': checksum_md5}, 65536,
+                        lambda: failed.is_set() or cancel_event.is_set())
+                    if response.status in {403, 408, 429, 500, 502, 503, 504}:
+                        raise MultipartTransferError('multipart_transport_failed')
+                    if response.status != 200:
+                        raise MultipartTransferError('multipart_part_refused')
+                    etag = _etag(_header(response.headers, 'etag'))
+                    if etag not in {md5.hex(), f'"{md5.hex()}"'}:
+                        raise MultipartTransferError('multipart_part_checksum_mismatch')
+                    return CompletedPart(number, etag, checksum, checksum_md5), body
             except MultipartTransferError as error:
+                # An HTTP answer, a refused grant or a busy API on any attempt
+                # shows this container could reach its peers.
+                unanswered = unanswered and error.network
                 if error.code != 'multipart_transport_failed' or attempt == part_attempts - 1:
+                    error.network = unanswered
                     raise
         raise MultipartTransferError('multipart_transport_failed')
     async def guarded_part(number: int):

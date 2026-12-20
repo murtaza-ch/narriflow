@@ -339,8 +339,9 @@ class SignedControlTests(unittest.TestCase):
                         response = {'disposition': 'started' if command['action'] == 'process-start' else 'superseded'}
                     return ControlResponse(200, {'X-Execution-Server-Time': instant(now)}, json.dumps(response).encode())
                 client = ExecutionControlClient(origin='https://api.example', key_id='dev', key=b'k' * 32, transport=transport)
-                log_context.bind({'dispatchId': 'fixture-dispatch', 'subject': {'kind': 'render_group', 'id': 'fixture-group'}}, 'render_group')
-                self.addCleanup(log_context.clear)
+                binding = log_context.bound({'dispatchId': 'fixture-dispatch', 'subject': {'kind': 'render_group', 'id': 'fixture-group'}}, 'render_group')
+                binding.__enter__()
+                self.addCleanup(binding.__exit__, None, None, None)
                 with self.assertLogs('narriflow_media.control',level='WARNING') as logs, ExecutorSession.acquire(client, reference={'dispatchId': 'fixture'}, attempt_token='fixture-attempt-token') as session:
                     def started(pid):
                         children.append(pid)
@@ -364,6 +365,7 @@ class SignedControlTests(unittest.TestCase):
                 self.assertNotIn('private',logs.output[0])
                 # Every renew reply other than renewed still stops the work, and the line names it.
                 self.assertEqual(record['replyDisposition'], None if mode == 'transport' else 'superseded')
+                self.assertFalse(record['late'])
                 self.assertEqual({key: record[key] for key in ('dispatchId', 'subjectKind', 'subjectId', 'functionName')},
                     {'dispatchId': 'fixture-dispatch', 'subjectKind': 'render_group', 'subjectId': 'fixture-group', 'functionName': 'render_group'})
                 self.assertNotIn('fixture-attempt-token', logs.output[0])
@@ -409,6 +411,24 @@ class SignedControlTests(unittest.TestCase):
         record = json.loads(logs.records[0].getMessage())
         self.assertEqual((record['action'], record['stage'], record['replyDisposition'], record['errorCode']),
                          ('progress', 'command_disposition', 'superseded', 'execution_authority_lost'))
+        session.close()
+
+    def test_a_live_authority_check_logs_the_reply_that_stops_the_work(self):
+        session = self.session_replying({'read-disposition': {'disposition': 'started'}})
+        with patch('narriflow_media.control._diagnostics.put_nowait') as emitted:
+            session.confirm_started()
+        emitted.assert_not_called()
+        self.assertFalse(session.cancel_event.is_set())
+        session.close()
+        session = self.session_replying({'read-disposition': {'disposition': 'superseded'}})
+        with self.assertLogs('narriflow_media.control', level='WARNING') as logs:
+            with self.assertRaisesRegex(ExecutionControlError, 'execution_authority_lost'):
+                session.confirm_started()
+            self.assertTrue(session.cancel_event.is_set())
+            self.wait_for(logs)
+        record = json.loads(logs.records[0].getMessage())
+        self.assertEqual((record['action'], record['stage'], record['replyDisposition'], record['late']),
+                         ('authority', 'authority_disposition', 'superseded', False))
         session.close()
 
     def test_a_terminal_reply_after_the_work_stopped_writes_no_cancellation_line(self):
