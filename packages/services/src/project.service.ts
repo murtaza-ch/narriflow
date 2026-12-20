@@ -574,6 +574,11 @@ export class ProjectService {
 		const thumbnail = (await readProjectThumbnails(prisma, scope.workspaceId, [toProjectSnapshot(row)])).get(row.id) ?? null;
 		const project = { ...toProjectSnapshot(row), thumbnail };
 		const relevantRun = activeWorkflowRun ?? latestRun;
+		// A live render run's percent is on its latest event: the parent's progress
+		// wake leaves the run row alone while children hold it.
+		const renderEvent = activeWorkflowRun?.stage === "clip_rendering"
+			? await prisma.workflowEvent.findFirst({ where: { projectId, workflowRunId: activeWorkflowRun.id, stage: "clip_rendering" }, orderBy: { seq: "desc" }, select: { progress: true } })
+			: null;
 
 		return {
 			project,
@@ -582,7 +587,7 @@ export class ProjectService {
 				workflowRuns: relevantRun ? [relevantRun] : [],
 				hasRenderedVideo,
 			}),
-			activeRun: relevantRun ? toWorkflowRunSnapshot(relevantRun) : null,
+			activeRun: relevantRun ? toWorkflowRunSnapshot(renderEvent && renderEvent.progress > relevantRun.progress ? { ...relevantRun, progress: renderEvent.progress } : relevantRun) : null,
 			lastSeq,
 			ingestAttemptCount,
 			ingestJobType: latestIngestJob?.jobType ?? null,

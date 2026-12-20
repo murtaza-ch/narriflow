@@ -227,42 +227,76 @@ async function memberSnapshots(tx: Tx, groups: readonly RenderGroupRef[]): Promi
     where: { id: { in: members.map((m) => m.clipRenderId) } },
     include: { clip: { select: { editorRevision: true } }, exportVariant: { select: { exportId: true, watermark: true } } },
   });
-  const configurations = new Map((await tx.renderGroup.findMany({ where: { id: { in: groupIds } }, select: { id: true, clipId: true, exportIdentity: true } })).map(group => [group.id, group]));
+  const configurations = await tx.renderGroup.findMany({ where: { id: { in: groupIds } }, select: { id: true, clipId: true, exportIdentity: true } });
   const now = await databaseNow(tx);
+  const workflowRuns = new Map(groups.map((group) => [group.groupId, group.workflowRunId]));
+  const classified = classifyMembers(configurations.map(group => ({ ...group, workflowRunId: workflowRuns.get(group.id)! })), members, variants);
+  if (classified.newlySuperseded.length > 0)
+    await tx.renderGroupMember.updateMany({
+      where: {
+        OR: classified.newlySuperseded.map(({ groupId, clipRenderId }) => ({ groupId, clipRenderId })),
+        invalidatedAt: null,
+      },
+      data: { invalidatedAt: now },
+    });
+  return new Map(groups.map((group) => [group.groupId, classified.snapshots.get(group.groupId) ?? []] as const));
+}
+
+type MemberRow = { groupId: string; clipRenderId: string; invalidatedAt: Date | null };
+type VariantRow = ClipRender & { clip: { editorRevision: number }; exportVariant: { exportId: string; watermark: boolean } | null };
+type GroupConfiguration = { id: string; workflowRunId: string; clipId: string; exportIdentity: string };
+
+/** One reading of membership for the locked settlement and the unlocked parent
+ * wake: a member whose variant left the frozen configuration counts as superseded. */
+function classifyMembers(groups: readonly GroupConfiguration[], members: readonly MemberRow[], variants: readonly VariantRow[]) {
   const variantsById = new Map(variants.map((variant) => [variant.id, variant]));
-  const groupsById = new Map(groups.map((group) => [group.groupId, group]));
-  const current = (member: typeof members[number]) => {
-    const variant = variantsById.get(member.clipRenderId), group = configurations.get(member.groupId);
-    if (!variant || !group || variant.workflowRunId !== groupsById.get(member.groupId)!.workflowRunId || variant.clipId !== group.clipId) return false;
+  const groupsById = new Map(groups.map((group) => [group.id, group]));
+  const current = (member: MemberRow) => {
+    const variant = variantsById.get(member.clipRenderId), group = groupsById.get(member.groupId);
+    if (!variant || !group || variant.workflowRunId !== group.workflowRunId || variant.clipId !== group.clipId) return false;
     const configuration: unknown = JSON.parse(group.exportIdentity);
     if (!Array.isArray(configuration) || configuration.length !== 5) throw new Error("Invalid frozen render group configuration");
     return variant.resolution === configuration[3] && (variant.editorRevision ?? variant.clip.editorRevision) === configuration[2] &&
       (variant.exportVariant?.exportId ?? null) === configuration[1] && (!variant.exportVariant || variant.exportVariant.watermark === configuration[4]);
   };
-  const newlySuperseded = members.filter((member) => {
-    return !member.invalidatedAt && !current(member);
-  });
-  if (newlySuperseded.length > 0)
-    await tx.renderGroupMember.updateMany({
-      where: {
-        OR: newlySuperseded.map(({ groupId, clipRenderId }) => ({ groupId, clipRenderId })),
-        invalidatedAt: null,
-      },
-      data: { invalidatedAt: now },
+  const snapshots = new Map<string, MemberSnapshot[]>();
+  const newlySuperseded: MemberRow[] = [];
+  for (const member of members) {
+    const isCurrent = current(member);
+    if (!member.invalidatedAt && !isCurrent) newlySuperseded.push(member);
+    const variant = variantsById.get(member.clipRenderId);
+    const superseded = member.invalidatedAt !== null || !isCurrent;
+    const list = snapshots.get(member.groupId) ?? [];
+    list.push({
+      clipRenderId: member.clipRenderId,
+      status: superseded ? ("superseded" as const) : variant!.status,
+      failureDisposition: variant?.failureDisposition ?? null,
+      variant: superseded ? null : variant!,
     });
-  return new Map(groups.map((group) => [group.groupId,
-    members.filter((member) => member.groupId === group.groupId).map((m) => {
-      const variant = variantsById.get(m.clipRenderId);
-      const superseded =
-        m.invalidatedAt !== null || !current(m);
-      return {
-        clipRenderId: m.clipRenderId,
-        status: superseded ? ("superseded" as const) : variant!.status,
-        failureDisposition: variant?.failureDisposition ?? null,
-        variant: superseded ? null : variant!,
-      };
-    }),
-  ] as const));
+    snapshots.set(member.groupId, list);
+  }
+  return { snapshots, newlySuperseded };
+}
+
+/** The parent wake's count of settled members, read with no lock. Children
+ * hold the parent row shared, so this read must neither lock nor write. The
+ * locked settlement decides the outcome; these counts only report progress. */
+export async function renderGroupParentProgress(db: Tx | PrismaClient, workflowRunId: string): Promise<{ requested: number; succeeded: number; failed: number; superseded: number }> {
+  const groups = await db.renderGroup.findMany({ where: { workflowRunId }, orderBy: { id: "asc" },
+    select: { id: true, workflowRunId: true, clipId: true, exportIdentity: true, chargedAttemptCount: true } });
+  const members = groups.length ? await db.renderGroupMember.findMany({ where: { groupId: { in: groups.map(group => group.id) } },
+    orderBy: [{ groupId: "asc" }, { clipRenderId: "asc" }], select: { groupId: true, clipRenderId: true, invalidatedAt: true } }) : [];
+  const variants = members.length ? await db.clipRender.findMany({ where: { id: { in: members.map(member => member.clipRenderId) } },
+    include: { clip: { select: { editorRevision: true } }, exportVariant: { select: { exportId: true, watermark: true } } } }) : [];
+  const { snapshots } = classifyMembers(groups, members, variants);
+  const now = new Date();
+  return groups.reduce((sum, group) => {
+    const groupMembers = snapshots.get(group.id) ?? [];
+    if (!groupMembers.length) return sum;
+    const counts = deriveRenderGroupSettlement({ members: groupMembers, chargedAttemptCount: group.chargedAttemptCount, databaseNow: now });
+    return { requested: sum.requested + counts.requested, succeeded: sum.succeeded + counts.succeeded,
+      failed: sum.failed + counts.failed, superseded: sum.superseded + counts.superseded };
+  }, { requested: 0, succeeded: 0, failed: 0, superseded: 0 });
 }
 
 /** Caller holds the parent lock. Reconcile queued/terminal groups too, so
@@ -593,9 +627,15 @@ export class RenderGroupLifecycle {
     if (!retry && this.maxAdmittedGroups !== undefined) ids.push(...await appendRenderCapacityWakesWithinTransaction(tx, {
       releasedGroupId: ref.groupId, deploymentEpoch: ref.deploymentEpoch, maxAdmittedGroups: this.maxAdmittedGroups }));
     if (retry) {
-      const queued = await appendExecutionDispatch(tx, { deploymentEpoch: current.deploymentEpoch, kind: "operation_driver", subject: { kind: "render_group", id: current.id },
-        generation: current.generation, inputHash: inputHash, dueAt: current.nextAttemptAt ?? now });
+      const identity = { deploymentEpoch: current.deploymentEpoch, kind: "operation_driver" as const, subject: { kind: "render_group" as const, id: current.id }, generation: current.generation };
+      const queued = await appendExecutionDispatch(tx, { ...identity, inputHash: inputHash, dueAt: current.nextAttemptAt ?? now });
       ids.push(queued.reference.dispatchId);
+      // The new generation fences out the old watchdog, so the retry re-arms the
+      // group's deadline in the same commit. The parent wake never has to.
+      if (current.operationDeadlineAt) {
+        const watchdog = await appendExecutionDispatch(tx, { ...identity, inputHash, dueAt: current.operationDeadlineAt, deadlineKind: "operation", observedDeadlineAt: current.operationDeadlineAt });
+        ids.push(watchdog.reference.dispatchId);
+      }
     }
     return { dispatchIds: ids };
   }
