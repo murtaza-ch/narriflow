@@ -76,12 +76,17 @@ test("every marketing page counts as public", () => {
   for (const path of pages) expect(isPublicPagePath(path)).toBe(true);
 });
 
-test("a campaign value holding an email never leaves, and channel labels do", () => {
+test("campaign free text never leaves, and channel labels do unless they hold an email", () => {
   const event = scrubAnalyticsEvent({
     event: "$pageview",
-    properties: { utm_source: "newsletter", utm_content: "alex@example.test", utm_term: "Alex%40example.test", $set_once: { $initial_utm_content: "alex@example.test", $initial_utm_source: "newsletter" } },
-    $set_once: { $initial_utm_content: "alex@example.test", $initial_utm_medium: "email" },
+    properties: {
+      utm_source: "newsletter", utm_medium: "email", utm_campaign: "launch", utm_content: "Alex Morgan", utm_term: "a8f3c9e1d2b7",
+      $set_once: { $initial_utm_content: "Alex Morgan", $initial_utm_term: "a8f3c9e1d2b7", $initial_utm_source: "newsletter" },
+    },
+    $set: { utm_campaign: "alex%40example.test", utm_source: "partner" },
+    $set_once: { $initial_utm_content: "Alex Morgan", $initial_utm_term: "a8f3c9e1d2b7", $initial_utm_source: "alex@example.test", $initial_utm_medium: "email" },
   });
-  expect(event.properties).toEqual({ utm_source: "newsletter", $set_once: { $initial_utm_source: "newsletter" } });
+  expect(event.properties).toEqual({ utm_source: "newsletter", utm_medium: "email", utm_campaign: "launch", $set_once: { $initial_utm_source: "newsletter" } });
+  expect(event.$set).toEqual({ utm_source: "partner" });
   expect(event.$set_once).toEqual({ $initial_utm_medium: "email" });
 });

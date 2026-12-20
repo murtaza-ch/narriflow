@@ -18,11 +18,14 @@ export const isUntrackedPath = (pathname: string) => /^\/(review|share|invite)(\
 export const isPublicPagePath = (pathname: string) => /^\/(?:(?:pricing|privacy|terms|connector)\/?|(?:blog|docs)(?:\/.*)?)?$/.test(pathname);
 
 const scrubLink = (value: string) => value.replace(CAPABILITY_ROUTE, "/$1/[token]").replace(/[?#].*$/, "");
-/** A personalised campaign link can put the recipient's email in a UTM value, and the
- * SDK copies it out of the URL before the URL is scrubbed. Channel labels have no `@`,
- * encoded or not. */
+/** A personalised campaign link can put the recipient's name, email or a tracking token
+ * in a UTM value, and the SDK copies it out of the URL before the URL is scrubbed.
+ * `utm_content` and `utm_term` are free text, so they never leave. The channel fields
+ * (`utm_source`, `utm_medium`, `utm_campaign`) do, unless a value holds an `@`, encoded or not. */
+const FREE_TEXT_CAMPAIGN_KEY = /^(\$initial_)?utm_(content|term)$/;
 const CAMPAIGN_KEY = /^(\$initial_)?utm_/;
-const personalCampaignValue = (key: string, item: unknown) => CAMPAIGN_KEY.test(key) && typeof item === "string" && /@|%40/i.test(item);
+const personalCampaignValue = (key: string, item: unknown) =>
+  FREE_TEXT_CAMPAIGN_KEY.test(key) || (CAMPAIGN_KEY.test(key) && typeof item === "string" && /@|%40/i.test(item));
 
 /** Recursive, because PostHog copies the page URL into nested objects such as web vitals. */
 function scrubLinks(value: unknown): unknown {
@@ -36,7 +39,7 @@ function scrubLinks(value: unknown): unknown {
 
 /** Query strings hold Clerk handshakes and redirects, and a referrer can hold an invite
  * link. Campaign data survives, because PostHog copies UTM values into their own
- * properties, unless a value holds an email. */
+ * properties, except free text and values holding an email. */
 export function scrubAnalyticsEvent<Event extends { properties?: unknown; $set?: unknown; $set_once?: unknown } | null>(event: Event): Event {
   if (!event) return event;
   const scrubbed = { ...event };

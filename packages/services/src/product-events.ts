@@ -181,7 +181,9 @@ export function createPostHogBatchSender(input: { token: string; host: string; f
       }));
       const response = await post(`${input.host}/batch/`, {
         method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
-        body: JSON.stringify({ api_key: input.token, batch, sent_at: new Date().toISOString() }),
+        // No `sent_at`: PostHog would shift each timestamp by the clock difference at send
+        // time, so a resent event would not match the stored one.
+        body: JSON.stringify({ api_key: input.token, batch }),
       });
       // Workers warn about a response body that is never read.
       await response.body?.cancel().catch(() => undefined);

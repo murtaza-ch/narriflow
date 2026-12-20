@@ -486,7 +486,7 @@ model Project {
   createdAt                DateTime                  @default(now())
   /// When the row was written. Upload handoff copies `createdAt` from the session's
   /// opening, so the product event forwarder pages on this instead. Never set it.
-  insertedAt               DateTime                  @default(now())
+  insertedAt               DateTime                  @default(dbgenerated("(CURRENT_TIMESTAMP AT TIME ZONE 'UTC'::text)"))
   updatedAt                DateTime                  @updatedAt
   contentPacks             ContentPack[]
   ingestJobs               IngestJob[]

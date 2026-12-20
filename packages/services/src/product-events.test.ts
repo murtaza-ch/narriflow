@@ -95,15 +95,14 @@ function ledger(rows: ProductEventRow[], cursor: ProductEventCursor | null = { a
 
 /** PostHog's batch endpoint behind the production sender. `reply` picks each request's status. */
 function posthog(reply: (request: number) => number | Error = () => 200) {
-  const requests: Array<{ url: string; body: { api_key: string; batch: Array<{ uuid: string; event: string; distinct_id: string; timestamp: string; properties: Record<string, unknown> }> } }> = [];
+  const requests: Array<{ url: string; raw: string; body: { api_key: string; batch: Array<{ uuid: string; event: string; distinct_id: string; timestamp: string; properties: Record<string, unknown> }> } }> = [];
   const fetch = (async (url: string, init: RequestInit) => {
-    requests.push({ url, body: JSON.parse(init.body as string) });
+    requests.push({ url, raw: init.body as string, body: JSON.parse(init.body as string) });
     const status = reply(requests.length);
     if (status instanceof Error) throw status;
     return new Response(status === 200 ? '{"status":"Ok"}' : '{"type":"authentication_error"}', { status });
   }) as unknown as typeof globalThis.fetch;
-  const uuids = (from = 0) => requests.slice(from).flatMap(request => request.body.batch.map(event => event.uuid));
-  return { requests, uuids, send: createPostHogBatchSender({ token: "phc_test", host: "https://ph.test", fetch }) };
+  return { requests, send: createPostHogBatchSender({ token: "phc_test", host: "https://ph.test", fetch }) };
 }
 
 const at = (iso: string) => new Date(`2026-11-06T${iso}Z`);
@@ -117,11 +116,13 @@ async function run(database: never, scheduled: string, send: ProductEventSender 
 describe("createPostHogBatchSender", () => {
   test("posts each batch with the row id as uuid and resolves only on a 2xx", async () => {
     const { requests, send } = posthog();
-    await send([toProductEvent(user("a", "08:30:00"))!]);
-    expect(requests).toEqual([{ url: "https://ph.test/batch/", body: expect.objectContaining({
+    const event = toProductEvent(user("a", "08:30:00"))!;
+    await send([event]);
+    // The whole body: no `sent_at` or other send-time field.
+    expect(requests.map(({ url, body }) => ({ url, body }))).toEqual([{ url: "https://ph.test/batch/", body: {
       api_key: "phc_test",
-      batch: [{ uuid: "a", event: "user_sign_up", distinct_id: "user_clerk", timestamp: "2026-11-06T08:30:00.000Z", properties: expect.objectContaining({ $geoip_disable: true }) }],
-    }) }]);
+      batch: [{ uuid: "a", event: "user_sign_up", distinct_id: "user_clerk", timestamp: "2026-11-06T08:30:00.000Z", properties: { ...event.properties, $geoip_disable: true } }],
+    } }]);
   });
   test("a rejected or unreachable batch throws", async () => {
     for (const status of [400, 401, 500]) await expect(posthog(() => status).send([toProductEvent(user("a", "08:30:00"))!])).rejects.toThrow(`HTTP ${status}`);
@@ -149,7 +150,7 @@ describe("forwardProductEvents", () => {
   });
 
   for (const status of [400, 401]) {
-    test(`PostHog answering ${status} leaves the cursor, and the retry sends the same uuids`, async () => {
+    test(`PostHog answering ${status} leaves the cursor, and the retry sends the same request`, async () => {
       const { state, database } = ledger([user("a", "08:30:00"), user("b", "09:30:00")]);
       await run(database, "09:00:00");
       const cursor = state.cursor;
@@ -158,7 +159,8 @@ describe("forwardProductEvents", () => {
       expect(state.cursor).toEqual(cursor);
       const accepting = posthog();
       expect(await run(database, "11:00:00", accepting.send)).toEqual(["b"]);
-      expect(accepting.uuids()).toEqual(rejecting.uuids());
+      // Nothing in a request depends on when it is sent, so PostHog stores the resend unchanged.
+      expect(accepting.requests.map(request => request.raw)).toEqual(rejecting.requests.map(request => request.raw));
     });
   }
 
@@ -180,7 +182,7 @@ describe("forwardProductEvents", () => {
     const retry = posthog();
     expect(await run(database, "10:00:00", retry.send)).toHaveLength(1_200);
     expect(retry.requests).toHaveLength(3);
-    expect(retry.uuids().slice(0, 1_000)).toEqual(partial.uuids());
+    expect(retry.requests.slice(0, 2).map(request => request.raw)).toEqual(partial.requests.map(request => request.raw));
   });
 
   test("without PostHog configured nothing is read and the cursor stays", async () => {
