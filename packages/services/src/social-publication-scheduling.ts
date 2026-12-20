@@ -6,6 +6,7 @@ import { ThumbnailPreparationError, validateThumbnailSelection, validateProvider
 import type { ReviewApprovalPrincipal, ReviewApprovalResult } from "./review-approval-gate";
 import { ExpectedDomainFailureError, type ExpectedDomainFailureCatalog } from "./expected-domain-failure";
 import { hasFeature, requirePlanFeature } from "./plan-features";
+import { PUBLICATION_WEBHOOK_CAPABILITY_VERSION } from "./publication-budget";
 
 export type FrozenPublicationState = {
 	deliveryMode?: import("@narriflow/validators").SocialDeliveryMode;
@@ -404,7 +405,7 @@ async function freezePublication(
 		durationSec: variant.status === "completed" ? variant.durationSec : null,
 		aspectRatio: input.aspectRatio, caption: input.caption, providerSettings,
 		socialAccountId: input.accountId, platform: input.platform,
-		capabilityVersion: input.accountId === null ? "publication-webhook-v1" : ports.capabilityVersion(input.platform),
+		capabilityVersion: input.accountId === null ? PUBLICATION_WEBHOOK_CAPABILITY_VERSION : ports.capabilityVersion(input.platform),
 		scheduledFor: input.scheduledFor,
 	};
 	return { kind: state.storageKey !== null && state.sizeBytes !== null && state.durationSec !== null ? "ready" : "preparing", state };

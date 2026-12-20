@@ -33,21 +33,25 @@ First provider run, 2026-11-05: the production adapter (`createNativePublication
 
 ## Publishing budgets
 
-Before a fresh start leases its claim, it takes one unit of its platform's Publishing Budget (`SOCIAL_PUBLICATION_BUDGETS` in `packages/services/src/publication-budget.ts`; ADR 0007, amendment 2026-12-20). Apply migration `20261220010000_publication_budget_window` before deploying the API Worker. Resume and reconciliation take no unit.
+Before a fresh start leases its claim, it takes one unit of its platform's Publishing Budget (`SOCIAL_PUBLICATION_BUDGETS` in `packages/services/src/publication-budget.ts`; ADR 0007, amendment 2026-12-20). Apply migration `20261220010000_publication_budget_window` before deploying the API Worker. Resume and reconciliation take no unit, nor do webhook posts or TikTok inbox deliveries.
 
 | Platform | Scope | Window | Limit | Provider figure | Verified |
 | --- | --- | --- | ---: | --- | --- |
 | YouTube Shorts | whole app | Pacific day | 90 | 100 `videos.insert` a day per Cloud project ([videos.insert](https://developers.google.com/youtube/v3/docs/videos/insert), [quota](https://developers.google.com/youtube/data/determine_quota_cost)) | yes |
-| TikTok | account | 6 h (UTC-aligned) | 3 | about 15 Direct Posts a day per creator, said to vary ([guidelines](https://developers.tiktok.com/docs/en/content-sharing-guidelines)); 6 init calls a minute ([Direct Post](https://developers.tiktok.com/docs/en/content-posting-api-reference-direct-post)) | no / yes |
-| Instagram Reels | account | 4 h | 7 | 50 posts per rolling 24 h; Meta's guide says 100 ([limit](https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user/content_publishing_limit), [guide](https://developers.facebook.com/docs/instagram-platform/content-publishing/)) | no |
-| Facebook Reels | account | 4 h | 4 | 30 reels per rolling 24 h ([Reels](https://developers.facebook.com/documentation/video-api/guides/reels-publishing)) | no |
-| LinkedIn | account | UTC day | 10 | 150 requests per member per UTC day; about 15 per video post is our estimate ([Share on LinkedIn](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/share-on-linkedin), [rate limits](https://learn.microsoft.com/en-us/linkedin/shared/api-guide/concepts/rate-limits)) | no |
-| X | account | 1 h | 50 | 100 `POST /2/tweets` per 15 min per user; the guide says 200 ([rate limits](https://docs.x.com/x-api/fundamentals/rate-limits)) | no |
+| TikTok (Direct Post) | provider account | UTC day | 6 | about 15 Direct Posts per rolling day per creator, said to vary ([guidelines](https://developers.tiktok.com/docs/en/content-sharing-guidelines)); 6 init calls a minute, which the account slot's one-at-a-time starts keep to ([Direct Post](https://developers.tiktok.com/docs/en/content-posting-api-reference-direct-post)) | no |
+| Instagram Reels | provider account | UTC day | 25 | 50 posts per rolling 24 h; Meta's guide also says 100 ([limit](https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user/content_publishing_limit), [guide](https://developers.facebook.com/docs/instagram-platform/content-publishing/)) | no |
+| Facebook Reels | provider account (Page) | UTC day | 15 | 30 reels per rolling 24 h ([Reels](https://developers.facebook.com/documentation/video-api/guides/reels-publishing)) | no |
+| LinkedIn | provider account | UTC day | 10 | 150 requests per member per UTC day; about 15 per video post is our estimate ([Share on LinkedIn](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/share-on-linkedin), [rate limits](https://learn.microsoft.com/en-us/linkedin/shared/api-guide/concepts/rate-limits)) | no |
+| X | provider account | 1 h | 50 | 100 `POST /2/tweets` per 15 min per user; any 15 minutes spans at most two of our hours; the guide says 200 ([rate limits](https://docs.x.com/x-api/fundamentals/rate-limits)) | no |
 
-A spent budget defers, it does not fail. The post stays Scheduled, the attempt keeps its idempotency key, and both move to the window's end; a `social_publication_budget_deferred` log names the post, attempt, platform and time. Many deferred YouTube posts wake together at Pacific midnight and the first 90 start.
+Per-account limits are half or less of a rolling provider figure, so two adjacent fixed windows can never exceed it. "Provider account" means the Page, channel or user on the platform: one Page connected in two Workspaces shares one budget.
 
-- Check a budget: `SELECT * FROM "PublicationBudgetWindow" WHERE "platform" = 'youtube_shorts';`. `scopeKey` is `application` or a Social Account ID; `used` counts starts since `windowStart`.
-- Never edit `used` or `windowStart` to force a start: the provider would refuse it. When YouTube grants more quota, raise its limit in `publication-budget.ts` and the provider figure beside it, then deploy; the test refuses a limit above the figure.
+YouTube headroom: the unit is taken when the claim is prepared and the upload starts moments later, so a claim prepared just before Pacific midnight can spend the next day's Google quota. 90 of 100 is that headroom (and room for a retried session start). When Google grants more quota, raise the limit in `publication-budget.ts` with the provider figure beside it, and keep at least that headroom; the test refuses a limit above the figure.
+
+A spent budget defers, it does not fail. The post shows Scheduled and can be cancelled; the attempt keeps its idempotency key, claim history and counters; both move to the window's end. The wait is recorded in `SocialPublicationAttempt.budgetWaitMs` and left out of the retry elapsed cap (up to 7 days in total), so a deferred post keeps its normal retries. A `social_publication_budget_deferred` log names the post, attempt, platform and time. Many deferred YouTube posts wake together at Pacific midnight and the first 90 start.
+
+- Check a budget: `SELECT * FROM "PublicationBudgetWindow" WHERE "platform" = 'youtube_shorts';`. `scopeKey` is `application` or the SHA-256 of the account's `providerAccountId`; `used` counts starts since `windowStart`.
+- Never edit `used` or `windowStart` to force a start: the provider would refuse it.
 - The TikTok inbox's 5 pending shares per 24 hours depend on the creator acting, so no budget models them; `spam_risk_too_many_pending_share` is still handled as a refusal. Read-side quota (YouTube `videos.list`, status polls) is not budgeted here.
 
 Provider recovery contracts:

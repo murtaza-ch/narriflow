@@ -453,7 +453,7 @@ One exclusive, time-bounded and heartbeat-renewed ownership lease for a Social P
 _Avoid_: Publishing status, worker ID, account lock
 
 **Publishing Budget**:
-How many publications one platform lets Narriflow start in a fixed window, for the whole app or for each Social Account. A fresh start takes one unit before its Publication Claim is leased; a spent budget defers the attempt to the next window rather than failing it.
+How many publications one platform lets Narriflow start in a fixed window, for the whole app or for each provider account (Page, channel or user, however many Workspaces connected it). A fresh start takes one unit before its Publication Claim is leased; a spent budget returns the post to Scheduled until the next window rather than failing it.
 _Avoid_: Rate limit (the provider's own refusal), quota (the provider's allocation), provider call budget (the per-attempt call ceiling)
 
 **Provider Receipt**:

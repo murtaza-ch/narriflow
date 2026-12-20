@@ -57,7 +57,7 @@ import { takeExecutionDispatchIds } from "./execution-dispatch-runtime";
 import { emitSocialPostFinished } from "./social-post-finished";
 import type { PublicationProviderOperation } from "./social-publication-platform";
 import { databaseNow } from "./execution-clock";
-import { deferPublicationForBudget, takePublicationBudget } from "./publication-budget";
+import { deferPublicationForBudget, publicationBudgetScope, takePublicationBudget } from "./publication-budget";
 
 type Tx = Prisma.TransactionClient;
 const ended = ["succeeded", "failed", "needs_attention"];
@@ -727,10 +727,15 @@ export class PublicationExecution
 			// A fresh start may call the provider's create endpoint, so it takes a unit
 			// of the platform's budget before the lease; resume and reconcile reuse
 			// the operation already started. A spent budget defers to the next window.
-			if (!sent && !attempt.operationKind) {
-				const budget = await takePublicationBudget(tx, { platform: post.platform, socialAccountId: post.socialAccountId, now });
+			// Nothing is sent and no provider permission exists before an operation
+			// starts, so the deferred post is Scheduled again and can be cancelled.
+			const budgetScope = !sent && !attempt.operationKind
+				? await publicationBudgetScope(tx, { platform: post.platform, socialAccountId: post.socialAccountId, frozen: post.frozenState })
+				: null;
+			if (budgetScope) {
+				const budget = await takePublicationBudget(tx, budgetScope, now);
 				if (!budget.taken) {
-					await deferPublicationForBudget(tx, { postId: post.id, attempt, until: budget.until, deadlines: this.ports.config });
+					await deferPublicationForBudget(tx, { postId: post.id, attempt, now, until: budget.until, deadlines: this.ports.config });
 					budgetDeferral = { postId: post.id, attemptId: attempt.id, platform: post.platform, until: budget.until };
 					return { kind: "sleep" as const, dueAt: budget.until };
 				}
