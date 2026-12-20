@@ -228,6 +228,32 @@ describe("export detail", () => {
     expect(getLastWorkflowSeq).toHaveBeenCalledWith(PROJECT_ID);
   });
 
+  test("a completion between the two reads is in the snapshot or replayed after its cursor", async () => {
+    // The log is at 40 while the export renders; completion commits event 41.
+    let seq = 40;
+    let status = "rendering";
+    const reads: string[] = [];
+    const getLastWorkflowSeq = mock(async () => {
+      reads.push("cursor");
+      const cursor = seq;
+      // The completion lands between the reads, whichever comes first.
+      seq = 41; status = "ready";
+      return cursor;
+    });
+    const getOwned = mock(async () => {
+      reads.push("export");
+      const snapshot = { id: EXPORT_ID, status };
+      seq = 41; status = "ready";
+      return snapshot;
+    });
+    const app = appWith({ clipExportService: { getOwned } as never, getLastWorkflowSeq });
+    const body = (await (await request(app, path)).json()) as { status: string; lastSeq: number };
+    expect(reads).toEqual(["cursor", "export"]);
+    // Either the snapshot already shows the completion, or the stream replays event 41 after the cursor.
+    expect(body.status === "ready" || body.lastSeq < 41).toBe(true);
+    expect(body).toEqual({ id: EXPORT_ID, status: "ready", lastSeq: 40 });
+  });
+
   test("a missing export is 404 export_not_found", async () => {
     const app = appWith({
       clipExportService: { getOwned: mock(async () => null) } as never,

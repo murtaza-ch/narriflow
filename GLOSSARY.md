@@ -452,6 +452,10 @@ _Avoid_: Social Post, worker run, blind retry
 One exclusive, time-bounded and heartbeat-renewed ownership lease for a Social Publication Attempt. Its immutable claim ID fences every checkpoint and settlement; before submission it also owns the social-account concurrency slot.
 _Avoid_: Publishing status, worker ID, account lock
 
+**Publishing Budget**:
+How many publications one platform lets Narriflow start in a fixed window, for the whole app or for each provider account (Page, channel or user, however many Workspaces connected it). A fresh start takes one unit before its Publication Claim is leased; a spent budget returns the post to Scheduled until the next window rather than failing it.
+_Avoid_: Rate limit (the provider's own refusal), quota (the provider's allocation), provider call budget (the per-attempt call ceiling)
+
 **Provider Receipt**:
 The unique durable evidence that a provider or webhook receiver accepted one Social Publication Attempt. Receipt creation, Social Post settlement, and analytics intent creation commit atomically.
 _Avoid_: HTTP 2xx, external URL, provider response

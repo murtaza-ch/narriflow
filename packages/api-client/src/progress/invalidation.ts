@@ -6,9 +6,12 @@ import { PROJECT_RESOURCES } from "../projects/queries";
 
 /**
  * Non-terminal progress (a clip's preview or render landing mid-run): the
- * Project's screen, finishing, clip list and previews, the intake snapshot and
- * the Project's open export pages. The hub calls it behind the 5-second
- * trailing throttle, so no consumer needs to refetch on events itself.
+ * Project's screen, finishing, clip list and previews, the intake snapshot,
+ * the Project's open export pages and its render states. The hub calls it
+ * behind the 5-second trailing throttle, so no consumer needs to refetch on
+ * events itself. While the stream is current, these reads keep only a slow
+ * safety poll for what an event cannot reach (a refresh that joined an older
+ * read or failed, or a change that writes no Project event).
  */
 export async function invalidateAfterProgress(
   queryClient: QueryClient,
@@ -19,6 +22,7 @@ export async function invalidateAfterProgress(
     invalidateProjectClips(queryClient, scope, projectId),
     invalidateScoped(queryClient, scope, "ingest", "snapshot", projectId),
     invalidateScoped(queryClient, scope, "exports", EXPORT_RESOURCES.detail, { id: projectId }),
+    invalidateScoped(queryClient, scope, "exports", EXPORT_RESOURCES.renderStates, projectId),
   ]);
 }
 

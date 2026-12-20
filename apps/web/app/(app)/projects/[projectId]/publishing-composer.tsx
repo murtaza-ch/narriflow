@@ -52,6 +52,7 @@ import {
 	socialCaptionLength,
 	planFeatureRequirement,
 	type BulkSocialScheduleOutcome,
+	type BulkSocialScheduleRequest,
 	type PublishingDraft,
 	type ProjectPageClip,
 	type ClipExportSnapshot,
@@ -75,7 +76,7 @@ import {
 	type ClipRenderState,
 } from "./publishing-render-state";
 import { type ProjectPublishingApi } from "./publishing-api";
-import { ALL_SKIPPED_ISSUE, VIDEO_REQUIRED_ISSUE, type PublishingCompositionSession, type PublishingOptions } from "./publishing-composition-session";
+import { ALL_SKIPPED_ISSUE, VIDEO_REQUIRED_ISSUE, refusedForStaleRevision, type PublishingCompositionSession, type PublishingOptions } from "./publishing-composition-session";
 import { PublishingCover } from "./publishing-cover";
 import {
 	classifyHistory,
@@ -95,6 +96,7 @@ import { isApiError, scopedKey, type Intent } from "@narriflow/api-client";
 import { invalidatePublishing, type ProposeInput } from "@narriflow/api-client/publishing";
 import { createExportsClient, exportQueries } from "@narriflow/api-client/exports";
 import { invalidateProject } from "@narriflow/api-client/projects";
+import { useProjectStreamCurrent } from "./project-events-provider";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApiRuntime, useWorkspaceScope } from "@/app/_components/api-provider";
 import { apiFailureMessage, browserFailureFromApiError, ignoreSupersededRead } from "@/lib/publishing-client";
@@ -222,14 +224,18 @@ export function PublishingComposer({
 	useEffect(() => {
 		void session.checkSavedCovers(() => api.visualAssets());
 	}, [session, api]);
-	// Every export of the clips' present revisions, read when the drawer opens and polled only while one renders.
+	// Every export of the clips' present revisions, read when the drawer opens. While one renders it
+	// follows the Project's progress stream (shared with the page): every 2 s while that is not current,
+	// and a 30 s safety poll while it is. A clip revision saved elsewhere writes no Project event, so
+	// only that safety poll, focus and a submission refused for a stale revision pick it up.
+	const streamCurrent = useProjectStreamCurrent();
 	const exportsClient = useMemo(
 		() => (scope ? createExportsClient(runtime.transport.scoped(scope)) : null),
 		[runtime.transport, scope],
 	);
 	const currentExports = useQuery({
 		...(scope && exportsClient
-			? exportQueries.renderStates(exportsClient, scope, config.projectId)
+			? exportQueries.renderStates(exportsClient, scope, config.projectId, { streamCurrent })
 			: { queryKey: ["publishing-exports-idle", config.projectId], queryFn: async () => ({ exports: [] }) }),
 		enabled: open && scope !== null,
 	});
@@ -462,7 +468,14 @@ export function PublishingComposer({
 			if (answer.isError && !clipHistory.isError) throw new Error("Couldn't check earlier posts for duplicates. Look in Posts before you submit again.");
 			return answer.data ?? [];
 		};
-		const outcome = await session.submit({ exports, options, optionErrors, preferredExportId, reviewOverrideReason: override, history: historyItems, readHistory, repostAnyway }, (payload) => api.schedule(config.projectId, payload).catch(openUpgradeOnRefusal(openUpgrade)));
+		const send = (payload: BulkSocialScheduleRequest) =>
+			api.schedule(config.projectId, payload).catch((error: unknown) => {
+				if (refusedForStaleRevision(null, error)) void refetchExports();
+				return openUpgradeOnRefusal(openUpgrade)(error);
+			});
+		const outcome = await session.submit({ exports, options, optionErrors, preferredExportId, reviewOverrideReason: override, history: historyItems, readHistory, repostAnyway }, send);
+		// The clip changed since this drawer read its exports: show the current ones at once.
+		if (refusedForStaleRevision(outcome)) void refetchExports();
 		void refetchHistory();
 		if (outcome) await onSubmitted(outcome);
 	}

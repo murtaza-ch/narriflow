@@ -16,6 +16,14 @@ describe("Facebook Page OAuth contract", () => {
     }]);
   });
 
+  test("drops a Page whose ID is blank, so no two connections share one Publishing Budget", () => {
+    expect(eligibleFacebookPages({ data: [
+      { id: "", name: "Blank", access_token: "token", tasks: ["CREATE_CONTENT"] },
+      { id: "   ", name: "Spaces", access_token: "token", tasks: ["CREATE_CONTENT"] },
+      { id: "page-1", name: "Kept", access_token: "token", tasks: ["CREATE_CONTENT"] },
+    ] }).map((page) => page.id)).toEqual(["page-1"]);
+  });
+
   test("records only permissions Meta reports as granted", () => {
     expect(grantedFacebookScopes({ data: [
       { permission: "pages_show_list", status: "granted" },
