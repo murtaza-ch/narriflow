@@ -95,6 +95,7 @@ import { isApiError, scopedKey, type Intent } from "@narriflow/api-client";
 import { invalidatePublishing, type ProposeInput } from "@narriflow/api-client/publishing";
 import { createExportsClient, exportQueries } from "@narriflow/api-client/exports";
 import { invalidateProject } from "@narriflow/api-client/projects";
+import { useProjectStreamCurrent } from "./project-events-provider";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApiRuntime, useWorkspaceScope } from "@/app/_components/api-provider";
 import { apiFailureMessage, browserFailureFromApiError, ignoreSupersededRead } from "@/lib/publishing-client";
@@ -222,14 +223,16 @@ export function PublishingComposer({
 	useEffect(() => {
 		void session.checkSavedCovers(() => api.visualAssets());
 	}, [session, api]);
-	// Every export of the clips' present revisions, read when the drawer opens and polled only while one renders.
+	// Every export of the clips' present revisions, read when the drawer opens. While one renders it
+	// follows the Project's progress stream (shared with the page), and polls only while that is not current.
+	const streamCurrent = useProjectStreamCurrent();
 	const exportsClient = useMemo(
 		() => (scope ? createExportsClient(runtime.transport.scoped(scope)) : null),
 		[runtime.transport, scope],
 	);
 	const currentExports = useQuery({
 		...(scope && exportsClient
-			? exportQueries.renderStates(exportsClient, scope, config.projectId)
+			? exportQueries.renderStates(exportsClient, scope, config.projectId, { streamCurrent })
 			: { queryKey: ["publishing-exports-idle", config.projectId], queryFn: async () => ({ exports: [] }) }),
 		enabled: open && scope !== null,
 	});

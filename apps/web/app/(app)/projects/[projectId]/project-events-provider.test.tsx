@@ -15,7 +15,7 @@ mock.module("@/app/_components/api-provider", () => ({
   useApiRuntime: () => ({ queryClient: {} }),
   useWorkspaceScope: () => ({ userId: "u", workspaceId: "w" }),
 }));
-const { ProjectEventsProvider, progressFingerprint, refreshFromSnapshot, shouldRefreshWithoutStream } = await import(
+const { ProjectEventsProvider, progressFingerprint, refreshFromSnapshot, shouldRefreshWithoutStream, useProjectStreamCurrent } = await import(
   "./project-events-provider"
 );
 
@@ -48,6 +48,21 @@ describe("Project events stream", () => {
   test("a hidden tab keeps no socket open", () => {
     visible = false;
     expect(render()).toBe(false);
+  });
+
+  test("a read outside the Project page is never told a stream covers it", () => {
+    let current: boolean | null = null;
+    function Probe() { current = useProjectStreamCurrent(); return null; }
+    renderToStaticMarkup(<Probe />);
+    expect(current).toBe(false);
+    visible = true;
+    renderToStaticMarkup(
+      <ProjectEventsProvider projectId="p" snapshot={snapshot()} initialEvents={[]} working={false}>
+        <Probe />
+      </ProjectEventsProvider>,
+    );
+    // Not open until the stream reports a current replay.
+    expect(current).toBe(false);
   });
 });
 

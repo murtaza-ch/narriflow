@@ -99,15 +99,20 @@ export const exportQueries = {
     });
   },
 
-  /** Every export of the clips' present revisions in any status, for a surface following renders. Polls while one renders. */
-  renderStates(client: ExportsClient, scope: WorkspaceScope, projectId: string) {
+  /**
+   * Every export of the clips' present revisions in any status, for a surface
+   * following renders. Polls while one renders, unless the Project's progress
+   * stream is current: every format that starts, finishes or fails is an event,
+   * and the progress hub refreshes this read on events.
+   */
+  renderStates(client: ExportsClient, scope: WorkspaceScope, projectId: string, live: { streamCurrent?: boolean } = {}) {
     return queryOptions({
       queryKey: scopedKey(scope, "exports", EXPORT_RESOURCES.renderStates, projectId),
       staleTime: STALE_TIME.live,
       queryFn: async ({ signal }): Promise<ProjectRenderStatesData> =>
         (await client.projects[":id"].exports["render-states"].$get({ param: { id: projectId } }, withSignal(signal))).json(),
       refetchInterval: (query) =>
-        query.state.data?.exports.some((item) => ACTIVE_EXPORT_STATUSES.has(item.status)) ? RENDER_STATE_POLL_MS : false,
+        !live.streamCurrent && query.state.data?.exports.some((item) => ACTIVE_EXPORT_STATUSES.has(item.status)) ? RENDER_STATE_POLL_MS : false,
     });
   },
 

@@ -196,7 +196,7 @@ export function ExportDeliveryClient({
 			lastSeqRef.current = Math.max(lastSeqRef.current, event.seq);
 		},
 		onStatus: (status) => setStreamOpen(status.state === "open"),
-		// Events may have been missed while disconnected, and file URLs may have aged.
+		// After a real drop (a routine renewal stays open), events may have been missed and file URLs may have aged.
 		onOpen: ({ reconnected }) => {
 			if (reconnected) void refresh();
 		},

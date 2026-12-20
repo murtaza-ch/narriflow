@@ -30,7 +30,12 @@ export interface ProgressSubscriber {
    */
   sinceSeq?: number;
   onEvent?(event: WorkflowStageUpdatedEvent): void;
-  /** The connection (re)opened; `reconnected` is false for the first open. Anything that expires while disconnected should be re-read. */
+  /**
+   * The connection (re)opened and its replay is current; `reconnected` is false
+   * for the first open. A routine renewal of the subscription is not a reopen:
+   * the stream stays "open" through it. Anything that expires while
+   * disconnected should be re-read.
+   */
   onStatus?(status: StreamStatus): void;
   onOpen?(info: { reconnected: boolean }): void;
   /** Access ended (membership removed, restriction, Project gone). The stream is closed and not retried. */

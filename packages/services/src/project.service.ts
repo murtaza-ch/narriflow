@@ -41,7 +41,6 @@ import { ingestAcquisitionSchema } from "@narriflow/validators/execution";
 import type {
 	Project,
 	Transcript as PrismaTranscript,
-	WorkflowRun as PrismaWorkflowRun,
 } from "@prisma/client";
 import { getPrismaClient } from "@narriflow/db/client";
 import {
@@ -113,7 +112,7 @@ import {
 	exportTranscript,
 } from "./transcript.service";
 import { getLastWorkflowSeq, getRecentWorkflowEvents } from "./workflow.service";
-import { toProjectSnapshot, type ProjectSnapshot } from "./project-snapshot";
+import { projectSnapshotSelect, toProjectSnapshot, toWorkflowRunSnapshot, workflowRunSnapshotSelect, type ProjectSnapshot } from "./project-snapshot";
 import { projectRetentionService } from "./project-retention.service";
 import { accessibleProjectWhere } from "./project-access";
 import {
@@ -171,20 +170,6 @@ type IntakeGenerationContext = {
 	finishing?: FinishingSettings | null;
 	recipe?: AcceptedRecipe | null;
 };
-
-function toWorkflowRunSnapshot(row: PrismaWorkflowRun) {
-	return {
-		workflowRunId: row.id,
-		projectId: row.projectId,
-		stage: row.stage,
-		status: row.status,
-		progress: row.progress,
-		errorCode: row.errorCode,
-		createdAt: row.createdAt.toISOString(),
-		updatedAt: row.updatedAt.toISOString(),
-		lastSeq: 0,
-	};
-}
 
 function toTranscriptSnapshot(row: PrismaTranscript): TranscriptSnapshot {
 	return buildTranscriptSnapshot({
@@ -529,6 +514,7 @@ export class ProjectService {
 		const projectWhere = await this.resolveProjectScope(scope);
 		const row = await prisma.project.findFirst({
 			where: { id: projectId, AND: [projectWhere, accessibleProjectWhere()] },
+			select: projectSnapshotSelect,
 		});
 		if (!row)
 			return {
@@ -553,10 +539,12 @@ export class ProjectService {
 						status: { in: ["queued", "running", "waiting"] },
 					},
 					orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+					select: workflowRunSnapshotSelect,
 				}),
 				prisma.workflowRun.findFirst({
 					where: { projectId },
 					orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+					select: workflowRunSnapshotSelect,
 				}),
 				getLastWorkflowSeq(projectId),
 				// Total ingest attempts so far (original + retries) — lets the project
@@ -622,14 +610,17 @@ export class ProjectService {
 					workspaceId: scope.workspaceId,
 					...accessibleProjectWhere(),
 				},
+				select: projectSnapshotSelect,
 			}),
 			prisma.workflowRun.findFirst({
 				where: { projectId, status: { in: ["queued", "running", "waiting"] } },
 				orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+				select: workflowRunSnapshotSelect,
 			}),
 			prisma.workflowRun.findFirst({
 				where: { projectId },
 				orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+				select: workflowRunSnapshotSelect,
 			}),
 			getLastWorkflowSeq(projectId),
 			this.hasRenderedVideo(projectId),
@@ -754,6 +745,7 @@ export class ProjectService {
 			// by passing a foreign workflowRunId to an owned project's route.
 			prisma.workflowRun.findFirst({
 				where: { id: workflowRunId, projectId },
+				select: workflowRunSnapshotSelect,
 			}),
 			getLastWorkflowSeq(projectId),
 		]);
