@@ -42,12 +42,14 @@ function selected<T extends Record<string, unknown>>(select: Record<string, unkn
   });
 }
 
+const ingestJobRow = { id: "00000000-0000-4000-8000-0000000000a1", jobType: "youtube_import", createdAt: new Date("2026-12-20T10:00:00.000Z") };
+
 function fakeService() {
   const reads: string[] = [];
   const prisma = {
     project: { findFirst: async (args: { select?: Record<string, unknown> }) => { reads.push("project"); return selected(args.select, projectRow); } },
     workflowRun: { findFirst: async (args: { select?: Record<string, unknown> }) => { reads.push("workflowRun"); return selected(args.select, runRow); } },
-    ingestJob: { count: async () => 1, findFirst: async () => ({ jobType: "youtube_import" }) },
+    ingestJob: { count: async () => 1, findFirst: async (args: { select?: Record<string, unknown> }) => selected(args.select, ingestJobRow) },
     // No render event past the row: the run keeps its own percent.
     workflowEvent: { findFirst: async () => null },
   };

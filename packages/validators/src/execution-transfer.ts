@@ -6,9 +6,10 @@ export const EXECUTION_TRANSFER_PART_BYTES = 16 * 1024 * 1024;
 export const EXECUTION_TRANSFER_MAX_PARTS = 640;
 /** An executor-produced output up to this size is one create-only PUT. A larger one, or any source pin, is multipart. */
 export const EXECUTION_TRANSFER_SINGLE_PUT_MAX_BYTES = EXECUTION_TRANSFER_PART_BYTES;
-/** Whether this assigned output uploads as one PUT. A pin keeps multipart, because each part is a range of its frozen source. */
-export function isExecutionSinglePut(row: { sourceEtag: string | null; uploadByteLength: bigint | null }) {
-  return row.sourceEtag === null && row.uploadByteLength !== null && row.uploadByteLength <= BigInt(EXECUTION_TRANSFER_SINGLE_PUT_MAX_BYTES);
+/** Whether this assigned output uploads as one PUT. A pin keeps multipart, because each part is a range of its frozen source.
+ * A row that already opened a multipart upload stays multipart whatever its size. */
+export function isExecutionSinglePut(row: { sourceEtag: string | null; uploadByteLength: bigint | null; multipartUploadId: string | null }) {
+  return row.sourceEtag === null && !row.multipartUploadId && row.uploadByteLength !== null && row.uploadByteLength <= BigInt(EXECUTION_TRANSFER_SINGLE_PUT_MAX_BYTES);
 }
 const byteLength = z.number().int().positive().safe().max(10 * 1024 ** 3);
 const mime = z.string().min(1).max(128).regex(/^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/);
