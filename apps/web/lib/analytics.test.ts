@@ -75,3 +75,13 @@ test("every marketing page counts as public", () => {
   expect(pages.length).toBeGreaterThan(0);
   for (const path of pages) expect(isPublicPagePath(path)).toBe(true);
 });
+
+test("a campaign value holding an email never leaves, and channel labels do", () => {
+  const event = scrubAnalyticsEvent({
+    event: "$pageview",
+    properties: { utm_source: "newsletter", utm_content: "alex@example.test", utm_term: "Alex%40example.test", $set_once: { $initial_utm_content: "alex@example.test", $initial_utm_source: "newsletter" } },
+    $set_once: { $initial_utm_content: "alex@example.test", $initial_utm_medium: "email" },
+  });
+  expect(event.properties).toEqual({ utm_source: "newsletter", $set_once: { $initial_utm_source: "newsletter" } });
+  expect(event.$set_once).toEqual({ $initial_utm_medium: "email" });
+});

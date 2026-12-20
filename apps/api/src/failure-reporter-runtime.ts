@@ -1,6 +1,6 @@
 import { waitUntil } from "cloudflare:workers";
 import { installFailureReporter } from "@narriflow/services/log-failure";
-import type { ProductEvent } from "@narriflow/services/product-events";
+import { createPostHogBatchSender, type ProductEventSender } from "@narriflow/services/product-events";
 import { readServiceEnvironment } from "@narriflow/services/runtime-environment";
 import { PostHog } from "posthog-node";
 import { createFailureReporter } from "./failure-reporter";
@@ -14,13 +14,10 @@ function settings() {
   } catch { return null; }
 }
 
-/** Hourly, so one client sends the whole batch and closes. */
-export async function sendProductEvents(events: ProductEvent[]) {
+/** Null when PostHog is not configured, so the forwarder leaves its cursor alone. */
+export function productEventSender(): ProductEventSender | null {
   const token = settings()?.token;
-  if (!token) return;
-  const client = new PostHog(token, { host: POSTHOG_HOST, flushAt: 100, flushInterval: 0, disableGeoip: true });
-  for (const { uuid, event, distinctId, timestamp, properties } of events) client.capture({ uuid, event, distinctId, timestamp, properties });
-  await client.shutdown();
+  return token ? createPostHogBatchSender({ token, host: POSTHOG_HOST }) : null;
 }
 
 /** Workers can stop before a batch leaves, so each failure sends at once. */

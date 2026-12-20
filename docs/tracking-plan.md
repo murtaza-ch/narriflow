@@ -15,10 +15,13 @@ The catalog of product analytics events in PostHog. Change this file with the co
 
 `packages/services/src/product-events.ts` runs in the hourly cron and forwards ledger rows to PostHog, using each row's ID as the event `uuid`. Events appear up to an hour late.
 
-- **Cursor.** One `ProductEventCursor` row holds the last row sent, ordered by write time then ID. Each run pages forward from it and stops two minutes before its scheduled time, leaving room for rows still committing. The cursor moves only after PostHog accepts a page. A missed run or a failed send is caught up by the next run.
+- **Cursor.** One `ProductEventCursor` row holds the last row sent, ordered by write time then ID. Its migration writes it an hour before the migration ran, so a failed or skipped first run cannot move the start. Each run pages forward from it and stops two minutes before its scheduled time, leaving room for rows still committing. A missing row is logged and nothing is sent.
+- **Write time.** Each ledger pages on its insertion time. A Project uses `insertedAt`, because upload handoff copies `createdAt` from the session's opening. The event keeps `createdAt` as its time.
+- **Acceptance.** Each page goes to PostHog's `/batch/` endpoint in requests of 500 events. The cursor moves only when every request returns a 2xx. A rejection, a network error or a partly accepted page leaves the cursor, and the next run sends the whole page again with the same uuids. Without `POSTHOG_PROJECT_TOKEN` nothing is read and the cursor stays.
 - **Bounds.** A run sends at most 10 pages of 2,000 rows and logs `product_events_backlog` when it stops at that limit. The next run continues from the cursor.
-- **Resends.** Two overlapping runs can send one page twice. PostHog deduplicates it by `uuid`. The first run with no cursor starts one hour back.
-- **Kept only.** The query reads only the rows it maps, so the run limit counts only events it sends. To add an event, map its ledger row in that file.
+- **Resends.** Two overlapping runs, or a cursor write that fails after PostHog accepted a page, can send a page twice. PostHog deduplicates by `uuid`, event, `distinct_id` and day.
+- **Known gaps.** A row that commits more than two minutes after its write time, or is written with a backdated write time, can land behind the cursor and is never sent. Interactive transactions stop at 30 seconds, so only an unusually long transaction or a backdated write hits this. A Workspace or billing event resent after the Workspace changed owner carries the new owner's ID, so PostHog counts it twice.
+- **Kept only.** The query reads only the rows it maps, so the run limit counts only events it sends. Same-tier billing transitions are filtered there too. To add an event, map its ledger row in that file.
 
 ## Funnel
 
@@ -54,7 +57,7 @@ These repeat per clip or per person and would dominate the PostHog bill. Read th
 
 ### Browser
 
-PostHog in the browser sends only `$exception`, the three intent events above, and `$pageview` on public pages: the landing page, `/pricing`, `/privacy`, `/terms`, `/connector`, `/docs` and `/blog`. Autocapture, `$pageleave`, web vitals and dead clicks are off. App pages send no pageview. Text stays masked and session replay is off.
+PostHog in the browser sends only `$exception`, the three intent events above, and `$pageview` on public pages: the landing page, `/pricing`, `/privacy`, `/terms`, `/connector`, `/docs` and `/blog`. Autocapture, `$pageleave`, web vitals and dead clicks are off. App pages send no pageview. Text stays masked and session replay is off. A `utm_*` or `$initial_utm_*` value that holds an `@`, plain or encoded, is dropped, so a personalised campaign link cannot send an email.
 
 ## Recommended definitions
 

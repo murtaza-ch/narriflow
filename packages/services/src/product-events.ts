@@ -28,16 +28,20 @@ const OPERATION_STATES: Record<string, string> = { completed: "complete", partia
 const INTAKE_STATES = ["failed", "cancelled"];
 const TIER_RANK: Record<string, number> = { free: 0, creator: 1, pro: 2, business: 3 };
 
-/** A row written just before the run may not have committed when the cron reads. */
+/** A row written just before the run may not have committed when the cron reads. It
+ * exceeds the 30-second interactive transaction limit; docs/tracking-plan.md names
+ * what it does not cover. */
 const COMMIT_LAG_MS = 2 * 60_000;
-/** Where the first run starts, when no cursor exists yet. */
-const FIRST_WINDOW_MS = 60 * 60_000;
 const PAGE_SIZE = 2_000;
+/** Events per PostHog request. A page of 2,000 takes four. */
+const BATCH_SIZE = 500;
+const SEND_TIMEOUT_MS = 30_000;
 /** A backlog drains over several runs instead of in one unbounded send. */
 const MAX_PAGES_PER_RUN = 10;
+/** Its migration writes the one row. */
 const CURSOR_ID = "posthog";
 
-/** The last forwarded row, in `(cursorAt, id)` order. Every source column is
+/** The last forwarded row, in `(cursorAt, id)` order. Every write-time column is
  * `timestamp(3)`, so a JS Date holds it exactly. */
 export interface ProductEventCursor { at: Date; id: string }
 
@@ -45,7 +49,7 @@ export type ProductEventRow = {
   id: string; source: string; detail: string | null; state: string | null; at: Date; distinctId: string;
   workspaceId: string | null; projectId: string | null; clipId: string | null; platform: string | null; planTier: string | null;
   delaySeconds: number | null;
-  /** The row's write time, which orders the cursor. `at` is when the event happened. */
+  /** When the row was written, which orders the cursor. `at` is when the event happened. */
   cursorAt: Date;
 };
 export interface ProductEvent {
@@ -109,8 +113,9 @@ export async function readProductEvents(database: Pick<PrismaClient, "$queryRaw"
       SELECT w.id::text, 'workspace', NULL, NULL, w."createdAt", u."clerkId", w.id::text, NULL, NULL, NULL, 'free', NULL, w."createdAt"
       FROM "Workspace" w JOIN "User" u ON u.id = w."ownerUserId" WHERE ${written(Prisma.sql`w."createdAt"`)}
       UNION ALL
-      SELECT p.id::text, 'project', p."sourceType"::text, NULL, p."createdAt", u."clerkId", p."workspaceId"::text, p.id::text, NULL, NULL, w."pricingTier"::text, NULL, p."createdAt"
-      FROM "Project" p JOIN "User" u ON u.id = p."createdByUserId" JOIN "Workspace" w ON w.id = p."workspaceId" WHERE ${written(Prisma.sql`p."createdAt"`)}
+      -- Upload handoff backdates "createdAt" to the session's opening, so a Project pages on "insertedAt".
+      SELECT p.id::text, 'project', p."sourceType"::text, NULL, p."createdAt", u."clerkId", p."workspaceId"::text, p.id::text, NULL, NULL, w."pricingTier"::text, NULL, p."insertedAt"
+      FROM "Project" p JOIN "User" u ON u.id = p."createdByUserId" JOIN "Workspace" w ON w.id = p."workspaceId" WHERE ${written(Prisma.sql`p."insertedAt"`)}
       UNION ALL
       SELECT e.id::text, 'ledger', e.type::text, NULL, e."createdAt", u."clerkId", e."workspaceId"::text, e."projectId"::text, NULL, NULL, w."pricingTier"::text, NULL, e."createdAt"
       FROM "ProgramAnalyticsEvent" e JOIN "User" u ON u.id = e."actorUserId" JOIN "Workspace" w ON w.id = e."workspaceId"
@@ -138,7 +143,8 @@ export async function readProductEvents(database: Pick<PrismaClient, "$queryRaw"
       UNION ALL
       SELECT t.id::text, 'billing', t."previousTier"::text, NULL, t."effectiveAt", u."clerkId", w.id::text, NULL, NULL, NULL, t."nextTier"::text, NULL, t."createdAt"
       FROM "WorkspaceBillingTransition" t JOIN "WorkspaceBillingAccount" a ON a.id = t."billingAccountId"
-        JOIN "Workspace" w ON w.id = a."workspaceId" JOIN "User" u ON u.id = w."ownerUserId" WHERE ${written(Prisma.sql`t."createdAt"`)}
+        JOIN "Workspace" w ON w.id = a."workspaceId" JOIN "User" u ON u.id = w."ownerUserId"
+      WHERE t."previousTier" <> t."nextTier" AND ${written(Prisma.sql`t."createdAt"`)}
     ) events WHERE ("cursorAt", id) > (${from}::timestamp, ${page.after.id}) ORDER BY "cursorAt", id LIMIT ${page.limit}`;
 }
 
@@ -151,35 +157,61 @@ export async function readProductEventCursor(database: Pick<PrismaClient, "$quer
 /** Moves the cursor only from where this run read it. False when another run moved it
  * first, so two overlapping runs send at most one page twice, which PostHog
  * deduplicates by uuid. */
-export async function moveProductEventCursor(database: Pick<PrismaClient, "$queryRaw">, from: ProductEventCursor | null, to: ProductEventCursor): Promise<boolean> {
+export async function moveProductEventCursor(database: Pick<PrismaClient, "$queryRaw">, from: ProductEventCursor, to: ProductEventCursor): Promise<boolean> {
   const moved = await database.$queryRaw<Array<{ id: string }>>`
-    INSERT INTO "ProductEventCursor" (id, "forwardedAt", "forwardedId", "updatedAt") VALUES (${CURSOR_ID}, ${to.at}::timestamp, ${to.id}, now())
-    ON CONFLICT (id) DO UPDATE SET "forwardedAt" = EXCLUDED."forwardedAt", "forwardedId" = EXCLUDED."forwardedId", "updatedAt" = now()
-    WHERE "ProductEventCursor"."forwardedAt" = (${from?.at ?? null}::timestamp) AND "ProductEventCursor"."forwardedId" = ${from?.id ?? null}
+    UPDATE "ProductEventCursor" SET "forwardedAt" = (${to.at}::timestamp), "forwardedId" = ${to.id}, "updatedAt" = now()
+    WHERE id = ${CURSOR_ID} AND "forwardedAt" = (${from.at}::timestamp) AND "forwardedId" = ${from.id}
     RETURNING id`;
   return moved.length === 1;
+}
+
+/** Resolves only once PostHog accepted every event. Anything else throws. */
+export type ProductEventSender = (events: ProductEvent[]) => Promise<void>;
+
+/** Posts to PostHog's batch endpoint and requires a 2xx for every request, because the
+ * SDK's `shutdown()` logs a rejected batch and resolves. A page fails as a whole: the
+ * batches PostHog already took are sent again with the same uuids. */
+export function createPostHogBatchSender(input: { token: string; host: string; fetch?: typeof fetch }): ProductEventSender {
+  const post = input.fetch ?? fetch;
+  return async (events) => {
+    for (let start = 0; start < events.length; start += BATCH_SIZE) {
+      const batch = events.slice(start, start + BATCH_SIZE).map(event => ({
+        uuid: event.uuid, event: event.event, distinct_id: event.distinctId, timestamp: event.timestamp.toISOString(),
+        properties: { ...event.properties, $geoip_disable: true },
+      }));
+      const response = await post(`${input.host}/batch/`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+        body: JSON.stringify({ api_key: input.token, batch, sent_at: new Date().toISOString() }),
+      });
+      // Workers warn about a response body that is never read.
+      await response.body?.cancel().catch(() => undefined);
+      if (!response.ok) throw Object.assign(new Error(`PostHog rejected a product event batch with HTTP ${response.status}`), { code: "product_events_rejected" });
+    }
+  };
 }
 
 /** Reads what committed, so analytics can never report work that rolled back. Pages
  * forward from the cursor and moves it only after PostHog accepted the page, so a
  * missed run or a failed send is caught up by the next run. A row keeps its ID as the
- * event uuid, so the rare resend is the same event. */
-export async function forwardProductEvents(input: { scheduledAt: Date; send(events: ProductEvent[]): Promise<void>; database?: Pick<PrismaClient, "$queryRaw"> }) {
+ * event uuid, so the rare resend is the same event. Without a sender, PostHog is not
+ * configured: nothing is read and the cursor stays. */
+export async function forwardProductEvents(input: { scheduledAt: Date; send: ProductEventSender | null; database?: Pick<PrismaClient, "$queryRaw"> }) {
+  if (!input.send) return;
   try {
     const database = input.database ?? getPrismaClient();
     if (!database) throw new Error("Product events require a database scope");
     const before = new Date(input.scheduledAt.getTime() - COMMIT_LAG_MS);
     let cursor = await readProductEventCursor(database);
-    let after = cursor ?? { at: new Date(before.getTime() - FIRST_WINDOW_MS), id: "" };
+    if (!cursor) throw Object.assign(new Error("The product event cursor row is missing"), { code: "product_events_cursor_missing" });
     for (let page = 0; page < MAX_PAGES_PER_RUN; page += 1) {
-      const rows = await readProductEvents(database, { after, before, limit: PAGE_SIZE });
+      const rows = await readProductEvents(database, { after: cursor, before, limit: PAGE_SIZE });
       const last = rows.at(-1);
       if (!last) return;
       const events = rows.flatMap(row => toProductEvent(row) ?? []);
       if (events.length) await input.send(events);
       const next = { at: last.cursorAt, id: last.id };
       if (!await moveProductEventCursor(database, cursor, next)) return;
-      cursor = after = next;
+      cursor = next;
       if (rows.length < PAGE_SIZE) return;
     }
     logFailure("product_events_backlog", Object.assign(new Error("Product events exceeded one run's limit; the next run continues"), { code: "product_events_backlog" }));

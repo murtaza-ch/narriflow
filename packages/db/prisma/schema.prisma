@@ -484,6 +484,9 @@ model Project {
   /// transaction as lifecycle transitions and event insertion.
   workflowEventSeq         Int                       @default(0)
   createdAt                DateTime                  @default(now())
+  /// When the row was written. Upload handoff copies `createdAt` from the session's
+  /// opening, so the product event forwarder pages on this instead. Never set it.
+  insertedAt               DateTime                  @default(now())
   updatedAt                DateTime                  @updatedAt
   contentPacks             ContentPack[]
   ingestJobs               IngestJob[]
@@ -517,6 +520,7 @@ model Project {
   reviewApprovalOverrides  ReviewApprovalOverride[]
 
   @@index([workspaceId, createdAt])
+  @@index([insertedAt])
   @@index([workspaceId, ingestStatus, createdAt])
   @@index([workspaceId, folderId, createdAt])
   @@index([brandTemplateId])
@@ -3267,8 +3271,9 @@ model PerformanceGuidance {
 }
 
 /// Product Event Cursor: the last ledger row the hourly forwarder sent to PostHog,
-/// in `(forwardedAt, forwardedId)` order. One row. It moves only after a send
-/// succeeds, so a missed or failed run is caught up by the next one.
+/// in `(forwardedAt, forwardedId)` order. One row, `posthog`, written by its
+/// migration. It moves only after PostHog accepts a page, so a missed or failed
+/// run is caught up by the next one.
 model ProductEventCursor {
   id          String   @id
   forwardedAt DateTime

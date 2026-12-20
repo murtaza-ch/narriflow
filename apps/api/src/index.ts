@@ -1,7 +1,7 @@
 import { runOperationalHealthCheck } from "@narriflow/services/operational-health";
 import { forwardProductEvents } from "@narriflow/services/product-events";
 import { loadApiConfig } from "./config";
-import { installWorkerFailureReporter, sendProductEvents } from "./failure-reporter-runtime";
+import { installWorkerFailureReporter, productEventSender } from "./failure-reporter-runtime";
 import { createProductionApp } from "./runtime";
 import { createApiWorker } from "./worker";
 import { getWorkerMaintenanceRuntime } from "./workflows/maintenance-runtime";
@@ -16,7 +16,7 @@ export default {
     },
   }),
   scheduled: createMaintenanceScheduledHandler({ createRuntime: getWorkerMaintenanceRuntime, checkHealth: runOperationalHealthCheck,
-    forwardEvents: scheduledAt => forwardProductEvents({ scheduledAt, send: sendProductEvents }) }),
+    forwardEvents: scheduledAt => forwardProductEvents({ scheduledAt, send: productEventSender() }) }),
 };
 
 export { RateLimiter } from "./durable-objects/rate-limiter";
