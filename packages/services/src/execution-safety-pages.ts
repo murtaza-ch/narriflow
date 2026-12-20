@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { appendExecutionDispatches } from "./execution-dispatch";
 import type { MaintenancePhaseHandler } from "./execution-maintenance";
+import { queueMediaCleanupBatchWithinTransaction } from "./media-cleanup-control";
 import { accessibleProjectSql } from "./project-access";
 import { executionDispatchReferenceSchema, type ExecutionSubject } from "@narriflow/validators/execution";
 
@@ -59,28 +60,14 @@ export const recoverGeneratedMediaWakePage = recovery("GeneratedMediaJob", "gene
 export const recoverOutboundProbeWakePage = recovery("OutboundProbe", "outbound_probe", Prisma.sql`status IN ('queued','processing')`);
 export const recoverOutboundDeliveryWakePage = recovery("OutboundDelivery", "outbound_delivery", Prisma.sql`status IN ('queued','processing')`);
 
-/** Cleanup registration can be acknowledged before its Workflow fails. Observe
- * only due, unclaimed intents with a current base; daily repair owns missing
- * bases. A distinct wake re-enters the exact authority through Maintenance. */
+/** A cleanup page can be acknowledged before its Workflow fails. If any due,
+ * claimable obligation exists, queue one new page; it claims every due row and
+ * schedules the next due time. Daily repair still re-queues every open row. */
 export const recoverMediaCleanupWakePage: MaintenancePhaseHandler = async (tx, page) => {
-  if (page.after?.tie) throw new Error("maintenance_cursor_invalid");
-  const after = page.after ? Prisma.sql`AND (intent."nextAttemptAt", intent.id) > ((${page.after.at}::timestamp), ${page.after.id}::uuid)` : Prisma.empty;
-  const rows = await tx.$queryRaw<Array<{ id: string; at: Date; dispatchId: string; generation: number; inputHash: string }>>(Prisma.sql`
-    SELECT intent.id, intent."nextAttemptAt" AS at, registration.id AS "dispatchId", registration.generation, registration."inputHash"
-    FROM "MediaCleanupObligation" intent
-    JOIN LATERAL (SELECT id, generation, "inputHash", "dueAt" FROM "ExecutionDispatch"
-      WHERE "deploymentEpoch" = ${page.deploymentEpoch} AND kind = 'operation_driver' AND "subjectKind" = 'media_cleanup'
-        AND "subjectId" = intent.id::text AND "wakeKind" IS NULL AND "deadlineKind" IS NULL
-      ORDER BY generation DESC LIMIT 1) registration ON registration."dueAt" = intent."nextAttemptAt"
-    WHERE intent."completedAt" IS NULL AND intent."nextAttemptAt" <= (${page.cutoff}::timestamp)
-      AND (intent."claimExpiresAt" IS NULL OR intent."claimExpiresAt" <= (${page.cutoff}::timestamp)) ${after}
-    ORDER BY intent."nextAttemptAt", intent.id LIMIT ${page.limit + 1}`);
-  const selected = rows.slice(0, page.limit);
-  const dispatches = await appendExecutionDispatches(tx, selected.map(row => ({
-    ...executionDispatchReferenceSchema.parse({ dispatchId: row.dispatchId, kind: "operation_driver", subject: { kind: "media_cleanup", id: row.id },
-      generation: row.generation, deploymentEpoch: page.deploymentEpoch, inputHash: row.inputHash }),
-    dueAt: page.cutoff, wakeKind: `hourly_${page.cutoff.getTime()}`,
-  })));
-  const last = selected.at(-1);
-  return { processed: selected.length, next: rows.length > page.limit && last ? { at: last.at, id: last.id } : null, dispatchIds: dispatches.map(row => row.reference.dispatchId) };
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id::text AS id FROM "MediaCleanupObligation"
+    WHERE "completedAt" IS NULL AND "nextAttemptAt" <= (${page.cutoff}::timestamp)
+      AND ("claimId" IS NULL OR "claimExpiresAt" IS NULL OR "claimExpiresAt" <= (${page.cutoff}::timestamp))
+    ORDER BY "nextAttemptAt", id LIMIT 1`;
+  const dispatches = await queueMediaCleanupBatchWithinTransaction(tx, rows.map(row => row.id));
+  return { processed: rows.length, next: null, dispatchIds: dispatches.map(row => row.dispatchId) };
 };

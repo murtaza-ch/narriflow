@@ -1,0 +1,237 @@
+import { describe, expect, test } from "bun:test";
+import type { MediaCleanupObligation } from "@prisma/client";
+import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
+import { createMediaCleanupControl, MEDIA_CLEANUP_PAGE_GRID_MS, MEDIA_CLEANUP_PAGE_LIMIT, queueMediaCleanupBatchWithinTransaction, type MediaCleanupHold, type MediaCleanupStorage } from "./media-cleanup-control";
+
+/** An in-memory stand-in for the statements the cleanup page sends. It answers
+ * each statement by a fragment of its SQL, so a new statement fails loudly. */
+type Dispatch = { id: string; kind: string; subjectKind: string; subjectId: string; generation: number; deploymentEpoch: number; inputHash: string; deliveryKey: string;
+  dueAt: Date; nextDeliveryAt: Date; deliveryAttempts: number; acknowledgedAt: Date | null; destinationId: string | null; wakeKind: string | null; deadlineKind: string | null;
+  observedDeadlineAt: Date | null; deadLetteredAt: Date | null; errorCode: string | null; createdAt: Date };
+const EPOCH = 4;
+const at = (ms: number) => new Date(Date.UTC(2026, 11, 20) + ms);
+
+function fake() {
+  const clock = { now: at(0) };
+  const rows = new Map<string, MediaCleanupObligation>(), dispatches = new Map<string, Dispatch>(), receipts = new Map<string, Record<string, unknown>>();
+  const locked = new Set<string>(), log: string[] = [];
+  const text = (strings: TemplateStringsArray) => strings.join("?");
+  const open = (row: MediaCleanupObligation) => row.completedAt === null;
+  const claimable = (row: MediaCleanupObligation, now: Date) => open(row) && row.nextAttemptAt <= now && (!row.claimId || !row.claimExpiresAt || row.claimExpiresAt <= now);
+  const order = (a: MediaCleanupObligation, b: MediaCleanupObligation) => a.nextAttemptAt.getTime() - b.nextAttemptAt.getTime() || a.id.localeCompare(b.id);
+  const touch = (row: MediaCleanupObligation, data: Partial<MediaCleanupObligation>) => rows.set(row.id, { ...row, ...data, updatedAt: clock.now });
+  const tx = {
+    async $queryRaw(strings: TemplateStringsArray, ...values: unknown[]) {
+      const sql = text(strings);
+      if (sql.includes('"admissionOpen" FROM "ExecutionEpoch"')) return [{ epoch: EPOCH, admissionOpen: true }];
+      if (sql.includes('SELECT "epoch" FROM "ExecutionEpoch"')) return [{ epoch: EPOCH }];
+      if (sql.includes("clock_timestamp() AT TIME ZONE 'UTC' AS \"now\"")) return [{ now: clock.now }];
+      if (sql.includes("pg_advisory_xact_lock")) return [{ locked: false }];
+      if (sql.includes('SELECT * FROM "ExecutionDispatch" WHERE "id"')) { const row = dispatches.get(values[0] as string); return row ? [row] : []; }
+      if (sql.includes('SELECT * FROM "ExecutionDispatch" WHERE "deliveryKey"')) return [...dispatches.values()].filter(row => row.deliveryKey === values[0]);
+      if (sql.includes('INSERT INTO "ExecutionDispatch"')) {
+        const [id, kind, subjectKind, subjectId, generation, deploymentEpoch, inputHash, deliveryKey, dueAt, wakeKind, deadlineKind, observedDeadlineAt] = values as [string, string, string, string, number, number, string, string, Date, string | null, string | null, Date | null];
+        if ([...dispatches.values()].some(row => row.deliveryKey === deliveryKey)) return [];
+        const row: Dispatch = { id, kind, subjectKind, subjectId, generation, deploymentEpoch, inputHash, deliveryKey, dueAt, nextDeliveryAt: clock.now, deliveryAttempts: 0, acknowledgedAt: null,
+          destinationId: null, wakeKind, deadlineKind, observedDeadlineAt, deadLetteredAt: null, errorCode: null, createdAt: clock.now };
+        dispatches.set(id, row);
+        return [row];
+      }
+      if (sql.includes("SELECT MIN(CASE WHEN")) {
+        const ids = values[0] as string[], due = [...rows.values()].filter(row => ids.includes(row.id) && open(row))
+          .map(row => row.claimId && row.claimExpiresAt && row.claimExpiresAt > row.nextAttemptAt ? row.claimExpiresAt : row.nextAttemptAt);
+        return [{ at: due.length ? new Date(Math.min(...due.map(value => value.getTime()))) : null }];
+      }
+      if (sql.includes("FOR UPDATE SKIP LOCKED")) {
+        const [now, , limit] = values as [Date, Date, number];
+        log.push("claim");
+        return [...rows.values()].filter(row => claimable(row, now) && !locked.has(row.id)).sort(order).slice(0, limit);
+      }
+      if (sql.includes("SELECT EXISTS")) return [{ found: [...rows.values()].some(row => claimable(row, values[0] as Date)) }];
+      if (sql.includes("SELECT LEAST(")) {
+        const now = values[0] as Date, times = [...rows.values()].filter(open).flatMap(row =>
+          row.nextAttemptAt > now ? [row.nextAttemptAt] : row.claimId && row.claimExpiresAt && row.claimExpiresAt > now ? [row.claimExpiresAt] : []);
+        return [{ at: times.length ? new Date(Math.min(...times.map(value => value.getTime()))) : null }];
+      }
+      if (sql.includes('SELECT id::text AS id FROM "MediaCleanupObligation" WHERE id = ANY')) {
+        const [ids, claimId, after] = values as [string[], string, Date];
+        log.push("verify");
+        return [...rows.values()].filter(row => ids.includes(row.id) && row.claimId === claimId && open(row) && row.claimExpiresAt! > after).map(row => ({ id: row.id }));
+      }
+      if (sql.includes('ORDER BY "objectKey" COLLATE "C"')) return [...rows.values()].filter(row => (values[0] as string[]).includes(row.id));
+      throw new Error(`unexpected query: ${sql}`);
+    },
+    async $executeRaw(strings: TemplateStringsArray, ...values: unknown[]) {
+      const sql = text(strings);
+      if (sql.includes('"attemptCount" = "attemptCount" + 1')) {
+        const [claimId, claimExpiresAt, ids] = values as [string, Date, string[]];
+        for (const id of ids) touch(rows.get(id)!, { claimId, claimExpiresAt, attemptCount: rows.get(id)!.attemptCount + 1 });
+        return ids.length;
+      }
+      if (sql.includes("FROM unnest(")) {
+        const [ids, ats, codes, claimId] = values as [string[], string[], string[], string];
+        let count = 0;
+        ids.forEach((id, index) => { const row = rows.get(id)!; if (row.claimId === claimId && open(row)) { count++; touch(row, { nextAttemptAt: new Date(ats[index]!), claimId: null, claimExpiresAt: null, failureCode: codes[index]! }); } });
+        return count;
+      }
+      if (sql.includes('SET "completedAt" =')) {
+        const [now, ids, claimId] = values as [Date, string[], string];
+        let count = 0;
+        for (const id of ids) { const row = rows.get(id)!; if (row.claimId === claimId && open(row)) { count++; touch(row, { completedAt: now, claimId: null, claimExpiresAt: null, failureCode: null }); } }
+        return count;
+      }
+      throw new Error(`unexpected statement: ${sql}`);
+    },
+    executionEpoch: { findUnique: async () => ({ epoch: EPOCH }) },
+    executionDispatch: { findUniqueOrThrow: async ({ where }: { where: { id: string } }) => dispatches.get(where.id)! },
+    executionInboxReceipt: {
+      findUnique: async ({ where }: { where: { audience_deliveryId: { audience: string; deliveryId: string } } }) => receipts.get(`${where.audience_deliveryId.audience}:${where.audience_deliveryId.deliveryId}`) ?? null,
+      create: async ({ data }: { data: Record<string, unknown> }) => { receipts.set(`${data.audience}:${data.deliveryId}`, data); return data; },
+    },
+    project: { findUnique: async () => null },
+  };
+  const database = { $transaction: async <T>(run: (client: typeof tx) => Promise<T>) => run(tx) };
+  let seq = 0;
+  function add(data: Partial<MediaCleanupObligation> = {}) {
+    const id = `00000000-0000-4000-8000-${String(++seq).padStart(12, "0")}`;
+    const row: MediaCleanupObligation = { id, origin: "assigned_execution_artifact", cleanupClass: "assigned_artifact", projectId: null, clipId: null, objectKey: `execution/${seq}.mp4`,
+      attemptCount: 0, nextAttemptAt: clock.now, claimId: null, claimExpiresAt: null, failureCode: null, completedAt: null, createdAt: clock.now, updatedAt: clock.now, ...data };
+    rows.set(id, row);
+    return row;
+  }
+  async function queue(ids: string[]) {
+    const [reference] = await queueMediaCleanupBatchWithinTransaction(tx as never, ids);
+    return reference!;
+  }
+  /** The page scheduled for `dueAt`, by its subject's due time. */
+  const pageAt = (dueAt: Date) => [...dispatches.values()].find(row => row.subjectId.startsWith(`mc1.${dueAt.getTime()}.`));
+  const reference = (row: Dispatch): ExecutionDispatchReference => ({ dispatchId: row.id, deploymentEpoch: row.deploymentEpoch, kind: row.kind as "maintenance",
+    subject: { kind: "maintenance", id: row.subjectId }, generation: row.generation, inputHash: row.inputHash });
+  return { clock, rows, dispatches, locked, log, database: database as never, add, queue, pageAt, reference };
+}
+
+const free: MediaCleanupHold = async () => null;
+function control(f: ReturnType<typeof fake>, storage: MediaCleanupStorage, options: { hold?: MediaCleanupHold; limit?: number } = {}) {
+  const registered: string[][] = [];
+  return { registered, control: createMediaCleanupControl({ database: f.database, register: async ids => { registered.push([...ids]); }, hold: options.hold ?? free, storage, limit: options.limit }) };
+}
+
+describe("media cleanup page", () => {
+  test("a batch where some deletes fail completes only the acknowledged keys and backs the rest off", async () => {
+    const f = fake(), rows = [f.add(), f.add(), f.add()];
+    const deletes: string[][] = [];
+    const { control: page } = control(f, { async deleteBatch(keys) { deletes.push([...keys]); return new Set(keys.filter(key => key !== rows[1]!.objectKey)); } });
+    expect(await page.run(await f.queue(rows.map(row => row.id)))).toMatchObject({ kind: "complete", processed: 3, deleted: 2 });
+    expect(deletes).toEqual([rows.map(row => row.objectKey)]);
+    expect(f.rows.get(rows[0]!.id)).toMatchObject({ completedAt: f.clock.now, claimId: null, attemptCount: 1 });
+    expect(f.rows.get(rows[2]!.id)).toMatchObject({ completedAt: f.clock.now, claimId: null });
+    // An obligation stays open until R2 acknowledges its key.
+    expect(f.rows.get(rows[1]!.id)).toMatchObject({ completedAt: null, claimId: null, failureCode: "storage_delete_unconfirmed", nextAttemptAt: at(5_000) });
+    expect(f.pageAt(at(MEDIA_CLEANUP_PAGE_GRID_MS))).toBeDefined();
+  });
+
+  test("a delete that throws leaves every row of the batch open", async () => {
+    const f = fake(), rows = [f.add(), f.add()];
+    const { control: page } = control(f, { async deleteBatch() { throw new Error("binding unavailable"); } });
+    expect(await page.run(await f.queue(rows.map(row => row.id)))).toMatchObject({ deleted: 0 });
+    for (const row of rows) expect(f.rows.get(row.id)).toMatchObject({ completedAt: null, claimId: null, failureCode: "storage_delete_unconfirmed" });
+  });
+
+  test("a claim that expires mid-batch is not completed, and the page at its expiry reclaims it", async () => {
+    const f = fake(), rows = [f.add(), f.add()];
+    let calls = 0;
+    const { control: page, registered } = control(f, { async deleteBatch(keys) {
+      if (++calls === 1) f.clock.now = at(125_000); // past the 120 s claim
+      return new Set(keys);
+    } });
+    const first = await page.run(await f.queue(rows.map(row => row.id)));
+    // The recovery page at the claim's expiry was registered before the DELETE.
+    const recovery = f.pageAt(at(120_000))!;
+    expect(registered[0]).toEqual([recovery.id]);
+    expect(first).toMatchObject({ kind: "complete", deleted: 0 });
+    for (const row of rows) expect(f.rows.get(row.id)).toMatchObject({ completedAt: null, attemptCount: 1, claimExpiresAt: at(120_000) });
+    expect(await page.run(f.reference(recovery))).toMatchObject({ processed: 2, deleted: 2 });
+    for (const row of rows) expect(f.rows.get(row.id)).toMatchObject({ completedAt: at(125_000), attemptCount: 2, claimId: null });
+  });
+
+  test("a claim too close to expiry is not deleted at all", async () => {
+    const f = fake(), row = f.add();
+    let deletes = 0;
+    // The clock moves while the recovery page is registered, after the claim and
+    // before the pre-DELETE check: 25 s of claim left is under the 30 s HTTP budget.
+    const page = createMediaCleanupControl({ database: f.database, hold: free, register: async () => { f.clock.now = at(95_000); },
+      storage: { async deleteBatch(keys) { deletes++; return new Set(keys); } } });
+    expect(await page.run(await f.queue([row.id]))).toMatchObject({ deleted: 0 });
+    expect(deletes).toBe(0);
+    expect(f.rows.get(row.id)).toMatchObject({ completedAt: null, claimExpiresAt: expect.any(Date) });
+  });
+
+  test("a held row reschedules itself and the page follows it to its hold time", async () => {
+    const f = fake(), held = f.add(), free = f.add(), until = at(3_600_000);
+    const { control: page } = control(f, { async deleteBatch(keys) { return new Set(keys); } }, { hold: async (_tx, intent, now) => intent.id === held.id && now < until ? until : null });
+    expect(await page.run(await f.queue([held.id, free.id]))).toMatchObject({ processed: 2, deleted: 1 });
+    expect(f.rows.get(held.id)).toMatchObject({ completedAt: null, claimId: null, claimExpiresAt: null, failureCode: "object_retained", nextAttemptAt: until, attemptCount: 1 });
+    expect(f.rows.get(free.id)).toMatchObject({ completedAt: at(0) });
+    // The claim-expiry page runs, finds nothing due and schedules the hold time.
+    f.clock.now = at(120_000);
+    expect(await page.run(f.reference(f.pageAt(at(120_000))!))).toMatchObject({ processed: 0 });
+    const later = f.pageAt(until)!;
+    expect(await page.run(f.reference(later))).toEqual({ kind: "sleep", until });
+    f.clock.now = until;
+    expect(await page.run(f.reference(later))).toMatchObject({ processed: 1, deleted: 1 });
+    expect(f.rows.get(held.id)).toMatchObject({ completedAt: until, attemptCount: 2 });
+  });
+
+  test("a bad row is parked, never deleted, and does not stop the batch", async () => {
+    const f = fake(), bad = f.add({ origin: "unknown_origin" }), good = f.add();
+    const deletes: string[][] = [];
+    const { control: page } = control(f, { async deleteBatch(keys) { deletes.push([...keys]); return new Set(keys); } });
+    expect(await page.run(await f.queue([bad.id, good.id]))).toMatchObject({ processed: 2, deleted: 1 });
+    expect(deletes).toEqual([[good.objectKey]]);
+    expect(f.rows.get(bad.id)).toMatchObject({ completedAt: null, claimId: null, failureCode: "cleanup_intent_invalid", nextAttemptAt: at(86_400_000) });
+  });
+
+  test("a page claims at most the batch size and continues for the rest", async () => {
+    const f = fake();
+    const rows = Array.from({ length: MEDIA_CLEANUP_PAGE_LIMIT + 1 }, () => f.add());
+    const batches: number[] = [];
+    const { control: page, registered } = control(f, { async deleteBatch(keys) { batches.push(keys.length); return new Set(keys); } });
+    const reference = await f.queue(rows.map(row => row.id));
+    expect(await page.run(reference)).toMatchObject({ kind: "continue", processed: MEDIA_CLEANUP_PAGE_LIMIT, deleted: MEDIA_CLEANUP_PAGE_LIMIT });
+    const next = f.dispatches.get(registered[0]![0]!)!;
+    expect(next).toMatchObject({ subjectId: reference.subject.id, generation: 2, dueAt: f.dispatches.get(reference.dispatchId)!.dueAt });
+    expect(await page.run(f.reference(next))).toMatchObject({ processed: 1, deleted: 1 });
+    expect(batches).toEqual([MEDIA_CLEANUP_PAGE_LIMIT, 1]);
+    expect([...f.rows.values()].every(row => row.completedAt)).toBe(true);
+    expect(() => createMediaCleanupControl({ database: f.database, register: async () => {}, hold: free, storage: { deleteBatch: async () => new Set() }, limit: MEDIA_CLEANUP_PAGE_LIMIT + 1 })).toThrow();
+  });
+
+  test("a row locked elsewhere is skipped, never waited on, and asked again on the next grid step", async () => {
+    const f = fake(), busy = f.add(), row = f.add();
+    f.locked.add(busy.id);
+    const { control: page } = control(f, { async deleteBatch(keys) { return new Set(keys); } });
+    expect(await page.run(await f.queue([busy.id, row.id]))).toMatchObject({ kind: "complete", processed: 1, deleted: 1 });
+    expect(f.rows.get(busy.id)).toMatchObject({ completedAt: null, claimId: null });
+    expect(f.pageAt(at(MEDIA_CLEANUP_PAGE_GRID_MS))).toBeDefined();
+  });
+
+  test("a replayed page deletes nothing; its claims wait for the recovery page", async () => {
+    const f = fake(), row = f.add();
+    let deletes = 0;
+    const { control: page, registered } = control(f, { async deleteBatch(keys) { deletes++; throw Object.assign(new Error("lost"), { keys }); } });
+    const reference = await f.queue([row.id]);
+    await page.run(reference);
+    f.rows.set(row.id, { ...f.rows.get(row.id)!, claimId: "11111111-1111-4111-8111-111111111111", claimExpiresAt: at(120_000) });
+    expect(await page.run(reference)).toMatchObject({ processed: 1, deleted: 0 });
+    expect(deletes).toBe(1);
+    expect(registered.at(-1)).toEqual(registered[0]);
+  });
+
+  test("a producer page for later sleeps until it is due", async () => {
+    const f = fake(), row = f.add({ nextAttemptAt: at(90_000) });
+    const { control: page } = control(f, { async deleteBatch(keys) { return new Set(keys); } });
+    const reference = await f.queue([row.id]);
+    expect(await page.run(reference)).toEqual({ kind: "sleep", until: at(90_000) });
+    expect(f.log).not.toContain("claim");
+  });
+});

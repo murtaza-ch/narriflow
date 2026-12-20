@@ -68,8 +68,8 @@ suite("Execution restore authority", () => {
     const before = await database.executionEpoch.findUniqueOrThrow({ where: { id: 1 } });
     const intent = await database.mediaCleanupObligation.create({ data: { origin: "clip_editor_document_persistence", cleanupClass: "mutable_render", objectKey: `projects/${crypto.randomUUID()}/renders/${crypto.randomUUID()}.mp4`, nextAttemptAt: new Date(0) } });
     const reference = (await database.$transaction(tx => queueMediaCleanupWithinTransaction(tx, intent.id)))!; let deletes = 0;
-    const control = createMediaCleanupControl({ database, hold: async () => null, register: async () => { await fenceExecutionSnapshot(database, { expectedEpoch: before.epoch, worker: SNAPSHOT_TEST_WORKER }); }, storage: { async deleteExact() { deletes++; } } });
-    expect(await control.run(reference)).toMatchObject({ kind: "superseded" }); expect(deletes).toBe(0);
+    const control = createMediaCleanupControl({ database, hold: async () => null, register: async () => { await fenceExecutionSnapshot(database, { expectedEpoch: before.epoch, worker: SNAPSHOT_TEST_WORKER }); }, storage: { async deleteBatch(keys) { deletes++; return new Set(keys); } } });
+    expect(await control.run(reference)).toMatchObject({ deleted: 0 }); expect(deletes).toBe(0);
     expect((await database.mediaCleanupObligation.findUniqueOrThrow({ where: { id: intent.id } })).completedAt).toBeNull();
   });
   test("bounded restore pages revoke old execution authority once and replay their committed cursor after ACK loss", async () => {

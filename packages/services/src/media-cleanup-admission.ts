@@ -2,7 +2,6 @@ import { lockRestoreMetadataPlans,readRestoreMetadataBarrier } from "./execution
 import { readExecutionAdmission } from "./execution-admission";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { MediaCleanupAdmissionStore, MediaCleanupObligationInput, MediaCleanupAdmissionOptions } from "./media-cleanup-contract";
-import { queueMediaCleanupRangeWithinTransaction } from "./media-cleanup-drain";
 import { queueMediaCleanupBatchWithinTransaction } from "./media-cleanup-control";
 
 export async function admitMediaCleanupObligations(
@@ -42,12 +41,11 @@ export async function admitMediaCleanupObligations(
     // provisional compensation, not releases.
     if (!options.heldClaim) {
       const notBefore = new Map(unique.map(row => [`${row.origin}\u0000${row.cleanupClass}\u0000${row.objectKey}`, row.notBefore ?? null]));
-      const woken = await wakeParkedMediaCleanup(store, rows.map(row => ({ id: row.id, notBefore: notBefore.get(`${row.origin}\u0000${row.cleanupClass}\u0000${row.objectKey}`) ?? null })));
-      // A re-admitted range can replay an already completed page receipt, which
-      // queues nothing. Each woken row gets its own dispatch at the moved due time.
-      for (let start = 0; start < woken.length; start += 100) await queueMediaCleanupBatchWithinTransaction(store, woken.slice(start, start + 100));
+      await wakeParkedMediaCleanup(store, rows.map(row => ({ id: row.id, notBefore: notBefore.get(`${row.origin}\u0000${row.cleanupClass}\u0000${row.objectKey}`) ?? null })));
     }
-    await queueMediaCleanupRangeWithinTransaction(store, rows.map(row => row.id));
+    // One page, due when the first of these rows (woken ones at their moved
+    // time) can be claimed. Pages reach the rest through their next due time.
+    await queueMediaCleanupBatchWithinTransaction(store, rows.map(row => row.id));
   }
   return result.count;
 }
@@ -56,13 +54,13 @@ export async function admitMediaCleanupObligations(
  * absent), never later. Only a row that is open, unclaimed and parked by the
  * hold evaluator (`object_retained`) moves: a never-attempted row keeps the due
  * time its producer chose, and a storage-retry backoff keeps its own. Returns the
- * moved ids; the caller queues them in the same transaction so each gets a
- * dispatch for the new due time. */
+ * moved ids; the caller queues a page in the same transaction, so the earliest
+ * moved row gets a page at its new due time. */
 export async function wakeParkedMediaCleanup(tx: Prisma.TransactionClient, wakes: ReadonlyArray<{ id: string; notBefore?: Date | null }>): Promise<string[]> {
   if (!wakes.length) return [];
   const ids = wakes.map(wake => wake.id), notBefores = wakes.map(wake => wake.notBefore?.toISOString() ?? "");
   // Lock every named row first, in the cleanup batch's exact order, so this
-  // update cannot hold a later key while a range drain waits on it.
+  // update cannot hold a later key while a cleanup page settling its batch waits on it.
   await tx.$queryRaw`SELECT id FROM "MediaCleanupObligation" WHERE id = ANY(${ids}::uuid[])
     ORDER BY "objectKey" COLLATE "C", origin COLLATE "C", "cleanupClass" COLLATE "C", id FOR UPDATE`;
   const moved = await tx.$queryRaw<Array<{ id: string }>>`UPDATE "MediaCleanupObligation" AS m SET "nextAttemptAt" = LEAST(m."nextAttemptAt", wake.due), "updatedAt" = clock_timestamp() AT TIME ZONE 'UTC'
@@ -73,13 +71,13 @@ export async function wakeParkedMediaCleanup(tx: Prisma.TransactionClient, wakes
 }
 
 /** Adapter for producers that plan storage I/O outside their later domain
- * publication transaction. The intent and its range wake still commit together. */
+ * publication transaction. The intent and its page still commit together. */
 export function createScheduledMediaCleanupAdmissionStore(database: PrismaClient): MediaCleanupAdmissionStore {
   return { async createMany(input) {
     return database.$transaction(async tx => {
       const result = await tx.mediaCleanupObligation.createMany(input);
       const rows = await tx.mediaCleanupObligation.findMany({ where: { OR: input.data.map(row => ({ origin: row.origin, cleanupClass: row.cleanupClass, objectKey: row.objectKey })) }, select: { id: true } });
-      await queueMediaCleanupRangeWithinTransaction(tx, rows.map(row => row.id));
+      await queueMediaCleanupBatchWithinTransaction(tx, rows.map(row => row.id));
       return result;
     });
   } };

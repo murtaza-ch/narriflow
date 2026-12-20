@@ -657,11 +657,10 @@ export { createPrivateJsonStorage, type PrivateJsonStorage, type PrivateJsonObje
 export { createBillingReconciliation, queueBillingReconciliation, recoverBillingReconciliation } from "./billing-reconciliation";
 export { createLibraryIndex, queueLibraryIndex } from "./library-index";
 export { getLibraryIndex } from "./library-index-runtime";
-export { getMediaCleanupControl, getMediaCleanupDrain } from "./media-cleanup-runtime";
+export { getMediaCleanupControl } from "./media-cleanup-runtime";
 
 export * from "./media-cleanup-control";
 export * from "./media-cleanup-storage";
-export * from "./media-cleanup-drain";
 export * from "./media-cleanup-holds";
 export * from "./execution-restore-pages";
 
