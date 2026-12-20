@@ -468,12 +468,16 @@ function ingestStepState(status: string): PipelineStepState {
   return status === "ready" ? "done" : status === "failed" ? "failed" : "active";
 }
 
+function isIngestEvent(event: { stage: string }): boolean {
+  return event.stage === "ingest" || event.stage.startsWith("ingest_");
+}
+
 function runOfStage(run: SnapshotRun | null, stage: string): SnapshotRun | null {
   return run?.stage === stage ? run : null;
 }
 
 export function ProcessingPanel(props: ProcessingPanelProps) {
-  const { latestByStage, lastSeq, activeRun, projectCreatedAt } = useProjectEvents();
+  const { events, latestByStage, lastSeq, activeRun, projectCreatedAt } = useProjectEvents();
   // Live events merge against the snapshot's sequence (`project-state.ts`).
   const snapshot = { lastSeq, workflowRunId: activeRun?.workflowRunId ?? null };
 
@@ -505,13 +509,18 @@ export function ProcessingPanel(props: ProcessingPanelProps) {
     const live = latestByStage[stage];
     return workflowStageClock({
       state: processingStageState(merged),
+      events: events.filter((event) => event.stage === stage),
       live,
       liveWins: liveEventWins(live, snapshot),
       run: runOfStage(activeRun, stage),
     });
   };
   const clocks: StageClocks = {
-    import: ingestStageClock({ state: ingestStepState(ingest.status), projectCreatedAt, live: ingestEvent }),
+    import: ingestStageClock({
+      state: ingestStepState(ingest.status),
+      projectCreatedAt,
+      events: ingestEvent ? [...events.filter(isIngestEvent), ingestEvent] : events.filter(isIngestEvent),
+    }),
     transcribe: workflowClock("stt", transcribeMerged),
     detect: workflowClock("moment_detection", detectMerged),
     render: workflowClock("clip_rendering", renderMerged),

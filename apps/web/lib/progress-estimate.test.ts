@@ -63,30 +63,42 @@ describe("stage curve", () => {
   test("a real milestone moves the clock forward, never back", () => {
     const start = 0;
     const atMilestone = 10_000;
-    const clock: StageClock = { state: "active", startedAt: start, real: { percent: 72, at: atMilestone } };
+    const clock: StageClock = { state: "active", startedAt: start, milestones: [{ percent: 72, at: atMilestone }] };
     // 72% maps past the 10 s already elapsed.
     expect(stageClockSeconds(clock, 100, atMilestone)).toBeCloseTo(inverseStageCurve(72, 100), 6);
     expect(stageLocalPercent(clock, 100, atMilestone)).toBeCloseTo(72, 6);
     // A low milestone does not pull the clock behind elapsed time.
-    const low: StageClock = { state: "active", startedAt: start, real: { percent: 0, at: 60_000 } };
+    const low: StageClock = { state: "active", startedAt: start, milestones: [{ percent: 0, at: 60_000 }] };
     expect(stageClockSeconds(low, 100, 60_000)).toBe(60);
   });
 
+  test("the furthest milestone wins, so a late or out-of-order one never pulls the clock back", () => {
+    const early = { percent: 37, at: 0 };
+    const late = { percent: 53, at: 30_000 };
+    const both: StageClock = { state: "active", startedAt: 0, milestones: [early, late] };
+    const reversed: StageClock = { ...both, milestones: [late, early] };
+    const onlyEarly: StageClock = { ...both, milestones: [early] };
+    // On a 62 s stage the 37% milestone projects past 53% by the time 53% arrives.
+    expect(stageClockSeconds(both, 62, 30_000)).toBe(stageClockSeconds(onlyEarly, 62, 30_000));
+    expect(stageClockSeconds(reversed, 62, 30_000)).toBe(stageClockSeconds(both, 62, 30_000));
+    expect(stageClockSeconds(both, 62, 30_000)).toBeGreaterThan(inverseStageCurve(53, 62));
+  });
+
   test("a clock anchored in the future counts from zero", () => {
-    const clock: StageClock = { state: "active", startedAt: 5_000, real: { percent: 0, at: 6_000 } };
+    const clock: StageClock = { state: "active", startedAt: 5_000, milestones: [{ percent: 0, at: 6_000 }] };
     expect(stageClockSeconds(clock, 100, 1_000)).toBe(0);
     expect(stageLocalPercent(clock, 100, 1_000)).toBe(0);
   });
 
   test("only done gives 100; a real 100 on a running stage stays below 97", () => {
-    expect(stageLocalPercent({ state: "done", startedAt: null, real: null }, 100, 0)).toBe(100);
-    expect(stageLocalPercent({ state: "todo", startedAt: null, real: null }, 100, 0)).toBe(0);
-    const running: StageClock = { state: "active", startedAt: 0, real: { percent: 100, at: 1_000 } };
+    expect(stageLocalPercent({ state: "done", startedAt: null, milestones: [] }, 100, 0)).toBe(100);
+    expect(stageLocalPercent({ state: "todo", startedAt: null, milestones: [] }, 100, 0)).toBe(0);
+    const running: StageClock = { state: "active", startedAt: 0, milestones: [{ percent: 100, at: 1_000 }] };
     expect(stageLocalPercent(running, 100, 1_000)).toBeLessThanOrEqual(97);
   });
 
   test("past twice E the stage is overrunning", () => {
-    const clock: StageClock = { state: "active", startedAt: 0, real: null };
+    const clock: StageClock = { state: "active", startedAt: 0, milestones: [] };
     expect(stageOverrunning(clock, 60, 120_000)).toBe(false);
     expect(stageOverrunning(clock, 60, 120_001)).toBe(true);
     expect(stageOverrunning({ ...clock, state: "done" }, 60, 999_000)).toBe(false);
@@ -95,8 +107,8 @@ describe("stage curve", () => {
 });
 
 describe("overall target", () => {
-  const done: StageClock = { state: "done", startedAt: null, real: null };
-  const todo: StageClock = { state: "todo", startedAt: null, real: null };
+  const done: StageClock = { state: "done", startedAt: null, milestones: [] };
+  const todo: StageClock = { state: "todo", startedAt: null, milestones: [] };
 
   test("weights the stages by their measured shares", () => {
     expect(overallTarget({ import: done, transcribe: done, detect: todo, render: todo }, 600, 0)).toBeCloseTo(34, 9);
@@ -110,7 +122,7 @@ describe("overall target", () => {
 
   test("is 100 only once every stage is done, and below 98 before", () => {
     expect(overallTarget({ import: done, transcribe: done, detect: done, render: done }, 600, 0)).toBe(100);
-    const lastStageForever: StageClock = { state: "active", startedAt: 0, real: { percent: 100, at: 0 } };
+    const lastStageForever: StageClock = { state: "active", startedAt: 0, milestones: [{ percent: 100, at: 0 }] };
     const almost = overallTarget({ import: done, transcribe: done, detect: done, render: lastStageForever }, 600, 10_000_000);
     expect(almost).toBeLessThan(98);
   });
@@ -129,56 +141,107 @@ describe("display", () => {
 describe("anchors from the payload", () => {
   const RUN = "11111111-1111-4111-8111-111111111111";
   const NEXT_RUN = "22222222-2222-4222-8222-222222222222";
+  const OLD_JOB = "33333333-3333-4333-8333-333333333333";
+  const NEW_JOB = "44444444-4444-4444-8444-444444444444";
   const run = { workflowRunId: RUN, progress: 20, createdAt: "2026-12-21T10:00:00.000Z", updatedAt: "2026-12-21T10:00:30.000Z" };
+  const at = (iso: string) => Date.parse(iso);
+  const event = (seq: number, workflowRunId: string | null, progress: number, emittedAt: string, extra: Partial<{ stage: string; status: string; ingestJobId: string }> = {}) => ({
+    seq,
+    workflowRunId,
+    stage: "moment_detection",
+    status: "waiting",
+    progress,
+    emittedAt,
+    ...extra,
+  });
 
-  test("the snapshot run anchors the start, and its own latest event is the milestone", () => {
-    const live = { workflowRunId: RUN, progress: 53, emittedAt: "2026-12-21T10:00:40.000Z" };
-    expect(workflowStageClock({ state: "active", live, liveWins: true, run })).toEqual({
+  test("the snapshot run anchors the start; its stored percent and every one of its events are milestones", () => {
+    const first = event(3, RUN, 37, "2026-12-21T10:00:20.000Z");
+    const live = event(5, RUN, 53, "2026-12-21T10:00:40.000Z");
+    const other = event(4, NEXT_RUN, 90, "2026-12-21T10:00:35.000Z");
+    expect(workflowStageClock({ state: "active", events: [first, other], live, liveWins: true, run })).toEqual({
       state: "active",
-      startedAt: Date.parse(run.createdAt),
-      real: { percent: 53, at: Date.parse(live.emittedAt) },
+      startedAt: at(run.createdAt),
+      milestones: [
+        { percent: 20, at: at(run.updatedAt) },
+        { percent: 37, at: at(first.emittedAt) },
+        { percent: 53, at: at(live.emittedAt) },
+      ],
     });
   });
 
-  test("a stale snapshot run still yields to its own newer event", () => {
+  test("a stale snapshot run still counts its own newer events", () => {
     const stale = { ...run, progress: 0, updatedAt: run.createdAt };
-    const live = { workflowRunId: RUN, progress: 54, emittedAt: "2026-12-21T10:02:00.000Z" };
-    expect(workflowStageClock({ state: "active", live, liveWins: true, run: stale }).real).toEqual({
-      percent: 54,
-      at: Date.parse(live.emittedAt),
-    });
+    const live = event(9, RUN, 54, "2026-12-21T10:02:00.000Z");
+    const clock = workflowStageClock({ state: "active", events: [], live, liveWins: true, run: stale });
+    expect(clock.milestones).toContainEqual({ percent: 54, at: at(live.emittedAt) });
   });
 
-  test("without an event of its own the run's stored percent is the milestone", () => {
-    const other = { workflowRunId: NEXT_RUN, progress: 100, emittedAt: "2026-12-21T09:00:00.000Z" };
-    expect(workflowStageClock({ state: "active", live: other, liveWins: false, run }).real).toEqual({
-      percent: 20,
-      at: Date.parse(run.updatedAt),
-    });
+  test("an old run's terminal event does not count for the snapshot's run", () => {
+    const old = event(2, NEXT_RUN, 100, "2026-12-21T09:00:00.000Z", { status: "completed" });
+    expect(workflowStageClock({ state: "active", events: [old], live: old, liveWins: false, run }).milestones).toEqual([
+      { percent: 20, at: at(run.updatedAt) },
+    ]);
   });
 
-  test("the next run starting before the snapshot refetch anchors on its own event", () => {
-    const live = { workflowRunId: NEXT_RUN, progress: 0, emittedAt: "2026-12-21T10:05:00.000Z" };
-    expect(workflowStageClock({ state: "active", live, liveWins: true, run: null })).toEqual({
+  test("the next run starting before the snapshot refetch anchors on its earliest known event", () => {
+    const queued = event(12, NEXT_RUN, 0, "2026-12-21T10:05:00.000Z", { status: "queued" });
+    const live = event(13, NEXT_RUN, 18, "2026-12-21T10:05:30.000Z", { status: "running" });
+    expect(workflowStageClock({ state: "active", events: [queued], live, liveWins: true, run })).toEqual({
       state: "active",
-      startedAt: Date.parse(live.emittedAt),
-      real: { percent: 0, at: Date.parse(live.emittedAt) },
+      startedAt: at(queued.emittedAt),
+      milestones: [
+        { percent: 0, at: at(queued.emittedAt) },
+        { percent: 18, at: at(live.emittedAt) },
+      ],
     });
   });
 
   test("done and waiting stages carry no clock", () => {
-    expect(workflowStageClock({ state: "done", live: undefined, liveWins: false, run })).toEqual({ state: "done", startedAt: null, real: null });
-    expect(workflowStageClock({ state: "todo", live: undefined, liveWins: false, run: null })).toEqual({ state: "todo", startedAt: null, real: null });
+    expect(workflowStageClock({ state: "done", events: [], live: undefined, liveWins: false, run })).toEqual({ state: "done", startedAt: null, milestones: [] });
+    expect(workflowStageClock({ state: "todo", events: [], live: undefined, liveWins: false, run: null })).toEqual({ state: "todo", startedAt: null, milestones: [] });
   });
 
-  test("the import starts with the Project and reads its latest ingest event", () => {
-    const live = { workflowRunId: null, progress: 5, emittedAt: "2026-12-21T10:00:01.000Z" };
-    expect(ingestStageClock({ state: "active", projectCreatedAt: "2026-12-21T10:00:00.000Z", live })).toEqual({
+  test("the import starts at the current job's newest start or phase event, with the Project as fallback", () => {
+    const projectCreatedAt = "2026-12-21T10:00:00.000Z";
+    const queued = event(1, null, 5, "2026-12-21T10:00:01.000Z", { stage: "ingest_queued", status: "queued", ingestJobId: OLD_JOB });
+    const downloading = event(2, null, 10, "2026-12-21T10:00:20.000Z", { stage: "ingest_downloading", status: "running", ingestJobId: OLD_JOB });
+    expect(ingestStageClock({ state: "active", projectCreatedAt, events: [downloading, queued] })).toEqual({
       state: "active",
-      startedAt: Date.parse("2026-12-21T10:00:00.000Z"),
-      real: { percent: 5, at: Date.parse(live.emittedAt) },
+      startedAt: at(downloading.emittedAt),
+      milestones: [
+        { percent: 10, at: at(downloading.emittedAt) },
+        { percent: 5, at: at(queued.emittedAt) },
+      ],
     });
-    expect(ingestStageClock({ state: "active", projectCreatedAt: "not a date", live: null })).toEqual({ state: "active", startedAt: null, real: null });
+    expect(ingestStageClock({ state: "active", projectCreatedAt, events: [] })).toEqual({ state: "active", startedAt: at(projectCreatedAt), milestones: [] });
+    expect(ingestStageClock({ state: "active", projectCreatedAt: "not a date", events: [] })).toEqual({ state: "active", startedAt: null, milestones: [] });
+  });
+
+  test("a manual re-import starts its import near 0, whatever the failed job had reached", () => {
+    const projectCreatedAt = "2026-12-21T09:00:00.000Z";
+    const oldJob = [
+      event(1, null, 5, "2026-12-21T09:00:01.000Z", { stage: "ingest_queued", status: "queued", ingestJobId: OLD_JOB }),
+      event(2, null, 75, "2026-12-21T09:05:00.000Z", { stage: "ingest_normalizing", status: "running", ingestJobId: OLD_JOB }),
+      event(3, null, 100, "2026-12-21T09:09:00.000Z", { stage: "ingest", status: "failed", ingestJobId: OLD_JOB }),
+    ];
+    const retriedAt = "2026-12-21T11:00:00.000Z";
+    const newQueued = event(4, null, 5, retriedAt, { stage: "ingest_queued", status: "queued", ingestJobId: NEW_JOB });
+    const clock = ingestStageClock({ state: "active", projectCreatedAt, events: [...oldJob, newQueued] });
+    expect(clock).toEqual({ state: "active", startedAt: at(retriedAt), milestones: [{ percent: 5, at: at(retriedAt) }] });
+    const E = expectedStageSeconds("import", 600);
+    expect(stageLocalPercent(clock, E, at(retriedAt) + 1_000)).toBeLessThan(7);
+    // Anchored to the Project instead, the same moment would read near the top of the import.
+    expect(stageLocalPercent({ ...clock, startedAt: at(projectCreatedAt) }, E, at(retriedAt) + 1_000)).toBeGreaterThan(90);
+  });
+
+  test("an import in progress whose newest event ended a job falls back to the Project", () => {
+    const failed = event(3, null, 100, "2026-12-21T09:09:00.000Z", { stage: "ingest", status: "failed", ingestJobId: OLD_JOB });
+    expect(ingestStageClock({ state: "active", projectCreatedAt: "2026-12-21T09:00:00.000Z", events: [failed] })).toEqual({
+      state: "active",
+      startedAt: at("2026-12-21T09:00:00.000Z"),
+      milestones: [],
+    });
   });
 });
 
@@ -204,8 +267,6 @@ interface ReplaySample {
   /** Every active stage's clock is still within its expected duration. */
   withinExpected: boolean;
   overrunning: boolean;
-  /** An event reached the page since the previous tick. */
-  eventArrived: boolean;
 }
 
 /**
@@ -237,10 +298,6 @@ function replay(
         (stage) => stageClockSeconds(clocks[stage], expectedStageSeconds(stage, options.sourceSeconds), ms) <= expectedStageSeconds(stage, options.sourceSeconds),
       ),
       overrunning: active.some((stage) => stageOverrunning(clocks[stage], expectedStageSeconds(stage, options.sourceSeconds), ms)),
-      eventArrived: events.some((event) => {
-        const arrives = event.arrives ?? event.at;
-        return arrives <= t && arrives > (samples.at(-1)?.t ?? -1);
-      }),
     });
   }
   return samples;
@@ -250,10 +307,10 @@ function clocksAt(events: readonly ReplayEvent[], t: number): Record<ProgressSta
   // Like the page's latest-per-stage map: the newest event by when it happened, whatever order it arrived in.
   const received = events.filter((event) => (event.arrives ?? event.at) <= t).sort((left, right) => left.at - right.at);
   const clocks: Record<ProgressStage, StageClock> = {
-    import: { state: "active", startedAt: 0, real: null },
-    transcribe: { state: "todo", startedAt: null, real: null },
-    detect: { state: "todo", startedAt: null, real: null },
-    render: { state: "todo", startedAt: null, real: null },
+    import: { state: "active", startedAt: 0, milestones: [] },
+    transcribe: { state: "todo", startedAt: null, milestones: [] },
+    detect: { state: "todo", startedAt: null, milestones: [] },
+    render: { state: "todo", startedAt: null, milestones: [] },
   };
   for (const stage of PROGRESS_STAGES) {
     const own = received.filter((event) => event.stage === stage);
@@ -263,9 +320,11 @@ function clocksAt(events: readonly ReplayEvent[], t: number): Record<ProgressSta
     const runStart = own.find((event) => (event.run ?? "first") === run)!.at;
     clocks[stage] = {
       state: latest.status === "completed" ? "done" : latest.status === "failed" ? "failed" : "active",
-      // The import's clock starts with the Project, whatever its retries.
+      // The import's clock starts with the Project; its automatic retries stay one job.
       startedAt: stage === "import" ? 0 : runStart * 1000,
-      real: { percent: latest.percent, at: latest.at * 1000 },
+      milestones: own
+        .filter((event) => (event.run ?? "first") === run)
+        .map((event) => ({ percent: event.percent, at: event.at * 1000 })),
     };
   }
   return clocks;
@@ -354,9 +413,8 @@ describe("replay over the measured timelines", () => {
         expectCoreInvariants(samples);
       });
 
-      test("the target strictly increases while a stage is active and no event arrives", () => {
+      test("the target strictly increases while a stage is active", () => {
         for (let index = 1; index < running.length; index += 1) {
-          if (running[index]!.eventArrived) continue;
           expect(running[index]!.target).toBeGreaterThan(running[index - 1]!.target);
         }
       });
@@ -375,17 +433,13 @@ describe("replay over the measured timelines", () => {
         }
       });
 
-      test("is reload-stable: each stage's start and latest event fix the target", () => {
+      test("is reload-stable: the same known events fix the target, in any order", () => {
         const events = measuredTimeline(shape);
         for (const sample of running.filter((_, index) => index % 97 === 0)) {
-          // A reloaded page knows each stage's start and its latest event, not the milestones between.
+          // A reloaded page reads the history again: reordered, with duplicates.
           const seen = events.filter((event) => event.at <= sample.t);
-          const reloaded = seen.filter((event) => {
-            const own = seen.filter((other) => other.stage === event.stage);
-            return event === own[0] || event === own.at(-1);
-          });
-          const reloadedTarget = overallTarget(clocksAt(reloaded, sample.t), sourceSeconds, sample.t * 1000);
-          expect(reloadedTarget).toBe(sample.target);
+          const reloaded = [...seen].reverse().concat(seen);
+          expect(overallTarget(clocksAt(reloaded, sample.t), sourceSeconds, sample.t * 1000)).toBe(sample.target);
         }
       });
     });
@@ -434,15 +488,18 @@ describe("adversarial timelines", () => {
     ];
     const samples = replay(events, { sourceSeconds: 600 });
     expectCoreInvariants(samples);
-    const before = samples.find((sample) => sample.t === 29.75)!.display;
-    const after = samples.find((sample) => sample.t === 31)!;
-    expect(after.target).toBeLessThan(before);
-    expect(after.display).toBe(before);
-    const renderBefore = samples.find((sample) => sample.t === 229.75)!.display;
-    expect(samples.find((sample) => sample.t === 231)!.display).toBe(renderBefore);
+    // The ingest retry is the same job: its 40% still counts, so the reset to 5 moves nothing back.
+    const before = samples.find((sample) => sample.t === 29.75)!;
+    const after = samples.find((sample) => sample.t === 30)!;
+    expect(after.target).toBeGreaterThan(before.target);
+    // The render retry is a new run with its own clock: the target falls, and the bar holds.
+    const renderBefore = samples.find((sample) => sample.t === 229.75)!;
+    const renderAfter = samples.find((sample) => sample.t === 230)!;
+    expect(renderAfter.target).toBeLessThan(renderBefore.target);
+    expect(renderAfter.display).toBe(renderBefore.display);
   });
 
-  test("a milestone later than the curve predicted lowers the target, and the display holds", () => {
+  test("a milestone later than the curve predicted never lowers the target", () => {
     // Detection reports 53% at 30 s; on a 300 s source its clock had already passed that.
     const events: ReplayEvent[] = [
       { at: 0, stage: "import", status: "completed", percent: 100 },
@@ -455,8 +512,7 @@ describe("adversarial timelines", () => {
     const samples = replay(events, { sourceSeconds: 300 });
     const before = samples.find((sample) => sample.t === 29.75)!;
     const after = samples.find((sample) => sample.t === 30)!;
-    expect(after.target).toBeLessThan(before.target);
-    expect(after.display).toBe(before.display);
+    expect(after.target).toBeGreaterThan(before.target);
     expectCoreInvariants(samples);
   });
 

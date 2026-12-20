@@ -7,8 +7,10 @@
  * real terminal event gives a stage 100. The overall target is the weighted sum
  * of the stages, kept below 98 until every stage is done.
  *
- * Every function here is pure and depends only on a stage's start, its latest
- * real event and `now`, so a reload lands on the same number.
+ * Every function here is pure and depends only on a stage's start, the real
+ * milestones known for its run and `now`. The clock takes the furthest of
+ * them, so a late or out-of-order milestone never pulls it back, and a reload
+ * that knows the same milestones lands on the same number.
  */
 
 export type ProgressStage = "import" | "transcribe" | "detect" | "render";
@@ -67,23 +69,30 @@ export interface StageClock {
   state: StageClockState;
   /** Epoch ms the stage started: the run's `createdAt`, or `project.createdAt` for the import. */
   startedAt: number | null;
-  /** The latest real percent the server reported for this stage, and when (`emittedAt`). */
-  real: { percent: number; at: number } | null;
+  /** Every real percent known for this stage's run, and when it was reported (`emittedAt`). */
+  milestones: readonly Milestone[];
 }
 
-/** Seconds on the stage's clock: elapsed time, pushed forward by the latest real milestone. */
+export interface Milestone {
+  percent: number;
+  at: number;
+}
+
+/** Seconds on the stage's clock: elapsed time, pushed forward by the furthest real milestone. */
 export function stageClockSeconds(clock: StageClock, E: number, now: number): number {
-  const elapsed = clock.startedAt === null ? 0 : Math.max(0, now - clock.startedAt) / 1000;
-  if (!clock.real) return elapsed;
-  const sinceReal = Math.max(0, now - clock.real.at) / 1000;
-  return Math.max(elapsed, inverseStageCurve(clock.real.percent, E) + sinceReal);
+  let seconds = clock.startedAt === null ? 0 : Math.max(0, now - clock.startedAt) / 1000;
+  for (const milestone of clock.milestones) {
+    const since = Math.max(0, now - milestone.at) / 1000;
+    seconds = Math.max(seconds, inverseStageCurve(milestone.percent, E) + since);
+  }
+  return seconds;
 }
 
 /** A stage's own percent: 100 only when done, 0 before it starts, otherwise the clock's curve. */
 export function stageLocalPercent(clock: StageClock, E: number, now: number): number {
   if (clock.state === "done") return 100;
   if (clock.state === "todo") return 0;
-  const real = clock.real ? Math.min(clock.real.percent, CEILING) : 0;
+  const real = Math.min(Math.max(0, ...clock.milestones.map((milestone) => milestone.percent)), CEILING);
   return Math.max(stageCurve(stageClockSeconds(clock, E, now), E), real);
 }
 
@@ -139,7 +148,11 @@ export function advanceDisplay(current: number, target: number): number {
 
 /** The event fields a clock reads. */
 export interface ClockEvent {
+  seq: number;
   workflowRunId: string | null;
+  ingestJobId?: string;
+  stage: string;
+  status: string;
   progress: number;
   emittedAt: string;
 }
@@ -157,55 +170,86 @@ function epoch(iso: string): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
-function milestone(percent: number, at: string): StageClock["real"] {
-  const ms = epoch(at);
-  return ms === null ? null : { percent, at: ms };
+function milestonesOf(points: readonly { progress: number; at: string }[]): Milestone[] {
+  const milestones: Milestone[] = [];
+  for (const point of points) {
+    const at = epoch(point.at);
+    if (at !== null) milestones.push({ percent: point.progress, at });
+  }
+  return milestones;
 }
+
+function eventMilestones(events: readonly ClockEvent[]): Milestone[] {
+  return milestonesOf(events.map((event) => ({ progress: event.progress, at: event.emittedAt })));
+}
+
+const IDLE: Pick<StageClock, "startedAt" | "milestones"> = { startedAt: null, milestones: [] };
 
 /**
  * A workflow stage's clock. The snapshot's run anchors the start
- * (`createdAt`); its own latest event is the real milestone, else the run's
- * stored percent. A live event from a newer run (the next stage starting
- * before the snapshot refetch) anchors on its own `emittedAt`.
+ * (`createdAt`), and every known milestone of that run counts: its stored
+ * percent and each of its events. A live event from another run (the next
+ * stage starting before the snapshot refetch) puts the clock on that run,
+ * anchored at its earliest known event.
  */
 export function workflowStageClock(input: {
   state: StageClockState;
+  /** The stage's events: the provider's buffer plus its latest event per stage. */
+  events: readonly ClockEvent[];
   /** The stage's latest event. */
   live: ClockEvent | undefined;
-  /** The live event won the merge against the snapshot. */
+  /** The latest event won the merge against the snapshot. */
   liveWins: boolean;
   /** The snapshot's run when it is this stage's run. */
   run: ClockRun | null;
 }): StageClock {
-  const { state, live, liveWins, run } = input;
-  if (state === "todo" || state === "done") return { state, startedAt: null, real: null };
-  if (live && liveWins && live.workflowRunId !== run?.workflowRunId) {
-    return { state, startedAt: epoch(live.emittedAt), real: milestone(live.progress, live.emittedAt) };
-  }
-  if (run) {
-    const ownEvent = live && live.workflowRunId === run.workflowRunId ? live : null;
+  const { state, events, live, liveWins, run } = input;
+  if (state === "todo" || state === "done") return { state, ...IDLE };
+  const known = live && !events.includes(live) ? [...events, live] : events;
+  const runId = live && (liveWins || !run) ? live.workflowRunId : (run?.workflowRunId ?? null);
+  const own = known.filter((event) => event.workflowRunId === runId);
+  if (run && run.workflowRunId === runId) {
     return {
       state,
       startedAt: epoch(run.createdAt),
-      real: ownEvent ? milestone(ownEvent.progress, ownEvent.emittedAt) : milestone(run.progress, run.updatedAt),
+      milestones: [...milestonesOf([{ progress: run.progress, at: run.updatedAt }]), ...eventMilestones(own)],
     };
   }
-  return live
-    ? { state, startedAt: epoch(live.emittedAt), real: milestone(live.progress, live.emittedAt) }
-    : { state, startedAt: null, real: null };
+  const starts = own.map((event) => epoch(event.emittedAt)).filter((at): at is number => at !== null);
+  return { state, startedAt: starts.length ? Math.min(...starts) : null, milestones: eventMilestones(own) };
 }
 
-/** The import's clock starts with the Project; its latest ingest event is the milestone. */
+/** Events that start an import attempt or one of its phases. */
+const INGEST_START_STAGES = new Set(["ingest_queued", "ingest_downloading", "ingest_normalizing"]);
+
+/**
+ * The import's clock covers the current ingest job: the one the newest ingest
+ * event belongs to. It starts at that job's newest start or phase event, or
+ * with the Project when none is known, and every event of the job is a
+ * milestone. A finished job's events say nothing about a new import, so an
+ * import in progress whose newest event is terminal falls back to the Project.
+ */
 export function ingestStageClock(input: {
   state: StageClockState;
   projectCreatedAt: string | null;
-  live: ClockEvent | null;
+  /** Ingest events of any ingest stage, in any order. */
+  events: readonly ClockEvent[];
 }): StageClock {
-  const { state, projectCreatedAt, live } = input;
-  if (state === "todo" || state === "done") return { state, startedAt: null, real: null };
+  const { state, projectCreatedAt, events } = input;
+  if (state === "todo" || state === "done") return { state, ...IDLE };
+  const projectStart = projectCreatedAt === null ? null : epoch(projectCreatedAt);
+  const newest = events.reduce<ClockEvent | undefined>((latest, event) => (!latest || event.seq > latest.seq ? event : latest), undefined);
+  if (!newest || newest.status === "completed" || newest.status === "failed") {
+    return { state, startedAt: projectStart, milestones: [] };
+  }
+  const job = events.filter((event) => event.ingestJobId === newest.ingestJobId);
+  const starts = job
+    .filter((event) => INGEST_START_STAGES.has(event.stage))
+    .map((event) => epoch(event.emittedAt))
+    .filter((at): at is number => at !== null);
   return {
     state,
-    startedAt: projectCreatedAt === null ? null : epoch(projectCreatedAt),
-    real: live ? milestone(live.progress, live.emittedAt) : null,
+    startedAt: starts.length ? Math.max(...starts) : projectStart,
+    milestones: eventMilestones(job),
   };
 }
