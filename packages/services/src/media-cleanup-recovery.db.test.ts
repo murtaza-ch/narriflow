@@ -6,7 +6,7 @@ import { appendExecutionDispatch, createExecutionDispatch, readExecutionDispatch
 import { ExecutionMaintenanceService, HOURLY_MAINTENANCE_PHASES, type MaintenancePage } from "./execution-maintenance";
 import { recoverMediaCleanupPage } from "./execution-retention-pages";
 import { recoverMediaCleanupWakePage } from "./execution-safety-pages";
-import { createMediaCleanupControl, queueMediaCleanupWithinTransaction, type MediaCleanupStorage } from "./media-cleanup-control";
+import { createMediaCleanupControl, queueMediaCleanupBatchWithinTransaction, type MediaCleanupStorage } from "./media-cleanup-control";
 import { mediaCleanupObjectRetainUntil } from "./media-cleanup-holds";
 
 const url = process.env.SERVERLESS_TEST_DATABASE_URL;
@@ -34,7 +34,7 @@ suite("Media cleanup independent safety pages", () => {
     const row = await database.mediaCleanupObligation.create({ data: { origin: options.assigned ? "assigned_execution_artifact" : "clip_editor_document_persistence", cleanupClass: options.assigned ? "assigned_artifact" : "mutable_render", objectKey: `cleanup-safety-fixture/${crypto.randomUUID()}.mp4`,
       nextAttemptAt: options.due ?? new Date(0), ...(options.claimExpiresAt ? { claimId: crypto.randomUUID(), claimExpiresAt: options.claimExpiresAt } : {}) } });
     ids.push(row.id);
-    const reference = options.base === false ? null : (await database.$transaction(tx => queueMediaCleanupWithinTransaction(tx, row.id)))!;
+    const reference = options.base === false ? null : (await database.$transaction(tx => queueMediaCleanupBatchWithinTransaction(tx, [row.id])))[0]!;
     return { row, reference };
   }
   async function assignedOutput(objectKey: string, grant: Date) {
@@ -116,7 +116,7 @@ suite("Media cleanup independent safety pages", () => {
     await database.mediaCleanupObligation.update({ where: { id: f.row.id }, data: { claimId: crypto.randomUUID(), claimExpiresAt: new Date(Date.now() + 30_000) } });
     expect(await control.run(f.reference!)).toMatchObject({ processed: 0, deleted: 0 });
     await database.mediaCleanupObligation.update({ where: { id: f.row.id }, data: { claimId: null, claimExpiresAt: null } });
-    expect(await control.run((await database.$transaction(tx => queueMediaCleanupWithinTransaction(tx, f.row.id)))!)).toMatchObject({ processed: 1, deleted: 0 });
+    expect(await control.run((await database.$transaction(tx => queueMediaCleanupBatchWithinTransaction(tx, [f.row.id])))[0]!)).toMatchObject({ processed: 1, deleted: 0 });
     expect(deleted).toEqual([]);
     expect(await database.mediaCleanupObligation.findUniqueOrThrow({ where: { id: f.row.id } })).toMatchObject({ failureCode: "object_retained", nextAttemptAt: new Date(grant.getTime() + 120_000) });
     expect(await database.executionAttempt.findUniqueOrThrow({ where: { attemptToken: attempt.attemptToken } })).toEqual(attempt);

@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { assertExecutionDatabaseTestTarget } from "./execution-db-test-support";
-import { createMediaCleanupControl, queueMediaCleanupBatchWithinTransaction, queueMediaCleanupWithinTransaction, type MediaCleanupStorage } from "./media-cleanup-control";
+import { createMediaCleanupControl, queueMediaCleanupBatchWithinTransaction, type MediaCleanupStorage } from "./media-cleanup-control";
 import { lockPlannedExecutionObject } from "./execution-object-cleanup";
 import { mediaCleanupObjectRetainUntil } from "./media-cleanup-holds";
 import { appendExecutionDispatch, readExecutionDispatch } from "./execution-dispatch";
@@ -122,12 +122,12 @@ suite("Batched media cleanup authority", () => {
     await database.project.update({ where: { id: project.id }, data: { sourceStorageKey: key } });
     let deletes = 0;
     const control = createMediaCleanupControl({ database, register: async () => {}, hold: mediaCleanupObjectRetainUntil, storage: { async deleteBatch(keys) { deletes++; return new Set(keys); } } });
-    await control.run((await database.$transaction(tx => queueMediaCleanupWithinTransaction(tx, intent.id)))!);
+    await control.run((await database.$transaction(tx => queueMediaCleanupBatchWithinTransaction(tx, [intent.id])))[0]!);
     expect(deletes).toBe(0);
     expect((await database.mediaCleanupObligation.findUniqueOrThrow({ where: { id: intent.id } })).failureCode).toBe("object_retained");
     await database.project.delete({ where: { id: project.id } });
     await database.mediaCleanupObligation.update({ where: { id: intent.id }, data: { nextAttemptAt: new Date(0) } });
-    await control.run((await database.$transaction(tx => queueMediaCleanupWithinTransaction(tx, intent.id)))!);
+    await control.run((await database.$transaction(tx => queueMediaCleanupBatchWithinTransaction(tx, [intent.id])))[0]!);
     expect(deletes).toBe(1);
     expect((await database.mediaCleanupObligation.findUniqueOrThrow({ where: { id: intent.id } })).completedAt).not.toBeNull();
   });

@@ -10,8 +10,9 @@ export function cleanupWorkflowTarget(config: unknown, configPath: string) {
   return { ...restoreWorkflowTarget(config), configPath };
 }
 
-/** Gate-only registration of the producer's exact known-row mc1 references.
- * The Worker owns the drain, cleanup claim, confirmed lease timer and DELETE. */
+/** Gate-only registration of the producer's exact mc1 page references
+ * (`mc1.<due ms>.<tag>`, generation 1, a producer's random tag). The Worker
+ * owns the batch claim, the next page that recovers expired claims, and DELETE. */
 export function createGateCleanupScheduler(input: {
   target: ReturnType<typeof cleanupWorkflowTarget>;
   references: readonly ExecutionDispatchReference[];
@@ -21,9 +22,9 @@ export function createGateCleanupScheduler(input: {
   const statuses = new Set(["queued", "running", "waiting", "paused", "waitingForPause", "rollingBack", "complete", "errored", "terminated"]);
   return { async deliver(delivery) {
     const reference = delivery.reference, expected = await executionDispatchIdentity(reference);
-    const range = /^mc1\.(0|[1-9][0-9]{0,12})\.([a-f0-9]{32})\.(0|[1-9][0-9]{0,12})\.([a-f0-9]{32})$/.exec(reference.subject.id);
+    const page = /^mc1\.(0|[1-9][0-9]{0,15})\.([a-f0-9]{32})$/.exec(reference.subject.id);
     if (JSON.stringify(known.get(reference.dispatchId)) !== JSON.stringify(reference) || reference.kind !== "maintenance" || reference.subject.kind !== "maintenance" ||
-      reference.generation !== 1 || !range || range[1] !== range[3] || range[2] !== range[4] || delivery.mode !== "registration" || delivery.wakeKind || delivery.deadlineKind ||
+      reference.generation !== 1 || !page || /^0+$/.test(page[2]!) || delivery.mode !== "registration" || delivery.wakeKind || delivery.deadlineKind ||
       delivery.instanceId !== expected.instanceId || delivery.deliveryKey !== expected.deliveryKey) return refuse();
     const common = ["--config", input.target.configPath, "--json"];
     try {

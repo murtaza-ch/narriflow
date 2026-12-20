@@ -74,9 +74,6 @@ export async function queueMediaCleanupBatchWithinTransaction(tx: Tx, ids: reado
   if (!epoch) throw new MediaCleanupControlError("cleanup_clock_unavailable");
   return [await appendPage(tx, epoch.epoch, first.at, crypto.randomUUID().replaceAll("-", ""))];
 }
-export async function queueMediaCleanupWithinTransaction(tx: Tx, id: string): Promise<ExecutionDispatchReference | null> {
-  return (await queueMediaCleanupBatchWithinTransaction(tx, [id]))[0] ?? null;
-}
 
 /** Releases this page's claim on each row and sets when it is asked again. */
 async function reschedule(tx: Tx, claimId: string, rows: ReadonlyArray<{ id: string; at: Date; code: string }>) {

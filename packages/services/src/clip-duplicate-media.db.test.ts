@@ -16,7 +16,7 @@ import {
 import { ClipService } from "./clip.service";
 import { createDatabaseTestContext } from "@narriflow/db/testing";
 import { bindServiceTestEnvironment } from "./runtime-test-support";
-import { createMediaCleanupControl, queueMediaCleanupWithinTransaction } from "./media-cleanup-control";
+import { createMediaCleanupControl, queueMediaCleanupBatchWithinTransaction } from "./media-cleanup-control";
 import { mediaCleanupObjectRetainUntil } from "./media-cleanup-holds";
 
 const dbDescribe = clipPersistenceDbTestEnabled ? describe : describe.skip;
@@ -255,7 +255,7 @@ dbDescribe("Clip duplicate media PostgreSQL invariants", () => {
       // Not yet due: a page claims every due row, so only a later row stays untouched.
       nextAttemptAt: new Date("2100-01-01T00:00:00.000Z"),
     } });
-    const reference = await prisma.$transaction(tx => queueMediaCleanupWithinTransaction(tx, obligation.id));
+    const [reference] = await prisma.$transaction(tx => queueMediaCleanupBatchWithinTransaction(tx, [obligation.id]));
     if (!reference) throw Error("Expected cleanup command");
     const deleted: string[] = [];
     const control = createMediaCleanupControl({ database: prisma, register: async () => {},

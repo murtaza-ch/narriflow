@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { assertExecutionDatabaseTestTarget } from "./execution-db-test-support";
-import { createMediaCleanupControl, queueMediaCleanupWithinTransaction } from "./media-cleanup-control";
+import { createMediaCleanupControl, queueMediaCleanupBatchWithinTransaction } from "./media-cleanup-control";
 import { appendExecutionDispatch, readExecutionDispatch, createExecutionDispatch } from "./execution-dispatch";
 import { resumeExecutionRestoreDispatch, createWranglerRestoreCommands } from "./execution-restore-operator";
 import { withExecutionDispatches } from "./execution-dispatch-runtime";
@@ -67,7 +67,7 @@ suite("Execution restore authority", () => {
   test("an epoch fence after cleanup timer confirmation prevents new DELETE HTTP", async () => {
     const before = await database.executionEpoch.findUniqueOrThrow({ where: { id: 1 } });
     const intent = await database.mediaCleanupObligation.create({ data: { origin: "clip_editor_document_persistence", cleanupClass: "mutable_render", objectKey: `projects/${crypto.randomUUID()}/renders/${crypto.randomUUID()}.mp4`, nextAttemptAt: new Date(0) } });
-    const reference = (await database.$transaction(tx => queueMediaCleanupWithinTransaction(tx, intent.id)))!; let deletes = 0;
+    const reference = (await database.$transaction(tx => queueMediaCleanupBatchWithinTransaction(tx, [intent.id])))[0]!; let deletes = 0;
     const control = createMediaCleanupControl({ database, hold: async () => null, register: async () => { await fenceExecutionSnapshot(database, { expectedEpoch: before.epoch, worker: SNAPSHOT_TEST_WORKER }); }, storage: { async deleteBatch(keys) { deletes++; return new Set(keys); } } });
     expect(await control.run(reference)).toMatchObject({ deleted: 0 }); expect(deletes).toBe(0);
     expect((await database.mediaCleanupObligation.findUniqueOrThrow({ where: { id: intent.id } })).completedAt).toBeNull();

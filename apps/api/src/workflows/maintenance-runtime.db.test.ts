@@ -6,7 +6,7 @@ import { withServiceEnvironment } from "@narriflow/services/runtime-environment"
 import { withExecutionDispatchScheduler } from "@narriflow/services/execution-dispatch-runtime";
 import { assertExecutionDatabaseTestTarget } from "@narriflow/services/execution-db-test-support";
 import { executionDispatchIdentity, readExecutionDispatch } from "@narriflow/services/execution-dispatch";
-import { createMediaCleanupControl, queueMediaCleanupWithinTransaction } from "@narriflow/services/media-cleanup-control";
+import { createMediaCleanupControl, queueMediaCleanupBatchWithinTransaction } from "@narriflow/services/media-cleanup-control";
 import { mediaCleanupObjectRetainUntil } from "@narriflow/services/media-cleanup-holds";
 import { createWorkerExecutionScheduler } from "./scheduler";
 import { isMaintenanceRuntimeSubject } from "./maintenance-subjects";
@@ -47,7 +47,7 @@ suite("Production API Maintenance composition", () => {
 
   test("hourly cleanup recovery registers a new cleanup page after the acknowledged one errored", async () => {
     const intent = await database.mediaCleanupObligation.create({ data: { origin: "clip_editor_document_persistence", cleanupClass: "mutable_render", objectKey: `fixture/${crypto.randomUUID()}.mp4`, nextAttemptAt: new Date(0) } });
-    const base = (await database.$transaction(tx => queueMediaCleanupWithinTransaction(tx, intent.id)))!;
+    const base = (await database.$transaction(tx => queueMediaCleanupBatchWithinTransaction(tx, [intent.id])))[0]!;
     await database.executionDispatch.update({ where: { id: base.dispatchId }, data: { acknowledgedAt: new Date(), destinationId: "errored-cleanup-page" } });
     const before = await database.executionDispatch.findUniqueOrThrow({ where: { id: base.dispatchId } });
     const commands: Array<{ id: string; params: unknown }> = [];
