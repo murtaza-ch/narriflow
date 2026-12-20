@@ -172,3 +172,45 @@ test("all immutable private input namespaces retain exact If-Match signing, whil
  const pull=await storage.signProviderPullRead({...smallObject,etag:'"exact"'},window);expect(new URL(pull.url).searchParams.get("X-Amz-SignedHeaders")).toBe("host");expect(new URL(pull.url).searchParams.get("X-Amz-Expires")).toBe("30");expect(pull).not.toHaveProperty("headers");
  await expect(storage.signProviderPullRead({...smallObject,storageKey:"foreign/private.mp4",etag:'"exact"'},window)).rejects.toMatchObject({code:"storage_assignment_invalid"});storage.close();
 });
+
+test("a single PUT grant signs create-only, the exact length, type, metadata and SHA-256, and stops at one part", async () => {
+  const now = new Date("2026-10-31T00:00:00.000Z");
+  const storage = createExecutionStorage(config, { now: () => now });
+  const window = { leaseExpiresAt: new Date(now.getTime() + 90_000), operationDeadlineAt: new Date(now.getTime() + 60_000) };
+  const part = { ...object, byteLength: 16 * 1024 * 1024 };
+  const grant = await storage.signPut(part, { ...window, checksumSha256: partChecksum });
+  const url = new URL(grant.url);
+  expect(url.searchParams.get("X-Amz-Expires")).toBe("60");
+  expect(url.searchParams.get("X-Amz-SignedHeaders")).toBe(
+    "content-length;content-type;host;if-none-match;x-amz-checksum-sha256;x-amz-meta-execution-artifact-id;x-amz-meta-execution-binding-hash");
+  // Nothing that binds the bytes travels in the query string, where it would not need to be sent.
+  for (const name of url.searchParams.keys()) expect(name.toLowerCase()).not.toMatch(/checksum|x-amz-meta|if-none-match|uploadid|partnumber/);
+  expect(grant.headers).toEqual({ "Content-Length": "16777216", "Content-Type": "video/mp4", "If-None-Match": "*", "x-amz-checksum-sha256": partChecksum,
+    "x-amz-meta-execution-artifact-id": object.artifactId, "x-amz-meta-execution-binding-hash": object.bindingHash });
+  await expect(storage.signPut({ ...part, byteLength: part.byteLength + 1 }, { ...window, checksumSha256: partChecksum })).rejects.toMatchObject({ code: "storage_assignment_invalid" });
+  await expect(storage.signPut(part, { ...window, checksumSha256: partMd5 })).rejects.toMatchObject({ code: "storage_assignment_invalid" });
+  await expect(storage.signPut(part, { ...window, leaseExpiresAt: now, checksumSha256: partChecksum })).rejects.toMatchObject({ code: "storage_grant_expired" });
+  storage.close();
+});
+
+test("a single PUT reads back only the exact stored length and SHA-256, and other bytes are refused", async () => {
+  const requests: WireRequest[] = [];
+  let headers: Record<string, string> | null = { ...targetHeaders, "x-amz-checksum-sha256": partChecksum };
+  const client = fixtureClient(request => {
+    requests.push(request);
+    return headers ? { headers } : { status: 404, xml: "" };
+  });
+  const storage = createExecutionStorage(config, { client });
+  expect(await storage.headPut(smallObject, partChecksum)).toEqual({ key: smallObject.storageKey, etag: "final-etag", byteLength: 3, contentType: "video/mp4" });
+  expect(requests[0]?.headers["x-amz-checksum-mode"]).toBe("ENABLED");
+  for (const changed of [{ "x-amz-checksum-sha256": partMd5 + "AAAAAAAAAAAAAAAAAAAAAAA=" }, { "content-length": "4" }, { "x-amz-meta-execution-binding-hash": "c".repeat(64) }]) {
+    headers = { ...targetHeaders, "x-amz-checksum-sha256": partChecksum, ...changed };
+    await expect(storage.headPut(smallObject, partChecksum)).rejects.toMatchObject({ code: "storage_object_mismatch" });
+  }
+  // A stored object without its checksum cannot prove its bytes.
+  headers = { ...targetHeaders };
+  await expect(storage.headPut(smallObject, partChecksum)).rejects.toMatchObject({ code: "storage_object_mismatch" });
+  headers = null;
+  expect(await storage.headPut(smallObject, partChecksum)).toBeNull();
+  client.destroy();
+});

@@ -20,6 +20,7 @@ from narriflow_media.entrypoint import invoke_native
 from narriflow_media.multipart import TransferResponse
 from narriflow_media.native_runtime import run_asset_validation,run_outbound_delivery
 from narriflow_media.signing import verify_execution_request
+from transfer_fakes import put_grant
 
 
 def instant(seconds): return datetime.fromtimestamp(seconds,timezone.utc).isoformat().replace('+00:00','Z')
@@ -79,6 +80,7 @@ class NativeOperationTests(unittest.IsolatedAsyncioTestCase):
                     state['started']=True
                     if mode=='lost_start_ack':raise TimeoutError('private start acknowledgement')
                     result={'disposition':'started'}
+                elif action=='upload-put':result=put_grant(command,key=f'execution/{command["artifactId"]}',url=f'https://r2.example/{command["artifactId"]}',expires_at=instant(now+60))
                 elif action=='upload-initialize':result={'disposition':'upload_ready','artifactId':command['artifactId'],'uploadId':'private','byteLength':command['byteLength'],'partSizeBytes':16777216,'partCount':1,
                     'grants':[{'partNumber':1,'url':f'https://r2.example/{command["artifactId"]}','headers':{},'expiresAt':instant(now+60)}]}
                 elif action=='upload-parts':result={'disposition':'upload_parts','artifactId':command['artifactId'],'grants':[{'partNumber':1,'url':f'https://r2.example/{command["artifactId"]}','headers':{},'expiresAt':instant(now+60)}]}
@@ -184,6 +186,7 @@ class NativeOperationTests(unittest.IsolatedAsyncioTestCase):
                 if action=='acquire':result={'disposition':'acquired','fence':{key:command[key] for key in ['reference','attemptToken','owner']},'serverTime':instant(now),'leaseExpiresAt':instant(now+120),'operationDeadlineAt':instant(now+600)}
                 elif action=='work-package':result={'disposition':'work_package','functionName':'outbound_delivery','inputHash':'a'*64,'input':{'kind':'inline','command':{'kind':'rss_feed','url':'https://feed.example/rss','etag':None,'lastModified':None}},'sources':[],'outputs':[{'artifactId':artifact,'role':'outbound_receipt','contentType':'application/json','contentTypes':['application/json'],'maxBytes':4194304,'bindingHash':'a'*64}]}
                 elif action=='process-start':time.sleep(1);marker.write_text('acknowledged');result={'disposition':'started'}
+                elif action=='upload-put':result=put_grant(command,key='execution/assigned',url='https://r2.example/rss',expires_at=instant(now+60))
                 elif action=='upload-initialize':result={'disposition':'upload_ready','artifactId':artifact,'uploadId':'private','byteLength':command['byteLength'],'partSizeBytes':16777216,'partCount':1,
                     'grants':[{'partNumber':1,'url':'https://r2.example/rss','headers':{},'expiresAt':instant(now+60)}]}
                 elif action=='upload-parts':result={'disposition':'upload_parts','artifactId':artifact,'grants':[{'partNumber':1,'url':'https://r2.example/rss','headers':{},'expiresAt':instant(now+60)}]}
@@ -254,6 +257,7 @@ class AssetValidationProtocolTests(unittest.IsolatedAsyncioTestCase):
                     'sources':[{'name':'asset_source','storageKey':'frozen/asset','etag':'"asset"','byteLength':len(payload),'sha256':digest,
                         'url':f'https://127.0.0.1:{server.server_port}/asset','headers':{'If-Match':'"asset"'},'expiresAt':instant(now+90)}],'outputs':outputs}
                 elif action=='process-start':result={'disposition':'started'}
+                elif action=='upload-put':result=put_grant(request,key=f'execution/{request["artifactId"]}',url=f'https://r2.example/{request["artifactId"]}',expires_at=instant(now+60))
                 elif action=='upload-initialize':result={'disposition':'upload_ready','artifactId':request['artifactId'],'uploadId':'private','byteLength':request['byteLength'],'partSizeBytes':16777216,'partCount':1,
                     'grants':[{'partNumber':1,'url':f'https://r2.example/{request["artifactId"]}','headers':{},'expiresAt':instant(now+60)}]}
                 elif action=='upload-parts':result={'disposition':'upload_parts','artifactId':request['artifactId'],'grants':[{'partNumber':1,'url':f'https://r2.example/{request["artifactId"]}','headers':{},'expiresAt':instant(now+60)}]}

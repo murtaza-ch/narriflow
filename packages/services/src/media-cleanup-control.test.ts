@@ -230,12 +230,18 @@ describe("media cleanup page", () => {
     expect(f.rows.get(rows[2]!.id)).toMatchObject({ completedAt: at(0), attemptCount: 1 });
   });
 
-  test("the real hold keeps a recoverable uncommitted generated image until its job settles, then the batch deletes it", async () => {
+  // Upload completed but its ACK was lost: never committed. Multipart leaves its completion intent; a single PUT
+  // leaves only its plan, since R2 took the bytes without a further control call.
+  for (const [upload, stored] of [
+    ["multipart", { multipartCompleteIntentAt: at(-60_000), uploadByteLength: BigInt(32 * 1024 * 1024) }],
+    ["a planned single PUT", { multipartCompleteIntentAt: null, uploadByteLength: BigInt(1024 * 1024) }],
+  ] as const) for (const [usageStatus, status] of [["finalized", "completed"], ["released", "cancelled"]] as const)
+  test(`the real hold keeps a recoverable uncommitted generated image (${upload}) until its job settles ${usageStatus}/${status}, then the batch deletes it`, async () => {
     const key = "execution/7/generated_media/recovered.png", jobId = "00000000-0000-4000-8000-0000000000aa";
-    // Upload completed (multipart intent, checksum) but its ACK was lost: never committed.
     const artifact = { id: "00000000-0000-4000-8000-0000000000ab", attemptToken: "00000000-0000-4000-8000-0000000000ac", storageKey: key, role: "validated_asset",
-      checksumSha256: "c".repeat(64), multipartCompleteIntentAt: at(-60_000), committedAt: null, grantExpiresAt: at(-600_000), attempt: { operationDeadlineAt: at(-600_000) } };
-    const job = { projectId: "00000000-0000-4000-8000-0000000000ad", usageStatus: "reserved", outcomeUnknown: true, status: "running" };
+      checksumSha256: "c".repeat(64), sourceEtag: null, ...stored, committedAt: null, grantExpiresAt: at(-600_000), attempt: { operationDeadlineAt: at(-600_000) } };
+    // The schema's own states: the outcome is unknown while the job waits for reconciliation.
+    const job = { projectId: "00000000-0000-4000-8000-0000000000ad", usageStatus: "reserved", outcomeUnknown: true, status: "waiting" };
     const none = { findUnique: async () => null };
     const f = fake({ visualAsset: none, audioAsset: none, brandFont: none,
       executionArtifact: { findUnique: async ({ where }: { where: { storageKey: string } }) => where.storageKey === key ? artifact : null },
@@ -255,7 +261,7 @@ describe("media cleanup page", () => {
     expect(await run()).toMatchObject({ processed: 1, deleted: 0 });
     expect(deletes).toEqual([]);
     // The job settled and released the key: the batch deletes it.
-    Object.assign(job, { usageStatus: "committed", status: "succeeded" });
+    Object.assign(job, { usageStatus, status });
     f.clock.now = at(2_000);
     expect(await run()).toMatchObject({ processed: 1, deleted: 1 });
     expect(deletes).toEqual([[key]]);

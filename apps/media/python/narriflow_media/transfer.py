@@ -18,7 +18,7 @@ from uuid import UUID
 from .control import ExecutionControlError, ExecutorSession, _instant
 from .http_pool import fresh_connection
 from .multipart import (CompletedObject, MultipartDestination, MultipartTransferError,
-                        PART_SIZE_BYTES, SignedGrant, SignedHttpTransport)
+                        PART_SIZE_BYTES, SINGLE_PUT_MAX_BYTES, SignedGrant, SignedHttpTransport)
 
 TARGET = '/api/execution/transfer'
 MAX_BYTES = 10 * 1024**3
@@ -118,7 +118,8 @@ def _part_grants(value):
 def validate_transfer_command(command):
     action = command.get('action') if isinstance(command, dict) else None
     fields = {'work-package': set(), 'source-read': {'sourceId'}, 'upload-initialize': {'artifactId', 'byteLength', 'contentType'},
-        'upload-parts': {'artifactId', 'parts'}, 'source-range': {'artifactId', 'partNumber'},
+        'upload-parts': {'artifactId', 'parts'}, 'upload-put': {'artifactId', 'byteLength', 'contentType', 'sha256'},
+        'source-range': {'artifactId', 'partNumber'},
         'upload-complete': {'artifactId', 'byteLength', 'sha256'}, 'upload-abort': {'artifactId'}}
     if not isinstance(action, str) or action not in fields:
         _invalid()
@@ -126,7 +127,7 @@ def validate_transfer_command(command):
     if 'artifactId' in command:
         _id(command['artifactId'])
     if 'byteLength' in command:
-        _integer(command['byteLength'], MAX_BYTES)
+        _integer(command['byteLength'], SINGLE_PUT_MAX_BYTES if action == 'upload-put' else MAX_BYTES)
     if 'contentType' in command:
         _text(command['contentType'], 128, MIME)
     if 'sha256' in command:
@@ -155,7 +156,8 @@ def parse_transfer_disposition(value):
     kind = value.get('disposition') if isinstance(value, dict) else None
     fields = {'work_package': {'functionName', 'inputHash', 'input', 'sources', 'outputs'},
         'source_read': {'sourceId', 'grant', 'object'}, 'upload_ready': {'artifactId', 'uploadId', 'byteLength', 'partSizeBytes', 'partCount'},
-        'upload_parts': {'artifactId', 'grants'}, 'source_range': {'artifactId', 'partNumber', 'grant'},
+        'upload_parts': {'artifactId', 'grants'}, 'upload_put': {'artifactId', 'key', 'byteLength', 'sha256', 'grant'},
+        'source_range': {'artifactId', 'partNumber', 'grant'},
         'upload_completed': {'artifactId', 'object'}, 'upload_aborted': {'artifactId'}}
     if not isinstance(kind, str) or kind not in fields:
         _invalid()
@@ -171,6 +173,11 @@ def parse_transfer_disposition(value):
             _part_grants(value['grants'])
     elif kind == 'upload_parts':
         _part_grants(value['grants'])
+    elif kind == 'upload_put':
+        _text(value['key'], 1024)
+        _integer(value['byteLength'], SINGLE_PUT_MAX_BYTES)
+        _text(value['sha256'], 64, SHA)
+        _grant(value['grant'])
     elif kind == 'source_range':
         _integer(value['partNumber'], 640)
         _grant(value['grant'])
@@ -278,10 +285,10 @@ def parse_transfer_disposition(value):
 def check_transfer_response(command, result):
     value = result.disposition
     expected = {'work-package':'work_package', 'source-read':'source_read', 'upload-initialize':'upload_ready',
-        'upload-parts':'upload_parts', 'source-range':'source_range', 'upload-complete':'upload_completed', 'upload-abort':'upload_aborted'}
+        'upload-parts':'upload_parts', 'upload-put':'upload_put', 'source-range':'source_range', 'upload-complete':'upload_completed', 'upload-abort':'upload_aborted'}
     if value['disposition'] != expected[command['action']]:
         _invalid()
-    for name in ('artifactId', 'sourceId', 'partNumber', 'byteLength'):
+    for name in ('artifactId', 'sourceId', 'partNumber', 'byteLength', 'sha256'):
         if name in command and name in value and command[name] != value[name]:
             _invalid()
     if command['action'] == 'upload-complete' and any(command[name] != value['object'][name] for name in ('byteLength','sha256')):
@@ -401,6 +408,61 @@ def opening_parts(path, byte_length: int):
     return parts if sum(part['byteLength'] for part in parts) == byte_length else None
 
 
+async def _scoped_call(session, artifact_id, action, **fields):
+    try:
+        return (await asyncio.to_thread(session.transfer, action, artifactId=artifact_id, **fields)).disposition
+    except ExecutionControlError as error:
+        if error.code in {'execution_grant_expired', 'execution_transport_unavailable', 'execution_command_deadline'}:
+            raise MultipartTransferError('multipart_transport_failed') from None
+        raise
+
+
+class ScopedSinglePut:
+    """One create-only PUT of an output of at most one part. The API signs its exact length, type and SHA-256."""
+    def __init__(self, session, *, artifact_id: str, byte_length: int, content_type: str, sha256: str):
+        self._session, self.artifact_id = session, artifact_id
+        self._byte_length, self._content_type, self._sha256 = byte_length, content_type, sha256
+        self.completion_started = False
+
+    async def authorize_put(self):
+        value = await _scoped_call(self._session, self.artifact_id, 'upload-put', byteLength=self._byte_length,
+                                   contentType=self._content_type, sha256=self._sha256)
+        grant = value['grant']
+        checksum = base64.b64encode(bytes.fromhex(self._sha256)).decode('ascii')
+        expected = {'content-length': str(self._byte_length), 'content-type': self._content_type,
+                    'if-none-match': '*', 'x-amz-checksum-sha256': checksum}
+        headers = {name.lower(): content for name, content in grant['headers'].items()}
+        # A grant that could overwrite, or store other bytes, is never used.
+        if any(headers.get(name) != content for name, content in expected.items()):
+            raise MultipartTransferError('multipart_grant_invalid')
+        return value['key'], SignedGrant(grant['url'], grant['headers'])
+
+    async def confirm(self):
+        # The API reads back what R2 holds at this key. A 412 alone proves nothing about whose bytes they are.
+        self.completion_started = True
+        return self._stored(await _scoped_call(self._session, self.artifact_id, 'upload-complete', byteLength=self._byte_length, sha256=self._sha256))
+
+    async def read_back(self):
+        """After every PUT failed and one of them may have landed: the stored object, or None when the key holds
+        nothing. The API answers that with 404 only after rechecking this owner's authority, so it does not stop
+        the session, and nothing is known to be stored, so this is not a started completion. Any other refusal
+        (a foreign object, lost authority, an invalid assignment) still stops it."""
+        try:
+            value = (await asyncio.to_thread(self._session.transfer, 'upload-complete', refusal_cancels=False,
+                artifactId=self.artifact_id, byteLength=self._byte_length, sha256=self._sha256)).disposition
+        except ExecutionControlError as error:
+            if error.code == 'execution_command_refused' and error.status == 404:
+                return None
+            raise
+        return self._stored(value)
+
+    def _stored(self, value):
+        obj = value['object']
+        if obj['contentType'] != self._content_type:
+            raise MultipartTransferError('multipart_completion_unconfirmed')
+        return CompletedObject(obj['key'], obj['etag'], obj['byteLength'], obj['sha256'])
+
+
 class ScopedMultipartControl:
     def __init__(self, session, destination, *, content_type, source_etag=None, opened=()):
         self._session, self.destination, self._source_etag = session, destination, source_etag
@@ -434,12 +496,7 @@ class ScopedMultipartControl:
                    opened=[(part, grants[part['partNumber']]) for part in parts or [] if part['partNumber'] in grants])
 
     async def _call(self, action, **fields):
-        try:
-            return (await asyncio.to_thread(self._session.transfer, action, artifactId=self.destination.artifact_id, **fields)).disposition
-        except ExecutionControlError as error:
-            if error.code in {'execution_grant_expired', 'execution_transport_unavailable', 'execution_command_deadline'}:
-                raise MultipartTransferError('multipart_transport_failed') from None
-            raise
+        return await _scoped_call(self._session, self.destination.artifact_id, action, **fields)
 
     def _flush_part_batch(self):
         if self._part_flush is not None:

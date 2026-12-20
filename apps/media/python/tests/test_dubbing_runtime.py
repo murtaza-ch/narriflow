@@ -17,6 +17,7 @@ from narriflow_media.control import ExecutionControlError
 from narriflow_media.dubbing_runtime import run_dubbing, artifact_binding, STAGES
 from narriflow_media.multipart import TransferResponse
 from narriflow_media.transfer import load_work_package
+from transfer_fakes import put_grant
 
 
 class DubbingRuntimeTests(unittest.IsolatedAsyncioTestCase):
@@ -90,6 +91,7 @@ class DubbingRuntimeTests(unittest.IsolatedAsyncioTestCase):
                         assert starts
                         if action=='source-read':
                             name=fields['sourceId'];value={'disposition':'source_read','sourceId':name,'object':source_objects[name],'grant':{'url':'https://scoped.invalid/'+name,'headers':{}}}
+                        elif action=='upload-put':value=put_grant(fields,key='execution/frozen/'+fields['artifactId'],url='https://scoped.invalid/upload/'+fields['artifactId'])
                         elif action=='upload-initialize':value={'disposition':'upload_ready','artifactId':fields['artifactId'],'uploadId':fields['artifactId'],'byteLength':fields['byteLength'],'partSizeBytes':16777216,'partCount':1}
                         elif action=='upload-parts':value={'disposition':'upload_parts','artifactId':fields['artifactId'],'grants':[{'partNumber':1,'url':'https://scoped.invalid/upload/'+fields['artifactId'],'headers':{}}]}
                         elif action=='upload-complete':

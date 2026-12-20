@@ -7,15 +7,19 @@ import { createAssignedArtifactStorage } from "./artifact-storage";
 
 // Stop immediately before SQL: the actual control and Dubbing factory must
 // validate assigned R2 evidence before opening the mutation transaction.
-async function prepare(stage: "translation_intent" | "translation_result", maxBytes: number, textLength = 0) {
+// The probe uploads as a planned single PUT, so R2 stored the SHA-256 its grant signed; `storedChecksum: false`
+// models an object without it.
+async function prepare(stage: "translation_intent" | "translation_result", maxBytes: number, textLength = 0, storedChecksum = true) {
   const attemptToken = randomUUID(), owner = randomUUID(), artifactId = randomUUID(), bindingHash = "a".repeat(64);
   const reference = { dispatchId: randomUUID(), deploymentEpoch: 1, generation: 1, kind: "modal_execution", subject: { kind: "workflow_run", id: randomUUID() }, inputHash: "b".repeat(64) } as const;
-  const assignment = { id: artifactId, attemptToken, owner, role: "probe", bindingHash, contentType: "application/json", maxBytes: BigInt(maxBytes), storageKey: `execution/1/${attemptToken}/${owner}/${artifactId}`, committedAt: null };
   const value = { version: 1, kind: "dubbing_checkpoint", stage, dubId: randomUUID(), requestHash: "c".repeat(64),
     ...(stage === "translation_intent" ? { bodySha256: "d".repeat(64) } : { segments: Array.from({ length: Math.ceil(textLength / 10_000) }, () => "e".repeat(10_000)), providerRequestId: "resp_offline" }) };
-  const bytes = new TextEncoder().encode(JSON.stringify(value)), sha256 = createHash("sha256").update(bytes).digest("hex");
+  const bytes = new TextEncoder().encode(JSON.stringify(value)), digest = createHash("sha256").update(bytes).digest(), sha256 = digest.toString("hex");
+  const assignment = { id: artifactId, attemptToken, owner, role: "probe", bindingHash, contentType: "application/json", maxBytes: BigInt(maxBytes), storageKey: `execution/1/${attemptToken}/${owner}/${artifactId}`, committedAt: null,
+    uploadByteLength: BigInt(bytes.length), checksumSha256: sha256, sourceEtag: null };
   const metadata = { key: assignment.storageKey, httpEtag: '"sealed"', size: bytes.length, httpMetadata: { contentType: "application/json" },
-    customMetadata: { "execution-artifact-id": artifactId, "execution-binding-hash": bindingHash }, checksums: {} };
+    customMetadata: { "execution-artifact-id": artifactId, "execution-binding-hash": bindingHash },
+    checksums: storedChecksum ? { sha256: digest.buffer.slice(digest.byteOffset, digest.byteOffset + digest.byteLength) } : {} };
   let reads = 0, transactions = 0, rangeLength = 0;
   const transactionBoundary = Error("validated_evidence_before_mutation");
   const database = { executionInboxReceipt: { findUnique: async () => null },
@@ -43,5 +47,10 @@ test("the declared one MiB translation result may exceed 64 KiB", async () => {
 
 test("the core assignment cap still rejects an oversized 64 KiB probe before R2 or SQL", async () => {
   const f = await prepare("translation_result", 65536, 70000);
+  await expect(f.result).rejects.toMatchObject({ code: "artifact_invalid" });expect(f.reads()).toBe(0);expect(f.transactions()).toBe(0);
+});
+
+test("a single-PUT probe whose stored object carries no SHA-256 is refused before R2 reads or SQL", async () => {
+  const f = await prepare("translation_intent", 65536, 0, false);
   await expect(f.result).rejects.toMatchObject({ code: "artifact_invalid" });expect(f.reads()).toBe(0);expect(f.transactions()).toBe(0);
 });
