@@ -4,7 +4,7 @@ Three IDs that already exist follow one piece of work from the browser to Modal.
 
 | ID | What it names | Where it appears |
 | --- | --- | --- |
-| `requestId` | One HTTP call. The API mints it and returns it in `X-Request-ID` | The `http_request` log line, error responses, the browser `$exception` in PostHog |
+| `requestId` | One HTTP call. The API mints a UUID for it at ingress and returns it in `X-Request-ID`; an inbound `X-Request-ID` is ignored | The `http_request` log line, error responses, the browser `$exception` in PostHog |
 | `projectId` | The job | The `http_request` line of the request that created or admitted the Project's work, the timeline below |
 | `dispatchId` | One piece of scheduled work | Workflow failure reports (`workflow_command_failed`), `dispatch_lease_lost`, Modal lines |
 
@@ -26,13 +26,17 @@ It reads `packages/db/.env` (`DATABASE_URL`). Every query is a SELECT inside a `
 
 Then it prints the log filters for those dispatches.
 
-Retention bounds what it can show. Dispatches and Workspace Events are kept 30 days, attempts 90. A deleted Project leaves no rows.
+Limits:
+
+- Retention bounds what it can show. Dispatches and Workspace Events are kept 30 days, attempts 90. A deleted Project leaves no rows.
+- An RSS import admits several Projects in one request, and its `http_request` line names none of them. Find its Projects in the workspace, then run the timeline for each.
+- An upload whose Project was reserved but never created (compensation after the workspace closed) is refused as an unknown Project. Read its `UploadSession` by `preallocatedProjectId` and filter its dispatches by the session ID.
 
 ## Finding the logs
 
 - **Workers Logs**, 7 days. Cloudflare dashboard, the API Worker, Logs. Filter `projectId` for the admitting request, then `dispatchId` for each dispatch the timeline printed. A request's line also has `dbStatements`, the SQL statements it sent.
 
-  The Worker writes the `http_request` line once, after the whole response is settled, so its `status` is the one the client got. A request that registered work but whose dispatch registration failed logs 503, not the route's 202. A request that failed before routing logs `route: "(worker)"`.
+  The Worker writes the `http_request` line once, after the whole response is settled, so its `status` is the one the client got. A request that registered work but whose dispatch registration failed logs 503, not the route's 202. The `route` is the registered pattern of the endpoint that answered (`/api/execution/command`, `/api/v1/projects/:id`), never the URL. A request refused by middleware before its handler ran keeps its endpoint's pattern. A request that matched no endpoint logs `route: "(unmatched)"`, and one that failed before routing logs `route: "(worker)"`.
 - **Modal**, 1 day on Starter. App `narriflow-media-*`, search for the dispatch ID.
 - **PostHog**. A browser `$exception` from an API failure carries `requestId`. A server failure carries `requestId`, or `dispatchId` and `subjectId` for a Workflow.
 

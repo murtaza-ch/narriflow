@@ -36,15 +36,15 @@ class RecordingConnection extends EventEmitter {
   unref() {}
 }
 
-/** The real Prisma adapter over a real pg pool whose connections record what they are sent, so a test
- * can compare the statement count with the SQL that reached the driver. `refuseConnections` fails
- * every checkout. */
+/** The real Prisma adapter whose pg connections record what they are sent, so a test can compare
+ * the statement count with the SQL that reached the driver. Like production, the adapter gets a
+ * config, not a pool, so every `connect()` opens a private pool. `refuseConnections` fails every
+ * checkout. */
 export function recordingPgAdapter(options: { refuseConnections?: boolean } = {}): { adapter: PrismaPg; sent: string[] } {
   const sent: string[] = [];
   const refuse = options.refuseConnections ?? false;
   class Connection extends RecordingConnection { constructor() { super(sent, refuse); } }
-  const pool = new pg.Pool({ Client: Connection as never, max: 4, idleTimeoutMillis: 1, allowExitOnIdle: true });
-  return { adapter: new PrismaPg(pool as never), sent };
+  return { adapter: new PrismaPg({ Client: Connection, max: 4, idleTimeoutMillis: 1, allowExitOnIdle: true } as never), sent };
 }
 
 /** A fixture owns its client until afterAll. Each callback gets its own scope.

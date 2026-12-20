@@ -288,7 +288,9 @@ interface CountedConnection { query: (...args: never[]) => unknown }
  * queries, `BEGIN`, `SET TRANSACTION`, `COMMIT`, `ROLLBACK` and savepoints all through the
  * connection's `query`, so each counts once when it is sent. The pool emits `connect` only after a
  * physical connection opens, so a failed checkout counts nothing. An external pool (tests) that
- * never emits `connect` counts nothing. Read-only: every call passes through unchanged. */
+ * never emits `connect` counts nothing. Read-only: every call passes through unchanged.
+ * Assumes each adapter connection owns a private pool, as a scope's `PrismaPg` built from a connection string does: a pool shared
+ * between scopes would keep counting into the scope whose connection opened it. */
 export function countingAdapterFactory(factory: DatabaseAdapterFactory, count: () => void): DatabaseAdapterFactory {
   return {
     provider: factory.provider,

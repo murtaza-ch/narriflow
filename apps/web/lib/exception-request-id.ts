@@ -1,7 +1,7 @@
 import { isApiError } from "@narriflow/api-client/core";
 
-/** The API accepts or mints only these (`apps/api/src/http/logging.ts`, Hono's request ID rule). */
-const REQUEST_ID = /^[\w=-]{1,64}$/;
+/** The API mints a UUID per request (`apps/api/src/http/logging.ts`); anything else is not its ID. */
+const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 interface Exception { type?: unknown; value?: unknown }
 
@@ -9,8 +9,14 @@ interface Exception { type?: unknown; value?: unknown }
  * `ApiError` keeps would be lost. A capture-phase listener reads it off the error before PostHog's
  * own handler runs, and `before_send` adds it to the event for the same error. The id finds the
  * API's `http_request` log line. Only a real `ApiError` with a well-formed id counts, and neither
- * side may throw: a listener that threw would raise a second error. */
-export function createExceptionRequestIds() {
+ * side may throw: a listener that threw would raise a second error.
+ *
+ * The id lives only for the event dispatch that observed it. PostHog captures synchronously inside
+ * that dispatch, but its event carries no reference to the error object, so it cannot be keyed on
+ * the error; instead it is dropped at the next task. If PostHog skips a capture (rate limit,
+ * suppression rule), a later exception with the same name and message cannot inherit the id. */
+export function createExceptionRequestIds(options: { afterDispatch?: (clear: () => void) => void } = {}) {
+  const afterDispatch = options.afterDispatch ?? ((clear: () => void) => { setTimeout(clear, 0); });
   let pending: { type: string; value: string; requestId: string } | undefined;
   return {
     observe(error: unknown) {
@@ -19,7 +25,9 @@ export function createExceptionRequestIds() {
         if (!isApiError(error)) return;
         const { name, message, requestId } = error;
         if (typeof requestId === "string" && REQUEST_ID.test(requestId) && typeof message === "string") {
-          pending = { type: String(name), value: message, requestId };
+          const observed = { type: String(name), value: message, requestId };
+          pending = observed;
+          afterDispatch(() => { if (pending === observed) pending = undefined; });
         }
       } catch {
         pending = undefined;

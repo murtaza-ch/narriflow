@@ -778,6 +778,20 @@ test("a scope counts exactly the statements its clients send to PostgreSQL", asy
   expect(databaseStatementCount()).toBeUndefined();
 });
 
+test("scopes sharing one adapter factory each count only their own statements", async () => {
+  await quietly(async () => {
+    const shared = recordingPgAdapter();
+    const first = createDatabaseScope({ adapter: shared.adapter, slots: new IsolateSlots({ capacity: 2 }) });
+    await withDatabaseScope(first, async () => { await query(); await query(); });
+    const firstSent = shared.sent.length;
+    const second = createDatabaseScope({ adapter: shared.adapter, slots: new IsolateSlots({ capacity: 2 }) });
+    await withDatabaseScope(second, async () => { await query(); });
+    expect(first.statements).toBe(firstSent);
+    expect(second.statements).toBe(shared.sent.length - firstSent);
+    expect(second.statements).toBe(1);
+  });
+});
+
 test("a transaction whose connection checkout fails counts nothing it did not send", async () => {
   await quietly(async () => {
     const refused = recordingPgAdapter({ refuseConnections: true });

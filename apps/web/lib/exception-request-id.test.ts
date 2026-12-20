@@ -30,8 +30,8 @@ test("an ApiError whose requestId is not the API's format is ignored", () => {
 
 test("a throwing getter cannot make the listener throw, and clears what an earlier error left", () => {
   const ids = createExceptionRequestIds();
-  ids.observe(new ApiError({ code: "x", message: "first", status: 500, requestId: "req-1" }));
-  const hostile = new ApiError({ code: "x", message: "second", status: 500, requestId: "req-2" });
+  ids.observe(new ApiError({ code: "x", message: "first", status: 500, requestId: crypto.randomUUID() }));
+  const hostile = new ApiError({ code: "x", message: "second", status: 500, requestId: crypto.randomUUID() });
   Object.defineProperty(hostile, "requestId", { get() { throw new Error("getter"); } });
   expect(() => ids.observe(hostile)).not.toThrow();
   expect(ids.attach(exception("ApiError", "first")).properties).not.toHaveProperty("requestId");
@@ -41,10 +41,36 @@ test("a throwing getter cannot make the listener throw, and clears what an earli
 
 test("other events and other errors are left alone", () => {
   const ids = createExceptionRequestIds();
-  ids.observe(new ApiError({ code: "x", message: "boom", status: 500, requestId: "req-3" }));
+  ids.observe(new ApiError({ code: "x", message: "boom", status: 500, requestId: crypto.randomUUID() }));
   const pageview = { event: "$pageview", properties: {} };
   expect(ids.attach(pageview)).toBe(pageview);
   expect(ids.attach(exception("TypeError", "x is undefined")).properties).not.toHaveProperty("requestId");
   ids.observe(undefined);
   expect(ids.attach(exception("ApiError", "boom")).properties).not.toHaveProperty("requestId");
+});
+
+test("a capture PostHog dropped leaves nothing for a later exception with the same name and message", async () => {
+  const ends: (() => void)[] = [];
+  const ids = createExceptionRequestIds({ afterDispatch: (clear) => ends.push(clear) });
+  ids.observe(new ApiError({ code: "x", message: "Project not found.", status: 404, requestId: crypto.randomUUID() }));
+  // PostHog skipped this capture; the dispatch ends.
+  for (const end of ends) end();
+  expect(ids.attach(exception("ApiError", "Project not found.")).properties).not.toHaveProperty("requestId");
+
+  // The default clears at the next task, after PostHog's synchronous capture in the same dispatch.
+  const real = createExceptionRequestIds();
+  real.observe(new ApiError({ code: "x", message: "Project not found.", status: 404, requestId: crypto.randomUUID() }));
+  await new Promise((resolve) => setTimeout(resolve, 1));
+  expect(real.attach(exception("ApiError", "Project not found.")).properties).not.toHaveProperty("requestId");
+});
+
+test("a later observation's clear does not drop an earlier dispatch's pending id twice", () => {
+  const ends: (() => void)[] = [];
+  const ids = createExceptionRequestIds({ afterDispatch: (clear) => ends.push(clear) });
+  ids.observe(new ApiError({ code: "x", message: "first", status: 500, requestId: crypto.randomUUID() }));
+  ends[0]!();
+  const requestId = crypto.randomUUID();
+  ids.observe(new ApiError({ code: "x", message: "second", status: 500, requestId }));
+  ends[0]!();
+  expect(ids.attach(exception("ApiError", "second")).properties).toMatchObject({ requestId });
 });
