@@ -24,7 +24,7 @@ const binaryId = crypto.randomUUID();
  * with "adopted", so reaching it means every storage check passed. */
 function reconcile(stored: Partial<ExecutionArtifact>, head: ExecutorArtifactHead | null, resultState: object = {}) {
   const artifact = { id: binaryId, attemptToken: claimId, owner, bindingHash: "b".repeat(64), role: "validated_asset", storageKey: `execution/1/${claimId}/${owner}/binary`,
-    contentType: "image/png", sourceEtag: null, committedAt: null, multipartCompleteIntentAt: null, uploadByteLength: null, byteLength: null, etag: null, checksumSha256: sha, ...stored };
+    contentType: "image/png", sourceEtag: null, multipartUploadId: null, committedAt: null, multipartCompleteIntentAt: null, uploadByteLength: null, byteLength: null, etag: null, checksumSha256: sha, ...stored };
   const heads: string[] = [], updates: Array<Record<string, unknown>> = [];
   const job = { id: "job", workspaceId: "w", projectId: "p", outcomeUnknown: true, claimId, resultState, outputByteLimit: 20 * MiB, providerRef: null, generation: 1, chargedAttempts: 1 };
   const tx = {
@@ -62,7 +62,8 @@ test("a single PUT is not recovered when its object is missing, differs, or has 
 test("only a finished multipart upload or a planned single PUT is a recovery candidate", async () => {
   // Multipart keeps its rule: completion intent, and no stored SHA-256 to compare.
   await expect(reconcile({ uploadByteLength: BigInt(18 * MiB), multipartCompleteIntentAt: new Date() }, { ...png, byteLength: BigInt(18 * MiB) }).result).rejects.toThrow("adopted");
-  for (const stored of [{ uploadByteLength: BigInt(18 * MiB) }, { uploadByteLength: null }, { ...single, sourceEtag: '"pin"' }]) {
+  // A small output that opened a multipart upload before single PUTs existed stays multipart.
+  for (const stored of [{ uploadByteLength: BigInt(18 * MiB) }, { uploadByteLength: null }, { ...single, sourceEtag: '"pin"' }, { ...single, multipartUploadId: "upload" }]) {
     const f = reconcile(stored, { ...png, sha256: sha });
     await expect(f.result).rejects.toMatchObject({ code: "generated_media_provider_result_unavailable" });
     expect(f.heads).toEqual([]);
