@@ -122,6 +122,7 @@ describe("serverless env check", () => {
   });
   test("lists backend settings left in web by name only", () => {
     expect(webBackendVariables(web({ DATABASE_URL: "postgresql://secret", STRIPE_SECRET_KEY: "sk_secret", NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: "pk_secret", R2_BUCKET: "x", NEXT_PUBLIC_GOOGLE_CLIENT_ID: "public", NODE_ENV: "development", CLERK_WEBHOOK_SECRET: "whsec" }))).toEqual(["CLERK_WEBHOOK_SECRET", "DATABASE_URL", "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY", "R2_BUCKET", "STRIPE_SECRET_KEY"]);
+    expect(webBackendVariables(web({ ALERT_WEBHOOK_URL: "https://discord.test", CLOUDFLARE_ACCOUNT_ID: "account", CLOUDFLARE_ANALYTICS_TOKEN: "token" }))).toEqual(["ALERT_WEBHOOK_URL", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_ANALYTICS_TOKEN"]);
     expect(webBackendVariables(web())).toEqual([]);
   });
 });

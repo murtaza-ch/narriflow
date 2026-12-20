@@ -1,9 +1,10 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { getPrismaClient } from "@narriflow/db/client";
-import { logFailure } from "./log-failure";
+import { readApiMetrics, type ApiMetricsSummary } from "./api-metrics";
+import { describeFailure, logFailure } from "./log-failure";
 import { countRenders, FINISHED_STATES, publishDelayP95Seconds, sharedMetricSql, sqlBounds, type PublishDelay, type RenderOutcome } from "./platform-metrics";
 import { accessibleProjectSql } from "./project-access";
-import { readServiceEnvironment } from "./runtime-environment";
+import { readServiceEnvironment, type ServiceEnvironment } from "./runtime-environment";
 
 /** Longer than the hourly cron, because that cron's reconcile is what redelivers a failed dispatch. */
 const STUCK_DISPATCH_SECONDS = 75 * 60;
@@ -17,6 +18,11 @@ const GENERATION_FAILURE_RATE = 0.2;
 const MIN_PUBLISH_FAILURES = 3;
 /** A post takes 30 to 45 seconds, so a clean batch of 10 stays under it. */
 const PUBLISH_DELAY_P95_SECONDS = 600;
+/** Fewer requests than this in an hour is too few for a rate to mean anything. */
+const MIN_API_REQUESTS = 100;
+const API_SERVER_ERROR_RATE = 0.01;
+/** The `dataset` of the `API_METRICS` binding in `apps/api/wrangler.jsonc`. */
+const API_METRICS_DATASET = "narriflow_api_dev";
 const HEARTBEAT_TIMEOUT_MS = 10_000;
 
 export interface OperationalSnapshot {
@@ -54,6 +60,29 @@ export function evaluateOperationalHealth(snapshot: OperationalSnapshot): Operat
     alerts.push({ key: "publish_delay", severity: "warning", summary: `Posts published in the last hour went out ${Math.round(snapshot.publishDelayP95Seconds / 60)} minutes late at p95` });
   }
   return alerts;
+}
+
+const count = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+
+/** The API's own requests, from Analytics Engine rather than the database. Null when unread. */
+export function evaluateApiHealth(api: Pick<ApiMetricsSummary, "requests" | "serverErrors"> | null): OperationalAlert[] {
+  if (!api || api.requests < MIN_API_REQUESTS || api.serverErrors / api.requests <= API_SERVER_ERROR_RATE) return [];
+  const percent = (api.serverErrors / api.requests * 100).toFixed(1);
+  return [{ key: "api_errors", severity: "warning", summary: `${percent}% of API requests failed with a server error in the last hour (${count.format(api.serverErrors)} of ${count.format(api.requests)})` }];
+}
+
+/** Optional, like the webhook: without both settings nothing is read. Never rejects, so a
+ * failed query costs only this alert. Its hour ends at the query, not at `scheduledAt`:
+ * `readApiMetrics` reads `NOW() - 1 hour`. */
+async function readApiHealth(environment: ServiceEnvironment, request?: typeof fetch): Promise<ApiMetricsSummary | null> {
+  const accountId = environment.CLOUDFLARE_ACCOUNT_ID, apiToken = environment.CLOUDFLARE_ANALYTICS_TOKEN;
+  if (!accountId || !apiToken) return null;
+  try {
+    return await readApiMetrics({ accountId, apiToken, dataset: API_METRICS_DATASET, windowHours: 1, request });
+  } catch (error) {
+    console.warn(JSON.stringify({ level: "warn", message: "api_metrics_read_failed", error: describeFailure(error) }));
+    return null;
+  }
 }
 
 const HOUR_MS = 60 * 60_000;
@@ -182,6 +211,7 @@ export function formatAlertMessage(alerts: OperationalAlert[]): string {
 export async function runOperationalHealthCheck(dependencies: { scheduledAt: Date; database?: Pick<PrismaClient, "$queryRaw">; request?: typeof fetch }): Promise<void> {
   const environment = readServiceEnvironment();
   const heartbeat = environment.HEARTBEAT_URL, discord = environment.ALERT_WEBHOOK_URL;
+  const api = readApiHealth(environment, dependencies.request);
   let alerts: OperationalAlert[];
   try {
     const database = dependencies.database ?? getPrismaClient();
@@ -191,6 +221,7 @@ export async function runOperationalHealthCheck(dependencies: { scheduledAt: Dat
     logFailure("operational_health_check_failed", error);
     alerts = [{ key: "health_check_failed", severity: "critical", summary: "The operational health check could not run" }];
   }
+  alerts.push(...evaluateApiHealth(await api));
   for (const alert of alerts) if (alert.key !== "health_check_failed") logFailure(`operational_${alert.severity}`, Object.assign(new Error(alert.summary), { code: alert.key }));
   const critical = alerts.filter(alert => alert.severity === "critical").map(alert => alert.summary);
   await Promise.all([

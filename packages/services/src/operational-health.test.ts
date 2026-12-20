@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { installFailureReporter } from "./log-failure";
-import { countedWindow, discordPayload, discordWebhookUrl, evaluateOperationalHealth, pingHeartbeat, postToDiscord, readOperationalSnapshot, runOperationalHealthCheck, type OperationalSnapshot } from "./operational-health";
+import { countedWindow, discordPayload, discordWebhookUrl, evaluateApiHealth, evaluateOperationalHealth, pingHeartbeat, postToDiscord, readOperationalSnapshot, runOperationalHealthCheck, type OperationalSnapshot } from "./operational-health";
 import { FINISHED_STATES, sharedMetricSql, sqlBounds, type PublishDelay, type RenderOutcome } from "./platform-metrics";
 import { withServiceEnvironment } from "./runtime-environment";
 
@@ -39,6 +39,22 @@ describe("evaluateOperationalHealth", () => {
     expect(keys({ publishDelayP95Seconds: 601 })).toEqual(["warning:publish_delay"]);
     expect(keys({ publishDelayP95Seconds: null })).toEqual([]);
   });
+});
+
+describe("evaluateApiHealth", () => {
+  test("more than 1% server errors over at least 100 requests warns in plain words", () => {
+    expect(evaluateApiHealth({ requests: 2000, serverErrors: 36 })).toEqual([
+      { key: "api_errors", severity: "warning", summary: "1.8% of API requests failed with a server error in the last hour (36 of 2,000)" },
+    ]);
+  });
+  test("a quiet hour stays silent however many of its requests failed", () => {
+    expect(evaluateApiHealth({ requests: 99, serverErrors: 50 })).toEqual([]);
+  });
+  test("exactly 1% stays silent", () => {
+    expect(evaluateApiHealth({ requests: 1000, serverErrors: 10 })).toEqual([]);
+    expect(evaluateApiHealth({ requests: 1000, serverErrors: 11 }).map(alert => alert.key)).toEqual(["api_errors"]);
+  });
+  test("metrics that were not read raise nothing", () => expect(evaluateApiHealth(null)).toEqual([]));
 });
 
 describe("discordPayload", () => {
@@ -138,6 +154,78 @@ describe("runOperationalHealthCheck", () => {
     const { calls, request } = recorder();
     await withServiceEnvironment({}, () => runOperationalHealthCheck({ scheduledAt, database: database(healthy), request }));
     expect(calls).toEqual([]);
+  });
+});
+
+describe("api_errors in the hourly check", () => {
+  const analytics = "https://api.cloudflare.com/client/v4/accounts/account-1/analytics_engine/sql";
+  const token = "cf-analytics-token-value";
+  const secrets = { HEARTBEAT_URL: heartbeat, ALERT_WEBHOOK_URL: chat, CLOUDFLARE_ACCOUNT_ID: "account-1", CLOUDFLARE_ANALYTICS_TOKEN: token };
+  /** Discord and the heartbeat as `recorder`; Analytics Engine answers with `metrics`, or fails. */
+  function withAnalytics(metrics: { requests: number; serverErrors: number } | "fail") {
+    const calls: Array<{ url: string; headers?: HeadersInit; body?: unknown }> = [];
+    const request = (async (url: string, init?: RequestInit) => {
+      calls.push({ url, headers: init?.headers, body: init?.body });
+      if (url !== analytics) return created();
+      if (metrics === "fail") return new Response("forbidden", { status: 403 });
+      // The SQL API returns 64-bit counts as strings.
+      return Response.json({ data: [{ route: "/api/projects", requests: String(metrics.requests), serverErrors: String(metrics.serverErrors), p95Ms: 120 }] });
+    }) as unknown as typeof fetch;
+    return { calls, request };
+  }
+  afterEach(() => installFailureReporter(undefined));
+
+  test("a server error rate over 1% posts a warning and keeps the heartbeat healthy", async () => {
+    const { calls, request } = withAnalytics({ requests: 2000, serverErrors: 36 });
+    installFailureReporter(() => undefined);
+    await withServiceEnvironment(secrets, () => runOperationalHealthCheck({ scheduledAt, database: database(healthy), request }));
+    const query = calls.find(call => call.url === analytics);
+    expect(query?.headers).toEqual({ Authorization: `Bearer ${token}` });
+    expect(String(query?.body)).toContain("FROM narriflow_api_dev WHERE timestamp > NOW() - INTERVAL '1' HOUR");
+    expect(calls.find(call => call.url.startsWith(heartbeat))?.url).toBe(heartbeat);
+    expect(chatContent(calls)).toEqual(["🟠 Warning `api_errors`: 1.8% of API requests failed with a server error in the last hour (36 of 2,000)"]);
+  });
+  test("a healthy rate posts nothing", async () => {
+    const { calls, request } = withAnalytics({ requests: 2000, serverErrors: 20 });
+    await withServiceEnvironment(secrets, () => runOperationalHealthCheck({ scheduledAt, database: database(healthy), request }));
+    expect(chatContent(calls)).toEqual([]);
+  });
+  test("without both Cloudflare settings nothing is read and nothing is logged", async () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      for (const missing of ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_ANALYTICS_TOKEN"] as const) {
+        const { calls, request } = withAnalytics({ requests: 2000, serverErrors: 500 });
+        const { [missing]: _left, ...partial } = secrets;
+        await withServiceEnvironment(partial, () => runOperationalHealthCheck({ scheduledAt, database: database(healthy), request }));
+        expect(calls.map(call => call.url)).toEqual([heartbeat]);
+      }
+      expect(warn).not.toHaveBeenCalled();
+    } finally { warn.mockRestore(); }
+  });
+  test("a failed query is logged without the token, and the other alerts and the heartbeat still go out", async () => {
+    const { calls, request } = withAnalytics("fail");
+    installFailureReporter(() => undefined);
+    const warn = spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      await withServiceEnvironment(secrets, () => runOperationalHealthCheck({ scheduledAt, database: database({ ...healthy, publishFailures: 4 }), request }));
+      const lines = warn.mock.calls.map(([line]) => String(line));
+      const failure = lines.map(line => JSON.parse(line) as { level: string; message: string }).find(line => line.message === "api_metrics_read_failed");
+      expect(failure?.level).toBe("warn");
+      expect(lines.join("\n")).not.toContain(token);
+    } finally { warn.mockRestore(); }
+    expect(calls.find(call => call.url.startsWith(heartbeat))?.url).toBe(heartbeat);
+    expect(chatContent(calls)).toEqual(["🟠 Warning `publish_failures`: 4 social posts failed in the last hour"]);
+  });
+  test("a database failure still reports the API's own errors", async () => {
+    const { calls, request } = withAnalytics({ requests: 500, serverErrors: 100 });
+    installFailureReporter(() => undefined);
+    const warn = spyOn(console, "warn").mockImplementation(() => undefined);
+    try { await withServiceEnvironment(secrets, () => runOperationalHealthCheck({ scheduledAt, database: database(new Error("database down")), request })); }
+    finally { warn.mockRestore(); }
+    expect(chatContent(calls)[0]?.split("\n")).toEqual([
+      "🔴 Critical `health_check_failed`: The operational health check could not run",
+      "🟠 Warning `api_errors`: 20.0% of API requests failed with a server error in the last hour (100 of 500)",
+    ]);
   });
 });
 

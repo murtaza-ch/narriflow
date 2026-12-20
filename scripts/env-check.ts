@@ -49,6 +49,7 @@ const BACKEND_NAME_PREFIXES = [
   "DATABASE_", "DIRECT_URL", "R2_", "UPSTASH_", "STRIPE_", "NEXT_PUBLIC_STRIPE_", "OPENAI_", "ELEVENLABS_", "RESEND_",
   "SOCIAL_", "TIKTOK_", "GOOGLE_CLIENT_", "META_", "LINKEDIN_", "X_CLIENT_", "ZOOM_", "REVIEW_", "CLERK_WEBHOOK_",
   "CLERK_OAUTH_", "MCP_", "PEXELS_", "GENERATED_", "NARRIFLOW_EMAIL_", "PLATFORM_STAFF_", "ALERT_WEBHOOK_", "HEARTBEAT_", "SUMMARY_HEARTBEAT_",
+  "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_ANALYTICS_",
 ] as const;
 
 /** Names (never values) of backend settings present in the web file. Vercel must not hold them either. */

@@ -31,6 +31,7 @@ The hourly check lives in `packages/services/src/operational-health.ts`, which h
 | `attempts_expired` | Warning | At least 3 attempts expired in the last hour |
 | `generation_failures` | Warning | At least 3 failures and 20% of the last hour's intake and generation outcomes, one vote per outcome. An intake that handed off to a generation finishes with it and is counted only as that generation. An intake that failed before handing off, including an upload that never became a Project, counts as the intake. Cancels count as neither. The handoff is read from the Ingest Job, so if a Free Project is purged in the same hour its generation failed, that failure counts twice. Purge comes 72 hours after creation, so this is rare. |
 | `publish_failures` | Warning | At least 3 `social_post.finished` events with state `failed` in the last hour. Every path that fails a post emits one: an attempt's settlement, a provider webhook, the publisher's own stops, an export that failed before any attempt, and recovery. |
+| `api_errors` | Warning | More than 1% of the API's requests in the last hour answered 5xx, over at least 100 requests. It reads the [API metrics](job-timeline.md#api-metrics-workers-analytics-engine) in Analytics Engine, not the database, and stays off until `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_ANALYTICS_TOKEN` are both set. Its hour ends when the query runs, not 5 minutes before the tick, so it can overlap the next tick's hour by a few minutes. A failed query is logged as `api_metrics_read_failed` and costs only this alert. A failed database read still lets it fire. |
 | `publish_delay` | Warning | Automated direct posts that went live in the last hour did so more than 600 seconds after their scheduled time at p95. A TikTok inbox delivery and a post a person confirmed by hand end when that person acts, so they are left out. A post takes 30 to 45 seconds, so a clean batch of 10 stays under it. |
 
 Each hour with an alert posts one Discord message that lists them all. A healthy hour posts nothing. Critical alerts also send a failure signal to Healthchecks.io, which posts to the same channel. A missed heartbeat means the Worker cron, maintenance or the database did not run.
@@ -55,8 +56,12 @@ The product-events forwarder still sends `social_post_fail` to PostHog until its
 2. **Healthchecks.io.** Add the Discord integration with its webhook. Leave email off for these checks.
    - Hourly check: 1-hour period, 15-minute grace. Run `bunx wrangler secret put HEARTBEAT_URL` with its ping URL.
    - Daily summary check: 1-day period, 1-hour grace. Run `bunx wrangler secret put SUMMARY_HEARTBEAT_URL` with its ping URL. It is pinged healthy only once Discord returns the created message. It fails when Discord refuses or does not confirm the summary, or the summary cannot be built, and goes down when no summary arrives.
-3. **UptimeRobot.** On the free plan, add two HTTP monitors at a 5-minute interval: the web origin and `${API_ORIGIN}/api/health`. Do not probe `/api/ready`: it queries Postgres and would keep Neon Free awake. Add the Discord integration with its webhook.
-4. **PostHog.** Create a US Cloud project.
+3. **Cloudflare Analytics Engine**, for `api_errors`.
+   - In the Cloudflare dashboard, create an account API token with the single permission Account → Account Analytics → Read, scoped to the Narriflow account.
+   - Run `bunx wrangler secret put CLOUDFLARE_ACCOUNT_ID` and then `bunx wrangler secret put CLOUDFLARE_ANALYTICS_TOKEN` from `apps/api`. The account ID is the `account_id` in `apps/api/wrangler.jsonc`.
+   - Before relying on the alert, run the query in the [job timeline runbook](job-timeline.md#api-metrics-workers-analytics-engine) once by hand against dev and check its counts against Workers Logs.
+4. **UptimeRobot.** On the free plan, add two HTTP monitors at a 5-minute interval: the web origin and `${API_ORIGIN}/api/health`. Do not probe `/api/ready`: it queries Postgres and would keep Neon Free awake. Add the Discord integration with its webhook.
+5. **PostHog.** Create a US Cloud project.
    - Set `NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN` in Vercel and redeploy web.
    - Run `bunx wrangler secret put POSTHOG_PROJECT_TOKEN` from `apps/api`. Use the same value.
    - In Error tracking, add an alert for new and reopened issues, sent to the Discord webhook. PostHog's issue alerts post to Slack, Discord, Teams or a webhook. They cannot send email.
