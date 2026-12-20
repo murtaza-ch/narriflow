@@ -46,7 +46,7 @@ The check runs inside the hourly cron on purpose. On Neon Free a tighter schedul
 
 `publish_failures` and `publish_delay` replace the two PostHog insight alerts, "Publishing failures" and "Publish delay over 10 minutes". They now alert within the hour instead of up to 3 hours later. **The owner deletes those two PostHog alerts by hand.** That frees two of the five insight alerts PostHog Free allows.
 
-The product-events forwarder still sends `social_post_fail` to PostHog until its own change removes it. Nothing alerts on that event any more.
+The product-events forwarder no longer sends `social_post_fail` or `social_post_cancel` to PostHog (see `docs/tracking-plan.md`); publish failures are read from `SocialPost` and alerted on here.
 
 ## Setup
 

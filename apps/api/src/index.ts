@@ -2,7 +2,7 @@ import { runOperationalHealthCheck } from "@narriflow/services/operational-healt
 import { runDailySummary } from "@narriflow/services/platform-metrics-report";
 import { forwardProductEvents } from "@narriflow/services/product-events";
 import { loadApiConfig } from "./config";
-import { installWorkerFailureReporter, sendProductEvents } from "./failure-reporter-runtime";
+import { installWorkerFailureReporter, productEventSender } from "./failure-reporter-runtime";
 import { createProductionApp } from "./runtime";
 import { createApiWorker } from "./worker";
 import { getWorkerMaintenanceRuntime } from "./workflows/maintenance-runtime";
@@ -17,7 +17,7 @@ export default {
     },
   }),
   scheduled: createMaintenanceScheduledHandler({ createRuntime: getWorkerMaintenanceRuntime, checkHealth: scheduledAt => runOperationalHealthCheck({ scheduledAt }),
-    forwardEvents: scheduledAt => forwardProductEvents({ scheduledAt, send: sendProductEvents }),
+    forwardEvents: scheduledAt => forwardProductEvents({ scheduledAt, send: productEventSender() }),
     summarizeDay: scheduledAt => runDailySummary({ scheduledAt }) }),
 };
 
