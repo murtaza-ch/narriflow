@@ -35,6 +35,11 @@
   "r2_buckets": [
     { "binding": "MEDIA_BUCKET", "bucket_name": "narriflow-dev" }
   ],
+  // One point per request: route, status class, duration. 2xx sampled at 10%
+  // (`packages/services/src/api-metrics.ts`). Created on the first write.
+  "analytics_engine_datasets": [
+    { "binding": "API_METRICS", "dataset": "narriflow_api_dev" }
+  ],
   // PostgreSQL admission is reopened only after migrations and runtime wiring.
   // RENDER_MAX_ADMITTED_GROUPS is sized to the database: every admitted group's commands take the
   // Workspace lock over Hyperdrive's 30 origin connections. The Modal plan's container limit (with

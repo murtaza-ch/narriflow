@@ -1,6 +1,7 @@
 import {appendYouTubeReceiptEnrichment,trackPublishedVideo} from "./publication-observations";
 import { lockPublicationAttempt } from "./publication-locks";
 import { wakeNextAccountPosts } from "./publication-dispatch";
+import { publicationRetryLineageDeadline } from "./publication-budget";
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { emitSocialPostFinished } from "./social-post-finished";
@@ -236,13 +237,18 @@ export function createInMemorySocialPublicationAttemptStore(
 					})
 				: null;
 			let lineageRecord = record;
+			let lineageBudgetWaitMs = record.attempt.budgetWaitMs ?? 0;
 			while (lineageRecord.attempt.priorAttemptId) {
 				const prior = records.get(lineageRecord.attempt.priorAttemptId);
 				if (!prior) break;
 				lineageRecord = prior;
+				lineageBudgetWaitMs += prior.attempt.budgetWaitMs ?? 0;
 			}
-			const lineageDeadline =
-				lineageRecord.attempt.startedAt.getTime() + input.retry.maxElapsedMs;
+			const lineageDeadline = publicationRetryLineageDeadline({
+				startedAt: lineageRecord.attempt.startedAt,
+				budgetWaitMs: lineageBudgetWaitMs,
+				maxElapsedMs: input.retry.maxElapsedMs,
+			});
 			if (nextActionAt && nextActionAt.getTime() <= lineageDeadline) {
 				record.socialPost.status = "scheduled";
 				record.socialPost.errorCode = input.code;
@@ -437,6 +443,7 @@ function rowToLoadedAttempt(
 			nextActionAt: row.nextActionAt,
 			providerCallCount: row.providerCallCount,
 			startedAt: row.startedAt,
+			budgetWaitMs: row.budgetWaitMs,
 			phaseStartedAt: row.phaseStartedAt,
 			processingDeadline: row.processingDeadline,
 			reconciliationDeadline: row.reconciliationDeadline,
@@ -891,6 +898,10 @@ export function createPrismaSocialPublicationAttemptStore(database: () => Prisma
 						select: { startedAt: true },
 					},
 				);
+				const lineageBudgetWait = await tx.socialPublicationAttempt.aggregate({
+					where: { socialPostId: row.socialPostId },
+					_sum: { budgetWaitMs: true },
+				});
 				const retryCandidate =
 					input.disposition === "safe_retry" &&
 					!input.submissionMayHaveStarted &&
@@ -903,8 +914,11 @@ export function createPrismaSocialPublicationAttemptStore(database: () => Prisma
 							retry: input.retry,
 						})
 					: null;
-				const lineageDeadline =
-					lineageStart.startedAt.getTime() + input.retry.maxElapsedMs;
+				const lineageDeadline = publicationRetryLineageDeadline({
+					startedAt: lineageStart.startedAt,
+					budgetWaitMs: lineageBudgetWait._sum.budgetWaitMs ?? 0,
+					maxElapsedMs: input.retry.maxElapsedMs,
+				});
 				await tx.socialPublicationAttempt.update({
 					where: { id: row.id },
 					data: {

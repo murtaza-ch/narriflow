@@ -197,5 +197,10 @@
   "20261215020000_workflow_run_selection_summary",
   "20261215030000_spare_moments",
   "20261215040000_project_purge_inventory",
-  "20261217010000_drop_automatic_stock_credits"
+  "20261217010000_drop_automatic_stock_credits",
+  "20261220010000_media_cleanup_batch_pages",
+  "20261220010000_platform_metrics_indexes",
+  "20261220010000_publication_budget_window",
+  "20261220080000_product_event_cursor",
+  "20261221010000_workflow_event_run_stage_index"
 ]

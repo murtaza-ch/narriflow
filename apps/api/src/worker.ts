@@ -12,6 +12,7 @@ import { loadCorsAllowedOrigins } from "./config";
 import { databaseBusyResponse, GENERIC_SERVER_MESSAGE, jsonError } from "./http/errors";
 import { logFailure } from "@narriflow/services/log-failure";
 import { readExecutionRegistrationReceipt, executionRegistrationFailureResponse } from "./http/execution-registration";
+import { observeRequest, recordRequest, type RequestObservation } from "./http/logging";
 
 interface WorkerApiApp {
   fetch(request: Request, bindings: ApiWorkerBindings, context: ExecutionContext): Response | Promise<Response>;
@@ -43,16 +44,38 @@ export function createApiWorker(dependencies: ApiWorkerDependencies) {
       if (request.method === "GET" && path === "/api/health") {
         return healthResponse(bindings.CF_VERSION_METADATA?.id ?? "dev", crypto.randomUUID(), bindings.ADMISSION_STATE);
       }
+      // Logged once, here, with the response the client receives and the finished scope's statements.
+      const startedAt = Date.now();
+      const observation: RequestObservation = {};
+      const current: { scope?: DatabaseScope } = {};
+      const response = await observeRequest(observation, () => answer(request, bindings, context, observation, current));
+      recordRequest({ observation, method: request.method, status: response.status, durationMs: Date.now() - startedAt,
+        dbStatements: current.scope?.statements, dataset: bindings.API_METRICS });
+      return response;
+    },
+  };
+
+  /** Everything after liveness. `current.scope` is the request's own database scope: independent
+   * invocations nest in it, so its count includes theirs. */
+  async function answer(request: Request, bindings: ApiWorkerBindings, context: ExecutionContext, observation: RequestObservation,
+    current: { scope?: DatabaseScope }): Promise<Response> {
+      const path = new URL(request.url).pathname;
       if (bindings.ADMISSION_STATE === "fenced" || bindings.ADMISSION_STATE === "closed" && !continuesAcceptedWork(request.method,path)) {
         const headers = bindings.ADMISSION_STATE === "closed" ? refusalHeaders(bindings, request) : {};
-        return drainingResponse(request, { state: bindings.ADMISSION_STATE, requestId: crypto.randomUUID(), headers });
+        observation.requestId = crypto.randomUUID();
+        return drainingResponse(request, { state: bindings.ADMISSION_STATE, requestId: observation.requestId, headers });
       }
       try {
         const environment = workerServiceEnvironment(bindings);
         // MCP callbacks can continue after fetch returns an SSE Response. Capture
         // settings and a factory, never a Prisma client or an open socket.
+        const openScope = (independent: boolean) => {
+          const scope = (dependencies.createScope ?? ((connectionString, priority) => createDatabaseScope({ connectionString, priority })))(bindings.HYPERDRIVE.connectionString, "request");
+          if (!independent) current.scope = scope;
+          return scope;
+        };
         const invoke = <T>(operation: () => Promise<T>, independent: boolean): Promise<T> => withWorkerServices(bindings, environment, () => withDatabaseScope(
-          (dependencies.createScope ?? ((connectionString, priority) => createDatabaseScope({ connectionString, priority })))(bindings.HYPERDRIVE.connectionString, "request"), async () => {
+          openScope(independent), async () => {
             let result: T | undefined, returned = false;
             try {
               return await withExecutionDispatches(async () => { result = await operation(); returned = true; return result; }, { independent, deliver: settleExecutionDispatches });
@@ -77,12 +100,12 @@ export function createApiWorker(dependencies: ApiWorkerDependencies) {
         }
       } catch (error) {
         // Nothing below this line answered. Without this the runtime returns an opaque 1101 with no log.
-        const requestId = crypto.randomUUID();
+        const requestId = observation.requestId ?? crypto.randomUUID();
+        observation.requestId = requestId;
         if (databaseBusy(error)) return databaseBusyResponse(requestId, refusalHeaders(bindings, request));
         // Outside the invocation scope, so the reporter needs its settings restored.
         withServiceEnvironment(workerServiceEnvironment(bindings), () => logFailure("worker_unhandled_failure", error, { requestId, method: request.method }));
         return jsonError(500, "internal_error", GENERIC_SERVER_MESSAGE, requestId, refusalHeaders(bindings, request));
       }
-    },
-  };
+  }
 }

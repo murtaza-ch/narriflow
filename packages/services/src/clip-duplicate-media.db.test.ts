@@ -16,7 +16,7 @@ import {
 import { ClipService } from "./clip.service";
 import { createDatabaseTestContext } from "@narriflow/db/testing";
 import { bindServiceTestEnvironment } from "./runtime-test-support";
-import { createMediaCleanupControl, queueMediaCleanupWithinTransaction } from "./media-cleanup-control";
+import { createMediaCleanupControl, queueMediaCleanupBatchWithinTransaction } from "./media-cleanup-control";
 import { mediaCleanupObjectRetainUntil } from "./media-cleanup-holds";
 
 const dbDescribe = clipPersistenceDbTestEnabled ? describe : describe.skip;
@@ -252,17 +252,19 @@ dbDescribe("Clip duplicate media PostgreSQL invariants", () => {
       origin: "clip_duplicate_compensation", projectId: fixture.project.id,
       clipId: randomUUID(), cleanupClass: "mutable_render",
       objectKey: `projects/${fixture.project.id}/clips/unrelated.mp4`,
-      nextAttemptAt: new Date("2000-01-01T00:00:00.000Z"),
+      // Not yet due: a page claims every due row, so only a later row stays untouched.
+      nextAttemptAt: new Date("2100-01-01T00:00:00.000Z"),
     } });
-    const reference = await prisma.$transaction(tx => queueMediaCleanupWithinTransaction(tx, obligation.id));
+    const [reference] = await prisma.$transaction(tx => queueMediaCleanupBatchWithinTransaction(tx, [obligation.id]));
     if (!reference) throw Error("Expected cleanup command");
     const deleted: string[] = [];
     const control = createMediaCleanupControl({ database: prisma, register: async () => {},
-      hold: mediaCleanupObjectRetainUntil, storage: { deleteExact: async key => {
+      hold: mediaCleanupObjectRetainUntil, storage: { deleteBatch: async keys => {
         const claimed = await prisma.mediaCleanupObligation.findUniqueOrThrow({ where: { id: obligation.id } });
         expect(claimed.claimId).not.toBe(interruptedClaimId);
         expect(claimed.claimExpiresAt!.getTime()).toBeGreaterThan(Date.now());
-        deleted.push(key);
+        deleted.push(...keys);
+        return new Set(keys);
       } },
     });
     expect(await control.run(reference)).toMatchObject({ kind: "complete" });

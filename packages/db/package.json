@@ -28,7 +28,8 @@
     "build": "bun run prisma:generate && tsc -p tsconfig.build.json",
     "typecheck": "bun run prisma:generate && tsc -p tsconfig.json --noEmit",
     "clean": "rm -rf dist",
-    "test": "bun test src"
+    "test": "bun test src scripts",
+    "job:timeline": "bun scripts/job-timeline.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "7.7.0",

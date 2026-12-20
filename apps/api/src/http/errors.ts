@@ -4,8 +4,8 @@ import { boundedExpectedDomainFailureDetails, type ExpectedDomainFailure, type E
 import type { ApiErrorBody } from "@narriflow/validators/api/errors";
 import type { Context, Next } from "hono";
 import type { ApiEnv } from "./env";
+import { routeLabel } from "./logging";
 import { HTTPException } from "hono/http-exception";
-import { routePath } from "hono/route";
 import {
   AuthenticatedRequestFailure,
   type AuthenticatedRequestFailureCategory,
@@ -173,7 +173,7 @@ function logUnexpected(c: Context<ApiEnv>, requestId: string, cause: unknown): v
   logFailure(
     "unexpected_request_failure",
     cause,
-    { requestId, method: c.req.method, route: routePath(c, -1) },
+    { requestId, method: c.req.method, route: routeLabel(c) },
     { messages: c.get("quietFailureText") !== true },
   );
 }

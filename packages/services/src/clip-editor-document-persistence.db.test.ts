@@ -31,7 +31,7 @@ import {
   createClipPersistenceFixture,
   openClipPersistenceTestDatabase,
 } from "./clip-persistence-db-test-support";
-import { createMediaCleanupControl, queueMediaCleanupWithinTransaction } from "./media-cleanup-control";
+import { createMediaCleanupControl, queueMediaCleanupBatchWithinTransaction } from "./media-cleanup-control";
 import { mediaCleanupObjectRetainUntil } from "./media-cleanup-holds";
 import { clipService } from "./clip.service";
 
@@ -841,16 +841,17 @@ dbDescribe("Clip Editor Document Persistence PostgreSQL invariants", () => {
   test("expired exact cleanup ownership recovers and a late HTTP acknowledgement cannot settle twice", scopedDatabase.bind(async () => {
     const f = await fixture();
     const row = await prisma.mediaCleanupObligation.create({data:{origin:"clip_editor_document_persistence",projectId:f.project.id,clipId:f.clip.id,cleanupClass:"mutable_render",objectKey:`projects/${f.project.id}/renders/expired.mp4`,nextAttemptAt:new Date(0)}});
-    const reference=(await prisma.$transaction(tx=>queueMediaCleanupWithinTransaction(tx,row.id)))!;
+    const queue=async()=>(await prisma.$transaction(tx=>queueMediaCleanupBatchWithinTransaction(tx,[row.id])))[0]!;
+    const reference=await queue();
     let started!:()=>void,release!:()=>void,deletes=0;
     const ready=new Promise<void>(resolve=>{started=resolve;}),gate=new Promise<void>(resolve=>{release=resolve;});
-    const control=createMediaCleanupControl({database:prisma,hold:mediaCleanupObjectRetainUntil,register:async ids=>{expect(await prisma.executionDispatch.count({where:{id:{in:[...ids]}}})).toBe(ids.length);},storage:{async deleteExact(key){expect(key).toBe(row.objectKey);if(++deletes===1){started();await gate;}}}});
+    const control=createMediaCleanupControl({database:prisma,hold:mediaCleanupObjectRetainUntil,register:async ids=>{expect(await prisma.executionDispatch.count({where:{id:{in:[...ids]}}})).toBe(ids.length);},storage:{async deleteBatch(keys){expect(keys).toContain(row.objectKey);if(++deletes===1){started();await gate;}return new Set(keys);}}});
     const stale=control.run(reference);await ready;
     const owner=await prisma.mediaCleanupObligation.findUniqueOrThrow({where:{id:row.id}});
     expect(await prisma.mediaCleanupObligation.updateMany({where:{id:row.id,claimId:owner.claimId},data:{claimExpiresAt:new Date(0)}})).toEqual({count:1});
-    expect(await control.run(reference)).toMatchObject({kind:"complete"});
+    expect(await control.run(await queue())).toMatchObject({kind:"complete",deleted:1});
     const completed=await prisma.mediaCleanupObligation.findUniqueOrThrow({where:{id:row.id}});
-    release();expect(await stale).toMatchObject({kind:"superseded"});
+    release();expect(await stale).toMatchObject({kind:"complete",deleted:0});
     expect(await prisma.mediaCleanupObligation.findUniqueOrThrow({where:{id:row.id}})).toEqual(completed);
     expect(completed).toMatchObject({attemptCount:2,claimId:null,completedAt:expect.any(Date)});expect(deletes).toBe(2);
     await control.run(reference);expect(deletes).toBe(2);
@@ -875,13 +876,17 @@ dbDescribe("Clip Editor Document Persistence PostgreSQL invariants", () => {
 
   test("concurrent exact cleanup commands cannot own the same obligation", scopedDatabase.bind(async () => {
     const row=await prisma.mediaCleanupObligation.create({data:{origin:"clip_editor_document_persistence",cleanupClass:"preview_proxy",objectKey:`private/${randomUUID()}/claim.mp4`,nextAttemptAt:new Date(0)}});
-    const reference=(await prisma.$transaction(tx=>queueMediaCleanupWithinTransaction(tx,row.id)))!;
+    const queue=async()=>(await prisma.$transaction(tx=>queueMediaCleanupBatchWithinTransaction(tx,[row.id])))[0]!;
+    const reference=await queue();
     let started!:()=>void,release!:()=>void,deletes=0;
     const ready=new Promise<void>(resolve=>{started=resolve;}),gate=new Promise<void>(resolve=>{release=resolve;});
-    const control=createMediaCleanupControl({database:prisma,register:async()=>{},hold:mediaCleanupObjectRetainUntil,storage:{async deleteExact(){deletes++;started();await gate;}}});
+    const control=createMediaCleanupControl({database:prisma,register:async()=>{},hold:mediaCleanupObjectRetainUntil,storage:{async deleteBatch(keys){deletes++;started();await gate;return new Set(keys);}}});
     const first=control.run(reference);await ready;
-    expect(await control.run(reference)).toMatchObject({kind:"wait"});release();
-    expect(await first).toMatchObject({kind:"complete"});expect(deletes).toBe(1);
+    // A replayed page deletes nothing, and a new page waits for the live claim to expire.
+    expect(await control.run(reference)).toMatchObject({deleted:0});
+    const owner=await prisma.mediaCleanupObligation.findUniqueOrThrow({where:{id:row.id}});
+    expect(await control.run(await queue())).toEqual({kind:"sleep",until:owner.claimExpiresAt!});release();
+    expect(await first).toMatchObject({kind:"complete",deleted:1});expect(deletes).toBe(1);
     expect(await prisma.mediaCleanupObligation.findUniqueOrThrow({where:{id:row.id}})).toMatchObject({attemptCount:1,claimId:null,completedAt:expect.any(Date)});
   }));
 

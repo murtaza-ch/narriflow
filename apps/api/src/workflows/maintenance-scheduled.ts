@@ -8,10 +8,13 @@ import { withWorkerServices, workerServiceEnvironment } from "../worker-services
 type MaintenanceRuntime = Pick<Awaited<ReturnType<typeof createExecutionMaintenanceRuntime>>, "scheduled">;
 interface ScheduledDependencies {
   createRuntime(): Promise<MaintenanceRuntime>;
-  /** Hourly, after registration is confirmed, so a failed run sends no healthy ping. */
-  checkHealth?(): Promise<void>;
-  /** Hourly even after a failed run, because each window is read only once. */
+  /** Hourly, after registration is confirmed, so a failed run sends no healthy ping.
+   * Its counted windows end at `scheduledAt`, so consecutive ticks neither gap nor overlap. */
+  checkHealth?(scheduledAt: Date): Promise<void>;
+  /** Hourly even after a failed run. It pages from its own cursor, so a skipped run only delays events. */
   forwardEvents?(scheduledAt: Date): Promise<void>;
+  /** Daily even after a failed run: the summary reads committed rows, not the run. */
+  summarizeDay?(scheduledAt: Date): Promise<void>;
   createScope?(connectionString: string, priority: DatabaseSlotPriority): DatabaseScope;
 }
 
@@ -27,18 +30,19 @@ export function createMaintenanceScheduledHandler(dependencies: ScheduledDepende
     const scheduledAt = new Date(controller.scheduledTime);
     if (!Number.isFinite(scheduledAt.getTime())) throw Error("maintenance_schedule_invalid");
     await withWorkerServices(bindings, workerServiceEnvironment(bindings), () => withDatabaseScope(
-      // Cron is never refused a Database Slot (it waits, then overdrafts): a refused run is not retried, and each hourly window is read once.
+      // Cron is never refused a Database Slot (it waits, then overdrafts): a refused run is not retried.
       (dependencies.createScope ?? ((connectionString, priority) => createDatabaseScope({ connectionString, priority })))(bindings.HYPERDRIVE.connectionString, "cron"),
       async () => {
         const hourly = cadence === "hourly";
         try {
           await withExecutionDispatches(async () => { await (await dependencies.createRuntime()).scheduled({ cadence, scheduledAt, admissionState }); });
-          if (hourly) await dependencies.checkHealth?.();
+          if (hourly) await dependencies.checkHealth?.(scheduledAt);
         } catch (error) {
           logFailure("maintenance_cron_failed", error, { kind: cadence });
           throw error;
         } finally {
           if (hourly) await dependencies.forwardEvents?.(scheduledAt);
+          else await dependencies.summarizeDay?.(scheduledAt);
         }
       },
     ));

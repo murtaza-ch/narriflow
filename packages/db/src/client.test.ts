@@ -2,17 +2,19 @@ import { expect, spyOn, test } from "bun:test";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { Debug, getLogs } from "@prisma/debug";
 import {
+  countingAdapterFactory,
   createDatabaseScope,
   DatabaseBusyError,
   databaseBusy,
   IsolateSlots,
   type DatabaseSlotPriority,
   databaseIsolateId,
+  databaseStatementCount,
   getPrismaClient,
   releaseDatabaseClient,
   withDatabaseScope,
 } from "./client";
-import { emptyPgAdapter } from "./testing";
+import { emptyPgAdapter, recordingPgAdapter } from "./testing";
 
 type Logged = { message?: string; isolate?: string; live?: number; priority?: string; waitedMs?: number; heldMs?: number; borrowed?: boolean; overdraft?: string; reason?: string; queued?: number };
 function logged(calls: unknown[][], message: string): Logged[] {
@@ -743,4 +745,76 @@ test("importing the client module makes no isolate id; the first client does, an
   expect(calls).toBe(1);
   expect(isolates.length).toBe(2);
   expect(isolates[0]).toBe(isolates[1]);
+});
+
+test("a scope counts exactly the statements its clients send to PostgreSQL", async () => {
+  await quietly(async () => {
+    const outer = recordingPgAdapter();
+    const scope = createDatabaseScope({ adapter: outer.adapter, slots: new IsolateSlots({ capacity: 2 }) });
+    let nestedCount = -1;
+    const nested = recordingPgAdapter();
+    const counted = await withDatabaseScope(scope, async () => {
+      await query();
+      await getPrismaClient()!.$transaction(async (tx) => { await tx.$queryRaw`SELECT 1`; await tx.$executeRaw`SELECT 2`; });
+      await getPrismaClient()!.$transaction(async (tx) => { await tx.$queryRaw`SELECT 3`; }, { isolationLevel: "Serializable" });
+      await expect(getPrismaClient()!.$transaction(async (tx) => { await tx.$queryRaw`SELECT 4`; throw new Error("roll back"); })).rejects.toThrow("roll back");
+      // Releasing keeps the count; the reopened client adds to it.
+      await releaseDatabaseClient();
+      await query();
+      await withDatabaseScope(createDatabaseScope({ adapter: nested.adapter, slots: new IsolateSlots({ capacity: 2 }) }), async () => {
+        await query();
+        nestedCount = databaseStatementCount()!;
+      });
+      return databaseStatementCount();
+    });
+    expect(outer.sent.some((sql) => sql === "BEGIN")).toBe(true);
+    expect(outer.sent).toContain("COMMIT");
+    expect(outer.sent).toContain("ROLLBACK");
+    expect(outer.sent.some((sql) => sql.startsWith("SET TRANSACTION ISOLATION LEVEL"))).toBe(true);
+    expect(nestedCount).toBe(nested.sent.length);
+    expect(counted).toBe(outer.sent.length + nested.sent.length);
+    expect(scope.statements).toBe(counted!);
+  });
+  expect(databaseStatementCount()).toBeUndefined();
+});
+
+test("scopes sharing one adapter factory each count only their own statements", async () => {
+  await quietly(async () => {
+    const shared = recordingPgAdapter();
+    const first = createDatabaseScope({ adapter: shared.adapter, slots: new IsolateSlots({ capacity: 2 }) });
+    await withDatabaseScope(first, async () => { await query(); await query(); });
+    const firstSent = shared.sent.length;
+    const second = createDatabaseScope({ adapter: shared.adapter, slots: new IsolateSlots({ capacity: 2 }) });
+    await withDatabaseScope(second, async () => { await query(); });
+    expect(first.statements).toBe(firstSent);
+    expect(second.statements).toBe(shared.sent.length - firstSent);
+    expect(second.statements).toBe(1);
+  });
+});
+
+test("a transaction whose connection checkout fails counts nothing it did not send", async () => {
+  await quietly(async () => {
+    const refused = recordingPgAdapter({ refuseConnections: true });
+    const scope = createDatabaseScope({ adapter: refused.adapter, slots: new IsolateSlots({ capacity: 2 }) });
+    await withDatabaseScope(scope, async () => {
+      await expect(getPrismaClient()!.$transaction(async (tx) => { await tx.$queryRaw`SELECT 1`; }, { isolationLevel: "Serializable" })).rejects.toThrow();
+    });
+    expect(refused.sent).toEqual([]);
+    expect(scope.statements).toBe(0);
+  });
+});
+
+test("savepoints are counted as the adapter sends them", async () => {
+  const recorded = recordingPgAdapter();
+  let statements = 0;
+  const adapter = await countingAdapterFactory(recorded.adapter, () => { statements++; }).connect();
+  const transaction = await adapter.startTransaction();
+  await transaction.createSavepoint("one");
+  await transaction.rollbackToSavepoint("one");
+  await transaction.releaseSavepoint("one");
+  await transaction.executeRaw({ sql: "COMMIT", args: [], argTypes: [] });
+  await transaction.commit();
+  expect(recorded.sent).toEqual(["BEGIN", "SAVEPOINT one", "ROLLBACK TO SAVEPOINT one", "RELEASE SAVEPOINT one", "COMMIT"]);
+  expect(statements).toBe(recorded.sent.length);
+  await adapter.dispose();
 });

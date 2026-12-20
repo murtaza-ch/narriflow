@@ -18,7 +18,7 @@ import { lockWorkspaceUsage } from "./processing-usage";
 import { encodeOperationId } from "./operation-status";
 import { recipeService } from "./recipe.service";
 import { listWorkspaceEvents } from "./workspace-event";
-import { createMediaCleanupControl,queueMediaCleanupWithinTransaction } from "./media-cleanup-control";
+import { createMediaCleanupControl, queueMediaCleanupBatchWithinTransaction } from "./media-cleanup-control";
 import { mediaCleanupObjectRetainUntil } from "./media-cleanup-holds";
 import { ingestExecutionInputHash } from "./ingest-source-execution";
 import {
@@ -1141,9 +1141,9 @@ dbDescribe("Upload Session PostgreSQL invariants", () => {
       // recreates it. The durable obligation survives deleting its session.
       const stored = new Set([key]);
       await prisma.uploadSession.delete({ where: { id: session.id } });
-      let deletes=0;const controller=createMediaCleanupControl({database:prisma,register:async()=>{},hold:mediaCleanupObjectRetainUntil,storage:{async deleteExact(objectKey){deletes++;stored.delete(objectKey);}}});
-      const reference=(await prisma.$transaction(tx=>queueMediaCleanupWithinTransaction(tx,obligation.id)))!;
-      expect(await controller.run(reference)).toMatchObject({kind:"wait",until:obligation.nextAttemptAt});
+      let deletes=0;const controller=createMediaCleanupControl({database:prisma,register:async()=>{},hold:mediaCleanupObjectRetainUntil,storage:{async deleteBatch(keys){deletes++;for(const objectKey of keys)stored.delete(objectKey);return new Set(keys);}}});
+      const reference=(await prisma.$transaction(tx=>queueMediaCleanupBatchWithinTransaction(tx, [obligation.id])))[0]!;
+      expect(await controller.run(reference)).toEqual({kind:"sleep",until:obligation.nextAttemptAt});
       expect(stored.has(key)).toBe(true);expect(deletes).toBe(0);expect((await prisma.mediaCleanupObligation.findUniqueOrThrow({where:{id:obligation.id}})).completedAt).toBeNull();
 
     } finally {
@@ -1231,8 +1231,8 @@ dbDescribe("Upload Session PostgreSQL invariants", () => {
       // stored key represents a transfer that finished after the old70min.
       const stored=new Set([key]);const obligation=await prisma.mediaCleanupObligation.findFirstOrThrow({where:{objectKey:key}});
       expect(obligation.nextAttemptAt.getTime()).toBeLessThan(Date.now());
-      const controller=createMediaCleanupControl({database:prisma,register:async()=>{},hold:mediaCleanupObjectRetainUntil,storage:{async deleteExact(objectKey){expect(objectKey).toBe(key);stored.delete(objectKey);}}});
-      const reference=(await prisma.$transaction(tx=>queueMediaCleanupWithinTransaction(tx,obligation.id)))!;expect(await controller.run(reference)).toMatchObject({kind:"complete"});expect(stored.has(key)).toBe(false);expect(await prisma.mediaCleanupObligation.findUniqueOrThrow({where:{id:obligation.id}})).toMatchObject({completedAt:expect.any(Date)});
+      const controller=createMediaCleanupControl({database:prisma,register:async()=>{},hold:mediaCleanupObjectRetainUntil,storage:{async deleteBatch(keys){expect(keys).toContain(key);for(const objectKey of keys)stored.delete(objectKey);return new Set(keys);}}});
+      const reference=(await prisma.$transaction(tx=>queueMediaCleanupBatchWithinTransaction(tx, [obligation.id])))[0]!;expect(await controller.run(reference)).toMatchObject({kind:"complete"});expect(stored.has(key)).toBe(false);expect(await prisma.mediaCleanupObligation.findUniqueOrThrow({where:{id:obligation.id}})).toMatchObject({completedAt:expect.any(Date)});
 
     } finally {
       await prisma.workspace.delete({ where: { id: workspace.id } });

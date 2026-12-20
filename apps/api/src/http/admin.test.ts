@@ -54,7 +54,7 @@ function build(options: {
     now: () => new Date("2026-10-29T00:00:00.000Z"),
   });
   const app = new Hono<ApiEnv>();
-  app.use("*", apiRequestId());
+  app.use("*", apiRequestId({ mint: () => "admin-request-1" }));
   app.use("*", errorEnvelopeMiddleware());
   app.onError(apiErrorHandler);
   app.notFound(apiNotFoundHandler);
@@ -69,7 +69,6 @@ const call = (app: Hono<ApiEnv>, path: string, token: string | null, method = "G
     headers: {
       ...(token ? { authorization: token } : {}),
       "x-workspace-id": "workspace-a",
-      "x-request-id": "admin-request-1",
     },
   });
 

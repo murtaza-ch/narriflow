@@ -26,7 +26,8 @@ export async function runSelectionHyperdriveGate(connectionString: string) {
 /** Public gate seam used by the disposable-schema test before an edge deployment. */
 export async function runSelectionFinalizationFixture(database: PrismaClient) {
   return withServiceEnvironment({}, async () => {
-    const [guard] = await database.$queryRaw<Array<{ marker: string | null; closed: boolean; database: string; schema: string }>>`SELECT current_database() AS database, current_schema() AS schema,
+    const [guard] = await database.$queryRaw<Array<{ marker: string | null; closed: boolean; database: string; schema: string; startedAt: Date }>>`SELECT current_database() AS database, current_schema() AS schema,
+      clock_timestamp() AT TIME ZONE 'UTC' AS "startedAt",
       to_regclass(quote_ident(current_schema()) || '."_narriflow_platform_lock_gate"')::text AS marker, NOT "admissionOpen" AS closed FROM "ExecutionEpoch" WHERE id=1`;
     const isolated = guard && ((guard.database === "serverless_integration_gates" && guard.schema === "public") ||
       (/^narriflow_serverless_gates_[a-z0-9_]+$/.test(guard.database) && /^serverless_execution_test_[a-z0-9]+$/.test(guard.schema)));
@@ -102,9 +103,10 @@ export async function runSelectionFinalizationFixture(database: PrismaClient) {
           database.workflowRun.findMany({ where: { projectId }, select: { id: true } }), database.clipSelectionWindow.findMany({ where: { projectId }, select: { id: true } }),
           database.workflowEvent.findMany({ where: { projectId }, select: { id: true } }), database.workspaceEvent.findMany({ where: { workspace: { ownerUserId: user.id } }, select: { id: true } }),
         ]);
-        const cleanup = await database.mediaCleanupObligation.findMany({ where: { projectId }, select: { id: true, createdAt: true } });
+        // Cleanup pages are not keyed by row. On this closed isolated branch every
+        // page created since the fixture started belongs to it.
         await database.executionDispatch.deleteMany({ where: { OR: [{ subjectId: { in: [...runs, ...windows, ...events, ...workspaceEvents].map(row => row.id) } }, { subjectId: { startsWith: `pe1.${compactProject}.` } },
-          ...cleanup.map(row => ({ subjectId: { startsWith: `mc1.${row.createdAt.getTime()}.${row.id.replaceAll("-", "")}.` } }))] } });
+          { kind: "maintenance", subjectKind: "maintenance", subjectId: { startsWith: "mc1." }, createdAt: { gte: guard.startedAt } }] } });
         await database.mediaCleanupObligation.deleteMany({ where: { projectId } });
       }
       await database.workspace.deleteMany({ where: { ownerUserId: user.id } }); await database.user.delete({ where: { id: user.id } });
