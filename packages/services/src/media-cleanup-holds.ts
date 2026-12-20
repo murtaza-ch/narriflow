@@ -129,6 +129,18 @@ async function assignedReferenceHeld(tx: Tx, artifact: ExecutionArtifact, now: D
     default: throw new MediaCleanupControlError("cleanup_intent_invalid");
   }
 }
+/** A generated image whose upload completed but whose acknowledgement was lost is
+ * never committed, yet reconciliation adopts exactly this artifact (validated,
+ * checksummed, multipart complete) as the next run's recovery source. Until the
+ * job settles it may be the only copy, so the job holds it. */
+async function recoverableGeneratedOutputHeld(tx: Tx, artifact: ExecutionArtifact): Promise<HoldKind | null> {
+  if (artifact.role !== "validated_asset" || !artifact.checksumSha256 || !artifact.multipartCompleteIntentAt) return null;
+  const attempt = await tx.executionAttempt.findUnique({ where: { attemptToken: artifact.attemptToken }, select: { dispatch: { select: { subjectKind: true, subjectId: true } } } });
+  if (attempt?.dispatch.subjectKind !== "generated_media") return null;
+  const job = await tx.generatedMediaJob.findUnique({ where: { id: attempt.dispatch.subjectId }, select: { projectId: true, usageStatus: true, outcomeUnknown: true, status: true } });
+  if (!job || !await projectHeld(tx, job.projectId)) return null;
+  return byOther(generatedMediaJobUnsettled(job));
+}
 async function retiredReferenceHeld(tx: Tx, intent: Readonly<MediaCleanupObligation>): Promise<HoldKind | null> {
   const key = intent.objectKey;
   if(intent.projectId){const project=await tx.project.findUnique({where:{id:intent.projectId},select:{purgeStartedAt:true}});if(project?.purgeStartedAt)return null;}
@@ -159,7 +171,7 @@ export const mediaCleanupObjectRetainUntil: MediaCleanupHold = async (tx, intent
   if (artifact) {
     const until = new Date(Math.max(artifact.grantExpiresAt.getTime(), artifact.attempt.operationDeadlineAt.getTime()) + 120_000);
     if (until > now) return until;
-    const assigned = artifact.committedAt ? await assignedReferenceHeld(tx, artifact, now) : null;
+    const assigned = artifact.committedAt ? await assignedReferenceHeld(tx, artifact, now) : await recoverableGeneratedOutputHeld(tx, artifact);
     if (assigned) return holdRevisitAt(assigned, now);
   } else if (intent.cleanupClass === "assigned_artifact") {
     // Missing ownership evidence is not an orphan proof.

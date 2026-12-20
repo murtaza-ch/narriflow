@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { MediaCleanupObligation } from "@prisma/client";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
-import { createMediaCleanupControl, MEDIA_CLEANUP_PAGE_GRID_MS, MEDIA_CLEANUP_PAGE_LIMIT, queueMediaCleanupBatchWithinTransaction, type MediaCleanupHold, type MediaCleanupStorage } from "./media-cleanup-control";
+import { mediaCleanupObjectRetainUntil } from "./media-cleanup-holds";
+import { createMediaCleanupControl, MEDIA_CLEANUP_HOLD_BUDGET_MS, MEDIA_CLEANUP_PAGE_GRID_MS, MEDIA_CLEANUP_PAGE_LIMIT, queueMediaCleanupBatchWithinTransaction, type MediaCleanupHold, type MediaCleanupStorage } from "./media-cleanup-control";
 
 /** An in-memory stand-in for the statements the cleanup page sends. It answers
  * each statement by a fragment of its SQL, so a new statement fails loudly. */
@@ -11,7 +12,7 @@ type Dispatch = { id: string; kind: string; subjectKind: string; subjectId: stri
 const EPOCH = 4;
 const at = (ms: number) => new Date(Date.UTC(2026, 11, 20) + ms);
 
-function fake() {
+function fake(models: Record<string, unknown> = {}) {
   const clock = { now: at(0) };
   const rows = new Map<string, MediaCleanupObligation>(), dispatches = new Map<string, Dispatch>(), receipts = new Map<string, Record<string, unknown>>();
   const locked = new Set<string>(), log: string[] = [];
@@ -89,6 +90,7 @@ function fake() {
       create: async ({ data }: { data: Record<string, unknown> }) => { receipts.set(`${data.audience}:${data.deliveryId}`, data); return data; },
     },
     project: { findUnique: async () => null },
+    ...models,
   };
   const database = { $transaction: async <T>(run: (client: typeof tx) => Promise<T>) => run(tx) };
   let seq = 0;
@@ -111,9 +113,9 @@ function fake() {
 }
 
 const free: MediaCleanupHold = async () => null;
-function control(f: ReturnType<typeof fake>, storage: MediaCleanupStorage, options: { hold?: MediaCleanupHold; limit?: number } = {}) {
+function control(f: ReturnType<typeof fake>, storage: MediaCleanupStorage, options: { hold?: MediaCleanupHold; limit?: number; clock?: () => number } = {}) {
   const registered: string[][] = [];
-  return { registered, control: createMediaCleanupControl({ database: f.database, register: async ids => { registered.push([...ids]); }, hold: options.hold ?? free, storage, limit: options.limit }) };
+  return { registered, control: createMediaCleanupControl({ database: f.database, register: async ids => { registered.push([...ids]); }, hold: options.hold ?? free, storage, limit: options.limit, clock: options.clock }) };
 }
 
 describe("media cleanup page", () => {
@@ -204,6 +206,60 @@ describe("media cleanup page", () => {
     expect(batches).toEqual([MEDIA_CLEANUP_PAGE_LIMIT, 1]);
     expect([...f.rows.values()].every(row => row.completedAt)).toBe(true);
     expect(() => createMediaCleanupControl({ database: f.database, register: async () => {}, hold: free, storage: { deleteBatch: async () => new Set() }, limit: MEDIA_CLEANUP_PAGE_LIMIT + 1 })).toThrow();
+  });
+
+  test("a page that runs out of hold budget commits the rows it evaluated and continues for the rest", async () => {
+    const f = fake(), rows = [f.add(), f.add(), f.add()];
+    // Each hold read costs 7 s of the budget: the first two rows fit, the third does not.
+    let elapsed = 0, holds = 0;
+    const slowHold: MediaCleanupHold = async () => { holds++; elapsed += 7_000; return null; };
+    const deletes: string[][] = [];
+    const { control: page, registered } = control(f, { async deleteBatch(keys) { deletes.push([...keys]); return new Set(keys); } }, { hold: slowHold, clock: () => elapsed });
+    const reference = await f.queue(rows.map(row => row.id));
+    expect(await page.run(reference)).toMatchObject({ kind: "continue", processed: 2, deleted: 2 });
+    expect(holds).toBe(2);
+    expect(elapsed).toBeGreaterThanOrEqual(MEDIA_CLEANUP_HOLD_BUDGET_MS);
+    expect(deletes).toEqual([[rows[0]!.objectKey, rows[1]!.objectKey]]);
+    for (const row of rows.slice(0, 2)) expect(f.rows.get(row.id)).toMatchObject({ completedAt: at(0), attemptCount: 1 });
+    // The unevaluated row was never claimed, so the continuation can take it at once.
+    expect(f.rows.get(rows[2]!.id)).toMatchObject({ completedAt: null, claimId: null, attemptCount: 0 });
+    const next = f.dispatches.get(registered[0]![0]!)!;
+    expect(next).toMatchObject({ subjectId: reference.subject.id, generation: 2 });
+    elapsed = 0;
+    expect(await page.run(f.reference(next))).toMatchObject({ kind: "complete", processed: 1, deleted: 1 });
+    expect(f.rows.get(rows[2]!.id)).toMatchObject({ completedAt: at(0), attemptCount: 1 });
+  });
+
+  test("the real hold keeps a recoverable uncommitted generated image until its job settles, then the batch deletes it", async () => {
+    const key = "execution/7/generated_media/recovered.png", jobId = "00000000-0000-4000-8000-0000000000aa";
+    // Upload completed (multipart intent, checksum) but its ACK was lost: never committed.
+    const artifact = { id: "00000000-0000-4000-8000-0000000000ab", attemptToken: "00000000-0000-4000-8000-0000000000ac", storageKey: key, role: "validated_asset",
+      checksumSha256: "c".repeat(64), multipartCompleteIntentAt: at(-60_000), committedAt: null, grantExpiresAt: at(-600_000), attempt: { operationDeadlineAt: at(-600_000) } };
+    const job = { projectId: "00000000-0000-4000-8000-0000000000ad", usageStatus: "reserved", outcomeUnknown: true, status: "running" };
+    const none = { findUnique: async () => null };
+    const f = fake({ visualAsset: none, audioAsset: none, brandFont: none,
+      executionArtifact: { findUnique: async ({ where }: { where: { storageKey: string } }) => where.storageKey === key ? artifact : null },
+      executionAttempt: { findUnique: async () => ({ dispatch: { subjectKind: "generated_media", subjectId: jobId } }) },
+      generatedMediaJob: { findUnique: async ({ where }: { where: { id: string } }) => where.id === jobId ? { ...job } : null },
+      project: { findUnique: async () => ({ purgeStartedAt: null, sourceStorageKey: null }) } });
+    const row = f.add({ objectKey: key });
+    const deletes: string[][] = [];
+    const { control: page } = control(f, { async deleteBatch(keys) { deletes.push([...keys]); return new Set(keys); } }, { hold: mediaCleanupObjectRetainUntil });
+    const run = async () => { f.rows.set(row.id, { ...f.rows.get(row.id)!, nextAttemptAt: f.clock.now }); return page.run(await f.queue([row.id])); };
+    // Before reconciliation: the outcome is unknown.
+    expect(await run()).toMatchObject({ processed: 1, deleted: 0 });
+    expect(f.rows.get(row.id)).toMatchObject({ completedAt: null, failureCode: "object_retained" });
+    // Reconciliation queued a recovery run that reads this exact key.
+    Object.assign(job, { outcomeUnknown: false, status: "queued" });
+    f.clock.now = at(1_000);
+    expect(await run()).toMatchObject({ processed: 1, deleted: 0 });
+    expect(deletes).toEqual([]);
+    // The job settled and released the key: the batch deletes it.
+    Object.assign(job, { usageStatus: "committed", status: "succeeded" });
+    f.clock.now = at(2_000);
+    expect(await run()).toMatchObject({ processed: 1, deleted: 1 });
+    expect(deletes).toEqual([[key]]);
+    expect(f.rows.get(row.id)).toMatchObject({ completedAt: at(2_000) });
   });
 
   test("a row locked elsewhere is skipped, never waited on, and asked again on the next grid step", async () => {

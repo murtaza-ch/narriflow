@@ -55,3 +55,31 @@ test("a batch over the page limit is refused before any request", async () => {
   await expect(storage.deleteBatch(Array.from({ length: 101 }, (_, index) => `projects/${index}.mp4`), { signal: signal() })).rejects.toMatchObject({ code: "cleanup_storage_key_invalid" });
   expect(r2.calls).toHaveLength(0);
 });
+
+test("a listing that stalls to the drain cutoff holds back only its own key; the ready key is deleted", async () => {
+  const r2 = bucket(), started = performance.now();
+  // The stalled listing ignores its signal, as a hung socket might.
+  const storage = createMediaCleanupStorage(config, r2.value, { drainBudgetMs: 50, client: { async send(command: unknown) {
+    if (!(command instanceof ListMultipartUploadsCommand)) throw new Error("unexpected");
+    return command.input.Prefix === "projects/stalled.mp4" ? new Promise(() => {}) : empty;
+  } } as unknown as S3Client });
+  expect(await storage.deleteBatch(["projects/ready.mp4", "projects/stalled.mp4"], { signal: signal() })).toEqual(new Set(["projects/ready.mp4"]));
+  expect(r2.calls).toEqual([["projects/ready.mp4"]]);
+  expect(performance.now() - started).toBeLessThan(5_000);
+});
+
+test("keys in waves after the drain cutoff are not started, and an expired outer budget sends no DELETE", async () => {
+  const r2 = bucket(), listed: string[] = [];
+  const keys = Array.from({ length: 9 }, (_, index) => `projects/${index}.mp4`);
+  const storage = createMediaCleanupStorage(config, r2.value, { drainBudgetMs: 50, client: { async send(command: unknown) {
+    if (!(command instanceof ListMultipartUploadsCommand)) throw new Error("unexpected");
+    listed.push(command.input.Prefix!);
+    // The whole first wave of eight runs into the cutoff; only key 0 clears in time.
+    return command.input.Prefix === "projects/0.mp4" ? empty : new Promise(() => {});
+  } } as unknown as S3Client });
+  expect(await storage.deleteBatch(keys, { signal: signal() })).toEqual(new Set(["projects/0.mp4"]));
+  expect(listed).toHaveLength(8);
+  const expired = new AbortController(); expired.abort();
+  expect(await storage.deleteBatch(["projects/0.mp4"], { signal: expired.signal })).toEqual(new Set());
+  expect(r2.calls).toEqual([["projects/0.mp4"]]);
+});

@@ -11,8 +11,14 @@ import { databaseNow } from "./execution-clock";
 
 const LEASE_MS = 120_000;
 export const MEDIA_CLEANUP_HTTP_TIMEOUT_MS = 30_000;
-/** The most obligations one page claims. One R2 binding delete takes up to 1,000 keys. */
-export const MEDIA_CLEANUP_PAGE_LIMIT = 100;
+/** The most obligations one page claims. The binding would take 1,000 keys; the
+ * bound is the claim transaction. A key's hold costs up to about nine sequential
+ * reads, so 50 keys at a 25 ms round trip fit the hold budget below, and the
+ * multipart drain is seven waves of eight. */
+export const MEDIA_CLEANUP_PAGE_LIMIT = 50;
+/** Hold evaluation stops here, well inside the 30 s transaction timeout. The rows
+ * already evaluated commit with the receipt; a continuation takes the rest. */
+export const MEDIA_CLEANUP_HOLD_BUDGET_MS = 12_000;
 /** A page that schedules a later look rounds its time up to this grid, so every
  * page that sees the same next due time names the same page. */
 export const MEDIA_CLEANUP_PAGE_GRID_MS = 10_000;
@@ -90,20 +96,25 @@ interface Prepared { outcome: ExecutionPageOutcome; claimId: string; rows: Claim
 /** One page claims up to `limit` due obligations, deletes them in one R2 batch
  * and completes each one only under its own unexpired claim. No connection is
  * held across HTTP. The hold port performs only authoritative indexed reads. */
-export function createMediaCleanupControl(options: { database: PrismaClient; register(ids: readonly string[]): Promise<void>; hold: MediaCleanupHold; storage: MediaCleanupStorage; limit?: number }) {
-  const limit = options.limit ?? MEDIA_CLEANUP_PAGE_LIMIT;
+export function createMediaCleanupControl(options: { database: PrismaClient; register(ids: readonly string[]): Promise<void>; hold: MediaCleanupHold; storage: MediaCleanupStorage; limit?: number;
+  /** Milliseconds, for the hold budget. Workers advance it across each query. */
+  clock?: () => number }) {
+  const limit = options.limit ?? MEDIA_CLEANUP_PAGE_LIMIT, clock = options.clock ?? Date.now;
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > MEDIA_CLEANUP_PAGE_LIMIT) throw invalidReference();
 
   /** Inside the page receipt. Rows locked by another transaction are skipped,
    * never waited on, and the page asks again on the next grid step. */
   async function claimDue(tx: Tx, epoch: number, reference: ExecutionDispatchReference, dueAt: Date): Promise<Prepared> {
-    const now = await databaseNow(tx), claimId = crypto.randomUUID(), claimExpiresAt = new Date(now.getTime() + LEASE_MS);
-    const rows = await tx.$queryRaw<MediaCleanupObligation[]>`SELECT * FROM "MediaCleanupObligation" WHERE "completedAt" IS NULL AND "nextAttemptAt" <= (${now}::timestamp)
+    const started = clock(), now = await databaseNow(tx), claimId = crypto.randomUUID(), claimExpiresAt = new Date(now.getTime() + LEASE_MS);
+    const locked = await tx.$queryRaw<MediaCleanupObligation[]>`SELECT * FROM "MediaCleanupObligation" WHERE "completedAt" IS NULL AND "nextAttemptAt" <= (${now}::timestamp)
       AND ("claimId" IS NULL OR "claimExpiresAt" IS NULL OR "claimExpiresAt" <= (${now}::timestamp)) ORDER BY "nextAttemptAt", id LIMIT ${limit} FOR UPDATE SKIP LOCKED`;
-    if (rows.length) await tx.$executeRaw`UPDATE "MediaCleanupObligation" SET "claimId" = ${claimId}::uuid, "claimExpiresAt" = (${claimExpiresAt}::timestamp),
-      "attemptCount" = "attemptCount" + 1, "updatedAt" = clock_timestamp() AT TIME ZONE 'UTC' WHERE id = ANY(${rows.map(row => row.id)}::uuid[])`;
-    const later: Array<{ id: string; at: Date; code: string }> = [], deletable: Claimed[] = [];
-    for (const row of rows) {
+    // Holds are read before the claim is written, so a page that runs out of
+    // budget claims only the rows it evaluated. The rest stay untouched, and
+    // their locks end with this transaction. At least one row always progresses.
+    const later: Array<{ id: string; at: Date; code: string }> = [], deletable: Claimed[] = [], rows: MediaCleanupObligation[] = [];
+    for (const row of locked) {
+      if (rows.length && clock() - started >= MEDIA_CLEANUP_HOLD_BUDGET_MS) break;
+      rows.push(row);
       let heldUntil: Date | null;
       try {
         validateIntent(row);
@@ -119,12 +130,16 @@ export function createMediaCleanupControl(options: { database: PrismaClient; reg
       if (heldUntil) later.push({ id: row.id, at: heldUntil, code: "object_retained" });
       else deletable.push({ id: row.id, objectKey: row.objectKey });
     }
+    const outOfBudget = rows.length < locked.length;
+    if (outOfBudget) console.warn(JSON.stringify({ level: "warn", message: "media_cleanup_hold_budget_reached", evaluated: rows.length, locked: locked.length }));
+    if (rows.length) await tx.$executeRaw`UPDATE "MediaCleanupObligation" SET "claimId" = ${claimId}::uuid, "claimExpiresAt" = (${claimExpiresAt}::timestamp),
+      "attemptCount" = "attemptCount" + 1, "updatedAt" = clock_timestamp() AT TIME ZONE 'UTC' WHERE id = ANY(${rows.map(row => row.id)}::uuid[])`;
     await reschedule(tx, claimId, later);
     const dispatchIds: string[] = [];
     const [left] = await tx.$queryRaw<Array<{ found: boolean }>>`SELECT EXISTS (SELECT 1 FROM "MediaCleanupObligation" WHERE "completedAt" IS NULL AND "nextAttemptAt" <= (${now}::timestamp)
       AND ("claimId" IS NULL OR "claimExpiresAt" IS NULL OR "claimExpiresAt" <= (${now}::timestamp))) AS found`;
     let kind: ExecutionPageOutcome["kind"] = "complete";
-    if (left?.found && rows.length === limit) {
+    if (left?.found && (outOfBudget || rows.length === limit)) {
       kind = "continue";
       dispatchIds.push((await appendPage(tx, epoch, dueAt, reference.subject.id.slice(-32), reference.generation + 1)).dispatchId);
     } else if (left?.found) {

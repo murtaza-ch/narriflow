@@ -62,7 +62,7 @@ export const recoverOutboundDeliveryWakePage = recovery("OutboundDelivery", "out
 
 /** A cleanup page can be acknowledged before its Workflow fails. If any due,
  * claimable obligation exists, queue one new page; it claims every due row and
- * schedules the next due time. Daily repair still re-queues every open row. */
+ * schedules the next due time. Daily repair re-queues every open row due by its cutoff. */
 export const recoverMediaCleanupWakePage: MaintenancePhaseHandler = async (tx, page) => {
   const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id::text AS id FROM "MediaCleanupObligation"
     WHERE "completedAt" IS NULL AND "nextAttemptAt" <= (${page.cutoff}::timestamp)

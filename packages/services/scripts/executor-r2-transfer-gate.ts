@@ -325,23 +325,15 @@ export async function main() {
         if (!missing || uploads.IsTruncated || uploads.Uploads?.some(value => value.Key === artifact.storageKey)) code("gate_cleanup_storage_not_empty");
         const intent = await db.mediaCleanupObligation.findUniqueOrThrow({ where: { origin_cleanupClass_objectKey: {
           origin: "assigned_execution_artifact", cleanupClass: "assigned_artifact", objectKey: artifact.storageKey } } });
-        // The claiming page appends the next page, due no earlier than its
-        // claims expire, and registers it before any DELETE. A completed row
-        // must have such a recovery page: created and acknowledged before
-        // completion, due after it, and confirmed at its exact Workflow instance.
-        const recovery = await db.executionDispatch.findFirst({ where: { kind: "maintenance", subjectKind: "maintenance", subjectId: { startsWith: "mc1.", endsWith: `.${"0".repeat(32)}` },
-          wakeKind: null, deadlineKind: null, createdAt: { lte: intent.completedAt! }, acknowledgedAt: { lte: intent.completedAt! }, dueAt: { gt: intent.completedAt! } },
-          orderBy: [{ createdAt: "desc" }, { id: "desc" }] });
-        const record = recovery ? await readExecutionDispatch(db, recovery.id) : null;
-        proofs.push({ artifactId: artifact.id, intentId: intent.id, headStatus: 404, exactKeyMultipartUploads: 0,
-          recoveryPageRegisteredBeforeCompletion: Boolean(record?.acknowledgedAt && record.destinationId === record.instanceId),
-          recoveryPageDispatchId: recovery?.id ?? null, recoveryPageAcknowledgedAt: recovery?.acknowledgedAt ?? null });
+        // No record ties a completed row to the page that claimed it, so the gate
+        // proves only what it checks itself: the row completed and R2 has no
+        // object and no exact-key multipart upload.
+        if (!intent.completedAt) code("gate_cleanup_intent_open");
+        proofs.push({ artifactId: artifact.id, intentId: intent.id, completedAt: intent.completedAt, headStatus: 404, exactKeyMultipartUploads: 0 });
       }
-      const productionCleanupRegistrationVerified = proofs.every(row => row.recoveryPageRegisteredBeforeCompletion);
-      await save(`${options.journalPath}.cleanup.json`, { passed: productionCleanupRegistrationVerified, storageAbsenceVerified: true,
-        productionCleanupRegistrationVerified, proofs, fixtureRowsRetainedForAudit: true, localDeletes: 0 });
-      console.log(JSON.stringify({ cleanup: productionCleanupRegistrationVerified ? "passed" : "verified_absent_prior_registration_unproved",
-        objectsVerifiedAbsent: proofs.length, exactKeyMultipartUploads: 0, productionCleanupRegistrationVerified, localDeletes: 0 }));
+      await save(`${options.journalPath}.cleanup.json`, { passed: true, storageAbsenceVerified: true,
+        proofs, fixtureRowsRetainedForAudit: true, localDeletes: 0 });
+      console.log(JSON.stringify({ cleanup: "passed", objectsVerifiedAbsent: proofs.length, exactKeyMultipartUploads: 0, localDeletes: 0 }));
     }));
   } finally { client?.destroy(); await db.$disconnect(); }
 }

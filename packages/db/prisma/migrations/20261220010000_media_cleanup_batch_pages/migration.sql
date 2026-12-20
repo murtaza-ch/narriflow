@@ -1,10 +1,39 @@
 -- Media cleanup runs as batched maintenance pages (ADR 0010, 2026-12-20).
--- The per-key `media_cleanup` OperationDriver and its lease timers are gone.
--- Their dispatches never had attempts; open obligations are reached again by
--- the hourly cleanup wake recovery, which queues a page.
-DELETE FROM "ExecutionDispatch" WHERE "subjectKind" = 'media_cleanup';
+--
+-- Two dispatch shapes are retired:
+--   1. the per-key `media_cleanup` OperationDriver and its lease timers;
+--   2. the old range drain pages, `mc1.<ms>.<id>.<ms>.<id>[.<ms>.<id>]`, which the
+--      new page parser rejects. New pages are `mc1.<ms>.<tag>`, one point only,
+--      so the pattern below, which needs at least two points, never matches them.
+-- None of them ever had an ExecutionAttempt (the only FK, ON DELETE RESTRICT).
+--
+-- Page and inbox receipts store the dispatch IDs they woke in a uuid array
+-- with no FK. A receipt replayed after this migration would name a missing
+-- dispatch, which fails delivery and strands every ID after it, including a
+-- live continuation. So the retired IDs are first removed from every receipt,
+-- keeping all other IDs in their original order.
+--
+-- No open obligation depends on a retired dispatch: the hourly cleanup wake
+-- page queues a page for any due, claimable row, and restore redispatch queues
+-- pages for every open row.
+CREATE TEMPORARY TABLE "_RetiredCleanupDispatch" AS
+SELECT id FROM "ExecutionDispatch"
+WHERE "subjectKind" = 'media_cleanup'
+   OR (kind = 'maintenance' AND "subjectKind" = 'maintenance'
+       AND "subjectId" ~ '^mc1\.(0|[1-9][0-9]{0,12})\.[a-f0-9]{32}\.(0|[1-9][0-9]{0,12})\.[a-f0-9]{32}(\.(0|[1-9][0-9]{0,12})\.[a-f0-9]{32})?$');
 
-DROP INDEX "ExecutionDispatch_cleanup_base_idx";
+UPDATE "ExecutionInboxReceipt" AS r
+SET "wakeDispatchIds" = ARRAY(
+  SELECT w.id FROM unnest(r."wakeDispatchIds") WITH ORDINALITY AS w(id, ord)
+  WHERE NOT EXISTS (SELECT 1 FROM "_RetiredCleanupDispatch" x WHERE x.id = w.id)
+  ORDER BY w.ord)
+WHERE r."wakeDispatchIds" && ARRAY(SELECT id FROM "_RetiredCleanupDispatch");
+
+DELETE FROM "ExecutionDispatch" WHERE id IN (SELECT id FROM "_RetiredCleanupDispatch");
+
+DROP TABLE "_RetiredCleanupDispatch";
+
+DROP INDEX IF EXISTS "ExecutionDispatch_cleanup_base_idx";
 
 ALTER TABLE "ExecutionDispatch" DROP CONSTRAINT "ExecutionDispatch_reference_check";
 ALTER TABLE "ExecutionDispatch" ADD CONSTRAINT "ExecutionDispatch_reference_check" CHECK (
