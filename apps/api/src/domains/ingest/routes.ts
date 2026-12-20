@@ -22,6 +22,7 @@ import {
   rssImportRequestSchema,
 } from "@narriflow/validators/api/ingest";
 import { createRouteApp, getActor } from "../../http/admission";
+import { noteRequestProject } from "../../http/logging";
 import { validate } from "../../http/route";
 import { ingestAdmission as access } from "./admission";
 import type { youtubeImportCapability } from "@narriflow/services/source-fetch-capability";
@@ -94,6 +95,7 @@ export function createIngestRoutes(deps: IngestRouteDeps) {
       const { draft, ...input } = c.req.valid("json");
       const title = input.title?.trim() || (await projectService.fetchLinkTitle(input.url)) || undefined;
       const response = await projectService.queueLinkIngest(getActor(c), { ...input, title }, { draft });
+      noteRequestProject(c, response.project.id);
       return c.json(commitAnswer(response), 202);
     })
 
@@ -104,6 +106,7 @@ export function createIngestRoutes(deps: IngestRouteDeps) {
         ...input,
         title: input.title?.trim() || undefined,
       }, { draft });
+      noteRequestProject(c, response.project.id);
       return c.json(commitAnswer(response), 202);
     })
 
@@ -166,6 +169,7 @@ export function createIngestRoutes(deps: IngestRouteDeps) {
     .post("/upload-sessions/open", validate("json", openUploadSessionSchema), async (c) => {
       // The browser's own form: its Finishing is admitted with the new session.
       const outcome = await uploadSessionService.open(getActor(c), c.req.valid("json"), { firstParty: true });
+      noteRequestProject(c, "projectId" in outcome ? outcome.projectId : null);
       if (outcome.outcome === "reconciling") {
         c.header("Retry-After", String(outcome.retryAfterSeconds));
         return c.json(outcome, 202);
@@ -175,6 +179,7 @@ export function createIngestRoutes(deps: IngestRouteDeps) {
 
     .post("/upload-sessions/finalize", validate("json", finalizeUploadSessionSchema), async (c) => {
       const outcome = await uploadSessionService.finalize(getActor(c), c.req.valid("json"));
+      noteRequestProject(c, "projectId" in outcome ? outcome.projectId : null);
       if (outcome.outcome === "reconciling") {
         c.header("Retry-After", String(outcome.retryAfterSeconds));
         return c.json(outcome, 202);

@@ -852,6 +852,38 @@ describe("Social Publication Attempt", () => {
 		expect(await store.inspect("attempt-2")).toBeNull();
 	});
 
+	test("a post that waited a full day on a spent Publishing Budget still gets its normal retries", async () => {
+		const failing = () => createDeterministicPublicationPlatform(
+			[{ kind: "accepted", receipt: { receiptId: "unreachable", platformPostId: null, externalUrl: null } }],
+			{ failurePoint: "before_submission" },
+		);
+		// Created 25 hours before the clock, of which 25 hours were spent deferred.
+		const deferred = (budgetWaitMs: number) => ({
+			...seed,
+			attempt: { ...seed.attempt, startedAt: new Date("2026-08-27T09:00:00.000Z"), budgetWaitMs },
+		});
+		const waited = createAttemptHarness(failing(), deferred(25 * 60 * 60_000));
+		await expect(waited.attempt.execute({ attempt: { attemptId: "attempt-1", claimId: "claim-1" }, signal: new AbortController().signal }))
+			.resolves.toMatchObject({ kind: "retry_scheduled", nextAttemptId: "attempt-2" });
+		// The same wall-clock age with no budget wait is past the elapsed cap.
+		const aged = createAttemptHarness(failing(), deferred(0));
+		await expect(aged.attempt.execute({ attempt: { attemptId: "attempt-1", claimId: "claim-1" }, signal: new AbortController().signal }))
+			.resolves.toMatchObject({ kind: "failed" });
+		expect(await aged.store.inspect("attempt-2")).toBeNull();
+	});
+
+	test("the budget-wait credit is bounded, so retries still stop at an absolute age", async () => {
+		const platform = createDeterministicPublicationPlatform(
+			[{ kind: "accepted", receipt: { receiptId: "unreachable", platformPostId: null, externalUrl: null } }],
+			{ failurePoint: "before_submission" },
+		);
+		const ancient = { ...seed, attempt: { ...seed.attempt, startedAt: new Date("2026-08-18T10:00:00.000Z"), budgetWaitMs: 10 * 24 * 60 * 60_000 } };
+		const { attempt, store } = createAttemptHarness(platform, ancient);
+		await expect(attempt.execute({ attempt: { attemptId: "attempt-1", claimId: "claim-1" }, signal: new AbortController().signal }))
+			.resolves.toMatchObject({ kind: "failed" });
+		expect(await store.inspect("attempt-2")).toBeNull();
+	});
+
 	test("bounds actual outbound provider calls within one execution", async () => {
 		const platform = {
 			capabilities: {

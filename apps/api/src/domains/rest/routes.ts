@@ -6,6 +6,7 @@ import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import type { ApiEnv } from "../../http/env";
 import { limitBody, trustedIngressIp } from "../../http/limits";
+import { noteRequestProject } from "../../http/logging";
 import { socketAddress } from "../../server-hooks";
 import { REST_ENDPOINT_COMMANDS, type RestEndpoint } from "./admission";
 import { authFailureThrottle } from "@narriflow/services/auth-failure-throttle";
@@ -322,6 +323,7 @@ export function createRestOpenApiRoutes(dependencies: RestRouteDeps) {
           : { ...(input.brandProfileId ? { brandProfileId: input.brandProfileId } : {}), generationContext: buildGenerationContext(generation(input.generation), input.finishing) }),
         transfer: input.transfer,
       }, newMutationGuard(c), c.get("restPrincipal"));
+      noteRequestProject(c, "projectId" in outcome ? outcome.projectId : null);
       return c.json({ upload: uploadView(outcome) }, 200);
     })
     .openapi(route({ method: "get", path: "/uploads/{id}", summary: "Read an Upload Session", tags: ["Uploads"],
@@ -343,6 +345,7 @@ export function createRestOpenApiRoutes(dependencies: RestRouteDeps) {
       const sessionId = c.req.valid("param").id;
       const callback = input.callback ? { url: await assertCompletionCallbackUrl(input.callback.url) } : undefined;
       const outcome = await uploads.finalize(actor, { sessionId, parts: input.parts }, { callback }, newMutationGuard(c));
+      noteRequestProject(c, "projectId" in outcome ? outcome.projectId : null);
       return c.json({ upload: uploadView(outcome), callback: callback ? { eventId: callbackEventId(sessionId) } : null }, 200);
     })
     .openapi(route({ method: "delete", path: "/uploads/{id}", summary: "Discard an unfinished upload", tags: ["Uploads"],
@@ -359,6 +362,7 @@ export function createRestOpenApiRoutes(dependencies: RestRouteDeps) {
       requireQueueDeliveryScope(c.get("restPrincipal"), input.finishing);
       const result = await submitVideo(actor, { url: input.url, title: input.title, brandProfileId: input.brandProfileId, generation: input.generation, finishing: input.finishing, recipeId: input.recipeId }, await mutation(c, input.callback), c.get("restPrincipal"));
       replayed(c, result.replayed);
+      noteRequestProject(c, result.projectId);
       return c.json({ projectId: result.projectId, operation: accepted(result.operation), reviewUrl: `${webOrigin()}/projects/${result.projectId}`, callback: result.callback, ...recipeUsed(result.recipe) }, 202);
     })
     .openapi(route({ method: "post", path: "/captioned-videos", summary: "Caption a finished video", tags: ["Projects"],
@@ -372,6 +376,7 @@ export function createRestOpenApiRoutes(dependencies: RestRouteDeps) {
       if (source.kind === "url") {
         const result = await createCaptionedVideo(actor, { url: source.url, title: input.title, brandProfileId: input.brandProfileId, settings }, await mutation(c, source.callback));
         replayed(c, result.replayed);
+        noteRequestProject(c, result.projectId);
         return c.json({ projectId: result.projectId, operation: accepted(result.operation), reviewUrl: `${webOrigin()}/projects/${result.projectId}`, callback: result.callback }, 202);
       }
       const outcome = await uploads.open(actor, {
@@ -382,6 +387,7 @@ export function createRestOpenApiRoutes(dependencies: RestRouteDeps) {
         generationContext: captionedVideoGenerationContext(settings),
         transfer: source.transfer,
       }, newMutationGuard(c));
+      noteRequestProject(c, "projectId" in outcome ? outcome.projectId : null);
       return c.json({ upload: uploadView(outcome) }, 200);
     })
     .openapi(route({ method: "get", path: "/projects", summary: "List projects", tags: ["Projects"],
@@ -410,6 +416,7 @@ export function createRestOpenApiRoutes(dependencies: RestRouteDeps) {
       responses: { 202: json(schemas.acceptedProjectSchema, "Accepted generation") } }), async (c) => {
       const input = c.req.valid("json");
       const projectId = c.req.valid("param").id;
+      noteRequestProject(c, projectId);
       const actor = requireActor(c);
       requireQueueDeliveryScope(c.get("restPrincipal"), input.finishing);
       const result = await generateClips(actor, { projectId, generation: input.generation, finishing: input.finishing, recipeId: input.recipeId, forceRegenerate: input.forceRegenerate }, await mutation(c, input.callback), c.get("restPrincipal"));

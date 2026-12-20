@@ -88,7 +88,7 @@ function harness(options: HarnessOptions = {}) {
     policy,
   });
   const app = new Hono<ApiEnv>();
-  app.use("*", apiRequestId());
+  app.use("*", apiRequestId({ mint: () => "outer-request-1" }));
   app.use("*", errorEnvelopeMiddleware());
   app.onError(apiErrorHandler);
   app.notFound(apiNotFoundHandler);
@@ -103,7 +103,6 @@ function harness(options: HarnessOptions = {}) {
       headers: {
         authorization: "Bearer good",
         "x-workspace-id": "workspace-a",
-        "x-request-id": "outer-request-1",
         ...(init.headers as Record<string, string> | undefined),
       },
     });
@@ -438,7 +437,7 @@ describe("actor resolution is per request", () => {
       policy,
     });
     const app = new Hono<ApiEnv>();
-    app.use("*", apiRequestId());
+    app.use("*", apiRequestId({ mint: () => "outer-request-1" }));
     app.onError(apiErrorHandler);
     app.use("*", installRequestPolicy(runtime));
     registerRoute(app, "GET", "/api/ping", { kind: "signed_in" }, [(c) => c.json({})]);

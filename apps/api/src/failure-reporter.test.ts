@@ -32,6 +32,13 @@ describe("createFailureReporter", () => {
     expect(sent[0]?.properties).toMatchObject({ requestId: "r1", route: "/x", failure: "failure", deployment: "v1" });
     expect(JSON.stringify(sent[0]?.properties)).not.toContain("example");
   });
+  test("a workflow failure carries its dispatch and subject, never an attempt token", async () => {
+    const { sent, report, work } = harness();
+    report("workflow_command_failed", { name: "Error" }, { kind: "render_run", subjectKind: "render_group", subjectId: "g1", dispatchId: "d1", attemptToken: "secret-token" });
+    await Promise.all(work);
+    expect(sent[0]?.properties).toMatchObject({ kind: "render_run", subjectKind: "render_group", subjectId: "g1", dispatchId: "d1" });
+    expect(JSON.stringify(sent[0]?.properties)).not.toContain("secret-token");
+  });
   test("groups by failure, name and code", async () => {
     const { sent, report, work } = harness();
     report("operational_critical", { name: "Error", code: "render_queue_stuck" }, {});

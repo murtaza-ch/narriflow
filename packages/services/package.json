@@ -165,9 +165,25 @@
       "types": "./src/product-events.ts",
       "default": "./src/product-events.ts"
     },
+    "./execution-log-context": {
+      "types": "./src/execution-log-context.ts",
+      "default": "./src/execution-log-context.ts"
+    },
+    "./api-metrics": {
+      "types": "./src/api-metrics.ts",
+      "default": "./src/api-metrics.ts"
+    },
     "./operational-health": {
       "types": "./src/operational-health.ts",
       "default": "./src/operational-health.ts"
+    },
+    "./platform-metrics": {
+      "types": "./src/platform-metrics.ts",
+      "default": "./src/platform-metrics.ts"
+    },
+    "./platform-metrics-report": {
+      "types": "./src/platform-metrics-report.ts",
+      "default": "./src/platform-metrics-report.ts"
     },
     "./log-failure": {
       "types": "./src/log-failure.ts",
@@ -752,6 +768,7 @@
     "usage:operator": "bun scripts/processing-usage-operator.ts",
     "generated-media:operator": "bun scripts/generated-media-operator.ts",
     "social-publication:operator": "bun scripts/social-publication-operator.ts",
+    "metrics:report": "bun --env-file=../db/.env scripts/metrics-report.ts",
     "clean": "rm -rf dist"
   },
   "dependencies": {

@@ -67,3 +67,19 @@ reporting attempt rates. No external telemetry service is required. The
 ## Amendment 2026-10-31: serverless execution
 
 The single hardened TypeScript attempt and FFmpeg adapter move to Bun in Modal under `apps/media`; geometry and caption policy do not change. Executor-control ports replace database defaults. One invocation must atomically acquire the existing Render Group token, then record a charged start after the real process starts; Modal spawn or delivery retries grant no extra attempt. Artifact destinations include invocation and attempt identity, and commit rechecks epoch, generation, current owner, live lease, immutable input and member validity. A lost commit response is resolved from its durable disposition before considering exact-key cleanup. RenderRun waits without a parent lease, and only its service settlement closes the parent. Native wrapper termination forwards signals and reaps descendants.
+
+## Amendment 2026-12-20: light parent wake
+
+A group outcome wakes the parent, and most of those wakes only need to report progress. The parent now reads group counts with no Workspace, Project-admission, parent, group or member lock, and it does not update `WorkflowRun`. Live children hold that row `FOR SHARE`, so an UPDATE from every wake would queue each later child behind it. The light wake appends the `groups_progress` event from those counts. It first locks `ExecutionEpoch` `FOR SHARE`, in the same order as the locked settlement, and stops if the fence moved, so its progress dispatch can never land in a newer epoch. It then holds only the Project row that orders events. Under that row it repeats the locked settlement's access check with fresh database time, so a Project that expired or a Workspace that closed during the count read gets no event. It also rechecks the run there, so it can never report a finished run as live again. If the epoch moved, the wake stops before it takes any Project lock.
+
+The locked settlement runs only when one of these holds:
+
+- no group is live;
+- an admitted group's operation deadline is due;
+- some live group's driver or watchdog is missing or not yet delivered.
+
+That settlement alone writes `WorkflowRun` and commits the terminal outbox. Each wake still returns a bounded wait: the latest admitted deadline, or the 15-minute recheck while no group holds a slot. A lost outcome wake is therefore repaired by the next timer.
+
+Every command that gives a live group an operation deadline, or a new generation under one, commits that group's watchdog in the same transaction. The four such commands are slot admission, acquisition, a retry and the restore redispatch. A retry and a restore move the group to a new generation and keep its deadline, and the generation fences out the old watchdog, so both arm the deadline again at the new generation with the driver's input hash. So the parent no longer re-appends watchdogs on each wake; it only reads them. If a watchdog is still missing, the locked settlement re-arms it at the group's exact epoch and generation from the driver, and logs `render_group_watchdog_missing`.
+
+Child and source-cancellation events still copy the stored run percent. So `appendWorkflowEvent` floors every `clip_rendering` event, whatever its status, at the run's latest render percent, read under the Project row. Render progress never goes backwards. The scope is the run: a run gets one work-set generation for its life, so a fresh work set is a fresh run and starts low. Child events carry group tokens, so the event attempt cannot be the scope. The Project, ingest and run snapshots report a render run's percent from its latest event at or before their `lastSeq` cursor. The index `WorkflowEvent(projectId, workflowRunId, stage, seq)` serves both lookups.

@@ -131,6 +131,8 @@ interface ProjectEventsContextValue {
    *  bounded `events` list during a long-running burst on other stages,
    *  but this map must still reflect it. */
   latestByStage: Record<string, WorkflowStageUpdatedEvent>;
+  /** The Project's progress stream is open and its replay is current, so reads it covers need no polling. */
+  streamOpen: boolean;
 }
 
 const ProjectEventsContext = createContext<ProjectEventsContextValue | null>(
@@ -285,8 +287,8 @@ function ProjectEventsState({
   }, [working, streamOpen, runtime, scope, projectId]);
 
   const value = useMemo<ProjectEventsContextValue>(
-    () => ({ events, latestByStage }),
-    [events, latestByStage],
+    () => ({ events, latestByStage, streamOpen }),
+    [events, latestByStage, streamOpen],
   );
 
   return (
@@ -294,6 +296,14 @@ function ProjectEventsState({
       {children}
     </ProjectEventsContext.Provider>
   );
+}
+
+/**
+ * Whether the Project page's progress stream is current. False outside the
+ * Project page, so a read that asks keeps polling where nothing covers it.
+ */
+export function useProjectStreamCurrent(): boolean {
+  return useContext(ProjectEventsContext)?.streamOpen ?? false;
 }
 
 /** Read the shared live workflow event stream. Must be used within a

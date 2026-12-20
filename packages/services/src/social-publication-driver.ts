@@ -65,6 +65,8 @@ export type PublicationAttemptSeed = {
 		nextActionAt: Date;
 		providerCallCount: number;
 		startedAt: Date;
+		/** Time spent deferred on a Publishing Budget; the retry elapsed cap leaves it out. */
+		budgetWaitMs?: number;
 		phaseStartedAt?: Date;
 		processingDeadline: Date;
 		reconciliationDeadline: Date;

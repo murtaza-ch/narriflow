@@ -70,19 +70,28 @@ function monitored(run: () => Promise<void>) {
   const scheduled = createMaintenanceScheduledHandler({
     createScope: () => createDatabaseScope({ createClient: () => ({ client: {} as unknown as NonNullable<ReturnType<typeof getPrismaClient>>, dispose: async () => {} }) }),
     createRuntime: async () => ({ scheduled: async () => { order.push("maintenance"); await run(); } }),
-    checkHealth: async () => { order.push("health"); },
+    checkHealth: async scheduledAt => { order.push(`health:${scheduledAt.toISOString()}`); },
     forwardEvents: async () => { order.push("events"); },
+    summarizeDay: async scheduledAt => { order.push(`summary:${scheduledAt.toISOString()}`); },
   });
   return { order, invoke: (cron: string) => scheduled(event(cron), { ADMISSION_STATE: "open", HYPERDRIVE: { connectionString: "synthetic" } } as ApiWorkerBindings, context) };
 }
 
-test("the hourly run checks health only after maintenance is confirmed, and the daily run does not check at all", async () => {
+test("the hourly run checks health only after maintenance is confirmed, and only the daily run posts the summary", async () => {
   const hourly = monitored(async () => {});
   await hourly.invoke("0 * * * *");
-  expect(hourly.order).toEqual(["maintenance", "health", "events"]);
+  expect(hourly.order).toEqual(["maintenance", "health:2026-10-31T02:00:00.000Z", "events"]);
   const daily = monitored(async () => {});
   await daily.invoke("0 0 * * *");
-  expect(daily.order).toEqual(["maintenance"]);
+  expect(daily.order).toEqual(["maintenance", "summary:2026-10-31T02:00:00.000Z"]);
+});
+
+test("a failed daily run still posts the summary, and is reported", async () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => undefined);
+  const { order, invoke } = monitored(async () => { throw Error("scheduler_unavailable"); });
+  await expect(invoke("0 0 * * *")).rejects.toThrow("scheduler_unavailable");
+  warn.mockRestore();
+  expect(order).toEqual(["maintenance", "summary:2026-10-31T02:00:00.000Z"]);
 });
 
 test("a failed run sends no healthy ping, is reported, and still forwards its event window", async () => {
