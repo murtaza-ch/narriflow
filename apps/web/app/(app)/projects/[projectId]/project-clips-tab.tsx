@@ -15,6 +15,7 @@ import type { deriveCampaignActionPlan } from "./campaign-command-state";
 import { ClipsPanel } from "./clips-panel";
 import { MoreMoments, SelectionNotice } from "./more-moments";
 import { ProcessingPanel } from "./processing-panel";
+import { useProjectProgressFinishing } from "./project-events-provider";
 import type { ProjectDetailData, ProjectRecord, ProjectView } from "./project-view-model";
 import { RenderStatusNotice } from "./render-status-notice";
 import { SourceHoverPreview } from "./source-hover-preview";
@@ -68,6 +69,8 @@ function ClipsTabLayout({
 	area,
 }: ProjectClipsTabProps & { area: RefObject<HTMLDivElement | null> }) {
 	const { clips } = detail;
+	// The bar finishes to 100 before the results take the panel's place.
+	const finishing = useProjectProgressFinishing();
 	const moreMoments = <MoreMoments projectId={projectId} canAdd={view.canEdit} area={area} />;
 	const selectionNotice = view.generationMode === "clip" ? <SelectionNotice projectId={projectId} /> : null;
 	const durationSec = project.sourceDurationSeconds;
@@ -99,7 +102,7 @@ function ClipsTabLayout({
 		);
 	}
 
-	if (view.showProcessingPanel) {
+	if (view.showProcessingPanel || finishing) {
 		const panel = (
 			<ProcessingPanel
 				projectId={projectId}
@@ -119,16 +122,9 @@ function ClipsTabLayout({
 				}
 				projectTitle={project.title}
 				notifyOnComplete={project.notifyOnComplete}
-				ingestStatus={project.ingestStatus}
-				ingestErrorCode={project.ingestErrorCode}
 				ingestAttemptsExhausted={view.ingestAttemptsExhausted}
 				ingestFromDrivePicker={view.ingestFromDrivePicker}
 				ingestRetryLimitMessage={view.ingestRetryLimitMessage}
-				transcribe={view.transcribe}
-				detect={view.detect}
-				render={view.render}
-				mode={view.generationMode}
-				workflowRunId={view.activeRun?.workflowRunId ?? null}
 				quotaBlockedMessage={view.quotaBlockedMessage}
 				quotaUpgrade={view.quotaUpgrade}
 				advancedSettingsProps={view.advancedSettings}

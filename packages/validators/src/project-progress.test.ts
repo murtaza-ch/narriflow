@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { deriveProjectListProgress, deriveProjectPipeline, deriveProcessingChecklist, resolveProjectProgressRun } from "./project-progress";
+import { deriveProjectListProgress, deriveProjectPipeline, deriveProcessingChecklist, processingStageState, resolveProjectProgressRun } from "./project-progress";
 
 describe("Project list progress", () => {
 	test("keeps a project processing through detection after transcription completes", () => {
@@ -200,7 +200,50 @@ describe("processing checklist workflow states", () => {
 			mode: "clip",
 		});
 		expect(nodes.filter((node) => node.state === "active").map((node) => node.id)).toEqual(["transcribe"]);
-		expect(nodes[0]).toMatchObject({ id: "import", state: "done", detail: null, progress: null });
+		expect(nodes[0]).toMatchObject({ id: "import", state: "done", detail: null });
+	});
+
+	test("an active step names its phase, never a percent", () => {
+		const importing = deriveProcessingChecklist({
+			ingestStatus: "downloading",
+			transcribe: { status: null, progress: 0, errorCode: null },
+			detect: { status: null, progress: 0, errorCode: null },
+			render: { status: null, progress: 0, errorCode: null },
+			mode: "clip",
+		});
+		expect(importing[0]).toEqual({ id: "import", label: "Import", state: "active", detail: "Downloading", errorCode: null });
+
+		const detecting = deriveProcessingChecklist({
+			ingestStatus: "ready",
+			transcribe: { status: "completed", progress: 100, errorCode: null },
+			detect: { status: "waiting", progress: 53, errorCode: null },
+			render: { status: "queued", progress: 0, errorCode: null },
+			mode: "clip",
+		});
+		const detect = detecting.find((node) => node.id === "detect");
+		expect(detect?.state).toBe("done");
+		const render = detecting.find((node) => node.id === "render");
+		expect(render).toMatchObject({ state: "active", detail: "Queued" });
+		for (const node of detecting) expect(node.detail ?? "").not.toMatch(/%/);
+		expect(Object.keys(render ?? {})).not.toContain("progress");
+	});
+
+	test("a captioned video prepares the source instead of finding moments", () => {
+		const input = {
+			ingestStatus: "ready",
+			transcribe: { status: "completed" as const, progress: 100, errorCode: null },
+			detect: { status: "running" as const, progress: 20, errorCode: null },
+			render: { status: null, progress: 0, errorCode: null },
+		};
+		expect(deriveProcessingChecklist({ ...input, mode: "caption_only" }).find((node) => node.id === "detect")?.label).toBe("Prepare your video");
+		expect(deriveProcessingChecklist({ ...input, mode: "clip" }).find((node) => node.id === "detect")?.label).toBe("Find best moments");
+	});
+
+	test("the stage state ignores how far a stage has got", () => {
+		expect(processingStageState({ status: "running", progress: 0, errorCode: null })).toBe("active");
+		expect(processingStageState({ status: "waiting", progress: 100, errorCode: null })).toBe("active");
+		expect(processingStageState({ status: "partial", progress: 100, errorCode: "x" })).toBe("done");
+		expect(processingStageState({ status: null, progress: 0, errorCode: null })).toBe("todo");
 	});
 
 	test("a failed import stays failed even when a later step has started", () => {

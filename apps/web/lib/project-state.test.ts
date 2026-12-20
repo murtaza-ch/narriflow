@@ -3,7 +3,9 @@ import {
   computeClipRanks,
   ingestRecoveryAction,
   ingestRecoveryLabel,
-  liveIngestStageWord,
+  latestIngestEvent,
+  liveEventWins,
+  mergeIngestWithLiveEvent,
   mergePipelineStepsWithLiveEvents,
   mergeStageWithLiveEvent,
   parseWorkflowEventMessage,
@@ -192,27 +194,118 @@ describe("pipeline status copy", () => {
     expect(pipelineStepStateWord("active", "running")).toBe("running");
   });
 
-  test("shows an automatic ingest retry as retrying", () => {
+  test("shows an automatic ingest retry as retrying, even once the snapshot covers it", () => {
     const retrying = {
       ...workflowEvent(FIRST_RUN_ID, 2),
+      workflowRunId: null,
+      ingestJobId: FIRST_RUN_ID,
       stage: "ingest_retrying" as const,
       status: "queued" as const,
       progress: 40,
     };
-    expect(liveIngestStageWord({ ingest_retrying: retrying }, "queued")).toBe(
-      "Retrying",
-    );
+    const at = (lastSeq: number) => ({ lastSeq, ingestJobId: FIRST_RUN_ID });
+    expect(mergeIngestWithLiveEvent("queued", retrying, at(1))).toEqual({ status: "queued", word: "Retrying", jobId: FIRST_RUN_ID });
+    expect(mergeIngestWithLiveEvent("queued", retrying, at(2))).toEqual({ status: "queued", word: "Retrying", jobId: FIRST_RUN_ID });
+    // The snapshot moved past it: its own status names the phase.
+    expect(mergeIngestWithLiveEvent("downloading", retrying, at(5))).toEqual({ status: "downloading", word: "Downloading", jobId: FIRST_RUN_ID });
   });
 });
 
 
 
-test("processing checklist ignores another run's history just as the header does", () => {
-  const server = { status: "failed" as const, progress: 20, errorCode: "render_failed" };
-  const oldCompletion = workflowEvent(SECOND_RUN_ID, 10);
-  expect(mergeStageWithLiveEvent(server, oldCompletion, FIRST_RUN_ID)).toEqual(server);
-  expect(mergeStageWithLiveEvent(server, oldCompletion, null)).toEqual(server);
-  expect(mergeStageWithLiveEvent(server, workflowEvent(FIRST_RUN_ID, 11), FIRST_RUN_ID)).toEqual({ status: "completed", progress: 100, errorCode: null });
+describe("live/snapshot merge by sequence", () => {
+  const server = { status: "running" as const, progress: 20, errorCode: null };
+  const running = (workflowRunId: string, seq: number, progress = 54) => ({
+    ...workflowEvent(workflowRunId, seq),
+    status: "running" as const,
+    progress,
+  });
+
+  test("an event the snapshot already covers loses to it, whatever its run", () => {
+    expect(mergeStageWithLiveEvent(server, running(FIRST_RUN_ID, 4), { lastSeq: 4, workflowRunId: FIRST_RUN_ID })).toEqual(server);
+    expect(mergeStageWithLiveEvent(server, running(FIRST_RUN_ID, 3), { lastSeq: 4, workflowRunId: FIRST_RUN_ID })).toEqual(server);
+    expect(mergeStageWithLiveEvent(server, running(SECOND_RUN_ID, 2), { lastSeq: 4, workflowRunId: FIRST_RUN_ID })).toEqual(server);
+  });
+
+  test("a newer event of the same run wins", () => {
+    expect(mergeStageWithLiveEvent(server, running(FIRST_RUN_ID, 5), { lastSeq: 4, workflowRunId: FIRST_RUN_ID })).toEqual({
+      status: "running",
+      progress: 54,
+      errorCode: null,
+    });
+    expect(mergeStageWithLiveEvent(server, workflowEvent(FIRST_RUN_ID, 5), { lastSeq: 4, workflowRunId: FIRST_RUN_ID })).toEqual({
+      status: "completed",
+      progress: 100,
+      errorCode: null,
+    });
+  });
+
+  test("an old run's terminal event arriving after a new run started loses to the snapshot", () => {
+    const failedRender = { status: "failed" as const, progress: 20, errorCode: "render_failed" };
+    const oldCompletion = workflowEvent(SECOND_RUN_ID, 10);
+    expect(mergeStageWithLiveEvent(failedRender, oldCompletion, { lastSeq: 9, workflowRunId: FIRST_RUN_ID })).toEqual(failedRender);
+    expect(mergeStageWithLiveEvent(failedRender, oldCompletion, { lastSeq: 9, workflowRunId: null })).toEqual(failedRender);
+  });
+
+  test("another run's non-terminal event wins: the next stage is starting before the snapshot refetch", () => {
+    const todo = { status: null, progress: 0, errorCode: null };
+    const queued = { ...running(SECOND_RUN_ID, 12, 0), status: "queued" as const };
+    expect(mergeStageWithLiveEvent(todo, queued, { lastSeq: 11, workflowRunId: FIRST_RUN_ID })).toEqual({
+      status: "queued",
+      progress: 0,
+      errorCode: null,
+    });
+    expect(liveEventWins(queued, { lastSeq: 11, workflowRunId: null })).toBe(true);
+  });
+
+  test("a stale snapshot yields to every newer event, and duplicates change nothing", () => {
+    const snapshot = { lastSeq: 2, workflowRunId: FIRST_RUN_ID };
+    const latest = running(FIRST_RUN_ID, 9, 72);
+    const once = mergeStageWithLiveEvent(server, latest, snapshot);
+    expect(once).toEqual({ status: "running", progress: 72, errorCode: null });
+    expect(mergeStageWithLiveEvent(server, { ...latest }, snapshot)).toEqual(once);
+    expect(liveEventWins(undefined, snapshot)).toBe(false);
+  });
+
+  test("ingest events follow the same rule", () => {
+    const ingest = (seq: number, stage: "ingest_queued" | "ingest_downloading" | "ingest_normalizing" | "ingest_ready" | "ingest", status: "queued" | "running" | "completed" | "failed") => ({
+      ...workflowEvent(FIRST_RUN_ID, seq),
+      workflowRunId: null,
+      ingestJobId: FIRST_RUN_ID,
+      stage,
+      status,
+      progress: 0,
+    });
+    const snapshot = { lastSeq: 3, ingestJobId: FIRST_RUN_ID };
+    // Covered by the snapshot: the snapshot's status stands.
+    expect(mergeIngestWithLiveEvent("queued", ingest(3, "ingest_ready", "completed"), snapshot).status).toBe("queued");
+    // Newer: the event wins.
+    expect(mergeIngestWithLiveEvent("queued", ingest(4, "ingest_downloading", "running"), snapshot)).toEqual({ status: "downloading", word: "Downloading", jobId: FIRST_RUN_ID });
+    expect(mergeIngestWithLiveEvent("normalizing", ingest(4, "ingest_ready", "completed"), snapshot).status).toBe("ready");
+    expect(mergeIngestWithLiveEvent("normalizing", ingest(4, "ingest", "failed"), snapshot).status).toBe("failed");
+    expect(mergeIngestWithLiveEvent("pending", null, snapshot)).toEqual({ status: "pending", word: "Queued", jobId: FIRST_RUN_ID });
+  });
+
+  test("another ingest job's terminal never overrides the snapshot's job", () => {
+    const failed = { ...workflowEvent(FIRST_RUN_ID, 10), workflowRunId: null, ingestJobId: FIRST_RUN_ID, stage: "ingest" as const, status: "failed" as const, progress: 100 };
+    // The cursor stopped at 9, before job A failed at 10; the Project read already saw job B queued.
+    const snapshot = { lastSeq: 9, ingestJobId: SECOND_RUN_ID };
+    expect(mergeIngestWithLiveEvent("queued", failed, snapshot)).toEqual({ status: "queued", word: "Queued", jobId: SECOND_RUN_ID });
+    // An earlier job's event the snapshot covers counts for nothing either.
+    const oldPhase = { ...failed, seq: 8, stage: "ingest_downloading" as const, status: "running" as const };
+    expect(mergeIngestWithLiveEvent("queued", oldPhase, snapshot)).toEqual({ status: "queued", word: "Queued", jobId: SECOND_RUN_ID });
+    // A newer job's start after the snapshot moves the import to that job.
+    const third = "44444444-4444-4444-8444-444444444444";
+    const started = { ...failed, seq: 12, ingestJobId: third, stage: "ingest_downloading" as const, status: "running" as const };
+    expect(mergeIngestWithLiveEvent("queued", started, snapshot)).toEqual({ status: "downloading", word: "Downloading", jobId: third });
+  });
+
+  test("the latest ingest event is the newest of any ingest stage", () => {
+    const queued = { ...workflowEvent(FIRST_RUN_ID, 3), stage: "ingest_queued" as const };
+    const downloading = { ...workflowEvent(FIRST_RUN_ID, 5), stage: "ingest_downloading" as const };
+    expect(latestIngestEvent({ ingest_queued: queued, ingest_downloading: downloading, stt: workflowEvent(FIRST_RUN_ID, 9) })).toBe(downloading);
+    expect(latestIngestEvent({})).toBeNull();
+  });
 });
 
 test("a clip's rank follows its score, and editor order breaks a tie", () => {

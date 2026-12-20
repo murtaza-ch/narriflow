@@ -19,6 +19,7 @@ import { useWorkspaceBootstrap } from "../../_components/usage";
 import { ProjectClipsTab } from "./project-clips-tab";
 import { ProjectEvents } from "./project-events";
 import { ProjectEventsProvider } from "./project-events-provider";
+import type { ProcessingPipelineInput } from "@/lib/processing-progress";
 import { ProjectHeader } from "./project-header";
 import { ProjectLoadError, projectAccessLost, projectGateDestination } from "./project-load-error";
 import { ProjectSkeleton } from "./project-skeleton";
@@ -142,6 +143,18 @@ function ProjectBody({
 		[pricingTier, access.isPersonalWorkspace],
 	);
 	const view = useMemo(() => deriveProjectView(detail, project), [detail, project]);
+	const pipeline = useMemo<ProcessingPipelineInput>(
+		() => ({
+			ingestStatus: project.ingestStatus,
+			ingestErrorCode: project.ingestErrorCode,
+			transcribe: view.transcribe,
+			detect: view.detect,
+			render: view.render,
+			mode: view.generationMode,
+			sourceSeconds: project.sourceDurationSeconds,
+		}),
+		[project.ingestStatus, project.ingestErrorCode, project.sourceDurationSeconds, view],
+	);
 	const sourceVideoUrl = useStableSourceUrl(detail.tabData.sourceVideo);
 	const tabReady = detail.tab === activeTab;
 
@@ -164,6 +177,7 @@ function ProjectBody({
 				projectId={projectId}
 				snapshot={detail.snapshot}
 				initialEvents={detail.workflowHistory}
+				pipeline={pipeline}
 				working={view.showProcessingPanel}
 			>
 				<Link data-project-back href="/projects" aria-label="Back to projects">
@@ -179,7 +193,7 @@ function ProjectBody({
 					view={view}
 					plan={plan}
 					actor={actor}
-					processingPanelVisible={activeTab === "clips" && view.showProcessingPanel}
+					clipsTabActive={activeTab === "clips"}
 				/>
 				{view.viewOnlyNote ? (
 					<Flex

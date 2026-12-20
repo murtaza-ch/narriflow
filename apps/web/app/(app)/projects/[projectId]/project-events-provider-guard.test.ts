@@ -10,3 +10,11 @@ test("fallback refresh guard: stream flaps never cancel a pending detail read", 
   if (code !== 0) throw new Error(`${stdout}\n${stderr}`);
   expect(code).toBe(0);
 });
+
+// The real Clips tab, panel and provider on a mocked stream, in their own happy-dom process.
+test("processing bar, mounted (processing-progress.browser.fixture.tsx)", async () => {
+  const child = Bun.spawn(["bun", "test", "./processing-progress.browser.fixture.tsx"], { cwd: import.meta.dir, stdout: "pipe", stderr: "pipe" });
+  const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  if (code !== 0) throw new Error(`${stdout}\n${stderr}`);
+  expect(code).toBe(0);
+}, 120_000);

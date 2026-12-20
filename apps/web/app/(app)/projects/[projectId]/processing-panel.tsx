@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Box, Flex, Stack, Text, VisuallyHidden } from "@chakra-ui/react";
 import { Button } from "@narriflow/ui/components/button";
 import { Switch } from "@narriflow/ui/components/switch";
-import { deriveProcessingChecklist, userErrorMessage, type PipelineStepState, type ProcessingNode, type ProcessingNodeId, type ProcessingStageInput, type CaptionPresetId } from "@narriflow/validators";
+import { userErrorMessage, type PipelineStepState, type ProcessingNode, type ProcessingNodeId, type CaptionPresetId } from "@narriflow/validators";
 import {
   AlertTriangle,
   AudioLines,
@@ -17,12 +17,16 @@ import {
   RotateCcw,
   ScanSearch,
 } from "lucide-react";
+import { ingestRecoveryAction, ingestRecoveryLabel } from "@/lib/project-state";
 import {
-  ingestRecoveryAction,
-  ingestRecoveryLabel,
-  liveIngestStageWord,
-  mergeStageWithLiveEvent,
-} from "@/lib/project-state";
+  DISPLAY_TICK_MS,
+  type ProgressStage,
+  type StageClock,
+  stageLocalPercent,
+  stageOverrunning,
+  stageShape,
+} from "@/lib/progress-estimate";
+import type { ProcessingProgressModel } from "@/lib/processing-progress";
 import { PlanLimitNotice } from "../../_components/plan-limit-notice";
 import type { UpgradePrompt } from "../../_components/upgrade";
 import {
@@ -35,7 +39,7 @@ import { requireClipApi, useClipApi } from "@/lib/clip-media";
 import { apiFailureMessage } from "@/lib/publishing-client";
 import { RetryIngestButton } from "./render-clips-button";
 import { useEmptyRunNotes } from "./more-moments";
-import { useProjectEvents } from "./project-events-provider";
+import { useProgressDisplayValue, useProjectEvents } from "./project-events-provider";
 import { AdvancedClipSettings } from "./advanced-clip-settings";
 import { type GenerationKind, useProjectGeneration } from "./use-project-generation";
 
@@ -61,36 +65,30 @@ const NODE_COLORS: Record<PipelineStepState, { node: string; mark: string; label
   todo: { node: "bg.soft", mark: "fg.subtle", label: "fg.subtle" },
 };
 
-/** Known progress fills the meter; otherwise the processing shimmer runs. */
-function StepMeter({ label, progress }: { label: string; progress: number | null }) {
+const PROGRESS_STAGE_OF: Partial<Record<ProcessingNodeId, ProgressStage>> = {
+  import: "import",
+  transcribe: "transcribe",
+  detect: "detect",
+  render: "render",
+};
+
+type StageClocks = Record<ProgressStage, StageClock>;
+
+/** The active step's own meter: thin, determinate, no number. The overall bar carries the percent. */
+function StepMeter({ clock, stage, sourceSeconds }: { clock: StageClock; stage: ProgressStage; sourceSeconds: number | null }) {
+  // The page's one display tick: it holds while the run is stopped or retrying.
+  const { now } = useProgressDisplayValue();
+  const local = stageLocalPercent(clock, stageShape(stage, sourceSeconds), now);
   return (
-    <Box
-      role="progressbar"
-      aria-label={`${label} progress`}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={progress === null ? undefined : Math.round(progress)}
-      h="4px"
-      borderRadius="full"
-      bg="bg.muted"
-      overflow="hidden"
-    >
-      {progress === null ? (
-        <Box
-          h="full"
-          backgroundImage="linear-gradient(90deg, transparent 20%, {colors.accent.solid} 50%, transparent 80%)"
-          backgroundSize="200% 100%"
-          animation="shimmer"
-        />
-      ) : (
-        <Box
-          h="full"
-          w={`${progress}%`}
-          bg="accent.solid"
-          borderRadius="full"
-          transition="width 600ms cubic-bezier(0.22, 1, 0.36, 1)"
-        />
-      )}
+    <Box aria-hidden="true" h="3px" borderRadius="full" bg="bg.muted" overflow="hidden">
+      <Box
+        data-step-meter-fill
+        h="full"
+        bg="accent.solid"
+        borderRadius="full"
+        transition={`width ${DISPLAY_TICK_MS}ms linear`}
+        style={{ width: `${Math.max(2, local)}%` }}
+      />
     </Box>
   );
 }
@@ -101,10 +99,14 @@ function StepMeter({ label, progress }: { label: string; progress: number | null
 function ChecklistStepper({
   nodes,
   recovery,
+  clocks,
+  sourceSeconds,
 }: {
   nodes: ProcessingNode[];
   /** The failed step's own explanation and next action, in place of its bare error message. */
   recovery: Partial<Record<ProcessingNodeId, ReactNode>>;
+  clocks: StageClocks;
+  sourceSeconds: number | null;
 }) {
   return (
     <Stack as="ol" aria-label="Processing progress" gap="0" listStyleType="none" m="0" p="0">
@@ -112,6 +114,7 @@ function ChecklistStepper({
         const colors = NODE_COLORS[node.state];
         const StepIcon = STEP_ICONS[node.id];
         const isLast = index === nodes.length - 1;
+        const stage = PROGRESS_STAGE_OF[node.id];
         const failure =
           node.state === "failed"
             ? (recovery[node.id] ??
@@ -193,7 +196,9 @@ function ChecklistStepper({
                   </Text>
                 )}
               </Flex>
-              {node.state === "active" && <StepMeter label={node.label} progress={node.progress} />}
+              {node.state === "active" && stage ? (
+                <StepMeter clock={clocks[stage]} stage={stage} sourceSeconds={sourceSeconds} />
+              ) : null}
               {failure}
             </Stack>
           </Flex>
@@ -203,37 +208,81 @@ function ChecklistStepper({
   );
 }
 
-/** One segment per step: done fills, the running step shimmers, a stop shows in danger. */
-function RunSegments({ nodes }: { nodes: ProcessingNode[] }) {
+/**
+ * The panel's header: the source, the title, "<stage> · N%", and the one
+ * overall bar. Only this part re-renders on the display tick; the media well
+ * is the same element each time, so React skips it.
+ */
+function ProgressHeader({
+  mediaWell,
+  title,
+  progress,
+}: {
+  mediaWell: ReactNode;
+  title: string;
+  progress: ProcessingProgressModel;
+}) {
+  const { value, now } = useProgressDisplayValue();
+  const { stopped, retrying, current } = progress;
+  const percent = Math.floor(value);
+  const overrunning =
+    !stopped && !retrying && current.stage !== null
+      ? stageOverrunning(progress.clocks[current.stage], stageShape(current.stage, progress.sourceSeconds), now)
+      : false;
+  const status = stopped
+    ? `Stopped at ${current.node?.label ?? current.label}`
+    : retrying
+      ? `${current.label} · Retrying · ${percent}%`
+      : `${current.label} · ${percent}%`;
   return (
-    <Flex gap="1.5" aria-hidden="true">
-      {nodes.map((node) => (
-        <Box key={node.id} flex="1" h="6px" borderRadius="full" overflow="hidden" bg="bg.muted">
-          {node.state === "done" ? (
-            <Box h="full" bg="accent.solid" borderRadius="full" />
-          ) : node.state === "failed" ? (
-            <Box h="full" bg="danger.solid" borderRadius="full" />
-          ) : node.state === "active" ? (
-            node.progress === null ? (
-              <Box
-                h="full"
-                backgroundImage="linear-gradient(90deg, transparent 20%, {colors.accent.solid} 50%, transparent 80%)"
-                backgroundSize="200% 100%"
-                animation="shimmer"
-              />
-            ) : (
-              <Box
-                h="full"
-                bg="accent.solid"
-                borderRadius="full"
-                transition="width 600ms cubic-bezier(0.22, 1, 0.36, 1)"
-                style={{ width: `${Math.max(6, node.progress)}%` }}
-              />
-            )
-          ) : null}
+    <Stack gap="5">
+      <Flex gap="4" align="center" direction={{ base: "column", sm: "row" }} textAlign={{ base: "center", sm: "left" }}>
+        <Box w={{ base: "220px", sm: "168px" }} maxW="full" flexShrink={0}>
+          {mediaWell}
         </Box>
-      ))}
-    </Flex>
+        <Stack gap="1.5" minW="0" w="full" flex="1" align={{ base: "center", sm: "flex-start" }}>
+          <Text textStyle="title" fontSize="16px" color="fg" w="full" overflowWrap="anywhere" lineClamp={2}>
+            {title}
+          </Text>
+          <Flex align="center" gap="2" minW="0" maxW="full" fontSize="13px" color={stopped ? "danger.fg" : "fg.muted"}>
+            <Box
+              boxSize="2"
+              flexShrink={0}
+              borderRadius="full"
+              bg={stopped ? "danger.solid" : "accent.solid"}
+              animation={stopped || retrying ? undefined : "pulse 1.6s ease-in-out infinite"}
+            />
+            <Text as="span" truncate fontVariantNumeric="tabular-nums" data-progress-status>
+              {status}
+            </Text>
+          </Flex>
+          {overrunning ? (
+            <Text fontSize="12px" color="fg.subtle">
+              Taking longer than usual, still working
+            </Text>
+          ) : null}
+        </Stack>
+      </Flex>
+      <Box
+        role="progressbar"
+        aria-label="Overall progress"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+        h="6px"
+        borderRadius="full"
+        bg="bg.muted"
+        overflow="hidden"
+      >
+        <Box
+          h="full"
+          borderRadius="full"
+          bg={stopped ? "danger.solid" : "accent.solid"}
+          transition={`width ${DISPLAY_TICK_MS}ms linear`}
+          style={{ width: `${Math.max(2, value)}%` }}
+        />
+      </Box>
+    </Stack>
   );
 }
 
@@ -330,18 +379,11 @@ export interface ProcessingPanelProps {
   mediaWell: ReactNode;
   projectTitle: string;
   notifyOnComplete: boolean;
-  ingestStatus: string;
-  ingestErrorCode: string | null;
   ingestAttemptsExhausted: boolean;
   /** The latest ingest was a Google Drive Picker import, which only a new pick can recover. */
   ingestFromDrivePicker: boolean;
   /** Pre-formatted "Retry limit reached (N/MAX)…" copy, from the Project screen's view model. */
   ingestRetryLimitMessage: string;
-  transcribe: ProcessingStageInput;
-  detect: ProcessingStageInput;
-  render: ProcessingStageInput;
-  mode: "clip" | "caption_only";
-  workflowRunId: string | null;
   quotaBlockedMessage: string | null;
   /** The plan that would clear the quota block; `null` when none does (the top plan). */
   quotaUpgrade: UpgradePrompt | null;
@@ -360,48 +402,17 @@ export interface ProcessingPanelProps {
 
 /**
  * Phase 2a — replaces the Step 01/02 form cards in the Clips tab while a run
- * is in flight, or ingest is still running with a committed pack. Consumes
- * the shared progress context (ProjectEventsProvider) directly so live progress
- * shows without a second connection; the provider also refreshes the Project's
- * queries on its existing 5s throttle.
+ * is in flight, or ingest is still running with a committed pack. Reads the
+ * page's progress model and displayed percent from ProjectEventsProvider, so
+ * live progress shows without a second connection and a remount keeps the bar
+ * where it was.
  */
 export function ProcessingPanel(props: ProcessingPanelProps) {
-  const { latestByStage } = useProjectEvents();
-
-  const isIngestFailed = props.ingestStatus === "failed";
-  const ingestStageWordLive = liveIngestStageWord(latestByStage, props.ingestStatus);
-
-  const transcribeMerged = mergeStageWithLiveEvent(
-    props.transcribe,
-    latestByStage.stt,
-    props.workflowRunId,
-  );
-  const detectMerged = mergeStageWithLiveEvent(
-    props.detect,
-    latestByStage.moment_detection,
-    props.workflowRunId,
-  );
-  const renderMerged = mergeStageWithLiveEvent(
-    props.render,
-    latestByStage.clip_rendering,
-    props.workflowRunId,
-  );
-
-  const nodes = deriveProcessingChecklist({
-    ingestStatus: props.ingestStatus,
-    transcribe: transcribeMerged,
-    detect: detectMerged,
-    render: renderMerged,
-    mode: props.mode,
-  });
-
-  // Override the Import node's detail with the live-merged stage word — the
-  // checklist derivation only sees the server-rendered ingestStatus.
-  const displayNodes = nodes.map((node) =>
-    node.id === "import" && node.state === "active"
-      ? { ...node, detail: ingestStageWordLive }
-      : node,
-  );
+  const { progress } = useProjectEvents();
+  const { nodes, clocks, sourceSeconds, ingestErrorCode } = progress;
+  const transcribeMerged = progress.transcribe;
+  const detectMerged = progress.detect;
+  const isIngestFailed = progress.ingest.status === "failed";
 
   const noClipsDetected =
     detectMerged.status === "failed" && detectMerged.errorCode === "no_clips_detected";
@@ -415,10 +426,6 @@ export function ProcessingPanel(props: ProcessingPanelProps) {
         ? "detect"
         : null;
 
-  const stopped = isIngestFailed || noClipsDetected || genericFailureStage !== null;
-  // The step the run is on, or stopped at: what the header talks about.
-  const currentIndex = displayNodes.findIndex((node) => node.state === "failed" || node.state === "active");
-  const currentNode = currentIndex >= 0 ? displayNodes[currentIndex] : null;
 
   const detectionSettings = (
     <AdvancedClipSettings
@@ -445,8 +452,8 @@ export function ProcessingPanel(props: ProcessingPanelProps) {
   if (isIngestFailed) {
     recovery.import = (
       <>
-        <FailureMessage>{userErrorMessage(props.ingestErrorCode)}</FailureMessage>
-        {!props.canEdit ? null : ingestRecoveryAction(props.ingestErrorCode, props.ingestFromDrivePicker) === "new_upload" ? (
+        <FailureMessage>{userErrorMessage(ingestErrorCode)}</FailureMessage>
+        {!props.canEdit ? null : ingestRecoveryAction(ingestErrorCode, props.ingestFromDrivePicker) === "new_upload" ? (
           <Button asChild size="sm" variant="subtle" alignSelf="flex-start" mt="1">
             <Link href="/upload">{ingestRecoveryLabel(props.ingestFromDrivePicker)}</Link>
           </Button>
@@ -512,46 +519,14 @@ export function ProcessingPanel(props: ProcessingPanelProps) {
       borderWidth="1px"
       borderColor="border.card"
     >
-      <Stack gap="5">
-        <Flex gap="4" align="center" direction={{ base: "column", sm: "row" }} textAlign={{ base: "center", sm: "left" }}>
-          <Box w={{ base: "220px", sm: "168px" }} maxW="full" flexShrink={0}>
-            {props.mediaWell}
-          </Box>
-          <Stack gap="1.5" minW="0" w="full" flex="1" align={{ base: "center", sm: "flex-start" }}>
-            <Text textStyle="title" fontSize="16px" color="fg" w="full" overflowWrap="anywhere" lineClamp={2}>
-              {props.projectTitle}
-            </Text>
-            <Flex align="center" gap="2" minW="0" maxW="full" fontSize="13px" color={stopped ? "danger.fg" : "fg.muted"}>
-              <Box
-                boxSize="2"
-                flexShrink={0}
-                borderRadius="full"
-                bg={stopped ? "danger.solid" : "accent.solid"}
-                animation={stopped || !currentNode ? undefined : "pulse 1.6s ease-in-out infinite"}
-              />
-              <Text as="span" truncate>
-                {stopped && currentNode
-                  ? `Stopped at ${currentNode.label}`
-                  : currentNode
-                    ? `${currentNode.label}${currentNode.detail ? ` · ${currentNode.detail}` : ""}`
-                    : "Finishing up"}
-              </Text>
-              {currentIndex >= 0 ? (
-                <Text as="span" color="fg.subtle" flexShrink={0} fontVariantNumeric="tabular-nums">
-                  · Step {currentIndex + 1} of {displayNodes.length}
-                </Text>
-              ) : null}
-            </Flex>
-          </Stack>
-        </Flex>
-        <RunSegments nodes={displayNodes} />
-      </Stack>
+      <ProgressHeader mediaWell={props.mediaWell} title={props.projectTitle} progress={progress} />
 
-      <ChecklistStepper nodes={displayNodes} recovery={recovery} />
+      <ChecklistStepper nodes={nodes} recovery={recovery} clocks={clocks} sourceSeconds={sourceSeconds} />
 
       {/* Once a step has stopped, nothing continues in the background; the
-          stopped step's recovery is the next step. */}
-      {!stopped ? (
+          stopped step's recovery is the next step. Once every step is done,
+          nothing is left to keep going. */}
+      {!progress.stopped && !progress.complete ? (
         <Flex
           align="center"
           justify="space-between"
