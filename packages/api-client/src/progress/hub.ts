@@ -223,9 +223,7 @@ export function createProgressHub(options: ProgressHubOptions): ProgressHub {
           });
           return;
         }
-        // An expired session token closes the stream and the run reconnects with
-        // a fresh one; any other revocation ends access to this Project.
-        if (message.control.error === "authentication_required") return;
+        // A revocation ends access to this Project.
         const members = [...entry.members];
         drop(key, entry);
         for (const member of members) {

@@ -167,14 +167,10 @@ describe("progress hub", () => {
     expect(invalidated.filter((key) => key === usage)).toHaveLength(2);
   });
 
-  test("an expired token reconnects quietly; any other revocation closes, tells consumers and is not retried", async () => {
+  test("a revocation closes, tells consumers and is not retried", async () => {
     const { hub, runs } = harness();
     const revoked: string[] = [];
     hub.subscribe(SCOPE, PROJECT, { onRevoked: (c) => revoked.push(c.error) });
-    await runs[0]?.push({ kind: "revoked", control: { error: "authentication_required" } });
-    expect(revoked).toEqual([]);
-    expect(runs[0]?.options.signal.aborted).toBe(false);
-
     await runs[0]?.push({ kind: "revoked", control: { error: "workspace_restricted" } });
     expect(revoked).toEqual(["workspace_restricted"]);
     expect(runs[0]?.options.signal.aborted).toBe(true);
