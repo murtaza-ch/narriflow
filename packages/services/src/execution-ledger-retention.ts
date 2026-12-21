@@ -16,7 +16,7 @@ const ROWS_PER_PAGE = 32;
  * - artifacts 30: the row is ownership evidence for its object, so it goes only
  *   after that object's deletion was acknowledged.
  * - cleanupObligations 30: a completed row only remembers the deletion, and it
- *   stays while an artifact still names the object.
+ *   stays while an artifact still names the object or another obligation for it is open.
  * - outboundDeliveries 30, past the delivery's own expiry: the row dedupes one
  *   event per target and holds its receipt object until then.
  * - zoomJobs 30: eventKey dedupes Zoom's redelivery, which ends within hours.
@@ -89,8 +89,11 @@ export const expireExecutionArtifactPage: MaintenancePhaseHandler = async (tx, p
   if (selected.length) await tx.executionArtifact.deleteMany({ where: { id: { in: [...new Set(selected.map(row => row.id))] } } });
   return outcome(selected, all, page, batch);
 };
+/** A completed row is the only proof its key was deleted once its artifact is gone, so it stays while another
+ * obligation for the key is open: that row's hold releases on this proof instead of parking as invalid. */
 export const expireCleanupObligationPage = retained("MediaCleanupObligation", "completedAt", EXECUTION_LEDGER_RETENTION_DAYS.cleanupObligations,
-  () => Prisma.sql`NOT EXISTS (SELECT 1 FROM "ExecutionArtifact" artifact WHERE artifact."storageKey" = "MediaCleanupObligation"."objectKey")`);
+  () => Prisma.sql`NOT EXISTS (SELECT 1 FROM "ExecutionArtifact" artifact WHERE artifact."storageKey" = "MediaCleanupObligation"."objectKey")
+    AND NOT EXISTS (SELECT 1 FROM "MediaCleanupObligation" pending WHERE pending."objectKey" = "MediaCleanupObligation"."objectKey" AND pending."completedAt" IS NULL)`);
 /** The absolute deadline bounds the attempt's whole life and is indexed. */
 export const expireExecutionAttemptPage = retained("ExecutionAttempt", "operationDeadlineAt", EXECUTION_LEDGER_RETENTION_DAYS.attempts,
   () => Prisma.sql`status IN ${FINISHED_ATTEMPT} AND NOT EXISTS (SELECT 1 FROM "ExecutionArtifact" artifact WHERE artifact."attemptToken" = "ExecutionAttempt"."attemptToken")`, "attemptToken");
