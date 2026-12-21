@@ -157,10 +157,10 @@ test("a stalled first delivery still hands the committed check to its retry Work
   const warn = spyOn(console, "warn").mockImplementation(() => {});
   try {
     // Fast registration, stalled delivery.
-    const fast = createAcquisitionWatch(bindings, { register: async () => check, deliver: () => new Promise(() => {}) }, 300, 100);
+    const fast = createAcquisitionWatch(bindings, { register: async () => check, deliver: () => new Promise(() => {}) }, 1200, 400);
     await expect(scoped(database).run(() => fast(deadline))).resolves.toBeUndefined();
     // Registration that uses most of the time before the reserve (7.5 s of a 15 s budget, scaled), then a stalled delivery.
-    const slow = createAcquisitionWatch(bindings, { register: () => new Promise(resolve => setTimeout(() => resolve(check), 150)), deliver: () => new Promise(() => {}) }, 300, 100);
+    const slow = createAcquisitionWatch(bindings, { register: () => new Promise(resolve => setTimeout(() => resolve(check), 600)), deliver: () => new Promise(() => {}) }, 1200, 400);
     await expect(scoped(database).run(() => slow(deadline))).resolves.toBeUndefined();
     expect(created).toEqual([executionDispatchRetryId({ dispatchId: check }), executionDispatchRetryId({ dispatchId: check })]);
   } finally {
