@@ -8,6 +8,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
+
+// The CLI runs under Node (`--experimental-strip-types`, `--import` preloads). Bun ignores a data: preload.
+const NODE = process.versions.bun ? "node" : process.execPath;
 import { AcceptanceFailure, inspectProgressSocket, runDeployedHttpAcceptance, type AcceptanceInput } from "./deployed-http-acceptance.ts";
 
 function fixture(task = true) {
@@ -165,7 +168,7 @@ test("redirect is refused without a follow-up request", async () => {
 });
 test("CLI diagnostics omit private arguments and URLs without making HTTP requests", () => {
   const privateUrl = "https://must-not-print.invalid/private-ticket";
-  const result = spawnSync(process.execPath, ["--experimental-strip-types", fileURLToPath(new URL("../run-deployed-http-acceptance.ts", import.meta.url)), "--api-origin", privateUrl], { encoding: "utf8" });
+  const result = spawnSync(NODE, ["--experimental-strip-types", fileURLToPath(new URL("../run-deployed-http-acceptance.ts", import.meta.url)), "--api-origin", privateUrl], { encoding: "utf8" });
   assert.equal(result.status, 1); assert.equal(result.stderr, ""); assert.ok(!result.stdout.includes(privateUrl));
   assert.deepEqual(JSON.parse(result.stdout), { status: "failed", code: "required_argument_missing" });
 });
@@ -178,7 +181,7 @@ test("the CLI reports only safe transport observations and never serializes arbi
     writeFileSync(settings, JSON.stringify({ WEB_ORIGIN: f.input.webOrigin, ELEVENLABS_WEBHOOK_SECRET: f.input.webhookSecrets.elevenlabs,
       STRIPE_WEBHOOK_SECRET: f.input.webhookSecrets.stripe, CLERK_WEBHOOK_SECRET: f.input.webhookSecrets.clerk }), { mode: 0o600 });
     const preload = `data:text/javascript,${encodeURIComponent(`globalThis.fetch=async()=>{const error=new Error(${JSON.stringify(secret)});error.name=${JSON.stringify(secret)};throw error;};`)}`;
-    const result = spawnSync(process.execPath, ["--experimental-strip-types", "--import", preload,
+    const result = spawnSync(NODE, ["--experimental-strip-types", "--import", preload,
       fileURLToPath(new URL("../run-deployed-http-acceptance.ts", import.meta.url)), "--credentials-file", credentials, "--settings-file", settings,
       "--api-origin", f.input.apiOrigin, "--workspace-id", f.input.workspaceId, "--project-id", f.input.projectId,
       "--denied-workspace-id", f.input.deniedWorkspaceId, "--task-id", f.input.taskId, "--journal-file", join(directory, "journal.json")], { encoding: "utf8" });
