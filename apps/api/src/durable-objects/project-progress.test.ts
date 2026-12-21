@@ -1,0 +1,178 @@
+import { Database } from "bun:sqlite";
+import { afterEach, describe, expect, mock, setSystemTime, test } from "bun:test";
+import { createProgressTicketCodec } from "@narriflow/services/progress-ticket";
+import type { ProgressTicketPayload } from "@narriflow/validators/api/progress";
+
+mock.module("cloudflare:workers", () => ({
+  DurableObject: class { constructor(readonly ctx: unknown, readonly env: unknown) {} },
+  WorkflowEntrypoint: class { constructor(_context: unknown, readonly env: unknown) {} },
+  WorkerEntrypoint: class {},
+}));
+
+/** The server end of a hibernating socket: its attachment survives only as a serialized copy. */
+class ServerSocket {
+  readyState = 1;
+  frames: Array<{ type: string; event?: { seq: number }; control?: { error: string }; cursor?: number }> = [];
+  closed: { code: number; reason: string } | null = null;
+  private stored: unknown = null;
+  serializeAttachment(value: unknown) { this.stored = structuredClone(value); }
+  deserializeAttachment() { return structuredClone(this.stored); }
+  send(text: string) { if (this.readyState !== 1) throw new Error("Socket is closed"); this.frames.push(JSON.parse(text)); }
+  close(code: number, reason: string) { if (this.readyState === 3) throw new Error("Socket is closed"); this.readyState = 3; this.closed = { code, reason }; }
+  get events() { return this.frames.filter((frame) => frame.type === "event").map((frame) => frame.event!.seq); }
+}
+Object.assign(globalThis, {
+  WebSocketPair: class { 0 = new ServerSocket(); 1 = new ServerSocket(); },
+  WebSocketRequestResponsePair: class { constructor(readonly request: string, readonly response: string) {} },
+});
+const { ProjectProgress } = await import("./project-progress");
+
+const API_ORIGIN = "https://api.narriflow.test";
+const ORIGIN = "https://web.narriflow.test";
+const PROJECT = "50000000-0000-4000-8000-000000000001";
+const WORKSPACE = "workspace-a";
+const ACTOR = "actor-a";
+const T0 = Date.parse("2026-12-21T12:00:00.000Z");
+const key = crypto.getRandomValues(new Uint8Array(32));
+const codec = createProgressTicketCodec({ activeKeyId: "gate", keys: { gate: key } });
+const env = { API_ORIGIN, PROGRESS_CONNECT_KEY_ID: "gate", PROGRESS_CONNECT_KEYS_JSON: JSON.stringify({ gate: Buffer.from(key).toString("base64url") }) };
+type Scope = Pick<ProgressTicketPayload, "actorUserId" | "workspaceId" | "projectId" | "origin" | "audience">;
+const scope: Scope = { actorUserId: ACTOR, workspaceId: WORKSPACE, projectId: PROJECT, origin: ORIGIN, audience: `${API_ORIGIN}/api/progress` };
+const ticket = (authorizedAt: number, over: Partial<Scope> = {}) => codec.issue({ ...scope, ...over }, authorizedAt);
+const event = (seq: number) => ({ event: "workflow.stage.updated" as const, projectId: PROJECT, workflowRunId: "60000000-0000-4000-8000-000000000001", seq, stage: "clip_rendering" as const, status: "running" as const, progress: 10, errorCode: null, emittedAt: "2026-12-21T12:00:00.000Z" });
+
+/** A DurableObjectState over in-memory SQLite, with the alarm recorded instead of armed. */
+function harness() {
+  const db = new Database(":memory:");
+  const accepted: Array<{ socket: ServerSocket; tags: string[] }> = [];
+  let alarm: number | null = null;
+  const ctx = {
+    id: { name: PROJECT },
+    storage: {
+      sql: { exec: (query: string, ...bindings: unknown[]) => { const rows = db.query(query).all(...(bindings as never[])); return { toArray: () => rows }; } },
+      transactionSync: <T>(fn: () => T): T => db.transaction(fn)(),
+      getAlarm: async () => alarm,
+      setAlarm: async (at: number) => { alarm = at; },
+      deleteAlarm: async () => { alarm = null; },
+    },
+    acceptWebSocket: (socket: ServerSocket, tags: string[]) => { accepted.push({ socket, tags }); },
+    getWebSockets: (tag?: string) => accepted.filter((entry) => !tag || entry.tags.includes(tag)).map((entry) => entry.socket),
+    setWebSocketAutoResponse: () => {},
+  };
+  const progress = new ProjectProgress(ctx as never, env);
+  async function connect(signed: string, sinceSeq = 0) {
+    const response = await progress.fetch(new Request(`${API_ORIGIN}/api/progress/${PROJECT}?ticket=${encodeURIComponent(signed)}&sinceSeq=${sinceSeq}`, { headers: { Upgrade: "websocket", Origin: ORIGIN } }));
+    expect(response.status).toBe(101);
+    const socket = accepted.at(-1)!.socket;
+    await progress.replay(response.headers.get("X-Progress-Connection")!, { highWater: sinceSeq, events: [], reset: false });
+    expect(socket.frames.at(-1)).toMatchObject({ type: "connected", cursor: sinceSeq });
+    return socket;
+  }
+  const publish = (seq: number) => progress.publish({ projectId: PROJECT, workspaceId: WORKSPACE }, event(seq));
+  const renew = async (socket: ServerSocket, signed: string) => progress.webSocketMessage(socket as never, JSON.stringify({ type: "ticket", ticket: signed }));
+  return { progress, connect, publish, renew, alarm: () => alarm };
+}
+const at = (offsetMs: number) => setSystemTime(new Date(T0 + offsetMs));
+afterEach(() => { setSystemTime(); });
+
+describe("ProjectProgress in-band renewal", () => {
+  test("no data frame after 60 s without a fresh ticket; a fresh in-band ticket flushes held events in order", async () => {
+    at(0);
+    const h = harness();
+    const socket = await h.connect(await ticket(T0));
+    at(1_000); await h.publish(1);
+    expect(socket.events).toEqual([1]);
+    // An idle socket stays open past its bound and arms nothing.
+    at(59_999); expect(h.alarm()).toBeNull();
+    at(10 * 60_000);
+    expect(socket.readyState).toBe(1); expect(h.alarm()).toBeNull(); expect(socket.frames.map((frame) => frame.type)).toEqual(["connected", "event"]);
+    await h.publish(2); await h.publish(3);
+    expect(socket.frames.map((frame) => frame.type)).toEqual(["connected", "event", "renew"]);
+    expect(h.alarm()).toBe(T0 + 10 * 60_000 + 10_000);
+    at(10 * 60_000 + 2_000);
+    await h.renew(socket, await ticket(T0 + 10 * 60_000 + 1_000));
+    await h.publish(3); await h.publish(4);
+    expect(socket.events).toEqual([1, 2, 3, 4]);
+    expect(socket.frames.filter((frame) => frame.type === "renew")).toHaveLength(1);
+    expect(socket.readyState).toBe(1); expect(h.alarm()).toBeNull();
+    // The renewed authorization has its own 60-second bound.
+    at(10 * 60_000 + 61_000); await h.publish(5);
+    expect(socket.events).toEqual([1, 2, 3, 4]); expect(socket.frames.at(-1)).toEqual({ type: "renew" });
+  });
+
+  test("a replayed nonce, wrong project, wrong origin, wrong actor or expired ticket is refused and closes the socket", async () => {
+    const cases: Array<[string, (renewalAt: number) => Promise<string>]> = [
+      ["wrong project", (now) => ticket(now, { projectId: "50000000-0000-4000-8000-000000000002" })],
+      ["wrong origin", (now) => ticket(now, { origin: "https://evil.test" })],
+      ["wrong actor", (now) => ticket(now, { actorUserId: "actor-b" })],
+      ["wrong workspace", (now) => ticket(now, { workspaceId: "workspace-b" })],
+      ["expired", (now) => ticket(now - 31_000)],
+      ["malformed", async () => "progress1.gate.forged.signature"],
+    ];
+    for (const [name, make] of cases) {
+      at(0);
+      const h = harness();
+      const socket = await h.connect(await ticket(T0));
+      at(60_000); await h.publish(1);
+      await h.renew(socket, await make(T0 + 60_000));
+      expect({ name, closed: socket.closed?.code, events: socket.events }).toEqual({ name, closed: 1008, events: [] });
+    }
+    at(0);
+    const h = harness();
+    const first = await h.connect(await ticket(T0));
+    const second = await h.connect(await ticket(T0));
+    at(60_000); await h.publish(1);
+    const shared = await ticket(T0 + 60_000);
+    await h.renew(first, shared);
+    await h.renew(second, shared);
+    expect(first.events).toEqual([1]); expect(first.readyState).toBe(1);
+    expect(second.events).toEqual([]); expect(second.closed?.code).toBe(1008);
+  });
+
+  test("a ticket nobody asked for is refused", async () => {
+    at(0);
+    const h = harness();
+    const socket = await h.connect(await ticket(T0));
+    await h.renew(socket, await ticket(T0));
+    expect(socket.closed?.code).toBe(1008);
+  });
+
+  test("a renewal that does not answer within 10 s closes the socket for a replaying reconnect", async () => {
+    at(0);
+    const h = harness();
+    const socket = await h.connect(await ticket(T0));
+    at(60_000); await h.publish(1);
+    expect(h.alarm()).toBe(T0 + 70_000);
+    at(69_999); await h.progress.alarm();
+    expect(socket.readyState).toBe(1);
+    at(70_000); await h.progress.alarm();
+    expect(socket.closed?.code).toBe(1012); expect(socket.events).toEqual([]);
+    expect(h.alarm()).toBeNull();
+    // A late ticket cannot reopen the flow.
+    await h.renew(socket, await ticket(T0 + 65_000));
+    expect(socket.events).toEqual([]);
+  });
+
+  test("held events beyond the flush bound close the socket for a replaying reconnect", async () => {
+    at(0);
+    const h = harness();
+    const socket = await h.connect(await ticket(T0));
+    at(60_000);
+    for (let seq = 1; seq <= 256; seq += 1) await h.publish(seq);
+    expect(socket.readyState).toBe(1);
+    await h.publish(257);
+    expect(socket.frames.map((frame) => frame.type)).toEqual(["connected", "renew", "resync"]);
+    expect(socket.closed?.code).toBe(1012);
+  });
+
+  test("revocation still closes a socket at once, even while its renewal is pending", async () => {
+    at(0);
+    const h = harness();
+    const socket = await h.connect(await ticket(T0));
+    at(60_000); await h.publish(1);
+    expect(socket.frames.at(-1)).toEqual({ type: "renew" });
+    await h.progress.revoke({ projectId: PROJECT, workspaceId: WORKSPACE, actorUserId: ACTOR, authorizedBefore: T0 + 60_000, error: "workspace_membership_required" });
+    expect(socket.frames.at(-1)).toEqual({ type: "revoked", control: { error: "workspace_membership_required" } });
+    expect(socket.closed?.code).toBe(1008); expect(socket.events).toEqual([]);
+  });
+});

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, jest, test } from "bun:test";
 import { ApiScope } from "../core/scope";
 import { createApiTransport } from "../core/transport";
 import { ApiError } from "../core/error";
@@ -13,7 +13,7 @@ class Socket extends EventTarget {
     super();
     queueMicrotask(() => { for (const frame of frames) this.dispatchEvent(new MessageEvent("message", { data: typeof frame === "string" ? frame : JSON.stringify(frame) })); if (!keepOpen) this.close(); });
   }
-  send(value: string) { this.sent.push(value); }
+  send(value: string) { this.sent.push(value); if (value === "ping") queueMicrotask(() => this.dispatchEvent(new MessageEvent("message", { data: "pong" }))); }
   close() { if (this.readyState === 3) return; this.readyState = 3; this.dispatchEvent(new Event("close")); }
 }
 function harness(scripts: unknown[][], response?: () => Response, keepOpen = false) {
@@ -30,6 +30,50 @@ function harness(scripts: unknown[][], response?: () => Response, keepOpen = fal
   return { scope, bound, tokens, urls, sockets, createSocket: (url: string) => { urls.push(url); const socket = new Socket(scripts.shift() ?? [], keepOpen || scripts.length === 0); sockets.push(socket); return socket as unknown as WebSocket; } };
 }
 const noSleep = async () => {};
+const settle = async () => { for (let index = 0; index < 10; index += 1) await new Promise((resolve) => setImmediate(resolve)); };
+/** Advance fake time in one-second steps, letting the socket's promises settle between them. */
+async function minutes(count: number, eachFiveSeconds?: () => void) {
+  await settle();
+  for (let second = 1; second <= count * 60; second += 1) {
+    jest.advanceTimersByTime(1_000);
+    if (eachFiveSeconds && second % 5 === 0) eachFiveSeconds();
+    await settle();
+  }
+}
+/** A fake server that keeps ProjectProgress's rule: no event on an authorization past its bound; hold, ask once, flush on a fresh ticket. */
+function liveServer() {
+  const scope = new ApiScope(); scope.setUser("user"); scope.selectWorkspace("workspace");
+  const expiries = new Map<string, number>();
+  const posts: number[] = [];
+  let socket: Socket | null = null; let sockets = 0; let expiresAt = 0; let renewing = false; let cursor = 0; let seq = 0;
+  const bound = createApiTransport({ baseUrl: "https://api.example.test", scope, getToken: async () => "bearer", fetch: async () => {
+    posts.push(Date.now()); const ticket = `ticket-${posts.length}`; expiries.set(ticket, Date.now() + 60_000);
+    return Response.json({ ticket, ticketExpiresAt: Date.now() + 30_000, subscriptionExpiresAt: Date.now() + 60_000 });
+  } }).scoped({ userId: "user", workspaceId: "workspace" });
+  const deliver = (value: unknown) => socket!.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(value) }));
+  const flush = () => { while (cursor < seq) { cursor += 1; deliver(event(cursor)); } };
+  return {
+    bound, posts, get sockets() { return sockets; },
+    createSocket(url: string) {
+      sockets += 1; expiresAt = expiries.get(new URL(url).searchParams.get("ticket")!)!;
+      socket = new Socket([{ type: "connected", projectId, cursor: 0 }], true);
+      const send = socket.send.bind(socket);
+      socket.send = (value: string) => {
+        send(value); if (value === "ping") return;
+        const renewal = JSON.parse(value) as { type: string; ticket: string };
+        if (!renewing || renewal.type !== "ticket" || !expiries.has(renewal.ticket)) { socket!.close(); return; }
+        expiresAt = expiries.get(renewal.ticket)!; expiries.delete(renewal.ticket); renewing = false; flush();
+      };
+      return socket as unknown as WebSocket;
+    },
+    emit() {
+      seq += 1;
+      if (renewing) return;
+      if (Date.now() >= expiresAt) { renewing = true; deliver({ type: "renew" }); return; }
+      flush();
+    },
+  };
+}
 
 describe("progress socket transport", () => {
   test("fresh Bearer tickets reconnect from applied cursor without putting the Bearer in a socket URL", async () => {
@@ -56,10 +100,10 @@ describe("progress socket transport", () => {
     });
     expect(h.urls.map((url) => new URL(url).searchParams.get("sinceSeq"))).toEqual(["0", "0"]); expect(seen).toEqual(["reset", "event"]);
   });
-  test("session expiry mints a fresh ticket, while membership revocation ends the connection", async () => {
-    const h = harness([[{ type: "revoked", control: { error: "authentication_required" } }], [{ type: "revoked", control: { error: "workspace_membership_required" } }]]);
+  test("membership revocation ends the connection", async () => {
+    const h = harness([[{ type: "revoked", control: { error: "workspace_membership_required" } }]]);
     const end = await runProgressSocket({ transport: h.bound, projectId, signal: new AbortController().signal, createSocket: h.createSocket, sleep: noSleep, onEvent: () => {} });
-    expect(end).toMatchObject({ reason: "fatal", error: { code: "workspace_membership_required" } }); expect(h.tokens).toHaveLength(2); expect(h.sockets.every((socket) => socket.readyState === 3)).toBe(true);
+    expect(end).toMatchObject({ reason: "fatal", error: { code: "workspace_membership_required" } }); expect(h.tokens).toHaveLength(1); expect(h.sockets.every((socket) => socket.readyState === 3)).toBe(true);
   });
   test("ticket refusal and Retry-After stay authoritative", async () => {
     const h = harness([], () => Response.json({ error: "rate_limited", message: "Wait", requestId: "gate", retryAfterSeconds: 5 }, { status: 429, headers: { "Retry-After": "5" } }));
@@ -79,69 +123,52 @@ describe("progress socket transport", () => {
     await runProgressSocket({ transport: h.bound, projectId, signal: abort.signal, createSocket: h.createSocket, sleep: noSleep, onEvent: (message) => { if (message.kind === "event") { applied.push(message.event.seq); if (message.event.seq === 257) abort.abort(); } } });
     expect(applied).toHaveLength(257); expect(h.urls.map((url) => new URL(url).searchParams.get("sinceSeq"))).toEqual(["0", "256"]);
   });
-  test("the client renews at subscription expiry even if the idle server never closes", async () => {
-    const h = harness([[]], () => Response.json({ ticket: "short-ticket", ticketExpiresAt: Date.now() + 10, subscriptionExpiresAt: Date.now() + 20 }));
-    const abort = new AbortController(); let retries = 0;
-    await runProgressSocket({ transport: h.bound, projectId, signal: abort.signal, createSocket: h.createSocket, onEvent: () => {}, sleep: async () => { retries += 1; abort.abort(); } });
-    expect(retries).toBe(1); expect(h.sockets[0]?.readyState).toBe(3);
+  test("an idle socket makes no request and no reconnect in 10 simulated minutes", async () => {
+    jest.useFakeTimers();
+    try {
+      const h = harness([[{ type: "connected", projectId, cursor: 0 }]], undefined, true);
+      const abort = new AbortController(); const statuses: string[] = [];
+      const running = runProgressSocket({ transport: h.bound, projectId, signal: abort.signal, createSocket: h.createSocket, onEvent: () => {}, onStatus: (status) => statuses.push(status.state) });
+      await minutes(10);
+      expect(h.tokens).toHaveLength(1); expect(h.urls).toHaveLength(1); expect(h.sockets[0]?.readyState).toBe(1);
+      expect(h.sockets[0]?.sent.every((value) => value === "ping")).toBe(true);
+      abort.abort(); await running;
+      expect(statuses).toEqual(["connecting", "open", "closed"]);
+    } finally { jest.useRealTimers(); }
   });
-  test("a clean renewal at subscription expiry reconnects at once and stays open throughout", async () => {
-    const connected = { type: "connected", projectId, cursor: 0 };
-    const h = harness([[connected], [connected], [connected]], () => Response.json({ ticket: "short-ticket", ticketExpiresAt: Date.now() + 10, subscriptionExpiresAt: Date.now() + 20 }), true);
-    const abort = new AbortController(); const statuses: string[] = []; let slept = 0;
-    const createSocket = (url: string) => { const socket = h.createSocket(url); if (h.urls.length === 3) setTimeout(() => abort.abort(), 40); return socket; };
-    await runProgressSocket({ transport: h.bound, projectId, signal: abort.signal, createSocket, onEvent: () => {}, sleep: async () => { slept += 1; },
-      onStatus: (status) => { statuses.push(`${status.state}:${"attempt" in status ? status.attempt : ""}`); },
-    });
-    // The replay of each renewal resumes from the cursor, so consumers never see the stream leave "open".
-    expect(slept).toBe(0); expect(statuses).toEqual(["connecting:0", "open:0", "closed:"]); expect(h.urls.length).toBeGreaterThanOrEqual(3);
+  test("an active socket renews in band: at most one ticket POST a minute and no reconnect", async () => {
+    jest.useFakeTimers();
+    try {
+      const server = liveServer();
+      const abort = new AbortController(); const statuses: string[] = []; const applied: number[] = [];
+      const running = runProgressSocket({ transport: server.bound, projectId, signal: abort.signal, createSocket: server.createSocket, onStatus: (status) => statuses.push(status.state),
+        onEvent: (message) => { if (message.kind === "event") applied.push(message.event.seq); } });
+      await minutes(10, () => server.emit());
+      // One connect ticket, then one renewal per expired minute.
+      expect(server.posts.length).toBeGreaterThan(5); expect(server.posts.length).toBeLessThanOrEqual(11);
+      for (let index = 1; index < server.posts.length; index += 1) expect(server.posts[index]! - server.posts[index - 1]!).toBeGreaterThanOrEqual(60_000);
+      expect(server.sockets).toBe(1);
+      expect(applied).toEqual(Array.from({ length: applied.length }, (_, index) => index + 1)); expect(applied.length).toBeGreaterThanOrEqual(115);
+      abort.abort(); await running;
+      expect(statuses).toEqual(["connecting", "open", "closed"]);
+    } finally { jest.useRealTimers(); }
   });
-  test("a server-side expiry of an open socket is the same renewal", async () => {
-    const connected = { type: "connected", projectId, cursor: 0 };
-    const h = harness([[connected, { type: "revoked", control: { error: "authentication_required" } }], [connected]], undefined, true);
-    const abort = new AbortController(); const statuses: string[] = []; let slept = 0;
-    const createSocket = (url: string) => { const socket = h.createSocket(url); if (h.urls.length === 2) setTimeout(() => abort.abort(), 20); return socket; };
-    await runProgressSocket({ transport: h.bound, projectId, signal: abort.signal, createSocket, onEvent: () => {}, sleep: async () => { slept += 1; }, onStatus: (status) => statuses.push(status.state) });
-    expect(slept).toBe(0); expect(statuses).toEqual(["connecting", "open", "closed"]);
-  });
-  test("a renewal that is not open again within the grace reports the gap, then the reopen", async () => {
-    const connected = { type: "connected", projectId, cursor: 0 };
-    let minted = 0; let release = () => {};
-    const h = harness([[connected], [connected]], () => {
-      minted += 1;
-      return Response.json({ ticket: `ticket-${minted}`, ticketExpiresAt: Date.now() + 10, subscriptionExpiresAt: Date.now() + (minted === 1 ? 20 : 60_000) });
-    }, true);
-    const abort = new AbortController(); const statuses: string[] = [];
-    // The second connection opens only after the grace has run out.
-    const createSocket = (url: string) => {
-      if (h.urls.length === 0) return h.createSocket(url);
-      const pending = new EventTarget() as unknown as WebSocket;
-      release = () => { const socket = h.createSocket(url) as unknown as EventTarget; for (const type of ["message", "close", "error"]) socket.addEventListener(type, (event) => pending.dispatchEvent(new (event.constructor as typeof Event)(type, event))); };
-      Object.assign(pending, { readyState: 1, send: () => {}, close: () => {} });
-      return pending;
-    };
-    const running = runProgressSocket({ transport: h.bound, projectId, signal: abort.signal, createSocket, renewalGraceMs: 30, onEvent: () => {}, sleep: async () => {},
-      onStatus: (status) => { statuses.push(status.state); if (status.state === "open" && statuses.length > 2) abort.abort(); },
-    });
-    while (statuses.length < 3) await Bun.sleep(5);
-    release();
-    await running;
-    expect(statuses).toEqual(["connecting", "open", "connecting", "open", "closed"]);
-  });
-  test("a renewal that fails reports reconnecting at once", async () => {
-    const connected = { type: "connected", projectId, cursor: 0 };
+  test("a failed renewal closes the socket and reconnects with replay from the applied cursor", async () => {
     let minted = 0;
-    const h = harness([[connected]], () => {
+    const h = harness([[{ type: "connected", projectId, cursor: 0 }, event(1), { type: "renew" }], [{ type: "connected", projectId, cursor: 1 }]], () => {
       minted += 1;
-      return minted === 1
-        ? Response.json({ ticket: "short-ticket", ticketExpiresAt: Date.now() + 10, subscriptionExpiresAt: Date.now() + 20 })
-        : Response.json({ error: "unavailable", message: "Down", requestId: "r" }, { status: 503 });
+      return minted === 2 ? Response.json({ error: "unavailable", message: "Down", requestId: "r" }, { status: 503 }) : Response.json({ ticket: `ticket-${minted}`, ticketExpiresAt: Date.now() + 30_000, subscriptionExpiresAt: Date.now() + 60_000 });
     }, true);
     const abort = new AbortController(); const statuses: string[] = [];
-    await runProgressSocket({ transport: h.bound, projectId, signal: abort.signal, createSocket: h.createSocket, renewalGraceMs: 60_000, onEvent: () => {}, sleep: async () => { abort.abort(); },
-      onStatus: (status) => statuses.push(status.state),
+    await runProgressSocket({ transport: h.bound, projectId, signal: abort.signal, createSocket: h.createSocket, sleep: noSleep, onEvent: () => {},
+      onStatus: (status) => { statuses.push(status.state); if (status.state === "open" && h.urls.length === 2) abort.abort(); },
     });
-    expect(statuses).toEqual(["connecting", "open", "reconnecting", "closed"]);
+    expect(h.sockets[0]?.readyState).toBe(3); expect(h.sockets[0]?.sent.filter((value) => value !== "ping")).toEqual([]);
+    expect(h.urls.map((url) => new URL(url).searchParams.get("sinceSeq"))).toEqual(["0", "1"]);
+    expect(statuses).toEqual(["connecting", "open", "reconnecting", "connecting", "open", "closed"]);
+    let deniedMinted = 0;
+    const denied = harness([[{ type: "connected", projectId, cursor: 0 }, { type: "renew" }]], () => ++deniedMinted === 1 ? Response.json({ ticket: "t", ticketExpiresAt: Date.now() + 30_000, subscriptionExpiresAt: Date.now() + 60_000 }) : Response.json({ error: "workspace_membership_required", message: "Gone", requestId: "r" }, { status: 403 }), true);
+    expect(await runProgressSocket({ transport: denied.bound, projectId, signal: new AbortController().signal, createSocket: denied.createSocket, onEvent: () => {} })).toMatchObject({ reason: "fatal", error: { status: 403 } });
   });
   test("a connection that opened starts the next backoff over", async () => {
     const connected = { type: "connected", projectId, cursor: 0 };

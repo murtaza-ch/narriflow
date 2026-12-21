@@ -57,5 +57,11 @@ export const progressSocketFrameSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("revoked"), control: progressRevokedControlSchema }),
   z.strictObject({ type: z.literal("reset"), cursor: z.number().int().nonnegative().safe() }),
   z.strictObject({ type: z.literal("resync") }),
+  /** The authorization is older than its 60-second bound and an event is held: send a fresh ticket. */
+  z.strictObject({ type: z.literal("renew") }),
 ]);
 export type ProgressSocketFrame = z.infer<typeof progressSocketFrameSchema>;
+
+/** The one message a browser sends over an open progress socket, answering `renew`. */
+export const progressSocketRenewalSchema = z.strictObject({ type: z.literal("ticket"), ticket: z.string().min(1).max(4_096) });
+export type ProgressSocketRenewal = z.infer<typeof progressSocketRenewalSchema>;
