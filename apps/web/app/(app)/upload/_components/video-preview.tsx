@@ -89,7 +89,8 @@ interface VideoPreviewProps {
       }
     | null;
   onDurationKnown: (seconds: number) => void;
-  /** A YouTube link's length couldn't be read: the player failed or timed out. */
+  /** The length couldn't be read: a YouTube player failed or timed out, or a file
+   *  is unreadable or shorter than one second. */
   onDurationUnavailable?: () => void;
   /** Detected source duration — rendered as the MediaWell timecode chip. */
   durationSec?: number | null;
@@ -232,19 +233,26 @@ function YoutubePreview({
 function LocalVideoPreview({
   file,
   onDurationKnown,
+  onDurationUnavailable,
   durationSec,
 }: {
   file: File;
   onDurationKnown: (seconds: number) => void;
+  onDurationUnavailable?: () => void;
   durationSec?: number | null;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [unavailable, setUnavailable] = useState(false);
+  const unavailableRef = useRef(onDurationUnavailable);
+  unavailableRef.current = onDurationUnavailable;
+  // Whether this file's length was read in whole seconds; the page counts no shorter length.
+  const knownRef = useRef(false);
   const [thumbnail, setThumbnail] = useState<{ file: File; url: string } | null>(null);
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
     setUnavailable(false);
+    knownRef.current = false;
     const detach = attachLocalMediaPreview(video, file);
     const controller = new AbortController();
     let thumbnailUrl: string | undefined;
@@ -255,6 +263,8 @@ function LocalVideoPreview({
     }).catch(() => { /* The player and upload remain available without an image. */ });
     const timeout = window.setTimeout(() => {
       if (video.readyState === 0) setUnavailable(true);
+      // The length stays unknown, and the page says so instead of reading forever.
+      if (!knownRef.current) unavailableRef.current?.();
     }, 15000);
     return () => {
       window.clearTimeout(timeout);
@@ -275,13 +285,21 @@ function LocalVideoPreview({
         controls
         playsInline
         preload="metadata"
-        onError={() => setUnavailable(true)}
+        onError={() => {
+          setUnavailable(true);
+          if (!knownRef.current) unavailableRef.current?.();
+        }}
         onLoadedMetadata={(event) => {
           const seconds = event.currentTarget.duration;
-          if (Number.isFinite(seconds) && seconds > 0) {
-            setUnavailable(false);
-            onDurationKnown(Math.floor(seconds));
+          if (!Number.isFinite(seconds) || seconds <= 0) return;
+          setUnavailable(false);
+          // Whole seconds, as the page counts them: under one second has no length to trim.
+          if (seconds < 1) {
+            unavailableRef.current?.();
+            return;
           }
+          knownRef.current = true;
+          onDurationKnown(Math.floor(seconds));
         }}
         style={{
           position: "absolute",
@@ -356,6 +374,7 @@ export function VideoPreview({
       <LocalVideoPreview
         file={source.file}
         onDurationKnown={onDurationKnown}
+        onDurationUnavailable={onDurationUnavailable}
         durationSec={durationSec}
       />
     );

@@ -130,3 +130,47 @@ test("a length under a second reads as no length: the probe still gives up", asy
   expect(probe.unavailable()).toBe(1);
   await probe.unmount();
 });
+
+/** A local file's length comes from its own <video>'s metadata. */
+async function mountFile(file: File) {
+  const { act } = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  const { ChakraProvider } = await import("@chakra-ui/react");
+  const { system } = await import("@narriflow/ui/theme");
+  const { VideoPreview } = await import("./video-preview");
+  const known: number[] = [];
+  let unavailable = 0;
+  const host = win.document.createElement("div");
+  win.document.body.appendChild(host);
+  const root = createRoot(host as unknown as HTMLElement);
+  await act(async () =>
+    root.render(
+      <ChakraProvider value={system}>
+        <VideoPreview source={{ kind: "file", file }} onDurationKnown={(seconds) => known.push(seconds)} onDurationUnavailable={() => unavailable++} />
+      </ChakraProvider>,
+    ),
+  );
+  const video = host.querySelector("video")!;
+  const metadata = (seconds: number) =>
+    act(async () => {
+      Object.defineProperty(video, "duration", { configurable: true, value: seconds });
+      video.dispatchEvent(new win.Event("loadedmetadata") as unknown as Event);
+    });
+  return { known, unavailable: () => unavailable, metadata, unmount: () => act(async () => root.unmount()) };
+}
+
+test("a file shorter than one second says its length can't be read instead of reading forever", async () => {
+  const probe = await mountFile(new File([new Uint8Array(8)], "short.mp4", { type: "video/mp4" }));
+  await probe.metadata(0.8);
+  expect(probe.known).toEqual([]);
+  expect(probe.unavailable()).toBe(1);
+  await probe.unmount();
+});
+
+test("a file's whole-second length arrives as known", async () => {
+  const probe = await mountFile(new File([new Uint8Array(8)], "talk.mp4", { type: "video/mp4" }));
+  await probe.metadata(55.7);
+  expect(probe.known).toEqual([55]);
+  expect(probe.unavailable()).toBe(0);
+  await probe.unmount();
+});

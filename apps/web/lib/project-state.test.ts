@@ -36,11 +36,14 @@ describe("ingest recovery action", () => {
     expect(ingestRecoveryAction("source_download_failed")).toBe("retry");
   });
 
-  test("a failed draft's processing panel owns its failure and recovery; the header shows them only when the panel is hidden", () => {
-    expect(headerShowsIngestFailure("source_link_unavailable", { failedDraftImport: true }, true)).toBe(false);
-    expect(headerShowsIngestFailure("source_link_unavailable", { failedDraftImport: true }, false)).toBe(true);
-    expect(headerShowsIngestFailure("worker_stalled", { failedDraftImport: false }, true)).toBe(true);
-    expect(headerShowsIngestFailure(null, { failedDraftImport: false }, false)).toBe(false);
+  test("a failed import's processing panel owns its failure and recovery; the header shows them only when the panel is hidden", () => {
+    expect(headerShowsIngestFailure("source_link_unavailable", { isIngestFailed: true }, true)).toBe(false);
+    expect(headerShowsIngestFailure("source_link_unavailable", { isIngestFailed: true }, false)).toBe(true);
+    // A committed upload of an unreadable file: one "Upload a different file", in the panel.
+    expect(headerShowsIngestFailure("source_media_invalid", { isIngestFailed: true }, true)).toBe(false);
+    // An error code left from an import that is no longer failed is not the panel's to show.
+    expect(headerShowsIngestFailure("worker_stalled", { isIngestFailed: false }, true)).toBe(true);
+    expect(headerShowsIngestFailure(null, { isIngestFailed: false }, false)).toBe(false);
   });
 
   test("a transient exhausted import remains manually retryable", () => {

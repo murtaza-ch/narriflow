@@ -794,6 +794,25 @@ describe("the processing bar on the real Clips tab", () => {
     await expectSmooth(page.host, 8);
   });
 
+  test("a success while the tab is hidden, close to 100, shows the clips on return without replaying the finish", async () => {
+    now = T0 + 300_000;
+    const state = rendering();
+    const page = await mount(state);
+    await tick(8);
+    expect(100 - width(page.host)).toBeLessThanOrEqual(10);
+    await setVisible(false);
+    const completed = event(301, "clip_rendering", "completed", 100);
+    now = T0 + 301_000;
+    await page.show(succeeded(state, completed));
+    // The results took over while the tab was hidden.
+    expect(bar(page.host)).toBeNull();
+    await setVisible(true);
+    expect(bar(page.host)).toBeNull();
+    await tick(4);
+    expect(bar(page.host)).toBeNull();
+    expect(page.host.querySelector("[data-clips]")?.textContent).toBe("3 clips");
+  });
+
   test("a success while the tab is hidden, far from 100, hands off to the clips on return without animating", async () => {
     now = T0 + 200_000;
     const state = rendering();

@@ -202,14 +202,15 @@ export function ingestRecoveryAction(
     : "retry";
 }
 
-/** A failed draft's processing panel shows its failure and the one way on;
- * the Project header repeats neither while that panel shows. */
+/** A failed import's processing panel shows its failure and the one way on,
+ * for a draft or a committed upload alike; the Project header repeats neither
+ * while that panel shows. */
 export function headerShowsIngestFailure(
   ingestErrorCode: string | null | undefined,
-  view: { failedDraftImport: boolean },
+  view: { isIngestFailed: boolean },
   processingPanelVisible: boolean,
 ): boolean {
-  return Boolean(ingestErrorCode) && !(view.failedDraftImport && processingPanelVisible);
+  return Boolean(ingestErrorCode) && !(view.isIngestFailed && processingPanelVisible);
 }
 
 /** The button that starts over from a new source. */

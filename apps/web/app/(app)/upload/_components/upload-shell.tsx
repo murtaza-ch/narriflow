@@ -13,6 +13,7 @@ import { SourceComposer } from "@/app/_components/source-composer/source-compose
 import { checkSourceFile, checkSourceLink, type LinkProblem } from "@/app/_components/source-composer/source-checks";
 import { forgetDrivePick, receiveDrivePick, receiveHandedOffFile } from "@/app/_components/source-composer/source-handoff";
 import { clipLengthsTooLong, processedSeconds } from "../../_shared/clip-limit-and-lengths";
+import { LENGTH_UNAVAILABLE_LABEL } from "../../_shared/processing-timeline";
 import { PlanLimitNotice } from "../../_components/plan-limit-notice";
 import { LanguageSelect } from "./language-select";
 import { RecipeSetup, type RecipeLooks } from "./recipe-picker";
@@ -193,6 +194,8 @@ export function UploadShell({
     defaultBrandProfileId: brandProfiles.defaultId,
   };
   const [durationSec, setDurationSec] = useState<number | null>(null);
+  // The file's length couldn't be read: the page says so instead of reading forever.
+  const [durationUnavailable, setDurationUnavailable] = useState(false);
   const [startSec, setStartSec] = useState(0);
   const [endSec, setEndSec] = useState(0);
 
@@ -235,11 +238,13 @@ export function UploadShell({
   // biome-ignore lint/correctness/useExhaustiveDependencies: sourceIdentity is an explicit reset trigger for derived duration state.
   useEffect(() => {
     setDurationSec(null);
+    setDurationUnavailable(false);
     setStartSec(0);
     setEndSec(0);
   }, [sourceIdentity]);
 
   function handleDurationKnown(seconds: number) {
+    setDurationUnavailable(false);
     setDurationSec((prev) => {
       if (prev === seconds) return prev;
       setStartSec(0);
@@ -254,6 +259,7 @@ export function UploadShell({
     setErrorMessage(null);
     setComposerNotice(null);
     setDurationSec(null);
+    setDurationUnavailable(false);
     setStartSec(0);
     setEndSec(0);
   }, []);
@@ -502,13 +508,20 @@ export function UploadShell({
           locked={busy || (uploadSourceLocked && !uploadsFresh)}
           sourceLocked={busy || uploadSourceLocked}
           onChangeSource={handleChangeSource}
-          media={<VideoPreview source={previewSource} onDurationKnown={handleDurationKnown} durationSec={durationSec} />}
+          media={
+            <VideoPreview
+              source={previewSource}
+              onDurationKnown={handleDurationKnown}
+              onDurationUnavailable={() => setDurationUnavailable(true)}
+              durationSec={durationSec}
+            />
+          }
           length={
             <LengthButton
               durationSec={durationSec}
               startSec={startSec}
               endSec={endSec}
-              unknown="Reading length…"
+              unknown={durationUnavailable ? LENGTH_UNAVAILABLE_LABEL : "Reading length…"}
               disabled={Boolean(frozenSetup)}
               onChange={(start, end) => {
                 setStartSec(start);
