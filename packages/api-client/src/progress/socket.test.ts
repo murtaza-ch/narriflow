@@ -1,4 +1,4 @@
-import { describe, expect, jest, test } from "bun:test";
+import { describe, expect, jest, spyOn, test } from "bun:test";
 import { ApiScope } from "../core/scope";
 import { createApiTransport } from "../core/transport";
 import { ApiError } from "../core/error";
@@ -140,6 +140,10 @@ describe("progress socket transport", () => {
     jest.useFakeTimers();
     try {
       const server = liveServer();
+      // Abort listeners attached and not removed: a long-lived socket must not accumulate one per renewal.
+      let abortListeners = 0;
+      const add = spyOn(AbortSignal.prototype, "addEventListener").mockImplementation(function (this: AbortSignal, type, listener, options) { if (type === "abort") abortListeners += 1; return EventTarget.prototype.addEventListener.call(this, type, listener, options); });
+      const remove = spyOn(AbortSignal.prototype, "removeEventListener").mockImplementation(function (this: AbortSignal, type, listener, options) { if (type === "abort") abortListeners -= 1; return EventTarget.prototype.removeEventListener.call(this, type, listener, options); });
       const abort = new AbortController(); const statuses: string[] = []; const applied: number[] = [];
       const running = runProgressSocket({ transport: server.bound, projectId, signal: abort.signal, createSocket: server.createSocket, onStatus: (status) => statuses.push(status.state),
         onEvent: (message) => { if (message.kind === "event") applied.push(message.event.seq); } });
@@ -150,6 +154,8 @@ describe("progress socket transport", () => {
       expect(server.sockets).toBe(1);
       await settle();
       expect(applied).toEqual(Array.from({ length: 120 }, (_, index) => index + 1));
+      expect(abortListeners).toBeLessThanOrEqual(4);
+      add.mockRestore(); remove.mockRestore();
       abort.abort(); await running;
       expect(statuses).toEqual(["connecting", "open", "closed"]);
     } finally { jest.useRealTimers(); }
@@ -217,6 +223,34 @@ describe("progress socket transport", () => {
     fail();
     expect(await running).toMatchObject({ reason: "fatal", error: { code: "workspace_membership_required" } });
     expect(h.urls).toHaveLength(1);
+  });
+  test("a renew frame read after its socket closed starts no renewal", async () => {
+    const h = harness([[{ type: "connected", projectId, cursor: 0 }, event(1), { type: "renew" }], [{ type: "connected", projectId, cursor: 1 }]]);
+    const abort = new AbortController();
+    // The consumer is still applying event 1 when renew and the close arrive.
+    await runProgressSocket({ transport: h.bound, projectId, signal: abort.signal, createSocket: h.createSocket, sleep: noSleep,
+      onEvent: async () => { await Bun.sleep(5); },
+      onStatus: (status) => { if (status.state === "open" && h.urls.length === 2) abort.abort(); } });
+    expect(h.tokens).toHaveLength(2);
+  });
+  test("an abandoned renewal whose token lookup later finds no session signs nobody out", async () => {
+    const scope = new ApiScope(); scope.setUser("user"); scope.selectWorkspace("workspace");
+    const lookup = Promise.withResolvers<string | null>(); let lookups = 0; const failures: string[] = [];
+    const bound = createApiTransport({ baseUrl: "https://api.example.test", scope, onAuthenticationFailed: (failure) => failures.push(failure.code),
+      getToken: async () => (++lookups === 2 ? lookup.promise : "bearer"),
+      fetch: async () => Response.json({ ticket: "t", ticketExpiresAt: Date.now() + 30_000, subscriptionExpiresAt: Date.now() + 60_000 }) }).scoped({ userId: "user", workspaceId: "workspace" });
+    const sockets: Socket[] = []; const abort = new AbortController(); let opened = 0;
+    const scripts = [[{ type: "connected", projectId, cursor: 0 }, { type: "renew" }], [{ type: "connected", projectId, cursor: 0 }]];
+    const running = runProgressSocket({ transport: bound, projectId, signal: abort.signal, sleep: noSleep, onEvent: () => {},
+      createSocket: () => { const socket = new Socket(scripts.shift() ?? [], true); sockets.push(socket); return socket as unknown as WebSocket; },
+      onStatus: (status) => { if (status.state === "open") opened += 1; } });
+    while (lookups < 2) await Bun.sleep(1);
+    sockets[0]!.close();
+    while (opened < 2) await Bun.sleep(1);
+    lookup.resolve(null);
+    await Bun.sleep(5);
+    abort.abort(); await running;
+    expect(failures).toEqual([]);
   });
   test("a connection that opened starts the next backoff over", async () => {
     const connected = { type: "connected", projectId, cursor: 0 };

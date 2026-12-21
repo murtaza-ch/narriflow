@@ -98,8 +98,8 @@ export async function runProgressSocket(options: ProgressSocketOptions): Promise
           stop();
         };
         // Token lookup ignores abort signals, so the bound is our own timer, not the request's.
+        // Once the connection has ended the timer is a no-op, so it needs no abort listener.
         const timer = setTimeout(() => fail(error(CLIENT_ERROR_CODES.network, "Progress renewal timed out.")), PROGRESS_RENEWAL_TIMEOUT_MS);
-        connection.signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
         mint(connection.signal).then((renewal) => {
           if (connection.signal.aborted) return;
           clearTimeout(timer); renewing = false;
@@ -121,7 +121,8 @@ export async function runProgressSocket(options: ProgressSocketOptions): Promise
           if (frame.type === "resync") break;
           if (frame.type === "renew") {
             // The stream stays open and current: the server holds its events until the ticket arrives.
-            if (!renewing) renew(socket);
+            // A renew read after the socket closed is moot: the reconnect replays instead.
+            if (!renewing && socket.readyState === 1 && !connection.signal.aborted) renew(socket);
             continue;
           }
           if (frame.type === "connected") {

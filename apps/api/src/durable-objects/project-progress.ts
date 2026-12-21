@@ -94,7 +94,8 @@ export class ProjectProgress extends DurableObject<ProgressBindings> {
     const revoked = this.revoked(ticket);
     if (revoked) return Response.json({ error: revoked }, { status: 403 });
     if (this.ctx.getWebSockets().length >= MAX_SOCKETS) return new Response(null, { status: 503, headers: { "Retry-After": "5" } });
-    if (this.ctx.getWebSockets(`actor:${ticket.actorUserId}`).length >= MAX_ACTOR_SOCKETS) return new Response(null, { status: 429, headers: { "Retry-After": "5" } });
+    // Sockets this DO already closed deliver nothing, so only open ones hold an actor's slot.
+    if (this.ctx.getWebSockets(`actor:${ticket.actorUserId}`).filter((socket) => socket.readyState === WebSocket.OPEN).length >= MAX_ACTOR_SOCKETS) return new Response(null, { status: 429, headers: { "Retry-After": "5" } });
     const cursor = Number(url.searchParams.get("sinceSeq") ?? 0);
     if (!Number.isSafeInteger(cursor) || cursor < 0) return new Response(null, { status: 400 });
     if (!this.consume(ticket)) return new Response(null, { status: 409 });

@@ -190,6 +190,8 @@ describe("ProjectProgress in-band renewal", () => {
     at(29_999); await h.progress.alarm(); expect(orphan.readyState).toBe(1);
     at(30_000); await h.progress.alarm();
     expect(orphan.closed?.code).toBe(1012); expect(h.alarm()).toBeNull();
+    // The closed orphan no longer holds one of the actor's five slots.
+    for (let index = 0; index < 4; index += 1) await h.connect(await ticket(T0 + 30_000));
     // A replay that does arrive disarms the deadline.
     const live = await h.connect(await ticket(T0 + 30_000));
     expect(live.readyState).toBe(1); expect(h.alarm()).toBeNull();
