@@ -70,7 +70,7 @@ function harness() {
   }
   const publish = (seq: number) => progress.publish({ projectId: PROJECT, workspaceId: WORKSPACE }, event(seq));
   const renew = async (socket: ServerSocket, signed: string) => progress.webSocketMessage(socket as never, JSON.stringify({ type: "ticket", ticket: signed }));
-  return { progress, connect, publish, renew, alarm: () => alarm };
+  return { progress, connect, publish, renew, alarm: () => alarm, sockets: () => accepted.map((entry) => entry.socket) };
 }
 const at = (offsetMs: number) => setSystemTime(new Date(T0 + offsetMs));
 afterEach(() => { setSystemTime(); });
@@ -106,6 +106,7 @@ describe("ProjectProgress in-band renewal", () => {
       ["wrong origin", (now) => ticket(now, { origin: "https://evil.test" })],
       ["wrong actor", (now) => ticket(now, { actorUserId: "actor-b" })],
       ["wrong workspace", (now) => ticket(now, { workspaceId: "workspace-b" })],
+      ["wrong audience", (now) => ticket(now, { audience: "https://wrong.test/api/progress" })],
       ["expired", (now) => ticket(now - 31_000)],
       ["malformed", async () => "progress1.gate.forged.signature"],
     ];
@@ -163,6 +164,35 @@ describe("ProjectProgress in-band renewal", () => {
     await h.publish(257);
     expect(socket.frames.map((frame) => frame.type)).toEqual(["connected", "renew", "resync"]);
     expect(socket.closed?.code).toBe(1012);
+    // A socket already closing is skipped, so later events still reach everyone else.
+    const healthy = await h.connect(await ticket(T0 + 60_000), 257);
+    await h.publish(258); await h.publish(259);
+    expect(socket.frames.map((frame) => frame.type)).toEqual(["connected", "renew", "resync"]);
+    expect(healthy.events).toEqual([258, 259]);
+  });
+
+  test("a renewal past its deadline closes on the next event even when the alarm is late", async () => {
+    at(0);
+    const h = harness();
+    const socket = await h.connect(await ticket(T0));
+    at(60_000); await h.publish(1);
+    at(70_001); await h.publish(2);
+    expect(socket.closed?.code).toBe(1012); expect(socket.events).toEqual([]);
+  });
+
+  test("a socket whose replay never arrives is closed by a deadline alarm, armed only while it waits", async () => {
+    at(0);
+    const h = harness();
+    const response = await h.progress.fetch(new Request(`${API_ORIGIN}/api/progress/${PROJECT}?ticket=${encodeURIComponent(await ticket(T0))}&sinceSeq=0`, { headers: { Upgrade: "websocket", Origin: ORIGIN } }));
+    expect(response.status).toBe(101);
+    expect(h.alarm()).toBe(T0 + 30_000);
+    const orphan = h.sockets().at(-1)!;
+    at(29_999); await h.progress.alarm(); expect(orphan.readyState).toBe(1);
+    at(30_000); await h.progress.alarm();
+    expect(orphan.closed?.code).toBe(1012); expect(h.alarm()).toBeNull();
+    // A replay that does arrive disarms the deadline.
+    const live = await h.connect(await ticket(T0 + 30_000));
+    expect(live.readyState).toBe(1); expect(h.alarm()).toBeNull();
   });
 
   test("revocation still closes a socket at once, even while its renewal is pending", async () => {

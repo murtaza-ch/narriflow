@@ -1,12 +1,15 @@
 import { DurableObject } from "cloudflare:workers";
 import { createProgressTicketCodec, loadProgressTicketKeys } from "@narriflow/services/progress-ticket";
 import type { ProgressReplay, ProgressRevocation } from "@narriflow/services/progress-feed";
-import { PROGRESS_FRAME_MAX_BYTES, progressSocketFrameSchema, progressSocketRenewalSchema, workflowStageUpdatedEventSchema, type ProgressSocketFrame, type ProgressTicketPayload, type WorkflowStageUpdatedEvent } from "@narriflow/validators/api/progress";
+import { PROGRESS_CONNECT_TICKET_MS, PROGRESS_FRAME_MAX_BYTES, progressSocketFrameSchema, progressSocketRenewalSchema, workflowStageUpdatedEventSchema, type ProgressSocketFrame, type ProgressTicketPayload, type WorkflowStageUpdatedEvent } from "@narriflow/validators/api/progress";
 
 interface ProgressBindings { [name: string]: string | undefined; API_ORIGIN?: string; PROGRESS_CONNECT_KEY_ID?: string; PROGRESS_CONNECT_KEYS_JSON?: string }
 interface Scope { projectId: string; workspaceId: string }
-/** `renewBy` is set only while a `renew` frame is unanswered and events are held. */
-interface Attachment extends Scope { actorUserId: string; origin: string; nonce: string; authorizedAt: number; expiresAt: number; cursor: number; replaying: boolean; renewBy: number | null }
+/**
+ * `deadline` is set only while the socket waits on something: its replay
+ * (`replaying`) or the answer to a `renew` frame, with its events held.
+ */
+interface Attachment extends Scope { actorUserId: string; origin: string; nonce: string; authorizedAt: number; expiresAt: number; cursor: number; replaying: boolean; deadline: number | null }
 
 const MAX_SOCKETS = 1_000;
 const MAX_ACTOR_SOCKETS = 5;
@@ -67,9 +70,9 @@ export class ProjectProgress extends DurableObject<ProgressBindings> {
   private verify(ticket: string, origin: string): Promise<ProgressTicketPayload> {
     return createProgressTicketCodec(loadProgressTicketKeys(this.env)).verify(ticket, { origin, audience: new URL("/api/progress", this.env.API_ORIGIN).href, nowMs: Date.now() });
   }
-  /** The only alarm is an unanswered renewal; idle sockets schedule nothing. */
+  /** The only alarm is a pending replay or renewal; idle sockets schedule nothing. */
   private async schedule() {
-    const deadlines = this.ctx.getWebSockets().filter((socket) => socket.readyState === WebSocket.OPEN).flatMap((socket) => this.attachment(socket).renewBy ?? []);
+    const deadlines = this.ctx.getWebSockets().filter((socket) => socket.readyState === WebSocket.OPEN).flatMap((socket) => this.attachment(socket).deadline ?? []);
     if (deadlines.length) {
       const target = Math.max(Date.now() + 1, Math.min(...deadlines));
       if ((await this.ctx.storage.getAlarm()) !== target) await this.ctx.storage.setAlarm(target);
@@ -99,7 +102,9 @@ export class ProjectProgress extends DurableObject<ProgressBindings> {
     const client = pair[0];
     const socket = pair[1];
     this.ctx.acceptWebSocket(socket, [`actor:${ticket.actorUserId}`, `nonce:${ticket.nonce}`]);
-    socket.serializeAttachment({ projectId: ticket.projectId, workspaceId: ticket.workspaceId, actorUserId: ticket.actorUserId, origin, nonce: ticket.nonce, authorizedAt: ticket.authorizedAt, expiresAt: ticket.subscriptionExpiresAt, cursor, replaying: true, renewBy: null } satisfies Attachment);
+    // The Worker's replay must land within the connect ticket's lifetime, or the socket closes.
+    socket.serializeAttachment({ projectId: ticket.projectId, workspaceId: ticket.workspaceId, actorUserId: ticket.actorUserId, origin, nonce: ticket.nonce, authorizedAt: ticket.authorizedAt, expiresAt: ticket.subscriptionExpiresAt, cursor, replaying: true, deadline: Date.now() + PROGRESS_CONNECT_TICKET_MS } satisfies Attachment);
+    await this.schedule();
     return new Response(null, { status: 101, webSocket: client, headers: { "X-Progress-Connection": ticket.nonce } });
   }
 
@@ -109,7 +114,8 @@ export class ProjectProgress extends DurableObject<ProgressBindings> {
     if (!socket) return;
     const state = this.attachment(socket);
     // A replay that outlived its authorization sends no data; the browser starts over.
-    if (Date.now() >= state.expiresAt) { this.reconnect(socket, "Renew progress authorization"); return; }
+    if (!state.replaying || socket.readyState !== WebSocket.OPEN) return;
+    if (Date.now() >= state.expiresAt || (state.deadline !== null && Date.now() >= state.deadline)) { this.reconnect(socket, "Renew progress authorization"); return; }
     const revoked = this.revoked(state);
     if (revoked) { this.close(socket, revoked); return; }
     if (!Number.isSafeInteger(replay.highWater) || replay.highWater < 0 || replay.events.length > 500) throw new Error("Invalid progress replay");
@@ -134,13 +140,15 @@ export class ProjectProgress extends DurableObject<ProgressBindings> {
     }
     state.cursor = cursor;
     state.replaying = false;
+    state.deadline = null;
     socket.serializeAttachment(state);
     this.send(socket, { type: "connected", projectId: state.projectId, cursor });
+    await this.schedule();
   }
   async abortReplay(nonce: string): Promise<void> { const socket = this.ctx.getWebSockets(`nonce:${nonce}`)[0]; if (socket) this.resync(socket); }
   private resync(socket: WebSocket) {
     this.send(socket, { type: "resync" });
-    socket.close(1012, "Replay progress gap");
+    this.reconnect(socket, "Replay progress gap");
   }
 
   async publish(scope: Scope, input: WorkflowStageUpdatedEvent): Promise<void> {
@@ -154,12 +162,15 @@ export class ProjectProgress extends DurableObject<ProgressBindings> {
     });
     let renewing = false;
     for (const socket of this.ctx.getWebSockets()) {
+      if (socket.readyState !== WebSocket.OPEN) continue;
       const state = this.attachment(socket);
+      // The alarm can fire late: every event enforces a passed deadline itself.
+      if (state.deadline !== null && Date.now() >= state.deadline) { this.reconnect(socket, "Progress deadline passed"); continue; }
       if (state.replaying || event.seq <= state.cursor) continue;
       // Held in the log until the renewal answers; past the flush bound the browser replays instead.
-      if (state.renewBy !== null) { if (event.seq - state.cursor > MAX_FLUSH_FRAMES) this.resync(socket); continue; }
+      if (state.deadline !== null) { if (event.seq - state.cursor > MAX_FLUSH_FRAMES) this.resync(socket); continue; }
       if (Date.now() >= state.expiresAt) {
-        if (this.send(socket, { type: "renew" })) { state.renewBy = Date.now() + RENEWAL_TIMEOUT_MS; socket.serializeAttachment(state); renewing = true; }
+        if (this.send(socket, { type: "renew" })) { state.deadline = Date.now() + RENEWAL_TIMEOUT_MS; socket.serializeAttachment(state); renewing = true; }
         continue;
       }
       if (event.seq !== state.cursor + 1) { this.resync(socket); continue; }
@@ -173,19 +184,21 @@ export class ProjectProgress extends DurableObject<ProgressBindings> {
     const refuse = () => { try { socket.close(1008, "Progress renewal refused"); } catch { /* Already closed. */ } };
     let ticket: ProgressTicketPayload;
     try {
-      if (this.attachment(socket).renewBy === null) throw new Error("No renewal was requested");
+      const pending = this.attachment(socket);
+      if (pending.replaying || pending.deadline === null) throw new Error("No renewal was requested");
       const renewal = progressSocketRenewalSchema.parse(JSON.parse(typeof message === "string" ? message : ""));
       ticket = await this.verify(renewal.ticket, this.attachment(socket).origin);
     } catch { refuse(); return; }
     const state = this.attachment(socket);
-    if (socket.readyState !== WebSocket.OPEN || state.renewBy === null) return;
-    if (Date.now() >= state.renewBy || ticket.projectId !== state.projectId || ticket.workspaceId !== state.workspaceId || ticket.actorUserId !== state.actorUserId) { refuse(); return; }
+    if (socket.readyState !== WebSocket.OPEN || state.replaying || state.deadline === null) return;
+    if (Date.now() >= state.deadline) { this.reconnect(socket, "Progress renewal timed out"); return; }
+    if (ticket.projectId !== state.projectId || ticket.workspaceId !== state.workspaceId || ticket.actorUserId !== state.actorUserId) { refuse(); return; }
     const revoked = this.revoked(ticket);
     if (revoked) { this.close(socket, revoked); return; }
     if (!this.consume(ticket)) { refuse(); return; }
     state.authorizedAt = ticket.authorizedAt;
     state.expiresAt = ticket.subscriptionExpiresAt;
-    state.renewBy = null;
+    state.deadline = null;
     const held = this.ctx.storage.sql.exec<{ payload: string }>("SELECT payload FROM events WHERE seq > ? ORDER BY seq LIMIT ?", state.cursor, MAX_FLUSH_FRAMES + 1).toArray().map((row) => workflowStageUpdatedEventSchema.parse(JSON.parse(row.payload)));
     if (held.length > MAX_FLUSH_FRAMES) { this.resync(socket); return; }
     for (const event of held) {
@@ -216,8 +229,9 @@ export class ProjectProgress extends DurableObject<ProgressBindings> {
   override async alarm(): Promise<void> {
     const now = Date.now();
     for (const socket of this.ctx.getWebSockets()) {
-      const renewBy = this.attachment(socket).renewBy;
-      if (renewBy !== null && renewBy <= now) this.reconnect(socket, "Progress renewal timed out");
+      if (socket.readyState !== WebSocket.OPEN) continue;
+      const deadline = this.attachment(socket).deadline;
+      if (deadline !== null && deadline <= now) this.reconnect(socket, "Progress deadline passed");
     }
     await this.schedule();
   }
