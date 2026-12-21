@@ -17,6 +17,7 @@ import {
   type ProgressWork,
   applyProgressChanges,
   emptyProgressWork,
+  markProgressStale,
   progressWorkIsEmpty,
   refreshAfterProgress,
 } from "./invalidation";
@@ -129,11 +130,11 @@ function safely(callback: () => void): void {
  * the Project page, the upload import pill and the export delivery page all
  * join it. The hub also owns the cache effects of progress so they happen once.
  * Percent and stage go to the subscribers and cost no request. An event that
- * names changed items chooses what to re-read (the Project screen for a clip
- * render, that export, the Project and its exports for `project`) and writes
+ * names changed items chooses what to re-read (`progressReads`) and writes
  * nothing into the cache. Each terminal outcome refreshes what its run produced
  * once. The reads a connection owes are made together, at most once per
- * refresh window (5 s from the first change, 250 ms after a terminal outcome).
+ * refresh window (5 s from the first change, 250 ms after a terminal outcome);
+ * a connection that closes first marks them stale instead.
  */
 export function createProgressHub(options: ProgressHubOptions): ProgressHub {
   const run = options.runStream ?? runProgressSocket;
@@ -199,6 +200,8 @@ export function createProgressHub(options: ProgressHubOptions): ProgressHub {
     if (entry.workTimer !== null) clearTimeout(entry.workTimer);
     entry.lingerTimer = null;
     entry.workTimer = null;
+    // A later subscription starts after these events: mark what they owe rather than drop it.
+    if (entry.work) markProgressStale(options.queryClient, entry.scope, entry.projectId, entry.work);
     entry.work = null;
   }
 

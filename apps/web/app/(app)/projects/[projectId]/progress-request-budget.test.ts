@@ -237,23 +237,22 @@ describe("what a progress stream costs a viewer of the clips tab", () => {
   }, 60_000);
 
   for (const terminalMidway of [false, true]) {
-    test(`a replay of 50 events from cursor 0 reads the Project ${terminalMidway ? "twice with a terminal outcome midway" : "once"}, and aborts nothing`, async () => {
-      const viewer = await clipsTab(10);
+    test(`a replay of 50 events from cursor 0 reads the Project once${terminalMidway ? " with a terminal outcome midway" : ""}, aborts nothing and ends equal to the server`, async () => {
+      // The page loads first; the run then moves on and its 50 events arrive together as the replay.
+      const viewer = await loaded(10);
       const log: ProgressMessage[] = [viewer.commit(newRun)];
       for (let i = 1; i < 50; i += 1) {
         log.push(terminalMidway && i === 25 ? viewer.commit(finished)
           : i % 3 === 0 ? viewer.commit({ changes: [render(i % 10, i < 30 ? "rendering" : "completed")] })
           : viewer.commit({ progress: i }));
       }
-      viewer.mount();
-      await viewer.advance(100);
-      viewer.reset();
       for (const message of log) await viewer.deliver(message);
       await viewer.advance(6_000);
       console.warn(JSON.stringify({ scenario: `replay_50${terminalMidway ? "_terminal" : ""}`, ...viewer.counts, aborted: viewer.aborted() }));
       expect(viewer.counts.detail).toBe(1);
       expect(viewer.aborted()).toBe(0);
       expect(viewer.cached().detail).toEqual(viewer.server.detail());
+      expect(viewer.cached().previews).toEqual(viewer.server.previews());
       viewer.stop();
     });
   }

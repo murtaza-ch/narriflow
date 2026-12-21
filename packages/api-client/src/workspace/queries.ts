@@ -1,4 +1,4 @@
-import type { QueryClient } from "@tanstack/query-core";
+import type { InvalidateQueryFilters, QueryClient } from "@tanstack/query-core";
 import type { SessionBootstrap } from "@narriflow/validators/api/session";
 import type { WorkspaceBootstrap } from "@narriflow/validators/api/workspace";
 import { queryOptions } from "@tanstack/react-query";
@@ -114,10 +114,11 @@ export async function invalidateWorkspaceProfile(queryClient: QueryClient, scope
  * the Workspace bootstrap, so refresh both it and the usage read it seeds.
  */
 export async function invalidateWorkspaceUsage(queryClient: QueryClient, scope: WorkspaceScope): Promise<void> {
-  await Promise.all([
-    invalidateScoped(queryClient, scope, "workspace", "usage"),
-    invalidateScoped(queryClient, scope, "workspace", "bootstrap"),
-  ]);
+  await Promise.all(workspaceUsageReads(scope).map((filters) => queryClient.invalidateQueries(filters)));
+}
+
+export function workspaceUsageReads(scope: WorkspaceScope): InvalidateQueryFilters[] {
+  return [{ queryKey: key(scope, "usage") as unknown[] }, { queryKey: key(scope, "bootstrap") as unknown[] }];
 }
 
 /** Members or invitations changed: the lists, and seat billing. */

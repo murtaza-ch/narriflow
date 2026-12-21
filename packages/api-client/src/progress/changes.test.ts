@@ -8,7 +8,7 @@ import { exportQueries } from "../exports/queries";
 import { createProjectsClient } from "../projects";
 import { projectQueries } from "../projects/queries";
 import type { ProgressMessage } from "./events";
-import { PROGRESS_REFRESH_WINDOW_MS, PROGRESS_TERMINAL_REFRESH_MS, createProgressHub } from "./hub";
+import { PROGRESS_LINGER_MS, PROGRESS_REFRESH_WINDOW_MS, PROGRESS_TERMINAL_REFRESH_MS, createProgressHub } from "./hub";
 import type { ProgressSocketOptions, StreamEnd } from "./socket";
 
 const scope = { userId: USER, workspaceId: WORKSPACE_A };
@@ -51,6 +51,13 @@ async function viewer() {
     exportQueries.detail(createExportsClient(transport), scope, PROJECT, CLIP, EXPORT),
   ].map((options) => new QueryObserver(runtime.queryClient, { ...(options as never), retry: false, refetchOnWindowFocus: false }).subscribe(() => undefined));
   const self = {
+    /** Whether a read is marked to refetch when it is next shown. */
+    stale(read: "detail" | "export") {
+      const options = read === "detail"
+        ? projectQueries.detail(createProjectsClient(transport), scope, PROJECT, "clips")
+        : exportQueries.detail(createExportsClient(transport), scope, PROJECT, CLIP, EXPORT);
+      return runtime.queryClient.getQueryState(options.queryKey as never)?.isInvalidated;
+    },
     async advance(ms: number) {
       for (let step = 0; step < ms; step += 10) {
         jest.advanceTimersByTime(10);
@@ -73,6 +80,10 @@ async function viewer() {
     since() {
       const from = reads.length;
       return () => reads.slice(from);
+    },
+    /** The last subscriber leaves the stream; the screen's reads stay mounted (a hidden tab). */
+    leave() {
+      leave();
     },
     stop() {
       for (const stop of stops) stop();
@@ -129,6 +140,21 @@ describe("the refresh window", () => {
     const reads = page.since();
     for (let progress = 1; progress <= 20; progress += 1) await page.push({ progress, stage: progress > 10 ? "moment_detection" : "clip_rendering" });
     await page.advance(6_000);
+    expect(reads()).toEqual([]);
+    page.stop();
+  });
+
+  test("work owed when the connection closes is marked stale, not dropped, and costs no request", async () => {
+    const page = await viewer();
+    const reads = page.since();
+    await page.push({ changes: [rendering, { kind: "export", id: EXPORT, clipId: CLIP, status: "completed" }] });
+    // The last subscriber leaves before the window closes; the linger then closes the connection.
+    page.leave();
+    await page.advance(PROGRESS_LINGER_MS + 100);
+    expect(reads()).toEqual([]);
+    // A resubscription starts after these events, so only the marks carry them: the reads refetch when shown again.
+    expect([page.stale("detail"), page.stale("export")]).toEqual([true, true]);
+    await page.advance(PROGRESS_REFRESH_WINDOW_MS);
     expect(reads()).toEqual([]);
     page.stop();
   });

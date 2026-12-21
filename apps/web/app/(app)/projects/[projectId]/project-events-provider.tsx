@@ -193,9 +193,9 @@ const ProgressDisplayContext = createContext<ProgressDisplayContextValue | null>
 /**
  * Feeds the Project page's live workflow state. The connection belongs to the
  * shared progress stream (one per Project, also used by the upload and export
- * pages), which also keeps the Project's cached reads current: it writes each
- * clip render's status into them, re-reads only the items an event names, and
- * refreshes everything once per terminal outcome. This provider holds what
+ * pages), which also keeps the Project's cached reads current: the items an
+ * event names choose what it re-reads, once per refresh window, and each
+ * terminal outcome refreshes everything once. This provider holds what
  * the stream delivered, joins it with the rendered history, and owns the
  * processing panel's displayed percent, so a panel that remounts (a tab
  * switch, a layout change) picks the bar up where it was.

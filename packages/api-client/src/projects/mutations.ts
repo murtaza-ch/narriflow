@@ -1,4 +1,4 @@
-import type { QueryClient } from "@tanstack/query-core";
+import type { InvalidateQueryFilters, QueryClient } from "@tanstack/query-core";
 import type { GenerateProjectInput } from "@narriflow/validators";
 import type {
   ApplyProjectBrandProfileRequest,
@@ -65,23 +65,28 @@ export const projectMutationOptions = { retry: false } as const;
 
 /** Home, explorer and list reads: every place a Project and its counts are listed. */
 export async function invalidateProjectCollections(queryClient: QueryClient, scope: WorkspaceScope) {
-  await Promise.all([
-    invalidateScoped(queryClient, scope, "projects", PROJECT_RESOURCES.home),
-    invalidateScoped(queryClient, scope, "projects", PROJECT_RESOURCES.explorer),
-    invalidateScoped(queryClient, scope, "projects", PROJECT_RESOURCES.list),
-  ]);
+  await Promise.all(projectCollectionReads(scope).map((filters) => queryClient.invalidateQueries(filters)));
+}
+
+export function projectCollectionReads(scope: WorkspaceScope): InvalidateQueryFilters[] {
+  return [PROJECT_RESOURCES.home, PROJECT_RESOURCES.explorer, PROJECT_RESOURCES.list]
+    .map((resource) => ({ queryKey: scopedKey(scope, "projects", resource) as unknown[] }));
 }
 
 /** Refreshes every opened tab of one Project's screen and its standalone reads. */
 export async function invalidateProject(queryClient: QueryClient, scope: WorkspaceScope, projectId: string) {
-  await Promise.all([
-    invalidateScoped(queryClient, scope, "projects", PROJECT_RESOURCES.detail, projectId),
-    invalidateScoped(queryClient, scope, "projects", PROJECT_RESOURCES.snapshot, projectId),
-    invalidateScoped(queryClient, scope, "projects", PROJECT_RESOURCES.contentPack, projectId),
-    invalidateScoped(queryClient, scope, "projects", PROJECT_RESOURCES.creditUsage, projectId),
-    invalidateScoped(queryClient, scope, "projects", PROJECT_RESOURCES.finishing, projectId),
-    invalidateScoped(queryClient, scope, "projects", PROJECT_RESOURCES.workflowHistory, projectId),
-  ]);
+  await Promise.all(projectReads(scope, projectId).map((filters) => queryClient.invalidateQueries(filters)));
+}
+
+export function projectReads(scope: WorkspaceScope, projectId: string): InvalidateQueryFilters[] {
+  return [
+    PROJECT_RESOURCES.detail,
+    PROJECT_RESOURCES.snapshot,
+    PROJECT_RESOURCES.contentPack,
+    PROJECT_RESOURCES.creditUsage,
+    PROJECT_RESOURCES.finishing,
+    PROJECT_RESOURCES.workflowHistory,
+  ].map((resource) => ({ queryKey: scopedKey(scope, "projects", resource, projectId) as unknown[] }));
 }
 
 /**

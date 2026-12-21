@@ -103,7 +103,7 @@ describe("a finished render variant is owed to live progress", () => {
     const completed = transaction("automatic");
     await settle(lifecycle().completeClipRenderVariantWithinTransaction(completed.tx, attempt, RENDER, { storageKey: "renders/out.mp4", sizeBytes: 10, durationSec: 4 }));
     expect(events(completed.writes)[0]?.payload.generationRenderResults).toEqual([{ renderId: RENDER, status: "completed", errorCode: null }]);
-    // The clip's own render, by format: a viewer writes its status and re-reads that format's preview grants.
+    // The clip's own render, by format: a viewer re-reads the Project screen and marks that format's preview grants stale.
     expect(events(completed.writes)[0]?.payload.changes).toEqual([{ kind: "render", id: RENDER, clipId: CLIP, aspectRatio: "1:1", status: "completed" }]);
     const failed = transaction("automatic");
     await settle(lifecycle().failClipRenderVariantWithinTransaction(failed.tx, attempt, RENDER, "render_failed", "permanent"));
