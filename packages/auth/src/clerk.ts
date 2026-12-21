@@ -1,5 +1,6 @@
 import { createClerkClient, type ClerkClient } from "@clerk/backend";
 import { TokenVerificationErrorReason } from "@clerk/backend/errors";
+import { decodeJwt } from "@clerk/backend/jwt";
 
 export interface ClerkServerConfig {
   secretKey: string;
@@ -69,26 +70,18 @@ function readBearerToken(request: Request): string | null | undefined {
   return BEARER_HEADER.exec(header)?.[1] ?? null;
 }
 
-function decodeJwtSegment(segment: string): unknown {
-  const base64 = segment.replace(/-/g, "+").replace(/_/g, "/");
-  const binary = atob(base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), "="));
-  return JSON.parse(new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0))));
-}
-
 /**
- * Clerk reports a three-part token whose header or payload is not base64url
- * JSON as "unexpected-error", the same reason it gives a network failure.
- * Such a token is the caller's fault: a 401, never an outage. Other shapes
- * (machine tokens, a bare string) Clerk already rejects as invalid.
+ * Clerk reports a three-part token it cannot decode as "unexpected-error",
+ * the same reason it gives a network failure. Such a token is the caller's
+ * fault: a 401, never an outage. Clerk's own decoder decides, so the two
+ * never disagree. Other shapes (machine tokens, a bare string) Clerk already
+ * rejects as invalid.
  */
 function isUndecodableJwt(token: string): boolean {
-  const segments = token.split(".");
-  if (segments.length !== 3) return false;
+  if (token.split(".").length !== 3) return false;
   try {
-    return !segments.slice(0, 2).every((segment) => {
-      const value = decodeJwtSegment(segment);
-      return typeof value === "object" && value !== null && !Array.isArray(value);
-    });
+    const { header, payload } = decodeJwt(token);
+    return [header, payload].some((part) => typeof part !== "object" || part === null || Array.isArray(part));
   } catch {
     return true;
   }

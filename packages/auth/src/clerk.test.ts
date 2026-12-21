@@ -75,6 +75,9 @@ describe("Bearer session verification", () => {
     ["whitespace inside the token", "Bearer abc def"],
     ["an oversized token", `Bearer ${"a".repeat(9000)}`],
     ["a three-part token whose segments are not JSON", "Bearer abc.def.ghi"],
+    ["a token whose signature is not base64url", "Bearer e30.e30.a"],
+    ["a token with noncanonical trailing bits", "Bearer e31.e30.AA"],
+    ["a token with standard Base64 characters", "Bearer e30.eyJhIjoiPz8/In0.AA"],
     ["a token whose payload is not an object", `Bearer ${base64url("{}")}.${base64url("[1]")}.sig`],
   ])("%s is malformed even with a valid cookie", async (_name, value) => {
     const result = await authenticate(
