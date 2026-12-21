@@ -135,7 +135,13 @@ const click = async (element: Element | null | undefined) => {
   await act(async () => (element as unknown as HTMLElement).click());
   await settle();
 };
-const button = (dom: HTMLElement, text: string) => [...dom.querySelectorAll("button")].find((node) => node.textContent?.trim() === text);
+/** A button's text as a screen reader has it: decorative parts (the mode cards' pictures) left out. */
+const spokenText = (node: Element) => {
+  const copy = node.cloneNode(true) as Element;
+  for (const hidden of copy.querySelectorAll('[aria-hidden="true"]')) hidden.remove();
+  return copy.textContent?.trim();
+};
+const button = (dom: HTMLElement, text: string) => [...dom.querySelectorAll("button")].find((node) => spokenText(node) === text);
 const recipeTrigger = (dom: HTMLElement) => [...dom.querySelectorAll("button")].find((node) => node.getAttribute("aria-label")?.startsWith("Recipe:"));
 const byLabel = (dom: HTMLElement, label: string) => dom.querySelector(`[aria-label="${label}"]`);
 
@@ -164,7 +170,7 @@ function LinkCommit() {
   );
 }
 
-/** What a file or RSS import submits, wired as the upload shell wires it: the pair, the bar, and its submit. */
+/** What a file import submits, wired as the upload shell wires it: the pair, the bar, and its submit. */
 const fileSubmits: Array<Record<string, unknown>> = [];
 function FileIntake() {
   const recipeForm = mod.form.useUploadRecipeForm(context);
@@ -172,7 +178,7 @@ function FileIntake() {
   return (
     <div>
       <mod.RecipeSetup form={recipeForm} context={context} looks={looks} brand={<span>Brand</span>} />
-      <button type="button" aria-label="Get AI clips off" onClick={() => recipeForm.setClip({ mode: "caption_only" })} />
+      <button type="button" aria-label="Captions only" onClick={() => recipeForm.setClip({ mode: "caption_only" })} />
       <mod.RecipeSetup form={recipeForm} context={context} looks={looks} variant="bar" />
       <button
         type="button"
@@ -210,7 +216,7 @@ test("link Commit: choosing a Recipe fills the settings that Commit sends", asyn
 test("link Commit: Reset returns an edited import to the applied Recipe, and No recipe clears it", async () => {
   const dom = await mount(<LinkCommit />);
   await chooseRecipe(dom, "Weekly show");
-  await click(byLabel(dom, "Get AI clips"));
+  await click(button(dom, "Captions only"));
   expect(recipeTrigger(dom)?.getAttribute("aria-label")).toBe("Recipe: Weekly show, modified");
   await click(button(dom, "Reset"));
   expect(recipeTrigger(dom)?.getAttribute("aria-label")).toBe("Recipe: Weekly show");
@@ -223,14 +229,14 @@ test("link Commit: Reset returns an edited import to the applied Recipe, and No 
   expect(committedDraft().finishing).toBeNull();
 }, 30_000);
 
-test("file and RSS: choosing a Recipe and Reset change what the import submits", async () => {
+test("file: choosing a Recipe and Reset change what the import submits", async () => {
   fileSubmits.length = 0;
   const dom = await mount(<FileIntake />);
   await chooseRecipe(dom, "Weekly show");
   await click(button(dom, "Upload"));
   expect(fileSubmits.at(-1)).toMatchObject({ languageCode: "fr", contentPack: { maxClips: 5, mode: "clip" }, finishing: { topClips: 2 } });
 
-  await click(byLabel(dom, "Get AI clips off"));
+  await click(byLabel(dom, "Captions only"));
   await click(button(dom, "Upload"));
   expect(fileSubmits.at(-1)).toMatchObject({ contentPack: { mode: "caption_only" } });
   // Both Reset buttons (the pair and the bar) reset the same form.

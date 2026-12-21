@@ -11,9 +11,12 @@ function render(canContinue: boolean, blockedReason: string | null) {
         title=""
         onTitleChange={() => {}}
         sourceLabel="Video file"
-        sourcePreview={null}
-        metadata={null}
+        media={null}
+        length={null}
+        settings={null}
+        creditLine="Credits confirmed after upload · 900 of 1,000 left"
         mode="clip"
+        onModeChange={() => {}}
         canContinue={canContinue}
         blockedReason={blockedReason}
         locked={false}
@@ -31,9 +34,15 @@ describe("SourceSetupFlow", () => {
     expect(render(false, "Name the project to continue.")).toContain("Name the project to continue.");
   });
 
-  test("keeps the usual hint once Continue is available", () => {
+  test("shows what the upload costs once Continue is available", () => {
     const markup = render(true, "Name the project to continue.");
     expect(markup).not.toContain("Name the project to continue.");
-    expect(markup).toContain("Your upload starts after you confirm your settings.");
+    expect(markup).toContain("Credits confirmed after upload · 900 of 1,000 left");
+  });
+
+  test("opens with the mode cards, the mode pressed", () => {
+    const markup = render(true, null);
+    expect(markup).toMatch(/aria-pressed="true"[^>]*>.*?AI clips/);
+    expect(markup).toContain("Continue to clip settings");
   });
 });

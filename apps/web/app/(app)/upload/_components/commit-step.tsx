@@ -4,46 +4,28 @@ import { useEffect, useRef, useState } from "react";
 import { linkMetadataQueryOptions } from "@narriflow/api-client/ingest";
 import { isApiError } from "@narriflow/api-client/core";
 import { useQuery } from "@tanstack/react-query";
-import {
-  Box,
-  chakra,
-  Flex,
-  Portal,
-  Popover,
-  Stack,
-  Text,
-} from "@chakra-ui/react";
-import {
-  AlertTriangle,
-  Clock,
-  Link2,
-  ArrowRight,
-  ChevronDown,
-  Sparkles,
-} from "lucide-react";
+import { Box, Flex, Text } from "@chakra-ui/react";
+import { AlertTriangle, ArrowRight, Link2 } from "lucide-react";
+import { socialLogoSrc } from "@/lib/social-logos";
 import { Button } from "@narriflow/ui/components/button";
-import { Input } from "@narriflow/ui/components/input";
 import { MediaWell } from "@narriflow/ui/components/media-well";
 import { Spinner } from "@narriflow/ui/components/spinner";
 import {
-  creditsForSourceSeconds,
-  resolvePricingTier,
   type BrandTemplateSummary,
+  LINK_PROVIDERS,
   type LinkProviderId,
   type VersionedGenerationDraft,
 } from "@narriflow/validators";
-import { formatDuration, formatTimecode } from "@/lib/format";
+import { formatDuration } from "@/lib/format";
 import {
   extractYoutubeId,
   youtubeFrameUrls,
   youtubeThumbnailUrl,
 } from "../../projects/_lib/youtube";
-import { ProcessingTimeline } from "../../_shared/processing-timeline";
 import { BrandTemplatePicker, type UploadBrandProfile } from "./brand-template-picker";
 import { LanguageSelect } from "./language-select";
 import { RecipeSetup, type RecipeLooks } from "./recipe-picker";
 import { formDraftFinishing, importGenerationContext, type UploadRecipeContext, type UploadRecipeForm } from "../_lib/upload-recipe-form";
-import { Switch } from "@narriflow/ui/components/switch";
 import { VideoPreview } from "./video-preview";
 import { PlanLimitNotice } from "../../_components/plan-limit-notice";
 import type { UpgradePrompt } from "../../_components/upgrade";
@@ -51,14 +33,36 @@ import { UploadRefusalUpgrade } from "./upload-session-status";
 import type { DrivePick } from "../_lib/google-drive-picker";
 import { useIntake } from "../_lib/intake-context";
 import { failureFromApiError, intakeFailureMessage } from "../_lib/intake-failure";
-import {
-  creditsUpgradePrompt,
-  upgradePromptFromFailure,
-  uploadLengthUpgradePrompt,
-} from "@/lib/authenticated-request-browser";
+import { upgradePromptFromFailure } from "@/lib/authenticated-request-browser";
+import { LengthButton, planFit, SourceCard, SourceCardFooter, type SourceSummary } from "./source-card";
 
-/** Credits renew at midnight UTC, so the date is read in UTC. */
-const RENEWAL_DATE = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+const PROVIDER_LOGOS: Record<LinkProviderId, string> = {
+  youtube: socialLogoSrc("youtube", "light"),
+  gdrive: "/images/sources/google-drive.svg",
+  dropbox: "/images/sources/dropbox.svg",
+};
+
+/**
+ * The link as a person reads it: host and path without the scheme or `www.`, and of the query only YouTube's video
+ * id (playlist, index and tracking parameters are noise here).
+ */
+export function readableLink(url: string): string {
+  try {
+    const link = new URL(url);
+    const host = link.hostname.replace(/^www\./, "");
+    const path = link.pathname === "/" ? "" : decodeURIComponent(link.pathname);
+    const video = link.searchParams.get("v");
+    return `${host}${path}${video ? `?v=${video}` : ""}`;
+  } catch {
+    return url.replace(/^https?:\/\/(www\.)?/, "");
+  }
+}
+
+function linkSource(provider: LinkProviderId, url: string, driveFile: DrivePick | null): SourceSummary {
+  if (driveFile) return { name: driveFile.name, detail: "Google Drive", logo: PROVIDER_LOGOS.gdrive };
+  const label = LINK_PROVIDERS.find((p) => p.id === provider)?.label;
+  return { name: label ?? "Video link", detail: readableLink(url), logo: label ? PROVIDER_LOGOS[provider] : null, Icon: Link2 };
+}
 
 /** Failure notice: Labeled danger panel with an icon. */
 function ErrorNotice({ message }: { message: string }) {
@@ -126,6 +130,8 @@ interface CommitStepProps {
   driveFile: DrivePick | null;
   commitToken: string;
   onCommitted: (result: CommitStepResult) => void;
+  /** Back to the composer for another link or a file. */
+  onChangeSource?: () => void;
 }
 
 /** A picked Drive file's name, without its extension, as the project title. */
@@ -145,6 +151,7 @@ export function CommitStep({
   driveFile,
   commitToken,
   onCommitted,
+  onChangeSource,
 }: CommitStepProps) {
   const intake = useIntake();
   const [title, setTitle] = useState(() => driveTitle(driveFile));
@@ -192,46 +199,7 @@ export function CommitStep({
   const hasCustomWindow =
     hasKnownDuration && (startSec > 0 || endSec < (durationSec as number));
 
-  // The whole source is charged, whatever window is selected.
-  const estimatedCredits = hasKnownDuration
-    ? creditsForSourceSeconds(durationSec)
-    : null;
-  const creditsLeft = usageSummary.remainingCredits;
-  // An explicit locale so the server render and the browser agree.
-  const credits = (value: number) => value.toLocaleString("en-US");
-  const overUploadCap =
-    hasKnownDuration && (durationSec as number) > usageSummary.maxUploadSeconds;
-  // Guidance only; Processing Usage decides at admission and settlement.
-  const wouldExceedMonthly =
-    hasKnownDuration && estimatedCredits !== null && estimatedCredits > creditsLeft;
-  // The plan that would admit this video; null when none does (explanation only).
-  const tier = resolvePricingTier(usageSummary.tier);
-  const planLimitUpgrade = overUploadCap
-    ? // A plan that admits the length must also have room for its credits.
-      uploadLengthUpgradePrompt(tier, durationSec as number, {
-        spentCredits: usageSummary.usedCredits + usageSummary.reservedCredits,
-        requestedCredits: estimatedCredits as number,
-      })
-    : wouldExceedMonthly
-      ? creditsUpgradePrompt(
-          tier,
-          usageSummary.usedCredits + usageSummary.reservedCredits,
-          estimatedCredits as number,
-        )
-      : null;
-  const planLimitMessage = overUploadCap
-    ? // The per-upload cap is enforced against the full source duration
-      // (sourceDurationSeconds), not the trimmed processing window — trimming
-      // here cannot bring this under the cap, so the copy must not suggest it.
-      `This video is about ${Math.round((durationSec as number) / 60)} min, over the ${Math.round(
-        usageSummary.maxUploadSeconds / 60,
-      )}-min per-upload limit on your plan.${planLimitUpgrade ? "" : " Choose a shorter video."}`
-    : wouldExceedMonthly
-      ? `This video needs ${estimatedCredits} credits, but your workspace has ${creditsLeft} of ${usageSummary.limitCredits} left this month.${
-          // No plan holds more: the next step is the renewal date.
-          planLimitUpgrade ? "" : ` Credits renew ${RENEWAL_DATE.format(new Date(usageSummary.renewsAt))}.`
-        }`
-      : null;
+  const fit = planFit(usageSummary, durationSec, "Credits confirmed after import");
 
   async function handleCommit() {
     setSubmitting(true);
@@ -284,233 +252,108 @@ export function CommitStep({
   }
 
   return (
-    <Stack gap="5" maxW="480px" mx="auto" animation="fade-up">
-      <Stack
-        gap="5"
-        bg="bg.panel"
-        borderRadius="l3"
-        borderWidth="1px"
-        borderColor="border.card"
-        p={{ base: "4", md: "6" }}
-      >
-        {/* Hidden YouTube IFrame duration probe — existing probe from
-          video-preview.tsx, mounted off-screen so it never affects layout;
-          the visible metadata row below draws its own thumbnail/title. */}
-        {youtubeId && (
-          <Box
-            position="absolute"
-            w="1px"
-            h="1px"
-            overflow="hidden"
-            opacity="0"
-            pointerEvents="none"
-            aria-hidden
-          >
-            <VideoPreview
-              source={{ kind: "link", url: linkUrl, provider: "youtube" }}
-              onDurationKnown={handleDurationKnown}
-              durationSec={durationSec}
-            />
-          </Box>
-        )}
-
-        {/* Metadata row */}
-        <Box>
-          <Flex gap="4" align="center">
-            <MediaWell
-              ratio={16 / 9}
-              w={{ base: "96px", sm: "136px" }}
-              flexShrink={0}
-              timecode={hasKnownDuration ? formatDuration(durationSec as number) : undefined}
-            >
-              {youtubeId ? (
-                <img
-                  src={youtubeThumbnailUrl(youtubeId, "hq")}
-                  alt=""
-                  style={{
-                    position: "absolute",
-                    inset: 0,
-                    width: "100%",
-                    height: "100%",
-                    objectFit: "cover",
-                  }}
-                />
-              ) : (
-                <Flex
-                  align="center"
-                  justify="center"
-                  position="absolute"
-                  inset="0"
-                  color="studio.fgMuted"
-                >
-                  <Link2 size={20} strokeWidth={1.75} />
-                </Flex>
-              )}
-            </MediaWell>
-            <Stack flex="1" minW="0" gap="1.5" align="flex-start">
-              {/* Reads as the title; editable in place. */}
-              <Input
-                value={title}
-                onChange={(event) => {
-                  titleTouchedRef.current = true;
-                  setTitle(event.target.value);
-                }}
-                placeholder="Give your project a name"
-                aria-label="Project title"
-                size="sm"
-                w="full"
-                px="2"
-                ms="-2"
-                fontSize="15px"
-                fontWeight="500"
-                bg="transparent"
-                _hover={{ bg: "bg.soft" }}
-                _focus={{ bg: "bg.soft" }}
+    <SourceCard
+      source={linkSource(linkProvider, linkUrl, driveFile)}
+      onChangeSource={onChangeSource}
+      changeDisabled={submitting}
+      mode={mode}
+      onModeChange={(next) => recipeForm.setClip({ mode: next })}
+      modeDisabled={submitting}
+      media={
+        <>
+          {/* The YouTube player reads the length off-screen; the well below draws the thumbnail. */}
+          {youtubeId && (
+            <Box position="absolute" w="1px" h="1px" overflow="hidden" opacity="0" pointerEvents="none" aria-hidden>
+              <VideoPreview
+                source={{ kind: "link", url: linkUrl, provider: "youtube" }}
+                onDurationKnown={handleDurationKnown}
+                durationSec={durationSec}
               />
-              {youtubeId ? (
-                <Popover.Root positioning={{ placement: "bottom-start" }}>
-                  <Popover.Trigger asChild>
-                    <chakra.button
-                      type="button"
-                      display="inline-flex"
-                      alignItems="center"
-                      gap="1.5"
-                      flexShrink={0}
-                      px="2.5"
-                      py="1.5"
-                      borderRadius="l1"
-                      bg="bg.soft"
-                      cursor="pointer"
-                      transition="background 120ms ease"
-                      _hover={{ bg: "bg.softHover" }}
-                    >
-                      <Clock size={12} strokeWidth={1.75} />
-                      <Text fontSize="12px" color="fg">
-                        {!hasKnownDuration
-                          ? "Detecting length…"
-                          : hasCustomWindow
-                            ? "Part of the video"
-                            : "Whole video"}
-                      </Text>
-                      {hasKnownDuration ? (
-                        <Text textStyle="data" fontSize="12px" color="fg.muted">
-                          {hasCustomWindow
-                            ? `${formatTimecode(startSec)}–${formatTimecode(endSec)}`
-                            : formatTimecode(durationSec as number)}
-                        </Text>
-                      ) : null}
-                      <ChevronDown size={12} />
-                    </chakra.button>
-                  </Popover.Trigger>
-                  <Portal>
-                    <Popover.Positioner>
-                      <Popover.Content w="min(400px, calc(100vw - 24px))" p="4">
-                        <ProcessingTimeline
-                          frames={youtubeFrameUrls(youtubeId)}
-                          durationSec={durationSec}
-                          startSec={startSec}
-                          endSec={endSec}
-                          disabled={!hasKnownDuration}
-                          hasSource={true}
-                          onChange={(s, e) => {
-                            setStartSec(s);
-                            setEndSec(e);
-                          }}
-                        />
-                      </Popover.Content>
-                    </Popover.Positioner>
-                  </Portal>
-                </Popover.Root>
-              ) : (
-                <Text fontSize="12px" color="fg.muted" lineHeight="1.5">
-                  Length is detected during import.
-                </Text>
-              )}
-            </Stack>
-          </Flex>
-        </Box>
-
-        <Stack gap="3">
-          <RecipeSetup
-            form={recipeForm}
-            context={recipeContext}
-            looks={recipeLooks}
-            brand={
-              <BrandTemplatePicker
-                builtIns={brandTemplates.builtIns}
-                mine={brandTemplates.mine}
-                profiles={brandProfiles.items}
-                profileValue={brandProfileId}
-                value={brandTemplateId}
-                onProfileChange={recipeForm.setBrand}
-                onChange={recipeForm.setBrandTemplateId}
-                noBrandTemplateId={brandTemplates.effectiveDefaultId}
-              />
-            }
-          />
-          <LanguageSelect value={languageCode} onChange={recipeForm.setLanguage} inlineLabel />
-          <Switch
-            checked={mode === "clip"}
-            onCheckedChange={(checked) => recipeForm.setClip({ mode: checked ? "clip" : "caption_only" })}
-            inputProps={{ "aria-label": "Get AI clips" }}
-            display="flex"
-            flexDirection="row-reverse"
-            justifyContent="space-between"
-            w="full"
-            minH="52px"
-            px="3"
-            py="2"
-            borderRadius="l2"
-            bg="bg.soft"
-          >
-            <Flex align="center" gap="2.5">
-              <Sparkles size={16} strokeWidth={1.75} aria-hidden="true" />
-              <Stack gap="0">
-                <Text as="span" fontSize="14px">Get AI clips</Text>
-                <Text as="span" fontSize="12px" color="fg.muted">
-                  {mode === "clip" ? "Find the best moments as short clips" : "Caption the whole video, no clips"}
-                </Text>
-              </Stack>
-            </Flex>
-          </Switch>
-        </Stack>
-
-        <Stack gap="2.5">
-          {planLimitMessage && (
-            <PlanLimitNotice message={planLimitMessage} upgrade={planLimitUpgrade} />
+            </Box>
           )}
-          {errorMessage && <ErrorNotice message={errorMessage} />}
-          {errorMessage && refusalUpgrade && <UploadRefusalUpgrade prompt={refusalUpgrade} />}
-          <Button
-            onClick={handleCommit}
-            disabled={submitting || overUploadCap || wouldExceedMonthly}
-            type="button"
-            size="md"
-            h="46px"
-          >
-            {submitting ? (
-              <>
-                <Spinner size="xs" borderTopColor="brand.contrast" />
-                <Text ms="1.5">Working…</Text>
-              </>
+          <MediaWell ratio={16 / 9} timecode={hasKnownDuration ? formatDuration(durationSec as number) : undefined}>
+            {youtubeId ? (
+              <img
+                src={youtubeThumbnailUrl(youtubeId, "hq")}
+                alt=""
+                style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }}
+              />
             ) : (
-              <>
-                Import & continue <ArrowRight size={16} />
-              </>
+              <Flex align="center" justify="center" position="absolute" inset="0" color="studio.fgMuted">
+                <Link2 size={20} strokeWidth={1.75} />
+              </Flex>
             )}
-          </Button>
-          <Text
-            fontSize="12px"
-            color="fg.subtle"
-            textAlign="center"
-            fontVariantNumeric="tabular-nums"
-          >
-            {hasKnownDuration
-              ? `Uses ${credits(estimatedCredits ?? 0)} ${estimatedCredits === 1 ? "credit" : "credits"} · ${credits(creditsLeft)} of ${credits(usageSummary.limitCredits)} left`
-              : `Credits confirmed after import · ${credits(creditsLeft)} of ${credits(usageSummary.limitCredits)} left`}
+          </MediaWell>
+        </>
+      }
+      title={title}
+      onTitleChange={(next) => {
+        titleTouchedRef.current = true;
+        setTitle(next);
+      }}
+      length={
+        youtubeId ? (
+          <LengthButton
+            durationSec={durationSec}
+            startSec={startSec}
+            endSec={endSec}
+            frames={youtubeFrameUrls(youtubeId)}
+            onChange={(start, end) => {
+              setStartSec(start);
+              setEndSec(end);
+            }}
+          />
+        ) : (
+          <Text fontSize="12px" color="fg.muted" lineHeight="1.5">
+            Length is detected during import.
           </Text>
-        </Stack>
-      </Stack>
-    </Stack>
+        )
+      }
+      footer={
+        <SourceCardFooter
+          notices={
+            <>
+              {fit.limitMessage && <PlanLimitNotice message={fit.limitMessage} upgrade={fit.upgrade} />}
+              {errorMessage && <ErrorNotice message={errorMessage} />}
+              {errorMessage && refusalUpgrade && <UploadRefusalUpgrade prompt={refusalUpgrade} />}
+            </>
+          }
+          button={
+            <Button onClick={handleCommit} disabled={submitting || fit.blocked} type="button" size="md" h="46px">
+              {submitting ? (
+                <>
+                  <Spinner size="xs" borderTopColor="brand.contrast" />
+                  <Text ms="1.5">Working…</Text>
+                </>
+              ) : (
+                <>
+                  Import & continue <ArrowRight size={16} />
+                </>
+              )}
+            </Button>
+          }
+          line={fit.creditLine}
+        />
+      }
+    >
+      <RecipeSetup
+        form={recipeForm}
+        context={recipeContext}
+        looks={recipeLooks}
+        brand={
+          <BrandTemplatePicker
+            builtIns={brandTemplates.builtIns}
+            mine={brandTemplates.mine}
+            profiles={brandProfiles.items}
+            profileValue={brandProfileId}
+            value={brandTemplateId}
+            onProfileChange={recipeForm.setBrand}
+            onChange={recipeForm.setBrandTemplateId}
+            noBrandTemplateId={brandTemplates.effectiveDefaultId}
+          />
+        }
+      />
+      <LanguageSelect value={languageCode} onChange={recipeForm.setLanguage} inlineLabel />
+    </SourceCard>
   );
 }

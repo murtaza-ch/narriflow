@@ -26,11 +26,7 @@ const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     ? { project, queuedJobId: "job", draft: { version: 1, contentPack: buildGenerationContentPack(), languageCode: null, finishing: null } }
     : pathname.endsWith(`/ingest/${PROJECT}`)
       ? { project: { ...project, ingestStatus: imported ? "ready" : "downloading" }, progress: null, activeRun: null, lastSeq: imported ? 9 : 0 }
-      : pathname.endsWith("/rss/preview")
-        ? { jobId: PROJECT, status: "pending" }
-        : pathname.includes("/rss/probes/")
-        ? { jobId: PROJECT, status: "ready", result: { episodes: [{ id: "episode-1", title: "Episode 12", enclosureUrl: "https://feed.example/12.mp3", durationSeconds: 29 }] } }
-        : pathname.endsWith("/upload-sessions/status")
+      : pathname.endsWith("/upload-sessions/status")
           ? { outcome: "terminal", sessionId: SESSION, state: "expired", failureCode: "upload_session_expired", freshUploadAllowed: true }
           : {};
   return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json", "X-Workspace-Id": scope.workspaceId } });
@@ -225,34 +221,18 @@ async function mountScreen() {
 }
 const named = (text: string) => [...browser.document.querySelectorAll("button")].find((button) => button.textContent?.trim() === text) as unknown as HTMLButtonElement;
 const press = async (button: HTMLElement) => { await act(async () => button.click()); await settle(); };
-const type = (selector: string, value: string) => act(async () => {
-  const field = browser.document.querySelector(selector) as unknown as HTMLInputElement;
-  Object.getOwnPropertyDescriptor(browser.HTMLInputElement.prototype, "value")!.set!.call(field, value);
-  field.dispatchEvent(new browser.Event("input", { bubbles: true }) as unknown as Event);
-});
 
 async function chooseFile(file: File, seconds: number) {
   const input = browser.document.querySelector('input[type="file"]')!;
   Object.defineProperty(input, "files", { configurable: true, value: [file] });
   await act(async () => { input.dispatchEvent(new browser.Event("change", { bubbles: true })); });
   await settle();
-  const video = browser.document.querySelector("video")!;
+  // The file's own preview, not the looping pictures on the mode cards.
+  const video = browser.document.querySelector("video:not([aria-hidden])")!;
   Object.defineProperty(video, "duration", { configurable: true, value: seconds });
   await act(async () => { video.dispatchEvent(new browser.Event("loadedmetadata")); });
   await press(named("Continue to clip settings"));
 }
-
-test("a feed's own length limits nothing, since the import measures the episode", async () => {
-  await mountScreen();
-  await type("#import-source-url", "https://feed.example/feed.xml");
-  await press(named("Continue"));
-  await settle();
-  await type('input[aria-label="Project title"]', "Episode 12");
-  await press(named("Continue to clip settings"));
-  expect(chips()).toEqual(ALL);
-  expect(browser.document.body.textContent).not.toContain("The video, or the part of it you chose, is too short for these clip lengths. Choose Auto or a shorter length. Clips of 3 to 5 minutes need 6 minutes of video, 5 to 10 need 10, and 10 to 15 need 20.");
-  expect(named("Upload & get AI clips").disabled).toBe(false);
-});
 
 test("a file too short for its clip length waits for another choice", async () => {
   await mountScreen();

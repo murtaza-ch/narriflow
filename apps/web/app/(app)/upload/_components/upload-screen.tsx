@@ -28,18 +28,22 @@ const SOURCE_PICKERS: SourcePickerConfig = sourcePickerConfig({
 /** What the link asked for, read once when the page opens. */
 interface Entry {
   url: string | null;
+  /** A file chosen on the landing page or home waits in the hand-off. */
+  file: boolean;
+  /** A Google Drive file picked on home waits in the hand-off. */
+  drive: boolean;
   projectId: string | null;
-  source: "auto" | "rss";
   mode: "clip" | "caption_only";
 }
 
-const FRESH_ENTRY: Entry = { url: null, projectId: null, source: "auto", mode: "clip" };
+const FRESH_ENTRY: Entry = { url: null, file: false, drive: false, projectId: null, mode: "clip" };
 
 function readEntry(params: URLSearchParams): Entry {
   return {
     url: params.get("url"),
+    file: params.get("file") === "1",
+    drive: params.get("drive") === "1",
     projectId: params.get("project"),
-    source: params.get("source") === "rss" ? "rss" : "auto",
     mode: params.get("mode") === "caption_only" ? "caption_only" : "clip",
   };
 }
@@ -167,7 +171,8 @@ function UploadContent({ scope }: { scope: WorkspaceScope }) {
             brandTemplates={brandTemplates}
             brandProfiles={brandProfiles}
             initialUrl={entry.url}
-            initialSource={entry.source}
+            initialFile={entry.file}
+            initialDrive={entry.drive}
             initialMode={entry.mode}
             resumeData={decision.kind === "resume" ? decision.data : null}
             usageSummary={usageSummary}

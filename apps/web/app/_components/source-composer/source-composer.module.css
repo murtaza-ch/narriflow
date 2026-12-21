@@ -1,0 +1,828 @@
+/*
+ * The source composer: mode cards, the field and the cloud pills share one Spotlight palette
+ * (the /test/cards demo). Only the app's light theme swaps the dark surfaces for its own;
+ * the landing page is always dark.
+ */
+
+.root {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  color: var(--m-text);
+}
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---------- What to make ---------- */
+
+/* The palette. The mode cards also stand alone in the upload settings, so they carry it too. */
+.root,
+.modes {
+  --spring: cubic-bezier(0.3, 1.25, 0.5, 1);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --m-card: #0f0f0f;
+  --m-card-on: #141414;
+  --m-spot: rgba(255, 255, 255, 0.11);
+  --m-text: #fafafa;
+  --m-muted: #a3a3a3;
+  --m-art-off: grayscale(1) brightness(0.5);
+  --m-ring: rgba(255, 255, 255, 0.2);
+  --m-ring-hover: rgba(255, 255, 255, 0.45);
+  --m-tick-bg: #8eaeec;
+  --m-tick-fg: #0a0a0a;
+  --m-faint: #6b6b6b;
+  --m-rail: #0a0a0a;
+  --m-rail-thumb: #1f1f1f;
+  --m-rail-light: rgba(255, 255, 255, 0.07);
+  --m-go: #f2f2f2;
+  --m-go-hover: #ffffff;
+  --m-go-text: #0a0a0a;
+  --m-focus: #8eaeec;
+  --m-danger: #f39188;
+  --m-danger-edge: rgba(243, 145, 136, 0.55);
+}
+
+.modes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/*
+ * Inside the app (home and upload) the page is lighter than the landing's black, so the demo's
+ * near-black surfaces would sink below it. There they are tints of whatever they sit on.
+ */
+.root:not([data-tone="landing"]),
+.modes:not([data-tone="landing"]) {
+  --m-card: rgba(255, 255, 255, 0.035);
+  --m-card-on: rgba(255, 255, 255, 0.07);
+  --m-spot: rgba(255, 255, 255, 0.08);
+  --m-rail: rgba(0, 0, 0, 0.28);
+  --m-rail-thumb: rgba(255, 255, 255, 0.1);
+}
+
+:global(.light) .root:not([data-tone="landing"]),
+:global(.light) .modes:not([data-tone="landing"]) {
+  --m-card: var(--chakra-colors-bg-soft);
+  --m-card-on: var(--chakra-colors-bg-soft-hover);
+  --m-spot: rgba(0, 0, 0, 0.06);
+  --m-text: var(--chakra-colors-fg);
+  --m-muted: var(--chakra-colors-fg-muted);
+  --m-art-off: grayscale(1) opacity(0.5);
+  --m-ring: var(--chakra-colors-border-emphasized);
+  --m-ring-hover: var(--chakra-colors-fg-subtle);
+  --m-faint: var(--chakra-colors-fg-subtle);
+  --m-rail: var(--chakra-colors-bg-muted);
+  --m-rail-thumb: var(--chakra-colors-bg-panel);
+  --m-rail-light: transparent;
+  --m-go: var(--chakra-colors-brand-solid);
+  --m-go-hover: var(--chakra-colors-brand-solid);
+  --m-go-text: var(--chakra-colors-brand-contrast);
+  --m-danger: var(--chakra-colors-danger-fg);
+  --m-danger-edge: var(--chakra-colors-danger-solid);
+}
+
+/*
+ * No rings: the chosen card is a shade lighter, holds a soft light that follows the pointer,
+ * and shows a filled check. The other card's picture goes grey and its text steps back.
+ */
+.mode {
+  --mx: 30%;
+  --my: 50%;
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  padding: 14px 40px 14px 14px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 16px;
+  background: var(--m-card);
+  color: var(--m-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 0.3s var(--ease),
+    transform 0.2s var(--ease);
+}
+
+.mode::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: radial-gradient(180px circle at var(--mx) var(--my), var(--m-spot), transparent 70%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.35s var(--ease);
+}
+
+.mode:hover::before {
+  opacity: 0.35;
+}
+
+.mode:active {
+  transform: scale(0.985);
+}
+
+.mode[aria-pressed="true"] {
+  background: var(--m-card-on);
+}
+
+.mode[aria-pressed="true"]::before {
+  opacity: 1;
+}
+
+.mode:focus-visible {
+  outline: 2px solid var(--m-focus);
+  outline-offset: 3px;
+}
+
+.modes:disabled .mode {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* The picture: three vertical clips, or one wide video with a caption. */
+/* No backing tile, no motion: the frames stay put; the chosen card's clips play, the other's go grey. */
+.art {
+  position: relative;
+  flex: none;
+  width: 56px;
+  height: 42px;
+  transition: filter 0.4s var(--ease);
+}
+
+.mode[aria-pressed="false"] .art {
+  filter: var(--m-art-off);
+}
+
+.art i {
+  position: absolute;
+  display: block;
+  border-radius: 3px;
+}
+
+/* The gradient shows until a frame's still arrives. */
+.art i {
+  overflow: hidden;
+  background: linear-gradient(160deg, #c1d2f2, #5c6c96);
+}
+
+.art video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/*
+ * The captions, in a simple template: bold white words with a soft shadow, the spoken word in green.
+ * Sized from the picture's height, so the small cards in the upload settings get the same look.
+ */
+.art {
+  container-type: size;
+}
+
+.art b {
+  position: absolute;
+  display: block;
+  color: #ffffff;
+  font-size: 8cqh;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  text-align: center;
+  text-shadow: 0 0.4cqh 1.2cqh rgba(0, 0, 0, 0.7);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.art b mark {
+  background: none;
+  color: #d0eba6;
+}
+
+/*
+ * AI clips: a canvas draws the reel (see ClipReel in mode-cards.tsx) from a video kept in the
+ * page but unseen, over the clips' box. The canvas leaves the gaps between clips transparent.
+ */
+.mode[data-mode="clip"] .art i[data-reel] {
+  inset: 16% 9%;
+  overflow: visible;
+  border-radius: 0;
+  background: none;
+}
+
+.mode[data-mode="clip"] .art i[data-reel] video {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+
+.mode[data-mode="clip"] .art i[data-reel] canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* The caption sits low on the middle clip; the reel sets its opacity as the clips form. */
+.mode[data-mode="clip"] .art b {
+  left: 37.5%;
+  width: 25%;
+  bottom: 24%;
+  font-size: 7.5cqh;
+}
+
+.mode[data-mode="caption_only"] .art i:nth-child(1) {
+  inset: 19.2% 9%;
+}
+
+.mode[data-mode="caption_only"] .art b {
+  left: 9%;
+  right: 9%;
+  bottom: 25%;
+}
+
+.modeText {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  transition: opacity 0.3s var(--ease);
+}
+
+.mode[aria-pressed="false"] .modeText {
+  opacity: 0.5;
+}
+
+.mode[aria-pressed="false"]:hover .modeText {
+  opacity: 0.8;
+}
+
+.modeTitle {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: -0.005em;
+  color: var(--m-text);
+}
+
+.modeDetail {
+  overflow: hidden;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--m-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* An empty ring at rest; when chosen it fills and the check draws itself. */
+.tick {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--m-ring);
+  transition:
+    background-color 0.25s var(--ease),
+    box-shadow 0.35s var(--ease),
+    transform 0.45s var(--spring);
+}
+
+.tick svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: var(--m-tick-fg);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  transition: stroke-dashoffset 0.3s var(--ease);
+}
+
+.mode:hover .tick {
+  box-shadow: inset 0 0 0 1.5px var(--m-ring-hover);
+}
+
+.mode[aria-pressed="true"] .tick {
+  background: var(--m-tick-bg);
+  box-shadow: none;
+  transform: scale(1.05);
+}
+
+.mode[aria-pressed="true"] .tick svg {
+  stroke-dashoffset: 0;
+  transition-delay: 0.1s;
+}
+
+.modes[data-compact] {
+  gap: 8px;
+}
+
+/* In the upload settings the cards match the card's other rows (recipe, brand, language): 12px corners. */
+.modes[data-compact] .mode {
+  gap: 10px;
+  padding: 8px 36px 8px 8px;
+  border-radius: 12px;
+}
+
+.modes[data-compact] .art {
+  width: 40px;
+  height: 30px;
+}
+
+.modes[data-compact] .tick {
+  top: calc(50% - 7px);
+  width: 14px;
+  height: 14px;
+}
+
+.modes[data-compact] .tick svg {
+  width: 9px;
+  height: 9px;
+}
+
+/* ---------- The field ---------- */
+
+.notice {
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--m-card);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--m-muted);
+  animation: rise 0.35s var(--ease) both;
+}
+
+.notice a {
+  color: var(--m-text);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* The field is a Spotlight card too: no outline, a step lighter and lit while in use. */
+.box {
+  --mx: 50%;
+  --my: 50%;
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 60px;
+  padding: 8px;
+  overflow: hidden;
+  border-radius: 20px;
+  background: var(--m-card);
+  transition:
+    background-color 0.3s var(--ease),
+    box-shadow 0.3s var(--ease);
+}
+
+.box::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: radial-gradient(260px circle at var(--mx) var(--my), var(--m-spot), transparent 70%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.35s var(--ease);
+}
+
+.box:hover::before {
+  opacity: 0.35;
+}
+
+.box:focus-within,
+.box[data-dragging] {
+  background: var(--m-card-on);
+}
+
+.box:focus-within::before,
+.box[data-dragging]::before {
+  opacity: 1;
+}
+
+.box[data-invalid] {
+  box-shadow: inset 0 0 0 1px var(--m-danger-edge);
+}
+
+.rail {
+  position: relative;
+  display: flex;
+  flex: none;
+  gap: 2px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 3px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--m-rail);
+}
+
+.railThumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: var(--m-rail-thumb);
+  box-shadow: inset 0 1px 0 var(--m-rail-light);
+  transition: transform 0.45s var(--spring);
+}
+
+.box[data-tab="file"] .railThumb {
+  transform: translateX(40px);
+}
+
+.rail button {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 11px;
+  background: none;
+  color: var(--m-faint);
+  cursor: pointer;
+  transition: color 0.2s ease;
+}
+
+.rail button:hover,
+.rail button[aria-pressed="true"] {
+  color: var(--m-text);
+}
+
+.rail button:focus-visible {
+  outline: 2px solid var(--m-focus);
+  outline-offset: 1px;
+}
+
+.panes {
+  position: relative;
+  display: grid;
+  flex: 1 1 auto;
+  align-self: stretch;
+  min-width: 0;
+}
+
+/*
+ * The two panes crossfade in place. Nothing moves: text drawn mid-slide shimmers and snaps when
+ * it settles, so a soft blur carries the change instead.
+ */
+.pane {
+  grid-area: 1 / 1;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  transition:
+    opacity 0.28s var(--ease) 0.06s,
+    filter 0.28s var(--ease) 0.06s,
+    visibility 0s linear 0s;
+}
+
+.url {
+  width: 100%;
+  height: 44px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: var(--m-text);
+  font: inherit;
+  font-size: 15.5px;
+  outline: none;
+}
+
+/*
+ * The whole field lights up while the link is being typed, so the input draws no ring of its own.
+ * Scoped under .box to outrank the pages' own focus rings (the landing's `.lp :focus-visible`).
+ */
+.box .url:focus,
+.box .url:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.url::placeholder {
+  color: var(--m-faint);
+}
+
+.pane[data-pane="file"] {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1px;
+  height: 44px;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--m-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pane[data-pane="file"]:focus-visible {
+  outline: 2px solid var(--m-focus);
+  outline-offset: 2px;
+}
+
+.box[data-tab="link"] .pane[data-pane="file"],
+.box[data-tab="file"] .pane[data-pane="link"] {
+  visibility: hidden;
+  opacity: 0;
+  filter: blur(4px);
+  pointer-events: none;
+  transition:
+    opacity 0.18s var(--ease),
+    filter 0.18s var(--ease),
+    visibility 0s linear 0.2s;
+}
+
+.dropText {
+  font-size: 14px;
+  line-height: 1.3;
+}
+
+.dropText u {
+  text-decoration-color: var(--m-faint);
+  text-underline-offset: 3px;
+  transition: text-decoration-color 0.2s ease;
+}
+
+.pane[data-pane="file"]:hover .dropText u {
+  text-decoration-color: var(--m-text);
+}
+
+.dropHint {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--m-faint);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.box[data-dragging] .dropHint {
+  display: none;
+}
+
+/* One width for every label ("Get clips", "Add captions", "Choose file"), so the field never resizes. */
+.go {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 152px;
+  height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--m-go);
+  color: var(--m-go-text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.16s linear,
+    transform 0.18s var(--ease);
+}
+
+.go svg {
+  transition: transform 0.4s var(--ease);
+}
+
+.go:hover:not(:disabled) {
+  background: var(--m-go-hover);
+}
+
+.go:hover:not(:disabled) svg {
+  transform: translateX(3px);
+}
+
+.go:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.go:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.go:focus-visible {
+  outline: 2px solid var(--m-focus);
+  outline-offset: 2px;
+}
+
+.problem {
+  margin: 0;
+  padding: 0 6px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--m-danger);
+  animation: rise 0.3s var(--ease) both;
+}
+
+.problem a {
+  color: inherit;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* ---------- Cloud pickers ---------- */
+
+.cloud {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 2px 0 0;
+  border: 0;
+  font-size: 13px;
+  color: var(--m-muted);
+}
+
+/* Small Spotlight pills: no outline, the light follows the pointer on hover. */
+.chip {
+  --mx: 50%;
+  --my: 50%;
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 14px 0 12px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background: var(--m-card);
+  color: var(--m-muted);
+  font: inherit;
+  font-size: 13.5px;
+  cursor: pointer;
+  transition:
+    color 0.2s ease,
+    background-color 0.2s ease,
+    transform 0.18s var(--ease);
+}
+
+.chip::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: radial-gradient(90px circle at var(--mx) var(--my), var(--m-spot), transparent 70%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.3s var(--ease);
+}
+
+.chip:hover:not(:disabled) {
+  background: var(--m-card-on);
+  color: var(--m-text);
+}
+
+.chip:hover:not(:disabled)::before {
+  opacity: 1;
+}
+
+.chip:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.chip:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.chip:focus-visible {
+  outline: 2px solid var(--m-focus);
+  outline-offset: 2px;
+}
+
+.spin {
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@media (max-width: 560px) {
+  .modes {
+    gap: 8px;
+  }
+  .mode {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px;
+  }
+  .modes[data-compact] .mode {
+    flex-direction: row;
+    align-items: center;
+  }
+  .art {
+    width: 52px;
+    height: 38px;
+  }
+  .modeDetail {
+    font-size: 12px;
+  }
+  .box {
+    gap: 6px;
+    padding: 6px;
+  }
+  .url {
+    font-size: 16px;
+  }
+  .dropHint {
+    display: none;
+  }
+  .go {
+    min-width: 116px;
+    padding: 0 14px;
+  }
+  .go svg {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mode,
+  .mode::before,
+  .art,
+  .art i,
+  .art b,
+  .modeText,
+  .tick,
+  .tick svg,
+  .railThumb,
+  .pane,
+  .go,
+  .go svg {
+    transition: none;
+  }
+  .notice,
+  .problem,
+  .spin {
+    animation: none;
+  }
+  .chip {
+    transition: none;
+  }
+}

@@ -23,7 +23,6 @@ function trackedIngestActions(actions: IngestActions): IngestActions {
     ...actions,
     commitLink: (...args) => { track("import_submit", { source: "link" }); return actions.commitLink(...args); },
     commitDrive: (...args) => { track("import_submit", { source: "drive" }); return actions.commitDrive(...args); },
-    importRss: (...args) => { track("import_submit", { source: "rss" }); return actions.importRss(...args); },
     uploadSessions: { ...actions.uploadSessions, open: (...args) => { track("import_submit", { source: "file" }); return actions.uploadSessions.open(...args); } },
   };
 }

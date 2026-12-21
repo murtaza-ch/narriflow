@@ -28,6 +28,7 @@ export function MediaWell({ ratio = 16 / 9, timecode, children, ...rest }: Media
       {children}
       {timecode != null && (
         <Box
+          data-part="timecode"
           position="absolute"
           bottom="1.5"
           insetInlineEnd="1.5"

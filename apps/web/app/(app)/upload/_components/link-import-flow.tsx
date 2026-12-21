@@ -50,12 +50,13 @@ interface LinkImportFlowProps {
   driveFile?: DrivePick | null;
   /** Called once Step 1 has handed the source to the server. */
   onCommitted?: () => void;
+  /** Step 1 only: back to the composer for another source. */
+  onChangeSource?: () => void;
 }
 
 /**
- * Link-first Commit → Configure state machine (Phase 1 of the link-to-clips
- * plan). Owns all state for the link path independent of the shared
- * upload-shell state used by the untouched file/RSS flows.
+ * Link-first Commit → Configure state machine. Owns all state for the link
+ * path, independent of the upload shell's file flow.
  */
 export function LinkImportFlow({
   recipeForm,
@@ -69,6 +70,7 @@ export function LinkImportFlow({
   resumeData,
   driveFile = null,
   onCommitted,
+  onChangeSource,
 }: LinkImportFlowProps) {
   const router = useRouter();
   const intake = useIntake();
@@ -152,6 +154,7 @@ export function LinkImportFlow({
         driveFile={driveFile}
         commitToken={commitTokenRef.current}
         onCommitted={handleCommitted}
+        onChangeSource={onChangeSource}
       />
     );
   }

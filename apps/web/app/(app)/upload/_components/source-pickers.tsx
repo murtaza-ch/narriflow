@@ -1,9 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Box, Grid, Image, Stack, Text } from "@chakra-ui/react";
-import { Button, type ButtonProps } from "@narriflow/ui/components/button";
-import { Spinner } from "@narriflow/ui/components/spinner";
+import { CloudChips } from "@/app/_components/source-composer/cloud-chips";
 import {
   chooseDropboxVideo,
   loadDropbox,
@@ -28,8 +26,8 @@ interface SourcePickersProps {
   onError: (message: string) => void;
 }
 
-/** "Import from" row of the cloud pickers that are configured. Renders
- *  nothing when none is. */
+/** The cloud pickers that are configured, as the composer's "Or bring it from" pills.
+ *  Renders nothing when none is. It sits inside a SourceComposer, whose tone it takes. */
 export function SourcePickers({
   config,
   disabled,
@@ -99,85 +97,11 @@ export function SourcePickers({
   }
 
   return (
-    <Stack gap="2">
-      <Text fontSize="13px" color="fg.muted">
-        Import from
-      </Text>
-      <Grid
-        templateColumns={{ base: "1fr", sm: "repeat(2, minmax(0, 1fr))" }}
-        gap="2"
-      >
-        {drive && (
-          <ProviderTile
-            logo="/images/sources/google-drive.svg"
-            label="Google Drive"
-            loading={opening === "drive"}
-            disabled={disabled || opening !== null || !googleApis}
-            onClick={openDrive}
-          />
-        )}
-        {dropboxAppKey && (
-          <ProviderTile
-            logo="/images/sources/dropbox.svg"
-            label="Dropbox"
-            rounded
-            loading={opening === "dropbox"}
-            disabled={disabled || opening !== null || !dropbox}
-            onClick={openDropbox}
-          />
-        )}
-      </Grid>
-    </Stack>
-  );
-}
-
-const TILE_PROPS: ButtonProps = {
-  type: "button",
-  variant: "subtle",
-  h: "12",
-  px: "3.5",
-  gap: "3",
-  justifyContent: "flex-start",
-  borderRadius: "l2",
-  fontSize: "14px",
-  fontWeight: "500",
-  color: "fg",
-  _disabled: { opacity: 0.5, cursor: "not-allowed" },
-};
-
-/** One cloud provider: its mark, its name, and a spinner in the mark's place while its picker opens. */
-function ProviderTile({
-  logo,
-  label,
-  rounded = false,
-  loading,
-  disabled,
-  onClick,
-}: {
-  logo: string;
-  label: string;
-  /** The mark is a full-bleed square, so it gets soft corners. */
-  rounded?: boolean;
-  loading: boolean;
-  disabled: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <Button {...TILE_PROPS} disabled={disabled} onClick={onClick}>
-      <Box boxSize="5" flexShrink={0} display="flex" alignItems="center" justifyContent="center">
-        {loading ? (
-          <Spinner size="sm" borderTopColor="accent.fg" />
-        ) : (
-          <Image
-            src={logo}
-            alt=""
-            boxSize="full"
-            objectFit="contain"
-            borderRadius={rounded ? "5px" : undefined}
-          />
-        )}
-      </Box>
-      {label}
-    </Button>
+    <CloudChips
+      providers={[...(drive ? (["drive"] as const) : []), ...(dropboxAppKey ? (["dropbox"] as const) : [])]}
+      opening={opening}
+      disabled={(provider) => disabled || (provider === "drive" ? !googleApis : !dropbox)}
+      onPick={(provider) => (provider === "drive" ? openDrive() : openDropbox())}
+    />
   );
 }
