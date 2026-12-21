@@ -149,10 +149,22 @@ function failureCode(error: unknown): string {
   if (typeof code === "string" && /^P\d{4}$/.test(code)) return code;
   return error instanceof Error ? error.name : "unknown";
 }
-/** The watch is optional work inside a driver step: the whole of it gets one bounded wait. */
+/** The watch is optional work inside a driver step: the whole of it gets one bounded wait,
+ * and the first delivery a shorter one, so a committed check always has time left to hand
+ * itself to its retry Workflow. */
 const ACQUISITION_WATCH_BUDGET_MS = 15_000;
+const ACQUISITION_FIRST_DELIVERY_MS = 8_000;
 class AcquisitionWatchTimeout extends Error {
   override name = "AcquisitionWatchTimeout";
+}
+
+async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new AcquisitionWatchTimeout()), ms); })]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export interface AcquisitionWatchPorts {
@@ -170,12 +182,12 @@ export interface AcquisitionWatchPorts {
 export function createAcquisitionWatch(bindings: ApiWorkerBindings, ports: AcquisitionWatchPorts = {
   register: reference => createWorkerModalDispatch().watchAcquisition(reference),
   deliver: id => getExecutionDispatch().deliver(id),
-}, budgetMs = ACQUISITION_WATCH_BUDGET_MS) {
+}, budgetMs = ACQUISITION_WATCH_BUDGET_MS, firstDeliveryMs = ACQUISITION_FIRST_DELIVERY_MS) {
   async function watch(dispatchId: string, reference: ExecutionDispatchReference, state: { check: string | null }): Promise<void> {
     try {
       state.check = await ports.register(reference);
       if (!state.check) return;
-      const outcome = await ports.deliver(state.check);
+      const outcome = await withTimeout(ports.deliver(state.check), firstDeliveryMs);
       if (outcome.status === "acknowledged") return;
       console.warn(JSON.stringify({ level: "warn", message: "modal_acquisition_watch_unacknowledged", dispatchId, checkId: state.check, status: outcome.status }));
     } catch (error) {
@@ -193,16 +205,9 @@ export function createAcquisitionWatch(bindings: ApiWorkerBindings, ports: Acqui
   return async (deadline: ExecutionDeadline): Promise<void> => {
     if (deadline.reference.kind !== "modal_execution") return;
     const dispatchId = deadline.reference.dispatchId, state: { check: string | null } = { check: null };
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        watch(dispatchId, deadline.reference, state),
-        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new AcquisitionWatchTimeout()), budgetMs); }),
-      ]);
-    } catch (error) {
+    try { await withTimeout(watch(dispatchId, deadline.reference, state), budgetMs); }
+    catch (error) {
       console.warn(JSON.stringify({ level: "warn", message: "modal_acquisition_watch_timeout", dispatchId, ...(state.check ? { checkId: state.check } : {}), errorCode: failureCode(error) }));
-    } finally {
-      clearTimeout(timer);
     }
   };
 }

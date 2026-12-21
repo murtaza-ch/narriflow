@@ -146,6 +146,24 @@ test("a stalled acquisition watch is abandoned at its budget; logs carry codes, 
   }
 });
 
+test("a stalled first delivery still hands the committed check to its retry Workflow within the budget", async () => {
+  const spawned: ExecutionDispatchReference = { ...reference, kind: "modal_execution" };
+  const deadline = { reference: spawned, attemptToken: crypto.randomUUID(), kind: "operation" as const, observedDeadlineAt: new Date().toISOString() };
+  const check = crypto.randomUUID(), created: string[] = [];
+  const row = { id: check, deploymentEpoch: 1, kind: "maintenance", subjectKind: "maintenance", subjectId: `ma1.${spawned.dispatchId}`, generation: 1, inputHash: spawned.inputHash, deliveryKey: "ed_x", dueAt: new Date(0),
+    nextDeliveryAt: new Date(), deliveryAttempts: 1, acknowledgedAt: null, destinationId: null, wakeKind: null, deadlineKind: null, observedDeadlineAt: null, deadLetteredAt: null, errorCode: null };
+  const database = { $queryRaw: async () => [row] } as unknown as PrismaClient;
+  const bindings = { MAINTENANCE: { create: async (input: { id: string }) => { created.push(input.id); return { id: input.id }; } } } as unknown as ApiWorkerBindings;
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const watch = createAcquisitionWatch(bindings, { register: async () => check, deliver: () => new Promise(() => {}) }, 1_000, 5);
+    await expect(scoped(database).run(() => watch(deadline))).resolves.toBeUndefined();
+    expect(created).toEqual([executionDispatchRetryId({ dispatchId: check })]);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
 test("a failed retry registration for an acquisition check never fails the driver step", async () => {
   const spawned: ExecutionDispatchReference = { ...reference, kind: "modal_execution" };
   const deadline = { reference: spawned, attemptToken: crypto.randomUUID(), kind: "operation" as const, observedDeadlineAt: new Date().toISOString() };
