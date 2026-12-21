@@ -133,10 +133,10 @@ test("a stalled acquisition watch is abandoned at its budget; logs carry codes, 
   const warn = spyOn(console, "warn").mockImplementation(() => {});
   try {
     // The first delivery stalls.
-    await expect(scoped(database).run(() => createAcquisitionWatch(stalled, { register: async () => check, deliver: () => new Promise(() => {}) }, 5)(deadline))).resolves.toBeUndefined();
+    await expect(scoped(database).run(() => createAcquisitionWatch(stalled, { register: async () => check, deliver: () => new Promise(() => {}) }, 5, 2)(deadline))).resolves.toBeUndefined();
     // The first delivery fails with a credential in its message, then the retry registration stalls.
     const leaky = Object.assign(new Error("connect postgres://user:secret@host/db"), { code: "P2010" });
-    await expect(scoped(database).run(() => createAcquisitionWatch(stalled, { register: async () => check, deliver: async () => { throw leaky; } }, 5)(deadline))).resolves.toBeUndefined();
+    await expect(scoped(database).run(() => createAcquisitionWatch(stalled, { register: async () => check, deliver: async () => { throw leaky; } }, 5, 2)(deadline))).resolves.toBeUndefined();
     const lines = warn.mock.calls.map(call => String(call[0]));
     expect(lines.join("\n")).not.toContain("secret");
     expect(lines.filter(line => line.includes("modal_acquisition_watch_timeout") && line.includes("AcquisitionWatchTimeout"))).toHaveLength(2);
@@ -156,9 +156,13 @@ test("a stalled first delivery still hands the committed check to its retry Work
   const bindings = { MAINTENANCE: { create: async (input: { id: string }) => { created.push(input.id); return { id: input.id }; } } } as unknown as ApiWorkerBindings;
   const warn = spyOn(console, "warn").mockImplementation(() => {});
   try {
-    const watch = createAcquisitionWatch(bindings, { register: async () => check, deliver: () => new Promise(() => {}) }, 1_000, 5);
-    await expect(scoped(database).run(() => watch(deadline))).resolves.toBeUndefined();
-    expect(created).toEqual([executionDispatchRetryId({ dispatchId: check })]);
+    // Fast registration, stalled delivery.
+    const fast = createAcquisitionWatch(bindings, { register: async () => check, deliver: () => new Promise(() => {}) }, 300, 100);
+    await expect(scoped(database).run(() => fast(deadline))).resolves.toBeUndefined();
+    // Registration that uses most of the time before the reserve (7.5 s of a 15 s budget, scaled), then a stalled delivery.
+    const slow = createAcquisitionWatch(bindings, { register: () => new Promise(resolve => setTimeout(() => resolve(check), 150)), deliver: () => new Promise(() => {}) }, 300, 100);
+    await expect(scoped(database).run(() => slow(deadline))).resolves.toBeUndefined();
+    expect(created).toEqual([executionDispatchRetryId({ dispatchId: check }), executionDispatchRetryId({ dispatchId: check })]);
   } finally {
     warn.mockRestore();
   }
