@@ -202,6 +202,16 @@ export function ingestRecoveryAction(
     : "retry";
 }
 
+/** A failed draft's processing panel shows its failure and the one way on;
+ * the Project header repeats neither while that panel shows. */
+export function headerShowsIngestFailure(
+  ingestErrorCode: string | null | undefined,
+  view: { failedDraftImport: boolean },
+  processingPanelVisible: boolean,
+): boolean {
+  return Boolean(ingestErrorCode) && !(view.failedDraftImport && processingPanelVisible);
+}
+
 /** The button that starts over from a new source. */
 export function ingestRecoveryLabel(fromDrivePicker = false, errorCode?: string | null): string {
   if (fromDrivePicker) return "Choose the file again";

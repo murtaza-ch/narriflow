@@ -76,7 +76,7 @@ describe("the Clips tab of a draft", () => {
   });
 
   test("a failed import shows its failure instead of the unfinished setup", () => {
-    const markup = render({ isDraftPack: true, isIngestFailed: true, showProcessingPanel: true });
+    const markup = render({ isDraftPack: true, isIngestFailed: true, failedDraftImport: true, showProcessingPanel: false });
     expect(markup).not.toContain("Finish setup");
     expect(markup).not.toContain("setup isn");
     expect(markup).toContain('data-testid="processing-panel"');

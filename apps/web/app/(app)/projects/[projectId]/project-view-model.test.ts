@@ -169,7 +169,10 @@ describe("Project view model", () => {
 		});
 		expect(failed.isDraftPack).toBe(true);
 		expect(failed.isIngestFailed).toBe(true);
-		expect(failed.showProcessingPanel).toBe(true);
+		expect(failed.failedDraftImport).toBe(true);
+		// The failure is shown, not worked on: the page never polls a finished import.
+		expect(failed.showProcessingPanel).toBe(false);
+		expect(view({ pack: { mode: "clip", draft: true } }).failedDraftImport).toBe(false);
 	});
 
 	test("a reclaimed source is reported once ingest is ready without a storage key", () => {

@@ -9,7 +9,7 @@ import { StatusBadge } from "@narriflow/ui/components/status-badge";
 import { userErrorMessage } from "@narriflow/validators";
 import { getDisplayName, getInitials } from "@/lib/account-display";
 import { formatDate, formatDuration } from "@/lib/format";
-import { ingestRecoveryAction, ingestRecoveryLabel } from "@/lib/project-state";
+import { headerShowsIngestFailure, ingestRecoveryAction, ingestRecoveryLabel } from "@/lib/project-state";
 import { DeleteProjectButton } from "../_components/delete-project-button";
 import { ProjectExpiration } from "../_components/project-expiration";
 import { FinishingStatus } from "./finishing-status";
@@ -55,7 +55,7 @@ export function ProjectHeader({
 	const { finishing, clips } = detail;
 	// The same visibility the Clips tab uses, the finish to 100 included.
 	const progressFinishing = useProjectProgressFinishing();
-	const processingPanelVisible = clipsTabActive && (view.showProcessingPanel || progressFinishing);
+	const processingPanelVisible = clipsTabActive && (view.showProcessingPanel || view.failedDraftImport || progressFinishing);
 	// A confirmed success outdates the snapshot's "processing" badge before the refetch does.
 	const complete = useProjectProgressComplete();
 	const headerBadge = view.headerBadge && !(complete && view.headerBadge.status !== "failed") ? view.headerBadge : null;
@@ -179,7 +179,7 @@ export function ProjectHeader({
 							</Flex>
 						)}
 						{finishing && <FinishingStatus projectId={projectId} finishing={finishing} />}
-						{project.ingestErrorCode && (
+						{headerShowsIngestFailure(project.ingestErrorCode, view, processingPanelVisible) && (
 							<Stack gap="2">
 								<Flex align="center" gap="2" color="danger.fg">
 									<AlertTriangle size={14} aria-hidden />

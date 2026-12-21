@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   computeClipRanks,
+  headerShowsIngestFailure,
   ingestRecoveryAction,
   ingestRecoveryLabel,
   latestIngestEvent,
@@ -33,6 +34,13 @@ describe("ingest recovery action", () => {
     // A transient failure keeps its retry.
     expect(ingestRecoveryAction("worker_stalled")).toBe("retry");
     expect(ingestRecoveryAction("source_download_failed")).toBe("retry");
+  });
+
+  test("a failed draft's processing panel owns its failure and recovery; the header shows them only when the panel is hidden", () => {
+    expect(headerShowsIngestFailure("source_link_unavailable", { failedDraftImport: true }, true)).toBe(false);
+    expect(headerShowsIngestFailure("source_link_unavailable", { failedDraftImport: true }, false)).toBe(true);
+    expect(headerShowsIngestFailure("worker_stalled", { failedDraftImport: false }, true)).toBe(true);
+    expect(headerShowsIngestFailure(null, { failedDraftImport: false }, false)).toBe(false);
   });
 
   test("a transient exhausted import remains manually retryable", () => {

@@ -76,7 +76,7 @@ function ClipsTabLayout({
 	const durationSec = project.sourceDurationSeconds;
 	const timecode = typeof durationSec === "number" && durationSec > 0 ? formatDuration(durationSec) : undefined;
 
-	if (view.isDraftPack && !view.showProcessingPanel) {
+	if (view.isDraftPack && !view.failedDraftImport) {
 		return (
 			<Flex
 				align="center"
@@ -102,7 +102,8 @@ function ClipsTabLayout({
 		);
 	}
 
-	if (view.showProcessingPanel || finishing) {
+	// A failed draft shows its failure in the panel without counting as work in progress.
+	if (view.showProcessingPanel || view.failedDraftImport || finishing) {
 		const panel = (
 			<ProcessingPanel
 				projectId={projectId}
