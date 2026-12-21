@@ -22,8 +22,8 @@ export {
 } from "./hub";
 export { invalidateAfterTerminalProgress, rereadingJoinedFirstReads } from "./invalidation";
 export { progressHubFor, useProgressStream, type UseProgressStreamOptions, useWorkspaceProgress, workspaceProgressHubFor } from "./react";
-export { PROGRESS_FALLBACK_POLL_MS, nextStreamDown, progressFallbackDelayMs, streamDownFallback } from "./fallback";
-export { PUBLISHING_POST_RESOURCES, workspaceNoticeReads } from "./notices";
+export { DOWN_READ_MS, FOLLOW_UP_READS_MS, LIVE_READ_MS, type LiveReadOptions, liveRead, liveReadDelayMs, nextStreamDown } from "./live-read";
+export { PUBLISHING_PROJECT_RESOURCES, PUBLISHING_WORKSPACE_RESOURCES, workspaceNoticeReads } from "./notices";
 export { createWorkspaceProgressHub, type WorkspaceProgressHub, type WorkspaceProgressHubOptions } from "./workspace";
 
 export { runProgressSocket, type ProgressSocketOptions, type StreamStatus, type StreamEnd } from "./socket";

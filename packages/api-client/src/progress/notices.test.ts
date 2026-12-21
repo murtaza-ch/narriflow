@@ -6,8 +6,8 @@ import { USER, WORKSPACE_A } from "../core/test-helpers";
 import { EXPORT_RESOURCES } from "../exports/queries";
 import { PROJECT_RESOURCES } from "../projects/queries";
 import { decodeProgressMessage } from "./events";
-import { PROGRESS_FALLBACK_POLL_MS, nextStreamDown, progressFallbackDelayMs, streamDownFallback } from "./fallback";
-import { PUBLISHING_POST_RESOURCES, workspaceNoticeReads } from "./notices";
+import { DOWN_READ_MS, FOLLOW_UP_READS_MS, LIVE_READ_MS, liveRead, liveReadDelayMs, nextStreamDown } from "./live-read";
+import { PUBLISHING_PROJECT_RESOURCES, PUBLISHING_WORKSPACE_RESOURCES, workspaceNoticeReads } from "./notices";
 import type { ProgressSocketOptions, StreamEnd } from "./socket";
 import { fakeTransport } from "./test-support";
 import { createWorkspaceProgressHub } from "./workspace";
@@ -59,14 +59,24 @@ describe("what a Workspace notice re-reads", () => {
     expect(read).toContainEqual(scopedKey(scope, "exports", EXPORT_RESOURCES.workspaceList));
   });
 
-  test("publishing re-reads every Social Post read; finishing re-reads that Project; a clip save its render states", () => {
-    expect(keys(workspaceNoticeReads(scope, "publishing", PROJECT))).toEqual(PUBLISHING_POST_RESOURCES.map((resource) => scopedKey(scope, "publishing", resource)));
+  test("publishing re-reads the Workspace-wide post reads and only its own Project's; finishing re-reads that Project; a clip save its render states", () => {
+    const publishing = keys(workspaceNoticeReads(scope, "publishing", PROJECT));
+    expect(publishing).toEqual([...PUBLISHING_WORKSPACE_RESOURCES, ...PUBLISHING_PROJECT_RESOURCES].map((resource) => scopedKey(scope, "publishing", resource)));
     expect(keys(workspaceNoticeReads(scope, "finishing", PROJECT))).toContainEqual(scopedKey(scope, "projects", PROJECT_RESOURCES.finishing, PROJECT));
     expect(keys(workspaceNoticeReads(scope, "finishing", PROJECT))).toContainEqual(scopedKey(scope, "projects", PROJECT_RESOURCES.detail, PROJECT));
     expect(keys(workspaceNoticeReads(scope, "clip", PROJECT))).toEqual([
       scopedKey(scope, "exports", EXPORT_RESOURCES.renderStates, PROJECT),
       scopedKey(scope, "exports", EXPORT_RESOURCES.current, PROJECT),
     ]);
+  });
+
+  test("a snapshot's finishing set re-reads only the small finishing read, never Project detail", () => {
+    expect(keys(workspaceNoticeReads(scope, "finishing"))).toEqual([scopedKey(scope, "projects", PROJECT_RESOURCES.finishing)]);
+  });
+
+  test("no notice kind names a delivery", () => {
+    expect(WORKSPACE_NOTICE_KINDS).not.toContain("webhook_test" as never);
+    expect(() => decodeProgressMessage({ type: "notice", kind: "webhook_test", id: PROJECT })).toThrow();
   });
 
   test("every kind has reads, with and without an id", () => {
@@ -122,34 +132,63 @@ describe("the Workspace hub and notices", () => {
 
   test("a connection that closes with a notice owed marks its reads stale without reading", async () => {
     const queryClient = new QueryClient();
-    const key = scopedKey(scope, "developer", "webhook-test", { deliveryId: PROJECT });
+    const key = scopedKey(scope, "publishing", "queue");
     const read = mounted(queryClient, key);
     await until(() => read.counter.reads === 1);
     read.stop();
     const { hub, runs } = hubFor(queryClient, 10_000);
     const leave = hub.subscribe(scope);
-    await runs[0]!.onEvent({ kind: "notice", notice: { kind: "webhook_test", id: PROJECT } });
+    await runs[0]!.onEvent({ kind: "notice", notice: { kind: "publishing", id: PROJECT } });
     leave();
     await sleep(20);
     expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
     expect(read.counter.reads).toBe(1);
   });
 
-  test("every snapshot re-reads each job family, covering notices sent while disconnected", async () => {
+  test("every snapshot re-reads each job family, covering notices sent while disconnected, but not Project detail", async () => {
     const queryClient = new QueryClient();
     const reads = [
       mounted(queryClient, scopedKey(scope, "publishing", "queue")),
-      mounted(queryClient, scopedKey(scope, "projects", PROJECT_RESOURCES.detail, PROJECT, "clips")),
+      mounted(queryClient, scopedKey(scope, "projects", PROJECT_RESOURCES.finishing, PROJECT)),
       mounted(queryClient, scopedKey(scope, "brand", "generated-jobs", { projectId: PROJECT })),
-      mounted(queryClient, scopedKey(scope, "developer", "webhook-test", { deliveryId: PROJECT })),
       mounted(queryClient, scopedKey(scope, "exports", EXPORT_RESOURCES.renderStates, PROJECT)),
     ];
-    await until(() => reads.every((read) => read.counter.reads === 1));
+    const detail = mounted(queryClient, scopedKey(scope, "projects", PROJECT_RESOURCES.detail, PROJECT, "clips"));
+    await until(() => [...reads, detail].every((read) => read.counter.reads === 1));
     const { hub, runs } = hubFor(queryClient);
     const leave = hub.subscribe(scope);
     await runs[0]!.onEvent({ kind: "snapshot" });
     await until(() => reads.every((read) => read.counter.reads === 2));
-    for (const read of reads) read.stop();
+    await sleep(20);
+    // A cold Project page: the first snapshot adds no second detail read.
+    expect(detail.counter.reads).toBe(1);
+    for (const read of [...reads, detail]) read.stop();
+    leave();
+  });
+
+  test("a publishing notice for Project A re-reads A's posts and the calendar, nothing of Project B, nothing in another domain", async () => {
+    const queryClient = new QueryClient();
+    const mine = mounted(queryClient, scopedKey(scope, "publishing", "project-posts", { projectId: PROJECT }));
+    const theirs = mounted(queryClient, scopedKey(scope, "publishing", "project-posts", { projectId: OTHER }));
+    const calendar = mounted(queryClient, scopedKey(scope, "publishing", "calendar", { month: "2026-12" }));
+    const otherDomain = [
+      mounted(queryClient, scopedKey(scope, "exports", EXPORT_RESOURCES.renderStates, PROJECT)),
+      mounted(queryClient, scopedKey(scope, "projects", PROJECT_RESOURCES.detail, PROJECT)),
+      mounted(queryClient, scopedKey(scope, "brand", "generated-jobs", { projectId: PROJECT })),
+    ];
+    await until(() => [mine, theirs, calendar, ...otherDomain].every((read) => read.counter.reads === 1));
+    const { hub, runs } = hubFor(queryClient);
+    const leave = hub.subscribe(scope);
+    await runs[0]!.onEvent({ kind: "notice", notice: { kind: "publishing", id: PROJECT } });
+    await until(() => mine.counter.reads === 2 && calendar.counter.reads === 2);
+    // A proposal route names the Workspace: the Workspace-wide reads only.
+    await runs[0]!.onEvent({ kind: "notice", notice: { kind: "publishing", id: WORKSPACE_A } });
+    await until(() => calendar.counter.reads === 3);
+    await sleep(20);
+    expect(mine.counter.reads).toBe(2);
+    expect(theirs.counter.reads).toBe(1);
+    expect(otherDomain.map((read) => read.counter.reads)).toEqual([1, 1, 1]);
+    for (const read of [mine, theirs, calendar, ...otherDomain]) read.stop();
     leave();
   });
 
@@ -171,7 +210,7 @@ describe("the Workspace hub and notices", () => {
   });
 });
 
-describe("the stream-down fallback", () => {
+describe("the live read", () => {
   test("a known-down channel is a failed connection that has not opened since", () => {
     expect(nextStreamDown(false, { state: "connecting", attempt: 0 })).toBe(false);
     expect(nextStreamDown(false, { state: "reconnecting", attempt: 1, retryInMs: 1, error: null })).toBe(true);
@@ -180,19 +219,33 @@ describe("the stream-down fallback", () => {
     expect(nextStreamDown(true, { state: "closed" })).toBe(false);
   });
 
-  test("waits 30 to 45 s, jittered, only while down and the read is active, never in the background", () => {
-    expect(progressFallbackDelayMs(() => 0)).toBe(PROGRESS_FALLBACK_POLL_MS);
-    expect(progressFallbackDelayMs(() => 1)).toBe(45_000);
+  test("waits 60 to 90 s while something is in flight, 30 to 45 s when the socket is down, never otherwise or in the background", () => {
+    expect(liveReadDelayMs(false, () => 0)).toBe(LIVE_READ_MS);
+    expect(liveReadDelayMs(false, () => 1)).toBe(90_000);
+    expect(liveReadDelayMs(true, () => 0)).toBe(DOWN_READ_MS);
+    expect(liveReadDelayMs(true, () => 1)).toBe(45_000);
     for (let i = 0; i < 50; i += 1) {
-      const delay = progressFallbackDelayMs();
-      expect(delay).toBeGreaterThanOrEqual(30_000);
-      expect(delay).toBeLessThanOrEqual(45_000);
+      const delay = liveReadDelayMs(false);
+      expect(delay).toBeGreaterThanOrEqual(60_000);
+      expect(delay).toBeLessThanOrEqual(90_000);
     }
-    const active = (data: number | undefined) => data === 1;
+    const inFlight = (data: number | undefined) => data === 1;
     const at = (data: number | undefined) => ({ state: { data } });
-    expect(streamDownFallback<number>(true, active).refetchInterval(at(1))).toBeGreaterThanOrEqual(30_000);
-    expect(streamDownFallback<number>(true, active).refetchInterval(at(2))).toBe(false);
-    expect(streamDownFallback<number>(false, active).refetchInterval(at(1))).toBe(false);
-    expect(streamDownFallback(true).refetchIntervalInBackground).toBe(false);
+    expect(liveRead<number>({ inFlight }).refetchInterval(at(1))).toBeGreaterThanOrEqual(60_000);
+    expect(liveRead<number>({ inFlight, down: true }).refetchInterval(at(1))).toBeLessThanOrEqual(45_000);
+    expect(liveRead<number>({ inFlight }).refetchInterval(at(2))).toBe(false);
+    expect(liveRead<number>({ inFlight, down: true }).refetchInterval(at(2))).toBe(false);
+    expect(liveRead({ inFlight: () => true }).refetchIntervalInBackground).toBe(false);
+  });
+
+  test("follows up 2, 5, 10 and 20 s after an action, then the shared cadence", () => {
+    const at = { state: { data: undefined } };
+    const after = (elapsed: number) => liveRead({ inFlight: () => true, since: 0, now: () => elapsed, delayMs: () => 60_000 }).refetchInterval(at);
+    expect(FOLLOW_UP_READS_MS).toEqual([2_000, 5_000, 10_000, 20_000]);
+    expect(after(0)).toBe(2_000);
+    expect(after(2_000)).toBe(3_000);
+    expect(after(5_010)).toBe(4_990);
+    expect(after(10_000)).toBe(10_000);
+    expect(after(20_000)).toBe(60_000);
   });
 });

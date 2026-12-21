@@ -2,12 +2,11 @@ import Link from "next/link";
 import { Flex, Stack, Text } from "@chakra-ui/react";
 import { AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
 import type { ProjectDetail } from "@narriflow/api-client/projects";
-import { FinishingAutoRefresh } from "./finishing-auto-refresh";
+import { FINISHING_WORKING_STATES as WORKING, FinishingAutoRefresh } from "./finishing-auto-refresh";
 
 /** What finishing did for a Project's newest generation, as the API serves it. */
 export type ProjectFinishingView = NonNullable<ProjectDetail["finishing"]>;
 
-const WORKING = new Set(["waiting", "due", "running", "exporting"]);
 
 /** What finishing did for this Project's newest generation: working, ready
  * with links to its exports, partial, or skipped with the reason. */

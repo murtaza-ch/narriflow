@@ -18,6 +18,7 @@ import {
 } from "@narriflow/validators/api/clips";
 import { resolvePricingTier } from "@narriflow/validators";
 import { createRouteApp, getActor, getRecordedRateLimit } from "../../http/admission";
+import { type AfterResponse, noticeOnSuccess } from "../../http/after-response";
 import { enforceRecordedRateLimit } from "../../http/limits";
 import { bodyClass } from "../../body-limits";
 import {
@@ -36,6 +37,8 @@ export interface ClipsRouteDeps {
   campaignOperationService: typeof campaignOperationService;
   clipsCommands: typeof clipsCommands;
   thumbnailFramePreparationService: typeof thumbnailFramePreparationService;
+  /** Work past the response: the `clip` notice after a campaign operation changes clips. */
+  afterResponse: AfterResponse;
 }
 
 /**
@@ -51,6 +54,9 @@ export function createClipsRoutes(deps: ClipsRouteDeps) {
     clipsCommands,
     thumbnailFramePreparationService,
   } = deps;
+
+  // Campaign operations that change clips in the request: teammates' render states re-read them.
+  const noticeClips = noticeOnSuccess(deps.afterResponse, "clip");
 
   return createRouteApp(access)
     .get("/projects/:id/clips", async (c) => {
@@ -215,6 +221,7 @@ export function createClipsRoutes(deps: ClipsRouteDeps) {
 
     .post(
       "/projects/:id/clips/render",
+      noticeClips,
       requireIdempotencyKey(),
       validate("json", triggerClipRenderSchema),
       async (c) => {
@@ -372,6 +379,7 @@ export function createClipsRoutes(deps: ClipsRouteDeps) {
 
     .post(
       "/projects/:id/campaign-operations/apply-brand-profile",
+      noticeClips,
       bodyClass("editor"),
       uuidParams("id"),
       requireIdempotencyKey(),
@@ -402,6 +410,7 @@ export function createClipsRoutes(deps: ClipsRouteDeps) {
 
     .post(
       "/projects/:id/campaign-operations/apply-style",
+      noticeClips,
       bodyClass("editor"),
       uuidParams("id"),
       requireIdempotencyKey(),

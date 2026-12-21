@@ -25,13 +25,14 @@ import {
 	type SocialPostSnapshot,
 } from "@narriflow/validators";
 import { ignoreSupersededRead } from "@/lib/publishing-client";
-import { isLiveSocialPostSnapshot } from "@/lib/social-post-status";
+import { isLiveSocialPostSnapshot, isSocialPostInFlight, nextSocialPostDue } from "@/lib/social-post-status";
+import { useDueRender } from "@/lib/use-due-render";
 import { browserPublishingStorage } from "./publishing-draft";
 import { createProjectPublishingApi, type ProjectPublishingApi } from "./publishing-api";
 import { createPublishingCompositionSession } from "./publishing-composition-session";
 import { PanelHeader } from "./panel-header";
 import { RECONNECT_REQUIRED, reconnectMessage, refusalText, socialAccountsHref } from "./publishing-preflight";
-import { streamDownFallback, useWorkspaceProgress } from "@narriflow/api-client/progress";
+import { liveRead, useWorkspaceProgress } from "@narriflow/api-client/progress";
 import { publishingKeys } from "@narriflow/api-client/publishing";
 import { useQuery } from "@tanstack/react-query";
 import { useApiRuntime, useWorkspaceScope } from "@/app/_components/api-provider";
@@ -93,13 +94,12 @@ export function mergeRefreshedPosts(
 	return [...merged.values()];
 }
 
-export function nextTrackedPostBatch(ids: string[], offset: number) {
-	if (offset < 0) return { ids: [], nextOffset: 0 };
-	const batch = ids.slice(offset, offset + 100);
-	return {
-		ids: batch,
-		nextOffset: offset + 100 >= ids.length ? -1 : offset + 100,
-	};
+/** The tracked ids in batches of at most 100 the API accepts; with none, one read that only discovers new live posts. */
+export function trackedPostBatches(ids: readonly string[]): string[][] {
+	if (ids.length === 0) return [[]];
+	const batches: string[][] = [];
+	for (let offset = 0; offset < ids.length; offset += 100) batches.push(ids.slice(offset, offset + 100));
+	return batches;
 }
 const PublishingContext = createContext<PublishingContextValue | null>(null);
 export function usePublishing() {
@@ -147,7 +147,6 @@ export function PublishingProvider({
 	const triggerRef = useRef<HTMLElement | null>(null);
 	const [posts, setPosts] = useState(config.initialPosts);
 	const [nextPostsCursor, setNextPostsCursor] = useState(config.initialPostsCursor);
-	const trackedRefreshOffset = useRef(0);
 	const [open, setOpen] = useState(false);
 	const [mode, setMode] = useState<"compose" | "posts">("compose");
 	const [ids, setIds] = useState<string[]>([]);
@@ -162,27 +161,27 @@ export function PublishingProvider({
 	const api = useMemo(() => createProjectPublishingApi(runtime.transport, scope, runtime.queryClient), [runtime.transport, scope, runtime.queryClient]);
 	useEffect(() => setPosts(config.initialPosts), [config.initialPosts]);
 	useEffect(() => setNextPostsCursor(config.initialPostsCursor), [config.initialPostsCursor]);
-	// Live posts are re-read when a Workspace `publishing` notice says a post was proposed
-	// or settled, and when the tab regains focus. Each answer is merged into the list; one
-	// batch of at most 100 tracked ids per read. Only a socket known to be down re-reads on a timer.
+	// Live posts are re-read when a Workspace `publishing` notice names this Project or the
+	// Workspace, and when the tab regains focus; each read covers every tracked post, 100 ids per
+	// request. The live read bounds an unannounced change while a post is in flight; a scheduled
+	// post turns in flight at its due time.
 	const workspaceDown = useWorkspaceProgress(runtime, scope);
 	const postsRef = useRef(posts);
 	postsRef.current = posts;
-	const hasLivePosts = posts.some(isLiveSocialPostSnapshot);
+	const anyInFlight = posts.some((post) => isSocialPostInFlight(post));
 	const postPoll = useQuery({
 		queryKey: [...publishingKeys.projectPosts(scope, config.projectId), "active"],
 		queryFn: async () => {
 			const live = postsRef.current.filter(isLiveSocialPostSnapshot).map((post) => post.id);
-			const batch = nextTrackedPostBatch(live, trackedRefreshOffset.current);
-			trackedRefreshOffset.current = batch.nextOffset;
-			const result = await api.activePosts(config.projectId, batch.ids);
-			return socialPostSnapshotSchema.array().parse(result.posts);
+			const answers = await Promise.all(trackedPostBatches(live).map((batch) => api.activePosts(config.projectId, batch)));
+			return answers.flatMap((answer) => socialPostSnapshotSchema.array().parse(answer.posts));
 		},
 		staleTime: 0,
 		retry: false,
-		...streamDownFallback(workspaceDown && hasLivePosts),
+		...liveRead({ inFlight: () => anyInFlight, down: workspaceDown }),
 		refetchOnWindowFocus: true,
 	});
+	useDueRender(nextSocialPostDue(posts));
 	// biome-ignore lint/correctness/useExhaustiveDependencies: dataUpdatedAt re-merges an unchanged answer into a list another effect reset.
 	useEffect(() => {
 		if (!postPoll.data) return;

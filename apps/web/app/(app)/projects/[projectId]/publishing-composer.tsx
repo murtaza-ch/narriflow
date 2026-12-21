@@ -95,7 +95,7 @@ import {
 import { isApiError, scopedKey, type Intent } from "@narriflow/api-client";
 import { invalidatePublishing, type ProposeInput } from "@narriflow/api-client/publishing";
 import { createExportsClient, exportQueries, rendersActive } from "@narriflow/api-client/exports";
-import { streamDownFallback } from "@narriflow/api-client/progress";
+import { liveRead } from "@narriflow/api-client/progress";
 import { invalidateProject } from "@narriflow/api-client/projects";
 import { useProjectStreamDown } from "./project-events-provider";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -227,8 +227,8 @@ export function PublishingComposer({
 	}, [session, api]);
 	// Every export of the clips' present revisions, read when the drawer opens. A render's progress
 	// re-reads it through the Project's progress stream (shared with the page), and a clip revision
-	// saved elsewhere through the Workspace `clip` notice. Only while the stream is known down does a
-	// rendering export fall back to the shared stream-down poll.
+	// saved elsewhere through the Workspace `clip` notice. The live read bounds a missed change
+	// while an export renders.
 	const streamDown = useProjectStreamDown();
 	const exportsClient = useMemo(
 		() => (scope ? createExportsClient(runtime.transport.scoped(scope)) : null),
@@ -238,7 +238,7 @@ export function PublishingComposer({
 		...(scope && exportsClient
 			? {
 					...exportQueries.renderStates(exportsClient, scope, config.projectId),
-					...streamDownFallback(streamDown, rendersActive),
+					...liveRead({ inFlight: rendersActive, down: streamDown }),
 				}
 			: { queryKey: ["publishing-exports-idle", config.projectId], queryFn: async () => ({ exports: [] }) }),
 		enabled: open && scope !== null,

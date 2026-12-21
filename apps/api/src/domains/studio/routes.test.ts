@@ -3,6 +3,7 @@ import type { AppUser, WorkspaceActorContext } from "@narriflow/auth";
 import { ClipActionError } from "@narriflow/services/clip.service";
 import { ClipEditorRevisionConflictError } from "@narriflow/services/clip-editor-document-persistence";
 import { createMediaOverlayReferences } from "@narriflow/services/media-overlay-references";
+import { type ProgressDeliveryPort, withProgressDelivery } from "@narriflow/services/progress-delivery";
 import { VisualAssetService } from "@narriflow/services/visual-asset.service";
 import {
   captionPresetSchema,
@@ -210,8 +211,10 @@ function harness(
     brandProfileService: { getFonts: read("profile", []) },
     presignDownloadUrl: async ({ key }: { key: string }) => `https://signed.test/${key}`,
     generatedImageCapability: () => ({ available: true, reason: "available", usage: "metered" }),
-    sendWorkspaceNotices: async (workspaceId: string, notices: unknown) => {
-      calls.notices.push({ workspaceId, notices, afterMutations: calls.mutations.length });
+    // Like waitUntil: the work starts now and nobody awaits it.
+    afterResponse: (work: () => Promise<unknown>) => {
+      calls.notices.push({ afterMutations: calls.mutations.length });
+      void work();
     },
   } as unknown as StudioRouteDeps;
   options.override?.(deps, calls);
@@ -846,16 +849,34 @@ describe("Clip Editor persistence routes", () => {
     expect(await response.json()).toMatchObject({ revision: 8, document: { version: 1 }, clip: { id: CLIP_ID } });
   });
 
-  test("each committed clip save sends one clip notice after the save, and a refused save none", async () => {
+  test("each committed clip save sends one clip notice past the response, and never waits on it", async () => {
     const { json, calls } = harness();
+    const notified: unknown[] = [];
+    // The progress channel never answers: every save still responds.
+    const stuck: ProgressDeliveryPort = {
+      publish: async () => {}, revoke: async () => {}, resync: async () => {}, registerContinuations: async () => {},
+      notify: (workspaceId, notices) => { notified.push({ workspaceId, notices }); return new Promise<void>(() => {}); },
+    };
+    await withProgressDelivery(stuck, async () => {
+      expect((await json("PUT", `${clipPath}/editor`, { baseRevision: 7, document: document() })).status).toBe(200);
+      expect((await json("POST", `${clipPath}/editor/reset`, { baseRevision: 7 })).status).toBe(200);
+      expect((await json("PATCH", clipPath, { startSec: 1, endSec: 12 })).status).toBe(200);
+    });
+    expect(calls.notices).toEqual([{ afterMutations: 1 }, { afterMutations: 2 }, { afterMutations: 3 }]);
+    expect(notified).toEqual(Array.from({ length: 3 }, () => ({ workspaceId: WORKSPACE_ID, notices: [{ kind: "clip", id: PROJECT_ID }] })));
+    expect((await json("PUT", `${clipPath}/editor`, { baseRevision: 7, document: {} })).status).toBe(400);
+    expect(calls.notices).toHaveLength(3);
+  });
+
+  test("a save that changed nothing sends no notice", async () => {
+    const { json, calls } = harness({
+      override: (deps) => {
+        deps.clipEditorDocumentPersistence.mutateDocument = async () => ({ revision: 7, document: document(), noop: true }) as never;
+      },
+    });
     expect((await json("PUT", `${clipPath}/editor`, { baseRevision: 7, document: document() })).status).toBe(200);
     expect((await json("POST", `${clipPath}/editor/reset`, { baseRevision: 7 })).status).toBe(200);
-    expect(calls.notices).toEqual([
-      { workspaceId: WORKSPACE_ID, notices: [{ kind: "clip", id: PROJECT_ID }], afterMutations: 1 },
-      { workspaceId: WORKSPACE_ID, notices: [{ kind: "clip", id: PROJECT_ID }], afterMutations: 2 },
-    ]);
-    expect((await json("PUT", `${clipPath}/editor`, { baseRevision: 7, document: {} })).status).toBe(400);
-    expect(calls.notices).toHaveLength(2);
+    expect(calls.notices).toEqual([]);
   });
 
   test("resets through the reset intent without Scene reference checks", async () => {

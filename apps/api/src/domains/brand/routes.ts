@@ -33,6 +33,7 @@ import {
 } from "@narriflow/validators";
 import type { Context } from "hono";
 import { createRouteApp, getActor, getRecordedRateLimit } from "../../http/admission";
+import { type AfterResponse, noticeOnSuccess } from "../../http/after-response";
 import type { ApiEnv } from "../../http/env";
 import {
   getIdempotencyKey,
@@ -63,6 +64,8 @@ export interface BrandRouteDeps extends BrandAggregateServices {
   visualAssets: typeof visualAssetService;
   generatedMedia: typeof generatedMediaService;
   campaignOperations: typeof campaignOperationService;
+  /** Work past the response: the `clip` notice after a scene template is applied to clips. */
+  afterResponse: AfterResponse;
 }
 
 const INVALID_AUDIO_ASSET_ID = {
@@ -259,6 +262,7 @@ export function createBrandRoutes(deps: BrandRouteDeps) {
 
       .post(
         "/projects/:id/brand-profiles/:profileId/scene-templates/:templateId/apply",
+        noticeOnSuccess(deps.afterResponse, "clip"),
         uuidParams("id", "profileId", "templateId"),
         requireIdempotencyKey(),
         readCampaignRetryOf(),

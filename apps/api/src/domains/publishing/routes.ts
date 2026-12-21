@@ -41,6 +41,7 @@ import { enforceRecordedRateLimit } from "../../http/limits";
 import type { ApiEnv } from "../../http/env";
 import { validate } from "../../http/route";
 import type { Context } from "hono";
+import { type AfterResponse, noticeOnSuccess } from "../../http/after-response";
 import { uuidParams } from "../platform/params";
 import { publishingAdmission as access } from "./admission";
 import { socialOAuthFailure } from "./oauth-failure";
@@ -95,6 +96,8 @@ export interface PublishingRouteDeps {
   callbackOrigin: string;
   /** Origin humans return to (the web app). Used for every browser redirect. */
   webOrigin: string;
+  /** Work past the response: the publishing notice after a successful command. */
+  afterResponse: AfterResponse;
 }
 
 const accountParams = uuidParams("accountId");
@@ -118,6 +121,11 @@ export function createPublishingRoutes(deps: PublishingRouteDeps) {
   async function timezoneOf(actor: { actorUserId: string; workspaceId: string }) {
     return (await deps.workspaceService.getWorkspace(actor.actorUserId, actor.workspaceId))?.timezone ?? "UTC";
   }
+
+  // The one publishing notice hook: after a successful command, open pages hear that Social Posts
+  // changed. A Project route names its Project; a proposal route names the Workspace, which
+  // re-reads only the Workspace-wide reads.
+  const noticePublishing = noticeOnSuccess(deps.afterResponse, "publishing");
 
   return createRouteApp(access)
     .post(
@@ -271,7 +279,7 @@ export function createPublishingRoutes(deps: PublishingRouteDeps) {
     // Queue proposals ----------------------------------------------------------
 
     .post(
-      "/social/proposals",
+      "/social/proposals", noticePublishing,
       requireIdempotencyKey(),
       validate("json", proposeSocialPostSchema),
       async (c) => {
@@ -284,13 +292,13 @@ export function createPublishingRoutes(deps: PublishingRouteDeps) {
       },
     )
 
-    .post("/social/proposals/accept-all", validate("json", acceptAllProposalsRequestSchema), async (c) => {
+    .post("/social/proposals/accept-all", noticePublishing, validate("json", acceptAllProposalsRequestSchema), async (c) => {
       const result = await deps.publishingQueue.acceptAll(getActor(c), c.req.valid("json"));
       return c.json(result, 200);
     })
 
     .patch(
-      "/social/proposals/:proposalId",
+      "/social/proposals/:proposalId", noticePublishing,
       proposalParams,
       validate("json", updateSocialPostProposalSchema),
       async (c) => {
@@ -303,13 +311,13 @@ export function createPublishingRoutes(deps: PublishingRouteDeps) {
       },
     )
 
-    .post("/social/proposals/:proposalId/reject", proposalParams, async (c) => {
+    .post("/social/proposals/:proposalId/reject", noticePublishing, proposalParams, async (c) => {
       await deps.publishingQueue.reject(getActor(c), c.req.valid("param").proposalId);
       return c.json({ ok: true }, 200);
     })
 
     .post(
-      "/social/proposals/:proposalId/accept",
+      "/social/proposals/:proposalId/accept", noticePublishing,
       proposalParams,
       validate("json", acceptSocialPostProposalSchema),
       async (c) => {
@@ -430,7 +438,7 @@ export function createPublishingRoutes(deps: PublishingRouteDeps) {
     )
 
     .post(
-      "/projects/:id/campaign-operations/schedule",
+      "/projects/:id/campaign-operations/schedule", noticePublishing,
       uuidParams("id"),
       validate("json", bulkSocialScheduleSchema),
       async (c) => {
@@ -455,7 +463,7 @@ export function createPublishingRoutes(deps: PublishingRouteDeps) {
       },
     )
 
-    .post("/projects/:id/social-posts/:postId/refresh-inbox", postParams, async (c) => {
+    .post("/projects/:id/social-posts/:postId/refresh-inbox", noticePublishing, postParams, async (c) => {
       const { id, postId } = c.req.valid("param");
       return c.json(await deps.refreshTikTokInbox(getActor(c), id, postId), 200);
     })
@@ -488,7 +496,7 @@ export function createPublishingRoutes(deps: PublishingRouteDeps) {
       },
     )
 
-    .delete("/projects/:id/social-posts/:postId", postParams, async (c) => {
+    .delete("/projects/:id/social-posts/:postId", noticePublishing, postParams, async (c) => {
       const { id, postId } = c.req.valid("param");
       return c.json(await deps.socialService.cancelPost(getActor(c), id, postId), 200);
     })
@@ -501,7 +509,7 @@ export function createPublishingRoutes(deps: PublishingRouteDeps) {
     // Recovery commands are receipt-backed: a retry with the same key returns the
     // first outcome, and an exhausted or unavailable limiter refuses only new work.
     .post(
-      "/projects/:id/social-posts/:postId/recheck",
+      "/projects/:id/social-posts/:postId/recheck", noticePublishing,
       requireIdempotencyKey(),
       postParams,
       validate("json", recheckSocialPublicationSchema),
@@ -515,7 +523,7 @@ export function createPublishingRoutes(deps: PublishingRouteDeps) {
     )
 
     .post(
-      "/projects/:id/social-posts/:postId/confirm",
+      "/projects/:id/social-posts/:postId/confirm", noticePublishing,
       requireIdempotencyKey(),
       postParams,
       validate("json", confirmSocialPublicationSchema),
@@ -529,7 +537,7 @@ export function createPublishingRoutes(deps: PublishingRouteDeps) {
     )
 
     .post(
-      "/projects/:id/social-posts/:postId/publish-again",
+      "/projects/:id/social-posts/:postId/publish-again", noticePublishing,
       requireIdempotencyKey(),
       postParams,
       validate("json", republishSocialPublicationSchema),
@@ -543,7 +551,7 @@ export function createPublishingRoutes(deps: PublishingRouteDeps) {
     )
 
     .post(
-      "/projects/:id/social-posts/:postId/retry",
+      "/projects/:id/social-posts/:postId/retry", noticePublishing,
       requireIdempotencyKey(),
       postParams,
       async (c) => {

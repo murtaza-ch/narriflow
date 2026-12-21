@@ -626,6 +626,8 @@ export class WorkspaceLibraryService {
 			});
 			await tx.workspaceFolder.delete({ where: { id: folderId } });
 		});
+		// Its Projects moved to the root: members' open lists re-read them (`project` re-reads every list).
+		await sendWorkspaceNotices(scope.workspaceId, [{ kind: "project", id: folderId }]);
 	}
 
 	async moveProject(

@@ -42,11 +42,11 @@ describe("Workspace notices", () => {
     ])).toEqual([{ kind: "publishing", id: PROJECT }, { kind: "publishing", id: PROJECT }, { kind: "finishing", id: PROJECT }]);
   });
 
-  test("a job's state wake sends its notice; a lease wake or a deadline sends none", async () => {
+  test("a generated media state wake sends its Project notice; a lease wake, a deadline or any delivery wake reads and sends nothing", async () => {
     const reads: string[] = [];
     const database = {
       generatedMediaJob: { findUnique: async () => { reads.push("generated"); return { workspaceId: WORKSPACE, projectId: PROJECT }; } },
-      outboundDelivery: { findUnique: async () => { reads.push("delivery"); return { workspaceId: WORKSPACE, targetKind: reads.length > 2 ? "webhook_event" : "webhook_test" }; } },
+      outboundDelivery: { findUnique: async () => { reads.push("delivery"); return { workspaceId: WORKSPACE, targetKind: "webhook_test" }; } },
     } as unknown as PrismaClient;
     const record = (kind: "generated_media" | "outbound_delivery", wakeKind: string | null, deadlineKind: string | null = null) => ({
       reference: { subject: { kind, id: JOB } } as ExecutionDispatchReference, wakeKind, deadlineKind,
@@ -54,17 +54,13 @@ describe("Workspace notices", () => {
     const sent: Array<{ workspaceId: string; notices: readonly WorkspaceNotice[] }> = [];
     await withProgressDelivery(port(sent), async () => {
       await noticeJobWake(database, record("generated_media", "generated_ready"));
+      // A webhook test's delivery id is the creator's; no frame may carry it.
       await noticeJobWake(database, record("outbound_delivery", "notification_delivered"));
-      // A webhook event delivery is not a test.
-      await noticeJobWake(database, record("outbound_delivery", "notification_terminal"));
       await noticeJobWake(database, record("generated_media", "generated_acquired", "lease"));
       await noticeJobWake(database, record("generated_media", null));
     });
-    expect(reads).toEqual(["generated", "delivery", "delivery"]);
-    expect(sent).toEqual([
-      { workspaceId: WORKSPACE, notices: [{ kind: "generated_media", id: PROJECT }] },
-      { workspaceId: WORKSPACE, notices: [{ kind: "webhook_test", id: JOB }] },
-    ]);
+    expect(reads).toEqual(["generated"]);
+    expect(sent).toEqual([{ workspaceId: WORKSPACE, notices: [{ kind: "generated_media", id: PROJECT }] }]);
   });
 
   test("a failed job read never fails the wake", async () => {

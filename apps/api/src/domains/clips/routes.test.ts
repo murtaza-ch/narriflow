@@ -51,7 +51,7 @@ function appWith(
   });
   return createInventoryApp({
     policyRuntime,
-    domains: { clips: createClipsRoutes(deps as ClipsRouteDeps) },
+    domains: { clips: createClipsRoutes({ afterResponse: () => {}, ...deps } as ClipsRouteDeps) },
   });
 }
 

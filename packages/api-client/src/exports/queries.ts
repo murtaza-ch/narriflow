@@ -99,10 +99,10 @@ export const exportQueries = {
 
   /**
    * Every export of the clips' present revisions in any status, for a surface
-   * following renders. It never polls: the Project's progress hub re-reads it
-   * on every format that starts, finishes or fails, and a teammate's clip save
-   * (which writes no Project event) sends a Workspace `clip` notice that does.
-   * Only a stream known to be down falls back to `streamDownFallback`.
+   * following renders. The Project's progress hub re-reads it on every format
+   * that starts, finishes or fails, and a teammate's clip save (which writes no
+   * Project event) sends a Workspace `clip` notice that does. A surface adds
+   * `liveRead` with `rendersActive`, which bounds an unannounced change.
    */
   renderStates(client: ExportsClient, scope: WorkspaceScope, projectId: string) {
     return queryOptions({

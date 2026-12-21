@@ -123,6 +123,7 @@ function stubs(): Stubs {
     campaignOperations: {
       applySceneTemplate: mock(async () => ({ operationId: "op" })),
     },
+    afterResponse: () => {},
   };
 }
 

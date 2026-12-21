@@ -69,10 +69,13 @@ export type ProgressTicketResponse = z.infer<typeof progressTicketResponseSchema
  * `project`: a Project moved or was deleted (its id). `publishing`: a Social
  * Post was proposed or settled (its Project). `finishing`: a finishing run
  * ended (its Project). `generated_media`: a generated image job moved (its
- * Project). `webhook_test`: a webhook test delivery settled (the delivery).
- * `clip`: a clip's editor document was saved (its Project).
+ * Project). `clip`: a clip's editor document was saved or a campaign
+ * operation changed clips (its Project). A notice never names a delivery,
+ * post or other row only its creator may read: every member hears it.
+ * `publishing` may name the Workspace instead (a proposal route), which
+ * re-reads only the Workspace-wide reads.
  */
-export const WORKSPACE_NOTICE_KINDS = ["project", "publishing", "finishing", "generated_media", "webhook_test", "clip"] as const;
+export const WORKSPACE_NOTICE_KINDS = ["project", "publishing", "finishing", "generated_media", "clip"] as const;
 export const workspaceNoticeSchema = z.strictObject({ kind: z.enum(WORKSPACE_NOTICE_KINDS), id: z.string().uuid() });
 export type WorkspaceNotice = z.infer<typeof workspaceNoticeSchema>;
 

@@ -99,8 +99,8 @@ type Runtime = { transport: ApiTransport };
 /**
  * `queryOptions` for the publishing reads, keyed by `publishingKeys` and passing
  * the query's AbortSignal to the request. They never poll: Workspace
- * `publishing` notices re-read them, and a screen adds `streamDownFallback`
- * while that channel is known down.
+ * `publishing` notices re-read them, and a screen adds `liveRead` while a
+ * post it shows is in flight.
  */
 export const publishingQueries = {
   accounts: (runtime: Runtime, scope: WorkspaceScope) =>

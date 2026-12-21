@@ -144,12 +144,12 @@ export function ExportDeliveryClient({
 	// reset on lost access (below) swaps the page for the screen's own recovery
 	// instead of re-seeding the old snapshot. The shared
 	// progress hub refreshes it behind its throttle (terminal outcomes at once);
-	// the stream-down fallback and a reconnect cover a stream that is down.
+	// the live read and a reconnect cover a lost event or a stream that is down.
 	const detail = useQuery({
 		...detailOptions,
 		refetchOnMount: false,
 		refetchOnWindowFocus: false,
-		// The stream-down fallback while rendering, and the signed-URL refresh once files exist.
+		// The live read while the export renders, and the signed-URL expiry refresh once it holds files.
 		refetchInterval: (query) =>
 			exportRefreshMs({
 				status: query.state.data?.status,

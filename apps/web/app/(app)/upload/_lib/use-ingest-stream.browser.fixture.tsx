@@ -86,7 +86,7 @@ type Initial = { ingestStatus: "queued" | "failed"; errorCode: string | null };
 const seen: { current: { ingestStatus: string; errorCode: string | null } } = { current: { ingestStatus: "", errorCode: null } };
 
 function Probe({ initial, attempt, pollMs }: { initial: Initial; attempt: number; pollMs: number }) {
-  seen.current = useIngestStream(PROJECT, initial, { attempt, fallbackDelayMs: () => pollMs });
+  seen.current = useIngestStream(PROJECT, initial, { attempt, downDelayMs: () => pollMs });
   return null;
 }
 

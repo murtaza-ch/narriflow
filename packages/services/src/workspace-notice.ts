@@ -36,10 +36,10 @@ export function workspaceEventNotices(events: ReadonlyArray<{ type: string; subj
 }
 
 /**
- * Generated image jobs and webhook test deliveries append a wake with every
- * state change they commit (`generated_ready`, `notification_terminal`, ...).
- * A lease wake (`*_acquired`) changes nothing a page shows. Delivering any
- * other such wake sends the job's notice; it costs one indexed read of the job.
+ * Generated image jobs append a wake with every state change they commit
+ * (`generated_ready`, ...). A lease wake (`*_acquired`) changes nothing a page
+ * shows. Delivering any other such wake sends the job's Project notice; it
+ * costs one indexed read of the job.
  */
 export async function noticeJobWake(database: PrismaClient, record: { reference: ExecutionDispatchReference; wakeKind: string | null; deadlineKind: string | null }): Promise<void> {
   const { subject } = record.reference;
@@ -49,9 +49,6 @@ export async function noticeJobWake(database: PrismaClient, record: { reference:
     if (subject.kind === "generated_media" && wake.startsWith("generated_")) {
       const job = await database.generatedMediaJob.findUnique({ where: { id: subject.id }, select: { workspaceId: true, projectId: true } });
       if (job) await sendWorkspaceNotices(job.workspaceId, [{ kind: "generated_media", id: job.projectId }]);
-    } else if (subject.kind === "outbound_delivery" && wake.startsWith("notification_")) {
-      const delivery = await database.outboundDelivery.findUnique({ where: { id: subject.id }, select: { workspaceId: true, targetKind: true } });
-      if (delivery?.targetKind === "webhook_test") await sendWorkspaceNotices(delivery.workspaceId, [{ kind: "webhook_test", id: subject.id }]);
     }
   } catch {
     // A hint: the job's own wake still runs.

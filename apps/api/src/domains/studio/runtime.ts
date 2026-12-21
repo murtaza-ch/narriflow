@@ -10,8 +10,8 @@ import { presignDownloadUrl } from "@narriflow/services/r2-storage";
 import { projectService } from "@narriflow/services/project.service";
 import { sceneTemplateService } from "@narriflow/services/scene-template.service";
 import { visualAssetService } from "@narriflow/services/visual-asset.service";
-import { sendWorkspaceNotices } from "@narriflow/services/workspace-notice";
 import type { ApiConfig } from "../../config";
+import { afterResponse } from "../../http/after-response-runtime";
 import type { StudioRouteDeps } from "./routes";
 
 /** Production wiring of the studio routes. */
@@ -29,6 +29,6 @@ export function createStudioRouteDeps(_config: ApiConfig): StudioRouteDeps {
     brandProfileService,
     presignDownloadUrl,
     generatedImageCapability,
-    sendWorkspaceNotices,
+    afterResponse,
   };
 }

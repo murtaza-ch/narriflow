@@ -2,7 +2,7 @@ import { describe, expect, jest, spyOn, test } from "bun:test";
 import { ApiScope } from "../core/scope";
 import { createApiTransport } from "../core/transport";
 import { ApiError } from "../core/error";
-import { runProgressSocket } from "./socket";
+import { MAX_STREAM_RETRY_AFTER_SECONDS, PROGRESS_TICKET_TIMEOUT_MS, runProgressSocket } from "./socket";
 
 const projectId = "50000000-0000-4000-8000-000000000001";
 const event = (seq: number) => ({ type: "event", event: { event: "workflow.stage.updated", projectId, workflowRunId: "60000000-0000-4000-8000-000000000001", seq, stage: "clip_rendering", status: "running", progress: 10, errorCode: null, emittedAt: "2026-10-31T00:00:00.000Z" } });
@@ -112,6 +112,34 @@ describe("progress socket transport", () => {
     expect(waits).toEqual([5_000]);
     const denied = harness([], () => Response.json({ error: "project_inaccessible", message: "Unavailable", requestId: "gate" }, { status: 403 }));
     expect(await runProgressSocket({ transport: denied.bound, projectId, signal: new AbortController().signal, onEvent: () => {} })).toMatchObject({ reason: "fatal", error: { status: 403 } });
+  });
+  test("a Retry-After past 5 minutes is clamped and retried; 401 and 403 stay fatal", async () => {
+    const h = harness([], () => Response.json({ error: "rate_limited", message: "Wait", requestId: "gate", retryAfterSeconds: 900 }, { status: 429, headers: { "Retry-After": "900" } }));
+    const abort = new AbortController(); const waits: number[] = []; const states: string[] = [];
+    const end = await runProgressSocket({ transport: h.bound, projectId, signal: abort.signal, onEvent: () => {}, onStatus: (status) => states.push(status.state), sleep: async (ms) => { waits.push(ms); abort.abort(); } });
+    expect(waits).toEqual([MAX_STREAM_RETRY_AFTER_SECONDS * 1_000]);
+    expect(states).toContain("reconnecting");
+    expect(end.reason).toBe("aborted");
+    for (const status of [401, 403]) {
+      const refused = harness([], () => Response.json({ error: "unauthorized", message: "No", requestId: "gate" }, { status }));
+      expect(await runProgressSocket({ transport: refused.bound, projectId, signal: new AbortController().signal, onEvent: () => {} })).toMatchObject({ reason: "fatal", error: { status } });
+    }
+  });
+  test("a ticket that never answers fails after 10 s and counts as a failed connection", async () => {
+    jest.useFakeTimers();
+    try {
+      const h = harness([], () => new Promise<Response>(() => {}));
+      const abort = new AbortController(); const states: string[] = [];
+      const ended = runProgressSocket({ transport: h.bound, projectId, signal: abort.signal, onEvent: () => {}, onStatus: (status) => { states.push(status.state); if (status.state === "reconnecting") abort.abort(); }, sleep: noSleep });
+      await settle();
+      jest.advanceTimersByTime(PROGRESS_TICKET_TIMEOUT_MS - 1);
+      await settle();
+      expect(states).toEqual(["connecting"]);
+      jest.advanceTimersByTime(1);
+      await settle();
+      expect(states).toEqual(["connecting", "reconnecting", "closed"]);
+      expect(await ended).toMatchObject({ reason: "aborted" });
+    } finally { jest.useRealTimers(); }
   });
   test("an oversized frame reconnects without advancing its cursor", async () => {
     const h = harness([["x".repeat(65_537)], [event(1)]]); const abort = new AbortController(); let applied = 0;

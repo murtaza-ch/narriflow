@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { IconButton, Table, Text } from "@chakra-ui/react";
 import type { WorkspaceScope } from "@narriflow/api-client";
 import { deleteWebhookMutation, enableWebhookMutation, testWebhookMutation, WEBHOOK_TEST_WAIT_MS, webhookTestObserved, webhookTestQuery } from "@narriflow/api-client/developer";
-import { streamDownFallback, useWorkspaceProgress } from "@narriflow/api-client/progress";
+import { FOLLOW_UP_READS_MS } from "@narriflow/api-client/progress";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { MoreHorizontal, Play, RotateCcw, Trash2, Webhook } from "lucide-react";
 import type { WebhookDisabledReason, WebhookView } from "@narriflow/validators";
@@ -59,18 +59,16 @@ export function WebhooksPanel({ scope, webhooks }: { scope: WorkspaceScope; webh
   const [message, setMessage] = useState<{ text: string; tone: "info" | "error"; scopeKey: string } | null>(null);
   const [test,setTest]=useState<{deliveryId:string;webhookId:string;host:string;scopeKey:string;sentAt:number}|null>(null);
   const currentTest=test?.scopeKey===scopeKey?test:null;
-  // The delivery's outcome arrives as a Workspace notice; only a known-down socket reads it again on a timer.
-  const workspaceDown=useWorkspaceProgress(runtime,scope);
-  const testQuery=webhookTestQuery(runtime.transport,scope,currentTest?.webhookId??null,currentTest?.deliveryId??null);
-  const testStatus=useQuery({...testQuery,...streamDownFallback<{state:string}>(workspaceDown,(data)=>!data||data.state==="pending")});
-  // Observation ends about a minute after sending; then the row is usable again and the copy says so.
+  // No notice names a delivery: the creator's read follows up 2, 5, 10 and 20 s after the click, then the shared cadence.
   const [now,setNow]=useState(()=>Date.now());
   const sentAt=currentTest?.sentAt??null;
   useEffect(()=>{
     if(sentAt===null)return;
-    const timer=setTimeout(()=>setNow(Date.now()),Math.max(0,sentAt+WEBHOOK_TEST_WAIT_MS-Date.now()));
-    return()=>clearTimeout(timer);
+    // Re-render when the first read is due and when the wait (about a minute) ends; then the row is usable again.
+    const timers=[FOLLOW_UP_READS_MS[0],WEBHOOK_TEST_WAIT_MS].map(offset=>setTimeout(()=>setNow(Date.now()),Math.max(0,sentAt+offset-Date.now())));
+    return()=>{for(const timer of timers)clearTimeout(timer);};
   },[sentAt]);
+  const testStatus=useQuery(webhookTestQuery(runtime.transport,scope,currentTest));
   const observingTest=sentAt!==null&&webhookTestObserved(testStatus.data,sentAt,Math.max(now,sentAt));
   const waitingForTest=Boolean(currentTest&&(!testStatus.data||testStatus.data.state==="pending")&&observingTest);
   const testText=currentTest?(testStatus.data?.status?`${currentTest.host} answered ${testStatus.data.status}.`:testStatus.data?.state==="unconfirmed"?"Delivery could not be confirmed.":!observingTest?"No delivery result yet. Send another test, or check the endpoint's logs.":testStatus.isError?"Delivery status is unavailable. Checking again.":"Test event queued. Waiting for delivery."):null;

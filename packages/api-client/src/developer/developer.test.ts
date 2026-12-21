@@ -1,6 +1,6 @@
-import { describe, expect, test } from "bun:test";
-import { MutationObserver } from "@tanstack/query-core";
-import { workspaceNoticeReads } from "../progress/notices";
+import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
+import { MutationObserver, QueryObserver, environmentManager } from "@tanstack/query-core";
+import { WORKSPACE_NOTICE_KINDS } from "@narriflow/validators/api/progress";
 import { ApiError } from "../core/error";
 import { scopedKey } from "../core/keys";
 import { createApiRuntime } from "../core/runtime";
@@ -12,7 +12,7 @@ import {
   rotateCallbackSigningSecretMutation,
   testWebhookMutation,
 } from "./mutations";
-import { developerSettingsQuery, integrationsOverviewQuery, webhookTestObserved, webhookTestQuery } from "./queries";
+import { developerSettingsQuery, integrationsOverviewQuery, WEBHOOK_TEST_WAIT_MS, webhookTestObserved, webhookTestQuery } from "./queries";
 
 const scope = { userId: USER, workspaceId: WORKSPACE_A };
 const headers = { "X-Workspace-Id": WORKSPACE_A };
@@ -171,19 +171,44 @@ describe("webhooks", () => {
 });
 
 
-test("test status is scoped to user, Workspace, webhook and admitted delivery; its settled delivery re-reads through a notice",async()=>{
+test("test status is scoped to user, Workspace, webhook and admitted delivery; a notice never names a delivery",async()=>{
  const id="60000000-0000-4000-8000-000000000001",deliveryId="60000000-0000-4000-8000-000000000002";
  const {api,calls}=setup(()=>jsonResponse({deliveryId,eventId:deliveryId,state:"pending",status:null,durationMs:null},{headers}));
- const query=webhookTestQuery(api.transport,scope,id,deliveryId);await api.queryClient.fetchQuery(query);
+ const query=webhookTestQuery(api.transport,scope,{webhookId:id,deliveryId,sentAt:0},()=>2_000);await api.queryClient.fetchQuery(query);
  expect(calls[0]?.url).toBe(`https://api.example.test/api/workspace/webhooks/${id}/tests/${deliveryId}`);expect(calls[0]?.headers.get("x-workspace-id")).toBe(WORKSPACE_A);
  expect(query.queryKey).toEqual(scopedKey(scope,"developer","webhook-test",{webhookId:id,deliveryId}));
- expect(webhookTestQuery(api.transport,scope,null,null).enabled).toBe(false);
- // No poll: the Workspace notice of the settled delivery re-reads it, and no other test.
- expect(query).not.toHaveProperty("refetchInterval");
- const other=webhookTestQuery(api.transport,scope,id,id);api.queryClient.setQueryData(other.queryKey,{state:"pending"} as never);
- await Promise.all(workspaceNoticeReads(scope,"webhook_test",deliveryId).map(filters=>api.queryClient.invalidateQueries({...filters,refetchType:"none"})));
- expect(api.queryClient.getQueryState(query.queryKey)?.isInvalidated).toBe(true);
- expect(api.queryClient.getQueryState(other.queryKey)?.isInvalidated).toBe(false);
+ expect(webhookTestQuery(api.transport,scope,null).enabled).toBe(false);
+ // The first read waits 2 s after the click; nothing else can name the delivery.
+ expect(webhookTestQuery(api.transport,scope,{webhookId:id,deliveryId,sentAt:0},()=>1_999).enabled).toBe(false);
+ expect(WORKSPACE_NOTICE_KINDS).not.toContain("webhook_test" as never);
+});
+
+describe("the creator's test read", () => {
+ beforeEach(() => { jest.useFakeTimers(); environmentManager.setIsServer(() => false); });
+ afterEach(() => { jest.useRealTimers(); environmentManager.setIsServer(() => typeof window === "undefined"); });
+
+ test("reads about 2, 5, 10 and 20 s after the click (4 in 30 s), then at most once a minute, and stops after the wait",async()=>{
+  const id="60000000-0000-4000-8000-000000000001",deliveryId="60000000-0000-4000-8000-000000000002";
+  const {api,calls}=setup(()=>jsonResponse({deliveryId,eventId:deliveryId,state:"pending",status:null,durationMs:null},{headers}));
+  const sentAt=Date.now();
+  const test={webhookId:id,deliveryId,sentAt};
+  // The panel re-renders once the first read is due; the observer then mounts enabled.
+  jest.advanceTimersByTime(2_000);
+  const observer=new QueryObserver(api.queryClient,{...webhookTestQuery(api.transport,scope,test),retry:false});
+  const stop=observer.subscribe(()=>{});
+  const at:number[]=[];
+  for(let ms=2_000;ms<=WEBHOOK_TEST_WAIT_MS+60_000;ms+=100){
+   for(let round=0;round<6;round+=1)await new Promise(resolve=>setImmediate(resolve));
+   while(at.length<calls.length)at.push(Math.round((Date.now()-sentAt)/1_000));
+   // The panel re-renders when the wait ends, which re-evaluates the cadence.
+   if(ms===WEBHOOK_TEST_WAIT_MS)observer.setOptions({...webhookTestQuery(api.transport,scope,test),retry:false});
+   jest.advanceTimersByTime(100);
+  }
+  expect(at.filter(second=>second<=30)).toEqual([2,5,10,20]);
+  // After 20 s the shared cadence (60–90 s) lands past the one-minute wait, which ends the read.
+  expect(at.length).toBe(4);
+  stop();
+ });
 });
 
 test("a caller stops waiting on a test when its outcome arrives, or a minute after it sent it",()=>{

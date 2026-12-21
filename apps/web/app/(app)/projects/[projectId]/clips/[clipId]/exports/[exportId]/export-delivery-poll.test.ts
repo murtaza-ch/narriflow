@@ -1,22 +1,25 @@
 import { describe, expect, test } from "bun:test";
-import { PROGRESS_FALLBACK_POLL_MS } from "@narriflow/api-client/progress";
+import { DOWN_READ_MS, LIVE_READ_MS } from "@narriflow/api-client/progress";
 import { FILE_URL_REFRESH_MS, exportRefreshMs } from "./export-delivery-poll";
 
 /** Snapshot file URLs are signed for one hour. */
 const SNAPSHOT_URL_TTL_MS = 60 * 60_000;
 
 describe("the export page's refresh", () => {
-  test("an active export repeats only while its stream is known down, on the shared 30 to 45 s cadence", () => {
+  test("an active export reads at most once a minute with its stream up, twice with it down", () => {
     for (const status of ["queued", "rendering", "partial_ready"] as const) {
-      expect(exportRefreshMs({ status, streamDown: false, hasFiles: false })).toBe(false);
-      expect(exportRefreshMs({ status, streamDown: true, hasFiles: false }, () => 0)).toBe(PROGRESS_FALLBACK_POLL_MS);
-      expect(exportRefreshMs({ status, streamDown: true, hasFiles: true }, () => 1)).toBe(PROGRESS_FALLBACK_POLL_MS * 1.5);
+      const up = exportRefreshMs({ status, streamDown: false, hasFiles: false }) as number;
+      expect(up).toBeGreaterThanOrEqual(LIVE_READ_MS);
+      expect(up).toBeLessThanOrEqual(LIVE_READ_MS * 1.5);
+      const down = exportRefreshMs({ status, streamDown: true, hasFiles: true }) as number;
+      expect(down).toBeGreaterThanOrEqual(DOWN_READ_MS);
+      expect(down).toBeLessThanOrEqual(DOWN_READ_MS * 1.5);
     }
   });
 
-  test("a page holding files renews its links before they expire, stream or not", () => {
+  test("a settled page holding files renews its links before they expire, stream or not", () => {
     expect(exportRefreshMs({ status: "ready", streamDown: false, hasFiles: true })).toBe(FILE_URL_REFRESH_MS);
-    expect(exportRefreshMs({ status: "partial_ready", streamDown: false, hasFiles: true })).toBe(FILE_URL_REFRESH_MS);
+    expect(exportRefreshMs({ status: "ready", streamDown: true, hasFiles: true })).toBe(FILE_URL_REFRESH_MS);
     // Aged past the refresh, the page has read a fresh snapshot while every link it holds is still valid.
     expect(FILE_URL_REFRESH_MS).toBeLessThan(SNAPSHOT_URL_TTL_MS);
   });

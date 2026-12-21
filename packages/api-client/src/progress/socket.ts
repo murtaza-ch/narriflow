@@ -19,7 +19,10 @@ export interface ProgressSocketOptions {
   random?(): number;
   idleTimeoutMs?: number;
 }
+/** A longer `Retry-After` is clamped to this, so a channel never stays down for good on one answer. */
 export const MAX_STREAM_RETRY_AFTER_SECONDS = 300;
+/** A connect ticket that has not answered by then is a failed connection: the channel is known down. */
+export const PROGRESS_TICKET_TIMEOUT_MS = 10_000;
 /** A Workspace connection ends its failure streak only after it stays open this long, so an open-then-close loop still backs off. */
 export const PROGRESS_STABLE_OPEN_MS = 10_000;
 /** The server waits this long for a renewal before closing; the client gives up at the same bound. */
@@ -114,7 +117,12 @@ export async function runProgressSocket(options: ProgressSocketOptions): Promise
         }, fail);
       };
       try {
-        const ticket = await mint(signal);
+        // Token lookup ignores abort signals, so the bound is our own timer; the connection's end cancels the request.
+        let ticketTimer: ReturnType<typeof setTimeout> | undefined;
+        const ticket = await Promise.race([
+          mint(connection.signal),
+          new Promise<never>((_, reject) => { ticketTimer = setTimeout(() => reject(error(CLIENT_ERROR_CODES.network, "Progress ticket timed out.")), PROGRESS_TICKET_TIMEOUT_MS); }),
+        ]).finally(() => clearTimeout(ticketTimer));
         if (signal.aborted) break;
         const url = new URL(progressSocketPath(projectId === null ? null : encodeURIComponent(projectId)), options.transport.baseUrl);
         url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
@@ -162,13 +170,13 @@ export async function runProgressSocket(options: ProgressSocketOptions): Promise
         if (signal.aborted) break;
         failure = cause instanceof ApiError ? cause : error(CLIENT_ERROR_CODES.network, "Progress could not connect.");
         const retryable = failure.code !== CLIENT_ERROR_CODES.scopeChanged && (failure.status === 0 || failure.status === 408 || failure.status === 429 || failure.status >= 500);
-        if (!retryable || (failure.retryAfterSeconds ?? 0) > MAX_STREAM_RETRY_AFTER_SECONDS) return { reason: "fatal", error: failure };
+        if (!retryable) return { reason: "fatal", error: failure };
       } finally { stop(); signal.removeEventListener("abort", stop); }
       if (signal.aborted) break;
       if (openedAt !== null && Date.now() - openedAt >= PROGRESS_STABLE_OPEN_MS) delivered = true;
       attempt = delivered ? 0 : attempt + 1;
       const ceiling = Math.min(1_000 * 2 ** Math.min(Math.max(attempt - 1, 0), 5), 30_000);
-      const retryInMs = Math.max(Math.round(ceiling * (0.5 + (options.random ?? Math.random)() / 2)), (failure?.retryAfterSeconds ?? 0) * 1_000);
+      const retryInMs = Math.max(Math.round(ceiling * (0.5 + (options.random ?? Math.random)() / 2)), Math.min(failure?.retryAfterSeconds ?? 0, MAX_STREAM_RETRY_AFTER_SECONDS) * 1_000);
       options.onStatus?.({ state: "reconnecting", attempt, retryInMs, error: failure });
       await (options.sleep ?? sleep)(retryInMs, signal);
     }

@@ -1,3 +1,4 @@
+import { nextStreamDown } from "./live-read";
 import { runProgressSocket, type ProgressSocketOptions, type StreamEnd, type StreamStatus } from "./socket";
 import type { QueryClient } from "@tanstack/query-core";
 import type {
@@ -97,6 +98,8 @@ interface Entry {
   workDueAt: number;
   terminalSeen: Set<string>;
   status: StreamStatus;
+  /** The failure that left the stream known down (`nextStreamDown`), replayed to a late subscriber. */
+  downSince: StreamStatus | null;
 }
 
 function remember(set: Set<string>, value: string): boolean {
@@ -222,6 +225,7 @@ export function createProgressHub(options: ProgressHubOptions): ProgressHub {
       initialCursor: from,
       onStatus: (status) => {
         entry.status = status;
+        entry.downSince = nextStreamDown(entry.downSince !== null, status) ? (entry.downSince ?? status) : null;
         for (const member of entry.members) if (member.subscriber.onStatus) safely(() => member.subscriber.onStatus!(status));
         if (status.state !== "open" || abort.signal.aborted) return;
         const reconnected = entry.opens > 0;
@@ -287,6 +291,7 @@ export function createProgressHub(options: ProgressHubOptions): ProgressHub {
           workDueAt: 0,
           terminalSeen: new Set(),
           status: { state: "connecting", attempt: 0 },
+          downSince: null,
         };
         entries.set(key, entry);
         entry.members.add(member);
@@ -298,7 +303,8 @@ export function createProgressHub(options: ProgressHubOptions): ProgressHub {
         entry.lingerTimer = null;
       }
       entry.members.add(member);
-      if (subscriber.onStatus) safely(() => subscriber.onStatus!(entry!.status));
+      // A late subscriber hears that the stream is down even while it is connecting again.
+      if (subscriber.onStatus) safely(() => subscriber.onStatus!(entry!.downSince ?? entry!.status));
       if (sinceSeq < entry.floor) {
         // The buffer no longer reaches back far enough for this subscriber: reconnect from its cursor.
         // Subscribers that already hold the newer events skip them by their own cursor.

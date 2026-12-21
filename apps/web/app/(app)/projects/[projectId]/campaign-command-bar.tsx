@@ -39,7 +39,7 @@ import {
 import type { ClipAspectRatio, ClipRenderResolution } from "@narriflow/validators";
 import { exportBundleSizeIssue, userErrorMessage } from "@narriflow/validators";
 import { UpgradeGem, useUpgrade, type UpgradePrompt } from "../../_components/upgrade";
-import { streamDownFallback } from "@narriflow/api-client/progress";
+import { liveRead } from "@narriflow/api-client/progress";
 import { RenderClipsButton } from "./render-clips-button";
 import { useProjectStreamDown } from "./project-events-provider";
 import {
@@ -247,8 +247,8 @@ export function CampaignCommandBar({
   );
 
   // A running operation settles in a workflow run whose terminal Project event re-reads the
-  // Project's campaign operations; only while that stream is known down does the drawer fall back
-  // to the shared stream-down poll.
+  // Project's campaign operations; an inline one answers with its result. The live read bounds a
+  // missed ending while the drawer follows a running operation.
   const operationRunning =
     drawerOpen && operation !== null && !["completed", "partial", "failed"].includes(operation.status);
   const projectStreamDown = useProjectStreamDown();
@@ -257,7 +257,7 @@ export function CampaignCommandBar({
     queryKey: operationsOptions?.queryKey ?? ["nf", "clips", "campaign-operations", "unavailable"],
     queryFn: operationsOptions?.queryFn ?? skipToken,
     enabled: operationRunning,
-    ...streamDownFallback(projectStreamDown && operationRunning),
+    ...liveRead({ inFlight: () => operationRunning, down: projectStreamDown }),
   });
   const polledOperation = operation
     ? operationPoll.data?.operations.find((candidate) => candidate.id === operation.id)

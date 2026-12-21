@@ -2,7 +2,7 @@
 
 import { CLIENT_ERROR_CODES, invalidateScoped } from "@narriflow/api-client/core";
 import { ingestKeys, ingestSnapshotQueryOptions } from "@narriflow/api-client/ingest";
-import { nextStreamDown, progressFallbackDelayMs, streamDownFallback, useProgressStream } from "@narriflow/api-client/progress";
+import { liveRead, liveReadDelayMs, nextStreamDown, useProgressStream } from "@narriflow/api-client/progress";
 import type { WorkflowStageUpdatedEvent } from "@narriflow/validators";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -30,9 +30,9 @@ function isTerminal(status: IngestStageStatus): boolean {
  * Project's shared progress stream (the same single connection the Project and
  * export pages use) and derives ingest stage words + terminal state from
  * `workflow.stage.updated` events. While the import is not terminal it reads
- * the intake snapshot once, and repeats it on the shared stream-down fallback
- * only while the stream is known down, so the pill and CTA still settle when
- * the stream is unavailable. It leaves both
+ * the intake snapshot once, and repeats it at the shared live-read's down
+ * cadence only while the stream is known down (the ordered log loses no
+ * stage), so the pill and CTA still settle when the stream is unavailable. It leaves both
  * on the first terminal (ready/failed) state and never joins while the
  * current `initial.ingestStatus` is already terminal.
  *
@@ -48,8 +48,8 @@ export function useIngestStream(
   initial: IngestStreamState,
   {
     attempt = 0,
-    fallbackDelayMs = progressFallbackDelayMs,
-  }: { attempt?: number; /** Scales the stream-down wait in tests. */ fallbackDelayMs?: () => number } = {},
+    downDelayMs = () => liveReadDelayMs(true),
+  }: { attempt?: number; /** Scales the stream-down wait in tests. */ downDelayMs?: () => number } = {},
 ): IngestStreamState {
   const runtime = useApiRuntime();
   const { scope, transport } = useIntake();
@@ -76,7 +76,7 @@ export function useIngestStream(
     ...snapshotOptions,
     enabled: !done,
     // The stream delivers every stage; the snapshot repeats only while it is known down.
-    ...streamDownFallback(streamDown, () => true, fallbackDelayMs),
+    ...liveRead({ inFlight: () => streamDown, down: true, delayMs: downDelayMs }),
   });
   const { data: snapshotData, dataUpdatedAt } = snapshot;
   useEffect(() => {

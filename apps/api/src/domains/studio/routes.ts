@@ -11,7 +11,7 @@ import { type mediaOverlayReferences } from "@narriflow/services/media-overlay-r
 import { type presignDownloadUrl } from "@narriflow/services/r2-storage";
 import { type projectService } from "@narriflow/services/project.service";
 import { type sceneTemplateService } from "@narriflow/services/scene-template.service";
-import { type sendWorkspaceNotices } from "@narriflow/services/workspace-notice";
+import { type AfterResponse, noticeAfterResponse } from "../../http/after-response";
 import {
   patchClipRequestSchema,
   recordCensorEventRequestSchema,
@@ -70,8 +70,12 @@ export interface StudioRouteDeps {
   brandProfileService: Pick<typeof brandProfileService, "getFonts">;
   presignDownloadUrl: typeof presignDownloadUrl;
   generatedImageCapability: typeof generatedImageCapability;
-  /** Best effort, after a save committed: teammates' open render states re-read the clip's present revision. */
-  sendWorkspaceNotices: typeof sendWorkspaceNotices;
+  /**
+   * Work past the response. A committed save that changed the document sends a
+   * `clip` notice through it, so teammates' render states re-read the clip's
+   * present revision; the save never waits on it.
+   */
+  afterResponse: AfterResponse;
 }
 
 /**
@@ -211,14 +215,14 @@ export function createStudioRoutes(deps: StudioRouteDeps) {
         if (update.kind === "rename") {
           return c.json(await clipService.updateClipTitle(actor, id, clipId, update.title), 200);
         }
-        await clipEditorDocumentPersistence.mutateDocument({
+        const mutation = await clipEditorDocumentPersistence.mutateDocument({
           actorUserId: actor.actorUserId,
           workspaceId: actor.workspaceId,
           projectId: id,
           clipId,
           intent: update,
         });
-        await deps.sendWorkspaceNotices(actor.workspaceId, [{ kind: "clip", id }]);
+        if (!mutation.noop) noticeAfterResponse(deps.afterResponse, actor.workspaceId, [{ kind: "clip", id }]);
         return c.json(await updatedClip(actor, id, clipId), 200);
       },
     )
@@ -254,7 +258,7 @@ export function createStudioRoutes(deps: StudioRouteDeps) {
           clipId,
           intent: { kind: "replace", baseRevision, document },
         });
-        await deps.sendWorkspaceNotices(actor.workspaceId, [{ kind: "clip", id }]);
+        if (!mutation.noop) noticeAfterResponse(deps.afterResponse, actor.workspaceId, [{ kind: "clip", id }]);
         await deps.visualAssetService.recordGeneratedInsertionsBestEffort(
           actor,
           id,
@@ -279,7 +283,7 @@ export function createStudioRoutes(deps: StudioRouteDeps) {
           clipId,
           intent: { kind: "reset", baseRevision: c.req.valid("json").baseRevision },
         });
-        await deps.sendWorkspaceNotices(actor.workspaceId, [{ kind: "clip", id }]);
+        if (!mutation.noop) noticeAfterResponse(deps.afterResponse, actor.workspaceId, [{ kind: "clip", id }]);
         const clip = await updatedClip(actor, id, clipId);
         return c.json(
           { revision: mutation.revision, document: mutation.document, clip, removedMissingMedia: mutation.removedMissingMedia ?? 0 },

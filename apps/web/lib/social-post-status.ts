@@ -92,6 +92,43 @@ export function isLiveSocialPostSnapshot(
 	);
 }
 
+type InFlightInput = Pick<SocialPostSnapshot, "status"> &
+	Partial<Pick<SocialPostSnapshot, "providerProcessingStatus" | "scheduledFor">>;
+
+/**
+ * A post moving right now without the viewer: being prepared, published,
+ * processed or reconciled, accepted by a provider still processing it, or
+ * scheduled for a time that has passed. A post scheduled for later is not in
+ * flight (`nextSocialPostDue` says when it becomes so), so the live read
+ * never polls for next week's posts.
+ */
+export function isSocialPostInFlight(post: InFlightInput, now: number = Date.now()): boolean {
+	switch (post.status) {
+		case "preparing_video":
+		case "publishing":
+		case "processing":
+		case "reconciling":
+			return true;
+		case "posted":
+			return post.providerProcessingStatus === "processing";
+		case "scheduled":
+			return Boolean(post.scheduledFor) && Date.parse(post.scheduledFor!) <= now;
+		default:
+			return false;
+	}
+}
+
+/** When the next scheduled post still ahead becomes in flight, or `null`. */
+export function nextSocialPostDue(posts: readonly InFlightInput[], now: number = Date.now()): number | null {
+	let next: number | null = null;
+	for (const post of posts) {
+		if (post.status !== "scheduled" || !post.scheduledFor) continue;
+		const at = Date.parse(post.scheduledFor);
+		if (at > now && (next === null || at < next)) next = at;
+	}
+	return next;
+}
+
 /** Rounded, unit-suffixed distance between two instants: `40 min`, `3 hr`. */
 export function formatTimeDistance(deltaMs: number): string {
 	const abs = Math.abs(deltaMs);

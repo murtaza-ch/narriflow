@@ -10,6 +10,7 @@ import { socialService } from "@narriflow/services/social.service";
 import { workspaceLibraryService } from "@narriflow/services/workspace-library.service";
 import { workspaceService } from "@narriflow/services/workspace.service";
 import type { ApiConfig } from "../../config";
+import { afterResponse } from "../../http/after-response-runtime";
 import type { PublishingRouteDeps } from "./routes";
 import type { PublishingWebhookDeps } from "./webhooks";
 
@@ -28,6 +29,7 @@ export function createPublishingRouteDeps(config: ApiConfig): PublishingRouteDep
     refreshTikTokInbox,
     callbackOrigin: config.apiOrigin,
     webOrigin: config.webOrigin,
+    afterResponse,
   };
 }
 

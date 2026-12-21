@@ -21,7 +21,7 @@ export function workspaceProgressHubFor(runtime: ApiRuntime): WorkspaceProgressH
  * Home, the projects explorer, Exports, publishing, finishing, generated media
  * and webhook tests. They share one socket, which re-reads them when it opens,
  * when a patch changes a card and when a notice names a job. Returns whether
- * that socket is known to be down, for `streamDownFallback`.
+ * that socket is known to be down, for `liveRead`.
  */
 export function useWorkspaceProgress(runtime: ApiRuntime, scope: WorkspaceScope | null, enabled = true): boolean {
   const [down, setDown] = useState(false);

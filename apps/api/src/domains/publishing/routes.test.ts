@@ -1,3 +1,4 @@
+import { type ProgressDeliveryPort, withProgressDelivery } from "@narriflow/services/progress-delivery";
 import { describe, expect, test } from "bun:test";
 import type { AppUser, WorkspaceActorContext } from "@narriflow/auth";
 import { ExpectedDomainFailureError } from "@narriflow/services/expected-domain-failure";
@@ -107,6 +108,8 @@ function harness(options: { role?: WorkspaceActorContext["role"]; rateLimit?: ()
     refreshTikTokInbox: record("refreshTikTokInbox"),
     callbackOrigin: config.apiOrigin,
     webOrigin: config.webOrigin,
+    // Like waitUntil: the work starts now and nobody awaits it.
+    afterResponse: (work: () => Promise<unknown>) => { void work(); },
     ...options.overrides,
   } as unknown as PublishingRouteDeps;
 
@@ -723,5 +726,28 @@ describe("project publishing", () => {
     const { request } = harness();
     expect((await request(`/api/projects/${PROJECT_ID}/social-posts`, { method: "POST", json: {} })).status).toBe(404);
     expect((await request(`${publicationPath}/metrics`)).status).toBe(404);
+  });
+});
+
+describe("the publishing notice", () => {
+  test("a successful command notices past the response: a proposal names the Workspace, a post its Project; a refusal or a read none", async () => {
+    const { request } = harness();
+    const { request: viewer } = harness({ role: "viewer" });
+    const notified: unknown[] = [];
+    const port: ProgressDeliveryPort = {
+      publish: async () => {}, revoke: async () => {}, resync: async () => {}, registerContinuations: async () => {},
+      // Never answers: no command waits on it.
+      notify: (workspaceId, notices) => { notified.push({ workspaceId, notices }); return new Promise<void>(() => {}); },
+    };
+    await withProgressDelivery(port, async () => {
+      expect((await request(`/api/social/proposals/${PROPOSAL_ID}/reject`, { method: "POST" })).status).toBe(200);
+      expect((await request(publicationPath, { method: "DELETE" })).status).toBeLessThan(300);
+      expect((await viewer(`/api/social/proposals/${PROPOSAL_ID}/reject`, { method: "POST" })).status).toBe(403);
+      expect((await request("/api/publishing/queue")).status).toBe(200);
+    });
+    expect(notified).toEqual([
+      { workspaceId: WORKSPACE_ID, notices: [{ kind: "publishing", id: WORKSPACE_ID }] },
+      { workspaceId: WORKSPACE_ID, notices: [{ kind: "publishing", id: PROJECT_ID }] },
+    ]);
   });
 });

@@ -3,7 +3,7 @@ import { QueryClient, QueryObserver, environmentManager } from "@tanstack/query-
 import { USER, WORKSPACE_A } from "../core/test-helpers";
 import type { ExportsClient } from "../exports";
 import { exportQueries, rendersActive } from "../exports/queries";
-import { streamDownFallback } from "./fallback";
+import { liveRead } from "./live-read";
 import { createProgressHub } from "./hub";
 import type { ProgressSocketOptions, StreamEnd } from "./socket";
 import { fakeTransport } from "./test-support";
@@ -32,14 +32,15 @@ const until = async (done: () => boolean, ms = 2_000) => {
   while (!done()) { if (Date.now() > end) throw new Error("timed out"); await sleep(2); }
 };
 
-/** The stream-down wait, scaled from 30 s to 30 ms. */
+/** The stream-down wait, scaled from 30 s to 30 ms; the healthy live read stays a minute, past every test here. */
 const FALLBACK_MS = 30;
+const delayMs = (down: boolean) => (down ? FALLBACK_MS : 60_000);
 
 /** The publishing drawer's render-states read, as the composer mounts it. */
 function drawer(queryClient: QueryClient, client: ExportsClient, down = false, projectId = PROJECT) {
   const observer = new QueryObserver(queryClient, {
     ...exportQueries.renderStates(client, scope, projectId),
-    ...streamDownFallback<Exports>(down, rendersActive, () => FALLBACK_MS),
+    ...liveRead<Exports>({ inFlight: rendersActive, down, delayMs }),
     retry: false,
   });
   const stop = observer.subscribe(() => {});
@@ -71,7 +72,7 @@ function workspaceHubFor(queryClient: QueryClient) {
 
 const completed = (seq: number) => ({ kind: "event" as const, event: { event: "workflow.stage.updated" as const, projectId: PROJECT, workflowRunId: RUN, seq, stage: "clip_rendering" as const, status: "completed" as const, progress: 100, errorCode: null, emittedAt: "2026-12-20T00:00:00.000Z" } });
 
-describe("render states follow the streams, with no safety poll", () => {
+describe("render states follow the streams; the live read stays a minute apart", () => {
   // Bun has no `window`, so query-core would treat it as a server and schedule no interval timers.
   beforeAll(() => environmentManager.setIsServer(() => false));
   afterAll(() => environmentManager.setIsServer(() => typeof window === "undefined"));

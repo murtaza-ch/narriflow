@@ -7,8 +7,10 @@ import { PROJECT_RESOURCES } from "../projects/queries";
 
 type Kind = WorkspaceNotice["kind"];
 
-/** Every Social Post read: the calendar, the queue and its count, a Project's posts and their history. */
-export const PUBLISHING_POST_RESOURCES = ["calendar", "calendar-posts", "queue", "proposals", "proposal-count", "project-posts", "clip-history", "publication"] as const;
+/** The Workspace-wide Social Post reads: the calendar, the queue, proposals and their count. */
+export const PUBLISHING_WORKSPACE_RESOURCES = ["calendar", "calendar-posts", "queue", "proposals", "proposal-count"] as const;
+/** The Social Post reads of one Project, keyed `{ projectId, ... }`. */
+export const PUBLISHING_PROJECT_RESOURCES = ["project-posts", "clip-history", "publication"] as const;
 
 const family = (scope: WorkspaceScope, domain: ApiDomain, resource: string, matches?: (target: Record<string, unknown>) => boolean): InvalidateQueryFilters => ({
   queryKey: scopedKey(scope, domain, resource) as unknown[],
@@ -26,15 +28,18 @@ export function workspaceNoticeReads(scope: WorkspaceScope, kind: Kind, id?: str
       // The card moves or leaves: Home, the explorer and the Exports page and its Project filter.
       return [...projectCollectionReads(scope), family(scope, "exports", EXPORT_RESOURCES.workspaceList), family(scope, "exports", EXPORT_RESOURCES.workspaceProjects)];
     case "publishing":
-      // A post's outcome shows on the calendar, the queue and the Project's posts alike.
-      return PUBLISHING_POST_RESOURCES.map((resource) => family(scope, "publishing", resource));
+      // Every post shows on the Workspace-wide reads; a Project's own reads only for that Project
+      // (a notice naming the Workspace, from a proposal route, matches none of them).
+      return [
+        ...PUBLISHING_WORKSPACE_RESOURCES.map((resource) => family(scope, "publishing", resource)),
+        ...PUBLISHING_PROJECT_RESOURCES.map((resource) => family(scope, "publishing", resource, id ? (target) => target.projectId === id : undefined)),
+      ];
     case "finishing":
-      // The Project page shows finishing through its detail read.
-      return id ? projectReads(scope, id) : [PROJECT_RESOURCES.detail, PROJECT_RESOURCES.finishing].map((resource) => family(scope, "projects", resource));
+      // A notice re-reads that Project, whose page shows finishing through its detail. A snapshot
+      // re-reads only the small finishing read: the ordered Project channel covers detail.
+      return id ? projectReads(scope, id) : [family(scope, "projects", PROJECT_RESOURCES.finishing)];
     case "generated_media":
       return ["generated-jobs", "generated-job"].map((resource) => family(scope, "brand", resource, id ? (target) => target.projectId === id : undefined));
-    case "webhook_test":
-      return [family(scope, "developer", "webhook-test", id ? (target) => target.deliveryId === id : undefined)];
     case "clip":
       // A saved revision changes which exports are current.
       return [EXPORT_RESOURCES.renderStates, EXPORT_RESOURCES.current].map((resource) => (id ? one(scope, "exports", resource, id) : family(scope, "exports", resource)));

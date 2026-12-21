@@ -73,6 +73,22 @@ const live = (seq: number, over: Partial<WorkflowStageUpdatedEvent> = {}): Progr
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe("progress hub", () => {
+  test("a late subscriber hears that the stream is down while it connects again, and an open stream as open", async () => {
+    const { hub, runs } = harness();
+    hub.subscribe(SCOPE, PROJECT, {});
+    const status = runs[0]!.options.onStatus!;
+    status({ state: "reconnecting", attempt: 1, retryInMs: 1_000, error: null });
+    status({ state: "connecting", attempt: 1 });
+    const late: string[] = [];
+    hub.subscribe(SCOPE, PROJECT, { onStatus: (next) => late.push(next.state) });
+    expect(late).toEqual(["reconnecting"]);
+    status({ state: "open", attempt: 1 });
+    const later: string[] = [];
+    hub.subscribe(SCOPE, PROJECT, { onStatus: (next) => later.push(next.state) });
+    expect(later).toEqual(["open"]);
+    expect(late).toEqual(["reconnecting", "open"]);
+  });
+
   test("three consumers share one connection to the API path and it closes after the last leaves", async () => {
     const { hub, runs } = harness();
     const seen: number[][] = [[], [], []];

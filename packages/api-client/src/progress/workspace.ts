@@ -5,7 +5,7 @@ import { EXPORT_RESOURCES } from "../exports/queries";
 import { projectCollectionReads } from "../projects/mutations";
 import { type ExplorerData, type HomeData, PROJECT_RESOURCES, type ProjectListPage } from "../projects/queries";
 import { isTerminalProgress } from "./events";
-import { nextStreamDown } from "./fallback";
+import { nextStreamDown } from "./live-read";
 import { workspaceNoticeReads } from "./notices";
 import { PROGRESS_LINGER_MS, PROGRESS_REFRESH_WINDOW_MS } from "./hub";
 import { type ProgressSocketOptions, runProgressSocket } from "./socket";
@@ -171,7 +171,8 @@ export function createWorkspaceProgressHub(options: WorkspaceProgressHubOptions)
     const cache = queryClient.getQueryCache();
     const inFlight = new Set(reads.flatMap((filters) => cache.findAll(filters)).filter((query) => query.state.fetchStatus !== "idle"));
     await Promise.all([
-      ...reads.map((filters) => queryClient.invalidateQueries({ ...filters, predicate: (query) => !inFlight.has(query) }, { cancelRefetch: false })),
+      // A family's own predicate (one Project's reads) still decides; in-flight reads are re-read after.
+      ...reads.map((filters) => queryClient.invalidateQueries({ ...filters, predicate: (query) => (filters.predicate?.(query) ?? true) && !inFlight.has(query) }, { cancelRefetch: false })),
       ...[...inFlight].map((query) => rereadAfter(query)),
     ]);
   }
@@ -222,7 +223,7 @@ export function createWorkspaceProgressHub(options: WorkspaceProgressHubOptions)
     // Nothing replays these patches to a later connection: the marks carry them.
     if (owed) for (const filters of workspaceReads(entry.scope, owed)) void queryClient.invalidateQueries({ ...filters, refetchType: "none" });
     if (entries.get(key) === entry) entries.delete(key);
-    // An ended connection is not down: no fallback reads against access that ended.
+    // An ended connection is not down: no live reads against access that ended.
     if (entry.down) {
       entry.down = false;
       for (const listener of [...entry.listeners]) listener(false);

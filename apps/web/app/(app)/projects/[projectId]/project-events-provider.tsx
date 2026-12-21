@@ -22,7 +22,7 @@ import { invalidateProjectClips } from "@narriflow/api-client/clips";
 import {
   invalidateAfterTerminalProgress,
   nextStreamDown,
-  progressFallbackDelayMs,
+  liveReadDelayMs,
   useProgressStream,
 } from "@narriflow/api-client/progress";
 import type { WorkflowStageUpdatedEvent } from "@narriflow/validators";
@@ -52,7 +52,7 @@ import {
 /**
  * Firewalls, proxies and browser extensions can block WebSockets, so progress
  * cannot depend on one. While the stream is known to be down the page reads
- * its snapshot on the shared stream-down cadence (`progressFallbackDelayMs`);
+ * its snapshot on the live-read down cadence (`liveReadDelayMs(true)`, 30 to 45 s);
  * a stream that is open or still connecting makes this unnecessary, and an
  * idle page or a hidden tab has nothing to keep current.
  */
@@ -173,7 +173,7 @@ interface ProjectEventsContextValue {
    *  bounded `events` list during a long-running burst on other stages,
    *  but this map must still reflect it. */
   latestByStage: Record<string, WorkflowStageUpdatedEvent>;
-  /** The Project's progress stream is known to be down (`nextStreamDown`): reads it covers fall back to `streamDownFallback`. */
+  /** The Project's progress stream is known to be down (`nextStreamDown`): reads it covers pass it to `liveRead`. */
   streamDown: boolean;
   /** The processing panel's model: the merged steps and each stage's clock. */
   progress: ProcessingProgressModel;
@@ -319,7 +319,7 @@ function ProjectEventsState({
         refresh: () => invalidateProjectClips(runtime.queryClient, scope, projectId),
         running: refreshRunning,
       });
-    }, progressFallbackDelayMs());
+    }, liveReadDelayMs(true));
     return () => clearInterval(timer);
   }, [working, visible, streamDown, runtime, scope, projectId]);
 
@@ -449,7 +449,7 @@ function useProgressDisplay({
 
 /**
  * Whether the Project page's progress stream is known to be down, for the
- * stream-down fallback of the reads it covers. False outside the Project page.
+ * live reads it covers. False outside the Project page.
  */
 export function useProjectStreamDown(): boolean {
   return useContext(ProjectEventsContext)?.streamDown ?? false;

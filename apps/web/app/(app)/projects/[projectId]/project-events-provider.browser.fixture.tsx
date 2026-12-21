@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { scopedKey } from "@narriflow/api-client/core";
 import { invalidateAfterTerminalProgress } from "@narriflow/api-client/progress/invalidation";
-import { PROGRESS_FALLBACK_POLL_MS, nextStreamDown, progressFallbackDelayMs } from "@narriflow/api-client/progress/fallback";
+import { DOWN_READ_MS, liveReadDelayMs, nextStreamDown } from "@narriflow/api-client/progress/live-read";
 
 // Run this file alone: its hook mocks must not share a process with the provider's SSR tests.
 const scope = { userId: "u", workspaceId: "w" };
@@ -14,7 +14,7 @@ let stream: { onStatus: (status: { state: string }) => void };
 mock.module("@narriflow/api-client/progress", () => ({
   invalidateAfterTerminalProgress,
   nextStreamDown,
-  progressFallbackDelayMs,
+  liveReadDelayMs,
   useProgressStream: (_runtime: unknown, _scope: unknown, _id: unknown, options: typeof stream) => { stream = options; },
 }));
 mock.module("@/lib/use-document-visible", () => ({ useDocumentVisible: () => true }));
@@ -76,8 +76,8 @@ beforeAll(() => {
       displayTicks.add(id);
       return id;
     }
-    // The streamless refresh runs on the shared stream-down cadence, 30 to 45 s.
-    if (delay < PROGRESS_FALLBACK_POLL_MS || delay > PROGRESS_FALLBACK_POLL_MS * 1.5) return originalSetInterval(callback, delay, ...args);
+    // The streamless refresh runs on the live read's down cadence, 30 to 45 s.
+    if (delay < DOWN_READ_MS || delay > DOWN_READ_MS * 1.5) return originalSetInterval(callback, delay, ...args);
     const id = nextTimer++;
     intervals.set(id, callback);
     return id;

@@ -7,6 +7,7 @@ import {
 	STALE_TIME,
 	type WorkspaceScope,
 } from "../core";
+import { FOLLOW_UP_READS_MS, liveRead } from "../progress/live-read";
 import { createDeveloperClient } from "./client";
 
 const key = (scope: WorkspaceScope, resource: string) =>
@@ -72,28 +73,41 @@ export const WEBHOOK_TEST_WAIT_MS = 60_000;
 
 /**
  * Whether a caller still waits on a test it sent at `sentAt`: until its
- * outcome arrives, for about a minute. The outcome arrives as a Workspace
- * notice (`webhook_test`), which re-reads the test; the read never polls.
+ * outcome arrives, for about a minute.
  */
 export function webhookTestObserved(data: { state: string } | undefined, sentAt: number, now: number = Date.now()): boolean {
 	if (data && data.state !== "pending") return false;
 	return now - sentAt < WEBHOOK_TEST_WAIT_MS;
 }
 
-/** Only a caller's scoped, explicitly admitted test delivery is observed. */
+/** The test a caller sent: only its creator holds the delivery id, so no notice names it. */
+export interface SentWebhookTest {
+	webhookId: string;
+	deliveryId: string;
+	sentAt: number;
+}
+
+/**
+ * The creator's read of a test delivery. No Workspace notice names a delivery,
+ * so the read follows the live-read follow-ups: about 2, 5, 10 and 20 s after
+ * the click, then the shared cadence while it waits. The first read is armed
+ * 2 s after the click; the caller re-renders then.
+ */
 export function webhookTestQuery(
 	transport: ApiTransport,
 	scope: WorkspaceScope,
-	webhookId: string | null,
-	deliveryId: string | null,
+	test: SentWebhookTest | null,
+	now: () => number = Date.now,
 ) {
 	const client = createDeveloperClient(transport.scoped(scope));
+	const webhookId = test?.webhookId ?? null;
+	const deliveryId = test?.deliveryId ?? null;
 	return queryOptions({
 		queryKey: scopedKey(scope, "developer", "webhook-test", {
 			webhookId,
 			deliveryId,
 		}),
-		enabled: Boolean(webhookId && deliveryId),
+		enabled: test !== null && now() - test.sentAt >= FOLLOW_UP_READS_MS[0],
 		queryFn: async ({ signal }) => {
 			if (!webhookId || !deliveryId) throw new Error("Test delivery required");
 			return (
@@ -104,5 +118,10 @@ export function webhookTestQuery(
 			).json();
 		},
 		staleTime: 0,
+		...liveRead<{ state: string }>({
+			inFlight: (data) => test !== null && webhookTestObserved(data, test.sentAt, now()),
+			since: test?.sentAt ?? null,
+			now,
+		}),
 	});
 }

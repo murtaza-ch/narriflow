@@ -10,7 +10,8 @@ import { EmptyState } from "@narriflow/ui/components/empty-state";
 import { Button } from "@narriflow/ui/components/button";
 import { toaster } from "@narriflow/ui/components/toaster";
 import { invalidateAfterPostChange } from "@narriflow/api-client/publishing";
-import { streamDownFallback, useWorkspaceProgress } from "@narriflow/api-client/progress";
+import { liveRead, useWorkspaceProgress } from "@narriflow/api-client/progress";
+import { useDueRender } from "@/lib/use-due-render";
 import type { WorkspaceScope } from "@narriflow/api-client";
 import type { SocialPlatform, SocialPostStatus } from "@narriflow/validators";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -26,7 +27,8 @@ import {
 import { PublishingLoadError } from "@/lib/publishing-load-error";
 import {
 	describeSocialPost,
-	isLiveSocialPostSnapshot,
+	isSocialPostInFlight,
+	nextSocialPostDue,
 	SOCIAL_PLATFORM_LABELS,
 	SOCIAL_POST_STATUS_LABELS,
 	type SocialPostTone,
@@ -204,13 +206,18 @@ function CalendarContent({ scope }: { scope: WorkspaceScope }) {
 		...(params.account && UUID.test(params.account) ? { account: params.account } : {}),
 		...(params.project && UUID.test(params.project) ? { project: params.project } : {}),
 	};
-	// Posts settle through Workspace notices; only a socket known to be down re-reads posts in flight.
+	// Posts settle through Workspace notices; the live read bounds an unannounced change while a
+	// post is in flight. A scheduled post turns in flight at its due time.
 	const workspaceDown = useWorkspaceProgress(runtime, scope);
 	const calendar = useQuery({
 		...publishingQueries.calendar(runtime, scope, query),
-		...streamDownFallback<CalendarData>(workspaceDown, (data) => data?.posts.some(isLiveSocialPostSnapshot) ?? false),
+		...liveRead<CalendarData>({
+			inFlight: (data) => data?.posts.some((post) => isSocialPostInFlight(post)) ?? false,
+			down: workspaceDown,
+		}),
 		placeholderData: keepPreviousData,
 	});
+	useDueRender(nextSocialPostDue(calendar.data?.posts ?? []));
 	const bootstrap = useWorkspaceBootstrap(scope);
 	const error = calendar.error ?? bootstrap.error;
 	if (error) {
