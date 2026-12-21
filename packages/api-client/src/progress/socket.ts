@@ -19,6 +19,8 @@ export interface ProgressSocketOptions {
   idleTimeoutMs?: number;
 }
 export const MAX_STREAM_RETRY_AFTER_SECONDS = 300;
+/** The server waits this long for a renewal before closing; the client gives up at the same bound. */
+export const PROGRESS_RENEWAL_TIMEOUT_MS = 10_000;
 const error = (code: string, message: string) => new ApiError({ code, message, status: 0 });
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -73,7 +75,7 @@ async function* messages(socket: WebSocket, signal: AbortSignal, idleTimeoutMs: 
 export async function runProgressSocket(options: ProgressSocketOptions): Promise<StreamEnd> {
   const tracked = options.transport.track(options.signal);
   const signal = tracked.signal;
-  const mint = () => options.transport.json(`/api/projects/${encodeURIComponent(options.projectId)}/progress-ticket`, { method: "POST", json: {}, signal, parse: progressTicketResponseSchema.parse });
+  const mint = (requestSignal: AbortSignal) => options.transport.json(`/api/projects/${encodeURIComponent(options.projectId)}/progress-ticket`, { method: "POST", json: {}, signal: requestSignal, parse: progressTicketResponseSchema.parse });
   let cursor = options.initialCursor ?? 0;
   let attempt = 0;
   try {
@@ -81,24 +83,45 @@ export async function runProgressSocket(options: ProgressSocketOptions): Promise
       options.onStatus?.({ state: "connecting", attempt });
       let failure: ApiError | null = null;
       let delivered = false;
+      // One connection's lifetime. Ending it stops its frame loop and any renewal in flight.
+      const connection = new AbortController();
+      const stop = () => connection.abort();
+      signal.addEventListener("abort", stop, { once: true });
+      let renewing = false;
+      let renewalFailure: ApiError | null = null;
+      // The renewal runs beside the frame loop, so a close or revocation is handled while it is in flight.
+      const renew = (socket: WebSocket) => {
+        renewing = true;
+        const fail = (cause: unknown) => {
+          if (connection.signal.aborted) return;
+          renewalFailure = cause instanceof ApiError ? cause : error(CLIENT_ERROR_CODES.network, "Progress could not renew.");
+          stop();
+        };
+        // Token lookup ignores abort signals, so the bound is our own timer, not the request's.
+        const timer = setTimeout(() => fail(error(CLIENT_ERROR_CODES.network, "Progress renewal timed out.")), PROGRESS_RENEWAL_TIMEOUT_MS);
+        connection.signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
+        mint(connection.signal).then((renewal) => {
+          if (connection.signal.aborted) return;
+          clearTimeout(timer); renewing = false;
+          if (socket.readyState === 1) socket.send(JSON.stringify({ type: "ticket", ticket: renewal.ticket } satisfies ProgressSocketRenewal));
+        }, fail);
+      };
       try {
-        const ticket = await mint();
+        const ticket = await mint(signal);
         if (signal.aborted) break;
         const url = new URL(`/api/progress/${encodeURIComponent(options.projectId)}`, options.transport.baseUrl);
         url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
         url.searchParams.set("ticket", ticket.ticket);
         url.searchParams.set("sinceSeq", String(cursor));
         const socket = (options.createSocket ?? ((address) => new WebSocket(address)))(url.href);
-        for await (const raw of messages(socket, signal, options.idleTimeoutMs ?? 45_000)) {
+        for await (const raw of messages(socket, connection.signal, options.idleTimeoutMs ?? 45_000)) {
           let frame;
           try { frame = progressSocketFrameSchema.parse(JSON.parse(raw)); }
           catch { throw error("stream_protocol", "Progress sent an invalid frame."); }
           if (frame.type === "resync") break;
           if (frame.type === "renew") {
-            // The stream stays open and current: the server holds its events until this arrives.
-            const renewal = await mint();
-            if (signal.aborted) break;
-            if (socket.readyState === 1) socket.send(JSON.stringify({ type: "ticket", ticket: renewal.ticket } satisfies ProgressSocketRenewal));
+            // The stream stays open and current: the server holds its events until the ticket arrives.
+            if (!renewing) renew(socket);
             continue;
           }
           if (frame.type === "connected") {
@@ -119,13 +142,14 @@ export async function runProgressSocket(options: ProgressSocketOptions): Promise
           if (frame.type === "reset") { cursor = frame.cursor; delivered = true; }
           if (frame.type === "revoked") return { reason: "fatal", error: new ApiError({ code: frame.control.error, message: "Progress access ended.", status: 403 }) };
         }
+        if (renewalFailure) throw renewalFailure;
       } catch (cause) {
         if (cause instanceof ApplicationFailure) throw cause.original;
         if (signal.aborted) break;
         failure = cause instanceof ApiError ? cause : error(CLIENT_ERROR_CODES.network, "Progress could not connect.");
         const retryable = failure.code !== CLIENT_ERROR_CODES.scopeChanged && (failure.status === 0 || failure.status === 408 || failure.status === 429 || failure.status >= 500);
         if (!retryable || (failure.retryAfterSeconds ?? 0) > MAX_STREAM_RETRY_AFTER_SECONDS) return { reason: "fatal", error: failure };
-      }
+      } finally { stop(); signal.removeEventListener("abort", stop); }
       if (signal.aborted) break;
       attempt = delivered ? 0 : attempt + 1;
       const ceiling = Math.min(1_000 * 2 ** Math.min(Math.max(attempt - 1, 0), 5), 30_000);
