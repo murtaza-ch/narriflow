@@ -66,29 +66,31 @@ function eventRange(id: string) {
   return { projectId, after, through };
 }
 
-/** A Workspace channel that missed patches re-reads its snapshot. One identity per
- * Workspace per 10 s, so an outage costs one row, one registration and one snapshot
- * per window however many patches fail. Append is idempotent by this identity. */
-const WORKSPACE_RESYNC_WINDOW_MS = 10_000;
-function workspaceResyncId(workspaceId: string, window: number) { return `ws1.${compact(workspaceId)}.${window}`; }
+/** A Workspace channel that missed patches re-reads its snapshot. The time only
+ * makes each request's identity distinct; at most one is pending per Workspace. */
+function workspaceResyncPrefix(workspaceId: string) { return `ws1.${compact(workspaceId)}.`; }
+function workspaceResyncId(workspaceId: string, requestedAt: number) { return `${workspaceResyncPrefix(workspaceId)}${requestedAt}`; }
 function workspaceResync(id: string): string {
-  const [version, workspace, window, extra] = id.split(".");
-  if (version !== "ws1" || !workspace || extra !== undefined || !Number.isSafeInteger(Number(window))) throw new Error("Invalid Workspace resync");
+  const [version, workspace, requestedAt, extra] = id.split(".");
+  if (version !== "ws1" || !workspace || extra !== undefined || !Number.isSafeInteger(Number(requestedAt))) throw new Error("Invalid Workspace resync");
   const workspaceId = expanded(workspace);
-  if (workspaceResyncId(workspaceId, Number(window)) !== id) throw new Error("Noncanonical Workspace resync");
+  if (workspaceResyncId(workspaceId, Number(requestedAt)) !== id) throw new Error("Noncanonical Workspace resync");
   return workspaceId;
 }
 /**
- * Best effort: never fails or delays the Project's delivery. Only the delivery that
- * creates the window's resync registers it; one whose row or registration is lost
- * waits for the dispatch reconciliation like any other unregistered obligation.
+ * Best effort: never fails or delays the Project's delivery. A resync still
+ * pending (not acknowledged, not dead-lettered) will snapshot after this
+ * failure, so nothing is appended: one pending row per Workspace, retried by its
+ * own delivery through an outage, one snapshot after it. Accepted race: a
+ * failure while the pending row is mid-delivery may land after its snapshot;
+ * the Project's next patch or a reconnect corrects that card. A lost row or
+ * registration waits for the dispatch reconciliation like any other obligation.
  */
 async function requestWorkspaceResync(database: PrismaClient, workspaceId: string, deploymentEpoch: number) {
-  const id = workspaceResyncId(workspaceId, Math.floor(Date.now() / WORKSPACE_RESYNC_WINDOW_MS));
   try {
-    const existing = await database.executionDispatch.findFirst({ where: { deploymentEpoch, kind: "project_progress", subjectKind: "maintenance", subjectId: id, generation: 1 }, select: { id: true } });
-    if (existing) return;
-    const resync = await database.$transaction(tx => append(tx, { kind: "maintenance", id }, new Date(0), deploymentEpoch));
+    const pending = await database.executionDispatch.findFirst({ where: { deploymentEpoch, kind: "project_progress", subjectKind: "maintenance", subjectId: { startsWith: workspaceResyncPrefix(workspaceId) }, generation: 1, acknowledgedAt: null, deadLetteredAt: null }, select: { id: true } });
+    if (pending) return;
+    const resync = await database.$transaction(tx => append(tx, { kind: "maintenance", id: workspaceResyncId(workspaceId, Date.now()) }, new Date(0), deploymentEpoch));
     await progressDeliveryPort()!.registerContinuations([resync.reference.dispatchId]);
   } catch {
     console.warn(JSON.stringify({ level: "warn", message: "workspace_progress_resync_pending", workspaceId }));

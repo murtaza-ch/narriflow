@@ -27,7 +27,7 @@ function fakeDatabase(options: { accessible?: boolean; failAppend?: boolean } = 
       if (options.failAppend) throw new Error("database unavailable");
       // ON CONFLICT ("deliveryKey") DO NOTHING
       if (rows.has(String(deliveryKey))) return [];
-      const row = { id, kind, subjectKind, subjectId, generation, deploymentEpoch, inputHash, deliveryKey, dueAt, wakeKind, deadlineKind, observedDeadlineAt, deliveryAttempts: 0, acknowledgedAt: null };
+      const row: Record<string, unknown> = { id, kind, subjectKind, subjectId, generation, deploymentEpoch, inputHash, deliveryKey, dueAt, wakeKind, deadlineKind, observedDeadlineAt, deliveryAttempts: 0, acknowledgedAt: null, deadLetteredAt: null };
       rows.set(String(deliveryKey), row);
       dispatches.push({ subjectId: String(subjectId), id: String(id) });
       return [row];
@@ -50,10 +50,13 @@ function fakeDatabase(options: { accessible?: boolean; failAppend?: boolean } = 
       },
       updateMany: async () => { calls.push("checkpoint"); return { count: 1 }; },
     },
-    executionDispatch: { findFirst: async (query: { where: { subjectId: string } }) => [...rows.values()].find((row) => row.subjectId === query.where.subjectId) ?? null },
+    executionDispatch: { findFirst: async (query: { where: { subjectId: { startsWith: string }; acknowledgedAt: null; deadLetteredAt: null } }) => {
+      expect(query.where).toMatchObject({ acknowledgedAt: null, deadLetteredAt: null });
+      return [...rows.values()].find((row) => String(row.subjectId).startsWith(query.where.subjectId.startsWith) && row.acknowledgedAt === null && !row.deadLetteredAt) ?? null;
+    } },
     project: { findMany: async () => [{ id: PROJECT }, { id: OTHER }] },
   } as unknown as PrismaClient;
-  return { database, tx, calls, dispatches };
+  return { database, tx, calls, dispatches, rows };
 }
 
 async function reference(kind: ExecutionDispatchReference["subject"]["kind"], id: string): Promise<ExecutionDispatchReference> {
@@ -98,20 +101,24 @@ describe("progress delivery to both channels", () => {
     expect(calls).toEqual([`resync:${WORKSPACE}`]);
   });
 
-  test("failed Workspace patches coalesce into one resync per Workspace per 10 s, registered once", async () => {
+  test("failed Workspace patches append one resync while it is pending; once it is settled, the next failure appends another", async () => {
     const db = fakeDatabase();
     const ref = await reference("workflow_event", EVENT);
     const failing = port({ publish: async (scope) => { if (!scope.projectId) throw new Error("throttled"); } }, db.calls);
-    setSystemTime(new Date(NOW.getTime() + 1_000));
-    for (let index = 0; index < 5; index += 1) await withProgressDelivery(failing, () => deliverProgressDispatch(db.database, ref));
-    setSystemTime(new Date(NOW.getTime() + 9_999));
-    await withProgressDelivery(failing, () => deliverProgressDispatch(db.database, ref));
-    expect(db.dispatches.map((dispatch) => dispatch.subjectId)).toEqual([`ws1.${WORKSPACE_COMPACT}.${NOW.getTime() / 10_000}`]);
+    // Long past any time window: pending, not time, decides.
+    for (let index = 0; index < 6; index += 1) {
+      setSystemTime(new Date(NOW.getTime() + index * 60_000));
+      await withProgressDelivery(failing, () => deliverProgressDispatch(db.database, ref));
+    }
+    expect(db.dispatches.map((dispatch) => dispatch.subjectId)).toEqual([`ws1.${WORKSPACE_COMPACT}.${NOW.getTime()}`]);
     expect(db.calls.filter((call) => call.startsWith("continue"))).toEqual(["continue:1"]);
-    setSystemTime(new Date(NOW.getTime() + 10_000));
-    await withProgressDelivery(failing, () => deliverProgressDispatch(db.database, ref));
-    expect(db.dispatches).toHaveLength(2);
-    expect(db.calls.filter((call) => call.startsWith("continue"))).toEqual(["continue:1", "continue:1"]);
+    for (const settle of [{ acknowledgedAt: new Date() }, { deadLetteredAt: new Date() }]) {
+      Object.assign([...db.rows.values()].at(-1)!, settle);
+      setSystemTime(new Date(NOW.getTime() + 600_000 + db.dispatches.length));
+      await withProgressDelivery(failing, () => deliverProgressDispatch(db.database, ref));
+    }
+    expect(db.dispatches).toHaveLength(3);
+    expect(db.calls.filter((call) => call.startsWith("continue"))).toEqual(["continue:1", "continue:1", "continue:1"]);
     const resync = await reference("maintenance", db.dispatches[1]!.subjectId);
     const calls: string[] = [];
     await withProgressDelivery(port({}, calls), () => deliverProgressDispatch(db.database, resync));
