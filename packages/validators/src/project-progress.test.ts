@@ -66,7 +66,7 @@ describe("Project list progress", () => {
 		expect(
 			deriveProjectListProgress({ ingestStatus: "ready", workflowRuns: failed("clip_rendering"), hasRenderedVideo: false }),
 		).toEqual({ status: "failed", label: "Rendering failed", active: false });
-		for (const stage of ["stt", "moment_detection", "dubbing"]) {
+		for (const stage of ["stt", "moment_detection"]) {
 			expect(
 				deriveProjectListProgress({ ingestStatus: "ready", workflowRuns: failed(stage), hasRenderedVideo: true }).status,
 			).toBe("failed");
@@ -74,6 +74,25 @@ describe("Project list progress", () => {
 		expect(
 			deriveProjectListProgress({ ingestStatus: "failed", workflowRuns: [], hasRenderedVideo: true }),
 		).toEqual({ status: "failed", label: "Import failed", active: false });
+	});
+
+	test("a failed dub or export bundle never fails the project: it shows where that work lives", () => {
+		for (const stage of ["dubbing", "export_bundle"]) {
+			expect(
+				deriveProjectListProgress({
+					ingestStatus: "ready",
+					workflowRuns: [{ id: "run-d", stage, status: "failed", updatedAt: "2026-09-13T10:01:00.000Z" }],
+					hasRenderedVideo: true,
+				}),
+			).toEqual({ status: "ready", label: "Ready", active: false });
+		}
+		expect(
+			deriveProjectListProgress({
+				ingestStatus: "ready",
+				workflowRuns: [{ id: "run-d", stage: "dubbing", status: "running", updatedAt: "2026-09-13T10:01:00.000Z" }],
+				hasRenderedVideo: true,
+			}),
+		).toEqual({ status: "processing", label: "Dubbing", active: true });
 	});
 
 	test("does not let a superseded workflow failure hide a newer completed stage", () => {

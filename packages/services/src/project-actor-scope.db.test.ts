@@ -728,7 +728,7 @@ dbDescribe("Project Actor Scope PostgreSQL interface", () => {
 				{
 					id: "10000000-0000-4000-8000-000000000022",
 					projectId: created.id,
-					stage: "dubbing",
+					stage: "clip_rendering",
 					status: "failed",
 					updatedAt,
 					idempotencyKey: randomUUID(),
@@ -749,11 +749,43 @@ dbDescribe("Project Actor Scope PostgreSQL interface", () => {
 		expect(page.statusCounts.failed).toBe(1);
 		expect(detail.progress).toEqual({
 			status: "failed",
-			label: "Dubbing failed",
+			label: "Rendering failed",
 			active: false,
 		});
 		expect(page.items[0]?.progress).toEqual(detail.progress);
 		expect(ingest?.progress).toEqual(detail.progress);
+	})));
+	test("a failed dub never fails the project, in list, counts, detail and ingest", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
+		const { editor, scope } = await fixture();
+		const actor = scope(editor.id);
+		const created = await project(actor);
+		await prisma.workflowRun.createMany({
+			data: [
+				{
+					projectId: created.id,
+					stage: "clip_rendering",
+					status: "completed",
+					updatedAt: new Date("2026-10-01T00:00:00.000Z"),
+					idempotencyKey: randomUUID(),
+				},
+				{
+					projectId: created.id,
+					stage: "dubbing",
+					status: "failed",
+					errorCode: "dub_narration_unfit",
+					updatedAt: new Date("2026-10-01T00:05:00.000Z"),
+					idempotencyKey: randomUUID(),
+				},
+			],
+		});
+		const ready = { status: "ready", label: "Ready", active: false };
+
+		const page = await workspaceLibraryService.listProjects(actor);
+		expect(page.items.find((item) => item.id === created.id)?.progress).toEqual(ready);
+		expect(page.statusCounts).toMatchObject({ ready: 1, failed: 0 });
+		expect((await workspaceLibraryService.listProjects(actor, { status: "failed" })).items).toEqual([]);
+		expect((await projectService.getProjectSnapshot(actor, created.id)).progress).toEqual(ready);
+		expect((await projectService.getIngestSnapshot(actor, created.id))?.progress).toEqual(ready);
 	})));
 	test("a failed render run reads as partly ready once any clip has rendered, in list, counts, detail and ingest", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
 		const { editor, scope } = await fixture();

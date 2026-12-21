@@ -21,6 +21,10 @@ export interface ProjectListWorkflowRun {
 
 const ACTIVE_WORKFLOW_STATUSES = new Set(["queued", "running", "waiting"]);
 
+/** The stages that make a Project's clips. Only their failure fails the Project:
+ * a failed dub or export bundle belongs to that work, shown where it lives. */
+export const CLIP_PIPELINE_STAGES = ["stt", "moment_detection", "clip_rendering"] as const;
+
 const WORKFLOW_PROGRESS_LABELS: Record<string, { active: string; queued: string }> = {
 	stt: { active: "Transcribing", queued: "Transcription queued" },
 	moment_detection: { active: "Detecting", queued: "Detection queued" },
@@ -80,7 +84,7 @@ export function deriveProjectListProgress(input: {
 			active: true,
 		};
 	}
-	if (workflowRun?.status === "failed") {
+	if (workflowRun?.status === "failed" && (CLIP_PIPELINE_STAGES as readonly string[]).includes(workflowRun.stage)) {
 		// A failed render run (a manual re-render of one clip, say) never hides
 		// clips that already rendered: the project reads as partly ready.
 		if (workflowRun.stage === "clip_rendering" && input.hasRenderedVideo) {

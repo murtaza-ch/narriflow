@@ -272,6 +272,7 @@ export class WorkspaceLibraryService {
 		const progressStatus = projectProgressStatusSql({
 			ingestStatus: Prisma.sql`p."ingestStatus"`,
 			workflowStatus: Prisma.sql`current_run.status`,
+			workflowStage: Prisma.sql`current_run.stage`,
 			partlyRendered: Prisma.sql`current_run."hasRenderedVideo"`,
 		});
 		const workflowOrder = projectProgressWorkflowOrderSql();
