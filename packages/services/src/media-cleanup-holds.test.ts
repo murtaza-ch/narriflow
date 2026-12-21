@@ -518,3 +518,37 @@ describe("a superseded render file is released after a 24-hour grace; every othe
     }
   });
 });
+
+describe("an assigned key whose ownership evidence is gone", () => {
+  type Sibling = { objectKey: string; completedAt: Date | null; failureCode: string | null };
+  /** No library row and no artifact; `siblings` are the other obligations, and `findFirst` honors its `where`. */
+  function evidenceGone(siblings: Sibling[]) {
+    type Where = { objectKey: string; completedAt?: { not: null }; failureCode?: string | null };
+    const matches = (row: Sibling, where: Where) => row.objectKey === where.objectKey
+      && (where.completedAt ? row.completedAt !== null : true)
+      && ("failureCode" in where ? row.failureCode === where.failureCode : true);
+    return {
+      visualAsset: { findUnique: async () => null },
+      audioAsset: { findUnique: async () => null },
+      brandFont: { findUnique: async () => null },
+      executionArtifact: { findUnique: async () => null },
+      mediaCleanupObligation: { findFirst: async ({ where }: { where: Where }) => siblings.some(row => matches(row, where)) ? { id: "sibling" } : null },
+    } as never;
+  }
+  const look = (siblings: Sibling[]) => mediaCleanupObjectRetainUntil(evidenceGone(siblings), intent({ origin: "project_retention" }), now);
+
+  test("is released once another obligation's delete of the same key was acknowledged", async () => {
+    // Ledger retention dropped the artifact 30 days after that delete, racing a purge that admitted this row.
+    expect(await look([{ objectKey: KEY, completedAt: new Date(now.getTime() - 31 * DAY), failureCode: null }])).toBeNull();
+  });
+
+  test("stays invalid when nothing says the bytes were deleted", async () => {
+    await expect(look([])).rejects.toThrow("cleanup_intent_invalid");
+    // An open obligation for the key, or this row itself, is not a delete.
+    await expect(look([{ objectKey: KEY, completedAt: null, failureCode: null }])).rejects.toThrow("cleanup_intent_invalid");
+    // A clip duplication's adoption completes its row but keeps the object.
+    await expect(look([{ objectKey: KEY, completedAt: past, failureCode: "duplicate_media_adopted" }])).rejects.toThrow("cleanup_intent_invalid");
+    // Another key's acknowledged delete says nothing about this one.
+    await expect(look([{ objectKey: `${KEY}.other`, completedAt: past, failureCode: null }])).rejects.toThrow("cleanup_intent_invalid");
+  });
+});

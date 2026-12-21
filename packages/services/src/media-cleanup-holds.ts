@@ -211,7 +211,15 @@ export const mediaCleanupObjectRetainUntil: MediaCleanupHold = async (tx, intent
     if (assigned === "superseded") superseded = true;
     else if (assigned) return holdRevisitAt(assigned, now);
   } else if (intent.cleanupClass === "assigned_artifact") {
-    // Missing ownership evidence is not an orphan proof.
+    // Missing ownership evidence is not an orphan proof, unless the bytes are already gone: ledger retention drops an
+    // artifact only after a delete of its key was acknowledged, and an attempt's key is never written again. The
+    // acknowledged delete is the only completion that clears the failure code (a copy adoption keeps the object and
+    // records `duplicate_media_adopted`), so this row's delete is a no-op that settles it.
+    const deleted = await tx.mediaCleanupObligation.findFirst({
+      where: { objectKey: intent.objectKey, completedAt: { not: null }, failureCode: null },
+      select: { id: true },
+    });
+    if (deleted) return null;
     throw new MediaCleanupControlError("cleanup_intent_invalid");
   }
   const held = await objectClassRetainUntil(tx, intent, now);
