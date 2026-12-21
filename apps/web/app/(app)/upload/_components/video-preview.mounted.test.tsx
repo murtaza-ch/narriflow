@@ -121,3 +121,12 @@ test("a replaced video's late events never reach the new one", async () => {
   expect(probe.known).toEqual([42]);
   await probe.unmount();
 });
+
+test("a length under a second reads as no length: the probe still gives up", async () => {
+  const probe = await mountProbe();
+  await probe.act(async () => players[0]!.onReady?.({ target: { getDuration: () => 0.8 } }));
+  expect(probe.known).toEqual([]);
+  await probe.act(async () => players[0]!.onError?.({ data: 5 }));
+  expect(probe.unavailable()).toBe(1);
+  await probe.unmount();
+});

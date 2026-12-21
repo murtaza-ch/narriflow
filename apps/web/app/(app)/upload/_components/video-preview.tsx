@@ -186,11 +186,12 @@ function YoutubePreview({
           events: {
             onReady: (event) => {
               if (cancelled || outcome === "known") return;
-              const seconds = event.target.getDuration();
+              // Whole seconds, as the page counts them: under one second is no length yet.
+              const seconds = Math.floor(event.target.getDuration());
               if (Number.isFinite(seconds) && seconds > 0) {
                 outcome = "known";
                 window.clearTimeout(timeout);
-                knownRef.current(Math.floor(seconds));
+                knownRef.current(seconds);
               }
             },
             onError: giveUp,
