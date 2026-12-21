@@ -32,7 +32,7 @@ import { clipPreparationObjectSchema, type ClipPreparationObject } from "@narrif
 import { lockPlannedExecutionObject } from "./execution-object-cleanup";
 import type { NativeValidationPreparation } from "./native-validation-execution";
 import { appendExecutionDispatch, appendStableExecutionDispatch, readExecutionDispatch } from "./execution-dispatch";
-import { admitRenderCapacityWithinTransaction, appendRenderCapacityWakesWithinTransaction } from "./render-capacity";
+import { admitRenderCapacityWithinTransaction, appendRenderCapacityWakesWithinTransaction, RENDER_OPERATION_MS } from "./render-capacity";
 import { lockWorkspaceUsage } from "./processing-usage";
 import { appendWorkflowRunDispatch } from "./workflow-dispatch";
 import type { ExecutorArtifactCommit, ExecutorDomainLock, ExecutorMutationResult, ExecutorFailureInput, ExecutorMutationContext, ExecutorProgressInput, ExecutorReleaseInput, ExecutorExpiryObservation, ExecutorExpiryResult } from "./executor-domain-control";
@@ -729,7 +729,7 @@ export class RenderGroupLifecycle {
       }
     }
     // The clock starts at admission, so time spent waiting for a slot cannot fail the group.
-    const deadlineAt = group.operationDeadlineAt ?? new Date((await databaseNow(tx)).getTime()+45*60_000);
+    const deadlineAt = group.operationDeadlineAt ?? new Date((await databaseNow(tx)).getTime()+RENDER_OPERATION_MS);
     if (!group.operationDeadlineAt) await tx.renderGroup.update({ where: { id: group.id }, data: { operationDeadlineAt: deadlineAt } });
     const watchdog = await appendExecutionDispatch(tx, { deploymentEpoch: group.deploymentEpoch, generation: group.generation, kind: "operation_driver", subject: reference.subject,
       inputHash: reference.inputHash, dueAt: deadlineAt, deadlineKind: "operation", observedDeadlineAt: deadlineAt });

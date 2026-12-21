@@ -17,10 +17,13 @@ const AGE_MS_PER_PLACE = 10 * 60_000;
 const MAX_RANKED_WAITERS = 2_000;
 /** Delivered inside the executor's own command, so a release stays cheap. */
 const MAX_WAKES_PER_RELEASE = 8;
+/** A group's absolute deadline is this long after its grant, so the grant is derivable from it. */
+export const RENDER_OPERATION_MS = 45 * 60_000;
 
 export interface RenderWaiter {
   id: string;
   workspaceId: string;
+  runId: string;
   tier: string;
   waitingSince: Date;
 }
@@ -30,16 +33,75 @@ function byWaitThenId(left: RenderWaiter, right: RenderWaiter) {
 }
 
 /** Fair queuing: a waiter's place is how much of the Workspace's work is ahead of
- * it, scaled by plan weight and reduced by time waited. */
-export function orderRenderWaiters(waiters: readonly RenderWaiter[], active: ReadonlyMap<string, number>, now: Date): RenderWaiter[] {
+ * it, scaled by plan weight and reduced by time waited. That decides which Workspace
+ * gets each place. Inside a Workspace, runs take turns: the place goes to the run
+ * served longest ago, so a large batch cannot hold a later run behind it. */
+export function orderRenderWaiters(waiters: readonly RenderWaiter[], active: ReadonlyMap<string, number>, now: Date,
+  lastGranted: ReadonlyMap<string, Date> = new Map()): RenderWaiter[] {
+  const arrivals = [...waiters].sort(byWaitThenId);
   const seen = new Map<string, number>();
-  const placed = [...waiters].sort(byWaitThenId).map(waiter => {
+  const placed = arrivals.map(waiter => {
     const ahead = (active.get(waiter.workspaceId) ?? 0) + (seen.get(waiter.workspaceId) ?? 0);
     seen.set(waiter.workspaceId, (seen.get(waiter.workspaceId) ?? 0) + 1);
     const waitedMs = Math.max(0, now.getTime() - waiter.waitingSince.getTime());
     return { waiter, place: (ahead + 1) / planLimits(waiter.tier).renderQueueWeight - waitedMs / AGE_MS_PER_PLACE };
   });
-  return placed.sort((left, right) => left.place - right.place || byWaitThenId(left.waiter, right.waiter)).map(entry => entry.waiter);
+  const workspaces = placed.sort((left, right) => left.place - right.place || byWaitThenId(left.waiter, right.waiter)).map(entry => entry.waiter.workspaceId);
+  const turns = new Map([...groupInOrder(arrivals, waiter => waiter.workspaceId)].map(([workspaceId, queue]) => [workspaceId, takeTurns(queue, lastGranted)]));
+  const taken = new Map<string, number>();
+  return workspaces.map(workspaceId => {
+    const index = taken.get(workspaceId) ?? 0;
+    taken.set(workspaceId, index + 1);
+    return turns.get(workspaceId)![index]!;
+  });
+}
+
+/** One Workspace's waiters, in arrival order, as a round-robin over its runs. A run's
+ * turn comes by its last grant, or its first arrival if it has none yet. */
+function takeTurns(arrivals: readonly RenderWaiter[], lastGranted: ReadonlyMap<string, Date>): RenderWaiter[] {
+  const runs = groupInOrder(arrivals, waiter => waiter.runId);
+  const servedAt = (run: RenderWaiter[]) => (lastGranted.get(run[0]!.runId) ?? run[0]!.waitingSince).getTime();
+  const order = [...runs.values()].sort((left, right) => servedAt(left) - servedAt(right) || byWaitThenId(left[0]!, right[0]!));
+  const turns: RenderWaiter[] = [];
+  for (let round = 0, live = order; live.length; round++, live = live.filter(run => run.length > round))
+    for (const run of live) turns.push(run[round]!);
+  return turns;
+}
+
+function groupInOrder(waiters: readonly RenderWaiter[], key: (waiter: RenderWaiter) => string) {
+  const groups = new Map<string, RenderWaiter[]>();
+  for (const waiter of waiters) {
+    const group = groups.get(key(waiter));
+    if (group) group.push(waiter);
+    else groups.set(key(waiter), [waiter]);
+  }
+  return groups;
+}
+
+/** Turns matter only where one Workspace has waiters from more than one run. */
+function hasSharedWorkspace(waiters: readonly RenderWaiter[]) {
+  const runs = new Map<string, string>();
+  for (const waiter of waiters) {
+    const run = runs.get(waiter.workspaceId);
+    if (run === undefined) runs.set(waiter.workspaceId, waiter.runId);
+    else if (run !== waiter.runId) return true;
+  }
+  return false;
+}
+
+/** Every grant writes the group's deadline once, so a run's last grant is its latest deadline less the operation time. */
+async function readLastGranted(tx: Tx, runIds: readonly string[]): Promise<Map<string, Date>> {
+  const rows = await tx.$queryRaw<Array<{ runId: string; deadline: Date }>>`
+    SELECT "workflowRunId" AS "runId", MAX("operationDeadlineAt") AS "deadline"
+    FROM "RenderGroup"
+    WHERE "workflowRunId" = ANY(${[...runIds]}::uuid[]) AND "operationDeadlineAt" IS NOT NULL
+    GROUP BY "workflowRunId"`;
+  return new Map(rows.map(row => [row.runId, new Date(row.deadline.getTime() - RENDER_OPERATION_MS)]));
+}
+
+async function orderWithTurns(tx: Tx, waiters: readonly RenderWaiter[], active: ReadonlyMap<string, number>, now: Date) {
+  const lastGranted = hasSharedWorkspace(waiters) ? await readLastGranted(tx, [...new Set(waiters.map(waiter => waiter.runId))]) : new Map<string, Date>();
+  return orderRenderWaiters(waiters, active, now, lastGranted);
 }
 
 /** Spread by group so a burst of waiters does not recheck in one moment. */
@@ -66,7 +128,8 @@ async function readActive(tx: Tx, deploymentEpoch: number, now: Date, excludeGro
 async function readWaiters(tx: Tx, deploymentEpoch: number, now: Date) {
   const liveAfter = new Date(now.getTime() - STALE_WAITER_MS);
   return tx.$queryRaw<Array<RenderWaiter & { generation: number }>>`
-    SELECT render_group.id, render_group.generation, project."workspaceId", workspace."pricingTier"::text AS "tier",
+    SELECT render_group.id, render_group.generation, project."workspaceId", render_group."workflowRunId" AS "runId",
+      workspace."pricingTier"::text AS "tier",
       render_group."capacityWaitSince" AS "waitingSince"
     FROM "RenderGroup" render_group
     JOIN "WorkflowRun" run ON run.id = render_group."workflowRunId"
@@ -81,7 +144,7 @@ async function readWaiters(tx: Tx, deploymentEpoch: number, now: Date) {
 /** Caller holds this group's locks. Only this group is written under the capacity
  * lock, so no lock cycle can form. Not holding a slot leaves it unowned and uncharged. */
 export async function admitRenderCapacityWithinTransaction(tx: Tx, input: {
-  group: { id: string; deploymentEpoch: number; capacityWaitSince: Date | null };
+  group: { id: string; workflowRunId: string; deploymentEpoch: number; capacityWaitSince: Date | null };
   workspaceId: string; tier: string; maxAdmittedGroups: number;
 }): Promise<{ admitted: true; waitedMs: number } | { admitted: false; retryAt: Date }> {
   const { group } = input;
@@ -89,11 +152,11 @@ export async function admitRenderCapacityWithinTransaction(tx: Tx, input: {
   const now = await databaseNow(tx);
   const { active, total } = await readActive(tx, group.deploymentEpoch, now);
   const free = input.maxAdmittedGroups - total;
-  const self: RenderWaiter = { id: group.id, workspaceId: input.workspaceId, tier: input.tier, waitingSince: group.capacityWaitSince ?? now };
+  const self: RenderWaiter = { id: group.id, workspaceId: input.workspaceId, runId: group.workflowRunId, tier: input.tier, waitingSince: group.capacityWaitSince ?? now };
   let admitted = false;
   if (free > 0) {
     const waiters: RenderWaiter[] = (await readWaiters(tx, group.deploymentEpoch, now)).filter(waiter => waiter.id !== group.id);
-    admitted = orderRenderWaiters([...waiters, self], active, now).slice(0, free).some(waiter => waiter.id === group.id);
+    admitted = (await orderWithTurns(tx, [...waiters, self], active, now)).slice(0, free).some(waiter => waiter.id === group.id);
   }
   if (admitted) {
     if (group.capacityWaitSince) await tx.renderGroup.update({ where: { id: group.id }, data: { capacityWaitSince: null, nextAttemptAt: null } });
@@ -118,7 +181,7 @@ export async function appendRenderCapacityWakesWithinTransaction(tx: Tx, input: 
   const generations = new Map(waiters.map(waiter => [waiter.id, waiter.generation]));
   const wakeKind = `cap_${input.releasedGroupId.replaceAll("-", "")}`;
   const dispatchIds: string[] = [];
-  for (const waiter of orderRenderWaiters(waiters, active, now).slice(0, Math.min(free, MAX_WAKES_PER_RELEASE))) {
+  for (const waiter of (await orderWithTurns(tx, waiters, active, now)).slice(0, Math.min(free, MAX_WAKES_PER_RELEASE))) {
     const identity = { deploymentEpoch: input.deploymentEpoch, kind: "operation_driver" as const,
       subject: { kind: "render_group" as const, id: waiter.id }, generation: generations.get(waiter.id)! };
     const driver = await tx.executionDispatch.findUnique({ where: { deliveryKey: (await executionDispatchIdentity(identity)).deliveryKey }, select: { inputHash: true } });
