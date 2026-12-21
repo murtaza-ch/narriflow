@@ -43,7 +43,11 @@ function manualClock() {
   };
 }
 
-export function CardFrame({ presetId, width }: { presetId: string; width: number }) {
+/**
+ * `tall` draws the landing's 9:16 tile instead of the Studio's 4:5 card, with the card's other framing kept. Its height
+ * is rounded to whole CSS pixels so the recorded frame has an even pixel height (H.264 needs one): 200 → 356, 400×712.
+ */
+export function CardFrame({ presetId, width, tall = false }: { presetId: string; width: number; tall?: boolean }) {
   const named = CAPTION_PRESETS.find((preset) => preset.id === presetId)!;
   const scene = named.preset.scene;
   const clock = useMemo(manualClock, []);
@@ -75,7 +79,7 @@ export function CardFrame({ presetId, width }: { presetId: string; width: number
       <div data-card-frame style={{ width }}>
         <CaptionPresetPreview
           namedPreset={named}
-          aspectRatio={PRESET_CARD_FRAME.aspectRatio}
+          aspectRatio={tall ? `${width} / ${Math.round((width * 16) / 9)}` : PRESET_CARD_FRAME.aspectRatio}
           backdropFocusYPct={PRESET_CARD_FRAME.backdropFocusYPct}
           captionTopPct={PRESET_CARD_FRAME.captionTopPct}
           boost={PRESET_CARD_FRAME.boost}

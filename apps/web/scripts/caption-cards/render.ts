@@ -11,6 +11,10 @@
  *   bun run --cwd apps/web cards:render -- --all          every carded preset
  *   bun run --cwd apps/web cards:render -- ledge bento    these presets
  *   options: --base http://localhost:3000  --jobs 2  CHROME=/path/to/chrome
+ *
+ * `--landing` records the landing's 9:16 tiles instead (400×712, same sample, fps and encoding) into
+ * `public/landing/v6/caption-cards/` for the presets in `app/(home)/_landing/hero/features/caption-presets.ts`. It
+ * writes no manifest: by default it records the presets whose pair is missing, `--all` every one, or the named ones.
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,7 +27,8 @@ import { captionCardAssetHash } from "./asset-hash";
 import { type Browser, launchBrowser, run } from "../headless-chrome";
 
 const WEB = join(import.meta.dir, "../..");
-const OUT = join(WEB, "public/caption-cards");
+const landing = process.argv.includes("--landing");
+const OUT = join(WEB, landing ? "public/landing/v6/caption-cards" : "public/caption-cards");
 const MANIFEST = join(WEB, "app/(app)/_shared/caption-card-clips.json");
 
 const args = process.argv.slice(2);
@@ -40,13 +45,21 @@ const base = option("base", "http://localhost:3000");
 const jobs = Number(option("jobs", "2"));
 const all = flag("all");
 flag("stale");
+flag("landing");
 
 const manifest = JSON.parse(readFileSync(MANIFEST, "utf8")) as { cards: Record<string, CaptionCardClipEntry> };
 const carded = CAPTION_PRESETS.filter((named) => presetHasCardClip(named.preset));
-const stale = (named: NamedCaptionPreset) =>
-  manifest.cards[named.id]?.hash !== captionCardSourceHash(named) || !existsSync(join(OUT, `${named.id}.mp4`)) || !existsSync(join(OUT, `${named.id}.webp`));
-const wanted = args.length > 0 ? carded.filter((named) => args.includes(named.id)) : all ? carded : carded.filter(stale);
-if (args.length > 0 && wanted.length !== args.length) throw new Error(`not a carded preset: ${args.filter((id) => !carded.some((named) => named.id === id)).join(", ")}`);
+// Landing tiles: the presets its Captions scene lists (imported only here, so the Studio run does not depend on it).
+const landingIds = landing
+  ? (await import("../../app/(home)/_landing/hero/features/caption-presets")).PRESET_GROUPS.flatMap((group) => group.presets.map((preset) => preset.id))
+  : [];
+const unknown = landingIds.filter((id) => !carded.some((named) => named.id === id));
+if (unknown.length > 0) throw new Error(`the landing lists presets without a card: ${unknown.join(", ")}`);
+const recordable = landing ? carded.filter((named) => landingIds.includes(named.id)) : carded;
+const missing = (named: NamedCaptionPreset) => !existsSync(join(OUT, `${named.id}.mp4`)) || !existsSync(join(OUT, `${named.id}.webp`));
+const stale = (named: NamedCaptionPreset) => (!landing && manifest.cards[named.id]?.hash !== captionCardSourceHash(named)) || missing(named);
+const wanted = args.length > 0 ? recordable.filter((named) => args.includes(named.id)) : all ? recordable : recordable.filter(stale);
+if (args.length > 0 && wanted.length !== args.length) throw new Error(`not a carded preset: ${args.filter((id) => !recordable.some((named) => named.id === id)).join(", ")}`);
 if (wanted.length === 0) {
   console.log("Every card clip is up to date.");
   process.exit(0);
@@ -72,7 +85,7 @@ async function record(browser: Browser, named: NamedCaptionPreset): Promise<Capt
   const { evaluate, send } = browser;
   const frames = mkdtempSync(join(tmpdir(), `caption-card-${named.id}-`));
   try {
-    await send("Page.navigate", { url: `${base}/prototype/caption-cards?card=${encodeURIComponent(named.id)}&w=${CARD_WIDTH}` });
+    await send("Page.navigate", { url: `${base}/prototype/caption-cards?card=${encodeURIComponent(named.id)}&w=${CARD_WIDTH}${landing ? "&ratio=9:16" : ""}` });
     // Ready: the control is up, the backdrop and fonts have loaded, and the painter has drawn its caption (scene pieces or
     // block words: fonts can report loaded before a painter has asked for its faces).
     const deadline = Date.now() + 120_000;
@@ -143,6 +156,7 @@ async function record(browser: Browser, named: NamedCaptionPreset): Promise<Capt
 
 /** Written after every clip, so an interrupted run keeps what it recorded. */
 function writeManifest() {
+  if (landing) return;
   // Presets that left the catalogue lose their entry.
   for (const id of Object.keys(manifest.cards)) if (!carded.some((named) => named.id === id)) delete manifest.cards[id];
   const sorted = Object.fromEntries(Object.entries(manifest.cards).sort(([a], [b]) => a.localeCompare(b)));
