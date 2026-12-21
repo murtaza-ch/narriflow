@@ -365,3 +365,143 @@ describe("Asset Library object lifetime", () => {
     expect(await retainUntil(tx, UPLOAD_INPUT_KEY, { origin: "asset_upload_input", cleanupClass: "upload_source" })).toBeNull();
   });
 });
+
+describe("render and preparation outputs are held only while something can still use them", () => {
+  const CLIP = "88888888-8888-4888-8888-888888888888";
+  const GROUP = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const PREP = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const RESTORED = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const OTHER_GROUP = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const VARIANT_KEY = "execution/1/t/o/variant";
+  const OUTCOME_KEY = "execution/1/t/o/outcome";
+  const PREVIEW_KEY = "execution/1/t/o/preview.mp4";
+  const PEAKS_KEY = "execution/1/t/o/preview.peaks.json";
+  const MANIFEST_KEY = "execution/1/t/o/manifest";
+  const NEWER_PREVIEW = "execution/1/t2/o/newer.mp4";
+  const object = (storageKey: string) => ({ storageKey, etag: "\"e\"", byteLength: 1, sha256: "a".repeat(64) });
+  const readyObjects = { preview: object(PREVIEW_KEY), peaks: object(PEAKS_KEY), manifest: object(MANIFEST_KEY) };
+
+  type Group = { id: string; clipId: string; status: string; preparationId: string | null; workflowRun: { projectId: string; status: string } };
+  type Preparation = { id: string; projectId: string; clipId: string; status: string; readyObjects: unknown };
+  interface World {
+    group?: Partial<Group>;
+    extraGroups?: Group[];
+    preparation?: Partial<Preparation>;
+    extraPreparations?: Preparation[];
+    clipPreview?: string | null;
+    renders?: string[];
+    exportVariants?: string[];
+    frozen?: string[];
+    project?: ProjectRow | null;
+    closed?: boolean;
+  }
+  const artifacts: Record<string, { role: string; subjectKind: string; subjectId: string }> = {
+    [VARIANT_KEY]: { role: "render_variant", subjectKind: "render_group", subjectId: GROUP },
+    [OUTCOME_KEY]: { role: "render_outcome", subjectKind: "render_group", subjectId: GROUP },
+    [PREVIEW_KEY]: { role: "clip_preview", subjectKind: "clip_preparation", subjectId: PREP },
+    [PEAKS_KEY]: { role: "preview_peaks", subjectKind: "clip_preparation", subjectId: PREP },
+    [MANIFEST_KEY]: { role: "layout_evidence", subjectKind: "clip_preparation", subjectId: PREP },
+  };
+  const settledGroup: Group = { id: GROUP, clipId: CLIP, status: "completed", preparationId: PREP, workflowRun: { projectId: PROJECT, status: "completed" } };
+  const settledPreparation: Preparation = { id: PREP, projectId: PROJECT, clipId: CLIP, status: "completed", readyObjects };
+
+  /** Answers each lookup by the columns it filters on, so a hold that asks the wrong row or Clip gets nothing. */
+  function world(over: World) {
+    const groups = [{ ...settledGroup, ...over.group }, ...(over.extraGroups ?? [])];
+    const preparations = [{ ...settledPreparation, ...over.preparation }, ...(over.extraPreparations ?? [])];
+    const clip = { id: CLIP, projectId: PROJECT, previewStorageKey: over.clipPreview === undefined ? PREVIEW_KEY : over.clipPreview };
+    const named = (keys: string[] | undefined, key: string, clipId: string) => (keys ?? []).includes(key) && clipId === CLIP ? { id: "row" } : null;
+    return {
+      visualAsset: { findUnique: async () => null }, audioAsset: { findUnique: async () => null }, brandFont: { findUnique: async () => null },
+      workspace: { findFirst: async () => (over.closed ? { id: OTHER_ID } : null), findUnique: async () => ({ status: over.closed ? "closed" : "active" }) },
+      executionArtifact: { findUnique: async ({ where }: { where: { storageKey: string } }) => {
+        const found = artifacts[where.storageKey];
+        return found ? { id: `artifact-${where.storageKey}`, storageKey: where.storageKey, role: found.role, attemptToken: where.storageKey, committedAt: past, grantExpiresAt: past, attempt: { operationDeadlineAt: past } } : null;
+      } },
+      executionAttempt: { findUniqueOrThrow: async ({ where }: { where: { attemptToken: string } }) => ({ dispatch: artifacts[where.attemptToken] }) },
+      project: projectTable(over.project === undefined ? live : over.project),
+      clip: { findFirst: async ({ where }: { where: { id: string; projectId: string } }) => (where.id === clip.id && where.projectId === clip.projectId ? clip : null) },
+      renderGroup: {
+        findUnique: async ({ where }: { where: { id: string } }) => groups.find((group) => group.id === where.id) ?? null,
+        findFirst: async ({ where }: { where: { preparationId: { in: string[] }; status: { notIn: string[] } } }) =>
+          groups.find((group) => group.preparationId !== null && where.preparationId.in.includes(group.preparationId) && !where.status.notIn.includes(group.status)) ?? null,
+      },
+      clipRender: { findFirst: async ({ where }: { where: { clipId: string; storageKey: string } }) => named(over.renders, where.storageKey, where.clipId) },
+      clipExportVariant: { findFirst: async ({ where }: { where: { storageKey: string; export: { clipId: string } } }) => named(over.exportVariants, where.storageKey, where.export.clipId) },
+      frozenPublicationState: { findFirst: async ({ where }: { where: { storageKey: string; clipExport: { clipId: string } } }) => named(over.frozen, where.storageKey, where.clipExport.clipId) },
+      clipPreparation: {
+        findUnique: async ({ where }: { where: { id: string } }) => preparations.find((row) => row.id === where.id) ?? null,
+        findMany: async ({ where }: { where: { clipId: string; OR: Array<{ readyObjects: { path: string[]; equals: string } }> } }) =>
+          preparations.filter((row) => row.clipId === where.clipId && where.OR.some(({ readyObjects: filter }) =>
+            JSON.stringify(filter.path) === JSON.stringify(["preview", "storageKey"]) && (row.readyObjects as typeof readyObjects | null)?.preview?.storageKey === filter.equals)).map((row) => ({ id: row.id })),
+      },
+    } as never;
+  }
+  const retain = (over: World, objectKey: string) => mediaCleanupObjectRetainUntil(world(over), intent({ objectKey }), now);
+  const PROJECT_HOLD = new Date(now.getTime() + 30 * DAY);
+  const DAILY = new Date(now.getTime() + DAY);
+
+  test("the Clip's current render variant is held", async () => {
+    expect(await retain({ renders: [VARIANT_KEY] }, VARIANT_KEY)).toEqual(PROJECT_HOLD);
+  });
+
+  test("an export variant or a frozen publication that names the file holds it", async () => {
+    expect(await retain({ exportVariants: [VARIANT_KEY] }, VARIANT_KEY)).toEqual(PROJECT_HOLD);
+    expect(await retain({ frozen: [VARIANT_KEY] }, VARIANT_KEY)).toEqual(PROJECT_HOLD);
+  });
+
+  test("a variant a re-render replaced, from a settled group, is released", async () => {
+    for (const status of ["completed", "partial", "failed", "superseded"]) {
+      expect(await retain({ group: { status }, renders: ["execution/1/t2/o/newer"] }, VARIANT_KEY)).toBeNull();
+    }
+  });
+
+  test("a variant from a group or run still in flight is held with the daily check", async () => {
+    expect(await retain({ group: { status: "queued" } }, VARIANT_KEY)).toEqual(DAILY);
+    expect(await retain({ group: { status: "running" } }, VARIANT_KEY)).toEqual(DAILY);
+    expect(await retain({ group: { workflowRun: { projectId: PROJECT, status: "waiting" } } }, VARIANT_KEY)).toEqual(DAILY);
+  });
+
+  test("a render outcome is held until its group and run settle, then released", async () => {
+    expect(await retain({ group: { status: "running" } }, OUTCOME_KEY)).toEqual(DAILY);
+    expect(await retain({ group: { workflowRun: { projectId: PROJECT, status: "running" } } }, OUTCOME_KEY)).toEqual(DAILY);
+    expect(await retain({}, OUTCOME_KEY)).toBeNull();
+  });
+
+  test("the current preparation's proxy, peaks and layout evidence are held", async () => {
+    for (const key of [PREVIEW_KEY, PEAKS_KEY, MANIFEST_KEY]) expect(await retain({}, key)).toEqual(PROJECT_HOLD);
+  });
+
+  test("a superseded preparation's proxy, peaks and layout evidence are released", async () => {
+    for (const clipPreview of [NEWER_PREVIEW, null]) {
+      for (const key of [PREVIEW_KEY, PEAKS_KEY, MANIFEST_KEY]) expect(await retain({ clipPreview }, key)).toBeNull();
+    }
+  });
+
+  test("a preparation still in flight holds its outputs with the daily check", async () => {
+    for (const status of ["queued", "running"]) {
+      for (const key of [PREVIEW_KEY, PEAKS_KEY, MANIFEST_KEY]) expect(await retain({ clipPreview: NEWER_PREVIEW, preparation: { status, readyObjects: null } }, key)).toEqual(DAILY);
+    }
+  });
+
+  test("an unsettled group linked to the preparation, or to a restored copy naming the same proxy, holds it", async () => {
+    const linked: Group = { ...settledGroup, id: OTHER_GROUP, status: "queued", preparationId: PREP };
+    for (const key of [PREVIEW_KEY, PEAKS_KEY, MANIFEST_KEY]) expect(await retain({ clipPreview: NEWER_PREVIEW, extraGroups: [linked] }, key)).toEqual(DAILY);
+    const restored: Preparation = { ...settledPreparation, id: RESTORED, readyObjects: { ...readyObjects, manifest: object("projects/p/preparations/r/m.json") } };
+    const onCopy: World = { clipPreview: NEWER_PREVIEW, extraPreparations: [restored], extraGroups: [{ ...linked, preparationId: RESTORED }] };
+    for (const key of [PREVIEW_KEY, PEAKS_KEY]) expect(await retain(onCopy, key)).toEqual(DAILY);
+    expect(await retain({ ...onCopy, extraGroups: [{ ...linked, preparationId: RESTORED, status: "completed" }] }, PREVIEW_KEY)).toBeNull();
+  });
+
+  test("a purging or missing Project releases even current outputs, and a closed Workspace changes nothing", async () => {
+    for (const project of [purging, null]) {
+      for (const key of [VARIANT_KEY, OUTCOME_KEY, PREVIEW_KEY, PEAKS_KEY, MANIFEST_KEY]) {
+        expect(await retain({ project, renders: [VARIANT_KEY], group: { status: "running" } }, key)).toBeNull();
+      }
+    }
+    expect(await retain({ closed: true, renders: [VARIANT_KEY] }, VARIANT_KEY)).toEqual(PROJECT_HOLD);
+    expect(await retain({ closed: true, renders: ["execution/1/t2/o/newer"] }, VARIANT_KEY)).toBeNull();
+    expect(await retain({ closed: true }, PREVIEW_KEY)).toEqual(PROJECT_HOLD);
+    expect(await retain({ closed: true, clipPreview: NEWER_PREVIEW }, PREVIEW_KEY)).toBeNull();
+  });
+});
