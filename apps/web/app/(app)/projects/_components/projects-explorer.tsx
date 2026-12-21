@@ -33,7 +33,6 @@ import type {
   ProjectListStatusFilterValue,
 } from "@narriflow/validators/api/projects";
 import { keepPreviousData, useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useWorkspaceProgress } from "@narriflow/api-client/progress";
 import { FilterToolbar } from "./filter-toolbar";
 import { PROJECT_DRAG_TYPE } from "./folders-panel";
 import { ProjectCard } from "./project-card";
@@ -252,9 +251,8 @@ export function ProjectsExplorer({
   // Every loaded page of these filters. Page 1 comes from the explorer read; a
   // refetch (focus, a card change) re-reads each loaded page in order, so extra
   // pages keep their place instead of being thrown away. The Workspace progress
-  // channel re-reads it when a listed Project's card changes; the only interval
-  // renews signed thumbnails.
-  useWorkspaceProgress(api.runtime, api.scope, ready);
+  // channel (subscribed by the projects screen) re-reads it when a card changes;
+  // the only interval renews signed thumbnails.
   const list = useInfiniteQuery({
     ...projectQueries.list(api.projects, api.scope, filters),
     enabled: ready,

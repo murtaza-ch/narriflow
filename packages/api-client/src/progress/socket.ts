@@ -20,6 +20,8 @@ export interface ProgressSocketOptions {
   idleTimeoutMs?: number;
 }
 export const MAX_STREAM_RETRY_AFTER_SECONDS = 300;
+/** A Workspace connection ends its failure streak only after it stays open this long, so an open-then-close loop still backs off. */
+export const PROGRESS_STABLE_OPEN_MS = 10_000;
 /** The server waits this long for a renewal before closing; the client gives up at the same bound. */
 export const PROGRESS_RENEWAL_TIMEOUT_MS = 10_000;
 const error = (code: string, message: string) => new ApiError({ code, message, status: 0 });
@@ -86,6 +88,8 @@ export async function runProgressSocket(options: ProgressSocketOptions): Promise
       options.onStatus?.({ state: "connecting", attempt });
       let failure: ApiError | null = null;
       let delivered = false;
+      /** When a Workspace connection opened; it resets the backoff only once it has lasted. */
+      let openedAt: number | null = null;
       // One connection's lifetime. Ending it stops its frame loop and any renewal in flight.
       const connection = new AbortController();
       const stop = () => connection.abort();
@@ -131,8 +135,7 @@ export async function runProgressSocket(options: ProgressSocketOptions): Promise
           // Each channel has its own frames; another's is a protocol fault.
           if ((projectId === null) !== (frame.type === "snapshot" || frame.type === "patch") && frame.type !== "revoked") throw error("stream_protocol", "Progress sent a frame of another channel.");
           if (frame.type === "snapshot") {
-            attempt = 0;
-            delivered = true;
+            openedAt ??= Date.now();
             options.onStatus?.({ state: "open", attempt });
           }
           if (frame.type === "connected") {
@@ -162,6 +165,7 @@ export async function runProgressSocket(options: ProgressSocketOptions): Promise
         if (!retryable || (failure.retryAfterSeconds ?? 0) > MAX_STREAM_RETRY_AFTER_SECONDS) return { reason: "fatal", error: failure };
       } finally { stop(); signal.removeEventListener("abort", stop); }
       if (signal.aborted) break;
+      if (openedAt !== null && Date.now() - openedAt >= PROGRESS_STABLE_OPEN_MS) delivered = true;
       attempt = delivered ? 0 : attempt + 1;
       const ceiling = Math.min(1_000 * 2 ** Math.min(Math.max(attempt - 1, 0), 5), 30_000);
       const retryInMs = Math.max(Math.round(ceiling * (0.5 + (options.random ?? Math.random)() / 2)), (failure?.retryAfterSeconds ?? 0) * 1_000);

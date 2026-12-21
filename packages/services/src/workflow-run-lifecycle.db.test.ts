@@ -915,7 +915,7 @@ dbDescribe("WorkflowRunLifecycle PostgreSQL invariants", () => {
     const event = await prisma.workflowEvent.findFirstOrThrow({ where: { workflowRunId: admitted.id } });
     const dispatch = await prisma.executionDispatch.findFirstOrThrow({ where: { kind: "project_progress", subjectKind: "maintenance", subjectId: { startsWith: `pe1.${Buffer.from(project.id.replaceAll("-", ""), "hex").toString("base64url")}.` } } });
     const published: string[] = [];
-    await withProgressDelivery({ publish: async (_scope, payload) => { published.push(payload.workflowRunId); }, revoke: async () => {}, registerContinuations: async () => {} }, async () => {
+    await withProgressDelivery({ publish: async (_scope, payload) => { published.push(payload.workflowRunId); }, revoke: async () => {}, resync: async () => {}, registerContinuations: async () => {} }, async () => {
       expect((await createExecutionDispatch({ database: prisma, scheduler: { deliver: ({ reference }) => deliverProgressDispatch(prisma, reference) } }).deliver(dispatch.id)).status).toBe("acknowledged");
     });
     expect(published).toContain(admitted.id);

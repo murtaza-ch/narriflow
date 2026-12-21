@@ -50,5 +50,7 @@ export interface ProgressConnection {
   /** Workspace channel: the socket is live and the browser reads its snapshot. */
   open(nonce: string): Promise<void>;
   revoke(input: ProgressRevocation): Promise<void>;
+  /** Workspace channel: every open socket re-reads its snapshot. */
+  resync(workspaceId: string): Promise<void>;
   publish(scope: ProgressScope, event: WorkflowStageUpdatedEvent): Promise<void>;
 }

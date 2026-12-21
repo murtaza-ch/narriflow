@@ -12,7 +12,7 @@ mock.module("cloudflare:workers", () => ({
 /** The server end of a hibernating socket: its attachment survives only as a serialized copy. */
 class ServerSocket {
   readyState = 1;
-  frames: Array<{ type: string; event?: { seq: number; projectId?: string }; control?: { error: string }; cursor?: number }> = [];
+  frames: Array<{ type: string; event?: { seq: number; projectId?: string; changes?: unknown[] }; control?: { error: string }; cursor?: number }> = [];
   closed: { code: number; reason: string } | null = null;
   private stored: unknown = null;
   serializeAttachment(value: unknown) { this.stored = structuredClone(value); }
@@ -79,7 +79,7 @@ function harness(name: string = PROJECT) {
     await progress.open(response.headers.get("X-Progress-Connection")!);
     return socket;
   }
-  const patch = (seq: number, project = PROJECT) => progress.publish({ projectId: null, workspaceId: WORKSPACE }, { ...event(seq), projectId: project });
+  const patch = (seq: number, project = PROJECT, over: Record<string, unknown> = {}) => progress.publish({ projectId: null, workspaceId: WORKSPACE }, { ...event(seq), projectId: project, ...over } as never);
   return { progress, connect, connectWorkspace, publish, patch, renew, alarm: () => alarm, sockets: () => accepted.map((entry) => entry.socket) };
 }
 const at = (offsetMs: number) => setSystemTime(new Date(T0 + offsetMs));
@@ -318,5 +318,50 @@ describe("ProjectProgress as the Workspace channel", () => {
     at(60_000); await h.patch(1);
     await h.renew(socket, await ticket(T0 + 60_000));
     expect(socket.closed?.code).toBe(1008); expect(socket.patches).toEqual([]);
+  });
+  test("a held patch keeps what the patches it replaced named", async () => {
+    at(0);
+    const h = workspace();
+    const socket = await h.connectWorkspace(await workspaceTicket(T0));
+    at(60_000);
+    const render = { kind: "render", id: "90000000-0000-4000-8000-000000000001", clipId: "90000000-0000-4000-8000-000000000002", aspectRatio: "9:16", status: "completed" };
+    const exported = { kind: "export", id: "90000000-0000-4000-8000-000000000003", clipId: "90000000-0000-4000-8000-000000000002", status: "completed" };
+    // Same stage and status: the newer patch carries the older one's items.
+    await h.patch(20, PROJECT, { changes: [render] }); await h.patch(21, PROJECT);
+    // A terminal outcome replaced by a later percent: the Project marker survives it.
+    await h.patch(30, OTHER, { status: "completed", progress: 100, changes: [exported] }); await h.patch(31, OTHER, { stage: "stt", progress: 5 });
+    await h.renew(socket, await workspaceTicket(T0 + 60_000));
+    const flushed = socket.frames.filter((frame) => frame.type === "patch").map((frame) => frame.event!);
+    expect(flushed.map((patch) => [patch.seq, patch.changes])).toEqual([[21, [render]], [31, [{ kind: "project" }]]]);
+  });
+
+  test("a refused renewal or a failed flush leaves no held patches and no alarm", async () => {
+    at(0);
+    const h = workspace();
+    const held = () => (h.progress as unknown as { held: Map<string, unknown> }).held.size;
+    const refused = await h.connectWorkspace(await workspaceTicket(T0));
+    at(60_000); await h.patch(1);
+    expect(held()).toBe(1); expect(h.alarm()).not.toBeNull();
+    await h.renew(refused, "progress1.gate.forged.signature");
+    expect(refused.closed?.code).toBe(1008); expect(held()).toBe(0); expect(h.alarm()).toBeNull();
+
+    const failing = await h.connectWorkspace(await workspaceTicket(T0 + 60_000));
+    at(121_000); await h.patch(2);
+    expect(h.alarm()).not.toBeNull();
+    failing.send = () => { throw new Error("send failed"); };
+    await h.renew(failing, await workspaceTicket(T0 + 121_000));
+    expect(failing.closed?.code).toBe(1012); expect(held()).toBe(0); expect(h.alarm()).toBeNull();
+  });
+
+  test("resync asks every live socket to re-read its snapshot", async () => {
+    at(0);
+    const h = workspace();
+    const live = await h.connectWorkspace(await workspaceTicket(T0));
+    await h.progress.fetch(new Request(`${API_ORIGIN}/api/progress/workspace?ticket=${encodeURIComponent(await workspaceTicket(T0))}`, { headers: { Upgrade: "websocket", Origin: ORIGIN } }));
+    const opening = h.sockets().at(-1)!;
+    await h.progress.resync(WORKSPACE);
+    expect(live.frames).toEqual([{ type: "snapshot" }, { type: "snapshot" }]);
+    expect(opening.frames).toEqual([]);
+    await expect(h.progress.resync("workspace-b")).rejects.toThrow();
   });
 });

@@ -1,5 +1,5 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { QueryClient, QueryObserver, environmentManager } from "@tanstack/query-core";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
+import { InfiniteQueryObserver, QueryClient, QueryObserver, environmentManager } from "@tanstack/query-core";
 import type { WorkflowStageUpdatedEvent } from "@narriflow/validators/api/progress";
 import { ApiScope } from "../core/scope";
 import { createApiTransport } from "../core/transport";
@@ -67,7 +67,7 @@ describe("workspace progress keeps lists current without polling", () => {
   beforeAll(() => environmentManager.setIsServer(() => false));
   afterAll(() => environmentManager.setIsServer(() => typeof window === "undefined"));
 
-  test("Home with an active project makes 0 periodic GETs: a snapshot on open, nothing for percent patches", async () => {
+  test("Home with an active project makes 0 periodic GETs: a snapshot on open, one read for the Project's first patch, nothing for percents", async () => {
     const queryClient = new QueryClient();
     const { server, client } = homeServer(card(10));
     const { stop } = home(queryClient, client);
@@ -82,13 +82,14 @@ describe("workspace progress keeps lists current without polling", () => {
       await sleep(5);
     }
     await sleep(30);
-    expect(server.reads).toBe(2);
+    // Mount, snapshot, and the first patch this connection saw for the Project.
+    expect(server.reads).toBe(3);
     // A run that ends changes the card: one read.
     server.card = card(51, "ready");
     await stream.push(patch(51, { status: "completed", progress: 100 }));
-    await until(() => server.reads === 3);
+    await until(() => server.reads === 4);
     await sleep(30);
-    expect(server.reads).toBe(3);
+    expect(server.reads).toBe(4);
     stop(); stream.leave();
   });
 
@@ -123,12 +124,16 @@ describe("workspace progress keeps lists current without polling", () => {
     const stream = hubFor(queryClient);
     await stream.push({ kind: "snapshot" });
     await until(() => server.reads === 2);
-    await stream.push(patch(11));
+    await stream.push(patch(12));
+    await until(() => server.reads === 3);
     // A reconnect: the channel kept no log, so the lists are read again.
     await stream.push({ kind: "snapshot" });
-    await until(() => server.reads === 3);
+    await until(() => server.reads === 4);
     await sleep(30);
-    expect(server.reads).toBe(3);
+    expect(server.reads).toBe(4);
+    // What the old connection saw is forgotten: a patch older than seq 12 is this connection's first for the Project.
+    await stream.push(patch(11));
+    await until(() => server.reads === 5);
     stop(); stream.leave();
   });
 
@@ -146,6 +151,76 @@ describe("workspace progress keeps lists current without polling", () => {
     expect(reads).toBe(1);
     await stream.push(patch(11, { stage: "export", changes: [{ kind: "export", id: EXPORT, clipId: CLIP, status: "completed" }] }));
     await until(() => reads === 2);
+    stop(); stream.leave();
+  });
+
+  test("an out-of-order older patch still re-reads the exports it names, and the export filter's Projects", async () => {
+    const queryClient = new QueryClient();
+    const reads = { list: 0, projects: 0 };
+    const client = { workspace: {
+      exports: { $get: async () => { reads.list += 1; return { json: async () => ({ items: [], nextCursor: null }) }; } },
+      "export-projects": { $get: async () => { reads.projects += 1; return { json: async () => ({ projects: [] }) }; } },
+    } } as unknown as ExportsClient;
+    const list = new QueryObserver(queryClient, { ...exportQueries.workspaceList(client, scope, {}), retry: false });
+    const projects = new QueryObserver(queryClient, { ...exportQueries.workspaceProjects(client, scope), retry: false });
+    const stops = [list.subscribe(() => {}), projects.subscribe(() => {})];
+    await until(() => reads.list === 1 && reads.projects === 1);
+    const stream = hubFor(queryClient);
+    await stream.push(patch(20));
+    await sleep(30);
+    await stream.push(patch(19, { stage: "export", changes: [{ kind: "export", id: EXPORT, clipId: CLIP, status: "completed" }] }));
+    await until(() => reads.list === 2 && reads.projects === 2);
+    for (const stop of stops) stop();
+    stream.leave();
+  });
+
+  test("a snapshot that joins a first read already in flight reads again once it lands", async () => {
+    const queryClient = new QueryClient();
+    let release: (body: HomeData) => void = () => {};
+    let reads = 0;
+    const fresh = { items: [card(12, "ready")] } as unknown as HomeData;
+    const client = { home: { $get: async () => {
+      reads += 1;
+      const body = reads === 1 ? new Promise<HomeData>((resolve) => { release = resolve; }) : Promise.resolve(fresh);
+      return { json: () => body };
+    } } } as unknown as ProjectsClient;
+    const { observer, stop } = home(queryClient, client);
+    await until(() => reads === 1);
+    // Something else already marked the in-flight read stale, so the snapshot's invalidation emits no event.
+    await queryClient.invalidateQueries({ queryKey: projectQueries.home(client, scope).queryKey, refetchType: "none" });
+    const stream = hubFor(queryClient);
+    await stream.push({ kind: "snapshot" });
+    await sleep(10);
+    release({ items: [card(10)] } as unknown as HomeData);
+    await until(() => observer.getCurrentResult().data?.items[0]?.seq === 12);
+    stop(); stream.leave();
+  });
+
+  test("a Workspace refresh never cancels a page being loaded", async () => {
+    const queryClient = new QueryClient();
+    let release: () => void = () => {};
+    const reads: Array<string | null> = [];
+    const page = (cursor: string | null) => ({ items: [card(10)], nextCursor: cursor === null ? "2" : null, totalCount: 2, statusCounts: {} });
+    const client = { projects: { $get: async ({ query }: { query: { cursor?: string } }) => {
+      const cursor = query.cursor ?? null;
+      reads.push(cursor);
+      if (cursor === "2" && reads.filter((value) => value === "2").length === 1) await new Promise<void>((resolve) => { release = resolve; });
+      return { json: async () => page(cursor) };
+    } } } as unknown as ProjectsClient;
+    const observer = new InfiniteQueryObserver(queryClient, { ...projectQueries.list(client, scope, {}), retry: false });
+    const stop = observer.subscribe(() => {});
+    await until(() => observer.getCurrentResult().data?.pages.length === 1);
+    const more = observer.fetchNextPage();
+    await until(() => reads.includes("2"));
+    const stream = hubFor(queryClient);
+    await stream.push(patch(11, { status: "completed" }));
+    await sleep(20);
+    release();
+    const result = await more;
+    expect(result.isError).toBe(false);
+    // Both pages, then the refresh re-reads both in order.
+    await until(() => reads.length >= 4);
+    expect(observer.getCurrentResult().data?.pages.length).toBe(2);
     stop(); stream.leave();
   });
 
@@ -168,20 +243,28 @@ describe("workspace progress keeps lists current without polling", () => {
 
 describe("what a Workspace patch owes", () => {
   const event = (seq: number, over: Partial<WorkflowStageUpdatedEvent> = {}) => (patch(seq, over) as { event: WorkflowStageUpdatedEvent }).event;
-  test("a percent of a card already processing owes nothing; a status the card does not show owes the lists", () => {
-    expect(workspacePatchWork([card(10)], undefined, event(11))).toEqual({ projects: false, exports: false });
-    expect(workspacePatchWork([card(10, "ready")], undefined, event(11))).toEqual({ projects: true, exports: false });
-    expect(workspacePatchWork([], undefined, event(11))).toEqual({ projects: false, exports: false });
+  test("the first patch of a Project on a connection re-reads the Project lists, even with no card cached (a filtered explorer)", () => {
+    expect(workspacePatchWork([card(10)], undefined, event(11))).toEqual({ projects: true, exports: false });
+    expect(workspacePatchWork([], undefined, event(11))).toEqual({ projects: true, exports: false });
   });
-  test("a stage or status change since the last patch owes the lists; the same one does not", () => {
-    const previous = { seq: 11, stage: "clip_rendering", status: "queued" };
-    expect(workspacePatchWork([card(10)], previous, event(12))).toEqual({ projects: true, exports: false });
-    expect(workspacePatchWork([card(10)], { ...previous, status: "running" }, event(12))).toEqual({ projects: false, exports: false });
+  test("after that, a stage or status change re-reads them, a label change included; a percent does not", () => {
+    const previous = { seq: 11, stage: "stt", status: "running" };
+    // Transcribing -> Detecting: both "processing" on the card, but the label moves.
+    expect(workspacePatchWork([card(10)], previous, event(12, { stage: "moment_detection" }))).toEqual({ projects: true, exports: false });
+    expect(workspacePatchWork([card(10)], { ...previous, status: "queued" }, event(12, { stage: "stt" }))).toEqual({ projects: true, exports: false });
+    expect(workspacePatchWork([card(10)], previous, event(12, { stage: "stt" }))).toEqual({ projects: false, exports: false });
   });
   test("a new run, an import's move or an ending owes every list; a card at or past the seq owes no Project list", () => {
     expect(workspacePatchWork([], undefined, event(12, { changes: [{ kind: "project" }] }))).toEqual({ projects: true, exports: true });
     expect(workspacePatchWork([], undefined, event(12, { status: "failed" }))).toEqual({ projects: true, exports: true });
     expect(workspacePatchWork([card(12)], undefined, event(12, { status: "failed" }))).toEqual({ projects: false, exports: true });
+  });
+  test("a patch older than the last one seen still owes its export, marker or ending; its stage and status decide nothing", () => {
+    const previous = { seq: 20, stage: "clip_rendering", status: "running" };
+    const exported = { kind: "export" as const, id: EXPORT, clipId: CLIP, status: "completed" as const };
+    expect(workspacePatchWork([card(10)], previous, event(19, { stage: "export", changes: [exported] }))).toEqual({ projects: false, exports: true });
+    expect(workspacePatchWork([card(10)], previous, event(19, { status: "completed" }))).toEqual({ projects: true, exports: true });
+    expect(workspacePatchWork([card(10)], previous, event(19, { stage: "stt" }))).toEqual({ projects: false, exports: false });
   });
 });
 
@@ -237,5 +320,34 @@ describe("the Workspace socket", () => {
       onEvent: () => {},
     });
     expect(errors).toEqual(["stream_protocol"]);
+  });
+  test("a socket that opens and closes at once keeps backing off; one open for 10 s resets the backoff", async () => {
+    const auth = new ApiScope(); auth.setUser("user"); auth.selectWorkspace("workspace");
+    const bound = createApiTransport({ baseUrl: "https://api.example.test", scope: auth, getToken: async () => "bearer",
+      fetch: async () => Response.json({ ticket: "ticket", ticketExpiresAt: Date.now() + 30_000, subscriptionExpiresAt: Date.now() + 60_000 }) }).scoped({ userId: "user", workspaceId: "workspace" });
+    const abort = new AbortController();
+    const attempts: number[] = [];
+    let connections = 0;
+    let clock = Date.now();
+    setSystemTime(new Date(clock));
+    try {
+      await runProgressSocket({
+        transport: bound, projectId: null, signal: abort.signal, sleep: async () => {}, random: () => 1,
+        createSocket: () => {
+          connections += 1;
+          const stable = connections === 4;
+          const socket = Object.assign(new EventTarget(), { readyState: 1, send: () => {}, close() { if (socket.readyState === 3) return; socket.readyState = 3; socket.dispatchEvent(new Event("close")); } });
+          queueMicrotask(() => {
+            socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "snapshot" }) }));
+            // After the client has read the snapshot, the fourth connection stays open for 11 s before it drops.
+            setTimeout(() => { if (stable) { clock += 11_000; setSystemTime(new Date(clock)); } socket.close(); }, 1);
+          });
+          return socket as unknown as WebSocket;
+        },
+        onStatus: (status) => { if (status.state === "reconnecting") { attempts.push(status.attempt); if (attempts.length === 5) abort.abort(); } },
+        onEvent: () => {},
+      });
+    } finally { setSystemTime(); }
+    expect(attempts).toEqual([1, 2, 3, 0, 1]);
   });
 });

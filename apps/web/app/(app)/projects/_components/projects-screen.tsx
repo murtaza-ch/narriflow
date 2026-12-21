@@ -6,6 +6,7 @@ import { EmptyState } from "@narriflow/ui/components/empty-state";
 import { PageHeader } from "@narriflow/ui/components/page-header";
 import { LoadingScreen } from "@narriflow/ui/components/page-loading";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useWorkspaceProgress } from "@narriflow/api-client/progress";
 import { ChevronRight, FolderOpen } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -60,6 +61,8 @@ function WorkspaceRecovery() {
 }
 
 function ProjectsContent({ api }: { api: LibraryApi }) {
+  // Subscribed here, not in the explorer, so the empty state also hears a first import.
+  useWorkspaceProgress(api.runtime, api.scope);
   const filters = useUrlFilters();
   const queryClient = useQueryClient();
   const explorer = useQuery({

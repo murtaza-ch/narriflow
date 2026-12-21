@@ -57,6 +57,7 @@ export class DevelopmentBindings extends WorkerEntrypoint<ApiWorkerBindings> imp
     return this.#bindings().PROJECT_PROGRESS.getByName(progressChannelName(scope)).publish(scope, event);
   }
   async revokeProgress(input: ProgressRevocation) { return this.#bindings().PROJECT_PROGRESS.getByName(progressChannelName(input)).revoke(input); }
+  async resyncProgress(workspaceId: string) { return this.#bindings().PROJECT_PROGRESS.getByName(progressChannelName({ projectId: null, workspaceId })).resync(workspaceId); }
   async checkRate(name: string, command: { limit: number; windowSeconds: number; consume: boolean }) {
     if (!/^[a-f0-9]{64}$/.test(name)) throw new Error("rate_key_invalid");
     return this.#bindings().RATE_LIMITER.getByName(name).check(command);

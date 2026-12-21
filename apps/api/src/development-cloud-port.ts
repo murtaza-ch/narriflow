@@ -16,6 +16,7 @@ export interface DevelopmentCloudPort {
   issueProgressTicket(scope: DevelopmentProgressTicketScope, authorizedAt: number): Promise<string>;
   publishProgress(scope: ProgressScope, event: WorkflowStageUpdatedEvent): Promise<void>;
   revokeProgress(input: ProgressRevocation): Promise<void>;
+  resyncProgress(workspaceId: string): Promise<void>;
   checkRate(name: string, command: { limit: number; windowSeconds: number; consume: boolean }): Promise<RateLimitResult>;
   registerDevice(claims: LocalFetchDeviceClaims): Promise<void>;
   authorizeDevice(workspaceId: string, sessionId: string): Promise<LocalFetchDeviceClaims>;
@@ -24,4 +25,4 @@ export interface DevelopmentCloudPort {
   revokeDevice(input: { workspaceId: string; actorUserId?: string; authorizedBefore: number }): Promise<void>;
 }
 
-export type DevelopmentProgressPort = Pick<ProgressConnection, "publish" | "revoke">;
+export type DevelopmentProgressPort = Pick<ProgressConnection, "publish" | "revoke" | "resync">;

@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { createProgressTicketCodec, loadProgressTicketKeys } from "@narriflow/services/progress-ticket";
 import type { ProgressReplay, ProgressRevocation } from "@narriflow/services/progress-feed";
-import { PROGRESS_CONNECT_TICKET_MS, PROGRESS_FRAME_MAX_BYTES, progressChannelName, progressSocketFrameSchema, progressSocketPath, progressSocketRenewalSchema, workflowStageUpdatedEventSchema, type ProgressScope, type ProgressSocketFrame, type ProgressTicketPayload, type WorkflowStageUpdatedEvent } from "@narriflow/validators/api/progress";
+import { boundedProgressChanges, PROGRESS_CONNECT_TICKET_MS, PROGRESS_FRAME_MAX_BYTES, progressChannelName, progressSocketFrameSchema, progressSocketPath, progressSocketRenewalSchema, workflowStageUpdatedEventSchema, type ProgressScope, type ProgressSocketFrame, type ProgressTicketPayload, type WorkflowStageUpdatedEvent } from "@narriflow/validators/api/progress";
 
 interface ProgressBindings { [name: string]: string | undefined; API_ORIGIN?: string; PROGRESS_CONNECT_KEY_ID?: string; PROGRESS_CONNECT_KEYS_JSON?: string }
 type Scope = ProgressScope;
@@ -19,6 +19,22 @@ const MAX_FLUSH_FRAMES = 256;
 const RENEWAL_TIMEOUT_MS = 10_000;
 /** Projects whose latest patch one Workspace socket may hold while it renews. */
 const MAX_HELD_PATCHES = 256;
+
+const terminal = (event: WorkflowStageUpdatedEvent) => event.status === "completed" || event.status === "partial" || event.status === "failed";
+/**
+ * One held patch standing for two: the newer event, carrying every item either
+ * named. A replaced terminal outcome, stage or status adds the Project marker,
+ * since the newer patch alone no longer shows that the card moved.
+ */
+function mergedPatch(held: WorkflowStageUpdatedEvent, next: WorkflowStageUpdatedEvent): WorkflowStageUpdatedEvent {
+  const [older, newer] = held.seq <= next.seq ? [held, next] : [next, held];
+  const items = [...(older.changes ?? []), ...(newer.changes ?? [])];
+  if (terminal(older) || older.stage !== newer.stage || older.status !== newer.status) items.push({ kind: "project" });
+  const unique = [...new Map(items.map((item) => [JSON.stringify(item), item])).values()];
+  const { changes: _replaced, ...rest } = newer;
+  const changes = boundedProgressChanges(unique);
+  return changes ? { ...rest, changes } : rest;
+}
 
 /**
  * A hibernating delivery cache. PostgreSQL remains the authoritative event log.
@@ -145,14 +161,14 @@ export class ProjectProgress extends DurableObject<ProgressBindings> {
       if (!this.send(socket, { type: "reset", cursor })) return;
     } else {
       for (const event of replay.events) {
-        if (event.projectId !== state.projectId || event.seq !== cursor + 1) { this.resync(socket); return; }
+        if (event.projectId !== state.projectId || event.seq !== cursor + 1) { this.resyncSocket(socket); return; }
         if (!this.send(socket, { type: "event", event })) return;
         cursor = event.seq;
       }
-      if (cursor !== replay.highWater) { this.resync(socket); return; }
+      if (cursor !== replay.highWater) { this.resyncSocket(socket); return; }
     }
     for (const event of tail) {
-      if (event.seq !== cursor + 1) { this.resync(socket); return; }
+      if (event.seq !== cursor + 1) { this.resyncSocket(socket); return; }
       if (!this.send(socket, { type: "event", event })) return;
       cursor = event.seq;
     }
@@ -178,8 +194,8 @@ export class ProjectProgress extends DurableObject<ProgressBindings> {
     this.send(socket, { type: "snapshot" });
     await this.schedule();
   }
-  async abortReplay(nonce: string): Promise<void> { const socket = this.ctx.getWebSockets(`nonce:${nonce}`)[0]; if (socket) this.resync(socket); }
-  private resync(socket: WebSocket) {
+  async abortReplay(nonce: string): Promise<void> { const socket = this.ctx.getWebSockets(`nonce:${nonce}`)[0]; if (socket) this.resyncSocket(socket); }
+  private resyncSocket(socket: WebSocket) {
     this.send(socket, { type: "resync" });
     this.reconnect(socket, "Replay progress gap");
   }
@@ -202,12 +218,12 @@ export class ProjectProgress extends DurableObject<ProgressBindings> {
       if (state.deadline !== null && Date.now() >= state.deadline) { this.reconnect(socket, "Progress deadline passed"); continue; }
       if (state.replaying || event.seq <= state.cursor) continue;
       // Held in the log until the renewal answers; past the flush bound the browser replays instead.
-      if (state.deadline !== null) { if (event.seq - state.cursor > MAX_FLUSH_FRAMES) this.resync(socket); continue; }
+      if (state.deadline !== null) { if (event.seq - state.cursor > MAX_FLUSH_FRAMES) this.resyncSocket(socket); continue; }
       if (Date.now() >= state.expiresAt) {
         if (this.send(socket, { type: "renew" })) { state.deadline = Date.now() + RENEWAL_TIMEOUT_MS; socket.serializeAttachment(state); renewing = true; }
         continue;
       }
-      if (event.seq !== state.cursor + 1) { this.resync(socket); continue; }
+      if (event.seq !== state.cursor + 1) { this.resyncSocket(socket); continue; }
       if (this.send(socket, { type: "event", event })) { state.cursor = event.seq; socket.serializeAttachment(state); }
     }
     if (renewing) await this.schedule();
@@ -237,7 +253,8 @@ export class ProjectProgress extends DurableObject<ProgressBindings> {
       // Patches held before an eviction are gone: the browser must read a fresh snapshot.
       if (!patches && state.holding) { this.reconnect(socket, "Progress patches lost"); continue; }
       if (!patches) { patches = new Map(); this.held.set(state.nonce, patches); }
-      if ((patches.get(event.projectId)?.seq ?? -1) < event.seq) patches.set(event.projectId, event);
+      const prior = patches.get(event.projectId);
+      patches.set(event.projectId, prior ? mergedPatch(prior, event) : event);
       if (patches.size > MAX_HELD_PATCHES) { this.reconnect(socket, "Progress held too many patches"); continue; }
       state.holding = true;
       socket.serializeAttachment(state);
@@ -247,21 +264,21 @@ export class ProjectProgress extends DurableObject<ProgressBindings> {
 
   /** The renewal ticket passes every connect check except the upgrade itself, then the held events flush in order. */
   private async renew(socket: WebSocket, message: string | ArrayBuffer) {
-    const refuse = () => { try { socket.close(1008, "Progress renewal refused"); } catch { /* Already closed. */ } };
+    const refuse = async () => { this.forget(socket); try { socket.close(1008, "Progress renewal refused"); } catch { /* Already closed. */ } await this.schedule(); };
     let ticket: ProgressTicketPayload;
     try {
       const pending = this.attachment(socket);
       if (pending.replaying || pending.deadline === null) throw new Error("No renewal was requested");
       const renewal = progressSocketRenewalSchema.parse(JSON.parse(typeof message === "string" ? message : ""));
       ticket = await this.verify(renewal.ticket, this.attachment(socket).origin);
-    } catch { refuse(); return; }
+    } catch { await refuse(); return; }
     const state = this.attachment(socket);
     if (socket.readyState !== WebSocket.OPEN || state.replaying || state.deadline === null) return;
     if (Date.now() >= state.deadline) { this.reconnect(socket, "Progress renewal timed out"); return; }
-    if (ticket.projectId !== state.projectId || ticket.workspaceId !== state.workspaceId || ticket.actorUserId !== state.actorUserId) { refuse(); return; }
+    if (ticket.projectId !== state.projectId || ticket.workspaceId !== state.workspaceId || ticket.actorUserId !== state.actorUserId) { await refuse(); return; }
     const revoked = this.revoked(ticket);
     if (revoked) { this.close(socket, revoked); return; }
-    if (!this.consume(ticket)) { refuse(); return; }
+    if (!this.consume(ticket)) { await refuse(); return; }
     state.authorizedAt = ticket.authorizedAt;
     state.expiresAt = ticket.subscriptionExpiresAt;
     state.deadline = null;
@@ -271,15 +288,16 @@ export class ProjectProgress extends DurableObject<ProgressBindings> {
       if (state.holding && !patches) { this.reconnect(socket, "Progress patches lost"); return; }
       state.holding = false;
       socket.serializeAttachment(state);
-      for (const event of [...(patches?.values() ?? [])].sort((left, right) => left.seq - right.seq)) if (!this.send(socket, { type: "patch", event })) return;
+      // A failed send closes the socket; the schedule below then drops its deadline.
+      for (const event of [...(patches?.values() ?? [])].sort((left, right) => left.seq - right.seq)) if (!this.send(socket, { type: "patch", event })) break;
       await this.schedule();
       return;
     }
     const held = this.ctx.storage.sql.exec<{ payload: string }>("SELECT payload FROM events WHERE seq > ? ORDER BY seq LIMIT ?", state.cursor, MAX_FLUSH_FRAMES + 1).toArray().map((row) => workflowStageUpdatedEventSchema.parse(JSON.parse(row.payload)));
-    if (held.length > MAX_FLUSH_FRAMES) { this.resync(socket); return; }
+    if (held.length > MAX_FLUSH_FRAMES) { this.resyncSocket(socket); return; }
     for (const event of held) {
-      if (event.seq !== state.cursor + 1) { this.resync(socket); return; }
-      if (!this.send(socket, { type: "event", event })) return;
+      if (event.seq !== state.cursor + 1) { this.resyncSocket(socket); return; }
+      if (!this.send(socket, { type: "event", event })) { await this.schedule(); return; }
       state.cursor = event.seq;
     }
     socket.serializeAttachment(state);
@@ -299,6 +317,14 @@ export class ProjectProgress extends DurableObject<ProgressBindings> {
     }
     for (const socket of this.ctx.getWebSockets(input.actorUserId ? `actor:${input.actorUserId}` : undefined)) {
       if (this.attachment(socket).authorizedAt <= input.authorizedBefore) this.close(socket, input.error);
+    }
+  }
+
+  /** Workspace channel: a patch was not delivered, so every live socket re-reads its snapshot. Sockets still opening read one anyway. */
+  async resync(workspaceId: string): Promise<void> {
+    if (!this.bind({ projectId: null, workspaceId })) throw new Error("Progress workspace scope mismatch");
+    for (const socket of this.ctx.getWebSockets()) {
+      if (socket.readyState === WebSocket.OPEN && !this.attachment(socket).replaying) this.send(socket, { type: "snapshot" });
     }
   }
 

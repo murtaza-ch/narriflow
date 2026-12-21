@@ -6,7 +6,6 @@ import { projectCollectionReads } from "../projects/mutations";
 import { type ExplorerData, type HomeData, PROJECT_RESOURCES, type ProjectListPage } from "../projects/queries";
 import { isTerminalProgress } from "./events";
 import { PROGRESS_LINGER_MS, PROGRESS_REFRESH_WINDOW_MS, PROGRESS_TERMINAL_REFRESH_MS } from "./hub";
-import { rereadingJoinedFirstReads } from "./invalidation";
 import { type ProgressSocketOptions, runProgressSocket } from "./socket";
 
 /** Projects whose last patch a connection remembers. Beyond it the oldest is forgotten, which only costs a card comparison. */
@@ -43,35 +42,32 @@ function cachedCards(queryClient: QueryClient, scope: WorkspaceScope, projectId:
   return cards;
 }
 
-/** The card status a live run of this status shows (`deriveProjectListProgress`); a terminal outcome always re-reads. */
-function cardStatusOf(status: string): string | null {
-  return status === "queued" ? "queued" : status === "running" || status === "waiting" ? "processing" : null;
-}
-
 /**
- * What one patch owes, given the previous patch this connection saw for its
+ * What one patch owes, given the newest patch this connection saw for its
  * Project. Cards carry the seq they were read at, so a patch no newer than
- * every cached card is already shown. Otherwise a card changes only when the
- * run's stage or status does, a run starts or an import moves (the `project`
- * item) or a run ends; a percent-only patch owes nothing. With no earlier
- * patch, the cached card's status decides. Exports change only with an
- * `export` item, the `project` marker past the cap, or a terminal outcome.
+ * every cached card is already in the Project lists. Otherwise the lists are
+ * re-read for the first patch of a Project on this connection (it may not be
+ * listed yet, or its label may differ), for a new run or an import's move (the
+ * `project` item), for an ending, and when a newer patch's stage or status
+ * differs from the last one seen; a percent owes nothing. Patches arrive out of
+ * order, so an older one still owes its ending, marker or export, but its stage
+ * and status decide nothing. Exports change with an `export` item, the
+ * `project` marker past the cap, or an ending.
  */
-export function workspacePatchWork(cards: readonly Pick<Card, "seq" | "progress">[], previous: SeenPatch | undefined, event: WorkflowStageUpdatedEvent): WorkspaceProgressWork {
+export function workspacePatchWork(cards: readonly Pick<Card, "seq">[], previous: SeenPatch | undefined, event: WorkflowStageUpdatedEvent): WorkspaceProgressWork {
   const changes = event.changes ?? [];
-  const terminal = isTerminalProgress(event);
-  const marker = changes.some((change) => change.kind === "project");
-  const exports = terminal || marker || changes.some((change) => change.kind === "export");
-  if (cards.length > 0 && cards.every((card) => card.seq >= event.seq)) return { projects: false, exports };
-  if (terminal || marker) return { projects: true, exports };
-  if (previous) return { projects: previous.stage !== event.stage || previous.status !== event.status, exports };
-  return { projects: cards.some((card) => card.progress.status !== cardStatusOf(event.status)), exports };
+  const ending = isTerminalProgress(event) || changes.some((change) => change.kind === "project");
+  const exports = ending || changes.some((change) => change.kind === "export");
+  const listed = cards.length > 0 && cards.every((card) => card.seq >= event.seq);
+  const moved = !previous || (event.seq > previous.seq && (previous.stage !== event.stage || previous.status !== event.status));
+  return { projects: !listed && (ending || moved), exports };
 }
 
 function workspaceReads(scope: WorkspaceScope, work: WorkspaceProgressWork): InvalidateQueryFilters[] {
   return [
     ...(work.projects ? projectCollectionReads(scope) : []),
-    ...(work.exports ? [{ queryKey: scopedKey(scope, "exports", EXPORT_RESOURCES.workspaceList) as unknown[] }] : []),
+    // The Exports page and its Project filter, which gains a Project with its first export.
+    ...(work.exports ? [EXPORT_RESOURCES.workspaceList, EXPORT_RESOURCES.workspaceProjects].map((resource) => ({ queryKey: scopedKey(scope, "exports", resource) as unknown[] })) : []),
   ];
 }
 
@@ -125,8 +121,19 @@ export function createWorkspaceProgressHub(options: WorkspaceProgressHubOptions)
   const entries = new Map<string, Entry>();
   const keyOf = (scope: WorkspaceScope) => JSON.stringify([scope.userId, scope.workspaceId]);
 
-  const refresh = (scope: WorkspaceScope, work: WorkspaceProgressWork) =>
-    rereadingJoinedFirstReads(queryClient, () => Promise.all(workspaceReads(scope, work).map((filters) => queryClient.invalidateQueries(filters))));
+  /**
+   * Re-reads the lists `work` names. A read already in flight is joined, not
+   * restarted, so "load more" is never cancelled; since that read may answer
+   * from before this change (and an already-invalidated one emits no second
+   * invalidation to notice), each such read is made once more after it lands.
+   */
+  async function refresh(scope: WorkspaceScope, work: WorkspaceProgressWork): Promise<void> {
+    const reads = workspaceReads(scope, work);
+    const cache = queryClient.getQueryCache();
+    const inFlight = new Set(reads.flatMap((filters) => cache.findAll(filters)).filter((query) => query.state.fetchStatus === "fetching"));
+    await Promise.all(reads.map((filters) => queryClient.invalidateQueries(filters, { cancelRefetch: false })));
+    await Promise.all([...inFlight].map((query) => queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false })));
+  }
 
   function owe(entry: Entry, add: WorkspaceProgressWork, soon: boolean): void {
     if (!add.projects && !add.exports) return;
@@ -157,15 +164,16 @@ export function createWorkspaceProgressHub(options: WorkspaceProgressHubOptions)
 
   function patch(entry: Entry, event: WorkflowStageUpdatedEvent): void {
     const previous = entry.seen.get(event.projectId);
-    // Patches can arrive out of order: an older or repeated one is already applied.
-    if (previous && event.seq <= previous.seq) return;
-    entry.seen.delete(event.projectId);
-    entry.seen.set(event.projectId, { seq: event.seq, stage: event.stage, status: event.status });
-    if (entry.seen.size > SEEN_LIMIT) {
-      const oldest = entry.seen.keys().next().value;
-      if (oldest !== undefined) entry.seen.delete(oldest);
-    }
     const work = workspacePatchWork(cachedCards(queryClient, entry.scope, event.projectId), previous, event);
+    // Only a newer patch is the Project's latest stage and status.
+    if (!previous || event.seq > previous.seq) {
+      entry.seen.delete(event.projectId);
+      entry.seen.set(event.projectId, { seq: event.seq, stage: event.stage, status: event.status });
+      if (entry.seen.size > SEEN_LIMIT) {
+        const oldest = entry.seen.keys().next().value;
+        if (oldest !== undefined) entry.seen.delete(oldest);
+      }
+    }
     owe(entry, work, isTerminalProgress(event));
   }
 

@@ -190,7 +190,7 @@ suite("Clip Export atomic scheduler handoff", () => {
     const events = await db.workflowEvent.count({ where: { projectId: f.project.id } });
     let delivered: readonly string[] = [];
     const forbidden = async () => { throw Error("invocation owns postcommit delivery"); };
-    const result = await withExecutionDispatches(() => withProgressDelivery({ publish: forbidden, revoke: forbidden, registerContinuations: forbidden }, () => f.lifecycle.retryFailedClipExport({
+    const result = await withExecutionDispatches(() => withProgressDelivery({ publish: forbidden, revoke: forbidden, resync: forbidden, registerContinuations: forbidden }, () => f.lifecycle.retryFailedClipExport({
       projectId: f.project.id, exportId: accepted.export.id, expectedRetryCount: 0, variantIds: [], beforeMutation: async tx => { queueProjectProgressCatchup(tx, f.project.id); },
     })), { database: db, deliver: async ids => { delivered = ids; } });
     expect(result).toBe(false);
