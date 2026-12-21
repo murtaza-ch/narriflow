@@ -8,7 +8,7 @@ import { flushProjectProgressDrains } from "./progress-outbox";
 import { collectExecutionDispatch } from "./execution-dispatch-runtime";
 import { exportWithHistoryWhere } from "./clip-history";
 import { clipLayoutInFlight } from "./clip-layout-in-flight";
-import { assertExecutionAdmissionOpen, requireExecutionAdmissionOpen } from "./execution-admission";
+import { assertExecutionAdmissionOpen, requireExecutionAdmissionOpen, type ExecutionAdmission } from "./execution-admission";
 
 export { motionRenderAnalyticsMetadata, type MotionRenderAnalyticsMetadata } from "./motion-render-analytics";
 import { randomUUID } from "node:crypto";
@@ -2169,10 +2169,10 @@ export class ClipService {
       input: { projectId, clipIds: selector, aspectRatios: requestedAspectRatios, resolution },
       authorize: async () => { await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "processing.consume"); },
       mutate: async (tx, receipt) => {
-        const { now, tier } = await this.openRenderAdmission(tx, scope, projectId);
+        const { now, tier, admission } = await this.openRenderAdmission(tx, scope, projectId);
         const clipsToRender = await tx.clip.findMany({ where: { projectId, ...(selector ? { id: { in: selector } } : {}) }, orderBy: { id: "asc" } });
         if (!clipsToRender.length) throw new ClipActionError("no_clips_available");
-        return this.acceptRenders(tx, { projectId, receiptId: receipt.receiptId, clips: clipsToRender, aspectRatios: requestedAspectRatios, resolution, tier, now });
+        return this.acceptRenders(tx, { projectId, receiptId: receipt.receiptId, clips: clipsToRender, aspectRatios: requestedAspectRatios, resolution, tier, now, admission });
       },
     });
     return accepted.value.response;
@@ -2180,29 +2180,31 @@ export class ClipService {
 
   /** Fresh root render work under a receipt: takes the render admission locks, requires open admission, and reads
    * the Project again with the database clock. Receipt recovery never comes here. Call before any Clip lock. */
-  private async openRenderAdmission(tx: Prisma.TransactionClient, scope: ActorScope, projectId: string): Promise<{ now: Date; tier: PricingTier }> {
-    assertExecutionAdmissionOpen(await getWorkflowRunLifecycle().lockRenderAdmissionWithinTransaction(tx, projectId, scope.workspaceId));
+  private async openRenderAdmission(tx: Prisma.TransactionClient, scope: ActorScope, projectId: string): Promise<{ now: Date; tier: PricingTier; admission: ExecutionAdmission }> {
+    const admission = await getWorkflowRunLifecycle().lockRenderAdmissionWithinTransaction(tx, projectId, scope.workspaceId);
+    assertExecutionAdmissionOpen(admission);
     const [clock] = await tx.$queryRaw<Array<{ now: Date }>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS "now"`;
     if (!clock) throw new ClipActionError("project_not_found");
     const project = await tx.project.findFirst({ where: { id: projectId, workspaceId: scope.workspaceId, ...accessibleProjectWhere(clock.now), workspace: { status: "active" } },
       select: { workspace: { select: { pricingTier: true } } } });
     if (!project) throw new ClipActionError("project_not_found");
-    return { now: clock.now, tier: resolvePricingTier(project.workspace.pricingTier) };
+    return { now: clock.now, tier: resolvePricingTier(project.workspace.pricingTier), admission };
   }
 
   /** Admits one render per clip and aspect ratio and returns the receipt value that
    * `recoverClipRenderRunWithinTransaction` reads. It records accepted IDs, never execution authority. */
   private async acceptRenders(tx: Prisma.TransactionClient, input: { projectId: string; receiptId: string; clips: Clip[]; aspectRatios: ClipAspectRatio[];
-    resolution: ClipRenderResolution; tier: PricingTier; now: Date }) {
+    resolution: ClipRenderResolution; tier: PricingTier; now: Date; admission: ExecutionAdmission }) {
     const { projectId, clips, tier } = input;
     for (const clip of clips) assertClipExportDocumentAllowed(tier, decodeClipEditorDocumentFromStorage(clip, { durationSec: null, wholeSource: clip.wholeSource }));
     const resolution = resolveClipExportOutput(tier, input.resolution).granted.resolution;
     const aspectRatios = input.aspectRatios.map(aspectRatio => clipAspectRatioToDb[aspectRatio]);
     const admitted = await getWorkflowRunLifecycle().admitClipRendering({ projectId, idempotencyKey: `render:${input.receiptId}`,
-      variants: clips.flatMap(clip => aspectRatios.map(aspectRatio => ({ clipId: clip.id, aspectRatio, resolution }))) }, tx);
+      variants: clips.flatMap(clip => aspectRatios.map(aspectRatio => ({ clipId: clip.id, aspectRatio, resolution }))) }, { tx, admission: input.admission });
     const selection = await tx.clipRender.findMany({ where: { clipId: { in: clips.map(clip => clip.id) }, exportVariantId: null, aspectRatio: { in: aspectRatios } }, orderBy: { id: "asc" },
       select: { id: true, clipId: true, aspectRatio: true, resolution: true, workflowRunId: true, status: true } });
-    const run = await tx.workflowRun.findUniqueOrThrow({ where: { id: admitted.id }, select: { renderWorkSetFrozenAt: true } });
+    // A run this transaction created has not frozen its work set yet.
+    const run = admitted.created ? { renderWorkSetFrozenAt: null } : await tx.workflowRun.findUniqueOrThrow({ where: { id: admitted.id }, select: { renderWorkSetFrozenAt: true } });
     if (!run.renderWorkSetFrozenAt) await tx.clipRender.updateMany({ where: { id: { in: selection.map(render => render.id) }, status: "pending", workflowRunId: null }, data: { workflowRunId: admitted.id } });
     await flushWorkspaceEvents(tx);
     for (const id of await flushProjectProgressDrains(tx)) collectExecutionDispatch(tx, id);
@@ -2257,7 +2259,7 @@ export class ClipService {
       // library lock before any asset or kit lock; see library-reference-guard.ts. Ahead of the receipt lock.
       firstInTransaction: async (tx) => { if (library) await acquireLibraryLockShared(tx, library.workspaceId); },
       mutate: async (tx, receipt) => {
-        const { now, tier } = await this.openRenderAdmission(tx, scope, projectId);
+        const { now, tier, admission } = await this.openRenderAdmission(tx, scope, projectId);
         // Every install replaces the whole set under the Project lock held here, so a row that is still here belongs
         // to the installed result.
         const spare = await tx.spareMoment.findFirst({ where: { id: spareId, projectId } });
@@ -2278,7 +2280,7 @@ export class ClipService {
         const highest = await tx.clip.aggregate({ where: { projectId, workflowRunId: spare.workflowRunId }, _max: { index: true } });
         const clip = await tx.clip.create({ data: { ...row, id: spare.id, projectId, workflowRunId: spare.workflowRunId, index: (highest._max.index ?? -1) + 1 } });
         await tx.spareMoment.delete({ where: { id: spare.id } });
-        return this.acceptRenders(tx, { projectId, receiptId: receipt.receiptId, clips: [clip], resolution: "1080p", tier, now,
+        return this.acceptRenders(tx, { projectId, receiptId: receipt.receiptId, clips: [clip], resolution: "1080p", tier, now, admission,
           aspectRatios: normalizeAspectRatios(run.contentPack ? [defaultAspectRatioSchema.parse(run.contentPack.defaultAspectRatio)] : undefined) });
       },
     }).catch((error: unknown) => {

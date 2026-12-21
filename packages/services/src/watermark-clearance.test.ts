@@ -389,7 +389,7 @@ describe("ClipRender.watermark is written on completion and cleared on every res
       workflowRun: { findUnique: () => null, findFirst: () => { throw STOP; } },
     });
     await expect(new WorkflowRunLifecycle({ prisma: {} as PrismaClient }).admitClipRendering({ projectId: PROJECT, idempotencyKey: "render:1",
-      variants: [{ clipId: CLIP, aspectRatio: "ratio_9_16", resolution: "1080p" }] }, tx)).rejects.toBe(STOP);
+      variants: [{ clipId: CLIP, aspectRatio: "ratio_9_16", resolution: "1080p" }] }, { tx, admission: { epoch: 1, admissionOpen: true } })).rejects.toBe(STOP);
     const reset = writes.find((write) => write.model === "clipRender" && write.method === "updateMany");
     expect(reset?.args.data).toMatchObject({ status: "pending", storageKey: null, resolution: "1080p", watermark: false });
   }));

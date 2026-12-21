@@ -2,7 +2,7 @@ import {recoverProjectNotificationDeliveries} from "./notification-execution";
 import { WorkflowFailure, WorkflowAttemptLost, type WorkflowAttemptRef } from "./workflow-attempt-contract";
 export { WORKFLOW_LEASE_DURATION_MS, type WorkflowAttemptContext, WorkflowFailure, WorkflowAttemptLost, workflowHttpFailureDisposition, workflowFailureFromUnknown, rethrowWorkflowAttemptLost, type WorkflowFailureDisposition, type WorkflowAttemptRef } from "./workflow-attempt-contract";
 import { randomUUID } from "node:crypto";
-import { readExecutionAdmission, assertExecutionAdmissionOpen } from "./execution-admission";
+import { readExecutionAdmission, assertExecutionAdmissionOpen, type ExecutionAdmission } from "./execution-admission";
 import { queueLibraryIndex, recoverLibraryIndex } from "./library-index";
 import { cancelRenderGroupsWithinTransaction, admitRenderGroupsWithinTransaction, failUnfinishedRendersWithinTransaction, renderGroupParentProgress, renderGroupParentSettlement, type RenderGroupAdmission } from "./render-group-lifecycle";
 import { renderGroupExecutionInputHash, renderGroupExportIdentity, renderGroupConfigurationFromIdentity, partitionRenderGroups, retryableTransactionFailure, type RenderGroupRef } from "./render-group-contract";
@@ -839,19 +839,22 @@ export class WorkflowRunLifecycle {
   }
 
   /** Ordinary render requests mutate their variants and register the run in
-   * one admission transaction, including when an active run absorbs them. */
+   * one admission transaction, including when an active run absorbs them. The
+   * caller's transaction already holds the render admission locks
+   * (`lockRenderAdmissionWithinTransaction`); `admission` is what they read. */
   async admitClipRendering(input: { projectId: string; idempotencyKey: string; variants: readonly {
     clipId: string; aspectRatio: Prisma.ClipRenderCreateManyInput["aspectRatio"]; resolution: Prisma.ClipRenderCreateManyInput["resolution"];
-  }[] }, transactionClient?: TransactionClient): Promise<{ id: string; created: boolean }> {
-    return this.admitRoot({ projectId: input.projectId, idempotencyKey: input.idempotencyKey, stage: "clip_rendering" }, input.variants, transactionClient);
+  }[] }, held?: { tx: TransactionClient; admission: ExecutionAdmission }): Promise<{ id: string; created: boolean }> {
+    return this.admitRoot({ projectId: input.projectId, idempotencyKey: input.idempotencyKey, stage: "clip_rendering" }, input.variants, held);
   }
 
   private async admitRoot(input: AdmitWorkflowRunInput, variants?: readonly {
     clipId: string; aspectRatio: Prisma.ClipRenderCreateManyInput["aspectRatio"]; resolution: Prisma.ClipRenderCreateManyInput["resolution"];
-  }[], transactionClient?: TransactionClient): Promise<{ id: string; created: boolean }> {
+  }[], held?: { tx: TransactionClient; admission: ExecutionAdmission }): Promise<{ id: string; created: boolean }> {
     const admit = async (tx: TransactionClient) => {
-        const admission = await readExecutionAdmission(tx);
-        await this.lockAdmissionProject(tx, input.projectId);
+        // Both locks last until commit, so a caller that holds them needs neither again.
+        const admission = held?.admission ?? await readExecutionAdmission(tx);
+        if (!held) await this.lockAdmissionProject(tx, input.projectId);
         const existing = await tx.workflowRun.findUnique({
           where: {
             projectId_idempotencyKey: {
@@ -924,7 +927,7 @@ export class WorkflowRunLifecycle {
         await this.dispatchRunWithinTransaction(tx, admitted.id);
         return admitted;
     };
-    if (transactionClient) return admit(transactionClient);
+    if (held) return admit(held.tx);
     try { return await this.transaction(admit); }
     catch (error) { return this.recoverAdmissionConflict(input, error); }
   }
