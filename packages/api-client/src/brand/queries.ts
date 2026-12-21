@@ -8,6 +8,7 @@ import {
 import { parseResponse } from "hono/client";
 import type { BrandProfilesPageQuery } from "@narriflow/validators/api/brand";
 import { type ApiTransport, scopedKey, type WorkspaceScope } from "../core";
+import { liveRead } from "../progress/live-read";
 import { type BrandClient, createBrandClient } from "./client";
 
 /** What a brand query needs: the shared transport and the identity + Workspace the cache entry belongs to. */
@@ -266,6 +267,33 @@ export function brandQueries(api: BrandApi) {
 }
 
 export type BrandQueries = ReturnType<typeof brandQueries>;
+
+/**
+ * For a panel that reads a clip's generated jobs itself (the Studio image
+ * panel): one query in the `generated-jobs` family whose read is the panel's
+ * own `read`. Mounting does not read; a `generated_media` notice for its
+ * Project re-reads it, and while a job is `active` the shared live read
+ * bounds a lost notice (60 to 90 s, 30 to 45 s with the Workspace socket down).
+ */
+export function generatedJobsFollowQuery(
+  scope: WorkspaceScope,
+  projectId: string,
+  clipId: string,
+  read: () => Promise<unknown>,
+  { active, down }: { active: boolean; down: boolean },
+) {
+  return queryOptions({
+    queryKey: [...scopedKey(scope, "brand", "generated-jobs", { projectId, clipId }), "follow"],
+    queryFn: async () => {
+      await read();
+      return Date.now();
+    },
+    initialData: 0,
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+    ...liveRead<number>({ inFlight: () => active, down }),
+  });
+}
 
 /** Hono's client takes query values as strings; drop unset ones and stringify the rest. */
 function stringified(filters: object): Record<string, string> {

@@ -1,9 +1,9 @@
-import { describe, expect, test } from "bun:test";
-import { QueryClient, QueryObserver } from "@tanstack/query-core";
+import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
+import { QueryClient, QueryObserver, environmentManager, focusManager } from "@tanstack/query-core";
 import { type ApiTransport, scopedKey, type WorkspaceScope } from "../core";
 import { brandMutations } from "./mutations";
 import { workspaceNoticeReads } from "../progress/notices";
-import { applyBrandLook, applyBrandProfile, brandQueries, invalidateBrand, markBrandStale } from "./queries";
+import { applyBrandLook, applyBrandProfile, brandQueries, generatedJobsFollowQuery, invalidateBrand, markBrandStale } from "./queries";
 import { studioQueries } from "../studio/queries";
 
 const scope: WorkspaceScope = { userId: "user-1", workspaceId: "workspace-1" };
@@ -524,5 +524,59 @@ describe("writing a confirmed response into the cache", () => {
     expect(stale(queryClient, "brand", "kit")).toBe(true);
     expect(stale(queryClient, "brand", "fonts")).toBe(false);
     expect(queryClient.getQueryState(scopedKey(other, "brand", "kit") as unknown[])?.isInvalidated).toBe(false);
+  });
+});
+
+describe("a panel that reads its own generated jobs", () => {
+  const OTHER_PROJECT = "22222222-2222-4222-8222-222222222222";
+  const CLIP = "33333333-3333-4333-8333-333333333333";
+  beforeEach(() => { jest.useFakeTimers(); environmentManager.setIsServer(() => false); focusManager.setFocused(true); });
+  afterEach(() => { jest.useRealTimers(); environmentManager.setIsServer(() => typeof window === "undefined"); focusManager.setFocused(undefined); });
+
+  async function advance(ms: number) {
+    for (let step = 0; step < ms; step += 100) {
+      jest.advanceTimersByTime(100);
+      for (let round = 0; round < 6; round += 1) await new Promise((resolve) => setImmediate(resolve));
+    }
+  }
+
+  function panel(queryClient: QueryClient, active: boolean, projectId = ID) {
+    const reads = { count: 0 };
+    const options = (activeNow: boolean) => generatedJobsFollowQuery(scope, projectId, CLIP, async () => { reads.count += 1; }, { active: activeNow, down: false });
+    const observer = new QueryObserver(queryClient, options(active));
+    return { reads, observer, options, stop: observer.subscribe(() => {}) };
+  }
+
+  test("mounting reads nothing (the panel's own first read does); 0 GETs with nothing active", async () => {
+    const queryClient = new QueryClient();
+    const idle = panel(queryClient, false);
+    await advance(10 * 60_000);
+    expect(idle.reads.count).toBe(0);
+    idle.stop();
+  });
+
+  test("while a job is active, at most 1 GET a minute plus 1 per notice (was 24 a minute at 2.5 s)", async () => {
+    const queryClient = new QueryClient();
+    const busy = panel(queryClient, true);
+    const other = panel(queryClient, true, OTHER_PROJECT);
+    await advance(10 * 60_000);
+    // One read every 60–90 s.
+    expect(busy.reads.count).toBeGreaterThanOrEqual(6);
+    expect(busy.reads.count).toBeLessThanOrEqual(10);
+    const before = { busy: busy.reads.count, other: other.reads.count };
+    await Promise.all(workspaceNoticeReads(scope, "generated_media", ID).map((filters) => queryClient.invalidateQueries(filters)));
+    await advance(100);
+    expect(busy.reads.count).toBe(before.busy + 1);
+    expect(other.reads.count).toBe(before.other);
+    busy.stop(); other.stop();
+  });
+
+  test("a hidden tab reads nothing", async () => {
+    const queryClient = new QueryClient();
+    const busy = panel(queryClient, true);
+    focusManager.setFocused(false);
+    await advance(10 * 60_000);
+    expect(busy.reads.count).toBe(0);
+    busy.stop();
   });
 });

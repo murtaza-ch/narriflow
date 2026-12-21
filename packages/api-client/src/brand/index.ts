@@ -9,6 +9,7 @@ export {
   applyBrandProfile,
   brandClientFor,
   brandQueries,
+  generatedJobsFollowQuery,
   invalidateBrand,
   markBrandStale,
 } from "./queries";

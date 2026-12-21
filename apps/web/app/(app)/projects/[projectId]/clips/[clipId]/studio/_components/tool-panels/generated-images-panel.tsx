@@ -30,7 +30,10 @@ import {
 } from "lucide-react";
 import { Spinner } from "@narriflow/ui/components/spinner";
 import { toaster } from "@narriflow/ui/components/toaster";
-import type { BrandClient } from "@narriflow/api-client/brand";
+import { type BrandClient, generatedJobsFollowQuery } from "@narriflow/api-client/brand";
+import { useWorkspaceProgress } from "@narriflow/api-client/progress";
+import { useQuery } from "@tanstack/react-query";
+import { useApiRuntime } from "@/app/_components/api-provider";
 import type { InferResponseType } from "hono/client";
 import { STUDIO_EDIT_LIMITS } from "@narriflow/validators";
 import type { StudioVisualAsset } from "../studio-shell";
@@ -229,11 +232,14 @@ export function GeneratedImagesPanel() {
   const hasActiveJob = jobs.some((job) =>
     ["queued", "running"].includes(job.status) || (job.status === "waiting" && !job.outcomeUnknown),
   );
-  useEffect(() => {
-    if (!hasActiveJob) return;
-    const interval = window.setInterval(() => void refresh(), 2_500);
-    return () => window.clearInterval(interval);
-  }, [hasActiveJob, refresh]);
+  // A job's change sends a `generated_media` notice that re-reads this panel at once; while a job is
+  // active the shared live read bounds a lost notice. The read is the panel's own `refresh`.
+  const jobsScope = studioApi?.scope ?? null;
+  const workspaceDown = useWorkspaceProgress(useApiRuntime(), jobsScope);
+  useQuery({
+    ...generatedJobsFollowQuery(jobsScope ?? { userId: "", workspaceId: "" }, clipInfo.projectId, clipInfo.id, refresh, { active: hasActiveJob, down: workspaceDown }),
+    enabled: jobsScope !== null,
+  });
 
   const generate = async () => {
     const authored = prompt.trim();
