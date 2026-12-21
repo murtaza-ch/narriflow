@@ -14,7 +14,7 @@ import { configurationState } from "../_lib/configuration-state";
 import { IntakeProvider } from "../_lib/intake-context";
 import { decideResume, decideResumeFailure, deniedImportDestination, type ResumeDecision } from "../_lib/resume-decision";
 import { type SourcePickerConfig, sourcePickerConfig } from "../_lib/source-pickers";
-import { useEntryGeneration } from "../_lib/upload-entry";
+import { MarkCommittedEntry, useEntryGeneration } from "../_lib/upload-entry";
 import UploadLoading from "../loading";
 import { UploadShell } from "./upload-shell";
 
@@ -37,8 +37,6 @@ interface Entry {
   mode: "clip" | "caption_only";
 }
 
-const FRESH_ENTRY: Entry = { url: null, file: false, drive: false, projectId: null, mode: "clip" };
-
 function readEntry(params: URLSearchParams): Entry {
   return {
     url: params.get("url"),
@@ -55,10 +53,14 @@ function readEntry(params: URLSearchParams): Entry {
  */
 export function UploadScreen() {
   const scope = useWorkspaceScope();
-  // A link to a new import (a failed import's "Upload video instead") opens it fresh.
-  const entryGeneration = useEntryGeneration(useSearchParams().toString());
+  // A link naming another import (a failed import's "Upload video instead", Back to a draft) opens it anew.
+  const { generation, markCommitted } = useEntryGeneration(useSearchParams().get("project"));
   if (!scope) return <UploadLoading />;
-  return <UploadContent key={`${scope.workspaceId}:${entryGeneration}`} scope={scope} />;
+  return (
+    <MarkCommittedEntry value={markCommitted}>
+      <UploadContent key={`${scope.workspaceId}:${generation}`} scope={scope} />
+    </MarkCommittedEntry>
+  );
 }
 
 function UploadContent({ scope }: { scope: WorkspaceScope }) {
@@ -71,8 +73,7 @@ function UploadContent({ scope }: { scope: WorkspaceScope }) {
     openedWith.projectId ? { kind: "pending" } : { kind: "fresh" },
   );
   const [deviceSessionState, setDeviceSessionState] = useState<"idle" | "saving" | "saved" | "failed">("idle");
-  // Nothing to resume starts over, as the old redirect to /upload did: the link's other settings go too.
-  const entry = decision.kind === "restart" ? FRESH_ENTRY : openedWith;
+  const entry = openedWith;
 
   const configuration = useQuery(ingestConfigurationQueryOptions({ transport, scope }));
   const resume = useQuery({
@@ -141,7 +142,14 @@ function UploadContent({ scope }: { scope: WorkspaceScope }) {
       />
     );
   }
-  if (options === "loading" || !configuration.data || decision.kind === "pending" || decision.kind === "open_project") {
+  // Nothing to resume starts over at /upload, whose link opens a fresh page: no form until then.
+  if (
+    options === "loading" ||
+    !configuration.data ||
+    decision.kind === "pending" ||
+    decision.kind === "open_project" ||
+    decision.kind === "restart"
+  ) {
     return <UploadLoading />;
   }
 

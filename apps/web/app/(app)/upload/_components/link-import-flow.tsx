@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { type BrandTemplateSummary, type DraftFinishing, type GenerationMode, type LinkProviderId } from "@narriflow/validators";
 import type { LinkResumeData } from "@narriflow/validators/api/ingest";
 import { useIntake } from "../_lib/intake-context";
+import { useMarkCommittedEntry } from "../_lib/upload-entry";
 import { committedConfigure, linkRecipeDraftKey, writeLinkRecipeDraft } from "../_lib/link-recipe-draft";
 import type { ProcessingRange } from "../_lib/recipe-settings";
 import type { UploadRecipeContext, UploadRecipeForm } from "../_lib/upload-recipe-form";
@@ -73,6 +74,7 @@ export function LinkImportFlow({
   onChangeSource,
 }: LinkImportFlowProps) {
   const router = useRouter();
+  const markCommitted = useMarkCommittedEntry();
   const intake = useIntake();
   const [step, setStep] = useState<"commit" | "configure">(
     resumeData ? "configure" : "commit",
@@ -137,6 +139,8 @@ export function LinkImportFlow({
     setFromDrivePicker(driveFile !== null);
     setStep("configure");
     onCommitted?.();
+    // The link now names this import; marked first, so the page keeps this form.
+    markCommitted(result.projectId);
     router.replace(`/upload?project=${result.projectId}`, { scroll: false });
   }
 
