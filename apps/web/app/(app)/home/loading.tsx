@@ -28,12 +28,12 @@ export default function HomeLoading() {
             </h1>
             <p className={styles.description}>Find your best moments. Turn them into captioned clips, ready to share.</p>
             <div className={styles.importArea}>
-              {/* The paste-link field, then "Upload a file" and "Import a podcast" */}
-              <Bone h={{ base: "60px", md: "67px" }} borderRadius="14px" />
-              <div className={styles.importLinks}>
-                <Bone h="34px" w="119px" borderRadius="8px" />
-                <Bone h="34px" w="141px" borderRadius="8px" />
-              </div>
+              {/* The composer: the two mode cards, then the field */}
+              <SimpleGrid columns={2} gap="2.5" mb="3">
+                <Bone h="70px" borderRadius="18px" />
+                <Bone h="70px" borderRadius="18px" />
+              </SimpleGrid>
+              <Bone h="60px" borderRadius="20px" />
             </div>
           </div>
         </div>

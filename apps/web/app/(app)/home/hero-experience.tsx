@@ -1,9 +1,8 @@
 "use client";
 
 import { useState, type CSSProperties, type PointerEvent } from "react";
-import Link from "next/link";
-import { Pause, Play, Rss, Upload } from "lucide-react";
-import { HeroPasteLinkField } from "./dashboard-client";
+import { Pause, Play } from "lucide-react";
+import { HomeComposer } from "./home-composer";
 import styles from "./hero-experience.module.css";
 import { CutArtwork } from "./cut-artwork";
 
@@ -44,11 +43,7 @@ export function HeroExperience({ canCreate, readOnlyReason = null }: { canCreate
           <p className={styles.description}>Find your best moments. Turn them into captioned clips, ready to share.</p>
           {canCreate ? (
             <div className={styles.importArea}>
-              <HeroPasteLinkField />
-              <div className={styles.importLinks}>
-                <Link href="/upload"><Upload size={15} />Upload a file</Link>
-                <Link href="/upload?source=rss"><Rss size={15} />Import a podcast</Link>
-              </div>
+              <HomeComposer />
             </div>
           ) : (
             // A paused workspace is explained, with its way out, by the shell's status notice.
