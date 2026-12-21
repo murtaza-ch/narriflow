@@ -194,7 +194,7 @@ function ProjectBody({
 					view={view}
 					plan={plan}
 					actor={actor}
-					clipsTabActive={activeTab === "clips"}
+					clipsTabActive={activeTab === "clips" && tabReady}
 				/>
 				{view.viewOnlyNote ? (
 					<Flex

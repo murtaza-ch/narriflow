@@ -402,8 +402,9 @@ function useProgressDisplay({
   }
   if (working && !sawWork) setSawWork(true);
   // Finished while the tab was hidden: the results took over unseen, so coming
-  // back shows them instead of replaying the bar's finish.
-  if (sawWork && progress.complete && !visible) setSawWork(false);
+  // back shows them instead of replaying the bar's finish. Only once the
+  // snapshot agrees the work is over, or the line above would undo this.
+  if (sawWork && !working && progress.complete && !visible) setSawWork(false);
 
   // Close to 100 the bar finishes under its cap; further away the results take over at once.
   const finishing =

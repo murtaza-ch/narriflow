@@ -813,6 +813,24 @@ describe("the processing bar on the real Clips tab", () => {
     expect(page.host.querySelector("[data-clips]")?.textContent).toBe("3 clips");
   });
 
+  test("a live completion before the refetch, then hiding the tab, settles without a render loop", async () => {
+    now = T0 + 300_000;
+    const state = rendering();
+    const page = await mount(state);
+    await tick(8);
+    const completed = event(301, "clip_rendering", "completed", 100);
+    now = T0 + 301_000;
+    // The stream says done while the snapshot still says working.
+    await live(completed);
+    await setVisible(false);
+    await tick(2);
+    now += 100;
+    await page.show(succeeded(state, completed));
+    await setVisible(true);
+    expect(bar(page.host)).toBeNull();
+    expect(page.host.querySelector("[data-clips]")?.textContent).toBe("3 clips");
+  });
+
   test("a success while the tab is hidden, far from 100, hands off to the clips on return without animating", async () => {
     now = T0 + 200_000;
     const state = rendering();

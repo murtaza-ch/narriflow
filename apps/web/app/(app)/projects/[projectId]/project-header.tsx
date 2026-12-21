@@ -49,7 +49,7 @@ export function ProjectHeader({
 	view: ProjectView;
 	plan: PlanFacts;
 	actor: ProjectActor;
-	/** The Clips tab is open, so its processing panel shows the pipeline while work runs or finishes. */
+	/** The Clips tab is open and loaded, so its processing panel shows the pipeline while work runs or finishes. */
 	clipsTabActive: boolean;
 }) {
 	const { finishing, clips } = detail;
