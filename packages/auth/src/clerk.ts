@@ -81,7 +81,9 @@ function isUndecodableJwt(token: string): boolean {
   if (token.split(".").length !== 3) return false;
   try {
     const { header, payload } = decodeJwt(token);
-    return [header, payload].some((part) => typeof part !== "object" || part === null || Array.isArray(part));
+    if ([header, payload].some((part) => typeof part !== "object" || part === null || Array.isArray(part))) return true;
+    // Clerk turns `kid` into a key-cache lookup and throws on a value that is not a string.
+    return header.kid !== undefined && typeof header.kid !== "string";
   } catch {
     return true;
   }
