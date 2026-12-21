@@ -142,6 +142,11 @@ async function continueDispatchDelivery(bindings: ApiWorkerBindings, ids: readon
   }
 }
 
+/** Logs carry a stable code, never a driver's raw message (it can embed a connection string). */
+const failureCode = (error: unknown) => error instanceof ExecutionDispatchError ? error.code : error instanceof Error ? error.name : "unknown";
+/** The watch is optional work inside a driver step, so its retry registration gets a bounded wait. */
+const ACQUISITION_RETRY_REGISTRATION_MS = 10_000;
+
 export interface AcquisitionWatchPorts {
   /** Commits the acquisition check for a spawned Modal attempt; null when there is nothing to watch. */
   register(reference: ExecutionDispatchReference): Promise<string | null>;
@@ -167,13 +172,22 @@ export function createAcquisitionWatch(bindings: ApiWorkerBindings, ports: Acqui
       if (outcome.status === "acknowledged") return;
       console.warn(JSON.stringify({ level: "warn", message: "modal_acquisition_watch_unacknowledged", dispatchId, checkId: check, status: outcome.status }));
     } catch (error) {
-      console.warn(JSON.stringify({ level: "warn", message: "modal_acquisition_watch_deferred", dispatchId, ...(check ? { checkId: check } : {}), errorCode: error instanceof Error ? error.message : "unknown" }));
+      console.warn(JSON.stringify({ level: "warn", message: "modal_acquisition_watch_deferred", dispatchId, ...(check ? { checkId: check } : {}), errorCode: failureCode(error) }));
     }
     // A check that never committed has no id; the hourly sweep is its only repair.
     if (!check) return;
-    try { await continueDispatchDelivery(bindings, [check]); }
-    catch (error) {
-      console.warn(JSON.stringify({ level: "warn", message: "modal_acquisition_retry_unregistered", dispatchId, checkId: check, errorCode: error instanceof Error ? error.message : "unknown" }));
+    // If this also fails, the hourly sweep is the repair, as before the retry existed.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        continueDispatchDelivery(bindings, [check]),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("AcquisitionRetryTimeout")), ACQUISITION_RETRY_REGISTRATION_MS); }),
+      ]);
+    } catch (error) {
+      const code = error instanceof Error && error.message === "AcquisitionRetryTimeout" ? "retry_registration_timeout" : failureCode(error);
+      console.warn(JSON.stringify({ level: "warn", message: "modal_acquisition_retry_unregistered", dispatchId, checkId: check, errorCode: code }));
+    } finally {
+      clearTimeout(timer);
     }
   };
 }

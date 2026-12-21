@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { DatabaseScope } from "@narriflow/db/client";
 import { executionDispatchIdentity, executionDispatchRetryId } from "@narriflow/services/execution-dispatch";
 import { withExecutionDispatchScheduler } from "@narriflow/services/execution-dispatch-runtime";
@@ -108,17 +108,41 @@ test("an acquisition check that is not acknowledged continues in its retry Workf
   ];
   const registered: string[][] = [];
   for (const deliver of outcomes) {
-    const check = crypto.randomUUID(), created: string[] = [];
+    const check = crypto.randomUUID(), created: string[] = [], params: unknown[] = [];
     const row = { id: check, deploymentEpoch: 1, kind: "maintenance", subjectKind: "maintenance", subjectId: `ma1.${spawned.dispatchId}`, generation: 1, inputHash: spawned.inputHash, deliveryKey: "ed_x", dueAt: new Date(0),
       nextDeliveryAt: new Date(), deliveryAttempts: 1, acknowledgedAt: null, destinationId: null, wakeKind: null, deadlineKind: null, observedDeadlineAt: null, deadLetteredAt: null, errorCode: null };
     const database = { $queryRaw: async () => [row] } as unknown as PrismaClient;
-    const bindings = { MAINTENANCE: { create: async (input: { id: string; params: unknown }) => { created.push(input.id); expect(input.params).toMatchObject({ dispatchId: check, kind: "maintenance" }); return { id: input.id }; } } } as unknown as ApiWorkerBindings;
+    const bindings = { MAINTENANCE: { create: async (input: { id: string; params: unknown }) => { created.push(input.id); params.push(input.params); return { id: input.id }; } } } as unknown as ApiWorkerBindings;
     const watch = createAcquisitionWatch(bindings, { register: async () => check, deliver });
     // The driver step neither fails nor waits on the retry.
     await expect(scoped(database).run(() => watch(deadline))).resolves.toBeUndefined();
     registered.push(created.map(id => id === executionDispatchRetryId({ dispatchId: check }) ? "nf_retry_<check>" : id));
+    for (const param of params) expect(param).toMatchObject({ dispatchId: check, kind: "maintenance" });
   }
   expect(registered).toEqual([["nf_retry_<check>"], ["nf_retry_<check>"], ["nf_retry_<check>"], []]);
+});
+
+test("a stalled retry registration is abandoned after a bounded wait and logged by code, not message", async () => {
+  const spawned: ExecutionDispatchReference = { ...reference, kind: "modal_execution" };
+  const deadline = { reference: spawned, attemptToken: crypto.randomUUID(), kind: "operation" as const, observedDeadlineAt: new Date().toISOString() };
+  const check = crypto.randomUUID();
+  const row = { id: check, deploymentEpoch: 1, kind: "maintenance", subjectKind: "maintenance", subjectId: `ma1.${spawned.dispatchId}`, generation: 1, inputHash: spawned.inputHash, deliveryKey: "ed_x", dueAt: new Date(0),
+    nextDeliveryAt: new Date(), deliveryAttempts: 1, acknowledgedAt: null, destinationId: null, wakeKind: null, deadlineKind: null, observedDeadlineAt: null, deadLetteredAt: null, errorCode: null };
+  const database = { $queryRaw: async () => [row] } as unknown as PrismaClient;
+  const bindings = { MAINTENANCE: { create: () => new Promise(() => {}), get: () => new Promise(() => {}) } } as unknown as ApiWorkerBindings;
+  const watch = createAcquisitionWatch(bindings, { register: async () => check, deliver: async () => { throw new Error("connect postgres://user:secret@host/db"); } });
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = ((fn: () => void) => realSetTimeout(fn, 0)) as unknown as typeof setTimeout;
+  try {
+    await expect(scoped(database).run(() => watch(deadline))).resolves.toBeUndefined();
+    const lines = warn.mock.calls.map(call => String(call[0]));
+    expect(lines.join("\n")).not.toContain("secret");
+    expect(lines.some(line => line.includes("modal_acquisition_retry_unregistered") && line.includes("retry_registration_timeout"))).toBe(true);
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    warn.mockRestore();
+  }
 });
 
 test("a failed retry registration for an acquisition check never fails the driver step", async () => {
