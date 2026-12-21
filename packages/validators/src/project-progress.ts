@@ -304,10 +304,12 @@ export function deriveProjectPipeline(input: {
     errorCode: null,
   };
   const hasAsset = input.renderVariants.some(variant => variant.hasAsset);
+  // Without its run (a newer dub is the latest run, say), the clips' own render
+  // rows decide: one still in flight keeps the stage going, whatever finished.
   const render: ProcessingStageInput = stageFromRun("clip_rendering") ?? {
-    status: hasAsset ? "completed"
-      : input.renderVariants.some(variant => variant.status === "rendering") ? "running"
+    status: input.renderVariants.some(variant => variant.status === "rendering") ? "running"
       : input.renderVariants.some(variant => variant.status === "pending") ? "queued"
+      : hasAsset ? "completed"
       : input.renderVariants.length > 0 && input.renderVariants.every(variant => variant.status === "failed") ? "failed" : null,
     progress: hasAsset ? 100 : 0,
     errorCode: null,

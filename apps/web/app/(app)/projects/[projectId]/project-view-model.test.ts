@@ -330,6 +330,26 @@ describe("A dub's run belongs to the Dubbing tab", () => {
 		expect(afterDub.headerBadge).toBeNull();
 	});
 
+	test("a dub that starts mid-render keeps the first generation's card and the page current", () => {
+		// The newer dub is the relevant run, so the render's state comes from the clips' rows.
+		const first = view({
+			run: dubRun("running"),
+			progress: { active: true, status: "processing", label: "Dubbing" },
+			clips: [clipWith("a", ["completed"]), clipWith("b", ["rendering"])],
+		});
+		expect(first.render.status).toBe("running");
+		expect(first.showProcessingPanel).toBe(true);
+		expect(first.pipelineWorking).toBe(true);
+		const rerender = view({
+			run: dubRun("running"),
+			progress: { active: true, status: "processing", label: "Dubbing" },
+			clips: [clipWith("a", ["completed"]), clipWith("b", ["pending"])],
+			settledRenderBatch: true,
+		});
+		expect(rerender.showProcessingPanel).toBe(false);
+		expect(rerender.pipelineWorking).toBe(true);
+	});
+
 	test("a running dub is not clip work in flight", () => {
 		const dubbing = view({
 			run: dubRun("running"),

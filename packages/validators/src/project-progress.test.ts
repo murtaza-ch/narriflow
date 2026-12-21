@@ -160,10 +160,18 @@ describe("project pipeline state", () => {
 
   test.each([
     [
-      "success wins",
+      "a variant still in flight keeps it going, whatever already finished",
       [
         { status: "completed", hasAsset: true },
         { status: "rendering", hasAsset: false },
+      ],
+      "active",
+    ],
+    [
+      "one success settles a batch with failures",
+      [
+        { status: "completed", hasAsset: true },
+        { status: "failed", hasAsset: false },
       ],
       "done",
     ],
