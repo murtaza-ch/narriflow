@@ -11,6 +11,8 @@ For unfamiliar features, don't write from scratch, first search github for open-
 
 Channel both "measure twice, cut once" and YAGNI. Fight scope creep. Honor the developer's intent in a minimal, realistic way.
 
+Slowness is a bug. Never mistake patience for progress. When a workflow drags, stop waiting it out; diagnose the bottleneck, fix it before you run it again, and record reusable findings in your project notes.
+
 ## Monorepo layout (Bun + Turborepo)
 
 - `apps/web` — Next.js 16 App Router UI + Clerk sign-in. A client of the API: no database, storage, billing or provider access, no Server Actions, no backend route handlers (only docs and blog content: search, Markdown, llms text, OG images, the blog RSS feed). Biome and `bun run check:web-split` ban importing `@narriflow/{services,db,auth,mcp-core,email,api}`.
@@ -78,11 +80,11 @@ Channel both "measure twice, cut once" and YAGNI. Fight scope creep. Honor the d
 
 Local apps and deployed development apps intentionally use the same resources.
 
-| Resource | Shared selection |
-| --- | --- |
-| Neon | `narriflow-dev` / `production` / `neondb` |
-| R2 bucket | `narriflow-dev`, Cloudflare account `5359f28d385b8632c3abee12d1f5b011` |
-| Web | Local Next.js and Vercel `narriflow-dev` |
+| Resource                | Shared selection                                                                           |
+| ----------------------- | ------------------------------------------------------------------------------------------ |
+| Neon                    | `narriflow-dev` (`fragrant-sun-47011044`) / `deployed-dev` / `neondb`                      |
+| R2 bucket               | `narriflow-dev`, Cloudflare account `5359f28d385b8632c3abee12d1f5b011`                     |
+| Web                     | Local Next.js and Vercel `narriflow-dev`                                                   |
 | API / scheduler / media | One Cloudflare Worker + Workflows environment per database, Modal workspace `murtazach275` |
 
 - PostgreSQL owns domain state and dispatch obligations. Workflows schedule exact references; executors acquire a live owner through the signed control API. No polling scheduler or DB credential in Modal or the laptop.
