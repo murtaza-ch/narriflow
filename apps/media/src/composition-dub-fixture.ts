@@ -1,5 +1,5 @@
 import { planClipComposition, type CaptionOverride } from "@narriflow/composition-plan";
-import { buildClipCutPlan, captionPresetSchema, editorDocumentSchema, studioEditsSchema } from "@narriflow/validators";
+import { buildClipCutPlan, captionPresetSchema, type ClipLayoutEvidence, editorDocumentSchema, studioEditsSchema } from "@narriflow/validators";
 import {
 	bindCompositionPlanAudioInputs,
 	compileClipCompositionCommand,
@@ -36,7 +36,7 @@ export function scenarioProbe(scenario: Pick<DubScenario, "builder" | "sourceHas
 	};
 }
 
-export function planScenario(scenario: DubScenario) {
+export function planScenario(scenario: DubScenario, layout: ClipLayoutEvidence | null = null) {
 	const probe = scenarioProbe(scenario);
 	const result = planClipComposition({
 		document: editorDocumentSchema.parse({
@@ -56,7 +56,7 @@ export function planScenario(scenario: DubScenario) {
 			}] : [],
 		}),
 		source: { identity: "source:key", kind: probe.hasVideo ? "video" : "audio", width: probe.width, height: probe.height, hasAudio: probe.hasAudio },
-		evidence: { layout: null },
+		evidence: { layout },
 		assets: {
 			backgroundImage: { state: "missing" },
 			...(scenario.music ? { music: { bed: { state: "available", ref: "music:bed", durationSec: 30 } } } as const : {}),

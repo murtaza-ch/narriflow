@@ -1403,9 +1403,6 @@ function generatedFrameRateOf(probe: WorkerMediaInspection): GeneratedFrameRate 
 	return constant ? rationalText(constant) : probe.fps;
 }
 
-/** The rate a video render is delivered at: the source's own clock, or the
- *  constant rate a variable-rate source was normalized to. The encoder is told
- *  this rate and the output validator expects it, so they cannot drift apart. */
 /** The audiogram's frame rate: its `color` background (lavfi's default rate) and `showwaves` run at it. */
 export const AUDIOGRAM_FPS = 25;
 
@@ -1418,11 +1415,33 @@ export function compositionFrameRate(probe: WorkerMediaInspection): FrameRate {
 	return probe.hasVideo ? renderOutputFrameRate(probe) : { numerator: AUDIOGRAM_FPS, denominator: 1 };
 }
 
+/** The rate a video render is delivered at: the source's own clock, or the
+ *  constant rate a variable-rate source was normalized to. The encoder is told
+ *  this rate and the output validator expects it, so they cannot drift apart. */
 export function renderOutputFrameRate(probe: WorkerMediaInspection): FrameRate {
 	return (
 		probe.videoClock?.constantRate ??
 		probe.facts?.videos[0]?.rFrameRate ??
 		standardFrameRate(probe.fps) ?? { numerator: 30, denominator: 1 }
+	);
+}
+
+/**
+ * Places a cut render's composed picture on the output frame grid once,
+ * anchored at edited time 0. A cut keeps each frame's true time, which sits a
+ * fraction of a frame off the grid; the encoder's `-r` only corrects drift over
+ * 1.1 frames, so it would leave the picture up to that far from the sound.
+ * Here each frame takes the slot nearest its edited time, an empty slot repeats
+ * the previous frame, the later of two frames in one slot is kept, and the
+ * picture has `round(durationSec × rate)` slots: at most half a frame off the
+ * sound in every kept segment. The one cloned frame keeps fps's end-of-stream
+ * rounding from dropping the final slot; the trim removes it when it is spare.
+ */
+export function cutFrameGridChain(rate: FrameRate, durationSec: number): string {
+	const slots = Math.max(1, Math.round((durationSec * rate.numerator) / rate.denominator));
+	return (
+		`fps=${rate.numerator}/${rate.denominator}:start_time=0:round=near,` +
+		`tpad=stop_mode=clone:stop=1,trim=end_frame=${slots}`
 	);
 }
 
@@ -2223,9 +2242,10 @@ const SCENE_LENGTH_SAMPLE_RATE = 48000;
 
 /**
  * Lays scenes end to end on the edited clock, every frame at its planned time.
- * A cut leaves kept frames a fraction of a frame off the frame grid, and the
- * encoder's constant rate holds or drops a frame where those fractions add up,
- * so the picture keeps the length of the cut audio. Concat alone cannot carry
+ * A cut leaves kept frames a fraction of a frame off the frame grid; the cut
+ * render's trailing chain (`cutFrameGridChain`) then puts them on the grid once,
+ * holding or dropping a frame where those fractions add up, so the picture
+ * keeps the length of the cut audio. Concat alone cannot carry
  * that: it starts each segment where the last one's final frame plus its mean
  * frame spacing falls. A scene then loses the time before its first frame, and
  * a cut joined at a scene edge loses its gap.
@@ -3301,6 +3321,7 @@ function buildSingleVideoArgs(params: {
 		videoInputLabel,
 		videoClockIsEdited: isCut,
 		outputLabel: "[composition_base]",
+		...(isCut ? { trailingChain: cutFrameGridChain(renderOutputFrameRate(params.probe), clipDurationSec) } : {}),
 		backgroundImageInputIndex: bgImageInputIndex,
 		fps: generatedFrameRateOf(params.probe),
 		hdrAssets: params.hdrAssets,
@@ -3620,6 +3641,7 @@ function buildBrollVideoArgs(params: {
 		videoInputLabel,
 		videoClockIsEdited: isCut,
 		outputLabel: "[stage0]",
+		...(isCut ? { trailingChain: cutFrameGridChain(renderOutputFrameRate(params.probe), clipDurationSec) } : {}),
 		backgroundImageInputIndex: bgImageInputIndex,
 		fps: generatedFrameRateOf(params.probe),
 		hdrAssets: params.hdrAssets,

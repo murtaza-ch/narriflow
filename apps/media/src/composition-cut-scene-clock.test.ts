@@ -340,3 +340,166 @@ test.concurrent.each([
 		expect(whole.picture.frames).toBe(slots(whole.editedDurationSec));
 	});
 }, 60_000);
+
+/**
+ * RenderGroup 526239ea (2026-12-21): a 24000/1001 source whose video starts
+ * 0.041 s after its audio, the clip 445.74–474.93 s with one deletion
+ * 456.35–456.76 s (28.78 s edited, 690.0 frame slots). The first kept frame
+ * sits 0.91 of a frame after the clip start and the deletion removes 10 frames
+ * for 9.83 frames of time, so the kept frames sat 1.03 frames behind the sound
+ * after the cut: under FFmpeg's 1.1-frame sync threshold and over the
+ * validator's one frame. Every attempt delivered 689 frames.
+ *
+ * Shifted by 10560 frames (440.44 s) to start near zero, on the same phase.
+ */
+test.concurrent("the incident's cut clip fills every frame slot of its edited length", async () => {
+	await worker.withScratchDirectory("narriflow-cut-frame-grid-", async (directory) => {
+		const signal = new AbortController().signal;
+		const sourcePath = join(directory, "source.mp4");
+		await worker.execute({
+			command: "ffmpeg",
+			args: [
+				"-hide_banner", "-loglevel", "error", "-y",
+				"-itsoffset", "0.041", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=24000/1001:d=36",
+				"-f", "lavfi", "-i", "sine=f=440:r=48000:d=36",
+				"-c:v", "libx264", "-preset", "ultrafast", "-g", "24", "-c:a", "aac", "-ac", "2", sourcePath,
+			],
+			signal,
+			deadlineMs: 60_000,
+		});
+		const render = {
+			directory,
+			sourcePath,
+			signal,
+			clip: { startSec: 5.3, endSec: 34.49 },
+			deletedRanges: [{ startSec: 15.91, endSec: 16.32 }],
+			boundaries: [0, 36],
+		};
+		// Each validates on its own: the static crop is the incident's path, the split one goes through the scene graph.
+		const [whole, split] = await Promise.all([
+			renderClip({ ...render, name: "whole", subjects: () => [face("solo", 0.5)] }),
+			renderClip({ ...render, name: "split", subjects: () => [face("left", 0.25), face("right", 0.75)] }),
+		]);
+		expect(whole.layouts).toEqual(["fill"]);
+		expect(split.layouts).toEqual(["split"]);
+		for (const render of [whole, split]) {
+			expect(render.picture.frames).toBe(690);
+			expect(render.picture.durationSec).toBeCloseTo(28.77875, 6);
+		}
+	});
+}, 60_000);
+
+/**
+ * The cut picture's frame grid rule (`cutFrameGridChain`), frame by frame. A
+ * 24000/1001 source whose every frame shows its own index in its luma (16 + 8 ×
+ * (index mod 25)) is cut five times, each deletion a fraction of a frame
+ * longer or shorter than whole frames. Each kept frame takes the output slot
+ * nearest its edited time, the later of two in one slot wins, an empty slot
+ * repeats the frame before it, and the picture has round(edited × rate) slots.
+ * The clip starts 0.2 and 0.7 of a frame before a source frame, so the first
+ * kept frame lands on slot 0 or slot 1; the one-scene static crop and the
+ * multi-scene graph give the same frames.
+ */
+const GRID_FRAME_SEC = 1001 / 24000;
+const GRID_SOURCE_SEC = 20;
+/** Clip-relative deletions: 9.83, 5.51, 8.87, 4.32 and 6.95 frames long. */
+const GRID_DELETIONS = [
+	[1.5, 1.91],
+	[4.1, 4.33],
+	[7.3, 7.67],
+	[10.2, 10.38],
+	[13.6, 13.89],
+] as const;
+const GRID_CLIP_SEC = 16;
+
+/** The source frames a cut keeps, each with its edited time. */
+function keptFrames(clip: { startSec: number; endSec: number }, deletedRanges: readonly { startSec: number; endSec: number }[]) {
+	const cutPlan = buildClipCutPlan(deletedRanges, clip);
+	return cutPlan.segments.map((segment) => {
+		const frames: { index: number; editedSec: number }[] = [];
+		for (let index = Math.ceil(segment.sourceStartSec / GRID_FRAME_SEC - 1e-9); index * GRID_FRAME_SEC < segment.sourceEndSec - 1e-9; index += 1)
+			frames.push({ index, editedSec: index * GRID_FRAME_SEC - segment.sourceStartSec + segment.editedStartSec });
+		return frames;
+	});
+}
+
+/** Each decoded frame's index code, read from a 2×2 patch's luma plane (4 of its 6 yuv420p bytes). */
+async function frameCodes(path: string, signal: AbortSignal) {
+	const result = await worker.execute({
+		command: "ffmpeg",
+		args: ["-hide_banner", "-loglevel", "error", "-i", path, "-vf", "crop=2:2:10:10", "-pix_fmt", "yuv420p", "-fps_mode", "passthrough", "-f", "rawvideo", "-"],
+		signal,
+		deadlineMs: 60_000,
+		captureStdout: true,
+	});
+	return Array.from({ length: result.stdout.length / 6 }, (_, frame) => {
+		const luma = [...result.stdout.subarray(frame * 6, frame * 6 + 4)].reduce((sum, value) => sum + value, 0) / 4;
+		return Math.round((luma - 16) / 8);
+	});
+}
+
+test.concurrent.each([
+	["0.2 of a frame", 48.8],
+	["0.7 of a frame", 48.3],
+] as const)("a cut picture sits on the frame grid within half a frame of its sound, its first frame %s after the clip start", async (_name, startFrame) => {
+	await worker.withScratchDirectory("narriflow-cut-frame-grid-av-", async (directory) => {
+		const signal = new AbortController().signal;
+		const sourcePath = join(directory, "source.mp4");
+		await worker.execute({
+			command: "ffmpeg",
+			args: [
+				"-hide_banner", "-loglevel", "error", "-y",
+				"-f", "lavfi", "-i", `color=c=black:s=320x180:r=24000/1001:d=${GRID_SOURCE_SEC},geq=lum='16+8*mod(N\\,25)':cb=128:cr=128`,
+				"-f", "lavfi", "-i", `sine=f=440:r=48000:d=${GRID_SOURCE_SEC}`,
+				"-c:v", "libx264", "-preset", "ultrafast", "-crf", "1", "-g", "24", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ac", "2", sourcePath,
+			],
+			signal,
+			deadlineMs: 60_000,
+		});
+		const startSec = Number((startFrame * GRID_FRAME_SEC).toFixed(6));
+		const clip = { startSec, endSec: startSec + GRID_CLIP_SEC };
+		const deletedRanges = GRID_DELETIONS.map(([from, to]) => ({ startSec: startSec + from, endSec: startSec + to }));
+		const segments = keptFrames(clip, deletedRanges);
+		const kept = segments.flat();
+		// No kept frame sits near a rounding tie, where the rule's slot is the test's float noise.
+		for (const frame of kept) expect(Math.abs(((frame.editedSec / GRID_FRAME_SEC) % 1) - 0.5)).toBeGreaterThan(0.01);
+		const editedSec = GRID_CLIP_SEC - GRID_DELETIONS.reduce((sum, [from, to]) => sum + to - from, 0);
+		const slotCount = Math.round(editedSec / GRID_FRAME_SEC);
+		// The rule: slot s shows the last kept frame whose nearest slot is at or before s, or the first frame.
+		const expected = Array.from({ length: slotCount }, (_, slot) => kept.findLast((frame) => Math.round(frame.editedSec / GRID_FRAME_SEC) <= slot)?.index ?? kept[0]!.index);
+		const render = { directory, sourcePath, signal, clip, deletedRanges };
+		// Camera scenes switch halfway between frames, as Layout Evidence stores them.
+		const boundaries = [0, ...[90, 160, 230, 300, 370, 440].map((frame) => (frame - 0.5) * GRID_FRAME_SEC), GRID_SOURCE_SEC];
+		const [whole, scenes] = await Promise.all([
+			renderClip({ ...render, name: "whole", boundaries: [0, GRID_SOURCE_SEC], subjects: () => [face("solo", 0.5)] }),
+			renderClip({ ...render, name: "scenes", boundaries, subjects: alternating }),
+		]);
+		expect(whole.layouts).toEqual(["fill"]);
+		expect(new Set(scenes.layouts)).toEqual(new Set(["fill", "split"]));
+		for (const render of [whole, scenes]) {
+			expect(render.picture.frames).toBe(slotCount);
+			// Recover each slot's absolute source index from its code: the picture only moves forward, by under 25 frames.
+			const codes = await frameCodes(render.outputPath, signal);
+			const shown: number[] = [];
+			for (const code of codes) {
+				const previous = shown.at(-1) ?? Math.round(startFrame) - 1;
+				shown.push(previous + ((code - (previous % 25) + 25) % 25));
+			}
+			expect(shown).toEqual(expected);
+			const keptIndexes = new Set(kept.map((frame) => frame.index));
+			expect(shown.every((index) => keptIndexes.has(index))).toBe(true);
+			const holds = shown.filter((index, slot) => slot > 0 && index === shown[slot - 1]).length;
+			const drops = kept.filter((frame) => !shown.includes(frame.index)).length;
+			expect(holds - drops).toBe(slotCount - kept.length);
+			for (const segment of segments) {
+				// Picture against sound at the slot each frame is placed in, the nearest of the slots it shows in: at most half a
+				// frame. A late first frame also fills slot 0 before its own slot, as a held frame fills the slot after its own.
+				const offsets = segment.flatMap((frame) => {
+					const placed = shown.flatMap((index, slot) => (index === frame.index ? [frame.editedSec / GRID_FRAME_SEC - slot] : []));
+					return placed.length ? [Math.min(...placed.map(Math.abs))] : [];
+				});
+				expect(Math.max(...offsets)).toBeLessThanOrEqual(0.5);
+			}
+		}
+	});
+}, 60_000);

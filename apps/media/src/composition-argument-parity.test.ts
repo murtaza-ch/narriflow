@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { buildClipCutPlan } from "@narriflow/validators";
+import { buildClipCutPlan, clipLayoutEvidenceSchema } from "@narriflow/validators";
 import * as current from "./composition-ffmpeg-adapter";
 import { buildClipPreviewArgs } from "./tasks/clip-preview";
 import { dubScenarios, planScenario, scenarioProbe } from "./composition-dub-fixture";
@@ -27,9 +27,10 @@ test("CFR render and preview argument arrays remain byte-identical to the commit
   try {
     const previous = await priorModule("apps/media/src/composition-ffmpeg-adapter.ts", directory);
     const preview = await priorModule("apps/media/src/tasks/clip-preview.ts", directory);
-    // A cut clip's Scene Block sequence has since been laid on the edited clock
-    // (`layScenesOnEditedClock`); the recorded arguments pin it instead.
-    for (const scenario of dubScenarios.filter((candidate) => !(candidate.scenes && candidate.cut && candidate.builder !== "audiogram"))) {
+    // A cut clip's picture has since been laid on the edited clock
+    // (`layScenesOnEditedClock`) and placed on the output frame grid
+    // (`cutFrameGridChain`); the recorded arguments pin it instead.
+    for (const scenario of dubScenarios.filter((candidate) => !(candidate.cut && candidate.builder !== "audiogram"))) {
       const plan = planScenario(scenario);
       const schedule = current.compileCompositionPlanAudioSchedule(plan);
       for (const dub of [false, true]) {
@@ -85,4 +86,53 @@ test("VFR source video stays after music, SFX and dub for both builders with and
     expect(graph).toContain(`[${inputs.length - 2}:a]aresample=`);
     expect(graph).not.toContain("[0:a");
   }
+});
+
+/** Layout Evidence of the fixture source: one scene of two faces, or three scenes of one, two and one face that switch halfway between frames. */
+function layoutEvidence(sceneSubjects: readonly number[]) {
+  const boundaries = sceneSubjects.length === 1 ? [0, 12] : [0, 44.5 / 30, 120.5 / 30, 12];
+  const face = (id: string, cx: number) => ({ id, cx, cy: 0.4, h: 0.3, presence: 1, speechShare: null, track: [] });
+  return clipLayoutEvidenceSchema.parse({
+    version: 2, engine: "scene-evidence-v3", sourceIdentity: "source:key", analyzedAtISO: "2026-12-21T00:00:00.000Z",
+    rangeStartSec: 0, rangeEndSec: 12, sourceWidth: 1920, sourceHeight: 1080, facecam: null, contentMotion: "static",
+    scenes: sceneSubjects.map((subjects, index) => ({
+      startSec: boundaries[index], endSec: boundaries[index + 1], group: false, facecam: false, dividers: [],
+      subjects: subjects === 1 ? [face("solo", 0.5)] : [face("left", 0.25), face("right", 0.75)],
+    })),
+  });
+}
+
+test("a cut render places its whole picture on the output frame grid at every exit of the video graph; an uncut one does not", () => {
+  const layouts = { "no evidence": null, "one split scene": [2], "three camera scenes": [1, 2, 1] } as const;
+  const exits = new Set<string>();
+  for (const builder of ["single", "broll"] as const) for (const scenes of [false, true]) for (const [layoutName, subjects] of Object.entries(layouts)) for (const cut of [false, true]) {
+    const scenario = { builder, scenes, cut };
+    const plan = planScenario(scenario, subjects ? layoutEvidence(subjects) : null);
+    const args = current.compileClipCompositionCommand({
+      sourcePath: "/tmp/source.mp4", outputPath: "/tmp/output.mp4", startSec: 0, endSec: 6,
+      source: scenarioProbe(scenario), plan, targetId: "variant-1",
+      audio: current.bindCompositionPlanAudioInputs(current.compileCompositionPlanAudioSchedule(plan), {}),
+      ...(cut ? { cutPlan: buildClipCutPlan([{ startSec: 2, endSec: 3 }], { startSec: 0, endSec: 6 }) } : {}),
+      encoder: { preset: "veryfast", crf: "21" },
+      assets: { subtitlePath: null, ...(builder === "broll" ? { broll: { "broll:clip": "/tmp/broll.mp4" } } : {}) },
+    });
+    const graph = args[args.indexOf("-filter_complex") + 1]!;
+    const label = `${builder} ${scenes ? "with" : "without"} a Scene Block, ${layoutName}, ${cut ? "cut" : "uncut"}`;
+    if (!cut) {
+      expect({ label, grid: graph.includes("start_time=0:round=near") }).toEqual({ label, grid: false });
+      continue;
+    }
+    // The chain is the last filter before the composed picture's label, and appears nowhere else.
+    const chain = current.cutFrameGridChain({ numerator: 30, denominator: 1 }, plan.editedDurationSec);
+    expect(chain).toBe(`fps=30/1:start_time=0:round=near,tpad=stop_mode=clone:stop=1,trim=end_frame=${scenes ? 180 : 150}`);
+    const exit = `${chain}${builder === "broll" ? "[stage0]" : "[composition_base]"}`;
+    expect({ label, exits: graph.split(exit).length - 1, chains: graph.split("start_time=0:round=near").length - 1 }).toEqual({ label, exits: 1, chains: 1 });
+    exits.add(
+      builder === "broll" ? "b-roll overlay"
+      : scenes ? "Scene Block sequence"
+      : graph.includes("[composition_scene_lengths]") ? "camera scenes on the edited clock"
+      : graph.includes("[composition_source_clock]") ? "one scene" : "static crop",
+    );
+  }
+  expect([...exits].sort()).toEqual(["Scene Block sequence", "b-roll overlay", "camera scenes on the edited clock", "one scene", "static crop"]);
 });

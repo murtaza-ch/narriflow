@@ -6,6 +6,7 @@ import {
   bindCompositionPlanAudioInputs,
   compileClipCompositionCommand,
   compileCompositionPlanAudioSchedule,
+  cutFrameGridChain,
   renderOutputFrameRate,
 } from "./composition-ffmpeg-adapter";
 import { passthroughColor, validateRenderOutput } from "./render-output-validation";
@@ -257,7 +258,10 @@ describe("render graph clock", () => {
     const graph = graphOf(command({ source, deletedRanges: [{ startSec: 1.5, endSec: 2 }] }));
     expect(graph).toContain(`[1:v]settb=1/15,fps=15:start_time=0.000000:eof_action=pass,settb=AVTB,setpts=PTS-0[composition_constant_rate_source]`);
     expect(graph).toContain("[composition_constant_rate_source]settb=AVTB,select=");
-    expect(graph).not.toContain("tpad=stop_mode=clone:stop=1");
+    // The source grid holds no frame of its own; only the composed picture is padded onto the output frame grid, last.
+    const [beforeGrid, afterGrid] = graph.split(`${cutFrameGridChain({ numerator: 15, denominator: 1 }, 3.5)}[composition_base]`);
+    expect(afterGrid).toBeDefined();
+    expect(beforeGrid).not.toContain("tpad=stop_mode=clone:stop=1");
     expect(graph).not.toContain("PREV_INPTS");
   });
 

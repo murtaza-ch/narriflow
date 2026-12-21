@@ -72,6 +72,9 @@ test("a window beyond the source still fails duration validation", async () => {
   await expect(render({ endSec: 2 })).rejects.toMatchObject({ diagnosticCodes: expect.arrayContaining(["output_video_duration_mismatch"]) });
 });
 
-test("known stream padding cannot hide an interrupted source read", async () => {
-  await expect(render({ truncated: true })).rejects.toMatchObject({ diagnosticCodes: expect.arrayContaining(["output_video_duration_mismatch"]) });
-});
+// A cut picture is padded by one frame onto the output frame grid; it still cannot reach the cut audio's length.
+for (const cut of [false, true]) {
+  test(`known stream padding cannot hide an interrupted source read, cut=${cut}`, async () => {
+    await expect(render({ truncated: true, cut })).rejects.toMatchObject({ diagnosticCodes: expect.arrayContaining(["output_video_duration_mismatch"]) });
+  });
+}

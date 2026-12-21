@@ -529,7 +529,25 @@ for (const spec of [...constantRateSpecs, ...variableRateSpecs]) {
 							!(scenario.sliver && frameTime(index) < startSec + 0.05) &&
 							!deletedRanges.some((range) => frameTime(index) >= range.startSec && frameTime(index) < range.endSec),
 					);
-					if (frameCount !== sourceFrames.length + insertedFrames) incorrectFrames.push(`seek ${clipStartSec}: ${frameCount} frames, expected ${sourceFrames.length + insertedFrames}`);
+					// What each output frame shows: a source frame (its index in `sourceFrames`) or the inserted scene (-1). An uncut picture
+					// keeps every frame. A cut one is placed on the output frame grid (`cutFrameGridChain`): each frame takes the slot
+					// nearest its edited time, the later of two in one slot wins, an empty slot repeats the frame before it (the first
+					// frame fills any slot before its own), and the picture has round(edited length × rate) slots.
+					const insertionSec = insertionFrame * spec.frameSec;
+					const shown = cutPlan.isUncut
+						? Array.from({ length: sourceFrames.length + insertedFrames }, (_, frame) =>
+								insertedFrames && frame >= insertionFrame && frame < insertionFrame + insertedFrames ? -1 : frame - (insertedFrames && frame >= insertionFrame ? insertedFrames : 0),
+							)
+						: (() => {
+								const cutEdited = sourceFrames.map((index, at) => ({ at, sec: sourceToEdited(cutPlan.map, frameTime(index)) }));
+								const placed = [
+									...cutEdited.filter((frame) => frame.sec < insertionSec || !insertedFrames),
+									...Array.from({ length: insertedFrames }, (_, k) => ({ at: -1, sec: insertionSec + k * spec.frameSec })),
+									...(insertedFrames ? cutEdited.filter((frame) => frame.sec >= insertionSec).map((frame) => ({ ...frame, sec: frame.sec + insertedFrames * spec.frameSec })) : []),
+								];
+								return Array.from({ length: Math.round(result.plan.editedDurationSec / spec.frameSec) }, (_, slot) => (placed.findLast((frame) => Math.round(frame.sec / spec.frameSec) <= slot) ?? placed[0]!).at);
+							})();
+					if (frameCount !== shown.length) incorrectFrames.push(`seek ${clipStartSec}: ${frameCount} frames, expected ${shown.length}`);
 					const output = await worker.inspectMedia({ sourcePath: outputPath, signal, deadlineMs: 5000 });
 					expect(output.hasAudio).toBe(true);
 					// Output starts at its own zero, picture and sound together: no lead-in
@@ -549,13 +567,13 @@ for (const spec of [...constantRateSpecs, ...variableRateSpecs]) {
 					};
 					const wideLayouts = new Map<string, NonNullable<ReturnType<typeof layoutAt>>>();
 					let wideFrames = 0;
-					for (let frame = 0; frame < frameCount; frame += 1) {
-						if (insertedFrames && frame >= insertionFrame && frame < insertionFrame + insertedFrames) {
+					for (let frame = 0; frame < Math.min(frameCount, shown.length); frame += 1) {
+						if (shown[frame] === -1) {
 							const rgb = [...decoded.stdout.subarray(frame * bytesPerFrame, frame * bytesPerFrame + 3)];
 							if (rgb[0]! < 200 || rgb[1]! < 200 || rgb[2]! > 60) incorrectFrames.push(`seek ${clipStartSec} frame ${frame}`);
 							continue;
 						}
-						const sourceFrame = sourceFrames[frame - (insertedFrames && frame >= insertionFrame ? insertedFrames : 0)]! + firstFrame;
+						const sourceFrame = sourceFrames[shown[frame]!]! + firstFrame;
 						const wide = sourceFrame >= spec.cameraFrames[0] && sourceFrame < spec.cameraFrames[1];
 						const layout = layoutAt(sourceFrame);
 						if (wide && layout) {
