@@ -245,14 +245,16 @@ export function deriveProjectView(detail: ProjectDetail, project: ProjectRecord)
 		(stage) => stage.status !== null && ["queued", "running", "waiting", "failed"].includes(stage.status),
 	);
 	const renderRunning = render.status === "queued" || render.status === "running" || render.status === "waiting";
-	const clipsHaveVideo = clips.some((clip) => clip.renderVariants.some((variant) => variant.hasAsset));
+	// A settled earlier batch is what makes a render a re-render. Whether clips
+	// have a video says nothing here: re-render admission resets each render row
+	// to pending without its file, so a re-render of every clip starts with none.
 	const hasSettledRenderBatch = detail.workflowHistory.some(
 		(event) => event.stage === "clip_rendering" && ["completed", "partial", "failed"].includes(event.status),
 	);
 	const clipsStayVisible =
 		clips.length > 0 &&
 		!earlierStageUnfinished &&
-		(render.status === "failed" || (renderRunning && clipsHaveVideo && hasSettledRenderBatch));
+		(render.status === "failed" || (renderRunning && hasSettledRenderBatch));
 	const showProcessingPanel =
 		hasCommittedPack &&
 		(clips.length === 0

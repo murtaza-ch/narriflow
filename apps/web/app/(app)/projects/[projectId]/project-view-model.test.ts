@@ -248,6 +248,20 @@ describe("A failed render never hides the clips", () => {
 		expect(settled.headerBadge).toBeNull();
 	});
 
+	test("re-rendering every clip keeps the list from its first moment, before any new video exists", () => {
+		// Admission resets each clip's render row to pending without its file, so
+		// no clip has a video yet; the settled earlier batch says it is not the first.
+		const clips = Array.from({ length: 20 }, (_, index) => clipWith(`c${index}`, ["pending"]));
+		const rerender = view({
+			run: { ...failedRenderRun, workflowRunId: "r2", status: "queued", errorCode: null },
+			progress: { active: true, status: "queued", label: "Render queued" },
+			clips,
+			history: [{ ...failedRenderRun, status: "completed", progress: 100, errorCode: null }],
+		});
+		expect(rerender.showProcessingPanel).toBe(false);
+		expect(rerender.renderStatus.inFlightCount).toBe(20);
+	});
+
 	test("the initial render keeps the progress card until the whole batch settles", () => {
 		const running = view({
 			run: { ...failedRenderRun, status: "running" },
