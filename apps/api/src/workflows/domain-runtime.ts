@@ -30,11 +30,11 @@ import { readServiceEnvironment } from "@narriflow/services/runtime-environment"
 import { getWorkflowRunLifecycle } from "@narriflow/services/workflow-run-lifecycle";
 import { getTranscriptionControl } from "@narriflow/services/transcription-control-runtime";
 import { continueScribeCapacityRelease } from "@narriflow/services/transcription-admission";
-import { executionDeadlineSchema, type ExecutionDeadline, type ExecutionDispatchReference } from "@narriflow/validators/execution";
+import { executionDeadlineSchema, type ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { NonRetryableError } from "cloudflare:workflows";
 import type { ApiWorkerBindings } from "../worker-bindings";
 import { createWorkerExecutor, getWorkerRenderGroupService, getWorkerWorkflowRunService } from "../domains/execution/runtime";
-import { createWorkerExecutionScheduler, createWorkerModalDispatch } from "./scheduler";
+import { createAcquisitionWatch, createWorkerExecutionScheduler, createWorkerModalDispatch } from "./scheduler";
 import type { WorkflowCommandHandler, WorkflowDirective, WorkflowHandlerRegistry } from "./protocol";
 import { createNativeOperationDriver } from "./native-operation-driver";
 import { handOffImport, type NativeStepPhases, withNativeStepPhases } from "./native-step-phases";
@@ -64,18 +64,6 @@ function directive(result: DomainResult, deliveryId: string): WorkflowDirective 
   return { type: "complete", disposition: result.kind === "superseded" ? "superseded" : "terminal" };
 }
 
-/** Starts the acquisition watch after a confirmed spawn. A lost registration
- * costs detection only, and the hourly dispatch sweep repairs it. */
-async function watchAcquisition(deadline: ExecutionDeadline): Promise<void> {
-  if (deadline.reference.kind !== "modal_execution") return;
-  try {
-    const check = await createWorkerModalDispatch().watchAcquisition(deadline.reference);
-    if (check) await getExecutionDispatch().deliver(check);
-  } catch (error) {
-    console.warn(JSON.stringify({ level: "warn", message: "modal_acquisition_watch_deferred", dispatchId: deadline.reference.dispatchId, errorCode: error instanceof Error ? error.message : "unknown" }));
-  }
-}
-
 /** Runs one committed obligation to acknowledgement on the outbox's own backoff.
  * It only delivers: the domain command still runs behind its usual fences. */
 export function workflowDispatchRedelivery(bindings: ApiWorkerBindings): WorkflowCommandHandler {
@@ -91,6 +79,7 @@ export function workflowDispatchRedelivery(bindings: ApiWorkerBindings): Workflo
 /** Domain owners install their targeted command handlers here. Missing kinds
  * fail explicitly in the entrypoint; there is no successful default handler. */
 export function workflowDomainRegistry(bindings: ApiWorkerBindings): WorkflowHandlerRegistry {
+  const watchAcquisition = createAcquisitionWatch(bindings);
   const expireNativeDeadline = async (record: ExecutionDispatchRecord): Promise<ExecutorExpiryResult> => {
     const database = getPrismaClient();
     if (!database) throw new Error("Native deadline requires a database scope");

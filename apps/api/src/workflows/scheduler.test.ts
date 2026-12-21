@@ -7,7 +7,7 @@ import type { ExecutionDispatchReference } from "@narriflow/validators/execution
 import type { PrismaClient } from "@prisma/client";
 import type { ApiWorkerBindings } from "../worker-bindings";
 import { dispatchBackupInstanceId, dispatchContinuationInstanceId } from "./protocol";
-import { createExecutorWakeDelivery, createWorkerExecutionScheduler, deliverLocalFetchReference } from "./scheduler";
+import { createAcquisitionWatch, createExecutorWakeDelivery, createWorkerExecutionScheduler, deliverLocalFetchReference } from "./scheduler";
 import { canRunWhileFenced } from "./execution-fence";
 import { EXECUTION_RESTORE_PHASES } from "@narriflow/services/execution-restore";
 
@@ -95,6 +95,38 @@ test("a transient executor wake failure continues in a retry Workflow instead of
   const bindings = { MAINTENANCE: { create: async (input: { id: string }) => { created.push(input.id); return { id: input.id }; } } } as unknown as ApiWorkerBindings;
   await withExecutionDispatchScheduler({ deliver: async () => { throw new Error("Unreachable"); } }, () => scoped(database).run(() => createExecutorWakeDelivery(bindings)([id])));
   expect(created).toEqual([executionDispatchRetryId({ dispatchId: id })]);
+});
+
+test("an acquisition check that is not acknowledged continues in its retry Workflow inside the acquisition window", async () => {
+  const spawned: ExecutionDispatchReference = { ...reference, kind: "modal_execution", subject: { kind: "render_group", id: crypto.randomUUID() } };
+  const deadline = { reference: spawned, attemptToken: crypto.randomUUID(), kind: "operation" as const, observedDeadlineAt: new Date(Date.now() + 45 * 60_000).toISOString() };
+  const outcomes = [
+    async (id: string) => ({ status: "pending" as const, dispatchId: id, reason: "delivery_failed" as const, retryAt: new Date(Date.now() + 1_000) }),
+    async (id: string) => ({ status: "unavailable" as const, dispatchId: id }),
+    async () => { throw new Error("Hyperdrive timeout"); },
+    async (id: string) => ({ status: "acknowledged" as const, dispatchId: id, destinationId: "nf_check" }),
+  ];
+  const registered: string[][] = [];
+  for (const deliver of outcomes) {
+    const check = crypto.randomUUID(), created: string[] = [];
+    const row = { id: check, deploymentEpoch: 1, kind: "maintenance", subjectKind: "maintenance", subjectId: `ma1.${spawned.dispatchId}`, generation: 1, inputHash: spawned.inputHash, deliveryKey: "ed_x", dueAt: new Date(0),
+      nextDeliveryAt: new Date(), deliveryAttempts: 1, acknowledgedAt: null, destinationId: null, wakeKind: null, deadlineKind: null, observedDeadlineAt: null, deadLetteredAt: null, errorCode: null };
+    const database = { $queryRaw: async () => [row] } as unknown as PrismaClient;
+    const bindings = { MAINTENANCE: { create: async (input: { id: string; params: unknown }) => { created.push(input.id); expect(input.params).toMatchObject({ dispatchId: check, kind: "maintenance" }); return { id: input.id }; } } } as unknown as ApiWorkerBindings;
+    const watch = createAcquisitionWatch(bindings, { register: async () => check, deliver });
+    // The driver step neither fails nor waits on the retry.
+    await expect(scoped(database).run(() => watch(deadline))).resolves.toBeUndefined();
+    registered.push(created.map(id => id === executionDispatchRetryId({ dispatchId: check }) ? "nf_retry_<check>" : id));
+  }
+  expect(registered).toEqual([["nf_retry_<check>"], ["nf_retry_<check>"], ["nf_retry_<check>"], []]);
+});
+
+test("a failed retry registration for an acquisition check never fails the driver step", async () => {
+  const spawned: ExecutionDispatchReference = { ...reference, kind: "modal_execution" };
+  const deadline = { reference: spawned, attemptToken: crypto.randomUUID(), kind: "operation" as const, observedDeadlineAt: new Date().toISOString() };
+  const database = { $queryRaw: async () => { throw new Error("Database down"); } } as unknown as PrismaClient;
+  const watch = createAcquisitionWatch({} as ApiWorkerBindings, { register: async () => crypto.randomUUID(), deliver: async () => { throw new Error("Database down"); } });
+  await expect(scoped(database).run(() => watch(deadline))).resolves.toBeUndefined();
 });
 
 test("a local fetch spawn is acknowledged as a registration", async () => {

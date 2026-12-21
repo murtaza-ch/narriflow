@@ -1,13 +1,13 @@
 import { getPrismaClient } from "@narriflow/db/client";
 import { deliverExecutionDispatches, getExecutionDispatch } from "@narriflow/services/execution-dispatch-runtime";
-import { ExecutionDispatchError, executionDispatchRetryId, type ExecutionDispatchConfirmation, type ExecutionDispatchScheduler } from "@narriflow/services/execution-dispatch";
+import { ExecutionDispatchError, executionDispatchRetryId, type ExecutionDispatchConfirmation, type ExecutionDispatchDeliveryResult, type ExecutionDispatchScheduler } from "@narriflow/services/execution-dispatch";
 import { deliverProgressDispatch } from "@narriflow/services/progress-outbox";
 import { createModalDispatch } from "@narriflow/services/modal-dispatch";
 import { createModalBridgeClient } from "@narriflow/services/modal-bridge";
 import { readServiceEnvironment } from "@narriflow/services/runtime-environment";
 import { requireLocalFetchDevelopment } from "@narriflow/services/local-fetch-device";
 import { executionKeyRing } from "../execution-keys";
-import { executionDispatchReferenceSchema, type ExecutionDispatchReference } from "@narriflow/validators/execution";
+import { executionDispatchReferenceSchema, type ExecutionDeadline, type ExecutionDispatchReference } from "@narriflow/validators/execution";
 import type { ApiWorkerBindings } from "../worker-bindings";
 import { assertMetadataBound, dispatchBackupInstanceId, dispatchContinuationInstanceId, wakeRepeatsWaiter, workflowDispatchEventSchema, WORKFLOW_DISPATCH_EVENT } from "./protocol";
 import { canRunWhileFenced } from "./execution-fence";
@@ -125,13 +125,55 @@ export function createExecutorWakeDelivery(bindings: ApiWorkerBindings) {
     try { await deliverExecutionDispatches(ids); }
     catch (failure) {
       if (bindings.DEV_CLOUD) throw failure;
-      const dispatch = getExecutionDispatch(createWorkerExecutionScheduler(bindings));
-      for (const id of new Set(ids)) {
-        const record = await dispatch.read(id);
-        if (!record || record.acknowledgedAt || record.deadLetteredAt) continue;
-        await createConfirmed(bindings.MAINTENANCE, executionDispatchRetryId(record.reference), record.reference);
-      }
+      await continueDispatchDelivery(bindings, ids);
       console.warn(JSON.stringify({ level: "warn", message: "executor_wake_delivery_continued", wakes: ids.length }));
+    }
+  };
+}
+
+/** Each still-open dispatch gets its retry Workflow, which redelivers on the
+ * outbox's own backoff (a second for the first retry). */
+async function continueDispatchDelivery(bindings: ApiWorkerBindings, ids: readonly string[]): Promise<void> {
+  const dispatch = getExecutionDispatch(createWorkerExecutionScheduler(bindings));
+  for (const id of new Set(ids)) {
+    const record = await dispatch.read(id);
+    if (!record || record.acknowledgedAt || record.deadLetteredAt) continue;
+    await createConfirmed(bindings.MAINTENANCE, executionDispatchRetryId(record.reference), record.reference);
+  }
+}
+
+export interface AcquisitionWatchPorts {
+  /** Commits the acquisition check for a spawned Modal attempt; null when there is nothing to watch. */
+  register(reference: ExecutionDispatchReference): Promise<string | null>;
+  deliver(id: string): Promise<ExecutionDispatchDeliveryResult>;
+}
+
+/** Starts the acquisition watch after a confirmed spawn. The check must arm
+ * within the 180 s acquisition window, so an unconfirmed delivery continues in
+ * its retry Workflow rather than waiting for the hourly sweep. It never fails
+ * or holds the driver step: a lost watch costs detection only. */
+export function createAcquisitionWatch(bindings: ApiWorkerBindings, ports: AcquisitionWatchPorts = {
+  register: reference => createWorkerModalDispatch().watchAcquisition(reference),
+  deliver: id => getExecutionDispatch().deliver(id),
+}) {
+  return async (deadline: ExecutionDeadline): Promise<void> => {
+    if (deadline.reference.kind !== "modal_execution") return;
+    const dispatchId = deadline.reference.dispatchId;
+    let check: string | null = null;
+    try {
+      check = await ports.register(deadline.reference);
+      if (!check) return;
+      const outcome = await ports.deliver(check);
+      if (outcome.status === "acknowledged") return;
+      console.warn(JSON.stringify({ level: "warn", message: "modal_acquisition_watch_unacknowledged", dispatchId, checkId: check, status: outcome.status }));
+    } catch (error) {
+      console.warn(JSON.stringify({ level: "warn", message: "modal_acquisition_watch_deferred", dispatchId, ...(check ? { checkId: check } : {}), errorCode: error instanceof Error ? error.message : "unknown" }));
+    }
+    // A check that never committed has no id; the hourly sweep is its only repair.
+    if (!check) return;
+    try { await continueDispatchDelivery(bindings, [check]); }
+    catch (error) {
+      console.warn(JSON.stringify({ level: "warn", message: "modal_acquisition_retry_unregistered", dispatchId, checkId: check, errorCode: error instanceof Error ? error.message : "unknown" }));
     }
   };
 }
