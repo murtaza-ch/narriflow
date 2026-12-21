@@ -69,6 +69,8 @@ import {
 	planTranscript,
 	sourceProbeSchema,
 	deriveProjectListProgress,
+	CLIP_PIPELINE_STAGES,
+	isClipPipelineStage,
 	finishingSettingsSchema,
 	type BrandAudioSnapshot,
 	type ClipAspectRatio,
@@ -190,6 +192,26 @@ export async function withRenderEventProgress<Run extends Pick<PrismaWorkflowRun
 		select: { progress: true },
 	});
 	return event && event.progress > run.progress ? { ...run, progress: event.progress } : run;
+}
+
+/**
+ * The runs a Project's progress is derived from: the relevant run, and when
+ * that is a finished dub or export bundle, the newest clip-pipeline run too,
+ * whose outcome stays the Project's. `activeRun` is still the relevant run.
+ */
+export async function projectProgressRuns<Run extends Pick<PrismaWorkflowRun, "projectId" | "stage" | "status">>(
+	prisma: Pick<PrismaClient, "workflowRun">,
+	relevantRun: Run | null,
+) {
+	if (!relevantRun || isClipPipelineStage(relevantRun.stage) || ["queued", "running", "waiting"].includes(relevantRun.status)) {
+		return relevantRun ? [relevantRun] : [];
+	}
+	const pipelineRun = await prisma.workflowRun.findFirst({
+		where: { projectId: relevantRun.projectId, stage: { in: [...CLIP_PIPELINE_STAGES] } },
+		orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+		select: workflowRunSnapshotSelect,
+	});
+	return pipelineRun ? [relevantRun, pipelineRun] : [relevantRun];
 }
 
 function toTranscriptSnapshot(row: PrismaTranscript): TranscriptSnapshot {
@@ -592,7 +614,7 @@ export class ProjectService {
 			project,
 			progress: deriveProjectListProgress({
 				ingestStatus: row.ingestStatus,
-				workflowRuns: relevantRun ? [relevantRun] : [],
+				workflowRuns: await projectProgressRuns(prisma, relevantRun),
 				hasRenderedVideo,
 			}),
 			activeRun: relevantRun ? toWorkflowRunSnapshot(relevantRun) : null,
@@ -662,7 +684,7 @@ export class ProjectService {
 			project: toProjectSnapshot(row),
 			progress: deriveProjectListProgress({
 				ingestStatus: row.ingestStatus,
-				workflowRuns: relevantRun ? [relevantRun] : [],
+				workflowRuns: await projectProgressRuns(prisma, relevantRun),
 				hasRenderedVideo,
 			}),
 			activeRun: relevantRun ? toWorkflowRunSnapshot(relevantRun) : null,

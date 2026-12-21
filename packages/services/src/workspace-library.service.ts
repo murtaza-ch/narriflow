@@ -9,6 +9,7 @@ import type {
 	SocialPostStatus,
 } from "@prisma/client";
 import {
+	CLIP_PIPELINE_STAGES,
 	deriveProjectListProgress,
 	type ProjectListProgress,
 	type SocialPostSnapshot,
@@ -206,6 +207,11 @@ function decodeProjectCursor(cursor: string | null | undefined) {
 	}
 }
 
+/** A run the list query joined, or null when the Project has none. */
+function listedRun(id: string | null, stage: string | null, status: string | null, updatedAt: Date | null) {
+	return id && stage && status && updatedAt ? { id, stage, status, updatedAt } : null;
+}
+
 function emptyProjectStatusCounts(): Record<ProjectListStatusFilter, number> {
 	return { all: 0, ready: 0, processing: 0, queued: 0, failed: 0 };
 }
@@ -272,8 +278,8 @@ export class WorkspaceLibraryService {
 		const progressStatus = projectProgressStatusSql({
 			ingestStatus: Prisma.sql`p."ingestStatus"`,
 			workflowStatus: Prisma.sql`current_run.status`,
-			workflowStage: Prisma.sql`current_run.stage`,
-			partlyRendered: Prisma.sql`current_run."hasRenderedVideo"`,
+			outcomeStatus: Prisma.sql`outcome_run.status`,
+			partlyRendered: Prisma.sql`outcome_run."hasRenderedVideo"`,
 		});
 		const workflowOrder = projectProgressWorkflowOrderSql();
 		const progressCte = Prisma.sql`
@@ -285,11 +291,24 @@ export class WorkspaceLibraryService {
 					current_run."updatedAt" AS "workflowUpdatedAt",
 					current_run.stage AS "workflowStage",
 					current_run.status AS "workflowStatus",
-					current_run."hasRenderedVideo" AS "hasRenderedVideo",
+					outcome_run.id AS "outcomeRunId",
+					outcome_run."updatedAt" AS "outcomeUpdatedAt",
+					outcome_run.stage AS "outcomeStage",
+					outcome_run.status AS "outcomeStatus",
+					outcome_run."hasRenderedVideo" AS "hasRenderedVideo",
 					p."createdAt",
 					p.title,
 					${progressStatus} AS "progressStatus"
 				FROM "Project" p
+				LEFT JOIN LATERAL (
+					SELECT id, "updatedAt", stage, status
+					FROM "WorkflowRun"
+					WHERE "projectId" = p.id
+					ORDER BY ${workflowOrder}
+					LIMIT 1
+				) current_run ON TRUE
+				-- The newest clip-pipeline run: once no run is active, its outcome is the
+				-- Project's, whatever dub or export bundle ended after it.
 				LEFT JOIN LATERAL (
 					SELECT id, "updatedAt", stage, status,
 						(
@@ -302,10 +321,10 @@ export class WorkspaceLibraryService {
 							)
 						) AS "hasRenderedVideo"
 					FROM "WorkflowRun"
-					WHERE "projectId" = p.id
+					WHERE "projectId" = p.id AND stage IN (${Prisma.join([...CLIP_PIPELINE_STAGES])})
 					ORDER BY ${workflowOrder}
 					LIMIT 1
-				) current_run ON TRUE
+				) outcome_run ON TRUE
 				WHERE ${Prisma.join(progressConditions, " AND ")}
 			)
 		`;
@@ -324,6 +343,10 @@ export class WorkspaceLibraryService {
 			workflowUpdatedAt: Date | null;
 			workflowStage: string | null;
 			workflowStatus: string | null;
+			outcomeRunId: string | null;
+			outcomeUpdatedAt: Date | null;
+			outcomeStage: string | null;
+			outcomeStatus: string | null;
 			hasRenderedVideo: boolean | null;
 			progressStatus: Exclude<ProjectListStatusFilter, "all">;
 		};
@@ -334,7 +357,8 @@ export class WorkspaceLibraryService {
 		const [pageWithLookahead, countRows] = await Promise.all([
 			prisma.$queryRaw<ProgressRow[]>(Prisma.sql`
 				${progressCte}
-				SELECT id, "ingestStatus", "workflowRunId", "workflowUpdatedAt", "workflowStage", "workflowStatus", "hasRenderedVideo", "progressStatus"
+				SELECT id, "ingestStatus", "workflowRunId", "workflowUpdatedAt", "workflowStage", "workflowStatus",
+					"outcomeRunId", "outcomeUpdatedAt", "outcomeStage", "outcomeStatus", "hasRenderedVideo", "progressStatus"
 				FROM listed
 				${statusFilter}
 				ORDER BY ${orderBy}
@@ -422,20 +446,10 @@ export class WorkspaceLibraryService {
 					progress: deriveProjectListProgress({
 						ingestStatus: progressRow.ingestStatus,
 						hasRenderedVideo: progressRow.hasRenderedVideo === true,
-						workflowRuns:
-							progressRow.workflowRunId &&
-							progressRow.workflowUpdatedAt &&
-							progressRow.workflowStage &&
-							progressRow.workflowStatus
-								? [
-										{
-											id: progressRow.workflowRunId,
-											stage: progressRow.workflowStage,
-											status: progressRow.workflowStatus,
-											updatedAt: progressRow.workflowUpdatedAt,
-										},
-									]
-								: [],
+						workflowRuns: [
+							listedRun(progressRow.workflowRunId, progressRow.workflowStage, progressRow.workflowStatus, progressRow.workflowUpdatedAt),
+							listedRun(progressRow.outcomeRunId, progressRow.outcomeStage, progressRow.outcomeStatus, progressRow.outcomeUpdatedAt),
+						].filter((run) => run !== null),
 					}),
 					transcript: transcript
 						? {

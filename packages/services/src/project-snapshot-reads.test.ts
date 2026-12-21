@@ -5,7 +5,8 @@ import {
   toWorkflowRunSnapshot,
   workflowRunSnapshotSelect,
 } from "./project-snapshot";
-import { ProjectService } from "./project.service";
+import { deriveProjectListProgress } from "@narriflow/validators";
+import { ProjectService, projectProgressRuns } from "./project.service";
 
 const scope = { actorUserId: "user-1", workspaceId: "workspace-1" };
 const PROJECT = "50000000-0000-4000-8000-000000000001";
@@ -97,6 +98,37 @@ describe("narrow Project page reads", () => {
         const { [column]: _dropped, ...narrower } = select as Record<string, true>;
         expect(() => (serialize as (row: unknown) => unknown)(selected(narrower, row))).toThrow(`Column ${column} was not selected`);
       }
+    }
+  });
+});
+
+describe("the runs a Project's progress reads", () => {
+  const run = (stage: string, status: string) => ({ ...runRow, stage, status });
+  function fakePrisma(pipelineRun: unknown) {
+    const reads: unknown[] = [];
+    const prisma = { workflowRun: { findFirst: async (args: unknown) => { reads.push(args); return pipelineRun; } } };
+    return { prisma: prisma as never, reads };
+  }
+
+  test("a finished dub adds the newest clip-pipeline run, whose failure stays the Project's", async () => {
+    const dub = run("dubbing", "failed");
+    const renders = run("clip_rendering", "failed");
+    const { prisma, reads } = fakePrisma(renders);
+    const runs = await projectProgressRuns(prisma, dub);
+    expect(runs).toEqual([dub, renders]);
+    expect(reads).toEqual([expect.objectContaining({
+      where: { projectId: PROJECT, stage: { in: ["stt", "moment_detection", "clip_rendering"] } },
+      orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+    })]);
+    expect(deriveProjectListProgress({ ingestStatus: "ready", workflowRuns: runs, hasRenderedVideo: false }))
+      .toEqual({ status: "failed", label: "Rendering failed", active: false });
+  });
+
+  test("a clip-pipeline run or any active run needs no second read", async () => {
+    for (const relevant of [run("clip_rendering", "failed"), run("dubbing", "running"), null]) {
+      const { prisma, reads } = fakePrisma(null);
+      expect(await projectProgressRuns(prisma, relevant)).toEqual(relevant ? [relevant] : []);
+      expect(reads).toEqual([]);
     }
   });
 });

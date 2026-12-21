@@ -21,9 +21,13 @@ export interface ProjectListWorkflowRun {
 
 const ACTIVE_WORKFLOW_STATUSES = new Set(["queued", "running", "waiting"]);
 
-/** The stages that make a Project's clips. Only their failure fails the Project:
- * a failed dub or export bundle belongs to that work, shown where it lives. */
+/** The stages that make a Project's clips. Only their outcome is the Project's:
+ * a dub or export bundle belongs to that work, shown where it lives. */
 export const CLIP_PIPELINE_STAGES = ["stt", "moment_detection", "clip_rendering"] as const;
+
+export function isClipPipelineStage(stage: string): boolean {
+	return (CLIP_PIPELINE_STAGES as readonly string[]).includes(stage);
+}
 
 const WORKFLOW_PROGRESS_LABELS: Record<string, { active: string; queued: string }> = {
 	stt: { active: "Transcribing", queued: "Transcription queued" },
@@ -59,7 +63,11 @@ export function resolveProjectProgressRun(
 }
 
 /** Product progress joins intake and the one relevant Workflow Run only for
- * list/detail presentation. It never changes either underlying lifecycle. */
+ * list/detail presentation. It never changes either underlying lifecycle.
+ * Any active run shows (a running dub reads "Dubbing"); once none is active,
+ * the newest clip-pipeline run decides, so a dub or export bundle that ended
+ * after it neither fails the Project nor hides the clips' own failure. Callers
+ * pass the newest clip-pipeline run alongside the relevant run. */
 export function deriveProjectListProgress(input: {
 	ingestStatus: IngestStatus;
 	workflowRuns: readonly ProjectListWorkflowRun[];
@@ -84,15 +92,16 @@ export function deriveProjectListProgress(input: {
 			active: true,
 		};
 	}
-	if (workflowRun?.status === "failed" && (CLIP_PIPELINE_STAGES as readonly string[]).includes(workflowRun.stage)) {
+	const outcome = resolveProjectProgressRun(input.workflowRuns.filter((run) => isClipPipelineStage(run.stage)));
+	if (outcome?.status === "failed") {
 		// A failed render run (a manual re-render of one clip, say) never hides
 		// clips that already rendered: the project reads as partly ready.
-		if (workflowRun.stage === "clip_rendering" && input.hasRenderedVideo) {
+		if (outcome.stage === "clip_rendering" && input.hasRenderedVideo) {
 			return { status: "ready", label: "Partially ready", active: false };
 		}
-		return { status: "failed", label: `${workflowProgressLabel(workflowRun.stage, "running")} failed`, active: false };
+		return { status: "failed", label: `${workflowProgressLabel(outcome.stage, "running")} failed`, active: false };
 	}
-	if (workflowRun?.status === "partial") {
+	if (outcome?.status === "partial") {
 		return { status: "ready", label: "Partially ready", active: false };
 	}
 	return { status: "ready", label: "Ready", active: false };

@@ -95,6 +95,23 @@ describe("Project list progress", () => {
 		).toEqual({ status: "processing", label: "Dubbing", active: true });
 	});
 
+	test("after a dub ends, the newest clip-pipeline run still decides the project's outcome", () => {
+		const dubFailed = { id: "run-d", stage: "dubbing", status: "failed", updatedAt: "2026-09-13T10:05:00.000Z" };
+		const renders = (status: string) => ({ id: "run-r", stage: "clip_rendering", status, updatedAt: "2026-09-13T10:01:00.000Z" });
+		expect(
+			deriveProjectListProgress({ ingestStatus: "ready", workflowRuns: [dubFailed, renders("failed")], hasRenderedVideo: false }),
+		).toEqual({ status: "failed", label: "Rendering failed", active: false });
+		expect(
+			deriveProjectListProgress({ ingestStatus: "ready", workflowRuns: [dubFailed, renders("failed")], hasRenderedVideo: true }),
+		).toEqual({ status: "ready", label: "Partially ready", active: false });
+		expect(
+			deriveProjectListProgress({ ingestStatus: "ready", workflowRuns: [dubFailed, renders("partial")], hasRenderedVideo: true }),
+		).toEqual({ status: "ready", label: "Partially ready", active: false });
+		expect(
+			deriveProjectListProgress({ ingestStatus: "ready", workflowRuns: [dubFailed, renders("completed")], hasRenderedVideo: true }),
+		).toEqual({ status: "ready", label: "Ready", active: false });
+	});
+
 	test("does not let a superseded workflow failure hide a newer completed stage", () => {
 		expect(
 			deriveProjectListProgress({
