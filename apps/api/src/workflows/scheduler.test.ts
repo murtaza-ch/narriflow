@@ -122,25 +122,26 @@ test("an acquisition check that is not acknowledged continues in its retry Workf
   expect(registered).toEqual([["nf_retry_<check>"], ["nf_retry_<check>"], ["nf_retry_<check>"], []]);
 });
 
-test("a stalled retry registration is abandoned after a bounded wait and logged by code, not message", async () => {
+test("a stalled acquisition watch is abandoned at its budget; logs carry codes, never raw messages", async () => {
   const spawned: ExecutionDispatchReference = { ...reference, kind: "modal_execution" };
   const deadline = { reference: spawned, attemptToken: crypto.randomUUID(), kind: "operation" as const, observedDeadlineAt: new Date().toISOString() };
   const check = crypto.randomUUID();
   const row = { id: check, deploymentEpoch: 1, kind: "maintenance", subjectKind: "maintenance", subjectId: `ma1.${spawned.dispatchId}`, generation: 1, inputHash: spawned.inputHash, deliveryKey: "ed_x", dueAt: new Date(0),
     nextDeliveryAt: new Date(), deliveryAttempts: 1, acknowledgedAt: null, destinationId: null, wakeKind: null, deadlineKind: null, observedDeadlineAt: null, deadLetteredAt: null, errorCode: null };
   const database = { $queryRaw: async () => [row] } as unknown as PrismaClient;
-  const bindings = { MAINTENANCE: { create: () => new Promise(() => {}), get: () => new Promise(() => {}) } } as unknown as ApiWorkerBindings;
-  const watch = createAcquisitionWatch(bindings, { register: async () => check, deliver: async () => { throw new Error("connect postgres://user:secret@host/db"); } });
+  const stalled = { MAINTENANCE: { create: () => new Promise(() => {}), get: () => new Promise(() => {}) } } as unknown as ApiWorkerBindings;
   const warn = spyOn(console, "warn").mockImplementation(() => {});
-  const realSetTimeout = globalThis.setTimeout;
-  globalThis.setTimeout = ((fn: () => void) => realSetTimeout(fn, 0)) as unknown as typeof setTimeout;
   try {
-    await expect(scoped(database).run(() => watch(deadline))).resolves.toBeUndefined();
+    // The first delivery stalls.
+    await expect(scoped(database).run(() => createAcquisitionWatch(stalled, { register: async () => check, deliver: () => new Promise(() => {}) }, 5)(deadline))).resolves.toBeUndefined();
+    // The first delivery fails with a credential in its message, then the retry registration stalls.
+    const leaky = Object.assign(new Error("connect postgres://user:secret@host/db"), { code: "P2010" });
+    await expect(scoped(database).run(() => createAcquisitionWatch(stalled, { register: async () => check, deliver: async () => { throw leaky; } }, 5)(deadline))).resolves.toBeUndefined();
     const lines = warn.mock.calls.map(call => String(call[0]));
     expect(lines.join("\n")).not.toContain("secret");
-    expect(lines.some(line => line.includes("modal_acquisition_retry_unregistered") && line.includes("retry_registration_timeout"))).toBe(true);
+    expect(lines.filter(line => line.includes("modal_acquisition_watch_timeout") && line.includes("AcquisitionWatchTimeout"))).toHaveLength(2);
+    expect(lines.some(line => line.includes("modal_acquisition_watch_deferred") && line.includes("P2010"))).toBe(true);
   } finally {
-    globalThis.setTimeout = realSetTimeout;
     warn.mockRestore();
   }
 });

@@ -143,9 +143,17 @@ async function continueDispatchDelivery(bindings: ApiWorkerBindings, ids: readon
 }
 
 /** Logs carry a stable code, never a driver's raw message (it can embed a connection string). */
-const failureCode = (error: unknown) => error instanceof ExecutionDispatchError ? error.code : error instanceof Error ? error.name : "unknown";
-/** The watch is optional work inside a driver step, so its retry registration gets a bounded wait. */
-const ACQUISITION_RETRY_REGISTRATION_MS = 10_000;
+function failureCode(error: unknown): string {
+  if (error instanceof ExecutionDispatchError) return error.code;
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code === "string" && /^P\d{4}$/.test(code)) return code;
+  return error instanceof Error ? error.name : "unknown";
+}
+/** The watch is optional work inside a driver step: the whole of it gets one bounded wait. */
+const ACQUISITION_WATCH_BUDGET_MS = 15_000;
+class AcquisitionWatchTimeout extends Error {
+  override name = "AcquisitionWatchTimeout";
+}
 
 export interface AcquisitionWatchPorts {
   /** Commits the acquisition check for a spawned Modal attempt; null when there is nothing to watch. */
@@ -156,36 +164,43 @@ export interface AcquisitionWatchPorts {
 /** Starts the acquisition watch after a confirmed spawn. The check must arm
  * within the 180 s acquisition window, so an unconfirmed delivery continues in
  * its retry Workflow rather than waiting for the hourly sweep. It never fails
- * or holds the driver step: a lost watch costs detection only. */
+ * the driver step, and holds it at most `ACQUISITION_WATCH_BUDGET_MS`: a lost
+ * watch costs detection only. A query still in flight at the budget is not
+ * cancelled; the driver simply stops waiting for it. */
 export function createAcquisitionWatch(bindings: ApiWorkerBindings, ports: AcquisitionWatchPorts = {
   register: reference => createWorkerModalDispatch().watchAcquisition(reference),
   deliver: id => getExecutionDispatch().deliver(id),
-}) {
+}, budgetMs = ACQUISITION_WATCH_BUDGET_MS) {
+  async function watch(dispatchId: string, reference: ExecutionDispatchReference, state: { check: string | null }): Promise<void> {
+    try {
+      state.check = await ports.register(reference);
+      if (!state.check) return;
+      const outcome = await ports.deliver(state.check);
+      if (outcome.status === "acknowledged") return;
+      console.warn(JSON.stringify({ level: "warn", message: "modal_acquisition_watch_unacknowledged", dispatchId, checkId: state.check, status: outcome.status }));
+    } catch (error) {
+      console.warn(JSON.stringify({ level: "warn", message: "modal_acquisition_watch_deferred", dispatchId, ...(state.check ? { checkId: state.check } : {}), errorCode: failureCode(error) }));
+    }
+    // A check that never committed has no outbox row, so nothing can redeliver it:
+    // this attempt is then watched only by its operation deadline.
+    if (!state.check) return;
+    // If this also fails, the hourly sweep redelivers the committed check, as before the retry existed.
+    try { await continueDispatchDelivery(bindings, [state.check]); }
+    catch (error) {
+      console.warn(JSON.stringify({ level: "warn", message: "modal_acquisition_retry_unregistered", dispatchId, checkId: state.check, errorCode: failureCode(error) }));
+    }
+  }
   return async (deadline: ExecutionDeadline): Promise<void> => {
     if (deadline.reference.kind !== "modal_execution") return;
-    const dispatchId = deadline.reference.dispatchId;
-    let check: string | null = null;
-    try {
-      check = await ports.register(deadline.reference);
-      if (!check) return;
-      const outcome = await ports.deliver(check);
-      if (outcome.status === "acknowledged") return;
-      console.warn(JSON.stringify({ level: "warn", message: "modal_acquisition_watch_unacknowledged", dispatchId, checkId: check, status: outcome.status }));
-    } catch (error) {
-      console.warn(JSON.stringify({ level: "warn", message: "modal_acquisition_watch_deferred", dispatchId, ...(check ? { checkId: check } : {}), errorCode: failureCode(error) }));
-    }
-    // A check that never committed has no id; the hourly sweep is its only repair.
-    if (!check) return;
-    // If this also fails, the hourly sweep is the repair, as before the retry existed.
+    const dispatchId = deadline.reference.dispatchId, state: { check: string | null } = { check: null };
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([
-        continueDispatchDelivery(bindings, [check]),
-        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("AcquisitionRetryTimeout")), ACQUISITION_RETRY_REGISTRATION_MS); }),
+        watch(dispatchId, deadline.reference, state),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new AcquisitionWatchTimeout()), budgetMs); }),
       ]);
     } catch (error) {
-      const code = error instanceof Error && error.message === "AcquisitionRetryTimeout" ? "retry_registration_timeout" : failureCode(error);
-      console.warn(JSON.stringify({ level: "warn", message: "modal_acquisition_retry_unregistered", dispatchId, checkId: check, errorCode: code }));
+      console.warn(JSON.stringify({ level: "warn", message: "modal_acquisition_watch_timeout", dispatchId, ...(state.check ? { checkId: state.check } : {}), errorCode: failureCode(error) }));
     } finally {
       clearTimeout(timer);
     }
