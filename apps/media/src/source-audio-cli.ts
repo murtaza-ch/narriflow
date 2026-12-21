@@ -4,7 +4,7 @@ import { z } from "zod";
 import { createWorkerProcessModule } from "./worker-process";
 import { extractTranscriptionAudio } from "./tasks/extract-audio";
 const path=z.string().min(1).max(4096).refine(value=>isAbsolute(value)&&!value.includes("\0"));
-const schema=z.strictObject({sourcePath:path,outputPath:path,audioStreamIndex:z.number().int().nonnegative().max(1024),deadlineMs:z.number().int().positive().max(45*60_000)});
+const schema=z.strictObject({sourcePath:path,outputPath:path,audioStreamIndex:z.number().int().nonnegative().max(1024),deadlineMs:z.number().int().positive().max(45*60_000),padToSec:z.number().finite().positive().max(4*60*60).optional()});
 async function main(){
  const chunks:Buffer[]=[];let size=0;
  for await(const chunk of process.stdin){size+=chunk.length;if(size>65536)throw new Error("source_audio_invalid");chunks.push(chunk);}

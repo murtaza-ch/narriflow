@@ -40,6 +40,14 @@ describe("Whole-source audio and video agreement", () => {
     const atLimit = { ...video, probe: { ...video.probe, durationSec: 3600 } };
     expect(sourceAudioMatchesVideo({ ...audio, durationSeconds: 3600.022 }, atLimit, 3600)).toBe(true);
   });
+  test("billing invariant: audio far shorter than its video is refused for every provider", () => {
+    // Usage debits the audio's duration, so one second of audio must never stand in for an hour of video.
+    const hour = { ...video, probe: { ...video.probe, durationSec: 3600 } };
+    for (const mediaIdentity of [{ provider: "youtube" as const, mediaId: "dQw4w9WgXcQ" }, { provider: "upload" as const, mediaId: "9f1c2a64-0e1b-4c6a-9d8e-2b7f5a3c1d40" }]) {
+      expect(sourceAudioMatchesVideo({ ...audio, mediaIdentity, durationSeconds: 3600 }, { ...hour, mediaIdentity }, 14400)).toBe(true);
+      expect(sourceAudioMatchesVideo({ ...audio, mediaIdentity, durationSeconds: 1 }, { ...hour, mediaIdentity }, 14400)).toBe(false);
+    }
+  });
   test("a source past the plan limit by more than extraction drift is refused", () => {
     const over = { ...video, probe: { ...video.probe, durationSec: 3601 } };
     expect(sourceAudioMatchesVideo({ ...audio, durationSeconds: 3600.5 }, over, 3600)).toBe(false);

@@ -1,7 +1,8 @@
 import { sourceExceedsLimit } from "@narriflow/validators";
 import { sourceAudioBindingSchema, sourceVideoBindingSchema, type SourceAudioBinding, type SourceVideoBinding } from "@narriflow/validators/execution";
 
-/** Whole-source identity is strict. Usage debits one fact, so duration only has to agree within tolerance. */
+/** Whole-source identity is strict. Usage debits the audio's duration, so its agreement with the video, within tolerance,
+ * is the billing bind. Audio extracted from an uploaded or linked file is padded to its container. */
 export function sourceAudioMatchesVideo(audioInput: SourceAudioBinding, videoInput: SourceVideoBinding, maxSourceSeconds: number): boolean {
   const audio = sourceAudioBindingSchema.parse(audioInput), video = sourceVideoBindingSchema.parse(videoInput);
   if (!Number.isFinite(maxSourceSeconds) || maxSourceSeconds <= 0) throw new Error("source_plan_limit_invalid");

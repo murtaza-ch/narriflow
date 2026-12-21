@@ -117,7 +117,8 @@ async def run_service_youtube_source(session: ExecutorSession, package: WorkPack
     # The service delivers fragmented MP4; renders need the index first.
     path = await runtime.remux_faststart(path, work)
     try:
-        await publish_original(session, package, work, path, "video/mp4", runtime=runtime, sink=sink, max_source_seconds=cap)
+        # No padding: a short track here means the service cut the file, and the mismatch below downloads it again.
+        await publish_original(session, package, work, path, "video/mp4", runtime=runtime, sink=sink, max_source_seconds=cap, pad_short_audio=False)
     except SourceFetchFailure as error:
         # YouTube's own sound and picture agree, so a file whose tracks do not was cut short on its way through the service.
         if error.code == "source_audio_video_mismatch":

@@ -100,13 +100,15 @@ class NativeFileRuntime:
             raise SourceFetchFailure('source_probe_failed',True)
         return value
 
-    async def extract_audio(self,path,probe,work):
+    async def extract_audio(self,path,probe,work,*,pad_to_seconds=None):
         output=work/'source-audio.m4a'
         if output.exists() or not probe['facts']['audios']:raise SourceFetchFailure('source_audio_video_mismatch')
         index=probe['facts']['audios'][0]['index']
         if type(index) is not int or not 0<=index<=1024:raise SourceFetchFailure('source_audio_video_mismatch')
-        result=await self._run([self.bun,str(self.source/'source-audio-cli.ts')],{'sourcePath':str(path.resolve()),'outputPath':str(output.resolve()),
-            'audioStreamIndex':index,'deadlineMs':max(1,int(min(2700,self.session.remaining_seconds)*1000))},2*1024**3)
+        body={'sourcePath':str(path.resolve()),'outputPath':str(output.resolve()),
+            'audioStreamIndex':index,'deadlineMs':max(1,int(min(2700,self.session.remaining_seconds)*1000))}
+        if pad_to_seconds is not None:body['padToSec']=pad_to_seconds
+        result=await self._run([self.bun,str(self.source/'source-audio-cli.ts')],body,2*1024**3)
         if result.returncode:raise SourceFetchFailure('source_audio_failed',True)
         value=_json(result.stdout)
         if set(value)!={'byteLength'} or output.is_symlink() or FileSnapshot.read(output).size!=value['byteLength']:raise SourceFetchFailure('source_audio_failed',True)
@@ -142,7 +144,7 @@ def source_manifest(command,probe,snapshot,sha):
         'probeVersion':probe['probeVersion'],'toolchainFingerprint':command['toolchainFingerprint']}
 
 
-async def publish_original(session,package,work,path,content_type,*,runtime,sink,completed=None,max_source_seconds=None):
+async def publish_original(session,package,work,path,content_type,*,runtime,sink,completed=None,max_source_seconds=None,pad_short_audio=True):
     command=package.command;before=FileSnapshot.read(path);probe=await runtime.probe(path)
     # A plan cap is enforced on the measured duration before extraction or upload.
     if max_source_seconds is not None and _duration(probe)>max_source_seconds:raise SourceFetchFailure('ingest_max_duration_exceeded')
@@ -160,7 +162,10 @@ async def publish_original(session,package,work,path,content_type,*,runtime,sink
         await sink.refresh_optional_probe()
     audio=existing
     if existing is None and command['audioPolicy']!='none' and probe['hasAudio']:
-        audio_path=await runtime.extract_audio(path,probe,work);audio_before=FileSnapshot.read(audio_path);audio_probe=await runtime.probe(audio_path);audio_snapshot,audio_sha=await runtime.hash(audio_path)
+        # Phones, OBS and editors often end the audio stream before the picture; the
+        # extraction measures its own stream, so it is padded with silence to the
+        # container's length. The duration check stays strict: usage debits it.
+        audio_path=await runtime.extract_audio(path,probe,work,pad_to_seconds=_duration(probe) if pad_short_audio else None);audio_before=FileSnapshot.read(audio_path);audio_probe=await runtime.probe(audio_path);audio_snapshot,audio_sha=await runtime.hash(audio_path)
         if audio_before!=audio_snapshot or not audio_probe['hasAudio']:raise SourceFetchFailure('source_audio_video_mismatch')
         # Track facts describe the selected upstream stream, not its AAC read object.
         audio_manifest={**manifest,'byteLength':audio_snapshot.size,'sha256':audio_sha,'durationSeconds':_duration(audio_probe),

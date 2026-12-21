@@ -275,7 +275,9 @@ def verify_source_audio_binding(audio: SourceAudioEvidence, video: VerifiedSourc
             abs(audio.manifest["audioStartTimeSec"] - video.manifest["audioStartTimeSec"]) > tolerance):
         raise SourceFetchFailure("source_audio_video_mismatch")
     # An early stop before publishing. The server repeats these checks with the
-    # plan cap before it accepts the video, and it alone debits usage.
+    # plan cap before it accepts the video, and it alone debits usage. The debit
+    # reads the audio's duration, so this agreement is the billing bind: audio
+    # extracted from a single container is padded to it rather than tolerated short.
 
 
 async def fetch_source(identity: YouTubeSource, *, source_revision: int, mode: str, development: bool,
