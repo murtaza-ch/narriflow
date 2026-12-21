@@ -12,10 +12,10 @@ The page plan and its copy live in `.scratch/landing-v6/PAGE-V4.md`. This file m
 | Facts strip | | `sections/facts.tsx` |
 | Features: three columns (steps that scroll, a sticky frame with the typed bar, sticky copy); the cut into five clips once per visit | `#features` (`#clips`, `#captions`, `#reframe`, `#cleanup`, `#publish` scroll to one step) | `hero/features-section.tsx` (+ `stage.tsx`, `wall.tsx`, `features/`) |
 | Caption styles: a tilted, full-bleed plane of 20 burned-in clips of every shape, rows drifting sideways | `#styles` | `sections/styles.tsx` (+ `styles-gallery.tsx`, `gallery-tiles.ts`) |
-| How it works | | `sections/how.tsx` |
+| How it works: three cards, each with its number, text and a small visual that plays once | | `sections/how.tsx` (+ `how-visuals.tsx`) |
 | Studio: soft step tabs with a line saying what each step does, the working editor the script drives, four cards under it | `#editor` | `sections/editor.tsx` + `studio/` (cards' art in `sections/editor-art/`) |
 | Also in the box | | `sections/more-grid.tsx` |
-| Who it's for | | `sections/use-cases.tsx` |
+| Who it's for: four tabs over one frame, each with what that audience starts from and its finished clips | | `sections/use-cases.tsx` (+ `use-case-cards.tsx`) |
 | Works with your tools | `#automation` | `sections/tools.tsx` (+ `tools-demos.tsx`, `tools-data.ts`) |
 | Pricing | `#pricing` | `pricing.tsx` + `pricing-plans.tsx` |
 | Questions | `#faq` | `faq.tsx` + `faq-list.tsx` |
@@ -27,7 +27,8 @@ The page plan and its copy live in `.scratch/landing-v6/PAGE-V4.md`. This file m
 ```
 tokens.css      colours, radii, motion, type and button classes, scoped to .lp
 shell.tsx       page root: page pause state, the shared link-field URL, data-motion, the [data-reveal] observer
-section-kit.*   Section, SectionHeader, Frame, FeatureText, ArrowLink: the look of every section below Features
+section-kit.*   Section, SectionHeader, Frame, FeatureText, ArrowLink: the look of every section below Features;
+                `lk-frame--lit` is the card with a corner light and grain (`public/landing/v6/grain.png`)
 rise.*          Rise (masked heading rise) and Lift (soft frame rise) for the lower sections
 routes.ts       every destination on the page; NAV_LINKS, FOOTER_GROUPS, LEGAL_LINKS
 link-field.tsx  LinkField, StartLink, SignInLink, UploadLink (sign-up routing as the app expects)

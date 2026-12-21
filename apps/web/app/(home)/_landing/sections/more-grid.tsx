@@ -1,8 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import { CAPTION_SCENES } from "@narriflow/validators";
 import { ArrowLink, Frame, type FrameTone, Section, SectionHeader } from "../section-kit";
-import type { PlanTags } from "../types";
-import { PlanBadge, type PlanBadgeInfo, planBadgeFromTag } from "./plan-badge";
 import { type BrandTemplateLook, BrandDemo } from "./more-brand";
 import { DubDemo } from "./more-dub";
 import { PostsDemo } from "./more-posts";
@@ -72,7 +70,6 @@ type Card = {
   title: string;
   line: string;
   tone: FrameTone;
-  plan: PlanBadgeInfo;
   docs?: { href: string; label: string };
   demo: ReactNode;
 };
@@ -80,17 +77,15 @@ type Card = {
 /**
  * Also in the box (PAGE-V4 section 7): three capabilities large enough to show working (dubbing, written posts,
  * brand templates), then six smaller capabilities as cards (`more-art/`). Each is checked against the product
- * (Studio tools, the plan catalog, docs); the demo cards' plan tags come from the catalog, docs links only where
- * a page exists.
+ * (Studio tools, docs); docs links only where a page exists.
  */
-export function MoreGrid({ planTags }: { planTags: PlanTags }) {
+export function MoreGrid() {
   const cards: Card[] = [
     {
       key: "dub",
       title: "Voice-over dubbing",
       line: "A new voice track in another language, timed to the clip.",
       tone: "amber",
-      plan: planBadgeFromTag(planTags.dubbing),
       demo: <DubDemo />,
     },
     {
@@ -98,7 +93,6 @@ export function MoreGrid({ planTags }: { planTags: PlanTags }) {
       title: "Written posts",
       line: "A blog post, an X thread, a LinkedIn post and show notes from the same video.",
       tone: "indigo",
-      plan: planBadgeFromTag(planTags["content.repurposing"]),
       demo: <PostsDemo />,
     },
     {
@@ -106,7 +100,6 @@ export function MoreGrid({ planTags }: { planTags: PlanTags }) {
       title: "Brand templates",
       line: "Save your caption look once and apply it to any clip.",
       tone: "plum",
-      plan: planBadgeFromTag(planTags["brand.customTemplates"]),
       docs: { href: "/docs/brand-kit", label: "Brand kit docs" },
       demo: <BrandDemo templates={templateLooks()} />,
     },
@@ -120,13 +113,10 @@ export function MoreGrid({ planTags }: { planTags: PlanTags }) {
       <div className="mg__cards">
         {cards.map((card, index) => (
           <div key={card.key} className={`mg__card mg__card--${card.key} sx-rise`} data-reveal="" style={{ "--i": index } as CSSProperties}>
-            <Frame tone={card.tone} label={card.title} className="mg__frame">
+            <Frame tone={card.tone} label={card.title} className="lk-frame--lit mg__frame">
               <div className="mg__card-in">
                 <div className="mg__card-text">
-                  <div className="mg__card-top">
-                    <span className="mg__card-icon">{ICONS[card.key as keyof typeof ICONS]}</span>
-                    <PlanBadge plan={card.plan} />
-                  </div>
+                  <span className="mg__card-icon">{ICONS[card.key as keyof typeof ICONS]}</span>
                   <h3 className="mg__card-title">{card.title}</h3>
                   <p className="mg__card-line">{card.line}</p>
                   {card.docs ? (

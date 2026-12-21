@@ -1,4 +1,4 @@
-/* Facts (sections/facts.tsx): a wide source card and three figure cards, on the toned frames of How it works. */
+/* Facts (sections/facts.tsx): a wide source card and three figure cards, on the lit frames of How it works. */
 
 .lk-section.lx-facts {
   padding-block: clamp(64px, 9.4vw, 96px) clamp(24px, 4.7vw, 48px);
@@ -10,7 +10,7 @@
   gap: clamp(12px, 1.56vw, 16px);
 }
 
-/* Surface, radius and the tone's gradient wash come from `.lk-frame[data-tone]` (section-kit.css). */
+/* Surface, radius and the tone's light come from `.lk-frame--lit[data-tone]` (section-kit.css). */
 .lx-facts__card {
   margin: 0;
 }
@@ -61,6 +61,16 @@
   width: 0;
 }
 
+/* The same see-through fill as the source tiles, so the card's light passes behind the field too. */
+.lx-facts__start .lp-field__form {
+  background: rgb(255 255 255 / 0.07);
+}
+
+.lx-facts__start .lp-field__form:hover,
+.lx-facts__start .lp-field__form:focus-within {
+  background: rgb(255 255 255 / 0.1);
+}
+
 .lx-facts__sources {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -72,7 +82,7 @@
   place-items: center;
   height: clamp(52px, 5.47vw, 56px);
   border-radius: 14px;
-  background: var(--lp-panel-2);
+  background: rgb(255 255 255 / 0.07);
 }
 
 .lx-facts__tile img {
@@ -160,7 +170,7 @@
 .lx-facts__lang {
   padding: 6px 12px;
   border-radius: 999px;
-  background: var(--lp-panel-2);
+  background: rgb(255 255 255 / 0.07);
   color: var(--lp-text-2);
   font-size: 13px;
   line-height: 16px;

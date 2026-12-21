@@ -273,15 +273,16 @@
   color: var(--lp-text-2);
 }
 
+/*
+ * Just wide enough for each mode card's description on one line: the longer one is 188.5px in
+ * Geist 12.5px, plus padding, picture and check (124px) per card, two cards and a 10px gap.
+ */
 .o-field {
-  width: clamp(520px, 32.5vw, 624px);
+  width: 640px;
   max-width: 100%;
   margin-top: clamp(24px, 1.5vw, 28.8px);
 }
 
-.o-field .lp-field__form {
-  height: clamp(52px, 3vw, 57.6px);
-}
 
 @media (min-width: 700px) and (max-width: 999px) {
   .o-head {

@@ -107,12 +107,79 @@
   background-color: #0d0e10;
 }
 
-/* A quieter wash for cards that hold text, figures or a small fragment rather than a demo (facts, extra cards). */
+/* A quieter wash for cards that hold text or figures rather than a demo (editor cards). */
 .lk-frame.lk-frame--quiet {
   background-image:
     radial-gradient(120% 90% at 85% 0%, rgb(var(--lk-wash) / 0.055), transparent 60%),
     radial-gradient(90% 80% at 0% 100%, rgb(var(--lk-wash) / 0.025), transparent 65%);
   background-color: #0b0b0c;
+}
+
+/*
+ * One soft light in the top right corner and a faint one in the bottom left, under a small repeating grain tile.
+ * Drawn in CSS: a compressed image of a light this dark breaks into coloured patches. The stops follow a bell curve,
+ * so the light has no visible edge, and its size follows the card's diagonal, so it suits any shape.
+ */
+.lk-frame.lk-frame--lit {
+  --lk-glow: 58 72 176;
+  background-image:
+    url("/landing/v6/grain.png"),
+    radial-gradient(
+      circle farthest-corner at 100% 0%,
+      rgb(var(--lk-glow) / 0.4600) 0.0%,
+      rgb(var(--lk-glow) / 0.4439) 6.8%,
+      rgb(var(--lk-glow) / 0.3990) 13.6%,
+      rgb(var(--lk-glow) / 0.3340) 20.4%,
+      rgb(var(--lk-glow) / 0.2604) 27.1%,
+      rgb(var(--lk-glow) / 0.1890) 33.9%,
+      rgb(var(--lk-glow) / 0.1277) 40.7%,
+      rgb(var(--lk-glow) / 0.0803) 47.5%,
+      rgb(var(--lk-glow) / 0.0469) 54.3%,
+      rgb(var(--lk-glow) / 0.0255) 61.1%,
+      rgb(var(--lk-glow) / 0.0128) 67.9%,
+      rgb(var(--lk-glow) / 0.0058) 74.6%,
+      rgb(var(--lk-glow) / 0.0023) 81.4%,
+      rgb(var(--lk-glow) / 0.0007) 88.2%,
+      rgb(var(--lk-glow) / 0) 95.0%
+    ),
+    radial-gradient(
+      circle farthest-corner at 0% 100%,
+      rgb(var(--lk-glow) / 0.1400) 0.0%,
+      rgb(var(--lk-glow) / 0.1350) 5.4%,
+      rgb(var(--lk-glow) / 0.1209) 10.7%,
+      rgb(var(--lk-glow) / 0.1007) 16.1%,
+      rgb(var(--lk-glow) / 0.0779) 21.4%,
+      rgb(var(--lk-glow) / 0.0560) 26.8%,
+      rgb(var(--lk-glow) / 0.0374) 32.1%,
+      rgb(var(--lk-glow) / 0.0232) 37.5%,
+      rgb(var(--lk-glow) / 0.0134) 42.9%,
+      rgb(var(--lk-glow) / 0.0071) 48.2%,
+      rgb(var(--lk-glow) / 0.0035) 53.6%,
+      rgb(var(--lk-glow) / 0.0016) 58.9%,
+      rgb(var(--lk-glow) / 0.0006) 64.3%,
+      rgb(var(--lk-glow) / 0.0002) 69.6%,
+      rgb(var(--lk-glow) / 0) 75.0%
+    );
+  background-size:
+    128px,
+    auto,
+    auto;
+}
+
+.lk-frame.lk-frame--lit[data-tone="slate"] {
+  --lk-glow: 74 88 108;
+}
+
+.lk-frame.lk-frame--lit[data-tone="plum"] {
+  --lk-glow: 142 48 104;
+}
+
+.lk-frame.lk-frame--lit[data-tone="amber"] {
+  --lk-glow: 126 80 30;
+}
+
+.lk-frame.lk-frame--lit[data-tone="teal"] {
+  --lk-glow: 30 94 96;
 }
 
 .lk-frame__inner {

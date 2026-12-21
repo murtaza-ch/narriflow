@@ -2,7 +2,7 @@
  * Also in the box, the six extra cards (`extra-cards.tsx`), after the approved sketch
  * (`.scratch/landing-v6/mocks/extras-concept3.html`): a dark card, no border, one large fragment of the interface
  * in neutral greys and the page's one accent (`--lp-accent`), cropped by the card or faded out at the bottom of
- * the art area, then the title and one line, on a quiet tone wash. No pattern at rest.
+ * the art area, then the title and one line, on its tone's corner light.
  *
  * The owner judged the sketch with 228 px wide cards and a 214 px art area. `--u` is one sketch pixel at the real
  * card width, so every scene keeps the sketch's composition and crop. Review rows keep their text at a readable
@@ -24,7 +24,7 @@
   margin-top: clamp(12px, 1.56vw, 16px);
 }
 
-/* Surface, radius and tone wash come from `.lk-frame.lk-frame--quiet[data-tone]` (section-kit.css). */
+/* Surface, radius and tone wash come from `.lk-frame.lk-frame--lit[data-tone]` (section-kit.css). */
 .xa__card {
   --xa-loop: 7s;
   display: flex;

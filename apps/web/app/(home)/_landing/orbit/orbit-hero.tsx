@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { useUser } from "@clerk/nextjs";
 import { useReducedMotion } from "../demo/hooks";
 import { usePageMotion } from "../demo/page-motion";
-import { LinkField } from "../link-field";
+import { LandingComposer } from "../landing-composer";
 import { ROUTES, signUpHref } from "../routes";
 import { DotGlow } from "./dot-glow";
 import { landingSerif } from "../serif";
@@ -35,8 +35,8 @@ function rangeOf(el: Element | null, block: DOMRect, scale: number, text = false
 }
 
 /**
- * The hero (melius.com's, for Narriflow): a centred headline whose word swaps through a pixel mosaic, the link field
- * under it, and a slow ring of long videos and the clips cut from them, fitted around the text on every resize.
+ * The hero (melius.com's, for Narriflow): a centred headline whose word swaps through a pixel mosaic, the source
+ * composer under it, and a slow ring of long videos and the clips cut from them, fitted around the text on every resize.
  */
 export function OrbitHero() {
   const heroRef = useRef<HTMLElement>(null);
@@ -61,7 +61,7 @@ export function OrbitHero() {
     const ranges = [
       rangeOf(text.querySelector(".o-head__layout"), block, scale),
       rangeOf(text.querySelector(".o-sub"), block, scale, true),
-      rangeOf(text.querySelector(".lp-field__form"), block, scale),
+      rangeOf(text.querySelector(".o-field"), block, scale),
     ].filter((range): range is TextRange => range !== null);
     const nav = document.querySelector(".lp-nav__bar");
     const navBottom = nav ? Math.max(0, nav.getBoundingClientRect().bottom) : 72;
@@ -131,11 +131,11 @@ export function OrbitHero() {
       <div ref={textRef} className="o-text">
         <OrbitHeadline running={inView && !paused} reduced={reduced} fontFamily={landingSerif.style.fontFamily} onLayout={solve} />
         <p className="o-sub">
-          Paste a link. Narriflow finds the good parts,
+          Paste a link or drop a file. Narriflow finds the good parts,
           <br />
           frames the speaker and writes the captions.
         </p>
-        <LinkField size="compact" placeholder="Paste a YouTube link" className="o-field" />
+        <LandingComposer className="o-field" />
       </div>
       {/* After the text in the page order, so Tab reaches the headline's field first; it paints underneath. */}
       <Ring cards={ORBIT_CARDS} layout={layout} reduced={reduced} paused={paused} sourceHref={sourceHref} />

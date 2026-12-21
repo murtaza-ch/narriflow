@@ -25,7 +25,7 @@ const EXTRAS: Extra[] = [
 /**
  * The six smaller capabilities of "Also in the box" as cards: one large fragment of the interface in neutral
  * greys and the page's accent, cropped by the card, then the title and one line. Follows the approved sketch
- * `.scratch/landing-v6/mocks/extras-concept3.html`. Each card has a quiet tone wash (`lk-frame--quiet`); the dots
+ * `.scratch/landing-v6/mocks/extras-concept3.html`. Each card has its tone's corner light and grain (`lk-frame--lit`); the dots
  * and light appear around a moving mouse (`pointer-light.tsx`).
  */
 export function ExtraCards() {
@@ -34,7 +34,7 @@ export function ExtraCards() {
       {EXTRAS.map((extra, index) => (
         <li
           key={extra.key}
-          className="xa__card lk-frame lk-frame--quiet sx-rise"
+          className="xa__card lk-frame lk-frame--lit sx-rise"
           data-tone={extra.tone}
           data-reveal=""
           data-pointer-card=""

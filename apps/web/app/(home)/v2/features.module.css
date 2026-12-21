@@ -1,0 +1,466 @@
+.scene {
+  width: min(100%, 2100px);
+  margin: clamp(52px, 6vw, 116px) auto 0;
+  scroll-margin-top: var(--lp-nav-h);
+}
+.stage {
+  scroll-margin-top: var(--lp-nav-h);
+  height: clamp(475px, min(51vw, 74svh), 840px);
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.image {
+  position: absolute;
+  width: 77%;
+  right: -4%;
+  height: 100%;
+  container-type: size;
+  isolation: isolate;
+  overflow: hidden;
+  mask-image:
+    linear-gradient(0deg, transparent, #000 12%, #000 84%, transparent),
+    linear-gradient(90deg, transparent, #000 35%, #000 88%, transparent);
+  mask-composite: intersect;
+}
+.image > img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 54%;
+  opacity: 1;
+  transition: opacity 0.56s ease;
+}
+.image > img[aria-hidden="true"] {
+  opacity: 0;
+}
+.mask {
+  --h: 79cqh;
+  --w: calc(var(--ratio) * var(--h));
+  position: absolute;
+  width: 63%;
+  height: var(--h);
+  top: 50%;
+  translate: 0 -50%;
+  left: 18.5%;
+  transition: height 0.36s var(--lp-ease);
+}
+.frame {
+  position: absolute;
+  width: var(--w);
+  left: calc((100% - var(--w)) * var(--focus));
+  height: 100%;
+  border-radius: 17px;
+  box-shadow:
+    inset 0 0 0 1px #ffffff61,
+    0 0 0 120vw #02060e74;
+  transition:
+    width 0.36s var(--lp-ease),
+    left 0.36s var(--lp-ease);
+  container-type: inline-size;
+  color: white;
+}
+.mask:has(input:active) .frame {
+  transition: none;
+}
+.frame i {
+  --edge: 2.5px solid;
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  border-radius: 17px 0 0;
+  border-left: var(--edge);
+  border-top: var(--edge);
+  top: -1px;
+  left: -1px;
+}
+.frame i:nth-child(2) {
+  left: auto;
+  right: -1px;
+  rotate: 90deg;
+}
+.frame i:nth-child(3) {
+  top: auto;
+  bottom: -1px;
+  rotate: -90deg;
+}
+.frame i:nth-child(4) {
+  inset: auto -1px -1px auto;
+  rotate: 180deg;
+}
+.controls,
+.controls label,
+.controls button,
+.console,
+.console button,
+.step,
+.ruler {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.controls {
+  position: relative;
+  z-index: 2;
+  padding: clamp(10px, 5cqw, 20px);
+}
+.controls label,
+.controls button {
+  position: relative;
+  background: #11141d88;
+  backdrop-filter: blur(14px);
+  font-size: 14px;
+  height: 36px;
+  border-radius: 24px;
+  padding: 0 12px;
+  font-weight: 520;
+  gap: 7px;
+}
+.controls select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.controls button {
+  width: 36px;
+  padding: 0;
+  justify-content: center;
+}
+.controls button[aria-pressed="false"] {
+  color: #fff8;
+}
+.controls :is(label, button):hover {
+  background: #11141dc4;
+}
+.controls label:focus-within,
+.mask:has(input:focus-visible) .frame {
+  outline: 2px solid var(--blue);
+  outline-offset: 3px;
+}
+.drag {
+  position: absolute;
+  bottom: 4%;
+  left: 50%;
+  translate: -50%;
+  filter: drop-shadow(0 1px 2px #000);
+}
+.mask input {
+  position: absolute;
+  top: 66px;
+  height: calc(100% - 66px);
+  width: 100%;
+  margin: 0;
+  opacity: 0;
+  appearance: none;
+  cursor: grab;
+  touch-action: pan-y;
+}
+.mask input:active {
+  cursor: grabbing;
+}
+.mask input::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--w);
+  height: 100%;
+}
+.mask input::-moz-range-thumb {
+  border: 0;
+  width: var(--w);
+  height: 100%;
+}
+.copy {
+  position: relative;
+  width: var(--width);
+  margin: auto;
+  pointer-events: none;
+}
+.copy h2 {
+  font-size: clamp(56px, 5.6vw, 104px);
+  letter-spacing: -0.065em;
+  line-height: 1;
+  font-weight: 540;
+  text-wrap: initial;
+}
+.copy em {
+  display: block;
+  font: italic 410 1.1em/1.04 var(--lp-serif);
+  letter-spacing: -0.065em;
+  padding-top: 0.045em;
+}
+.copy p {
+  font-size: clamp(17px, 1.35vw, 22px);
+  color: #c5c7ce;
+  letter-spacing: -0.02em;
+  max-width: min(20em, 33vw);
+  line-height: 1.5;
+  margin-top: 18px;
+}
+.console {
+  width: var(--width);
+  margin: -8px auto 0;
+  position: relative;
+  gap: clamp(16px, 2.2vw, 44px);
+}
+.console button {
+  border-radius: 50%;
+  width: 40px;
+  height: 40px;
+  justify-content: center;
+  border: 1px solid #ffffff40;
+  flex: none;
+}
+.console > button {
+  width: 50px;
+  height: 50px;
+  background: #111;
+}
+.console button:hover {
+  background: var(--muted);
+}
+.step {
+  gap: 9px;
+}
+.track {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  flex: 1;
+}
+.ruler {
+  position: absolute;
+  top: -26px;
+  left: 0;
+  width: 100%;
+  color: #aaabb1;
+  font: 11px var(--lp-mono);
+  gap: 10px;
+}
+.ruler span {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+}
+.ruler span::after {
+  content: "";
+  height: 5px;
+  flex: 1;
+  background: repeating-linear-gradient(to right, #ffffff45 0 1px, transparent 1px 10%);
+}
+.ruler span:last-child {
+  flex: none;
+}
+.scrub {
+  position: absolute;
+  inset: -32px 0 98%;
+  cursor: ew-resize;
+}
+.scrub input {
+  display: block;
+  opacity: 0;
+  height: 100%;
+  cursor: inherit;
+}
+.scrub:focus-within {
+  outline: 1px solid var(--blue);
+}
+.track button {
+  border: 1px solid transparent;
+  border-radius: 8px;
+  height: clamp(48px, 4vw, 68px);
+  padding: 4px 12px 4px 4px;
+  background: #111113;
+  color: #747477;
+  width: 100%;
+  gap: 12px;
+}
+.track img {
+  height: 100%;
+  width: auto;
+  max-width: 28%;
+  object-fit: cover;
+  border-radius: 5px;
+}
+.track svg {
+  width: 100%;
+  height: 75%;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  min-width: 0;
+}
+.track button[aria-pressed="true"] {
+  color: #b2ccff;
+  background: #1d2739;
+  border-color: #7096d6;
+}
+.marker {
+  position: absolute;
+  inset: -5px 0;
+  border-left: 2px solid white;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 3px #0007);
+}
+.marker::before {
+  content: "";
+  position: absolute;
+  background: white;
+  width: 9px;
+  height: 7px;
+  left: -5.5px;
+  border-radius: 2px;
+}
+.scene > a {
+  margin-top: 32px;
+  font-size: 14px;
+  color: var(--secondary);
+}
+@media (max-width: 1000px) {
+  .mask {
+    --h: min(78cqh, 60cqw);
+  }
+  .copy h2 {
+    font-size: 5.7vw;
+  }
+  .image {
+    width: 80%;
+  }
+}
+@media (max-width: 720px) {
+  .stage {
+    height: auto;
+    flex-direction: column-reverse;
+    gap: 14px;
+  }
+  .copy {
+    text-align: center;
+  }
+  .copy h2 {
+    font-size: clamp(33px, 8vw, 52px);
+  }
+  .copy br {
+    display: none;
+  }
+  .copy em {
+    white-space: nowrap;
+    display: inline;
+  }
+  .copy p {
+    font-size: 16px;
+    max-width: 24em;
+    margin: 14px auto 0;
+  }
+  .image {
+    height: clamp(370px, 118vw, 550px);
+    width: 100%;
+    position: relative;
+    right: 0;
+    mask-image: linear-gradient(transparent, #000 11%, #000 89%, transparent);
+  }
+  .mask {
+    --h: min(79cqh, 92cqw);
+    width: 94%;
+    left: 3%;
+  }
+  .console {
+    gap: 12px;
+    margin-top: 9px;
+  }
+  .console > button {
+    width: 38px;
+    height: 38px;
+  }
+  .track {
+    gap: 4px;
+  }
+  .track button {
+    height: 40px;
+    padding: 3px;
+    gap: 4px;
+  }
+  .track img {
+    max-width: 38%;
+  }
+  .track svg {
+    stroke-width: 3;
+  }
+  .ruler {
+    font-size: 10px;
+    gap: 7px;
+  }
+  .ruler span:nth-child(even),
+  .step {
+    display: none;
+  }
+}
+.mask[data-wide="true"] {
+  --h: min(33cqw, 76cqh);
+}
+.mask[data-wide="true"] .drag {
+  bottom: 3%;
+  height: 17px;
+}
+@media (max-width: 720px) {
+  .mask[data-wide="true"] {
+    --h: 48cqw;
+  }
+  .mask[data-wide="true"] .controls {
+    padding: 9px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .stage {
+      view-timeline: --scene;
+    }
+    .frame,
+    .image > img,
+    .copy {
+      animation: expose linear both;
+      animation-timeline: --scene;
+      animation-range: entry 5% entry 86%;
+    }
+    .frame {
+      animation-name: closeCrop;
+    }
+    .image > img {
+      animation-name: approach;
+      animation-range: entry 0% exit 80%;
+    }
+    .mask:focus-within .frame,
+    .mask:hover .frame {
+      animation: none;
+    }
+    @keyframes closeCrop {
+      from {
+        scale: 1.45 1.08;
+        opacity: 0.12;
+      }
+    }
+    @keyframes expose {
+      from {
+        transform: translateY(50px);
+        opacity: 0.55;
+      }
+    }
+    @keyframes approach {
+      from {
+        scale: 1.07;
+        translate: 0 2%;
+      }
+      to {
+        scale: 1.01;
+      }
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .frame,
+  .mask,
+  .image > img {
+    transition: none;
+  }
+}

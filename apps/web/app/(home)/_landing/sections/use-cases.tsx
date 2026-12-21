@@ -1,6 +1,5 @@
 import { Section, SectionHeader } from "../section-kit";
-import { planBadgeFor } from "./plan-badge";
-import { type Audience, UseCaseSwitcher } from "./use-case-cards";
+import { type Audience, UseCaseTabs } from "./use-case-cards";
 import "./section-reveal.css";
 import "./more-demos.css";
 import "./use-cases.css";
@@ -12,17 +11,14 @@ const AUDIENCES: readonly Audience[] = [
   { key: "agencies", title: "Agencies", line: "Run many shows from one workspace, each with its own brand template." },
 ];
 
-/**
- * Who it's for (PAGE-V4 section 8): four workflows beside one shared panel. Picking one (or letting it advance)
- * shows what goes in and what comes out for that audience, in real footage with real captions.
- */
+/** Who it's for: one row of tabs over one frame. Each tab shows what that audience starts from and the clips it ends with. */
 export function UseCases() {
   return (
-    <Section wide className="uc">
+    <Section wide>
       <div className="sx-head" data-reveal="fade">
         <SectionHeader eyebrow="Who it's for" title="For podcasts, webinars and client work." />
       </div>
-      <UseCaseSwitcher audiences={AUDIENCES} plans={{ review: planBadgeFor("review.rooms")?.name ?? null }} />
+      <UseCaseTabs audiences={AUDIENCES} />
     </Section>
   );
 }

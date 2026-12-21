@@ -48,7 +48,7 @@ export default function HomePage() {
         <Styles presetCount={presetCount} />
         <How />
         <Editor sample={SAMPLE} cues={cues} classicStyles={styles} exportFacts={exportFacts()} planTags={tags} />
-        <MoreGrid planTags={tags} />
+        <MoreGrid />
         <UseCases />
         <Tools sample={SAMPLE} planTags={tags} />
         <Pricing plans={landingPlans()} savePercent={minimumAnnualSavingsPercent()} />

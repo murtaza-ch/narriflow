@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
+import { socialLogoSrc } from "@/lib/social-logos";
 import { LinkField } from "../link-field";
 import { PointerLight } from "../pointer-light";
 import { type FrameTone, Section } from "../section-kit";
@@ -42,16 +43,16 @@ const LANGUAGES = ["Hola", "Bonjour", "नमस्ते", "こんにちは"] a
 
 /** The six platforms (`PLATFORMS` in `_components/landing-data.ts`), as their marks. */
 const PLATFORM_MARKS = [
-  { label: "TikTok", src: "/images/social/tiktok-light.svg" },
-  { label: "YouTube Shorts", src: "/images/social/youtube.svg" },
-  { label: "Instagram Reels", src: "/images/social/instagram.svg" },
-  { label: "Facebook Reels", src: "/images/social/facebook.svg" },
-  { label: "LinkedIn", src: "/images/social/linkedin.svg" },
-  { label: "X", src: "/images/social/x-light.svg" },
+  { label: "TikTok", src: socialLogoSrc("tiktok", "dark") },
+  { label: "YouTube Shorts", src: socialLogoSrc("youtube", "dark") },
+  { label: "Instagram Reels", src: socialLogoSrc("instagram", "dark") },
+  { label: "Facebook Reels", src: socialLogoSrc("facebook", "dark") },
+  { label: "LinkedIn", src: socialLogoSrc("linkedin", "dark") },
+  { label: "X", src: socialLogoSrc("x", "dark") },
 ] as const;
 
 /**
- * Facts, directly under the hero, as cards in the How it works frames' tones (`lk-frame`): one wide card for where a video can come from (with the real link field),
+ * Facts, directly under the hero, as cards on the same lit, grained frames as How it works (`lk-frame--lit`): one wide card for where a video can come from (with the real link field),
  * then three figure cards, each with a small strip of what the figure counts. `presetCount` is
  * `CAPTION_PRESETS.length`; 100+ languages and the sources are from `content/docs/quickstart.mdx`; the six platforms
  * are `PLATFORMS` in `_components/landing-data.ts`.
@@ -92,7 +93,7 @@ export function Facts({ presetCount }: { presetCount: number }) {
   return (
     <Section wide className="lx-facts">
       <PointerLight className="lx-facts__grid">
-        <div className="lk-frame lk-frame--quiet lx-facts__card lx-facts__card--wide lr-lift" data-tone="slate" data-reveal="" data-pointer-card="">
+        <div className="lk-frame lk-frame--lit lx-facts__card lx-facts__card--wide lr-lift" data-tone="slate" data-reveal="" data-pointer-card="">
           <div className="lx-facts__intro">
             <h2 className="lx-facts__title">Bring the video from wherever it lives.</h2>
             <p className="lx-facts__line">A YouTube link, a file, Dropbox, Google Drive or a podcast feed.</p>
@@ -110,7 +111,7 @@ export function Facts({ presetCount }: { presetCount: number }) {
           </div>
         </div>
         {figures.map((figure, index) => (
-          <dl key={figure.label} className="lk-frame lk-frame--quiet lx-facts__card lx-facts__figure lr-lift" data-tone={figure.tone} data-reveal="" data-pointer-card="" style={{ "--i": index + 1 } as CSSProperties}>
+          <dl key={figure.label} className="lk-frame lk-frame--lit lx-facts__card lx-facts__figure lr-lift" data-tone={figure.tone} data-reveal="" data-pointer-card="" style={{ "--i": index + 1 } as CSSProperties}>
             <dt className="lx-facts__label">{figure.label}</dt>
             <dd className="lx-facts__value">
               <CountUp value={figure.value} />
