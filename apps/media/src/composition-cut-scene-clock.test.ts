@@ -16,6 +16,7 @@ import {
 } from "./composition-ffmpeg-adapter";
 import { compositionOutputExpectation, validateRenderOutput } from "./render-output-validation";
 import { productionWorkerProcessModule as worker } from "./worker-process";
+import { executeFfmpegForTest } from "./ffmpeg-test-retry";
 
 /**
  * A cut clip laid out in several camera scenes keeps the cut audio's length.
@@ -163,7 +164,7 @@ async function renderClip(input: {
 	// The look of the last scene only starts where that scene starts on the edited clock.
 	const plan = planFrom(input.backdrop?.lastSceneOnly ? planFrom(null).targets[0]!.scenes.at(-1)!.startSec : 0);
 	const audio = bindCompositionPlanAudioInputs(compileCompositionPlanAudioSchedule(plan), {});
-	await worker.execute({
+	await executeFfmpegForTest(() => worker.execute({
 		command: "ffmpeg",
 		args: [
 			"-hide_banner", "-loglevel", "error",
@@ -188,7 +189,7 @@ async function renderClip(input: {
 		],
 		signal: input.signal,
 		deadlineMs: 60_000,
-	});
+	}));
 	const validated = await validateRenderOutput({
 		path: outputPath,
 		expected: compositionOutputExpectation({ plan, targetId: "vertical", source, audio }),

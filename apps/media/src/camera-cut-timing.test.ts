@@ -18,6 +18,7 @@ import {
 	compileCompositionPlanAudioSchedule,
 } from "./composition-ffmpeg-adapter";
 import { buildClipPreviewArgs, HTTP_SOURCE_ARGS } from "./tasks/clip-preview";
+import { executeFfmpegForTest } from "./ffmpeg-test-retry";
 import { compositionOutputExpectation, validateRenderOutput } from "./render-output-validation";
 import { parseRenderConfig } from "./render-config";
 import { analyzeLayoutEvidence } from "./layout-evidence";
@@ -368,13 +369,13 @@ function localProxyArgs(args: string[]): string[] {
 }
 
 const execute = (signal: AbortSignal, args: string[]) =>
-	worker.execute({
+	executeFfmpegForTest(() => worker.execute({
 		command: "ffmpeg",
 		args: ["-hide_banner", "-loglevel", "error", "-y", ...args],
 		signal,
 		deadlineMs: 30_000,
 		captureStdout: true,
-	});
+	}));
 
 for (const spec of [...constantRateSpecs, ...variableRateSpecs]) {
 	const boundaries = spec.cameraFrames.map((frame) => spec.videoStartSec + (frame - 0.5) * spec.frameSec);
