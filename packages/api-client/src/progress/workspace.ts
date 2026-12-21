@@ -1,11 +1,11 @@
-import type { InfiniteData, InvalidateQueryFilters, QueryClient } from "@tanstack/query-core";
+import type { InfiniteData, InvalidateQueryFilters, Query, QueryClient } from "@tanstack/query-core";
 import type { WorkflowStageUpdatedEvent } from "@narriflow/validators/api/progress";
 import { type ApiTransport, type WorkspaceScope, scopedKey } from "../core";
 import { EXPORT_RESOURCES } from "../exports/queries";
 import { projectCollectionReads } from "../projects/mutations";
 import { type ExplorerData, type HomeData, PROJECT_RESOURCES, type ProjectListPage } from "../projects/queries";
 import { isTerminalProgress } from "./events";
-import { PROGRESS_LINGER_MS, PROGRESS_REFRESH_WINDOW_MS, PROGRESS_TERMINAL_REFRESH_MS } from "./hub";
+import { PROGRESS_LINGER_MS, PROGRESS_REFRESH_WINDOW_MS } from "./hub";
 import { type ProgressSocketOptions, runProgressSocket } from "./socket";
 
 /** Projects whose last patch a connection remembers. Beyond it the oldest is forgotten, which only costs a card comparison. */
@@ -28,24 +28,26 @@ export interface SeenPatch {
 
 type Card = HomeData["items"][number];
 
-/** Every cached card of one Project: Home, the explorer's first page and every loaded list page. */
-function cachedCards(queryClient: QueryClient, scope: WorkspaceScope, projectId: string): Card[] {
-  const cards: Card[] = [];
-  const add = (items: readonly Card[] | undefined) => {
-    for (const item of items ?? []) if (item.id === projectId) cards.push(item);
-  };
-  for (const [, data] of queryClient.getQueriesData<HomeData>({ queryKey: scopedKey(scope, "projects", PROJECT_RESOURCES.home) as unknown[] })) add(data?.items);
-  for (const [, data] of queryClient.getQueriesData<ExplorerData>({ queryKey: scopedKey(scope, "projects", PROJECT_RESOURCES.explorer) as unknown[] })) add(data?.page.items);
-  for (const [, data] of queryClient.getQueriesData<InfiniteData<ProjectListPage>>({ queryKey: scopedKey(scope, "projects", PROJECT_RESOURCES.list) as unknown[] })) {
-    for (const page of data?.pages ?? []) add(page.items);
-  }
-  return cards;
+/**
+ * The Project's card in each mounted Project list (Home, the explorer's first
+ * page, the loaded list pages), or `undefined` where that list does not show it.
+ * Unmounted lists decide nothing: a prefetched page cannot speak for a mounted one.
+ */
+function activeListCards(queryClient: QueryClient, scope: WorkspaceScope, projectId: string): Array<Card | undefined> {
+  const active = (resource: string) => queryClient.getQueryCache().findAll({ queryKey: scopedKey(scope, "projects", resource) as unknown[], type: "active" });
+  const find = (items: readonly Card[] | undefined) => items?.find((item) => item.id === projectId);
+  return [
+    ...active(PROJECT_RESOURCES.home).map((query) => find((query.state.data as HomeData | undefined)?.items)),
+    ...active(PROJECT_RESOURCES.explorer).map((query) => find((query.state.data as ExplorerData | undefined)?.page.items)),
+    ...active(PROJECT_RESOURCES.list).map((query) => find((query.state.data as InfiniteData<ProjectListPage> | undefined)?.pages.flatMap((page) => page.items))),
+  ];
 }
 
 /**
- * What one patch owes, given the newest patch this connection saw for its
- * Project. Cards carry the seq they were read at, so a patch no newer than
- * every cached card is already in the Project lists. Otherwise the lists are
+ * What one patch owes, given the Project's card in each mounted list
+ * (`undefined` where a list lacks it) and the newest patch this connection saw
+ * for it. Cards carry the seq they were read at, so a patch no newer than the
+ * card in every mounted list is already in the Project lists. Otherwise the lists are
  * re-read for the first patch of a Project on this connection (it may not be
  * listed yet, or its label may differ), for a new run or an import's move (the
  * `project` item), for an ending, and when a newer patch's stage or status
@@ -54,11 +56,11 @@ function cachedCards(queryClient: QueryClient, scope: WorkspaceScope, projectId:
  * and status decide nothing. Exports change with an `export` item, the
  * `project` marker past the cap, or an ending.
  */
-export function workspacePatchWork(cards: readonly Pick<Card, "seq">[], previous: SeenPatch | undefined, event: WorkflowStageUpdatedEvent): WorkspaceProgressWork {
+export function workspacePatchWork(cards: ReadonlyArray<Pick<Card, "seq"> | undefined>, previous: SeenPatch | undefined, event: WorkflowStageUpdatedEvent): WorkspaceProgressWork {
   const changes = event.changes ?? [];
   const ending = isTerminalProgress(event) || changes.some((change) => change.kind === "project");
   const exports = ending || changes.some((change) => change.kind === "export");
-  const listed = cards.length > 0 && cards.every((card) => card.seq >= event.seq);
+  const listed = cards.length > 0 && cards.every((card) => card !== undefined && card.seq >= event.seq);
   const moved = !previous || (event.seq > previous.seq && (previous.stage !== event.stage || previous.status !== event.status));
   return { projects: !listed && (ending || moved), exports };
 }
@@ -87,7 +89,6 @@ export interface WorkspaceProgressHubOptions {
   runStream?: typeof runProgressSocket;
   lingerMs?: number;
   refreshWindowMs?: number;
-  terminalRefreshMs?: number;
 }
 
 interface Entry {
@@ -99,7 +100,6 @@ interface Entry {
   seen: Map<string, SeenPatch>;
   work: WorkspaceProgressWork | null;
   workTimer: ReturnType<typeof setTimeout> | null;
-  workDueAt: number;
 }
 
 /**
@@ -109,51 +109,63 @@ interface Entry {
  * reconnect) re-reads the mounted lists, since the channel keeps no log; a
  * patch then only chooses which lists to re-read (`workspacePatchWork`) and
  * writes nothing into the cache. Reads are made together at most once per
- * refresh window, as the Project hub does; a connection that closes first
- * marks them stale instead.
+ * 5-second refresh window, endings included: a list needs no 250 ms reaction,
+ * so however busy the Workspace, one tab reads each list at most 12 times a
+ * minute. A connection that closes first marks them stale instead.
  */
 export function createWorkspaceProgressHub(options: WorkspaceProgressHubOptions): WorkspaceProgressHub {
   const run = options.runStream ?? runProgressSocket;
   const lingerMs = options.lingerMs ?? PROGRESS_LINGER_MS;
   const refreshWindowMs = options.refreshWindowMs ?? PROGRESS_REFRESH_WINDOW_MS;
-  const terminalRefreshMs = options.terminalRefreshMs ?? PROGRESS_TERMINAL_REFRESH_MS;
   const { queryClient } = options;
   const entries = new Map<string, Entry>();
   const keyOf = (scope: WorkspaceScope) => JSON.stringify([scope.userId, scope.workspaceId]);
 
   /**
+   * A read that was in flight may answer from before the change. Once it, and
+   * any "load more" started meanwhile, has landed, the query is read again
+   * (every page), or only marked stale if nothing shows it. "Load more"
+   * cancels a running re-read, so a re-read that ends in a page load is made
+   * again, a bounded number of times.
+   */
+  async function rereadAfter(query: Query): Promise<void> {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      while (query.state.fetchStatus !== "idle") await query.promise?.catch(() => undefined);
+      if (attempt > 0 && !query.state.fetchMeta?.fetchMore) return;
+      const active = query.isActive();
+      await queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true, refetchType: active ? "active" : "none" }, { cancelRefetch: false });
+      if (!active) return;
+    }
+  }
+
+  /**
    * Re-reads the lists `work` names. A read already in flight is joined, not
-   * restarted, so "load more" is never cancelled; since that read may answer
-   * from before this change (and an already-invalidated one emits no second
-   * invalidation to notice), each such read is made once more after it lands.
+   * restarted, so "load more" is never cancelled; it is read again once it
+   * lands (an already-invalidated one emits no second invalidation to notice).
    */
   async function refresh(scope: WorkspaceScope, work: WorkspaceProgressWork): Promise<void> {
     const reads = workspaceReads(scope, work);
     const cache = queryClient.getQueryCache();
-    const inFlight = new Set(reads.flatMap((filters) => cache.findAll(filters)).filter((query) => query.state.fetchStatus === "fetching"));
-    await Promise.all(reads.map((filters) => queryClient.invalidateQueries(filters, { cancelRefetch: false })));
-    await Promise.all([...inFlight].map((query) => queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false })));
+    const inFlight = new Set(reads.flatMap((filters) => cache.findAll(filters)).filter((query) => query.state.fetchStatus !== "idle"));
+    await Promise.all([
+      ...reads.map((filters) => queryClient.invalidateQueries({ ...filters, predicate: (query) => !inFlight.has(query) }, { cancelRefetch: false })),
+      ...[...inFlight].map((query) => rereadAfter(query)),
+    ]);
   }
 
-  function owe(entry: Entry, add: WorkspaceProgressWork, soon: boolean): void {
+  function owe(entry: Entry, add: WorkspaceProgressWork): void {
     if (!add.projects && !add.exports) return;
     const work = entry.work ?? { projects: false, exports: false };
     work.projects ||= add.projects;
     work.exports ||= add.exports;
     entry.work = work;
-    const delay = soon ? terminalRefreshMs : refreshWindowMs;
-    const dueAt = Date.now() + delay;
-    if (entry.workTimer !== null) {
-      if (dueAt >= entry.workDueAt) return;
-      clearTimeout(entry.workTimer);
-    }
-    entry.workDueAt = dueAt;
+    if (entry.workTimer !== null) return;
     entry.workTimer = setTimeout(() => {
       entry.workTimer = null;
       const due = entry.work;
       entry.work = null;
       if (due && entries.get(keyOf(entry.scope)) === entry) void refresh(entry.scope, due).catch(() => undefined);
-    }, delay);
+    }, refreshWindowMs);
   }
 
   function cancelWork(entry: Entry): void {
@@ -164,7 +176,7 @@ export function createWorkspaceProgressHub(options: WorkspaceProgressHubOptions)
 
   function patch(entry: Entry, event: WorkflowStageUpdatedEvent): void {
     const previous = entry.seen.get(event.projectId);
-    const work = workspacePatchWork(cachedCards(queryClient, entry.scope, event.projectId), previous, event);
+    const work = workspacePatchWork(activeListCards(queryClient, entry.scope, event.projectId), previous, event);
     // Only a newer patch is the Project's latest stage and status.
     if (!previous || event.seq > previous.seq) {
       entry.seen.delete(event.projectId);
@@ -174,7 +186,7 @@ export function createWorkspaceProgressHub(options: WorkspaceProgressHubOptions)
         if (oldest !== undefined) entry.seen.delete(oldest);
       }
     }
-    owe(entry, work, isTerminalProgress(event));
+    owe(entry, work);
   }
 
   function drop(key: string, entry: Entry): void {
@@ -220,7 +232,7 @@ export function createWorkspaceProgressHub(options: WorkspaceProgressHubOptions)
       const key = keyOf(scope);
       let entry = entries.get(key);
       if (!entry) {
-        entry = { scope, members: 0, abort: new AbortController(), lingerTimer: null, seen: new Map(), work: null, workTimer: null, workDueAt: 0 };
+        entry = { scope, members: 0, abort: new AbortController(), lingerTimer: null, seen: new Map(), work: null, workTimer: null };
         entries.set(key, entry);
         start(key, entry);
       }

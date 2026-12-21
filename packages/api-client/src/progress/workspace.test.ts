@@ -52,7 +52,7 @@ function home(queryClient: QueryClient, client: ProjectsClient) {
 function hubFor(queryClient: QueryClient) {
   const runs: ProgressSocketOptions[] = [];
   const hub = createWorkspaceProgressHub({
-    transport: fakeTransport(), queryClient, refreshWindowMs: 5, terminalRefreshMs: 1, lingerMs: 5,
+    transport: fakeTransport(), queryClient, refreshWindowMs: 5, lingerMs: 5,
     runStream: ((options: ProgressSocketOptions) => {
       runs.push(options);
       return new Promise<StreamEnd>((resolve) => options.signal.addEventListener("abort", () => resolve({ reason: "aborted" }), { once: true }));
@@ -224,6 +224,80 @@ describe("workspace progress keeps lists current without polling", () => {
     stop(); stream.leave();
   });
 
+  test("back-to-back load more while a refresh waits on another list leaves no page stale", async () => {
+    const queryClient = new QueryClient();
+    const server = { seq: 10, homeReads: 0 };
+    const held = new Map<string, () => void>();
+    const hold = (name: string) => new Promise<void>((resolve) => { held.set(name, resolve); });
+    const page = (cursor: string | null) => ({ items: [card(server.seq)], nextCursor: cursor === null ? "2" : cursor === "2" ? "3" : null, totalCount: 3, statusCounts: {} });
+    let listReads = 0;
+    const client = {
+      home: { $get: async () => { server.homeReads += 1; if (server.homeReads === 2) await hold("home"); const body = { items: [card(server.seq)] }; return { json: async () => body }; } },
+      projects: { $get: async ({ query }: { query: { cursor?: string } }) => { listReads += 1; if (query.cursor === "2" && listReads === 2) await hold("page2"); if (query.cursor === "3" && !held.has("page3")) await hold("page3"); return { json: async () => page(query.cursor ?? null) }; } },
+    } as unknown as ProjectsClient;
+    const { stop: stopHome } = home(queryClient, client);
+    const observer = new InfiniteQueryObserver(queryClient, { ...projectQueries.list(client, scope, {}), retry: false });
+    const stop = observer.subscribe(() => {});
+    await until(() => observer.getCurrentResult().data?.pages.length === 1 && server.homeReads === 1);
+    const second = observer.fetchNextPage();
+    await until(() => held.has("page2"));
+    server.seq = 11;
+    const stream = hubFor(queryClient);
+    await stream.push(patch(11, { status: "completed" }));
+    // The refresh joins page 2 and waits on Home's read.
+    await until(() => held.has("home"));
+    held.get("page2")!();
+    await second;
+    // The user loads the next page at once, before Home's read lands.
+    const third = observer.fetchNextPage();
+    await until(() => held.has("page3"));
+    held.get("home")!();
+    await sleep(10);
+    held.get("page3")!();
+    await third;
+    await until(() => { const pages = observer.getCurrentResult().data?.pages ?? []; return pages.length === 3 && pages.every((value) => value.items[0]!.seq === 11); }, 500);
+    stop(); stopHome(); stream.leave();
+  });
+
+  test("an inactive list showing the Project at the patch's seq does not excuse an active list that lacks it", async () => {
+    const queryClient = new QueryClient();
+    const { server, client } = homeServer({ ...card(5), id: "50000000-0000-4000-8000-000000000009" } as Card);
+    const { stop } = home(queryClient, client);
+    await until(() => server.reads === 1);
+    // A prefetched, unmounted page that already shows the Project at seq 11.
+    queryClient.setQueryData(projectQueries.list(client, scope, { status: "ready" } as never).queryKey, { pages: [{ items: [card(11)], nextCursor: null, totalCount: 1, statusCounts: {} }], pageParams: [null] });
+    const stream = hubFor(queryClient);
+    await stream.push(patch(11, { status: "completed" }));
+    await until(() => server.reads === 2);
+    stop(); stream.leave();
+  });
+
+  test("a busy Workspace costs one tab at most 12 list reads a minute: 50 Projects finishing stages", async () => {
+    const queryClient = new QueryClient();
+    const projects = Array.from({ length: 50 }, (_, index) => `50000000-0000-4000-8000-${String(index).padStart(12, "0")}`);
+    const server = { reads: 0 };
+    const client = { home: { $get: async () => { const body = { items: projects.map((id) => ({ ...card(0), id })) }; return { json: async () => { server.reads += 1; return body; } }; } } } as unknown as ProjectsClient;
+    const { stop } = home(queryClient, client);
+    await until(() => server.reads === 1);
+    // One minute scaled to 600 ms: the 5 s window is 50 ms.
+    const runs: ProgressSocketOptions[] = [];
+    const hub = createWorkspaceProgressHub({ transport: fakeTransport(), queryClient, refreshWindowMs: 50, lingerMs: 5,
+      runStream: ((options: ProgressSocketOptions) => { runs.push(options); return new Promise<StreamEnd>(() => {}); }) as never });
+    const leave = hub.subscribe(scope);
+    const stages = ["stt", "moment_detection", "clip_rendering"] as const;
+    const end = Date.now() + 600;
+    let seq = 0;
+    while (Date.now() < end) {
+      seq += 1;
+      runs[0]!.onEvent(patch(seq, { projectId: projects[seq % 50]!, stage: stages[seq % 3]!, status: "completed", progress: 100 }));
+      await sleep(2);
+    }
+    await sleep(60);
+    expect(server.reads - 1).toBeLessThanOrEqual(12);
+    expect(server.reads - 1).toBeGreaterThanOrEqual(6);
+    stop(); leave();
+  });
+
   test("a connection that closes with reads owed marks them stale without reading", async () => {
     const queryClient = new QueryClient();
     const { server, client } = homeServer(card(10));
@@ -258,6 +332,10 @@ describe("what a Workspace patch owes", () => {
     expect(workspacePatchWork([], undefined, event(12, { changes: [{ kind: "project" }] }))).toEqual({ projects: true, exports: true });
     expect(workspacePatchWork([], undefined, event(12, { status: "failed" }))).toEqual({ projects: true, exports: true });
     expect(workspacePatchWork([card(12)], undefined, event(12, { status: "failed" }))).toEqual({ projects: false, exports: true });
+  });
+  test("a card at the seq excuses the Project lists only when every active list shows it", () => {
+    expect(workspacePatchWork([card(12), undefined], undefined, event(12, { status: "failed" }))).toEqual({ projects: true, exports: true });
+    expect(workspacePatchWork([card(12), card(13)], undefined, event(12, { status: "failed" }))).toEqual({ projects: false, exports: true });
   });
   test("a patch older than the last one seen still owes its export, marker or ending; its stage and status decide nothing", () => {
     const previous = { seq: 20, stage: "clip_rendering", status: "running" };

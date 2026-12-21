@@ -210,23 +210,25 @@ export class ProjectProgress extends DurableObject<ProgressBindings> {
       this.ctx.storage.sql.exec("INSERT INTO events VALUES (?, ?) ON CONFLICT(seq) DO NOTHING", event.seq, payload);
       this.ctx.storage.sql.exec("DELETE FROM events WHERE seq NOT IN (SELECT seq FROM events ORDER BY seq DESC LIMIT ?)", MAX_CACHED_EVENTS);
     });
-    let renewing = false;
+    // Any close or new renewal changes the deadlines the alarm must follow.
+    let reschedule = false;
     for (const socket of this.ctx.getWebSockets()) {
       if (socket.readyState !== WebSocket.OPEN) continue;
       const state = this.attachment(socket);
       // The alarm can fire late: every event enforces a passed deadline itself.
-      if (state.deadline !== null && Date.now() >= state.deadline) { this.reconnect(socket, "Progress deadline passed"); continue; }
+      if (state.deadline !== null && Date.now() >= state.deadline) { this.reconnect(socket, "Progress deadline passed"); reschedule = true; continue; }
       if (state.replaying || event.seq <= state.cursor) continue;
       // Held in the log until the renewal answers; past the flush bound the browser replays instead.
-      if (state.deadline !== null) { if (event.seq - state.cursor > MAX_FLUSH_FRAMES) this.resyncSocket(socket); continue; }
+      if (state.deadline !== null) { if (event.seq - state.cursor > MAX_FLUSH_FRAMES) { this.resyncSocket(socket); reschedule = true; } continue; }
       if (Date.now() >= state.expiresAt) {
-        if (this.send(socket, { type: "renew" })) { state.deadline = Date.now() + RENEWAL_TIMEOUT_MS; socket.serializeAttachment(state); renewing = true; }
+        reschedule = true;
+        if (this.send(socket, { type: "renew" })) { state.deadline = Date.now() + RENEWAL_TIMEOUT_MS; socket.serializeAttachment(state); }
         continue;
       }
       if (event.seq !== state.cursor + 1) { this.resyncSocket(socket); continue; }
       if (this.send(socket, { type: "event", event })) { state.cursor = event.seq; socket.serializeAttachment(state); }
     }
-    if (renewing) await this.schedule();
+    if (reschedule) await this.schedule();
   }
 
   /**
@@ -236,18 +238,19 @@ export class ProjectProgress extends DurableObject<ProgressBindings> {
    * reads a fresh snapshot.
    */
   private async patch(event: WorkflowStageUpdatedEvent) {
-    let renewing = false;
+    // Any close or new renewal changes the deadlines the alarm must follow.
+    let reschedule = false;
     for (const socket of this.ctx.getWebSockets()) {
       if (socket.readyState !== WebSocket.OPEN) continue;
       const state = this.attachment(socket);
-      if (state.deadline !== null && Date.now() >= state.deadline) { this.reconnect(socket, "Progress deadline passed"); continue; }
+      if (state.deadline !== null && Date.now() >= state.deadline) { this.reconnect(socket, "Progress deadline passed"); reschedule = true; continue; }
       // Not live yet: the snapshot its browser reads after `snapshot` covers this patch.
       if (state.replaying) continue;
-      if (state.deadline === null && Date.now() < state.expiresAt) { this.send(socket, { type: "patch", event }); continue; }
+      if (state.deadline === null && Date.now() < state.expiresAt) { if (!this.send(socket, { type: "patch", event })) reschedule = true; continue; }
+      reschedule = true;
       if (state.deadline === null) {
         if (!this.send(socket, { type: "renew" })) continue;
         state.deadline = Date.now() + RENEWAL_TIMEOUT_MS;
-        renewing = true;
       }
       let patches = this.held.get(state.nonce);
       // Patches held before an eviction are gone: the browser must read a fresh snapshot.
@@ -259,26 +262,29 @@ export class ProjectProgress extends DurableObject<ProgressBindings> {
       state.holding = true;
       socket.serializeAttachment(state);
     }
-    if (renewing) await this.schedule();
+    if (reschedule) await this.schedule();
   }
 
-  /** The renewal ticket passes every connect check except the upgrade itself, then the held events flush in order. */
+  /**
+   * The renewal ticket passes every connect check except the upgrade itself,
+   * then the held events flush in order. Every exit is followed by `schedule`.
+   */
   private async renew(socket: WebSocket, message: string | ArrayBuffer) {
-    const refuse = async () => { this.forget(socket); try { socket.close(1008, "Progress renewal refused"); } catch { /* Already closed. */ } await this.schedule(); };
+    const refuse = () => { this.forget(socket); try { socket.close(1008, "Progress renewal refused"); } catch { /* Already closed. */ } };
     let ticket: ProgressTicketPayload;
     try {
       const pending = this.attachment(socket);
       if (pending.replaying || pending.deadline === null) throw new Error("No renewal was requested");
       const renewal = progressSocketRenewalSchema.parse(JSON.parse(typeof message === "string" ? message : ""));
       ticket = await this.verify(renewal.ticket, this.attachment(socket).origin);
-    } catch { await refuse(); return; }
+    } catch { refuse(); return; }
     const state = this.attachment(socket);
     if (socket.readyState !== WebSocket.OPEN || state.replaying || state.deadline === null) return;
     if (Date.now() >= state.deadline) { this.reconnect(socket, "Progress renewal timed out"); return; }
-    if (ticket.projectId !== state.projectId || ticket.workspaceId !== state.workspaceId || ticket.actorUserId !== state.actorUserId) { await refuse(); return; }
+    if (ticket.projectId !== state.projectId || ticket.workspaceId !== state.workspaceId || ticket.actorUserId !== state.actorUserId) { refuse(); return; }
     const revoked = this.revoked(ticket);
     if (revoked) { this.close(socket, revoked); return; }
-    if (!this.consume(ticket)) { await refuse(); return; }
+    if (!this.consume(ticket)) { refuse(); return; }
     state.authorizedAt = ticket.authorizedAt;
     state.expiresAt = ticket.subscriptionExpiresAt;
     state.deadline = null;
@@ -288,20 +294,18 @@ export class ProjectProgress extends DurableObject<ProgressBindings> {
       if (state.holding && !patches) { this.reconnect(socket, "Progress patches lost"); return; }
       state.holding = false;
       socket.serializeAttachment(state);
-      // A failed send closes the socket; the schedule below then drops its deadline.
+      // A failed send closes the socket; the schedule that follows drops its deadline.
       for (const event of [...(patches?.values() ?? [])].sort((left, right) => left.seq - right.seq)) if (!this.send(socket, { type: "patch", event })) break;
-      await this.schedule();
       return;
     }
     const held = this.ctx.storage.sql.exec<{ payload: string }>("SELECT payload FROM events WHERE seq > ? ORDER BY seq LIMIT ?", state.cursor, MAX_FLUSH_FRAMES + 1).toArray().map((row) => workflowStageUpdatedEventSchema.parse(JSON.parse(row.payload)));
     if (held.length > MAX_FLUSH_FRAMES) { this.resyncSocket(socket); return; }
     for (const event of held) {
       if (event.seq !== state.cursor + 1) { this.resyncSocket(socket); return; }
-      if (!this.send(socket, { type: "event", event })) { await this.schedule(); return; }
+      if (!this.send(socket, { type: "event", event })) return;
       state.cursor = event.seq;
     }
     socket.serializeAttachment(state);
-    await this.schedule();
   }
 
   async revoke(input: ProgressRevocation): Promise<void> {
@@ -315,17 +319,30 @@ export class ProjectProgress extends DurableObject<ProgressBindings> {
       this.ctx.storage.sql.exec("DELETE FROM revocations");
       this.ctx.storage.sql.exec("INSERT INTO revocations VALUES ('*', ?, ?, ?)", cutoff, cutoff + 65_000, input.error);
     }
+    let closed = false;
     for (const socket of this.ctx.getWebSockets(input.actorUserId ? `actor:${input.actorUserId}` : undefined)) {
-      if (this.attachment(socket).authorizedAt <= input.authorizedBefore) this.close(socket, input.error);
+      if (this.attachment(socket).authorizedAt <= input.authorizedBefore) { this.close(socket, input.error); closed = true; }
     }
+    if (closed) await this.schedule();
   }
 
-  /** Workspace channel: a patch was not delivered, so every live socket re-reads its snapshot. Sockets still opening read one anyway. */
+  /**
+   * Workspace channel: a patch was not delivered, so every live socket re-reads
+   * its snapshot. Sockets still opening read one anyway. A socket past its
+   * authorization, or waiting on a renewal, may not receive a data frame: it
+   * reconnects, and its browser reads the snapshot on a fresh ticket.
+   */
   async resync(workspaceId: string): Promise<void> {
     if (!this.bind({ projectId: null, workspaceId })) throw new Error("Progress workspace scope mismatch");
+    let closed = false;
     for (const socket of this.ctx.getWebSockets()) {
-      if (socket.readyState === WebSocket.OPEN && !this.attachment(socket).replaying) this.send(socket, { type: "snapshot" });
+      if (socket.readyState !== WebSocket.OPEN) continue;
+      const state = this.attachment(socket);
+      if (state.replaying) continue;
+      if (state.deadline !== null || Date.now() >= state.expiresAt) { this.reconnect(socket, "Renew progress authorization"); closed = true; continue; }
+      if (!this.send(socket, { type: "snapshot" })) closed = true;
     }
+    if (closed) await this.schedule();
   }
 
   override async alarm(): Promise<void> {
@@ -337,7 +354,7 @@ export class ProjectProgress extends DurableObject<ProgressBindings> {
     }
     await this.schedule();
   }
-  override async webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) { await this.renew(socket, message); }
+  override async webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) { try { await this.renew(socket, message); } finally { await this.schedule(); } }
   override async webSocketClose(socket: WebSocket, code: number, reason: string, _wasClean: boolean) { this.forget(socket); try { socket.close(code, reason); } catch { /* Already closed. */ } await this.schedule(); }
   override async webSocketError(socket: WebSocket) { this.forget(socket); try { socket.close(1011, "Progress connection failed"); } catch { /* Already closed. */ } await this.schedule(); }
 }

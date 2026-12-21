@@ -364,4 +364,63 @@ describe("ProjectProgress as the Workspace channel", () => {
     expect(opening.frames).toEqual([]);
     await expect(h.progress.resync("workspace-b")).rejects.toThrow();
   });
+
+  test("resync closes a socket past its authorization or mid-renewal instead of sending it a snapshot", async () => {
+    at(0);
+    const h = workspace();
+    const expired = await h.connectWorkspace(await workspaceTicket(T0));
+    at(61_000);
+    const renewing = await h.connectWorkspace(await workspaceTicket(T0 + 61_000));
+    // Past its bound and idle: a snapshot would be a data frame without authorization.
+    await h.progress.resync(WORKSPACE);
+    expect(expired.frames).toEqual([{ type: "snapshot" }]); expect(expired.closed?.code).toBe(1012);
+    expect(renewing.frames).toEqual([{ type: "snapshot" }, { type: "snapshot" }]);
+    // Mid-renewal: its patches wait for the answer, and so must a snapshot.
+    at(121_500); await h.patch(1);
+    expect(renewing.frames.at(-1)).toEqual({ type: "renew" }); expect(h.alarm()).not.toBeNull();
+    const live = await h.connectWorkspace(await workspaceTicket(T0 + 121_500));
+    await h.progress.resync(WORKSPACE);
+    expect(renewing.frames.at(-1)).toEqual({ type: "renew" }); expect(renewing.closed?.code).toBe(1012);
+    expect(live.frames).toEqual([{ type: "snapshot" }, { type: "snapshot" }]);
+    expect(h.alarm()).toBeNull();
+  });
+
+  test("every close in a renewal, a patch or a revocation drops the socket's alarm", async () => {
+    at(0);
+    const h = workspace();
+    // A renewal that answers after its deadline.
+    const late = await h.connectWorkspace(await workspaceTicket(T0));
+    at(60_000); await h.patch(1);
+    expect(h.alarm()).toBe(T0 + 70_000);
+    at(70_001); await h.renew(late, await workspaceTicket(T0 + 70_000));
+    expect(late.closed?.code).toBe(1012); expect(h.alarm()).toBeNull();
+    // A revocation that closes a renewing socket.
+    const revoked = await h.connectWorkspace(await workspaceTicket(T0 + 70_000));
+    at(131_000); await h.patch(2);
+    expect(h.alarm()).not.toBeNull();
+    await h.progress.revoke({ projectId: null, workspaceId: WORKSPACE, actorUserId: ACTOR, authorizedBefore: T0 + 131_500, error: "workspace_membership_required" });
+    expect(revoked.closed?.code).toBe(1008); expect(h.alarm()).toBeNull();
+    // A patch that finds a renewal past its deadline.
+    const stale = await h.connectWorkspace(await workspaceTicket(T0 + 132_000));
+    at(193_000); await h.patch(3);
+    expect(h.alarm()).toBe(T0 + 203_000);
+    at(203_001); await h.patch(4);
+    expect(stale.closed?.code).toBe(1012); expect(h.alarm()).toBeNull();
+  });
+
+  test("a held patch dedupes repeated items, folds more than 32 into the Project marker, and keeps the newer event when an older one arrives late", async () => {
+    at(0);
+    const h = workspace();
+    const socket = await h.connectWorkspace(await workspaceTicket(T0));
+    at(60_000);
+    const exported = (index: number) => ({ kind: "export", id: `90000000-0000-4000-8000-${String(index).padStart(12, "0")}`, clipId: "90000000-0000-4000-8000-100000000000", status: "completed" });
+    await h.patch(10, PROJECT, { changes: [exported(1), exported(2)] }); await h.patch(11, PROJECT, { changes: [exported(2), exported(3)] });
+    await h.patch(20, OTHER, { changes: Array.from({ length: 20 }, (_, index) => exported(100 + index)) }); await h.patch(21, OTHER, { changes: Array.from({ length: 20 }, (_, index) => exported(200 + index)) });
+    const THIRD = "50000000-0000-4000-8000-000000000003";
+    await h.patch(31, THIRD, { progress: 60, changes: [exported(3)] }); await h.patch(30, THIRD, { progress: 40, changes: [exported(4)] });
+    await h.renew(socket, await workspaceTicket(T0 + 60_000));
+    const flushed = socket.frames.filter((frame) => frame.type === "patch").map((frame) => frame.event! as { seq: number; changes?: unknown[]; progress?: number });
+    expect(flushed.map((patch) => [patch.seq, patch.changes])).toEqual([[11, [exported(1), exported(2), exported(3)]], [21, [{ kind: "project" }]], [31, [exported(4), exported(3)]]]);
+    expect(flushed.at(-1)!.progress).toBe(60);
+  });
 });

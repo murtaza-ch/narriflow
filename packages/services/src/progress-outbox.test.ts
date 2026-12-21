@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import type { PrismaClient } from "@prisma/client";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { sha256Hex } from "./execution-hash";
@@ -10,11 +10,13 @@ const PROJECT = "20000000-0000-4000-8000-000000000001";
 const OTHER = "20000000-0000-4000-8000-000000000002";
 const EVENT = "30000000-0000-4000-8000-000000000001";
 const NOW = new Date("2026-12-22T12:00:00.000Z");
+const WORKSPACE_COMPACT = Buffer.from(WORKSPACE.replaceAll("-", ""), "hex").toString("base64url");
 
 /** Just enough Prisma for one delivery: the event read and checkpoint, the Project page, and dispatch appends through raw SQL. */
-function fakeDatabase(options: { accessible?: boolean } = {}) {
+function fakeDatabase(options: { accessible?: boolean; failAppend?: boolean } = {}) {
   const calls: string[] = [];
   const dispatches: Array<{ subjectId: string; id: string }> = [];
+  const rows = new Map<string, Record<string, unknown>>();
   const queryRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => {
     const sql = strings.join("?").replace(/\s+/g, " ").trim();
     if (/FROM "ExecutionEpoch"/.test(sql)) return [{ epoch: 1 }];
@@ -22,9 +24,15 @@ function fakeDatabase(options: { accessible?: boolean } = {}) {
     if (/^INSERT INTO "ExecutionDispatch"/.test(sql)) {
       const [id, kind, subjectKind, subjectId, generation, deploymentEpoch, inputHash, deliveryKey, dueAt, wakeKind, deadlineKind, observedDeadlineAt] = values;
       calls.push(`append:${String(subjectId).split(".")[0]}`);
+      if (options.failAppend) throw new Error("database unavailable");
+      // ON CONFLICT ("deliveryKey") DO NOTHING
+      if (rows.has(String(deliveryKey))) return [];
+      const row = { id, kind, subjectKind, subjectId, generation, deploymentEpoch, inputHash, deliveryKey, dueAt, wakeKind, deadlineKind, observedDeadlineAt, deliveryAttempts: 0, acknowledgedAt: null };
+      rows.set(String(deliveryKey), row);
       dispatches.push({ subjectId: String(subjectId), id: String(id) });
-      return [{ id, kind, subjectKind, subjectId, generation, deploymentEpoch, inputHash, deliveryKey, dueAt, wakeKind, deadlineKind, observedDeadlineAt }];
+      return [row];
     }
+    if (/^SELECT \* FROM "ExecutionDispatch" WHERE "deliveryKey"/.test(sql)) return [rows.get(String(values[0]))].filter(Boolean);
     throw new Error(`unexpected SQL: ${sql}`);
   };
   const tx = { $queryRaw: queryRaw, executionEpoch: { findUniqueOrThrow: async () => ({ epoch: 1 }) } };
@@ -36,11 +44,13 @@ function fakeDatabase(options: { accessible?: boolean } = {}) {
       findFirst: async (query: { where: { project?: unknown } }) => {
         calls.push("read");
         // The read must carry the Project access predicate; an inaccessible Project matches nothing.
-        expect(query.where.project).toMatchObject({ purgeStartedAt: null });
+        // A Project being purged (deleted or expired) publishes nothing. Expiry alone is enforced at ticket and replay.
+        expect(query.where.project).toEqual({ purgeStartedAt: null });
         return options.accessible === false ? null : row;
       },
       updateMany: async () => { calls.push("checkpoint"); return { count: 1 }; },
     },
+    executionDispatch: { findFirst: async (query: { where: { subjectId: string } }) => [...rows.values()].find((row) => row.subjectId === query.where.subjectId) ?? null },
     project: { findMany: async () => [{ id: PROJECT }, { id: OTHER }] },
   } as unknown as PrismaClient;
   return { database, tx, calls, dispatches };
@@ -62,10 +72,10 @@ function port(over: Partial<ProgressDeliveryPort> = {}, calls: string[] = []) {
 }
 
 const warn = spyOn(console, "warn").mockImplementation(() => {});
-afterEach(() => warn.mockClear());
+afterEach(() => { warn.mockClear(); setSystemTime(); });
 
 describe("progress delivery to both channels", () => {
-  test("publishes to the Project, checkpoints, then patches the Workspace", async () => {
+  test("publishes to the Project, then patches the Workspace, then checkpoints", async () => {
     const db = fakeDatabase();
     const ref = await reference("workflow_event", EVENT);
     await withProgressDelivery(port({}, db.calls), () => deliverProgressDispatch(db.database, ref));
@@ -77,14 +87,50 @@ describe("progress delivery to both channels", () => {
     const ref = await reference("workflow_event", EVENT);
     const outcome = await withProgressDelivery(port({ publish: async (scope) => { db.calls.push(scope.projectId ? "publish:project" : "publish:workspace"); if (!scope.projectId) throw new Error("throttled"); } }, db.calls),
       () => deliverProgressDispatch(db.database, ref));
-    expect(db.calls).toEqual(["read", "publish:project", "publish:workspace", "append:ws1", "checkpoint", "continue:1"]);
-    expect(outcome.continuationDispatchIds).toEqual([db.dispatches[0]!.id]);
+    expect(db.calls).toEqual(["read", "publish:project", "publish:workspace", "append:ws1", "continue:1", "checkpoint"]);
+    // The resync registers itself; it is never a continuation the Project's delivery waits on.
+    expect(outcome.continuationDispatchIds).toEqual([]);
     expect(warn.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([{ level: "warn", message: "workspace_progress_publish_failed", workspaceId: WORKSPACE }]);
     // The resync dispatch tells every open Workspace socket to re-read.
     const resync = await reference("maintenance", db.dispatches[0]!.subjectId);
     const calls: string[] = [];
     await withProgressDelivery(port({}, calls), () => deliverProgressDispatch(db.database, resync));
     expect(calls).toEqual([`resync:${WORKSPACE}`]);
+  });
+
+  test("failed Workspace patches coalesce into one resync per Workspace per 10 s, registered once", async () => {
+    const db = fakeDatabase();
+    const ref = await reference("workflow_event", EVENT);
+    const failing = port({ publish: async (scope) => { if (!scope.projectId) throw new Error("throttled"); } }, db.calls);
+    setSystemTime(new Date(NOW.getTime() + 1_000));
+    for (let index = 0; index < 5; index += 1) await withProgressDelivery(failing, () => deliverProgressDispatch(db.database, ref));
+    setSystemTime(new Date(NOW.getTime() + 9_999));
+    await withProgressDelivery(failing, () => deliverProgressDispatch(db.database, ref));
+    expect(db.dispatches.map((dispatch) => dispatch.subjectId)).toEqual([`ws1.${WORKSPACE_COMPACT}.${NOW.getTime() / 10_000}`]);
+    expect(db.calls.filter((call) => call.startsWith("continue"))).toEqual(["continue:1"]);
+    setSystemTime(new Date(NOW.getTime() + 10_000));
+    await withProgressDelivery(failing, () => deliverProgressDispatch(db.database, ref));
+    expect(db.dispatches).toHaveLength(2);
+    expect(db.calls.filter((call) => call.startsWith("continue"))).toEqual(["continue:1", "continue:1"]);
+    const resync = await reference("maintenance", db.dispatches[1]!.subjectId);
+    const calls: string[] = [];
+    await withProgressDelivery(port({}, calls), () => deliverProgressDispatch(db.database, resync));
+    expect(calls).toEqual([`resync:${WORKSPACE}`]);
+  });
+
+  test("a resync that cannot be appended or registered still checkpoints and acknowledges the Project's delivery", async () => {
+    for (const failure of ["append", "register"] as const) {
+      const db = fakeDatabase({ failAppend: failure === "append" });
+      const ref = await reference("workflow_event", EVENT);
+      const outcome = await withProgressDelivery(port({
+        publish: async (scope) => { if (!scope.projectId) throw new Error("throttled"); },
+        registerContinuations: async () => { db.calls.push("continue"); throw new Error("workflows unavailable"); },
+      }, db.calls), () => deliverProgressDispatch(db.database, ref));
+      expect(outcome).toMatchObject({ status: "confirmed_notified", continuationDispatchIds: [] });
+      expect(db.calls.at(-1)).toBe("checkpoint");
+      expect(warn.mock.calls.map(([line]) => JSON.parse(String(line)).message)).toContain("workspace_progress_resync_pending");
+      warn.mockClear();
+    }
   });
 
   test("a failed Project publish throws before any checkpoint or Workspace patch", async () => {
@@ -114,5 +160,19 @@ describe("progress delivery to both channels", () => {
     await expect(withProgressDelivery(port({ revoke: async (input) => { others.push(`revoke:${input.projectId ?? "workspace"}`); if (input.projectId === PROJECT) throw new Error("down"); } }, others),
       () => deliverProgressDispatch(db.database, record.reference))).rejects.toThrow();
     expect(others.sort()).toEqual([`revoke:${PROJECT}`, `revoke:${OTHER}`, "revoke:workspace"].sort());
+  });
+
+  test("a Workspace revocation that fails before the Project revocations finish is never an unhandled rejection", async () => {
+    const db = fakeDatabase();
+    const record = await appendProgressRevocation(db.tx as never, { workspaceId: WORKSPACE, error: "workspace_restricted" });
+    const unhandled: unknown[] = [];
+    const listener = (reason: unknown) => { unhandled.push(reason); };
+    process.on("unhandledRejection", listener);
+    try {
+      await expect(withProgressDelivery(port({ revoke: async (input) => { if (!input.projectId) throw new Error("throttled"); await Bun.sleep(20); } }),
+        () => deliverProgressDispatch(db.database, record.reference))).rejects.toThrow("Progress revocation unconfirmed");
+      await Bun.sleep(5);
+    } finally { process.off("unhandledRejection", listener); }
+    expect(unhandled).toEqual([]);
   });
 });

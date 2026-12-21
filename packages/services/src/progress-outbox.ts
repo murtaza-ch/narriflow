@@ -4,7 +4,6 @@ import { appendExecutionDispatch, createExecutionDispatch, type ExecutionDispatc
 import { progressDeliveryPort } from "./progress-delivery";
 import { progressEvent, type ProgressRevocation } from "./progress-feed";
 import { sha256Hex } from "./execution-hash";
-import { accessibleProjectWhere } from "./project-access";
 
 type Tx = Prisma.TransactionClient;
 type Revocation = Omit<ProgressRevocation, "projectId" | "authorizedBefore"> & { projectId?: string; authorizedBefore: number; afterProjectId?: string };
@@ -67,15 +66,33 @@ function eventRange(id: string) {
   return { projectId, after, through };
 }
 
-/** A Workspace channel that missed one event's patch re-reads its snapshot. One
- * identity per missed event, so a retry of the same delivery appends nothing new. */
-function workspaceResyncId(workspaceId: string, projectId: string, seq: number) { return `ws1.${compact(workspaceId)}.${compact(projectId)}.${seq}`; }
+/** A Workspace channel that missed patches re-reads its snapshot. One identity per
+ * Workspace per 10 s, so an outage costs one row, one registration and one snapshot
+ * per window however many patches fail. Append is idempotent by this identity. */
+const WORKSPACE_RESYNC_WINDOW_MS = 10_000;
+function workspaceResyncId(workspaceId: string, window: number) { return `ws1.${compact(workspaceId)}.${window}`; }
 function workspaceResync(id: string): string {
-  const [version, workspace, project, seq, extra] = id.split(".");
-  if (version !== "ws1" || !workspace || !project || extra !== undefined || !Number.isSafeInteger(Number(seq))) throw new Error("Invalid Workspace resync");
+  const [version, workspace, window, extra] = id.split(".");
+  if (version !== "ws1" || !workspace || extra !== undefined || !Number.isSafeInteger(Number(window))) throw new Error("Invalid Workspace resync");
   const workspaceId = expanded(workspace);
-  if (workspaceResyncId(workspaceId, expanded(project), Number(seq)) !== id) throw new Error("Noncanonical Workspace resync");
+  if (workspaceResyncId(workspaceId, Number(window)) !== id) throw new Error("Noncanonical Workspace resync");
   return workspaceId;
+}
+/**
+ * Best effort: never fails or delays the Project's delivery. Only the delivery that
+ * creates the window's resync registers it; one whose row or registration is lost
+ * waits for the dispatch reconciliation like any other unregistered obligation.
+ */
+async function requestWorkspaceResync(database: PrismaClient, workspaceId: string, deploymentEpoch: number) {
+  const id = workspaceResyncId(workspaceId, Math.floor(Date.now() / WORKSPACE_RESYNC_WINDOW_MS));
+  try {
+    const existing = await database.executionDispatch.findFirst({ where: { deploymentEpoch, kind: "project_progress", subjectKind: "maintenance", subjectId: id, generation: 1 }, select: { id: true } });
+    if (existing) return;
+    const resync = await database.$transaction(tx => append(tx, { kind: "maintenance", id }, new Date(0), deploymentEpoch));
+    await progressDeliveryPort()!.registerContinuations([resync.reference.dispatchId]);
+  } catch {
+    console.warn(JSON.stringify({ level: "warn", message: "workspace_progress_resync_pending", workspaceId }));
+  }
 }
 
 /** One receipt identifier per Project and transaction, even for cancellation
@@ -119,9 +136,11 @@ export async function deliverProgressDispatch(database: PrismaClient, reference:
   if (!port) throw new Error("Progress destination unavailable");
   const continuationDispatchIds: string[] = [];
   if (reference.subject.kind === "workflow_event") {
-    const event = await database.workflowEvent.findFirst({ where: { id: reference.subject.id, progressPublishedAt: null, project: accessibleProjectWhere() }, include: { project: { select: { workspaceId: true } } } });
+    // A deleted or expired Project's purge starts in the transaction that ends access. Expiry
+    // itself is enforced by the ticket and the replay, so a payment rescue never loses an event.
+    const event = await database.workflowEvent.findFirst({ where: { id: reference.subject.id, progressPublishedAt: null, project: { purgeStartedAt: null } }, include: { project: { select: { workspaceId: true } } } });
     if (!event) {
-      // Published already, gone, or its Project is no longer accessible: a late retry broadcasts nothing.
+      // Published already, gone, or its Project is being purged: a late retry broadcasts nothing.
       await database.workflowEvent.updateMany({ where: { id: reference.subject.id, progressPublishedAt: null }, data: { progressPublishedAt: new Date() } });
     } else {
       const frame = progressEvent(event);
@@ -129,12 +148,11 @@ export async function deliverProgressDispatch(database: PrismaClient, reference:
       // The Project's ordered log is the delivery guarantee: its failure fails the delivery.
       await port.publish({ projectId: event.projectId, workspaceId }, frame);
       // The Workspace patch never holds up the Project's drain. A missed patch becomes
-      // one durable resync, which makes every open Workspace socket re-read its snapshot.
+      // a durable resync, which makes every open Workspace socket re-read its snapshot.
       try { await port.publish({ projectId: null, workspaceId }, frame); }
       catch {
         console.warn(JSON.stringify({ level: "warn", message: "workspace_progress_publish_failed", workspaceId }));
-        const resync = await database.$transaction(tx => append(tx, { kind: "maintenance", id: workspaceResyncId(workspaceId, event.projectId, event.seq) }, new Date(0), reference.deploymentEpoch));
-        continuationDispatchIds.push(resync.reference.dispatchId);
+        await requestWorkspaceResync(database, workspaceId, reference.deploymentEpoch);
       }
       await database.workflowEvent.updateMany({ where: { id: event.id, progressPublishedAt: null }, data: { progressPublishedAt: new Date() } });
     }
@@ -168,13 +186,12 @@ export async function deliverProgressDispatch(database: PrismaClient, reference:
     const revocation = { workspaceId: scope.workspaceId, ...(scope.actorUserId ? { actorUserId: scope.actorUserId } : {}), authorizedBefore: scope.authorizedBefore, error: scope.error };
     // A Workspace-wide revocation also closes the Workspace channel, once, with its first page.
     // No channel's failure stops another's; any failure fails the delivery, and a retry repeats all (idempotent).
-    const workspaceChannel = !scope.projectId && !scope.afterProjectId ? port.revoke({ projectId: null, ...revocation }) : Promise.resolve();
+    const channels: Array<string | null> = [...(!scope.projectId && !scope.afterProjectId ? [null] : []), ...projects.map((project) => project.id)];
     const settled: PromiseSettledResult<void>[] = [];
     // Bound simultaneous DO calls as well as the SQL page.
-    for (let offset = 0; offset < projects.length; offset += 10) {
-      settled.push(...await Promise.allSettled(projects.slice(offset, offset + 10).map((project) => port.revoke({ projectId: project.id, ...revocation }))));
+    for (let offset = 0; offset < channels.length; offset += 10) {
+      settled.push(...await Promise.allSettled(channels.slice(offset, offset + 10).map((projectId) => port.revoke({ projectId, ...revocation }))));
     }
-    settled.push(...await Promise.allSettled([workspaceChannel]));
     if (settled.some((result) => result.status === "rejected")) throw new Error("Progress revocation unconfirmed");
   } else throw new Error("Unsupported progress dispatch subject");
   if (continuationDispatchIds.length) await port.registerContinuations(continuationDispatchIds);
