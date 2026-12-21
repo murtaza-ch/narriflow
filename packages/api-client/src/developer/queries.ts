@@ -1,4 +1,4 @@
-import type { QueryClient, QueryState } from "@tanstack/query-core";
+import type { QueryClient } from "@tanstack/query-core";
 import { queryOptions } from "@tanstack/react-query";
 import {
 	type ApiTransport,
@@ -67,20 +67,17 @@ export function invalidateDeveloper(
 	return invalidateScoped(queryClient, scope, "developer");
 }
 
-const WEBHOOK_TEST_POLL_MS = 2_000;
-const WEBHOOK_TEST_MAX_READS = 60_000 / WEBHOOK_TEST_POLL_MS;
+/** How long a caller waits on a test delivery's outcome; a focus refetch can still settle a slower one. */
+export const WEBHOOK_TEST_WAIT_MS = 60_000;
 
 /**
- * A test delivery is read every 2 s while its outcome is pending, for about a
- * minute of reads (failed ones included). After that the caller stops waiting
- * on it; a focus refetch can still settle a slower one.
+ * Whether a caller still waits on a test it sent at `sentAt`: until its
+ * outcome arrives, for about a minute. The outcome arrives as a Workspace
+ * notice (`webhook_test`), which re-reads the test; the read never polls.
  */
-export function webhookTestObserved(
-	state: Pick<QueryState<{ state: string }>, "data" | "dataUpdateCount" | "errorUpdateCount"> | undefined,
-): boolean {
-	if (!state) return true;
-	if (state.data && state.data.state !== "pending") return false;
-	return state.dataUpdateCount + state.errorUpdateCount < WEBHOOK_TEST_MAX_READS;
+export function webhookTestObserved(data: { state: string } | undefined, sentAt: number, now: number = Date.now()): boolean {
+	if (data && data.state !== "pending") return false;
+	return now - sentAt < WEBHOOK_TEST_WAIT_MS;
 }
 
 /** Only a caller's scoped, explicitly admitted test delivery is observed. */
@@ -107,9 +104,5 @@ export function webhookTestQuery(
 			).json();
 		},
 		staleTime: 0,
-		refetchInterval: (query) => (webhookTestObserved(query.state) ? WEBHOOK_TEST_POLL_MS : false),
-		// Identical pending reads share their data, so a tracked render would never see the
-		// read count reach the limit. Every read renders, and the caller stops waiting on time.
-		notifyOnChangeProps: "all",
 	});
 }

@@ -5,7 +5,7 @@ import { withExecutionDispatches } from "@narriflow/services/execution-dispatch-
 import type { LocalFetchDeviceClaims } from "@narriflow/services/local-fetch-device";
 import type { ProgressRevocation } from "@narriflow/services/progress-feed";
 import { executionDispatchReferenceSchema, type ExecutionDispatchReference } from "@narriflow/validators/execution";
-import type { ProgressScope, WorkflowStageUpdatedEvent } from "@narriflow/validators/api/progress";
+import type { ProgressScope, WorkflowStageUpdatedEvent, WorkspaceNotice } from "@narriflow/validators/api/progress";
 import type { DevelopmentCloudPort, DevelopmentProgressTicketScope } from "./development-cloud-port";
 import { createProgressTicketCodec, loadProgressTicketKeys } from "@narriflow/services/progress-ticket";
 import { PROGRESS_CONNECT_TICKET_MS, progressChannelName } from "@narriflow/validators/api/progress";
@@ -58,6 +58,7 @@ export class DevelopmentBindings extends WorkerEntrypoint<ApiWorkerBindings> imp
   }
   async revokeProgress(input: ProgressRevocation) { return this.#bindings().PROJECT_PROGRESS.getByName(progressChannelName(input)).revoke(input); }
   async resyncProgress(workspaceId: string) { return this.#bindings().PROJECT_PROGRESS.getByName(progressChannelName({ projectId: null, workspaceId })).resync(workspaceId); }
+  async noticeProgress(workspaceId: string, notices: readonly WorkspaceNotice[]) { return this.#bindings().PROJECT_PROGRESS.getByName(progressChannelName({ projectId: null, workspaceId })).notify(workspaceId, notices); }
   async checkRate(name: string, command: { limit: number; windowSeconds: number; consume: boolean }) {
     if (!/^[a-f0-9]{64}$/.test(name)) throw new Error("rate_key_invalid");
     return this.#bindings().RATE_LIMITER.getByName(name).check(command);

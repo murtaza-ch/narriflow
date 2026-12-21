@@ -74,6 +74,7 @@ interface Calls {
   reads: string[];
   censorTerms: unknown[][];
   censorEvents: unknown[][];
+  notices: unknown[];
 }
 
 interface Harness {
@@ -106,6 +107,7 @@ function harness(
     reads: [],
     censorTerms: [],
     censorEvents: [],
+    notices: [],
   };
   const read = <T>(name: string, value: T) => async () => {
     calls.reads.push(name);
@@ -208,6 +210,9 @@ function harness(
     brandProfileService: { getFonts: read("profile", []) },
     presignDownloadUrl: async ({ key }: { key: string }) => `https://signed.test/${key}`,
     generatedImageCapability: () => ({ available: true, reason: "available", usage: "metered" }),
+    sendWorkspaceNotices: async (workspaceId: string, notices: unknown) => {
+      calls.notices.push({ workspaceId, notices, afterMutations: calls.mutations.length });
+    },
   } as unknown as StudioRouteDeps;
   options.override?.(deps, calls);
 
@@ -839,6 +844,18 @@ describe("Clip Editor persistence routes", () => {
     expect(calls.mutations[0]).toMatchObject({ intent: { kind: "replace", baseRevision: 7, document: next } });
     expect(calls.generatedInsertions[0]?.[2]).toEqual([ASSET_ID]);
     expect(await response.json()).toMatchObject({ revision: 8, document: { version: 1 }, clip: { id: CLIP_ID } });
+  });
+
+  test("each committed clip save sends one clip notice after the save, and a refused save none", async () => {
+    const { json, calls } = harness();
+    expect((await json("PUT", `${clipPath}/editor`, { baseRevision: 7, document: document() })).status).toBe(200);
+    expect((await json("POST", `${clipPath}/editor/reset`, { baseRevision: 7 })).status).toBe(200);
+    expect(calls.notices).toEqual([
+      { workspaceId: WORKSPACE_ID, notices: [{ kind: "clip", id: PROJECT_ID }], afterMutations: 1 },
+      { workspaceId: WORKSPACE_ID, notices: [{ kind: "clip", id: PROJECT_ID }], afterMutations: 2 },
+    ]);
+    expect((await json("PUT", `${clipPath}/editor`, { baseRevision: 7, document: {} })).status).toBe(400);
+    expect(calls.notices).toHaveLength(2);
   });
 
   test("resets through the reset intent without Scene reference checks", async () => {

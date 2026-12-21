@@ -257,6 +257,7 @@ export function ProjectsExplorer({
     ...projectQueries.list(api.projects, api.scope, filters),
     enabled: ready,
     placeholderData: keepPreviousData,
+    // Signed-URL expiry refresh: renews thumbnail links before they expire, never live state.
     refetchInterval: (current) => projectThumbnailRefreshInterval(current.state.data?.pages.flatMap((page) => page.items) ?? []),
   });
   const pages = list.data?.pages;

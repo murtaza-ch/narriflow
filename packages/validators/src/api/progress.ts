@@ -63,6 +63,19 @@ export const progressTicketResponseSchema = z.strictObject({
 });
 export type ProgressTicketResponse = z.infer<typeof progressTicketResponseSchema>;
 
+/**
+ * What a Workspace notice names. Each kind is a job whose state lives outside
+ * the Project event log; the browser re-reads that job's reads, never more.
+ * `project`: a Project moved or was deleted (its id). `publishing`: a Social
+ * Post was proposed or settled (its Project). `finishing`: a finishing run
+ * ended (its Project). `generated_media`: a generated image job moved (its
+ * Project). `webhook_test`: a webhook test delivery settled (the delivery).
+ * `clip`: a clip's editor document was saved (its Project).
+ */
+export const WORKSPACE_NOTICE_KINDS = ["project", "publishing", "finishing", "generated_media", "webhook_test", "clip"] as const;
+export const workspaceNoticeSchema = z.strictObject({ kind: z.enum(WORKSPACE_NOTICE_KINDS), id: z.string().uuid() });
+export type WorkspaceNotice = z.infer<typeof workspaceNoticeSchema>;
+
 export const progressSocketFrameSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("connected"), projectId: z.string().uuid(), cursor: z.number().int().nonnegative().safe() }),
   z.strictObject({ type: z.literal("event"), event: workflowStageUpdatedEventSchema }),
@@ -75,6 +88,8 @@ export const progressSocketFrameSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("snapshot") }),
   /** Workspace scope: the latest state of one Project, keyed by its `seq`. No log: a missed patch closes the socket. */
   z.strictObject({ type: z.literal("patch"), event: workflowStageUpdatedEventSchema }),
+  /** Workspace scope: a job outside the Project log changed. A hint only: PostgreSQL stays the authority, and a missed notice is caught by the next snapshot. */
+  z.strictObject({ type: z.literal("notice"), ...workspaceNoticeSchema.shape }),
 ]);
 export type ProgressSocketFrame = z.infer<typeof progressSocketFrameSchema>;
 

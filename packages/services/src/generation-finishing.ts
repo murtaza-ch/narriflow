@@ -31,6 +31,7 @@ import { rankClips, readAppliedGuidance } from "./performance-guidance";
 import { accessibleProjectWhere } from "./project-access";
 import { uuidV5 } from "./uuid-v5";
 import { flushWorkspaceEvents, queueWorkspaceEvent } from "./workspace-event";
+import { sendWorkspaceNotices } from "./workspace-notice";
 import { readExecutionAdmission } from "./execution-admission";
 import { appendExecutionDispatch, readExecutionDispatch, executionDispatchIdentity } from "./execution-dispatch";
 import { collectExecutionDispatch } from "./execution-dispatch-runtime";
@@ -495,6 +496,8 @@ export function createGenerationFinishing(deps: GenerationFinishingDependencies)
         return [];
       });
       await register(ids);
+      // Members viewing the Project see the new state or picks; a renewed lease shows nothing new.
+      if ("state" in data || "picks" in data) await sendWorkspaceNotices(row.workspaceId, [{ kind: "finishing", id: row.projectId }]);
   }
   const savePicks = (row: ClaimedRow, picks: FinishingPick[]) => save(row, { picks: picks as Prisma.InputJsonValue });
   const advance = (row: ClaimedRow, picks: FinishingPick[]) => save(row,{ state: "due", picks: picks as Prisma.InputJsonValue, nextAttemptAt: null, claimToken: null, leaseExpiresAt: null });
@@ -529,7 +532,11 @@ export function createGenerationFinishing(deps: GenerationFinishingDependencies)
       await flushWorkspaceEvents(tx);
       return null;
     });
-    if(pending){await register([pending]);return;}
+    if(pending){
+      await register([pending]);
+      await sendWorkspaceNotices(row.workspaceId, [{ kind: "finishing", id: row.projectId }]);
+      return;
+    }
     log("generation_finishing_finished", { finishingId: row.id, projectId: row.projectId, state: outcome.state, reason: outcome.reason });
   }
 

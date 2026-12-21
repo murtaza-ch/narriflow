@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { scopedKey } from "@narriflow/api-client/core";
 import { invalidateAfterTerminalProgress } from "@narriflow/api-client/progress/invalidation";
+import { PROGRESS_FALLBACK_POLL_MS, nextStreamDown, progressFallbackDelayMs } from "@narriflow/api-client/progress/fallback";
 
 // Run this file alone: its hook mocks must not share a process with the provider's SSR tests.
 const scope = { userId: "u", workspaceId: "w" };
@@ -12,6 +13,8 @@ let runtime: ReturnType<typeof makeRuntime>;
 let stream: { onStatus: (status: { state: string }) => void };
 mock.module("@narriflow/api-client/progress", () => ({
   invalidateAfterTerminalProgress,
+  nextStreamDown,
+  progressFallbackDelayMs,
   useProgressStream: (_runtime: unknown, _scope: unknown, _id: unknown, options: typeof stream) => { stream = options; },
 }));
 mock.module("@/lib/use-document-visible", () => ({ useDocumentVisible: () => true }));
@@ -73,7 +76,8 @@ beforeAll(() => {
       displayTicks.add(id);
       return id;
     }
-    if (delay !== 8_000) return originalSetInterval(callback, delay, ...args);
+    // The streamless refresh runs on the shared stream-down cadence, 30 to 45 s.
+    if (delay < PROGRESS_FALLBACK_POLL_MS || delay > PROGRESS_FALLBACK_POLL_MS * 1.5) return originalSetInterval(callback, delay, ...args);
     const id = nextTimer++;
     intervals.set(id, callback);
     return id;
@@ -128,6 +132,8 @@ async function mount(progressShown = true) {
     <ProjectEventsProvider projectId="p" snapshot={snapshot(seq)} initialEvents={[]} pipeline={pipeline} working progressShown={progressShown}><span /></ProjectEventsProvider>,
   ));
   await render(4);
+  // The stream cannot connect: a failed attempt makes it known down.
+  await act(async () => stream.onStatus({ state: "reconnecting" }));
   return { render, unmount: async () => { await act(async () => root.unmount()); roots.delete(root); } };
 }
 function observeDetail() {

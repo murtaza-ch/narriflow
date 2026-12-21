@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { QueryClient, QueryObserver } from "@tanstack/query-core";
 import { type ApiTransport, scopedKey, type WorkspaceScope } from "../core";
 import { brandMutations } from "./mutations";
+import { workspaceNoticeReads } from "../progress/notices";
 import { applyBrandLook, applyBrandProfile, brandQueries, invalidateBrand, markBrandStale } from "./queries";
 import { studioQueries } from "../studio/queries";
 
@@ -109,18 +110,18 @@ describe("brand queries", () => {
     }
   });
 
-  test("generated image jobs are polled only while one can still change", () => {
+  test("generated image jobs never poll: their Project's generated_media notice re-reads them, and only them", async () => {
     const { api } = recording();
-    const poll = brandQueries(api).generatedJobs(ID).refetchInterval as (query: unknown) => number | false;
-    const withJobs = (statuses: string[]) => ({
-      state: { data: { jobs: statuses.map((status) => ({ status })) } },
-    });
-    expect(poll(withJobs(["completed", "running"]))).toBe(3_000);
-    expect(poll(withJobs(["completed", "failed", "cancelled", "rejected"]))).toBe(false);
-    expect(poll({ state: { data: undefined } })).toBe(false);
-    const single = brandQueries(api).generatedJob(ID, ID).refetchInterval as (query: unknown) => number | false;
-    expect(single({ state: { data: { status: "queued" } } })).toBe(3_000);
-    expect(single({ state: { data: { status: "completed" } } })).toBe(false);
+    const OTHER = "00000000-0000-4000-8000-0000000000ff";
+    const queries = brandQueries(api);
+    const queryClient = new QueryClient();
+    const reads = [queries.generatedJobs(ID), queries.generatedJob(ID, ID), queries.generatedJobs(OTHER)];
+    for (const options of reads) {
+      expect(options).not.toHaveProperty("refetchInterval");
+      queryClient.setQueryData(options.queryKey, { jobs: [] } as never);
+    }
+    await Promise.all(workspaceNoticeReads(api.scope, "generated_media", ID).map((filters) => queryClient.invalidateQueries(filters)));
+    expect(reads.map((options) => queryClient.getQueryState(options.queryKey)?.isInvalidated)).toEqual([true, true, false]);
   });
 });
 

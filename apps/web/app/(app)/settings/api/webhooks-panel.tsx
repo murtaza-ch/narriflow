@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { IconButton, Table, Text } from "@chakra-ui/react";
 import type { WorkspaceScope } from "@narriflow/api-client";
-import { deleteWebhookMutation, enableWebhookMutation, testWebhookMutation, webhookTestObserved, webhookTestQuery } from "@narriflow/api-client/developer";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { deleteWebhookMutation, enableWebhookMutation, testWebhookMutation, WEBHOOK_TEST_WAIT_MS, webhookTestObserved, webhookTestQuery } from "@narriflow/api-client/developer";
+import { streamDownFallback, useWorkspaceProgress } from "@narriflow/api-client/progress";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { MoreHorizontal, Play, RotateCcw, Trash2, Webhook } from "lucide-react";
 import type { WebhookDisabledReason, WebhookView } from "@narriflow/validators";
 import { useConfirm } from "@narriflow/ui/components/confirm-dialog";
@@ -56,12 +57,21 @@ export function WebhooksPanel({ scope, webhooks }: { scope: WorkspaceScope; webh
   const { confirm, dialog } = useConfirm();
   const scopeKey=`${scope.userId}:${scope.workspaceId}`;
   const [message, setMessage] = useState<{ text: string; tone: "info" | "error"; scopeKey: string } | null>(null);
-  const [test,setTest]=useState<{deliveryId:string;webhookId:string;host:string;scopeKey:string}|null>(null);
+  const [test,setTest]=useState<{deliveryId:string;webhookId:string;host:string;scopeKey:string;sentAt:number}|null>(null);
   const currentTest=test?.scopeKey===scopeKey?test:null;
+  // The delivery's outcome arrives as a Workspace notice; only a known-down socket reads it again on a timer.
+  const workspaceDown=useWorkspaceProgress(runtime,scope);
   const testQuery=webhookTestQuery(runtime.transport,scope,currentTest?.webhookId??null,currentTest?.deliveryId??null);
-  const testStatus=useQuery(testQuery);
-  // Observation ends after about a minute; then the row is usable again and the copy says so.
-  const observingTest=webhookTestObserved(useQueryClient().getQueryState(testQuery.queryKey));
+  const testStatus=useQuery({...testQuery,...streamDownFallback<{state:string}>(workspaceDown,(data)=>!data||data.state==="pending")});
+  // Observation ends about a minute after sending; then the row is usable again and the copy says so.
+  const [now,setNow]=useState(()=>Date.now());
+  const sentAt=currentTest?.sentAt??null;
+  useEffect(()=>{
+    if(sentAt===null)return;
+    const timer=setTimeout(()=>setNow(Date.now()),Math.max(0,sentAt+WEBHOOK_TEST_WAIT_MS-Date.now()));
+    return()=>clearTimeout(timer);
+  },[sentAt]);
+  const observingTest=sentAt!==null&&webhookTestObserved(testStatus.data,sentAt,Math.max(now,sentAt));
   const waitingForTest=Boolean(currentTest&&(!testStatus.data||testStatus.data.state==="pending")&&observingTest);
   const testText=currentTest?(testStatus.data?.status?`${currentTest.host} answered ${testStatus.data.status}.`:testStatus.data?.state==="unconfirmed"?"Delivery could not be confirmed.":!observingTest?"No delivery result yet. Send another test, or check the endpoint's logs.":testStatus.isError?"Delivery status is unavailable. Checking again.":"Test event queued. Waiting for delivery."):null;
   const visibleMessage=testText?{text:testText,tone:"info" as const}:message?.scopeKey===scopeKey?message:null;
@@ -98,7 +108,7 @@ export function WebhooksPanel({ scope, webhooks }: { scope: WorkspaceScope; webh
     setMessage(null);
     setTest(null);
     testWebhook.mutate(webhook.webhookId, {
-      onSuccess:result=>setTest({deliveryId:result.deliveryId,webhookId:webhook.webhookId,host:webhook.urlHost,scopeKey}),
+      onSuccess:result=>setTest({deliveryId:result.deliveryId,webhookId:webhook.webhookId,host:webhook.urlHost,scopeKey,sentAt:Date.now()}),
       onError: fail("The test event could not be sent."),
     });
   }

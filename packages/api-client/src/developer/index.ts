@@ -10,4 +10,4 @@ export {
   rotateCallbackSigningSecretMutation,
   testWebhookMutation,
 } from "./mutations";
-export { developerSettingsQuery, integrationsOverviewQuery, invalidateDeveloper, webhookTestObserved, webhookTestQuery } from "./queries";
+export { developerSettingsQuery, integrationsOverviewQuery, invalidateDeveloper, WEBHOOK_TEST_WAIT_MS, webhookTestObserved, webhookTestQuery } from "./queries";

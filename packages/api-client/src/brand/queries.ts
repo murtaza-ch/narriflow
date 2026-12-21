@@ -22,16 +22,8 @@ export function brandClientFor({ transport, scope }: BrandApi): BrandClient {
 
 /** Brand configuration changes rarely; lists stay fresh for a minute. */
 const CONFIGURATION_STALE_MS = 60_000;
-const ACTIVE_JOB_POLL_MS = 3_000;
 /** Signed links are refetched, never cached for reuse. */
 const GRANT_GC_MS = 30_000;
-
-const TERMINAL_JOB_STATUSES: ReadonlySet<string> = new Set([
-  "completed",
-  "failed",
-  "rejected",
-  "cancelled",
-]);
 
 export interface AudioAssetsFilters {
   kind: "music" | "sfx";
@@ -253,15 +245,11 @@ export function brandQueries(api: BrandApi) {
               { init: { signal } },
             ),
           ),
+        // A job that changes state sends a Workspace notice (`generated_media`), which re-reads this.
         staleTime: 0,
-        // Poll while any job can still change; stop once all are settled.
-        refetchInterval: (query) =>
-          query.state.data?.jobs.some((job) => !TERMINAL_JOB_STATUSES.has(job.status))
-            ? ACTIVE_JOB_POLL_MS
-            : false,
       }),
 
-    /** One generated image job, polled until it settles. */
+    /** One generated image job; its Workspace notice re-reads it when it changes. */
     generatedJob: (projectId: string, jobId: string) =>
       queryOptions({
         queryKey: key("generated-job", { projectId, jobId }),
@@ -273,10 +261,6 @@ export function brandQueries(api: BrandApi) {
             ),
           ),
         staleTime: 0,
-        refetchInterval: (query) =>
-          query.state.data && !TERMINAL_JOB_STATUSES.has(query.state.data.status)
-            ? ACTIVE_JOB_POLL_MS
-            : false,
       }),
   };
 }

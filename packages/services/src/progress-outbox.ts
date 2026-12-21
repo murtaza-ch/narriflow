@@ -195,6 +195,11 @@ export async function deliverProgressDispatch(database: PrismaClient, reference:
       settled.push(...await Promise.allSettled(channels.slice(offset, offset + 10).map((projectId) => port.revoke({ projectId, ...revocation }))));
     }
     if (settled.some((result) => result.status === "rejected")) throw new Error("Progress revocation unconfirmed");
+    // A deleted Project leaves every member's open lists: a notice, or failing that a durable resync.
+    if (scope.projectId && scope.error === "project_inaccessible") {
+      try { await port.notify(scope.workspaceId, [{ kind: "project", id: scope.projectId }]); }
+      catch { await requestWorkspaceResync(database, scope.workspaceId, reference.deploymentEpoch); }
+    }
   } else throw new Error("Unsupported progress dispatch subject");
   if (continuationDispatchIds.length) await port.registerContinuations(continuationDispatchIds);
   return { status: "confirmed_notified", destinationId: `project-progress:${reference.subject.id}`, continuationDispatchIds };

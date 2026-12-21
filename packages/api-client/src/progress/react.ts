@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ApiRuntime, WorkspaceScope } from "../core";
 import { type ProgressHub, type ProgressSubscriber, createProgressHub } from "./hub";
 import { type WorkspaceProgressHub, createWorkspaceProgressHub } from "./workspace";
@@ -17,17 +17,25 @@ export function workspaceProgressHubFor(runtime: ApiRuntime): WorkspaceProgressH
 }
 
 /**
- * Keeps the Workspace's Project and export lists current while the component
- * is mounted: Home, the projects explorer and the Exports page. They share one
- * socket, which re-reads them when it opens and when a patch changes a card.
+ * Keeps the Workspace's lists and jobs current while the component is mounted:
+ * Home, the projects explorer, Exports, publishing, finishing, generated media
+ * and webhook tests. They share one socket, which re-reads them when it opens,
+ * when a patch changes a card and when a notice names a job. Returns whether
+ * that socket is known to be down, for `streamDownFallback`.
  */
-export function useWorkspaceProgress(runtime: ApiRuntime, scope: WorkspaceScope | null, enabled = true): void {
+export function useWorkspaceProgress(runtime: ApiRuntime, scope: WorkspaceScope | null, enabled = true): boolean {
+  const [down, setDown] = useState(false);
   const userId = scope?.userId ?? null;
   const workspaceId = scope?.workspaceId ?? null;
   useEffect(() => {
     if (!enabled || userId === null || workspaceId === null) return;
-    return workspaceProgressHubFor(runtime).subscribe({ userId, workspaceId });
+    const unsubscribe = workspaceProgressHubFor(runtime).subscribe({ userId, workspaceId }, setDown);
+    return () => {
+      unsubscribe();
+      setDown(false);
+    };
   }, [runtime, enabled, userId, workspaceId]);
+  return down;
 }
 
 /** The one hub of an app instance (its runtime), created on first use. */

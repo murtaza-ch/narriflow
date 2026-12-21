@@ -1,10 +1,12 @@
 import type { InfiniteData, InvalidateQueryFilters, Query, QueryClient } from "@tanstack/query-core";
-import type { WorkflowStageUpdatedEvent } from "@narriflow/validators/api/progress";
+import { WORKSPACE_NOTICE_KINDS, type WorkflowStageUpdatedEvent, type WorkspaceNotice } from "@narriflow/validators/api/progress";
 import { type ApiTransport, type WorkspaceScope, scopedKey } from "../core";
 import { EXPORT_RESOURCES } from "../exports/queries";
 import { projectCollectionReads } from "../projects/mutations";
 import { type ExplorerData, type HomeData, PROJECT_RESOURCES, type ProjectListPage } from "../projects/queries";
 import { isTerminalProgress } from "./events";
+import { nextStreamDown } from "./fallback";
+import { workspaceNoticeReads } from "./notices";
 import { PROGRESS_LINGER_MS, PROGRESS_REFRESH_WINDOW_MS } from "./hub";
 import { type ProgressSocketOptions, runProgressSocket } from "./socket";
 
@@ -18,6 +20,16 @@ export interface WorkspaceProgressWork {
   /** The Exports page: an export's status, percent or files. */
   exports: boolean;
 }
+
+/** What a refresh window owes: the lists patches chose, and the jobs notices named. */
+interface OwedWork extends WorkspaceProgressWork {
+  /** Each distinct notice, keyed `kind:id`. */
+  notices: Map<string, WorkspaceNotice>;
+  /** A snapshot: every job of every kind, since a closed connection's notices are not replayed. */
+  allJobs: boolean;
+}
+
+const noWork = (): OwedWork => ({ projects: false, exports: false, notices: new Map(), allJobs: false });
 
 /** The part of a patch that decides a card: its stage and status. Percent shows on no card. */
 export interface SeenPatch {
@@ -65,11 +77,14 @@ export function workspacePatchWork(cards: ReadonlyArray<Pick<Card, "seq"> | unde
   return { projects: !listed && (ending || moved), exports };
 }
 
-function workspaceReads(scope: WorkspaceScope, work: WorkspaceProgressWork): InvalidateQueryFilters[] {
+function workspaceReads(scope: WorkspaceScope, work: OwedWork): InvalidateQueryFilters[] {
   return [
     ...(work.projects ? projectCollectionReads(scope) : []),
     // The Exports page and its Project filter, which gains a Project with its first export.
     ...(work.exports ? [EXPORT_RESOURCES.workspaceList, EXPORT_RESOURCES.workspaceProjects].map((resource) => ({ queryKey: scopedKey(scope, "exports", resource) as unknown[] })) : []),
+    ...(work.allJobs
+      ? WORKSPACE_NOTICE_KINDS.flatMap((kind) => workspaceNoticeReads(scope, kind))
+      : [...work.notices.values()].flatMap((notice) => workspaceNoticeReads(scope, notice.kind, notice.id))),
   ];
 }
 
@@ -77,9 +92,10 @@ export interface WorkspaceProgressHub {
   /**
    * Joins the one Workspace connection of this identity and Workspace,
    * opening it if needed. Returns the unsubscribe function; the connection
-   * closes shortly after its last subscriber leaves.
+   * closes shortly after its last subscriber leaves. `onDown` hears, at once
+   * and on every change, whether the connection is known to be down.
    */
-  subscribe(scope: WorkspaceScope): () => void;
+  subscribe(scope: WorkspaceScope, onDown?: (down: boolean) => void): () => void;
 }
 
 export interface WorkspaceProgressHubOptions {
@@ -98,20 +114,27 @@ interface Entry {
   lingerTimer: ReturnType<typeof setTimeout> | null;
   /** The last patch per Project on this connection; a snapshot clears it. */
   seen: Map<string, SeenPatch>;
-  work: WorkspaceProgressWork | null;
+  work: OwedWork | null;
   workTimer: ReturnType<typeof setTimeout> | null;
+  /** A connection failed and none has opened since (`nextStreamDown`). */
+  down: boolean;
+  listeners: Set<(down: boolean) => void>;
 }
 
 /**
- * Keeps Home, the projects explorer and the Exports page current without
- * polling. One socket per identity and Workspace carries a patch for every
- * Project event, keyed by the Project's seq. Each open (the first and every
- * reconnect) re-reads the mounted lists, since the channel keeps no log; a
- * patch then only chooses which lists to re-read (`workspacePatchWork`) and
- * writes nothing into the cache. Reads are made together at most once per
- * 5-second refresh window, endings included: a list needs no 250 ms reaction,
- * so however busy the Workspace, one tab reads each list at most 12 times a
- * minute. A connection that closes first marks them stale instead.
+ * Keeps Home, the projects explorer, the Exports page and the jobs outside the
+ * Project log (posts, finishing, generated images, webhook tests, render
+ * states after a teammate's clip save) current without polling. One socket per
+ * identity and Workspace carries a patch for every Project event, keyed by the
+ * Project's seq, and a notice `{kind, id}` for every such job that changed.
+ * Each open (the first and every reconnect) re-reads the mounted lists and
+ * every job read, since the channel keeps no log; a patch then only chooses
+ * which lists to re-read (`workspacePatchWork`), a notice which job reads
+ * (`workspaceNoticeReads`), and neither writes into the cache. Reads are made
+ * together at most once per 5-second refresh window, endings included: a list
+ * needs no 250 ms reaction, so however busy the Workspace, one tab reads each
+ * at most 12 times a minute. A connection that closes first marks them stale
+ * instead.
  */
 export function createWorkspaceProgressHub(options: WorkspaceProgressHubOptions): WorkspaceProgressHub {
   const run = options.runStream ?? runProgressSocket;
@@ -143,7 +166,7 @@ export function createWorkspaceProgressHub(options: WorkspaceProgressHubOptions)
    * restarted, so "load more" is never cancelled; it is read again once it
    * lands (an already-invalidated one emits no second invalidation to notice).
    */
-  async function refresh(scope: WorkspaceScope, work: WorkspaceProgressWork): Promise<void> {
+  async function refresh(scope: WorkspaceScope, work: OwedWork): Promise<void> {
     const reads = workspaceReads(scope, work);
     const cache = queryClient.getQueryCache();
     const inFlight = new Set(reads.flatMap((filters) => cache.findAll(filters)).filter((query) => query.state.fetchStatus !== "idle"));
@@ -153,11 +176,12 @@ export function createWorkspaceProgressHub(options: WorkspaceProgressHubOptions)
     ]);
   }
 
-  function owe(entry: Entry, add: WorkspaceProgressWork): void {
-    if (!add.projects && !add.exports) return;
-    const work = entry.work ?? { projects: false, exports: false };
+  function owe(entry: Entry, add: WorkspaceProgressWork, notice?: WorkspaceNotice): void {
+    if (!add.projects && !add.exports && !notice) return;
+    const work = entry.work ?? noWork();
     work.projects ||= add.projects;
     work.exports ||= add.exports;
+    if (notice) work.notices.set(`${notice.kind}:${notice.id}`, notice);
     entry.work = work;
     if (entry.workTimer !== null) return;
     entry.workTimer = setTimeout(() => {
@@ -198,6 +222,11 @@ export function createWorkspaceProgressHub(options: WorkspaceProgressHubOptions)
     // Nothing replays these patches to a later connection: the marks carry them.
     if (owed) for (const filters of workspaceReads(entry.scope, owed)) void queryClient.invalidateQueries({ ...filters, refetchType: "none" });
     if (entries.get(key) === entry) entries.delete(key);
+    // An ended connection is not down: no fallback reads against access that ended.
+    if (entry.down) {
+      entry.down = false;
+      for (const listener of [...entry.listeners]) listener(false);
+    }
   }
 
   function start(key: string, entry: Entry): void {
@@ -205,17 +234,27 @@ export function createWorkspaceProgressHub(options: WorkspaceProgressHubOptions)
       transport: options.transport.scoped(entry.scope),
       projectId: null,
       signal: entry.abort.signal,
+      onStatus: (status) => {
+        const down = nextStreamDown(entry.down, status);
+        if (down === entry.down || entry.abort.signal.aborted) return;
+        entry.down = down;
+        for (const listener of [...entry.listeners]) listener(down);
+      },
       onEvent: (message) => {
         if (entry.abort.signal.aborted) return;
         if (message.kind === "patch") {
           patch(entry, message.event);
           return;
         }
+        if (message.kind === "notice") {
+          owe(entry, { projects: false, exports: false }, message.notice);
+          return;
+        }
         if (message.kind === "snapshot") {
-          // A fresh snapshot covers every patch owed so far and resets what this connection has seen.
+          // A fresh snapshot covers every patch and notice owed so far and resets what this connection has seen.
           entry.seen.clear();
           cancelWork(entry);
-          void refresh(entry.scope, { projects: true, exports: true }).catch(() => undefined);
+          void refresh(entry.scope, { projects: true, exports: true, notices: new Map(), allJobs: true }).catch(() => undefined);
           return;
         }
         // Access to the Workspace ended; its own reads report it.
@@ -228,13 +267,19 @@ export function createWorkspaceProgressHub(options: WorkspaceProgressHubOptions)
   }
 
   return {
-    subscribe(scope) {
+    subscribe(scope, onDown) {
       const key = keyOf(scope);
       let entry = entries.get(key);
       if (!entry) {
-        entry = { scope, members: 0, abort: new AbortController(), lingerTimer: null, seen: new Map(), work: null, workTimer: null };
+        entry = { scope, members: 0, abort: new AbortController(), lingerTimer: null, seen: new Map(), work: null, workTimer: null, down: false, listeners: new Set() };
         entries.set(key, entry);
         start(key, entry);
+      }
+      // Each subscription is its own listener, even when one function is passed twice.
+      const listener = onDown ? (down: boolean) => onDown(down) : null;
+      if (listener) {
+        entry.listeners.add(listener);
+        listener(entry.down);
       }
       if (entry.lingerTimer !== null) {
         clearTimeout(entry.lingerTimer);
@@ -246,6 +291,7 @@ export function createWorkspaceProgressHub(options: WorkspaceProgressHubOptions)
       return () => {
         if (left) return;
         left = true;
+        if (listener) joined.listeners.delete(listener);
         joined.members -= 1;
         if (joined.members > 0) return;
         joined.lingerTimer = setTimeout(() => {

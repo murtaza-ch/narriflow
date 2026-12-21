@@ -1,12 +1,9 @@
+import { progressFallbackDelayMs } from "@narriflow/api-client/progress";
 import type { ClipExportSnapshot } from "@narriflow/validators";
 
 /** Statuses whose formats may still change. */
 export const ACTIVE_EXPORT_STATUSES: ReadonlySet<string> = new Set(["queued", "rendering", "partial_ready"]);
 
-/** Covers only a stream that is down: an open stream publishes every format that starts, finishes or fails. */
-const STREAMLESS_POLL_MS = 10_000;
-/** A slow safety net under a current stream, for an event that landed during the read it should refresh. */
-export const STREAM_SAFETY_POLL_MS = 60_000;
 /**
  * The snapshot's file URLs are signed for one hour (less when the Project's
  * retention ends sooner). A page left open refreshes them well before that.
@@ -15,15 +12,16 @@ export const FILE_URL_REFRESH_MS = 45 * 60_000;
 
 /**
  * The export detail's `refetchInterval`, which runs only while the page is
- * visible: an active export every 10 s while the progress stream is not current
- * and every 60 s while it is; a settled export with files every 45 minutes, so
- * its links never expire on screen; otherwise never.
+ * visible. The Project's progress stream publishes every format that starts,
+ * finishes or fails, so an active export is read again on the shared
+ * stream-down cadence only while that stream is known down. A page holding
+ * files renews their signed links every 45 minutes so they never expire on
+ * screen. Otherwise it never repeats.
  */
-export function exportFallbackPollMs(state: {
-  status: ClipExportSnapshot["status"] | undefined;
-  streamOpen: boolean;
-  hasFiles: boolean;
-}): number | false {
-  if (state.status && ACTIVE_EXPORT_STATUSES.has(state.status)) return state.streamOpen ? STREAM_SAFETY_POLL_MS : STREAMLESS_POLL_MS;
+export function exportRefreshMs(
+  state: { status: ClipExportSnapshot["status"] | undefined; streamDown: boolean; hasFiles: boolean },
+  random: () => number = Math.random,
+): number | false {
+  if (state.status && ACTIVE_EXPORT_STATUSES.has(state.status) && state.streamDown) return progressFallbackDelayMs(random);
   return state.status && state.hasFiles ? FILE_URL_REFRESH_MS : false;
 }

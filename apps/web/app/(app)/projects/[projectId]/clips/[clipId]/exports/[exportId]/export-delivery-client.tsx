@@ -16,7 +16,7 @@ import {
 	fetchTimelineArchive,
 	invalidateAfterExportChange,
 } from "@narriflow/api-client/exports";
-import { useProgressStream } from "@narriflow/api-client/progress";
+import { nextStreamDown, useProgressStream } from "@narriflow/api-client/progress";
 import { clearProjectAccess } from "@narriflow/api-client/projects";
 import { useApiRuntime, useWorkspaceScope } from "@/app/_components/api-provider";
 import Link from "next/link";
@@ -46,7 +46,7 @@ import { Spinner } from "@narriflow/ui/components/spinner";
 import type { ClipExportSnapshot } from "@narriflow/validators";
 import { downloadUrl, saveBlob } from "@/lib/download";
 import { formatDateTime, formatDuration, formatFileSize } from "@/lib/format";
-import { ACTIVE_EXPORT_STATUSES, exportFallbackPollMs } from "./export-delivery-poll";
+import { ACTIVE_EXPORT_STATUSES, exportRefreshMs } from "./export-delivery-poll";
 
 
 const TIMELINE_DOWNLOADS = [
@@ -138,23 +138,25 @@ export function ExportDeliveryClient({
 	const [timelineNote, setTimelineNote] = useState<string | null>(null);
 	const [subtitleFormat, setSubtitleFormat] = useState<"srt" | "vtt" | null>(null);
 	const lastSeqRef = useRef(initialSeq);
-	const [streamOpen, setStreamOpen] = useState(false);
+	const [streamDown, setStreamDown] = useState(false);
 
 	// The export is the screen's cached read; this view only observes it, so a cache
 	// reset on lost access (below) swaps the page for the screen's own recovery
 	// instead of re-seeding the old snapshot. The shared
 	// progress hub refreshes it behind its throttle (terminal outcomes at once);
-	// the fallback poll and a reconnect cover a stream that is down.
+	// the stream-down fallback and a reconnect cover a stream that is down.
 	const detail = useQuery({
 		...detailOptions,
 		refetchOnMount: false,
 		refetchOnWindowFocus: false,
+		// The stream-down fallback while rendering, and the signed-URL refresh once files exist.
 		refetchInterval: (query) =>
-			exportFallbackPollMs({
+			exportRefreshMs({
 				status: query.state.data?.status,
-				streamOpen,
+				streamDown,
 				hasFiles: query.state.data?.variants.some((variant) => variant.hasAsset) ?? false,
 			}),
+		refetchIntervalInBackground: false,
 	});
 	// The last good read; the screen unmounts this view in the render where the read is gone.
 	const lastRead = useRef<ClipExportDetailData>({ ...initialExport, lastSeq: initialSeq } as ClipExportDetailData);
@@ -200,7 +202,7 @@ export function ExportDeliveryClient({
 		onEvent: (event) => {
 			lastSeqRef.current = Math.max(lastSeqRef.current, event.seq);
 		},
-		onStatus: (status) => setStreamOpen(status.state === "open"),
+		onStatus: (status) => setStreamDown((previous) => nextStreamDown(previous, status)),
 		// After a real drop (a routine renewal stays open), events may have been missed and file URLs may have aged.
 		onOpen: ({ reconnected }) => {
 			if (reconnected) void refresh();

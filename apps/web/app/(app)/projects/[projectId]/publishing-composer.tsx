@@ -94,9 +94,10 @@ import {
 } from "./publishing-preflight";
 import { isApiError, scopedKey, type Intent } from "@narriflow/api-client";
 import { invalidatePublishing, type ProposeInput } from "@narriflow/api-client/publishing";
-import { createExportsClient, exportQueries } from "@narriflow/api-client/exports";
+import { createExportsClient, exportQueries, rendersActive } from "@narriflow/api-client/exports";
+import { streamDownFallback } from "@narriflow/api-client/progress";
 import { invalidateProject } from "@narriflow/api-client/projects";
-import { useProjectStreamCurrent } from "./project-events-provider";
+import { useProjectStreamDown } from "./project-events-provider";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApiRuntime, useWorkspaceScope } from "@/app/_components/api-provider";
 import { apiFailureMessage, browserFailureFromApiError, ignoreSupersededRead } from "@/lib/publishing-client";
@@ -224,18 +225,21 @@ export function PublishingComposer({
 	useEffect(() => {
 		void session.checkSavedCovers(() => api.visualAssets());
 	}, [session, api]);
-	// Every export of the clips' present revisions, read when the drawer opens. While one renders it
-	// follows the Project's progress stream (shared with the page): every 2 s while that is not current,
-	// and a 30 s safety poll while it is. A clip revision saved elsewhere writes no Project event, so
-	// only that safety poll, focus and a submission refused for a stale revision pick it up.
-	const streamCurrent = useProjectStreamCurrent();
+	// Every export of the clips' present revisions, read when the drawer opens. A render's progress
+	// re-reads it through the Project's progress stream (shared with the page), and a clip revision
+	// saved elsewhere through the Workspace `clip` notice. Only while the stream is known down does a
+	// rendering export fall back to the shared stream-down poll.
+	const streamDown = useProjectStreamDown();
 	const exportsClient = useMemo(
 		() => (scope ? createExportsClient(runtime.transport.scoped(scope)) : null),
 		[runtime.transport, scope],
 	);
 	const currentExports = useQuery({
 		...(scope && exportsClient
-			? exportQueries.renderStates(exportsClient, scope, config.projectId, { streamCurrent })
+			? {
+					...exportQueries.renderStates(exportsClient, scope, config.projectId),
+					...streamDownFallback(streamDown, rendersActive),
+				}
 			: { queryKey: ["publishing-exports-idle", config.projectId], queryFn: async () => ({ exports: [] }) }),
 		enabled: open && scope !== null,
 	});

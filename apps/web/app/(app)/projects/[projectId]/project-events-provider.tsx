@@ -21,6 +21,8 @@ import {
 import { invalidateProjectClips } from "@narriflow/api-client/clips";
 import {
   invalidateAfterTerminalProgress,
+  nextStreamDown,
+  progressFallbackDelayMs,
   useProgressStream,
 } from "@narriflow/api-client/progress";
 import type { WorkflowStageUpdatedEvent } from "@narriflow/validators";
@@ -47,19 +49,19 @@ import {
 } from "@/lib/processing-progress";
 
 /** How often a page with work in progress reads the Project's snapshot while it has no stream. */
-const REFRESH_WITHOUT_STREAM_MS = 8_000;
-
 /**
  * Firewalls, proxies and browser extensions can block WebSockets, so progress
- * cannot depend on one. An open stream makes this unnecessary, and an idle page
- * or a hidden tab has nothing to keep current.
+ * cannot depend on one. While the stream is known to be down the page reads
+ * its snapshot on the shared stream-down cadence (`progressFallbackDelayMs`);
+ * a stream that is open or still connecting makes this unnecessary, and an
+ * idle page or a hidden tab has nothing to keep current.
  */
 export function shouldRefreshWithoutStream(state: {
   working: boolean;
   visible: boolean;
-  streamOpen: boolean;
+  streamDown: boolean;
 }): boolean {
-  return state.working && state.visible && !state.streamOpen;
+  return state.working && state.visible && state.streamDown;
 }
 
 type ProgressSnapshot = Pick<ProjectSnapshotData, "lastSeq" | "activeRun" | "progress"> & {
@@ -171,8 +173,8 @@ interface ProjectEventsContextValue {
    *  bounded `events` list during a long-running burst on other stages,
    *  but this map must still reflect it. */
   latestByStage: Record<string, WorkflowStageUpdatedEvent>;
-  /** The Project's progress stream is open and its replay is current, so reads it covers need no polling. */
-  streamOpen: boolean;
+  /** The Project's progress stream is known to be down (`nextStreamDown`): reads it covers fall back to `streamDownFallback`. */
+  streamDown: boolean;
   /** The processing panel's model: the merged steps and each stage's clock. */
   progress: ProcessingProgressModel;
   /** Every stage just finished and the bar is still finishing to 100: the panel stays until it has shown it. */
@@ -248,6 +250,7 @@ function ProjectEventsState({
   const [live, setLive] = useState<LiveState>(NO_LIVE);
   const visible = useDocumentVisible();
   const [streamOpen, setStreamOpen] = useState(false);
+  const [streamDown, setStreamDown] = useState(false);
   // The newest event this page holds, so a resumed stream replays only what it missed.
   const cursor = useRef(initialSeq);
 
@@ -279,7 +282,10 @@ function ProjectEventsState({
     enabled: visible,
     sinceSeq: Math.max(initialSeq, cursor.current),
     onEvent,
-    onStatus: (status) => setStreamOpen(status.state === "open"),
+    onStatus: (status) => {
+      setStreamOpen(status.state === "open");
+      setStreamDown((previous) => nextStreamDown(previous, status));
+    },
     onRevoked: reread,
     onFatal: (error) => {
       if (error.code !== CLIENT_ERROR_CODES.scopeChanged) reread();
@@ -304,7 +310,7 @@ function ProjectEventsState({
   // Outlives the interval: a stream or visibility flip re-creates it while a tick may still be refreshing.
   const refreshRunning = useRef(false);
   useEffect(() => {
-    if (!scope || !shouldRefreshWithoutStream({ working, visible, streamOpen })) return;
+    if (!scope || !shouldRefreshWithoutStream({ working, visible, streamDown })) return;
     const projects = createProjectsClient(runtime.transport.scoped(scope));
     const timer = setInterval(() => {
       void refreshFromSnapshot({
@@ -313,9 +319,9 @@ function ProjectEventsState({
         refresh: () => invalidateProjectClips(runtime.queryClient, scope, projectId),
         running: refreshRunning,
       });
-    }, REFRESH_WITHOUT_STREAM_MS);
+    }, progressFallbackDelayMs());
     return () => clearInterval(timer);
-  }, [working, visible, streamOpen, runtime, scope, projectId]);
+  }, [working, visible, streamDown, runtime, scope, projectId]);
 
   // No stream means no terminal event, so finished work brings in its own results.
   const wasWorking = useRef(working);
@@ -347,8 +353,8 @@ function ProjectEventsState({
   const { display, now, finishing } = useProgressDisplay({ projectId, progress, working: working && progressShown, visible });
 
   const value = useMemo<ProjectEventsContextValue>(
-    () => ({ events, latestByStage, streamOpen, progress, finishing }),
-    [events, latestByStage, streamOpen, progress, finishing],
+    () => ({ events, latestByStage, streamDown, progress, finishing }),
+    [events, latestByStage, streamDown, progress, finishing],
   );
   const displayValue = useMemo<ProgressDisplayContextValue>(() => ({ value: display.value, now }), [display.value, now]);
 
@@ -442,11 +448,11 @@ function useProgressDisplay({
 }
 
 /**
- * Whether the Project page's progress stream is current. False outside the
- * Project page, so a read that asks keeps polling where nothing covers it.
+ * Whether the Project page's progress stream is known to be down, for the
+ * stream-down fallback of the reads it covers. False outside the Project page.
  */
-export function useProjectStreamCurrent(): boolean {
-  return useContext(ProjectEventsContext)?.streamOpen ?? false;
+export function useProjectStreamDown(): boolean {
+  return useContext(ProjectEventsContext)?.streamDown ?? false;
 }
 
 /** Every stage just finished and the bar is finishing to 100. False outside the Project page. */

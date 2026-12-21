@@ -39,6 +39,9 @@ const runtime = {
 	createIntent: <T,>() => createIntent<T>(),
 };
 mock.module("@/app/_components/api-provider", () => ({ useApiRuntime: () => runtime, useWorkspaceScope: () => scope }));
+// The Workspace channel is the progress tests' subject; here its socket stays connecting (never down).
+const realProgress = await import("@narriflow/api-client/progress");
+mock.module("@narriflow/api-client/progress", () => ({ ...realProgress, useWorkspaceProgress: () => false }));
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const projectId = id(1);

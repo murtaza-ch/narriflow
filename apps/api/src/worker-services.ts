@@ -25,6 +25,7 @@ export function withWorkerServices<Result>(bindings: ApiWorkerBindings, environm
     withPexelsSearchCache(typeof caches === "undefined" ? null : createPexelsSearchCache((caches as CacheStorage & { default: Cache }).default), () => withProgressDelivery({
       publish: (scope, event) => projectProgressPort(bindings, scope).publish(scope, event),
       registerContinuations: (ids) => registerProgressContinuations(bindings, ids),
+      notify: (workspaceId, notices) => projectProgressPort(bindings, { projectId: null, workspaceId }).notify(workspaceId, notices),
       resync: (workspaceId) => projectProgressPort(bindings, { projectId: null, workspaceId }).resync(workspaceId),
       revoke: async (input) => { await projectProgressPort(bindings, input).revoke(input); if (bindings.DEV_CLOUD || bindings.LOCAL_FETCH_MAILBOX) await localDeviceMailbox(bindings, input.workspaceId).revoke(input); },
     }, operation))))));

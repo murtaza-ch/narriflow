@@ -31,7 +31,8 @@ import { createProjectPublishingApi, type ProjectPublishingApi } from "./publish
 import { createPublishingCompositionSession } from "./publishing-composition-session";
 import { PanelHeader } from "./panel-header";
 import { RECONNECT_REQUIRED, reconnectMessage, refusalText, socialAccountsHref } from "./publishing-preflight";
-import { scopedKey } from "@narriflow/api-client";
+import { streamDownFallback, useWorkspaceProgress } from "@narriflow/api-client/progress";
+import { publishingKeys } from "@narriflow/api-client/publishing";
 import { useQuery } from "@tanstack/react-query";
 import { useApiRuntime, useWorkspaceScope } from "@/app/_components/api-provider";
 import { useUpgrade, type UpgradePrompt } from "../../_components/upgrade";
@@ -90,15 +91,6 @@ export function mergeRefreshedPosts(
 	const merged = new Map(current.map((post) => [post.id, post]));
 	for (const post of refreshed) merged.set(post.id, post);
 	return [...merged.values()];
-}
-
-/**
- * Posts in flight change within seconds. Otherwise the read only discovers
- * posts that Finishing, the API or assistants add, which can wait two minutes;
- * focus and this page's own commands refresh at once.
- */
-export function postPollIntervalMs(hasLivePosts: boolean): number {
-	return hasLivePosts ? 5_000 : 120_000;
 }
 
 export function nextTrackedPostBatch(ids: string[], offset: number) {
@@ -170,14 +162,15 @@ export function PublishingProvider({
 	const api = useMemo(() => createProjectPublishingApi(runtime.transport, scope, runtime.queryClient), [runtime.transport, scope, runtime.queryClient]);
 	useEffect(() => setPosts(config.initialPosts), [config.initialPosts]);
 	useEffect(() => setNextPostsCursor(config.initialPostsCursor), [config.initialPostsCursor]);
-	// Live posts are re-read every 5s while any is in flight, every 2 min otherwise,
-	// only while the tab is visible and again when it regains focus. Each answer is
-	// merged into the list; one batch of at most 100 tracked ids per read.
+	// Live posts are re-read when a Workspace `publishing` notice says a post was proposed
+	// or settled, and when the tab regains focus. Each answer is merged into the list; one
+	// batch of at most 100 tracked ids per read. Only a socket known to be down re-reads on a timer.
+	const workspaceDown = useWorkspaceProgress(runtime, scope);
 	const postsRef = useRef(posts);
 	postsRef.current = posts;
 	const hasLivePosts = posts.some(isLiveSocialPostSnapshot);
 	const postPoll = useQuery({
-		queryKey: scopedKey(scope, "publishing", "project-posts-poll", config.projectId) as unknown[],
+		queryKey: [...publishingKeys.projectPosts(scope, config.projectId), "active"],
 		queryFn: async () => {
 			const live = postsRef.current.filter(isLiveSocialPostSnapshot).map((post) => post.id);
 			const batch = nextTrackedPostBatch(live, trackedRefreshOffset.current);
@@ -187,7 +180,7 @@ export function PublishingProvider({
 		},
 		staleTime: 0,
 		retry: false,
-		refetchInterval: postPollIntervalMs(hasLivePosts),
+		...streamDownFallback(workspaceDown && hasLivePosts),
 		refetchOnWindowFocus: true,
 	});
 	// biome-ignore lint/correctness/useExhaustiveDependencies: dataUpdatedAt re-merges an unchanged answer into a list another effect reset.

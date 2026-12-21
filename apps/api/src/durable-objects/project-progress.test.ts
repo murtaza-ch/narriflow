@@ -262,6 +262,31 @@ describe("ProjectProgress as the Workspace channel", () => {
     expect(socket.patches).toEqual(["a3", "b7", "a4"]);
   });
 
+  test("a notice reaches live sockets like a patch, is skipped before the snapshot, and is held behind a renewal after the patches", async () => {
+    at(0);
+    const h = workspace();
+    const notice = { kind: "publishing" as const, id: OTHER };
+    const opening = await h.progress.fetch(new Request(`${API_ORIGIN}/api/progress/workspace?ticket=${encodeURIComponent(await workspaceTicket(T0))}`, { headers: { Upgrade: "websocket", Origin: ORIGIN } }));
+    const pending = h.sockets().at(-1)!;
+    const socket = await h.connectWorkspace(await workspaceTicket(T0, { actorUserId: "actor-b" }));
+    await h.progress.notify(WORKSPACE, [notice]);
+    expect(socket.frames).toEqual([{ type: "snapshot" }, { type: "notice", ...notice }]);
+    // Still opening: the snapshot it reads next re-reads every job.
+    expect(pending.frames).toEqual([]);
+    await h.progress.open(opening.headers.get("X-Progress-Connection")!);
+    expect(pending.frames).toEqual([{ type: "snapshot" }]);
+    at(60_000);
+    await h.progress.notify(WORKSPACE, [notice, { kind: "clip", id: PROJECT }]);
+    await h.patch(3);
+    await h.progress.notify(WORKSPACE, [notice]);
+    expect(socket.frames.slice(2).map((frame) => frame.type)).toEqual(["renew"]);
+    at(61_000);
+    await h.renew(socket, await workspaceTicket(T0 + 60_500, { actorUserId: "actor-b" }));
+    expect(socket.frames.slice(3)).toEqual([{ type: "patch", event: event(3) }, { type: "notice", ...notice }, { type: "notice", kind: "clip", id: PROJECT }]);
+    await expect(h.progress.notify(WORKSPACE, [{ kind: "nonsense", id: OTHER } as never])).rejects.toThrow();
+    await expect(harness().progress.notify(WORKSPACE, [notice])).rejects.toThrow("Progress workspace scope mismatch");
+  });
+
   test("patches lost with an evicted instance, or too many held, close the socket for a fresh snapshot", async () => {
     at(0);
     const h = workspace();

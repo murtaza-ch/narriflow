@@ -1,9 +1,11 @@
 "use client";
 
 import { projectQueries, invalidateProject } from "@narriflow/api-client/projects";
+import { streamDownFallback, useWorkspaceProgress } from "@narriflow/api-client/progress";
 import { useQuery } from "@tanstack/react-query";
 import { skipToken } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
+import { useApiRuntime } from "@/app/_components/api-provider";
 import { useClipApi } from "@/lib/clip-media";
 import type { ProjectFinishingView } from "./finishing-status";
 
@@ -17,27 +19,29 @@ export function finishingSignature(finishing: ProjectFinishingView): string {
 }
 
 /**
- * Finishing writes no Project events, so a page showing it as working asks
- * again every so often until it ends. Only a changed answer refreshes the
- * Project's reads; an unchanged one costs a single small request.
+ * Finishing writes no Project events. Each step it saves sends a Workspace
+ * `finishing` notice, which re-reads the Project while the page shows it
+ * working. Only while that channel is known down does the page ask for the
+ * small finishing read on the shared stream-down cadence, and only a changed
+ * answer refreshes the Project's reads.
  */
 export function FinishingAutoRefresh({
   projectId,
   shown,
-  everyMs = 15_000,
 }: {
   projectId: string;
   /** The finishing state the page currently renders. */
   shown: ProjectFinishingView;
-  everyMs?: number;
 }) {
+  const runtime = useApiRuntime();
   const api = useClipApi();
+  const workspaceDown = useWorkspaceProgress(runtime, api?.scope ?? null);
   const options = api ? projectQueries.finishing(api.projects, api.scope, projectId) : null;
   const poll = useQuery({
     queryKey: options?.queryKey ?? ["nf", "projects", "finishing", "unavailable"],
     queryFn: options?.queryFn ?? skipToken,
-    refetchInterval: everyMs,
-    refetchIntervalInBackground: false,
+    enabled: workspaceDown,
+    ...streamDownFallback(workspaceDown),
   });
 
   const shownSignature = finishingSignature(shown);

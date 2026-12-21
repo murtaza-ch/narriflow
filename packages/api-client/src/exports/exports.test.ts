@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { QueryClient } from "@tanstack/query-core";
 import { scopedKey } from "../core";
 import { errorResponse, fakeFetch, jsonResponse, USER, WORKSPACE_A } from "../core/test-helpers";
-import { EXPORT_ATTACHMENT_MAX_BYTES, createExportsClient, exportCommands, exportQueries, fetchSubtitleFile, fetchTimelineArchive, invalidateAfterExportChange } from "./index";
+import { EXPORT_ATTACHMENT_MAX_BYTES, createExportsClient, exportCommands, exportQueries, fetchSubtitleFile, fetchTimelineArchive, invalidateAfterExportChange, rendersActive } from "./index";
 
 const PROJECT = "40000000-0000-4000-8000-000000000001";
 const CLIP = "40000000-0000-4000-8000-000000000002";
@@ -40,18 +40,18 @@ describe("exports reads", () => {
     expect(exportQueries.workspaceList(client, scope)).not.toHaveProperty("refetchInterval");
   });
 
-  test("render states read every status for the Project and poll only while one is active", async () => {
+  test("render states read every status for the Project and never poll: progress events and clip notices re-read them", async () => {
     const { client, calls } = clientWith(() => jsonResponse({ exports: [] }));
     const options = exportQueries.renderStates(client, scope, PROJECT);
     await options.queryFn?.({ signal: new AbortController().signal } as never);
     expect(calls[0]?.url).toBe(`${BASE}/projects/${PROJECT}/exports/render-states`);
     expect(options.queryKey).toEqual(scopedKey(scope, "exports", "render-states", PROJECT));
-    const poll = options.refetchInterval as (query: unknown) => number | false;
-    const states = (...statuses: string[]) => ({ state: { data: { exports: statuses.map((status) => ({ status })) } } });
-    expect(poll(states("ready", "rendering"))).toBe(2_000);
-    expect(poll(states("queued"))).toBe(2_000);
-    expect(poll(states("ready", "failed"))).toBe(false);
-    expect(poll({ state: { data: undefined } })).toBe(false);
+    expect(options).not.toHaveProperty("refetchInterval");
+    const states = (...statuses: string[]) => ({ exports: statuses.map((status) => ({ status })) });
+    expect(rendersActive(states("ready", "rendering"))).toBe(true);
+    expect(rendersActive(states("queued"))).toBe(true);
+    expect(rendersActive(states("ready", "failed"))).toBe(false);
+    expect(rendersActive(undefined)).toBe(false);
   });
 
   test("the detail read carries the workflow cursor", async () => {

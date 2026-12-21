@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { createProgressTicketCodec, loadProgressTicketKeys } from "@narriflow/services/progress-ticket";
 import type { ProgressReplay, ProgressRevocation } from "@narriflow/services/progress-feed";
-import { boundedProgressChanges, PROGRESS_CONNECT_TICKET_MS, PROGRESS_FRAME_MAX_BYTES, progressChannelName, progressSocketFrameSchema, progressSocketPath, progressSocketRenewalSchema, workflowStageUpdatedEventSchema, type ProgressScope, type ProgressSocketFrame, type ProgressTicketPayload, type WorkflowStageUpdatedEvent } from "@narriflow/validators/api/progress";
+import { boundedProgressChanges, PROGRESS_CONNECT_TICKET_MS, PROGRESS_FRAME_MAX_BYTES, progressChannelName, progressSocketFrameSchema, progressSocketPath, progressSocketRenewalSchema, workflowStageUpdatedEventSchema, type ProgressScope, type ProgressSocketFrame, type ProgressTicketPayload, type WorkflowStageUpdatedEvent, type WorkspaceNotice, workspaceNoticeSchema } from "@narriflow/validators/api/progress";
 
 interface ProgressBindings { [name: string]: string | undefined; API_ORIGIN?: string; PROGRESS_CONNECT_KEY_ID?: string; PROGRESS_CONNECT_KEYS_JSON?: string }
 type Scope = ProgressScope;
@@ -17,8 +17,10 @@ const MAX_ACTOR_SOCKETS = 5;
 const MAX_CACHED_EVENTS = 1_000;
 const MAX_FLUSH_FRAMES = 256;
 const RENEWAL_TIMEOUT_MS = 10_000;
-/** Projects whose latest patch one Workspace socket may hold while it renews. */
+/** Projects whose latest patch, and notices, one Workspace socket may hold while it renews. */
 const MAX_HELD_PATCHES = 256;
+/** What a renewing Workspace socket holds: a Project's latest patch, or one notice. */
+type HeldFrame = { type: "patch"; event: WorkflowStageUpdatedEvent } | ({ type: "notice" } & WorkspaceNotice);
 
 const terminal = (event: WorkflowStageUpdatedEvent) => event.status === "completed" || event.status === "partial" || event.status === "failed";
 /**
@@ -49,8 +51,8 @@ function mergedPatch(held: WorkflowStageUpdatedEvent, next: WorkflowStageUpdated
  * send closes the socket so the browser reopens and reads another.
  */
 export class ProjectProgress extends DurableObject<ProgressBindings> {
-  /** Workspace channel: the latest patch per Project each renewing socket holds, by nonce. Lost on eviction, which `holding` detects. */
-  private readonly held = new Map<string, Map<string, WorkflowStageUpdatedEvent>>();
+  /** Workspace channel: what each renewing socket holds, by nonce: the latest patch per Project and each distinct notice. Lost on eviction, which `holding` detects. */
+  private readonly held = new Map<string, Map<string, HeldFrame>>();
 
   constructor(ctx: DurableObjectState, env: ProgressBindings) {
     super(ctx, env);
@@ -238,27 +240,47 @@ export class ProjectProgress extends DurableObject<ProgressBindings> {
    * reads a fresh snapshot.
    */
   private async patch(event: WorkflowStageUpdatedEvent) {
+    await this.toWorkspace([{ key: event.projectId, frame: { type: "patch", event } }]);
+  }
+
+  /**
+   * Workspace channel: jobs outside the Project log changed. Notices travel
+   * like patches: no log, held while a socket renews, skipped by a socket
+   * still opening (the snapshot its browser reads next re-reads every job).
+   */
+  async notify(workspaceId: string, notices: readonly WorkspaceNotice[]): Promise<void> {
+    if (!this.bind({ projectId: null, workspaceId })) throw new Error("Progress workspace scope mismatch");
+    const frames = notices.slice(0, MAX_HELD_PATCHES).map((notice) => workspaceNoticeSchema.parse(notice));
+    await this.toWorkspace(frames.map((notice) => ({ key: `notice:${notice.kind}:${notice.id}`, frame: { type: "notice", ...notice } })));
+  }
+
+  private async toWorkspace(frames: ReadonlyArray<{ key: string; frame: HeldFrame }>) {
     // Any close or new renewal changes the deadlines the alarm must follow.
     let reschedule = false;
     for (const socket of this.ctx.getWebSockets()) {
       if (socket.readyState !== WebSocket.OPEN) continue;
       const state = this.attachment(socket);
       if (state.deadline !== null && Date.now() >= state.deadline) { this.reconnect(socket, "Progress deadline passed"); reschedule = true; continue; }
-      // Not live yet: the snapshot its browser reads after `snapshot` covers this patch.
+      // Not live yet: the snapshot its browser reads after `snapshot` covers these frames.
       if (state.replaying) continue;
-      if (state.deadline === null && Date.now() < state.expiresAt) { if (!this.send(socket, { type: "patch", event })) reschedule = true; continue; }
+      if (state.deadline === null && Date.now() < state.expiresAt) {
+        for (const { frame } of frames) if (!this.send(socket, frame)) { reschedule = true; break; }
+        continue;
+      }
       reschedule = true;
       if (state.deadline === null) {
         if (!this.send(socket, { type: "renew" })) continue;
         state.deadline = Date.now() + RENEWAL_TIMEOUT_MS;
       }
-      let patches = this.held.get(state.nonce);
-      // Patches held before an eviction are gone: the browser must read a fresh snapshot.
-      if (!patches && state.holding) { this.reconnect(socket, "Progress patches lost"); continue; }
-      if (!patches) { patches = new Map(); this.held.set(state.nonce, patches); }
-      const prior = patches.get(event.projectId);
-      patches.set(event.projectId, prior ? mergedPatch(prior, event) : event);
-      if (patches.size > MAX_HELD_PATCHES) { this.reconnect(socket, "Progress held too many patches"); continue; }
+      let held = this.held.get(state.nonce);
+      // Frames held before an eviction are gone: the browser must read a fresh snapshot.
+      if (!held && state.holding) { this.reconnect(socket, "Progress patches lost"); continue; }
+      if (!held) { held = new Map(); this.held.set(state.nonce, held); }
+      for (const { key, frame } of frames) {
+        const prior = held.get(key);
+        held.set(key, prior?.type === "patch" && frame.type === "patch" ? { type: "patch", event: mergedPatch(prior.event, frame.event) } : frame);
+      }
+      if (held.size > MAX_HELD_PATCHES) { this.reconnect(socket, "Progress held too many patches"); continue; }
       state.holding = true;
       socket.serializeAttachment(state);
     }
@@ -289,13 +311,15 @@ export class ProjectProgress extends DurableObject<ProgressBindings> {
     state.expiresAt = ticket.subscriptionExpiresAt;
     state.deadline = null;
     if (state.projectId === null) {
-      const patches = this.held.get(state.nonce);
+      const held = this.held.get(state.nonce);
       this.held.delete(state.nonce);
-      if (state.holding && !patches) { this.reconnect(socket, "Progress patches lost"); return; }
+      if (state.holding && !held) { this.reconnect(socket, "Progress patches lost"); return; }
       state.holding = false;
       socket.serializeAttachment(state);
-      // A failed send closes the socket; the schedule that follows drops its deadline.
-      for (const event of [...(patches?.values() ?? [])].sort((left, right) => left.seq - right.seq)) if (!this.send(socket, { type: "patch", event })) break;
+      // Patches in seq order, then notices. A failed send closes the socket; the schedule that follows drops its deadline.
+      const frames = [...(held?.values() ?? [])];
+      const patches = frames.flatMap((frame) => frame.type === "patch" ? [frame] : []).sort((left, right) => left.event.seq - right.event.seq);
+      for (const frame of [...patches, ...frames.filter((frame) => frame.type === "notice")]) if (!this.send(socket, frame)) break;
       return;
     }
     const held = this.ctx.storage.sql.exec<{ payload: string }>("SELECT payload FROM events WHERE seq > ? ORDER BY seq LIMIT ?", state.cursor, MAX_FLUSH_FRAMES + 1).toArray().map((row) => workflowStageUpdatedEventSchema.parse(JSON.parse(row.payload)));

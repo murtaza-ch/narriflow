@@ -16,7 +16,7 @@ mock.module("@/app/_components/api-provider", () => ({
   useApiRuntime: () => ({ queryClient: {} }),
   useWorkspaceScope: () => ({ userId: "u", workspaceId: "w" }),
 }));
-const { ProjectEventsProvider, progressFingerprint, refreshFromSnapshot, shouldRefreshWithoutStream, useProjectStreamCurrent } = await import(
+const { ProjectEventsProvider, progressFingerprint, refreshFromSnapshot, shouldRefreshWithoutStream, useProjectStreamDown } = await import(
   "./project-events-provider"
 );
 
@@ -61,9 +61,9 @@ describe("Project events stream", () => {
     expect(render()).toBe(false);
   });
 
-  test("a read outside the Project page is never told a stream covers it", () => {
+  test("no read is told the stream is down before a connection fails, inside the Project page or out", () => {
     let current: boolean | null = null;
-    function Probe() { current = useProjectStreamCurrent(); return null; }
+    function Probe() { current = useProjectStreamDown(); return null; }
     renderToStaticMarkup(<Probe />);
     expect(current).toBe(false);
     visible = true;
@@ -72,20 +72,20 @@ describe("Project events stream", () => {
         <Probe />
       </ProjectEventsProvider>,
     );
-    // Not open until the stream reports a current replay.
+    // Connecting is not down: nothing falls back until a connection fails.
     expect(current).toBe(false);
   });
 });
 
 describe("Refreshing without a live stream", () => {
-  const running = { working: true, visible: true, streamOpen: false };
+  const running = { working: true, visible: true, streamDown: true };
 
   test("work in progress keeps updating when the socket cannot connect", () => {
     expect(shouldRefreshWithoutStream(running)).toBe(true);
   });
 
-  test("an open stream already delivers updates", () => {
-    expect(shouldRefreshWithoutStream({ ...running, streamOpen: true })).toBe(false);
+  test("a stream that is open or still connecting already covers updates", () => {
+    expect(shouldRefreshWithoutStream({ ...running, streamDown: false })).toBe(false);
   });
 
   test("an idle page and a hidden tab make no requests", () => {

@@ -53,6 +53,7 @@ export const projectQueries = {
     return queryOptions<HomeData>({
       queryKey: scopedKey(scope, "projects", PROJECT_RESOURCES.home),
       staleTime: STALE_TIME.default,
+      // Signed-URL expiry refresh: renews thumbnail links before they expire, never live state.
       refetchInterval: (query) => projectThumbnailRefreshInterval(query.state.data?.items ?? []),
       queryFn: async ({ signal }): Promise<HomeData> =>
         (await client.home.$get(undefined, withSignal(signal))).json() as Promise<HomeData>,
@@ -92,6 +93,7 @@ export const projectQueries = {
    */
   detail(client: ProjectsClient, scope: WorkspaceScope, projectId: string, tab: ProjectTab = "clips") {
     return queryOptions<ProjectDetail>({
+      // Signed-URL expiry refresh: renews the thumbnail link before it expires, never live state.
       refetchInterval: (query) => projectThumbnailRefreshInterval(query.state.data?.snapshot.project ? [query.state.data.snapshot.project] : []),
       queryKey: [...scopedKey(scope, "projects", PROJECT_RESOURCES.detail, projectId), tab],
       staleTime: STALE_TIME.default,

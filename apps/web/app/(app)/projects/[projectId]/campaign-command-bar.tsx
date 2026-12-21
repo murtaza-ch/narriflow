@@ -39,7 +39,9 @@ import {
 import type { ClipAspectRatio, ClipRenderResolution } from "@narriflow/validators";
 import { exportBundleSizeIssue, userErrorMessage } from "@narriflow/validators";
 import { UpgradeGem, useUpgrade, type UpgradePrompt } from "../../_components/upgrade";
+import { streamDownFallback } from "@narriflow/api-client/progress";
 import { RenderClipsButton } from "./render-clips-button";
+import { useProjectStreamDown } from "./project-events-provider";
 import {
   buildCampaignEditorRetryRequest,
   submitCampaignEditorAction,
@@ -244,16 +246,18 @@ export function CampaignCommandBar({
     [operation, retryIntent, state.selectedItems],
   );
 
-  // A running operation is read again every 2 seconds while its drawer is open;
-  // a missed poll is harmless, the next one reconciles it.
+  // A running operation settles in a workflow run whose terminal Project event re-reads the
+  // Project's campaign operations; only while that stream is known down does the drawer fall back
+  // to the shared stream-down poll.
   const operationRunning =
     drawerOpen && operation !== null && !["completed", "partial", "failed"].includes(operation.status);
+  const projectStreamDown = useProjectStreamDown();
   const operationsOptions = api ? clipQueries.campaignOperations(api.clips, api.scope, projectId) : null;
   const operationPoll = useQuery({
     queryKey: operationsOptions?.queryKey ?? ["nf", "clips", "campaign-operations", "unavailable"],
     queryFn: operationsOptions?.queryFn ?? skipToken,
     enabled: operationRunning,
-    refetchInterval: operationRunning ? 2_000 : false,
+    ...streamDownFallback(projectStreamDown && operationRunning),
   });
   const polledOperation = operation
     ? operationPoll.data?.operations.find((candidate) => candidate.id === operation.id)

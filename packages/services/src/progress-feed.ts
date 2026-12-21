@@ -1,5 +1,5 @@
 import type { PrismaClient, WorkflowEvent } from "@prisma/client";
-import { PROGRESS_REPLAY_LIMIT, type ProgressChange, type ProgressScope, progressChangesSchema, type WorkflowStageUpdatedEvent, workflowStageUpdatedEventSchema } from "@narriflow/validators/api/progress";
+import { PROGRESS_REPLAY_LIMIT, type ProgressChange, type ProgressScope, progressChangesSchema, type WorkflowStageUpdatedEvent, type WorkspaceNotice, workflowStageUpdatedEventSchema } from "@narriflow/validators/api/progress";
 import { accessibleProjectWhere } from "./project-access";
 
 /** The items a stored event names. A payload that no longer parses names the Project, so a viewer re-reads it rather than missing a change. */
@@ -53,4 +53,6 @@ export interface ProgressConnection {
   /** Workspace channel: every open socket re-reads its snapshot. */
   resync(workspaceId: string): Promise<void>;
   publish(scope: ProgressScope, event: WorkflowStageUpdatedEvent): Promise<void>;
+  /** Workspace channel: jobs outside the Project log changed. */
+  notify(workspaceId: string, notices: readonly WorkspaceNotice[]): Promise<void>;
 }

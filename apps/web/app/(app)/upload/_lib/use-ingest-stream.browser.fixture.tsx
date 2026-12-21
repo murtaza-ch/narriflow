@@ -86,7 +86,7 @@ type Initial = { ingestStatus: "queued" | "failed"; errorCode: string | null };
 const seen: { current: { ingestStatus: string; errorCode: string | null } } = { current: { ingestStatus: "", errorCode: null } };
 
 function Probe({ initial, attempt, pollMs }: { initial: Initial; attempt: number; pollMs: number }) {
-  seen.current = useIngestStream(PROJECT, initial, { attempt, pollMs });
+  seen.current = useIngestStream(PROJECT, initial, { attempt, fallbackDelayMs: () => pollMs });
   return null;
 }
 
@@ -136,8 +136,9 @@ test("every accepted retry resets a streamed failure and rejoins after the newes
   expect(stream.sinceSeq).toBe(8);
 });
 
-test("without any stream events the polled snapshot settles the import and stops polling", async () => {
+test("while the stream is down the snapshot settles the import and stops repeating", async () => {
   await render({ ingestStatus: "queued", errorCode: null }, 0, 40);
+  await act(async () => stream.onStatus?.({ state: "reconnecting" }));
   await settle();
   expect(seen.current.ingestStatus).toBe("queued");
 
@@ -173,12 +174,17 @@ test("a snapshot read still in flight when a retry is accepted never brings the 
   expect(stream.enabled).toBe(true);
 });
 
-test("an open stream carries the import, so the snapshot is read once and polled only while the stream is down", async () => {
+test("the snapshot is read once and repeats only while the stream is known down", async () => {
   await render({ ingestStatus: "queued", errorCode: null }, 0, 40);
-  await act(async () => stream.onStatus?.({ state: "open" }));
+  // Connecting is not down: blocked or slow, nothing repeats until a connection fails.
+  await act(async () => stream.onStatus?.({ state: "connecting" }));
   await settle();
   const reads = snapshotReads;
   expect(reads).toBeGreaterThanOrEqual(1);
+  await settle();
+  await settle();
+  expect(snapshotReads).toBe(reads);
+  await act(async () => stream.onStatus?.({ state: "open" }));
   await settle();
   await settle();
   expect(snapshotReads).toBe(reads);

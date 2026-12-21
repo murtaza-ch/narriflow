@@ -5,6 +5,7 @@ import { Flex, Stack, Text } from "@chakra-ui/react";
 import { ArrowLeft } from "lucide-react";
 import type { WorkspaceScope } from "@narriflow/api-client";
 import { invalidateAfterProposalChange } from "@narriflow/api-client/publishing";
+import { useWorkspaceProgress } from "@narriflow/api-client/progress";
 import { Button } from "@narriflow/ui/components/button";
 import { PageHeader } from "@narriflow/ui/components/page-header";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -54,6 +55,8 @@ export function QueueScreen() {
 function QueueContent({ scope }: { scope: WorkspaceScope }) {
 	const runtime = useApiRuntime();
 	const queryClient = useQueryClient();
+	// Proposals added elsewhere arrive as Workspace notices.
+	useWorkspaceProgress(runtime, scope);
 	const queue = useQuery(publishingQueries.queue(runtime, scope));
 	const bootstrap = useWorkspaceBootstrap(scope);
 

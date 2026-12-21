@@ -530,6 +530,10 @@
       "types": "./src/progress-delivery.ts",
       "default": "./src/progress-delivery.ts"
     },
+    "./workspace-notice": {
+      "types": "./src/workspace-notice.ts",
+      "default": "./src/workspace-notice.ts"
+    },
     "./progress-outbox": {
       "types": "./src/progress-outbox.ts",
       "default": "./src/progress-outbox.ts"

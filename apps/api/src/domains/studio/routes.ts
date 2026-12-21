@@ -11,6 +11,7 @@ import { type mediaOverlayReferences } from "@narriflow/services/media-overlay-r
 import { type presignDownloadUrl } from "@narriflow/services/r2-storage";
 import { type projectService } from "@narriflow/services/project.service";
 import { type sceneTemplateService } from "@narriflow/services/scene-template.service";
+import { type sendWorkspaceNotices } from "@narriflow/services/workspace-notice";
 import {
   patchClipRequestSchema,
   recordCensorEventRequestSchema,
@@ -69,6 +70,8 @@ export interface StudioRouteDeps {
   brandProfileService: Pick<typeof brandProfileService, "getFonts">;
   presignDownloadUrl: typeof presignDownloadUrl;
   generatedImageCapability: typeof generatedImageCapability;
+  /** Best effort, after a save committed: teammates' open render states re-read the clip's present revision. */
+  sendWorkspaceNotices: typeof sendWorkspaceNotices;
 }
 
 /**
@@ -215,6 +218,7 @@ export function createStudioRoutes(deps: StudioRouteDeps) {
           clipId,
           intent: update,
         });
+        await deps.sendWorkspaceNotices(actor.workspaceId, [{ kind: "clip", id }]);
         return c.json(await updatedClip(actor, id, clipId), 200);
       },
     )
@@ -250,6 +254,7 @@ export function createStudioRoutes(deps: StudioRouteDeps) {
           clipId,
           intent: { kind: "replace", baseRevision, document },
         });
+        await deps.sendWorkspaceNotices(actor.workspaceId, [{ kind: "clip", id }]);
         await deps.visualAssetService.recordGeneratedInsertionsBestEffort(
           actor,
           id,
@@ -274,6 +279,7 @@ export function createStudioRoutes(deps: StudioRouteDeps) {
           clipId,
           intent: { kind: "reset", baseRevision: c.req.valid("json").baseRevision },
         });
+        await deps.sendWorkspaceNotices(actor.workspaceId, [{ kind: "clip", id }]);
         const clip = await updatedClip(actor, id, clipId);
         return c.json(
           { revision: mutation.revision, document: mutation.document, clip, removedMissingMedia: mutation.removedMissingMedia ?? 0 },

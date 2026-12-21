@@ -68,6 +68,7 @@ function port(over: Partial<ProgressDeliveryPort> = {}, calls: string[] = []) {
     publish: async (scope) => { calls.push(scope.projectId ? "publish:project" : "publish:workspace"); },
     revoke: async (input) => { calls.push(`revoke:${input.projectId ?? "workspace"}`); },
     resync: async (workspaceId) => { calls.push(`resync:${workspaceId}`); },
+    notify: async (workspaceId, notices) => { calls.push(`notify:${workspaceId}:${notices.map((notice) => `${notice.kind}:${notice.id}`).join(",")}`); },
     registerContinuations: async (ids) => { calls.push(`continue:${ids.length}`); },
     ...over,
   };
@@ -181,5 +182,22 @@ describe("progress delivery to both channels", () => {
       await Bun.sleep(5);
     } finally { process.off("unhandledRejection", listener); }
     expect(unhandled).toEqual([]);
+  });
+
+  test("a deleted Project's revocation tells the Workspace channel, so members' open lists drop its card", async () => {
+    const db = fakeDatabase();
+    const record = await appendProgressRevocation(db.tx as never, { workspaceId: WORKSPACE, projectId: PROJECT, error: "project_inaccessible" });
+    const calls: string[] = [];
+    await withProgressDelivery(port({}, calls), () => deliverProgressDispatch(db.database, record.reference));
+    expect(calls).toEqual([`revoke:${PROJECT}`, `notify:${WORKSPACE}:project:${PROJECT}`]);
+  });
+
+  test("a deletion notice that fails becomes one durable Workspace resync and never fails the revocation", async () => {
+    const db = fakeDatabase();
+    const record = await appendProgressRevocation(db.tx as never, { workspaceId: WORKSPACE, projectId: PROJECT, error: "project_inaccessible" });
+    const outcome = await withProgressDelivery(port({ notify: async () => { db.calls.push("notify"); throw new Error("throttled"); } }, db.calls),
+      () => deliverProgressDispatch(db.database, record.reference));
+    expect(outcome.status).toBe("confirmed_notified");
+    expect(db.calls.filter((call) => call !== "append:pr1")).toEqual([`revoke:${PROJECT}`, "notify", "append:ws1", "continue:1"]);
   });
 });

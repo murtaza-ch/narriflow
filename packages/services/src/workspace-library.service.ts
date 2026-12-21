@@ -28,6 +28,7 @@ import {
 	type ExpectedDomainFailureCatalog,
 } from "./expected-domain-failure";
 import { workspaceService } from "./workspace.service";
+import { sendWorkspaceNotices } from "./workspace-notice";
 
 const workspaceLibraryFailureCatalog = {
 	workspace_folder_name_invalid: "invalid",
@@ -655,6 +656,8 @@ export class WorkspaceLibraryService {
 				"Project not found",
 			);
 		}
+		// Committed: other members' open lists move the card.
+		await sendWorkspaceNotices(scope.workspaceId, [{ kind: "project", id: projectId }]);
 	}
 
 	async listExports(

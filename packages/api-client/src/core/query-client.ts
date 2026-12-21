@@ -8,14 +8,11 @@ export const STALE_TIME = {
   default: 30_000,
   /** Brand and other configuration lists. */
   config: 60_000,
-  /** Billing activation and active job status: always refetch, poll on `POLL_INTERVAL_MS`. */
+  /** Billing activation and active job status: always refetch; the progress channels say when. */
   live: 0,
 } as const;
 
 export const GC_TIME = 300_000;
-
-/** Bounded polling cadence for active jobs and billing activation. */
-export const POLL_INTERVAL_MS = { min: 2_000, max: 5_000 } as const;
 
 /** Reads give up after two retries; a `Retry-After` longer than this ends retrying instead. */
 export const MAX_READ_RETRIES = 2;

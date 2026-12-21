@@ -6,6 +6,7 @@ import { collectExecutionDispatch, type ExecutionDispatchScopeOptions } from "./
 import { completionCallbackExecutionInputHash, notificationInputHash, webhookSubscriptionExecutionInputHash, workspaceEventExecutionInputHash } from "./notification-identity";
 import { decodeOperationId } from "./operation-status";
 import type { OperationReceipt } from "./operation-receipt";
+import { sendWorkspaceNotices, workspaceEventNotices } from "./workspace-notice";
 
 type Tx = Prisma.TransactionClient;
 
@@ -95,7 +96,10 @@ export function createWorkspaceNotificationDispatcher(options: ExecutionDispatch
   const { database, deliver } = options;
   return { async dispatch(value: ExecutionDispatchReference): Promise<{ dispatchIds: string[] }> {
     const reference = executionDispatchReferenceSchema.parse(value);
+    // A range's events also become Workspace notices, sent once it commits.
+    let noticed: { workspaceId: string; events: Array<{ type: string; subject: unknown }> } | null = null;
     const dispatchIds = await database.$transaction(async tx => {
+      noticed = null;
       const [epoch] = await tx.$queryRaw<Array<{ epoch: number }>>`SELECT epoch FROM "ExecutionEpoch" WHERE id = 1 FOR SHARE`;
       const record = await readExecutionDispatch(tx, reference.dispatchId);
       if (epoch?.epoch !== reference.deploymentEpoch || reference.kind !== "operation_driver" || reference.generation !== 1 ||
@@ -106,6 +110,7 @@ export function createWorkspaceNotificationDispatcher(options: ExecutionDispatch
         const bounds = range(reference.subject.id);
         if (!bounds || record.wakeKind !== "notifications" || reference.inputHash !== notificationInputHash(["workspace-notification-range-v1", reference.subject.id])) return [];
         const events = await tx.workspaceEvent.findMany({ where: { workspaceId: bounds.workspaceId, seq: { gt: bounds.after, lte: bounds.through } }, orderBy: { seq: "asc" }, take: 101 });
+        noticed = { workspaceId: bounds.workspaceId, events: events.slice(0, 100) };
         for (const event of events.slice(0, 100)) {
           pending.push({ deploymentEpoch: epoch.epoch, kind: "operation_driver", subject: { kind: "workspace_event", id: event.id }, generation: 1,
             inputHash: workspaceEventExecutionInputHash(event), dueAt: new Date(0), wakeKind: "notifications" });
@@ -140,6 +145,8 @@ export function createWorkspaceNotificationDispatcher(options: ExecutionDispatch
       }
       return ids;
     }, { maxWait: 10_000, timeout: 30_000 });
+    const page = noticed as { workspaceId: string; events: Array<{ type: string; subject: unknown }> } | null;
+    if (page) await sendWorkspaceNotices(page.workspaceId, workspaceEventNotices(page.events));
     if (dispatchIds.length) await deliver(dispatchIds);
     return { dispatchIds };
   } };

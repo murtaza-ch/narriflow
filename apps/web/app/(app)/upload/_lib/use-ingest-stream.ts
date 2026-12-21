@@ -2,7 +2,7 @@
 
 import { CLIENT_ERROR_CODES, invalidateScoped } from "@narriflow/api-client/core";
 import { ingestKeys, ingestSnapshotQueryOptions } from "@narriflow/api-client/ingest";
-import { useProgressStream } from "@narriflow/api-client/progress";
+import { nextStreamDown, progressFallbackDelayMs, streamDownFallback, useProgressStream } from "@narriflow/api-client/progress";
 import type { WorkflowStageUpdatedEvent } from "@narriflow/validators";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -25,16 +25,14 @@ function isTerminal(status: IngestStageStatus): boolean {
   return status === "ready" || status === "failed";
 }
 
-/** The stream is the signal; the snapshot only covers a stream that is down or an event that never arrived. */
-const INGEST_SNAPSHOT_POLL_MS = 5_000;
-
 /**
  * Subscriber for the pinned import pill + Configure-step CTA. It joins the
  * Project's shared progress stream (the same single connection the Project and
  * export pages use) and derives ingest stage words + terminal state from
  * `workflow.stage.updated` events. While the import is not terminal it reads
- * the intake snapshot once, and polls it only while the stream is not open, so
- * the pill and CTA still settle when the stream is unavailable. It leaves both
+ * the intake snapshot once, and repeats it on the shared stream-down fallback
+ * only while the stream is known down, so the pill and CTA still settle when
+ * the stream is unavailable. It leaves both
  * on the first terminal (ready/failed) state and never joins while the
  * current `initial.ingestStatus` is already terminal.
  *
@@ -48,14 +46,17 @@ const INGEST_SNAPSHOT_POLL_MS = 5_000;
 export function useIngestStream(
   projectId: string,
   initial: IngestStreamState,
-  { attempt = 0, pollMs = INGEST_SNAPSHOT_POLL_MS }: { attempt?: number; pollMs?: number } = {},
+  {
+    attempt = 0,
+    fallbackDelayMs = progressFallbackDelayMs,
+  }: { attempt?: number; /** Scales the stream-down wait in tests. */ fallbackDelayMs?: () => number } = {},
 ): IngestStreamState {
   const runtime = useApiRuntime();
   const { scope, transport } = useIntake();
   const { userId, workspaceId } = scope;
   const [state, setState] = useState<IngestStreamState>(initial);
   const [done, setDone] = useState(isTerminal(initial.ingestStatus));
-  const [streamOpen, setStreamOpen] = useState(false);
+  const [streamDown, setStreamDown] = useState(false);
   const cursor = useRef(0);
   const resetAt = useRef(0);
   const doneRef = useRef(done);
@@ -74,8 +75,8 @@ export function useIngestStream(
   const snapshot = useQuery({
     ...snapshotOptions,
     enabled: !done,
-    // An open stream delivers every stage; the snapshot covers only a stream that is down.
-    refetchInterval: streamOpen ? false : pollMs,
+    // The stream delivers every stage; the snapshot repeats only while it is known down.
+    ...streamDownFallback(streamDown, () => true, fallbackDelayMs),
   });
   const { data: snapshotData, dataUpdatedAt } = snapshot;
   useEffect(() => {
@@ -122,7 +123,7 @@ export function useIngestStream(
     enabled: !done,
     sinceSeq: cursor.current,
     onEvent,
-    onStatus: (status) => setStreamOpen(status.state === "open"),
+    onStatus: (status) => setStreamDown((previous) => nextStreamDown(previous, status)),
     onRevoked: reread,
     onFatal: (error) => {
       if (error.code !== CLIENT_ERROR_CODES.scopeChanged) reread();

@@ -3,6 +3,7 @@ import {getGenerationFinishing} from "@narriflow/services/generation-finishing-r
 import { deliverExecutionDispatches, getExecutionDispatch } from "@narriflow/services/execution-dispatch-runtime";
 import { getPrismaClient } from "@narriflow/db/client";
 import { readExecutionDispatch, type ExecutionDispatchRecord } from "@narriflow/services/execution-dispatch";
+import { noticeJobWake } from "@narriflow/services/workspace-notice";
 import type { ExecutorExpiryResult } from "@narriflow/services/executor-domain-control";
 import { getThumbnailFrameExecution } from "@narriflow/services/thumbnail-frame-preparation-runtime";
 import { getOutboundProbeService } from "@narriflow/services/outbound-probe-runtime";
@@ -126,6 +127,8 @@ export function workflowDomainRegistry(bindings: ApiWorkerBindings): WorkflowHan
     if (!database) throw new Error("Native driver requires a database scope");
     const record = await readExecutionDispatch(database, command.reference.dispatchId);
     if (!record || JSON.stringify(record.reference) !== JSON.stringify(command.reference)) return { type: "complete", disposition: "superseded" };
+    // A generated image or webhook test committed a change before it appended this wake.
+    await noticeJobWake(database, record);
     if (command.reference.kind === "import_pipeline" && command.reference.subject.kind === "ingest_job") {
       const handoff = await handOffImport(phases, () => getIngestJobLifecycle().handoffGeneration(command.reference), deliverExecutionDispatches);
       if (handoff.kind === "deferred") {

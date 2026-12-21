@@ -1,4 +1,4 @@
-import { type ApiError, isApiError, type WorkspaceScope } from "@narriflow/api-client";
+import { type ApiError, isApiError } from "@narriflow/api-client";
 import {
 	type PublishingClient,
 	publishingApi,
@@ -6,15 +6,15 @@ import {
 	publishingQueries as domainPublishingQueries,
 	type publishingReads,
 } from "@narriflow/api-client/publishing";
-import { isCancelledError, queryOptions } from "@tanstack/react-query";
+import { isCancelledError } from "@tanstack/react-query";
 import { authenticatedRequestFailureMessage, type BrowserRequestFailure } from "./authenticated-request-browser";
-import { socialPollDelayMs } from "./social-post-status";
 
 /**
  * The Calendar, Queue, Social accounts, Performance and Project publishing
  * screens read through the API client's publishing queries (Workspace-bound
- * transport, abort signal, typed `ApiError`), so no screen builds a URL. This
- * module adds only the cadence those screens poll at and their failure copy.
+ * transport, abort signal, typed `ApiError`), so no screen builds a URL. None
+ * polls: a proposed or settled post sends a Workspace `publishing` notice,
+ * which re-reads them (`useWorkspaceProgress`). This module adds their failure copy.
  */
 export { publishingApi, publishingClientFor };
 export type { PublishingClient };
@@ -41,30 +41,12 @@ export type SocialAccountView = Data<"accounts">["accounts"][number];
 export type TikTokOptionsView = Data<"tiktokOptions">;
 export type CalendarWindowQuery = Parameters<Reads["calendar"]>[0];
 
-/**
- * The queue holds proposals, which other surfaces add while the page is open.
- * Nothing in it predicts the next one, so it keeps re-asking, slowly; focus
- * and publishing commands refresh it at once.
- */
-const QUEUE_REFRESH_MS = 120_000;
-
-type Runtime = Parameters<typeof domainPublishingQueries.queue>[0];
-
 export const publishingQueries = {
 	accounts: domainPublishingQueries.accounts,
-	/** Posts in flight tighten the cadence (`socialPollDelayMs`); a settled calendar stops polling. */
-	calendar: (runtime: Runtime, scope: WorkspaceScope, query: CalendarWindowQuery) =>
-		queryOptions({
-			...domainPublishingQueries.calendar(runtime, scope, query),
-			refetchInterval: (state) => socialPollDelayMs(state.state.data?.posts ?? [], Date.now()) ?? false,
-		}),
+	calendar: domainPublishingQueries.calendar,
 	composerOptions: domainPublishingQueries.composerOptions,
-	queue: (runtime: Runtime, scope: WorkspaceScope) =>
-		queryOptions({
-			...domainPublishingQueries.queue(runtime, scope),
-			// Finishing, the API and assistants add proposals while the page is open.
-			refetchInterval: QUEUE_REFRESH_MS,
-		}),
+	/** Finishing, the API and assistants add proposals while the page is open: each sends a notice. */
+	queue: domainPublishingQueries.queue,
 	whatWorked: domainPublishingQueries.whatWorked,
 	/** Keyed where the Workspace guidance setting invalidates it. */
 	guidance: domainPublishingQueries.guidance,

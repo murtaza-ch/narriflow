@@ -22,7 +22,7 @@ function build(projectId: string | null) {
     fetch: async () => { calls.push(`upgrade:${name}`); return Object.defineProperty(new Response(null), "status", { value: 101 }); },
     open: async (nonce: string) => { calls.push(`open:${nonce.length}`); },
     replay: async () => { calls.push("replay"); },
-    abortReplay: async () => {}, revoke: async () => {}, publish: async () => {}, resync: async () => {},
+    abortReplay: async () => {}, revoke: async () => {}, publish: async () => {}, resync: async () => {}, notify: async () => {},
   }) } };
   const request = (path: string) => app.request(`/api${path}?ticket=signed`, { headers: { Origin: WEB, Upgrade: "websocket" } }, env);
   return { calls, request };

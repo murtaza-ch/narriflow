@@ -10,6 +10,7 @@ import { EmptyState } from "@narriflow/ui/components/empty-state";
 import { Button } from "@narriflow/ui/components/button";
 import { toaster } from "@narriflow/ui/components/toaster";
 import { invalidateAfterPostChange } from "@narriflow/api-client/publishing";
+import { streamDownFallback, useWorkspaceProgress } from "@narriflow/api-client/progress";
 import type { WorkspaceScope } from "@narriflow/api-client";
 import type { SocialPlatform, SocialPostStatus } from "@narriflow/validators";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -18,12 +19,14 @@ import {
 	apiFailureMessage,
 	publishingApi,
 	publishingQueries,
+	type CalendarData,
 	type CalendarPost,
 	type CalendarWindowQuery,
 } from "@/lib/publishing-client";
 import { PublishingLoadError } from "@/lib/publishing-load-error";
 import {
 	describeSocialPost,
+	isLiveSocialPostSnapshot,
 	SOCIAL_PLATFORM_LABELS,
 	SOCIAL_POST_STATUS_LABELS,
 	type SocialPostTone,
@@ -201,8 +204,11 @@ function CalendarContent({ scope }: { scope: WorkspaceScope }) {
 		...(params.account && UUID.test(params.account) ? { account: params.account } : {}),
 		...(params.project && UUID.test(params.project) ? { project: params.project } : {}),
 	};
+	// Posts settle through Workspace notices; only a socket known to be down re-reads posts in flight.
+	const workspaceDown = useWorkspaceProgress(runtime, scope);
 	const calendar = useQuery({
 		...publishingQueries.calendar(runtime, scope, query),
+		...streamDownFallback<CalendarData>(workspaceDown, (data) => data?.posts.some(isLiveSocialPostSnapshot) ?? false),
 		placeholderData: keepPreviousData,
 	});
 	const bootstrap = useWorkspaceBootstrap(scope);

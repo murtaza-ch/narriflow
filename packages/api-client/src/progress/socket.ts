@@ -133,7 +133,7 @@ export async function runProgressSocket(options: ProgressSocketOptions): Promise
             continue;
           }
           // Each channel has its own frames; another's is a protocol fault.
-          if ((projectId === null) !== (frame.type === "snapshot" || frame.type === "patch") && frame.type !== "revoked") throw error("stream_protocol", "Progress sent a frame of another channel.");
+          if ((projectId === null) !== (frame.type === "snapshot" || frame.type === "patch" || frame.type === "notice") && frame.type !== "revoked") throw error("stream_protocol", "Progress sent a frame of another channel.");
           if (frame.type === "snapshot") {
             openedAt ??= Date.now();
             options.onStatus?.({ state: "open", attempt });

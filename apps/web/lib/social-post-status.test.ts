@@ -4,7 +4,6 @@ import {
   formatTimeDistance,
   isLiveSocialPost,
   isLiveSocialPostSnapshot,
-  socialPollDelayMs,
   SOCIAL_PUBLISH_GRACE_MS,
   SOCIAL_QUEUE_GRACE_MS,
 } from "./social-post-status";
@@ -278,63 +277,6 @@ describe("isLiveSocialPostSnapshot", () => {
   });
 });
 
-describe("socialPollDelayMs", () => {
-  test("stops polling when every post is terminal", () => {
-    expect(
-      socialPollDelayMs(
-        [post({ status: "posted" }), post({ status: "failed" })],
-        NOW,
-      ),
-    ).toBeNull();
-    expect(socialPollDelayMs([], NOW)).toBeNull();
-  });
-
-  test("tightens as the soonest post approaches its slot", () => {
-    expect(
-      socialPollDelayMs([post({ scheduledFor: new Date(NOW + 60 * 60_000).toISOString() })], NOW),
-    ).toBe(30_000);
-    expect(
-      socialPollDelayMs([post({ scheduledFor: new Date(NOW + 90_000).toISOString() })], NOW),
-    ).toBe(10_000);
-    expect(
-      socialPollDelayMs([post({ scheduledFor: new Date(NOW - 1_000).toISOString() })], NOW),
-    ).toBe(3_000);
-    expect(socialPollDelayMs([post({ status: "publishing" })], NOW)).toBe(3_000);
-    expect(socialPollDelayMs([post({ status: "processing" })], NOW)).toBe(3_000);
-    expect(socialPollDelayMs([post({ status: "reconciling" })], NOW)).toBe(3_000);
-  });
-
-  test("uses the fastest cadence any single live post asks for", () => {
-    const delay = socialPollDelayMs(
-      [
-        post({ scheduledFor: new Date(NOW + 60 * 60_000).toISOString() }),
-        post({ status: "publishing" }),
-        post({ status: "posted" }),
-      ],
-      NOW,
-    );
-    expect(delay).toBe(3_000);
-  });
-
-  test("backs off provider polling according to the shared age policy", () => {
-    expect(
-      socialPollDelayMs(
-        [post({ status: "processing", createdAt: new Date(NOW - 3 * 60_000).toISOString() })],
-        NOW,
-      ),
-    ).toBe(10_000);
-    expect(
-      socialPollDelayMs(
-        [post({ status: "reconciling", createdAt: new Date(NOW - 20 * 60_000).toISOString() })],
-        NOW,
-      ),
-    ).toBe(30_000);
-  });
-
-  test("a scheduled post with no slot polls at the fast cadence", () => {
-    expect(socialPollDelayMs([post({ scheduledFor: null })], NOW)).toBe(3_000);
-  });
-});
 
 describe("a failed post after its account changed", () => {
   const failed = post({ status: "failed", platform: "tiktok", errorCode: "tiktok_permission_required" });
