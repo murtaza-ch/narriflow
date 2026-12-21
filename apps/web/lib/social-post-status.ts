@@ -93,13 +93,24 @@ export function isLiveSocialPostSnapshot(
 }
 
 type InFlightInput = Pick<SocialPostSnapshot, "status"> &
-	Partial<Pick<SocialPostSnapshot, "providerProcessingStatus" | "scheduledFor">>;
+	Partial<Pick<SocialPostSnapshot, "providerProcessingStatus" | "scheduledFor" | "errorDisposition" | "nextAttemptAt">>;
+
+/**
+ * When a scheduled post goes out: its next attempt for a safe retry, else its
+ * scheduled time; `null` when it has none (publish now, shown as Queued).
+ * `describeSocialPost` reads the same time.
+ */
+export function socialPostDueAt(post: Pick<InFlightInput, "scheduledFor" | "errorDisposition" | "nextAttemptAt">): number | null {
+	const retryAt = timestampOf(post.nextAttemptAt);
+	if (post.errorDisposition === "safe_retry" && retryAt !== null) return retryAt;
+	return timestampOf(post.scheduledFor);
+}
 
 /**
  * A post moving right now without the viewer: being prepared, published,
  * processed or reconciled, accepted by a provider still processing it, or
- * scheduled for a time that has passed. A post scheduled for later is not in
- * flight (`nextSocialPostDue` says when it becomes so), so the live read
+ * scheduled with no due time or one that has passed. A post due later is not
+ * in flight (`nextSocialPostDue` says when it becomes so), so the live read
  * never polls for next week's posts.
  */
 export function isSocialPostInFlight(post: InFlightInput, now: number = Date.now()): boolean {
@@ -111,8 +122,10 @@ export function isSocialPostInFlight(post: InFlightInput, now: number = Date.now
 			return true;
 		case "posted":
 			return post.providerProcessingStatus === "processing";
-		case "scheduled":
-			return Boolean(post.scheduledFor) && Date.parse(post.scheduledFor!) <= now;
+		case "scheduled": {
+			const due = socialPostDueAt(post);
+			return due === null || due <= now;
+		}
 		default:
 			return false;
 	}
@@ -122,9 +135,9 @@ export function isSocialPostInFlight(post: InFlightInput, now: number = Date.now
 export function nextSocialPostDue(posts: readonly InFlightInput[], now: number = Date.now()): number | null {
 	let next: number | null = null;
 	for (const post of posts) {
-		if (post.status !== "scheduled" || !post.scheduledFor) continue;
-		const at = Date.parse(post.scheduledFor);
-		if (at > now && (next === null || at < next)) next = at;
+		if (post.status !== "scheduled") continue;
+		const at = socialPostDueAt(post);
+		if (at !== null && at > now && (next === null || at < next)) next = at;
 	}
 	return next;
 }
@@ -219,9 +232,8 @@ export function describeSocialPost(
 			: formatDateTime(value);
 	const inbox = post.deliveryMode === "tiktok_inbox";
 	const platformLabel = SOCIAL_PLATFORM_LABELS[post.platform];
-	const retryAt = timestampOf(post.nextAttemptAt);
-	const retrying = post.errorDisposition === "safe_retry" && retryAt !== null;
-	const scheduledAt = retrying ? retryAt : timestampOf(post.scheduledFor);
+	const retrying = post.errorDisposition === "safe_retry" && timestampOf(post.nextAttemptAt) !== null;
+	const scheduledAt = socialPostDueAt(post);
 	const postedAt = timestampOf(post.postedAt);
 
 	switch (post.status) {

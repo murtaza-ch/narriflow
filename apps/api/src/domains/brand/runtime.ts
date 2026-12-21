@@ -7,7 +7,7 @@ import { generatedMediaService } from "@narriflow/services/generated-media-runti
 import { sceneTemplateService } from "@narriflow/services/scene-template.service";
 import { visualAssetService } from "@narriflow/services/visual-asset.service";
 import type { ApiConfig } from "../../config";
-import { afterResponse } from "../../http/after-response-runtime";
+import { afterResponse } from "../../http/after-response";
 import type { BrandRouteDeps } from "./routes";
 
 /** Production wiring of the brand routes. */

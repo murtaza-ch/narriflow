@@ -7,7 +7,7 @@ import {
 	STALE_TIME,
 	type WorkspaceScope,
 } from "../core";
-import { FOLLOW_UP_READS_MS, liveRead } from "../progress/live-read";
+import { liveRead } from "../progress/live-read";
 import { createDeveloperClient } from "./client";
 
 const key = (scope: WorkspaceScope, resource: string) =>
@@ -90,14 +90,15 @@ export interface SentWebhookTest {
 /**
  * The creator's read of a test delivery. No Workspace notice names a delivery,
  * so the read follows the live-read follow-ups: about 2, 5, 10 and 20 s after
- * the click, then the shared cadence while it waits. The first read is armed
- * 2 s after the click; the caller re-renders then.
+ * the click, then the shared cadence while it waits. The caller arms the
+ * first read from its own 2 s timer (`armed`), never from the clock, so a
+ * timer that fires a little early still arms it.
  */
 export function webhookTestQuery(
 	transport: ApiTransport,
 	scope: WorkspaceScope,
 	test: SentWebhookTest | null,
-	now: () => number = Date.now,
+	{ armed, now = Date.now }: { armed: boolean; now?: () => number },
 ) {
 	const client = createDeveloperClient(transport.scoped(scope));
 	const webhookId = test?.webhookId ?? null;
@@ -107,7 +108,7 @@ export function webhookTestQuery(
 			webhookId,
 			deliveryId,
 		}),
-		enabled: test !== null && now() - test.sentAt >= FOLLOW_UP_READS_MS[0],
+		enabled: test !== null && armed,
 		queryFn: async ({ signal }) => {
 			if (!webhookId || !deliveryId) throw new Error("Test delivery required");
 			return (

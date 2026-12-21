@@ -2,20 +2,37 @@
 
 import { useEffect, useState } from "react";
 
-/** The longest `setTimeout` delay; a later time is re-armed when this one fires. */
+/** The longest `setTimeout` delay; a later due time re-arms when this one fires. */
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
 /**
- * Renders again once at `at` (epoch ms), through one timeout, never an
- * interval: a scheduled post turns in flight at its due time, so the live read
- * recomputes then. Returns the render's clock.
+ * Calls `onDue` once, after `at` (epoch ms) has really passed: a timeout capped
+ * at about 24.8 days, or one the host fires early, re-arms for the rest. Never
+ * synchronous (at least 1 ms). Returns the cancel.
  */
-export function useDueRender(at: number | null): number {
-	const [now, setNow] = useState(() => Date.now());
+export function armDue(at: number, onDue: () => void, now: () => number = Date.now): () => void {
+	let timer: ReturnType<typeof setTimeout> | null = null;
+	const arm = () => {
+		timer = setTimeout(() => {
+			if (now() >= at) onDue();
+			else arm();
+		}, Math.min(Math.max(1, at - now()), MAX_TIMEOUT_MS));
+	};
+	arm();
+	return () => {
+		if (timer !== null) clearTimeout(timer);
+	};
+}
+
+/**
+ * Renders again once at `at`, through one timeout, never an interval: a
+ * scheduled post turns in flight at its due time, so the live read recomputes
+ * then. Compute `at` and the in-flight test from one render timestamp.
+ */
+export function useDueRender(at: number | null): void {
+	const [, setFired] = useState(0);
 	useEffect(() => {
 		if (at === null) return;
-		const timer = setTimeout(() => setNow(Date.now()), Math.min(Math.max(0, at - Date.now()), MAX_TIMEOUT_MS));
-		return () => clearTimeout(timer);
+		return armDue(at, () => setFired((count) => count + 1));
 	}, [at]);
-	return Math.max(now, Date.now());
 }

@@ -4,6 +4,9 @@ import {
   formatTimeDistance,
   isLiveSocialPost,
   isLiveSocialPostSnapshot,
+  isSocialPostInFlight,
+  nextSocialPostDue,
+  socialPostDueAt,
   SOCIAL_PUBLISH_GRACE_MS,
   SOCIAL_QUEUE_GRACE_MS,
 } from "./social-post-status";
@@ -294,5 +297,32 @@ describe("a failed post after its account changed", () => {
   test("keeps a failure that has nothing to do with the account", () => {
     const refused = { ...failed, errorCode: "tiktok_audit_privacy_required", reconnectRequired: false };
     expect(describeSocialPost(refused, NOW).error).toContain("private accounts");
+  });
+});
+
+describe("in flight and due", () => {
+  const NOW = Date.parse("2026-12-22T12:00:00.000Z");
+  const base = { status: "scheduled" as const, scheduledFor: null as string | null, errorDisposition: null as "safe_retry" | null, nextAttemptAt: null as string | null };
+
+  test("a scheduled post with no due time (publish now, shown as Queued) is in flight now", () => {
+    expect(isSocialPostInFlight(base, NOW)).toBe(true);
+    expect(nextSocialPostDue([base], NOW)).toBeNull();
+  });
+
+  test("a safe retry is due at its next attempt, not its original schedule", () => {
+    const retry = { ...base, scheduledFor: "2026-12-22T11:00:00.000Z", errorDisposition: "safe_retry" as const, nextAttemptAt: "2026-12-22T12:30:00.000Z" };
+    expect(socialPostDueAt(retry)).toBe(Date.parse("2026-12-22T12:30:00.000Z"));
+    expect(isSocialPostInFlight(retry, NOW)).toBe(false);
+    expect(nextSocialPostDue([retry], NOW)).toBe(Date.parse("2026-12-22T12:30:00.000Z"));
+    expect(isSocialPostInFlight(retry, Date.parse("2026-12-22T12:30:00.000Z"))).toBe(true);
+    // The row copy reads the same due time.
+    expect(describeSocialPost({ ...retry, platform: "youtube", postedAt: null, errorCode: null }, NOW).label).toBe("Retry scheduled");
+  });
+
+  test("a post scheduled for later is not in flight until its due time", () => {
+    const later = { ...base, scheduledFor: "2026-12-29T12:00:00.000Z" };
+    expect(isSocialPostInFlight(later, NOW)).toBe(false);
+    expect(nextSocialPostDue([later], NOW)).toBe(Date.parse(later.scheduledFor));
+    expect(isSocialPostInFlight(later, Date.parse(later.scheduledFor))).toBe(true);
   });
 });

@@ -123,8 +123,8 @@ interface Entry {
 
 /**
  * Keeps Home, the projects explorer, the Exports page and the jobs outside the
- * Project log (posts, finishing, generated images, webhook tests, render
- * states after a teammate's clip save) current without polling. One socket per
+ * Project log (posts, finishing, generated images, render states after a
+ * teammate's clip save) current; `liveRead` bounds a lost notice. One socket per
  * identity and Workspace carries a patch for every Project event, keyed by the
  * Project's seq, and a notice `{kind, id}` for every such job that changed.
  * Each open (the first and every reconnect) re-reads the mounted lists and

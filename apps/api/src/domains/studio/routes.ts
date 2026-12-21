@@ -222,7 +222,7 @@ export function createStudioRoutes(deps: StudioRouteDeps) {
           clipId,
           intent: update,
         });
-        if (!mutation.noop) noticeAfterResponse(deps.afterResponse, actor.workspaceId, [{ kind: "clip", id }]);
+        if (!mutation.noop) noticeAfterResponse(deps.afterResponse, c, actor.workspaceId, [{ kind: "clip", id }]);
         return c.json(await updatedClip(actor, id, clipId), 200);
       },
     )
@@ -258,7 +258,7 @@ export function createStudioRoutes(deps: StudioRouteDeps) {
           clipId,
           intent: { kind: "replace", baseRevision, document },
         });
-        if (!mutation.noop) noticeAfterResponse(deps.afterResponse, actor.workspaceId, [{ kind: "clip", id }]);
+        if (!mutation.noop) noticeAfterResponse(deps.afterResponse, c, actor.workspaceId, [{ kind: "clip", id }]);
         await deps.visualAssetService.recordGeneratedInsertionsBestEffort(
           actor,
           id,
@@ -283,7 +283,7 @@ export function createStudioRoutes(deps: StudioRouteDeps) {
           clipId,
           intent: { kind: "reset", baseRevision: c.req.valid("json").baseRevision },
         });
-        if (!mutation.noop) noticeAfterResponse(deps.afterResponse, actor.workspaceId, [{ kind: "clip", id }]);
+        if (!mutation.noop) noticeAfterResponse(deps.afterResponse, c, actor.workspaceId, [{ kind: "clip", id }]);
         const clip = await updatedClip(actor, id, clipId);
         return c.json(
           { revision: mutation.revision, document: mutation.document, clip, removedMissingMedia: mutation.removedMissingMedia ?? 0 },

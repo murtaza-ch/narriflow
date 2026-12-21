@@ -89,6 +89,22 @@ describe("progress hub", () => {
     expect(late).toEqual(["reconnecting", "open"]);
   });
 
+  test("a replaced stream's late status cannot clear the down state of the stream that replaced it", async () => {
+    const { hub, runs } = harness();
+    const heard: string[] = [];
+    hub.subscribe(SCOPE, PROJECT, { sinceSeq: 5, onStatus: (next) => heard.push(next.state) });
+    // A subscriber from further back replaces the stream; the replacement fails to connect.
+    hub.subscribe(SCOPE, PROJECT, { sinceSeq: 0 });
+    expect(runs).toHaveLength(2);
+    runs[1]!.options.onStatus!({ state: "reconnecting", attempt: 1, retryInMs: 1_000, error: null });
+    // The aborted first stream reports its end late.
+    runs[0]!.options.onStatus!({ state: "closed" });
+    expect(heard).toEqual(["reconnecting"]);
+    const late: string[] = [];
+    hub.subscribe(SCOPE, PROJECT, { onStatus: (next) => late.push(next.state) });
+    expect(late).toEqual(["reconnecting"]);
+  });
+
   test("three consumers share one connection to the API path and it closes after the last leaves", async () => {
     const { hub, runs } = harness();
     const seen: number[][] = [[], [], []];

@@ -3,7 +3,7 @@ import { clipEditorDocumentPersistence } from "@narriflow/services/clip-editor-d
 import { clipService } from "@narriflow/services/clip.service";
 import { clipsCommands } from "@narriflow/services/clips-commands-runtime";
 import { thumbnailFramePreparationService } from "@narriflow/services/thumbnail-frame-preparation-runtime";
-import { afterResponse } from "../../http/after-response-runtime";
+import { afterResponse } from "../../http/after-response";
 import type { ApiConfig } from "../../config";
 import type { ClipsRouteDeps } from "./routes";
 

@@ -21,12 +21,29 @@ export function finishingSignature(finishing: ProjectFinishingView): string {
   ].join("|");
 }
 
+type FinishingAnswer = { finishing: ProjectFinishingView | null };
+
+/**
+ * Whether the live read still follows the run: the page's run until the
+ * first answer, then the answer's. An answer with no run stops it.
+ */
+export function finishingInFlight(data: FinishingAnswer | undefined, shown: ProjectFinishingView): boolean {
+  if (data === undefined) return FINISHING_WORKING_STATES.has(shown.state);
+  return data.finishing !== null && FINISHING_WORKING_STATES.has(data.finishing.state);
+}
+
+/** What the answer shows, compared with the page's `finishingSignature`; `null` before the first answer. */
+export function finishingAnswerSignature(data: FinishingAnswer | undefined): string | null {
+  if (data === undefined) return null;
+  return data.finishing ? finishingSignature(data.finishing) : "none";
+}
+
 /**
  * Finishing writes no Project events. Each step it saves sends a Workspace
  * `finishing` notice, which re-reads the Project while the page shows it
  * working. The small finishing read also repeats on the live-read cadence
  * while the run works, so a lost notice still shows within 90 s; only a
- * changed answer refreshes the Project's reads.
+ * changed answer (including no run at all) refreshes the Project's reads, once.
  */
 export function FinishingAutoRefresh({
   projectId,
@@ -43,15 +60,14 @@ export function FinishingAutoRefresh({
   const poll = useQuery({
     queryKey: options?.queryKey ?? ["nf", "projects", "finishing", "unavailable"],
     queryFn: options?.queryFn ?? skipToken,
-    ...liveRead<{ finishing: ProjectFinishingView | null }>({
-      inFlight: (data) => FINISHING_WORKING_STATES.has(data?.finishing?.state ?? shown.state),
+    ...liveRead<FinishingAnswer>({
+      inFlight: (data) => finishingInFlight(data, shown),
       down: workspaceDown,
     }),
   });
 
   const shownSignature = finishingSignature(shown);
-  const answer = poll.data?.finishing;
-  const answerSignature = answer ? finishingSignature(answer) : null;
+  const answerSignature = finishingAnswerSignature(poll.data);
   const refreshedFor = useRef<string | null>(null);
   useEffect(() => {
     if (!api || !answerSignature || answerSignature === shownSignature) return;

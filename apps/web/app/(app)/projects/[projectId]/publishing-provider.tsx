@@ -28,6 +28,7 @@ import { ignoreSupersededRead } from "@/lib/publishing-client";
 import { isLiveSocialPostSnapshot, isSocialPostInFlight, nextSocialPostDue } from "@/lib/social-post-status";
 import { useDueRender } from "@/lib/use-due-render";
 import { browserPublishingStorage } from "./publishing-draft";
+import { readTrackedPosts } from "./tracked-posts";
 import { createProjectPublishingApi, type ProjectPublishingApi } from "./publishing-api";
 import { createPublishingCompositionSession } from "./publishing-composition-session";
 import { PanelHeader } from "./panel-header";
@@ -94,13 +95,6 @@ export function mergeRefreshedPosts(
 	return [...merged.values()];
 }
 
-/** The tracked ids in batches of at most 100 the API accepts; with none, one read that only discovers new live posts. */
-export function trackedPostBatches(ids: readonly string[]): string[][] {
-	if (ids.length === 0) return [[]];
-	const batches: string[][] = [];
-	for (let offset = 0; offset < ids.length; offset += 100) batches.push(ids.slice(offset, offset + 100));
-	return batches;
-}
 const PublishingContext = createContext<PublishingContextValue | null>(null);
 export function usePublishing() {
 	const context = useContext(PublishingContext);
@@ -162,26 +156,26 @@ export function PublishingProvider({
 	useEffect(() => setPosts(config.initialPosts), [config.initialPosts]);
 	useEffect(() => setNextPostsCursor(config.initialPostsCursor), [config.initialPostsCursor]);
 	// Live posts are re-read when a Workspace `publishing` notice names this Project or the
-	// Workspace, and when the tab regains focus; each read covers every tracked post, 100 ids per
-	// request. The live read bounds an unannounced change while a post is in flight; a scheduled
-	// post turns in flight at its due time.
+	// Workspace, and when the tab regains focus; each read discovers new live posts and then reads
+	// the tracked posts it did not return. The live read bounds an unannounced change while a post
+	// is in flight; a scheduled post turns in flight at its due time (one render timestamp decides both).
 	const workspaceDown = useWorkspaceProgress(runtime, scope);
 	const postsRef = useRef(posts);
 	postsRef.current = posts;
-	const anyInFlight = posts.some((post) => isSocialPostInFlight(post));
+	const renderedAt = Date.now();
+	const anyInFlight = posts.some((post) => isSocialPostInFlight(post, renderedAt));
 	const postPoll = useQuery({
 		queryKey: [...publishingKeys.projectPosts(scope, config.projectId), "active"],
 		queryFn: async () => {
 			const live = postsRef.current.filter(isLiveSocialPostSnapshot).map((post) => post.id);
-			const answers = await Promise.all(trackedPostBatches(live).map((batch) => api.activePosts(config.projectId, batch)));
-			return answers.flatMap((answer) => socialPostSnapshotSchema.array().parse(answer.posts));
+			return readTrackedPosts(live, async (ids) => socialPostSnapshotSchema.array().parse((await api.activePosts(config.projectId, ids)).posts));
 		},
 		staleTime: 0,
 		retry: false,
 		...liveRead({ inFlight: () => anyInFlight, down: workspaceDown }),
 		refetchOnWindowFocus: true,
 	});
-	useDueRender(nextSocialPostDue(posts));
+	useDueRender(nextSocialPostDue(posts, renderedAt));
 	// biome-ignore lint/correctness/useExhaustiveDependencies: dataUpdatedAt re-merges an unchanged answer into a list another effect reset.
 	useEffect(() => {
 		if (!postPoll.data) return;

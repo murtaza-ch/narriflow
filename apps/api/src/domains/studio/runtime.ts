@@ -11,7 +11,7 @@ import { projectService } from "@narriflow/services/project.service";
 import { sceneTemplateService } from "@narriflow/services/scene-template.service";
 import { visualAssetService } from "@narriflow/services/visual-asset.service";
 import type { ApiConfig } from "../../config";
-import { afterResponse } from "../../http/after-response-runtime";
+import { afterResponse } from "../../http/after-response";
 import type { StudioRouteDeps } from "./routes";
 
 /** Production wiring of the studio routes. */

@@ -207,17 +207,19 @@ function CalendarContent({ scope }: { scope: WorkspaceScope }) {
 		...(params.project && UUID.test(params.project) ? { project: params.project } : {}),
 	};
 	// Posts settle through Workspace notices; the live read bounds an unannounced change while a
-	// post is in flight. A scheduled post turns in flight at its due time.
+	// post is in flight. A scheduled post turns in flight at its due time: one render timestamp
+	// decides both, so a post is either in flight or awaited by the due-time render.
 	const workspaceDown = useWorkspaceProgress(runtime, scope);
+	const renderedAt = Date.now();
 	const calendar = useQuery({
 		...publishingQueries.calendar(runtime, scope, query),
 		...liveRead<CalendarData>({
-			inFlight: (data) => data?.posts.some((post) => isSocialPostInFlight(post)) ?? false,
+			inFlight: (data) => data?.posts.some((post) => isSocialPostInFlight(post, renderedAt)) ?? false,
 			down: workspaceDown,
 		}),
 		placeholderData: keepPreviousData,
 	});
-	useDueRender(nextSocialPostDue(calendar.data?.posts ?? []));
+	useDueRender(nextSocialPostDue(calendar.data?.posts ?? [], renderedAt));
 	const bootstrap = useWorkspaceBootstrap(scope);
 	const error = calendar.error ?? bootstrap.error;
 	if (error) {

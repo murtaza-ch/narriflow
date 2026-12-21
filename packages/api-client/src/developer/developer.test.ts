@@ -174,12 +174,13 @@ describe("webhooks", () => {
 test("test status is scoped to user, Workspace, webhook and admitted delivery; a notice never names a delivery",async()=>{
  const id="60000000-0000-4000-8000-000000000001",deliveryId="60000000-0000-4000-8000-000000000002";
  const {api,calls}=setup(()=>jsonResponse({deliveryId,eventId:deliveryId,state:"pending",status:null,durationMs:null},{headers}));
- const query=webhookTestQuery(api.transport,scope,{webhookId:id,deliveryId,sentAt:0},()=>2_000);await api.queryClient.fetchQuery(query);
+ const query=webhookTestQuery(api.transport,scope,{webhookId:id,deliveryId,sentAt:0},{armed:true,now:()=>2_000});await api.queryClient.fetchQuery(query);
  expect(calls[0]?.url).toBe(`https://api.example.test/api/workspace/webhooks/${id}/tests/${deliveryId}`);expect(calls[0]?.headers.get("x-workspace-id")).toBe(WORKSPACE_A);
  expect(query.queryKey).toEqual(scopedKey(scope,"developer","webhook-test",{webhookId:id,deliveryId}));
- expect(webhookTestQuery(api.transport,scope,null).enabled).toBe(false);
- // The first read waits 2 s after the click; nothing else can name the delivery.
- expect(webhookTestQuery(api.transport,scope,{webhookId:id,deliveryId,sentAt:0},()=>1_999).enabled).toBe(false);
+ expect(webhookTestQuery(api.transport,scope,null,{armed:true}).enabled).toBe(false);
+ // The first read waits for the caller's 2 s timer, not the clock: a timer that fires 1 ms early still arms it.
+ expect(webhookTestQuery(api.transport,scope,{webhookId:id,deliveryId,sentAt:0},{armed:true,now:()=>1_999}).enabled).toBe(true);
+ expect(webhookTestQuery(api.transport,scope,{webhookId:id,deliveryId,sentAt:0},{armed:false,now:()=>5_000}).enabled).toBe(false);
  expect(WORKSPACE_NOTICE_KINDS).not.toContain("webhook_test" as never);
 });
 
@@ -194,14 +195,14 @@ describe("the creator's test read", () => {
   const test={webhookId:id,deliveryId,sentAt};
   // The panel re-renders once the first read is due; the observer then mounts enabled.
   jest.advanceTimersByTime(2_000);
-  const observer=new QueryObserver(api.queryClient,{...webhookTestQuery(api.transport,scope,test),retry:false});
+  const observer=new QueryObserver(api.queryClient,{...webhookTestQuery(api.transport,scope,test,{armed:true}),retry:false});
   const stop=observer.subscribe(()=>{});
   const at:number[]=[];
   for(let ms=2_000;ms<=WEBHOOK_TEST_WAIT_MS+60_000;ms+=100){
    for(let round=0;round<6;round+=1)await new Promise(resolve=>setImmediate(resolve));
    while(at.length<calls.length)at.push(Math.round((Date.now()-sentAt)/1_000));
    // The panel re-renders when the wait ends, which re-evaluates the cadence.
-   if(ms===WEBHOOK_TEST_WAIT_MS)observer.setOptions({...webhookTestQuery(api.transport,scope,test),retry:false});
+   if(ms===WEBHOOK_TEST_WAIT_MS)observer.setOptions({...webhookTestQuery(api.transport,scope,test,{armed:true}),retry:false});
    jest.advanceTimersByTime(100);
   }
   expect(at.filter(second=>second<=30)).toEqual([2,5,10,20]);

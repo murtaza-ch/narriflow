@@ -12,7 +12,8 @@ import {
 } from "@narriflow/api-client/progress";
 import { PROJECT_RESOURCES } from "@narriflow/api-client/projects";
 import { publishingKeys } from "@narriflow/api-client/publishing";
-import { isSocialPostInFlight, nextSocialPostDue } from "@/lib/social-post-status";
+import { isLiveSocialPostSnapshot, isSocialPostInFlight, nextSocialPostDue } from "@/lib/social-post-status";
+import { readTrackedPosts } from "./tracked-posts";
 
 const scope = { userId: "user_budget", workspaceId: "11111111-1111-4111-8111-111111111111" };
 const PROJECT = "50000000-0000-4000-8000-000000000001";
@@ -52,12 +53,18 @@ function projectPage({ posts, operation, before = false, down = false }: { posts
   for (const run of [...projectRuns, ...workspaceRuns]) run.onStatus?.({ state: "open", attempt: 0 });
   const postOptions = () => ({
     queryKey: [...publishingKeys.projectPosts(scope, PROJECT), "active"],
-    queryFn: async () => { reads.posts += 1; return server.posts; },
+    // The provider's read: discovery, then the tracked posts it did not return; each GET counts.
+    queryFn: () =>
+      readTrackedPosts((postsObserver?.getCurrentResult().data ?? server.posts).filter((each) => isLiveSocialPostSnapshot(each)).map((each) => each.id), async (ids) => {
+        reads.posts += 1;
+        return ids.length ? server.posts.filter((each) => ids.includes(each.id)) : server.posts.filter((each) => isLiveSocialPostSnapshot(each) && each.status !== "posted");
+      }),
     staleTime: 0,
     retry: false,
     ...(before ? { refetchInterval: 5_000 } : liveRead<Post[]>({ inFlight: (data) => (data ?? []).some((each) => isSocialPostInFlight(each)), down })),
   });
-  const postsObserver = new QueryObserver(queryClient, postOptions());
+  let postsObserver: QueryObserver<Post[]> | undefined;
+  postsObserver = new QueryObserver(queryClient, postOptions());
   const operations = new QueryObserver(queryClient, {
     queryKey: scopedKey(scope, "clips", CLIP_RESOURCES.campaignOperations, PROJECT),
     queryFn: async () => { reads.operations += 1; return { operations: [{ id: "op", status: server.operation }] }; },
@@ -77,7 +84,7 @@ function projectPage({ posts, operation, before = false, down = false }: { posts
     reads,
     postsObserver,
     /** The page re-renders (for example at a post's due time), which re-evaluates the cadence. */
-    rerender: () => postsObserver.setOptions(postOptions()),
+    rerender: () => postsObserver!.setOptions(postOptions()),
     total: () => reads.posts + reads.operations,
     reset() { reads.posts = 0; reads.operations = 0; reads.detail = 0; },
     async advance(ms: number, each?: (elapsed: number) => void) {

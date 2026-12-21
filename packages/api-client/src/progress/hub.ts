@@ -224,10 +224,12 @@ export function createProgressHub(options: ProgressHubOptions): ProgressHub {
       signal: abort.signal,
       initialCursor: from,
       onStatus: (status) => {
+        // A replaced stream reports its end late; the state belongs to the stream that replaced it.
+        if (abort.signal.aborted) return;
         entry.status = status;
         entry.downSince = nextStreamDown(entry.downSince !== null, status) ? (entry.downSince ?? status) : null;
         for (const member of entry.members) if (member.subscriber.onStatus) safely(() => member.subscriber.onStatus!(status));
-        if (status.state !== "open" || abort.signal.aborted) return;
+        if (status.state !== "open") return;
         const reconnected = entry.opens > 0;
         entry.opens += 1;
         for (const member of [...entry.members]) {
