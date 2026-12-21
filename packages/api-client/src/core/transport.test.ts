@@ -266,6 +266,32 @@ describe("token handling", () => {
     expect(failures).toEqual(["authentication_required"]);
   });
 
+  test("an aborted request never reports an authentication failure", async () => {
+    const failures: string[] = [];
+    const token = deferred<string | null>();
+    const response = deferred<Response>();
+    let lookups = 0;
+    const { transport } = setup({
+      handlers: [() => response.promise, () => errorResponse(401, "authentication_required")],
+      getToken: async (opts) => (opts?.skipCache ? "fresh-token" : (lookups++ === 0 ? token.promise : "token-1")),
+      onAuthenticationFailed: (e) => failures.push(e.code),
+    });
+    // Abandoned during token lookup, which then reports no session.
+    const lookup = new AbortController();
+    const first = transport.scoped(scopeA).json("/a", { signal: lookup.signal }).catch((e: unknown) => e);
+    lookup.abort();
+    token.resolve(null);
+    expect(((await first) as ApiError).status).toBe(401);
+    // Abandoned while the request was out, which then answers 401.
+    const inflight = new AbortController();
+    const second = transport.scoped(scopeA).json("/b", { signal: inflight.signal }).catch((e: unknown) => e);
+    await Bun.sleep(1);
+    inflight.abort();
+    response.resolve(errorResponse(401, "authentication_required"));
+    await second;
+    expect(failures).toEqual([]);
+  });
+
   test("no token means no request and an authentication_required error", async () => {
     const failures: string[] = [];
     const { transport, calls } = setup({

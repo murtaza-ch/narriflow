@@ -411,7 +411,8 @@ export function createApiTransport(options: TransportOptions): ApiTransport {
     } catch (error) {
       tracked.release();
       const failure = toFailure(error, tracked, external);
-      if (failure instanceof ApiError && failure.code !== CLIENT_ERROR_CODES.scopeChanged) {
+      // An abandoned request reports to its caller only: a late 401 must not sign anyone out.
+      if (failure instanceof ApiError && failure.code !== CLIENT_ERROR_CODES.scopeChanged && !tracked.signal.aborted) {
         notifyFailure(failure);
       }
       throw failure;
