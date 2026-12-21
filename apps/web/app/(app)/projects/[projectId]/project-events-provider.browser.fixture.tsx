@@ -120,13 +120,13 @@ const pipeline = {
   mode: "clip",
   sourceSeconds: 600,
 } as const;
-async function mount() {
+async function mount(progressShown = true) {
   const node = document.createElement("div");
   document.body.append(node);
   const root = createRoot(node);
   roots.add(root);
   const render = async (seq: number) => act(async () => root.render(
-    <ProjectEventsProvider projectId="p" snapshot={snapshot(seq)} initialEvents={[]} pipeline={pipeline} working progressShown><span /></ProjectEventsProvider>,
+    <ProjectEventsProvider projectId="p" snapshot={snapshot(seq)} initialEvents={[]} pipeline={pipeline} working progressShown={progressShown}><span /></ProjectEventsProvider>,
   ));
   await render(4);
   return { render, unmount: async () => { await act(async () => root.unmount()); roots.delete(root); } };
@@ -151,6 +151,16 @@ function observeDetail() {
 }
 
 describe("mounted fallback guard", () => {
+  test("work behind the clip list (a re-render) still refreshes without a stream, and its bar never ticks", async () => {
+    runtime = makeRuntime();
+    observeDetail();
+    await mount(false);
+    expect(displayTicks.size).toBe(0);
+    const reads = runtime.reads();
+    await tick();
+    expect(runtime.reads()).toBeGreaterThan(reads);
+  });
+
   test("stream flapping never cancels the pending detail and a rendered refresh converges", async () => {
     runtime = makeRuntime();
     const detail = observeDetail();

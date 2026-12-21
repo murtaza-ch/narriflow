@@ -129,6 +129,8 @@ interface PageState {
   history: WorkflowStageUpdatedEvent[];
   clips: number;
   showProcessingPanel: boolean;
+  /** Clip work in flight; the panel's flag unless a re-render runs behind the clip list. */
+  working?: boolean;
   tab: "clips" | "activity";
   /** The snapshot's current ingest job; job A, created with the Project, unless given. */
   ingestJob?: { id: string; createdAt: string } | null;
@@ -265,7 +267,7 @@ async function loadPage() {
       <QueryClientProvider client={runtime.queryClient}>
         <ChakraProvider value={system}>
           <UpgradeProvider currentTier="pro" billingMode="change_plan" canManageBilling={false}>
-            <ProjectEventsProvider projectId={PROJECT} snapshot={snapshot} initialEvents={state.history} pipeline={pipeline} working={state.showProcessingPanel} progressShown={state.showProcessingPanel}>
+            <ProjectEventsProvider projectId={PROJECT} snapshot={snapshot} initialEvents={state.history} pipeline={pipeline} working={state.working ?? state.showProcessingPanel} progressShown={state.showProcessingPanel}>
               <ProjectHeader
                 projectId={PROJECT}
                 project={project}
@@ -523,6 +525,55 @@ describe("the processing bar on the real Clips tab", () => {
       expect(page.host.querySelector("[data-clips]")?.textContent).toBe("3 clips");
     });
   }
+
+  test("a re-render that finishes after the first generation never brings the panel back", async () => {
+    now = T0 + 300_000;
+    const state = rendering();
+    const page = await mount(state);
+    await tick(8);
+    const completed = event(301, "clip_rendering", "completed", 100);
+    now = T0 + 301_100;
+    const done = succeeded(state, completed);
+    await page.show(done);
+    for (let ticks = 0; bar(page.host) && ticks < 10; ticks += 1) await tick();
+    expect(bar(page.host)).toBeNull();
+    expect(page.host.querySelector("[data-clips]")?.textContent).toBe("3 clips");
+
+    // A re-render of every clip, still on the page: work runs behind the clip list, its snapshot already at 90%.
+    now = T0 + 400_000;
+    const running = event(400, "clip_rendering", "running", 90, { workflowRunId: NEXT_RENDER_RUN });
+    const rerender: PageState = {
+      ...done,
+      render: stage("running", 90),
+      activeRun: { workflowRunId: NEXT_RENDER_RUN, stage: "clip_rendering", status: "running", progress: 90, createdAt: iso(399), updatedAt: iso(400) },
+      lastSeq: running.seq,
+      history: [...done.history, running],
+      working: true,
+    };
+    await page.show(rerender, running);
+    await tick(4);
+    expect(bar(page.host)).toBeNull();
+    expect(page.host.querySelector("[data-clips]")?.textContent).toBe("3 clips");
+
+    now = T0 + 420_000;
+    const finished = event(420, "clip_rendering", "completed", 100, { workflowRunId: NEXT_RENDER_RUN });
+    await page.show(
+      {
+        ...rerender,
+        render: stage("completed", 100),
+        activeRun: { ...rerender.activeRun!, status: "completed", progress: 100, updatedAt: iso(420) },
+        lastSeq: finished.seq,
+        history: [...rerender.history, finished],
+        working: false,
+      },
+      finished,
+    );
+    for (let ticks = 0; ticks < 4; ticks += 1) {
+      expect(bar(page.host)).toBeNull();
+      expect(page.host.querySelector("[data-clips]")?.textContent).toBe("3 clips");
+      await tick();
+    }
+  });
 
   test("a live failure stops the bar and the footer, the refetch agrees, and a retry starts from the new estimate", async () => {
     now = T0 + 230_000;

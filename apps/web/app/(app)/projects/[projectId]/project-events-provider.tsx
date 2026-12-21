@@ -387,6 +387,9 @@ function useProgressDisplay({
 
   // Adjusted during render, so the first frame of resumed work already shows
   // the new floor: work resuming after a stop or a finish, or a new job.
+  // The panel finishes to 100 only for work this page showed running: work that
+  // resumes behind the clip list (a re-render after the first generation) does not.
+  const [sawWork, setSawWork] = useState(working);
   const held = progress.stopped || progress.complete;
   const [seen, setSeen] = useState({ held, journey });
   if (seen.held !== held || seen.journey !== journey) {
@@ -394,10 +397,9 @@ function useProgressDisplay({
     if (!held) {
       const now = Date.now();
       setState((current) => ({ now, display: resumeDisplay(current.display, targetAt(now)) }));
+      setSawWork(working);
     }
   }
-  // The panel finishes to 100 only for work this page showed running.
-  const [sawWork, setSawWork] = useState(working);
   if (working && !sawWork) setSawWork(true);
 
   // Close to 100 the bar finishes under its cap; further away the results take over at once.
