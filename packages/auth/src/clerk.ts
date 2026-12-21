@@ -69,6 +69,31 @@ function readBearerToken(request: Request): string | null | undefined {
   return BEARER_HEADER.exec(header)?.[1] ?? null;
 }
 
+function decodeJwtSegment(segment: string): unknown {
+  const base64 = segment.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), "="));
+  return JSON.parse(new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0))));
+}
+
+/**
+ * Clerk reports a three-part token whose header or payload is not base64url
+ * JSON as "unexpected-error", the same reason it gives a network failure.
+ * Such a token is the caller's fault: a 401, never an outage. Other shapes
+ * (machine tokens, a bare string) Clerk already rejects as invalid.
+ */
+function isUndecodableJwt(token: string): boolean {
+  const segments = token.split(".");
+  if (segments.length !== 3) return false;
+  try {
+    return !segments.slice(0, 2).every((segment) => {
+      const value = decodeJwtSegment(segment);
+      return typeof value === "object" && value !== null && !Array.isArray(value);
+    });
+  } catch {
+    return true;
+  }
+}
+
 function assertAuthorizedParties(parties: readonly string[]): void {
   if (parties.length === 0) {
     // An empty list makes Clerk skip the `azp` check entirely.
@@ -106,7 +131,7 @@ export function createBearerAuthenticator(
   return async (request) => {
     const token = readBearerToken(request);
     if (token === undefined) return { status: "unauthenticated", reason: "missing_credential" };
-    if (token === null) return { status: "unauthenticated", reason: "malformed_credential" };
+    if (token === null || isUndecodableJwt(token)) return { status: "unauthenticated", reason: "malformed_credential" };
 
     try {
       const state = await options.client.authenticateRequest(

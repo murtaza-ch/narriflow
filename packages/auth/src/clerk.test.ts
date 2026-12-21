@@ -74,6 +74,8 @@ describe("Bearer session verification", () => {
     ["two merged credentials", `Bearer ${sessionToken()}, Bearer ${sessionToken()}`],
     ["whitespace inside the token", "Bearer abc def"],
     ["an oversized token", `Bearer ${"a".repeat(9000)}`],
+    ["a three-part token whose segments are not JSON", "Bearer abc.def.ghi"],
+    ["a token whose payload is not an object", `Bearer ${base64url("{}")}.${base64url("[1]")}.sig`],
   ])("%s is malformed even with a valid cookie", async (_name, value) => {
     const result = await authenticate(
       request({ authorization: value, cookie: `__session=${sessionToken()}` }),
@@ -143,7 +145,7 @@ describe("Bearer session verification", () => {
       },
     } as unknown as SessionTokenVerifier;
     await createBearerAuthenticator({ client: spy, authorizedParties: [WEB_ORIGIN] })(
-      request({ authorization: "Bearer abc.def.ghi", cookie: "__session=abc; __client_uat=1" }),
+      request({ authorization: `Bearer ${sessionToken()}`, cookie: "__session=abc; __client_uat=1" }),
     );
     expect([...(seen[0] ?? new Headers()).keys()]).toEqual(["authorization"]);
   });
@@ -156,7 +158,7 @@ describe("Bearer session verification", () => {
         return { status: "signed-out", tokenType: "session_token", reason: "x" };
       },
     } as unknown as SessionTokenVerifier;
-    const headers = { authorization: "Bearer abc.def.ghi" };
+    const headers = { authorization: `Bearer ${sessionToken()}` };
     await createBearerAuthenticator({ client: spy, authorizedParties: [WEB_ORIGIN], jwtKey })(request(headers));
     await createBearerAuthenticator({ client: spy, authorizedParties: [WEB_ORIGIN] })(request(headers));
     expect(options[0]).toMatchObject({ jwtKey });
@@ -173,7 +175,7 @@ describe("Bearer session verification", () => {
       }),
     } as unknown as SessionTokenVerifier;
     const result = await createBearerAuthenticator({ client: stub, authorizedParties: [WEB_ORIGIN] })(
-      request({ authorization: "Bearer abc.def.ghi" }),
+      request({ authorization: `Bearer ${sessionToken()}` }),
     );
     expect(result).toEqual({ status: "unauthenticated", reason: "rejected_token" });
   });
@@ -192,7 +194,7 @@ describe("provider outage", () => {
     ({ authenticateRequest: async () => state }) as unknown as SessionTokenVerifier;
   const withClient = (client: SessionTokenVerifier) =>
     createBearerAuthenticator({ client, authorizedParties: [WEB_ORIGIN] });
-  const bearer = request({ authorization: "Bearer abc.def.ghi" });
+  const bearer = request({ authorization: `Bearer ${sessionToken()}` });
 
   test.each([
     "jwk-remote-failed-to-load",
