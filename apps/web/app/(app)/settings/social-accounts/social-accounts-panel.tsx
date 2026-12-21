@@ -21,6 +21,7 @@ import {
 	type SocialAccountSnapshot,
 	type SocialPlatform,
 } from "@narriflow/validators";
+import { SOCIAL_LOGO_OF, socialLogoSrc } from "@/lib/social-logos";
 
 const platformLabels: Record<SocialPlatform, string> = {
 	tiktok: "TikTok",
@@ -31,16 +32,6 @@ const platformLabels: Record<SocialPlatform, string> = {
 	x: "X",
 };
 
-const platformIcons: Record<SocialPlatform, { light: string; dark?: string }> =
-	{
-		tiktok: { light: "tiktok-light.svg", dark: "tiktok-dark.svg" },
-		youtube_shorts: { light: "youtube.svg" },
-		instagram_reels: { light: "instagram.svg" },
-		facebook_reels: { light: "facebook.svg" },
-		linkedin: { light: "linkedin.svg" },
-		x: { light: "x-light.svg", dark: "x-dark.svg" },
-	};
-
 function PlatformTile({
 	platform,
 	compact = false,
@@ -48,7 +39,9 @@ function PlatformTile({
 	platform: SocialPlatform;
 	compact?: boolean;
 }) {
-	const icon = platformIcons[platform];
+	const logo = SOCIAL_LOGO_OF[platform];
+	const light = socialLogoSrc(logo, "light");
+	const dark = socialLogoSrc(logo, "dark");
 	return (
 		<Flex
 			boxSize={compact ? "4" : "10"}
@@ -58,18 +51,16 @@ function PlatformTile({
 			aria-hidden="true"
 		>
 			<Image
-				src={`/images/social/${icon.light}`}
+				src={light}
 				alt=""
 				boxSize={compact ? "3.5" : "7"}
 				objectFit="contain"
-				bg={platform === "linkedin" ? "white" : undefined}
-				borderRadius={platform === "linkedin" ? "2px" : undefined}
 				display="block"
-				_dark={icon.dark ? { display: "none" } : undefined}
+				_dark={dark !== light ? { display: "none" } : undefined}
 			/>
-			{icon.dark ? (
+			{dark !== light ? (
 				<Image
-					src={`/images/social/${icon.dark}`}
+					src={dark}
 					alt=""
 					boxSize={compact ? "3.5" : "7"}
 					objectFit="contain"

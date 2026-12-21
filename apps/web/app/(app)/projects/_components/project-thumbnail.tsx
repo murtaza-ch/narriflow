@@ -2,14 +2,23 @@
 
 import { Box, Center, Flex, Text } from "@chakra-ui/react";
 import Image from "next/image";
-import { Link2, Rss, Upload, Youtube } from "lucide-react";
+import { Link2, Rss, Upload } from "lucide-react";
 import { useEffect, useState } from "react";
 import { MediaWell } from "@narriflow/ui/components/media-well";
 import type { ProjectListItem } from "../_lib/api";
 import { LINK_PROVIDERS } from "@narriflow/validators";
 import { formatDuration } from "@/lib/format";
+import { socialLogoSrc } from "@/lib/social-logos";
 import { extractYoutubeId, youtubeThumbnailUrl } from "../_lib/youtube";
 import { gradientForId } from "../_lib/gradient";
+
+/** The service's own logo for a source that has one (YouTube, a Google Drive or Dropbox link), else null. */
+function sourceLogo(sourceType: string, sourceProvider?: string | null): string | null {
+  if (sourceType === "youtube" || (sourceType === "link" && sourceProvider === "youtube")) return socialLogoSrc("youtube", "light");
+  if (sourceType === "link" && sourceProvider === "gdrive") return "/images/sources/google-drive.svg";
+  if (sourceType === "link" && sourceProvider === "dropbox") return "/images/sources/dropbox.svg";
+  return null;
+}
 
 function linkProviderLabel(sourceProvider: string | null | undefined): string {
   return (
@@ -178,14 +187,8 @@ function GradientThumb({
   iconSize: number;
 }) {
   const gradient = gradientForId(projectId);
-  const Icon =
-    sourceType === "rss"
-      ? Rss
-      : sourceType === "youtube"
-        ? Youtube
-        : sourceType === "link"
-          ? Link2
-          : Upload;
+  const logo = sourceLogo(sourceType);
+  const Icon = sourceType === "rss" ? Rss : sourceType === "link" ? Link2 : Upload;
 
   return (
     <Box
@@ -203,9 +206,13 @@ function GradientThumb({
         backgroundRepeat="repeat"
       />
       <Center position="absolute" inset={0}>
-        <Box color="studio.fgMuted">
-          <Icon size={iconSize} strokeWidth={1.4} />
-        </Box>
+        {logo ? (
+          <img src={logo} alt="" width={iconSize} height={iconSize} style={{ width: iconSize, height: iconSize, objectFit: "contain" }} />
+        ) : (
+          <Box color="studio.fgMuted">
+            <Icon size={iconSize} strokeWidth={1.4} />
+          </Box>
+        )}
       </Center>
     </Box>
   );
@@ -218,7 +225,8 @@ function SourceChip({
   sourceType: ProjectListItem["sourceType"];
   sourceProvider?: string | null;
 }) {
-  const Icon = sourceType === "rss" ? Rss : sourceType === "youtube" ? Youtube : sourceType === "link" ? Link2 : Upload;
+  const logo = sourceLogo(sourceType, sourceProvider);
+  const Icon = sourceType === "rss" ? Rss : sourceType === "link" ? Link2 : Upload;
   const label =
     sourceType === "rss"
       ? "RSS"
@@ -243,9 +251,13 @@ function SourceChip({
       bg="studio.scrim"
       pointerEvents="none"
     >
-      <Box color="studio.fg">
-        <Icon size={13} strokeWidth={2.2} />
-      </Box>
+      {logo ? (
+        <img src={logo} alt="" width={13} height={13} style={{ width: 13, height: 13, objectFit: "contain" }} />
+      ) : (
+        <Box color="studio.fg">
+          <Icon size={13} strokeWidth={2.2} />
+        </Box>
+      )}
       <Text
         srOnly
         fontSize="10px"
