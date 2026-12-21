@@ -15,8 +15,9 @@ const ROWS_PER_PAGE = 32;
  *   token fails closed as invalid_reference. Matches WorkflowEvent history.
  * - artifacts 30: the row is ownership evidence for its object, so it goes only
  *   after that object's deletion was acknowledged.
- * - cleanupObligations 30: a completed row only remembers the deletion, and it
+ * - cleanupObligations 31: a completed row only remembers the deletion, and it
  *   stays while an artifact still names the object or another obligation for it is open.
+ *   One day past artifacts, so the proof of a deletion outlives the artifact it proves.
  * - outboundDeliveries 30, past the delivery's own expiry: the row dedupes one
  *   event per target and holds its receipt object until then.
  * - zoomJobs 30: eventKey dedupes Zoom's redelivery, which ends within hours.
@@ -25,7 +26,7 @@ const ROWS_PER_PAGE = 32;
  * - uploadSessions 30: past the hard expiry, with cleanup finished.
  * - analyticsEvents 365: append-only product history with no runtime reader.
  * - oauthStates 1: an expired state can never complete a connection. */
-export const EXECUTION_LEDGER_RETENTION_DAYS = { dispatches: 30, attempts: 90, artifacts: 30, cleanupObligations: 30, outboundDeliveries: 30, zoomJobs: 30,
+export const EXECUTION_LEDGER_RETENTION_DAYS = { dispatches: 30, attempts: 90, artifacts: 30, cleanupObligations: 31, outboundDeliveries: 30, zoomJobs: 30,
   operationReceipts: 90, completionCallbacks: 90, uploadSessions: 30, analyticsEvents: 365, oauthStates: 1 } as const;
 
 function before(page: MaintenancePage, days: number) { return new Date(Math.max(0, page.cutoff.getTime() - days * DAY)); }
