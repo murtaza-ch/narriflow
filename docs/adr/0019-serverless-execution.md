@@ -47,6 +47,8 @@ A group without a slot stays queued with `capacityWaitSince` set and no deadline
 
 Waiters are ranked by fair queuing: how much of the Workspace's work is ahead, divided by the plan's `renderQueueWeight`, less one place per ten minutes waited. A release wakes the next waiters as a hint and takes no capacity lock. Each waiter's Workflow also rechecks on a five-minute timer, which is the guarantee. A waiter whose timer lapsed fifteen minutes ago has lost its Workflow, so it holds no place in line and cannot block anyone; the hourly render wake restores it. A group in a restricted Workspace or an inaccessible Project also holds no place, and it waits without a deadline until reactivation or retention settles it.
 
+That ranking decides only which Workspace gets each place. Inside a Workspace, runs take turns: the place goes to the waiting run served longest ago, by its last grant or, before its first grant, by its first waiter's arrival, with ties to the earlier arrival and first come, first served within a run. A large batch therefore cannot hold a later run in the same Workspace behind it. A run's last grant is its latest Render Group deadline less the 45-minute operation time, so it needs no column. A group the driver finds already settled gets a deadline and settles in the same transaction without a slot; its settlement is no later than that grant, so it does not count. Turns are read only when one Workspace has waiters from more than one run.
+
 The parent keeps no deadline for an unadmitted group. If none of its groups has a deadline, it rechecks on a bounded timer and a group outcome wakes it sooner.
 
 ## Executor control and immutable artifacts

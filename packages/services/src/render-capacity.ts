@@ -89,12 +89,16 @@ function hasSharedWorkspace(waiters: readonly RenderWaiter[]) {
   return false;
 }
 
-/** Every grant writes the group's deadline once, so a run's last grant is its latest deadline less the operation time. */
+/** Every grant writes the group's deadline once, so a run's last grant is its latest deadline less the operation time.
+ * A group that the driver found already settled gets a deadline and settles in that same transaction, without a slot.
+ * It settles at the transaction's first clock reading, no later than its grant, while an admitted group settles in a
+ * later transaction, after its grant. So a group settled no later than its grant never took a slot, and does not count. */
 async function readLastGranted(tx: Tx, runIds: readonly string[]): Promise<Map<string, Date>> {
   const rows = await tx.$queryRaw<Array<{ runId: string; deadline: Date }>>`
     SELECT "workflowRunId" AS "runId", MAX("operationDeadlineAt") AS "deadline"
     FROM "RenderGroup"
     WHERE "workflowRunId" = ANY(${[...runIds]}::uuid[]) AND "operationDeadlineAt" IS NOT NULL
+      AND ("settledAt" IS NULL OR "settledAt" > "operationDeadlineAt" - ${RENDER_OPERATION_MS}::int * interval '1 millisecond')
     GROUP BY "workflowRunId"`;
   return new Map(rows.map(row => [row.runId, new Date(row.deadline.getTime() - RENDER_OPERATION_MS)]));
 }

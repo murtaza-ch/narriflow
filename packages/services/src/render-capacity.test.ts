@@ -248,6 +248,14 @@ describe("admitRenderCapacityWithinTransaction", () => {
     expect(lastGrantedRead(statements)).toContain("= ANY(");
     expect(outcome.admitted).toBe(true);
   });
+
+  test("a group settled without ever taking a slot does not count as a grant", async () => {
+    const batch = { ...waiter("22222222-2222-4222-8222-222222222222", "w", "pro", 30, "44444444-4444-4444-8444-444444444444"), generation: 1 };
+    const { tx, statements } = transaction({ waiters: [batch] });
+    await admitRenderCapacityWithinTransaction(tx, request({ maxAdmittedGroups: 1 }));
+    // The driver settles such a group at a clock reading taken before it writes the deadline.
+    expect(lastGrantedRead(statements)?.replace(/\s+/g, " ")).toContain('AND ("settledAt" IS NULL OR "settledAt" > "operationDeadlineAt" - ?::int * interval \'1 millisecond\')');
+  });
 });
 
 test("the immutability trigger lets a capacity wait change", () => {

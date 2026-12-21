@@ -3,6 +3,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import * as executionDispatch from "./execution-dispatch";
 import { renderGroupExportIdentity } from "./render-group-contract";
+import { RENDER_OPERATION_MS } from "./render-capacity";
 import { RenderGroupLifecycle, type RenderGroupExecutionReference } from "./render-group-lifecycle";
 import { bindServiceTestEnvironment } from "./runtime-test-support";
 import * as workflowDispatch from "./workflow-dispatch";
@@ -50,7 +51,7 @@ const watchdogs = (appended: Appended[]) => appended.filter(value => value.deadl
 
 /** One render group with one pending member, in the state the caller names.
  * Writes to the group persist, so a test can read what a command stored. */
-function transaction(group: Record<string, unknown>) {
+function transaction(group: Record<string, unknown>, member: { invalidatedAt: Date | null } = { invalidatedAt: null }) {
   const row = { id: GROUP, workflowRunId: RUN, workSetGeneration: WORK_SET, clipId: CLIP, exportIdentity, status: "queued", generation: 2, deploymentEpoch: 1,
     attemptToken: null, leaseOwner: null, leaseExpiresAt: null, heartbeatAt: null, nextAttemptAt: null, operationDeadlineAt: null, chargedAttemptCount: 0,
     capacityWaitSince: null, preparationId: PREPARATION, createdAt: NOW, ...input, ...group };
@@ -67,7 +68,7 @@ function transaction(group: Record<string, unknown>) {
         return { ...Object.assign(row, data, { generation }) };
       },
     },
-    renderGroupMember: { findMany: () => [{ groupId: GROUP, clipRenderId: RENDER, invalidatedAt: null }] },
+    renderGroupMember: { findMany: () => [{ groupId: GROUP, clipRenderId: RENDER, ...member }] },
     clipRender: { findMany: () => [{ id: RENDER, clipId: CLIP, workflowRunId: RUN, resolution: "1080p", editorRevision: null, clip: { editorRevision: 1 }, exportVariant: null,
       exportVariantId: null, status: "pending", failureDisposition: null }] },
     project: { findUnique: () => ({ ingestStatus: "ready", sourceStorageKey: "sources/a.mp4", sourceRevision: 1 }),
@@ -149,5 +150,19 @@ describe("every admitted render group has a live watchdog", () => {
     const lifecycle = new RenderGroupLifecycle({ prisma: {} as PrismaClient }) as unknown as { executionWakes(...args: unknown[]): Promise<{ dispatchIds: string[] }> };
     await lifecycle.executionWakes(tx, executionRef, HASH, true);
     expect(watchdogs(appended)).toEqual([]);
+  }));
+});
+
+describe("a group settled without a render slot", () => {
+  test("settles no later than the grant its deadline implies, so render turns can tell it took no slot", bindServiceTestEnvironment(async () => {
+    recordDispatches();
+    // An editor save already superseded the group's only variant.
+    const { tx, row } = transaction({}, { invalidatedAt: new Date(NOW.getTime() - 60_000) });
+    const lifecycle = new RenderGroupLifecycle({ prisma: tx as unknown as PrismaClient, maxAdmittedGroups: 1 });
+    expect((await lifecycle.prepareInputDeadline(driverReference)).kind).toBe("terminal");
+    const settled = row as typeof row & { settledAt: Date; operationDeadlineAt: Date };
+    expect(settled.status).toBe("superseded");
+    expect(settled.operationDeadlineAt).toEqual(DEADLINE);
+    expect(settled.settledAt.getTime()).toBeLessThanOrEqual(settled.operationDeadlineAt.getTime() - RENDER_OPERATION_MS);
   }));
 });
