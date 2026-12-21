@@ -12,7 +12,7 @@ from typing import Callable
 from threading import Event
 from urllib.parse import urlsplit
 
-from .fetch import DownloadedSource, ProviderAccessBlocked, ResolvedSource, SourceFetchFailure, link_unavailable, probe_failure
+from .fetch import DownloadedSource, ProviderAccessBlocked, ResolvedSource, SourceFetchFailure, link_unavailable, probe_failure, provider_block
 from .manifest import MAX_SOURCE_BYTES, YouTubeSource, toolchain_versions
 from .process import FILE_SIZE_LIMIT_EXIT_CODE, PROGRESS_MARKER, ChildCancellation, printed_output, report_progress_line, run_owned_process_async
 from .proxy import BoundProxySession
@@ -116,8 +116,7 @@ class YtDlpSourceRuntime:
             diagnostic = result.stderr.lower()
             if result.returncode == FILE_SIZE_LIMIT_EXIT_CODE or b"file too large" in diagnostic or b"file size limit exceeded" in diagnostic:
                 raise SourceFetchFailure("source_size_exceeded")
-            if (b"sign in to confirm" in diagnostic or re.search(rb"http(?: error)?[ :]+(?:403|429)\b", diagnostic)
-                    or b"403 forbidden" in diagnostic):
+            if provider_block(diagnostic):
                 raise ProviderAccessBlocked()
             if b"live event will begin" in diagnostic or b"premieres in" in diagnostic:
                 raise SourceFetchFailure("source_live_unsupported")

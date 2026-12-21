@@ -18,9 +18,12 @@ export function youtubeFrameUrls(id: string): string[] {
 }
 
 /** YouTube answers a missing frame (no such video, or no such size) with a
- * 120-pixel grey stand-in rather than an error; it counts as no frame. */
-export function isYoutubeStandInFrame(image: { naturalWidth: number }): boolean {
-  return image.naturalWidth > 0 && image.naturalWidth <= 120;
+ * 120-pixel grey stand-in rather than an error; it counts as no frame. Only a
+ * frame drawn straight from YouTube is judged by width: an optimised candidate
+ * reports a density-corrected width, and its optimiser fails on the stand-in's
+ * 404, which `onError` already handles. */
+export function isYoutubeStandInFrame(image: { naturalWidth: number; currentSrc: string }): boolean {
+  return image.currentSrc.startsWith("https://i.ytimg.com/") && image.naturalWidth > 0 && image.naturalWidth <= 120;
 }
 
 export function youtubeThumbnailUrl(id: string, quality: "max" | "hq" = "max") {

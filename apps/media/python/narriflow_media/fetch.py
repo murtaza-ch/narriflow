@@ -36,16 +36,30 @@ class ProviderAccessBlocked(SourceFetchFailure):
         super().__init__("source_provider_access_denied")
 
 
-_LINK_UNAVAILABLE = re.compile(r"video unavailable|private video|video is private|has been removed|no longer available|video does not exist")
+# YouTube refusing this client: a bot check, captcha, age gate or rate limit.
+# Another exit or a later attempt may fetch the same video.
+_PROVIDER_BLOCK = re.compile(r"sign in to confirm|captcha|not a bot|bot check|too many requests|rate[- ]?limit"
+                             r"|http(?: error)?[ :]+(?:403|429)\b|403 forbidden")
+_LINK_UNAVAILABLE = re.compile(r"video unavailable|private video|video is private|video is not available"
+                               r"|video isn't available|has been removed|no longer available|video does not exist")
+
+
+def _text(message: str | bytes | None) -> str:
+    if isinstance(message, bytes):
+        message = message.decode(errors="replace")
+    return message.lower() if isinstance(message, str) else ""
+
+
+def provider_block(message: str | bytes | None) -> bool:
+    return bool(_PROVIDER_BLOCK.search(_text(message)))
 
 
 def link_unavailable(message: str | bytes | None) -> bool:
     """YouTube's wording for a missing, private or removed video: no exit or retry
-    fetches it. "Try again later" is a rate limit dressed in the same words."""
-    if isinstance(message, bytes):
-        message = message.decode(errors="replace")
-    text = message.lower() if isinstance(message, str) else ""
-    return bool(_LINK_UNAVAILABLE.search(text)) and "try again later" not in text
+    fetches it. YouTube words its blocks and rate limits ("try again later") the
+    same way, so any such signal outranks it."""
+    text = _text(message)
+    return bool(_LINK_UNAVAILABLE.search(text)) and not provider_block(text) and "try again later" not in text
 
 
 def probe_failure(stderr: bytes) -> SourceFetchFailure:

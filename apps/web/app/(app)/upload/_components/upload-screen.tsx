@@ -14,6 +14,7 @@ import { configurationState } from "../_lib/configuration-state";
 import { IntakeProvider } from "../_lib/intake-context";
 import { decideResume, decideResumeFailure, deniedImportDestination, type ResumeDecision } from "../_lib/resume-decision";
 import { type SourcePickerConfig, sourcePickerConfig } from "../_lib/source-pickers";
+import { useEntryGeneration } from "../_lib/upload-entry";
 import UploadLoading from "../loading";
 import { UploadShell } from "./upload-shell";
 
@@ -54,8 +55,10 @@ function readEntry(params: URLSearchParams): Entry {
  */
 export function UploadScreen() {
   const scope = useWorkspaceScope();
+  // A link to a new import (a failed import's "Upload video instead") opens it fresh.
+  const entryGeneration = useEntryGeneration(useSearchParams().toString());
   if (!scope) return <UploadLoading />;
-  return <UploadContent key={scope.workspaceId} scope={scope} />;
+  return <UploadContent key={`${scope.workspaceId}:${entryGeneration}`} scope={scope} />;
 }
 
 function UploadContent({ scope }: { scope: WorkspaceScope }) {

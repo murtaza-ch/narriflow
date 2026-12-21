@@ -163,12 +163,14 @@ function YoutubePreview({
   unavailableRef.current = onDurationUnavailable;
 
   useEffect(() => {
+    // `cancelled` ends this video's probe: a replaced video's late events are ignored.
     let cancelled = false;
-    let settled = false;
-    // The probe settles once: a length, or the player's error, the API failing to load, or the time running out.
+    // Giving up (the player's error, the API failing to load, or the time
+    // running out) happens at most once; a real length still replaces it, once.
+    let outcome: "pending" | "unavailable" | "known" = "pending";
     const giveUp = () => {
-      if (cancelled || settled) return;
-      settled = true;
+      if (cancelled || outcome !== "pending") return;
+      outcome = "unavailable";
       unavailableRef.current?.();
     };
     const timeout = window.setTimeout(giveUp, YT_DURATION_PROBE_MS);
@@ -183,9 +185,10 @@ function YoutubePreview({
           playerVars: { rel: 0, modestbranding: 1, playsinline: 1 },
           events: {
             onReady: (event) => {
+              if (cancelled || outcome === "known") return;
               const seconds = event.target.getDuration();
               if (Number.isFinite(seconds) && seconds > 0) {
-                settled = true;
+                outcome = "known";
                 window.clearTimeout(timeout);
                 knownRef.current(Math.floor(seconds));
               }

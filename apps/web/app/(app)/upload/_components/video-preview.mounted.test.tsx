@@ -57,19 +57,22 @@ async function mountProbe() {
   const host = win.document.createElement("div");
   win.document.body.appendChild(host);
   const root = createRoot(host as unknown as HTMLElement);
-  await act(async () =>
-    root.render(
-      <ChakraProvider value={system}>
-        <VideoPreview
-          source={{ kind: "link", url: "https://www.youtube.com/watch?v=aaaaaaaaaaa", provider: "youtube" }}
-          onDurationKnown={(seconds) => known.push(seconds)}
-          onDurationUnavailable={() => unavailable++}
-        />
-      </ChakraProvider>,
-    ),
-  );
-  await act(async () => Bun.sleep(1));
-  return { act, known, unavailable: () => unavailable, unmount: () => act(async () => root.unmount()) };
+  const show = async (videoId: string) => {
+    await act(async () =>
+      root.render(
+        <ChakraProvider value={system}>
+          <VideoPreview
+            source={{ kind: "link", url: `https://www.youtube.com/watch?v=${videoId}`, provider: "youtube" }}
+            onDurationKnown={(seconds) => known.push(seconds)}
+            onDurationUnavailable={() => unavailable++}
+          />
+        </ChakraProvider>,
+      ),
+    );
+    await act(async () => Bun.sleep(1));
+  };
+  await show("aaaaaaaaaaa");
+  return { act, show, known, unavailable: () => unavailable, unmount: () => act(async () => root.unmount()) };
 }
 
 test("a player error settles the length as unavailable", async () => {
@@ -91,5 +94,30 @@ test("a ready player with no length yet keeps detecting; a later length still ar
   // An error after the length is known changes nothing.
   await probe.act(async () => players[0]!.onError?.({ data: 5 }));
   expect(probe.unavailable()).toBe(0);
+  await probe.unmount();
+});
+
+test("a length after the probe gave up still arrives, once", async () => {
+  const probe = await mountProbe();
+  await probe.act(async () => players[0]!.onError?.({ data: 150 }));
+  await probe.act(async () => players[0]!.onReady?.({ target: { getDuration: () => 90 } }));
+  await probe.act(async () => players[0]!.onReady?.({ target: { getDuration: () => 91 } }));
+  expect(probe.unavailable()).toBe(1);
+  expect(probe.known).toEqual([90]);
+  await probe.unmount();
+});
+
+test("a replaced video's late events never reach the new one", async () => {
+  const probe = await mountProbe();
+  await probe.show("bbbbbbbbbbb");
+  expect(players).toHaveLength(2);
+  await probe.act(async () => {
+    players[0]!.onReady?.({ target: { getDuration: () => 300 } });
+    players[0]!.onError?.({ data: 100 });
+  });
+  expect(probe.known).toEqual([]);
+  expect(probe.unavailable()).toBe(0);
+  await probe.act(async () => players[1]!.onReady?.({ target: { getDuration: () => 42 } }));
+  expect(probe.known).toEqual([42]);
   await probe.unmount();
 });

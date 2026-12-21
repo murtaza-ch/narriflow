@@ -73,10 +73,10 @@ test("a frame that fails to load gives way to the source placeholder", async () 
   await poster.unmount();
 });
 
-test("YouTube's grey stand-in for a missing frame counts as no frame", async () => {
-  // Every frame here decodes as the 120-pixel stand-in.
+test("an optimised frame whose density-corrected width reads small still shows", async () => {
+  // A real 480 px frame drawn from the 1080w candidate on a 4x screen reports 114.
   const original = Object.getOwnPropertyDescriptor(win.HTMLImageElement.prototype, "naturalWidth");
-  Object.defineProperty(win.HTMLImageElement.prototype, "naturalWidth", { get: () => 120, configurable: true });
+  Object.defineProperty(win.HTMLImageElement.prototype, "naturalWidth", { get: () => 114, configurable: true });
   try {
     const poster = await mountYoutubePoster();
     await poster.act(async () => {
@@ -84,7 +84,7 @@ test("YouTube's grey stand-in for a missing frame counts as no frame", async () 
       // next/image reports a load once the frame decodes.
       await Bun.sleep(5);
     });
-    expect(poster.frame()?.outerHTML ?? null).toBeNull();
+    expect(poster.frame()?.getAttribute("src")).toContain("_next/image");
     await poster.unmount();
   } finally {
     if (original) Object.defineProperty(win.HTMLImageElement.prototype, "naturalWidth", original);

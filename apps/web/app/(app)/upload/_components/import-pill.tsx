@@ -8,10 +8,8 @@ import {
   ingestStageWord,
   type IngestStageStatus,
 } from "../_lib/use-ingest-stream";
-import {
-  extractYoutubeId,
-  youtubeThumbnailUrl,
-} from "../../projects/_lib/youtube";
+import { extractYoutubeId } from "../../projects/_lib/youtube";
+import { YoutubeFrameImage } from "../../projects/_components/youtube-frame-image";
 
 /** Compact pinned pill: thumbnail, title, and ingest stage only — no
  *  percentage, no download-speed detail (those are deferred, real
@@ -31,6 +29,11 @@ export function ImportPill({
   const youtubeId = extractYoutubeId(sourceInput, sourceMediaUrl);
   const stageWord = ingestStageWord(ingestStatus);
   const isTerminal = ingestStatus === "ready" || ingestStatus === "failed";
+  const linkPlaceholder = (
+    <Flex align="center" justify="center" position="absolute" inset="0" color="studio.fgMuted">
+      <Link2 size={14} strokeWidth={1.75} />
+    </Flex>
+  );
 
   return (
     <Flex
@@ -65,27 +68,9 @@ export function ImportPill({
         flexShrink={0}
       >
         {youtubeId ? (
-          <img
-            src={youtubeThumbnailUrl(youtubeId, "hq")}
-            alt=""
-            style={{
-              position: "absolute",
-              inset: 0,
-              width: "100%",
-              height: "100%",
-              objectFit: "cover",
-            }}
-          />
+          <YoutubeFrameImage videoId={youtubeId} fallback={linkPlaceholder} />
         ) : (
-          <Flex
-            align="center"
-            justify="center"
-            position="absolute"
-            inset="0"
-            color="studio.fgMuted"
-          >
-            <Link2 size={14} strokeWidth={1.75} />
-          </Flex>
+          linkPlaceholder
         )}
       </MediaWell>
       <Box minW="0" flex="1">

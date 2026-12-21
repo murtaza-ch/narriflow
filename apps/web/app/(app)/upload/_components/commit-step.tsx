@@ -20,7 +20,6 @@ import { formatDuration } from "@/lib/format";
 import {
   extractYoutubeId,
   youtubeFrameUrls,
-  youtubeThumbnailUrl,
 } from "../../projects/_lib/youtube";
 import { BrandTemplatePicker, type UploadBrandProfile } from "./brand-template-picker";
 import { LanguageSelect } from "./language-select";
@@ -28,6 +27,7 @@ import { RecipeSetup, type RecipeLooks } from "./recipe-picker";
 import { formDraftFinishing, importGenerationContext, type UploadRecipeContext, type UploadRecipeForm } from "../_lib/upload-recipe-form";
 import { VideoPreview } from "./video-preview";
 import { LENGTH_UNAVAILABLE_LABEL } from "../../_shared/processing-timeline";
+import { YoutubeFrameImage } from "../../projects/_components/youtube-frame-image";
 import { PlanLimitNotice } from "../../_components/plan-limit-notice";
 import type { UpgradePrompt } from "../../_components/upgrade";
 import { UploadRefusalUpgrade } from "./upload-session-status";
@@ -254,6 +254,12 @@ export function CommitStep({
     });
   }
 
+  const linkPlaceholder = (
+    <Flex align="center" justify="center" position="absolute" inset="0" color="studio.fgMuted">
+      <Link2 size={20} strokeWidth={1.75} />
+    </Flex>
+  );
+
   return (
     <SourceCard
       source={linkSource(linkProvider, linkUrl, driveFile)}
@@ -276,17 +282,7 @@ export function CommitStep({
             </Box>
           )}
           <MediaWell ratio={16 / 9} timecode={hasKnownDuration ? formatDuration(durationSec as number) : undefined}>
-            {youtubeId ? (
-              <img
-                src={youtubeThumbnailUrl(youtubeId, "hq")}
-                alt=""
-                style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }}
-              />
-            ) : (
-              <Flex align="center" justify="center" position="absolute" inset="0" color="studio.fgMuted">
-                <Link2 size={20} strokeWidth={1.75} />
-              </Flex>
-            )}
+            {youtubeId ? <YoutubeFrameImage videoId={youtubeId} fallback={linkPlaceholder} /> : linkPlaceholder}
           </MediaWell>
         </>
       }

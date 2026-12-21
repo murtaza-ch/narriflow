@@ -41,6 +41,10 @@ class DownloadServiceTests(unittest.IsolatedAsyncioTestCase):
         for error, code in [("Video unavailable", "source_link_unavailable"),
                             ("Private video. Sign in if you've been granted access to this video", "source_link_unavailable"),
                             ("This video has been removed by the uploader", "source_link_unavailable"),
+                            ("This video is not available.", "source_link_unavailable"),
+                            ("Video unavailable. YouTube is requiring a captcha challenge before playback", "source_provider_access_denied"),
+                            ("HTTP Error 429: Too Many Requests. Sign in to confirm you're not a bot. Video unavailable", "source_provider_access_denied"),
+                            ("Video unavailable. This content isn't available, try again later.", "source_provider_access_denied"),
                             ("Sign in to confirm your age", "source_provider_access_denied"),
                             (None, "source_provider_access_denied")]:
             with self.subTest(error=error):

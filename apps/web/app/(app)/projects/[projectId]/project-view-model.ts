@@ -212,6 +212,8 @@ export function deriveProjectView(detail: ProjectDetail, project: ProjectRecord)
 	// draft as an active configuration.
 	const isDraftPack = contentPack?.draft === true;
 	const hasCommittedPack = contentPack !== null && !isDraftPack;
+	// A draft whose import failed has nothing left to set up: its failure and recovery show instead.
+	const failedDraftImport = isDraftPack && isIngestFailed;
 	const generationMode: "clip" | "caption_only" = contentPack?.mode === "caption_only" ? "caption_only" : "clip";
 	// A committed pack no run was started for (its start was refused) starts
 	// with its own settings: the page shows them read-only, never an editable
@@ -257,9 +259,8 @@ export function deriveProjectView(detail: ProjectDetail, project: ProjectRecord)
 		clips.length > 0 &&
 		!earlierStageUnfinished &&
 		(render.status === "failed" || (renderRunning && detail.hasSettledRenderBatch));
-	// A draft whose import failed has nothing left to set up: its failure and recovery show instead.
 	const showProcessingPanel =
-		(hasCommittedPack || (isDraftPack && isIngestFailed)) &&
+		hasCommittedPack &&
 		(clips.length === 0
 			? ingestInProgress || isIngestFailed || runInFlight || runFailed || quotaBlockedMidFlight
 			: !clipsStayVisible && (pipeline.hasUnfinishedProcessing || !renderStageSucceeded));
@@ -323,7 +324,7 @@ export function deriveProjectView(detail: ProjectDetail, project: ProjectRecord)
 		transcribe,
 		detect,
 		render,
-		showProcessingPanel,
+		showProcessingPanel: showProcessingPanel || failedDraftImport,
 		pipelineWorking,
 		renderStatus,
 		headerBadge,

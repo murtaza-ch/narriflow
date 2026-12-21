@@ -52,11 +52,19 @@ class NativeSourceRuntimeTests(unittest.IsolatedAsyncioTestCase):
             return failure.exception.code, failure.exception.retryable
         for stderr in [b"ERROR: [youtube] _123456789-: Video unavailable",
                        b"ERROR: [youtube] _123456789-: Private video. Sign in if you've been granted access to this video",
-                       b"ERROR: [youtube] _123456789-: Video unavailable. This video has been removed by the uploader"]:
+                       b"ERROR: [youtube] _123456789-: Video unavailable. This video has been removed by the uploader",
+                       b"ERROR: [youtube] _123456789-: This video is not available."]:
             with self.subTest(stderr=stderr):
                 self.assertEqual(await failing(stderr), ("source_link_unavailable", False))
         self.assertEqual(await failing(b"ERROR: [youtube] _123456789-: Sign in to confirm you're not a bot"),
                          ("source_provider_access_denied", False))
+        # A bot check, captcha or rate limit outranks "unavailable" wording: the next exit may fetch it.
+        for stderr in [b"ERROR: [youtube] _123456789-: Video unavailable. YouTube is requiring a captcha challenge before playback",
+                       b"ERROR: [youtube] _123456789-: Video unavailable. This content isn't available, try again later. The current "
+                       b"session has been rate-limited by YouTube for up to an hour.",
+                       b"ERROR: [youtube] _123456789-: Video unavailable. HTTP Error 429: Too Many Requests"]:
+            with self.subTest(stderr=stderr):
+                self.assertEqual(await failing(stderr), ("source_provider_access_denied", False))
         self.assertEqual(await failing(b"ERROR: [youtube] _123456789-: Video unavailable. This content isn't available, try again later."),
                          ("source_fetch_failed", True))
 
