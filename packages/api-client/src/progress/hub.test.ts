@@ -45,6 +45,9 @@ function harness(over: { lingerMs?: number } = {}) {
   const hub = createProgressHub({
     transport: fakeTransport(),
     queryClient,
+    // The refresh window is covered by its own tests; here a refresh follows at once.
+    refreshWindowMs: 1,
+    terminalRefreshMs: 1,
     runStream: (async (options: ProgressSocketOptions) => {
       return new Promise<StreamEnd>((resolve) => {
         runs.push({

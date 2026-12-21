@@ -49,6 +49,9 @@ function hubFor(queryClient: QueryClient) {
   const hub = createProgressHub({
     transport: fakeTransport(),
     queryClient,
+    // The refresh window is covered by its own tests; here a refresh follows at once.
+    refreshWindowMs: 1,
+    terminalRefreshMs: 1,
     runStream: ((options: ProgressSocketOptions) => {
       runs.push(options);
       return new Promise<StreamEnd>((resolve) => options.signal.addEventListener("abort", () => resolve({ reason: "aborted" }), { once: true }));

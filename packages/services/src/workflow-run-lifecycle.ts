@@ -447,22 +447,6 @@ export class WorkflowRunLifecycle {
     return appendWorkflowEvent(tx, input);
   }
 
-  /**
-   * Work an active render run absorbed (a clip's render, a new format, an export
-   * or its retry) changes what viewers see as a new run's admission does, so it
-   * is announced the same way: one event naming the Project, at the run's own
-   * stage, status and percent. It is appended under the Project row the
-   * admission already serializes on; the caller delivers it as it would the new
-   * run's. `key` makes the event once per absorption.
-   */
-  private announceAbsorbed(tx: TransactionClient, run: { id: string; projectId: string; status: string; progress: number }, key: string) {
-    return this.appendEvent(tx, {
-      projectId: run.projectId, workflowRunId: run.id, attemptId: run.id, stage: "clip_rendering",
-      status: run.status as "queued" | "running" | "waiting", progress: run.progress, errorCode: null,
-      transition: `absorbed:${key}`, changes: [{ kind: "project" }],
-    });
-  }
-
   private async lockAdmissionProject(
     tx: TransactionClient,
     projectId: string,
@@ -752,8 +736,6 @@ export class WorkflowRunLifecycle {
       if (!run) throw new Error("render_retry_handoff_missing");
     } else run = await tx.workflowRun.findFirst({ where: { projectId: exported.projectId, stage: "clip_rendering", status: { in: ["queued", "running", "waiting"] } } });
     if (run && run.deploymentEpoch !== admission.epoch) throw new Error("render_admission_epoch_superseded");
-    // An active run takes this export in; handing it to that run again is no news.
-    const absorbed = run !== null && exported.workflowRunId !== run.id;
     if (!run) {
       if (!receipt) assertExecutionAdmissionOpen(admission);
       // Explicit retry admission owns its own budget. A missing retry parent
@@ -768,7 +750,6 @@ export class WorkflowRunLifecycle {
     }
     // Frozen work sets are immutable. Their existing settlement admits the late-work drain.
     await tx.clipExport.update({ where: { id: exportId }, data: { workflowRunId: run.id } });
-    if (absorbed) await this.announceAbsorbed(tx, run, `export:${exportId}`);
     await this.dispatchRunWithinTransaction(tx, run.id);
   }
 
@@ -891,7 +872,6 @@ export class WorkflowRunLifecycle {
           if (await tx.workflowRun.count({ where: { id: existing.id, status: { in: ["queued", "running", "waiting"] } } })) await this.dispatchRunWithinTransaction(tx, existing.id);
           return { id: existing.id, created: false };
         }
-        let changed = false;
         if (variants) {
           assertExecutionAdmissionOpen(admission);
           const clipIds = [...new Set(variants.map(variant => variant.clipId))];
@@ -907,7 +887,6 @@ export class WorkflowRunLifecycle {
               const ids = resets.get(variant.resolution) ?? []; ids.push(row.id); resets.set(variant.resolution, ids);
             }
           }
-          changed = creates.length > 0 || resets.size > 0;
           if (creates.length) await tx.clipRender.createMany({ data: creates });
           for (const [resolution, ids] of resets) await tx.clipRender.updateMany({ where: { id: { in: ids } }, data: {
             status: "pending", storageKey: null, sizeBytes: null, durationSec: null, errorCode: null, failureDisposition: null,
@@ -921,15 +900,9 @@ export class WorkflowRunLifecycle {
             stage: input.stage,
             status: { in: ["queued", "running", "waiting"] },
           },
-          select: { id: true, projectId: true, status: true, progress: true },
+          select: { id: true },
         });
-        if (active) {
-          if (variants) {
-            if (changed) await this.announceAbsorbed(tx, active, input.idempotencyKey);
-            await this.dispatchRunWithinTransaction(tx, active.id);
-          }
-          return { id: active.id, created: false };
-        }
+        if (active) { if (variants) await this.dispatchRunWithinTransaction(tx, active.id); return { id: active.id, created: false }; }
         assertExecutionAdmissionOpen(admission);
 
         let contentPackId = input.contentPackId ?? null;
@@ -1030,13 +1003,12 @@ export class WorkflowRunLifecycle {
     });
     const active = await tx.workflowRun.findFirst({
       where: { projectId: input.projectId, stage: "clip_rendering", status: { in: ["queued", "running", "waiting"] } },
-      select: { id: true, projectId: true, status: true, progress: true },
+      select: { id: true },
     });
     const admitted = active ?? await this.admitWithinTransaction(tx, {
       projectId: input.projectId, stage: "clip_rendering",
       idempotencyKey: `export-retry:${input.exportId}:${exported.retryCount}`,
     });
-    if (active) await this.announceAbsorbed(tx, active, `export-retry:${input.exportId}:${exported.retryCount}`);
     await tx.clipExport.update({ where: { id: input.exportId }, data: { workflowRunId: admitted.id } });
     await syncClipExportAggregates(tx, ids);
     await this.dispatchRunWithinTransaction(tx, admitted.id);
@@ -1053,14 +1025,12 @@ export class WorkflowRunLifecycle {
       if (cleared.kind !== "cleared" || !cleared.renderIds.length) return cleared;
       const active = await tx.workflowRun.findFirst({
         where: { projectId: input.projectId, stage: "clip_rendering", status: { in: ["queued", "running", "waiting"] } },
-        select: { id: true, projectId: true, status: true, progress: true },
+        select: { id: true },
       });
       // An unfrozen run adopts the pending rows; a frozen one's settlement drains them.
-      const key = `watermark-clearance:${randomUUID()}`;
       const run = active ?? await this.admitWithinTransaction(tx, {
-        projectId: input.projectId, stage: "clip_rendering", idempotencyKey: key,
+        projectId: input.projectId, stage: "clip_rendering", idempotencyKey: `watermark-clearance:${randomUUID()}`,
       });
-      if (active) await this.announceAbsorbed(tx, active, key);
       if (cleared.exportIds.length) await tx.clipExport.updateMany({ where: { id: { in: cleared.exportIds } }, data: { workflowRunId: run.id } });
       await this.dispatchRunWithinTransaction(tx, run.id);
       return cleared;

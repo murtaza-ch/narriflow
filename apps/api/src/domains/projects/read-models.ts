@@ -29,6 +29,7 @@ import { type workspaceService } from "@narriflow/services/workspace.service";
 export interface ProjectReadDeps {
   projectService: Pick<
     typeof projectService,
+    | "readEventCursor"
     | "getProjectSnapshot"
     | "getTranscriptStatusSnapshot"
     | "getLatestContentPack"
@@ -178,8 +179,9 @@ export function toProjectPageClip(clip: ClipSnapshot): ProjectPageClip {
 
 /**
  * `GET /api/projects/:id/detail?tab=`: what the Project screen needs on every
- * tab, plus the active tab's own data. Every read starts together, so the
- * browser makes one request, and a tab's data is read only when that tab is open.
+ * tab, plus the active tab's own data. Every read starts together (the clips
+ * once the event cursor is read), so the browser makes one request, and a
+ * tab's data is read only when that tab is open.
  * The transcript is only its status; the transcript tab reads the full
  * transcript on its own. Returns null when the Project vanished between
  * admission and the read.
@@ -192,7 +194,10 @@ export async function readProjectDetail(
 ) {
   const canManageReview = workspaceAllowsCapability({ role: actor.role, status: actor.status }, "review.manage");
   const needsAccounts = tab === "posts" || tab === "clips";
-  const snapshotRead = deps.projectService.getProjectSnapshot(actor, projectId);
+  // The event cursor is read before the clips start, so the clips never predate
+  // it: an event at or below the cursor a viewer holds is already in them.
+  const eventCursor = deps.projectService.readEventCursor(projectId);
+  const snapshotRead = deps.projectService.getProjectSnapshot(actor, projectId, eventCursor);
 
   const [
     snapshot,
@@ -218,7 +223,7 @@ export async function readProjectDetail(
     // Status only: the transcript tab reads the full transcript on its own, so
     // progress refetches never move megabytes of words.
     deps.projectService.getTranscriptStatusSnapshot(actor, projectId),
-    deps.clipService.listClips(actor, projectId),
+    eventCursor.then(() => deps.clipService.listClips(actor, projectId)),
     deps.projectService.getLatestContentPack(actor, projectId),
     deps.socialService.listProjectPosts(actor, projectId),
     deps.projectService.getWorkflowHistory(actor, projectId),

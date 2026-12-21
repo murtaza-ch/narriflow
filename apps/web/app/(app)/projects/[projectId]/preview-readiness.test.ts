@@ -40,12 +40,16 @@ describe("the Project's preview readiness", () => {
     expect(calls()).toBe(3);
   });
 
-  test("a render status the progress hub wrote into the cache does not refresh: the hub re-read that format itself", () => {
+  test("a render queued or starting does not refresh: its grant changes only when it settles or is cleared", () => {
     const { watch, calls } = watcher();
-    watch([clip("a")]);
+    const settled = variant({ status: "completed", hasAsset: true, completedAt: "2026-12-06T12:00:00.000Z" });
+    watch([clip("a", { renderVariants: [variant({ status: "pending" })] })]);
     watch([clip("a", { renderVariants: [variant({ status: "rendering" })] })]);
-    watch([clip("a", { renderVariants: [variant({ status: "completed", hasAsset: true })] })]);
     expect(calls()).toBe(0);
+    watch([clip("a", { renderVariants: [settled] })]);
+    // A Studio save clears the render: its grant falls back to the proxy.
+    watch([clip("a", { renderVariants: [variant({ status: "pending" })] })]);
+    expect(calls()).toBe(2);
   });
 
   test("changes outside readiness (titles, order of other fields) do not refresh previews", () => {

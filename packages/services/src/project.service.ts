@@ -551,14 +551,20 @@ export class ProjectService {
 		return render !== null;
 	}
 
-	async getProjectSnapshot(scope: ActorScope, projectId: string) {
+	/** The Project's newest event sequence, for a caller that reads facts it covers alongside a snapshot. */
+	readEventCursor(projectId: string): Promise<number> {
+		return getLastWorkflowSeq(projectId);
+	}
+
+	/** `eventCursor`: the cursor the caller started reading before its own facts (`readEventCursor`); read here when absent. */
+	async getProjectSnapshot(scope: ActorScope, projectId: string, eventCursor?: Promise<number>) {
 		const prisma = this.requirePrisma();
 
 		const projectWhere = await this.resolveProjectScope(scope);
 		// The cursor is read before every fact it covers, so it is a lower bound of
 		// what the snapshot reflects: an event committed between the reads stays
 		// above it and is replayed to the client instead of being masked.
-		const lastSeq = await getLastWorkflowSeq(projectId);
+		const lastSeq = await (eventCursor ?? getLastWorkflowSeq(projectId));
 		const row = await prisma.project.findFirst({
 			where: { id: projectId, AND: [projectWhere, accessibleProjectWhere()] },
 			select: projectSnapshotSelect,

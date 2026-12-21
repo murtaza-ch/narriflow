@@ -37,18 +37,13 @@ export const PROGRESS_CHANGES_MAX = 32;
  * more re-reads the one item named.
  */
 export const progressChangeSchema = z.discriminatedUnion("kind", [
-  /**
-   * A clip's own render of one format was queued again, started, finished or
-   * failed. `completedAt` is the stored time a completed render finished, null
-   * for any other status. A failure carries no reason here: a viewer re-reads it.
-   */
+  /** A clip's own render of one format started, finished or failed. */
   z.strictObject({
     kind: z.literal("render"),
     id: z.string().uuid(),
     clipId: z.string().uuid(),
     aspectRatio: clipAspectRatioSchema,
     status: progressRenderStatusSchema,
-    completedAt: z.string().datetime().nullable(),
   }),
   /** One format of an export started, finished or failed; `status` is that format's. */
   z.strictObject({
@@ -57,7 +52,7 @@ export const progressChangeSchema = z.discriminatedUnion("kind", [
     clipId: z.string().uuid(),
     status: progressRenderStatusSchema,
   }),
-  /** Something no item list describes (a new run, work an active run absorbed, an import's state, a change past the cap): re-read the Project once. */
+  /** Something no item list describes (a new run, an import's state, a change past the cap): re-read the Project once. */
   z.strictObject({ kind: z.literal("project") }),
 ]);
 export type ProgressChange = z.infer<typeof progressChangeSchema>;

@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { type WorkspaceScope, invalidateScoped } from "@narriflow/api-client";
+import { rereadingJoinedFirstReads } from "@narriflow/api-client/progress";
 import type { QueryClient } from "@tanstack/react-query";
 import type { ProjectPageClip } from "@narriflow/validators";
 import { useClipApi } from "@/lib/clip-media";
 
 /**
  * What decides which preview grant a clip gets: its proxy and when each
- * format's render last finished. A render the progress hub writes into the
- * cache carries the finish time the server stored, so the list re-reads its
- * grants once when the render lands, and the Project read at the run's end
- * agrees and moves nothing. A start or a queued retry changes neither.
+ * format's render last settled (a queued render has none). A render starting
+ * changes neither, so the many Project reads of a working run re-read grants
+ * only when a render lands, fails or is cleared.
  */
 function readinessSignature(clips: readonly ProjectPageClip[]): string {
   return JSON.stringify(clips.map((clip) => [
@@ -29,17 +29,21 @@ export function createPreviewReadinessWatcher(refresh: () => void) {
   };
 }
 
-/** Re-reads the Project's preview grants a list shows, of every format. */
+/**
+ * Re-reads the Project's preview grants a list shows, of every format. A first
+ * read still in flight is read again once it answers: its answer may predate
+ * the readiness that asked for this.
+ */
 export function refreshProjectPreviews(queryClient: QueryClient, scope: WorkspaceScope, projectId: string): Promise<void> {
-  return invalidateScoped(queryClient, scope, "clips", "previews", { id: projectId });
+  return rereadingJoinedFirstReads(queryClient, () => invalidateScoped(queryClient, scope, "clips", "previews", { id: projectId }));
 }
 
 /**
- * Preview grants stay fresh for minutes, so a clip read or progress patch that
- * changes readiness (a proxy publishing after a Studio save, a render landing, a
- * focus refetch) renews the Project's grants. This is the only reader of the
- * grants a list shows while a run works; the progress hub marks the others
- * stale. One watcher per list: many clips changing in one read is one refetch.
+ * Preview grants stay fresh for minutes, so a clip read that changes readiness
+ * (a proxy publishing after a Studio save, a render landing, a focus refetch)
+ * renews the Project's grants. This is the only reader of the grants a list
+ * shows while a run works; the progress hub marks the others stale. One
+ * watcher per list: many clips changing in one read is one refetch.
  */
 export function usePreviewReadinessRefresh(projectId: string, clips: readonly ProjectPageClip[]): void {
   const api = useClipApi();

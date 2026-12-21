@@ -23,6 +23,13 @@ import {
 
 /** How long an unused connection stays open, so a route change that unmounts one consumer and mounts the next reuses it. */
 export const PROGRESS_LINGER_MS = 3_000;
+/**
+ * How long after the first change it owes a connection makes its reads: every
+ * change in the window shares them. A terminal outcome or a log reset cuts the
+ * wait to `PROGRESS_TERMINAL_REFRESH_MS`.
+ */
+export const PROGRESS_REFRESH_WINDOW_MS = 5_000;
+export const PROGRESS_TERMINAL_REFRESH_MS = 250;
 const BUFFER_LIMIT = 500;
 const TERMINAL_MEMORY = 256;
 
@@ -63,6 +70,8 @@ export interface ProgressHubOptions {
   /** Test seams. */
   runStream?: typeof runProgressSocket;
   lingerMs?: number;
+  refreshWindowMs?: number;
+  terminalRefreshMs?: number;
 }
 
 interface Member {
@@ -81,9 +90,10 @@ interface Entry {
   abort: AbortController;
   opens: number;
   lingerTimer: ReturnType<typeof setTimeout> | null;
-  /** The reads this burst still owes, made once when the burst ends. */
+  /** The reads the current window owes, made once when it closes at `workDueAt`. */
   work: ProgressWork | null;
   workTimer: ReturnType<typeof setTimeout> | null;
+  workDueAt: number;
   terminalSeen: Set<string>;
   status: StreamStatus;
 }
@@ -119,33 +129,42 @@ function safely(callback: () => void): void {
  * the Project page, the upload import pill and the export delivery page all
  * join it. The hub also owns the cache effects of progress so they happen once.
  * Percent and stage go to the subscribers and cost no request. An event that
- * names changed items writes what it can into the cache (a clip render's
- * state) and re-reads only those items (that export, or the Project when the
- * cache cannot take the change). Each terminal outcome refreshes what its run
- * produced once. The reads of one burst (a replay, events in one socket
- * message) are made once, when it ends.
+ * names changed items chooses what to re-read (the Project screen for a clip
+ * render, that export, the Project and its exports for `project`) and writes
+ * nothing into the cache. Each terminal outcome refreshes what its run produced
+ * once. The reads a connection owes are made together, at most once per
+ * refresh window (5 s from the first change, 250 ms after a terminal outcome).
  */
 export function createProgressHub(options: ProgressHubOptions): ProgressHub {
   const run = options.runStream ?? runProgressSocket;
   const lingerMs = options.lingerMs ?? PROGRESS_LINGER_MS;
+  const refreshWindowMs = options.refreshWindowMs ?? PROGRESS_REFRESH_WINDOW_MS;
+  const terminalRefreshMs = options.terminalRefreshMs ?? PROGRESS_TERMINAL_REFRESH_MS;
   const entries = new Map<string, Entry>();
 
   const keyOf = (scope: WorkspaceScope, projectId: string) =>
     JSON.stringify([scope.userId, scope.workspaceId, projectId]);
 
-  function owe(entry: Entry, add: (work: ProgressWork) => void): void {
+  /** Adds to the window's reads; the first change opens the window, a terminal outcome shortens it. */
+  function owe(entry: Entry, add: (work: ProgressWork) => void, soon = false): void {
     const work = entry.work ?? emptyProgressWork();
     add(work);
     if (progressWorkIsEmpty(work)) return;
     entry.work = work;
-    if (entry.workTimer !== null) return;
+    const delay = soon ? terminalRefreshMs : refreshWindowMs;
+    const dueAt = Date.now() + delay;
+    if (entry.workTimer !== null) {
+      if (dueAt >= entry.workDueAt) return;
+      clearTimeout(entry.workTimer);
+    }
+    entry.workDueAt = dueAt;
     entry.workTimer = setTimeout(() => {
       entry.workTimer = null;
       const due = entry.work;
       entry.work = null;
       if (!due || entries.get(keyOf(entry.scope, entry.projectId)) !== entry) return;
       void refreshAfterProgress(options.queryClient, entry.scope, entry.projectId, due).catch(() => undefined);
-    }, 0);
+    }, delay);
   }
 
   function deliver(member: Member, event: WorkflowStageUpdatedEvent): void {
@@ -165,12 +184,12 @@ export function createProgressHub(options: ProgressHubOptions): ProgressHub {
     }
     for (const member of entry.members) deliver(member, event);
     const { changes } = event;
-    if (changes) owe(entry, (work) => applyProgressChanges(options.queryClient, entry.scope, entry.projectId, event.seq, changes, work));
+    if (changes) owe(entry, (work) => applyProgressChanges(changes, work));
     // A replayed history can hold several terminal events in one burst: refresh once for it.
     if (isTerminalProgress(event) && remember(entry.terminalSeen, terminalProgressIdentity(event))) {
       owe(entry, (work) => {
         work.terminal = true;
-      });
+      }, true);
     }
   }
 
@@ -220,7 +239,7 @@ export function createProgressHub(options: ProgressHubOptions): ProgressHub {
           for (const member of entry.members) member.delivered = Math.max(member.delivered, message.cursor);
           owe(entry, (work) => {
             work.terminal = true;
-          });
+          }, true);
           return;
         }
         // A revocation ends access to this Project.
@@ -261,6 +280,7 @@ export function createProgressHub(options: ProgressHubOptions): ProgressHub {
           lingerTimer: null,
           work: null,
           workTimer: null,
+          workDueAt: 0,
           terminalSeen: new Set(),
           status: { state: "connecting", attempt: 0 },
         };

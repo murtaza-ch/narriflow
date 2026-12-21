@@ -189,6 +189,7 @@ describe("project reads", () => {
     const getProjectSnapshot = mock(async () => ({ project: null, lastSeq: 0 }));
     const app = projectsApp({
       projectService: {
+        readEventCursor: mock(async () => 0),
         getProjectSnapshot,
         getTranscriptStatusSnapshot: mock(async () => null),
         getLatestContentPack: mock(async () => null),

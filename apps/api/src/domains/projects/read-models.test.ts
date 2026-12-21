@@ -32,6 +32,7 @@ function fakes(overrides: Record<string, unknown> = {}) {
     });
   const deps = {
     projectService: {
+      readEventCursor: track("cursor", 4),
       getProjectSnapshot: track("snapshot", { project: { id: "p1", sourceStorageKey: "key" }, lastSeq: 4 }),
       getTranscriptSnapshot: track("transcript.full", { status: "completed" }),
       getTranscriptStatusSnapshot: track("transcript.status", { status: "queued", errorCode: null, completedAt: null }),
@@ -235,6 +236,7 @@ describe("project detail aggregate", () => {
     const { deps } = fakes({
       clipService: { listClips: slow("clips", []) },
       projectService: {
+        readEventCursor: mock(async () => 0),
         getProjectSnapshot: slow("snapshot", { project: { id: "p1", sourceStorageKey: null }, lastSeq: 0 }),
         getTranscriptStatusSnapshot: slow("transcript", null),
         getLatestContentPack: slow("pack", null),
@@ -245,8 +247,7 @@ describe("project detail aggregate", () => {
       socialService: { listProjectPosts: slow("posts", { items: [], nextCursor: null }) },
     });
     const pending = readProjectDetail(deps, actor(), "p1", "activity");
-    await Promise.resolve();
-    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(order).toEqual(
       expect.arrayContaining([
         "start:snapshot",
@@ -262,9 +263,31 @@ describe("project detail aggregate", () => {
     expect(await pending).not.toBeNull();
   });
 
+  test("the clips are read only once the event cursor is, so they never predate it; the snapshot reports that cursor", async () => {
+    const order: string[] = [];
+    const cursor = Promise.withResolvers<number>();
+    const { deps } = fakes();
+    const projects = deps.projectService as unknown as Record<string, unknown>;
+    projects.readEventCursor = mock(() => { order.push("cursor"); return cursor.promise; });
+    const snapshot = mock(async (_actor: unknown, _projectId: string, eventCursor: Promise<number>) => {
+      order.push("snapshot");
+      return { project: { id: "p1", sourceStorageKey: null }, lastSeq: await eventCursor };
+    });
+    projects.getProjectSnapshot = snapshot;
+    (deps.clipService as unknown as Record<string, unknown>).listClips = mock(async () => { order.push("clips"); return []; });
+    const pending = readProjectDetail(deps, actor(), "p1", "clips");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(order).toEqual(["cursor", "snapshot"]);
+    cursor.resolve(9);
+    const detail = await pending;
+    expect(order).toEqual(["cursor", "snapshot", "clips"]);
+    expect(detail?.snapshot.lastSeq).toBe(9);
+  });
+
   test("a Project that vanished after admission yields nothing", async () => {
     const { deps } = fakes({
       projectService: {
+        readEventCursor: mock(async () => 0),
         getProjectSnapshot: mock(async () => ({ project: null, lastSeq: 0 })),
         getTranscriptStatusSnapshot: mock(async () => null),
         getLatestContentPack: mock(async () => null),
