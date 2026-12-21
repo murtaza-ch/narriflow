@@ -11,6 +11,7 @@ import { executionDispatchReferenceSchema, type ExecutionDeadline, type Executio
 import type { ApiWorkerBindings } from "../worker-bindings";
 import { assertMetadataBound, dispatchBackupInstanceId, dispatchContinuationInstanceId, wakeRepeatsWaiter, workflowDispatchEventSchema, WORKFLOW_DISPATCH_EVENT } from "./protocol";
 import { canRunWhileFenced } from "./execution-fence";
+import { recordSchedulerCall } from "../http/logging";
 
 /** The instance can still read an event it has accepted. */
 const LIVE = new Set(["queued", "running", "waiting"]);
@@ -62,6 +63,18 @@ async function createConfirmed(binding: Workflow, id: string, reference: Executi
 /** Called in a request/command step's fresh scope. Only text settings and
  * bindings are captured; each SQL lookup resolves that invocation's client. */
 export function createWorkerExecutionScheduler(bindings: ApiWorkerBindings): ExecutionDispatchScheduler {
+  const scheduler = createDestinationScheduler(bindings);
+  return {
+    // A request's log line reports how long its destinations took to confirm.
+    async deliver(delivery) {
+      const startedAt = performance.now();
+      try { return await scheduler.deliver(delivery); }
+      finally { recordSchedulerCall(performance.now() - startedAt); }
+    },
+  };
+}
+
+function createDestinationScheduler(bindings: ApiWorkerBindings): ExecutionDispatchScheduler {
   return {
     async deliver(delivery) {
       const reference = executionDispatchReferenceSchema.parse(delivery.reference);

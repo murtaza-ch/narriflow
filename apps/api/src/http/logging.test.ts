@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Hono } from "hono";
 import type { ApiEnv } from "./env";
 import { createInventoryApp } from "../test-app";
-import { apiRequestId, noteRequestProject, observeRequest, recordRequest, requestObserver, type RequestObservation, UNMATCHED_ROUTE, WORKER_ROUTE } from "./logging";
+import { apiRequestId, noteRequestProject, observeRequest, recordRequest, recordSchedulerCall, requestObserver, type RequestObservation, UNMATCHED_ROUTE, WORKER_ROUTE } from "./logging";
 
 async function observed(app: Hono<ApiEnv>, path: string, init?: RequestInit) {
   const observation: RequestObservation = {};
@@ -80,6 +80,18 @@ describe("recordRequest", () => {
     expect(lines.map((line) => JSON.parse(line))).toEqual([{ level: "error", message: "http_request", requestId: "req-2", method: "POST",
       route: "/api/ingest/link", status: 503, durationMs: 12, projectId: "project-1", dbStatements: 9 }]);
     expect(points).toEqual([{ indexes: ["/api/ingest/link"], blobs: ["/api/ingest/link", "POST", "5xx"], doubles: [12, 503, 1] }]);
+  });
+
+  test("the line carries the request's measured phases in whole milliseconds, and only those", () => {
+    const lines: string[] = [];
+    const observation: RequestObservation = { route: "/api/projects/:id/clips/render", requestId: "req-4",
+      phases: { handlerMs: 412.6, transactions: 2, transactionMs: 301.2, flushMs: 640.4, slotWaitMs: 0 } };
+    observeRequest(observation, () => { recordSchedulerCall(520.4); recordSchedulerCall(80.3); });
+    recordSchedulerCall(999); // Outside a request: a Workflow step's call is not this request's.
+    recordRequest({ observation, method: "POST", status: 202, durationMs: 1100, dbStatements: 48 }, { write: (line) => lines.push(line) });
+    expect(lines.map((line) => JSON.parse(line))).toEqual([{ level: "info", message: "http_request", requestId: "req-4", method: "POST",
+      route: "/api/projects/:id/clips/render", status: 202, durationMs: 1100, dbStatements: 48,
+      handlerMs: 413, transactions: 2, transactionMs: 301, flushMs: 640, slotWaitMs: 0, schedulerCalls: 2, schedulerMs: 601 }]);
   });
 
   test("a request Hono never matched gets a fixed label, and a probe writes nothing", () => {

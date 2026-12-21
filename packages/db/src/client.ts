@@ -295,14 +295,24 @@ export function gateAdapterFactory(factory: DatabaseAdapterFactory, acquire: () 
 /** A pg connection as the pool hands it out; only `query` matters here. */
 interface CountedConnection { query: (...args: never[]) => unknown }
 
+/** The SQL text of a `query` call: a string or a config object with `text`. */
+function statementText(argument: unknown): string | undefined {
+  if (typeof argument === "string") return argument;
+  const text = (argument as { text?: unknown } | null | undefined)?.text;
+  return typeof text === "string" ? text : undefined;
+}
+
 /** Counts each statement the client hands to a PostgreSQL connection. The pinned adapter sends
  * queries, `BEGIN`, `SET TRANSACTION`, `COMMIT`, `ROLLBACK` and savepoints all through the
  * connection's `query`, so each counts once when it is sent. The pool emits `connect` only after a
  * physical connection opens, so a failed checkout counts nothing. An external pool (tests) that
  * never emits `connect` counts nothing. Read-only: every call passes through unchanged.
+ * `transaction` hears how long each transaction took, from sending `BEGIN` until the answer to its
+ * `COMMIT` or `ROLLBACK` (`ROLLBACK TO SAVEPOINT` does not end one). A connection runs one at a time.
  * Assumes each adapter connection owns a private pool, as a scope's `PrismaPg` built from a connection string does: a pool shared
  * between scopes would keep counting into the scope whose connection opened it. */
-export function countingAdapterFactory(factory: DatabaseAdapterFactory, count: () => void): DatabaseAdapterFactory {
+export function countingAdapterFactory(factory: DatabaseAdapterFactory, count: () => void,
+  transaction?: (elapsedMs: number) => void, clock: () => number = () => performance.now()): DatabaseAdapterFactory {
   return {
     provider: factory.provider,
     adapterName: factory.adapterName,
@@ -312,9 +322,20 @@ export function countingAdapterFactory(factory: DatabaseAdapterFactory, count: (
         { on?(event: "connect", listener: (connection: CountedConnection) => void): unknown } | undefined;
       pool?.on?.("connect", (connection) => {
         const send = connection.query;
+        let openedAt: number | undefined;
         connection.query = function (this: unknown, ...args: never[]) {
           count();
-          return send.apply(this, args);
+          const sql = statementText(args[0]);
+          if (sql === "BEGIN") openedAt = clock();
+          const result = send.apply(this, args);
+          if (transaction && openedAt !== undefined && (sql === "COMMIT" || sql === "ROLLBACK")) {
+            const startedAt = openedAt;
+            openedAt = undefined;
+            const ended = () => { transaction(Math.max(0, clock() - startedAt)); };
+            if (result && typeof (result as { then?: unknown }).then === "function") (result as PromiseLike<unknown>).then(ended, ended);
+            else ended();
+          }
+          return result;
         };
       });
       return adapter;
@@ -346,6 +367,13 @@ async function disposeResource(resource: ScopeResource | undefined): Promise<boo
   return resource.releaseSlot?.() ?? false;
 }
 
+export interface DatabaseScopeTiming {
+  slotWaitMs: number;
+  /** Transactions that committed or rolled back. */
+  transactions: number;
+  transactionMs: number;
+}
+
 /** One request, Workflow step or CLI command. A scope cannot be reopened. */
 export class DatabaseScope {
   private resource: ScopeResource | undefined;
@@ -356,6 +384,7 @@ export class DatabaseScope {
    * provider call and must be able to settle its result. */
   private reopening = false;
   private statementCount = 0;
+  private readonly measured: DatabaseScopeTiming = { slotWaitMs: 0, transactions: 0, transactionMs: 0 };
 
   constructor(private readonly options: DatabaseScopeOptions) {}
 
@@ -363,8 +392,19 @@ export class DatabaseScope {
    * scopes nested in it. Injected clients are not counted. */
   get statements(): number { return this.statementCount; }
 
+  /** Time this scope and scopes nested in it waited for a Database Slot and spent in transactions,
+   * so far. Injected clients are not measured. A Worker's clock moves only across I/O. */
+  get timing(): DatabaseScopeTiming { return { ...this.measured }; }
+
   private countStatement() {
     for (let scope: DatabaseScope | undefined = this; scope; scope = scope.parent) scope.statementCount++;
+  }
+
+  private measure(field: keyof DatabaseScopeTiming, ms: number) {
+    for (let scope: DatabaseScope | undefined = this; scope; scope = scope.parent) {
+      scope.measured[field] += ms;
+      if (field === "transactionMs") scope.measured.transactions++;
+    }
   }
 
   client(): PrismaClient {
@@ -410,7 +450,8 @@ export class DatabaseScope {
       ? options.adapter
       : new PrismaPg({ connectionString: options.connectionString, ...DATABASE_POOL_DEFAULTS, ...options.pool });
     const client = new PrismaClient({
-      adapter: countingAdapterFactory(gateAdapterFactory(factory, async () => { permit = await this.admit(slots, priority, options.detached ?? false); }), () => this.countStatement()),
+      adapter: countingAdapterFactory(gateAdapterFactory(factory, async () => { permit = await this.admit(slots, priority, options.detached ?? false); }),
+        () => this.countStatement(), (ms) => this.measure("transactionMs", ms)),
       log: ["error"],
       transactionOptions: { timeout: 30_000, maxWait: 10_000 },
     });
@@ -449,10 +490,12 @@ export class DatabaseScope {
       : await slots.acquire(priority as WaitingPriority);
     const overdraft = reason !== undefined && slots.live > slots.capacity;
     if (overdraft) log("warn", "db_client_overdraft", { reason, live: slots.live, priority });
+    const waitedMs = slots.now() - startedAt;
+    this.measure("slotWaitMs", waitedMs);
     log("info", "db_client_open", {
       live: slots.live,
       priority,
-      waitedMs: Math.round(slots.now() - startedAt),
+      waitedMs: Math.round(waitedMs),
       ...(reason === "nested" ? { borrowed: true } : {}),
       ...(overdraft ? { overdraft: reason } : {}),
     });

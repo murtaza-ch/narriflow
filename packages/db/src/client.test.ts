@@ -819,6 +819,50 @@ test("savepoints are counted as the adapter sends them", async () => {
   await adapter.dispose();
 });
 
+test("a transaction lasts from sending BEGIN to the answer to COMMIT or ROLLBACK; a savepoint does not end it", async () => {
+  const recorded = recordingPgAdapter();
+  let now = 0;
+  const measured: number[] = [];
+  const adapter = await countingAdapterFactory(recorded.adapter, () => {}, (ms) => { measured.push(ms); }, () => now).connect();
+  const committed = await adapter.startTransaction();
+  now = 5;
+  await committed.createSavepoint("one");
+  await committed.rollbackToSavepoint("one");
+  now = 12;
+  await committed.executeRaw({ sql: "COMMIT", args: [], argTypes: [] });
+  await committed.commit();
+  now = 20;
+  const rolledBack = await adapter.startTransaction();
+  now = 27;
+  await rolledBack.executeRaw({ sql: "ROLLBACK", args: [], argTypes: [] });
+  await rolledBack.rollback();
+  expect(measured).toEqual([12, 7]);
+  await adapter.dispose();
+});
+
+test("a scope measures its transactions and its wait for a slot, with those of scopes nested in it", async () => {
+  await quietly(async () => {
+    // Another holder keeps the only slot for 100 ms of the slots' clock.
+    let now = 0;
+    const slots: IsolateSlots = new IsolateSlots({ capacity: 1, clock: () => now,
+      sleep: async (ms) => { now += ms; if (now >= 100) slots.release(holder); } });
+    const holder = slots.take();
+    const outer = createDatabaseScope({ adapter: recordingPgAdapter().adapter, slots });
+    let nested: ReturnType<typeof createDatabaseScope> | undefined;
+    await withDatabaseScope(outer, async () => {
+      await getPrismaClient()!.$transaction(async (tx) => { await tx.$queryRaw`SELECT 1`; });
+      await expect(getPrismaClient()!.$transaction(async (tx) => { await tx.$queryRaw`SELECT 2`; throw new Error("roll back"); })).rejects.toThrow("roll back");
+      nested = createDatabaseScope({ adapter: recordingPgAdapter().adapter, slots });
+      await withDatabaseScope(nested, () => getPrismaClient()!.$transaction(async (tx) => { await tx.$queryRaw`SELECT 3`; }));
+    });
+    expect(outer.timing.transactions).toBe(3);
+    expect(outer.timing.transactionMs).toBeGreaterThanOrEqual(0);
+    expect(outer.timing.slotWaitMs).toBe(100);
+    // The nested scope borrowed its parent's slot without waiting.
+    expect(nested!.timing).toMatchObject({ transactions: 1, slotWaitMs: 0 });
+  });
+});
+
 test("optional work never reclaims a long-lived permit; only authoritative acquisition at capacity does", () => {
   let now = 0;
   const slots = new IsolateSlots({ capacity: 3, reclaimMs: 1_000, clock: () => now });

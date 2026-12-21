@@ -253,7 +253,8 @@ test("a 202 that dispatch registration turns into a 503 is logged and measured a
     expect(response.headers.get("X-Request-ID")).toMatch(/^[0-9a-f-]{36}$/);
     const lines = warn.mock.calls.map(([line]) => { try { return JSON.parse(String(line)); } catch { return {}; } }).filter((line) => line.message === "http_request");
     expect(lines).toEqual([{ level: "error", message: "http_request", requestId: response.headers.get("X-Request-ID"), method: "POST", route: "/api/ingest/link", status: 503,
-      durationMs: expect.any(Number), projectId: "project-9", dbStatements: 0 }]);
+      durationMs: expect.any(Number), projectId: "project-9", dbStatements: 0,
+      handlerMs: expect.any(Number), transactions: 0, transactionMs: 0, flushMs: expect.any(Number), slotWaitMs: 0 }]);
     expect(points).toHaveLength(1);
     expect(points[0]?.blobs).toEqual(["/api/ingest/link", "POST", "5xx"]);
     expect(points[0]?.doubles.slice(1)).toEqual([503, 1]);

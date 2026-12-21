@@ -31,6 +31,27 @@ export interface RequestObservation {
   projectId?: string;
   /** Liveness and readiness probes are not logged. */
   skip?: boolean;
+  /** Where the request's time went, in milliseconds. */
+  phases?: RequestPhases;
+}
+
+/**
+ * Phase durations of one request. A Worker's clock moves only across I/O, so CPU work between two
+ * awaits is not counted. `handlerMs` is the app's own work (admission, validation, the handler);
+ * `flushMs` follows it: confirming the dispatches the handler committed, which a 2xx waits for.
+ * `transactionMs` is the handler's transactions, BEGIN to the answer to COMMIT or ROLLBACK, summed.
+ * `slotWaitMs` is the wait for a Database Slot. `schedulerMs` sums the calls that confirm a dispatch
+ * with its destination (Workflow create or event, Modal spawn, progress socket) wherever they ran;
+ * concurrent calls overlap, so it can exceed the phase that held them.
+ */
+export interface RequestPhases {
+  handlerMs?: number;
+  transactions?: number;
+  transactionMs?: number;
+  flushMs?: number;
+  slotWaitMs?: number;
+  schedulerCalls?: number;
+  schedulerMs?: number;
 }
 
 const observations = new AsyncLocalStorage<RequestObservation>();
@@ -38,6 +59,17 @@ const observations = new AsyncLocalStorage<RequestObservation>();
 /** Runs one Worker invocation with an observation Hono can fill in. */
 export function observeRequest<T>(observation: RequestObservation, run: () => T): T {
   return observations.run(observation, run);
+}
+
+/** Adds one dispatch confirmation call to the current request's phases. Outside a request (a Workflow
+ * step) it does nothing. */
+export function recordSchedulerCall(elapsedMs: number): void {
+  const observation = observations.getStore();
+  if (!observation) return;
+  observation.phases ??= {};
+  const phases = observation.phases;
+  phases.schedulerCalls = (phases.schedulerCalls ?? 0) + 1;
+  phases.schedulerMs = (phases.schedulerMs ?? 0) + Math.max(0, elapsedMs);
 }
 
 /** The route label of a request Hono never matched: a drain, fence or failure before the app answered. */
@@ -112,7 +144,17 @@ export function recordRequest(input: {
       durationMs,
       ...(observation.projectId ? { projectId: observation.projectId } : {}),
       ...(dbStatements !== undefined ? { dbStatements } : {}),
+      ...roundedPhases(observation.phases),
     }),
   );
   recordApiRequest(input.dataset, { route, method, status, durationMs }, options.random);
+}
+
+/** Whole milliseconds, and only the phases that were measured. */
+function roundedPhases(phases: RequestPhases | undefined): RequestPhases {
+  const rounded: RequestPhases = {};
+  for (const [name, value] of Object.entries(phases ?? {}) as Array<[keyof RequestPhases, number | undefined]>) {
+    if (typeof value === "number" && Number.isFinite(value)) rounded[name] = Math.round(Math.max(0, value));
+  }
+  return rounded;
 }

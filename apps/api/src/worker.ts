@@ -74,11 +74,26 @@ export function createApiWorker(dependencies: ApiWorkerDependencies) {
           if (!independent) current.scope = scope;
           return scope;
         };
-        const invoke = <T>(operation: () => Promise<T>, independent: boolean): Promise<T> => withWorkerServices(bindings, environment, () => withDatabaseScope(
-          openScope(independent), async () => {
+        const invoke = <T>(operation: () => Promise<T>, independent: boolean): Promise<T> => withWorkerServices(bindings, environment, () => {
+          const scope = openScope(independent);
+          // The request's own invocation times its phases; an independent RPC runs inside them.
+          if (!independent) observation.phases ??= {};
+          const phases = independent ? undefined : observation.phases;
+          return withDatabaseScope(scope, async () => {
             let result: T | undefined, returned = false;
+            const startedAt = performance.now();
+            let handledAt = startedAt;
             try {
-              return await withExecutionDispatches(async () => { result = await operation(); returned = true; return result; }, { independent, deliver: settleExecutionDispatches });
+              return await withExecutionDispatches(async () => {
+                try { result = await operation(); returned = true; return result; }
+                finally {
+                  handledAt = performance.now();
+                  if (phases) {
+                    const { transactions, transactionMs } = scope.timing;
+                    Object.assign(phases, { handlerMs: handledAt - startedAt, transactions, transactionMs });
+                  }
+                }
+              }, { independent, deliver: settleExecutionDispatches });
             } catch (cause) {
               if (!returned) throw cause;
               // A nested RPC already owns its typed registration failure.
@@ -86,9 +101,11 @@ export function createApiWorker(dependencies: ApiWorkerDependencies) {
               if (result instanceof Response && result.status >= 400) return result as T;
               const receipt = result instanceof Response ? await readExecutionRegistrationReceipt(result) : executionRegistrationReceipt(result);
               throw new ExecutionRegistrationPendingError(receipt, cause);
+            } finally {
+              if (phases) Object.assign(phases, { flushMs: performance.now() - handledAt, slotWaitMs: scope.timing.slotWaitMs });
             }
-          },
-        ));
+          });
+        });
         const runInvocation: WorkerInvocation = operation => invoke(operation, true);
         let response: Response | undefined;
         try { return await invoke(async () => response = await dependencies.createApp(environment, runInvocation).fetch(request, bindings, context), false); }
