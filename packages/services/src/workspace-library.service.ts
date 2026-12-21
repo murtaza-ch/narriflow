@@ -133,6 +133,9 @@ function nextLibraryCursor(rows: { id: string; createdAt: Date }[]) {
 
 export interface ProjectListItem extends ProjectSnapshot {
   thumbnail: ProjectThumbnailAccess | null;
+	/** The Project's workflow event sequence, read in the same statement as `progress`: a Workspace
+	 * progress patch with this seq or older is already reflected in the card. */
+	seq: number;
 	clipCount: number;
 	avgViralityScore: number | null;
 	/** Product-facing pipeline state. Source intake remains separate from
@@ -287,6 +290,7 @@ export class WorkspaceLibraryService {
 				SELECT
 					p.id,
 					p."ingestStatus",
+					p."workflowEventSeq" AS seq,
 					current_run.id AS "workflowRunId",
 					current_run."updatedAt" AS "workflowUpdatedAt",
 					current_run.stage AS "workflowStage",
@@ -339,6 +343,7 @@ export class WorkspaceLibraryService {
 		type ProgressRow = {
 			id: string;
 			ingestStatus: PrismaIngestStatus;
+			seq: number;
 			workflowRunId: string | null;
 			workflowUpdatedAt: Date | null;
 			workflowStage: string | null;
@@ -357,7 +362,7 @@ export class WorkspaceLibraryService {
 		const [pageWithLookahead, countRows] = await Promise.all([
 			prisma.$queryRaw<ProgressRow[]>(Prisma.sql`
 				${progressCte}
-				SELECT id, "ingestStatus", "workflowRunId", "workflowUpdatedAt", "workflowStage", "workflowStatus",
+				SELECT id, "ingestStatus", seq, "workflowRunId", "workflowUpdatedAt", "workflowStage", "workflowStatus",
 					"outcomeRunId", "outcomeUpdatedAt", "outcomeStage", "outcomeStatus", "hasRenderedVideo", "progressStatus"
 				FROM listed
 				${statusFilter}
@@ -441,6 +446,7 @@ export class WorkspaceLibraryService {
 				{
 					...toProjectSnapshot(row),
 					thumbnail: thumbnails.get(row.id) ?? null,
+					seq: progressRow.seq,
 					clipCount: clip?._count._all ?? 0,
 					avgViralityScore: clip?._avg.viralityScore ?? null,
 					progress: deriveProjectListProgress({

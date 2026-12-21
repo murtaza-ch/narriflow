@@ -35,15 +35,9 @@ describe("exports reads", () => {
     expect(options.queryKey).not.toEqual(exportQueries.workspaceList(client, scope, {}).queryKey);
   });
 
-  test("the Workspace list polls while an export is rendering and stops once all have settled", () => {
+  test("the Workspace list never polls: Workspace progress re-reads it", () => {
     const { client } = clientWith(() => jsonResponse({}));
-    const poll = exportQueries.workspaceList(client, scope).refetchInterval as (query: unknown) => number | false;
-    const page = (...statuses: string[]) => ({ state: { data: { items: statuses.map((status) => ({ status })), nextCursor: null } } });
-    expect(poll(page("ready", "rendering"))).toBe(5_000);
-    expect(poll(page("queued"))).toBe(5_000);
-    expect(poll(page("ready", "partial_ready", "failed"))).toBe(false);
-    expect(poll(page())).toBe(false);
-    expect(poll({ state: { data: undefined } })).toBe(false);
+    expect(exportQueries.workspaceList(client, scope)).not.toHaveProperty("refetchInterval");
   });
 
   test("render states read every status for the Project and poll only while one is active", async () => {

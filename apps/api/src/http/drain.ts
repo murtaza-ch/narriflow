@@ -15,8 +15,8 @@ const CONTINUATION_POSTS = new Set([
 export function continuesAcceptedWork(method: string, path: string): boolean {
   if (ALWAYS_OPEN.has(path)) return true;
   if (method === "OPTIONS") return continuesAcceptedWork("POST",path) || continuesAcceptedWork("GET",path);
-  if (method === "POST") return CONTINUATION_POSTS.has(path) || /^\/api\/projects\/[a-f0-9-]{36}\/progress-ticket$/i.test(path);
-  return method === "GET" && (/^\/api\/progress\/[a-f0-9-]{36}$/i.test(path) || /^\/api\/dev-device\/[a-f0-9-]{36}\/socket$/i.test(path) || /^\/api\/v1\/operations\/[^/]+$/.test(path));
+  if (method === "POST") return CONTINUATION_POSTS.has(path) || (/^\/api\/projects\/[a-f0-9-]{36}\/progress-ticket$/i.test(path) || path === "/api/workspace/progress-ticket");
+  return method === "GET" && (/^\/api\/progress\/(?:[a-f0-9-]{36}|workspace)$/i.test(path) || /^\/api\/dev-device\/[a-f0-9-]{36}\/socket$/i.test(path) || /^\/api\/v1\/operations\/[^/]+$/.test(path));
 }
 
 export const DRAIN_RETRY_AFTER_SECONDS = 5;

@@ -3,7 +3,7 @@ import type { ProgressConnection, ProgressRevocation } from "@narriflow/services
 import type { LocalFetchDeviceClaims } from "@narriflow/services/local-fetch-device";
 import type { RateLimitResult } from "@narriflow/services/rate-limit";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
-import type { ProgressTicketPayload, WorkflowStageUpdatedEvent } from "@narriflow/validators/api/progress";
+import type { ProgressScope, ProgressTicketPayload, WorkflowStageUpdatedEvent } from "@narriflow/validators/api/progress";
 
 export type DevelopmentProgressTicketScope = Pick<ProgressTicketPayload, "actorUserId" | "workspaceId" | "projectId" | "origin">;
 
@@ -14,7 +14,7 @@ export interface DevelopmentCloudPort {
   dispatch(reference: ExecutionDispatchReference): Promise<ExecutionDispatchConfirmation>;
   progressContinuations(ids: readonly string[]): Promise<void>;
   issueProgressTicket(scope: DevelopmentProgressTicketScope, authorizedAt: number): Promise<string>;
-  publishProgress(scope: { projectId: string; workspaceId: string }, event: WorkflowStageUpdatedEvent): Promise<void>;
+  publishProgress(scope: ProgressScope, event: WorkflowStageUpdatedEvent): Promise<void>;
   revokeProgress(input: ProgressRevocation): Promise<void>;
   checkRate(name: string, command: { limit: number; windowSeconds: number; consume: boolean }): Promise<RateLimitResult>;
   registerDevice(claims: LocalFetchDeviceClaims): Promise<void>;

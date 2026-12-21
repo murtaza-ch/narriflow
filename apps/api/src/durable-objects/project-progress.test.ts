@@ -12,7 +12,7 @@ mock.module("cloudflare:workers", () => ({
 /** The server end of a hibernating socket: its attachment survives only as a serialized copy. */
 class ServerSocket {
   readyState = 1;
-  frames: Array<{ type: string; event?: { seq: number }; control?: { error: string }; cursor?: number }> = [];
+  frames: Array<{ type: string; event?: { seq: number; projectId?: string }; control?: { error: string }; cursor?: number }> = [];
   closed: { code: number; reason: string } | null = null;
   private stored: unknown = null;
   serializeAttachment(value: unknown) { this.stored = structuredClone(value); }
@@ -20,6 +20,7 @@ class ServerSocket {
   send(text: string) { if (this.readyState !== 1) throw new Error("Socket is closed"); this.frames.push(JSON.parse(text)); }
   close(code: number, reason: string) { if (this.readyState === 3) throw new Error("Socket is closed"); this.readyState = 3; this.closed = { code, reason }; }
   get events() { return this.frames.filter((frame) => frame.type === "event").map((frame) => frame.event!.seq); }
+  get patches() { return this.frames.filter((frame) => frame.type === "patch").map((frame) => `${frame.event!.projectId === PROJECT ? "a" : "b"}${frame.event!.seq}`); }
 }
 Object.assign(globalThis, {
   WebSocketPair: class { 0 = new ServerSocket(); 1 = new ServerSocket(); },
@@ -42,12 +43,12 @@ const ticket = (authorizedAt: number, over: Partial<Scope> = {}) => codec.issue(
 const event = (seq: number) => ({ event: "workflow.stage.updated" as const, projectId: PROJECT, workflowRunId: "60000000-0000-4000-8000-000000000001", seq, stage: "clip_rendering" as const, status: "running" as const, progress: 10, errorCode: null, emittedAt: "2026-12-21T12:00:00.000Z" });
 
 /** A DurableObjectState over in-memory SQLite, with the alarm recorded instead of armed. */
-function harness() {
+function harness(name: string = PROJECT) {
   const db = new Database(":memory:");
   const accepted: Array<{ socket: ServerSocket; tags: string[] }> = [];
   let alarm: number | null = null;
   const ctx = {
-    id: { name: PROJECT },
+    id: { name },
     storage: {
       sql: { exec: (query: string, ...bindings: unknown[]) => { const rows = db.query(query).all(...(bindings as never[])); return { toArray: () => rows }; } },
       transactionSync: <T>(fn: () => T): T => db.transaction(fn)(),
@@ -70,7 +71,16 @@ function harness() {
   }
   const publish = (seq: number) => progress.publish({ projectId: PROJECT, workspaceId: WORKSPACE }, event(seq));
   const renew = async (socket: ServerSocket, signed: string) => progress.webSocketMessage(socket as never, JSON.stringify({ type: "ticket", ticket: signed }));
-  return { progress, connect, publish, renew, alarm: () => alarm, sockets: () => accepted.map((entry) => entry.socket) };
+  /** Workspace channel: upgrade, then the Worker's `open`, which starts the snapshot read. */
+  async function connectWorkspace(signed: string) {
+    const response = await progress.fetch(new Request(`${API_ORIGIN}/api/progress/workspace?ticket=${encodeURIComponent(signed)}`, { headers: { Upgrade: "websocket", Origin: ORIGIN } }));
+    expect(response.status).toBe(101);
+    const socket = accepted.at(-1)!.socket;
+    await progress.open(response.headers.get("X-Progress-Connection")!);
+    return socket;
+  }
+  const patch = (seq: number, project = PROJECT) => progress.publish({ projectId: null, workspaceId: WORKSPACE }, { ...event(seq), projectId: project });
+  return { progress, connect, connectWorkspace, publish, patch, renew, alarm: () => alarm, sockets: () => accepted.map((entry) => entry.socket) };
 }
 const at = (offsetMs: number) => setSystemTime(new Date(T0 + offsetMs));
 afterEach(() => { setSystemTime(); });
@@ -206,5 +216,107 @@ describe("ProjectProgress in-band renewal", () => {
     await h.progress.revoke({ projectId: PROJECT, workspaceId: WORKSPACE, actorUserId: ACTOR, authorizedBefore: T0 + 60_000, error: "workspace_membership_required" });
     expect(socket.frames.at(-1)).toEqual({ type: "revoked", control: { error: "workspace_membership_required" } });
     expect(socket.closed?.code).toBe(1008); expect(socket.events).toEqual([]);
+  });
+});
+
+describe("ProjectProgress as the Workspace channel", () => {
+  const OTHER = "50000000-0000-4000-8000-000000000002";
+  const workspaceTicket = (authorizedAt: number, over: Partial<Scope> = {}) => ticket(authorizedAt, { projectId: null, ...over });
+  const workspace = () => harness(`workspace:${WORKSPACE}`);
+
+  test("opens with a snapshot frame, then sends each event as a patch with no log or cursor", async () => {
+    at(0);
+    const h = workspace();
+    const socket = await h.connectWorkspace(await workspaceTicket(T0));
+    expect(socket.frames).toEqual([{ type: "snapshot" }]);
+    await h.patch(5); await h.patch(2, OTHER); await h.patch(4);
+    // Seq is the Project's own: the channel forwards in arrival order, and the browser ignores an older one.
+    expect(socket.patches).toEqual(["a5", "b2", "a4"]);
+    expect(h.alarm()).toBeNull();
+  });
+
+  test("a patch before the socket is open is covered by its snapshot, not sent", async () => {
+    at(0);
+    const h = workspace();
+    const response = await h.progress.fetch(new Request(`${API_ORIGIN}/api/progress/workspace?ticket=${encodeURIComponent(await workspaceTicket(T0))}`, { headers: { Upgrade: "websocket", Origin: ORIGIN } }));
+    const socket = h.sockets().at(-1)!;
+    await h.patch(1);
+    expect(socket.frames).toEqual([]);
+    await h.progress.open(response.headers.get("X-Progress-Connection")!);
+    expect(socket.frames).toEqual([{ type: "snapshot" }]);
+  });
+
+  test("past its authorization it holds only each Project's latest patch, renews once and flushes them on a fresh ticket", async () => {
+    at(0);
+    const h = workspace();
+    const socket = await h.connectWorkspace(await workspaceTicket(T0));
+    at(60_000);
+    await h.patch(1); await h.patch(3); await h.patch(2); await h.patch(7, OTHER);
+    expect(socket.frames.map((frame) => frame.type)).toEqual(["snapshot", "renew"]);
+    expect(h.alarm()).toBe(T0 + 70_000);
+    at(61_000);
+    await h.renew(socket, await workspaceTicket(T0 + 60_500));
+    expect(socket.patches).toEqual(["a3", "b7"]);
+    expect(socket.readyState).toBe(1); expect(h.alarm()).toBeNull();
+    await h.patch(4);
+    expect(socket.patches).toEqual(["a3", "b7", "a4"]);
+  });
+
+  test("patches lost with an evicted instance, or too many held, close the socket for a fresh snapshot", async () => {
+    at(0);
+    const h = workspace();
+    const socket = await h.connectWorkspace(await workspaceTicket(T0));
+    at(60_000); await h.patch(1);
+    // Hibernation drops memory; the attachment remembers that patches were held.
+    (h.progress as unknown as { held: Map<string, unknown> }).held.clear();
+    await h.renew(socket, await workspaceTicket(T0 + 60_000));
+    expect(socket.closed?.code).toBe(1012); expect(socket.patches).toEqual([]);
+
+    const crowded = await h.connectWorkspace(await workspaceTicket(T0 + 60_000));
+    at(121_000);
+    for (let index = 0; index < 257; index += 1) await h.progress.publish({ projectId: null, workspaceId: WORKSPACE }, { ...event(1), projectId: `50000000-0000-4000-8000-${String(index).padStart(12, "0")}` });
+    expect(crowded.closed?.code).toBe(1012);
+  });
+
+  test("a failed send closes the socket; later patches still reach the others", async () => {
+    at(0);
+    const h = workspace();
+    const broken = await h.connectWorkspace(await workspaceTicket(T0));
+    const healthy = await h.connectWorkspace(await workspaceTicket(T0));
+    broken.send = () => { throw new Error("send failed"); };
+    await h.patch(1);
+    expect(broken.closed?.code).toBe(1012);
+    await h.patch(2);
+    expect(healthy.patches).toEqual(["a1", "a2"]);
+  });
+
+  test("membership revocation closes it at once; a Project ticket, path or name does not open it", async () => {
+    at(0);
+    const h = workspace();
+    const socket = await h.connectWorkspace(await workspaceTicket(T0));
+    await h.progress.revoke({ projectId: null, workspaceId: WORKSPACE, actorUserId: ACTOR, authorizedBefore: T0 + 1, error: "workspace_membership_required" });
+    expect(socket.frames.at(-1)).toEqual({ type: "revoked", control: { error: "workspace_membership_required" } });
+    expect(socket.closed?.code).toBe(1008);
+    // A revoked authorization cannot reconnect.
+    const again = await h.progress.fetch(new Request(`${API_ORIGIN}/api/progress/workspace?ticket=${encodeURIComponent(await workspaceTicket(T0))}`, { headers: { Upgrade: "websocket", Origin: ORIGIN } }));
+    expect(again.status).toBe(403);
+    // A Project ticket on the Workspace path, and a Workspace ticket on a Project's channel, are refused.
+    const projectTicket = await h.progress.fetch(new Request(`${API_ORIGIN}/api/progress/workspace?ticket=${encodeURIComponent(await ticket(T0 + 2))}`, { headers: { Upgrade: "websocket", Origin: ORIGIN } }));
+    expect(projectTicket.status).toBe(403);
+    const project = harness();
+    const crossed = await project.progress.fetch(new Request(`${API_ORIGIN}/api/progress/workspace?ticket=${encodeURIComponent(await workspaceTicket(T0 + 2))}`, { headers: { Upgrade: "websocket", Origin: ORIGIN } }));
+    expect(crossed.status).toBe(403);
+    // Another Workspace's ticket cannot bind this channel.
+    const foreign = await workspace().progress.fetch(new Request(`${API_ORIGIN}/api/progress/workspace?ticket=${encodeURIComponent(await workspaceTicket(T0 + 2, { workspaceId: "workspace-b" }))}`, { headers: { Upgrade: "websocket", Origin: ORIGIN } }));
+    expect(foreign.status).toBe(403);
+  });
+
+  test("a renewal must be a Workspace ticket", async () => {
+    at(0);
+    const h = workspace();
+    const socket = await h.connectWorkspace(await workspaceTicket(T0));
+    at(60_000); await h.patch(1);
+    await h.renew(socket, await ticket(T0 + 60_000));
+    expect(socket.closed?.code).toBe(1008); expect(socket.patches).toEqual([]);
   });
 });

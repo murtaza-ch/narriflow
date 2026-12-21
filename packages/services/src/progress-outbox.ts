@@ -109,7 +109,13 @@ export async function deliverProgressDispatch(database: PrismaClient, reference:
   if (reference.subject.kind === "workflow_event") {
     const event = await database.workflowEvent.findUnique({ where: { id: reference.subject.id }, include: { project: { select: { workspaceId: true } } } });
     if (event && !event.progressPublishedAt) {
-      await port.publish({ projectId: event.projectId, workspaceId: event.project.workspaceId }, progressEvent(event));
+      // The same frame reaches the Project's log and, as a card patch keyed by its seq, the
+      // Workspace's open lists. Both are idempotent by seq, so a retry after either fails repeats both.
+      const frame = progressEvent(event);
+      await Promise.all([
+        port.publish({ projectId: event.projectId, workspaceId: event.project.workspaceId }, frame),
+        port.publish({ projectId: null, workspaceId: event.project.workspaceId }, frame),
+      ]);
       await database.workflowEvent.updateMany({ where: { id: event.id, progressPublishedAt: null }, data: { progressPublishedAt: new Date() } });
     }
   } else if (reference.subject.kind === "maintenance" && reference.subject.id.startsWith("pe1.")) {
@@ -137,6 +143,8 @@ export async function deliverProgressDispatch(database: PrismaClient, reference:
       const next = await database.$transaction((tx) => append(tx, { kind: "maintenance", id: encode({ ...scope, afterProjectId: projects.at(-1)!.id }) }, new Date(scope.authorizedBefore), reference.deploymentEpoch));
       continuationDispatchIds.push(next.reference.dispatchId);
     }
+    // A Workspace-wide revocation also closes the Workspace channel, once, with its first page.
+    if (!scope.projectId && !scope.afterProjectId) await port.revoke({ projectId: null, workspaceId: scope.workspaceId, ...(scope.actorUserId ? { actorUserId: scope.actorUserId } : {}), authorizedBefore: scope.authorizedBefore, error: scope.error });
     // Bound simultaneous DO calls as well as the SQL page.
     for (let offset = 0; offset < projects.length; offset += 10) {
       await Promise.all(projects.slice(offset, offset + 10).map((project) => port.revoke({ projectId: project.id, workspaceId: scope.workspaceId, ...(scope.actorUserId ? { actorUserId: scope.actorUserId } : {}), authorizedBefore: scope.authorizedBefore, error: scope.error })));

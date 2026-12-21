@@ -1,9 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { WorkflowStageUpdatedEvent } from "@narriflow/validators/api/progress";
+import type { ProgressScope, WorkflowStageUpdatedEvent } from "@narriflow/validators/api/progress";
 import type { ProgressRevocation } from "./progress-feed";
 
 export interface ProgressDeliveryPort {
-  publish(scope: { projectId: string; workspaceId: string }, event: WorkflowStageUpdatedEvent): Promise<void>;
+  /** To the Project channel, or (`projectId: null`) to the Workspace channel. */
+  publish(scope: ProgressScope, event: WorkflowStageUpdatedEvent): Promise<void>;
   revoke(input: ProgressRevocation): Promise<void>;
   registerContinuations(ids: readonly string[]): Promise<void>;
 }

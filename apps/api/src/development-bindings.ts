@@ -5,10 +5,10 @@ import { withExecutionDispatches } from "@narriflow/services/execution-dispatch-
 import type { LocalFetchDeviceClaims } from "@narriflow/services/local-fetch-device";
 import type { ProgressRevocation } from "@narriflow/services/progress-feed";
 import { executionDispatchReferenceSchema, type ExecutionDispatchReference } from "@narriflow/validators/execution";
-import type { WorkflowStageUpdatedEvent } from "@narriflow/validators/api/progress";
+import type { ProgressScope, WorkflowStageUpdatedEvent } from "@narriflow/validators/api/progress";
 import type { DevelopmentCloudPort, DevelopmentProgressTicketScope } from "./development-cloud-port";
 import { createProgressTicketCodec, loadProgressTicketKeys } from "@narriflow/services/progress-ticket";
-import { PROGRESS_CONNECT_TICKET_MS } from "@narriflow/validators/api/progress";
+import { PROGRESS_CONNECT_TICKET_MS, progressChannelName } from "@narriflow/validators/api/progress";
 import type { ApiWorkerBindings } from "./worker-bindings";
 import { withWorkerServices, workerServiceEnvironment } from "./worker-services";
 import { createWorkerExecutionScheduler, registerProgressContinuations } from "./workflows/scheduler";
@@ -53,10 +53,10 @@ export class DevelopmentBindings extends WorkerEntrypoint<ApiWorkerBindings> imp
     // The shared cloud socket owns its audience, even for localhost callers.
     return createProgressTicketCodec(loadProgressTicketKeys(environment)).issue({ ...scope, audience: new URL("/api/progress", environment.API_ORIGIN).href }, authorizedAt);
   }
-  async publishProgress(scope: { projectId: string; workspaceId: string }, event: WorkflowStageUpdatedEvent) {
-    return this.#bindings().PROJECT_PROGRESS.getByName(scope.projectId).publish(scope, event);
+  async publishProgress(scope: ProgressScope, event: WorkflowStageUpdatedEvent) {
+    return this.#bindings().PROJECT_PROGRESS.getByName(progressChannelName(scope)).publish(scope, event);
   }
-  async revokeProgress(input: ProgressRevocation) { return this.#bindings().PROJECT_PROGRESS.getByName(input.projectId).revoke(input); }
+  async revokeProgress(input: ProgressRevocation) { return this.#bindings().PROJECT_PROGRESS.getByName(progressChannelName(input)).revoke(input); }
   async checkRate(name: string, command: { limit: number; windowSeconds: number; consume: boolean }) {
     if (!/^[a-f0-9]{64}$/.test(name)) throw new Error("rate_key_invalid");
     return this.#bindings().RATE_LIMITER.getByName(name).check(command);
@@ -68,7 +68,7 @@ export class DevelopmentBindings extends WorkerEntrypoint<ApiWorkerBindings> imp
   async revokeDevice(input: { workspaceId: string; actorUserId?: string; authorizedBefore: number }) { return this.#bindings().LOCAL_FETCH_MAILBOX.getByName(input.workspaceId).revoke(input); }
   override async fetch(request: Request): Promise<Response> {
     const bindings = this.#bindings(), path = new URL(request.url).pathname;
-    if (!/^\/api\/(?:progress\/[a-f0-9-]{36}|dev-device\/[a-f0-9-]{36}\/socket)$/.test(path) || request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return new Response(null, { status: 404 });
+    if (!/^\/api\/(?:progress\/(?:[a-f0-9-]{36}|workspace)|dev-device\/[a-f0-9-]{36}\/socket)$/.test(path) || request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return new Response(null, { status: 404 });
     return createApiWorker({ createApp: (environment, run) => createProductionApp(loadApiConfig(environment), environment, run) }).fetch(request, bindings, this.ctx);
   }
 }

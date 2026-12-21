@@ -21,6 +21,7 @@ export {
   type ProgressSubscriber,
 } from "./hub";
 export { invalidateAfterTerminalProgress, rereadingJoinedFirstReads } from "./invalidation";
-export { progressHubFor, useProgressStream, type UseProgressStreamOptions } from "./react";
+export { progressHubFor, useProgressStream, type UseProgressStreamOptions, useWorkspaceProgress, workspaceProgressHubFor } from "./react";
+export { createWorkspaceProgressHub, type WorkspaceProgressHub, type WorkspaceProgressHubOptions } from "./workspace";
 
 export { runProgressSocket, type ProgressSocketOptions, type StreamStatus, type StreamEnd } from "./socket";

@@ -1,8 +1,34 @@
 import { useEffect, useRef } from "react";
 import type { ApiRuntime, WorkspaceScope } from "../core";
 import { type ProgressHub, type ProgressSubscriber, createProgressHub } from "./hub";
+import { type WorkspaceProgressHub, createWorkspaceProgressHub } from "./workspace";
 
 const hubs = new WeakMap<ApiRuntime, ProgressHub>();
+const workspaceHubs = new WeakMap<ApiRuntime, WorkspaceProgressHub>();
+
+/** The one Workspace hub of an app instance (its runtime), created on first use. */
+export function workspaceProgressHubFor(runtime: ApiRuntime): WorkspaceProgressHub {
+  let hub = workspaceHubs.get(runtime);
+  if (!hub) {
+    hub = createWorkspaceProgressHub({ transport: runtime.transport, queryClient: runtime.queryClient });
+    workspaceHubs.set(runtime, hub);
+  }
+  return hub;
+}
+
+/**
+ * Keeps the Workspace's Project and export lists current while the component
+ * is mounted: Home, the projects explorer and the Exports page. They share one
+ * socket, which re-reads them when it opens and when a patch changes a card.
+ */
+export function useWorkspaceProgress(runtime: ApiRuntime, scope: WorkspaceScope | null, enabled = true): void {
+  const userId = scope?.userId ?? null;
+  const workspaceId = scope?.workspaceId ?? null;
+  useEffect(() => {
+    if (!enabled || userId === null || workspaceId === null) return;
+    return workspaceProgressHubFor(runtime).subscribe({ userId, workspaceId });
+  }, [runtime, enabled, userId, workspaceId]);
+}
 
 /** The one hub of an app instance (its runtime), created on first use. */
 export function progressHubFor(runtime: ApiRuntime): ProgressHub {

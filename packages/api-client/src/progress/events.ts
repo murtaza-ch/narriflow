@@ -3,14 +3,20 @@ import { type ProgressRevokedControl, type WorkflowStageUpdatedEvent, progressSo
 export type ProgressMessage =
   | { kind: "event"; event: WorkflowStageUpdatedEvent }
   | { kind: "revoked"; control: ProgressRevokedControl }
-  | { kind: "reset"; cursor: number };
+  | { kind: "reset"; cursor: number }
+  /** Workspace channel: the socket is live; read a fresh snapshot of the lists. */
+  | { kind: "snapshot" }
+  /** Workspace channel: the latest state of one Project, keyed by its seq. */
+  | { kind: "patch"; event: WorkflowStageUpdatedEvent };
 
 /** The transport rejects malformed frames before they can advance its cursor. */
 export function decodeProgressMessage(input: unknown): ProgressMessage | null {
   const frame = progressSocketFrameSchema.parse(input);
   return frame.type === "event" ? { kind: "event", event: frame.event }
     : frame.type === "revoked" ? { kind: "revoked", control: frame.control }
-    : frame.type === "reset" ? { kind: "reset", cursor: frame.cursor } : null;
+    : frame.type === "reset" ? { kind: "reset", cursor: frame.cursor }
+    : frame.type === "snapshot" ? { kind: "snapshot" }
+    : frame.type === "patch" ? { kind: "patch", event: frame.event } : null;
 }
 
 /** Terminal statuses end a stage's run: they refresh everything the run produced. */

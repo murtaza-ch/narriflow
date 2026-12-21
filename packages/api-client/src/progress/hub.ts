@@ -245,6 +245,7 @@ export function createProgressHub(options: ProgressHubOptions): ProgressHub {
           }, true);
           return;
         }
+        if (message.kind !== "revoked") return;
         // A revocation ends access to this Project.
         const members = [...entry.members];
         drop(key, entry);

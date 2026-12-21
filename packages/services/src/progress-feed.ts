@@ -1,5 +1,5 @@
 import type { PrismaClient, WorkflowEvent } from "@prisma/client";
-import { PROGRESS_REPLAY_LIMIT, type ProgressChange, progressChangesSchema, type WorkflowStageUpdatedEvent, workflowStageUpdatedEventSchema } from "@narriflow/validators/api/progress";
+import { PROGRESS_REPLAY_LIMIT, type ProgressChange, type ProgressScope, progressChangesSchema, type WorkflowStageUpdatedEvent, workflowStageUpdatedEventSchema } from "@narriflow/validators/api/progress";
 import { accessibleProjectWhere } from "./project-access";
 
 /** The items a stored event names. A payload that no longer parses names the Project, so a viewer re-reads it rather than missing a change. */
@@ -39,13 +39,16 @@ export async function readProgressReplay(prisma: PrismaClient, scope: { projectI
   return { events: reset ? [] : rows.map(progressEvent), highWater, reset };
 }
 
-export interface ProgressRevocation { projectId: string; workspaceId: string; actorUserId?: string; authorizedBefore: number; error: "workspace_membership_required" | "workspace_restricted" | "project_inaccessible" }
+/** `projectId: null` revokes the Workspace channel. */
+export interface ProgressRevocation { projectId: string | null; workspaceId: string; actorUserId?: string; authorizedBefore: number; error: "workspace_membership_required" | "workspace_restricted" | "project_inaccessible" }
 
 /** Structural HTTP binding contract. Browser RPC types never load Workers globals. */
 export interface ProgressConnection {
   fetch(request: Request): Promise<Response>;
   replay(nonce: string, replay: ProgressReplay): Promise<void>;
   abortReplay(nonce: string): Promise<void>;
+  /** Workspace channel: the socket is live and the browser reads its snapshot. */
+  open(nonce: string): Promise<void>;
   revoke(input: ProgressRevocation): Promise<void>;
-  publish(scope: { projectId: string; workspaceId: string }, event: WorkflowStageUpdatedEvent): Promise<void>;
+  publish(scope: ProgressScope, event: WorkflowStageUpdatedEvent): Promise<void>;
 }

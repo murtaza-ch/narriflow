@@ -1,4 +1,4 @@
-import { PROGRESS_FRAME_MAX_BYTES, type ProgressSocketRenewal, progressSocketFrameSchema, progressTicketResponseSchema } from "@narriflow/validators/api/progress";
+import { PROGRESS_FRAME_MAX_BYTES, type ProgressSocketRenewal, progressSocketFrameSchema, progressSocketPath, progressTicketResponseSchema } from "@narriflow/validators/api/progress";
 import { ApiError, CLIENT_ERROR_CODES, scopeChangedError } from "../core/error";
 import type { BoundTransport } from "../core/transport";
 import { decodeProgressMessage, type ProgressMessage } from "./events";
@@ -7,7 +7,8 @@ export type StreamStatus = { state: "connecting"; attempt: number } | { state: "
 export type StreamEnd = { reason: "aborted" } | { reason: "fatal"; error: ApiError };
 export interface ProgressSocketOptions {
   transport: BoundTransport;
-  projectId: string;
+  /** The Project's channel, or (null) the Workspace's: card patches with no log, read on a fresh snapshot each open. */
+  projectId: string | null;
   signal: AbortSignal;
   initialCursor?: number;
   onEvent(message: ProgressMessage): void | Promise<void>;
@@ -75,7 +76,9 @@ async function* messages(socket: WebSocket, signal: AbortSignal, idleTimeoutMs: 
 export async function runProgressSocket(options: ProgressSocketOptions): Promise<StreamEnd> {
   const tracked = options.transport.track(options.signal);
   const signal = tracked.signal;
-  const mint = (requestSignal: AbortSignal) => options.transport.json(`/api/projects/${encodeURIComponent(options.projectId)}/progress-ticket`, { method: "POST", json: {}, signal: requestSignal, parse: progressTicketResponseSchema.parse });
+  const { projectId } = options;
+  const ticketPath = projectId === null ? "/api/workspace/progress-ticket" : `/api/projects/${encodeURIComponent(projectId)}/progress-ticket`;
+  const mint = (requestSignal: AbortSignal) => options.transport.json(ticketPath, { method: "POST", json: {}, signal: requestSignal, parse: progressTicketResponseSchema.parse });
   let cursor = options.initialCursor ?? 0;
   let attempt = 0;
   try {
@@ -109,10 +112,10 @@ export async function runProgressSocket(options: ProgressSocketOptions): Promise
       try {
         const ticket = await mint(signal);
         if (signal.aborted) break;
-        const url = new URL(`/api/progress/${encodeURIComponent(options.projectId)}`, options.transport.baseUrl);
+        const url = new URL(progressSocketPath(projectId === null ? null : encodeURIComponent(projectId)), options.transport.baseUrl);
         url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
         url.searchParams.set("ticket", ticket.ticket);
-        url.searchParams.set("sinceSeq", String(cursor));
+        if (projectId !== null) url.searchParams.set("sinceSeq", String(cursor));
         const socket = (options.createSocket ?? ((address) => new WebSocket(address)))(url.href);
         for await (const raw of messages(socket, connection.signal, options.idleTimeoutMs ?? 45_000)) {
           let frame;
@@ -125,15 +128,22 @@ export async function runProgressSocket(options: ProgressSocketOptions): Promise
             if (!renewing && socket.readyState === 1 && !connection.signal.aborted) renew(socket);
             continue;
           }
+          // Each channel has its own frames; another's is a protocol fault.
+          if ((projectId === null) !== (frame.type === "snapshot" || frame.type === "patch") && frame.type !== "revoked") throw error("stream_protocol", "Progress sent a frame of another channel.");
+          if (frame.type === "snapshot") {
+            attempt = 0;
+            delivered = true;
+            options.onStatus?.({ state: "open", attempt });
+          }
           if (frame.type === "connected") {
-            if (frame.projectId !== options.projectId || frame.cursor !== cursor) throw error("stream_protocol", "Progress cursor or Project changed.");
+            if (frame.projectId !== projectId || frame.cursor !== cursor) throw error("stream_protocol", "Progress cursor or Project changed.");
             // A good connection ends the failure streak: the next drop is a first retry.
             attempt = 0;
             options.onStatus?.({ state: "open", attempt });
             continue;
           }
           if (frame.type === "event") {
-            if (frame.event.projectId !== options.projectId) throw error("stream_protocol", "Progress crossed its Project scope.");
+            if (frame.event.projectId !== projectId) throw error("stream_protocol", "Progress crossed its Project scope.");
             if (frame.event.seq <= cursor) continue;
             if (frame.event.seq !== cursor + 1) break;
           }

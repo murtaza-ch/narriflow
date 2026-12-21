@@ -2,6 +2,7 @@
 
 import { Stack } from "@chakra-ui/react";
 import { projectQueries } from "@narriflow/api-client/projects";
+import { useWorkspaceProgress } from "@narriflow/api-client/progress";
 import { useQuery } from "@tanstack/react-query";
 import { LoadFailure } from "../projects/_components/load-failure";
 import { useLibraryApi } from "../projects/_lib/api";
@@ -21,6 +22,8 @@ export function HomeScreen() {
 }
 
 function HomeContent({ api }: { api: NonNullable<ReturnType<typeof useLibraryApi>> }) {
+  // Cards change on Workspace progress patches, never on a timer.
+  useWorkspaceProgress(api.runtime, api.scope);
   const home = useQuery(projectQueries.home(api.projects, api.scope));
   if (home.isError) {
     return <LoadFailure what="Your dashboard" error={home.error} onRetry={() => void home.refetch()} />;

@@ -1,6 +1,7 @@
 import type { ApiWorkerBindings } from "./worker-bindings";
 import type { LocalFetchDeviceClaims } from "@narriflow/services/local-fetch-device";
 import type { DevelopmentProgressPort } from "./development-cloud-port";
+import { progressChannelName, type ProgressScope } from "@narriflow/validators/api/progress";
 
 export function localDeviceMailbox(bindings: ApiWorkerBindings, workspaceId: string) {
   const remote = bindings.DEV_CLOUD;
@@ -13,10 +14,11 @@ export function localDeviceMailbox(bindings: ApiWorkerBindings, workspaceId: str
     revoke: (input: { workspaceId: string; actorUserId?: string; authorizedBefore: number }) => remote.revokeDevice(input),
   };
 }
-export function projectProgressPort(bindings: ApiWorkerBindings, projectId: string): DevelopmentProgressPort {
+/** The channel of one Project, or (`projectId: null`) of a Workspace. */
+export function projectProgressPort(bindings: ApiWorkerBindings, scope: ProgressScope): DevelopmentProgressPort {
   const remote = bindings.DEV_CLOUD;
   return remote ? { publish: (scope, event) => remote.publishProgress(scope, event), revoke: input => remote.revokeProgress(input) }
-    : bindings.PROJECT_PROGRESS.getByName(projectId);
+    : bindings.PROJECT_PROGRESS.getByName(progressChannelName(scope));
 }
 export function rateLimiterNamespace(bindings: ApiWorkerBindings) {
   const remote = bindings.DEV_CLOUD;

@@ -44,13 +44,16 @@ export const PROJECT_RESOURCES = {
  * pages never build URLs. Every function passes the abort signal through.
  */
 export const projectQueries = {
-  /** Recent Projects and the dashboard's access facts. */
+  /**
+   * Recent Projects and the dashboard's access facts. The Workspace progress
+   * channel (`useWorkspaceProgress`) re-reads it when a card changes; the only
+   * interval renews signed thumbnails.
+   */
   home(client: ProjectsClient, scope: WorkspaceScope) {
     return queryOptions<HomeData>({
       queryKey: scopedKey(scope, "projects", PROJECT_RESOURCES.home),
       staleTime: STALE_TIME.default,
-      refetchInterval: (query) => query.state.data?.items.some((item) => item.progress.active)
-        ? 5000 : projectThumbnailRefreshInterval(query.state.data?.items ?? []),
+      refetchInterval: (query) => projectThumbnailRefreshInterval(query.state.data?.items ?? []),
       queryFn: async ({ signal }): Promise<HomeData> =>
         (await client.home.$get(undefined, withSignal(signal))).json() as Promise<HomeData>,
     });

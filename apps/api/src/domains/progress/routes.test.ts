@@ -40,7 +40,9 @@ function build(remote?: Pick<DevelopmentCloudPort, "issueProgressTicket">) {
     issue: async (scope, authorizedAt) => { issues.push({ ...scope, authorizedAt }); return "signed-connect-ticket"; },
   }) } });
   const headers = { authorization: "Bearer good", "x-workspace-id": "workspace-a", origin: WEB, "content-type": "application/json" };
-  return { world, issues, open: (over: Record<string, string> = {}) => app.request(`/api/projects/${PROJECT_ID}/progress-ticket`, { method: "POST", headers: { ...headers, ...over }, body: "{}" }, { DEV_CLOUD: remote } as never) };
+  return { world, issues,
+    open: (over: Record<string, string> = {}) => app.request(`/api/projects/${PROJECT_ID}/progress-ticket`, { method: "POST", headers: { ...headers, ...over }, body: "{}" }, { DEV_CLOUD: remote } as never),
+    openWorkspace: (over: Record<string, string> = {}) => app.request("/api/workspace/progress-ticket", { method: "POST", headers: { ...headers, ...over }, body: "{}" }, { DEV_CLOUD: remote } as never) };
 }
 
 describe("progress connect-ticket admission", () => {
@@ -84,5 +86,16 @@ describe("progress connect-ticket admission", () => {
   });
   test("an untrusted Origin and an exhausted actor connection budget are refused", async () => {
     const t = build(); expect((await t.open({ origin: "https://wrong.test" })).status).toBe(403); t.world.rateAllowed = false; expect((await t.open()).status).toBe(429); expect(t.issues).toHaveLength(0);
+  });
+  test("any member mints a Workspace ticket with no Project; losing membership or the Origin mints none", async () => {
+    const t = build(); t.world.project = false;
+    const response = await t.openWorkspace();
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(t.issues[0]).toMatchObject({ actorUserId: "actor-user", workspaceId: "workspace-a", projectId: null, origin: WEB });
+    expect((await t.openWorkspace({ origin: "https://wrong.test" })).status).toBe(403);
+    t.world.membership = false;
+    expect((await t.openWorkspace()).status).toBeGreaterThanOrEqual(400);
+    expect(t.issues).toHaveLength(1);
   });
 });

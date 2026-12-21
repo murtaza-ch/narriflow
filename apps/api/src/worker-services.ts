@@ -23,8 +23,8 @@ export function workerServiceEnvironment(bindings: ApiWorkerBindings): ServiceEn
 export function withWorkerServices<Result>(bindings: ApiWorkerBindings, environment: ServiceEnvironment, operation: () => Result): Result {
   return withExecutionDispatchScheduler(createWorkerExecutionScheduler(bindings), () => withServiceEnvironment(environment, () => withLocalFetchPresence(workspaceId => localDeviceMailbox(bindings, workspaceId).presence(), () => withRateLimiter(createRateLimiterClient(rateLimiterNamespace(bindings)), () =>
     withPexelsSearchCache(typeof caches === "undefined" ? null : createPexelsSearchCache((caches as CacheStorage & { default: Cache }).default), () => withProgressDelivery({
-      publish: (scope, event) => projectProgressPort(bindings, scope.projectId).publish(scope, event),
+      publish: (scope, event) => projectProgressPort(bindings, scope).publish(scope, event),
       registerContinuations: (ids) => registerProgressContinuations(bindings, ids),
-      revoke: async (input) => { await projectProgressPort(bindings, input.projectId).revoke(input); if (bindings.DEV_CLOUD || bindings.LOCAL_FETCH_MAILBOX) await localDeviceMailbox(bindings, input.workspaceId).revoke(input); },
+      revoke: async (input) => { await projectProgressPort(bindings, input).revoke(input); if (bindings.DEV_CLOUD || bindings.LOCAL_FETCH_MAILBOX) await localDeviceMailbox(bindings, input.workspaceId).revoke(input); },
     }, operation))))));
 }

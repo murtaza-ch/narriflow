@@ -38,7 +38,6 @@ export const EXPORT_RESOURCES = {
 
 /** Statuses of an export a worker is still rendering; `partial_ready` and `failed` are settled. */
 const ACTIVE_EXPORT_STATUSES: ReadonlySet<string> = new Set(["queued", "rendering"]);
-export const ACTIVE_EXPORT_POLL_MS = 5_000;
 /**
  * While a render runs its state changes within seconds. With nothing rendering
  * the read stops: a render this surface starts refetches it, and one started
@@ -91,7 +90,11 @@ export function renderStatesPollMs(state: RenderStatesReadState, streamCurrent: 
 
 /** Exports Download Grants are never queries: they expire in minutes (a bundle's in one), so they are fetched on the click that uses them. */
 export const exportQueries = {
-  /** The Exports page: the Workspace's exports under its filters and cursor. */
+  /**
+   * The Exports page: the Workspace's exports under its filters and cursor.
+   * The Workspace progress channel (`useWorkspaceProgress`) re-reads it when an
+   * export changes; it does not poll.
+   */
   workspaceList(client: ExportsClient, scope: WorkspaceScope, filters: WorkspaceExportsQuery = {}) {
     return queryOptions({
       queryKey: scopedKey(scope, "exports", EXPORT_RESOURCES.workspaceList, filters),
@@ -99,10 +102,6 @@ export const exportQueries = {
       staleTime: STALE_TIME.live,
       queryFn: async ({ signal }): Promise<WorkspaceExportPage> =>
         (await client.workspace.exports.$get({ query: filters }, withSignal(signal))).json(),
-      // This page has no progress stream of its own, so it polls while a
-      // listed export is still rendering and stops once all have settled.
-      refetchInterval: (query) =>
-        query.state.data?.items.some((item) => ACTIVE_EXPORT_STATUSES.has(item.status)) ? ACTIVE_EXPORT_POLL_MS : false,
     });
   },
 

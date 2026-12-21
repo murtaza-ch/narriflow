@@ -24,6 +24,7 @@ import {
   workspaceExportsQuerySchema,
 } from "@narriflow/validators/api/exports";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useWorkspaceProgress } from "@narriflow/api-client/progress";
 import { useApiRuntime, useWorkspaceScope } from "@/app/_components/api-provider";
 import { formatDateTime } from "@/lib/format";
 import { useWorkspaceBootstrap } from "../_components/usage";
@@ -195,6 +196,8 @@ function ExportsContent({ scope }: { scope: WorkspaceScope }) {
   // The grid shows each export's footage; the list is the compact alternative.
   const view = urlParams.view === "list" ? "list" : "grid";
 
+  // Exports change on Workspace progress patches, never on a timer.
+  useWorkspaceProgress(runtime, scope);
   // Independent reads start together; the bootstrap only decides whether Retry shows.
   const list = useQuery({ ...exportQueries.workspaceList(client, scope, filters), placeholderData: keepPreviousData });
   const projectsQuery = useQuery(exportQueries.workspaceProjects(client, scope));

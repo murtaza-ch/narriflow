@@ -33,6 +33,7 @@ import type {
   ProjectListStatusFilterValue,
 } from "@narriflow/validators/api/projects";
 import { keepPreviousData, useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useWorkspaceProgress } from "@narriflow/api-client/progress";
 import { FilterToolbar } from "./filter-toolbar";
 import { PROJECT_DRAG_TYPE } from "./folders-panel";
 import { ProjectCard } from "./project-card";
@@ -216,13 +217,6 @@ function MoveProjectsDialog({
   );
 }
 
-export function isProjectActive(project: Pick<ProjectListItem, "progress">): boolean {
-  return project.progress.active;
-}
-
-/** How often the list re-asks the server while something is still processing: a progress pill, not a live meter. */
-const LIVE_REFRESH_INTERVAL_MS = 10_000;
-
 export function ProjectsExplorer({
   api,
   filters,
@@ -256,19 +250,16 @@ export function ProjectsExplorer({
   }
 
   // Every loaded page of these filters. Page 1 comes from the explorer read; a
-  // refetch (polling, focus) re-reads each loaded page in order, so extra pages
-  // keep their place instead of being thrown away. The list query's progress
-  // meaning is shared across intake and Workflow Runs, so polling continues
-  // through transcription, detection and rendering until every visible Project
-  // reaches a terminal outcome. It runs only while the tab is visible, and
-  // focus refetches once on the way back.
+  // refetch (focus, a card change) re-reads each loaded page in order, so extra
+  // pages keep their place instead of being thrown away. The Workspace progress
+  // channel re-reads it when a listed Project's card changes; the only interval
+  // renews signed thumbnails.
+  useWorkspaceProgress(api.runtime, api.scope, ready);
   const list = useInfiniteQuery({
     ...projectQueries.list(api.projects, api.scope, filters),
     enabled: ready,
     placeholderData: keepPreviousData,
-    refetchInterval: (current) =>
-      current.state.data?.pages.some((page) => page.items.some(isProjectActive)) ? LIVE_REFRESH_INTERVAL_MS
-        : projectThumbnailRefreshInterval(current.state.data?.pages.flatMap((page) => page.items) ?? []),
+    refetchInterval: (current) => projectThumbnailRefreshInterval(current.state.data?.pages.flatMap((page) => page.items) ?? []),
   });
   const pages = list.data?.pages;
 

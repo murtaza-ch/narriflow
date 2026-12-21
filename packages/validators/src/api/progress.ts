@@ -34,7 +34,8 @@ export const progressTicketPayloadSchema = z.strictObject({
   version: z.literal(1),
   actorUserId: z.string().min(1).max(120),
   workspaceId: z.string().min(1).max(120),
-  projectId: z.string().uuid(),
+  /** The Project scope, or null for the Workspace scope. */
+  projectId: z.string().uuid().nullable(),
   origin: z.string().url().max(300),
   audience: z.string().url().max(300),
   nonce: z.string().regex(/^[a-f0-9]{32}$/),
@@ -44,6 +45,17 @@ export const progressTicketPayloadSchema = z.strictObject({
 }).refine((value) => value.ticketExpiresAt > value.authorizedAt && value.ticketExpiresAt <= value.authorizedAt + PROGRESS_CONNECT_TICKET_MS &&
   value.subscriptionExpiresAt >= value.ticketExpiresAt && value.subscriptionExpiresAt <= value.authorizedAt + PROGRESS_SUBSCRIPTION_MAX_MS);
 export type ProgressTicketPayload = z.infer<typeof progressTicketPayloadSchema>;
+
+/** A progress channel: one Project, or (`projectId: null`) the Workspace's Project cards. */
+export interface ProgressScope { projectId: string | null; workspaceId: string }
+/** The channel's Durable Object name: the Project ID, or `workspace:<id>`. */
+export function progressChannelName(scope: ProgressScope): string {
+  return scope.projectId ?? `workspace:${scope.workspaceId}`;
+}
+/** The socket path of a channel; the Workspace's takes its Workspace from the ticket. */
+export function progressSocketPath(projectId: string | null): string {
+  return projectId === null ? "/api/progress/workspace" : `/api/progress/${projectId}`;
+}
 export const progressTicketResponseSchema = z.strictObject({
   ticket: z.string().min(1).max(4_096),
   ticketExpiresAt: z.number().int().safe(),
@@ -59,6 +71,10 @@ export const progressSocketFrameSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("resync") }),
   /** The authorization is older than its 60-second bound and an event is held: send a fresh ticket. */
   z.strictObject({ type: z.literal("renew") }),
+  /** Workspace scope: the socket is live. Read a fresh snapshot of the lists now; patches apply on top of it. */
+  z.strictObject({ type: z.literal("snapshot") }),
+  /** Workspace scope: the latest state of one Project, keyed by its `seq`. No log: a missed patch closes the socket. */
+  z.strictObject({ type: z.literal("patch"), event: workflowStageUpdatedEventSchema }),
 ]);
 export type ProgressSocketFrame = z.infer<typeof progressSocketFrameSchema>;
 
