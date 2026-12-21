@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { clipAspectRatioSchema } from "./aspect-ratio";
 
 export const workflowStageSchema = z.enum([
   "ingest",
@@ -23,6 +24,46 @@ export const workflowStatusSchema = z.enum([
   "partial",
   "failed",
 ]);
+
+/** A ClipRender's status (`clipRenderStatusSchema`), kept here so the progress frame stays a leaf module. */
+const progressRenderStatusSchema = z.enum(["pending", "rendering", "completed", "failed"]);
+
+/** The most items one event names. A larger change names the Project instead. */
+export const PROGRESS_CHANGES_MAX = 32;
+
+/**
+ * One item an event changed, with only the state a viewer can apply without a
+ * read. Never a URL, a caption or an artifact (ADR 0019): a viewer that needs
+ * more re-reads the one item named.
+ */
+export const progressChangeSchema = z.discriminatedUnion("kind", [
+  /** A clip's own render of one format started, finished or failed. */
+  z.strictObject({
+    kind: z.literal("render"),
+    id: z.string().uuid(),
+    clipId: z.string().uuid(),
+    aspectRatio: clipAspectRatioSchema,
+    status: progressRenderStatusSchema,
+  }),
+  /** One format of an export started, finished or failed; `status` is that format's. */
+  z.strictObject({
+    kind: z.literal("export"),
+    id: z.string().uuid(),
+    clipId: z.string().uuid(),
+    status: progressRenderStatusSchema,
+  }),
+  /** Something no item list describes (a new run, a change past the cap): re-read the Project once. */
+  z.strictObject({ kind: z.literal("project") }),
+]);
+export type ProgressChange = z.infer<typeof progressChangeSchema>;
+export const progressChangesSchema = z.array(progressChangeSchema).min(1).max(PROGRESS_CHANGES_MAX);
+
+/** What an event stores and sends: nothing, the items, or the Project marker past the cap. */
+export function boundedProgressChanges(changes: readonly ProgressChange[]): ProgressChange[] | undefined {
+  if (changes.length === 0) return undefined;
+  if (changes.length > PROGRESS_CHANGES_MAX || changes.some((change) => change.kind === "project")) return [{ kind: "project" }];
+  return [...changes];
+}
 
 export const renderTerminalNotificationPayloadSchema = z
   .object({
@@ -63,6 +104,8 @@ export const workflowStageUpdatedEventSchema = z
     progress: z.number().min(0).max(100),
     errorCode: z.string().nullable().default(null),
     followUpWorkflowRunId: z.string().uuid().optional(),
+    /** What this event changed, so a viewer re-reads only those items. Absent: progress or stage only. */
+    changes: progressChangesSchema.optional(),
     /** The renders a detection handoff froze for its generation, with their
      * clips, so outcomes keep clip identity after render or clip deletion. */
     generationRenders: z.array(z.strictObject({ renderId: z.string().uuid(), clipId: z.string().uuid() })).max(2000).optional(),

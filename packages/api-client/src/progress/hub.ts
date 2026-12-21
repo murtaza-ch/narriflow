@@ -13,10 +13,14 @@ import {
   isTerminalProgress,
   terminalProgressIdentity,
 } from "./events";
-import { invalidateAfterProgress, invalidateAfterTerminalProgress } from "./invalidation";
+import {
+  type ProgressWork,
+  applyProgressChanges,
+  emptyProgressWork,
+  progressWorkIsEmpty,
+  refreshAfterProgress,
+} from "./invalidation";
 
-/** Trailing throttle for non-terminal bursts (matches the Project page's long-standing 5 seconds). */
-export const PROGRESS_INVALIDATE_THROTTLE_MS = 5_000;
 /** How long an unused connection stays open, so a route change that unmounts one consumer and mounts the next reuses it. */
 export const PROGRESS_LINGER_MS = 3_000;
 const BUFFER_LIMIT = 500;
@@ -58,9 +62,7 @@ export interface ProgressHubOptions {
   queryClient: QueryClient;
   /** Test seams. */
   runStream?: typeof runProgressSocket;
-  now?: () => number;
   lingerMs?: number;
-  throttleMs?: number;
 }
 
 interface Member {
@@ -79,10 +81,10 @@ interface Entry {
   abort: AbortController;
   opens: number;
   lingerTimer: ReturnType<typeof setTimeout> | null;
-  trailingTimer: ReturnType<typeof setTimeout> | null;
-  lastInvalidatedAt: number;
+  /** The reads this burst still owes, made once when the burst ends. */
+  work: ProgressWork | null;
+  workTimer: ReturnType<typeof setTimeout> | null;
   terminalSeen: Set<string>;
-  terminalPending: boolean;
   status: StreamStatus;
 }
 
@@ -115,52 +117,34 @@ function safely(callback: () => void): void {
  * Owns the progress connections of one app instance. At most one stream per
  * (identity, Workspace, Project) is open however many consumers are mounted;
  * the Project page, the upload import pill and the export delivery page all
- * join it. The hub also owns the cache effects of progress so they happen once:
- * non-terminal events invalidate the Project's reads behind a 5-second trailing
- * throttle, and each terminal outcome invalidates what its run produced once.
+ * join it. The hub also owns the cache effects of progress so they happen once.
+ * Percent and stage go to the subscribers and cost no request. An event that
+ * names changed items writes what it can into the cache (a clip render's
+ * status) and re-reads only those items (that format's preview grants, that
+ * export). Each terminal outcome refreshes what its run produced once. The
+ * reads of one burst (a replay, events in one socket message) are made once,
+ * when it ends.
  */
 export function createProgressHub(options: ProgressHubOptions): ProgressHub {
   const run = options.runStream ?? runProgressSocket;
-  const now = options.now ?? Date.now;
   const lingerMs = options.lingerMs ?? PROGRESS_LINGER_MS;
-  const throttleMs = options.throttleMs ?? PROGRESS_INVALIDATE_THROTTLE_MS;
   const entries = new Map<string, Entry>();
 
   const keyOf = (scope: WorkspaceScope, projectId: string) =>
     JSON.stringify([scope.userId, scope.workspaceId, projectId]);
 
-  function invalidate(entry: Entry, terminal: boolean): void {
-    const { queryClient } = options;
-    const { scope, projectId } = entry;
-    void (terminal
-      ? invalidateAfterTerminalProgress(queryClient, scope, projectId)
-      : invalidateAfterProgress(queryClient, scope, projectId)
-    ).catch(() => undefined);
-  }
-
-  function throttledInvalidate(entry: Entry): void {
-    const elapsed = now() - entry.lastInvalidatedAt;
-    if (elapsed >= throttleMs) {
-      entry.lastInvalidatedAt = now();
-      invalidate(entry, false);
-      return;
-    }
-    // A trailing invalidation is already scheduled for this burst.
-    if (entry.trailingTimer !== null) return;
-    entry.trailingTimer = setTimeout(() => {
-      entry.trailingTimer = null;
-      entry.lastInvalidatedAt = now();
-      invalidate(entry, false);
-    }, throttleMs - elapsed);
-  }
-
-  function terminalInvalidate(entry: Entry): void {
-    // A replayed history can hold several terminal events in one chunk: refresh once for the burst.
-    if (entry.terminalPending) return;
-    entry.terminalPending = true;
-    setTimeout(() => {
-      entry.terminalPending = false;
-      if (entries.get(keyOf(entry.scope, entry.projectId)) === entry) invalidate(entry, true);
+  function owe(entry: Entry, add: (work: ProgressWork) => void): void {
+    const work = entry.work ?? emptyProgressWork();
+    add(work);
+    if (progressWorkIsEmpty(work)) return;
+    entry.work = work;
+    if (entry.workTimer !== null) return;
+    entry.workTimer = setTimeout(() => {
+      entry.workTimer = null;
+      const due = entry.work;
+      entry.work = null;
+      if (!due || entries.get(keyOf(entry.scope, entry.projectId)) !== entry) return;
+      void refreshAfterProgress(options.queryClient, entry.scope, entry.projectId, due).catch(() => undefined);
     }, 0);
   }
 
@@ -180,19 +164,23 @@ export function createProgressHub(options: ProgressHubOptions): ProgressHub {
       if (dropped) entry.floor = Math.max(entry.floor, dropped.seq);
     }
     for (const member of entry.members) deliver(member, event);
-    if (isTerminalProgress(event)) {
-      if (remember(entry.terminalSeen, terminalProgressIdentity(event))) terminalInvalidate(entry);
-    } else {
-      throttledInvalidate(entry);
+    const { changes } = event;
+    if (changes) owe(entry, (work) => applyProgressChanges(options.queryClient, entry.scope, entry.projectId, changes, work));
+    // A replayed history can hold several terminal events in one burst: refresh once for it.
+    if (isTerminalProgress(event) && remember(entry.terminalSeen, terminalProgressIdentity(event))) {
+      owe(entry, (work) => {
+        work.terminal = true;
+      });
     }
   }
 
   function close(entry: Entry): void {
     entry.abort.abort();
     if (entry.lingerTimer !== null) clearTimeout(entry.lingerTimer);
-    if (entry.trailingTimer !== null) clearTimeout(entry.trailingTimer);
+    if (entry.workTimer !== null) clearTimeout(entry.workTimer);
     entry.lingerTimer = null;
-    entry.trailingTimer = null;
+    entry.workTimer = null;
+    entry.work = null;
   }
 
   function drop(key: string, entry: Entry): void {
@@ -230,7 +218,10 @@ export function createProgressHub(options: ProgressHubOptions): ProgressHub {
         if (message.kind === "reset") {
           entry.buffer = []; entry.floor = message.cursor;
           for (const member of entry.members) member.delivered = Math.max(member.delivered, message.cursor);
-          invalidate(entry, true); return;
+          owe(entry, (work) => {
+            work.terminal = true;
+          });
+          return;
         }
         // An expired session token closes the stream and the run reconnects with
         // a fresh one; any other revocation ends access to this Project.
@@ -270,10 +261,9 @@ export function createProgressHub(options: ProgressHubOptions): ProgressHub {
           abort: new AbortController(),
           opens: 0,
           lingerTimer: null,
-          trailingTimer: null,
-          lastInvalidatedAt: 0,
+          work: null,
+          workTimer: null,
           terminalSeen: new Set(),
-          terminalPending: false,
           status: { state: "connecting", attempt: 0 },
         };
         entries.set(key, entry);

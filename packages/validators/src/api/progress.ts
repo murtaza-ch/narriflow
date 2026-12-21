@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { workflowStageUpdatedEventSchema } from "../workflow";
 
-export { type WorkflowStageUpdatedEvent, workflowStageUpdatedEventSchema } from "../workflow";
+export { type ProgressChange, type WorkflowStageUpdatedEvent, PROGRESS_CHANGES_MAX, progressChangeSchema, progressChangesSchema, workflowStageUpdatedEventSchema } from "../workflow";
 
 /**
  * The control event sent at most once, immediately before the server closes a

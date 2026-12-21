@@ -1,6 +1,6 @@
 import type { ProgressSocketOptions, StreamEnd } from "./socket";
 import { describe, expect, test } from "bun:test";
-import { QueryClient, QueryObserver } from "@tanstack/query-core";
+import { QueryClient } from "@tanstack/query-core";
 import type { WorkflowStageUpdatedEvent } from "@narriflow/validators/api/progress";
 import { fakeTransport } from "./test-support";
 import { ApiError, scopedKey } from "../core";
@@ -33,7 +33,7 @@ interface FakeRun {
   open(): void;
 }
 
-function harness(over: { now?: () => number; lingerMs?: number; throttleMs?: number } = {}) {
+function harness(over: { lingerMs?: number } = {}) {
   const runs: FakeRun[] = [];
   const queryClient = new QueryClient();
   const invalidated: string[] = [];
@@ -58,12 +58,9 @@ function harness(over: { now?: () => number; lingerMs?: number; throttleMs?: num
         options.signal.addEventListener("abort", () => resolve({ reason: "aborted" }), { once: true });
       });
     }) as never,
-    now: over.now,
     lingerMs: over.lingerMs ?? 20,
-    throttleMs: over.throttleMs ?? 50,
   });
-  const clipKey = JSON.stringify(scopedKey(SCOPE, "clips", "list", PROJECT));
-  return { hub, runs, queryClient, invalidated, clipKey };
+  return { hub, runs, queryClient, invalidated };
 }
 
 const live = (seq: number, over: Partial<WorkflowStageUpdatedEvent> = {}): ProgressMessage => ({
@@ -147,43 +144,12 @@ describe("progress hub", () => {
     expect(opens).toEqual([false, true]);
   });
 
-  test("non-terminal bursts invalidate behind a leading + one trailing throttle", async () => {
-    let clock = 10_000;
-    const { hub, runs, invalidated, clipKey } = harness({ now: () => clock, throttleMs: 50 });
+  test("events without changes invalidate nothing, however many arrive", async () => {
+    const { hub, runs, invalidated } = harness();
     hub.subscribe(SCOPE, PROJECT, {});
-    const count = () => invalidated.filter((key) => key === clipKey).length;
-    await runs[0]?.push(live(1));
-    expect(count()).toBe(1); // leading
-    clock += 10;
-    await runs[0]?.push(live(2));
-    await runs[0]?.push(live(3));
-    expect(count()).toBe(1);
-    await sleep(80);
-    expect(count()).toBe(2); // one trailing for the whole burst
-  });
-
-  test("a burst of render events refetches an open export page once behind the throttle, and a terminal one at once", async () => {
-    const clock = 10_000;
-    const { hub, runs, queryClient } = harness({ now: () => clock, throttleMs: 5_000 });
-    const fetches = { mine: 0, other: 0 };
-    const observe = (project: string, counter: keyof typeof fetches) =>
-      new QueryObserver(queryClient, {
-        queryKey: scopedKey(SCOPE, "exports", "detail", { id: project, clipId: "c1", exportId: "e1" }) as unknown[],
-        queryFn: async () => {
-          fetches[counter] += 1;
-          return { n: fetches[counter] };
-        },
-      }).subscribe(() => undefined);
-    const stops = [observe(PROJECT, "mine"), observe("50000000-0000-4000-8000-000000000002", "other")];
-    await sleep(5);
-    hub.subscribe(SCOPE, PROJECT, {});
-    for (let seq = 1; seq <= 30; seq += 1) await runs[0]?.push(live(seq));
+    for (let seq = 1; seq <= 30; seq += 1) await runs[0]?.push(live(seq, { progress: seq }));
     await sleep(10);
-    expect(fetches).toEqual({ mine: 2, other: 1 }); // the first read plus one leading refetch for the whole burst
-    await runs[0]?.push(live(31, { status: "completed" }));
-    await sleep(10);
-    expect(fetches).toEqual({ mine: 3, other: 2 }); // a terminal outcome refreshes every export read, once
-    for (const stop of stops) stop();
+    expect(invalidated).toEqual([]);
   });
 
   test("a terminal outcome invalidates once, even when it is replayed or arrives with others", async () => {
@@ -264,6 +230,7 @@ test("a healthy shared connection reports status to late subscribers and reset r
   hub.subscribe(SCOPE, PROJECT, { onStatus: (status) => statuses.push(status.state) });
   expect(statuses).toEqual(["open"]);
   await runs[0]?.push({ kind: "reset", cursor: 99 });
+  await sleep(5);
   expect(invalidated.length).toBeGreaterThan(0);
 });
 

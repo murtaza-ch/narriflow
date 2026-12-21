@@ -27,7 +27,6 @@ mock.module("@/app/_components/api-provider", () => ({ useApiRuntime: () => runt
 const realProgress = { ...(await import("@narriflow/api-client/progress")) };
 mock.module("@narriflow/api-client/progress", () => ({
   ...realProgress,
-  invalidateAfterProgress: async () => {},
   invalidateAfterTerminalProgress: async () => {},
   useProgressStream: (_runtime: unknown, _scope: unknown, _projectId: unknown, options: typeof stream) => {
     stream = options;

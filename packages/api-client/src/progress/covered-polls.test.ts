@@ -49,7 +49,6 @@ function hubFor(queryClient: QueryClient) {
   const hub = createProgressHub({
     transport: fakeTransport(),
     queryClient,
-    throttleMs: 5,
     runStream: ((options: ProgressSocketOptions) => {
       runs.push(options);
       return new Promise<StreamEnd>((resolve) => options.signal.addEventListener("abort", () => resolve({ reason: "aborted" }), { once: true }));

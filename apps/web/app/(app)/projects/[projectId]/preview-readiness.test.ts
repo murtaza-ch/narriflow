@@ -30,13 +30,22 @@ describe("the Project's preview readiness", () => {
     expect(calls()).toBe(1);
   });
 
-  test("a preview proxy landing, a failed render or a new format each refresh previews", () => {
+  test("a preview proxy landing, a settled render or a new format each refresh previews", () => {
     const { watch, calls } = watcher();
+    const failed = variant({ status: "failed", completedAt: "2026-12-06T12:00:00.000Z" });
     watch([clip("a")]);
     watch([clip("a", { hasPreview: true })]);
-    watch([clip("a", { hasPreview: true, renderVariants: [variant({ status: "failed" })] })]);
-    watch([clip("a", { hasPreview: true, renderVariants: [variant({ status: "failed" }), variant({ aspectRatio: "ratio_1_1" })] })]);
+    watch([clip("a", { hasPreview: true, renderVariants: [failed] })]);
+    watch([clip("a", { hasPreview: true, renderVariants: [failed, variant({ aspectRatio: "ratio_1_1" })] })]);
     expect(calls()).toBe(3);
+  });
+
+  test("a render status the progress hub wrote into the cache does not refresh: the hub re-read that format itself", () => {
+    const { watch, calls } = watcher();
+    watch([clip("a")]);
+    watch([clip("a", { renderVariants: [variant({ status: "rendering" })] })]);
+    watch([clip("a", { renderVariants: [variant({ status: "completed", hasAsset: true })] })]);
+    expect(calls()).toBe(0);
   });
 
   test("changes outside readiness (titles, order of other fields) do not refresh previews", () => {

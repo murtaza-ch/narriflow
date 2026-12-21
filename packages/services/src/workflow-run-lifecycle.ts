@@ -792,6 +792,8 @@ export class WorkflowRunLifecycle {
         progress: 0,
         errorCode: null,
         transition: "admitted",
+        // A new run changes what the Project screen shows; its percent and stage events do not.
+        changes: [{ kind: "project" }],
       });
       return { id: inserted[0].id, created: true };
     }

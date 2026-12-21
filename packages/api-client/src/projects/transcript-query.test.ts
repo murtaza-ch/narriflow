@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { QueryClient } from "@tanstack/query-core";
 import { USER, WORKSPACE_A } from "../core/test-helpers";
-import { invalidateAfterProgress, invalidateAfterTerminalProgress } from "../progress/invalidation";
+import { invalidateAfterTerminalProgress } from "../progress/invalidation";
 import { invalidateProject } from "./mutations";
 import { projectQueries } from "./queries";
 import type { ProjectsClient } from "./index";
@@ -28,7 +28,6 @@ describe("the full transcript", () => {
     const queryClient = new QueryClient();
     const key = projectQueries.transcript(client, scope, "p1", completed).queryKey;
     queryClient.setQueryData(key, { status: "completed" });
-    await invalidateAfterProgress(queryClient, scope, "p1");
     await invalidateAfterTerminalProgress(queryClient, scope, "p1");
     await invalidateProject(queryClient, scope, "p1");
     expect(queryClient.getQueryState(key)?.isInvalidated).toBe(false);

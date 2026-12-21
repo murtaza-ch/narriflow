@@ -4,14 +4,13 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { scopedKey } from "@narriflow/api-client/core";
-import { invalidateAfterProgress, invalidateAfterTerminalProgress } from "@narriflow/api-client/progress/invalidation";
+import { invalidateAfterTerminalProgress } from "@narriflow/api-client/progress/invalidation";
 
 // Run this file alone: its hook mocks must not share a process with the provider's SSR tests.
 const scope = { userId: "u", workspaceId: "w" };
 let runtime: ReturnType<typeof makeRuntime>;
 let stream: { onStatus: (status: { state: string }) => void };
 mock.module("@narriflow/api-client/progress", () => ({
-  invalidateAfterProgress,
   invalidateAfterTerminalProgress,
   useProgressStream: (_runtime: unknown, _scope: unknown, _id: unknown, options: typeof stream) => { stream = options; },
 }));

@@ -3,7 +3,7 @@ export { RenderGroupAttemptLost } from "./render-group-contract";
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient, type ClipRender, type RenderGroup, type RenderGroupStatus, type WorkflowRun } from "@prisma/client";
 import { getPrismaClient } from "@narriflow/db/client";
-import type { ClipRenderCaptionDiagnostics } from "@narriflow/validators";
+import { clipAspectRatioFromDb, type ClipRenderCaptionDiagnostics, type ProgressChange } from "@narriflow/validators";
 import { accessibleProjectWhere } from "./project-access";
 import { syncClipExportAggregates } from "./clip-export-aggregates";
 import { flushWorkspaceEvents } from "./workspace-event";
@@ -207,12 +207,20 @@ async function memberSnapshot(tx: Tx, group: RenderGroupRef) {
 
 /** Lock and read the complete partition in batches. The coordinator owns the
  * parent lock here, so per-group round trips block child writes and heartbeats. */
+type MemberVariant = ClipRender & { clip: { editorRevision: number }; exportVariant: { exportId: string; watermark: boolean } | null };
 type MemberSnapshot = {
   clipRenderId: string;
   status: ClipRender["status"] | "superseded";
   failureDisposition: ClipRender["failureDisposition"];
-  variant: ClipRender | null;
+  variant: MemberVariant | null;
 };
+
+/** What a viewer learns of one variant's new status: a clip's own render, or a format of an export. */
+function variantChange(variant: Pick<MemberVariant, "id" | "clipId" | "aspectRatio" | "exportVariant">, status: ClipRender["status"]): ProgressChange {
+  return variant.exportVariant
+    ? { kind: "export", id: variant.exportVariant.exportId, clipId: variant.clipId, status }
+    : { kind: "render", id: variant.id, clipId: variant.clipId, aspectRatio: clipAspectRatioFromDb[variant.aspectRatio], status };
+}
 async function memberSnapshots(tx: Tx, groups: readonly RenderGroupRef[]): Promise<Map<string, MemberSnapshot[]>> {
   const groupIds = groups.map((group) => group.groupId);
   if (groupIds.length === 0) return new Map();
@@ -895,19 +903,21 @@ export class RenderGroupLifecycle {
     const members = await memberSnapshot(tx, ref);
     const clock = await databaseNow(tx);
     const failures: Array<{ renderId: string; status: "failed"; errorCode: string }> = [];
+    const changes: ProgressChange[] = [];
     for (const member of members) {
       if (!member.variant || member.status === "completed" || member.status === "superseded" ||
         (member.status === "failed" && member.failureDisposition === "permanent")) continue;
       await tx.clipRender.update({ where: { id: member.clipRenderId }, data: { status: "failed", failureDisposition: "permanent", errorCode: failureCode, completedAt: clock } });
       await this.exportMutation(tx, member.variant.exportVariantId, { status: "failed", errorCode: failureCode, completedAt: clock });
       member.status = "failed"; member.failureDisposition = "permanent";
+      changes.push(variantChange(member.variant, "failed"));
       if (!member.variant.exportVariantId) failures.push({ renderId: member.clipRenderId, status: "failed", errorCode: failureCode });
     }
     const decision = deriveRenderGroupSettlement({ members, chargedAttemptCount: group.chargedAttemptCount, databaseNow: clock });
     if (decision.status === "queued") throw new Error("Expired render group still has unsettled members");
     await tx.renderGroup.update({ where: { id: group.id }, data: { status: decision.status, nextAttemptAt: null, settledAt: clock, errorCode: failureCode, failureDisposition: "permanent" } });
     await appendWorkflowEvent(tx, { projectId: ref.projectId, workflowRunId: parent.id, attemptId: eventId, stage: "clip_rendering", status: parent.status as "queued" | "running" | "waiting",
-      progress: parent.progress, errorCode: null, transition: `unstarted_group_failed:${eventId}:${failureCode}`, ...(failures.length ? { generationRenderResults: failures } : {}) });
+      progress: parent.progress, errorCode: null, transition: `unstarted_group_failed:${eventId}:${failureCode}`, changes, ...(failures.length ? { generationRenderResults: failures } : {}) });
     return { kind: "expired", ...await this.executionWakes(tx, ref, reference.inputHash, false) };
   }
 
@@ -1033,7 +1043,7 @@ export class RenderGroupLifecycle {
     await appendWorkflowEvent(tx, {
       projectId: parent.projectId, workflowRunId: parent.id, attemptId: attempt.token,
       stage: "clip_rendering", status: parent.status as "queued" | "running" | "waiting", progress: parent.progress,
-      errorCode: null, transition: `variant_started:${id}`,
+      errorCode: null, transition: `variant_started:${id}`, changes: [variantChange(variant, "rendering")],
     });
     return true;
   }
@@ -1111,7 +1121,7 @@ export class RenderGroupLifecycle {
     await appendWorkflowEvent(tx, {
       projectId: parent.projectId, workflowRunId: parent.id, attemptId: attempt.token,
       stage: "clip_rendering", status: parent.status as "queued" | "running" | "waiting", progress: parent.progress,
-      errorCode: null, transition: `child_completed:${id}`,
+      errorCode: null, transition: `child_completed:${id}`, changes: [variantChange(variant, "completed")],
       ...(variant.exportVariantId ? {} : { generationRenderResults: [{ renderId: id, status: "completed" as const, errorCode: null }] }),
     });
     return true;
@@ -1154,7 +1164,7 @@ export class RenderGroupLifecycle {
     if (disposition === "permanent") await appendWorkflowEvent(tx, {
       projectId: parent.projectId, workflowRunId: parent.id, attemptId: attempt.token,
       stage: "clip_rendering", status: parent.status as "queued" | "running" | "waiting", progress: parent.progress,
-      errorCode: null, transition: `child_failed:${id}`,
+      errorCode: null, transition: `child_failed:${id}`, changes: [variantChange(variant, "failed")],
       ...(variant.exportVariantId ? {} : { generationRenderResults: [{ renderId: id, status: "failed" as const, errorCode }] }),
     });
     return true;
@@ -1318,6 +1328,9 @@ export class RenderGroupLifecycle {
         failureDisposition,
       },
     });
+    // Completed variants were named when each finished; every other current one changed here.
+    const changes = members.flatMap((m) => m.variant && m.status === "failed"
+      ? [variantChange(m.variant, decision.retryVariantIds.includes(m.clipRenderId) ? "pending" : "failed")] : []);
     const publicResults = members.flatMap((m) =>
       m.variant &&
       !m.variant.exportVariantId &&
@@ -1343,6 +1356,7 @@ export class RenderGroupLifecycle {
         progress: parent.progress,
         errorCode: null,
         transition: `group_finished:${input.token}`,
+        changes,
         ...(publicResults.length ? { generationRenderResults: publicResults } : {}),
       },
     );

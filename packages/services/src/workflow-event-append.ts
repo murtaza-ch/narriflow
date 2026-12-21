@@ -1,11 +1,13 @@
 import {appendProjectNotificationIntent} from "./notification-execution";
 import { appendProgressEventDispatch } from "./progress-outbox";
 import { Prisma } from "@prisma/client";
-import type {
-  RenderTerminalNotificationPayload,
-  WorkflowStage,
-  WorkflowStageUpdatedEvent,
-  WorkflowStatus,
+import {
+  boundedProgressChanges,
+  type ProgressChange,
+  type RenderTerminalNotificationPayload,
+  type WorkflowStage,
+  type WorkflowStageUpdatedEvent,
+  type WorkflowStatus,
 } from "@narriflow/validators";
 
 type Tx = Prisma.TransactionClient;
@@ -21,6 +23,9 @@ export interface WorkflowEventInput {
   errorCode: string | null;
   transition: string;
   followUpWorkflowRunId?: string;
+  /** The items this transition changed, for viewers (bounded on append). Built
+   * from rows the caller already holds: no statement is added for it. */
+  changes?: readonly ProgressChange[];
   generationRenders?: NonNullable<WorkflowStageUpdatedEvent["generationRenders"]>;
   generationRenderResults?: NonNullable<WorkflowStageUpdatedEvent["generationRenderResults"]>;
   generationExport?: NonNullable<WorkflowStageUpdatedEvent["generationExport"]>;
@@ -83,6 +88,7 @@ export async function appendWorkflowEvent(tx: Tx, input: WorkflowEventInput) {
     generationRenderResults = renders.flatMap((render) => render.status === "completed" || render.status === "failed"
       ? [{ renderId: render.id, status: render.status as "completed" | "failed", errorCode: render.errorCode }] : []);
   }
+  const changes = boundedProgressChanges(input.changes ?? []);
   const payload = {
     event: "workflow.stage.updated" as const,
     projectId: input.projectId,
@@ -94,6 +100,7 @@ export async function appendWorkflowEvent(tx: Tx, input: WorkflowEventInput) {
     errorCode: input.errorCode,
     emittedAt: emittedAt.toISOString(),
     ...(input.followUpWorkflowRunId ? { followUpWorkflowRunId: input.followUpWorkflowRunId } : {}),
+    ...(changes ? { changes } : {}),
     ...(input.generationRenders ? { generationRenders: input.generationRenders } : {}),
     ...(generationRenderResults ? { generationRenderResults } : {}),
     ...(input.generationExport ? { generationExport: input.generationExport } : {}),

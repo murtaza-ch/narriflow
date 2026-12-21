@@ -12,7 +12,7 @@ export async function publishPersistedWorkflowEvent(event: WorkflowStageUpdatedE
   const parsed = workflowStageUpdatedEventSchema.parse(event);
   const project = await prisma.project.findUnique({ where: { id: parsed.projectId }, select: { workspaceId: true } });
   if (!project) return true;
-  await port.publish({ projectId: parsed.projectId, workspaceId: project.workspaceId }, progressEvent({ ...parsed, ingestJobId: parsed.ingestJobId ?? null, emittedAt: new Date(parsed.emittedAt) }));
+  await port.publish({ projectId: parsed.projectId, workspaceId: project.workspaceId }, progressEvent({ ...parsed, ingestJobId: parsed.ingestJobId ?? null, emittedAt: new Date(parsed.emittedAt), payload: parsed.changes ? { changes: parsed.changes } : null }));
   return true;
 }
 

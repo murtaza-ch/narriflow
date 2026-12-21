@@ -1,12 +1,22 @@
 import type { PrismaClient, WorkflowEvent } from "@prisma/client";
-import { PROGRESS_REPLAY_LIMIT, type WorkflowStageUpdatedEvent, workflowStageUpdatedEventSchema } from "@narriflow/validators/api/progress";
+import { PROGRESS_REPLAY_LIMIT, type ProgressChange, progressChangesSchema, type WorkflowStageUpdatedEvent, workflowStageUpdatedEventSchema } from "@narriflow/validators/api/progress";
 import { accessibleProjectWhere } from "./project-access";
 
-/** Progress transport carries no captions, artifacts or frozen work-set payload. */
-export function progressEvent(row: Pick<WorkflowEvent, "projectId" | "workflowRunId" | "ingestJobId" | "seq" | "stage" | "status" | "progress" | "errorCode" | "emittedAt">): WorkflowStageUpdatedEvent {
+/** The items a stored event names. A payload that no longer parses names the Project, so a viewer re-reads it rather than missing a change. */
+function changesOf(payload: WorkflowEvent["payload"]): ProgressChange[] | undefined {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload) || !("changes" in payload)) return undefined;
+  const parsed = progressChangesSchema.safeParse(payload.changes);
+  return parsed.success ? parsed.data : [{ kind: "project" }];
+}
+
+/** Progress transport carries no captions, artifacts or frozen work-set
+ * payload: the columns, and the bounded list of items the event changed. */
+export function progressEvent(row: Pick<WorkflowEvent, "projectId" | "workflowRunId" | "ingestJobId" | "seq" | "stage" | "status" | "progress" | "errorCode" | "emittedAt" | "payload">): WorkflowStageUpdatedEvent {
+  const changes = changesOf(row.payload);
   return workflowStageUpdatedEventSchema.parse({ event: "workflow.stage.updated", projectId: row.projectId,
     workflowRunId: row.workflowRunId, ...(row.ingestJobId ? { ingestJobId: row.ingestJobId } : {}),
-    seq: row.seq, stage: row.stage, status: row.status, progress: row.progress, errorCode: row.errorCode, emittedAt: row.emittedAt.toISOString() });
+    seq: row.seq, stage: row.stage, status: row.status, progress: row.progress, errorCode: row.errorCode, emittedAt: row.emittedAt.toISOString(),
+    ...(changes ? { changes } : {}) });
 }
 
 export interface ProgressReplay {

@@ -18,8 +18,8 @@ import {
   invalidateProject,
   projectQueries,
 } from "@narriflow/api-client/projects";
+import { invalidateProjectClips } from "@narriflow/api-client/clips";
 import {
-  invalidateAfterProgress,
   invalidateAfterTerminalProgress,
   useProgressStream,
 } from "@narriflow/api-client/progress";
@@ -193,8 +193,9 @@ const ProgressDisplayContext = createContext<ProgressDisplayContextValue | null>
 /**
  * Feeds the Project page's live workflow state. The connection belongs to the
  * shared progress stream (one per Project, also used by the upload and export
- * pages), which also refreshes the Project's cached reads on its 5-second
- * trailing throttle and once per terminal outcome. This provider holds what
+ * pages), which also keeps the Project's cached reads current: it writes each
+ * clip render's status into them, re-reads only the items an event names, and
+ * refreshes everything once per terminal outcome. This provider holds what
  * the stream delivered, joins it with the rendered history, and owns the
  * processing panel's displayed percent, so a panel that remounts (a tab
  * switch, a layout change) picks the bar up where it was.
@@ -309,7 +310,7 @@ function ProjectEventsState({
       void refreshFromSnapshot({
         read: () => runtime.queryClient.fetchQuery(projectQueries.snapshot(projects, scope, projectId)),
         seen: seenProgress,
-        refresh: () => invalidateAfterProgress(runtime.queryClient, scope, projectId),
+        refresh: () => invalidateProjectClips(runtime.queryClient, scope, projectId),
         running: refreshRunning,
       });
     }, REFRESH_WITHOUT_STREAM_MS);
