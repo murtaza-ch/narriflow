@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { PROGRESS_CHANGES_MAX, type ProgressChange, boundedProgressChanges, workflowStageUpdatedEventSchema } from "./workflow";
 
 const uuid = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
-const render = (i: number): ProgressChange => ({ kind: "render", id: uuid(i), clipId: uuid(10_000 + i), aspectRatio: "9:16", status: "completed" });
+const render = (i: number): ProgressChange => ({ kind: "render", id: uuid(i), clipId: uuid(10_000 + i), aspectRatio: "9:16", status: "completed", completedAt: "2026-12-21T00:00:00.000Z" });
 
 describe("the items one event names", () => {
   test("none is no list, and a list within the cap is kept", () => {
@@ -26,5 +26,6 @@ describe("the items one event names", () => {
     expect(workflowStageUpdatedEventSchema.safeParse({ ...base, changes: [render(1)] }).success).toBe(true);
     expect(workflowStageUpdatedEventSchema.safeParse({ ...base, changes: Array.from({ length: PROGRESS_CHANGES_MAX + 1 }, (_, i) => render(i)) }).success).toBe(false);
     expect(workflowStageUpdatedEventSchema.safeParse({ ...base, changes: [{ ...render(1), downloadUrl: "https://signed.example/x" }] }).success).toBe(false);
+    expect(workflowStageUpdatedEventSchema.safeParse({ ...base, changes: [{ ...render(1), completedAt: undefined }] }).success).toBe(false);
   });
 });

@@ -47,7 +47,7 @@ function matches(row: Row, where: Row = {}): boolean {
 /** One Project over in-memory tables. A transaction that throws leaves them as they were, like PostgreSQL. */
 function fixture(options: { music?: boolean; live?: boolean } = {}) {
   const state = {
-    epochOpen: true, accessible: true, log: [] as string[], wakes: [] as string[], isolation: [] as Array<string | null>,
+    epochOpen: true, accessible: true, log: [] as string[], wakes: [] as string[], announced: [] as string[], isolation: [] as Array<string | null>,
     clip: [{ id: "00000000-0000-4000-8000-0000000000c1", projectId: PROJECT, workflowRunId: DETECTION, index: 4 }] as Row[],
     clipRender: [] as Row[], operationReceipt: [] as Row[],
     spareMoment: [{ id: SPARE, projectId: PROJECT, workflowRunId: DETECTION, rank: 0, clip: stored(options) }] as Row[],
@@ -112,10 +112,11 @@ function fixture(options: { music?: boolean; live?: boolean } = {}) {
       aggregate: async ({ where }: Row) => ({ _max: { index: state.clip.filter((row) => matches(row, where)).reduce<number | null>((max, row) => Math.max(max ?? 0, row.index), null) } }),
     },
   };
-  // The run insert and the dispatch ledger are SQL of their own; what matters here is which run is admitted and woken.
+  // The run insert, the dispatch ledger and the absorption event are SQL of their own; what matters here is which run is admitted, woken and announced.
   restores.push(
     spyOn(WorkflowRunLifecycle.prototype as any, "admitWithinTransaction").mockImplementation((async (_tx: unknown, input: Row) => ({ id: insert("workflowRun", { ...input, status: "queued", deploymentEpoch: 1, renderWorkSetFrozenAt: null }).id, created: true })) as never),
     spyOn(WorkflowRunLifecycle.prototype, "dispatchRunWithinTransaction").mockImplementation((async (_tx: unknown, id: string) => { state.wakes.push(id); return { reference: { dispatchId: id } }; }) as never),
+    spyOn(WorkflowRunLifecycle.prototype as any, "announceAbsorbed").mockImplementation((async (_tx: unknown, run: Row) => { state.announced.push(run.id); }) as never),
   );
   const context = createDatabaseTestContext();
   context.client = client as unknown as PrismaClient;
@@ -183,6 +184,8 @@ describe("adding a spare moment", () => {
     f.state.wakes = [];
     expect((await f.add()).workflowRunId).toBe(run.id);
     expect(f.state.wakes).toEqual([run.id]);
+    // The new clip's render joining the run is announced once; the retry changes nothing and announces nothing.
+    expect(f.state.announced).toEqual([run.id]);
     expect([f.state.clip.length, f.state.clipRender.length, f.renderRuns().length, f.state.operationReceipt.length]).toEqual([2, 1, 1, 1]);
   });
 

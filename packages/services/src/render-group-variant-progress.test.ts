@@ -103,10 +103,13 @@ describe("a finished render variant is owed to live progress", () => {
     const completed = transaction("automatic");
     await settle(lifecycle().completeClipRenderVariantWithinTransaction(completed.tx, attempt, RENDER, { storageKey: "renders/out.mp4", sizeBytes: 10, durationSec: 4 }));
     expect(events(completed.writes)[0]?.payload.generationRenderResults).toEqual([{ renderId: RENDER, status: "completed", errorCode: null }]);
-    // The clip's own render, by format: a viewer writes its status and re-reads that format's preview grants.
-    expect(events(completed.writes)[0]?.payload.changes).toEqual([{ kind: "render", id: RENDER, clipId: CLIP, aspectRatio: "1:1", status: "completed" }]);
+    // The clip's own render, by format, with the finish time just stored: a viewer writes both, so its next read of the Project agrees.
+    const stored = completed.writes.find((write) => write.model === "clipRender" && write.method === "update")?.args.data as { completedAt: Date };
+    expect(events(completed.writes)[0]?.payload.changes).toEqual([{ kind: "render", id: RENDER, clipId: CLIP, aspectRatio: "1:1", status: "completed", completedAt: stored.completedAt.toISOString() }]);
     const failed = transaction("automatic");
     await settle(lifecycle().failClipRenderVariantWithinTransaction(failed.tx, attempt, RENDER, "render_failed", "permanent"));
     expect(events(failed.writes)[0]?.payload.generationRenderResults).toEqual([{ renderId: RENDER, status: "failed", errorCode: "render_failed" }]);
+    // A failure's reason is not in the frame: a viewer re-reads it.
+    expect(events(failed.writes)[0]?.payload.changes).toEqual([{ kind: "render", id: RENDER, clipId: CLIP, aspectRatio: "1:1", status: "failed", completedAt: null }]);
   }));
 });

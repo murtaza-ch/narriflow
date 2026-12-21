@@ -291,6 +291,17 @@ describe("ingest progress through executor control", () => {
     expect(wakes.background.map(ids => ids.length)).toEqual([1, 1]);
   }));
 
+  test("a phase change names the Project for viewers to re-read; a download percent names nothing", bindServiceTestEnvironment(async () => {
+    const changes = (store: Store) => ordered(store.all("workflowEvent"), { seq: "asc" }).map(event => (event.payload as { changes?: unknown } | undefined)?.changes);
+    const started = world();
+    await control(started).execute({ command: { action: "process-start", fence }, verifiedRequest: verified() });
+    expect(changes(started)).toEqual([[{ kind: "project" }]]);
+    const reporting = world({ started: true });
+    downloading(reporting, 10);
+    await control(reporting).execute({ command: { action: "progress", fence, phase: "downloading", progress: 50 }, verifiedRequest: verified() });
+    expect(changes(reporting)[1]).toBeUndefined();
+  }));
+
   test("another phase or a report after the download ended writes only its receipt", bindServiceTestEnvironment(async () => {
     for (const [stage, progress, phase] of [["ingest_downloading", 10, "encoding"], ["ingest_normalizing", 75, "downloading"]] as const) {
       const store = world({ started: true });

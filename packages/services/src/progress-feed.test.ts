@@ -13,7 +13,7 @@ const row = (payload: unknown) => ({
 
 describe("a progress frame", () => {
   test("carries the items its event changed, and none of the stored generation payload", () => {
-    const changes = [{ kind: "render", id: RENDER, clipId: CLIP, aspectRatio: "9:16", status: "completed" }];
+    const changes = [{ kind: "render", id: RENDER, clipId: CLIP, aspectRatio: "9:16", status: "completed", completedAt: "2026-12-21T00:00:00.000Z" }];
     const frame = progressEvent(row({ changes, generationRenderResults: [{ renderId: RENDER, status: "completed", errorCode: null }] }));
     expect(frame.changes).toEqual(changes as never);
     expect(frame).not.toHaveProperty("generationRenderResults");

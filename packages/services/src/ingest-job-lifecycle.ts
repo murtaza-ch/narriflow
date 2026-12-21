@@ -178,6 +178,8 @@ export class IngestJobLifecycle {
       progress: number;
       errorCode?: string;
       notify?: boolean;
+      /** A download percent: the import's state is unchanged, so viewers re-read nothing. */
+      percentOnly?: boolean;
     },
     now: Date,
   ) {
@@ -197,6 +199,9 @@ export class IngestJobLifecycle {
       progress: input.progress,
       errorCode: input.errorCode ?? null,
       emittedAt: now.toISOString(),
+      // Every other ingest event moves the Project's import state (queued again, a new
+      // phase, ready, failed), which its header and processing view read from the Project.
+      ...(input.percentOnly ? {} : { changes: [{ kind: "project" as const }] }),
       ...(input.notify
         ? {
             notification: {
@@ -532,7 +537,7 @@ export class IngestJobLifecycle {
     // job row stays ours, but the claim's lease is checked again after the wait.
     await tx.$queryRaw`SELECT "id" FROM "Project" WHERE "id" = ${claim.projectId}::uuid FOR UPDATE`;
     const { now } = await this.ownedExecution(tx, ref, context);
-    await this.event(tx, { ...claim, transition: `${claim.claimId}:downloading:${percent}`, stage: "ingest_downloading", status: "running", progress: percent }, now);
+    await this.event(tx, { ...claim, transition: `${claim.claimId}:downloading:${percent}`, stage: "ingest_downloading", status: "running", progress: percent, percentOnly: true }, now);
     return undefined;
   }
 

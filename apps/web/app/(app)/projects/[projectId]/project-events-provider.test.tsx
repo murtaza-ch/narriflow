@@ -3,8 +3,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 let visible = true;
 const streams: Array<{ enabled?: boolean }> = [];
+// Only the stream is stubbed: a stubbed export replaces it for every module in the run, the progress hub included.
+const progress = await import("@narriflow/api-client/progress");
 mock.module("@narriflow/api-client/progress", () => ({
-  invalidateAfterTerminalProgress: async () => {},
+  ...progress,
   useProgressStream: (_runtime: unknown, _scope: unknown, _projectId: unknown, options: { enabled?: boolean }) => {
     streams.push(options);
   },

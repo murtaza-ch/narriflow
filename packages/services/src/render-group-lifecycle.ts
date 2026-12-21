@@ -215,11 +215,17 @@ type MemberSnapshot = {
   variant: MemberVariant | null;
 };
 
-/** What a viewer learns of one variant's new status: a clip's own render, or a format of an export. */
-function variantChange(variant: Pick<MemberVariant, "id" | "clipId" | "aspectRatio" | "exportVariant">, status: ClipRender["status"]): ProgressChange {
+/**
+ * What a viewer learns of one variant's new status: a clip's own render, or a
+ * format of an export. `completedAt` is the time just written for a completed
+ * render; every other status this names was written with none worth showing
+ * (queued again and started clear it, a failure is re-read with its reason).
+ */
+function variantChange(variant: Pick<MemberVariant, "id" | "clipId" | "aspectRatio" | "exportVariant">, status: ClipRender["status"], completedAt: Date | null = null): ProgressChange {
   return variant.exportVariant
     ? { kind: "export", id: variant.exportVariant.exportId, clipId: variant.clipId, status }
-    : { kind: "render", id: variant.id, clipId: variant.clipId, aspectRatio: clipAspectRatioFromDb[variant.aspectRatio], status };
+    : { kind: "render", id: variant.id, clipId: variant.clipId, aspectRatio: clipAspectRatioFromDb[variant.aspectRatio], status,
+      completedAt: status === "completed" && completedAt ? completedAt.toISOString() : null };
 }
 async function memberSnapshots(tx: Tx, groups: readonly RenderGroupRef[]): Promise<Map<string, MemberSnapshot[]>> {
   const groupIds = groups.map((group) => group.groupId);
@@ -1121,7 +1127,7 @@ export class RenderGroupLifecycle {
     await appendWorkflowEvent(tx, {
       projectId: parent.projectId, workflowRunId: parent.id, attemptId: attempt.token,
       stage: "clip_rendering", status: parent.status as "queued" | "running" | "waiting", progress: parent.progress,
-      errorCode: null, transition: `child_completed:${id}`, changes: [variantChange(variant, "completed")],
+      errorCode: null, transition: `child_completed:${id}`, changes: [variantChange(variant, "completed", now)],
       ...(variant.exportVariantId ? {} : { generationRenderResults: [{ renderId: id, status: "completed" as const, errorCode: null }] }),
     });
     return true;

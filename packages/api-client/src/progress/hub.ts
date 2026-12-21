@@ -120,10 +120,10 @@ function safely(callback: () => void): void {
  * join it. The hub also owns the cache effects of progress so they happen once.
  * Percent and stage go to the subscribers and cost no request. An event that
  * names changed items writes what it can into the cache (a clip render's
- * status) and re-reads only those items (that format's preview grants, that
- * export). Each terminal outcome refreshes what its run produced once. The
- * reads of one burst (a replay, events in one socket message) are made once,
- * when it ends.
+ * state) and re-reads only those items (that export, or the Project when the
+ * cache cannot take the change). Each terminal outcome refreshes what its run
+ * produced once. The reads of one burst (a replay, events in one socket
+ * message) are made once, when it ends.
  */
 export function createProgressHub(options: ProgressHubOptions): ProgressHub {
   const run = options.runStream ?? runProgressSocket;
@@ -165,7 +165,7 @@ export function createProgressHub(options: ProgressHubOptions): ProgressHub {
     }
     for (const member of entry.members) deliver(member, event);
     const { changes } = event;
-    if (changes) owe(entry, (work) => applyProgressChanges(options.queryClient, entry.scope, entry.projectId, changes, work));
+    if (changes) owe(entry, (work) => applyProgressChanges(options.queryClient, entry.scope, entry.projectId, event.seq, changes, work));
     // A replayed history can hold several terminal events in one burst: refresh once for it.
     if (isTerminalProgress(event) && remember(entry.terminalSeen, terminalProgressIdentity(event))) {
       owe(entry, (work) => {
