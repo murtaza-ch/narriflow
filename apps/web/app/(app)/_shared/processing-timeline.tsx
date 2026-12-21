@@ -11,10 +11,15 @@ interface ProcessingTimelineProps {
   endSec: number;
   disabled?: boolean;
   hasSource?: boolean;
+  /** The length probe gave up: the length can't be read before import. */
+  durationUnavailable?: boolean;
   /** Frames from across the source, drawn as a film strip behind the range. */
   frames?: string[];
   onChange: (start: number, end: number) => void;
 }
+
+/** What a link's length reads once its probe failed or timed out. */
+export const LENGTH_UNAVAILABLE_LABEL = "Couldn’t read this video’s length";
 
 /** Shortcuts worth a tap: only offered when they'd be a real part of the source. */
 const PRESET_SEC = 10 * 60;
@@ -33,6 +38,7 @@ export function ProcessingTimeline({
   endSec,
   disabled,
   hasSource,
+  durationUnavailable = false,
   frames = [],
   onChange,
 }: ProcessingTimelineProps) {
@@ -70,7 +76,7 @@ export function ProcessingTimeline({
         </Text>
         {showDetecting ? (
           <Text fontSize="12px" color="fg.subtle">
-            Detecting length…
+            {durationUnavailable ? LENGTH_UNAVAILABLE_LABEL : "Detecting length…"}
           </Text>
         ) : max > 0 ? (
           <Text

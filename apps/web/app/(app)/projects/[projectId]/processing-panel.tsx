@@ -455,7 +455,7 @@ export function ProcessingPanel(props: ProcessingPanelProps) {
         <FailureMessage>{userErrorMessage(ingestErrorCode)}</FailureMessage>
         {!props.canEdit ? null : ingestRecoveryAction(ingestErrorCode, props.ingestFromDrivePicker) === "new_upload" ? (
           <Button asChild size="sm" variant="subtle" alignSelf="flex-start" mt="1">
-            <Link href="/upload">{ingestRecoveryLabel(props.ingestFromDrivePicker)}</Link>
+            <Link href="/upload">{ingestRecoveryLabel(props.ingestFromDrivePicker, ingestErrorCode)}</Link>
           </Button>
         ) : (
           <Box mt="1">

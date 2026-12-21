@@ -6,6 +6,13 @@ describe("userErrorMessage", () => {
     expect(userErrorMessage("campaign_clip_stale")).toContain("changed");
   });
 
+  test("a missing or private linked video says so, apart from a provider refusal", () => {
+    const unavailable = userErrorMessage("source_link_unavailable");
+    expect(unavailable).toBe("This video isn't available. Check the link, or upload the file instead.");
+    expect(unavailable).not.toContain("refused");
+    expect(userErrorMessage("source_provider_access_denied")).toContain("refused");
+  });
+
   test("returns friendly copy for a known code", () => {
     expect(userErrorMessage("credits_exhausted")).toBe(
       USER_ERROR_MESSAGES.credits_exhausted,

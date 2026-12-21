@@ -7,7 +7,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 import wave
 
 from narriflow_media.fetch import ResolvedSource, SourceFetchFailure
@@ -38,6 +40,25 @@ class NativeSourceRuntimeTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(SourceFetchFailure) as failure:
             await self.resolved({"duration": 3601})
         self.assertEqual((failure.exception.code, failure.exception.retryable), ("ingest_max_duration_exceeded", False))
+
+    async def test_yt_dlp_names_a_missing_or_private_video_apart_from_a_provider_block(self):
+        async def failing(stderr):
+            async def run(*_args, **_kwargs):
+                return SimpleNamespace(returncode=1, stderr=stderr, stdout=b"")
+            runtime = YtDlpSourceRuntime(token_provider_url="http://127.0.0.1:4416", on_process_start=lambda pid: None)
+            with patch("narriflow_media.fetch_runtime.run_owned_process_async", run):
+                with self.assertRaises(SourceFetchFailure) as failure:
+                    await runtime._yt_dlp(["https://www.youtube.com/watch?v=_123456789-"], None)
+            return failure.exception.code, failure.exception.retryable
+        for stderr in [b"ERROR: [youtube] _123456789-: Video unavailable",
+                       b"ERROR: [youtube] _123456789-: Private video. Sign in if you've been granted access to this video",
+                       b"ERROR: [youtube] _123456789-: Video unavailable. This video has been removed by the uploader"]:
+            with self.subTest(stderr=stderr):
+                self.assertEqual(await failing(stderr), ("source_link_unavailable", False))
+        self.assertEqual(await failing(b"ERROR: [youtube] _123456789-: Sign in to confirm you're not a bot"),
+                         ("source_provider_access_denied", False))
+        self.assertEqual(await failing(b"ERROR: [youtube] _123456789-: Video unavailable. This content isn't available, try again later."),
+                         ("source_fetch_failed", True))
 
     async def test_a_finished_stream_or_a_video_at_the_limit_resolves(self):
         selected = await self.resolved({"duration": 3600, "live_status": "was_live", "is_live": False})

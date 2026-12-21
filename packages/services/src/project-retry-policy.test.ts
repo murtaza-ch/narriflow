@@ -44,6 +44,8 @@ describe("isAutoRetryableFailureCode", () => {
     expect(isAutoRetryableFailureCode("source_provider_access_denied")).toBe(
       false,
     ); // provider rejected the same download; a blind retry cannot recover it
+    expect(isAutoRetryableFailureCode("source_link_unavailable")).toBe(false); // missing or private video
+    expect(isAutoRetryableFailureCode("source_audio_video_mismatch")).toBe(false); // the file itself is wrong
   });
 
   test("is true for the task's named transient categories: socket/connection, timeouts, 429/5xx-derived codes", () => {

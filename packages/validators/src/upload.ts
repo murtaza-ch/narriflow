@@ -5,6 +5,8 @@ import { sourceLanguageCodeSchema } from "./language";
 
 // Larger sources use multipart transfer and conditional ranged-read pinning.
 export const MAX_UPLOAD_SIZE_BYTES = 10 * 1024 ** 3;
+/** The limit as the upload page names it ("10 GB" is 10 GiB, as the plan's caps are named). */
+export const MAX_UPLOAD_SIZE_LABEL = `${MAX_UPLOAD_SIZE_BYTES / 1024 ** 3} GB`;
 export const MAX_SINGLE_UPLOAD_SIZE_BYTES = 5 * 1024 ** 3;
 export const MAX_CONDITIONAL_COPY_SIZE_BYTES = 5 * 1024 ** 3 - 5 * 1024 ** 2;
 export const MAX_MEDIA_DURATION_SECONDS = 4 * 60 * 60;

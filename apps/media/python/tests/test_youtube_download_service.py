@@ -38,11 +38,18 @@ class DownloadServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('"outcome": "resolved", "host": "api.fastsaver.io"', logs.output[0])
 
     async def test_a_video_the_service_cannot_fetch_sends_the_user_to_upload(self):
-        request, _ = responding(201, [{"ok": False, "video_id": VIDEO, "error": "Video unavailable"}])
-        with self.assertLogs("narriflow_media.youtube_download_service", "WARNING"):
-            with self.assertRaises(SourceFetchFailure) as failure:
-                await resolve_service_download(TOKEN, VIDEO, timeout=180, request=request)
-        self.assertEqual((failure.exception.code, failure.exception.retryable), ("source_provider_access_denied", False))
+        for error, code in [("Video unavailable", "source_link_unavailable"),
+                            ("Private video. Sign in if you've been granted access to this video", "source_link_unavailable"),
+                            ("This video has been removed by the uploader", "source_link_unavailable"),
+                            ("Sign in to confirm your age", "source_provider_access_denied"),
+                            (None, "source_provider_access_denied")]:
+            with self.subTest(error=error):
+                request, _ = responding(201, [{"ok": False, "video_id": VIDEO, "error": error}])
+                with self.assertLogs("narriflow_media.youtube_download_service", "WARNING") as logs:
+                    with self.assertRaises(SourceFetchFailure) as failure:
+                        await resolve_service_download(TOKEN, VIDEO, timeout=180, request=request)
+                self.assertEqual((failure.exception.code, failure.exception.retryable), (code, False))
+                self.assertFalse(any(error and error in line for line in logs.output))
 
     async def test_account_refusals_are_permanent_and_outages_are_retryable(self):
         for status, retryable in [(401, False), (402, False), (403, False), (429, True), (502, True), (408, True), (0, True)]:

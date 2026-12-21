@@ -161,6 +161,17 @@ describe("Project view model", () => {
 		expect(draft.showProcessingPanel).toBe(false);
 	});
 
+	test("a draft whose import failed shows the failure, not the unfinished setup", () => {
+		const failed = view({
+			pack: { mode: "clip", draft: true },
+			project: { ingestStatus: "failed", ingestErrorCode: "source_link_unavailable" },
+			clips: [],
+		});
+		expect(failed.isDraftPack).toBe(true);
+		expect(failed.isIngestFailed).toBe(true);
+		expect(failed.showProcessingPanel).toBe(true);
+	});
+
 	test("a reclaimed source is reported once ingest is ready without a storage key", () => {
 		expect(view({ project: { sourceStorageKey: null } }).isSourceExpired).toBe(true);
 		expect(view({}).isSourceExpired).toBe(false);

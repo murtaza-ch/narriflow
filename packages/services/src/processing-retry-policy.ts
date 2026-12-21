@@ -22,6 +22,8 @@ export const PERMANENT_FAILURE_CODES: ReadonlySet<string> = new Set([
   "ingest_max_duration_exceeded",
   "source_live_unsupported",
   "source_media_invalid",
+  "source_audio_video_mismatch",
+  "source_link_unavailable",
   "upload_too_long",
   "credits_exhausted",
   "credits_reservation_released",

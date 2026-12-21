@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 from . import log_context
 from .control import ExecutionControlError
-from .fetch import SourceFetchFailure
+from .fetch import SourceFetchFailure, link_unavailable
 from .process import ChildCancellation, MediaProcessError, run_owned_process_async
 
 ACTOR = "coder2077~youtube-video-downloader"
@@ -104,7 +104,11 @@ async def resolve_service_download(token: str, media_id: str, *, timeout: float,
         _log("invalid_response")
         raise SourceFetchFailure("source_download_failed", True) from None
     if item.get("ok") is not True:
-        # Private, removed, age-restricted or blocked: the user uploads instead.
+        # Missing, private or removed: the link is wrong. Age-restricted or
+        # blocked: the provider refused. Either way the user uploads instead.
+        if link_unavailable(item.get("error")):
+            _log("unavailable_video")
+            raise SourceFetchFailure("source_link_unavailable")
         _log("refused_video")
         raise SourceFetchFailure("source_provider_access_denied")
     url, duration = item.get("download_url"), item.get("duration")

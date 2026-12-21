@@ -27,6 +27,8 @@ type YtNamespace = {
       host?: string;
       events?: {
         onReady?: (event: { target: YtPlayer }) => void;
+        /** A missing, private or non-embeddable video. */
+        onError?: (event: { data: number }) => void;
       };
     },
   ) => YtPlayer;
@@ -40,6 +42,8 @@ declare global {
 }
 
 const YT_SCRIPT_SRC = "https://www.youtube.com/iframe_api";
+/** How long the player may take to name the length before it counts as unreadable. */
+const YT_DURATION_PROBE_MS = 15_000;
 let ytApiPromise: Promise<YtNamespace> | null = null;
 
 function loadYoutubeApi(): Promise<YtNamespace> {
@@ -85,6 +89,8 @@ interface VideoPreviewProps {
       }
     | null;
   onDurationKnown: (seconds: number) => void;
+  /** A YouTube link's length couldn't be read: the player failed or timed out. */
+  onDurationUnavailable?: () => void;
   /** Detected source duration — rendered as the MediaWell timecode chip. */
   durationSec?: number | null;
 }
@@ -140,17 +146,32 @@ function LinkPreview({
 function YoutubePreview({
   videoId,
   onDurationKnown,
+  onDurationUnavailable,
   durationSec,
 }: {
   videoId: string;
   onDurationKnown: (seconds: number) => void;
+  onDurationUnavailable?: () => void;
   durationSec?: number | null;
 }) {
   const playerHostId = useId();
   const playerRef = useRef<YtPlayer | null>(null);
+  // Held in refs so a parent's re-render never rebuilds the player or restarts the probe.
+  const knownRef = useRef(onDurationKnown);
+  knownRef.current = onDurationKnown;
+  const unavailableRef = useRef(onDurationUnavailable);
+  unavailableRef.current = onDurationUnavailable;
 
   useEffect(() => {
     let cancelled = false;
+    let settled = false;
+    // The probe settles once: a length, or the player's error, the API failing to load, or the time running out.
+    const giveUp = () => {
+      if (cancelled || settled) return;
+      settled = true;
+      unavailableRef.current?.();
+    };
+    const timeout = window.setTimeout(giveUp, YT_DURATION_PROBE_MS);
     loadYoutubeApi()
       .then((YT) => {
         if (cancelled) return;
@@ -164,18 +185,21 @@ function YoutubePreview({
             onReady: (event) => {
               const seconds = event.target.getDuration();
               if (Number.isFinite(seconds) && seconds > 0) {
-                onDurationKnown(Math.floor(seconds));
+                settled = true;
+                window.clearTimeout(timeout);
+                knownRef.current(Math.floor(seconds));
               }
             },
+            onError: giveUp,
           },
         });
       })
-      .catch(() => {
-        // Fallback: leave duration unknown; user can still proceed without trim.
-      });
+      // The length stays unknown; the user can still proceed without trim.
+      .catch(giveUp);
 
     return () => {
       cancelled = true;
+      window.clearTimeout(timeout);
       try {
         playerRef.current?.destroy();
       } catch {
@@ -183,7 +207,7 @@ function YoutubePreview({
       }
       playerRef.current = null;
     };
-  }, [videoId, playerHostId, onDurationKnown]);
+  }, [videoId, playerHostId]);
 
   return (
     <MediaWell
@@ -289,6 +313,7 @@ function LocalVideoPreview({
 export function VideoPreview({
   source,
   onDurationKnown,
+  onDurationUnavailable,
   durationSec,
 }: VideoPreviewProps) {
   // Forward RSS-known duration upward so the timeline becomes interactive.
@@ -347,6 +372,7 @@ export function VideoPreview({
       <YoutubePreview
         videoId={id}
         onDurationKnown={onDurationKnown}
+        onDurationUnavailable={onDurationUnavailable}
         durationSec={durationSec}
       />
     );

@@ -257,8 +257,9 @@ export function deriveProjectView(detail: ProjectDetail, project: ProjectRecord)
 		clips.length > 0 &&
 		!earlierStageUnfinished &&
 		(render.status === "failed" || (renderRunning && detail.hasSettledRenderBatch));
+	// A draft whose import failed has nothing left to set up: its failure and recovery show instead.
 	const showProcessingPanel =
-		hasCommittedPack &&
+		(hasCommittedPack || (isDraftPack && isIngestFailed)) &&
 		(clips.length === 0
 			? ingestInProgress || isIngestFailed || runInFlight || runFailed || quotaBlockedMidFlight
 			: !clipsStayVisible && (pipeline.hasUnfinishedProcessing || !renderStageSucceeded));

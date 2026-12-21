@@ -294,6 +294,8 @@ export const USER_ERROR_MESSAGES: Record<string, string> = {
 		"We couldn't fetch that video. Make sure it's public and still available, then try again.",
 	source_provider_access_denied:
 		"The video provider refused this import. Upload the video file instead.",
+	source_link_unavailable:
+		"This video isn't available. Check the link, or upload the file instead.",
 	worker_command_missing:
 		"Our processing service is temporarily unavailable. Please try again shortly, or contact support if this continues.",
 	link_download_missing_file:

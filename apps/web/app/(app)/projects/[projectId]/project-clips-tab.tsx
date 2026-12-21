@@ -76,7 +76,7 @@ function ClipsTabLayout({
 	const durationSec = project.sourceDurationSeconds;
 	const timecode = typeof durationSec === "number" && durationSec > 0 ? formatDuration(durationSec) : undefined;
 
-	if (view.isDraftPack) {
+	if (view.isDraftPack && !view.showProcessingPanel) {
 		return (
 			<Flex
 				align="center"

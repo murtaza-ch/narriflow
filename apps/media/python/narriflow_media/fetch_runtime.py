@@ -12,7 +12,7 @@ from typing import Callable
 from threading import Event
 from urllib.parse import urlsplit
 
-from .fetch import DownloadedSource, ProviderAccessBlocked, ResolvedSource, SourceFetchFailure, probe_failure
+from .fetch import DownloadedSource, ProviderAccessBlocked, ResolvedSource, SourceFetchFailure, link_unavailable, probe_failure
 from .manifest import MAX_SOURCE_BYTES, YouTubeSource, toolchain_versions
 from .process import FILE_SIZE_LIMIT_EXIT_CODE, PROGRESS_MARKER, ChildCancellation, printed_output, report_progress_line, run_owned_process_async
 from .proxy import BoundProxySession
@@ -121,6 +121,8 @@ class YtDlpSourceRuntime:
                 raise ProviderAccessBlocked()
             if b"live event will begin" in diagnostic or b"premieres in" in diagnostic:
                 raise SourceFetchFailure("source_live_unsupported")
+            if link_unavailable(diagnostic):
+                raise SourceFetchFailure("source_link_unavailable")
             raise SourceFetchFailure("source_fetch_failed", True)
         if self._helper is not None:
             self._helper.assert_live()

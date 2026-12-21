@@ -19,7 +19,8 @@ Metadata and download use the same `mweb` client, Deno and token provider.
 configuration out of the import policy. Tokens are generated per video. No
 account cookies, static tokens, remote script downloads or public token server
 are used. A YouTube bot-check response is the permanent failure
-`source_provider_access_denied`, which sends the user to file upload.
+`source_provider_access_denied`, and a missing, private or removed video is
+`source_link_unavailable`; both send the user to file upload.
 
 ## Development: laptop agent
 
@@ -52,8 +53,9 @@ The proxy settings below are ignored while the token is set.
   Apify account; failed links are free.
 - The link lasts about five minutes and allows three opens, so it is never
   stored or retried later; a retry of the operation resolves a new link.
-- A video the service cannot fetch fails as `source_provider_access_denied`
-  (upload instead). A rejected token or exhausted credit (401/402/403) is the
+- A missing, private or removed video fails as `source_link_unavailable`;
+  any other video the service cannot fetch fails as
+  `source_provider_access_denied`. Both send the user to upload instead. A rejected token or exhausted credit (401/402/403) is the
   permanent `source_download_failed`; a service outage is the retryable one.
 - Logs: `{"message":"youtube_download_service","outcome":"resolved","host":...}`;
   never the token or the file URL.

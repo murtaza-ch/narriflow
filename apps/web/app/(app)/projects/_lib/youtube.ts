@@ -17,6 +17,12 @@ export function youtubeFrameUrls(id: string): string[] {
   return [1, 2, 3].map((n) => `https://i.ytimg.com/vi/${id}/hq${n}.jpg`);
 }
 
+/** YouTube answers a missing frame (no such video, or no such size) with a
+ * 120-pixel grey stand-in rather than an error; it counts as no frame. */
+export function isYoutubeStandInFrame(image: { naturalWidth: number }): boolean {
+  return image.naturalWidth > 0 && image.naturalWidth <= 120;
+}
+
 export function youtubeThumbnailUrl(id: string, quality: "max" | "hq" = "max") {
   const file = quality === "max" ? "maxresdefault.jpg" : "hqdefault.jpg";
   return `https://i.ytimg.com/vi/${id}/${file}`;

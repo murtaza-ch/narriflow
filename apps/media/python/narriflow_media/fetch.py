@@ -36,6 +36,18 @@ class ProviderAccessBlocked(SourceFetchFailure):
         super().__init__("source_provider_access_denied")
 
 
+_LINK_UNAVAILABLE = re.compile(r"video unavailable|private video|video is private|has been removed|no longer available|video does not exist")
+
+
+def link_unavailable(message: str | bytes | None) -> bool:
+    """YouTube's wording for a missing, private or removed video: no exit or retry
+    fetches it. "Try again later" is a rate limit dressed in the same words."""
+    if isinstance(message, bytes):
+        message = message.decode(errors="replace")
+    text = message.lower() if isinstance(message, str) else ""
+    return bool(_LINK_UNAVAILABLE.search(text)) and "try again later" not in text
+
+
 def probe_failure(stderr: bytes) -> SourceFetchFailure:
     """A coded permanent verdict on the file ends the job. Anything else is worth retrying."""
     try:

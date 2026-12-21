@@ -9,7 +9,7 @@ import type { ProjectListItem } from "../_lib/api";
 import { LINK_PROVIDERS } from "@narriflow/validators";
 import { formatDuration } from "@/lib/format";
 import { socialLogoSrc } from "@/lib/social-logos";
-import { extractYoutubeId, youtubeThumbnailUrl } from "../_lib/youtube";
+import { extractYoutubeId, isYoutubeStandInFrame, youtubeThumbnailUrl } from "../_lib/youtube";
 import { gradientForId } from "../_lib/gradient";
 
 /** The service's own logo for a source that has one (YouTube, a Google Drive or Dropbox link), else null. */
@@ -154,6 +154,15 @@ function YoutubeThumb({
       <GradientThumb projectId={fallbackId} sourceType="youtube" iconSize={32} />
     );
   }
+  // The full-size frame may not exist; the smaller one always does for a real video.
+  const frameFailed = () => {
+    if (!usedFallback) {
+      setUsedFallback(true);
+      setSrc(youtubeThumbnailUrl(youtubeId, "hq"));
+    } else {
+      setFailedAll(true);
+    }
+  };
 
   return (
     <Image
@@ -165,13 +174,9 @@ function YoutubeThumb({
       unoptimized
       loading={priority ? "eager" : "lazy"}
       fetchPriority={fetchPriority}
-      onError={() => {
-        if (!usedFallback) {
-          setUsedFallback(true);
-          setSrc(youtubeThumbnailUrl(youtubeId, "hq"));
-        } else {
-          setFailedAll(true);
-        }
+      onError={frameFailed}
+      onLoad={(event) => {
+        if (isYoutubeStandInFrame(event.currentTarget)) frameFailed();
       }}
     />
   );

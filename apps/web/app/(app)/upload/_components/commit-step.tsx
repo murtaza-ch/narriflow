@@ -27,6 +27,7 @@ import { LanguageSelect } from "./language-select";
 import { RecipeSetup, type RecipeLooks } from "./recipe-picker";
 import { formDraftFinishing, importGenerationContext, type UploadRecipeContext, type UploadRecipeForm } from "../_lib/upload-recipe-form";
 import { VideoPreview } from "./video-preview";
+import { LENGTH_UNAVAILABLE_LABEL } from "../../_shared/processing-timeline";
 import { PlanLimitNotice } from "../../_components/plan-limit-notice";
 import type { UpgradePrompt } from "../../_components/upgrade";
 import { UploadRefusalUpgrade } from "./upload-session-status";
@@ -166,6 +167,8 @@ export function CommitStep({
   const { mode } = settings.clip;
 
   const [durationSec, setDurationSec] = useState<number | null>(null);
+  // The length probe gave up; the import itself still reads the length.
+  const [durationUnavailable, setDurationUnavailable] = useState(false);
   const [startSec, setStartSec] = useState(0);
   const [endSec, setEndSec] = useState(0);
 
@@ -267,6 +270,7 @@ export function CommitStep({
               <VideoPreview
                 source={{ kind: "link", url: linkUrl, provider: "youtube" }}
                 onDurationKnown={handleDurationKnown}
+                onDurationUnavailable={() => setDurationUnavailable(true)}
                 durationSec={durationSec}
               />
             </Box>
@@ -298,6 +302,7 @@ export function CommitStep({
             startSec={startSec}
             endSec={endSec}
             frames={youtubeFrameUrls(youtubeId)}
+            unknown={durationUnavailable ? LENGTH_UNAVAILABLE_LABEL : undefined}
             onChange={(start, end) => {
               setStartSec(start);
               setEndSec(end);

@@ -1,6 +1,6 @@
 "use client";
 
-import { type GenerationMode, type LinkProviderId, uploadMimeTypeByExtension, uploadMimeTypes } from "@narriflow/validators";
+import { type GenerationMode, type LinkProviderId, MAX_UPLOAD_SIZE_LABEL, uploadMimeTypeByExtension, uploadMimeTypes } from "@narriflow/validators";
 import { ArrowRight, Link2, Upload } from "lucide-react";
 import Link from "next/link";
 import { type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
@@ -257,7 +257,7 @@ export function SourceComposer({
                 </>
               )}
             </span>
-            <span className={styles.dropHint}>Video or audio · up to 10 GB</span>
+            <span className={styles.dropHint}>Video or audio · up to {MAX_UPLOAD_SIZE_LABEL}</span>
           </button>
         </div>
 

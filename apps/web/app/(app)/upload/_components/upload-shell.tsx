@@ -8,7 +8,7 @@ import { Button } from "@narriflow/ui/components/button";
 import { toaster } from "@narriflow/ui/components/toaster";
 import Link from "next/link";
 import type { BrandTemplateSummary, GenerationMode, LinkProviderId, RecipeSnapshot } from "@narriflow/validators";
-import { googleDriveFileViewUrl, hasFeature, MAX_UPLOAD_SIZE_BYTES, uploadMimeTypeForFile } from "@narriflow/validators";
+import { googleDriveFileViewUrl, hasFeature, MAX_UPLOAD_SIZE_BYTES, MAX_UPLOAD_SIZE_LABEL, uploadMimeTypeForFile } from "@narriflow/validators";
 import { SourceComposer } from "@/app/_components/source-composer/source-composer";
 import { checkSourceFile, checkSourceLink, type LinkProblem } from "@/app/_components/source-composer/source-checks";
 import { receiveDrivePick, receiveHandedOffFile } from "@/app/_components/source-composer/source-handoff";
@@ -380,7 +380,7 @@ export function UploadShell({
       return;
     }
     if (file.size > MAX_UPLOAD_SIZE_BYTES) {
-      setErrorMessage("That file is over the 10 GiB limit. Trim it before uploading.");
+      setErrorMessage(`That file is over the ${MAX_UPLOAD_SIZE_LABEL} limit. Trim it before uploading.`);
       return;
     }
     if (!uploadMimeTypeForFile(file)) {

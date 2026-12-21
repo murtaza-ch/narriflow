@@ -180,8 +180,12 @@ export function rememberBoundedIdentity(
 
 export type IngestRecoveryAction = "retry" | "new_upload";
 
-/** Provider access denials are deterministic for the same link and worker
- * runtime, a changed upload can't be re-verified, and a Google Drive Picker
+/** A source file no retry can read: only a different file helps. */
+const UNREADABLE_SOURCE_CODES: ReadonlySet<string> = new Set(["source_media_invalid", "source_audio_video_mismatch"]);
+
+/** Provider access denials and a missing or private linked video are
+ * deterministic for the same link and worker runtime, an unreadable file stays
+ * unreadable, a changed upload can't be re-verified, and a Google Drive Picker
  * import (`fromDrivePicker`, decided by the source, not the error) keeps its
  * token only until its job ends, so no failure of it can be retried. Repeating
  * the same import is false recovery; start from a file. */
@@ -191,14 +195,17 @@ export function ingestRecoveryAction(
 ): IngestRecoveryAction {
   return fromDrivePicker ||
     errorCode === "source_provider_access_denied" ||
-    errorCode === "upload_source_changed"
+    errorCode === "source_link_unavailable" ||
+    errorCode === "upload_source_changed" ||
+    (errorCode != null && UNREADABLE_SOURCE_CODES.has(errorCode))
     ? "new_upload"
     : "retry";
 }
 
 /** The button that starts over from a new source. */
-export function ingestRecoveryLabel(fromDrivePicker = false): string {
-  return fromDrivePicker ? "Choose the file again" : "Upload video instead";
+export function ingestRecoveryLabel(fromDrivePicker = false, errorCode?: string | null): string {
+  if (fromDrivePicker) return "Choose the file again";
+  return errorCode != null && UNREADABLE_SOURCE_CODES.has(errorCode) ? "Upload a different file" : "Upload video instead";
 }
 
 /** What an ingest event says the import is doing, as the Project's `ingestStatus`. */

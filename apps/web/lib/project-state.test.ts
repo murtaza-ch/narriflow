@@ -23,6 +23,18 @@ describe("ingest recovery action", () => {
     );
   });
 
+  test("a source no retry can fix directs the user to a different file, never to a retry", () => {
+    for (const code of ["source_media_invalid", "source_audio_video_mismatch"]) {
+      expect(ingestRecoveryAction(code)).toBe("new_upload");
+      expect(ingestRecoveryLabel(false, code)).toBe("Upload a different file");
+    }
+    expect(ingestRecoveryAction("source_link_unavailable")).toBe("new_upload");
+    expect(ingestRecoveryLabel(false, "source_link_unavailable")).toBe("Upload video instead");
+    // A transient failure keeps its retry.
+    expect(ingestRecoveryAction("worker_stalled")).toBe("retry");
+    expect(ingestRecoveryAction("source_download_failed")).toBe("retry");
+  });
+
   test("a transient exhausted import remains manually retryable", () => {
     expect(ingestRecoveryAction("ingest_retries_exhausted")).toBe("retry");
   });

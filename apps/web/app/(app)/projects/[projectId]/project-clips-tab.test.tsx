@@ -7,6 +7,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 mock.module("next/navigation", () => ({ useRouter: () => ({ refresh() {}, push() {} }), usePathname: () => "/projects/p1", useSearchParams: () => new URLSearchParams() }));
 mock.module("@/app/_components/api-provider", () => ({ useApiRuntime: () => ({}), useWorkspaceScope: () => null }));
+// The panel reads the live project stream; here it only needs to be the one shown.
+mock.module("./processing-panel", () => ({ ProcessingPanel: () => <div data-testid="processing-panel" /> }));
 const { ProjectClipsTab } = await import("./project-clips-tab");
 const { UpgradeProvider } = await import("../../_components/upgrade");
 type Props = Parameters<typeof ProjectClipsTab>[0];
@@ -64,5 +66,19 @@ describe("the Clips tab before transcription", () => {
     const markup = render({ committedStart: null });
     expect(markup).toContain("Start transcription");
     expect(markup).not.toContain("Start with these settings");
+  });
+});
+
+describe("the Clips tab of a draft", () => {
+  test("an unfinished setup points back to it", () => {
+    const markup = render({ isDraftPack: true });
+    expect(markup).toContain("Finish setup");
+  });
+
+  test("a failed import shows its failure instead of the unfinished setup", () => {
+    const markup = render({ isDraftPack: true, isIngestFailed: true, showProcessingPanel: true });
+    expect(markup).not.toContain("Finish setup");
+    expect(markup).not.toContain("setup isn");
+    expect(markup).toContain('data-testid="processing-panel"');
   });
 });

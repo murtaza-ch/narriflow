@@ -194,7 +194,7 @@ export function ProjectHeader({
 								)}
 								{view.canEdit && view.isIngestFailed && retryRecovery === "new_upload" && (
 									<Button size="sm" variant="subtle" asChild alignSelf="flex-start">
-										<Link href="/upload">{ingestRecoveryLabel(view.ingestFromDrivePicker)}</Link>
+										<Link href="/upload">{ingestRecoveryLabel(view.ingestFromDrivePicker, project.ingestErrorCode)}</Link>
 									</Button>
 								)}
 							</Stack>

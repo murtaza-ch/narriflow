@@ -7,7 +7,7 @@ import { Button } from "@narriflow/ui/components/button";
 import { Spinner } from "@narriflow/ui/components/spinner";
 import { userErrorMessage } from "@narriflow/validators";
 import { useMutation } from "@tanstack/react-query";
-import { ingestRecoveryLabel } from "@/lib/project-state";
+import { ingestRecoveryAction, ingestRecoveryLabel } from "@/lib/project-state";
 import { PlanLimitNotice } from "../../_components/plan-limit-notice";
 import { useUpgrade } from "../../_components/upgrade";
 import { useIntake } from "../_lib/intake-context";
@@ -87,10 +87,10 @@ export function RetryImportBand({
         {quota?.higherPlanNote ? <PlanLimitNotice message={quota.higherPlanNote} actionLabel="See plans" /> : null}
         <Box>
           <Flex align="center" gap="2" wrap="wrap">
-            {fromDrivePicker ? (
-              // The token ended with the job; only a new pick helps.
+            {ingestRecoveryAction(errorCode, fromDrivePicker) === "new_upload" ? (
+              // A Drive token ended with its job, and an unreadable or missing source stays so: only a new source helps.
               <Button asChild size="sm">
-                <Link href="/upload">{ingestRecoveryLabel(fromDrivePicker)}</Link>
+                <Link href="/upload">{ingestRecoveryLabel(fromDrivePicker, errorCode)}</Link>
               </Button>
             ) : (
               <Button type="button" size="sm" disabled={retry.isPending} onClick={() => retry.mutate()}>
