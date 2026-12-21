@@ -40,9 +40,11 @@ export interface RequestObservation {
  * awaits is not counted. `handlerMs` is the app's own work (admission, validation, the handler);
  * `flushMs` follows it: confirming the dispatches the handler committed, which a 2xx waits for.
  * `transactionMs` is the handler's transactions, BEGIN to the answer to COMMIT or ROLLBACK, summed.
- * `slotWaitMs` is the wait for a Database Slot. `schedulerMs` sums the calls that confirm a dispatch
- * with its destination (Workflow create or event, Modal spawn, progress socket) wherever they ran;
- * concurrent calls overlap, so it can exceed the phase that held them.
+ * `slotWaitMs` is the wait for a Database Slot, refused waits included. `schedulerMs` sums the
+ * scheduler's `deliver` calls wherever they ran: the destination (Workflow create or event, Modal
+ * spawn, progress socket) plus any database work a delivery does itself, such as a progress page's
+ * claims and settlements. It is not pure destination latency; progress revocation, which bypasses
+ * the scheduler, is not counted. Concurrent calls overlap, so it can exceed the phase that held them.
  */
 export interface RequestPhases {
   handlerMs?: number;

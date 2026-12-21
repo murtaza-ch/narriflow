@@ -863,6 +863,18 @@ test("a scope measures its transactions and its wait for a slot, with those of s
   });
 });
 
+test("a scope whose wait for a slot is refused still records that wait", async () => {
+  await quietly(async () => {
+    // Another holder keeps the only slot; the request's wait runs out.
+    let now = 0;
+    const slots: IsolateSlots = new IsolateSlots({ capacity: 1, clock: () => now, sleep: async (ms) => { now += ms; } });
+    slots.take();
+    const scope = createDatabaseScope({ adapter: recordingPgAdapter().adapter, slots });
+    await expect(withDatabaseScope(scope, () => getPrismaClient()!.$queryRaw`SELECT 1`)).rejects.toMatchObject({ name: "DatabaseBusyError" });
+    expect(scope.timing.slotWaitMs).toBeGreaterThan(0);
+  });
+});
+
 test("optional work never reclaims a long-lived permit; only authoritative acquisition at capacity does", () => {
   let now = 0;
   const slots = new IsolateSlots({ capacity: 3, reclaimMs: 1_000, clock: () => now });

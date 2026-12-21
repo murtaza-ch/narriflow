@@ -485,9 +485,16 @@ export class DatabaseScope {
     }
     const reason = priority === "cron" ? "cron" : this.parent?.holdsSlot() ? "nested" : this.reopening ? "reopen" : undefined;
     const startedAt = slots.now();
-    const permit = reason === "nested" ? slots.take()
-      : reason ? await slots.acquire("request", "overdraft")
-      : await slots.acquire(priority as WaitingPriority);
+    let permit: IsolateSlotPermit;
+    try {
+      permit = reason === "nested" ? slots.take()
+        : reason ? await slots.acquire("request", "overdraft")
+        : await slots.acquire(priority as WaitingPriority);
+    } catch (error) {
+      // A refused wait (DatabaseBusyError) still cost this request its time.
+      this.measure("slotWaitMs", slots.now() - startedAt);
+      throw error;
+    }
     const overdraft = reason !== undefined && slots.live > slots.capacity;
     if (overdraft) log("warn", "db_client_overdraft", { reason, live: slots.live, priority });
     const waitedMs = slots.now() - startedAt;
