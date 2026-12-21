@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test";
 import { Window } from "happy-dom";
-import { act, useState, useSyncExternalStore } from "react";
+import { act, useEffect, useState, useSyncExternalStore } from "react";
 import type { Root } from "react-dom/client";
 
 /**
@@ -53,10 +53,22 @@ mock.module("../loading", () => ({ default: () => <p data-loading="" /> }));
 
 /** Every form the page mounted, with what it opened with. */
 const forms: Array<{ resumed: string | null }> = [];
+/** Hand-offs the forms took (a file or Drive pick from home), and forms unmounted, which aborts their upload. */
+const handOffs: string[] = [];
+let unmounted = 0;
 let commit: (projectId: string) => void = () => {};
 mock.module("./upload-shell", () => ({
-  UploadShell: (props: { resumeData: { projectId: string } | null }) => {
+  UploadShell: (props: { resumeData: { projectId: string } | null; initialFile: boolean; initialDrive: boolean; initialMode: string }) => {
     useState(() => forms.push({ resumed: props.resumeData?.projectId ?? null }));
+    useState(() => {
+      if (props.initialFile) handOffs.push("file");
+      if (props.initialDrive) handOffs.push("drive");
+    });
+    useEffect(() => () => void unmounted++, []);
+    // What the form does with a handed-off file: take it and drop `?file=1` from the link.
+    useEffect(() => {
+      if (props.initialFile) navigate(props.initialMode === "caption_only" ? "/upload?mode=caption_only" : "/upload");
+    }, [props.initialFile, props.initialMode]);
     // What the link flow's Commit does: mark its own project, then rewrite the link.
     const entry = require("../_lib/upload-entry") as { useMarkCommittedEntry?: () => (projectId: string) => void };
     const mark = entry.useMarkCommittedEntry?.() ?? (() => {});
@@ -78,6 +90,8 @@ afterEach(async () => {
   await act(async () => root?.unmount());
   root = null;
   forms.length = 0;
+  handOffs.length = 0;
+  unmounted = 0;
 });
 afterAll(() => browser.close());
 
@@ -137,4 +151,25 @@ test("Commit's own rewrite to its project keeps the form; leaving it and coming 
   await go("/upload");
   await go("/upload?project=draft");
   expect(forms).toEqual([{ resumed: null }, { resumed: null }, { resumed: "draft" }]);
+});
+
+test("a file handed off from home is taken once, and dropping `?file=1` from the link keeps its upload", async () => {
+  await open("/upload?file=1&mode=caption_only");
+  expect(query).toBe("mode=caption_only");
+  await go("/upload");
+  expect(forms).toHaveLength(1);
+  expect(unmounted).toBe(0);
+  expect(handOffs).toEqual(["file"]);
+});
+
+test("a new import opened onto a hand-off link never takes the hand-off again", async () => {
+  await open("/upload?drive=1");
+  await act(async () => commit("draft"));
+  await settle();
+  // Back from the committed import to the link that carried the Drive pick, and to the one that carried a file.
+  await go("/upload?drive=1");
+  await go("/upload?project=draft");
+  await go("/upload?file=1");
+  expect(forms).toHaveLength(4);
+  expect(handOffs).toEqual(["drive"]);
 });

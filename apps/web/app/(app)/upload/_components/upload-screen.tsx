@@ -37,11 +37,12 @@ interface Entry {
   mode: "clip" | "caption_only";
 }
 
-function readEntry(params: URLSearchParams): Entry {
+/** Only the page's first import takes a hand-off: one reopened by a link (Back) would take the same file or pick again. */
+function readEntry(params: URLSearchParams, takesHandOff: boolean): Entry {
   return {
     url: params.get("url"),
-    file: params.get("file") === "1",
-    drive: params.get("drive") === "1",
+    file: takesHandOff && params.get("file") === "1",
+    drive: takesHandOff && params.get("drive") === "1",
     projectId: params.get("project"),
     mode: params.get("mode") === "caption_only" ? "caption_only" : "clip",
   };
@@ -58,17 +59,17 @@ export function UploadScreen() {
   if (!scope) return <UploadLoading />;
   return (
     <MarkCommittedEntry value={markCommitted}>
-      <UploadContent key={`${scope.workspaceId}:${generation}`} scope={scope} />
+      <UploadContent key={`${scope.workspaceId}:${generation}`} scope={scope} takesHandOff={generation === 0} />
     </MarkCommittedEntry>
   );
 }
 
-function UploadContent({ scope }: { scope: WorkspaceScope }) {
+function UploadContent({ scope, takesHandOff }: { scope: WorkspaceScope; takesHandOff: boolean }) {
   const { transport } = useApiRuntime();
   const router = useRouter();
   const params = useSearchParams();
   // The link is read once: Commit later rewrites it to `?project=`, which must not reload this page.
-  const [openedWith] = useState(() => readEntry(params));
+  const [openedWith] = useState(() => readEntry(params, takesHandOff));
   const [decision, setDecision] = useState<ResumeDecision>(
     openedWith.projectId ? { kind: "pending" } : { kind: "fresh" },
   );
