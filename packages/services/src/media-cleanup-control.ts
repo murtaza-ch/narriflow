@@ -5,7 +5,7 @@ import { appendExecutionDispatch, readExecutionDispatch } from "./execution-disp
 import { readExecutionAdmission } from "./execution-admission";
 import { collectExecutionDispatch } from "./execution-dispatch-runtime";
 import { executeExecutionPage, type ExecutionPageOutcome } from "./execution-page-receipt";
-import { MEDIA_CLEANUP_CLASSES, MEDIA_CLEANUP_ORIGINS } from "./media-cleanup-contract";
+import { MEDIA_CLEANUP_CLASSES, MEDIA_CLEANUP_ORIGINS, type OBJECT_SUPERSEDED } from "./media-cleanup-contract";
 import { sha256Hex } from "./execution-hash";
 import { databaseNow } from "./execution-clock";
 
@@ -37,7 +37,9 @@ export type MediaCleanupPageResult =
 /** Deletes exact keys and returns the keys R2 acknowledged. A key missing from
  * the result, or a thrown error, means the delete is unconfirmed. */
 export interface MediaCleanupStorage { deleteBatch(storageKeys: readonly string[], options: { signal: AbortSignal }): Promise<ReadonlySet<string>> }
-export type MediaCleanupHold = (tx: Tx, intent: Readonly<MediaCleanupObligation>, now: Date) => Promise<Date | null>;
+/** When a held row is asked again, or null to delete it. A plain Date parks the row as `object_retained`; a coded
+ * hold parks it with its own code, which the hold reads back on the next look. */
+export type MediaCleanupHold = (tx: Tx, intent: Readonly<MediaCleanupObligation>, now: Date) => Promise<Date | { until: Date; code: typeof OBJECT_SUPERSEDED } | null>;
 
 function validateIntent(row: MediaCleanupObligation) {
   if (!(MEDIA_CLEANUP_ORIGINS as readonly string[]).includes(row.origin) || !(MEDIA_CLEANUP_CLASSES as readonly string[]).includes(row.cleanupClass) ||
@@ -115,10 +117,12 @@ export function createMediaCleanupControl(options: { database: PrismaClient; reg
     for (const row of locked) {
       if (rows.length && clock() - started >= MEDIA_CLEANUP_HOLD_BUDGET_MS) break;
       rows.push(row);
-      let heldUntil: Date | null;
+      let heldUntil: Date | null, heldCode = "object_retained";
       try {
         validateIntent(row);
-        heldUntil = await options.hold(tx, row, now);
+        const held = await options.hold(tx, row, now);
+        heldUntil = held instanceof Date || held === null ? held : held.until;
+        if (held && !(held instanceof Date)) heldCode = held.code;
         if (heldUntil && (!Number.isFinite(heldUntil.getTime()) || heldUntil <= now)) throw new MediaCleanupControlError("cleanup_intent_invalid");
       } catch (error) {
         // One bad row must not stop the batch. It is kept, never deleted.
@@ -127,7 +131,7 @@ export function createMediaCleanupControl(options: { database: PrismaClient; reg
         later.push({ id: row.id, at: new Date(now.getTime() + PARKED_REVISIT_MS), code });
         continue;
       }
-      if (heldUntil) later.push({ id: row.id, at: heldUntil, code: "object_retained" });
+      if (heldUntil) later.push({ id: row.id, at: heldUntil, code: heldCode });
       else deletable.push({ id: row.id, objectKey: row.objectKey });
     }
     const outOfBudget = rows.length < locked.length;

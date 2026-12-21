@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { MediaCleanupObligation } from "@prisma/client";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
-import { mediaCleanupObjectRetainUntil } from "./media-cleanup-holds";
+import { mediaCleanupObjectRetainUntil, SUPERSEDED_RENDER_PARK_MS } from "./media-cleanup-holds";
 import { createMediaCleanupControl, MEDIA_CLEANUP_HOLD_BUDGET_MS, MEDIA_CLEANUP_PAGE_GRID_MS, MEDIA_CLEANUP_PAGE_LIMIT, queueMediaCleanupBatchWithinTransaction, type MediaCleanupHold, type MediaCleanupStorage } from "./media-cleanup-control";
 
 /** An in-memory stand-in for the statements the cleanup page sends. It answers
@@ -295,5 +295,59 @@ describe("media cleanup page", () => {
     const reference = await f.queue([row.id]);
     expect(await page.run(reference)).toEqual({ kind: "sleep", until: at(90_000) });
     expect(f.log).not.toContain("claim");
+  });
+});
+
+describe("coded holds", () => {
+  test("a coded hold parks with its code, and a plain Date still parks as object_retained", async () => {
+    const f = fake(), coded = f.add(), plain = f.add(), until = at(3_600_000);
+    const hold: MediaCleanupHold = async (_tx, intent) => intent.id === coded.id ? { until, code: "object_superseded" } : until;
+    const { control: page } = control(f, { async deleteBatch(keys) { return new Set(keys); } }, { hold });
+    expect(await page.run(await f.queue([coded.id, plain.id]))).toMatchObject({ processed: 2, deleted: 0 });
+    expect(f.rows.get(coded.id)).toMatchObject({ completedAt: null, claimId: null, failureCode: "object_superseded", nextAttemptAt: until, updatedAt: at(0) });
+    expect(f.rows.get(plain.id)).toMatchObject({ completedAt: null, claimId: null, failureCode: "object_retained", nextAttemptAt: until });
+  });
+
+  test("a coded hold at or before now is invalid, parked for a day and never deleted", async () => {
+    const f = fake(), row = f.add();
+    const { control: page } = control(f, { async deleteBatch() { throw new Error("must not delete"); } }, { hold: async (_tx, _intent, now) => ({ until: now, code: "object_superseded" }) });
+    expect(await page.run(await f.queue([row.id]))).toMatchObject({ processed: 1, deleted: 0 });
+    expect(f.rows.get(row.id)).toMatchObject({ completedAt: null, failureCode: "cleanup_intent_invalid", nextAttemptAt: at(86_400_000) });
+  });
+
+  test("a superseded render file is deleted one grace after its parking, and a hold between looks restarts the grace", async () => {
+    const key = "execution/1/t/o/variant", group = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", clip = "88888888-8888-4888-8888-888888888888", project = "11111111-1111-4111-8111-111111111111";
+    const renders: Array<{ clipId: string; exportVariantId: string | null; storageKey: string | null }> = [{ clipId: clip, exportVariantId: null, storageKey: "execution/1/t2/o/newer" }];
+    const none = { findUnique: async () => null };
+    const f = fake({ visualAsset: none, audioAsset: none, brandFont: none,
+      executionArtifact: { findUnique: async ({ where }: { where: { storageKey: string } }) => where.storageKey === key
+        ? { id: "artifact", storageKey: key, role: "render_variant", attemptToken: "token", committedAt: at(-1), grantExpiresAt: at(-200_000), attempt: { operationDeadlineAt: at(-200_000) } } : null },
+      executionAttempt: { findUniqueOrThrow: async () => ({ dispatch: { subjectKind: "render_group", subjectId: group } }) },
+      renderGroup: { findUnique: async () => ({ clipId: clip, status: "completed", workflowRun: { projectId: project, status: "completed" } }) },
+      project: { findUnique: async () => ({ purgeStartedAt: null, sourceStorageKey: "projects/p/source.mp4" }) },
+      clip: { findFirst: async () => ({ id: clip }) },
+      clipRender: { findFirst: async ({ where }: { where: Record<string, unknown> }) => renders.find(row => Object.entries(where).every(([column, value]) => row[column as keyof typeof row] === value)) ?? null },
+      clipExportVariant: { findFirst: async () => null }, frozenPublicationState: { findFirst: async () => null } });
+    const row = f.add({ objectKey: key });
+    const deletes: string[][] = [];
+    const { control: page } = control(f, { async deleteBatch(keys) { deletes.push([...keys]); return new Set(keys); } }, { hold: mediaCleanupObjectRetainUntil });
+    const look = async (ms: number) => { f.clock.now = at(ms); return page.run(await f.queue([row.id])); };
+    // First look: superseded, parked for the grace.
+    expect(await look(0)).toMatchObject({ processed: 1, deleted: 0 });
+    expect(f.rows.get(row.id)).toMatchObject({ failureCode: "object_superseded", nextAttemptAt: at(SUPERSEDED_RENDER_PARK_MS), updatedAt: at(0) });
+    // A re-render started before the grace ended: the row is held, which restarts the grace.
+    renders[0] = { ...renders[0]!, storageKey: null };
+    expect(await look(SUPERSEDED_RENDER_PARK_MS)).toMatchObject({ processed: 1, deleted: 0 });
+    expect(f.rows.get(row.id)).toMatchObject({ failureCode: "object_retained", nextAttemptAt: at(SUPERSEDED_RENDER_PARK_MS + 86_400_000) });
+    // The re-render finished: superseded again, so a fresh grace, not a delete.
+    renders[0] = { ...renders[0]!, storageKey: "execution/1/t3/o/newest" };
+    const again = SUPERSEDED_RENDER_PARK_MS + 86_400_000;
+    expect(await look(again)).toMatchObject({ processed: 1, deleted: 0 });
+    expect(f.rows.get(row.id)).toMatchObject({ failureCode: "object_superseded", nextAttemptAt: at(again + SUPERSEDED_RENDER_PARK_MS), updatedAt: at(again) });
+    expect(deletes).toEqual([]);
+    // Still superseded one grace later: deleted.
+    expect(await look(again + SUPERSEDED_RENDER_PARK_MS)).toMatchObject({ processed: 1, deleted: 1 });
+    expect(deletes).toEqual([[key]]);
+    expect(f.rows.get(row.id)).toMatchObject({ completedAt: at(again + SUPERSEDED_RENDER_PARK_MS) });
   });
 });

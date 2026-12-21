@@ -124,3 +124,31 @@ describe("admission wakes a parked row", () => {
     expect(update(raw).values).toEqual([[ID_A, ID_B], ["", ""]]);
   });
 });
+
+describe("wakes leave a superseded render's grace alone", () => {
+  test("wakeParkedMediaCleanup does not move an object_superseded row", async () => {
+    const due = new Date("2026-12-07T00:00:00.000Z");
+    const parked = [
+      { id: ID_A, completedAt: null, claimId: null, failureCode: "object_superseded", nextAttemptAt: due },
+      { id: ID_B, completedAt: null, claimId: null, failureCode: "object_retained", nextAttemptAt: due },
+    ];
+    let checked = false;
+    const tx = {
+      $queryRaw: async (query: unknown, ...values: unknown[]) => {
+        const sql = sqlText(query, query);
+        if (sql.startsWith('SELECT id FROM "MediaCleanupObligation"')) return [];
+        if (sql.includes('UPDATE "MediaCleanupObligation"')) {
+          // The statement's only failure-code predicate decides which rows move.
+          const codes = [...sql.matchAll(/"failureCode"\s*(=|IS|IN|<>|!=)\s*('[^']*'|NULL|\([^)]*\))/gi)];
+          expect(codes.map(match => match[0])).toEqual([`"failureCode" = 'object_retained'`]);
+          checked = true;
+          const ids = sqlValues(query, values)[0] as string[];
+          return parked.filter(row => ids.includes(row.id) && row.completedAt === null && row.claimId === null && row.failureCode === "object_retained").map(row => ({ id: row.id }));
+        }
+        throw new Error(`unexpected query: ${sql}`);
+      },
+    };
+    expect(await wakeParkedMediaCleanup(tx as never, [{ id: ID_A }, { id: ID_B }])).toEqual([ID_B]);
+    expect(checked).toBe(true);
+  });
+});
