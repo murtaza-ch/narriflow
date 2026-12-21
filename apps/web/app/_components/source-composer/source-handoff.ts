@@ -94,3 +94,8 @@ export function handOffDrivePick(pick: DrivePick): void {
 export function receiveDrivePick(): DrivePick | null {
   return drivePick;
 }
+
+/** The page that took `pick` lets it go, so no later page (Back, or a return to `?drive=1`) takes it again. */
+export function forgetDrivePick(pick: DrivePick): void {
+  if (drivePick === pick) drivePick = null;
+}

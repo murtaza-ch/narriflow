@@ -11,7 +11,7 @@ import type { BrandTemplateSummary, GenerationMode, LinkProviderId, RecipeSnapsh
 import { googleDriveFileViewUrl, hasFeature, MAX_UPLOAD_SIZE_BYTES, MAX_UPLOAD_SIZE_LABEL, uploadMimeTypeForFile } from "@narriflow/validators";
 import { SourceComposer } from "@/app/_components/source-composer/source-composer";
 import { checkSourceFile, checkSourceLink, type LinkProblem } from "@/app/_components/source-composer/source-checks";
-import { receiveDrivePick, receiveHandedOffFile } from "@/app/_components/source-composer/source-handoff";
+import { forgetDrivePick, receiveDrivePick, receiveHandedOffFile } from "@/app/_components/source-composer/source-handoff";
 import { clipLengthsTooLong, processedSeconds } from "../../_shared/clip-limit-and-lengths";
 import { PlanLimitNotice } from "../../_components/plan-limit-notice";
 import { LanguageSelect } from "./language-select";
@@ -130,6 +130,10 @@ export function UploadShell({
   // A link that can be imported opens its settings; anything else waits in the composer with the reason.
   // A Drive pick from home is read once, before the first render.
   const [handedDrive] = useState(() => (initialDrive ? receiveDrivePick() : null));
+  // Taken once this page shows it; a render React discards before then still finds it.
+  useEffect(() => {
+    if (handedDrive) forgetDrivePick(handedDrive);
+  }, [handedDrive]);
   const [opening] = useState((): { link: { url: string; provider: LinkProviderId } | null; url: string; notice: LinkProblem | null } => {
     if (handedDrive) return { link: { url: googleDriveFileViewUrl(handedDrive.fileId), provider: "gdrive" }, url: "", notice: null };
     if (!initialUrl?.trim()) return { link: null, url: "", notice: null };

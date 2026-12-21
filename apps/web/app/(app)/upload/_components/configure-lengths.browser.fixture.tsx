@@ -183,7 +183,7 @@ test("a Drive import opens Configure with the length Drive states", async () => 
 });
 
 /** The whole upload screen, its default Recipe asking for 90 seconds to 3 minutes. */
-async function mountScreen() {
+async function mountScreen({ initialDrive = false }: { initialDrive?: boolean } = {}) {
   const { createRoot } = await import("react-dom/client");
   const { ChakraProvider } = await import("@chakra-ui/react");
   const { system } = await import("@narriflow/ui/theme");
@@ -207,6 +207,7 @@ async function mountScreen() {
               brandTemplates={{ builtIns: [], mine: [], effectiveDefaultId: null }}
               brandProfiles={{ items: [], defaultId: null }}
               resumeData={null}
+              initialDrive={initialDrive}
               usageSummary={{ tier: "pro", usedCredits: 0, reservedCredits: 0, remainingCredits: 1000, limitCredits: 1000, maxUploadSeconds: 7200, renewsAt: "2026-12-01T00:00:00.000Z" }}
               youtubeImportAvailable
               youtubeImportUnavailableMessage=""
@@ -267,4 +268,17 @@ test("a fresh upload in place of an expired one uses what the form shows, under 
   await press(named("Start fresh upload"));
   await settle();
   expect(opened.map((request) => request.generationContext.contentPack.clipLengthRanges)).toEqual([["under_30s", "30_to_59s", "90s_to_3m"]]);
+});
+
+test("a Drive file picked on home opens once: a later page on the same link starts from the composer", async () => {
+  const { handOffDrivePick } = await import("@/app/_components/source-composer/source-handoff");
+  const opensDriveFile = () => named("Import & continue") !== undefined;
+  handOffDrivePick({ fileId: "file-1", accessToken: "token", name: "Episode 12.mp4" });
+  await mountScreen({ initialDrive: true });
+  expect(opensDriveFile()).toBe(true);
+  // The user changes the source and leaves, then comes back to /upload?drive=1.
+  await act(async () => root?.unmount());
+  browser.document.body.replaceChildren();
+  await mountScreen({ initialDrive: true });
+  expect(opensDriveFile()).toBe(false);
 });
