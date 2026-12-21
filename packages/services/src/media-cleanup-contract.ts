@@ -37,7 +37,7 @@ export const PROJECT_HELD_REVISIT_MS = 30 * 24 * 60 * 60_000;
 /** How long a render file must stay superseded (no row names it, nothing can still adopt it) before it is deleted.
  * It covers a Studio tab, a download or a copy that read the key just before the row moved on. */
 export const SUPERSEDED_RENDER_GRACE_MS = 24 * 60 * 60_000;
-/** The failure code of a row parked for that grace. Wakes move only `object_retained` rows, so they leave it alone. */
+/** The failure code of a row parked for that grace. Wakes move only `object_retained` rows, so they leave it alone; only a purge also asks it. */
 export const OBJECT_SUPERSEDED = "object_superseded";
 
 /** One provider delivery has this long to store its raw transcript, counted from before it

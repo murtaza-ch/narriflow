@@ -438,8 +438,8 @@ async function pageWork(tx: Tx, epoch: number, page: ReturnType<typeof parse>) {
     rows = await tx.$queryRaw<Position[]>(
       Prisma.sql`SELECT m.id,m."createdAt" AS at FROM "MediaCleanupObligation" m WHERE m."projectId"=${projectId}::uuid AND m."completedAt" IS NULL AND NOT EXISTS(SELECT 1 FROM "VisualAsset" v WHERE v."storageKey"=m."objectKey" AND v."deletedAt" IS NULL) ${after(page.after, "m")} ORDER BY m."createdAt",m.id LIMIT ${limit + 1}`,
     );
-    // A row parked behind the 30-day revisit is asked now: the purge waits for it.
-    await wakeParkedMediaCleanup(tx, rows.slice(0, limit).map((row) => ({ id: row.id })));
+    // A row parked behind the 30-day revisit or a superseded render's grace is asked now: the purge waits for it.
+    await wakeParkedMediaCleanup(tx, rows.slice(0, limit).map((row) => ({ id: row.id })), { purge: true });
     await wakeDrainedGeneratedInputs(tx, projectId, rows.slice(0, limit).map((row) => row.id));
     dispatchIds = (
       await queueMediaCleanupBatchWithinTransaction(

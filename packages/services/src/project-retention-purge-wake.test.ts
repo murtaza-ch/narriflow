@@ -6,6 +6,8 @@ import * as dispatches from "./execution-dispatch";
 import * as receipts from "./execution-page-receipt";
 import * as locks from "./execution-recovery-locks";
 import * as dispatchRuntime from "./execution-dispatch-runtime";
+import * as cleanupAdmission from "./media-cleanup-admission";
+import * as cleanupControl from "./media-cleanup-control";
 import { appendProjectPurgeWake, beginUserProjectPurge, createProjectRetentionExecution } from "./project-retention-execution";
 
 const PROJECT = "00000000-0000-4000-8000-000000000001", CLEANUP = "00000000-0000-4000-8000-000000000002";
@@ -17,15 +19,16 @@ afterEach(() => { for (const spy of spies.splice(0)) spy.mockRestore(); });
 const pageHash = (id: string) => createHash("sha256").update(JSON.stringify(["project-retention-page-v1", 1, id])).digest("hex");
 type Row = { reference: ExecutionDispatchReference; wakeKind: string | null };
 
-/** A Project with nothing pending for cleanup, and the purge's own dispatch rows. */
-function purge() {
+/** A Project with nothing pending for cleanup (or the open obligations in `plans`), and the purge's own dispatch rows. */
+function purge(plans: Array<{ id: string; at: Date }> = []) {
   const rows: Row[] = [], project: Record<string, unknown> = { id: PROJECT, workspaceId: "w", purgeStartedAt: null, purgeInventoryCompletedAt: null, purgeStorageVerifiedAt: null };
   let deleted = false;
   const proofs: unknown[] = [];
   const tx = {
-    $queryRaw: async (strings: TemplateStringsArray) => {
-      const sql = strings.join("?");
+    $queryRaw: async (query: TemplateStringsArray | { strings: string[] }) => {
+      const sql = ("strings" in query ? query.strings : query).join("?");
       if (sql.includes("COUNT(*)")) return [{ count: 1, bytes: 0n }];
+      if (sql.includes('FROM "MediaCleanupObligation" m WHERE m."projectId"') && sql.includes('ORDER BY m."createdAt"')) return plans;
       return /AS "?now/.test(sql) ? [{ now }] : [];
     },
     project: {
@@ -33,6 +36,7 @@ function purge() {
       update: async ({ data }: { data: Record<string, unknown> }) => Object.assign(project, data),
       delete: async () => { deleted = true; },
     },
+    $executeRaw: async () => 0,
     socialPost: { findFirst: async () => null },
     projectDeletionReceipt: { upsert: async () => {} },
   };
@@ -83,4 +87,19 @@ test("a new purge lists the files again", async () => {
   value.project.purgeInventoryCompletedAt = now;
   await beginUserProjectPurge(value.tx, PROJECT, 1);
   expect(value.project.purgeInventoryCompletedAt).toBeNull();
+});
+
+test("the purge's plans pass asks a row in a superseded render's grace now, not after the grace", async () => {
+  const OBLIGATION = "00000000-0000-4000-8000-000000000003", PLANS = "00000000-0000-4000-8000-000000000004";
+  const value = purge([{ id: OBLIGATION, at: now }]);
+  const woken: unknown[] = [];
+  spies.push(spyOn(cleanupAdmission, "wakeParkedMediaCleanup").mockImplementation(async (_tx, wakes, options) => { woken.push([wakes, options]); return []; }));
+  spies.push(spyOn(cleanupControl, "queueMediaCleanupBatchWithinTransaction").mockImplementation(async () => []));
+  await beginUserProjectPurge(value.tx, PROJECT, 1);
+  const [first] = value.rows as [Row];
+  const id = first.reference.subject.id.replace("permissions", "plans");
+  const plans = { wakeKind: null, reference: { ...first.reference, dispatchId: PLANS, subject: { kind: "maintenance" as const, id }, inputHash: pageHash(id) } };
+  value.rows.push(plans);
+  expect(await value.run(plans)).toEqual({ kind: "complete" });
+  expect(woken).toEqual([[[{ id: OBLIGATION }], { purge: true }]]);
 });

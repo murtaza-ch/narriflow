@@ -1,7 +1,7 @@
 import { lockRestoreMetadataPlans,readRestoreMetadataBarrier } from "./execution-restore-pages";
 import { readExecutionAdmission } from "./execution-admission";
 import type { Prisma, PrismaClient } from "@prisma/client";
-import type { MediaCleanupAdmissionStore, MediaCleanupObligationInput, MediaCleanupAdmissionOptions } from "./media-cleanup-contract";
+import { OBJECT_SUPERSEDED, type MediaCleanupAdmissionStore, type MediaCleanupObligationInput, type MediaCleanupAdmissionOptions } from "./media-cleanup-contract";
 import { queueMediaCleanupBatchWithinTransaction } from "./media-cleanup-control";
 
 export async function admitMediaCleanupObligations(
@@ -53,12 +53,16 @@ export async function admitMediaCleanupObligations(
 /** Pull a parked row's next check forward to its `notBefore` (database now when
  * absent), never later. Only a row that is open, unclaimed and parked by the
  * hold evaluator (`object_retained`) moves: a never-attempted row keeps the due
- * time its producer chose, and a storage-retry backoff keeps its own. Returns the
- * moved ids; the caller queues a page in the same transaction, so the earliest
- * moved row gets a page at its new due time. */
-export async function wakeParkedMediaCleanup(tx: Prisma.TransactionClient, wakes: ReadonlyArray<{ id: string; notBefore?: Date | null }>): Promise<string[]> {
+ * time its producer chose, and a storage-retry backoff keeps its own. A superseded
+ * render's grace (`object_superseded`) is left alone, except by a purge: a purged
+ * Project holds nothing, so its pass asks those rows now instead of waiting out the
+ * grace. Returns the moved ids; the caller queues a page in the same transaction, so
+ * the earliest moved row gets a page at its new due time. */
+export async function wakeParkedMediaCleanup(tx: Prisma.TransactionClient, wakes: ReadonlyArray<{ id: string; notBefore?: Date | null }>,
+  options: { purge?: boolean } = {}): Promise<string[]> {
   if (!wakes.length) return [];
   const ids = wakes.map(wake => wake.id), notBefores = wakes.map(wake => wake.notBefore?.toISOString() ?? "");
+  const codes = options.purge ? ["object_retained", OBJECT_SUPERSEDED] : ["object_retained"];
   // Lock every named row first, in the cleanup batch's exact order, so this
   // update cannot hold a later key while a cleanup page settling its batch waits on it.
   await tx.$queryRaw`SELECT id FROM "MediaCleanupObligation" WHERE id = ANY(${ids}::uuid[])
@@ -66,7 +70,7 @@ export async function wakeParkedMediaCleanup(tx: Prisma.TransactionClient, wakes
   const moved = await tx.$queryRaw<Array<{ id: string }>>`UPDATE "MediaCleanupObligation" AS m SET "nextAttemptAt" = LEAST(m."nextAttemptAt", wake.due), "updatedAt" = clock_timestamp() AT TIME ZONE 'UTC'
     FROM (SELECT w.id::uuid AS id, COALESCE(NULLIF(w."notBefore", '')::timestamp, clock_timestamp() AT TIME ZONE 'UTC') AS due
       FROM unnest(${ids}::text[], ${notBefores}::text[]) AS w(id, "notBefore")) AS wake
-    WHERE m.id = wake.id AND m."completedAt" IS NULL AND m."claimId" IS NULL AND m."failureCode" = 'object_retained' AND m."nextAttemptAt" > wake.due RETURNING m.id::text AS id`;
+    WHERE m.id = wake.id AND m."completedAt" IS NULL AND m."claimId" IS NULL AND m."failureCode" = ANY(${codes}::text[]) AND m."nextAttemptAt" > wake.due RETURNING m.id::text AS id`;
   return moved.map(row => row.id);
 }
 

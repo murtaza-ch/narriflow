@@ -59,7 +59,7 @@ describe("admission wakes a parked row", () => {
     const notBefore = new Date("2026-12-06T10:00:00.000Z");
     await admitMediaCleanupObligations(tx, rows(notBefore));
     expect(log).toEqual(["create", "read ids", "lock", "wake", "queue"]);
-    expect(update(raw).values).toEqual([[ID_A, ID_B], ["2026-12-06T10:00:00.000Z", ""]]);
+    expect(update(raw).values).toEqual([[ID_A, ID_B], ["2026-12-06T10:00:00.000Z", ""], ["object_retained"]]);
   });
 
   test("the page is due when the first admitted row, woken or not, can be claimed", async () => {
@@ -91,7 +91,8 @@ describe("admission wakes a parked row", () => {
     const sql = update(raw).sql;
     expect(sql).toContain('m."completedAt" IS NULL');
     expect(sql).toContain('m."claimId" IS NULL');
-    expect(sql).toContain(`m."failureCode" = 'object_retained'`);
+    expect(sql).toContain(`m."failureCode" = ANY(?::text[])`);
+    expect(update(raw).values[2]).toEqual(["object_retained"]);
     expect(sql).toContain('LEAST(m."nextAttemptAt", wake.due)');
     expect(sql).toContain('m."nextAttemptAt" > wake.due');
     expect(sql).toContain("clock_timestamp() AT TIME ZONE 'UTC'");
@@ -120,35 +121,41 @@ describe("admission wakes a parked row", () => {
 
   test("the purge's wake has no notBefore, so its due time is database now", async () => {
     const { tx, raw } = recorded();
-    await wakeParkedMediaCleanup(tx, [{ id: ID_A }, { id: ID_B, notBefore: null }]);
-    expect(update(raw).values).toEqual([[ID_A, ID_B], ["", ""]]);
+    await wakeParkedMediaCleanup(tx, [{ id: ID_A }, { id: ID_B, notBefore: null }], { purge: true });
+    expect(update(raw).values).toEqual([[ID_A, ID_B], ["", ""], ["object_retained", "object_superseded"]]);
   });
 });
 
-describe("wakes leave a superseded render's grace alone", () => {
-  test("wakeParkedMediaCleanup does not move an object_superseded row", async () => {
+describe("wakes leave a superseded render's grace alone; a purge asks it", () => {
+  /** Two parked rows, one in a superseded render's grace and one held. The fake applies the statement's only
+   * failure-code predicate, a list of codes passed as a parameter. */
+  function parkedPair() {
     const due = new Date("2026-12-07T00:00:00.000Z");
     const parked = [
       { id: ID_A, completedAt: null, claimId: null, failureCode: "object_superseded", nextAttemptAt: due },
       { id: ID_B, completedAt: null, claimId: null, failureCode: "object_retained", nextAttemptAt: due },
     ];
-    let checked = false;
     const tx = {
       $queryRaw: async (query: unknown, ...values: unknown[]) => {
         const sql = sqlText(query, query);
         if (sql.startsWith('SELECT id FROM "MediaCleanupObligation"')) return [];
         if (sql.includes('UPDATE "MediaCleanupObligation"')) {
-          // The statement's only failure-code predicate decides which rows move.
-          const codes = [...sql.matchAll(/"failureCode"\s*(=|IS|IN|<>|!=)\s*('[^']*'|NULL|\([^)]*\))/gi)];
-          expect(codes.map(match => match[0])).toEqual([`"failureCode" = 'object_retained'`]);
-          checked = true;
-          const ids = sqlValues(query, values)[0] as string[];
-          return parked.filter(row => ids.includes(row.id) && row.completedAt === null && row.claimId === null && row.failureCode === "object_retained").map(row => ({ id: row.id }));
+          const codes = [...sql.matchAll(/"failureCode"\s*(=|IS|IN|<>|!=)\s*('[^']*'|NULL|\([^)]*\)|ANY\(\?::text\[\]\))/gi)];
+          expect(codes.map(match => match[0])).toEqual([`"failureCode" = ANY(?::text[])`]);
+          const [ids, , moving] = sqlValues(query, values) as [string[], string[], string[]];
+          return parked.filter(row => ids.includes(row.id) && row.completedAt === null && row.claimId === null && moving.includes(row.failureCode)).map(row => ({ id: row.id }));
         }
         throw new Error(`unexpected query: ${sql}`);
       },
     };
-    expect(await wakeParkedMediaCleanup(tx as never, [{ id: ID_A }, { id: ID_B }])).toEqual([ID_B]);
-    expect(checked).toBe(true);
+    return tx as never;
+  }
+
+  test("an edit-time or body wake does not move an object_superseded row", async () => {
+    expect(await wakeParkedMediaCleanup(parkedPair(), [{ id: ID_A }, { id: ID_B }])).toEqual([ID_B]);
+  });
+
+  test("a purge's wake moves an object_superseded row too", async () => {
+    expect(await wakeParkedMediaCleanup(parkedPair(), [{ id: ID_A }, { id: ID_B }], { purge: true })).toEqual([ID_A, ID_B]);
   });
 });
