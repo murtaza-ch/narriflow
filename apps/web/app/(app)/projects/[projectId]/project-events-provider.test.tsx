@@ -42,7 +42,7 @@ const pipeline = {
 function render() {
   streams.length = 0;
   renderToStaticMarkup(
-    <ProjectEventsProvider projectId="p" snapshot={snapshot()} initialEvents={[]} pipeline={pipeline} working={false}>
+    <ProjectEventsProvider projectId="p" snapshot={snapshot()} initialEvents={[]} pipeline={pipeline} working={false} progressShown={false}>
       <span />
     </ProjectEventsProvider>,
   );
@@ -67,7 +67,7 @@ describe("Project events stream", () => {
     expect(current).toBe(false);
     visible = true;
     renderToStaticMarkup(
-      <ProjectEventsProvider projectId="p" snapshot={snapshot()} initialEvents={[]} pipeline={pipeline} working={false}>
+      <ProjectEventsProvider projectId="p" snapshot={snapshot()} initialEvents={[]} pipeline={pipeline} working={false} progressShown={false}>
         <Probe />
       </ProjectEventsProvider>,
     );

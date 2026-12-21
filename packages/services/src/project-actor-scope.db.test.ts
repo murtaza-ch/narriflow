@@ -787,6 +787,55 @@ dbDescribe("Project Actor Scope PostgreSQL interface", () => {
 		expect((await projectService.getProjectSnapshot(actor, created.id)).progress).toEqual(ready);
 		expect((await projectService.getIngestSnapshot(actor, created.id))?.progress).toEqual(ready);
 	})));
+	test("a dub that failed after every render failed still reads as a failed render, in list, counts, detail and ingest", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
+		const { editor, scope } = await fixture();
+		const actor = scope(editor.id);
+		const created = await project(actor);
+		const dub = {
+			id: "10000000-0000-4000-8000-000000000033",
+			stage: "dubbing",
+			status: "failed",
+			updatedAt: new Date("2026-10-01T00:05:00.000Z"),
+		};
+		await prisma.workflowRun.createMany({
+			data: [
+				{
+					projectId: created.id,
+					stage: "clip_rendering",
+					status: "failed",
+					updatedAt: new Date("2026-10-01T00:00:00.000Z"),
+					idempotencyKey: randomUUID(),
+				},
+				{ ...dub, projectId: created.id, errorCode: "dub_narration_unfit", idempotencyKey: randomUUID() },
+			],
+		});
+		const failed = { status: "failed", label: "Rendering failed", active: false };
+
+		const page = await workspaceLibraryService.listProjects(actor);
+		expect(page.items.find((item) => item.id === created.id)?.progress).toEqual(failed);
+		expect(page.statusCounts).toMatchObject({ ready: 0, failed: 1 });
+		const detail = await projectService.getProjectSnapshot(actor, created.id);
+		expect(detail.progress).toEqual(failed);
+		// The relevant run is still the dub: only the status follows the clips' run.
+		expect(detail.activeRun?.workflowRunId).toBe(dub.id);
+		expect((await projectService.getIngestSnapshot(actor, created.id))?.progress).toEqual(failed);
+	})));
+	test("a settled render run, of any outcome, marks later renders as re-renders", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
+		const { editor, scope } = await fixture();
+		const actor = scope(editor.id);
+		const created = await project(actor);
+		const run = (stage: string, status: string) =>
+			prisma.workflowRun.create({ data: { projectId: created.id, stage, status, idempotencyKey: randomUUID() } });
+		await run("clip_rendering", "running");
+		await run("dubbing", "completed");
+		await run("clip_rendering", "cancelled");
+		expect(await projectService.hasSettledRenderBatch(actor, created.id)).toBe(false);
+		await run("clip_rendering", "failed");
+		expect(await projectService.hasSettledRenderBatch(actor, created.id)).toBe(true);
+		// Scoped by Workspace: another Workspace's actor learns nothing.
+		const other = await fixture();
+		expect(await projectService.hasSettledRenderBatch(other.scope(other.editor.id), created.id)).toBe(false);
+	})));
 	test("a failed render run reads as partly ready once any clip has rendered, in list, counts, detail and ingest", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
 		const { editor, scope } = await fixture();
 		const actor = scope(editor.id);

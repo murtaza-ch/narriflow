@@ -24,6 +24,8 @@ function detail(overrides: {
 	ingestAttemptCount?: number;
 	usage?: Record<string, unknown>;
 	history?: unknown[];
+	/** A render run of this Project settled before (the detail's stored fact). */
+	settledRenderBatch?: boolean;
 }): { data: ProjectDetailData; project: ProjectRecord } {
 	const project = {
 		id: "p1",
@@ -64,6 +66,7 @@ function detail(overrides: {
 		contentPack: overrides.pack === undefined ? { mode: "clip", draft: false } : overrides.pack,
 		socialPosts: { items: [], nextCursor: null },
 		workflowHistory: overrides.history ?? [],
+		hasSettledRenderBatch: overrides.settledRenderBatch ?? false,
 		usage: {
 			tier: overrides.tier ?? "pro",
 			remainingCredits: 40,
@@ -235,7 +238,7 @@ describe("A failed render never hides the clips", () => {
 			run: { ...failedRenderRun, status: "running" },
 			progress: { active: true, status: "processing", label: "Rendering" },
 			clips: [clipWith("a", ["completed"]), clipWith("b", ["rendering"])],
-			history: [failedRenderRun],
+			settledRenderBatch: true,
 		});
 		expect(retrying.showProcessingPanel).toBe(false);
 		expect(retrying.renderStatus.inFlightCount).toBe(1);
@@ -256,10 +259,40 @@ describe("A failed render never hides the clips", () => {
 			run: { ...failedRenderRun, workflowRunId: "r2", status: "queued", errorCode: null },
 			progress: { active: true, status: "queued", label: "Render queued" },
 			clips,
-			history: [{ ...failedRenderRun, status: "completed", progress: 100, errorCode: null }],
+			settledRenderBatch: true,
 		});
 		expect(rerender.showProcessingPanel).toBe(false);
 		expect(rerender.renderStatus.inFlightCount).toBe(20);
+		// The list shows the work, but the page must still keep itself current.
+		expect(rerender.pipelineWorking).toBe(true);
+	});
+
+	test("a long re-render keeps the list after its earlier batch left the bounded event history", () => {
+		// 50 clips in 4 formats write far more events than the history holds.
+		const runningEvents = Array.from({ length: 200 }, (_, seq) => ({
+			seq,
+			stage: "clip_rendering",
+			status: "running",
+			workflowRunId: "r2",
+		}));
+		const rerender = view({
+			run: { ...failedRenderRun, workflowRunId: "r2", status: "running", errorCode: null },
+			progress: { active: true, status: "processing", label: "Rendering" },
+			clips: [clipWith("a", ["completed"]), clipWith("b", ["rendering"])],
+			history: runningEvents,
+			settledRenderBatch: true,
+		});
+		expect(rerender.showProcessingPanel).toBe(false);
+	});
+
+	test("a project at rest asks for no updates", () => {
+		const idle = view({
+			run: { ...failedRenderRun, status: "completed", progress: 100, errorCode: null },
+			clips: [clipWith("a", ["completed"])],
+			settledRenderBatch: true,
+		});
+		expect(idle.showProcessingPanel).toBe(false);
+		expect(idle.pipelineWorking).toBe(false);
 	});
 
 	test("the initial render keeps the progress card until the whole batch settles", () => {
@@ -278,6 +311,35 @@ describe("A failed render never hides the clips", () => {
 			clips: [clipWith("a", ["completed"])],
 		});
 		expect(failedDetect.showProcessingPanel).toBe(true);
+	});
+});
+
+describe("A dub's run belongs to the Dubbing tab", () => {
+	const dubRun = (status: string) => ({
+		workflowRunId: "d1",
+		stage: "dubbing",
+		status,
+		progress: 0,
+		errorCode: status === "failed" ? "dub_narration_unfit" : null,
+	});
+
+	test("a failed dub on a project with no clips left opens neither the processing card nor the header", () => {
+		const afterDub = view({ run: dubRun("failed"), progress: { active: false, status: "ready", label: "Ready" } });
+		expect(afterDub.runFailed).toBe(false);
+		expect(afterDub.showProcessingPanel).toBe(false);
+		expect(afterDub.headerBadge).toBeNull();
+	});
+
+	test("a running dub is not clip work in flight", () => {
+		const dubbing = view({
+			run: dubRun("running"),
+			progress: { active: true, status: "processing", label: "Dubbing" },
+			clips: [clipWith("a", ["completed"])],
+			settledRenderBatch: true,
+		});
+		expect(dubbing.runInFlight).toBe(false);
+		expect(dubbing.showProcessingPanel).toBe(false);
+		expect(dubbing.pipelineWorking).toBe(false);
 	});
 });
 

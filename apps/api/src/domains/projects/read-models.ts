@@ -33,6 +33,7 @@ export interface ProjectReadDeps {
     | "getTranscriptStatusSnapshot"
     | "getLatestContentPack"
     | "getWorkflowHistory"
+    | "hasSettledRenderBatch"
     | "getAuthorizedUsageSummary"
   >;
   workspaceLibraryService: Pick<typeof workspaceLibraryService, "listProjects" | "listRecentProjects" | "listFolders">;
@@ -200,6 +201,7 @@ export async function readProjectDetail(
     contentPack,
     socialPosts,
     workflowHistory,
+    hasSettledRenderBatch,
     usage,
     finishing,
     creditUsage,
@@ -220,6 +222,8 @@ export async function readProjectDetail(
     deps.projectService.getLatestContentPack(actor, projectId),
     deps.socialService.listProjectPosts(actor, projectId),
     deps.projectService.getWorkflowHistory(actor, projectId),
+    // Whether a render is a re-render: from stored runs, not the bounded history above.
+    deps.projectService.hasSettledRenderBatch(actor, projectId),
     // Admission already read the membership and the plan; the snapshot read re-checks `content.view`.
     deps.projectService.getAuthorizedUsageSummary({ workspaceId: actor.workspaceId, pricingTier: actor.pricingTier }),
     deps.getProjectFinishing({ workspaceId: actor.workspaceId, projectId }),
@@ -255,6 +259,7 @@ export async function readProjectDetail(
     contentPack,
     socialPosts,
     workflowHistory,
+    hasSettledRenderBatch,
     usage,
     finishing,
     creditUsage,

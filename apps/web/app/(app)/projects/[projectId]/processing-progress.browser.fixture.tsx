@@ -265,7 +265,7 @@ async function loadPage() {
       <QueryClientProvider client={runtime.queryClient}>
         <ChakraProvider value={system}>
           <UpgradeProvider currentTier="pro" billingMode="change_plan" canManageBilling={false}>
-            <ProjectEventsProvider projectId={PROJECT} snapshot={snapshot} initialEvents={state.history} pipeline={pipeline} working={state.showProcessingPanel}>
+            <ProjectEventsProvider projectId={PROJECT} snapshot={snapshot} initialEvents={state.history} pipeline={pipeline} working={state.showProcessingPanel} progressShown={state.showProcessingPanel}>
               <ProjectHeader
                 projectId={PROJECT}
                 project={project}

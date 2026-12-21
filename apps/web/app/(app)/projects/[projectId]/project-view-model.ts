@@ -11,6 +11,7 @@ import {
 	type FinishingSettings,
 	type GenerationContentStart,
 	hasFeature,
+	isClipPipelineStage,
 	isQuotaBlockedMidFlight,
 	MAX_INGEST_RETRY_ATTEMPTS,
 	planDefinition,
@@ -229,10 +230,13 @@ export function deriveProjectView(detail: ProjectDetail, project: ProjectRecord)
 		socialPosts: detail.socialPosts.items,
 	});
 	const { transcribe, detect, render } = pipeline.processingStages;
+	// The clips' own run. A dub or export bundle is shown where it lives, so its
+	// run never opens the processing card or the header's pipeline.
+	const pipelineRun = activeRun !== null && isClipPipelineStage(activeRun.stage) ? activeRun : null;
 	const runInFlight =
-		activeRun !== null &&
-		(activeRun.status === "queued" || activeRun.status === "running" || activeRun.status === "waiting");
-	const runFailed = activeRun !== null && activeRun.status === "failed";
+		pipelineRun !== null &&
+		(pipelineRun.status === "queued" || pipelineRun.status === "running" || pipelineRun.status === "waiting");
+	const runFailed = pipelineRun !== null && pipelineRun.status === "failed";
 
 	// The Clips tab shows the processing panel instead of the setup cards while a
 	// run is in flight, or ingest is still running/failed with a committed pack,
@@ -245,21 +249,24 @@ export function deriveProjectView(detail: ProjectDetail, project: ProjectRecord)
 		(stage) => stage.status !== null && ["queued", "running", "waiting", "failed"].includes(stage.status),
 	);
 	const renderRunning = render.status === "queued" || render.status === "running" || render.status === "waiting";
-	// A settled earlier batch is what makes a render a re-render. Whether clips
-	// have a video says nothing here: re-render admission resets each render row
-	// to pending without its file, so a re-render of every clip starts with none.
-	const hasSettledRenderBatch = detail.workflowHistory.some(
-		(event) => event.stage === "clip_rendering" && ["completed", "partial", "failed"].includes(event.status),
-	);
+	// A settled earlier render run (a stored fact on the detail) is what makes a
+	// render a re-render. Whether clips have a video says nothing here:
+	// re-render admission resets each render row to pending without its file,
+	// so a re-render of every clip starts with none.
 	const clipsStayVisible =
 		clips.length > 0 &&
 		!earlierStageUnfinished &&
-		(render.status === "failed" || (renderRunning && hasSettledRenderBatch));
+		(render.status === "failed" || (renderRunning && detail.hasSettledRenderBatch));
 	const showProcessingPanel =
 		hasCommittedPack &&
 		(clips.length === 0
 			? ingestInProgress || isIngestFailed || runInFlight || runFailed || quotaBlockedMidFlight
 			: !clipsStayVisible && (pipeline.hasUnfinishedProcessing || !renderStageSucceeded));
+	// The page keeps itself current while the clips' work runs, whether the
+	// processing card or the clip list shows it: a re-render keeps the list.
+	const pipelineWorking =
+		showProcessingPanel || ingestInProgress || [transcribe, detect, render].some((stage) =>
+			stage.status === "queued" || stage.status === "running" || stage.status === "waiting");
 
 	// The header badge speaks for the clips: a failed render run says how many
 	// renders failed (and nothing once they were retried or none remain).
@@ -316,6 +323,7 @@ export function deriveProjectView(detail: ProjectDetail, project: ProjectRecord)
 		detect,
 		render,
 		showProcessingPanel,
+		pipelineWorking,
 		renderStatus,
 		headerBadge,
 		steps,

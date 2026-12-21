@@ -216,6 +216,8 @@ export function ProjectEventsProvider(props: {
   pipeline: ProcessingPipelineInput;
   /** The Project has work in progress, so the page must keep updating. */
   working: boolean;
+  /** The processing panel shows that work: only then does its bar tick and finish to 100. */
+  progressShown: boolean;
   children: ReactNode;
 }) {
   // A different Project starts from its own history.
@@ -228,6 +230,7 @@ function ProjectEventsState({
   initialEvents,
   pipeline,
   working,
+  progressShown,
   children,
 }: {
   projectId: string;
@@ -235,6 +238,7 @@ function ProjectEventsState({
   initialEvents: WorkflowStageUpdatedEvent[];
   pipeline: ProcessingPipelineInput;
   working: boolean;
+  progressShown: boolean;
   children: ReactNode;
 }) {
   const initialSeq = snapshot.lastSeq;
@@ -338,7 +342,8 @@ function ProjectEventsState({
       }),
     [pipeline, lastSeq, activeRun, projectCreatedAt, ingestJobId, ingestJobCreatedAt, latestByStage, records],
   );
-  const { display, now, finishing } = useProgressDisplay({ projectId, progress, working, visible });
+  // A re-render keeps the clip list, so it works without the panel: its bar neither ticks nor finishes.
+  const { display, now, finishing } = useProgressDisplay({ projectId, progress, working: working && progressShown, visible });
 
   const value = useMemo<ProjectEventsContextValue>(
     () => ({ events, latestByStage, streamOpen, progress, finishing }),

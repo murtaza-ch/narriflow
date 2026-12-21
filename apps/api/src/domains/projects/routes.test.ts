@@ -193,6 +193,7 @@ describe("project reads", () => {
         getTranscriptStatusSnapshot: mock(async () => null),
         getLatestContentPack: mock(async () => null),
         getWorkflowHistory: mock(async () => []),
+        hasSettledRenderBatch: mock(async () => false),
         getAuthorizedUsageSummary: mock(async () => ({ tier: "creator" })),
       },
       clipService: { listClips: mock(async () => []) },

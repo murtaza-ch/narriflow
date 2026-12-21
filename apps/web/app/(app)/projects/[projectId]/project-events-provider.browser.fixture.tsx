@@ -126,7 +126,7 @@ async function mount() {
   const root = createRoot(node);
   roots.add(root);
   const render = async (seq: number) => act(async () => root.render(
-    <ProjectEventsProvider projectId="p" snapshot={snapshot(seq)} initialEvents={[]} pipeline={pipeline} working><span /></ProjectEventsProvider>,
+    <ProjectEventsProvider projectId="p" snapshot={snapshot(seq)} initialEvents={[]} pipeline={pipeline} working progressShown><span /></ProjectEventsProvider>,
   ));
   await render(4);
   return { render, unmount: async () => { await act(async () => root.unmount()); roots.delete(root); } };

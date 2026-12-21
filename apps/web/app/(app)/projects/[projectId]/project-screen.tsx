@@ -178,7 +178,8 @@ function ProjectBody({
 				snapshot={detail.snapshot}
 				initialEvents={detail.workflowHistory}
 				pipeline={pipeline}
-				working={view.showProcessingPanel}
+				working={view.pipelineWorking}
+				progressShown={view.showProcessingPanel}
 			>
 				<Link data-project-back href="/projects" aria-label="Back to projects">
 					<Flex align="center" gap="2" color="fg.muted" fontSize="xs" w="fit-content" _hover={{ color: "fg" }}>

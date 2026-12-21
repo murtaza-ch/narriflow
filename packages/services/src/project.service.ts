@@ -626,6 +626,26 @@ export class ProjectService {
 	}
 
 	/**
+	 * Whether a render run of this Project ever settled (completed, partial or
+	 * failed): a render after that is a re-render, never the first generation.
+	 * A stored fact, unlike the bounded event history. Scoped by Workspace, so
+	 * it answers for this Workspace's Projects only; the caller's snapshot read
+	 * decides access.
+	 */
+	async hasSettledRenderBatch(scope: ActorScope, projectId: string): Promise<boolean> {
+		const run = await this.requirePrisma().workflowRun.findFirst({
+			where: {
+				projectId,
+				project: { workspaceId: scope.workspaceId },
+				stage: "clip_rendering",
+				status: { in: ["completed", "partial", "failed"] },
+			},
+			select: { id: true },
+		});
+		return run !== null;
+	}
+
+	/**
 	 * Persisted WorkflowEvent history for the Activity tab's initial paint. The
 	 * read is bounded in SQL; the client applies its own tighter display cap.
 	 */

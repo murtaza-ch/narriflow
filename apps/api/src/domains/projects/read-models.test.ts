@@ -37,6 +37,7 @@ function fakes(overrides: Record<string, unknown> = {}) {
       getTranscriptStatusSnapshot: track("transcript.status", { status: "queued", errorCode: null, completedAt: null }),
       getLatestContentPack: track("contentPack", null),
       getWorkflowHistory: track("history", []),
+      hasSettledRenderBatch: track("renderHistory", true),
       getAuthorizedUsageSummary: track("usage", { tier: "creator" }),
     },
     workspaceLibraryService: {
@@ -158,6 +159,9 @@ describe("project detail aggregate", () => {
     ]);
     expect(detail?.tabData.sourceVideo?.url).toBe("https://storage.example/source.mp4");
     expect(detail?.tabData.socialAccounts).toEqual([{ id: "a1" }]);
+    // Whether a render is a re-render comes from stored runs, on every tab.
+    expect(detail?.hasSettledRenderBatch).toBe(true);
+    expect(deps.projectService.hasSettledRenderBatch).toHaveBeenCalledWith(expect.anything(), "p1");
     expect(detail?.tabData.workspaceTimezone).toBe("Europe/Paris");
     expect(detail?.snapshot.lastSeq).toBe(4);
   });
@@ -235,6 +239,7 @@ describe("project detail aggregate", () => {
         getTranscriptStatusSnapshot: slow("transcript", null),
         getLatestContentPack: slow("pack", null),
         getWorkflowHistory: slow("history", []),
+        hasSettledRenderBatch: slow("renderHistory", true),
         getAuthorizedUsageSummary: slow("usage", { tier: "creator" }),
       },
       socialService: { listProjectPosts: slow("posts", { items: [], nextCursor: null }) },
@@ -264,6 +269,7 @@ describe("project detail aggregate", () => {
         getTranscriptStatusSnapshot: mock(async () => null),
         getLatestContentPack: mock(async () => null),
         getWorkflowHistory: mock(async () => []),
+        hasSettledRenderBatch: mock(async () => false),
         getAuthorizedUsageSummary: mock(async () => ({ tier: "creator" })),
       },
     });
