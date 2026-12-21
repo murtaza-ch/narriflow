@@ -55,6 +55,7 @@ function readEntry(params: URLSearchParams, takesHandOff: boolean): Entry {
 export function UploadScreen() {
   const scope = useWorkspaceScope();
   // A link naming another import (a failed import's "Upload video instead", Back to a draft) opens it anew.
+  // That leaves this import like any in-app navigation does: only a page unload asks first (upload-shell's beforeunload).
   const { generation, markCommitted } = useEntryGeneration(useSearchParams().get("project"));
   if (!scope) return <UploadLoading />;
   return (
