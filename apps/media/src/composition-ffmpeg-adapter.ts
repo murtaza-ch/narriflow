@@ -2544,16 +2544,25 @@ export function buildCutConcatFilter(params: {
 			return `gte(t,${start})*lt(t,${end})`;
 		});
 		let previousRemovedSec = 0;
+		let deletionStartSec = 0;
 		const removed = segments.flatMap((segment) => {
 			const start = segment.sourceStartSec - params.clipStartSec;
 			const removedSec = start - segment.editedStartSec;
 			const gap = removedSec - previousRemovedSec;
 			previousRemovedSec = removedSec;
-			return Math.abs(gap) < 0.000001 ? [] : [`${gap.toFixed(6)}*gte(T,${start.toFixed(6)})`];
+			const deletedFrom = deletionStartSec;
+			deletionStartSec = segment.sourceEndSec - params.clipStartSec;
+			return Math.abs(gap) < 0.000001
+				? []
+				: [`if(gte(T,${start.toFixed(6)}),${gap.toFixed(6)},max(0,T-${deletedFrom.toFixed(6)}))`];
 		});
 		// Rebuilding each kept fragment from zero loses the fractional frame
 		// remainder at every edit. Preserve source PTS and subtract only deleted
 		// time, so a camera frame and its edited-time crop still share a clock.
+		// A kept frame is never inside a deletion, so it loses exactly each
+		// earlier deletion's length. The end of the stream can be: a read that
+		// stops inside a deletion ends where that deletion starts on the edited
+		// clock, so the frame grid cannot hold its last frame to the full length.
 		filterParts.push(
 			`${videoInputRef}settb=AVTB,select='${kept.join("+")}',` +
 				`setpts='PTS-(${removed.join("+") || "0"})/TB'${videoOutLabel}`,

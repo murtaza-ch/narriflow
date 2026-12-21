@@ -78,3 +78,50 @@ for (const cut of [false, true]) {
     await expect(render({ truncated: true, cut })).rejects.toMatchObject({ diagnosticCodes: expect.arrayContaining(["output_video_duration_mismatch"]) });
   });
 }
+
+/**
+ * A read that stops inside a deleted range. The cut subtracts each deletion's
+ * length from the frames after it; the end of the stream must move back the
+ * same way, to the deletion's start, or the frame grid holds the last frame up
+ * to the unshifted end and the picture looks complete. A silent source has no
+ * audio check to catch it: 10 s at 30 fps, clip 0–10, deletion 2–7 (5 s, 150
+ * frame slots), read stopping at 6.5 s, which leaves 60 frames.
+ */
+test("a read that stops inside a deletion cannot pass as a full cut picture", async () => {
+  const silentPath = join(directory, "silent.mp4");
+  const truncatedPath = join(directory, "silent-truncated.mp4");
+  await execute(["-f", "lavfi", "-i", "testsrc2=s=160x90:r=30:d=10", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "15", silentPath]);
+  await execute(["-i", silentPath, "-t", "6.5", "-c", "copy", truncatedPath]);
+  const source = await worker.inspectMedia({ sourcePath: silentPath, signal, deadlineMs: 5000 });
+  const clip = { startSec: 0, endSec: 10 };
+  const deletedRanges = [{ startSec: 2, endSec: 7 }];
+  const result = planClipComposition({
+    document: editorDocumentSchema.parse({
+      version: 1, clipStartSec: clip.startSec, clipEndSec: clip.endSec,
+      captionPreset: captionPresetSchema.parse({ visible: false }), transcriptSlice: [],
+      studioEdits: studioEditsSchema.parse({}), brollUrl: null, deletedRanges,
+    }),
+    source: { identity: "video-tail-silent", kind: "video", width: 160, height: 90, hasAudio: source.hasAudio },
+    evidence: { layout: null },
+    assets: { backgroundImage: { state: "missing" } },
+    targets: [{ id: "vertical", aspectRatio: "9:16", width: 90, height: 160 }],
+  });
+  if (result.status === "invalid") throw new Error(result.error.code);
+  const { plan } = result;
+  const audio = bindCompositionPlanAudioInputs(compileCompositionPlanAudioSchedule(plan), {});
+  const outputPath = join(directory, "silent-cut.mp4");
+  await execute(compileClipCompositionCommand({
+    sourcePath: truncatedPath, outputPath, startSec: clip.startSec, endSec: clip.endSec, source, plan, targetId: "vertical", audio,
+    cutPlan: buildClipCutPlan(deletedRanges, clip),
+    encoder: { preset: "veryfast", crf: "23" },
+    assets: { subtitlePath: null },
+  }));
+  const frames = await worker.execute({
+    command: "ffprobe", args: ["-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", outputPath],
+    signal, deadlineMs: 10_000, captureStdout: true,
+  });
+  // The 60 frames the read delivered and the frame grid's one padding frame, not 150 held to the plan's length.
+  expect(Number(frames.stdout.toString("utf8").trim())).toBe(61);
+  await expect(validateRenderOutput({ path: outputPath, expected: compositionOutputExpectation({ plan, targetId: "vertical", source, audio }), workerProcess: worker, signal }))
+    .rejects.toMatchObject({ diagnosticCodes: expect.arrayContaining(["output_video_duration_mismatch"]) });
+});
