@@ -2498,7 +2498,8 @@
                     "type": "string",
                     "enum": [
                       "720p",
-                      "1080p"
+                      "1080p",
+                      "4k"
                     ]
                   }
                 },
@@ -2514,7 +2515,8 @@
                     "type": "string",
                     "enum": [
                       "720p",
-                      "1080p"
+                      "1080p",
+                      "4k"
                     ]
                   },
                   "watermark": {
@@ -2533,9 +2535,12 @@
                   "null"
                 ],
                 "enum": [
-                  "plan_limit"
+                  "plan_limit",
+                  "source_resolution",
+                  "clip_length",
+                  null
                 ],
-                "description": "Why the granted output differs from the request"
+                "description": "Why the granted output differs from the request: the plan, a source without 4K resolution, or a clip too long for 4K"
               }
             },
             "required": [
@@ -2591,7 +2596,8 @@
             "type": "string",
             "enum": [
               "720p",
-              "1080p"
+              "1080p",
+              "4k"
             ]
           },
           "watermark": {
@@ -2645,7 +2651,8 @@
                   "type": "string",
                   "enum": [
                     "720p",
-                    "1080p"
+                    "1080p",
+                    "4k"
                   ]
                 },
                 "status": {
@@ -2728,7 +2735,8 @@
             "type": "string",
             "enum": [
               "720p",
-              "1080p"
+              "1080p",
+              "4k"
             ]
           },
           "callback": {
@@ -2795,7 +2803,8 @@
                   "type": "string",
                   "enum": [
                     "720p",
-                    "1080p"
+                    "1080p",
+                    "4k"
                   ]
                 },
                 "watermark": {
@@ -6639,7 +6648,7 @@
         "tags": [
           "Exports"
         ],
-        "description": "Exports the exact editor revision in the selected formats. The response reports any plan limit applied to resolution or watermark.",
+        "description": "Exports the exact editor revision in the selected formats. The response reports the resolution and watermark granted, and in `output.reason` why they differ from the request: `plan_limit`, `source_resolution` (4K needs a source video in 4K) or `clip_length` (the clip is too long for 4K).",
         "parameters": [
           {
             "schema": {

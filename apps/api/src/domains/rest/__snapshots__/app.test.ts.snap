@@ -743,6 +743,7 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
             "enum": [
               "720p",
               "1080p",
+              "4k",
             ],
             "type": "string",
           },
@@ -810,6 +811,7 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
                     "enum": [
                       "720p",
                       "1080p",
+                      "4k",
                     ],
                     "type": "string",
                   },
@@ -824,9 +826,12 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
                 "type": "object",
               },
               "reason": {
-                "description": "Why the granted output differs from the request",
+                "description": "Why the granted output differs from the request: the plan, a source without 4K resolution, or a clip too long for 4K",
                 "enum": [
                   "plan_limit",
+                  "source_resolution",
+                  "clip_length",
+                  null,
                 ],
                 "type": [
                   "string",
@@ -840,6 +845,7 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
                     "enum": [
                       "720p",
                       "1080p",
+                      "4k",
                     ],
                     "type": "string",
                   },
@@ -1562,6 +1568,7 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
             "enum": [
               "720p",
               "1080p",
+              "4k",
             ],
             "type": "string",
           },
@@ -1607,6 +1614,7 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
                   "enum": [
                     "720p",
                     "1080p",
+                    "4k",
                   ],
                   "type": "string",
                 },
@@ -1738,6 +1746,7 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
                   "enum": [
                     "720p",
                     "1080p",
+                    "4k",
                   ],
                   "type": "string",
                 },
@@ -4628,7 +4637,7 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
     },
     "/api/v1/clips/{id}/exports": {
       "post": {
-        "description": "Exports the exact editor revision in the selected formats. The response reports any plan limit applied to resolution or watermark.",
+        "description": "Exports the exact editor revision in the selected formats. The response reports the resolution and watermark granted, and in \`output.reason\` why they differ from the request: \`plan_limit\`, \`source_resolution\` (4K needs a source video in 4K) or \`clip_length\` (the clip is too long for 4K).",
         "parameters": [
           {
             "description": "Resource ID",

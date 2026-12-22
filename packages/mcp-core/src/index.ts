@@ -15,7 +15,7 @@ import { resolveOperationRef } from "@narriflow/services/operation-status";
 import { socialService } from "@narriflow/services/social.service";
 import { socialOAuthService } from "@narriflow/services/social-oauth.service";
 import { socialPublishingOptions } from "@narriflow/services/social-publishing-options";
-import { socialPublicationScheduling } from "@narriflow/services/social-publication-scheduling-runtime";
+import { EXPORT_4K_POSTING_MESSAGE, socialPublicationScheduling } from "@narriflow/services/social-publication-scheduling-runtime";
 import { uploadSessionService } from "@narriflow/services/upload-session.service";
 import { workspaceService } from "@narriflow/services/workspace.service";
 import { workspaceLibraryService } from "@narriflow/services/workspace-library.service";
@@ -166,7 +166,7 @@ export function buildNarriflowMcpServer(principal: NarriflowMcpPrincipal, option
     return { data: { workspaceId: actor.workspaceId, status: "awaiting_file", handoffUrl: `${appOrigin}/integrations/mcp/upload?intent=${encodeURIComponent(handoff.token)}`, localUploadCommand: "bun run mcp:upload --file <path> --workspace <workspaceId> --key <clientIdempotencyKey>", confirmationExpiresAt: handoff.expiresAt }, _meta: { uploadContext: { workspaceId: actor.workspaceId, clientIdempotencyKey: input.clientIdempotencyKey, title: input.title, ...(input.recipeId ? { recipeId: input.recipeId } : { ...(input.brandProfileId ? { brandProfileId: input.brandProfileId } : {}), generationContext: schemas.buildGenerationContext(schemas.generationSettingsSchema.parse(input.generation ?? {}), input.finishing) }) } } };
   }));
   const createdExportOutput = schemas.mcpCreatedClipExportResultSchema;
-  server.registerTool("narriflow_create_clip_export", { ...config("Create clip export", "Export the exact reviewed editor revision in explicitly selected formats; reports any plan limit applied to resolution or watermark", createdExportOutput, write, "progress"), inputSchema: schemas.mcpCreateClipExportSchema }, (input) => execute("narriflow_create_clip_export", createdExportOutput, async (current) => {
+  server.registerTool("narriflow_create_clip_export", { ...config("Create clip export", "Export the exact reviewed editor revision in explicitly selected formats, at 720p, 1080p or 4k; reports the resolution and watermark granted, and why they differ from the request. 4k needs a plan with 4K exports, a 4K source video and a clip under the length limit; otherwise the export is 1080p or lower. Social posts use a 1080p export", createdExportOutput, write, "progress"), inputSchema: schemas.mcpCreateClipExportSchema }, (input) => execute("narriflow_create_clip_export", createdExportOutput, async (current) => {
     const actor = await workspace("narriflow_create_clip_export", current, input.workspaceId);
     const accepted = await createClipExport(actor, { projectId: input.projectId, clipId: input.clipId, expectedRevision: input.expectedRevision, aspectRatios: input.aspectRatios, resolution: input.resolution }, mutation("narriflow_create_clip_export", current, actor.workspaceId, input.clientIdempotencyKey));
     return { data: { export: exportView(accepted.export, appOrigin), reused: accepted.reused, output: accepted.output, operation: accepted.operation, statusTool: operationStatusTool }, _meta: operationMeta(actor.workspaceId, "export", accepted.operation.id, input.projectId, input.clipId) };
@@ -254,6 +254,7 @@ export function buildNarriflowMcpServer(principal: NarriflowMcpPrincipal, option
         const [clip, exportSnapshot, accounts] = await Promise.all([clipService.getClipReviewFacts(actor, input.projectId, input.clipId), clipExportService.getOwned(actor, input.projectId, input.clipId, input.clipExportId), socialOAuthService.listAccounts(actor)]);
         const account = accounts.find((account) => account.id === input.accountId && account.platform === input.platform && account.status === "active");
         if (!account) unavailable("social_account_unavailable", "Reconnect the selected publishing account", "unavailable");
+        if (exportSnapshot?.resolution === "4k") unavailable("publication_export_mismatch", EXPORT_4K_POSTING_MESSAGE);
         const variant = exportSnapshot?.variants.find((variant) => variant.id === input.clipExportVariantId && variant.aspectRatio === input.aspectRatio && variant.resolution === input.resolution);
         if (clip.editorRevision !== input.expectedEditorRevision || exportSnapshot?.editorRevision !== input.expectedEditorRevision || !variant) unavailable("publication_export_mismatch", "Review the current clip revision and select its exact export variant");
         // Scheduling refuses this export; refuse before asking the person to confirm a post that cannot be scheduled.

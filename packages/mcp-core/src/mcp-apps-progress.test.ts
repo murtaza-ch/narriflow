@@ -104,6 +104,14 @@ describe("App operation progress", () => {
     expect(progressView(done, { variants: [file] }).html).not.toContain("data-download");
     expect(progressView(done, { variants: [file, { ...file, aspectRatio: "9:16" }] }).html).toContain('data-download="1"');
   });
+  test("a 4K export reads as 4K, and a lowered one says why", () => {
+    const variants = [{ aspectRatio: "9:16", resolution: "4k" }, { aspectRatio: "1:1", resolution: "4k" }];
+    expect(progressView({ export: { exportId: "e", status: "ready", resolution: "4k", variants } }).html).toContain("4K");
+    const lowered = (reason: string) => progressView({ export: { exportId: "e", status: "queued", resolution: "1080p", variants: [] }, output: { granted: { resolution: "1080p", watermark: false }, reason } }).html;
+    expect(lowered("source_resolution")).toContain("This video isn't in 4K, so the export is 1080p.");
+    expect(lowered("clip_length")).toContain("This clip is too long for 4K, so the export is 1080p.");
+    expect(clipView({ clip: { title: "T" } }, { resolution: "4k" }).html).toContain('data-value="4k" aria-pressed="true">4K<');
+  });
   test("clip review shows a verdict, real platform marks and the chosen format", () => {
     const card = clipView({ clip: { title: "T", startSec: 0, endSec: 60, durationSec: 60, platformFit: ["tiktok", "youtube_shorts", "instagram_reels"], scores: { virality: 77, hookStrength: 84, emotionalIntensity: 39 } } }, { aspectRatio: "16:9", resolution: "720p" });
     expect(card.html).toContain("Strong");
