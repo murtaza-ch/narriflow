@@ -30,7 +30,7 @@ export interface OperationalSnapshot {
   /** Intake and generation outcomes in the last hour, one per outcome. Cancels are neither. */
   failedGenerations: number;
   finishedGenerations: number;
-  /** AI clip-picking calls that failed after every retry: the run went on with fewer picks. */
+  /** AI clip-picking calls that ended failed, with or without retries: the run went on with fewer picks. */
   failedSelectionCalls: number;
   failedExports: number;
   publishFailures: number;
@@ -54,7 +54,7 @@ export function evaluateOperationalHealth(snapshot: OperationalSnapshot): Operat
   if (snapshot.failedGenerations > 0) {
     alerts.push({ key: "generation_failures", severity: "warning", summary: `${snapshot.failedGenerations} of ${snapshot.finishedGenerations} intakes and generations failed in the last hour` });
   }
-  if (snapshot.failedSelectionCalls > 0) alerts.push({ key: "selection_calls_failed", severity: "warning", summary: `${snapshot.failedSelectionCalls} AI clip-picking calls failed after every retry in the last hour, so a video may have fewer clips` });
+  if (snapshot.failedSelectionCalls > 0) alerts.push({ key: "selection_calls_failed", severity: "warning", summary: `${snapshot.failedSelectionCalls} AI clip-picking calls failed for good in the last hour, so a video may have fewer clips` });
   if (snapshot.failedExports > 0) alerts.push({ key: "export_failures", severity: "warning", summary: `${snapshot.failedExports} exports failed in the last hour` });
   if (snapshot.publishFailures > 0) alerts.push({ key: "publish_failures", severity: "warning", summary: `${snapshot.publishFailures} social posts failed in the last hour` });
   if (snapshot.publishDelayP95Seconds !== null && snapshot.publishDelayP95Seconds > PUBLISH_DELAY_P95_SECONDS) {
