@@ -1,0 +1,199 @@
+import { Field, Flex, Stack, Text } from "@chakra-ui/react";
+import {
+  createAdminAnnouncement,
+  endAdminAnnouncement,
+  publishAdminAnnouncement,
+  updateAdminAnnouncement,
+} from "@narriflow/api-client/admin/announcements";
+import { Button } from "@narriflow/ui/components/button";
+import { Checkbox } from "@narriflow/ui/components/checkbox";
+import { Input } from "@narriflow/ui/components/input";
+import { SegmentedControl } from "@narriflow/ui/components/segmented-control";
+import { Switch } from "@narriflow/ui/components/switch";
+import { Textarea } from "@narriflow/ui/components/textarea";
+import { PRICING_TIER_ORDER } from "@narriflow/validators";
+import {
+  type AdminAnnouncementRow,
+  ANNOUNCEMENT_BODY_MAX,
+  ANNOUNCEMENT_LINK_LABEL_MAX,
+  ANNOUNCEMENT_TITLE_MAX,
+} from "@narriflow/validators/admin/announcements";
+import { ANNOUNCEMENT_TONES } from "@narriflow/validators/api/notices";
+import { type ReactElement, useState } from "react";
+import { ActionDialog } from "../../components/action-dialog";
+import { tierName } from "../../components/workspace-status";
+import { useWrite } from "../../lib/use-write";
+import { TONE_LABELS } from "./labels";
+import { type AnnouncementForm, announcementForm, EMPTY_ANNOUNCEMENT, readAnnouncementForm } from "./form";
+import { AnnouncementPreview } from "./preview";
+
+function Fields({
+  form,
+  problem,
+  onChange,
+}: {
+  form: AnnouncementForm;
+  problem: string | null;
+  onChange(patch: Partial<AnnouncementForm>): void;
+}) {
+  return (
+    <Stack gap="3">
+      <Field.Root required>
+        <Field.Label>Title</Field.Label>
+        <Input value={form.title} maxLength={ANNOUNCEMENT_TITLE_MAX} onChange={(event) => onChange({ title: event.target.value })} />
+      </Field.Root>
+      <Field.Root required>
+        <Field.Label>Message</Field.Label>
+        <Textarea rows={2} value={form.body} maxLength={ANNOUNCEMENT_BODY_MAX} onChange={(event) => onChange({ body: event.target.value })} />
+      </Field.Root>
+      <SegmentedControl
+        aria-label="Tone"
+        value={form.tone}
+        items={ANNOUNCEMENT_TONES.map((tone) => ({ value: tone, label: TONE_LABELS[tone] }))}
+        onValueChange={(tone) => onChange({ tone: tone as AnnouncementForm["tone"] })}
+      />
+      <Flex gap="2" wrap="wrap">
+        <Field.Root flex="1" minW="32">
+          <Field.Label>Link label</Field.Label>
+          <Input value={form.linkLabel} maxLength={ANNOUNCEMENT_LINK_LABEL_MAX} onChange={(event) => onChange({ linkLabel: event.target.value })} />
+        </Field.Root>
+        <Field.Root flex="2" minW="48">
+          <Field.Label>Link address</Field.Label>
+          <Input value={form.linkUrl} placeholder="/settings/billing or https://" onChange={(event) => onChange({ linkUrl: event.target.value })} />
+        </Field.Root>
+      </Flex>
+      <Stack as="fieldset" gap="1.5">
+        <Text as="legend" fontSize="13px" fontWeight="500" mb="1">
+          Plans
+        </Text>
+        <Flex gap="4" wrap="wrap">
+          {PRICING_TIER_ORDER.map((tier) => (
+            <Checkbox
+              key={tier}
+              size="sm"
+              checked={form.audienceTiers.includes(tier)}
+              onCheckedChange={(checked) =>
+                onChange({
+                  audienceTiers: checked
+                    ? [...form.audienceTiers, tier]
+                    : form.audienceTiers.filter((entry) => entry !== tier),
+                })
+              }
+            >
+              {tierName(tier)}
+            </Checkbox>
+          ))}
+        </Flex>
+        <Text fontSize="12px" color="fg.muted">
+          None selected means every plan.
+        </Text>
+      </Stack>
+      <Flex gap="2" wrap="wrap">
+        <Field.Root flex="1">
+          <Field.Label>Starts (UTC)</Field.Label>
+          <Input type="datetime-local" value={form.startsAt} onChange={(event) => onChange({ startsAt: event.target.value })} />
+          <Field.HelperText>Empty starts on publish.</Field.HelperText>
+        </Field.Root>
+        <Field.Root flex="1">
+          <Field.Label>Ends (UTC)</Field.Label>
+          <Input type="datetime-local" value={form.endsAt} onChange={(event) => onChange({ endsAt: event.target.value })} />
+          <Field.HelperText>Empty runs until ended.</Field.HelperText>
+        </Field.Root>
+      </Flex>
+      <Switch checked={form.dismissible} onCheckedChange={(dismissible) => onChange({ dismissible })}>
+        People can close it
+      </Switch>
+      <AnnouncementPreview announcement={form} />
+      {problem && (form.title || form.body) ? (
+        <Text role="alert" fontSize="13px" color="danger.fg">
+          {problem}
+        </Text>
+      ) : null}
+    </Stack>
+  );
+}
+
+/** Creates a draft, blank or copied; or, with `draft`, edits it. */
+export function AnnouncementEditor({
+  trigger,
+  title,
+  draft,
+  copyOf,
+}: {
+  trigger: ReactElement<{ onClick?: () => void; disabled?: boolean }>;
+  title: string;
+  draft?: AdminAnnouncementRow;
+  copyOf?: AdminAnnouncementRow;
+}) {
+  const write = useWrite();
+  const [form, setForm] = useState(EMPTY_ANNOUNCEMENT);
+  const source = draft ?? copyOf;
+  const { input, problem } = readAnnouncementForm(form);
+  const changed = !draft || JSON.stringify(form) !== JSON.stringify(announcementForm(draft));
+
+  return (
+    <ActionDialog
+      permission="announcements.manage"
+      trigger={trigger}
+      title={title}
+      description="Saving keeps it as a draft. Customers see nothing until you publish."
+      confirmLabel="Save draft"
+      successMessage="Draft saved"
+      requireReason={false}
+      ready={input !== null && changed}
+      // A copy starts without the old window, which has usually passed.
+      onOpen={() =>
+        setForm(source ? { ...announcementForm(source), ...(draft ? {} : { startsAt: "", endsAt: "" }) } : EMPTY_ANNOUNCEMENT)
+      }
+      onSubmit={async ({ idempotencyKey }) => {
+        if (!input) return;
+        if (draft) await updateAdminAnnouncement(write(idempotencyKey), draft.id, input);
+        else await createAdminAnnouncement(write(idempotencyKey), input);
+      }}
+    >
+      <Fields form={form} problem={problem} onChange={(patch) => setForm((current) => ({ ...current, ...patch }))} />
+    </ActionDialog>
+  );
+}
+
+export function PublishAnnouncement({ announcement }: { announcement: AdminAnnouncementRow }) {
+  const write = useWrite();
+  return (
+    <ActionDialog
+      permission="announcements.manage"
+      trigger={<Button size="sm">Publish</Button>}
+      title="Publish announcement"
+      confirmLabel="Publish"
+      successMessage="Published"
+      consequences={[
+        "Customers on the chosen plans see it within five minutes of its start.",
+        "A published announcement cannot be edited. End it and publish a copy instead.",
+      ]}
+      onSubmit={({ reason, idempotencyKey }) => publishAdminAnnouncement(write(idempotencyKey), announcement.id, reason)}
+    >
+      <AnnouncementPreview
+        announcement={{ ...announcement, linkLabel: announcement.linkLabel ?? "", linkUrl: announcement.linkUrl ?? "" }}
+      />
+    </ActionDialog>
+  );
+}
+
+export function EndAnnouncement({ announcement }: { announcement: AdminAnnouncementRow }) {
+  const write = useWrite();
+  return (
+    <ActionDialog
+      permission="announcements.manage"
+      trigger={
+        <Button size="sm" variant="outline">
+          End now
+        </Button>
+      }
+      title="End announcement"
+      confirmLabel="End now"
+      successMessage="Announcement ended"
+      destructive
+      consequences={["Open tabs drop the banner within five minutes.", "An ended announcement cannot be restarted."]}
+      onSubmit={({ reason, idempotencyKey }) => endAdminAnnouncement(write(idempotencyKey), announcement.id, reason)}
+    />
+  );
+}

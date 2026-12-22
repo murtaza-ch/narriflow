@@ -25,7 +25,8 @@ function whoCan(capability: WorkspaceCapability): string {
 /**
  * Why `access` can't use `capability`, read from the same matrix the server
  * admits with, or `null` when it can. A billing hold names billing (owners get
- * the billing page); a role names who to ask. Never an upgrade.
+ * the billing page); a suspension names support; a role names who to ask. Never
+ * an upgrade.
  */
 export function workspaceAccessReason(
   access: WorkspaceAccess,
@@ -33,6 +34,7 @@ export function workspaceAccessReason(
   action: string,
 ): { message: string; billingLink: boolean } | null {
   if (workspaceAllowsCapability(access, capability)) return null;
+  if (access.status === "suspended") return { message: "This workspace is suspended. Contact support.", billingLink: false };
   if (access.status !== "active" && roleHasWorkspaceCapability(access.role, capability)) {
     const pending = access.status === "pending_payment";
     if (access.role === "owner") {

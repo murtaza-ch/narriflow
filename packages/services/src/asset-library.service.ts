@@ -8,6 +8,7 @@ import {
   encodeAssetLibraryCursor,
   isAnimatedImage,
   planLimits,
+  resolvePricingTier,
   workspaceAllowsCapability,
   type AssetLibraryAccess,
   type AssetLibraryMediaFilter,
@@ -24,6 +25,7 @@ import { libraryStorageUsage, brandOwnerSql, type LibraryStorageUsage } from "./
 import { brandOwnerWhere, type BrandActorScope } from "./brand-ownership";
 import { ExpectedDomainFailureError, type ExpectedDomainFailureCatalog } from "./expected-domain-failure";
 import { presignDownloadUrl } from "./r2-storage";
+import { readWorkspaceLimits } from "./workspace-limits";
 
 const assetLibraryReadFailures = {
   asset_library_asset_not_found: "missing",
@@ -83,6 +85,8 @@ export interface AssetLibraryStore {
   /** A live font whose face was validated. */
   findFont(scope: BrandActorScope, id: string): Promise<AssetLibraryFontRecord | null>;
   usage(scope: BrandActorScope): Promise<LibraryStorageUsage>;
+  /** The Workspace's effective storage limit. */
+  storageLimitBytes(scope: BrandActorScope): Promise<number>;
   /** Live fonts whose face was validated. */
   fontCount(scope: BrandActorScope): Promise<number>;
 }
@@ -169,10 +173,14 @@ export class AssetLibraryService {
   }
 
   async summary(scope: BrandActorScope): Promise<AssetLibrarySummary> {
-    const [usage, fonts] = await Promise.all([this.store.usage(scope), this.store.fontCount(scope)]);
+    const [usage, fonts, limitBytes] = await Promise.all([
+      this.store.usage(scope),
+      this.store.fontCount(scope),
+      this.store.storageLimitBytes(scope),
+    ]);
     const limits = planLimits(scope.pricingTier);
     return {
-      storage: { usedBytes: usage.usedBytes, reservedBytes: usage.reservedBytes, limitBytes: limits.libraryStorageBytes },
+      storage: { usedBytes: usage.usedBytes, reservedBytes: usage.reservedBytes, limitBytes },
       fonts: { used: fonts, limit: limits.brandFonts },
       requirement: brandPlanRequirement(scope, "brand.customFonts"),
       canManage: workspaceAllowsCapability({ role: scope.role, status: scope.status }, "brand.manage"),
@@ -290,6 +298,10 @@ export function prismaAssetLibraryStore(database: PrismaClient): AssetLibrarySto
       return { storageKey: font.storageKey, family: font.family, style: font.style, format: font.format };
     },
     usage: (scope) => libraryStorageUsage(database, scope),
+    async storageLimitBytes(scope) {
+      const limits = await readWorkspaceLimits(database, scope.workspaceId, resolvePricingTier(scope.pricingTier));
+      return limits.libraryStorageBytes;
+    },
     async fontCount(scope) {
       const fonts = await database.brandFont.findMany({ where: { ...brandOwnerWhere(scope), deletedAt: null }, select: { face: true } });
       return fonts.filter((font) => validatedFontFaceSchema.safeParse(font.face).success).length;

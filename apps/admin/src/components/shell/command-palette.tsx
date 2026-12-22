@@ -8,6 +8,7 @@ import { type KeyboardEvent, useDeferredValue, useEffect, useId, useRef, useStat
 import { signedInClient } from "../../lib/api";
 import { useApp } from "../../lib/app-context";
 import { type SearchResult, searchProviders } from "../../lib/search-providers";
+import { useDebounced } from "../../lib/use-debounced";
 
 export function CommandPalette({ open, onClose }: { open: boolean; onClose(): void }) {
   const input = useRef<HTMLInputElement>(null);
@@ -43,18 +44,30 @@ function Palette({ inputRef, onClose }: { inputRef: React.RefObject<HTMLInputEle
   const id = useId();
   const [text, setText] = useState("");
   const query = useDeferredValue(text.trim());
+  const paused = useDebounced(query, 200);
   const [active, setActive] = useState(0);
 
   const answers = useQueries({
-    queries: searchProviders.map((provider) => ({
-      queryKey: ["nf-admin", "palette", provider.id, query],
-      queryFn: async ({ signal }: { signal: AbortSignal }) =>
-        provider.search(query, { client: signedInClient(runtime), signal }),
-      placeholderData: (previous: SearchResult[] | undefined) => previous,
-    })),
+    queries: searchProviders.map((provider) => {
+      const asked = provider.remote ? paused : query;
+      return {
+        queryKey: ["nf-admin", "palette", provider.id, asked],
+        queryFn: async ({ signal }: { signal: AbortSignal }) =>
+          provider.search(asked, { client: signedInClient(runtime), signal }),
+        placeholderData: (previous: SearchResult[] | undefined) => previous,
+      };
+    }),
   });
+  // Until the remote answer for what is typed arrives, the list is not final.
+  const searching = query !== paused || answers.some((answer) => answer.isFetching);
+  const failed = answers.some((answer) => answer.isError);
   const groups = searchProviders
-    .map((provider, index) => ({ provider, results: answers[index]?.data ?? [] }))
+    .map((provider, index) => ({
+      provider,
+      results: answers[index]?.data ?? [],
+      // Remote results still on screen for earlier text.
+      stale: provider.remote === true && (query !== paused || answers[index]?.isPlaceholderData === true),
+    }))
     .filter((group) => group.results.length > 0);
   const results = groups.flatMap((group) => group.results);
   const current = results[Math.min(active, results.length - 1)];
@@ -81,6 +94,8 @@ function Palette({ inputRef, onClose }: { inputRef: React.RefObject<HTMLInputEle
       setActive((index) => (results.length ? (index + step + results.length) % results.length : 0));
     } else if (event.key === "Enter" && current) {
       event.preventDefault();
+      // Enter must not open an account that answered a shorter search.
+      if (groups.some((group) => group.stale && group.results.includes(current))) return;
       choose(current, event.metaKey || event.ctrlKey);
     }
   }
@@ -99,7 +114,7 @@ function Palette({ inputRef, onClose }: { inputRef: React.RefObject<HTMLInputEle
             aria-autocomplete="list"
             autoComplete="off"
             spellCheck={false}
-            placeholder="Go to a page"
+            placeholder="Search users, Workspaces or pages"
             value={text}
             onChange={(event) => {
               setText(event.target.value);
@@ -146,9 +161,14 @@ function Palette({ inputRef, onClose }: { inputRef: React.RefObject<HTMLInputEle
             ))}
           </Box>
         ))}
-        {results.length === 0 ? (
+        {failed ? (
+          <Text role="alert" fontSize="13px" color="danger.fg" px="2.5" py="2">
+            Users and Workspaces could not be searched.
+          </Text>
+        ) : null}
+        {results.length === 0 && !failed ? (
           <Text role="status" fontSize="13px" color="fg.muted" px="2.5" py="4">
-            Nothing matches “{query}”.
+            {searching ? "Searching…" : `Nothing matches “${query}”.`}
           </Text>
         ) : null}
       </Box>

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { describeChange, formatMoney, formatRelative } from "./format";
+import { describeChange, describePointChange, formatMoney, formatRelative } from "./format";
 
 describe("money", () => {
   test("reads the smallest unit of each currency", () => {
@@ -22,6 +22,14 @@ describe("change against the previous period", () => {
 
   test("keeps the direction right when the baseline is negative", () => {
     expect(describeChange(-50, -100)).toEqual({ direction: "up", label: "+50%" });
+  });
+});
+
+describe("change of a rate", () => {
+  test("is in percentage points, and flat when it rounds to zero", () => {
+    expect(describePointChange(0.95, 0.9)).toEqual({ direction: "up", label: "+5.0 pt" });
+    expect(describePointChange(0.9, 0.95)).toEqual({ direction: "down", label: "-5.0 pt" });
+    expect(describePointChange(0.9001, 0.9)).toEqual({ direction: "flat", label: "No change" });
   });
 });
 

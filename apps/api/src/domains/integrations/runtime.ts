@@ -1,7 +1,7 @@
 import type { WorkerInvocation } from "../../worker";
 import { readServiceEnvironment } from "@narriflow/services/runtime-environment";
 import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/server";
-import { createBearerAuthenticator, createServerClerkClient, getAppUserForClerkIdentity } from "@narriflow/auth";
+import { AccountSuspendedError, createBearerAuthenticator, createServerClerkClient, getAppUserForClerkIdentity } from "@narriflow/auth";
 import { getPrismaClient } from "@narriflow/db/client";
 import { buildNarriflowMcpServer, McpToolAdmission, MCP_WORKSPACE_ACCESS_MESSAGE, verifyMcpPreparation, verifyMcpUploadHandoff, acceptMcpConfirmation } from "@narriflow/mcp-core";
 import { principalFromMcpAuth } from "@narriflow/mcp-core/auth";
@@ -39,7 +39,8 @@ export async function requireContinuationActor(userId: string, workspaceId: stri
   if (member && (!roleHasWorkspaceCapability(member.role, capability) || !hasFeature(member.pricingTier, "integrations.mcp") || member.status !== "active")) {
     const reason = !roleHasWorkspaceCapability(member.role, capability) ? "role" : !hasFeature(member.pricingTier, "integrations.mcp") ? "plan" : "status";
     throw new ExpectedDomainFailureError({
-      code: "integration_access_unavailable", kind: reason === "role" ? "forbidden" : "payment_required", message: MCP_WORKSPACE_ACCESS_MESSAGE,
+      // No payment lifts a suspension.
+      code: "integration_access_unavailable", kind: reason === "role" || member.status === "suspended" ? "forbidden" : "payment_required", message: MCP_WORKSPACE_ACCESS_MESSAGE,
       details: { reason, workspace: { workspaceId: member.workspaceId, workspaceName: member.workspaceName, role: member.role, status: member.status, pricingTier: member.pricingTier } },
     });
   }
@@ -124,7 +125,10 @@ export function createMcpTransportDeps(config: ApiConfig, clerk = createServerCl
         const result = await authenticateSession(request);
         if (result.status === "unavailable") throw new ExpectedDomainFailureError({ code: "authentication_unavailable", kind: "unavailable", message: "Sign-in verification is temporarily unavailable", retryAfterSeconds: 5 });
         if (result.status !== "authenticated") throw new OAuthError(OAuthErrorCode.InvalidToken, "Sign in to Narriflow to continue this upload");
-        const user = await getAppUserForClerkIdentity(result.identity.clerkUserId, clerk);
+        const user = await getAppUserForClerkIdentity(result.identity.clerkUserId, clerk).catch((error: unknown) => {
+          if (!(error instanceof AccountSuspendedError)) throw error;
+          throw new ExpectedDomainFailureError({ code: "account_suspended", kind: "forbidden", message: "This account is suspended. Contact support." });
+        });
         if (!user) throw new OAuthError(OAuthErrorCode.InvalidToken, "Sign in to Narriflow to continue this upload");
         return admitMcpUploadHandoff(request, { workspaceId, token, userId: user.id }, {
           verify: verifyMcpUploadHandoff, admitContinuation,

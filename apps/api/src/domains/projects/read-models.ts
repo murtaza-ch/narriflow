@@ -193,6 +193,9 @@ export async function readProjectDetail(
   tab: ProjectTab,
 ) {
   const canManageReview = workspaceAllowsCapability({ role: actor.role, status: actor.status }, "review.manage");
+  // A support session writes nothing and takes no download grant: the review room
+  // records expiry as it reads, and the source URL is the whole upload.
+  const viewOnly = actor.supportSession !== undefined;
   const needsAccounts = tab === "posts" || tab === "clips";
   // The event cursor is read before the clips start, so the clips never predate
   // it: an event at or below the cursor a viewer holds is already in them.
@@ -240,10 +243,10 @@ export async function readProjectDetail(
     tab === "dubbing" ? deps.dubbingService.listProjectDubs(actor, projectId) : Promise.resolve([]),
     tab === "dubbing" ? deps.dubbingService.getDubbingAllowance(actor) : Promise.resolve(null),
     tab === "clips" ? readBrandChoices(deps, actor) : Promise.resolve([]),
-    tab === "review"
+    tab === "review" && !viewOnly
       ? deps.reviewService.internalRoom(actor.workspaceId, projectId, canManageReview ? "manage" : "view")
       : Promise.resolve(null),
-    tab === "clips"
+    tab === "clips" && !viewOnly
       ? snapshotRead.then((read) => readSourceGrant(deps, read.project?.sourceStorageKey ?? null))
       : Promise.resolve(null),
   ]);

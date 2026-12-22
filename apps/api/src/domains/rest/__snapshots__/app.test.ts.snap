@@ -4099,18 +4099,28 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
           "usage": {
             "additionalProperties": false,
             "properties": {
+              "grantedCredits": {
+                "description": "Extra credits granted for this month, already counted in limitCredits",
+                "minimum": 0,
+                "type": "integer",
+              },
               "inFlight": {
                 "description": "Videos currently processing",
                 "minimum": 0,
                 "type": "integer",
               },
               "inFlightLimit": {
-                "description": "Videos the plan may process at once",
+                "description": "Videos the Workspace may process at once",
                 "exclusiveMinimum": 0,
                 "type": "integer",
               },
+              "libraryStorageBytes": {
+                "description": "Asset Library storage in bytes",
+                "minimum": 0,
+                "type": "integer",
+              },
               "limitCredits": {
-                "description": "Credits the plan includes each UTC month",
+                "description": "Credits this Workspace has each UTC month, including any granted for this month",
                 "minimum": 0,
                 "type": "integer",
               },
@@ -4124,6 +4134,11 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
                 "format": "date-time",
                 "type": "string",
               },
+              "planCredits": {
+                "description": "Credits the plan itself includes each UTC month",
+                "minimum": 0,
+                "type": "integer",
+              },
               "remainingCredits": {
                 "description": "Credits available for new videos this month",
                 "minimum": 0,
@@ -4136,6 +4151,11 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
               },
               "reservedCredits": {
                 "description": "Credits held for videos still importing",
+                "minimum": 0,
+                "type": "integer",
+              },
+              "socialDestinations": {
+                "description": "Social accounts the Workspace can publish to",
                 "minimum": 0,
                 "type": "integer",
               },
@@ -4154,12 +4174,16 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
               "usedCredits",
               "reservedCredits",
               "limitCredits",
+              "planCredits",
+              "grantedCredits",
               "remainingCredits",
               "periodStart",
               "renewsAt",
               "inFlight",
               "inFlightLimit",
               "maxUploadSeconds",
+              "socialDestinations",
+              "libraryStorageBytes",
             ],
             "type": "object",
           },

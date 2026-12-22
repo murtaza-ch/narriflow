@@ -83,8 +83,10 @@ export function requireWithinPlanLimit(
   limit: PlanCountLimit,
   used: number,
   adding = 1,
+  /** The Workspace's effective limit, where staff can raise the plan's. */
+  effectiveMax?: number,
 ): void {
-  const requirement = planCountRequirement(tier, limit, used, adding);
+  const requirement = planCountRequirement(tier, limit, used, adding, effectiveMax);
   if (!requirement) return;
   const { code, message, requiredTier, max } = requirement;
   throw new PlanRequirementError({

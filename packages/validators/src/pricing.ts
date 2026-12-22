@@ -414,19 +414,20 @@ export function planUpgradeHighlight(tier: PricingTier, gate: PlanFeature | Plan
 /**
  * Why `tier` can't add `adding` more objects when `used` exist, or `null` when
  * it can. A zero limit reads as a missing feature; a full one as a reached limit.
+ * `max` is a Workspace's effective limit where it can differ from the plan's.
  */
 export function planCountRequirement(
   tier: string | null | undefined,
   limit: PlanCountLimit,
   used: number,
   adding = 1,
+  max: number = planDefinition(tier).limits[limit],
 ): {
   code: "plan_feature_required" | "plan_limit_reached";
   requiredTier: PricingTier | null;
   max: number;
   message: string;
 } | null {
-  const max = planDefinition(tier).limits[limit];
   if (used + adding <= max) return null;
   const requiredTier = lowestTier((plan) => plan.limits[limit] >= used + adding);
   const label = PLAN_COUNT_LIMIT_LABELS[limit];
@@ -442,7 +443,7 @@ export function planCountRequirement(
     code: "plan_limit_reached",
     requiredTier,
     max,
-    message: `This plan includes ${max} ${label}.${requiredTier ? ` ${PLAN_CATALOG[requiredTier].name} includes more.` : ""}`,
+    message: `This ${max === planDefinition(tier).limits[limit] ? "plan" : "workspace"} includes ${max} ${label}.${requiredTier ? ` ${PLAN_CATALOG[requiredTier].name} includes more.` : ""}`,
   };
 }
 
@@ -460,8 +461,8 @@ export function libraryStorageRequirement(
   tier: string | null | undefined,
   usedBytes: number,
   addingBytes: number,
+  limitBytes: number = planDefinition(tier).limits.libraryStorageBytes,
 ): { requiredTier: PricingTier | null; limitBytes: number; message: string } | null {
-  const limitBytes = planDefinition(tier).limits.libraryStorageBytes;
   const neededBytes = usedBytes + addingBytes;
   if (neededBytes <= limitBytes) return null;
   const requiredTier = lowestTier((plan) => plan.limits.libraryStorageBytes >= neededBytes);

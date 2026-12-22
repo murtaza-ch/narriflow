@@ -177,6 +177,19 @@ describe("Workspace plan changes", () => {
     expect(f.mutations()).toBe(0);
   });
 
+  test("platform staff change a plan without being the owner, and a worker finishes it", async () => {
+    const f = fixture();
+    const staff = { ...f.input, actorUserId: randomUUID() };
+    const apply = f.provider.applyPlanChange!;
+    f.provider.applyPlanChange = async () => { throw new Error("Provider unavailable before update"); };
+    const { quote } = await f.billing.previewPlanChangeAsStaff(staff);
+    await expect(f.billing.confirmPlanChangeAsStaff({ ...staff, quoteId: quote.id })).rejects.toThrow("Provider unavailable");
+    f.provider.applyPlanChange = apply;
+    // The quote carries the staff authority, so recovery does not ask whether its actor is the owner.
+    await f.reconcile();
+    expect(f.mutations()).toBe(1);
+  });
+
   test("Business quotes include committed seats with the selected interval", async () => {
     const f = fixture("pro_monthly", 2);
     const { quote } = await f.billing.previewPlanChange({ ...f.input, interval: "annual" });

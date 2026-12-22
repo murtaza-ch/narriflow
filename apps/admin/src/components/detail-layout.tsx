@@ -72,12 +72,13 @@ export function DetailLayout({
 }
 
 /** Each tab is a child route, so a tab's code and reads load when it is opened. */
-function DetailTabs({ tabs }: { tabs: readonly DetailTab[] }) {
+export function DetailTabs({ tabs }: { tabs: readonly DetailTab[] }) {
   return (
     <Flex as="nav" aria-label="Sections" gap="4" overflowX="auto" borderBottomWidth="1px" borderColor="border.subtle" mb="4">
       {tabs.map((tab) => (
         <Box
-          key={String(tab.link.to)}
+          // Tabs of one route differ only in their params.
+          key={JSON.stringify([tab.link.to, tab.link.params])}
           asChild
           flexShrink={0}
           py="2.5"

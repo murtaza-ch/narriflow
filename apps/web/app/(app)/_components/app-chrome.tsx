@@ -33,6 +33,7 @@ import { CreditsMenu, CreditsMenuPlaceholder } from "./credits-menu";
 import { LockedButton, UpgradeProvider } from "./upgrade";
 import { ShellHeader, ShellPanel } from "@narriflow/ui/components/shell-panel";
 import { WorkspaceStatusNotice } from "./workspace-status-notice";
+import { AnnouncementBanners } from "./announcement-banners";
 import type { WorkspaceMenuPresentation, WorkspaceSwitcherItem } from "./workspace-switcher";
 import { beginSignOut, useApiRuntime, useWorkspaceScope } from "@/app/_components/api-provider";
 import { routeReads } from "./route-reads";
@@ -55,6 +56,7 @@ interface ShellData {
   usedCredits: number;
   reservedCredits: number;
   limitCredits: number;
+  grantedCredits: number;
   creditsRenewAt: string;
   workspaceId: string;
   workspaceRole: "owner" | "admin" | "editor" | "viewer";
@@ -86,6 +88,7 @@ function shellData(
     usedCredits: usage.usedCredits,
     reservedCredits: usage.reservedCredits,
     limitCredits: usage.limitCredits,
+    grantedCredits: usage.grantedCredits,
     creditsRenewAt: usage.renewsAt,
     workspaceId: workspace.id,
     workspaceRole: workspace.role,
@@ -151,7 +154,7 @@ function WorkspaceChangedNotice({ workspaceId, onDismiss }: { workspaceId: strin
   );
 }
 
-/** The selection-changed banner and the Workspace status notice; neither has a placeholder. */
+/** The selection-changed banner, the Workspace status notice and staff announcements; none has a placeholder. */
 function ShellNotices({ data, pathname }: { data: ShellData | null; pathname: string }) {
   if (!data) return null;
   return (
@@ -160,6 +163,7 @@ function ShellNotices({ data, pathname }: { data: ShellData | null; pathname: st
         <WorkspaceChangedNotice workspaceId={data.workspaceId} onDismiss={data.dismissSelectionChanged} />
       ) : null}
       <WorkspaceStatusNotice status={data.workspaceStatus} role={data.workspaceRole} pathname={pathname} />
+      <AnnouncementBanners />
     </>
   );
 }
@@ -253,6 +257,7 @@ function ShellCredits({ data }: { data: ShellData | null }) {
       usedCredits={data.usedCredits}
       reservedCredits={data.reservedCredits}
       limitCredits={data.limitCredits}
+      grantedCredits={data.grantedCredits}
       renewsAt={data.creditsRenewAt}
       tier={data.workspaceTier}
       canManageBilling={owner && data.workspaceStatus === "active"}

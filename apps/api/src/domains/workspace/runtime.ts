@@ -1,5 +1,6 @@
 import { listUserWorkspaces } from "@narriflow/auth";
 import { mailerConfig, sendEmail } from "@narriflow/email";
+import { workspaceNotices } from "@narriflow/services/admin/notices";
 import { autoCensorService } from "@narriflow/services/auto-censor.service";
 import { performanceService } from "@narriflow/services/performance.service";
 import { projectService } from "@narriflow/services/project.service";
@@ -20,6 +21,7 @@ export function createWorkspaceRouteDeps(config: ApiConfig): WorkspaceRouteDeps 
     performanceService,
     autoCensorService,
     listUserWorkspaces,
+    notices: workspaceNotices,
     // Read per call: the Worker's settings exist only inside a request.
     sendEmail: (input) => sendEmail(input, mailerConfig(readServiceEnvironment())),
     webOrigin: config.webOrigin,

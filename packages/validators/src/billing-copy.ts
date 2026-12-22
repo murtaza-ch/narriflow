@@ -30,6 +30,8 @@ export const workspaceBillingViewSchema = z.object({
   health: billingHealthSchema,
   renewalOrEndAt: z.iso.datetime().nullable(),
   cancelAtPeriodEnd: z.boolean(),
+  /** A free plan from Narriflow: it ends on `renewalOrEndAt` and nothing is billed. */
+  complimentary: z.boolean().optional(),
   planChange: billingPlanChangeSchema.nullable(),
   graceDeadlineAt: z.iso.datetime().nullable(),
   lastSuccessfulSyncAt: z.iso.datetime().nullable(),

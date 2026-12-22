@@ -2,7 +2,7 @@ import type { AdmissionTable } from "../platform/admission-table";
 
 /** Admission of the ingest routes, keyed by `METHOD /path` under `/api`. */
 export const ingestAdmission = {
-  "GET /ingest/configuration": { kind: "workspace", capability: "processing.consume" },
+  "GET /ingest/configuration": { kind: "workspace", capability: "processing.consume", support: true },
   "POST /ingest/local-fetch/session": { kind: "workspace", capability: "processing.consume", rate: { scope: "actor", prefix: "local-fetch-session", limit: 5 } },
   "GET /ingest/link/metadata": { kind: "workspace", capability: "content.view" },
   "POST /ingest/link": { kind: "workspace", capability: "processing.consume" },
@@ -11,7 +11,7 @@ export const ingestAdmission = {
   "GET /ingest/rss/probes/:id": { kind: "workspace", capability: "processing.consume" },
   "POST /ingest/rss/preview": { kind: "workspace", capability: "processing.consume", rate: { scope: "workspace", prefix: "rss-preview", limit: 20 } },
   "POST /ingest/rss/import": { kind: "workspace", capability: "processing.consume", rate: { scope: "workspace", prefix: "rss-import", limit: 5 } },
-  "GET /ingest/:projectId": { kind: "project", capability: "content.view", projectParam: "projectId" },
+  "GET /ingest/:projectId": { kind: "project", capability: "content.view", projectParam: "projectId", support: true },
   "GET /ingest/:projectId/resume": { kind: "project", capability: "processing.consume", projectParam: "projectId" },
   "POST /ingest/:projectId/retry": { kind: "project", capability: "processing.consume", projectParam: "projectId" },
   "PUT /projects/:id/generation/draft": { kind: "project", capability: "content.edit", projectParam: "id" },

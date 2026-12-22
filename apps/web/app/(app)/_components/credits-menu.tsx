@@ -13,12 +13,20 @@ import { usagePalette } from "./usage-palette";
 /**
  * The cheapest plan above `tier` whose monthly allowance still has room after
  * `spentCredits` (settled plus reserved, which can exceed the current limit
- * after a downgrade), or `null` when no plan does.
+ * after a downgrade), or `null` when no plan does. `allowance` is the current
+ * month's limit and the part of it staff granted, which an upgrade keeps.
  */
-export function creditsUpgradeTier(tier: PricingTier, spentCredits: number): PricingTier | null {
+export function creditsUpgradeTier(
+  tier: PricingTier,
+  spentCredits: number,
+  allowance: { limit: number; granted: number } = { limit: 0, granted: 0 },
+): PricingTier | null {
   const current = PRICING_TIER_ORDER.indexOf(tier);
   return lowestTier(
-    (plan) => PRICING_TIER_ORDER.indexOf(plan.tier) > current && plan.limits.monthlyCredits > spentCredits,
+    (plan) =>
+      PRICING_TIER_ORDER.indexOf(plan.tier) > current &&
+      plan.limits.monthlyCredits + allowance.granted > spentCredits &&
+      plan.limits.monthlyCredits > allowance.limit - allowance.granted,
   );
 }
 
@@ -87,6 +95,7 @@ export function CreditsMenu({
   usedCredits,
   reservedCredits,
   limitCredits,
+  grantedCredits = 0,
   renewsAt,
   tier,
   canManageBilling,
@@ -96,14 +105,17 @@ export function CreditsMenu({
   usedCredits: number;
   reservedCredits: number;
   limitCredits: number;
+  /** The part of `limitCredits` staff granted for this month. */
+  grantedCredits?: number;
   renewsAt: string;
   tier: PricingTier;
   canManageBilling: boolean;
   /** Not the owner: when a bigger plan would help, say who can get one. */
   askOwner?: boolean;
 }) {
-  const askOwnerTier = askOwner ? creditsUpgradeTier(tier, usedCredits + reservedCredits) : null;
-  const upgradeTier = canManageBilling ? creditsUpgradeTier(tier, usedCredits + reservedCredits) : null;
+  const allowance = { limit: limitCredits, granted: grantedCredits };
+  const askOwnerTier = askOwner ? creditsUpgradeTier(tier, usedCredits + reservedCredits, allowance) : null;
+  const upgradeTier = canManageBilling ? creditsUpgradeTier(tier, usedCredits + reservedCredits, allowance) : null;
   const { pct, palette, status, usage } = creditsPresentation({ usedCredits, reservedCredits, limitCredits });
   const refreshesOn = new Intl.DateTimeFormat("en-US", {
     month: "short",

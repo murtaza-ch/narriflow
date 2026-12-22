@@ -3,8 +3,10 @@
  * remote providers use `client` and return nothing while it is null.
  */
 import type { BoundTransport } from "@narriflow/api-client";
+import { searchAdmin } from "@narriflow/api-client/admin/search";
+import type { AdminSearchResult } from "@narriflow/validators/admin/search";
 import type { LinkProps } from "@tanstack/react-router";
-import type { LucideIcon } from "lucide-react";
+import { Layers, type LucideIcon, User } from "lucide-react";
 import { NAV_ITEMS } from "./navigation";
 
 export interface SearchResult {
@@ -18,6 +20,8 @@ export interface SearchResult {
 export interface SearchProvider {
   id: string;
   group: string;
+  /** Asks the API: it gets the query only after typing pauses. */
+  remote?: boolean;
   search(
     query: string,
     context: { client: BoundTransport | null; signal: AbortSignal },
@@ -40,4 +44,31 @@ export const pageSearch: SearchProvider = {
   },
 };
 
-export const searchProviders: readonly SearchProvider[] = [pageSearch];
+export function accountResult(result: AdminSearchResult): SearchResult {
+  if (result.kind === "user") {
+    return {
+      id: `user-${result.id}`,
+      label: result.name ?? result.email ?? result.id,
+      hint: result.name ? (result.email ?? undefined) : "User",
+      icon: User,
+      link: { to: "/users/$id", params: { id: result.id } },
+    };
+  }
+  return {
+    id: `workspace-${result.id}`,
+    label: result.name,
+    hint: result.ownerEmail ?? "Workspace",
+    icon: Layers,
+    link: { to: "/workspaces/$id", params: { id: result.id } },
+  };
+}
+
+export const accountSearch: SearchProvider = {
+  id: "accounts",
+  group: "Users and Workspaces",
+  remote: true,
+  search: async (query, { client, signal }) =>
+    client ? (await searchAdmin(client, query, signal)).results.map(accountResult) : [],
+};
+
+export const searchProviders: readonly SearchProvider[] = [pageSearch, accountSearch];

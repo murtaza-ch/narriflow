@@ -7,8 +7,10 @@ import {
   createApiRuntime,
   type IdentityScope,
   type ScopeSnapshot,
+  type SupportSessionCredential,
   type WorkspaceScope,
 } from "@narriflow/api-client";
+import { toaster } from "@narriflow/ui/components/toaster";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import {
@@ -16,6 +18,7 @@ import {
   lazy,
   type ReactNode,
   Suspense,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -24,11 +27,15 @@ import {
   useSyncExternalStore,
 } from "react";
 import { authEntryHref } from "../../lib/auth-entry";
+import { clearSupportSession, readSupportSession } from "../../lib/support-session";
 import { browserStorage } from "./browser-storage";
+import { SupportSessionBanner } from "./support-session-banner";
 
 /**
  * Data layer for authenticated UI (app shell, continuations, review pages).
- * Marketing pages stay outside it. It owns one `ApiRuntime` for the tab:
+ * Marketing pages stay outside it. In a support session (`/support`) the runtime
+ * carries the tab's token, its cache scope is the session and it shows the
+ * banner. It owns one `ApiRuntime` for the tab:
  *
  * - `runtime.transport.scoped(scope)` / `.identity(scope)` for requests,
  * - `runtime.queryClient` (React Query) for ordinary remote state,
@@ -107,7 +114,7 @@ function runtimeScopeStore(runtime: ApiRuntime): RuntimeScopeStore {
 interface ApiContextValue {
   runtime: ApiRuntime;
   scope: RuntimeScopeStore;
-  /** Clerk's user, `undefined` until Clerk has loaded. */
+  /** The scope user for Clerk's user (see `ApiRuntime.scopeUserId`), `undefined` until Clerk has loaded. */
   clerkUserId: string | null | undefined;
 }
 
@@ -158,8 +165,17 @@ export function ApiProvider({
   const routerRef = useRef(router);
   routerRef.current = router;
 
+  // Read once, with the runtime: entering and leaving a support session both load the page anew.
+  const [support] = useState<SupportSessionCredential | null>(() => readSupportSession());
+  const [supportEnded, setSupportEnded] = useState(false);
+  const endSupportRef = useRef<() => void>(() => {});
+
   const [handle] = useState(() =>
     createRuntimeHandle({
+      supportSession: support,
+      onSupportSessionEnded: () => endSupportRef.current(),
+      onViewOnlyRefused: (error) =>
+        toaster.create({ id: "support-view-only", type: "info", title: "View only", description: error.message }),
       baseUrl: apiBaseUrl(),
       getToken: (options) => getTokenRef.current(options),
       hintStorage: browserStorage(),
@@ -175,6 +191,14 @@ export function ApiProvider({
     }),
   );
   const { runtime } = handle;
+
+  // Over or expired: drop the token, abort what is in flight and clear what was read.
+  const endSupport = useCallback(() => {
+    clearSupportSession();
+    runtime.setIdentity(null);
+    setSupportEnded(true);
+  }, [runtime]);
+  endSupportRef.current = endSupport;
 
   useEffect(() => {
     if (isLoaded) runtime.setIdentity(userId ?? null);
@@ -196,14 +220,23 @@ export function ApiProvider({
   }, [runtime]);
 
   const scope = useSyncExternalStore(handle.scope.subscribe, handle.scope.get, handle.scope.get);
-  const ready = isLoaded && scope.userId === (userId ?? null);
-  const clerkUserId = isLoaded ? (userId ?? null) : undefined;
+  const scopeUserId = runtime.scopeUserId(userId ?? null);
+  const ready = isLoaded && scope.userId === scopeUserId;
+  const clerkUserId = isLoaded ? scopeUserId : undefined;
   const value = useMemo<ApiContextValue>(() => ({ ...handle, clerkUserId }), [handle, clerkUserId]);
 
   return (
     <ApiContext.Provider value={value}>
       <QueryClientProvider client={runtime.queryClient}>
         {ready || renderWhilePending ? children : fallback}
+        {support ? (
+          <SupportSessionBanner
+            runtime={runtime}
+            sessionId={support.sessionId}
+            ended={supportEnded}
+            onExpired={endSupport}
+          />
+        ) : null}
         {Devtools ? (
           <Suspense fallback={null}>
             <Devtools initialIsOpen={false} />

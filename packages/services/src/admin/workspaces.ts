@@ -358,7 +358,11 @@ export async function readAdminWorkspaceMembers(
 type Timed = { at: Date; id: string; entry: AdminWorkspaceActivityEntry };
 
 /** Merges the two timelines in the order each was read in: time, then ID. */
-export function mergeActivity(rows: Timed[], direction: "asc" | "desc", take: number): Timed[] {
+export function mergeActivity<Row extends { at: Date; id: string }>(
+  rows: Row[],
+  direction: "asc" | "desc",
+  take: number,
+): Row[] {
   const sign = direction === "asc" ? 1 : -1;
   return rows
     .sort((a, b) => sign * (a.at.getTime() - b.at.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)))

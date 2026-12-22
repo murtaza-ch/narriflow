@@ -1,0 +1,136 @@
+import { z } from "zod";
+import { pricingTierSchema } from "../pricing";
+import { adminReasonSchema } from "./audit";
+import { adminListQuery, adminMultiSelect, adminPage } from "./list";
+
+/** The plan limits staff can raise for one Workspace. */
+export const OVERRIDABLE_LIMIT_KEYS = [
+  "monthlyCredits",
+  "processingCapacity",
+  "maxSourceSeconds",
+  "socialDestinations",
+  "libraryStorageBytes",
+] as const;
+
+export type OverridableLimitKey = (typeof OVERRIDABLE_LIMIT_KEYS)[number];
+
+export const overridableLimitKeySchema = z.enum(OVERRIDABLE_LIMIT_KEYS);
+
+export const OVERRIDABLE_LIMIT_LABELS: Readonly<Record<OverridableLimitKey, string>> = {
+  monthlyCredits: "Monthly credits",
+  processingCapacity: "Videos processing at once",
+  maxSourceSeconds: "Longest video",
+  socialDestinations: "Social accounts",
+  libraryStorageBytes: "Library storage",
+};
+
+/** The highest value an override takes, in the limit's own unit. A typo guard, not a product limit. */
+export const OVERRIDE_MAXIMUMS: Readonly<Record<OverridableLimitKey, number>> = {
+  monthlyCredits: 1_000_000,
+  processingCapacity: 1_000,
+  maxSourceSeconds: 12 * 3_600,
+  socialDestinations: 500,
+  libraryStorageBytes: 10 * 1024 ** 4,
+};
+
+export const ADMIN_GRANT_MAX_CREDITS = 100_000;
+
+export const adminGrantCreditsSchema = z.strictObject({
+  credits: z.number().int().min(1).max(ADMIN_GRANT_MAX_CREDITS),
+  reason: adminReasonSchema,
+});
+export type AdminGrantCredits = z.infer<typeof adminGrantCreditsSchema>;
+
+/** Revoke a grant, remove an override, or refund a project's credits. */
+export const adminCreditReasonSchema = z.strictObject({ reason: adminReasonSchema });
+
+export const adminSetLimitOverrideSchema = z.strictObject({
+  value: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  /** Null keeps the override until staff remove it. */
+  expiresAt: z.iso.datetime().nullable(),
+  reason: adminReasonSchema,
+});
+export type AdminSetLimitOverride = z.infer<typeof adminSetLimitOverrideSchema>;
+
+const limitOverrideValueSchema = z.object({
+  value: z.number(),
+  /** False once `expiresAt` has passed; an expired override changes nothing. */
+  live: z.boolean(),
+  expiresAt: z.string().nullable(),
+  reason: z.string(),
+  updatedAt: z.string(),
+});
+
+export const adminCreditGrantSchema = z.object({
+  id: z.string(),
+  periodStart: z.string(),
+  credits: z.number(),
+  reason: z.string(),
+  createdAt: z.string(),
+  revokedAt: z.string().nullable(),
+  auditEventId: z.string(),
+});
+export type AdminCreditGrant = z.infer<typeof adminCreditGrantSchema>;
+
+export const adminWorkspaceLimitSchema = z.object({
+  key: overridableLimitKeySchema,
+  /** What the plan gives. Zero means the plan has no such feature, so it can't be raised. */
+  planDefault: z.number(),
+  override: limitOverrideValueSchema.nullable(),
+  effective: z.number(),
+  /** What the Workspace uses now, where the limit counts something. */
+  usage: z.number().nullable(),
+});
+export type AdminWorkspaceLimit = z.infer<typeof adminWorkspaceLimitSchema>;
+
+export const adminWorkspaceCreditsSchema = z.object({
+  workspaceId: z.string(),
+  tier: pricingTierSchema,
+  closed: z.boolean(),
+  /** This UTC month. */
+  month: z.object({
+    periodStart: z.string(),
+    renewsAt: z.string(),
+    /** The plan's allowance, or a higher live override. */
+    allowance: z.number(),
+    planCredits: z.number(),
+    granted: z.number(),
+    limit: z.number(),
+    used: z.number(),
+    reserved: z.number(),
+    remaining: z.number(),
+  }),
+  /** Newest first, at most `ADMIN_CREDIT_GRANT_LIMIT`. */
+  grants: z.array(adminCreditGrantSchema),
+  limits: z.array(adminWorkspaceLimitSchema),
+});
+export type AdminWorkspaceCredits = z.infer<typeof adminWorkspaceCreditsSchema>;
+
+export const ADMIN_CREDIT_GRANT_LIMIT = 50;
+
+export const ADMIN_USAGE_STATES = ["reserved", "settled", "released", "refunded"] as const;
+
+/** `q` takes a project id. */
+export const adminCreditUsageQuery = adminListQuery({
+  filters: { state: adminMultiSelect(ADMIN_USAGE_STATES) },
+  sorts: ["createdAt", "updatedAt"],
+  defaultSort: "createdAt:desc",
+});
+export type AdminCreditUsageQuery = z.output<typeof adminCreditUsageQuery>;
+
+/** One project's credits. Carries no title or other customer content. */
+export const adminCreditUsageRowSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  intakeKind: z.string(),
+  periodStart: z.string(),
+  reservedCredits: z.number(),
+  settledCredits: z.number().nullable(),
+  state: z.enum(ADMIN_USAGE_STATES),
+  reason: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type AdminCreditUsageRow = z.infer<typeof adminCreditUsageRowSchema>;
+
+export const adminCreditUsagePageSchema = adminPage(adminCreditUsageRowSchema);

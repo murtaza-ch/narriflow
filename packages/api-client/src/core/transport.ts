@@ -8,6 +8,7 @@ import {
 import type { IdentityScope, WorkspaceScope } from "./keys";
 import type { ApiScope, ScopeTarget, TrackedRequest } from "./scope";
 import { sessionTokenSubject } from "./session-token";
+import { isSupportScopeUserId, SUPPORT_SESSION_END_PATH, SUPPORT_SESSION_HEADER } from "./support-session";
 
 export const AUTHORIZATION_HEADER = "Authorization";
 export const WORKSPACE_HEADER = "X-Workspace-Id";
@@ -33,6 +34,15 @@ export interface TransportOptions {
   onAuthenticationFailed?: (error: ApiError) => void;
   /** Called when the API refuses the explicit Workspace selection (409 `workspace_selection_changed`). */
   onWorkspaceSelectionChanged?: (error: ApiError) => void;
+  /**
+   * Set in a support session: sent on every request, and nothing but reads and
+   * the end of the session leaves this transport.
+   */
+  supportSessionToken?: string;
+  /** Called when the API says the support session is over. */
+  onSupportSessionEnded?: (error: ApiError) => void;
+  /** Called when a support session refuses a write or a read, so the app can say why. */
+  onViewOnlyRefused?: (error: ApiError) => void;
 }
 
 type QueryValue = string | number | boolean | null | undefined;
@@ -182,6 +192,8 @@ export function createApiTransport(options: TransportOptions): ApiTransport {
    * A token whose subject cannot be read (not a JWT) is not checked.
    */
   const assertTokenOwner = (token: string, target: ScopeTarget): void => {
+    // A support scope names no Clerk user: the API checks who holds the session.
+    if (isSupportScopeUserId(target.userId)) return;
     const subject = sessionTokenSubject(token);
     if (subject !== null && subject !== target.userId) throw scopeChangedError();
   };
@@ -214,6 +226,8 @@ export function createApiTransport(options: TransportOptions): ApiTransport {
     headers.set(AUTHORIZATION_HEADER, `Bearer ${token}`);
     if (target.workspaceId === null) headers.delete(WORKSPACE_HEADER);
     else headers.set(WORKSPACE_HEADER, target.workspaceId);
+    if (options.supportSessionToken) headers.set(SUPPORT_SESSION_HEADER, options.supportSessionToken);
+    else headers.delete(SUPPORT_SESSION_HEADER);
     return headers;
   };
 
@@ -255,8 +269,25 @@ export function createApiTransport(options: TransportOptions): ApiTransport {
     });
   };
 
+  /** The API refuses these too; answering here makes a disabled action explain itself at once. */
+  const assertViewOnly = (url: URL, init: RequestInit): void => {
+    if (!options.supportSessionToken) return;
+    const method = (init.method ?? "GET").toUpperCase();
+    if (method === "GET" || method === "HEAD" || url.pathname === SUPPORT_SESSION_END_PATH) return;
+    const error = new ApiError({
+      code: API_PLATFORM_ERROR_CODES.supportSessionViewOnly,
+      message: "This support session can only view. Changes are turned off.",
+      status: 403,
+    });
+    options.onViewOnlyRefused?.(error);
+    throw error;
+  };
+
   const notifyFailure = (error: ApiError): void => {
     if (error.status === 401) options.onAuthenticationFailed?.(error);
+    else if (error.code === API_PLATFORM_ERROR_CODES.supportSessionEnded) {
+      options.onSupportSessionEnded?.(error);
+    }
     else if (error.code === API_PLATFORM_ERROR_CODES.workspaceSelectionChanged) {
       options.onWorkspaceSelectionChanged?.(error);
     }
@@ -384,6 +415,7 @@ export function createApiTransport(options: TransportOptions): ApiTransport {
     url: URL,
     init: RequestInit,
   ): Promise<Performed> => {
+    assertViewOnly(url, init);
     const external = init.signal ?? undefined;
     const tracked = scope.track(target, external);
     try {

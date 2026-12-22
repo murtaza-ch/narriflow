@@ -20,6 +20,7 @@ export {
   workspaceBootstrapQuery,
   workspaceCensorWordsQuery,
   workspaceMembersQuery,
+  workspaceNoticesQuery,
   workspaceProfileQuery,
   workspaceUsageQuery,
 } from "./queries";

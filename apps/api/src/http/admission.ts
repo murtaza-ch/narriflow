@@ -1,5 +1,6 @@
 import type { WorkspaceCapability } from "@narriflow/validators";
 import type { StaffPermission } from "@narriflow/validators/admin/permissions";
+import { SUPPORT_SESSION_HEADER } from "@narriflow/validators/admin/support-sessions";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { matchedRoutes, routePath } from "hono/route";
 import type {
@@ -24,12 +25,14 @@ import {
 import type {
   AuthenticatedRequestAdmission,
   RateLimitRule,
+  SupportSessionScope,
 } from "./request-policy";
 import type {
   BrowserActorScope,
   RequestPolicyRuntime,
   SignedInActorScope,
 } from "./request-policy-runtime";
+import { supportSessionViewOnly } from "./support-session";
 
 /** The operation's own limit, in addition to the tier baseline. Keys are `prefix:actorUserId|workspaceId`. */
 export interface OperationRate {
@@ -52,6 +55,12 @@ interface DeclarationCommon {
    * it via `enforceRecordedRateLimit` only after immutable replay lookup.
    */
   deferRateRefusal?: boolean;
+  /**
+   * A support session may call this route. Only for a GET that changes nothing:
+   * no write, provisioning, credential refresh, provider call, ticket or
+   * download grant. Undeclared routes are refused.
+   */
+  support?: true;
 }
 
 /** A `/admin/*` route. Who may call it is one named permission; see `http/admin.ts`. */
@@ -67,9 +76,11 @@ export interface StaffDeclaration {
 export type AdmissionDeclaration = StaffDeclaration | CustomerDeclaration;
 
 type CustomerDeclaration =
-  | (DeclarationCommon & {
+  | (Omit<DeclarationCommon, "support"> & {
       kind: "signed_in";
       rate?: OperationRate & { scope: "actor" };
+      /** `end` is the one write a support session makes: ending itself. */
+      support?: true | "end";
     })
   | (DeclarationCommon & {
       kind: "workspace";
@@ -111,6 +122,8 @@ export interface RegistrationMark {
   readonly registration: object;
   /** The first entry of a registration is its admission or trust declaration. */
   readonly role: "admission" | "trust" | "handler";
+  /** A request that carries a support session may reach this registration. */
+  readonly support?: true;
 }
 
 /** Reads the mark of a mounted route handler (also through Hono's composed-handler wrapper). */
@@ -169,12 +182,14 @@ function registrationChain(
 ): MiddlewareHandler<ApiEnv>[] {
   const registration = {};
   const declaration = "trust" in entry ? null : entry;
+  const support = declaration && declaration.kind !== "staff" && declaration.support ? { support: true as const } : {};
   return [
     tag(declaration ? admit(declaration) : noop, {
       registration,
       role: declaration ? "admission" : "trust",
+      ...support,
     }),
-    ...handlers.map((handler) => tag(handler, { registration, role: "handler" })),
+    ...handlers.map((handler) => tag(handler, { registration, role: "handler", ...support })),
   ];
 }
 
@@ -205,6 +220,9 @@ type OnRoute = (
 function onOf(app: Hono<ApiEnv>): OnRoute {
   return (app as unknown as { on: OnRoute }).on.bind(app);
 }
+
+/** The only non-GET route a support session reaches. */
+export const SUPPORT_SESSION_END_ROUTE = "POST /session/support-session/end";
 
 const ROUTE_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const satisfies readonly RouteMethod[];
 /** Every other Hono method that adds handlers, or clones the app so the clone can. */
@@ -285,6 +303,14 @@ export function createRouteApp(table: AdmissionTable): Hono<ApiEnv> {
       if (!entry) throw new RouteRegistrationError(`${key} has no admission declaration`);
       if (registered.has(key)) throw new RouteRegistrationError(`${key} is registered twice`);
       if (handlers.length === 0) throw new RouteRegistrationError(`${key} has no handler`);
+      if ("kind" in entry && entry.kind !== "staff") {
+        if (entry.support === true && method !== "GET") {
+          throw new RouteRegistrationError(`${key} opens a write to support sessions`);
+        }
+        if (entry.support === "end" && key !== SUPPORT_SESSION_END_ROUTE) {
+          throw new RouteRegistrationError(`${key} is not the support session end route`);
+        }
+      }
       registered.add(key);
       seal.declared(() => on(method, path, ...registrationChain(entry, handlers)));
       return app;
@@ -351,6 +377,28 @@ export function requireAdmissionDeclaration(): MiddlewareHandler<ApiEnv> {
   return guard;
 }
 
+/**
+ * App-level default deny for support sessions, ahead of every chain: a request
+ * that names one reaches only a registration declared `support`. REST, MCP,
+ * webhooks, sockets, the dashboard, unknown paths and every route added later
+ * are refused here without anyone remembering to. The first registration that
+ * matches is the one that answers, so that one decides.
+ */
+export function supportSessionGate(
+  refusalHeaders: (request: Request) => Record<string, string>,
+): MiddlewareHandler<ApiEnv> {
+  return async (c, next) => {
+    if (c.req.header(SUPPORT_SESSION_HEADER) === undefined || c.req.method === "OPTIONS") return next();
+    const answering = matchedRoutes(c)
+      .map((route) => registrationOf(route.handler))
+      .find((mark) => mark !== undefined);
+    if (answering?.support) return next();
+    const response = failureResponse({ ...supportSessionViewOnly(c.req.method).failure, requestId: requestIdOf(c) });
+    for (const [name, value] of Object.entries(refusalHeaders(c.req.raw))) response.headers.set(name, value);
+    return markEnvelope(c, response);
+  };
+}
+
 function admissionOf(
   declaration: CustomerDeclaration,
   c: Context<ApiEnv>,
@@ -376,7 +424,7 @@ function admissionOf(
   }
 }
 
-type RuleActor = { actorUserId: string; workspaceId?: string };
+type RuleActor = { actorUserId: string; workspaceId?: string; supportSession?: SupportSessionScope };
 
 function rateRules(
   declaration: CustomerDeclaration,
@@ -398,7 +446,16 @@ function rateRules(
       windowSeconds: rate.windowSeconds ?? 60,
     });
   }
-  return rules;
+  // Staff viewing as a customer spend their own budget, never the customer's.
+  return rules.map((rule) => ({
+    ...rule,
+    key: (actor: RuleActor) => {
+      const staffUserId = actor.supportSession?.staff.userId;
+      return rule.key(
+        staffUserId ? { actorUserId: `support:${staffUserId}`, workspaceId: `support:${staffUserId}` } : actor,
+      );
+    },
+  }));
 }
 
 async function diagnoseResponse(response: Response) {
@@ -436,6 +493,8 @@ export function admit(
       throw new Error("installRequestPolicy must precede admitted routes");
     }
     const requestId = requestIdOf(c);
+    // Any other route with the header is refused by the resolvers below, which have no actor for it.
+    const support = declaration.support && c.req.header(SUPPORT_SESSION_HEADER) !== undefined;
     const common = {
       adapter: "hono",
       operationName: `${c.req.method} ${routePath(c)}`,
@@ -467,7 +526,17 @@ export function admit(
                 return proceed(rateLimit);
               },
             },
-            { requestId, resolveActor: actors.signedIn },
+            {
+              requestId,
+              resolveActor: support
+                ? async () => {
+                    const viewed = await actors.support("signed_in");
+                    // Signed-in routes a support session reaches are about its one Workspace.
+                    if (viewed) c.set("actor", viewed);
+                    return viewed;
+                  }
+                : actors.signedIn,
+            },
           )
         : await runtime.policy.execute<undefined, Response, BrowserActorScope>(
             {
@@ -479,7 +548,7 @@ export function admit(
                 return proceed(rateLimit);
               },
             },
-            { requestId, resolveActor: actors.workspace },
+            { requestId, resolveActor: support ? () => actors.support("workspace") : actors.workspace },
           );
 
     if (!result.ok) return markEnvelope(c, failureResponse(result.failure));

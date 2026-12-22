@@ -6,7 +6,7 @@ import { Button } from "@narriflow/ui/components/button";
 import { Box, Stack } from "@chakra-ui/react";
 import type { WorkspaceScope } from "@narriflow/api-client";
 import { invalidateAfterAccountChange } from "@narriflow/api-client/publishing";
-import { planCountRequirement, planLimits, planUpgradeHighlight } from "@narriflow/validators";
+import { planCountRequirement, planUpgradeHighlight } from "@narriflow/validators";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { useApiRuntime, useWorkspaceScope } from "@/app/_components/api-provider";
@@ -80,8 +80,8 @@ function SocialAccountsContent({ scope }: { scope: WorkspaceScope }) {
 
 	// Every account that isn't revoked holds a slot; reconnecting one is free.
 	const slotsUsed = accounts.filter((account) => account.status !== "revoked").length;
-	const accountLimit = planLimits(workspace.pricingTier).socialDestinations;
-	const connectRequirement = planCountRequirement(workspace.pricingTier, "socialDestinations", slotsUsed);
+	const accountLimit = bootstrap.data.usage.socialDestinations;
+	const connectRequirement = planCountRequirement(workspace.pricingTier, "socialDestinations", slotsUsed, 1, accountLimit);
 	const canManageBilling = capabilities["billing.manage"];
 	const requestedReturn = search.get("returnTo");
 	const returnTo = requestedReturn && RETURN_TO.test(requestedReturn) ? requestedReturn : undefined;

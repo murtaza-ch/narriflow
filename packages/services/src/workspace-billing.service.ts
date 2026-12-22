@@ -81,16 +81,21 @@ export const BILLING_INTERVALS: readonly BillingInterval[] = ["monthly", "annual
  * still has non-owner members is restricted (the owner keeps billing, member
  * cleanup, viewing, and downloads) until the owner upgrades or removes them.
  * A Workspace without non-owner members is never restricted by this rule.
+ * A staff suspension covers the billing facts below it; unsuspending projects
+ * again from the facts of that moment.
  */
 export function projectWorkspaceAccessStatus(input: {
   tier: PricingTier;
   hasNonOwnerMembers: boolean;
   awaitingFirstPayment: boolean;
+  /** `Workspace.suspendedAt`: set and cleared only by staff, never by billing. */
+  suspendedAt: Date | null;
   /** The Workspace's stored status. `closed` is terminal: billing never overwrites it. */
   currentStatus?: WorkspaceStatus;
-}): "active" | "pending_payment" | "restricted" | "closed" {
+}): "active" | "pending_payment" | "suspended" | "restricted" | "closed" {
   if (input.currentStatus === "closed") return "closed";
   if (input.awaitingFirstPayment) return "pending_payment";
+  if (input.suspendedAt) return "suspended";
   if (input.hasNonOwnerMembers && !hasFeature(input.tier, "workspace.members")) {
     return "restricted";
   }
@@ -113,7 +118,7 @@ const PORTAL_RECOVERABLE_SUBSCRIPTION_STATUSES = new Set([
  * treated as abandoned. Its session URL, if one was ever created, was never
  * returned, because binding is fenced on holding the slot.
  */
-const CHECKOUT_PREPARATION_WINDOW_MS = 2 * 60_000;
+export const CHECKOUT_PREPARATION_WINDOW_MS = 2 * 60_000;
 /**
  * An abandoned open Checkout holds the slot until Stripe verifiably expires
  * it, so keep sessions short. Stripe accepts 30 minutes to 24 hours measured
@@ -186,6 +191,8 @@ export interface ProviderSubscription {
   cancelAtPeriodEnd: boolean;
   planChange?: BillingPlanChange | null;
   planScheduleId?: string | null;
+  /** A free plan from Narriflow: a trial that ends at `trialEnd` and never charges. */
+  complimentary?: boolean;
 }
 
 export interface ProviderCurrentState {
@@ -336,6 +343,7 @@ export interface WorkspaceBillingView {
   desiredAdditionalSeats: number;
   synchronizedAdditionalSeats: number | null;
   actions: WorkspaceBillingAction[];
+  complimentary?: true;
 }
 
 export interface WorkspaceBillingProjection {
@@ -345,6 +353,7 @@ export interface WorkspaceBillingProjection {
   hasNonOwnerMembers: boolean;
   pricingTier: PricingTier;
   status: WorkspaceAccessStatus;
+  suspendedAt: Date | null;
   providerCustomerId: string | null;
   canonicalSubscriptionId: string | null;
   interval: BillingInterval | null;
@@ -359,6 +368,7 @@ export interface WorkspaceBillingProjection {
    */
   cancelAtPeriodEndRequested: boolean;
   planChange: BillingPlanChange | null;
+  complimentary?: boolean;
   firstPastDueAt: Date | null;
   graceDeadlineAt: Date | null;
   health: WorkspaceBillingHealth;
@@ -526,6 +536,7 @@ export interface WorkspaceCheckoutAttempt {
 }
 
 const workspaceBillingFailureCatalog = {
+  billing_complimentary: "conflict",
   billing_customer_missing: "conflict",
   billing_forbidden: "forbidden",
   billing_portal_required: "conflict",
@@ -555,6 +566,7 @@ export type WorkspaceBillingErrorCode =
   keyof typeof workspaceBillingFailureCatalog;
 
 const workspaceBillingSafeMessages: Record<WorkspaceBillingErrorCode, string> = {
+  billing_complimentary: "This plan is free from Narriflow and ends on its own. There is nothing to manage",
   billing_customer_missing: "No billing customer is available for this workspace",
   billing_forbidden: "Only the workspace owner can manage billing",
   billing_portal_required: "Manage the current plan in the billing portal",
@@ -609,8 +621,16 @@ export function nextVerifiedReconcileAt(input: {
   health: WorkspaceBillingHealth;
   changed: boolean;
   seatStillDue: boolean;
+  /** When a free plan ends: look again just after, whether or not a webhook arrives. */
+  endsAt?: Date | null;
 }): Date {
   if (input.seatStillDue) return input.now;
+  const { endsAt, ...cadence } = input;
+  if (endsAt && endsAt > input.now) {
+    const afterEnd = new Date(endsAt.getTime() + 60_000);
+    const next = nextVerifiedReconcileAt(cadence);
+    return afterEnd < next ? afterEnd : next;
+  }
   if (input.health === "activating") {
     return new Date(input.now.getTime() + 30_000);
   }
@@ -621,6 +641,10 @@ export function nextVerifiedReconcileAt(input: {
     return new Date(input.now.getTime() + 6 * 60 * 60_000);
   }
   return new Date(input.now.getTime() + 24 * 60 * 60_000);
+}
+
+function snapshotComplimentary(snapshot: unknown): boolean {
+  return Boolean(snapshot && typeof snapshot === "object" && "complimentary" in snapshot && snapshot.complimentary === true);
 }
 
 function billingHealth(value: string): WorkspaceBillingHealth {
@@ -638,6 +662,7 @@ const projectionWorkspaceSelect = {
   personalOwnerUserId: true,
   pricingTier: true,
   status: true,
+  suspendedAt: true,
   members: {
     where: { role: { not: "owner" } },
     select: { id: true },
@@ -663,6 +688,7 @@ function toProjection(
     personalOwnerUserId: string | null;
     pricingTier: string;
     status: WorkspaceBillingProjection["status"];
+    suspendedAt: Date | null;
     members: unknown[];
   },
   account: WorkspaceBillingAccount,
@@ -679,6 +705,7 @@ function toProjection(
     hasNonOwnerMembers: workspace.members.length > 0,
     pricingTier: resolvePricingTier(workspace.pricingTier),
     status: workspace.status,
+    suspendedAt: workspace.suspendedAt,
     providerCustomerId: account.providerCustomerId,
     canonicalSubscriptionId: account.canonicalSubscriptionId,
     interval:
@@ -691,6 +718,7 @@ function toProjection(
     cancelAtPeriodEnd: account.cancelAtPeriodEnd,
     cancelAtPeriodEndRequested: account.cancelAtPeriodEndRequestedAt !== null,
     planChange: snapshotPlanChange(account.snapshot),
+    complimentary: account.providerStatus === "trialing" && snapshotComplimentary(account.snapshot),
     firstPastDueAt: account.firstPastDueAt,
     graceDeadlineAt: account.graceDeadlineAt,
     health: billingHealth(account.health),
@@ -1378,6 +1406,7 @@ export function createPrismaWorkspaceBillingStore(options: {
           tier: "free",
           hasNonOwnerMembers: row.members.length > 0,
           awaitingFirstPayment: input.workspaceStatus === "pending_payment",
+          suspendedAt: row.suspendedAt,
           currentStatus: row.status,
         });
         const stateChanged =
@@ -1511,6 +1540,7 @@ export function createPrismaWorkspaceBillingStore(options: {
           tier: input.tier,
           hasNonOwnerMembers: row.members.length > 0,
           awaitingFirstPayment: input.workspaceStatus === "pending_payment",
+          suspendedAt: row.suspendedAt,
           currentStatus: row.status,
         });
 
@@ -1583,6 +1613,7 @@ export function createPrismaWorkspaceBillingStore(options: {
               health: input.health,
               changed: stateChanged || Boolean(input.seatConvergenceFailed),
               seatStillDue: seatStillDue && !input.seatConvergenceFailed,
+              endsAt: input.subscription.complimentary ? input.subscription.trialEnd : null,
             }),
             reconcileAttemptId: null,
             leaseExpiresAt: null,
@@ -1602,6 +1633,7 @@ export function createPrismaWorkspaceBillingStore(options: {
               trialEnd: input.subscription.trialEnd?.toISOString() ?? null,
               cancelAtPeriodEnd: input.subscription.cancelAtPeriodEnd,
               planChange: input.subscription.planChange ?? null,
+              ...(input.subscription.complimentary ? { complimentary: true } : {}),
             },
           },
         });
@@ -1722,7 +1754,14 @@ function billingView(row: WorkspaceBillingProjection): WorkspaceBillingView {
     lastSuccessfulSyncAt: row.lastVerifiedAt?.toISOString() ?? null,
     desiredAdditionalSeats: row.desiredAdditionalSeats,
     synchronizedAdditionalSeats: row.synchronizedAdditionalSeats,
+    ...(row.complimentary ? { complimentary: true as const } : {}),
     actions: ((): WorkspaceBillingAction[] => {
+      // Nothing about a suspension is fixed through billing.
+      if (row.status === "suspended") return [];
+      // A free plan has no portal or Checkout: only support can change it.
+      if (row.complimentary) {
+        return row.status === "restricted" || row.health === "attention_required" ? ["contact_support"] : [];
+      }
       if (row.status === "restricted") {
         return row.providerCustomerId ? ["open_portal"] : ["contact_support"];
       }
@@ -1805,6 +1844,7 @@ export function createWorkspaceBillingModule(dependencies: {
         tier: "free",
         hasNonOwnerMembers: current.hasNonOwnerMembers,
         awaitingFirstPayment: current.status === "pending_payment",
+        suspendedAt: current.suspendedAt,
         currentStatus: current.status,
       });
       const settled = await dependencies.store.commitNoSubscriptionState({
@@ -2095,6 +2135,7 @@ export function createWorkspaceBillingModule(dependencies: {
       tier,
       hasNonOwnerMembers: current.hasNonOwnerMembers,
       awaitingFirstPayment,
+      suspendedAt: current.suspendedAt,
       currentStatus: current.status,
     });
     // Seats converge only on a subscription that can still bill, and a seat
@@ -2116,6 +2157,8 @@ export function createWorkspaceBillingModule(dependencies: {
       !hasSubscriptionConflict &&
       ENTITLED_SUBSCRIPTION_STATUSES.has(subscription.status)
       && subscription.planChange?.state !== "pending_payment"
+      // A free plan has no seat items: adding one would bill the Workspace.
+      && !subscription.complimentary
     ) {
       const desired = await dependencies.store.readDesiredSeatState(workspaceId);
       const providerSeat = selectedItems.seatItems[0]?.item;
@@ -2440,8 +2483,83 @@ export function createWorkspaceBillingModule(dependencies: {
     };
   };
 
+  /**
+   * The Workspace's provider subscriptions that can still bill, read now. The
+   * customer must verifiably belong to this Workspace.
+   */
+  const readBillableSubscriptions = async (workspaceId: string, customerId: string) => {
+    const state = await callProvider("retrieve_current_state", () =>
+      dependencies.provider.retrieveCurrentState(customerId),
+    );
+    if (
+      state.customerId !== customerId ||
+      state.ownership.kind !== "verified" ||
+      state.ownership.workspaceId !== workspaceId
+    ) {
+      throw new WorkspaceBillingError("customer_identity_conflict");
+    }
+    return state.subscriptions.filter(
+      (subscription) => !ENDED_SUBSCRIPTION_STATUSES.has(subscription.status),
+    );
+  };
+  /** Finds or creates the Workspace's one provider customer and binds it, under its Checkout slot. */
+  const resolveCheckoutCustomer = async (input: {
+    workspaceId: string;
+    actorUserId: string;
+    attempt: WorkspaceCheckoutAttempt;
+  }): Promise<string> => {
+    const provider = checkoutProvider();
+    const matches = await callProvider("find_customers", () =>
+      provider.findCustomersByWorkspace!(input.workspaceId),
+    );
+    if (matches.length > 1) {
+      await dependencies.store.scheduleRetry({
+        workspaceId: input.workspaceId,
+        now: dependencies.clock.now(),
+        nextReconcileAt: new Date(
+          dependencies.clock.now().getTime() + 6 * 60 * 60 * 1000,
+        ),
+        reason: "multiple_provider_customers",
+        health: "attention_required",
+      });
+      throw new WorkspaceBillingError(
+        "customer_identity_conflict",
+      );
+    }
+    const recoveredCustomer = matches[0]?.customerId;
+    const customerId =
+      recoveredCustomer ??
+      (
+        await callProvider("create_customer", () =>
+          provider.createCustomer!(
+            {
+              workspaceId: input.workspaceId,
+              actorUserId: input.actorUserId,
+            },
+            input.attempt.customerOperationKey,
+          ),
+        )
+      ).customerId;
+    dependencies.diagnostics.record({
+      level: "info",
+      message: "workspace_billing_customer_resolved",
+      workspaceId: input.workspaceId,
+      phase: "customer_provisioning",
+      disposition: recoveredCustomer ? "recovered" : "created",
+    });
+    await dependencies.store.bindCheckoutCustomer({
+      workspaceId: input.workspaceId,
+      attemptId: input.attempt.id,
+      customerId,
+      now: dependencies.clock.now(),
+    });
+    return customerId;
+  };
+
   return {
     ...planChanges,
+    readBillableSubscriptions,
+    resolveCheckoutCustomer,
     async startCheckout(input: {
       workspaceId: string;
       actorUserId: string;
@@ -2491,19 +2609,7 @@ export function createWorkspaceBillingModule(dependencies: {
         customerId: string,
         attempt: WorkspaceCheckoutAttempt,
       ) => {
-        const state = await callProvider("retrieve_current_state", () =>
-          provider.retrieveCurrentState(customerId),
-        );
-        if (
-          state.customerId !== customerId ||
-          state.ownership.kind !== "verified" ||
-          state.ownership.workspaceId !== input.workspaceId
-        ) {
-          throw new WorkspaceBillingError("customer_identity_conflict");
-        }
-        const billable = state.subscriptions.filter(
-          (subscription) => !ENDED_SUBSCRIPTION_STATUSES.has(subscription.status),
-        );
+        const billable = await readBillableSubscriptions(input.workspaceId, customerId);
         if (billable.length === 0) return;
         if (!attempt.providerSessionId) {
           // Frees an unbound preparation only; if a concurrent request bound a
@@ -2637,53 +2743,7 @@ export function createWorkspaceBillingModule(dependencies: {
           continue;
         }
 
-        let customerId = current.providerCustomerId;
-        if (!customerId) {
-          const matches = await callProvider("find_customers", () =>
-            provider.findCustomersByWorkspace!(input.workspaceId),
-          );
-          if (matches.length > 1) {
-            await dependencies.store.scheduleRetry({
-              workspaceId: input.workspaceId,
-              now: dependencies.clock.now(),
-              nextReconcileAt: new Date(
-                dependencies.clock.now().getTime() + 6 * 60 * 60 * 1000,
-              ),
-              reason: "multiple_provider_customers",
-              health: "attention_required",
-            });
-            throw new WorkspaceBillingError(
-              "customer_identity_conflict",
-            );
-          }
-          const recoveredCustomer = matches[0]?.customerId;
-          customerId =
-            recoveredCustomer ??
-            (
-              await callProvider("create_customer", () =>
-                provider.createCustomer!(
-                  {
-                    workspaceId: input.workspaceId,
-                    actorUserId: input.actorUserId,
-                  },
-                  attempt.customerOperationKey,
-                ),
-              )
-            ).customerId;
-          dependencies.diagnostics.record({
-            level: "info",
-            message: "workspace_billing_customer_resolved",
-            workspaceId: input.workspaceId,
-            phase: "customer_provisioning",
-            disposition: recoveredCustomer ? "recovered" : "created",
-          });
-          await dependencies.store.bindCheckoutCustomer({
-            workspaceId: input.workspaceId,
-            attemptId: attempt.id,
-            customerId,
-            now: dependencies.clock.now(),
-          });
-        }
+        const customerId = current.providerCustomerId ?? await resolveCheckoutCustomer({ workspaceId: input.workspaceId, actorUserId: input.actorUserId, attempt });
         await requireNoBillableSubscription(customerId, attempt);
 
         const recovered = provider.findCheckoutSessionsByAttempt
@@ -2801,6 +2861,8 @@ export function createWorkspaceBillingModule(dependencies: {
           "billing_customer_missing",
         );
       }
+      // The portal could remove a free plan's end date and start charging.
+      if (current.complimentary) throw new WorkspaceBillingError("billing_complimentary");
       if (!dependencies.provider.createPortalSession) {
         throw new WorkspaceBillingError(
           "portal_not_configured",

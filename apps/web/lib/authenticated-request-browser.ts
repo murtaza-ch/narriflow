@@ -175,14 +175,15 @@ function sourceLengthLabel(seconds: number): string {
 /**
  * The cheapest plan above `currentTier` that admits a source of `seconds` and
  * has room for its credits after `credits.spentCredits` (settled plus reserved
- * this month), as an upgrade prompt; null when no plan does both.
+ * this month), as an upgrade prompt; null when no plan does both. Credits staff
+ * granted this month come on top of any plan's allowance.
  */
 export function uploadLengthUpgradePrompt(
   currentTier: PricingTier,
   seconds: number,
-  credits: { spentCredits: number; requestedCredits: number },
+  credits: { spentCredits: number; requestedCredits: number; grantedCredits?: number },
 ): UpgradePrompt | null {
-  const needed = credits.spentCredits + credits.requestedCredits;
+  const needed = credits.spentCredits + credits.requestedCredits - (credits.grantedCredits ?? 0);
   const tier = lowestTier(
     (plan) => plan.limits.maxSourceSeconds >= seconds && plan.limits.monthlyCredits >= needed,
   );
@@ -197,14 +198,16 @@ export function uploadLengthUpgradePrompt(
 /**
  * The cheapest plan above `currentTier` whose monthly allowance covers the
  * credits already spent (settled plus reserved, which may exceed the current
- * limit after a downgrade) plus `requestedCredits`; null when none does.
+ * limit after a downgrade) plus `requestedCredits`, less any credits staff
+ * granted this month; null when none does.
  */
 export function creditsUpgradePrompt(
   currentTier: PricingTier,
   spentCredits: number,
   requestedCredits: number,
+  grantedCredits = 0,
 ): UpgradePrompt | null {
-  const needed = spentCredits + requestedCredits;
+  const needed = spentCredits + requestedCredits - grantedCredits;
   const tier = lowestTier((plan) => plan.limits.monthlyCredits >= needed);
   if (!purchasableAbove(currentTier, tier)) return null;
   return {
@@ -286,6 +289,7 @@ export function upgradePromptFromFailure(
       current,
       spent,
       requested === null ? 1 : Math.max(1, count(requested) ?? 1),
+      count(details.grantedCredits) ?? 0,
     );
   }
 
@@ -296,7 +300,7 @@ export function upgradePromptFromFailure(
     const requestedCredits = count(details.requestedCredits);
     // Without usage facts we can't promise a plan admits the import.
     if (!current || seconds === null || seconds <= 0 || spentCredits === null || requestedCredits === null) return null;
-    return uploadLengthUpgradePrompt(current, seconds, { spentCredits, requestedCredits });
+    return uploadLengthUpgradePrompt(current, seconds, { spentCredits, requestedCredits, grantedCredits: count(details.grantedCredits) ?? 0 });
   }
 
   return null;

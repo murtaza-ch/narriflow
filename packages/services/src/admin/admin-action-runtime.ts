@@ -1,5 +1,6 @@
 import { getPrismaClient } from "@narriflow/db/client";
-import { Prisma } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
+import { PROCESSING_USAGE_TRANSACTION } from "../processing-usage";
 import { type AdminActionStore, createAdminActions } from "./admin-action";
 
 function database() {
@@ -19,22 +20,20 @@ const RECORD = {
 
 const store: AdminActionStore<Prisma.TransactionClient> = {
   async start(row) {
-    try {
-      const record = await database().adminAuditEvent.create({
-        data: { ...row, status: "started" },
-        select: RECORD,
-      });
-      return { created: true, record };
-    } catch (error) {
-      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") throw error;
-      const record = await database().adminAuditEvent.findUniqueOrThrow({
-        where: {
-          staffUserId_idempotencyKey: { staffUserId: row.staffUserId, idempotencyKey: row.idempotencyKey },
-        },
-        select: RECORD,
-      });
-      return { created: false, record };
-    }
+    // Skipping the duplicate keeps an ordinary retry out of the error log.
+    const [created] = await database().adminAuditEvent.createManyAndReturn({
+      data: [{ ...row, status: "started" }],
+      skipDuplicates: true,
+      select: RECORD,
+    });
+    if (created) return { created: true, record: created };
+    const record = await database().adminAuditEvent.findUniqueOrThrow({
+      where: {
+        staffUserId_idempotencyKey: { staffUserId: row.staffUserId, idempotencyKey: row.idempotencyKey },
+      },
+      select: RECORD,
+    });
+    return { created: false, record };
   },
   async claim(id, previous, next) {
     const { count } = await database().adminAuditEvent.updateMany({
@@ -54,7 +53,8 @@ const store: AdminActionStore<Prisma.TransactionClient> = {
     });
     return count === 1;
   },
-  transaction: (run) => database().$transaction(run),
+  // An action can queue on a Workspace's usage lock, so it gets the admission bounds, not Prisma's defaults.
+  transaction: (run) => database().$transaction(run, PROCESSING_USAGE_TRANSACTION),
 };
 
 export const adminActions = createAdminActions(store);

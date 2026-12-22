@@ -8,6 +8,7 @@ import {
   type HintStorage,
   type WorkspaceHintStore,
 } from "./scope";
+import { type SupportSessionCredential, supportScopeUserId } from "./support-session";
 import { type ApiTransport, createApiTransport, type GetToken } from "./transport";
 
 export interface ApiRuntimeOptions {
@@ -22,6 +23,14 @@ export interface ApiRuntimeOptions {
   onAuthenticationFailed?: (error: ApiError) => void;
   /** Run identity bootstrap and require a fresh Workspace choice; never replay the command. */
   onWorkspaceSelectionChanged?: (error: ApiError) => void;
+  /**
+   * This app instance is a support session: its own cache scope, no stored
+   * Workspace hint, no progress sockets and no writes but ending it.
+   */
+  supportSession?: SupportSessionCredential | null;
+  onSupportSessionEnded?: (error: ApiError) => void;
+  /** A write was attempted in a support session and never sent. */
+  onViewOnlyRefused?: (error: ApiError) => void;
 }
 
 /**
@@ -34,6 +43,13 @@ export interface ApiRuntime {
   readonly transport: ApiTransport;
   readonly queryClient: QueryClient;
   readonly hints: WorkspaceHintStore;
+  /** True in a support session. Features that write or hold a socket stay off. */
+  readonly viewOnly: boolean;
+  /**
+   * The scope user for a signed-in Clerk user: themselves, or the support
+   * session this instance belongs to. Compare `scope.userId` against this.
+   */
+  scopeUserId(userId: string | null): string | null;
   /** Call when the signed-in user is known or changes (`null` on sign-out). Restores that user's hint. */
   setIdentity(userId: string | null): void;
   /** Adopts the Workspace chosen elsewhere (effective bootstrap selection, switcher, another tab). */
@@ -48,7 +64,10 @@ export function createApiRuntime(options: ApiRuntimeOptions): ApiRuntime {
   const scope = new ApiScope();
   const queryClient = createApiQueryClient();
   bindQueryClientToScope(queryClient, scope);
-  const hints = createWorkspaceHintStore(options.hintStorage ?? null);
+  const support = options.supportSession ?? null;
+  const hints = createWorkspaceHintStore(support ? null : (options.hintStorage ?? null));
+  const scopeUserId = (userId: string | null) =>
+    support && userId !== null ? supportScopeUserId(support.sessionId) : userId;
 
   // The hint follows the scope: whatever Workspace is in force is the one remembered.
   scope.subscribe(({ userId, workspaceId }, transition) => {
@@ -64,6 +83,9 @@ export function createApiRuntime(options: ApiRuntimeOptions): ApiRuntime {
     fetch: options.fetch,
     onAuthenticationFailed: options.onAuthenticationFailed,
     onWorkspaceSelectionChanged: options.onWorkspaceSelectionChanged,
+    supportSessionToken: support?.token,
+    onSupportSessionEnded: options.onSupportSessionEnded,
+    onViewOnlyRefused: options.onViewOnlyRefused,
   });
 
   return {
@@ -71,9 +93,12 @@ export function createApiRuntime(options: ApiRuntimeOptions): ApiRuntime {
     transport,
     queryClient,
     hints,
+    viewOnly: support !== null,
+    scopeUserId,
     setIdentity(userId) {
-      scope.setUser(userId);
-      if (userId !== null) scope.selectWorkspace(hints.read(userId));
+      const next = scopeUserId(userId);
+      scope.setUser(next);
+      if (next !== null) scope.selectWorkspace(hints.read(next));
     },
     selectWorkspace(workspaceId) {
       scope.selectWorkspace(workspaceId);

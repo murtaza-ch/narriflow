@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as StaffRouteImport } from './routes/_staff'
 import { Route as DevComponentsRouteImport } from './routes/[_]dev/components'
 import { Route as StaffIndexRouteImport } from './routes/_staff/index'
+import { Route as StaffPlansRouteImport } from './routes/_staff/plans'
 import { Route as StaffAnnouncementsIndexRouteImport } from './routes/_staff/announcements/index'
 import { Route as StaffAuditIndexRouteImport } from './routes/_staff/audit/index'
 import { Route as StaffCouponsIndexRouteImport } from './routes/_staff/coupons/index'
@@ -19,6 +20,8 @@ import { Route as StaffFlagsIndexRouteImport } from './routes/_staff/flags/index
 import { Route as StaffJobsIndexRouteImport } from './routes/_staff/jobs/index'
 import { Route as StaffJobsKindRouteImport } from './routes/_staff/jobs/$kind'
 import { Route as StaffPlansIndexRouteImport } from './routes/_staff/plans/index'
+import { Route as StaffPlansGrantsRouteImport } from './routes/_staff/plans/grants'
+import { Route as StaffPlansOverridesRouteImport } from './routes/_staff/plans/overrides'
 import { Route as StaffRevenueIndexRouteImport } from './routes/_staff/revenue/index'
 import { Route as StaffStaffIndexRouteImport } from './routes/_staff/staff/index'
 import { Route as StaffSubscriptionsIndexRouteImport } from './routes/_staff/subscriptions/index'
@@ -49,6 +52,11 @@ const DevComponentsRoute = DevComponentsRouteImport.update({
 const StaffIndexRoute = StaffIndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => StaffRoute,
+} as any)
+const StaffPlansRoute = StaffPlansRouteImport.update({
+  id: '/plans',
+  path: '/plans',
   getParentRoute: () => StaffRoute,
 } as any)
 const StaffAnnouncementsIndexRoute = StaffAnnouncementsIndexRouteImport.update({
@@ -82,9 +90,19 @@ const StaffJobsKindRoute = StaffJobsKindRouteImport.update({
   getParentRoute: () => StaffRoute,
 } as any)
 const StaffPlansIndexRoute = StaffPlansIndexRouteImport.update({
-  id: '/plans/',
-  path: '/plans/',
-  getParentRoute: () => StaffRoute,
+  id: '/',
+  path: '/',
+  getParentRoute: () => StaffPlansRoute,
+} as any)
+const StaffPlansGrantsRoute = StaffPlansGrantsRouteImport.update({
+  id: '/grants',
+  path: '/grants',
+  getParentRoute: () => StaffPlansRoute,
+} as any)
+const StaffPlansOverridesRoute = StaffPlansOverridesRouteImport.update({
+  id: '/overrides',
+  path: '/overrides',
+  getParentRoute: () => StaffPlansRoute,
 } as any)
 const StaffRevenueIndexRoute = StaffRevenueIndexRouteImport.update({
   id: '/revenue/',
@@ -179,7 +197,10 @@ const StaffWorkspacesIdNotesRoute = StaffWorkspacesIdNotesRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof StaffIndexRoute
   '/_dev/components': typeof DevComponentsRoute
+  '/plans': typeof StaffPlansRouteWithChildren
   '/jobs/$kind': typeof StaffJobsKindRoute
+  '/plans/grants': typeof StaffPlansGrantsRoute
+  '/plans/overrides': typeof StaffPlansOverridesRoute
   '/users/$id': typeof StaffUsersIdRouteWithChildren
   '/workspaces/$id': typeof StaffWorkspacesIdRouteWithChildren
   '/announcements/': typeof StaffAnnouncementsIndexRoute
@@ -208,6 +229,8 @@ export interface FileRoutesByTo {
   '/_dev/components': typeof DevComponentsRoute
   '/': typeof StaffIndexRoute
   '/jobs/$kind': typeof StaffJobsKindRoute
+  '/plans/grants': typeof StaffPlansGrantsRoute
+  '/plans/overrides': typeof StaffPlansOverridesRoute
   '/announcements': typeof StaffAnnouncementsIndexRoute
   '/audit': typeof StaffAuditIndexRoute
   '/coupons': typeof StaffCouponsIndexRoute
@@ -234,8 +257,11 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_staff': typeof StaffRouteWithChildren
   '/_dev/components': typeof DevComponentsRoute
+  '/_staff/plans': typeof StaffPlansRouteWithChildren
   '/_staff/': typeof StaffIndexRoute
   '/_staff/jobs/$kind': typeof StaffJobsKindRoute
+  '/_staff/plans/grants': typeof StaffPlansGrantsRoute
+  '/_staff/plans/overrides': typeof StaffPlansOverridesRoute
   '/_staff/users/$id': typeof StaffUsersIdRouteWithChildren
   '/_staff/workspaces/$id': typeof StaffWorkspacesIdRouteWithChildren
   '/_staff/announcements/': typeof StaffAnnouncementsIndexRoute
@@ -265,7 +291,10 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/_dev/components'
+    | '/plans'
     | '/jobs/$kind'
+    | '/plans/grants'
+    | '/plans/overrides'
     | '/users/$id'
     | '/workspaces/$id'
     | '/announcements/'
@@ -294,6 +323,8 @@ export interface FileRouteTypes {
     | '/_dev/components'
     | '/'
     | '/jobs/$kind'
+    | '/plans/grants'
+    | '/plans/overrides'
     | '/announcements'
     | '/audit'
     | '/coupons'
@@ -319,8 +350,11 @@ export interface FileRouteTypes {
     | '__root__'
     | '/_staff'
     | '/_dev/components'
+    | '/_staff/plans'
     | '/_staff/'
     | '/_staff/jobs/$kind'
+    | '/_staff/plans/grants'
+    | '/_staff/plans/overrides'
     | '/_staff/users/$id'
     | '/_staff/workspaces/$id'
     | '/_staff/announcements/'
@@ -374,6 +408,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof StaffIndexRouteImport
       parentRoute: typeof StaffRoute
     }
+    '/_staff/plans': {
+      id: '/_staff/plans'
+      path: '/plans'
+      fullPath: '/plans'
+      preLoaderRoute: typeof StaffPlansRouteImport
+      parentRoute: typeof StaffRoute
+    }
     '/_staff/announcements/': {
       id: '/_staff/announcements/'
       path: '/announcements'
@@ -418,10 +459,24 @@ declare module '@tanstack/react-router' {
     }
     '/_staff/plans/': {
       id: '/_staff/plans/'
-      path: '/plans'
+      path: '/'
       fullPath: '/plans/'
       preLoaderRoute: typeof StaffPlansIndexRouteImport
-      parentRoute: typeof StaffRoute
+      parentRoute: typeof StaffPlansRoute
+    }
+    '/_staff/plans/grants': {
+      id: '/_staff/plans/grants'
+      path: '/grants'
+      fullPath: '/plans/grants'
+      preLoaderRoute: typeof StaffPlansGrantsRouteImport
+      parentRoute: typeof StaffPlansRoute
+    }
+    '/_staff/plans/overrides': {
+      id: '/_staff/plans/overrides'
+      path: '/overrides'
+      fullPath: '/plans/overrides'
+      preLoaderRoute: typeof StaffPlansOverridesRouteImport
+      parentRoute: typeof StaffPlansRoute
     }
     '/_staff/revenue/': {
       id: '/_staff/revenue/'
@@ -545,6 +600,22 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface StaffPlansRouteChildren {
+  StaffPlansGrantsRoute: typeof StaffPlansGrantsRoute
+  StaffPlansOverridesRoute: typeof StaffPlansOverridesRoute
+  StaffPlansIndexRoute: typeof StaffPlansIndexRoute
+}
+
+const StaffPlansRouteChildren: StaffPlansRouteChildren = {
+  StaffPlansGrantsRoute: StaffPlansGrantsRoute,
+  StaffPlansOverridesRoute: StaffPlansOverridesRoute,
+  StaffPlansIndexRoute: StaffPlansIndexRoute,
+}
+
+const StaffPlansRouteWithChildren = StaffPlansRoute._addFileChildren(
+  StaffPlansRouteChildren,
+)
+
 interface StaffUsersIdRouteChildren {
   StaffUsersIdActivityRoute: typeof StaffUsersIdActivityRoute
   StaffUsersIdNotesRoute: typeof StaffUsersIdNotesRoute
@@ -585,6 +656,7 @@ const StaffWorkspacesIdRouteWithChildren =
   StaffWorkspacesIdRoute._addFileChildren(StaffWorkspacesIdRouteChildren)
 
 interface StaffRouteChildren {
+  StaffPlansRoute: typeof StaffPlansRouteWithChildren
   StaffIndexRoute: typeof StaffIndexRoute
   StaffJobsKindRoute: typeof StaffJobsKindRoute
   StaffUsersIdRoute: typeof StaffUsersIdRouteWithChildren
@@ -594,7 +666,6 @@ interface StaffRouteChildren {
   StaffCouponsIndexRoute: typeof StaffCouponsIndexRoute
   StaffFlagsIndexRoute: typeof StaffFlagsIndexRoute
   StaffJobsIndexRoute: typeof StaffJobsIndexRoute
-  StaffPlansIndexRoute: typeof StaffPlansIndexRoute
   StaffRevenueIndexRoute: typeof StaffRevenueIndexRoute
   StaffStaffIndexRoute: typeof StaffStaffIndexRoute
   StaffSubscriptionsIndexRoute: typeof StaffSubscriptionsIndexRoute
@@ -603,6 +674,7 @@ interface StaffRouteChildren {
 }
 
 const StaffRouteChildren: StaffRouteChildren = {
+  StaffPlansRoute: StaffPlansRouteWithChildren,
   StaffIndexRoute: StaffIndexRoute,
   StaffJobsKindRoute: StaffJobsKindRoute,
   StaffUsersIdRoute: StaffUsersIdRouteWithChildren,
@@ -612,7 +684,6 @@ const StaffRouteChildren: StaffRouteChildren = {
   StaffCouponsIndexRoute: StaffCouponsIndexRoute,
   StaffFlagsIndexRoute: StaffFlagsIndexRoute,
   StaffJobsIndexRoute: StaffJobsIndexRoute,
-  StaffPlansIndexRoute: StaffPlansIndexRoute,
   StaffRevenueIndexRoute: StaffRevenueIndexRoute,
   StaffStaffIndexRoute: StaffStaffIndexRoute,
   StaffSubscriptionsIndexRoute: StaffSubscriptionsIndexRoute,

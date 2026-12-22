@@ -1,6 +1,10 @@
-import { EmptyState } from "@narriflow/ui/components/empty-state";
 import { createFileRoute } from "@tanstack/react-router";
+import { UserOverview } from "../../../../features/users/overview";
 
 export const Route = createFileRoute("/_staff/users/$id/")({
-  component: () => <EmptyState title="Not built yet" description="The account, its Workspaces and API keys will show here." />,
+  component: OverviewTab,
 });
+
+function OverviewTab() {
+  return <UserOverview id={Route.useParams().id} />;
+}

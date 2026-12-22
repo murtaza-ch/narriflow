@@ -23,7 +23,7 @@ const TABS = [
   ["Billing", "/workspaces/$id/billing"],
   ["Credits", "/workspaces/$id/credits"],
   ["Members", "/workspaces/$id/members"],
-  ["Jobs", "/workspaces/$id/jobs"],
+  ["Projects and jobs", "/workspaces/$id/jobs"],
   ["Activity", "/workspaces/$id/activity"],
   ["Notes", "/workspaces/$id/notes"],
 ] as const;

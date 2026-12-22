@@ -31,6 +31,12 @@ describe("WorkspaceStatusNotice", () => {
     expect(markup).not.toContain('href="/settings/billing"');
   });
 
+  test("a suspension points to support, never to billing, on every page", () => {
+    const markup = render({ status: "suspended", role: "owner", pathname: "/settings/billing" });
+    expect(markup).toContain("Contact support.");
+    expect(markup).not.toContain('href="/settings/billing"');
+  });
+
   test("stays off the billing page, which explains the state itself", () => {
     expect(render({ status: "restricted", role: "owner", pathname: "/settings/billing" })).not.toContain(`role="status"`);
   });

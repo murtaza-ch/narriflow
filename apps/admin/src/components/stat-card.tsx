@@ -2,7 +2,7 @@ import { Card, Flex, Text } from "@chakra-ui/react";
 import { Bone } from "@narriflow/ui/components/page-loading";
 import { ArrowDownRight, ArrowRight, ArrowUpRight } from "lucide-react";
 import type { ReactNode } from "react";
-import { describeChange } from "../lib/format";
+import { describeChange, describePointChange } from "../lib/format";
 
 const ARROWS = { up: ArrowUpRight, down: ArrowDownRight, flat: ArrowRight };
 
@@ -11,6 +11,8 @@ export interface StatChange {
   previous: number;
   /** Which way is good news. Failures and costs are "down". */
   good?: "up" | "down";
+  /** For rates between 0 and 1: show the difference in percentage points. */
+  unit?: "points";
 }
 
 export function StatCard({
@@ -18,12 +20,15 @@ export function StatCard({
   value,
   change,
   hint = "vs previous period",
+  note,
   loading = false,
 }: {
   label: string;
   value: ReactNode;
   change?: StatChange;
   hint?: string;
+  /** One line under the value, such as why there is no change to show. */
+  note?: ReactNode;
   loading?: boolean;
 }) {
   return (
@@ -40,13 +45,19 @@ export function StatCard({
           </Text>
         )}
         {change && !loading ? <ChangeLine change={change} hint={hint} /> : null}
+        {note && !loading ? (
+          <Text fontSize="12px" color="fg.muted">
+            {note}
+          </Text>
+        ) : null}
       </Card.Body>
     </Card.Root>
   );
 }
 
 function ChangeLine({ change, hint }: { change: StatChange; hint: string }) {
-  const { direction, label } = describeChange(change.current, change.previous);
+  const describe = change.unit === "points" ? describePointChange : describeChange;
+  const { direction, label } = describe(change.current, change.previous);
   const Arrow = ARROWS[direction];
   const bad = direction !== "flat" && direction !== (change.good ?? "up");
   return (

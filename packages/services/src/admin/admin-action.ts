@@ -26,7 +26,7 @@ export interface AdminActionRequest {
   onRecorded?(recorded: { auditEventId: string; replayed: boolean }): void;
 }
 
-export interface AdminActionOutcome<Result extends object, Once extends object = never> {
+export interface AdminActionOutcome<Result extends object, Once extends object = Record<never, never>> {
   /**
    * Stored on the audit row and answered again to a replay, so it must be JSON
    * and hold no secret, token or customer content.
@@ -196,7 +196,7 @@ export function createAdminActions<Tx>(store: AdminActionStore<Tx>, now: () => D
      * For changes inside PostgreSQL: the handler's rows, the finished audit row
      * and the stored result commit together or not at all.
      */
-    async database<Result extends object, Once extends object = never>(
+    async database<Result extends object, Once extends object = Record<never, never>>(
       request: AdminActionRequest,
       run: (tx: Tx, auditEventId: string) => Promise<AdminActionOutcome<Result, Once>>,
     ): Promise<Result & Partial<Once>> {
@@ -221,7 +221,7 @@ export function createAdminActions<Tx>(store: AdminActionStore<Tx>, now: () => D
      * transaction and must derive its provider keys from `auditEventId`, because
      * an abandoned action is run again under the same ID.
      */
-    async provider<Result extends object, Once extends object = never>(
+    async provider<Result extends object, Once extends object = Record<never, never>>(
       request: AdminActionRequest,
       run: (auditEventId: string) => Promise<AdminActionOutcome<Result, Once>>,
     ): Promise<Result & Partial<Once>> {

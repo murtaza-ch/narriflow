@@ -13,6 +13,7 @@ import { Bone } from "@narriflow/ui/components/page-loading";
 import type { SessionUser } from "@narriflow/validators/api/session";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Info } from "lucide-react";
+import { useApiRuntime } from "@/app/_components/api-provider";
 import { type ClipApi, useClipApi } from "@/lib/clip-media";
 import { resolveReviewPreselection } from "@/lib/review-preselection";
 import { useWorkspaceBootstrap } from "../../_components/usage";
@@ -159,6 +160,7 @@ function ProjectBody({
 	const tabReady = detail.tab === activeTab;
 
 	const { reviewRoom } = detail.tabData;
+	const { viewOnly } = useApiRuntime();
 	const reviewData = useMemo(() => (reviewRoom ? (reviewRoom as unknown as ReviewRoomData) : null), [reviewRoom]);
 	const reviewPreselection = useMemo(
 		() => (reviewData && view.canManageReview ? resolveReviewPreselection(reviewData.candidates, reviewSelection) : null),
@@ -323,6 +325,11 @@ function ProjectBody({
 											canManage={view.canManageReview}
 											preselection={reviewPreselection}
 										/>
+									) : viewOnly ? (
+										// The review room records expiry as it reads, so a support session does not open it.
+										<Text fontSize="sm" color="fg.muted">
+											Not available in a support session.
+										</Text>
 									) : null
 								) : (
 									<TabPending />

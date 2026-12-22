@@ -20,6 +20,7 @@ import {
   type ProviderCheckoutSession,
   type ProviderSubscription,
   type WorkspaceBillingErrorDetails,
+  type WorkspaceBillingMetricName,
   type WorkspaceBillingProvider,
   PAID_PRICING_TIERS,
   WorkspaceBillingError,
@@ -33,10 +34,12 @@ import { WorkspaceOperationError, workspaceService } from "./workspace.service";
 import { workspaceCommands } from "./workspace-commands-runtime";
 import type { WorkspaceMutation } from "./workspace-commands";
 import { uuidV5 } from "./uuid-v5";
+import { createStaffBilling } from "./workspace-billing-staff";
 import type { BillingReconciliationClaim } from "./billing-reconciliation";
 
 const billingFailureCatalog = {
   billing_catalog_invalid: "unavailable",
+  billing_complimentary: "conflict",
   billing_customer_missing: "conflict",
   billing_forbidden: "forbidden",
   billing_portal_required: "conflict",
@@ -74,6 +77,7 @@ export type BillingErrorCode = keyof typeof billingFailureCatalog;
 
 const billingSafeMessages: Record<BillingErrorCode, string> = {
   billing_catalog_invalid: "Billing is temporarily unavailable",
+  billing_complimentary: "This plan is free from Narriflow and ends on its own. There is nothing to manage",
   billing_customer_missing: "No billing customer is available for this workspace",
   billing_forbidden: "Only the workspace owner can manage billing",
   billing_portal_required: "Manage the current plan in the billing portal",
@@ -327,7 +331,9 @@ export class BillingService {
       currentPeriodEnd:
         periodEnds.length > 0 ? new Date(Math.min(...periodEnds) * 1000) : null,
       trialEnd: secondsToDate(subscription.trial_end),
-      cancelAtPeriodEnd: subscription.cancel_at_period_end,
+      // A cancellation set as a date is the same promise as one at period end.
+      cancelAtPeriodEnd: subscription.cancel_at_period_end || (typeof subscription.cancel_at === "number" && periodEnds.length > 0 && subscription.cancel_at <= Math.min(...periodEnds)),
+      complimentary: subscription.metadata.complimentary === "true" && subscription.status === "trialing",
       planChange: this.catalog ? normalizeStripePlanChange(subscription, this.catalog) : null,
       planScheduleId: typeof subscription.schedule === "object" && subscription.schedule?.metadata?.app === "narriflow" && subscription.schedule.metadata.workspaceId === subscription.metadata.workspaceId ? subscription.schedule.id : null,
     };
@@ -524,22 +530,22 @@ export class BillingService {
       };
   }
 
-  private workspaceBillingModule() {
+  private workspaceBillingParts() {
     this.validateConfiguration();
     const catalog = this.catalog;
     if (!catalog) {
       throw new BillingError("stripe_not_configured");
     }
-    return createWorkspaceBillingModule({
+    return {
       catalog,
       store: createPrismaWorkspaceBillingStore({ clearWatermarks: clearWorkspaceWatermarks }),
       provider: this.stripeProviderAdapter(),
       clock: { now: () => new Date() },
       diagnostics: {
-        record: (event) => console.warn(JSON.stringify(event)),
+        record: (event: Record<string, unknown>) => console.warn(JSON.stringify(event)),
       },
       metrics: {
-        observe: (metric, value, attributes) =>
+        observe: (metric: WorkspaceBillingMetricName, value: number, attributes: Record<string, string | number | boolean | null>) =>
           console.warn(
             JSON.stringify({
               level: "info",
@@ -550,7 +556,22 @@ export class BillingService {
             }),
           ),
       },
-    });
+    };
+  }
+
+  private workspaceBillingModule() {
+    return createWorkspaceBillingModule(this.workspaceBillingParts());
+  }
+
+  /** Staff billing commands, on the same Stripe client, store and reconcile as the owner's. */
+  staffBilling() {
+    const parts = this.workspaceBillingParts();
+    return createStaffBilling({ ...parts, billing: createWorkspaceBillingModule(parts), stripe: this.stripe() });
+  }
+
+  /** The configured Stripe client, for the staff screens that read and write coupons. */
+  providerClient(): Stripe {
+    return this.stripe();
   }
 
   private normalizeCheckoutSession(

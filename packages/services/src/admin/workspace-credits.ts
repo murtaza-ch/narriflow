@@ -1,4 +1,5 @@
 import { planLimits, type PricingTier } from "@narriflow/validators";
+import { effectiveLimit } from "../workspace-limits";
 
 /** What one Workspace spent, holds and was given in one UTC month. */
 export interface WorkspaceCreditFacts {
@@ -13,12 +14,11 @@ export interface WorkspaceCreditFacts {
 
 /**
  * The month's allowance is the larger of the plan and a live override, plus
- * unrevoked grants. An override does nothing where the plan allows no credits.
+ * unrevoked grants.
  * `used` includes credits held by running work.
  */
 export function workspaceCredits(facts: WorkspaceCreditFacts) {
-  const plan = planLimits(facts.tier).monthlyCredits;
-  const allowance = plan > 0 && facts.override !== null ? Math.max(plan, facts.override) : plan;
+  const allowance = effectiveLimit(planLimits(facts.tier).monthlyCredits, facts.override);
   return {
     used: Math.floor((facts.settledSeconds + facts.reservedSeconds) / 60),
     reserved: Math.floor(facts.reservedSeconds / 60),

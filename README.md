@@ -9,6 +9,7 @@ Current domain vocabulary lives in [GLOSSARY.md](GLOSSARY.md). [ADR0019](docs/ad
 | Path | Responsibility |
 | --- | --- |
 | `apps/web` | Next.js16 UI, public docs and Clerk sign-in on Vercel. Calls the API directly |
+| `apps/admin` | Staff dashboard on its own origin. Calls the API's staff routes. Not deployed yet; see [its README](apps/admin/README.md) |
 | `apps/api` | Hono on Cloudflare Workers. First-party routes, public REST, remote MCP, webhooks, Workflows, the wake Queue and Durable Objects |
 | `apps/media` | One-shot Modal Functions and outbound laptop fetch agent. Pinned Python/Bun images own native media and arbitrary-URL egress |
 | `apps/mcp` | Authenticated stdio bridge to the remote MCP endpoint |
@@ -40,6 +41,7 @@ Copy these examples into their app-local destinations and fill the required sett
 | [`apps/api/.dev.vars.example`](apps/api/.dev.vars.example) | `apps/api/.dev.vars` |
 | [`apps/web/.env.example`](apps/web/.env.example) | `apps/web/.env.local` |
 | [`packages/db/.env.example`](packages/db/.env.example) | `packages/db/.env` |
+| [`apps/admin/.env.example`](apps/admin/.env.example), optional | `apps/admin/.env.local` |
 | [`apps/mcp/.env.example`](apps/mcp/.env.example), optional | `apps/mcp/.env` |
 
 Never create a root dotenv file. Keep secrets out of Git, images and logs. The web holds public settings and the Clerk secret its proxy needs. The API owns backend provider and storage control credentials; Modal receives only its narrowly selected secret stores and short-lived grants.

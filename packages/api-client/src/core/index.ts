@@ -5,4 +5,5 @@ export * from "./query-client";
 export * from "./runtime";
 export * from "./scope";
 export * from "./session-token";
+export * from "./support-session";
 export * from "./transport";

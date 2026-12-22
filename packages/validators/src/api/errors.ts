@@ -56,6 +56,8 @@ export const API_PLATFORM_ERROR_CODES = {
   actionFailed: "action_failed",
   invalidCursor: "invalid_cursor",
   supportSessionViewOnly: "support_session_view_only",
+  /** The support session is unknown, expired, ended or no longer allowed. */
+  supportSessionEnded: "support_session_ended",
 } as const;
 export type ApiPlatformErrorCode =
   (typeof API_PLATFORM_ERROR_CODES)[keyof typeof API_PLATFORM_ERROR_CODES];

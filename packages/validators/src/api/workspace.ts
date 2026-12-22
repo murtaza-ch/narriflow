@@ -43,18 +43,27 @@ export type InviteMemberRequest = z.infer<typeof inviteMemberRequestSchema>;
 export type ChangeMemberRoleRequest = z.infer<typeof changeMemberRoleRequestSchema>;
 export type ReplaceCensorWordsRequest = z.infer<typeof replaceCensorWordsRequestSchema>;
 
-/** Credits for the current UTC month. Dates are ISO strings. */
+/**
+ * Credits for the current UTC month and the Workspace's effective limits: the
+ * plan, plus any staff override or grant. Dates are ISO strings.
+ */
 export interface WorkspaceUsage {
   tier: PricingTier;
   usedCredits: number;
   reservedCredits: number;
   limitCredits: number;
+  /** The plan's own monthly allowance. */
+  planCredits: number;
+  /** Credits granted for this month, already in `limitCredits`. */
+  grantedCredits: number;
   remainingCredits: number;
   periodStart: string;
   renewsAt: string;
   inFlight: number;
   inFlightLimit: number;
   maxUploadSeconds: number;
+  socialDestinations: number;
+  libraryStorageBytes: number;
 }
 
 /** `GET /api/workspace/bootstrap`: what the app shell needs, read in parallel. */

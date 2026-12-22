@@ -12,7 +12,6 @@ import {
   sourceExceedsLimit,
   lowestTier,
   planDefinition,
-  planLimits,
   processingPeriodEnd,
   processingPeriodStart,
   resolvePricingTier,
@@ -25,6 +24,7 @@ import {
 } from "./expected-domain-failure";
 import { readExecutionAdmission, assertExecutionAdmissionOpen } from "./execution-admission";
 import type { MaintenancePage, MaintenancePageResult } from "./execution-maintenance";
+import { readWorkspaceLimits, WORKSPACE_LIMIT_OVERRIDE_SELECT, type WorkspaceLimits, workspaceLimits } from "./workspace-limits";
 
 type Tx = Prisma.TransactionClient;
 
@@ -66,6 +66,8 @@ export type ProcessingUsageFailureDetails =
       spentCredits: number;
       requestedCredits: number | null;
       renewsAt: string;
+      /** The part of `limitCredits` that staff granted; absent when none. */
+      grantedCredits?: number;
     }
   | {
       tier: PricingTier;
@@ -75,6 +77,7 @@ export type ProcessingUsageFailureDetails =
        * require room for this video's credits as well as its length. */
       spentCredits: number;
       requestedCredits: number;
+      grantedCredits?: number;
     }
   | { tier: PricingTier; inFlight: number; inFlightLimit: number }
   | { tier: PricingTier };
@@ -100,14 +103,23 @@ export function isProcessingUsageFailureCode(
   return Boolean(code && Object.hasOwn(processingUsageFailureCatalog, code));
 }
 
+/** How a refusal names whose limit it is: the plan's, or one staff raised for this Workspace. */
+function whoseLimit(tier: PricingTier, limit: number, planLimit: number) {
+  return limit === planLimit ? `on the ${planDefinition(tier).name} plan` : "for this workspace";
+}
+
 function creditsExhausted(input: {
   tier: PricingTier;
+  limits: WorkspaceLimits;
+  granted: number;
   periodStart: Date;
   remainingSeconds: number;
   requestedSeconds: number | null;
 }) {
   const plan = planDefinition(input.tier);
-  const limitCredits = plan.limits.monthlyCredits;
+  const allowance = input.limits.monthlyCredits;
+  const limitCredits = allowance + input.granted;
+  const credits = limitCredits === plan.limits.monthlyCredits ? `${plan.name} credits` : "credits";
   // Ledger debits are whole credits, so remaining seconds are a multiple of 60.
   const remainingCredits = Math.max(0, Math.floor(input.remainingSeconds / 60));
   // `remainingSeconds` is unclamped, so a downgrade below current spending still reports the real total.
@@ -120,14 +132,14 @@ function creditsExhausted(input: {
   const renewal = renewsAt.toISOString().slice(0, 10);
   // Only promise more credits when a bigger monthly allowance would cover this video.
   const needed = spentCredits + (requestedCredits ?? 1);
-  const biggerPlan = lowestTier((candidate) => candidate.limits.monthlyCredits >= needed && candidate.limits.monthlyCredits > limitCredits);
+  const biggerPlan = lowestTier((candidate) => candidate.limits.monthlyCredits + input.granted >= needed && candidate.limits.monthlyCredits > allowance);
   const upgradeNote = biggerPlan ? ", or upgrade for more" : "";
   return new ProcessingUsageError({
     code: "credits_exhausted",
     message:
       requestedCredits === null || remainingCredits <= 0
-        ? `This workspace has used its ${limitCredits} ${plan.name} credits for this month. Credits renew on ${renewal} (UTC)${upgradeNote}.`
-        : `This video needs ${requestedCredits} credits, but the workspace has ${remainingCredits} of ${limitCredits} ${plan.name} credits left this month. Credits renew on ${renewal} (UTC)${upgradeNote}.`,
+        ? `This workspace has used its ${limitCredits} ${credits} for this month. Credits renew on ${renewal} (UTC)${upgradeNote}.`
+        : `This video needs ${requestedCredits} credits, but the workspace has ${remainingCredits} of ${limitCredits} ${credits} left this month. Credits renew on ${renewal} (UTC)${upgradeNote}.`,
     details: {
       tier: input.tier,
       limitCredits,
@@ -135,14 +147,21 @@ function creditsExhausted(input: {
       spentCredits,
       requestedCredits,
       renewsAt: renewsAt.toISOString(),
+      ...(input.granted > 0 ? { grantedCredits: input.granted } : {}),
     },
   });
 }
 
-function tooLong(tier: PricingTier, seconds: number, remainingSeconds: number) {
-  const plan = planDefinition(tier);
-  const maxSeconds = plan.limits.maxSourceSeconds;
-  const spentCredits = Math.max(0, plan.limits.monthlyCredits - Math.floor(remainingSeconds / 60));
+function tooLong(input: {
+  tier: PricingTier;
+  limits: WorkspaceLimits;
+  granted: number;
+  seconds: number;
+  remainingSeconds: number;
+}) {
+  const { tier, limits, granted, seconds } = input;
+  const maxSeconds = limits.maxSourceSeconds;
+  const spentCredits = Math.max(0, limits.monthlyCredits + granted - Math.floor(input.remainingSeconds / 60));
   const requestedCredits = creditsForSourceSeconds(seconds);
   // Only promise longer videos when a plan admits both this length and its credits
   // (Pro and Business share a three-hour ceiling).
@@ -150,14 +169,14 @@ function tooLong(tier: PricingTier, seconds: number, remainingSeconds: number) {
     (candidate) =>
       candidate.limits.maxSourceSeconds >= seconds &&
       candidate.limits.maxSourceSeconds > maxSeconds &&
-      candidate.limits.monthlyCredits >= spentCredits + requestedCredits,
+      Math.max(candidate.limits.monthlyCredits, limits.monthlyCredits) + granted >= spentCredits + requestedCredits,
   );
   return new ProcessingUsageError({
     code: "upload_too_long",
     message: `This video is ${Math.ceil(seconds / 60)} min, over the ${Math.round(
       maxSeconds / 60,
-    )}-min per-video limit on the ${plan.name} plan. ${longerPlan ? "Upgrade for longer videos." : "Choose a shorter video."}`,
-    details: { tier, maxSeconds, seconds, spentCredits, requestedCredits },
+    )}-min per-video limit ${whoseLimit(tier, maxSeconds, planDefinition(tier).limits.maxSourceSeconds)}. ${longerPlan ? "Upgrade for longer videos." : "Choose a shorter video."}`,
+    details: { tier, maxSeconds, seconds, spentCredits, requestedCredits, ...(granted > 0 ? { grantedCredits: granted } : {}) },
   });
 }
 
@@ -172,7 +191,7 @@ function reservationReleased(tier: PricingTier) {
 function capacityReached(tier: PricingTier, inFlight: number, limit: number) {
   return new ProcessingUsageError({
     code: "workspace_processing_capacity_reached",
-    message: `This workspace already has ${inFlight} of ${limit} videos processing on the ${planDefinition(tier).name} plan. Try again when one finishes.`,
+    message: `This workspace already has ${inFlight} of ${limit} videos processing ${whoseLimit(tier, limit, planDefinition(tier).limits.processingCapacity)}. Try again when one finishes.`,
     details: { tier, inFlight, inFlightLimit: limit },
     retryAfterSeconds: CAPACITY_RETRY_AFTER_SECONDS,
   });
@@ -228,11 +247,16 @@ export type ProcessingUsageSettlement =
   /** Ingest has not produced a measured source yet. Nothing changed. */
   | { outcome: "not_ready" };
 
+/** Every limit here is the effective one: the plan, a staff override and, for credits, grants. */
 export interface ProcessingUsageSummary {
   tier: PricingTier;
   usedCredits: number;
   reservedCredits: number;
   limitCredits: number;
+  /** The plan's own monthly allowance. */
+  planCredits: number;
+  /** Credits staff granted for this month, already in `limitCredits`. */
+  grantedCredits: number;
   remainingCredits: number;
   /** Start of the UTC month these credits belong to. */
   periodStart: Date;
@@ -241,6 +265,8 @@ export interface ProcessingUsageSummary {
   inFlight: number;
   inFlightLimit: number;
   maxUploadSeconds: number;
+  socialDestinations: number;
+  libraryStorageBytes: number;
 }
 
 export interface ProcessingUsageLogRecord {
@@ -338,36 +364,40 @@ export class ProcessingUsage {
   private async workspaceTier(db: Db, workspaceId: string) {
     const workspace = await db.workspace.findUnique({
       where: { id: workspaceId },
-      select: { pricingTier: true, status: true },
+      select: { pricingTier: true, status: true, limitOverrides: { select: WORKSPACE_LIMIT_OVERRIDE_SELECT } },
     });
     if (!workspace) throw new Error("processing_usage_workspace_missing");
+    const tier = resolvePricingTier(workspace.pricingTier);
     return {
-      tier: resolvePricingTier(workspace.pricingTier),
+      tier,
       status: workspace.status,
+      limits: workspaceLimits(tier, workspace.limitOverrides, this.now()),
     };
   }
 
+  /** One month's spending in seconds and its unrevoked credit grants, read in one snapshot. */
   private async periodUsage(db: Db, workspaceId: string, periodStart: Date) {
     const rows = await db.$queryRaw<
-      Array<{ settled: number; reserved: number }>
+      Array<{ settled: number; reserved: number; granted: number }>
     >`
       SELECT
         COALESCE(SUM("settledSeconds") FILTER (WHERE "state" = 'settled'), 0)::int AS "settled",
-        COALESCE(SUM("reservedSeconds") FILTER (WHERE "state" = 'reserved'), 0)::int AS "reserved"
+        COALESCE(SUM("reservedSeconds") FILTER (WHERE "state" = 'reserved'), 0)::int AS "reserved",
+        (SELECT COALESCE(SUM("credits"), 0)::int FROM "WorkspaceCreditGrant"
+          WHERE "workspaceId" = ${workspaceId}::uuid AND "periodStart" = ${periodStart} AND "revokedAt" IS NULL) AS "granted"
       FROM "ProcessingUsageReservation"
       WHERE "workspaceId" = ${workspaceId}::uuid AND "periodStart" = ${periodStart}
     `;
-    return { settled: rows[0]?.settled ?? 0, reserved: rows[0]?.reserved ?? 0 };
+    return { settled: rows[0]?.settled ?? 0, reserved: rows[0]?.reserved ?? 0, granted: rows[0]?.granted ?? 0 };
   }
 
-  private async remainingSeconds(
-    db: Db,
-    workspaceId: string,
-    tier: PricingTier,
-    periodStart: Date,
-  ) {
+  /** What is left of one month's allowance and grants. Negative when spending is above them. */
+  private async remaining(db: Db, workspaceId: string, limits: WorkspaceLimits, periodStart: Date) {
     const usage = await this.periodUsage(db, workspaceId, periodStart);
-    return planLimits(tier).monthlyCredits * 60 - usage.settled - usage.reserved;
+    return {
+      granted: usage.granted,
+      remainingSeconds: (limits.monthlyCredits + usage.granted) * 60 - usage.settled - usage.reserved,
+    };
   }
 
   /** Videos in flight: unsettled intakes still importing plus Projects with
@@ -423,13 +453,13 @@ export class ProcessingUsage {
       return { ...view(existing), replayed: true };
     assertExecutionAdmissionOpen(admission);
 
-    const { tier, status } = await this.workspaceTier(tx, input.workspaceId);
+    const { tier, status, limits } = await this.workspaceTier(tx, input.workspaceId);
     // Billing restrictions commit under this same lock, so an admission
     // authorized before a concurrent restriction cannot slip through.
     if (status !== "active") throw inactiveWorkspace();
     const periodStart = processingPeriodStart(this.now());
     const declared = knownSeconds(input.declaredSeconds);
-    const maxSeconds = planLimits(tier).maxSourceSeconds;
+    const maxSeconds = limits.maxSourceSeconds;
     const refuse = (failure: ProcessingUsageError, context: { remainingSeconds?: number; inFlight?: number }) => {
       this.log({
         level: "warn",
@@ -445,24 +475,19 @@ export class ProcessingUsage {
       });
       return failure;
     };
-    const remainingSeconds = await this.remainingSeconds(
-      tx,
-      input.workspaceId,
-      tier,
-      periodStart,
-    );
+    const { remainingSeconds, granted } = await this.remaining(tx, input.workspaceId, limits, periodStart);
     if (declared !== null && sourceExceedsLimit(declared, maxSeconds))
-      throw refuse(tooLong(tier, declared, remainingSeconds), {});
+      throw refuse(tooLong({ tier, limits, granted, seconds: declared, remainingSeconds }), {});
     if (
       remainingSeconds <= 0 ||
       (declared !== null && creditDebitSeconds(declared) > remainingSeconds)
     )
       throw refuse(
-        creditsExhausted({ tier, periodStart, remainingSeconds, requestedSeconds: declared }),
+        creditsExhausted({ tier, limits, granted, periodStart, remainingSeconds, requestedSeconds: declared }),
         { remainingSeconds },
       );
     const inFlight = await this.inFlight(tx, input.workspaceId);
-    const inFlightLimit = planLimits(tier).processingCapacity;
+    const inFlightLimit = limits.processingCapacity;
     if (inFlight >= inFlightLimit)
       throw refuse(capacityReached(tier, inFlight, inFlightLimit), {
         remainingSeconds,
@@ -530,9 +555,9 @@ export class ProcessingUsage {
     const reservedSeconds = creditDebitSeconds(seconds);
     if (reservedSeconds === row.reservedSeconds) return;
     if (reservedSeconds > row.reservedSeconds) {
-      const { tier } = await this.workspaceTier(tx, row.workspaceId);
-      const remainingSeconds = await this.remainingSeconds(tx, row.workspaceId, tier, row.periodStart);
-      if (sourceExceedsLimit(seconds, planLimits(tier).maxSourceSeconds) || reservedSeconds > row.reservedSeconds + remainingSeconds) return;
+      const { limits } = await this.workspaceTier(tx, row.workspaceId);
+      const { remainingSeconds } = await this.remaining(tx, row.workspaceId, limits, row.periodStart);
+      if (sourceExceedsLimit(seconds, limits.maxSourceSeconds) || reservedSeconds > row.reservedSeconds + remainingSeconds) return;
     }
     const changed = await tx.processingUsageReservation.updateMany({
       where: { projectId, state: "reserved" },
@@ -597,7 +622,7 @@ export class ProcessingUsage {
       };
     if (seconds === null) return { outcome: "not_ready" };
 
-    const { tier } = workspace;
+    const { tier, limits } = workspace;
     // Every intake reserves at acceptance. A missing row is a defect; a
     // released one was swept before settlement and needs an explicit retry.
     if (!row) throw new Error("processing_usage_not_reserved");
@@ -617,21 +642,18 @@ export class ProcessingUsage {
       return { outcome: "refused", failure };
     }
 
-    const remainingSeconds = await this.remainingSeconds(
-      tx,
-      row.workspaceId,
-      tier,
-      row.periodStart,
-    );
+    const { remainingSeconds, granted } = await this.remaining(tx, row.workspaceId, limits, row.periodStart);
     const debitSeconds = creditDebitSeconds(seconds);
     const failure =
       workspace.status !== "active"
         ? inactiveWorkspace()
-        : sourceExceedsLimit(seconds, planLimits(tier).maxSourceSeconds)
-          ? tooLong(tier, seconds, row.reservedSeconds + remainingSeconds)
+        : sourceExceedsLimit(seconds, limits.maxSourceSeconds)
+          ? tooLong({ tier, limits, granted, seconds, remainingSeconds: row.reservedSeconds + remainingSeconds })
           : debitSeconds > row.reservedSeconds + remainingSeconds
             ? creditsExhausted({
                 tier,
+                limits,
+                granted,
                 periodStart: row.periodStart,
                 remainingSeconds: row.reservedSeconds + remainingSeconds,
                 requestedSeconds: seconds,
@@ -719,53 +741,59 @@ export class ProcessingUsage {
     actorUserId: string;
     reason: string;
   }): Promise<ProcessingUsageReservationView> {
+    return this.deps.prisma.$transaction((tx) => this.refundIn(tx, input), PROCESSING_USAGE_TRANSACTION);
+  }
+
+  /** `refund` inside the caller's transaction, so it commits with the caller's own rows. */
+  async refundIn(
+    tx: Tx,
+    input: { projectId: string; actorUserId: string; reason: string },
+  ): Promise<ProcessingUsageReservationView> {
     const reason = input.reason.trim().slice(0, MAX_REASON_LENGTH);
     if (!reason) throw new Error("processing_usage_refund_reason_required");
-    return this.deps.prisma.$transaction(async (tx) => {
-      const head = await tx.processingUsageReservation.findUnique({
-        where: { projectId: input.projectId },
-        select: { workspaceId: true },
+    const head = await tx.processingUsageReservation.findUnique({
+      where: { projectId: input.projectId },
+      select: { workspaceId: true },
+    });
+    if (!head)
+      throw new ExpectedDomainFailureError({
+        code: "processing_usage_not_found",
+        kind: "missing",
+        message: "No processing usage exists for this Project.",
       });
-      if (!head)
-        throw new ExpectedDomainFailureError({
-          code: "processing_usage_not_found",
-          kind: "missing",
-          message: "No processing usage exists for this Project.",
-        });
-      await this.lockWorkspace(tx, head.workspaceId);
-      const row = await tx.processingUsageReservation.findUniqueOrThrow({
-        where: { projectId: input.projectId },
+    await this.lockWorkspace(tx, head.workspaceId);
+    const row = await tx.processingUsageReservation.findUniqueOrThrow({
+      where: { projectId: input.projectId },
+    });
+    if (row.state !== "settled")
+      throw new ExpectedDomainFailureError({
+        code: "processing_usage_not_refundable",
+        kind: "conflict",
+        message: "Only settled processing usage can be refunded.",
       });
-      if (row.state !== "settled")
-        throw new ExpectedDomainFailureError({
-          code: "processing_usage_not_refundable",
-          kind: "conflict",
-          message: "Only settled processing usage can be refunded.",
-        });
-      const refunded = await tx.processingUsageReservation.update({
-        where: { projectId: input.projectId },
-        data: {
-          state: "refunded",
-          reason,
-          refundedByUserId: input.actorUserId,
-          refundedAt: this.now(),
-        },
-      });
-      this.log({
-        level: "warn",
-        message: "processing_usage_refunded",
-        intent: "refund",
-        disposition: "refunded",
-        workspaceId: row.workspaceId,
-        projectId: row.projectId,
-        intakeKind: row.intakeKind,
-        previousState: row.state,
-        nextState: "refunded",
-        settledSeconds: row.settledSeconds,
+    const refunded = await tx.processingUsageReservation.update({
+      where: { projectId: input.projectId },
+      data: {
+        state: "refunded",
         reason,
-      });
-      return view(refunded);
-    }, PROCESSING_USAGE_TRANSACTION);
+        refundedByUserId: input.actorUserId,
+        refundedAt: this.now(),
+      },
+    });
+    this.log({
+      level: "warn",
+      message: "processing_usage_refunded",
+      intent: "refund",
+      disposition: "refunded",
+      workspaceId: row.workspaceId,
+      projectId: row.projectId,
+      intakeKind: row.intakeKind,
+      previousState: row.state,
+      nextState: "refunded",
+      settledSeconds: row.settledSeconds,
+      reason,
+    });
+    return view(refunded);
   }
 
   /**
@@ -777,7 +805,7 @@ export class ProcessingUsage {
    */
   async projectCreditUsage(
     projectId: string,
-  ): Promise<{ periodStart: Date; spentCredits: number; state: ProcessingUsageState } | null> {
+  ): Promise<{ periodStart: Date; spentCredits: number; grantedCredits?: number; state: ProcessingUsageState } | null> {
     const row = await this.deps.prisma.processingUsageReservation.findUnique({
       where: { projectId },
       select: { workspaceId: true, state: true, periodStart: true, reservedSeconds: true },
@@ -789,25 +817,31 @@ export class ProcessingUsage {
     return {
       periodStart,
       spentCredits: Math.max(0, Math.floor((usage.settled + usage.reserved - ownReservation) / 60)),
+      // Credits staff added to that month, which a plan's allowance does not have to cover.
+      ...(usage.granted > 0 ? { grantedCredits: usage.granted } : {}),
       state: row.state,
     };
   }
 
   /** The one usage projection web, MCP, and REST render. */
   async summarize(workspaceId: string): Promise<ProcessingUsageSummary> {
-    const { tier } = await this.workspaceTier(this.deps.prisma, workspaceId);
-    return this.summarizeForTier(workspaceId, tier);
+    const { tier, limits } = await this.workspaceTier(this.deps.prisma, workspaceId);
+    return this.summary(workspaceId, tier, limits);
   }
 
   /** The same projection for a caller that read the plan with the membership. */
   async summarizeForTier(workspaceId: string, tier: PricingTier): Promise<ProcessingUsageSummary> {
+    return this.summary(workspaceId, tier, await readWorkspaceLimits(this.deps.prisma, workspaceId, tier, this.now()));
+  }
+
+  private async summary(workspaceId: string, tier: PricingTier, limits: WorkspaceLimits): Promise<ProcessingUsageSummary> {
     const db = this.deps.prisma;
     const periodStart = processingPeriodStart(this.now());
     const [usage, inFlight] = await Promise.all([
       this.periodUsage(db, workspaceId, periodStart),
       this.inFlight(db, workspaceId),
     ]);
-    const limits = planLimits(tier);
+    const limitCredits = limits.monthlyCredits + usage.granted;
     // Debits are whole credits, so these divisions are exact and the parts sum.
     const usedCredits = Math.floor(usage.settled / 60);
     const reservedCredits = Math.floor(usage.reserved / 60);
@@ -815,13 +849,17 @@ export class ProcessingUsage {
       tier,
       usedCredits,
       reservedCredits,
-      limitCredits: limits.monthlyCredits,
-      remainingCredits: Math.max(0, limits.monthlyCredits - usedCredits - reservedCredits),
+      limitCredits,
+      planCredits: planDefinition(tier).limits.monthlyCredits,
+      grantedCredits: usage.granted,
+      remainingCredits: Math.max(0, limitCredits - usedCredits - reservedCredits),
       periodStart,
       renewsAt: processingPeriodEnd(periodStart),
       inFlight,
       inFlightLimit: limits.processingCapacity,
       maxUploadSeconds: limits.maxSourceSeconds,
+      socialDestinations: limits.socialDestinations,
+      libraryStorageBytes: limits.libraryStorageBytes,
     };
   }
 

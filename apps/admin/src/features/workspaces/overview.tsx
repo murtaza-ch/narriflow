@@ -6,6 +6,7 @@ import { Property, PropertyList } from "../../components/property-list";
 import { StatCard } from "../../components/stat-card";
 import { ToneBadge } from "../../components/tone-badge";
 import { formatNumber, formatUtc } from "../../lib/format";
+import { ProviderCost } from "./provider-cost";
 import { useWorkspace } from "./use-workspace";
 
 export function WorkspaceOverview({ id }: { id: string }) {
@@ -26,6 +27,7 @@ export function WorkspaceOverview({ id }: { id: string }) {
         <StatCard label="Clips" value={formatNumber(counts.clips)} />
       </SimpleGrid>
       <Attention workspace={workspace} />
+      <ProviderCost id={id} />
       <Panel title="Integrations">
         <PropertyList>
           <Property label="API keys">{formatNumber(integrations.apiKeys)} active</Property>

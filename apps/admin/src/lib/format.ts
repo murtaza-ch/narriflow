@@ -34,6 +34,15 @@ export function describeChange(current: number, previous: number): Change {
   return { direction, label: `${percent > 0 ? "+" : ""}${rounded}%` };
 }
 
+/** The change of a rate between 0 and 1, in percentage points. */
+export function describePointChange(current: number, previous: number): Change {
+  const points = ((current - previous) * 100).toFixed(1);
+  if (Number(points) === 0) return { direction: "flat", label: "No change" };
+  return Number(points) > 0
+    ? { direction: "up", label: `+${points} pt` }
+    : { direction: "down", label: `${points} pt` };
+}
+
 const DATE_TIME = new Intl.DateTimeFormat(LOCALE, {
   dateStyle: "medium",
   timeStyle: "short",

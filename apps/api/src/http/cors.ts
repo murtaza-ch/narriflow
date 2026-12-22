@@ -20,6 +20,7 @@ export const CORS_ALLOWED_HEADERS = [
   "X-Workspace-Id",
   "Idempotency-Key",
   "Campaign-Retry-Of",
+  "X-Support-Session",
 ] as const;
 
 /** The dashboard is identity-only: no Workspace selection, no campaign headers. */

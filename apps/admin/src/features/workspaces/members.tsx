@@ -4,18 +4,13 @@ import type { AdminWorkspaceMembers } from "@narriflow/validators/admin/workspac
 import { Bone } from "@narriflow/ui/components/page-loading";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import type { ReactNode } from "react";
 import { ErrorState } from "../../components/error-state";
 import { Panel } from "../../components/panel";
 import { RelativeTime } from "../../components/relative-time";
+import { SimpleTable } from "../../components/simple-table";
 import { type Tone, ToneBadge } from "../../components/tone-badge";
+import { UserStatusBadge } from "../../components/user-status";
 import { useAdminApi } from "../../lib/use-admin-api";
-
-const USER_STATUS: Record<AdminWorkspaceMembers["members"][number]["userStatus"], Tone> = {
-  active: "success",
-  suspended: "danger",
-  deleted: "neutral",
-};
 
 const INVITE_STATUS: Record<AdminWorkspaceMembers["invites"][number]["status"], Tone> = {
   pending: "info",
@@ -53,7 +48,7 @@ export function WorkspaceMembers({ id }: { id: string }) {
               </Table.Cell>
               <Table.Cell textTransform="capitalize">{member.role}</Table.Cell>
               <Table.Cell>
-                <ToneBadge tone={USER_STATUS[member.userStatus]}>{member.userStatus}</ToneBadge>
+                <UserStatusBadge status={member.userStatus} />
               </Table.Cell>
               <Table.Cell>
                 <RelativeTime value={member.joinedAt} />
@@ -85,41 +80,5 @@ export function WorkspaceMembers({ id }: { id: string }) {
         </SimpleTable>
       </Panel>
     </Stack>
-  );
-}
-
-function SimpleTable({
-  label,
-  columns,
-  empty,
-  children,
-}: {
-  label: string;
-  columns: string[];
-  empty: string;
-  children: ReactNode[];
-}) {
-  if (children.length === 0) {
-    return (
-      <Text fontSize="13px" color="fg.muted">
-        {empty}
-      </Text>
-    );
-  }
-  return (
-    <Table.ScrollArea tabIndex={0} role="region" aria-label={label}>
-      <Table.Root size="sm" fontSize="13px">
-        <Table.Header>
-          <Table.Row>
-            {columns.map((column) => (
-              <Table.ColumnHeader key={column} whiteSpace="nowrap">
-                {column}
-              </Table.ColumnHeader>
-            ))}
-          </Table.Row>
-        </Table.Header>
-        <Table.Body>{children}</Table.Body>
-      </Table.Root>
-    </Table.ScrollArea>
   );
 }

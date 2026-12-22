@@ -132,6 +132,21 @@ describe("billing status presentation", () => {
     });
   });
 
+  test("a free plan ends on a date, and offers nothing to reverse or repair", () => {
+    const free = { ...base, status: "trial" as const, cancelAtPeriodEnd: true, complimentary: true, actions: [] };
+    const presentation = billingStatusPresentation(free);
+    expect(presentation).toMatchObject({
+      headline: "Free Pro plan from Narriflow",
+      dateLabel: "Access ends",
+      primaryAction: null,
+    });
+    expect(presentation.body).toContain("ends on Sep 28, 2026 UTC and does not renew");
+    expect(presentation.body).not.toContain("billing portal");
+    expect(
+      shouldShowSeatSyncStatus({ ...free, plan: "business", desiredAdditionalSeats: 1 }, "owner"),
+    ).toBe(false);
+  });
+
   test("limits paid-seat synchronization copy to Business owners", () => {
     const delayed = {
       ...base,

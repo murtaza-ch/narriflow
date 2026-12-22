@@ -12,7 +12,7 @@ const client = () => (typeof window === "undefined" ? undefined : window.narrifl
 
 /** Their URLs grant access, and their visitors are outside recipients who never signed up. */
 const CAPABILITY_ROUTE = /\/(review|share|invite)\/[^/?#]+/;
-export const isUntrackedPath = (pathname: string) => /^\/(review|share|invite)(\/|$)/.test(pathname);
+export const isUntrackedPath = (pathname: string) => /^\/(review|share|invite|support)(\/|$)/.test(pathname);
 /** The landing page, `(marketing)` pages, docs and blog: traffic and first touch come from
  * these. Signed-in work is counted by server events, so app pageviews stay home. */
 export const isPublicPagePath = (pathname: string) => /^\/(?:(?:pricing|privacy|terms|connector)\/?|(?:blog|docs)(?:\/.*)?)?$/.test(pathname);

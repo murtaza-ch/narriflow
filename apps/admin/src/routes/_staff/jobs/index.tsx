@@ -2,6 +2,7 @@ import { createFileRoute, redirect } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/_staff/jobs/")({
   beforeLoad: () => {
-    throw redirect({ to: "/jobs/$kind", params: { kind: "imports" }, replace: true });
+    // A link such as `/jobs?q=code` keeps its search.
+    throw redirect({ to: "/jobs/$kind", params: { kind: "imports" }, search: true, replace: true });
   },
 });

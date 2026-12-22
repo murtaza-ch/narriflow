@@ -62,11 +62,15 @@ export function toUsage(summary: Awaited<ReturnType<typeof projectService.getUsa
     usedCredits: summary.usedCredits,
     reservedCredits: summary.reservedCredits,
     limitCredits: summary.limitCredits,
+    planCredits: summary.planCredits,
+    grantedCredits: summary.grantedCredits,
     remainingCredits: summary.remainingCredits,
     periodStart: summary.periodStart.toISOString(),
     renewsAt: summary.renewsAt.toISOString(),
     inFlight: summary.inFlight,
     inFlightLimit: summary.inFlightLimit,
     maxUploadSeconds: summary.maxUploadSeconds,
+    socialDestinations: summary.socialDestinations,
+    libraryStorageBytes: summary.libraryStorageBytes,
   };
 }

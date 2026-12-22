@@ -47,20 +47,23 @@ interface ActionContent {
 }
 
 export interface ActionDialogProps extends ActionContent {
-  /** The button that opens the dialog. */
-  trigger: ReactElement<{ onClick?: () => void; disabled?: boolean; "aria-describedby"?: string }>;
+  /** The button that opens the dialog. Leave it out with `defaultOpen`, as after a menu choice. */
+  trigger?: ReactElement<{ onClick?: () => void; disabled?: boolean; "aria-describedby"?: string }>;
+  defaultOpen?: boolean;
+  onClose?(): void;
   permission: StaffPermission;
   /** Called on each opening; reset the extra fields here. */
   onOpen?(): void;
 }
 
-export function ActionDialog({ trigger, permission, onOpen, ...content }: ActionDialogProps) {
+export function ActionDialog({ trigger, defaultOpen = false, onClose, permission, onOpen, ...content }: ActionDialogProps) {
   const allowed = useCan(permission);
-  const [open, setOpen] = useState(false);
-  const [opening, setOpening] = useState(0);
+  const [open, setOpen] = useState(defaultOpen);
+  const [opening, setOpening] = useState(defaultOpen ? 1 : 0);
   const hintId = useId();
 
   if (!allowed) {
+    if (!trigger) return null;
     const requirement = permissionRequirement(permission);
     return (
       <Box as="span" title={requirement} display="inline-flex">
@@ -72,14 +75,26 @@ export function ActionDialog({ trigger, permission, onOpen, ...content }: Action
 
   return (
     <>
-      {cloneElement(trigger, {
-        onClick: () => {
-          onOpen?.();
-          setOpening((count) => count + 1);
-          setOpen(true);
-        },
-      })}
-      {opening > 0 ? <OpenedDialog key={opening} open={open} onClose={() => setOpen(false)} {...content} /> : null}
+      {trigger
+        ? cloneElement(trigger, {
+            onClick: () => {
+              onOpen?.();
+              setOpening((count) => count + 1);
+              setOpen(true);
+            },
+          })
+        : null}
+      {opening > 0 ? (
+        <OpenedDialog
+          key={opening}
+          open={open}
+          onClose={() => {
+            setOpen(false);
+            onClose?.();
+          }}
+          {...content}
+        />
+      ) : null}
     </>
   );
 }

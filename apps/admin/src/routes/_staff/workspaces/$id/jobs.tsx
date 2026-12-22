@@ -1,6 +1,11 @@
-import { EmptyState } from "@narriflow/ui/components/empty-state";
 import { createFileRoute } from "@tanstack/react-router";
+import { WorkspaceJobs } from "../../../../features/jobs/workspace-jobs";
+import { jobRefund } from "../../-job-refund";
 
 export const Route = createFileRoute("/_staff/workspaces/$id/jobs")({
-  component: () => <EmptyState title="Not built yet" description="This Workspace's recent jobs will show here." />,
+  component: JobsTab,
 });
+
+function JobsTab() {
+  return <WorkspaceJobs workspaceId={Route.useParams().id} refund={jobRefund} />;
+}

@@ -32,6 +32,32 @@ _Avoid_: Connection (Hyperdrive owns connections), pool slot
 Which of the two Hyperdrive pools, each with its own Postgres role, a database scope connects through: `web` for page, API, MCP, webhook and laptop requests, `exec` for signed executor commands, Workflow steps, wake messages, cron and executor wakes. It separates load, not rights (ADR 0019).
 _Avoid_: Shard, replica, read/write split
 
+## Staff administration
+
+**Staff Member**:
+A person who works for Narriflow and may use the admin dashboard, with one role: Owner, Admin, Support or Viewer. It is separate from any Workspace role: a Staff Member has no authority in the customer API.
+_Avoid_: Admin (ambiguous with a Workspace Admin), superuser
+
+**Admin origin**:
+The staff dashboard's own origin (`ADMIN_ORIGIN`). Sessions issued to it work only on the API's staff routes, and customer sessions never do.
+_Avoid_: Back office URL
+
+**Support Session**:
+A Staff Member's view-only look into one Workspace through the customer app, for 30 minutes. It never acts as a member: every customer route refuses it unless the route declares that it may be read this way.
+_Avoid_: Impersonation, log in as (outside the button's label)
+
+**Credit Grant**:
+Credits staff add to one Workspace for the current month, above its plan's allowance.
+_Avoid_: Bonus, top-up (a purchase)
+
+**Limit Override**:
+A higher value for one of a Workspace's plan limits, optionally until a date. It can only raise the plan's limit.
+_Avoid_: Custom plan
+
+**Suspension**:
+Staff blocking a Workspace or a person until staff lift it. Nothing is deleted and Stripe keeps billing. It is separate from a restricted Workspace, which billing causes and payment lifts.
+_Avoid_: Ban, deactivation, restricted
+
 ## Editing
 
 **Studio Editing Session**:

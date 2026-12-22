@@ -23,6 +23,8 @@ export interface StoredPlanChangeQuote {
   targetItems: PlanChangeItem[];
   prorationDate: number;
   phase: "quoted" | "confirming" | "submitted" | "expired";
+  /** Quoted by platform staff, so recovery does not ask for the Workspace owner. */
+  staff?: true;
 }
 export interface WorkspacePlanChangeStore {
   readPlanChangeQuote(input: { workspaceId: string; id?: string; clientIdempotencyKey?: string }): Promise<StoredPlanChangeQuote | null>;
@@ -50,15 +52,17 @@ const sourceIdentity = (value: PlanChangeSubscription) => JSON.stringify({ id: v
 const CLAIM_RETRIES = 8;
 const CLAIM_WAIT_MS = 1_000;
 
-/** Payment and timing policy; provider state remains the only entitlement authority. */
-export function createWorkspacePlanChanges(dependencies: {
+/**
+ * The account lease every billing command holds while it talks to the provider,
+ * so a command and a reconcile never change one subscription at the same time.
+ */
+export function createBillingClaim(dependencies: {
   catalog: BillingCatalog;
   store: WorkspaceBillingStore;
-  provider: WorkspaceBillingProvider;
   clock: { now(): Date };
   wait?(ms: number): Promise<void>;
 }) {
-  const { catalog, store, provider, clock } = dependencies;
+  const { catalog, store, clock } = dependencies;
   const wait = dependencies.wait ?? (ms => new Promise<void>(resolve => { setTimeout(resolve, ms); }));
   /** Every claim queues a reconcile, which holds the account for a few seconds after a
    * preview. A person who confirms promptly must wait that out, not be refused by it. */
@@ -69,17 +73,34 @@ export function createWorkspacePlanChanges(dependencies: {
       await wait(CLAIM_WAIT_MS);
     }
   }
-  async function exclusive<T>(input: { workspaceId: string; actorUserId: string }, wake: boolean, run: (renew: () => Promise<void>) => Promise<T>): Promise<T> {
-    if ((await store.readBillingActor(input))?.role !== "owner") throw new WorkspaceBillingError("billing_forbidden");
-    const claim = await claimWhenFree(input.workspaceId);
+  /** `wake` queues a reconcile on release, for a command that changed the provider. */
+  return async function withClaim<T>(workspaceId: string, wake: boolean, run: (renew: () => Promise<void>) => Promise<T>): Promise<T> {
+    const claim = await claimWhenFree(workspaceId);
     if (!claim) throw new WorkspaceBillingError("plan_change_busy");
     try {
       return await run(async () => {
-        if (!(await store.renewClaim({ workspaceId: input.workspaceId, attemptId: claim.attemptId, now: clock.now(), leaseMs: Math.max(catalog.worker.leaseMs, 120_000) }))) throw new WorkspaceBillingError("plan_change_busy");
+        if (!(await store.renewClaim({ workspaceId, attemptId: claim.attemptId, now: clock.now(), leaseMs: Math.max(catalog.worker.leaseMs, 120_000) }))) throw new WorkspaceBillingError("plan_change_busy");
       });
     } finally {
-      await store.releasePlanChangeClaim({ workspaceId: input.workspaceId, attemptId: claim.attemptId, now: clock.now(), wake });
+      await store.releasePlanChangeClaim({ workspaceId, attemptId: claim.attemptId, now: clock.now(), wake });
     }
+  };
+}
+
+/** Payment and timing policy; provider state remains the only entitlement authority. */
+export function createWorkspacePlanChanges(dependencies: {
+  catalog: BillingCatalog;
+  store: WorkspaceBillingStore;
+  provider: WorkspaceBillingProvider;
+  clock: { now(): Date };
+  wait?(ms: number): Promise<void>;
+}) {
+  const { catalog, store, provider, clock } = dependencies;
+  const withClaim = createBillingClaim(dependencies);
+  /** Who may change a plan is separate from how it changes: owners here, staff by their own admission. */
+  async function exclusive<T>(input: { workspaceId: string; actorUserId: string }, wake: boolean, run: (renew: () => Promise<void>) => Promise<T>): Promise<T> {
+    if ((await store.readBillingActor(input))?.role !== "owner") throw new WorkspaceBillingError("billing_forbidden");
+    return withClaim(input.workspaceId, wake, run);
   }
   async function current(workspaceId: string, allowUnboundSchedule = false, recovering = false) {
     const projection = await store.readProjection(workspaceId);
@@ -143,53 +164,65 @@ export function createWorkspacePlanChanges(dependencies: {
     await store.markPlanChangeQuote({ workspaceId: quote.workspaceId, id: quote.public.id, phase: "submitted" });
     return result;
   }
+  type PreviewInput = { workspaceId: string; actorUserId: string; clientIdempotencyKey: string; targetTier: PaidPricingTier; interval: BillingInterval };
+  type ConfirmInput = { workspaceId: string; actorUserId: string; quoteId: string };
+  async function quoteChange(input: PreviewInput, staff?: true) {
+    const existing = await store.readPlanChangeQuote({ workspaceId: input.workspaceId, clientIdempotencyKey: input.clientIdempotencyKey });
+    if (existing) {
+      if (existing.actorUserId !== input.actorUserId || existing.public.tier !== input.targetTier || existing.public.interval !== input.interval) throw new WorkspaceBillingError("plan_change_conflict");
+      if (existing.phase === "confirming") throw new WorkspaceBillingError("plan_change_busy");
+      if (existing.phase === "expired") throw new WorkspaceBillingError("plan_change_quote_expired");
+      if (await store.readConfirmingPlanChangeQuote(input.workspaceId)) throw new WorkspaceBillingError("plan_change_busy");
+      if (new Date(existing.public.expiresAt).getTime() <= clock.now().getTime()) throw new WorkspaceBillingError("plan_change_quote_expired");
+      return { quote: existing.public };
+    }
+    if (await store.readConfirmingPlanChangeQuote(input.workspaceId)) throw new WorkspaceBillingError("plan_change_busy");
+    const { subscription, base, baseItem, seatItem } = await current(input.workspaceId);
+    if (subscription.pending) throw new WorkspaceBillingError("plan_change_recovery_required");
+    if (base.tier === input.targetTier && base.interval === input.interval) throw new WorkspaceBillingError("plan_change_invalid");
+    const targetPrice = catalog.basePrices.find((price) => price.tier === input.targetTier && price.interval === input.interval);
+    if (!targetPrice || !provider.previewPlanChange) throw new WorkspaceBillingError("plan_change_not_configured");
+    const targetItems: PlanChangeItem[] = [{ id: baseItem.id, priceId: targetPrice.priceId, quantity: 1 }];
+    if (input.targetTier === "business") {
+      const desired = await store.readDesiredSeatState(input.workspaceId);
+      const price = catalog.seatPrices.find((entry) => entry.interval === input.interval);
+      if (!price) throw new WorkspaceBillingError("price_not_configured");
+      if (desired.desired > 0) targetItems.push({ ...(seatItem?.id ? { id: seatItem.id } : {}), priceId: price.priceId, quantity: desired.desired });
+    }
+    const kind = PRICING_TIER_ORDER.indexOf(input.targetTier) < PRICING_TIER_ORDER.indexOf(base.tier) || (input.targetTier === base.tier && base.interval === "annual" && input.interval === "monthly") ? "scheduled" : "immediate";
+    const now = clock.now();
+    const prorationDate = Math.floor(now.getTime() / 1000);
+    if (subscription.periodEnd <= prorationDate) throw new WorkspaceBillingError("plan_change_conflict");
+    const amount = kind === "immediate" ? await provider.previewPlanChange({ subscriptionId: subscription.id, customerId: subscription.customerId, items: targetItems, prorationDate }) : { amountDue: 0, currency: "usd" };
+    if (amount.currency !== "usd" || !Number.isSafeInteger(amount.amountDue)) throw new WorkspaceBillingError("plan_change_conflict");
+    const quote: StoredPlanChangeQuote = {
+      public: { id: randomUUID(), tier: input.targetTier, interval: input.interval, kind, amountDue: amount.amountDue, currency: "usd", effectiveAt: new Date((kind === "scheduled" ? subscription.periodEnd : prorationDate) * 1000).toISOString(), expiresAt: new Date(now.getTime() + 10 * 60_000).toISOString() },
+      workspaceId: input.workspaceId, actorUserId: input.actorUserId, clientIdempotencyKey: input.clientIdempotencyKey, source: subscription, targetItems, prorationDate, phase: "quoted",
+      ...(staff ? { staff } : {}),
+    };
+    await store.savePlanChangeQuote(quote);
+    return { quote: quote.public };
+  }
+  async function confirmChange(input: ConfirmInput, renew: () => Promise<void>): Promise<PlanChangeResult> {
+    const quote = await store.readPlanChangeQuote({ workspaceId: input.workspaceId, id: input.quoteId });
+    if (!quote || quote.actorUserId !== input.actorUserId) throw new WorkspaceBillingError("plan_change_quote_missing");
+    const confirming = await store.readConfirmingPlanChangeQuote(input.workspaceId);
+    if (confirming && confirming.public.id !== quote.public.id) throw new WorkspaceBillingError("plan_change_busy");
+    return confirmQuote(quote, renew);
+  }
   return {
-    async previewPlanChange(input: { workspaceId: string; actorUserId: string; clientIdempotencyKey: string; targetTier: PaidPricingTier; interval: BillingInterval }) {
-      return exclusive(input, false, async () => {
-        const existing = await store.readPlanChangeQuote({ workspaceId: input.workspaceId, clientIdempotencyKey: input.clientIdempotencyKey });
-        if (existing) {
-          if (existing.actorUserId !== input.actorUserId || existing.public.tier !== input.targetTier || existing.public.interval !== input.interval) throw new WorkspaceBillingError("plan_change_conflict");
-          if (existing.phase === "confirming") throw new WorkspaceBillingError("plan_change_busy");
-          if (existing.phase === "expired") throw new WorkspaceBillingError("plan_change_quote_expired");
-          if (await store.readConfirmingPlanChangeQuote(input.workspaceId)) throw new WorkspaceBillingError("plan_change_busy");
-          if (new Date(existing.public.expiresAt).getTime() <= clock.now().getTime()) throw new WorkspaceBillingError("plan_change_quote_expired");
-          return { quote: existing.public };
-        }
-        if (await store.readConfirmingPlanChangeQuote(input.workspaceId)) throw new WorkspaceBillingError("plan_change_busy");
-        const { subscription, base, baseItem, seatItem } = await current(input.workspaceId);
-        if (subscription.pending) throw new WorkspaceBillingError("plan_change_recovery_required");
-        if (base.tier === input.targetTier && base.interval === input.interval) throw new WorkspaceBillingError("plan_change_invalid");
-        const targetPrice = catalog.basePrices.find((price) => price.tier === input.targetTier && price.interval === input.interval);
-        if (!targetPrice || !provider.previewPlanChange) throw new WorkspaceBillingError("plan_change_not_configured");
-        const targetItems: PlanChangeItem[] = [{ id: baseItem.id, priceId: targetPrice.priceId, quantity: 1 }];
-        if (input.targetTier === "business") {
-          const desired = await store.readDesiredSeatState(input.workspaceId);
-          const price = catalog.seatPrices.find((entry) => entry.interval === input.interval);
-          if (!price) throw new WorkspaceBillingError("price_not_configured");
-          if (desired.desired > 0) targetItems.push({ ...(seatItem?.id ? { id: seatItem.id } : {}), priceId: price.priceId, quantity: desired.desired });
-        }
-        const kind = PRICING_TIER_ORDER.indexOf(input.targetTier) < PRICING_TIER_ORDER.indexOf(base.tier) || (input.targetTier === base.tier && base.interval === "annual" && input.interval === "monthly") ? "scheduled" : "immediate";
-        const now = clock.now();
-        const prorationDate = Math.floor(now.getTime() / 1000);
-        if (subscription.periodEnd <= prorationDate) throw new WorkspaceBillingError("plan_change_conflict");
-        const amount = kind === "immediate" ? await provider.previewPlanChange({ subscriptionId: subscription.id, customerId: subscription.customerId, items: targetItems, prorationDate }) : { amountDue: 0, currency: "usd" };
-        if (amount.currency !== "usd" || !Number.isSafeInteger(amount.amountDue)) throw new WorkspaceBillingError("plan_change_conflict");
-        const quote: StoredPlanChangeQuote = {
-          public: { id: randomUUID(), tier: input.targetTier, interval: input.interval, kind, amountDue: amount.amountDue, currency: "usd", effectiveAt: new Date((kind === "scheduled" ? subscription.periodEnd : prorationDate) * 1000).toISOString(), expiresAt: new Date(now.getTime() + 10 * 60_000).toISOString() },
-          workspaceId: input.workspaceId, actorUserId: input.actorUserId, clientIdempotencyKey: input.clientIdempotencyKey, source: subscription, targetItems, prorationDate, phase: "quoted",
-        };
-        await store.savePlanChangeQuote(quote);
-        return { quote: quote.public };
-      });
+    async previewPlanChange(input: PreviewInput) {
+      return exclusive(input, false, () => quoteChange(input));
     },
-    async confirmPlanChange(input: { workspaceId: string; actorUserId: string; quoteId: string }): Promise<PlanChangeResult> {
-      return exclusive(input, true, async (renew) => {
-        const quote = await store.readPlanChangeQuote({ workspaceId: input.workspaceId, id: input.quoteId });
-        if (!quote || quote.actorUserId !== input.actorUserId) throw new WorkspaceBillingError("plan_change_quote_missing");
-        const confirming = await store.readConfirmingPlanChangeQuote(input.workspaceId);
-        if (confirming && confirming.public.id !== quote.public.id) throw new WorkspaceBillingError("plan_change_busy");
-        return confirmQuote(quote, renew);
-      });
+    async confirmPlanChange(input: ConfirmInput): Promise<PlanChangeResult> {
+      return exclusive(input, true, (renew) => confirmChange(input, renew));
+    },
+    /** For platform staff, whose permission the admin admission already checked. */
+    async previewPlanChangeAsStaff(input: PreviewInput) {
+      return withClaim(input.workspaceId, false, () => quoteChange(input, true));
+    },
+    async confirmPlanChangeAsStaff(input: ConfirmInput): Promise<PlanChangeResult> {
+      return withClaim(input.workspaceId, true, (renew) => confirmChange(input, renew));
     },
     /** Resume an owner-confirmed intent under reconciliation's existing account claim. */
     async recoverConfirmingPlanChange(input: { workspaceId: string; attemptId: string }): Promise<"none" | "recovered" | "expired"> {
@@ -200,7 +233,7 @@ export function createWorkspacePlanChanges(dependencies: {
       };
       await renew();
       try {
-        if ((await store.readBillingActor({ workspaceId: input.workspaceId, actorUserId: quote.actorUserId }))?.role !== "owner") throw new WorkspaceBillingError("billing_forbidden");
+        if (!quote.staff && (await store.readBillingActor({ workspaceId: input.workspaceId, actorUserId: quote.actorUserId }))?.role !== "owner") throw new WorkspaceBillingError("billing_forbidden");
         await confirmQuote(quote, renew, true);
         return "recovered";
       } catch (error) {

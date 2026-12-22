@@ -162,6 +162,7 @@ export function deriveProjectView(detail: ProjectDetail, project: ProjectRecord)
 		sourceSeconds > 0 && creditUsage && !settlementFinal
 			? {
 					spentCredits: creditUsage.spentCredits,
+					grantedCredits: creditUsage.grantedCredits,
 					requestedCredits: creditsForSourceSeconds(sourceSeconds),
 				}
 			: null;
@@ -174,7 +175,7 @@ export function deriveProjectView(detail: ProjectDetail, project: ProjectRecord)
 			? null
 			: project.ingestErrorCode === "upload_too_long"
 				? lengthUpgrade
-				: creditsUpgradePrompt(pricingTier, sourceCredits.spentCredits, sourceCredits.requestedCredits);
+				: creditsUpgradePrompt(pricingTier, sourceCredits.spentCredits, sourceCredits.requestedCredits, sourceCredits.grantedCredits);
 	// Length never recovers on renewal: an overlong source needs a qualifying
 	// plan or a shorter replacement. Only spent credits wait for the renewal.
 	const quotaBlockedMessage = quotaBlockedMidFlight

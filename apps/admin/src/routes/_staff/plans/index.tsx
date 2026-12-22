@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { NotBuilt } from "../../../components/not-built";
+import { PlanCatalog } from "../../../features/plans/catalog";
 
 export const Route = createFileRoute("/_staff/plans/")({
-  component: () => <NotBuilt path="/plans" />,
+  component: PlanCatalog,
 });

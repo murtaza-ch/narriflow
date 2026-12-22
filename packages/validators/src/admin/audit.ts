@@ -30,17 +30,32 @@ export const adminReasonSchema = z
   .min(10, "Give a reason of at least 10 characters.")
   .max(500, "Keep the reason under 500 characters.");
 
+/** Several values of an open set, written `a,b` in the URL. */
+function commaList(value: z.ZodType<string>) {
+  return z.preprocess(
+    (input) => (typeof input === "string" ? input.split(",").filter(Boolean) : input),
+    z.array(value).min(1).max(20),
+  );
+}
+
+/**
+ * `q` takes an id (audit, target, Workspace or request), a whole request id or
+ * Idempotency-Key, or part of the action, staff email or reason. `status:
+ * started` means the outcome is unknown: actions still running are left out.
+ */
 export const adminAuditListQuery = adminListQuery({
   filters: {
     status: adminMultiSelect(ADMIN_ACTION_STATUSES),
     targetType: adminMultiSelect(ADMIN_TARGET_TYPES),
-    staffUserId: z.uuid(),
-    workspaceId: z.uuid(),
+    action: commaList(z.string().regex(/^[a-z0-9_.-]{1,64}$/)),
+    staffUserId: commaList(z.uuid()),
+    workspaceId: commaList(z.uuid()),
     started: adminDateRange(),
   },
   sorts: ["startedAt"],
   defaultSort: "startedAt:desc",
 });
+export type AdminAuditListQuery = z.output<typeof adminAuditListQuery>;
 
 export const adminAuditRowSchema = z.object({
   id: z.string(),
@@ -60,3 +75,23 @@ export const adminAuditRowSchema = z.object({
 });
 
 export type AdminAuditRow = z.infer<typeof adminAuditRowSchema>;
+
+/** A list row, with the Workspace's current name when it still exists. */
+export const adminAuditListRowSchema = adminAuditRowSchema.extend({ workspaceName: z.string().nullable() });
+export type AdminAuditListRow = z.infer<typeof adminAuditListRowSchema>;
+
+export const adminAuditDetailSchema = adminAuditListRowSchema.extend({
+  idempotencyKey: z.string(),
+  inputHash: z.string(),
+  /** Stored JSON as text, so it prints as it was written. Never holds secrets or content. */
+  changes: z.string().nullable(),
+  result: z.string().nullable(),
+});
+export type AdminAuditDetail = z.infer<typeof adminAuditDetailSchema>;
+
+/** The values the log holds, for its filters. */
+export const adminAuditFacetsSchema = z.object({
+  actions: z.array(z.string()),
+  staff: z.array(z.object({ userId: z.string(), email: z.string() })),
+});
+export type AdminAuditFacets = z.infer<typeof adminAuditFacetsSchema>;

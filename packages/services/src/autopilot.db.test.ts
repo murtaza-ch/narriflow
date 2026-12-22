@@ -583,7 +583,7 @@ describeDb("Autopilot database concurrency and recovery", () => {
       expect(await prisma.autopilotRule.findUniqueOrThrow({ where: { id: rule.id } })).toMatchObject({ status: "active", lastError: null });
     })));
 
-    test("a soft-deleted acting member or one who lost processing permission pauses the rule", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
+    test("a soft-deleted or suspended acting member, or one who lost processing permission, pauses the rule", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
       const f = await businessFixture("lost-access");
       const worker = new AutopilotTestRuntime(prisma, { fetchFeed: async () => { throw new Error("A paused rule must not read its feed"); } });
       const make = async (name: string) => prisma.autopilotRule.create({ data: { workspaceId: f.workspace.id, createdByUserId: f.creator.id, name, rssUrl: "https://feeds.example.test/quiet.xml", recipeId: (await saveRecipe(f, { brandProfileId: null })).id, initializedAt: new Date() } });
@@ -593,7 +593,13 @@ describeDb("Autopilot database concurrency and recovery", () => {
       expect(await worker.drive(deletedUserRule.id)).toMatchObject({ kind: "complete" });
       expect(await prisma.autopilotRule.findUniqueOrThrow({ where: { id: deletedUserRule.id } })).toMatchObject({ status: "paused", consecutiveFailures: 0 });
 
-      await prisma.user.update({ where: { id: f.creator.id }, data: { deletedAt: null } });
+      const suspendedUserRule = await make("Suspended user");
+      await prisma.user.update({ where: { id: f.creator.id }, data: { deletedAt: null, suspendedAt: new Date() } });
+      await onlyDue(suspendedUserRule.id);
+      expect(await worker.drive(suspendedUserRule.id)).toMatchObject({ kind: "complete" });
+      expect(await prisma.autopilotRule.findUniqueOrThrow({ where: { id: suspendedUserRule.id } })).toMatchObject({ status: "paused", consecutiveFailures: 0 });
+
+      await prisma.user.update({ where: { id: f.creator.id }, data: { suspendedAt: null } });
       const viewerRule = await make("Viewer");
       await prisma.workspaceMember.update({ where: { workspaceId_userId: { workspaceId: f.workspace.id, userId: f.creator.id } }, data: { role: "viewer" } });
       await onlyDue(viewerRule.id);

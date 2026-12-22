@@ -1,6 +1,11 @@
-import { EmptyState } from "@narriflow/ui/components/empty-state";
 import { createFileRoute } from "@tanstack/react-router";
+import { WorkspaceBilling } from "../../../../features/subscriptions/workspace-billing";
 
 export const Route = createFileRoute("/_staff/workspaces/$id/billing")({
-  component: () => <EmptyState title="Not built yet" description="Subscription, invoices and payments will show here." />,
+  component: BillingTab,
 });
+
+function BillingTab() {
+  const { id } = Route.useParams();
+  return <WorkspaceBilling id={id} />;
+}

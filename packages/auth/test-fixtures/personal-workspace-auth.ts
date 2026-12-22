@@ -229,6 +229,7 @@ let storedUser: User | null;
 mock.module("@narriflow/db/client", () => ({ getPrismaClient: () => prisma }));
 const auth = await import("../src");
 const {
+  AccountSuspendedError,
   ClerkDirectoryUnavailableError,
   ClerkIdentityDeletedError,
   ensurePersonalWorkspace,
@@ -691,6 +692,18 @@ describe("Workspace-scoped request actor", () => {
   ] as const)("%s defers to the full path instead of deciding", async (_name, arrange, hint) => {
     arrange();
     expect(await readWorkspaceRequestActor(user.clerkId, hint)).toBeNull();
+  });
+
+  test("a suspended user is refused by the fast read and the full path, before anything is repaired", async () => {
+    // Stale profile and no personal Workspace: every repair the full path would make is due.
+    storedUser = { ...user, suspendedAt: new Date(), lastSignInAt: null, defaultBrandTemplateId: null } as User;
+    personalRole = null;
+    selectedMembership = team();
+
+    expect(await readWorkspaceRequestActor(user.clerkId, teamId)).toBeNull();
+    await expect(getAppUserForClerkIdentity(user.clerkId, directory)).rejects.toBeInstanceOf(AccountSuspendedError);
+    expect(workspaceUpsert).not.toHaveBeenCalled();
+    expect(directoryLookups).toEqual([]);
   });
 
   test("a membership that belongs to a different App User is never accepted", async () => {

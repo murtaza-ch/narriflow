@@ -1,6 +1,9 @@
+import { adminAuditListQuery } from "@narriflow/validators/admin/audit";
 import { createFileRoute } from "@tanstack/react-router";
-import { NotBuilt } from "../../../components/not-built";
+import { AuditList } from "../../../features/audit/list";
+import { listSearchWithRecord } from "../../../lib/open-record";
 
 export const Route = createFileRoute("/_staff/audit/")({
-  component: () => <NotBuilt path="/audit" />,
+  validateSearch: listSearchWithRecord(adminAuditListQuery),
+  component: AuditList,
 });

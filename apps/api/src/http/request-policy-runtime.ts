@@ -1,4 +1,5 @@
 import {
+  AccountSuspendedError,
   type AppUser,
   ClerkDirectoryUnavailableError,
   ClerkEmailConflictError,
@@ -15,11 +16,14 @@ import {
   type StaffAllowlist,
   type StaffDirectory,
   staffDirectory,
+  supportSessionDirectory,
+  type SupportSessionDirectory,
   type VerifiedClerkIdentity,
   type WorkspaceActorContext,
 } from "@narriflow/auth";
 import { getPrismaClient } from "@narriflow/db/client";
 import { checkRateLimit } from "@narriflow/services/rate-limit";
+import { SUPPORT_SESSION_HEADER } from "@narriflow/validators/admin/support-sessions";
 import { resolveAuthenticatedProject } from "./project-admission";
 import {
   type ActorScope,
@@ -29,6 +33,7 @@ import {
   type AuthenticatedRequestPolicyDependencies,
   createAuthenticatedRequestPolicy,
 } from "./request-policy";
+import { resolveSupportActor, supportSessionEnded, supportSessionViewOnly } from "./support-session";
 
 export interface BrowserActorScope extends ActorScope, Omit<AppUser, "id"> {
   workspace: WorkspaceActorContext;
@@ -58,6 +63,14 @@ export interface RequestActors {
   adminSession(): Promise<VerifiedClerkIdentity | null>;
   /** The live staff record of `adminSession()`, read for this request. */
   staff(): Promise<StaffActor | null>;
+  /**
+   * The view-only actor of the support session named by `X-Support-Session`, or
+   * null when nobody is signed in. A request with that header has no other
+   * customer actor: `identity`, `signedIn` and `workspace` refuse it, so only an
+   * admission that asks for this one can answer it. `workspace` also requires
+   * the Workspace hint to be the session's; `signed_in` refuses a different one.
+   */
+  support(admission: "signed_in" | "workspace"): Promise<BrowserActorScope | null>;
 }
 
 export const WORKSPACE_HEADER = "x-workspace-id";
@@ -90,6 +103,10 @@ export interface RequestPolicyRuntimeOptions {
   adminOrigin?: string | null;
   /** Defaults to the database. */
   staffDirectory?: StaffDirectory;
+  /** Defaults to the database. */
+  supportSessions?: SupportSessionDirectory;
+  /** Defaults to the clock. */
+  supportSessionNow?: () => Date;
   policy: AuthenticatedRequestPolicyDependencies;
 }
 
@@ -109,7 +126,24 @@ function once<T>(load: () => Promise<T>): () => Promise<T> {
   };
 }
 
-function workspaceSelectionChanged(): AuthenticatedRequestFailure {
+function browserActor(user: AppUser, context: WorkspaceActorContext): BrowserActorScope {
+  const { id, ...rest } = user;
+  return {
+    ...rest,
+    actorUserId: id,
+    workspaceId: context.workspaceId,
+    workspaceName: context.workspaceName,
+    workspaceOwnerUserId: context.workspaceOwnerUserId,
+    role: context.role,
+    status: context.status,
+    pricingTier: context.pricingTier,
+    isPersonalWorkspace: context.isPersonal,
+    workspaceSelectionChanged: context.workspaceSelectionChanged,
+    workspace: context,
+  };
+}
+
+export function workspaceSelectionChanged(): AuthenticatedRequestFailure {
   return new AuthenticatedRequestFailure({
     code: "workspace_selection_changed",
     category: "workspace_selection",
@@ -138,6 +172,15 @@ function emailConflict(): AuthenticatedRequestFailure {
   });
 }
 
+function accountSuspended(): AuthenticatedRequestFailure {
+  return new AuthenticatedRequestFailure({
+    code: "account_suspended",
+    category: "authorization",
+    status: 403,
+    message: "This account is suspended. Contact support.",
+  });
+}
+
 function authenticationUnavailable(): AuthenticatedRequestFailure {
   return new AuthenticatedRequestFailure({
     code: "authentication_unavailable",
@@ -161,6 +204,7 @@ export function createRequestPolicyRuntime(
       // A deleted or unknown identity holds a token that no longer names anyone: sign it out (401), not a 500.
       if (error instanceof ClerkIdentityDeletedError || isClerkNotFound(error)) return null;
       if (error instanceof ClerkEmailConflictError) throw emailConflict();
+      if (error instanceof AccountSuspendedError) throw accountSuspended();
       throw error;
     }
   }
@@ -177,7 +221,9 @@ export function createRequestPolicyRuntime(
         }
         return null;
       });
+      const supportToken = request.headers.get(SUPPORT_SESSION_HEADER);
       const identity = once(async () => {
+        if (supportToken !== null) throw supportSessionViewOnly(request.method);
         const verified = await session();
         return verified && options.adminOrigin && verified.azp === options.adminOrigin ? null : verified;
       });
@@ -211,24 +257,11 @@ export function createRequestPolicyRuntime(
         if (!context || context.userId !== user.id) {
           throw workspaceSelectionChanged();
         }
-        const { id, ...rest } = user;
-        return {
-          ...rest,
-          actorUserId: id,
-          workspaceId: context.workspaceId,
-          workspaceName: context.workspaceName,
-          workspaceOwnerUserId: context.workspaceOwnerUserId,
-          role: context.role,
-          status: context.status,
-          pricingTier: context.pricingTier,
-          isPersonalWorkspace: context.isPersonal,
-          workspaceSelectionChanged: context.workspaceSelectionChanged,
-          workspace: context,
-        };
+        return browserActor(user, context);
       });
       const adminSession = once(async () => {
         const verified = await session();
-        if (!verified || !options.adminOrigin) return null;
+        if (!verified || !options.adminOrigin || supportToken !== null) return null;
         // A missing audience is refused, and so is a session staff opened as someone else.
         return verified.azp === options.adminOrigin && !verified.act ? verified : null;
       });
@@ -242,7 +275,33 @@ export function createRequestPolicyRuntime(
             })
           : null;
       });
-      return { session, identity, signedIn, workspace, adminSession, staff };
+      const supportActor = once(async (): Promise<BrowserActorScope | null> => {
+        const verified = await session();
+        if (!verified) return null;
+        // The caller is the staff member in the customer app: never a dashboard or impersonation session.
+        const own = !verified.act && !(options.adminOrigin && verified.azp === options.adminOrigin);
+        const viewed = own && supportToken !== null
+          ? await resolveSupportActor({
+              token: supportToken,
+              identity: verified,
+              allowlist: options.staffAllowlist,
+              staffDirectory: options.staffDirectory ?? staffDirectory,
+              sessions: options.supportSessions ?? supportSessionDirectory,
+              now: options.supportSessionNow?.() ?? new Date(),
+            })
+          : null;
+        if (!viewed) throw supportSessionEnded();
+        return { ...browserActor(viewed.user, viewed.context), supportSession: viewed.supportSession };
+      });
+      async function support(admission: "signed_in" | "workspace") {
+        const actor = await supportActor();
+        if (!actor) return null;
+        const hint = request.headers.get(WORKSPACE_HEADER)?.trim() || undefined;
+        const required = admission === "workspace" || hint !== undefined;
+        if (required && hint !== actor.workspaceId) throw workspaceSelectionChanged();
+        return actor;
+      }
+      return { session, identity, signedIn, workspace, adminSession, staff, support };
     },
   };
 }

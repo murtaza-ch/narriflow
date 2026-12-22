@@ -601,8 +601,9 @@ export class WorkspaceService {
         workspace: { select: { name: true, status: true } },
       },
     });
-    // A closed Workspace's invites are dead links: no preview, no invited email.
-    if (!invite || invite.acceptedAt || invite.revokedAt || invite.expiresAt <= new Date() || invite.workspace.status === "closed") return null;
+    // A closed or suspended Workspace's invites are dead links: no preview, no invited email.
+    if (!invite || invite.acceptedAt || invite.revokedAt || invite.expiresAt <= new Date()) return null;
+    if (invite.workspace.status === "closed" || invite.workspace.status === "suspended") return null;
     return invite;
   }
 
@@ -658,14 +659,21 @@ export class WorkspaceService {
     const prisma = requiredPrisma();
     const [key] = await prisma.$queryRaw<Array<Pick<ApiKey,
       "id" | "userId" | "createdByUserId" | "workspaceId" | "name" | "scopes" | "hashedSecret" | "revokedAt" | "lastUsedAt"
-    > & { userDeletedAt: Date | null; creatorId: string | null; creatorDeletedAt: Date | null }>>`
+    > & {
+      userDeletedAt: Date | null;
+      userSuspendedAt: Date | null;
+      creatorId: string | null;
+      creatorDeletedAt: Date | null;
+      creatorSuspendedAt: Date | null;
+    }>>`
       SELECT key.id, key."userId", key."createdByUserId", key."workspaceId", key.name, key.scopes,
         key."hashedSecret", key."revokedAt", key."lastUsedAt", key_user."deletedAt" AS "userDeletedAt",
-        creator.id AS "creatorId", creator."deletedAt" AS "creatorDeletedAt"
+        key_user."suspendedAt" AS "userSuspendedAt", creator.id AS "creatorId",
+        creator."deletedAt" AS "creatorDeletedAt", creator."suspendedAt" AS "creatorSuspendedAt"
       FROM "ApiKey" key JOIN "User" key_user ON key_user.id = key."userId"
       LEFT JOIN "User" creator ON creator.id = key."createdByUserId"
       WHERE key.prefix = ${prefix}`;
-    if (!key || key.revokedAt || !key.workspaceId || key.userDeletedAt) return null;
+    if (!key || key.revokedAt || !key.workspaceId || key.userDeletedAt || key.userSuspendedAt) return null;
 
     const suppliedHash = Buffer.from(createHash("sha256").update(secret).digest("hex"), "hex");
     const storedHash = Buffer.from(key.hashedSecret, "hex");
@@ -674,11 +682,12 @@ export class WorkspaceService {
     }
 
     // The principal is the key's creator when it has one. Deleting either user
-    // revokes the key; this refuses a key that somehow survived.
+    // revokes the key; this refuses a key that somehow survived. Suspension
+    // revokes nothing, so both users are checked here.
     const principalUserId = key.createdByUserId ?? key.userId;
     if (
       principalUserId !== key.userId &&
-      (!key.creatorId || key.creatorDeletedAt)
+      (!key.creatorId || key.creatorDeletedAt || key.creatorSuspendedAt)
     ) {
       return null;
     }

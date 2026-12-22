@@ -22,15 +22,19 @@ export function createInMemoryWorkspaceBillingStore(
       | "pricingTier"
       | "status"
       | "providerCustomerId"
-    > & { ownerUserId?: string; desiredAdditionalSeats?: number; cancelAtPeriodEndRequested?: boolean }
+    > & { ownerUserId?: string; desiredAdditionalSeats?: number; cancelAtPeriodEndRequested?: boolean; suspendedAt?: Date | null }
   >,
-): WorkspaceBillingStore {
+): WorkspaceBillingStore & {
+  /** What a staff suspension or its removal leaves behind, outside billing. */
+  setSuspendedAt(workspaceId: string, suspendedAt: Date | null): void;
+} {
   const rows = new Map<string, WorkspaceBillingProjection>(
     workspaces.map((workspace) => [
       workspace.workspaceId,
       {
         ...workspace,
         ownerUserId: workspace.ownerUserId ?? `owner-${workspace.workspaceId}`,
+        suspendedAt: workspace.suspendedAt ?? null,
         canonicalSubscriptionId: null,
         interval: null,
         providerStatus: null,
@@ -342,6 +346,18 @@ export function createInMemoryWorkspaceBillingStore(
         state.nextReconcileAt = input.now;
       }
     },
+    setSuspendedAt(workspaceId, suspendedAt) {
+      const current = rows.get(workspaceId);
+      if (!current) throw new Error("Workspace not found");
+      const status = projectWorkspaceAccessStatus({
+        tier: current.pricingTier,
+        hasNonOwnerMembers: current.hasNonOwnerMembers,
+        awaitingFirstPayment: current.status === "pending_payment",
+        suspendedAt,
+        currentStatus: current.status,
+      });
+      rows.set(workspaceId, { ...current, suspendedAt, status });
+    },
     async commitNoSubscriptionState(input) {
       const current = rows.get(input.workspaceId);
       const state = runtime.get(input.workspaceId);
@@ -358,6 +374,8 @@ export function createInMemoryWorkspaceBillingStore(
         tier: "free",
         hasNonOwnerMembers: current.hasNonOwnerMembers,
         awaitingFirstPayment: input.workspaceStatus === "pending_payment",
+        suspendedAt: current.suspendedAt,
+        currentStatus: current.status,
       });
       const changed =
         Boolean(input.customerDeleted) ||
@@ -378,6 +396,7 @@ export function createInMemoryWorkspaceBillingStore(
         trialEnd: null,
         cancelAtPeriodEnd: false,
         planChange: null,
+        complimentary: false,
         firstPastDueAt: null,
         graceDeadlineAt: null,
         health: input.health,
@@ -415,6 +434,8 @@ export function createInMemoryWorkspaceBillingStore(
         tier: input.tier,
         hasNonOwnerMembers: current.hasNonOwnerMembers,
         awaitingFirstPayment: input.workspaceStatus === "pending_payment",
+        suspendedAt: current.suspendedAt,
+        currentStatus: current.status,
       });
       const changed =
         current.pricingTier !== input.tier ||
@@ -434,6 +455,7 @@ export function createInMemoryWorkspaceBillingStore(
         trialEnd: input.subscription.trialEnd,
         cancelAtPeriodEnd: input.subscription.cancelAtPeriodEnd,
         planChange: input.subscription.planChange ?? null,
+        complimentary: input.subscription.status === "trialing" && Boolean(input.subscription.complimentary),
         firstPastDueAt: input.firstPastDueAt,
         graceDeadlineAt: input.graceDeadlineAt,
         health: input.health,
@@ -457,6 +479,7 @@ export function createInMemoryWorkspaceBillingStore(
             !input.seatConvergenceFailed &&
             input.seat !== undefined &&
             runtimeState.seatRevision !== input.seat.revision,
+          endsAt: input.subscription.complimentary ? input.subscription.trialEnd : null,
         });
       }
       return next;

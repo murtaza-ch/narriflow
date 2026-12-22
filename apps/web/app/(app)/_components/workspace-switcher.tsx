@@ -95,7 +95,9 @@ export function WorkspaceSwitcher({
               <Text fontSize="12px" color="fg.subtle" truncate>
                 <Text as="span" textTransform="capitalize">{active?.role ?? "member"}</Text>
                 {" · "}
-                {active?.status === "pending_payment" ? "Payment pending" : PLAN_CATALOG[resolvePricingTier(presentation.tier)].name}
+                {active?.status === "pending_payment"
+                  ? "Payment pending"
+                  : active?.status === "suspended" ? "Suspended" : PLAN_CATALOG[resolvePricingTier(presentation.tier)].name}
               </Text>
             </Stack>
             {isPending ? <Spinner size="xs" /> : <ChevronDown size={14} />}
@@ -152,7 +154,9 @@ export function WorkspaceSwitcher({
                 <Stack gap="0" minW="0" flex="1">
                   <Text fontSize="13px" truncate>{item.name}</Text>
                   <Text fontSize="12px" color="fg.subtle" textTransform="capitalize">
-                    {item.status === "pending_payment" ? "Payment pending" : item.isPersonal ? "Personal" : item.role}
+                    {item.status === "pending_payment"
+                      ? "Payment pending"
+                      : item.status === "suspended" ? "Suspended" : item.isPersonal ? "Personal" : item.role}
                   </Text>
                 </Stack>
                 {item.id === activeWorkspaceId ? <Box color="accent.fg" display="flex"><Check size={14} /></Box> : null}

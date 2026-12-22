@@ -135,6 +135,8 @@ function BillingContent({ scope }: { scope: WorkspaceScope }) {
           hint={
             billingView.plan === "free"
               ? "No subscription"
+              : billingView.complimentary
+                ? "Free, does not renew"
               : billingView.interval
                 ? `Billed ${billingView.interval === "annual" ? "annually" : "monthly"}`
                 : undefined
@@ -169,6 +171,7 @@ function BillingContent({ scope }: { scope: WorkspaceScope }) {
         focusTier={paidPricingTierSchema.safeParse(params.get("plan")).data ?? null}
         requestedInterval={billingIntervalSchema.safeParse(params.get("interval")).data ?? null}
         api={api}
+        limits={usage}
         onViewChange={onViewChange}
       />
     </Stack>

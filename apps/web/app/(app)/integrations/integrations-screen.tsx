@@ -249,6 +249,8 @@ function IntegrationsContent({ scope }: { scope: WorkspaceScope }) {
     workspace.pricingTier,
     "socialDestinations",
     accounts.filter((account) => account.status !== "revoked").length,
+    1,
+    bootstrap.data.usage.socialDestinations,
   );
 
   return (

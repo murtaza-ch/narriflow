@@ -16,6 +16,7 @@ import {
   createRouteApp,
   installRequestPolicy,
   requireAdmissionDeclaration,
+  supportSessionGate,
   terminalMiddleware,
 } from "./http/admission";
 import {
@@ -90,6 +91,7 @@ export function createApiApp(deps: ApiAppDependencies): Hono<ApiEnv> {
   app.use("*", drainGate({ isDraining: deps.health.isDraining, isFenced: () => deps.health.admissionState?.() === "fenced", refusalHeaders }));
   app.use("*", limitRequestEnvelope(refusalHeaders));
   app.use("*", ingressCeiling(refusalHeaders));
+  app.use("*", supportSessionGate(refusalHeaders));
   app.onError(apiErrorHandler);
   app.notFound(apiNotFoundHandler);
 
