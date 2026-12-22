@@ -13,7 +13,8 @@ type Scope = ProgressScope;
 interface Attachment extends Scope { actorUserId: string; origin: string; nonce: string; authorizedAt: number; expiresAt: number; cursor: number; replaying: boolean; deadline: number | null; holding: boolean }
 
 const MAX_SOCKETS = 1_000;
-const MAX_ACTOR_SOCKETS = 5;
+/** Open sockets one person may hold on one channel. Every tab open in a Workspace shares its one channel, so this bounds tabs, not Projects. */
+const MAX_ACTOR_SOCKETS = 20;
 const MAX_CACHED_EVENTS = 1_000;
 const MAX_FLUSH_FRAMES = 256;
 const RENEWAL_TIMEOUT_MS = 10_000;

@@ -62,7 +62,7 @@ function WorkspaceRecovery() {
 
 function ProjectsContent({ api }: { api: LibraryApi }) {
   // Subscribed here, not in the explorer, so the empty state also hears a first import.
-  useWorkspaceProgress(api.runtime, api.scope);
+  const workspaceDown = useWorkspaceProgress(api.runtime, api.scope);
   const filters = useUrlFilters();
   const queryClient = useQueryClient();
   const explorer = useQuery({
@@ -154,6 +154,7 @@ function ProjectsContent({ api }: { api: LibraryApi }) {
             filters={filters}
             // Page 1 for these filters is in the cache once the explorer has resolved for them.
             ready={!explorer.isPlaceholderData}
+            workspaceDown={workspaceDown}
             folderName={activeFolder?.name}
             folders={folders.map((folder) => ({ id: folder.id, name: folder.name }))}
             canEdit={access.canEdit}

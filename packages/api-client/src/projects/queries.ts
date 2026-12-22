@@ -1,6 +1,7 @@
 import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
 import { scopedKey, STALE_TIME, type WorkspaceScope } from "../core";
+import { liveRead } from "../progress/live-read";
 import type { ProjectTab } from "@narriflow/validators/api/projects";
 import { canonicalListFilters, listRequestQuery, type ProjectListFilters } from "./filters";
 import type { ProjectsClient } from "./index";
@@ -20,6 +21,18 @@ export type ProjectSnapshotData = Ok<ProjectsClient["projects"][":id"]["$get"]>;
 export function projectThumbnailRefreshInterval(items: readonly { thumbnail?: { expiresAt: string } | null }[]): number | false {
   const deadlines = items.flatMap((item) => item.thumbnail ? [Date.parse(item.thumbnail.expiresAt)] : []).filter(Number.isFinite);
   return deadlines.length ? Math.max(1000, Math.min(...deadlines) - Date.now() - 60_000) : false;
+}
+
+/**
+ * When a list of cards reads again by itself: to renew its signed thumbnails
+ * and, while the Workspace socket is known `down` and a listed Project is
+ * active, on the shared down cadence, whichever is sooner. With the socket up,
+ * patches re-read it.
+ */
+function projectListRefreshInterval(items: readonly ProjectListPage["items"][number][], down: boolean): number | false {
+  const renewal = projectThumbnailRefreshInterval(items);
+  const live = liveRead({ inFlight: () => down && items.some((item) => item.progress.active), down }).refetchInterval({ state: { data: undefined } });
+  return renewal !== false && live !== false ? Math.min(renewal, live) : renewal || live;
 }
 
 /** Query-key resources of the projects domain; `invalidate.ts` is the only place that targets them in bulk. */
@@ -46,15 +59,14 @@ export const PROJECT_RESOURCES = {
 export const projectQueries = {
   /**
    * Recent Projects and the dashboard's access facts. The Workspace progress
-   * channel (`useWorkspaceProgress`) re-reads it when a card changes; the only
-   * interval renews signed thumbnails.
+   * channel (`useWorkspaceProgress`) re-reads it when a card changes; pass its
+   * `down` so active cards keep moving without it.
    */
-  home(client: ProjectsClient, scope: WorkspaceScope) {
+  home(client: ProjectsClient, scope: WorkspaceScope, { down = false }: { down?: boolean } = {}) {
     return queryOptions<HomeData>({
       queryKey: scopedKey(scope, "projects", PROJECT_RESOURCES.home),
       staleTime: STALE_TIME.default,
-      // Signed-URL expiry refresh: renews thumbnail links before they expire, never live state.
-      refetchInterval: (query) => projectThumbnailRefreshInterval(query.state.data?.items ?? []),
+      refetchInterval: (query) => projectListRefreshInterval(query.state.data?.items ?? [], down),
       queryFn: async ({ signal }): Promise<HomeData> =>
         (await client.home.$get(undefined, withSignal(signal))).json() as Promise<HomeData>,
     });
@@ -72,8 +84,12 @@ export const projectQueries = {
     });
   },
 
-  /** Every page of a filtered list, for "load more". The first page equals the explorer's `page`. */
-  list(client: ProjectsClient, scope: WorkspaceScope, filters: ProjectListFilters = {}) {
+  /**
+   * Every page of a filtered list, for "load more". The first page equals the
+   * explorer's `page`. A refetch re-reads each loaded page in order, so all of
+   * them share this one interval (`down` as in `home`).
+   */
+  list(client: ProjectsClient, scope: WorkspaceScope, filters: ProjectListFilters = {}, { down = false }: { down?: boolean } = {}) {
     return infiniteQueryOptions({
       queryKey: scopedKey(scope, "projects", PROJECT_RESOURCES.list, canonicalListFilters(filters)),
       staleTime: STALE_TIME.default,
@@ -83,6 +99,7 @@ export const projectQueries = {
           await client.projects.$get({ query: listRequestQuery(filters, pageParam) }, withSignal(signal))
         ).json() as Promise<ProjectListPage>,
       getNextPageParam: (last: ProjectListPage) => last.nextCursor,
+      refetchInterval: (query) => projectListRefreshInterval(query.state.data?.pages.flatMap((page) => page.items) ?? [], down),
     });
   },
 

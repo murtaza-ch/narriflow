@@ -1,4 +1,4 @@
-import type { InfiniteData, InvalidateQueryFilters, Query, QueryClient } from "@tanstack/query-core";
+import { type InfiniteData, type InvalidateQueryFilters, type Query, type QueryClient, focusManager } from "@tanstack/query-core";
 import { WORKSPACE_NOTICE_KINDS, type WorkflowStageUpdatedEvent, type WorkspaceNotice } from "@narriflow/validators/api/progress";
 import { type ApiTransport, type WorkspaceScope, scopedKey } from "../core";
 import { EXPORT_RESOURCES } from "../exports/queries";
@@ -134,7 +134,10 @@ interface Entry {
  * together at most once per 5-second refresh window, endings included: a list
  * needs no 250 ms reaction, so however busy the Workspace, one tab reads each
  * at most 12 times a minute. A connection that closes first marks them stale
- * instead.
+ * instead, and so does a hidden tab, whose socket stays open: it reads nothing,
+ * and on its return the query client's focus refetch (`refetchOnWindowFocus`,
+ * on by default, which no read named here may turn off) reads each mounted
+ * stale one once.
  */
 export function createWorkspaceProgressHub(options: WorkspaceProgressHubOptions): WorkspaceProgressHub {
   const run = options.runStream ?? runProgressSocket;
@@ -142,20 +145,26 @@ export function createWorkspaceProgressHub(options: WorkspaceProgressHubOptions)
   const refreshWindowMs = options.refreshWindowMs ?? PROGRESS_REFRESH_WINDOW_MS;
   const { queryClient } = options;
   const entries = new Map<string, Entry>();
+  /** Reads in flight that will be read again when they land: later changes share that one read. */
+  const rereading = new Set<Query>();
   const keyOf = (scope: WorkspaceScope) => JSON.stringify([scope.userId, scope.workspaceId]);
 
   /**
    * A read that was in flight may answer from before the change. Once it, and
    * any "load more" started meanwhile, has landed, the query is read again
-   * (every page), or only marked stale if nothing shows it. "Load more"
-   * cancels a running re-read, so a re-read that ends in a page load is made
-   * again, a bounded number of times.
+   * (every page), or only marked stale if nothing shows it or the tab is
+   * hidden. "Load more" cancels a running re-read, so a re-read that ends in a
+   * page load is made again, a bounded number of times.
    */
   async function rereadAfter(query: Query): Promise<void> {
+    if (rereading.has(query)) return;
+    rereading.add(query);
     for (let attempt = 0; attempt < 3; attempt += 1) {
       while (query.state.fetchStatus !== "idle") await query.promise?.catch(() => undefined);
+      // From here a new change is not covered by this re-read.
+      if (attempt === 0) rereading.delete(query);
       if (attempt > 0 && !query.state.fetchMeta?.fetchMore) return;
-      const active = query.isActive();
+      const active = query.isActive() && focusManager.isFocused();
       await queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true, refetchType: active ? "active" : "none" }, { cancelRefetch: false });
       if (!active) return;
     }
@@ -165,14 +174,16 @@ export function createWorkspaceProgressHub(options: WorkspaceProgressHubOptions)
    * Re-reads the lists `work` names. A read already in flight is joined, not
    * restarted, so "load more" is never cancelled; it is read again once it
    * lands (an already-invalidated one emits no second invalidation to notice).
+   * A hidden tab only marks them stale.
    */
   async function refresh(scope: WorkspaceScope, work: OwedWork): Promise<void> {
     const reads = workspaceReads(scope, work);
     const cache = queryClient.getQueryCache();
+    const refetchType = focusManager.isFocused() ? "active" : "none";
     const inFlight = new Set(reads.flatMap((filters) => cache.findAll(filters)).filter((query) => query.state.fetchStatus !== "idle"));
     await Promise.all([
       // A family's own predicate (one Project's reads) still decides; in-flight reads are re-read after.
-      ...reads.map((filters) => queryClient.invalidateQueries({ ...filters, predicate: (query) => (filters.predicate?.(query) ?? true) && !inFlight.has(query) }, { cancelRefetch: false })),
+      ...reads.map((filters) => queryClient.invalidateQueries({ ...filters, refetchType, predicate: (query) => (filters.predicate?.(query) ?? true) && !inFlight.has(query) }, { cancelRefetch: false })),
       ...[...inFlight].map((query) => rereadAfter(query)),
     ]);
   }
@@ -184,13 +195,16 @@ export function createWorkspaceProgressHub(options: WorkspaceProgressHubOptions)
     work.exports ||= add.exports;
     if (notice) work.notices.set(`${notice.kind}:${notice.id}`, notice);
     entry.work = work;
-    if (entry.workTimer !== null) return;
-    entry.workTimer = setTimeout(() => {
-      entry.workTimer = null;
-      const due = entry.work;
-      entry.work = null;
-      if (due && entries.get(keyOf(entry.scope)) === entry) void refresh(entry.scope, due).catch(() => undefined);
-    }, refreshWindowMs);
+    // A mark costs no request, so a hidden tab makes it at once: the return read then covers it.
+    if (!focusManager.isFocused()) settle(entry);
+    else entry.workTimer ??= setTimeout(() => settle(entry), refreshWindowMs);
+  }
+
+  /** Ends the refresh window: makes the reads it owes. */
+  function settle(entry: Entry): void {
+    const due = entry.work;
+    cancelWork(entry);
+    if (due && entries.get(keyOf(entry.scope)) === entry) void refresh(entry.scope, due).catch(() => undefined);
   }
 
   function cancelWork(entry: Entry): void {

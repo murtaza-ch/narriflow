@@ -253,6 +253,8 @@ function ProjectEventsState({
   const [streamDown, setStreamDown] = useState(false);
   // The newest event this page holds, so a resumed stream replays only what it missed.
   const cursor = useRef(initialSeq);
+  // The page saw the work finish while its stream was still connecting.
+  const finishOwed = useRef(false);
 
   // History and live join in render, so the first render after a refetch
   // already reads the run the refetch reported, never the one before it. A
@@ -280,7 +282,8 @@ function ProjectEventsState({
 
   useProgressStream(runtime, scope, projectId, {
     enabled: visible,
-    sinceSeq: Math.max(initialSeq, cursor.current),
+    // A stream that must still replay the finish starts before it, though the snapshot already shows it.
+    sinceSeq: finishOwed.current ? cursor.current : Math.max(initialSeq, cursor.current),
     onEvent,
     onStatus: (status) => {
       setStreamOpen(status.state === "open");
@@ -323,13 +326,16 @@ function ProjectEventsState({
     return () => clearInterval(timer);
   }, [working, visible, streamDown, runtime, scope, projectId]);
 
-  // No stream means no terminal event, so finished work brings in its own results.
+  // Work the page saw finish brings in its results once. A stream that opens replayed the
+  // terminal event, which does it; only a stream known to be down leaves it to the page.
   const wasWorking = useRef(working);
   useEffect(() => {
-    const finished = wasWorking.current && !working;
+    if (wasWorking.current !== working) finishOwed.current = !working;
     wasWorking.current = working;
-    if (finished && !streamOpen && scope) void invalidateAfterTerminalProgress(runtime.queryClient, scope, projectId);
-  }, [working, streamOpen, runtime, scope, projectId]);
+    if (!finishOwed.current || !scope || !(streamOpen || streamDown)) return;
+    finishOwed.current = false;
+    if (!streamOpen) void invalidateAfterTerminalProgress(runtime.queryClient, scope, projectId);
+  }, [working, streamOpen, streamDown, runtime, scope, projectId]);
 
   const lastSeq = snapshot.lastSeq;
   const activeRun = snapshot.activeRun;

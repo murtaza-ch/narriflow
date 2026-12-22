@@ -24,7 +24,6 @@ import {
   projectCommands,
   projectMutationOptions,
   projectQueries,
-  projectThumbnailRefreshInterval,
   type ProjectListFilters,
 } from "@narriflow/api-client/projects";
 import type {
@@ -52,6 +51,8 @@ interface ProjectsExplorerProps {
   filters: ProjectListFilters;
   /** False while the explorer is still loading page 1 for `filters`. */
   ready: boolean;
+  /** The Workspace progress socket is known down: the list reads its active cards on a timer. */
+  workspaceDown: boolean;
   folderName?: string;
   folders: Array<{ id: string; name: string }>;
   canEdit: boolean;
@@ -220,6 +221,7 @@ export function ProjectsExplorer({
   api,
   filters,
   ready,
+  workspaceDown,
   folderName,
   folders,
   canEdit,
@@ -251,14 +253,11 @@ export function ProjectsExplorer({
   // Every loaded page of these filters. Page 1 comes from the explorer read; a
   // refetch (focus, a card change) re-reads each loaded page in order, so extra
   // pages keep their place instead of being thrown away. The Workspace progress
-  // channel (subscribed by the projects screen) re-reads it when a card changes;
-  // the only interval renews signed thumbnails.
+  // channel (subscribed by the projects screen) re-reads it when a card changes.
   const list = useInfiniteQuery({
-    ...projectQueries.list(api.projects, api.scope, filters),
+    ...projectQueries.list(api.projects, api.scope, filters, { down: workspaceDown }),
     enabled: ready,
     placeholderData: keepPreviousData,
-    // Signed-URL expiry refresh: renews thumbnail links before they expire, never live state.
-    refetchInterval: (current) => projectThumbnailRefreshInterval(current.state.data?.pages.flatMap((page) => page.items) ?? []),
   });
   const pages = list.data?.pages;
 

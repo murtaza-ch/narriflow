@@ -200,12 +200,31 @@ describe("ProjectProgress in-band renewal", () => {
     at(29_999); await h.progress.alarm(); expect(orphan.readyState).toBe(1);
     at(30_000); await h.progress.alarm();
     expect(orphan.closed?.code).toBe(1012); expect(h.alarm()).toBeNull();
-    // The closed orphan no longer holds one of the actor's five slots.
-    for (let index = 0; index < 4; index += 1) await h.connect(await ticket(T0 + 30_000));
+    // The closed orphan no longer holds one of the actor's 20 slots.
+    for (let index = 0; index < 19; index += 1) await h.connect(await ticket(T0 + 30_000));
     // A replay that does arrive disarms the deadline.
     const live = await h.connect(await ticket(T0 + 30_000));
     expect(live.readyState).toBe(1); expect(h.alarm()).toBeNull();
   });
+
+  for (const [channel, projectId] of [["Project", PROJECT], ["Workspace", null]] as const) {
+    test(`${channel} channel: one person's 20th socket opens, the 21st gets 429, and a closed one frees its slot`, async () => {
+      at(0);
+      const h = harness(projectId ?? `workspace:${WORKSPACE}`);
+      const signed = (actorUserId = ACTOR) => ticket(T0, { actorUserId, projectId });
+      const open = async () => (projectId ? h.connect(await signed()) : h.connectWorkspace(await signed()));
+      const upgrade = async (actorUserId: string) =>
+        h.progress.fetch(new Request(`${API_ORIGIN}/api/progress/${projectId ?? "workspace"}?ticket=${encodeURIComponent(await signed(actorUserId))}`, { headers: { Upgrade: "websocket", Origin: ORIGIN } }));
+      const first = await open();
+      for (let index = 1; index < 20; index += 1) await open();
+      const refused = await upgrade(ACTOR);
+      expect(refused.status).toBe(429); expect(refused.headers.get("Retry-After")).toBe("5");
+      expect((await upgrade("actor-b")).status).toBe(101);
+      first.close(1000, "Tab closed");
+      expect((await open()).readyState).toBe(1);
+      expect((await upgrade(ACTOR)).status).toBe(429);
+    });
+  }
 
   test("revocation still closes a socket at once, even while its renewal is pending", async () => {
     at(0);

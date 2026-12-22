@@ -22,9 +22,9 @@ export function HomeScreen() {
 }
 
 function HomeContent({ api }: { api: NonNullable<ReturnType<typeof useLibraryApi>> }) {
-  // Cards change on Workspace progress patches, never on a timer.
-  useWorkspaceProgress(api.runtime, api.scope);
-  const home = useQuery(projectQueries.home(api.projects, api.scope));
+  // Cards change on Workspace progress patches; while that socket is down, active ones are read on a timer.
+  const down = useWorkspaceProgress(api.runtime, api.scope);
+  const home = useQuery(projectQueries.home(api.projects, api.scope, { down }));
   if (home.isError) {
     return <LoadFailure what="Your dashboard" error={home.error} onRetry={() => void home.refetch()} />;
   }
