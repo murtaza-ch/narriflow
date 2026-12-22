@@ -75,7 +75,9 @@ function buildColumns(choose: Choose) {
           {!row.original.live ? (
             <ToneBadge>Expired</ToneBadge>
           ) : row.original.planDefault === 0 ? (
-            <ToneBadge tone="warning">Ignored on this plan</ToneBadge>
+            <span title="This plan does not have the feature the limit belongs to.">
+              <ToneBadge tone="warning">No effect</ToneBadge>
+            </span>
           ) : (
             <ToneBadge>Active</ToneBadge>
           )}
