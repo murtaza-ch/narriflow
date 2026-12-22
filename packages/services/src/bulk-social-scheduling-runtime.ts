@@ -39,7 +39,7 @@ type StoredItemResult = {
 	socialPostId?: string | null;
 };
 
-function storedResult(value: Prisma.JsonValue | null): StoredItemResult {
+export function storedResult(value: Prisma.JsonValue | null): StoredItemResult {
 	return value && typeof value === "object" && !Array.isArray(value)
 		? (value as StoredItemResult)
 		: {};
@@ -102,6 +102,92 @@ async function readOperation(
 		},
 		include: operationInclude,
 	});
+}
+
+/** What an item records about the post it made: its frozen export and review override, and the outcome. */
+export async function scheduledItemFacts(
+	tx: Prisma.TransactionClient,
+	current: { exportId: string | null; reviewApprovalOverrideId: string | null; result: Prisma.JsonValue | null },
+	outcome: { retryable: boolean; socialPostId: string | null },
+) {
+	const frozen = outcome.socialPostId
+		? await tx.socialPost.findUnique({
+				where: { id: outcome.socialPostId },
+				select: {
+					reviewApprovalOverrideId: true,
+					frozenState: { select: { clipExportId: true } },
+				},
+			})
+		: null;
+	return {
+		exportId: frozen?.frozenState?.clipExportId ?? current.exportId,
+		reviewApprovalOverrideId:
+			frozen?.reviewApprovalOverrideId ?? current.reviewApprovalOverrideId,
+		result: { ...storedResult(current.result), retryable: outcome.retryable, socialPostId: outcome.socialPostId },
+	};
+}
+
+/** Ends the operation with its items' counts, unless one is still open. */
+export async function settleScheduleOperationWithinTransaction(tx: Prisma.TransactionClient, operationId: string, now: Date) {
+	const grouped = await tx.campaignOperationItem.groupBy({
+		by: ["status"],
+		where: { operationId },
+		_count: { _all: true },
+	});
+	const count = (status: string) =>
+		grouped.find((entry) => entry.status === status)?._count._all ?? 0;
+	if (count("pending") + count("processing") > 0) {
+		const running = await tx.campaignOperation.findUniqueOrThrow({
+			where: { id: operationId },
+			include: operationInclude,
+		});
+		return toOperation(running);
+	}
+	const succeeded = count("succeeded");
+	const ineligible = count("ineligible");
+	const failed = count("failed");
+	const operation = await tx.campaignOperation.update({
+		where: { id: operationId },
+		data: {
+			status:
+				succeeded === 0
+					? "failed"
+					: ineligible + failed > 0
+						? "partial"
+						: "completed",
+			succeededCount: succeeded,
+			ineligibleCount: ineligible,
+			failedCount: failed,
+			completedAt: now,
+		},
+		include: operationInclude,
+	});
+	await tx.projectAnalyticsEvent.createMany({
+		data: [
+			{
+				projectId: operation.projectId,
+				type: "campaign_schedule_completed",
+				metadata: {
+					operationId,
+					requestedCount: operation.requestedCount,
+					succeededCount: succeeded,
+					ineligibleCount: ineligible,
+					failedCount: failed,
+					outcome: operation.status,
+				},
+			},
+			{
+				projectId: operation.projectId,
+				type: "campaign_operation_completed",
+				metadata: {
+					operationId,
+					action: "schedule_selected",
+					outcome: operation.status,
+				},
+			},
+		],
+	});
+	return toOperation(operation);
 }
 
 export const prismaBulkScheduleStore: BulkScheduleStore = {
@@ -227,30 +313,12 @@ export const prismaBulkScheduleStore: BulkScheduleStore = {
 			});
 			if (!current)
 				throw new BulkSocialSchedulingError("campaign_schedule_claim_lost");
-			const result = storedResult(current.result);
-			const frozen = patch.socialPostId
-				? await tx.socialPost.findUnique({
-						where: { id: patch.socialPostId },
-						select: {
-							reviewApprovalOverrideId: true,
-							frozenState: { select: { clipExportId: true } },
-						},
-					})
-				: null;
 			const settled = await tx.campaignOperationItem.updateMany({
 				where: { id: current.id, status: "processing", claimToken, leaseExpiresAt: { gt: new Date() } },
 				data: {
 					status: patch.status,
 					errorCode: patch.errorCode,
-					exportId: frozen?.frozenState?.clipExportId ?? current.exportId,
-					reviewApprovalOverrideId:
-						frozen?.reviewApprovalOverrideId ??
-						current.reviewApprovalOverrideId,
-					result: {
-						...result,
-						retryable: patch.retryable,
-						socialPostId: patch.socialPostId,
-					},
+					...(await scheduledItemFacts(tx, current, patch)),
 					settledAt: new Date(),
 					claimToken: null,
 					leaseExpiresAt: null,
@@ -263,67 +331,7 @@ export const prismaBulkScheduleStore: BulkScheduleStore = {
 	},
 
 	async settleOperation(operationId, now) {
-		return requirePrisma().$transaction(async (tx) => {
-			const grouped = await tx.campaignOperationItem.groupBy({
-				by: ["status"],
-				where: { operationId },
-				_count: { _all: true },
-			});
-			const count = (status: string) =>
-				grouped.find((entry) => entry.status === status)?._count._all ?? 0;
-			if (count("pending") + count("processing") > 0) {
-				const running = await tx.campaignOperation.findUniqueOrThrow({
-					where: { id: operationId },
-					include: operationInclude,
-				});
-				return toOperation(running);
-			}
-			const succeeded = count("succeeded");
-			const ineligible = count("ineligible");
-			const failed = count("failed");
-			const operation = await tx.campaignOperation.update({
-				where: { id: operationId },
-				data: {
-					status:
-						succeeded === 0
-							? "failed"
-							: ineligible + failed > 0
-								? "partial"
-								: "completed",
-					succeededCount: succeeded,
-					ineligibleCount: ineligible,
-					failedCount: failed,
-					completedAt: now,
-				},
-				include: operationInclude,
-			});
-			await tx.projectAnalyticsEvent.createMany({
-				data: [
-					{
-						projectId: operation.projectId,
-						type: "campaign_schedule_completed",
-						metadata: {
-							operationId,
-							requestedCount: operation.requestedCount,
-							succeededCount: succeeded,
-							ineligibleCount: ineligible,
-							failedCount: failed,
-							outcome: operation.status,
-						},
-					},
-					{
-						projectId: operation.projectId,
-						type: "campaign_operation_completed",
-						metadata: {
-							operationId,
-							action: "schedule_selected",
-							outcome: operation.status,
-						},
-					},
-				],
-			});
-			return toOperation(operation);
-		});
+		return requirePrisma().$transaction((tx) => settleScheduleOperationWithinTransaction(tx, operationId, now));
 	},
 };
 

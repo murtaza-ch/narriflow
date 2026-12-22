@@ -56,7 +56,8 @@ import {
 } from "./expected-domain-failure";
 import { requirePrisma } from "./require-prisma";
 
-const CAMPAIGN_OPERATION_LEASE_MS = 10 * 60_000;
+/** How long one request owns a campaign operation, or one of its items. */
+export const CAMPAIGN_OPERATION_LEASE_MS = 10 * 60_000;
 
 const CAMPAIGN_OPERATION_FAILURES = {
   campaign_brand_profile_stale: "conflict",
@@ -898,7 +899,8 @@ export class CampaignOperationService {
         });
         return { ...completedResult, operationId: replay.id, replayed: true };
       }
-      if (replay.status === "running" && replay.actorUserId !== input.actorUserId) throw new CampaignOperationError("campaign_operation_forbidden", "Only the original actor can resume this pending operation");
+      if (replay.status !== "running") throw new CampaignOperationError("campaign_operation_not_retryable", "This campaign operation has already ended");
+      if (replay.actorUserId !== input.actorUserId) throw new CampaignOperationError("campaign_operation_forbidden", "Only the original actor can resume this pending operation");
       await prisma.campaignOperation.updateMany({ where: { id: replay.id, status: "running", leaseExpiresAt: { lte: new Date() } }, data: { claimToken: null, leaseExpiresAt: null } });
       const claimToken = randomUUID();
       const claimed = await prisma.campaignOperation.updateMany({ where: { id: replay.id, status: "running", claimToken: null }, data: { claimToken, leaseExpiresAt: new Date(Date.now() + CAMPAIGN_OPERATION_LEASE_MS) } });
@@ -1171,6 +1173,7 @@ export class CampaignOperationService {
     }
     const operationClaimToken = randomUUID();
     if (replay) {
+      if (replay.status !== "running") throw new CampaignOperationError("campaign_operation_not_retryable", "This campaign operation has already ended");
       await prisma.campaignOperation.updateMany({ where: { id: replay.id, status: "running", leaseExpiresAt: { lte: new Date() } }, data: { claimToken: null, leaseExpiresAt: null } });
       const claimed = await prisma.campaignOperation.updateMany({ where: { id: replay.id, status: "running", claimToken: null }, data: { claimToken: operationClaimToken, leaseExpiresAt: new Date(Date.now() + CAMPAIGN_OPERATION_LEASE_MS) } });
       if (claimed.count !== 1) throw new CampaignOperationError("campaign_operation_in_progress", "Campaign operation is already in progress");
