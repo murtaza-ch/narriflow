@@ -802,6 +802,7 @@ export class WorkflowRunLifecycle {
         progress: 0,
         errorCode: null,
         transition: "admitted",
+        newRun: true,
         // A new run changes what the Project screen shows; its percent and stage events do not.
         changes: [{ kind: "project" }],
       });
@@ -885,9 +886,10 @@ export class WorkflowRunLifecycle {
         if (variants) {
           assertExecutionAdmissionOpen(admission);
           const clipIds = [...new Set(variants.map(variant => variant.clipId))];
-          if (await tx.clip.count({ where: { id: { in: clipIds }, projectId: input.projectId } }) !== clipIds.length) throw new Error("clip_render_admission_invalid");
-          const current = await tx.clipRender.findMany({ where: { clipId: { in: clipIds }, exportVariantId: null }, select: { id: true, clipId: true, aspectRatio: true, status: true } });
-          const byIdentity = new Map(current.map(row => [`${row.clipId}:${row.aspectRatio}`, row]));
+          const clips = await tx.clip.findMany({ where: { id: { in: clipIds }, projectId: input.projectId },
+            select: { renders: { where: { exportVariantId: null }, select: { id: true, clipId: true, aspectRatio: true, status: true } } } });
+          if (clips.length !== clipIds.length) throw new Error("clip_render_admission_invalid");
+          const byIdentity = new Map(clips.flatMap(clip => clip.renders).map(row => [`${row.clipId}:${row.aspectRatio}`, row]));
           const creates: Prisma.ClipRenderCreateManyInput[] = [];
           const resets = new Map<Prisma.ClipRenderCreateManyInput["resolution"], string[]>();
           for (const variant of variants) {

@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
-import type { PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { sha256Hex } from "./execution-hash";
 import { type ProgressDeliveryPort, withProgressDelivery } from "./progress-delivery";
-import { appendProgressRevocation, deliverProgressDispatch } from "./progress-outbox";
+import { appendProgressRevocation, deliverProgressDispatch, flushProjectProgressDrains, queueProjectProgressCatchup } from "./progress-outbox";
 
 const WORKSPACE = "10000000-0000-4000-8000-000000000001";
 const PROJECT = "20000000-0000-4000-8000-000000000001";
@@ -35,7 +35,7 @@ function fakeDatabase(options: { accessible?: boolean; failAppend?: boolean } = 
     if (/^SELECT \* FROM "ExecutionDispatch" WHERE "deliveryKey"/.test(sql)) return [rows.get(String(values[0]))].filter(Boolean);
     throw new Error(`unexpected SQL: ${sql}`);
   };
-  const tx = { $queryRaw: queryRaw, executionEpoch: { findUniqueOrThrow: async () => ({ epoch: 1 }) } };
+  const tx = { $queryRaw: queryRaw };
   const row = { id: EVENT, projectId: PROJECT, workflowRunId: "40000000-0000-4000-8000-000000000001", ingestJobId: null, seq: 7, stage: "clip_rendering", status: "completed",
     progress: 100, errorCode: null, emittedAt: NOW, payload: null, progressPublishedAt: null, project: { workspaceId: WORKSPACE } };
   const database = {
@@ -77,6 +77,37 @@ function port(over: Partial<ProgressDeliveryPort> = {}, calls: string[] = []) {
 
 const warn = spyOn(console, "warn").mockImplementation(() => {});
 afterEach(() => { warn.mockClear(); setSystemTime(); });
+
+describe("one drain per Project and transaction", () => {
+  /** The unpublished events' bounds as PostgreSQL returns them; every other statement is a dispatch append. */
+  function owing(range: { first: number | null; last: number | null }) {
+    const db = fakeDatabase(), reads: string[] = [];
+    const tx = { $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const { sql } = Prisma.sql(strings, ...values);
+      if (!sql.includes('"WorkflowEvent"')) return db.tx.$queryRaw(strings, ...values);
+      reads.push(sql.replace(/\s+/g, " "));
+      return [range];
+    } } as unknown as Prisma.TransactionClient;
+    queueProjectProgressCatchup(tx, PROJECT);
+    return { db, tx, reads };
+  }
+
+  test("covers the first to the last unpublished event, both read by one statement", async () => {
+    const { db, tx, reads } = owing({ first: 4, last: 9 });
+    expect(await flushProjectProgressDrains(tx)).toEqual([db.dispatches[0]!.id]);
+    expect(db.dispatches.map((dispatch) => dispatch.subjectId)).toEqual([expect.stringMatching(/^pe1\.[\w-]{22}\.3\.9$/)]);
+    expect(reads).toHaveLength(1);
+    expect(reads[0]).toMatch(/ORDER BY event\.seq ASC LIMIT 1\) AS "first".*ORDER BY event\.seq DESC LIMIT 1\) AS "last"$/);
+    // The queue belongs to one flush.
+    expect(await flushProjectProgressDrains(tx)).toEqual([]);
+  });
+
+  test("appends nothing when every event is published", async () => {
+    const { db, tx } = owing({ first: null, last: null });
+    expect(await flushProjectProgressDrains(tx)).toEqual([]);
+    expect(db.dispatches).toEqual([]);
+  });
+});
 
 describe("progress delivery to both channels", () => {
   test("publishes to the Project, then patches the Workspace, then checkpoints", async () => {

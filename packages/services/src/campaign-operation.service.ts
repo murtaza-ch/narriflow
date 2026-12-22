@@ -585,11 +585,13 @@ async function authorizeCampaignProject<T extends ActorScope & { projectId: stri
   scope: T,
   capability: import("./workspace.service").WorkspaceCapability,
 ) {
-  const actor = await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, capability);
-  const project = await requirePrisma().project.findFirst({
-    where: { id: scope.projectId, workspaceId: scope.workspaceId, ...accessibleProjectWhere() },
-    select: { id: true },
-  });
+  const [actor, project] = await Promise.all([
+    workspaceService.requireActor(scope.actorUserId, scope.workspaceId, capability),
+    requirePrisma().project.findFirst({
+      where: { id: scope.projectId, workspaceId: scope.workspaceId, ...accessibleProjectWhere() },
+      select: { id: true },
+    }),
+  ]);
   if (!project) throw new CampaignOperationError("campaign_operation_not_found", "Project was not found");
   return { ...scope, ...actor };
 }
@@ -874,10 +876,13 @@ export class CampaignOperationService {
     const normalizedIds = [...new Set(input.clipIds)].sort();
     const requestFingerprint = fingerprint({ action: "render_selected", clipIds: normalizedIds, aspectRatios: input.aspectRatios ?? null, resolution: input.resolution, retryOfId: input.retryOfId ?? null });
     const prisma = requirePrisma();
-    const replay = await prisma.campaignOperation.findUnique({
-      where: { workspaceId_projectId_action_idempotencyKey: { workspaceId: input.workspaceId, projectId: input.projectId, action: "render_selected", idempotencyKey: input.idempotencyKey } },
-      include: { items: { select: { requestedClipId: true, status: true, result: true } } },
-    });
+    const [replay, clips] = await Promise.all([
+      prisma.campaignOperation.findUnique({
+        where: { workspaceId_projectId_action_idempotencyKey: { workspaceId: input.workspaceId, projectId: input.projectId, action: "render_selected", idempotencyKey: input.idempotencyKey } },
+        include: { items: { select: { requestedClipId: true, status: true, result: true } } },
+      }),
+      prisma.clip.findMany({ where: { projectId: input.projectId, id: { in: normalizedIds }, project: { workspaceId: input.workspaceId, ...accessibleProjectWhere() } }, select: { id: true, editorRevision: true } }),
+    ]);
     if (replay) {
       if (replay.requestFingerprint !== requestFingerprint) throw new CampaignOperationError("campaign_operation_idempotency_conflict", "Idempotency key was reused with different input");
       const completedResult = replay.status === "completed" || replay.status === "partial"
@@ -918,7 +923,6 @@ export class CampaignOperationService {
         throw error;
       }
     }
-    const clips = await prisma.clip.findMany({ where: { projectId: input.projectId, id: { in: normalizedIds }, project: { workspaceId: input.workspaceId, ...accessibleProjectWhere() } }, select: { id: true, editorRevision: true } });
     const byId = new Map(clips.map((clip) => [clip.id, clip]));
     let operation;
     const operationClaimToken = randomUUID();

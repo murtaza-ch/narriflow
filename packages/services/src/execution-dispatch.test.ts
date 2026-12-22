@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { Prisma } from "@prisma/client";
-import { executionDispatchDelivery, executionDispatchIdentity, createExecutionDispatch, type ExecutionDispatchDatabase, type ExecutionDispatchRecord } from "./execution-dispatch";
+import { appendCurrentExecutionDispatch, appendExecutionDispatch, appendStableExecutionDispatch, executionDispatchDelivery, executionDispatchIdentity, createExecutionDispatch, type ExecutionDispatchDatabase, type ExecutionDispatchRecord } from "./execution-dispatch";
 import { recoverPendingDispatchPage } from "./execution-maintenance-pages";
 
 const registration = {
@@ -24,6 +24,46 @@ describe("Execution Dispatch identity", () => {
   });
 });
 
+
+describe("Execution Dispatch append", () => {
+  const dueAt = new Date("2026-12-23T12:00:00.000Z"), later = new Date("2026-12-23T12:05:00.000Z"), inputHash = "a".repeat(64);
+  /** The epoch row and the dispatch table, unique by delivery key. */
+  function ledger(epoch = 1) {
+    const rows = new Map<string, Record<string, unknown>>(), sql: string[] = [];
+    const $queryRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const text = strings.join("?").replace(/\s+/g, " ").trim();
+      sql.push(text.split(" ").slice(0, 3).join(" "));
+      if (text.includes('FROM "ExecutionEpoch"')) return [{ epoch }];
+      if (text.startsWith("SELECT * FROM \"ExecutionDispatch\"")) return [rows.get(String(values[0]))];
+      const [id, kind, subjectKind, subjectId, generation, deploymentEpoch, hash, deliveryKey, due, wakeKind, deadlineKind, observedDeadlineAt] = values;
+      if (rows.has(String(deliveryKey))) return [];
+      const row = { id, kind, subjectKind, subjectId, generation, deploymentEpoch, inputHash: hash, deliveryKey, dueAt: due, nextDeliveryAt: due, wakeKind, deadlineKind, observedDeadlineAt,
+        deliveryAttempts: 0, acknowledgedAt: null, destinationId: null, deadLetteredAt: null, errorCode: null };
+      rows.set(String(deliveryKey), row);
+      return [row];
+    };
+    return { tx: { $queryRaw } as unknown as Prisma.TransactionClient, sql };
+  }
+
+  test("a stable append keeps the first due time and still refuses any other difference", async () => {
+    const { tx, sql } = ledger();
+    const first = await appendStableExecutionDispatch(tx, { ...registration, inputHash, dueAt });
+    expect(sql).toEqual(['SELECT "epoch" FROM', 'INSERT INTO "ExecutionDispatch"']);
+    const again = await appendStableExecutionDispatch(tx, { ...registration, inputHash, dueAt: later });
+    expect(again).toEqual(first);
+    expect(again.dueAt).toEqual(dueAt);
+    await expect(appendStableExecutionDispatch(tx, { ...registration, inputHash: "b".repeat(64), dueAt })).rejects.toMatchObject({ code: "dispatch_conflict" });
+    await expect(appendExecutionDispatch(tx, { ...registration, inputHash, dueAt: later })).rejects.toMatchObject({ code: "dispatch_conflict" });
+    await expect(appendStableExecutionDispatch(ledger(2).tx, { ...registration, inputHash, dueAt })).rejects.toMatchObject({ code: "epoch_superseded" });
+  });
+
+  test("an append for the current epoch reads the epoch once and stores it", async () => {
+    const { tx, sql } = ledger(7);
+    const { deploymentEpoch: _epoch, ...obligation } = registration;
+    expect((await appendCurrentExecutionDispatch(tx, { ...obligation, inputHash, dueAt })).reference.deploymentEpoch).toBe(7);
+    expect(sql).toEqual(['SELECT "epoch" FROM', 'INSERT INTO "ExecutionDispatch"']);
+  });
+});
 
 describe("Execution Dispatch admission boundaries", () => {
   test("only a wake kind makes a delivery a wake: a bare deadline row is a registration", () => {

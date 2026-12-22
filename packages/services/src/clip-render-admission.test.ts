@@ -46,3 +46,12 @@ test("new render work is refused by the admission the caller read, without anoth
     .rejects.toMatchObject({ code: "execution_admission_closed" });
   expect(admissionStatements(sql)).toEqual([]);
 }));
+
+test("a clip that is not the Project's refuses the whole admission before any write", bindServiceTestEnvironment(async () => {
+  const { tx } = recordingTransaction(null);
+  // No other model exists here: a write would throw a different error.
+  Object.assign(tx, { clip: { findMany: async () => [{ renders: [] }] } });
+  const other = { ...variants[0]!, clipId: "00000000-0000-4000-8000-000000000004" };
+  await expect(new WorkflowRunLifecycle({ prisma: {} as PrismaClient }).admitClipRendering({ projectId: PROJECT, idempotencyKey: "render:3", variants: [...variants, other] },
+    { tx, admission: { epoch: 1, admissionOpen: true } })).rejects.toThrow("clip_render_admission_invalid");
+}));

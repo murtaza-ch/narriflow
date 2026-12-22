@@ -108,6 +108,7 @@ function fixture(options: { music?: boolean; live?: boolean; ingestStatus?: stri
     clipRender: table("clipRender"), operationReceipt: table("operationReceipt"), spareMoment: table("spareMoment"), workflowRun: table("workflowRun"),
     clip: {
       ...table("clip"),
+      findMany: async (query: Row) => (await table("clip").findMany(query)).map((row) => ({ ...row, renders: state.clipRender.filter((render) => render.clipId === row.id && !render.exportVariantId) })),
       findFirst: async (query: Row) => { const row = await table("clip").findFirst(query); return row && { editorRevision: 0, status: "detected", previewStorageKey: null, createdAt: new Date(0), project, ...row, brollCues: row.brollCues === Prisma.JsonNull ? null : row.brollCues,
         renders: [] }; },
       aggregate: async ({ where }: Row) => ({ _max: { index: state.clip.filter((row) => matches(row, where)).reduce<number | null>((max, row) => Math.max(max ?? 0, row.index), null) } }),
