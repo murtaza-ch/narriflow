@@ -146,8 +146,9 @@ export async function settleScheduleOperationWithinTransaction(tx: Prisma.Transa
 	const succeeded = count("succeeded");
 	const ineligible = count("ineligible");
 	const failed = count("failed");
-	const operation = await tx.campaignOperation.update({
-		where: { id: operationId },
+	// A request and the hourly recovery can both reach this point: one of them ends the operation and reports it.
+	const settled = await tx.campaignOperation.updateMany({
+		where: { id: operationId, status: "running" },
 		data: {
 			status:
 				succeeded === 0
@@ -160,8 +161,12 @@ export async function settleScheduleOperationWithinTransaction(tx: Prisma.Transa
 			failedCount: failed,
 			completedAt: now,
 		},
+	});
+	const operation = await tx.campaignOperation.findUniqueOrThrow({
+		where: { id: operationId },
 		include: operationInclude,
 	});
+	if (settled.count === 0) return toOperation(operation);
 	await tx.projectAnalyticsEvent.createMany({
 		data: [
 			{

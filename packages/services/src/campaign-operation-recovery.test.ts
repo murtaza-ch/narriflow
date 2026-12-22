@@ -1,6 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import type { Prisma } from "@prisma/client";
 import { bulkScheduleDeterministicUuid } from "./bulk-social-scheduling";
+import { settleScheduleOperationWithinTransaction } from "./bulk-social-scheduling-runtime";
 import { campaignOperationService } from "./campaign-operation.service";
 import { recoverExportBundleWakesPage } from "./export-bundle-recovery";
 import * as requirePrismaModule from "./require-prisma";
@@ -66,7 +67,7 @@ async function recover(action: string, items: Row[], state: { operation?: Row; r
   };
   const page = await recoverExportBundleWakesPage(tx as unknown as Prisma.TransactionClient, { deploymentEpoch: 1, cutoff: CUTOFF, after: null, limit: 32 });
   expect(page).toEqual({ processed: 1, next: null, dispatchIds: [] });
-  return { operation, items: rows.map(({ status, errorCode }) => [status, errorCode]), rows, events };
+  return { operation, items: rows.map(({ status, errorCode }) => [status, errorCode]), rows, events, tx };
 }
 const ineligible = { status: "ineligible", errorCode: "campaign_clip_not_found" };
 
@@ -132,4 +133,14 @@ test("the same request sent again after its operation ended says so, and renders
     execute: async () => { throw new Error("rendered"); } });
   await expect(send()).rejects.toThrow("crash");
   await expect(send()).rejects.toMatchObject({ code: "campaign_operation_not_retryable" });
+});
+
+test("a resend that settles after the recovery keeps the recovered result and reports nothing again", async () => {
+  const { operation, events, tx } = await recover("schedule_selected", [{ result: { requestKey: "a", clipId: "clip", accountId: "account", platform: "youtube", scheduledFor: null, retryable: false, socialPostId: null } }]);
+  const [status, reported] = [operation.status, events.length];
+  expect(reported).toBeGreaterThan(0);
+  const late = await settleScheduleOperationWithinTransaction(tx as unknown as Prisma.TransactionClient, OPERATION, new Date(CUTOFF.getTime() + 60_000));
+  expect(late.status).toBe(status as typeof late.status);
+  expect(operation.completedAt).toEqual(CUTOFF);
+  expect(events).toHaveLength(reported);
 });

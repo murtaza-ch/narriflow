@@ -843,8 +843,9 @@ export class CampaignOperationService {
       ineligible: count("ineligible"),
       failed: count("failed"),
     };
-    const settled = await prisma.campaignOperation.update({
-      where: { id: operation.id },
+    // The hourly recovery may have ended it since this request read it as running: its result stands.
+    await prisma.campaignOperation.updateMany({
+      where: { id: operation.id, status: "running" },
       data: {
         status:
           counts.stale + counts.ineligible + counts.failed > 0
@@ -858,6 +859,7 @@ export class CampaignOperationService {
         completedAt: new Date(),
       },
     });
+    const settled = await prisma.campaignOperation.findUniqueOrThrow({ where: { id: operation.id } });
     return { ...campaignOperationSnapshot(settled), replayed: false };
   }
 
@@ -1885,8 +1887,9 @@ export class CampaignOperationService {
       ineligible: count("ineligible"),
       failed: count("failed"),
     };
-    const settled = await prisma.campaignOperation.update({
-      where: { id: operation.id },
+    // The hourly recovery may have ended it since this request read it as running: its result stands.
+    await prisma.campaignOperation.updateMany({
+      where: { id: operation.id, status: "running" },
       data: {
 				status: counts.stale + counts.ineligible + counts.failed > 0 ? "partial" : "completed",
         succeededCount: counts.succeeded,
@@ -1897,6 +1900,7 @@ export class CampaignOperationService {
         completedAt: new Date(),
       },
     });
+    const settled = await prisma.campaignOperation.findUniqueOrThrow({ where: { id: operation.id } });
     return { ...campaignOperationSnapshot(settled), replayed: false };
   }
 }
