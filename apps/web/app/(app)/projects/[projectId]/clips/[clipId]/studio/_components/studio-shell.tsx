@@ -57,7 +57,9 @@ import {
   type BrandAudioSnapshot,
   decodeQuietRanges,
   type EncodedQuietRanges,
+  type ClipExportResolution,
 } from "@narriflow/validators";
+import { deliveredResolutionNotice } from "@/lib/export-4k";
 import { TopBar, displayedSaveState } from "./top-bar";
 import { anotherTabCopy, checkpointCloudWithin, saveToastFor, type CloudCheckpoint } from "./checkpoint-cloud";
 import { missingMediaToast, removedMissingMediaOf, saveIssueFor, withoutMissingMedia, type SaveIssue } from "./save-issue";
@@ -428,6 +430,11 @@ export interface ClipInfo {
    *  one repeated title query when richer timing data already exists. */
   brollCues: BrollCue[];
   can1080pExport: boolean;
+  canExport4k: boolean;
+  /** The source has the pixels for a 4K export. */
+  sourceSupports4k: boolean;
+  /** The source is wider than tall, so a tall export crops it. */
+  sourceIsWide: boolean;
   exportHasWatermark: boolean;
   /** The plan adds and exports Motion Graphics. Saves are not gated: a downgraded
    *  clip keeps and previews its graphics, and only the export is refused. */
@@ -440,7 +447,7 @@ export interface ClipInfo {
 
 export interface StudioExportOptions {
   aspectRatios: AspectRatio[];
-  resolution: "720p" | "1080p";
+  resolution: ClipExportResolution;
 }
 
 export interface StudioBrollPreviewAsset {
@@ -2003,7 +2010,7 @@ export function StudioShell({
       }
       const api = requireStudioApi(studioApi);
       if (!exportIntent) throw new Error("Select a Workspace to continue.");
-      let created: { export: { id: string } };
+      let created: Awaited<ReturnType<typeof createStudioExport>>;
       try {
         created = await createStudioExport(api, exportIntent, {
           projectId: clipInfo.projectId,
@@ -2031,6 +2038,8 @@ export function StudioShell({
         throw new StudioExportRequestError("export_queue_failed");
       }
       setExportState("queued");
+      const lowered = deliveredResolutionNotice(created.output);
+      if (lowered) toaster.create({ type: "info", ...lowered });
       // The export is queued: the clip now has a render in flight, so its layout read changes from "chosen when exported"
       // and proxy polling wakes on the fast cadence.
       studioSession.dispatch({ type: "preview.refresh-layout-evidence" });

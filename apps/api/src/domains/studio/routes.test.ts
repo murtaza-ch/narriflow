@@ -159,6 +159,8 @@ function harness(
             sourceMimeType: "video/mp4",
             sourceType: "link",
             sourceEdgeSec: 600,
+            sourceSupports4k: true,
+            sourceIsWide: true,
             renderFrameRate: { numerator: 30000, denominator: 1001 },
           },
         };
@@ -366,6 +368,10 @@ describe("Studio bootstrap", () => {
         aspectRatio: "9:16",
         sourceKind: "video",
         can1080pExport: true,
+        // The Creator plan has 1080p but not 4K, which the source would allow.
+        canExport4k: false,
+        sourceSupports4k: true,
+        sourceIsWide: true,
         canUseMotionGraphics: true,
         canUseTransitions: true,
         canUseAutoZoom: false,
@@ -518,7 +524,7 @@ describe("Studio bootstrap", () => {
     const body = (await (await request(`${clipPath}/studio`)).json()) as {
       sceneWriteCapabilities: Record<string, boolean>;
       plan: { scenesRequirement: { requiredTier: string | null } | null };
-      clipInfo: { can1080pExport: boolean; canUseMotionGraphics: boolean; canUseTransitions: boolean; canUseAutoZoom: boolean };
+      clipInfo: { can1080pExport: boolean; canExport4k: boolean; canUseMotionGraphics: boolean; canUseTransitions: boolean; canUseAutoZoom: boolean };
     };
 
     expect(body.sceneWriteCapabilities).toEqual({
@@ -528,6 +534,7 @@ describe("Studio bootstrap", () => {
       templates: false,
     });
     expect(body.plan.scenesRequirement?.requiredTier).toBeTruthy();
+    expect(body.clipInfo.canExport4k).toBe(false);
     expect(body.clipInfo.canUseMotionGraphics).toBe(false);
     expect(body.clipInfo.canUseTransitions).toBe(false);
     expect(body.clipInfo.canUseAutoZoom).toBe(false);

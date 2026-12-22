@@ -24,9 +24,13 @@ import { Spinner } from "@narriflow/ui/components/spinner";
 import { Checkbox } from "@narriflow/ui/components/checkbox";
 import { useConfirm } from "@narriflow/ui/components/confirm-dialog";
 import { toaster } from "@narriflow/ui/components/toaster";
+import type { ActionMenuItem } from "@narriflow/ui/components/menu";
 import {
+	clip4kRefusal,
 	clipAspectRatioOptions,
 	type ClipAspectRatio,
+	type ClipExportResolution,
+	PLAN_CATALOG,
 	type ProjectPageClip,
 	socialProviderMediaIssue,
 	YOUTUBE_SHORTS_MAX_SEC,
@@ -42,6 +46,7 @@ import {
 	Scissors,
 	Share2,
 } from "lucide-react";
+import { deliveredResolutionNotice } from "@/lib/export-4k";
 import { formatDuration, formatTimecode } from "@/lib/format";
 import {
 	clipMediaPayloadForClip,
@@ -59,7 +64,7 @@ import { clipTitleOverlayModel } from "./clip-title-overlay-model";
 import { clipActionErrorCopy, failureNeedsStateRefetch } from "./clip-action-error-copy";
 import { renderFailureMessage } from "./render-status";
 import { WeakClipNote } from "./weak-clip-note";
-import { LockedButton } from "../../_components/upgrade";
+import { LockedButton, type UpgradePrompt, useUpgrade } from "../../_components/upgrade";
 
 // The title painter (and the caption faces it measures) loads only for a card that draws a title.
 const ClipTitleOverlay = dynamic(() => import("./clip-title-overlay").then((m) => m.ClipTitleOverlay), { ssr: false });
@@ -252,6 +257,8 @@ export interface ClipRowProps {
 	sourceVideoUrl: string | null;
 	/** Role and workspace status allow changes; otherwise the row only views and downloads. */
 	canEdit: boolean;
+	/** Set when the source has the pixels for a 4K export; `upgrade` is what unlocks it, null when the plan has it. */
+	export4k: { upgrade: UpgradePrompt | null } | null;
 }
 
 export function ClipRow({
@@ -262,8 +269,10 @@ export function ClipRow({
 	onToggleSelect,
 	sourceVideoUrl,
 	canEdit,
+	export4k,
 }: ClipRowProps) {
 	const publishing = usePublishing();
+	const { openUpgrade } = useUpgrade();
 	const clipPosts = publishing.posts.filter((post) => post.clipId === clip.id);
 	const router = useRouter();
 	const api = useClipApi();
@@ -468,6 +477,61 @@ export function ClipRow({
 	// One intent per prepared video: a retry after a lost response replays the
 	// export that was already started.
 	const exportIntent = useRef<Intent<unknown> | null>(null);
+	const exportPage = (exportId: string) => `/projects/${clip.projectId}/clips/${clip.id}/exports/${exportId}`;
+	/** Exports the clip's saved revision in the selected format and opens the export's page. */
+	async function createExport(resolution: ClipExportResolution) {
+		const { runtime, exports, scope, queryClient } = requireClipApi(api);
+		const input = { expectedRevision: clip.editorRevision, aspectRatios: [selectedAspectRatio], resolution };
+		const intent = intentIn(exportIntent, runtime);
+		const created = await exports.projects[":id"].clips[":clipId"].exports
+			.$post(
+				{ param: { id: clip.projectId, clipId: clip.id }, json: input },
+				{ headers: { "Idempotency-Key": intent.keyFor(input) } },
+			)
+			.then((response) => response.json());
+		intent.complete();
+		const lowered = deliveredResolutionNotice(created.output);
+		if (lowered) toaster.create({ type: "info", ...lowered });
+		// The new export spends render capacity and shows on the Project's exports.
+		void Promise.all([
+			invalidateScoped(queryClient, scope, "exports"),
+			invalidateWorkspaceUsage(queryClient, scope),
+		]);
+		router.push(exportPage(created.export.id));
+	}
+	const [exporting4k, setExporting4k] = useState(false);
+	async function startExport4k() {
+		setExporting4k(true);
+		setActionError(null);
+		try {
+			const studioEdits = await checkStudioEdits();
+			if (!studioEdits.ok) {
+				setActionError(studioEdits.message);
+				return;
+			}
+			const confirmed = await confirm({
+				title: `Export the ${selectedAspectRatio} video in 4K?`,
+				description: "4K takes longer to render and makes a larger file. Posts still go out in 1080p.",
+				confirmLabel: "Export in 4K",
+			});
+			if (confirmed) await createExport("4k");
+		} catch (error) {
+			setActionError(clipActionErrorCopy(error, "Could not start this export. Try again."));
+		} finally {
+			setExporting4k(false);
+		}
+	}
+	/** Only for a clip that can be 4K: a card has no room to explain why one can't. */
+	const export4kItems: ActionMenuItem[] = export4k && clip4kRefusal({ sourceSupports4k: true, durationSec: clip.durationSec }) === null
+		? [{
+				value: "export-4k",
+				label: "Export in 4K",
+				icon: <Download size={14} />,
+				hint: export4k.upgrade?.tier ? <Text as="span" fontSize="12px" color="upgrade.fg">{PLAN_CATALOG[export4k.upgrade.tier].name}</Text> : undefined,
+				busy: exporting4k,
+				onSelect: () => (export4k.upgrade ? openUpgrade(export4k.upgrade) : void startExport4k()),
+			}]
+		: [];
 	/**
 	 * Share opens the clip's export page (link, publish, review, downloads).
 	 * It reuses the clip's current export when there is one; otherwise an
@@ -477,9 +541,7 @@ export function ClipRow({
 		setSharing(true);
 		setActionError(null);
 		try {
-			const { runtime, exports, scope, queryClient } = requireClipApi(api);
-			const exportPage = (exportId: string) =>
-				`/projects/${clip.projectId}/clips/${clip.id}/exports/${exportId}`;
+			const { exports } = requireClipApi(api);
 			// A failed or malformed lookup is not "no export": it throws, and nothing offers to render.
 			const lookup = await exports.projects[":id"].exports.current
 				.$get({ param: { id: clip.projectId } })
@@ -507,25 +569,7 @@ export function ClipRow({
 				confirmLabel: "Render and share",
 			});
 			if (!confirmed) return;
-			const input = {
-				expectedRevision: clip.editorRevision,
-				aspectRatios: [selectedAspectRatio],
-				resolution: publishing.config.can1080pExport ? ("1080p" as const) : ("720p" as const),
-			};
-			const intent = intentIn(exportIntent, runtime);
-			const created = await exports.projects[":id"].clips[":clipId"].exports
-				.$post(
-					{ param: { id: clip.projectId, clipId: clip.id }, json: input },
-					{ headers: { "Idempotency-Key": intent.keyFor(input) } },
-				)
-				.then((response) => response.json());
-			intent.complete();
-			// The new export spends render capacity and shows on the Project's exports.
-			void Promise.all([
-				invalidateScoped(queryClient, scope, "exports"),
-				invalidateWorkspaceUsage(queryClient, scope),
-			]);
-			router.push(exportPage(created.export.id));
+			await createExport(publishing.config.can1080pExport ? "1080p" : "720p");
 		} catch (error) {
 			setActionError(clipActionErrorCopy(error, "Could not open sharing. Try again."));
 		} finally {
@@ -859,6 +903,7 @@ export function ClipRow({
 								title={clip.title}
 								fallbackTitle={isCaptionOnly ? "Captioned video" : clip.hookText}
 								beforeServerRead={checkStudioEdits}
+								extraItems={export4kItems}
 							/>
 						) : null}
 					</Flex>

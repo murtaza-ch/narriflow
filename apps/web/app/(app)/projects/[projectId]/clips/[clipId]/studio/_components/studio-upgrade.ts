@@ -5,8 +5,10 @@ import {
   planLimits,
   planUpgradeHighlight,
   resolvePricingTier,
+  type ClipExportResolution,
   type PlanFeature,
   type PricingTier,
+  type clip4kRefusal,
 } from "@narriflow/validators";
 import type { UpgradePrompt } from "@/app/(app)/_components/upgrade";
 
@@ -17,6 +19,7 @@ import type { UpgradePrompt } from "@/app/(app)/_components/upgrade";
  */
 export interface StudioUpgradePrompts {
   export1080p: UpgradePrompt | null;
+  export4k: UpgradePrompt | null;
   watermark: UpgradePrompt | null;
   motionGraphics: UpgradePrompt | null;
   /** Transitions, animations and Auto transitions (`editor.transitions`). */
@@ -34,6 +37,7 @@ export interface StudioUpgradePrompts {
 
 export const NO_STUDIO_UPGRADE_PROMPTS: StudioUpgradePrompts = {
   export1080p: null,
+  export4k: null,
   watermark: null,
   motionGraphics: null,
   transitions: null,
@@ -87,6 +91,7 @@ export function studioUpgradePrompts(
 ): StudioUpgradePrompts {
   return {
     export1080p: featurePrompt(planFeatureRequirement(tier, "export.1080p"), "export.1080p", "Upgrade to export in 1080p"),
+    export4k: featurePrompt(planFeatureRequirement(tier, "export.4k"), "export.4k", "Upgrade to export in 4K"),
     watermark: featurePrompt(planFeatureRequirement(tier, "export.noWatermark"), "export.noWatermark", "Upgrade to remove the watermark"),
     motionGraphics: featurePrompt(
       planFeatureRequirement(tier, "editor.motionGraphics"),
@@ -105,9 +110,17 @@ export function studioUpgradePrompts(
   };
 }
 
-/** What a click on a resolution choice does: only an entitled 1080p is selectable. */
-export function resolutionAction(value: "720p" | "1080p", can1080pExport: boolean): "select" | "upgrade" {
-  return value === "1080p" && !can1080pExport ? "upgrade" : "select";
+/**
+ * What a click on a resolution choice does. A 4K this clip can't have on any
+ * plan is unavailable before it is locked: an upgrade would not unlock it.
+ */
+export function resolutionAction(
+  value: ClipExportResolution,
+  plan: { can1080pExport: boolean; canExport4k: boolean },
+  refusal4k: ReturnType<typeof clip4kRefusal>,
+): "select" | "upgrade" | "unavailable" {
+  if (value === "4k") return refusal4k ? "unavailable" : plan.canExport4k ? "select" : "upgrade";
+  return value === "1080p" && !plan.can1080pExport ? "upgrade" : "select";
 }
 
 /**

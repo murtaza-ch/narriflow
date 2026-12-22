@@ -373,6 +373,10 @@ export async function loadStudioBootstrap(
       renderFrameRate: project.renderFrameRate,
       brollCues: clip.brollCues ?? [],
       can1080pExport: hasFeature(actor.pricingTier, "export.1080p"),
+      canExport4k: hasFeature(actor.pricingTier, "export.4k"),
+      /** The other half of 4K eligibility is the clip's length, which the Studio's own cuts change: see `clip4kRefusal`. */
+      sourceSupports4k: project.sourceSupports4k,
+      sourceIsWide: project.sourceIsWide,
       exportHasWatermark: !hasFeature(actor.pricingTier, "export.noWatermark"),
       /** Adding Motion Graphics and exporting them; saves are never gated, so a downgrade keeps them. */
       canUseMotionGraphics: hasFeature(actor.pricingTier, "editor.motionGraphics"),

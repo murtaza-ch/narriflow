@@ -43,7 +43,7 @@ import { Button, IconButton } from "@narriflow/ui/components/button";
 import { Progress } from "@narriflow/ui/components/progress";
 import { SegmentedControl } from "@narriflow/ui/components/segmented-control";
 import { Spinner } from "@narriflow/ui/components/spinner";
-import type { ClipExportSnapshot } from "@narriflow/validators";
+import { CLIP_EXPORT_RESOLUTION_LABELS, type ClipExportSnapshot } from "@narriflow/validators";
 import { downloadUrl, saveBlob } from "@/lib/download";
 import { formatDateTime, formatDuration, formatFileSize } from "@/lib/format";
 import { ACTIVE_EXPORT_STATUSES, exportRefreshMs } from "./export-delivery-poll";
@@ -345,7 +345,7 @@ export function ExportDeliveryClient({
 
 	const facts = [
 		selected?.aspectRatio,
-		data.resolution,
+		CLIP_EXPORT_RESOLUTION_LABELS[data.resolution],
 		selected?.durationSec ? formatDuration(selected.durationSec) : null,
 		formatFileSize(selected?.sizeBytes ?? null),
 		data.watermark ? "Watermark" : null,

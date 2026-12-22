@@ -26,7 +26,7 @@ import { Checkbox } from "@narriflow/ui/components/checkbox";
 import { SegmentedControl } from "@narriflow/ui/components/segmented-control";
 import { Filter, LayoutGrid, PanelsTopLeft } from "lucide-react";
 import { computeClipRanks } from "@/lib/project-state";
-import { ClipRow } from "./clip-row";
+import { ClipRow, type ClipRowProps } from "./clip-row";
 import { usePreviewReadinessRefresh } from "./preview-readiness";
 import {
 	CampaignCommandBar,
@@ -109,6 +109,7 @@ export function ClipsPanel({
 	actionAvailability,
 	upgradePrompts,
 	canEdit,
+	export4k,
 	moreMoments,
 }: {
 	clips: ProjectPageClip[];
@@ -134,6 +135,7 @@ export function ClipsPanel({
 	upgradePrompts: CampaignUpgradePrompts;
 	/** Role and workspace status allow changes; otherwise selection and batch actions are hidden. */
 	canEdit: boolean;
+	export4k: ClipRowProps["export4k"];
 	/** The section under the list, for AI clips only: a caption-only run leaves no other moments. */
 	moreMoments?: ReactNode;
 }) {
@@ -347,6 +349,7 @@ export function ClipsPanel({
 						onToggleSelect={() => {}}
 						sourceVideoUrl={sourceVideoUrl}
 						canEdit={canEdit}
+						export4k={export4k}
 					/>
 				</Box>
 			</Box>
@@ -627,6 +630,7 @@ export function ClipsPanel({
 										onToggleSelect={toggleSelect}
 										sourceVideoUrl={sourceVideoUrl}
 										canEdit={canEdit}
+										export4k={export4k}
 									/>
 								</Box>
 							))}
