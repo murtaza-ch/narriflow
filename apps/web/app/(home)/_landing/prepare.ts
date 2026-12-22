@@ -166,7 +166,7 @@ const TIERS: Array<{ tier: PricingTier; blurb: string }> = [
   { tier: "business", blurb: "For teams and agencies" },
 ];
 
-/** Plan cards straight from the pricing catalog, as `_components/pricing.tsx` computes them. */
+/** Plan cards straight from the pricing catalog. */
 export function landingPlans(): LandingPlan[] {
   return TIERS.map(({ tier, blurb }) => {
     const plan = PLAN_CATALOG[tier];
