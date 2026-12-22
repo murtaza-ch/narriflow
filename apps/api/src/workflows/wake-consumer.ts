@@ -37,17 +37,17 @@ export function createWakeHandler(command = (env: ApiWorkerBindings): CommandSco
   return async (body, env) => defer(body, env, Date.now()) ?? consume(body, env, command(env));
 }
 
-/** One message per invocation (`max_batch_size: 1`). It settles the message; the work runs beside the
- * database (`wake-relay.ts`). A planned wait is a new message, because retries are finite; `retry` is
- * for failures only. */
+/** Settles each message of a batch by itself, all at once; the work runs beside the database
+ * (`wake-relay.ts`), one call and one database scope per message. A planned wait is a new message,
+ * because retries are finite; `retry` is for failures only. */
 export function createWakeConsumer(run: RunWake = relayWake) {
   return async (batch: MessageBatch<unknown>, env: ApiWorkerBindings): Promise<void> => {
-    for (const message of batch.messages) {
+    await Promise.all(batch.messages.map(async message => {
       const startedAt = Date.now(), parsed = wakeMessageSchema.safeParse(message.body);
       if (!parsed.success) {
         log("error", "wake_message_rejected", { attempts: message.attempts, errorCode: "invalid_wake_message" });
         message.ack();
-        continue;
+        return;
       }
       const body = parsed.data, context = { ...describe(body), attempts: message.attempts };
       try {
@@ -62,13 +62,13 @@ export function createWakeConsumer(run: RunWake = relayWake) {
         if (failure instanceof NonRetryableError) {
           log("error", "wake_message_rejected", { ...context, errorCode: failure.message.split(":")[0] });
           message.ack();
-          continue;
+          return;
         }
         const last = message.attempts >= LAST_ATTEMPTS;
         log(last ? "error" : "warn", last ? "wake_message_dead_lettered" : "wake_message_retried", { ...context, errorCode: failureCode(failure) });
         message.retry({ delaySeconds: retryDelaySeconds(message.attempts) });
       }
-    }
+    }));
   };
 }
 

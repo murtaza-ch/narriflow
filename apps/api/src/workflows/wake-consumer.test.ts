@@ -261,3 +261,19 @@ test("a run and a delivery arm the sweep before they open a scope", async () => 
     expect(notYet).toMatchObject({ outcome: "ack", sweeps: [{ delaySeconds: 60 }], order: ["sweep", "scope"] });
   }
 });
+
+test("a batch runs together, and each message settles by itself", async () => {
+  let running = 0, most = 0;
+  const outcome: Record<string, string> = {}, sent: unknown[] = [];
+  const consumer = createWakeConsumer(async body => {
+    most = Math.max(most, ++running); await Promise.resolve(); running--;
+    if (body.type === "sweep") throw new Error("database_unavailable");
+    return body.type === "deliver" ? { body, delayMs: 4_000 } : null;
+  });
+  const message = (id: string, body: unknown) => ({ id, body, attempts: 1, timestamp: new Date(now), ack: () => { outcome[id] = "ack"; }, retry: (given: { delaySeconds: number }) => { outcome[id] = `retry:${given.delaySeconds}`; } });
+  await consumer({ messages: [message("bad", null), message("fails", { type: "sweep" }), message("waits", deliver), message("done", run)] } as unknown as MessageBatch<unknown>,
+    { ADMISSION_STATE: "open", WAKES: { send: async (body: unknown, given: object) => { sent.push([body, given]); } } } as unknown as ApiWorkerBindings);
+  expect(outcome).toEqual({ bad: "ack", fails: "retry:6", waits: "ack", done: "ack" });
+  expect(sent).toEqual([[deliver, { delaySeconds: 4 }]]);
+  expect(most).toBe(3);
+});

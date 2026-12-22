@@ -24,18 +24,18 @@
     { "binding": "RENDER_RUN", "name": "narriflow-render-dev", "class_name": "RenderRun" },
     { "binding": "OPERATION_DRIVER", "name": "narriflow-operation-dev", "class_name": "OperationDriver" }
   ],
-  // Scheduled wakes, deadline checks and delivery retries (src/workflows/wake-consumer.ts). One message
-  // per invocation, so a slow one delays no other and each holds one Database Slot; six consumers
-  // take at most six of the exec lane's 30 origin connections. The consumer sets its own retry
+  // Scheduled wakes, deadline checks and delivery retries (src/workflows/wake-consumer.ts). A consumer
+  // runs its five messages at once, because Cloudflare begins a burst with one consumer; three
+  // consumers take at most 15 of the exec lane's 30 origin connections. The consumer sets its own retry
   // delay, which spends max_retries in about 5.5 minutes, like a Workflow command step.
   "queues": {
     "producers": [{ "binding": "WAKES", "queue": "narriflow-wakes-dev" }],
     "consumers": [{
       "queue": "narriflow-wakes-dev",
-      "max_batch_size": 1,
+      "max_batch_size": 5,
       "max_batch_timeout": 0,
       "max_retries": 10,
-      "max_concurrency": 6,
+      "max_concurrency": 3,
       "dead_letter_queue": "narriflow-wakes-dlq-dev"
     }]
   },
