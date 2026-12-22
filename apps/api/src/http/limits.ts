@@ -124,7 +124,8 @@ export const RATE_TIERS = {
   editor: { limit: 120, windowSeconds: 60 },
   /** Per actor, across every clip. */
   editorGlobal: { limit: 300, windowSeconds: 60 },
-  streamStart: { limit: 30, windowSeconds: 60 },
+  /** Progress tickets, per actor: 20 open tabs renew once a minute each, and must all be able to reconnect at once. */
+  streamStart: { limit: 60, windowSeconds: 60 },
   publicRead: { limit: 60, windowSeconds: 60 },
   guestExchange: { limit: 30, windowSeconds: 60 },
   adminRead: { limit: 60, windowSeconds: 60 },

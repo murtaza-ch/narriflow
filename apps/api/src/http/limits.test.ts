@@ -140,7 +140,7 @@ describe("rate tiers", () => {
     expect(RATE_TIERS.mutation).toEqual({ limit: 60, windowSeconds: 60 });
     expect(RATE_TIERS.editor).toEqual({ limit: 120, windowSeconds: 60 });
     expect(RATE_TIERS.editorGlobal).toEqual({ limit: 300, windowSeconds: 60 });
-    expect(RATE_TIERS.streamStart).toEqual({ limit: 30, windowSeconds: 60 });
+    expect(RATE_TIERS.streamStart).toEqual({ limit: 60, windowSeconds: 60 });
     expect(RATE_TIERS.publicRead).toEqual({ limit: 60, windowSeconds: 60 });
     expect(RATE_TIERS.guestExchange).toEqual({ limit: 30, windowSeconds: 60 });
     expect(RATE_TIERS.adminRead).toEqual({ limit: 60, windowSeconds: 60 });
