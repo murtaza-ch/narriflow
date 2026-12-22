@@ -746,6 +746,7 @@ export class WorkflowRunLifecycle {
       if (!run) throw new Error("render_retry_handoff_missing");
     } else run = await tx.workflowRun.findFirst({ where: { projectId: exported.projectId, stage: "clip_rendering", status: { in: ["queued", "running", "waiting"] } } });
     if (run && run.deploymentEpoch !== admission.epoch) throw new Error("render_admission_epoch_superseded");
+    const joined = run;
     if (!run) {
       if (!receipt) assertExecutionAdmissionOpen(admission);
       // Explicit retry admission owns its own budget. A missing retry parent
@@ -761,6 +762,11 @@ export class WorkflowRunLifecycle {
     // Frozen work sets are immutable. Their existing settlement admits the late-work drain.
     await tx.clipExport.update({ where: { id: exportId }, data: { workflowRunId: run.id } });
     await this.dispatchRunWithinTransaction(tx, run.id);
+    // A new run's admission event already re-reads the Project and its exports. A run that was already live says
+    // nothing of its own, so open pages would not show the new export. A replay is absorbed by the event's key.
+    if (joined && pending.length) await this.appendEvent(tx, { projectId: exported.projectId, workflowRunId: joined.id, attemptId: joined.id,
+      stage: "clip_rendering", status: joined.status as WorkflowStatus, progress: joined.progress, errorCode: null, transition: `export_joined:${exportId}`,
+      changes: [{ kind: "export", id: exportId, clipId: exported.clipId, status: "pending" }] });
   }
 
   private async admitWithinTransaction(

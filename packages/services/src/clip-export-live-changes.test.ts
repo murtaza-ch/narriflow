@@ -57,7 +57,7 @@ function fakeDatabase(rows: Record<string, Record<string, Handler>>) {
     }
     if (sql.includes('INSERT INTO "WorkflowRun"')) return [{ id: values[0] }];
     if (sql.includes('UPDATE "Project"')) return [{ workflowEventSeq: events.length + 1 }];
-    if (sql.includes("SELECT event.seq")) return events.length ? [{ seq: sql.includes("DESC") ? events.at(-1)!.seq : events[0]!.seq }] : [];
+    if (sql.includes('AS "first"')) return [{ first: events[0]?.seq ?? null, last: events.at(-1)?.seq ?? null }];
     if (sql.includes('"ExecutionEpoch"')) return [{ epoch: 1, admissionOpen: true }];
     if (sql.includes("clock_timestamp()")) return [{ databaseNow: NOW }];
     if (sql.includes('FROM "ClipRender" r')) return [{ id: "render-0" }];
@@ -161,5 +161,27 @@ describe("queueing a failed export again", () => {
     const { drained } = await retry(db);
     expect(db.events.map((event) => event.payload.changes)).toEqual([[{ kind: "project" }]]);
     expect(drained).toHaveLength(1);
+  });
+});
+
+describe("creating an export", () => {
+  const create = async (active: object | null, workflowRunId: string | null = null) => {
+    const db = fakeDatabase({
+      clipExport: { findFirst: () => ({ id: EXPORT, projectId: PROJECT, clipId: CLIP, retryCount: 0, createdAt: NOW, variants: [{ render: { id: "render-0", status: "pending", workflowRunId } }] }) },
+      executionEpoch: { findUniqueOrThrow: () => ({ epoch: 1, changedAt: new Date(0) }) },
+      workflowRun: { findFirst: () => active, findUniqueOrThrow: () => liveRun, update: () => liveRun },
+    });
+    await db.request(() => (db.client as { $transaction(work: (tx: never) => Promise<void>): Promise<void> }).$transaction((tx) =>
+      new WorkflowRunLifecycle({ prisma: db.client as never }).handoffClipExportWithinTransaction(tx, EXPORT, SCOPE.workspaceId)));
+    return db.events.map((event) => event.payload.changes);
+  };
+
+  test("on a run that is already live tells open pages about the new export", async () => {
+    expect(await create(liveRun)).toEqual([[{ kind: "export", id: EXPORT, clipId: CLIP, status: "pending" }]]);
+  });
+
+  test("on a new run, or when its work already has a run, adds nothing", async () => {
+    expect(await create(null)).toEqual([[{ kind: "project" }]]);
+    expect(await create(liveRun, RUN)).toEqual([]);
   });
 });
