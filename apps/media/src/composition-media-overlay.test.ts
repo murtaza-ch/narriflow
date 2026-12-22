@@ -199,7 +199,7 @@ describe("HDR overlay video", () => {
 			const text = graph(args);
 			const video = inputs(args).indexOf("/tmp/overlay.mp4");
 			expect(text).toContain(`[${video}:v]zscale=tin=smpte2084`);
-			expect(text).toMatch(new RegExp(`\\[${video}:v\\]zscale=[^;]*format=yuv420p,scale=1280:720:flags=lanczos,setsar=1,format=rgba`));
+			expect(text).toMatch(new RegExp(`\\[${video}:v\\]zscale=[^;]*format=yuv420p,sidedata=mode=delete,scale=1280:720:flags=lanczos,setsar=1,format=rgba`));
 			expect(text).toMatch(/\[[^\];]+\]setparams=[^;]*\[composition_sdr_out\]/);
 			expect(args[args.indexOf("-map") + 1]).toBe("[composition_sdr_out]");
 			// A still has no HDR step.
