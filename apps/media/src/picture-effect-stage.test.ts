@@ -154,6 +154,8 @@ describe("filter shapes", () => {
     expect(part.match(/fps=330,scale=w='2\*round\(/g)).toHaveLength(2);
     expect(part.match(/tmix=frames=11,select='eq\(mod\(round\(t\*330\),11\),10\)',setpts='PTS-10\/\(330\*TB\)'/g)).toHaveLength(2);
     expect(part.match(/color=c=black:s=270x480:r=330:/g)).toHaveLength(2);
+    // Each canvas comes before its `scale`, or enlarged taps wait for it in memory.
+    expect(part.match(/color=c=black:s=270x480:r=330:[^;]*;[^;]*select='between[^;]*,scale=w='/g)).toHaveLength(2);
     // Taps come from the timestamp, never a frame counter.
     expect(part).toContain("mod(round(t*330),11)-5)/5");
     for (const [scale] of part.matchAll(/scale=w='[^']*'/g)) expect(scale).not.toMatch(/[(,]n[),/]/);

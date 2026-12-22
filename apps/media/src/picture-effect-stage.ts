@@ -562,8 +562,10 @@ function pushInChain(
 	const scaled = label("s");
 	const base = label("b");
 	return [
-		`${input}select='${sum(reads)}',settb=${clock.den}/${clock.num},setpts=N,${pad}fps=${clock.text(TAPS)},scale=w='2*round(${num(width / 2)}*${scale}*(1+${radial}*${tap}))':h=-2:${PER_FRAME_SCALE}${scaled}`,
+		// The canvas goes first: FFmpeg gives ready filters their turn in graph order, and listed after `scale` it is so late
+		// that dozens of enlarged taps wait for it when the clip also has media overlays.
 		`${blackCanvas(clock, canvas, frames, TAPS)}${base}`,
+		`${input}select='${sum(reads)}',settb=${clock.den}/${clock.num},setpts=N,${pad}fps=${clock.text(TAPS)},scale=w='2*round(${num(width / 2)}*${scale}*(1+${radial}*${tap}))':h=-2:${PER_FRAME_SCALE}${scaled}`,
 		`${base}${scaled}overlay=x='(W-w)/2':y='(H-h)/2':eval=frame:shortest=1,tmix=frames=${TAPS},select='eq(mod(round(t*${clock.text(TAPS)}),${TAPS}),${TAPS - 1})',setpts='PTS-${TAPS - 1}/(${clock.text(TAPS)}*TB)',format=${STAGE_PIXEL_FORMAT},setsar=1,split=${windows.length}${windows.map((_, index) => label(`t${index}`)).join("")}`,
 		...trims,
 	];
