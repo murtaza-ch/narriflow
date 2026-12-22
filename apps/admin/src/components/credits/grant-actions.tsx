@@ -2,16 +2,20 @@ import { Field } from "@chakra-ui/react";
 import { grantAdminCredits, revokeAdminCreditGrant } from "@narriflow/api-client/admin/credits";
 import { Input } from "@narriflow/ui/components/input";
 import { ADMIN_GRANT_MAX_CREDITS } from "@narriflow/validators/admin/credits";
-import { type ReactElement, useState } from "react";
+import { useState } from "react";
 import { formatNumber } from "../../lib/format";
 import { useWrite } from "../../lib/use-write";
 import { ActionDialog } from "../action-dialog";
+import type { Opening } from "../billing/dialog-props";
+import type { RecipientProps } from "../recipient";
 
-export function GrantCreditsAction({ workspaceId, limit, trigger }: {
+export function GrantCreditsAction({ workspaceId, limit, left, recipient, ...opening }: Opening & {
   workspaceId: string;
   /** This month's limit now. */
   limit: number;
-  trigger: ReactElement<{ onClick?: () => void; disabled?: boolean }>;
+  /** What can still be spent this month, when the caller knows it. */
+  left?: number;
+  recipient?: RecipientProps;
 }) {
   const write = useWrite();
   const [typed, setTyped] = useState("");
@@ -20,14 +24,22 @@ export function GrantCreditsAction({ workspaceId, limit, trigger }: {
 
   return (
     <ActionDialog
-      trigger={trigger}
+      {...opening}
       permission="credits.grant"
+      recipient={recipient}
       title="Grant credits"
       description="Added to this UTC month only. Unused credits don't roll over."
       confirmLabel="Grant credits"
       successMessage="Credits granted"
       ready={valid}
-      changes={valid ? [{ label: "Limit this month", before: formatNumber(limit), after: formatNumber(limit + credits) }] : undefined}
+      changes={
+        valid
+          ? [
+              ...(left === undefined ? [] : [{ label: "Left", before: formatNumber(left), after: formatNumber(left + credits) }]),
+              { label: "Limit this month", before: formatNumber(limit), after: formatNumber(limit + credits) },
+            ]
+          : undefined
+      }
       onOpen={() => setTyped("")}
       onSubmit={({ reason, idempotencyKey }) => grantAdminCredits(write(idempotencyKey), workspaceId, { credits, reason })}
     >
@@ -43,16 +55,15 @@ export function GrantCreditsAction({ workspaceId, limit, trigger }: {
   );
 }
 
-export function RevokeGrantAction({ workspaceId, grantId, credits, trigger }: {
+export function RevokeGrantAction({ workspaceId, grantId, credits, ...opening }: Opening & {
   workspaceId: string;
   grantId: string;
   credits: number;
-  trigger: ReactElement<{ onClick?: () => void; disabled?: boolean }>;
 }) {
   const write = useWrite();
   return (
     <ActionDialog
-      trigger={trigger}
+      {...opening}
       permission="credits.grant"
       title={`Revoke ${formatNumber(credits)} credits`}
       confirmLabel="Revoke grant"

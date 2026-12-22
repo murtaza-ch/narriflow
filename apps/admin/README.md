@@ -92,7 +92,7 @@ Style with theme tokens only. Reuse `packages/ui/src/components` before writing 
    }
    ```
 
-5. **Detail**: the parent route renders `DetailLayout` with `tabs` (links to its child routes), `aside` and `<Outlet />`. Build the inside from `Panel`, `PropertyList`, `Timeline`, `StatCard` and `ChartCard`.
+5. **Detail**: the parent route renders `DetailLayout` with `tabs` (links to its child routes), `aside` and `<Outlet />`. Build the inside from `Panel`, `PropertyList`, `Timeline` and the charts in `src/components/charts`. A list inside a record is a `ResourceList` with `titled`, fed by `usePagedList`.
 
 6. **Changes** are a command in `packages/api-client/src/admin/<resource>.ts`. `adminWrite` adds the idempotency key and a 60 second deadline, then refreshes `audit` and the resources you name. Name every one whose screens show what changed.
 

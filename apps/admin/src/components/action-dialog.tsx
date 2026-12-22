@@ -7,7 +7,7 @@ import { Textarea } from "@narriflow/ui/components/textarea";
 import { toaster } from "@narriflow/ui/components/toaster";
 import { useOpenAfterMount } from "@narriflow/ui/components/use-open-after-mount";
 import { ArrowRight } from "lucide-react";
-import { cloneElement, type FormEvent, type ReactElement, type ReactNode, useRef, useState } from "react";
+import { cloneElement, type FormEvent, type ReactElement, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import {
   type ActionFailure,
   canSubmitAction,
@@ -36,12 +36,14 @@ export interface ActionChange {
   after: ReactNode;
 }
 
+const WIDTHS = { sm: "512px", md: "560px", xl: { base: "560px", lg: "62rem" } } as const;
+
 interface ActionContent {
   title: string;
   /** Who the change is about. Shown first. */
   recipient?: RecipientProps;
-  /** 560px rather than 512px, for a form with several groups of fields. */
-  wide?: boolean;
+  /** `md` for a form with several groups of fields, `xl` for one beside its preview. */
+  size?: keyof typeof WIDTHS;
   description?: ReactNode;
   confirmLabel: string;
   successMessage?: string;
@@ -93,6 +95,12 @@ export function ActionDialog({
   const [opening, setOpening] = useState(controlledOpen ? 1 : 0);
   // Held here so that closing and opening again cannot mint a second key.
   const [unresolved, setUnresolved] = useState<Submission | null>(null);
+  // An opener mounts the dialog open, so this is its fresh start; a trigger's is its click.
+  // Before paint: the fields must never show empty and then fill.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when it is mounted.
+  useLayoutEffect(() => {
+    if (controlledOpen) onOpen?.();
+  }, []);
   const unavailable = allowed ? blocked : permissionRequirement(permission);
 
   if (unavailable !== undefined) {
@@ -138,7 +146,7 @@ function OpenedDialog({
   onOpen,
   title,
   recipient,
-  wide = false,
+  size = "sm",
   description,
   confirmLabel,
   successMessage = "Done",
@@ -213,14 +221,17 @@ function OpenedDialog({
       }}
       role={destructive ? "alertdialog" : "dialog"}
       placement="center"
+      // The first field; in a group of choices, the one already chosen.
       initialFocusEl={() =>
-        formRef.current?.querySelector<HTMLElement>("input:enabled, textarea:enabled, select:enabled") ?? null
+        formRef.current?.querySelector<HTMLElement>(
+          "input:enabled:not([type=radio]), input[type=radio]:enabled:checked, textarea:enabled, select:enabled",
+        ) ?? null
       }
     >
       <Portal>
         <Dialog.Backdrop />
         <Dialog.Positioner>
-          <Dialog.Content maxW={wide ? "560px" : "512px"} maxH="calc(100dvh - 48px)">
+          <Dialog.Content maxW={WIDTHS[size]} maxH="calc(100dvh - 48px)">
             <form
               ref={formRef}
               onSubmit={submit}

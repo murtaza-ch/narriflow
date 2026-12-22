@@ -4,7 +4,11 @@ import { adminUserListOptions } from "@narriflow/api-client/admin/users";
 import { STAFF_ROLE_LABELS } from "@narriflow/validators/admin/permissions";
 import { ADMIN_USER_STATUSES, type AdminUserRow, adminUsersListQuery } from "@narriflow/validators/admin/users";
 import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import { ArrowUpRight, Copy, Mail } from "lucide-react";
+import { ActionsMenu } from "../../components/actions-menu";
 import { CopyableId } from "../../components/copyable-id";
+import { copyText } from "../../components/copy-text";
 import type { FilterDefinition } from "../../components/filters/types";
 import { Page } from "../../components/page";
 import { RelativeTime } from "../../components/relative-time";
@@ -20,7 +24,8 @@ const column = createResourceColumns<AdminUserRow>();
 
 const columns = column.columns([
   column.accessor("email", {
-    header: "User",
+    header: "User / email",
+    // The column sorts by email, so that is what the sort is called.
     meta: { label: "Email", sortField: "primaryEmail", sortFirst: "asc", lines: 2 },
     cell: (cell) => <UserCell {...cell.row.original} />,
   }),
@@ -31,7 +36,7 @@ const columns = column.columns([
   }),
   column.accessor("workspaces", {
     header: "Workspaces",
-    meta: { align: "end", width: "112px", mobile: "detail", mobileLabel: "Workspaces" },
+    meta: { align: "end", width: "120px", mobile: "detail", mobileLabel: "Workspaces" },
     cell: (cell) => formatNumber(cell.getValue()),
   }),
   column.accessor("staffRole", {
@@ -40,7 +45,7 @@ const columns = column.columns([
     meta: { hidden: true },
     cell: (cell) => {
       const role = cell.getValue();
-      return role ? <Badge variant="outline">{STAFF_ROLE_LABELS[role]}</Badge> : "—";
+      return role ? <StaffTag role={role} /> : "—";
     },
   }),
   column.accessor("tags", {
@@ -61,7 +66,7 @@ const columns = column.columns([
   }),
   column.accessor("lastSignInAt", {
     header: "Last sign-in",
-    meta: { sortField: "lastSignInAt", width: "144px", mobile: "detail", mobileLabel: "Signed in" },
+    meta: { sortField: "lastSignInAt", width: "152px", mobile: "detail", mobileLabel: "Signed in" },
     cell: (cell) => <RelativeTime value={cell.getValue()} />,
   }),
   column.accessor("createdAt", {
@@ -70,7 +75,16 @@ const columns = column.columns([
     cell: (cell) => <RelativeTime value={cell.getValue()} />,
   }),
   column.accessor("clerkId", { header: "Clerk ID", meta: { hidden: true }, cell: (cell) => <CopyableId value={cell.getValue()} label="Clerk ID" /> }),
+  column.display({ id: "actions", header: "Actions", cell: ({ row }) => <RowMenu user={row.original} /> }),
 ]);
+
+function StaffTag({ role }: { role: NonNullable<AdminUserRow["staffRole"]> }) {
+  return (
+    <Badge variant="outline" flexShrink={0}>
+      {STAFF_ROLE_LABELS[role]}
+    </Badge>
+  );
+}
 
 function UserCell({ name, email, clerkId, imageUrl, staffRole }: AdminUserRow) {
   return (
@@ -82,8 +96,33 @@ function UserCell({ name, email, clerkId, imageUrl, staffRole }: AdminUserRow) {
         </Avatar.Root>
       }
       title={name ?? email ?? clerkId}
-      badge={staffRole ? <Badge variant="outline">{STAFF_ROLE_LABELS[staffRole]}</Badge> : null}
+      badge={staffRole ? <StaffTag role={staffRole} /> : null}
       detail={name ? email : null}
+    />
+  );
+}
+
+function RowMenu({ user }: { user: AdminUserRow }) {
+  const navigate = useNavigate();
+  return (
+    <ActionsMenu
+      iconOnly
+      label={`Actions for ${user.name ?? user.email ?? user.id}`}
+      groups={[
+        {
+          actions: [
+            { key: "open", label: "Open", icon: ArrowUpRight, onSelect: () => void navigate({ to: "/users/$id", params: { id: user.id } }) },
+            {
+              key: "email",
+              label: "Copy email",
+              icon: Mail,
+              blocked: user.email ? undefined : "This account has no email.",
+              onSelect: () => void copyText(user.email ?? "", "Email"),
+            },
+            { key: "id", label: "Copy ID", icon: Copy, onSelect: () => void copyText(user.id, "User ID") },
+          ],
+        },
+      ]}
     />
   );
 }
@@ -122,7 +161,7 @@ export function UserList() {
       : [...FILTERS, { key: "tag", label: "Tag", type: "multi", options: tags.map((tag) => ({ value: tag, label: tag })) }];
 
   return (
-    <Page title="Users" description="Accounts and the Workspaces they belong to.">
+    <Page title="Users">
       <ResourceList
         id="users"
         label="Users"

@@ -54,6 +54,9 @@ function build() {
   const refunds: unknown[] = [];
   const config = inertConfig();
   const actions = createAdminActions(auditStore(rows));
+  // No Workspace has any history here.
+  const none = async () => null;
+  const subscriptions = { transitions: none, attempts: none, webhooks: none } as unknown as AdminSubscriptions;
   const billing = {
     refund: async (input: unknown) => {
       refunds.push(input);
@@ -91,7 +94,7 @@ function build() {
   const app = createInventoryApp({
     policyRuntime: runtime,
     admin: [
-      createSubscriptionsRoutes({ subscriptions: {} as AdminSubscriptions, billing: () => billing, actions }),
+      createSubscriptionsRoutes({ subscriptions, billing: () => billing, actions }),
       createCouponsRoutes({ coupons: {} as AdminCoupons, actions }),
     ],
   });
@@ -101,7 +104,8 @@ function build() {
       headers: { authorization: `Bearer ${token}`, "idempotency-key": "key-1", "content-type": "application/json" },
       body: JSON.stringify(body),
     });
-  return { post, rows, refunds };
+  const get = (path: string) => app.request(`/api/admin${path}`, { headers: { authorization: "Bearer viewer" } });
+  return { get, post, rows, refunds };
 }
 
 const refused = async (response: Response) => [response.status, ((await response.json()) as { error: string }).error];
@@ -120,6 +124,18 @@ describe("staff billing routes", () => {
 
     expect(await refused(await post(path, token, body))).toEqual([403, "capability_denied"]);
     expect(rows).toEqual([]);
+  });
+
+  test.each(["transitions", "attempts", "webhooks"])("the %s of a workspace that does not exist are not found", async (history) => {
+    const { get } = build();
+
+    expect((await get(`/subscriptions/${WORKSPACE}/${history}`)).status).toBe(404);
+  });
+
+  test("a payments cursor that is not a Stripe payment ID is refused", async () => {
+    const { get } = build();
+
+    expect((await get(`/subscriptions/${WORKSPACE}/payments?cursor=cus_1`)).status).toBe(400);
   });
 
   test("support may reconcile without signing in again", async () => {

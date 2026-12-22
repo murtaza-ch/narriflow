@@ -1,4 +1,4 @@
-import { Box, Flex, Stack, Text, VisuallyHidden } from "@chakra-ui/react";
+import { Box, Flex, NativeSelect, Stack, Text, VisuallyHidden } from "@chakra-ui/react";
 import { keyframes } from "@emotion/react";
 import { isApiErrorCode } from "@narriflow/api-client";
 import { Button } from "@narriflow/ui/components/button";
@@ -39,6 +39,8 @@ export interface ResourceListProps<Row extends RowData> {
   id: string;
   /** What the rows are, for screen readers: "Workspaces". */
   label: string;
+  /** Shows `label` as a heading: a list that is one part of a page. */
+  titled?: boolean;
   /** The rows inside a sentence, when lowercasing `label` does not read well. */
   noun?: string;
   /** From `createResourceColumns`. Keep the array stable between renders. */
@@ -58,6 +60,8 @@ export interface ResourceListProps<Row extends RowData> {
   views?: readonly PresetView[];
   /** A narrowing the filters do not cover, shown beside their chips. */
   chips?: ReactNode;
+  /** Instead of "No … match these filters", when the list can say something better. */
+  unmatched?: { title: string; action?: ReactNode };
 }
 
 const hiddenSchema = z.record(z.string(), z.boolean());
@@ -65,11 +69,13 @@ const NO_HIDDEN: Record<string, boolean> = {};
 const NO_ROWS: never[] = [];
 const NO_FILTERS: readonly FilterDefinition[] = [];
 const NO_VIEWS: readonly PresetView[] = [];
+const PAGE_SIZES = [10, 25, 50, 100];
 
 /** One panel: views, search and filters, the table, and paging. */
 export function ResourceList<Row extends RowData>({
   id,
   label,
+  titled = false,
   noun = label.toLowerCase(),
   columns,
   list,
@@ -82,6 +88,7 @@ export function ResourceList<Row extends RowData>({
   filters = NO_FILTERS,
   views = NO_VIEWS,
   chips,
+  unmatched,
 }: ResourceListProps<Row>) {
   const [chosen, setChosen] = useStoredState(`columns:${id}`, hiddenSchema, NO_HIDDEN);
   const visibility = useMemo(() => columnVisibility(columns, chosen), [columns, chosen]);
@@ -118,6 +125,9 @@ export function ResourceList<Row extends RowData>({
   const failed = Boolean(result.error) && !result.data;
   const none = !failed && !result.isPending && rows.length === 0;
   const paged = list.hasPreviousPage || Boolean(result.data?.nextCursor);
+  const { limit } = list.query as { limit: number };
+  // Below the smallest page, no size would show anything else.
+  const sized = rows.length > PAGE_SIZES[0]!;
   const stale = result.isPlaceholderData;
 
   /** A new page starts at its first row, even when the last one was scrolled past. */
@@ -152,6 +162,7 @@ export function ResourceList<Row extends RowData>({
       {result.isFetching && !result.isPending ? <Progress /> : null}
       <ListToolbar
         id={id}
+        title={titled ? label : undefined}
         list={list}
         search={searchPlaceholder ? { placeholder: searchPlaceholder, hint: searchHint } : undefined}
         filters={filters.length > 0 ? filters.filter((filter) => !shown.includes(filter)) : undefined}
@@ -228,33 +239,42 @@ export function ResourceList<Row extends RowData>({
           onSort={sortBy}
           rowLink={rowLink}
         >
-          {none ? <NoMatch noun={noun} list={list} /> : null}
+          {none ? <NoMatch noun={noun} list={list} unmatched={unmatched} /> : null}
         </ListTable>
       )}
 
-      {!failed && !result.isPending && paged ? (
+      {!failed && !result.isPending && (paged || sized) ? (
         <Flex align="center" justify="space-between" gap="3" minH="11" px="4" borderTopWidth="1px" borderColor="border.subtle">
-          <Text fontSize="12px" color="fg.muted" fontVariantNumeric="tabular-nums" aria-live="polite">
-            {shownRange(list.offset, rows.length)}
-          </Text>
-          <Flex gap="2">
-            <Button size="xs" variant="outline" disabled={stale || !list.hasPreviousPage} onClick={() => turn(list.previousPage)}>
-              <ChevronLeft size={14} aria-hidden />
-              Previous
-            </Button>
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={stale || !result.data?.nextCursor}
-              onClick={() => {
-                const cursor = result.data?.nextCursor;
-                if (cursor) turn(() => list.nextPage(cursor, rows.length));
-              }}
-            >
-              Next
-              <ChevronRight size={14} aria-hidden />
-            </Button>
+          <Flex align="center" gap="3" minW="0">
+            <Text fontSize="12px" color="fg.muted" fontVariantNumeric="tabular-nums" whiteSpace="nowrap" aria-live="polite">
+              {shownRange(list.offset, rows.length)}
+            </Text>
+            <PageSize value={limit} onChange={(next) => list.update({ limit: next })} />
           </Flex>
+          {paged ? (
+            <Flex gap="2">
+              <Button size="xs" variant="outline" disabled={stale || !list.hasPreviousPage} onClick={() => turn(list.previousPage)}>
+                <ChevronLeft size={14} aria-hidden />
+                <Text as="span" srOnly={{ base: true, sm: false }}>
+                  Previous
+                </Text>
+              </Button>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={stale || !result.data?.nextCursor}
+                onClick={() => {
+                  const cursor = result.data?.nextCursor;
+                  if (cursor) turn(() => list.nextPage(cursor, rows.length));
+                }}
+              >
+                <Text as="span" srOnly={{ base: true, sm: false }}>
+                  Next
+                </Text>
+                <ChevronRight size={14} aria-hidden />
+              </Button>
+            </Flex>
+          ) : null}
         </Flex>
       ) : (
         <VisuallyHidden aria-live="polite">{result.isPending || failed ? "" : `${rows.length} shown`}</VisuallyHidden>
@@ -263,8 +283,30 @@ export function ResourceList<Row extends RowData>({
   );
 }
 
+function PageSize({ value, onChange }: { value: number; onChange(limit: number): void }) {
+  // A link can ask for another size; the control still says what is in force.
+  const sizes = PAGE_SIZES.includes(value) ? PAGE_SIZES : [...PAGE_SIZES, value].sort((a, b) => a - b);
+  return (
+    <Flex as="label" align="center" gap="1.5">
+      <Text as="span" fontSize="12px" color="fg.muted" srOnly={{ base: true, sm: false }}>
+        Rows
+      </Text>
+      <NativeSelect.Root size="xs" width="auto">
+        <NativeSelect.Field aria-label="Rows per page" value={value} onChange={(event) => onChange(Number(event.target.value))}>
+          {sizes.map((size) => (
+            <option key={size} value={size}>
+              {size}
+            </option>
+          ))}
+        </NativeSelect.Field>
+        <NativeSelect.Indicator />
+      </NativeSelect.Root>
+    </Flex>
+  );
+}
+
 /** The search or the filters left nothing. */
-function NoMatch({ noun, list }: { noun: string; list: ListState }) {
+function NoMatch({ noun, list, unmatched }: { noun: string; list: ListState; unmatched: ResourceListProps<never>["unmatched"] }) {
   if (!list.filtered) {
     return (
       <Message title="Nothing on this page">
@@ -274,6 +316,7 @@ function NoMatch({ noun, list }: { noun: string; list: ListState }) {
       </Message>
     );
   }
+  if (unmatched) return <Message title={unmatched.title}>{unmatched.action}</Message>;
   const search = list.search as Record<string, unknown>;
   const onlyText = Object.keys(search).every((key) => key === "q" || key === "sort" || key === "limit" || key === "cursor");
   const q = search.q as string | undefined;

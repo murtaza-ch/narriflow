@@ -1,4 +1,4 @@
-import { Flex, SimpleGrid, Stack, Text } from "@chakra-ui/react";
+import { Flex, Stack, Text } from "@chakra-ui/react";
 import { Chart, useChart } from "@chakra-ui/charts";
 import { ApiError } from "@narriflow/api-client";
 import { Bar, BarChart, CartesianGrid, Tooltip, XAxis, YAxis } from "recharts";
@@ -9,7 +9,6 @@ import { Money } from "../components/money";
 import { Panel } from "../components/panel";
 import { Property, PropertyList } from "../components/property-list";
 import { RelativeTime } from "../components/relative-time";
-import { StatCard } from "../components/stat-card";
 import { Timeline } from "../components/timeline";
 import { ToneBadge } from "../components/tone-badge";
 import { formatNumber } from "../lib/format";
@@ -45,12 +44,6 @@ function CreditsChart() {
 export function StatsDemo() {
   return (
     <Stack gap="3">
-      <SimpleGrid columns={{ base: 1, sm: 2, xl: 4 }} gap="3">
-        <StatCard label="New workspaces" value={formatNumber(128)} change={{ current: 128, previous: 104 }} />
-        <StatCard label="Failed renders" value={formatNumber(37)} change={{ current: 37, previous: 21, good: "down" }} />
-        <StatCard label="Revenue" value={<Money amountMinor={4182500} />} change={{ current: 4182500, previous: 4182500 }} />
-        <StatCard label="Active now" value="" loading />
-      </SimpleGrid>
       <Panel title="Credits used per day" description="Last 14 days">
         <CreditsChart />
       </Panel>

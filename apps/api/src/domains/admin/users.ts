@@ -2,7 +2,9 @@ import type { AdminUsers } from "@narriflow/services/admin/users";
 import {
   adminRevokeSessionsCommand,
   adminUserActivityQuery,
+  adminUserApiKeysQuery,
   adminUsersListQuery,
+  adminUserWorkspacesQuery,
 } from "@narriflow/validators/admin/users";
 import { adminActionRequest } from "../../http/admin";
 import { createRouteApp } from "../../http/admission";
@@ -18,6 +20,8 @@ export const usersAdmission = {
   "GET /admin/users/:id": read,
   "GET /admin/users/:id/sessions": read,
   "GET /admin/users/:id/activity": read,
+  "GET /admin/users/:id/workspaces": read,
+  "GET /admin/users/:id/api-keys": read,
   "POST /admin/users/:id/sessions/revoke": {
     kind: "staff",
     permission: "sessions.revoke",
@@ -37,6 +41,12 @@ export function createUsersRoutes({ users }: UsersRouteDeps) {
     )
     .get("/admin/users/:id", uuidParams("id"), async (c) =>
       c.json(found(await users.read(c.req.valid("param").id))),
+    )
+    .get("/admin/users/:id/workspaces", uuidParams("id"), validate("query", adminUserWorkspacesQuery), async (c) =>
+      c.json(found(await users.workspaces(c.req.valid("param").id, c.req.valid("query")))),
+    )
+    .get("/admin/users/:id/api-keys", uuidParams("id"), validate("query", adminUserApiKeysQuery), async (c) =>
+      c.json(found(await users.apiKeys(c.req.valid("param").id, c.req.valid("query")))),
     )
     .get("/admin/users/:id/sessions", uuidParams("id"), async (c) =>
       c.json(found(await users.sessions(c.req.valid("param").id))),

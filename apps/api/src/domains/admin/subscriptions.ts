@@ -4,8 +4,12 @@ import type { AdminSubscriptions } from "@narriflow/services/admin/subscriptions
 import type { StaffBilling } from "@narriflow/services/workspace-billing-staff";
 import {
   adminApplyCouponInput,
+  adminBillingAttemptsQuery,
   adminBillingReasonInput,
+  adminBillingTransitionsQuery,
+  adminBillingWebhooksQuery,
   adminFreePlanEndDateInput,
+  adminPaymentsQuery,
   adminPlanConfirmInput,
   adminPlanQuoteInput,
   adminRefundInput,
@@ -34,6 +38,9 @@ export const subscriptionsAdmission = {
   "GET /admin/subscriptions/:workspaceId": read,
   "GET /admin/subscriptions/:workspaceId/live": read,
   "GET /admin/subscriptions/:workspaceId/payments": read,
+  "GET /admin/subscriptions/:workspaceId/transitions": read,
+  "GET /admin/subscriptions/:workspaceId/attempts": read,
+  "GET /admin/subscriptions/:workspaceId/webhooks": read,
   "POST /admin/subscriptions/:workspaceId/reconcile": {
     kind: "staff",
     permission: "billing.reconcile",
@@ -91,8 +98,30 @@ export function createSubscriptionsRoutes({ subscriptions, billing, actions }: S
     .get("/admin/subscriptions/:workspaceId/live", uuidParams("workspaceId"), async (c) =>
       c.json(await billing().readSubscription(c.req.valid("param").workspaceId)),
     )
-    .get("/admin/subscriptions/:workspaceId/payments", uuidParams("workspaceId"), async (c) =>
-      c.json(await billing().listPayments(c.req.valid("param").workspaceId)),
+    .get(
+      "/admin/subscriptions/:workspaceId/payments",
+      uuidParams("workspaceId"),
+      validate("query", adminPaymentsQuery),
+      async (c) => c.json(await billing().listPayments(c.req.valid("param").workspaceId, c.req.valid("query"))),
+    )
+    .get(
+      "/admin/subscriptions/:workspaceId/transitions",
+      uuidParams("workspaceId"),
+      validate("query", adminBillingTransitionsQuery),
+      async (c) =>
+        c.json(found(await subscriptions.transitions(c.req.valid("param").workspaceId, c.req.valid("query")))),
+    )
+    .get(
+      "/admin/subscriptions/:workspaceId/attempts",
+      uuidParams("workspaceId"),
+      validate("query", adminBillingAttemptsQuery),
+      async (c) => c.json(found(await subscriptions.attempts(c.req.valid("param").workspaceId, c.req.valid("query")))),
+    )
+    .get(
+      "/admin/subscriptions/:workspaceId/webhooks",
+      uuidParams("workspaceId"),
+      validate("query", adminBillingWebhooksQuery),
+      async (c) => c.json(found(await subscriptions.webhooks(c.req.valid("param").workspaceId, c.req.valid("query")))),
     )
     .post(
       "/admin/subscriptions/:workspaceId/reconcile",

@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { adminUsersListQuery } from "@narriflow/validators/admin/users";
-import { userFilters, userSearch, userStaffRole, userStatus } from "./users";
+import {
+  adminUserActivityQuery,
+  adminUserApiKeysQuery,
+  adminUsersListQuery,
+  adminUserWorkspacesQuery,
+} from "@narriflow/validators/admin/users";
+import { createAdminUsers, userFilters, userSearch, userStaffRole, userStatus, userWorkspaceFilters } from "./users";
 
 const ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
 const NOW = new Date("2026-12-22T10:00:00.000Z");
@@ -54,5 +59,75 @@ describe("staff role shown for a user", () => {
 
   test("a deleted account reads as deleted even when also suspended", () => {
     expect(userStatus({ deletedAt: NOW, suspendedAt: NOW })).toBe("deleted");
+  });
+});
+
+describe("a user's lists", () => {
+  const users = (db: object) =>
+    createAdminUsers({
+      allowlist: new Set(),
+      sessions: {} as never,
+      actions: {} as never,
+      database: () => db as never,
+    });
+
+  test("Workspaces are narrowed by name, role and status on the membership's Workspace", () => {
+    const query = adminUserWorkspacesQuery.parse({ q: "lantern", role: "owner", status: "active,restricted" });
+    expect(userWorkspaceFilters(ID, query)).toEqual([
+      { userId: ID },
+      { workspace: { name: { contains: "lantern", mode: "insensitive" } } },
+      { role: { in: ["owner"] } },
+      { workspace: { status: { in: ["active", "restricted"] } } },
+    ]);
+  });
+
+  test("API keys come a page at a time, and a missing user has none to show", async () => {
+    const key = (id: string, revokedAt: Date | null) => ({ id, name: "Zapier", prefix: "nf", scopes: [], lastUsedAt: null, revokedAt, createdAt: NOW });
+    const reads: unknown[] = [];
+    let found: object | null = { id: ID };
+    const service = users({
+      user: { findUnique: async () => found },
+      apiKey: {
+        findMany: async (args: unknown) => {
+          reads.push(args);
+          return [key(ID, NOW), key(ID.replace("0f", "1f"), NOW)];
+        },
+      },
+    });
+    const query = adminUserApiKeysQuery.parse({ active: "false", limit: "1" });
+
+    const page = await service.apiKeys(ID, query);
+    expect(page?.items).toEqual([{ ...key(ID, null), revokedAt: NOW.toISOString(), createdAt: NOW.toISOString() }]);
+    expect(page?.nextCursor).toEqual(expect.any(String));
+    expect(reads).toMatchObject([
+      { where: { AND: [{ userId: ID }, { revokedAt: { not: null } }, {}] }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 2 },
+    ]);
+    found = null;
+    expect(await service.apiKeys(ID, query)).toBeNull();
+  });
+
+  test("activity names each Workspace from one read of the page's", async () => {
+    const reads: unknown[] = [];
+    const service = users({
+      user: { findUnique: async () => ({ id: ID }) },
+      programAnalyticsEvent: {
+        findMany: async () => [
+          { id: ID, createdAt: NOW, workspaceId: "w1", type: "clip.exported" },
+          { id: ID.replace("0f", "1f"), createdAt: NOW, workspaceId: "gone", type: "clip.exported" },
+          { id: ID.replace("0f", "2f"), createdAt: NOW, workspaceId: "w1", type: "clip.exported" },
+        ],
+      },
+      workspace: {
+        findMany: async (args: unknown) => {
+          reads.push(args);
+          return [{ id: "w1", name: "Lantern" }];
+        },
+      },
+    });
+
+    const page = await service.activity(ID, adminUserActivityQuery.parse({ kind: "event" }));
+    expect(page?.items.map((entry) => ("workspaceName" in entry ? entry.workspaceName : undefined)).sort()).toEqual(["Lantern", "Lantern", null]);
+    expect(reads).toHaveLength(1);
+    expect(reads[0]).toMatchObject({ where: { id: { in: expect.arrayContaining(["w1", "gone"]) } } });
   });
 });

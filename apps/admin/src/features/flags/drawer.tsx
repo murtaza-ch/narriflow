@@ -1,10 +1,11 @@
-import { Stack, Text } from "@chakra-ui/react";
+import { Box, Link as ChakraLink, Stack, Text } from "@chakra-ui/react";
 import { adminAuditListOptions } from "@narriflow/api-client/admin/audit";
 import { adminFlagListOptions } from "@narriflow/api-client/admin/flags";
 import { Bone } from "@narriflow/ui/components/page-loading";
 import { adminAuditListQuery } from "@narriflow/validators/admin/audit";
-import { adminFlagsListQuery } from "@narriflow/validators/admin/flags";
+import { type AdminFlagRow, adminFlagsListQuery } from "@narriflow/validators/admin/flags";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { CopyableId } from "../../components/copyable-id";
 import { DetailDrawer } from "../../components/detail-drawer";
 import { ErrorState } from "../../components/error-state";
@@ -12,11 +13,23 @@ import { Property, PropertyList } from "../../components/property-list";
 import { Timeline } from "../../components/timeline";
 import { auditTimeline } from "../../lib/audit-outcome";
 import { useAdminApi } from "../../lib/use-admin-api";
+import { useStaffNames } from "../../lib/use-staff-names";
+import { tierName } from "../../components/workspace-status";
 import { ConfigureFlag, ResetFlag } from "./actions";
-import { targetingText } from "./form";
-import { ModeBadge } from "./labels";
+import { FlagState } from "./labels";
 
-export function FlagDrawer({ flagKey, onClose }: { flagKey: string | undefined; onClose(): void }) {
+/** How a change in the flag's history reads. The route passes the audit words in. */
+type ActionWords = (action: string) => string;
+
+export function FlagDrawer({
+  flagKey,
+  actionWords,
+  onClose,
+}: {
+  flagKey: string | undefined;
+  actionWords: ActionWords;
+  onClose(): void;
+}) {
   const { transport, scope } = useAdminApi();
   // The whole catalog, so a linked flag opens whatever the list is filtered to.
   const result = useQuery({
@@ -40,26 +53,7 @@ export function FlagDrawer({ flagKey, onClose }: { flagKey: string | undefined; 
       }
     >
       {flag ? (
-        <Stack gap="4">
-          {flag.description ? <Text fontSize="13px">{flag.description}</Text> : null}
-          <PropertyList>
-            <Property label="Key">
-              <CopyableId value={flag.key} label="flag key" />
-            </Property>
-            <Property label="State">
-              <ModeBadge flag={flag} />
-            </Property>
-            <Property label="On for">{targetingText(flag)}</Property>
-            <Property label="Workspaces">
-              {flag.workspaces.length > 0 ? flag.workspaces.map((workspace) => workspace.name).join(", ") : null}
-            </Property>
-            <Property label="Code default">{flag.declared ? (flag.defaultEnabled ? "On" : "Off") : null}</Property>
-          </PropertyList>
-          <Text fontSize="12px" color="fg.muted">
-            Flags never grant plan features.
-          </Text>
-          <RecentChanges flagKey={flag.key} />
-        </Stack>
+        <Flag flag={flag} actionWords={actionWords} />
       ) : result.error ? (
         <ErrorState error={result.error} onRetry={() => void result.refetch()} />
       ) : result.isSuccess ? (
@@ -73,8 +67,52 @@ export function FlagDrawer({ flagKey, onClose }: { flagKey: string | undefined; 
   );
 }
 
-function RecentChanges({ flagKey }: { flagKey: string }) {
+/** Each block is a child of the drawer body, which draws the hairlines between them. */
+function Flag({ flag, actionWords }: { flag: AdminFlagRow; actionWords: ActionWords }) {
+  const { byEmail } = useStaffNames();
+  return (
+    <>
+      <Stack gap="3">
+        {flag.description ? (
+          <Text fontSize="13px" lineHeight="20px">
+            {flag.description}
+          </Text>
+        ) : null}
+        <FlagState flag={flag} names={byEmail} />
+        <Text fontSize="12px" lineHeight="16px" color="fg.muted">
+          Flags never grant plan features.
+        </Text>
+      </Stack>
+      <PropertyList>
+        <Property label="Key">
+          <CopyableId value={flag.key} label="flag key" />
+        </Property>
+        <Property label="Code default">{flag.declared ? (flag.defaultEnabled ? "On" : "Off") : "Not declared"}</Property>
+        {flag.workspaces.length > 0 ? (
+          <Property label="Workspaces">
+            {flag.workspaces.map((workspace) => (
+              <Box key={workspace.id}>
+                <ChakraLink asChild>
+                  <Link to="/workspaces/$id" params={{ id: workspace.id }}>
+                    {workspace.name}
+                  </Link>
+                </ChakraLink>{" "}
+                <Text as="span" color="fg.muted">
+                  {tierName(workspace.tier)}
+                </Text>
+              </Box>
+            ))}
+          </Property>
+        ) : null}
+      </PropertyList>
+      <RecentChanges flagKey={flag.key} actionWords={actionWords} />
+    </>
+  );
+}
+
+function RecentChanges({ flagKey, actionWords }: { flagKey: string; actionWords: ActionWords }) {
   const { transport, scope } = useAdminApi();
+  const { byUserId } = useStaffNames();
   const result = useQuery(
     adminAuditListOptions(
       transport,
@@ -84,7 +122,7 @@ function RecentChanges({ flagKey }: { flagKey: string }) {
   );
   return (
     <Stack gap="2">
-      <Text as="h3" fontSize="13px" fontWeight="600">
+      <Text as="h3" fontSize="14px" lineHeight="20px" fontWeight="600">
         Recent changes
       </Text>
       {result.data ? (
@@ -92,8 +130,8 @@ function RecentChanges({ flagKey }: { flagKey: string }) {
           entries={result.data.items.map((event) => ({
             id: event.id,
             at: event.startedAt,
-            title: event.action,
-            ...auditTimeline(event),
+            title: actionWords(event.action),
+            ...auditTimeline({ ...event, staffEmail: byUserId.get(event.staffUserId) ?? event.staffEmail }),
           }))}
         />
       ) : result.error ? (

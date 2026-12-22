@@ -12,7 +12,8 @@ import {
   resolvePricingTier,
 } from "@narriflow/validators";
 import {
-  ADMIN_CREDIT_GRANT_LIMIT,
+  type AdminCreditGrant,
+  type AdminCreditGrantsQuery,
   type AdminCreditUsageQuery,
   type AdminCreditUsageRow,
   type AdminGrantCredits,
@@ -81,7 +82,6 @@ export function createAdminCredits(options: AdminCreditsOptions) {
           ownerUserId: true,
           personalOwnerUserId: true,
           limitOverrides: { select: { ...WORKSPACE_LIMIT_OVERRIDE_SELECT, reason: true, updatedAt: true } },
-          creditGrants: { orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: ADMIN_CREDIT_GRANT_LIMIT },
         },
       });
       if (!workspace) return null;
@@ -124,15 +124,6 @@ export function createAdminCredits(options: AdminCreditsOptions) {
           reserved: summary.reservedCredits,
           remaining: summary.remainingCredits,
         },
-        grants: workspace.creditGrants.map((grant) => ({
-          id: grant.id,
-          periodStart: grant.periodStart.toISOString(),
-          credits: grant.credits,
-          reason: grant.reason,
-          createdAt: grant.createdAt.toISOString(),
-          revokedAt: grant.revokedAt?.toISOString() ?? null,
-          auditEventId: grant.auditEventId,
-        })),
         limits: OVERRIDABLE_LIMIT_KEYS.map((key) => {
           const override = workspace.limitOverrides.find((row) => row.limitKey === key);
           return {
@@ -151,6 +142,51 @@ export function createAdminCredits(options: AdminCreditsOptions) {
             usage: used[key],
           };
         }),
+      };
+    },
+
+    /** What staff granted the Workspace, in any month. */
+    async grants(workspaceId: string, query: AdminCreditGrantsQuery): Promise<AdminPage<AdminCreditGrant> | null> {
+      const filters: Prisma.WorkspaceCreditGrantWhereInput[] = [
+        { workspaceId },
+        ...(query.revoked === undefined ? [] : [{ revokedAt: query.revoked ? { not: null } : null }]),
+      ];
+      const [workspace, page] = await Promise.all([
+        db().workspace.findUnique({ where: { id: workspaceId }, select: { id: true } }),
+        keysetPage({
+          sort: query.sort,
+          cursor: query.cursor,
+          limit: query.limit,
+          type: "date",
+          rows: (clause) => {
+            const { where, orderBy, take } = clause();
+            return db().workspaceCreditGrant.findMany({
+              where: { AND: [...filters, where] },
+              orderBy,
+              take,
+              select: {
+                id: true,
+                periodStart: true,
+                credits: true,
+                reason: true,
+                createdAt: true,
+                revokedAt: true,
+                auditEventId: true,
+              },
+            });
+          },
+          position: (row) => ({ value: row.createdAt, id: row.id }),
+        }),
+      ]);
+      if (!workspace) return null;
+      return {
+        nextCursor: page.nextCursor,
+        items: page.items.map((grant) => ({
+          ...grant,
+          periodStart: grant.periodStart.toISOString(),
+          createdAt: grant.createdAt.toISOString(),
+          revokedAt: grant.revokedAt?.toISOString() ?? null,
+        })),
       };
     },
 

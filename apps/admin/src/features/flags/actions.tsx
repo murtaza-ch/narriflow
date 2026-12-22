@@ -13,8 +13,7 @@ import { tierName } from "../../components/workspace-status";
 import { formatNumber } from "../../lib/format";
 import { useAdminApi } from "../../lib/use-admin-api";
 import { useWrite } from "../../lib/use-write";
-import { type FlagForm, flagForm, flagSetting, targetingText } from "./form";
-import { MODE } from "./labels";
+import { type FlagForm, flagForm, flagSetting, stateText } from "./form";
 import { WorkspacePicker } from "./workspace-picker";
 
 const STATES = [
@@ -36,7 +35,7 @@ export function ConfigureFlag({ flag }: { flag: AdminFlagRow }) {
   function reach(state: Pick<FeatureFlagSetting, "state" | "tiers" | "percentage">, named: AdminFlagRow["workspaces"]) {
     if (!audience.data) return "…";
     const { matched, total, estimated } = estimateFlagAudience(state, audience.data, named);
-    return `${estimated ? "about " : ""}${formatNumber(matched)} of ${formatNumber(total)} Workspaces${estimated ? " (estimate)" : ""}`;
+    return `${estimated ? "about " : ""}${formatNumber(matched)} of ${formatNumber(total)} workspaces${estimated ? " (estimate)" : ""}`;
   }
 
   const before = flagForm(flag);
@@ -51,12 +50,12 @@ export function ConfigureFlag({ flag }: { flag: AdminFlagRow }) {
       ready={setting !== null && !unchanged}
       onOpen={() => setForm(flagForm(flag))}
       changes={
-        setting
+        setting && !unchanged
           ? [
               {
                 label: "Setting",
-                before: flag.mode === "default" ? `Default: ${targetingText(flag)}` : `${MODE[flag.mode].label}: ${targetingText(flag)}`,
-                after: `${MODE[setting.state].label}: ${targetingText({ ...flag, ...setting, mode: setting.state, workspaces: setting.state === "targeted" ? form.workspaces : [] })}`,
+                before: flag.mode === "default" ? `Code default: ${stateText(flag)}` : stateText(flag),
+                after: stateText({ ...flag, ...setting, mode: setting.state, workspaces: setting.state === "targeted" ? form.workspaces : [] }),
               },
               {
                 label: "Reaches",
@@ -83,7 +82,7 @@ export function ConfigureFlag({ flag }: { flag: AdminFlagRow }) {
         {form.state === "targeted" ? (
           <Stack gap="3">
             <Text fontSize="12px" color="fg.muted">
-              A Workspace gets it when any one of these matches.
+              A workspace gets it when any one of these matches.
             </Text>
             <Stack as="fieldset" gap="1.5">
               <Text as="legend" fontSize="13px" fontWeight="500" mb="1">
@@ -106,7 +105,7 @@ export function ConfigureFlag({ flag }: { flag: AdminFlagRow }) {
             </Stack>
             <WorkspacePicker chosen={form.workspaces} onChange={(workspaces) => patch({ workspaces })} />
             <Field.Root maxW="48">
-              <Field.Label>Percentage of Workspaces</Field.Label>
+              <Field.Label>Percentage of workspaces</Field.Label>
               <Input
                 type="number"
                 inputMode="numeric"
@@ -116,11 +115,11 @@ export function ConfigureFlag({ flag }: { flag: AdminFlagRow }) {
                 value={form.percentage}
                 onChange={(event) => patch({ percentage: event.target.value })}
               />
-              <Field.HelperText>The same Workspaces stay in as you raise it.</Field.HelperText>
+              <Field.HelperText>The same workspaces stay in as you raise it.</Field.HelperText>
             </Field.Root>
             {setting ? null : (
               <Text fontSize="13px" color="warning.fg">
-                Choose plans, Workspaces or a percentage from 1 to 100.
+                Choose plans, workspaces or a percentage from 1 to 100.
               </Text>
             )}
           </Stack>

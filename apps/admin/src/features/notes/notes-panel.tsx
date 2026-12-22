@@ -12,16 +12,26 @@ import { useStaffSession } from "../../lib/staff";
 import { useAdminApi } from "../../lib/use-admin-api";
 import { useListQuery } from "../../lib/use-list-query";
 import { AddNote, DeleteNote, EditNote } from "./note-dialogs";
+import { AddTag, TagList } from "./tags-panel";
 
-/** The staff notes of a user or a Workspace: pinned first, then newest first. */
-export function NotesPanel({ subject }: { subject: AdminSubject }) {
+/**
+ * The staff notes of a user or a Workspace: pinned first, then newest first.
+ * `tags` puts the tags above them, where the page shows them nowhere else.
+ */
+export function NotesPanel({ subject, tags = false }: { subject: AdminSubject; tags?: boolean }) {
   const list = useListQuery(adminNotesListQuery);
   const { transport, scope } = useAdminApi();
   const result = useQuery(adminNotesOptions(transport, scope, subject, list.query));
   const notes = result.data ? [...result.data.pinned, ...result.data.items] : [];
 
   return (
-    <Panel title="Notes" description="Plain text, seen by staff only." actions={<AddNote subject={subject} />}>
+    <Panel title="Notes" description="Staff only" actions={<AddNote subject={subject} />}>
+      {tags ? (
+        <Flex align="center" gap="3" wrap="wrap" pb="3" mb="1" borderBottomWidth="1px" borderColor="border.subtle">
+          <TagList subject={subject} />
+          <AddTag subject={subject} />
+        </Flex>
+      ) : null}
       <PagedHistory list={list} nextCursor={result.data?.nextCursor} stale={result.isPlaceholderData}>
         {result.error && !result.data ? (
           <ErrorState error={result.error} onRetry={() => void result.refetch()} />
@@ -69,7 +79,7 @@ function Note({ note }: { note: AdminNote }) {
           </Flex>
         ) : null}
       </Flex>
-      <Text fontSize="13px" mt="1.5" whiteSpace="pre-wrap" overflowWrap="anywhere">
+      <Text fontSize="13px" lineHeight="20px" mt="1.5" maxW="72ch" whiteSpace="pre-wrap" overflowWrap="anywhere">
         {note.body}
       </Text>
     </Box>

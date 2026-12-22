@@ -11,6 +11,7 @@ import type { BillingInterval, PaidPricingTier } from "@narriflow/validators";
 import type {
   AdminLiveSubscription,
   AdminPayments,
+  AdminPaymentsQuery,
   AdminPlanChangeResult,
   AdminPlanQuote,
   AdminReconcileResult,
@@ -87,7 +88,6 @@ export class StaffBillingError extends ExpectedDomainFailureError<StaffBillingEr
 }
 
 const FREE_PLAN_MAX_DAYS = 730;
-const PAYMENTS_LIMIT = 50;
 
 const objectId = (value: string | { id: string } | null | undefined) =>
   typeof value === "string" ? value : (value?.id ?? null);
@@ -552,15 +552,24 @@ export function createStaffBilling(dependencies: {
       };
     },
 
-    /** Read live and mapped field by field: no card, receipt or client secret leaves here. */
-    async listPayments(workspaceId: string): Promise<AdminPayments> {
+    /**
+     * One page, newest first, read live and mapped field by field: no card,
+     * receipt or client secret leaves here. Stripe filters by customer, so a
+     * cursor from elsewhere reads nobody else's payments.
+     */
+    async listPayments(workspaceId: string, { cursor, limit }: AdminPaymentsQuery): Promise<AdminPayments> {
       const { providerCustomerId } = await requireProjection(workspaceId);
-      if (!providerCustomerId) return { items: [], hasMore: false };
+      if (!providerCustomerId) return { items: [], nextCursor: null };
       const page = await atStripe(() =>
-        stripe.charges.list({ customer: providerCustomerId, limit: PAYMENTS_LIMIT, expand: ["data.refunds"] }),
+        stripe.charges.list({
+          customer: providerCustomerId,
+          limit,
+          ...(cursor ? { starting_after: cursor } : {}),
+          expand: ["data.refunds"],
+        }),
       );
       return {
-        hasMore: page.has_more,
+        nextCursor: page.has_more ? (page.data.at(-1)?.id ?? null) : null,
         items: page.data.map((charge) => ({
           id: charge.id,
           createdAt: new Date(charge.created * 1000).toISOString(),

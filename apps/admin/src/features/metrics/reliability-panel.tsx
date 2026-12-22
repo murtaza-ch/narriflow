@@ -13,8 +13,8 @@ import { type Metric, MetricStrip, Partial } from "../../components/metric-strip
 import { Panel } from "../../components/panel";
 import { describeChange, describePointChange, formatNumber } from "../../lib/format";
 import { useAdminApi } from "../../lib/use-admin-api";
+import { failureName } from "../../lib/failure-names";
 import { WindowPicker, windowName } from "./controls";
-import { failureName } from "./failure-names";
 import { costChange, formatPercent, formatUsd } from "./format";
 import { failureLink } from "./links";
 import { isPartial, PARTIAL_WHY } from "./retention";

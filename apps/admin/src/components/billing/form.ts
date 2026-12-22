@@ -9,6 +9,10 @@ export interface BillingTarget {
   complimentary: boolean;
   /** When the current period, or the free plan, ends. */
   endsAt: string | null;
+  /** Shown under the workspace's name in a dialog that changes it. */
+  ownerEmail?: string | null;
+  /** The plan's name, shown beside it. */
+  plan?: string;
 }
 
 export type SubscriptionAction =

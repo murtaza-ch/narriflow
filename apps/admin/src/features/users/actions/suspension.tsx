@@ -1,17 +1,18 @@
 import { Stack, Text } from "@chakra-ui/react";
 import { suspendAdminUser, unsuspendAdminUser } from "@narriflow/api-client/admin/suspensions";
-import { adminUserSessionsOptions } from "@narriflow/api-client/admin/users";
-import { Button } from "@narriflow/ui/components/button";
+import { adminUserWorkspacesOptions } from "@narriflow/api-client/admin/users";
 import { Checkbox } from "@narriflow/ui/components/checkbox";
+import { Bone } from "@narriflow/ui/components/page-loading";
 import { toaster } from "@narriflow/ui/components/toaster";
-import type { AdminUserDetail } from "@narriflow/validators/admin/users";
+import { type AdminUserDetail, adminUserWorkspacesQuery } from "@narriflow/validators/admin/users";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { ActionDialog, type ActionDialogProps } from "../../../components/action-dialog";
-import { Panel } from "../../../components/panel";
+import { ActionDialog } from "../../../components/action-dialog";
+import type { Opening } from "../../../components/billing/dialog-props";
+import { ErrorState } from "../../../components/error-state";
 import { useAdminApi } from "../../../lib/use-admin-api";
 import { useWrite } from "../../../lib/use-write";
-import { useUser } from "../use-user";
+import { recipientOf } from "./recipient";
 
 const SUSPEND_CONSEQUENCES = [
   "They are signed out everywhere and cannot sign in.",
@@ -26,102 +27,47 @@ const UNSUSPEND_CONSEQUENCES = [
   "Workspaces suspended with them stay suspended. Unsuspend each one from its own page.",
 ];
 
-/** Suspend or unsuspend one user. */
-export function SuspensionActions({ userId }: { userId: string }) {
-  const user = useUser(userId).data;
-  if (!user || user.deletedAt) return null;
+export function UnsuspendDialog({ user, ...opening }: Opening & { user: AdminUserDetail }) {
+  const write = useWrite();
   return (
-    <Panel title="Danger zone">
-      <Stack gap="3" align="flex-start" fontSize="13px">
-        {user.suspendedAt ? <Suspended user={user} /> : <Active user={user} />}
-      </Stack>
-    </Panel>
-  );
-}
-
-function Active({ user }: { user: AdminUserDetail }) {
-  if (user.staffRole) {
-    return <Text color="fg.muted">This person is staff. Remove their staff role before suspending them.</Text>;
-  }
-  return (
-    <SuspendDialog
-      user={user}
-      title="Suspend user"
-      trigger={
-        <Button size="sm" variant="outline" colorPalette="danger">
-          Suspend user
-        </Button>
-      }
+    <ActionDialog
+      {...opening}
+      permission="user.suspend"
+      recipient={recipientOf(user)}
+      title="Unsuspend user"
+      consequences={UNSUSPEND_CONSEQUENCES}
+      confirmLabel="Unsuspend user"
+      successMessage="User unsuspended"
+      confirmText={user.email ?? user.id}
+      onSubmit={({ reason, idempotencyKey }) => unsuspendAdminUser(write(idempotencyKey), user.id, { reason })}
     />
   );
 }
 
-function Suspended({ user }: { user: AdminUserDetail }) {
-  const { transport, scope } = useAdminApi();
-  const write = useWrite();
-  const sessions = useQuery(adminUserSessionsOptions(transport, scope, user.id));
-  // Narriflow already refuses them. This is only whether Clerk ended their sessions too.
-  const banUnconfirmed = sessions.data ? !(sessions.data.available && sessions.data.banned) : false;
+/** The Workspaces a suspension can take with the account: owned, and active or restricted. */
+const OWNED = adminUserWorkspacesQuery.parse({ role: "owner", status: "active,restricted" });
 
-  return (
-    <>
-      {banUnconfirmed ? (
-        <>
-          <Text color="fg.muted">Narriflow refuses this person, but Clerk does not show them as banned.</Text>
-          <SuspendDialog
-            user={user}
-            title="Retry the sign-in ban"
-            trigger={
-              <Button size="sm" variant="outline" colorPalette="danger">
-                Retry the sign-in ban
-              </Button>
-            }
-          />
-        </>
-      ) : null}
-      <ActionDialog
-        permission="user.suspend"
-        trigger={
-          <Button size="sm" variant="outline">
-            Unsuspend user
-          </Button>
-        }
-        title="Unsuspend user"
-        consequences={UNSUSPEND_CONSEQUENCES}
-        confirmLabel="Unsuspend user"
-        successMessage="User unsuspended"
-        confirmText={user.email ?? user.id}
-        onSubmit={({ reason, idempotencyKey }) => unsuspendAdminUser(write(idempotencyKey), user.id, { reason })}
-      />
-    </>
-  );
-}
-
-function SuspendDialog({
-  user,
-  title,
-  trigger,
-}: {
-  user: AdminUserDetail;
-  title: string;
-  trigger: ActionDialogProps["trigger"];
-}) {
+/** Also how the sign-in ban is retried when Clerk did not confirm it. */
+export function SuspendDialog({ user, title, ...opening }: Opening & { user: AdminUserDetail; title: string }) {
   const write = useWrite();
   const [includeOwned, setIncludeOwned] = useState(true);
-  const owned = user.workspaces.filter(
-    (workspace) => workspace.role === "owner" && (workspace.status === "active" || workspace.status === "restricted"),
-  );
+  const { transport, scope } = useAdminApi();
+  const result = useQuery(adminUserWorkspacesOptions(transport, scope, user.id, OWNED));
+  const owned = result.data?.items ?? [];
 
   return (
     <ActionDialog
+      {...opening}
       permission="user.suspend"
-      trigger={trigger}
+      recipient={recipientOf(user)}
       title={title}
       consequences={SUSPEND_CONSEQUENCES}
       confirmLabel={title}
       successMessage="User suspended"
       destructive
       confirmText={user.email ?? user.id}
+      // Not before it is known whether there is anything to take with the account.
+      ready={result.data !== undefined}
       onOpen={() => setIncludeOwned(true)}
       onSubmit={async ({ reason, idempotencyKey }) => {
         const result = await suspendAdminUser(write(idempotencyKey), user.id, {
@@ -137,7 +83,13 @@ function SuspendDialog({
         }
       }}
     >
-      {owned.length > 0 ? (
+      {result.data === undefined ? (
+        result.error ? (
+          <ErrorState error={result.error} onRetry={() => void result.refetch()} />
+        ) : (
+          <Bone h="10" w="full" />
+        )
+      ) : owned.length > 0 ? (
         <Stack gap="1.5">
           <Checkbox checked={includeOwned} onCheckedChange={setIncludeOwned}>
             Also suspend the Workspaces they own
@@ -146,6 +98,7 @@ function SuspendDialog({
             {owned.map((workspace) => (
               <li key={workspace.id}>{workspace.name}</li>
             ))}
+            {result.data.nextCursor ? <li>and more</li> : null}
           </Stack>
           {includeOwned ? (
             <Text color="fg.muted" fontSize="12px">

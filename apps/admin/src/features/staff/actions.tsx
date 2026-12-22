@@ -61,24 +61,38 @@ export function AddStaff() {
 
 const nameOf = (member: AdminStaffRow) => member.name ?? member.email ?? member.userId;
 
-export function ChangeRole({ member }: { member: AdminStaffRow }) {
+const recipientOf = (member: AdminStaffRow) => ({
+  name: nameOf(member),
+  detail: member.name ? member.email : null,
+  plan: STAFF_ROLE_LABELS[member.role],
+  imageUrl: member.imageUrl,
+});
+
+/** Opened from a row's menu, which keeps the dialog mounted while its outcome is unknown. */
+export interface MemberDialogProps {
+  member: AdminStaffRow;
+  open: boolean;
+  onClose(unresolved: boolean): void;
+}
+
+export function ChangeRole({ member, ...dialog }: MemberDialogProps) {
   const write = useWrite();
   const [role, setRole] = useState(member.role);
 
   return (
     <ActionDialog
+      {...dialog}
       permission="staff.manage"
-      trigger={
-        <Button size="xs" variant="ghost">
-          Change role
-        </Button>
-      }
-      title={`Change the role of ${nameOf(member)}`}
+      title="Change role"
+      recipient={recipientOf(member)}
       confirmLabel="Change role"
       successMessage="Role changed"
       ready={role !== member.role}
-      onOpen={() => setRole(member.role)}
-      changes={[{ label: "Role", before: STAFF_ROLE_LABELS[member.role], after: STAFF_ROLE_LABELS[role] }]}
+      changes={
+        role === member.role
+          ? undefined
+          : [{ label: "Role", before: STAFF_ROLE_LABELS[member.role], after: STAFF_ROLE_LABELS[role] }]
+      }
       onSubmit={({ reason, idempotencyKey }) => updateAdminStaff(write(idempotencyKey), member.userId, { role, reason })}
     >
       <RoleField role={role} onChange={setRole} />
@@ -86,20 +100,16 @@ export function ChangeRole({ member }: { member: AdminStaffRow }) {
   );
 }
 
-export function SetAccess({ member }: { member: AdminStaffRow }) {
+export function SetAccess({ member, disabling, ...dialog }: MemberDialogProps & { disabling: boolean }) {
   const write = useWrite();
-  const disabling = member.status !== "disabled";
   const action = disabling ? "Disable" : "Enable";
 
   return (
     <ActionDialog
+      {...dialog}
       permission="staff.manage"
-      trigger={
-        <Button size="xs" variant="ghost">
-          {action}
-        </Button>
-      }
-      title={`${action} ${nameOf(member)}`}
+      title={`${action} access`}
+      recipient={recipientOf(member)}
       confirmLabel={`${action} access`}
       successMessage={disabling ? "Access disabled" : "Access enabled"}
       destructive={disabling}

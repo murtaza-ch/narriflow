@@ -11,6 +11,11 @@ export const ADMIN_WORKSPACE_STATUSES = [
   "closed",
 ] as const;
 
+export const ADMIN_WORKSPACE_ROLES = ["owner", "admin", "editor", "viewer"] as const;
+
+export const ADMIN_INVITE_STATUSES = ["pending", "accepted", "revoked", "expired"] as const;
+export type AdminInviteStatus = (typeof ADMIN_INVITE_STATUSES)[number];
+
 export const ADMIN_BILLING_HEALTH = [
   "current",
   "activating",
@@ -22,7 +27,8 @@ export const ADMIN_BILLING_HEALTH = [
 const tiers = pricingTierSchema.options as [PricingTier, ...PricingTier[]];
 const tier = pricingTierSchema;
 const status = z.enum(ADMIN_WORKSPACE_STATUSES);
-const role = z.enum(["owner", "admin", "editor", "viewer"]);
+const role = z.enum(ADMIN_WORKSPACE_ROLES);
+const userStatuses = ["active", "suspended", "deleted"] as const;
 
 /** `q` takes a Workspace or owner id, a Stripe `cus_` or `sub_` id, part of the owner's email, or part of the name. */
 export const adminWorkspacesListQuery = adminListQuery({
@@ -112,30 +118,45 @@ export const adminWorkspaceDetailSchema = z.object({
 });
 export type AdminWorkspaceDetail = z.infer<typeof adminWorkspaceDetailSchema>;
 
-export const adminWorkspaceMembersSchema = z.object({
-  members: z.array(
-    z.object({
-      userId: z.string(),
-      email: z.string().nullable(),
-      name: z.string().nullable(),
-      role,
-      userStatus: z.enum(["active", "suspended", "deleted"]),
-      joinedAt: z.string(),
-      lastSignInAt: z.string().nullable(),
-    }),
-  ),
-  invites: z.array(
-    z.object({
-      id: z.string(),
-      email: z.string(),
-      role,
-      status: z.enum(["pending", "accepted", "revoked", "expired"]),
-      expiresAt: z.string(),
-      createdAt: z.string(),
-    }),
-  ),
+/** `q` takes part of a member's name or email address. */
+export const adminWorkspaceMembersQuery = adminListQuery({
+  filters: { role: adminMultiSelect(ADMIN_WORKSPACE_ROLES), userStatus: adminMultiSelect(userStatuses) },
+  sorts: ["joinedAt"],
+  defaultSort: "joinedAt:asc",
 });
-export type AdminWorkspaceMembers = z.infer<typeof adminWorkspaceMembersSchema>;
+export type AdminWorkspaceMembersQuery = z.output<typeof adminWorkspaceMembersQuery>;
+
+export const adminWorkspaceMemberSchema = z.object({
+  userId: z.string(),
+  email: z.string().nullable(),
+  name: z.string().nullable(),
+  role,
+  userStatus: z.enum(userStatuses),
+  joinedAt: z.string(),
+  lastSignInAt: z.string().nullable(),
+});
+export type AdminWorkspaceMember = z.infer<typeof adminWorkspaceMemberSchema>;
+
+export const adminWorkspaceMemberPageSchema = adminPage(adminWorkspaceMemberSchema);
+
+export const adminWorkspaceInvitesQuery = adminListQuery({
+  filters: { status: adminMultiSelect(ADMIN_INVITE_STATUSES) },
+  sorts: ["createdAt"],
+  defaultSort: "createdAt:desc",
+});
+export type AdminWorkspaceInvitesQuery = z.output<typeof adminWorkspaceInvitesQuery>;
+
+export const adminWorkspaceInviteSchema = z.object({
+  id: z.string(),
+  email: z.string(),
+  role,
+  status: z.enum(ADMIN_INVITE_STATUSES),
+  expiresAt: z.string(),
+  createdAt: z.string(),
+});
+export type AdminWorkspaceInvite = z.infer<typeof adminWorkspaceInviteSchema>;
+
+export const adminWorkspaceInvitePageSchema = adminPage(adminWorkspaceInviteSchema);
 
 export const adminWorkspaceActivityQuery = adminListQuery({
   sorts: ["at"],

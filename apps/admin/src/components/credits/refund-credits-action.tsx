@@ -1,21 +1,23 @@
 import { refundAdminProjectCredits } from "@narriflow/api-client/admin/credits";
-import type { ReactElement } from "react";
 import { formatNumber } from "../../lib/format";
 import { useWrite } from "../../lib/use-write";
-import { ActionDialog } from "../action-dialog";
+import { ActionDialog, type ActionDialogProps } from "../action-dialog";
+import type { Opening } from "../billing/dialog-props";
 
 /** Refunds one project's settled credits. */
-export function RefundCreditsAction({ workspaceId, projectId, credits, trigger }: {
+export function RefundCreditsAction({ workspaceId, projectId, credits, recipient, ...opening }: Opening & {
   workspaceId: string;
   projectId: string;
   /** What the project was charged, when the caller knows it. */
   credits?: number;
-  trigger: ReactElement<{ onClick?: () => void; disabled?: boolean }>;
+  /** Who gets the credits back, when the caller knows it. */
+  recipient?: ActionDialogProps["recipient"];
 }) {
   const write = useWrite();
   return (
     <ActionDialog
-      trigger={trigger}
+      {...opening}
+      recipient={recipient}
       permission="usage.refund"
       title={credits === undefined ? "Refund credits" : `Refund ${formatNumber(credits)} credits`}
       description={`Project ${projectId}`}

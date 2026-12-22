@@ -1,5 +1,14 @@
 import { toaster } from "@narriflow/ui/components/toaster";
 import type { ActionDialogProps } from "../action-dialog";
+import type { RecipientProps } from "../recipient";
+import type { BillingTarget } from "./form";
+
+/** Who a billing dialog is about. */
+export const recipientOf = ({ workspaceName, ownerEmail, plan }: BillingTarget): RecipientProps => ({
+  name: workspaceName,
+  detail: ownerEmail,
+  plan,
+});
 
 /** How a billing action is opened: by its own button, or by the opener after a menu choice. */
 export type Opening = Pick<ActionDialogProps, "trigger" | "open" | "onClose">;

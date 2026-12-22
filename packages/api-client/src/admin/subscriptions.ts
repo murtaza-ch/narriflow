@@ -2,8 +2,12 @@ import type { SubscriptionsRoutes } from "@narriflow/api/types/admin-subscriptio
 import { adminSearchParams } from "@narriflow/validators/admin/list";
 import type {
   AdminApplyCouponInput,
+  AdminBillingAttemptsQuery,
   AdminBillingReasonInput,
+  AdminBillingTransitionsQuery,
+  AdminBillingWebhooksQuery,
   AdminFreePlanEndDateInput,
+  AdminPaymentsQuery,
   AdminPlanConfirmInput,
   AdminPlanQuoteInput,
   AdminRefundInput,
@@ -64,12 +68,83 @@ export function adminLiveSubscriptionOptions(transport: ApiTransport, scope: Ide
   });
 }
 
-export function adminPaymentsOptions(transport: ApiTransport, scope: IdentityScope, workspaceId: string) {
+export function adminPaymentsOptions(
+  transport: ApiTransport,
+  scope: IdentityScope,
+  workspaceId: string,
+  query: AdminPaymentsQuery,
+) {
   const client = subscriptionsClient(transport.identity(scope));
   return queryOptions({
-    queryKey: adminKey(scope, "subscriptions", "detail", { workspaceId, part: "payments" }),
+    queryKey: adminKey(scope, "subscriptions", "detail", { workspaceId, part: "payments", ...query }),
     queryFn: async ({ signal }) =>
-      (await client[":workspaceId"].payments.$get({ param: { workspaceId } }, { init: { signal } })).json(),
+      (
+        await client[":workspaceId"].payments.$get(
+          { param: { workspaceId }, query: adminSearchParams(query) },
+          { init: { signal } },
+        )
+      ).json(),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function adminBillingTransitionsOptions(
+  transport: ApiTransport,
+  scope: IdentityScope,
+  workspaceId: string,
+  query: AdminBillingTransitionsQuery,
+) {
+  const client = subscriptionsClient(transport.identity(scope));
+  return queryOptions({
+    queryKey: adminKey(scope, "subscriptions", "detail", { workspaceId, part: "transitions", ...query }),
+    queryFn: async ({ signal }) =>
+      (
+        await client[":workspaceId"].transitions.$get(
+          { param: { workspaceId }, query: adminSearchParams(query) },
+          { init: { signal } },
+        )
+      ).json(),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function adminBillingAttemptsOptions(
+  transport: ApiTransport,
+  scope: IdentityScope,
+  workspaceId: string,
+  query: AdminBillingAttemptsQuery,
+) {
+  const client = subscriptionsClient(transport.identity(scope));
+  return queryOptions({
+    queryKey: adminKey(scope, "subscriptions", "detail", { workspaceId, part: "attempts", ...query }),
+    queryFn: async ({ signal }) =>
+      (
+        await client[":workspaceId"].attempts.$get(
+          { param: { workspaceId }, query: adminSearchParams(query) },
+          { init: { signal } },
+        )
+      ).json(),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function adminBillingWebhooksOptions(
+  transport: ApiTransport,
+  scope: IdentityScope,
+  workspaceId: string,
+  query: AdminBillingWebhooksQuery,
+) {
+  const client = subscriptionsClient(transport.identity(scope));
+  return queryOptions({
+    queryKey: adminKey(scope, "subscriptions", "detail", { workspaceId, part: "webhooks", ...query }),
+    queryFn: async ({ signal }) =>
+      (
+        await client[":workspaceId"].webhooks.$get(
+          { param: { workspaceId }, query: adminSearchParams(query) },
+          { init: { signal } },
+        )
+      ).json(),
+    placeholderData: keepPreviousData,
   });
 }
 

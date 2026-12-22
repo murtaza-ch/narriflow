@@ -1,16 +1,16 @@
-import { Badge, Stack, Text } from "@chakra-ui/react";
+import { Badge, Clipboard, Flex, Text } from "@chakra-ui/react";
+import { IconButton } from "@narriflow/ui/components/button";
 import { STAFF_ROLE_LABELS } from "@narriflow/validators/admin/permissions";
 import type { AdminUserDetail } from "@narriflow/validators/admin/users";
 import type { ReactNode } from "react";
-import { CopyableId } from "../../components/copyable-id";
+import { ActionsMenu } from "../../components/actions-menu";
+import { AttentionList } from "../../components/attention-list";
 import { DetailLayout, DetailLoading } from "../../components/detail-layout";
 import { ErrorState } from "../../components/error-state";
 import { Panel } from "../../components/panel";
-import { Property, PropertyList } from "../../components/property-list";
 import { RelativeTime } from "../../components/relative-time";
-import { ToneBadge } from "../../components/tone-badge";
 import { UserStatusBadge } from "../../components/user-status";
-import { SuspensionActions } from "./actions/suspension";
+import { useUserActions } from "./actions/use-user-actions";
 import { useUser } from "./use-user";
 
 const TABS = [
@@ -19,87 +19,87 @@ const TABS = [
   ["Activity", "/users/$id/activity"],
 ] as const;
 
-const PROVIDERS: Record<AdminUserDetail["providers"][number], string> = {
-  google: "Google",
-  apple: "Apple",
-  microsoft: "Microsoft",
-  email_password: "Email and password",
-};
-
-/** Header, side column and tabs of one user. `children` is the tab. */
-export function UserDetail({ id, tags, children }: { id: string; tags?: ReactNode; children: ReactNode }) {
+/** Header and tabs of one user. `children` is the tab. */
+export function UserDetail({ id, children }: { id: string; children: ReactNode }) {
   const result = useUser(id);
-  const user = result.data;
 
-  if (!user) {
+  if (!result.data) {
     return result.error ? (
       <ErrorState error={result.error} onRetry={() => void result.refetch()} />
     ) : (
       <DetailLoading />
     );
   }
+  return (
+    <UserRecord key={id} user={result.data}>
+      {children}
+    </UserRecord>
+  );
+}
+
+function UserRecord({ user, children }: { user: AdminUserDetail; children: ReactNode }) {
+  const { groups, attention, dialogs } = useUserActions(user);
 
   return (
-    <DetailLayout
-      title={user.name ?? user.email ?? "User"}
-      badges={
-        <>
-          <UserStatusBadge status={user.status} />
-          {user.staffRole ? <Badge variant="outline">{STAFF_ROLE_LABELS[user.staffRole]}</Badge> : null}
-        </>
-      }
-      meta={
-        <>
-          <CopyableId value={user.id} label="user ID" />
-          <Text>{user.email ?? "No email"}</Text>
-        </>
-      }
-      tabs={TABS.map(([label, to]) => ({ label, link: { to, params: { id } } }))}
-      aside={
-        <>
-          <Panel title="Identity">
-            <PropertyList>
-              <Property label="Clerk ID">
-                <CopyableId value={user.clerkId} label="Clerk ID" />
-              </Property>
-              <Property label="Email">
-                {user.email ? (
-                  <Stack gap="1" align="flex-start">
-                    <Text>{user.email}</Text>
-                    <ToneBadge tone={user.emailVerifiedAt ? "success" : "warning"}>
-                      {user.emailVerifiedAt ? "Verified" : "Not verified"}
-                    </ToneBadge>
-                  </Stack>
-                ) : null}
-              </Property>
-              <Property label="Sign-in">
-                {user.providers.length > 0 ? user.providers.map((provider) => PROVIDERS[provider]).join(", ") : null}
-              </Property>
-              <Property label="Last sign-in">
-                <RelativeTime value={user.lastSignInAt} />
-              </Property>
-              <Property label="Created">
-                <RelativeTime value={user.createdAt} />
-              </Property>
-              {user.suspendedAt ? (
-                <Property label="Suspended">
-                  <RelativeTime value={user.suspendedAt} />
-                  {user.suspensionReason ? <Text color="fg.muted">{user.suspensionReason}</Text> : null}
-                </Property>
-              ) : null}
-              {user.deletedAt ? (
-                <Property label="Deleted">
-                  <RelativeTime value={user.deletedAt} />
-                </Property>
-              ) : null}
-            </PropertyList>
-          </Panel>
-          {tags}
-          <SuspensionActions userId={id} />
-        </>
-      }
-    >
-      {children}
-    </DetailLayout>
+    <>
+      <DetailLayout
+        title={user.name ?? user.email ?? "User"}
+        imageUrl={user.imageUrl}
+        badges={
+          user.status !== "active" || user.staffRole ? (
+            <>
+              {user.status === "active" ? null : <UserStatusBadge status={user.status} />}
+              {user.staffRole ? <Badge variant="outline">{STAFF_ROLE_LABELS[user.staffRole]}</Badge> : null}
+            </>
+          ) : undefined
+        }
+        meta={
+          <>
+            {user.email ? <Email value={user.email} /> : <Text>No email</Text>}
+            <Text>
+              {user.lastSignInAt ? (
+                <>
+                  Last sign-in <RelativeTime value={user.lastSignInAt} />
+                </>
+              ) : (
+                "Never signed in"
+              )}
+            </Text>
+            <Text>
+              Joined <RelativeTime value={user.createdAt} />
+            </Text>
+          </>
+        }
+        actions={<ActionsMenu groups={groups} />}
+        attention={
+          attention.length > 0 ? (
+            <Panel label="Needs attention" flush>
+              <AttentionList items={attention} />
+            </Panel>
+          ) : null
+        }
+        tabs={TABS.map(([label, to]) => ({ label, link: { to, params: { id: user.id } } }))}
+      >
+        {children}
+      </DetailLayout>
+      {dialogs}
+    </>
+  );
+}
+
+function Email({ value }: { value: string }) {
+  return (
+    <Flex as="span" align="center" gap="0.5" minW="0">
+      <Text as="span" overflowWrap="anywhere" minW="0">
+        {value}
+      </Text>
+      <Clipboard.Root value={value} flexShrink={0}>
+        <Clipboard.Trigger asChild>
+          <IconButton size="xs" variant="ghost" boxSize="6" minW="6" minH="6" aria-label="Copy email">
+            <Clipboard.Indicator />
+          </IconButton>
+        </Clipboard.Trigger>
+      </Clipboard.Root>
+    </Flex>
   );
 }

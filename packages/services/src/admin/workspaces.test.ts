@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { planLimits } from "@narriflow/validators";
-import { adminWorkspacesListQuery } from "@narriflow/validators/admin/workspaces";
+import { adminWorkspaceMembersQuery, adminWorkspacesListQuery } from "@narriflow/validators/admin/workspaces";
 import { workspaceCredits } from "./workspace-credits";
-import { mergeActivity, workspaceFilters, workspaceSearch } from "./workspaces";
+import { inviteStatus, inviteStatusWhere, memberFilters, mergeActivity, workspaceFilters, workspaceSearch } from "./workspaces";
 
 const ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
@@ -50,5 +50,33 @@ describe("mergeActivity", () => {
     const rows = () => [row("2026-01-02", "a"), row("2026-01-03", "b"), row("2026-01-02", "c")];
     expect(mergeActivity(rows(), "desc", 3).map((entry) => entry.id)).toEqual(["b", "c", "a"]);
     expect(mergeActivity(rows(), "asc", 2).map((entry) => entry.id)).toEqual(["a", "c"]);
+  });
+});
+
+describe("member and invite pages", () => {
+  test("members are narrowed inside the Workspace, by the person's account", () => {
+    const query = adminWorkspaceMembersQuery.parse({ q: "sam@", role: "admin,editor", userStatus: "suspended" });
+    expect(memberFilters(ID, query)).toEqual([
+      { workspaceId: ID },
+      { user: { primaryEmail: { contains: "sam@", mode: "insensitive" } } },
+      { role: { in: ["admin", "editor"] } },
+      { user: { OR: [{ deletedAt: null, suspendedAt: { not: null } }] } },
+    ]);
+  });
+
+  test("an invite status filter and the status shown read the dates the same way", () => {
+    const now = new Date("2026-12-22T10:00:00.000Z");
+    const past = new Date("2026-12-01T00:00:00.000Z");
+    const ahead = new Date("2027-01-01T00:00:00.000Z");
+    const invite = { acceptedAt: null, revokedAt: null, expiresAt: ahead };
+    expect([
+      inviteStatus({ ...invite, acceptedAt: past, revokedAt: past }, now),
+      inviteStatus({ ...invite, revokedAt: past, expiresAt: past }, now),
+      inviteStatus({ ...invite, expiresAt: now }, now),
+      inviteStatus(invite, now),
+    ]).toEqual(["accepted", "revoked", "expired", "pending"]);
+    expect(inviteStatusWhere("revoked", now)).toEqual({ acceptedAt: null, revokedAt: { not: null } });
+    expect(inviteStatusWhere("expired", now)).toEqual({ acceptedAt: null, revokedAt: null, expiresAt: { lte: now } });
+    expect(inviteStatusWhere("pending", now)).toEqual({ acceptedAt: null, revokedAt: null, expiresAt: { gt: now } });
   });
 });

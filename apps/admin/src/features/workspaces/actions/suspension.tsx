@@ -1,11 +1,9 @@
-import { Stack, Text } from "@chakra-ui/react";
 import { suspendAdminWorkspace, unsuspendAdminWorkspace } from "@narriflow/api-client/admin/suspensions";
-import { Button } from "@narriflow/ui/components/button";
 import type { AdminWorkspaceDetail } from "@narriflow/validators/admin/workspaces";
 import { ActionDialog } from "../../../components/action-dialog";
-import { Panel } from "../../../components/panel";
-import { RelativeTime } from "../../../components/relative-time";
+import type { Opening } from "../../../components/billing/dialog-props";
 import { useWrite } from "../../../lib/use-write";
+import { recipientOf } from "./recipient";
 
 const SUSPEND_CONSEQUENCES = [
   "Nothing new can start. Running jobs end, and credits held for unfinished work are returned.",
@@ -22,63 +20,37 @@ const UNSUSPEND_CONSEQUENCES = [
   "Work that ended while suspended does not restart. Posts not yet due go out as scheduled.",
 ];
 
-/** Suspend or unsuspend one Workspace. */
-export function SuspensionActions({ workspace }: { workspace: AdminWorkspaceDetail }) {
+export function SuspensionDialog({
+  workspace,
+  suspended,
+  ...opening
+}: Opening & { workspace: AdminWorkspaceDetail; suspended: boolean }) {
   const write = useWrite();
-  if (workspace.status === "closed") return null;
-  const suspended = workspace.suspendedAt !== null;
-  const pending = workspace.status === "pending_payment";
-
-  return (
-    <Panel title="Danger zone">
-      <Stack gap="3" align="flex-start" fontSize="13px">
-        {suspended ? (
-          <Text color="fg.muted">
-            Suspended <RelativeTime value={workspace.suspendedAt} />
-            {workspace.suspensionReason ? `: ${workspace.suspensionReason}` : null}
-          </Text>
-        ) : null}
-        {pending ? <Text color="fg.muted">A Workspace waiting for payment cannot do anything yet.</Text> : null}
-        {suspended ? (
-          <ActionDialog
-            key="unsuspend"
-            permission="workspace.suspend"
-            trigger={
-              <Button size="sm" variant="outline">
-                Unsuspend workspace
-              </Button>
-            }
-            title="Unsuspend workspace"
-            consequences={UNSUSPEND_CONSEQUENCES}
-            confirmLabel="Unsuspend workspace"
-            successMessage="Workspace unsuspended"
-            confirmText={workspace.name}
-            onSubmit={({ reason, idempotencyKey }) =>
-              unsuspendAdminWorkspace(write(idempotencyKey), workspace.id, { reason })
-            }
-          />
-        ) : (
-          <ActionDialog
-            key="suspend"
-            permission="workspace.suspend"
-            trigger={
-              <Button size="sm" variant="outline" colorPalette="danger" disabled={pending}>
-                Suspend workspace
-              </Button>
-            }
-            title="Suspend workspace"
-            description={`Stop all use of ${workspace.name} until staff unsuspend it.`}
-            consequences={SUSPEND_CONSEQUENCES}
-            confirmLabel="Suspend workspace"
-            successMessage="Workspace suspended"
-            destructive
-            confirmText={workspace.name}
-            onSubmit={({ reason, idempotencyKey }) =>
-              suspendAdminWorkspace(write(idempotencyKey), workspace.id, { reason })
-            }
-          />
-        )}
-      </Stack>
-    </Panel>
+  return suspended ? (
+    <ActionDialog
+      {...opening}
+      permission="workspace.suspend"
+      recipient={recipientOf(workspace)}
+      title="Unsuspend workspace"
+      consequences={UNSUSPEND_CONSEQUENCES}
+      confirmLabel="Unsuspend workspace"
+      successMessage="Workspace unsuspended"
+      confirmText={workspace.name}
+      onSubmit={({ reason, idempotencyKey }) => unsuspendAdminWorkspace(write(idempotencyKey), workspace.id, { reason })}
+    />
+  ) : (
+    <ActionDialog
+      {...opening}
+      permission="workspace.suspend"
+      recipient={recipientOf(workspace)}
+      title="Suspend workspace"
+      description={`Stop all use of ${workspace.name} until staff unsuspend it.`}
+      consequences={SUSPEND_CONSEQUENCES}
+      confirmLabel="Suspend workspace"
+      successMessage="Workspace suspended"
+      destructive
+      confirmText={workspace.name}
+      onSubmit={({ reason, idempotencyKey }) => suspendAdminWorkspace(write(idempotencyKey), workspace.id, { reason })}
+    />
   );
 }

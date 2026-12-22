@@ -2,7 +2,15 @@ import { z } from "zod";
 import { planChangeQuoteSchema, planChangeResultSchema } from "../billing-plan-change";
 import { billingIntervalSchema, paidPricingTierSchema, pricingTierSchema } from "../pricing";
 import { adminReasonSchema } from "./audit";
-import { adminBoolean, adminDateRange, adminListQuery, adminMultiSelect, adminPage } from "./list";
+import {
+  ADMIN_LIST_DEFAULT_LIMIT,
+  ADMIN_LIST_MAX_LIMIT,
+  adminBoolean,
+  adminDateRange,
+  adminListQuery,
+  adminMultiSelect,
+  adminPage,
+} from "./list";
 import { ADMIN_BILLING_HEALTH } from "./workspaces";
 
 export const ADMIN_PROVIDER_STATUSES = [
@@ -31,7 +39,7 @@ export const adminSubscriptionsListQuery = adminListQuery({
     renewing: adminDateRange(),
   },
   sorts: ["currentPeriodEndAt", "firstPastDueAt", "lastVerifiedAt", "createdAt"],
-  defaultSort: "currentPeriodEndAt:asc",
+  defaultSort: "createdAt:desc",
 });
 export type AdminSubscriptionsListQuery = z.output<typeof adminSubscriptionsListQuery>;
 
@@ -92,40 +100,67 @@ export const adminWorkspaceBillingSchema = z.object({
       lastVerifiedAt: timestamp,
     })
     .nullable(),
-  transitions: z.array(
-    z.object({
-      id: z.string(),
-      effectiveAt: z.string(),
-      previousTier: pricingTierSchema,
-      nextTier: pricingTierSchema,
-      previousStatus: z.string(),
-      nextStatus: z.string(),
-      providerStatus: z.string().nullable(),
-      reason: z.string(),
-      subscriptionId: z.string().nullable(),
-    }),
-  ),
-  attempts: z.array(
-    z.object({
-      id: z.string(),
-      kind: z.enum(["checkout", "plan_change"]),
-      tier: pricingTierSchema,
-      interval: z.string(),
-      status: z.string().nullable(),
-      paymentStatus: z.string().nullable(),
-      createdAt: z.string(),
-    }),
-  ),
-  webhooks: z.array(
-    z.object({
-      eventId: z.string(),
-      eventType: z.string(),
-      status: z.string(),
-      processedAt: z.string(),
-    }),
-  ),
 });
 export type AdminWorkspaceBilling = z.infer<typeof adminWorkspaceBillingSchema>;
+
+/**
+ * A Workspace's billing history, each list read a page at a time: newest first
+ * unless turned.
+ */
+export const adminBillingTransitionsQuery = adminListQuery({ sorts: ["createdAt"], defaultSort: "createdAt:desc" });
+export type AdminBillingTransitionsQuery = z.output<typeof adminBillingTransitionsQuery>;
+export const adminBillingTransitionSchema = z.object({
+  id: z.string(),
+  effectiveAt: z.string(),
+  previousTier: pricingTierSchema,
+  nextTier: pricingTierSchema,
+  previousStatus: z.string(),
+  nextStatus: z.string(),
+  providerStatus: z.string().nullable(),
+  reason: z.string(),
+  subscriptionId: z.string().nullable(),
+});
+export type AdminBillingTransition = z.infer<typeof adminBillingTransitionSchema>;
+export const adminBillingTransitionsPageSchema = adminPage(adminBillingTransitionSchema);
+
+export const ADMIN_BILLING_ATTEMPT_KINDS = ["checkout", "plan_change"] as const;
+export const adminBillingAttemptsQuery = adminListQuery({
+  filters: { kind: adminMultiSelect(ADMIN_BILLING_ATTEMPT_KINDS) },
+  sorts: ["createdAt"],
+  defaultSort: "createdAt:desc",
+});
+export type AdminBillingAttemptsQuery = z.output<typeof adminBillingAttemptsQuery>;
+export const adminBillingAttemptSchema = z.object({
+  id: z.string(),
+  kind: z.enum(ADMIN_BILLING_ATTEMPT_KINDS),
+  tier: pricingTierSchema,
+  interval: z.string(),
+  status: z.string().nullable(),
+  paymentStatus: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type AdminBillingAttempt = z.infer<typeof adminBillingAttemptSchema>;
+export const adminBillingAttemptsPageSchema = adminPage(adminBillingAttemptSchema);
+
+/** What an event of a billing account can be. An `unmapped` one has no account, so it is never listed here. */
+export const ADMIN_WEBHOOK_STATUSES = ["accepted", "reconciled", "ignored"] as const;
+export const adminBillingWebhooksQuery = adminListQuery({
+  filters: { status: adminMultiSelect(ADMIN_WEBHOOK_STATUSES) },
+  sorts: ["createdAt"],
+  defaultSort: "createdAt:desc",
+});
+export type AdminBillingWebhooksQuery = z.output<typeof adminBillingWebhooksQuery>;
+export const adminBillingWebhookSchema = z.object({
+  eventId: z.string(),
+  eventType: z.string(),
+  status: z.string(),
+  /** When it arrived. */
+  createdAt: z.string(),
+  /** When its status last changed. */
+  processedAt: z.string(),
+});
+export type AdminBillingWebhook = z.infer<typeof adminBillingWebhookSchema>;
+export const adminBillingWebhooksPageSchema = adminPage(adminBillingWebhookSchema);
 
 /** The subscription as Stripe has it now. */
 export const adminLiveSubscriptionSchema = z.object({
@@ -173,8 +208,17 @@ export const adminPaymentSchema = z.object({
   ),
 });
 export type AdminPayment = z.infer<typeof adminPaymentSchema>;
-export const adminPaymentsSchema = z.object({ items: z.array(adminPaymentSchema), hasMore: z.boolean() });
+export const adminPaymentsSchema = adminPage(adminPaymentSchema);
 export type AdminPayments = z.infer<typeof adminPaymentsSchema>;
+
+const chargeId = z.string().regex(/^(ch|py)_[A-Za-z0-9_]{1,128}$/);
+
+/** Stripe pages: the cursor is the last payment's ID, and it only goes older. */
+export const adminPaymentsQuery = z.strictObject({
+  cursor: chargeId.optional(),
+  limit: z.coerce.number().int().min(1).max(ADMIN_LIST_MAX_LIMIT).default(ADMIN_LIST_DEFAULT_LIMIT),
+});
+export type AdminPaymentsQuery = z.output<typeof adminPaymentsQuery>;
 
 const subscriptionId = z.string().regex(/^sub_[A-Za-z0-9_]{1,128}$/);
 /** The chosen day, ending at 23:59:59 UTC. */
@@ -192,7 +236,7 @@ export const adminPlanConfirmInput = z.strictObject({ quoteId: z.uuid(), reason:
 export const adminStartFreePlanInput = z.strictObject({ tier: paidPricingTierSchema, endsOn, reason: adminReasonSchema });
 export const adminFreePlanEndDateInput = z.strictObject({ subscriptionId, endsOn, reason: adminReasonSchema });
 export const adminRefundInput = z.strictObject({
-  chargeId: z.string().regex(/^(ch|py)_[A-Za-z0-9_]{1,128}$/),
+  chargeId,
   amountCents: z.number().int().positive().max(100_000_000),
   /** What had been refunded on the screen that asked, so a second refund is never made blind. */
   refundedCents: z.number().int().min(0).max(100_000_000),

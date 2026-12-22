@@ -1,5 +1,6 @@
 import type { CreditsRoutes } from "@narriflow/api/types/admin-credits";
 import type {
+  AdminCreditGrantsQuery,
   AdminCreditUsageQuery,
   AdminGrantCredits,
   AdminSetLimitOverride,
@@ -43,6 +44,26 @@ export function adminWorkspaceCreditsOptions(transport: ApiTransport, scope: Ide
       const response = await client.$get({ param: { workspaceId } }, { init: { signal } });
       return response.json();
     },
+  });
+}
+
+export function adminCreditGrantsOptions(
+  transport: ApiTransport,
+  scope: IdentityScope,
+  workspaceId: string,
+  query: AdminCreditGrantsQuery,
+) {
+  const client = creditsClient(transport.identity(scope));
+  return queryOptions({
+    queryKey: adminKey(scope, "credits", "detail", { workspaceId, part: "grants", query }),
+    queryFn: async ({ signal }) => {
+      const response = await client.grants.$get(
+        { param: { workspaceId }, query: adminSearchParams(query) },
+        { init: { signal } },
+      );
+      return response.json();
+    },
+    placeholderData: keepPreviousData,
   });
 }
 

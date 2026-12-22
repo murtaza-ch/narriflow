@@ -18,7 +18,8 @@ import { formatMoney, formatUtc } from "../../lib/format";
 import { useWrite } from "../../lib/use-write";
 import { ActionDialog } from "../action-dialog";
 import { tierName } from "../workspace-status";
-import { type Opening, reportSync } from "./dialog-props";
+import type { RecipientProps } from "../recipient";
+import { type Opening, recipientOf, reportSync } from "./dialog-props";
 import { type BillingTarget, freePlanDateBounds, isDateWithin } from "./form";
 
 const TIERS: PaidPricingTier[] = ["creator", "pro", "business"];
@@ -73,7 +74,7 @@ export function ChangePlan({ target, ...opening }: Opening & { target: BillingTa
       {...opening}
       permission="subscription.manage"
       title="Change plan"
-      description={target.workspaceName}
+      recipient={recipientOf(target)}
       confirmLabel="Change plan"
       successMessage="Plan change sent"
       ready={current !== null}
@@ -148,9 +149,9 @@ function EndDateField({ value, onChange }: { value: string; onChange(value: stri
 
 export function StartFreePlan({
   workspaceId,
-  workspaceName,
+  recipient,
   ...opening
-}: Opening & { workspaceId: string; workspaceName: string }) {
+}: Opening & { workspaceId: string; recipient: RecipientProps }) {
   const write = useWrite();
   const [tier, setTier] = useState<PaidPricingTier>("pro");
   const [endsOn, setEndsOn] = useState("");
@@ -159,7 +160,7 @@ export function StartFreePlan({
       {...opening}
       permission="plan.comp"
       title="Start a free plan"
-      description={workspaceName}
+      recipient={recipient}
       confirmLabel="Start free plan"
       successMessage="Free plan started"
       ready={isDateWithin(endsOn, freePlanDateBounds())}
@@ -192,9 +193,8 @@ export function ChangeFreePlanEnd({ target, ...opening }: Opening & { target: Bi
       {...opening}
       permission="plan.comp"
       title="Change end date"
-      description={
-        target.endsAt ? `The free plan ends ${formatUtc(new Date(target.endsAt))}.` : target.workspaceName
-      }
+      recipient={recipientOf(target)}
+      description={target.endsAt ? `The free plan ends ${formatUtc(new Date(target.endsAt))}.` : undefined}
       confirmLabel="Change date"
       successMessage="End date changed"
       ready={isDateWithin(endsOn, freePlanDateBounds())}
@@ -222,7 +222,7 @@ export function EndFreePlan({ target, ...opening }: Opening & { target: BillingT
       {...opening}
       permission="plan.comp"
       title="End free plan"
-      description={target.workspaceName}
+      recipient={recipientOf(target)}
       confirmLabel="End it now"
       successMessage="Free plan ended"
       destructive

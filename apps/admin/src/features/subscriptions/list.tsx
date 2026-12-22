@@ -1,9 +1,5 @@
-import { Flex, Grid, IconButton } from "@chakra-ui/react";
-import {
-  adminSubscriptionListOptions,
-  adminSubscriptionSummaryOptions,
-} from "@narriflow/api-client/admin/subscriptions";
-import { ActionMenu, type ActionMenuItem } from "@narriflow/ui/components/menu";
+import { Box, Stack, Text } from "@chakra-ui/react";
+import { adminSubscriptionListOptions } from "@narriflow/api-client/admin/subscriptions";
 import {
   ADMIN_PROVIDER_STATUSES,
   type AdminSubscriptionRow,
@@ -12,34 +8,37 @@ import {
 import { ADMIN_BILLING_HEALTH } from "@narriflow/validators/admin/workspaces";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Ellipsis } from "lucide-react";
+import { CreditCard, ExternalLink, Layers, RefreshCw, TicketPercent, Undo2, XCircle } from "lucide-react";
 import { useState } from "react";
-import type { Opening } from "../../components/billing/dialog-props";
+import { ActionsMenu, type MenuActionGroup } from "../../components/actions-menu";
+import { type Opening, recipientOf } from "../../components/billing/dialog-props";
 import { type BillingTarget, subscriptionActions } from "../../components/billing/form";
-import { ProviderStatusBadge, providerStatusLabel } from "../../components/billing/status";
+import { ChangePlan } from "../../components/billing/plan-actions";
+import { providerStatusLabel } from "../../components/billing/status";
+import { stripeUrl } from "../../lib/stripe";
 import {
   ApplyCoupon,
   CancelAtPeriodEnd,
   ReconcileBilling,
   ResumeSubscription,
 } from "../../components/billing/subscription-actions";
-import { ErrorState } from "../../components/error-state";
 import type { FilterDefinition } from "../../components/filters/types";
 import { useMenuDialogs } from "../../components/menu-dialogs";
 import { Page } from "../../components/page";
 import { RelativeTime } from "../../components/relative-time";
-import { StatCard } from "../../components/stat-card";
 import { createResourceColumns } from "../../components/table/columns";
 import { Identity } from "../../components/table/identity";
 import { ResourceList } from "../../components/table/resource-list";
 import { ToneBadge } from "../../components/tone-badge";
 import { HEALTH, HealthBadge, tierName } from "../../components/workspace-status";
+import { useApp } from "../../lib/app-context";
 import { formatMoney, formatNumber } from "../../lib/format";
-import { useCan } from "../../lib/staff";
 import { useAdminApi } from "../../lib/use-admin-api";
 import { useListQuery } from "../../lib/use-list-query";
+import { periodEndOf, renewalNeedsCheck, subscriptionState } from "./facts";
+import { SubscriptionSummary, VIEWS } from "./summary";
 
-type RowAction = "reconcile" | "cancel" | "resume" | "coupon";
+type RowAction = "change" | "coupon" | "reconcile" | "cancel" | "resume";
 type Choice = { row: AdminSubscriptionRow; action: RowAction };
 type Choose = (choice: Choice) => void;
 
@@ -54,62 +53,52 @@ function buildColumns(choose: Choose) {
     }),
     column.accessor("tier", {
       header: "Plan",
-      meta: { width: "144px", mobile: "detail" },
-      cell: (cell) => [tierName(cell.getValue()), cell.row.original.interval].filter(Boolean).join(" · "),
+      meta: { width: "160px", mobile: "detail", lines: 2 },
+      cell: (cell) => <Plan row={cell.row.original} />,
     }),
     column.accessor("providerStatus", {
+      id: "status",
       header: "Status",
-      meta: { width: "136px", mobile: "status" },
-      cell: (cell) => <ProviderStatusBadge status={cell.getValue()} complimentary={cell.row.original.complimentary} />,
-    }),
-    column.accessor("health", {
-      header: "Health",
-      meta: { width: "200px" },
-      cell: (cell) => (
-        <span title={cell.row.original.attentionReason ?? undefined}>
-          <HealthBadge health={cell.getValue()} />
-        </span>
-      ),
-    }),
-    column.accessor("estimatedMrrUsd", {
-      header: "Est. MRR",
-      meta: { align: "end", width: "96px", mobile: "detail", mobileLabel: "MRR" },
-      cell: (cell) =>
-        cell.row.original.providerStatus === "trialing" ? "$0 (trial)" : formatMoney(Math.round(cell.getValue() * 100)),
-    }),
-    column.accessor("synchronizedSeats", {
-      header: "Extra seats",
-      meta: { align: "end", width: "96px", hidden: true },
-      cell: (cell) => {
-        const { tier, desiredSeats } = cell.row.original;
-        const billed = cell.getValue() ?? 0;
-        if (tier !== "business") return "—";
-        return billed === desiredSeats || cell.row.original.complimentary ? (
-          formatNumber(billed)
-        ) : (
-          <ToneBadge tone="warning">
-            {formatNumber(billed)} of {formatNumber(desiredSeats)}
-          </ToneBadge>
-        );
-      },
+      meta: { width: "144px", mobile: "status" },
+      cell: (cell) => <Status row={cell.row.original} />,
     }),
     column.accessor("currentPeriodEndAt", {
       header: "Renews or ends",
-      meta: { sortField: "currentPeriodEndAt", sortFirst: "asc", width: "176px" },
-      cell: (cell) => {
-        const value = cell.getValue();
-        return (
-          <Flex as="span" gap="2" align="center">
-            {value ? <RelativeTime value={value} /> : "—"}
-            {cell.row.original.cancelAtPeriodEnd ? <ToneBadge tone="warning">Cancels</ToneBadge> : null}
-          </Flex>
-        );
-      },
+      meta: { sortField: "currentPeriodEndAt", sortFirst: "asc", width: "144px", mobile: "detail", mobileLabel: "Period end" },
+      cell: (cell) => <PeriodEnd row={cell.row.original} />,
+    }),
+    column.accessor("estimatedMrrUsd", {
+      header: "Est. MRR",
+      meta: { align: "end", width: "96px" },
+      cell: (cell) => (
+        <Text as="span" color={cell.getValue() ? undefined : "fg.muted"}>
+          {formatMoney(Math.round(cell.getValue() * 100))}
+        </Text>
+      ),
+    }),
+    column.accessor("createdAt", {
+      header: "Created",
+      meta: { sortField: "createdAt", width: "120px" },
+      cell: (cell) => <RelativeTime value={cell.getValue()} />,
+    }),
+    column.accessor("health", {
+      header: "Billing health",
+      meta: { width: "200px", hidden: true },
+      cell: (cell) => <HealthBadge health={cell.getValue()} />,
     }),
     column.accessor("lastVerifiedAt", {
       header: "Last synced",
-      meta: { sortField: "lastVerifiedAt", width: "128px" },
+      meta: { sortField: "lastVerifiedAt", width: "128px", hidden: true },
       cell: (cell) => <RelativeTime value={cell.getValue()} />,
+    }),
+    column.accessor("subscriptionId", {
+      header: "Stripe subscription",
+      meta: { width: "240px", hidden: true },
+      cell: (cell) => (
+        <Text as="span" fontFamily="mono" fontSize="12px" color="fg.muted" title={cell.getValue() ?? undefined}>
+          {cell.getValue() ?? "—"}
+        </Text>
+      ),
     }),
     column.display({
       id: "actions",
@@ -120,6 +109,64 @@ function buildColumns(choose: Choose) {
   ]);
 }
 
+/** Tier and interval; seats only when there are some to speak of. */
+function Plan({ row }: { row: AdminSubscriptionRow }) {
+  const { tier, interval, desiredSeats, complimentary } = row;
+  const billed = row.synchronizedSeats ?? 0;
+  const mismatch = tier === "business" && !complimentary && billed !== desiredSeats;
+  return (
+    <Stack as="span" gap="0" align="flex-start">
+      <Text as="span">
+        {[tierName(tier), tier === "free" ? null : interval === "annual" ? "Annual" : interval === "monthly" ? "Monthly" : null]
+          .filter(Boolean)
+          .join(" · ")}
+      </Text>
+      {mismatch ? (
+        <ToneBadge tone="warning">
+          {formatNumber(billed)} of {formatNumber(desiredSeats)} seats billed
+        </ToneBadge>
+      ) : tier === "business" && billed > 0 ? (
+        <Text as="span" fontSize="12px" lineHeight="16px" color="fg.muted">
+          {formatNumber(billed)} extra {billed === 1 ? "seat" : "seats"}
+        </Text>
+      ) : null}
+    </Stack>
+  );
+}
+
+function Status({ row }: { row: AdminSubscriptionRow }) {
+  const state = subscriptionState(row);
+  const facts = [
+    row.providerStatus ? `Stripe: ${providerStatusLabel(row.providerStatus)}` : null,
+    `Billing: ${HEALTH[row.health as keyof typeof HEALTH]?.label ?? row.health}`,
+    row.attentionReason,
+  ].filter(Boolean);
+  return (
+    <Box as="span" display="inline-block" verticalAlign="middle" title={facts.join("\n")}>
+      {state ? <ToneBadge tone={state.tone}>{state.label}</ToneBadge> : "—"}
+    </Box>
+  );
+}
+
+function PeriodEnd({ row }: { row: AdminSubscriptionRow }) {
+  const endsAt = periodEndOf(row);
+  return (
+    // One line on a phone, where the value follows its label.
+    <Stack
+      as="span"
+      display="inline-flex"
+      direction={{ base: "row", md: "column" }}
+      gap={{ base: "2", md: "0" }}
+      align={{ base: "center", md: "flex-start" }}
+    >
+      <RelativeTime value={endsAt} absolute />
+      {renewalNeedsCheck({ ...row, endsAt }) ? (
+        <ToneBadge tone="warning">Check renewal</ToneBadge>
+      ) : null}
+    </Stack>
+  );
+}
+
 const targetOf = (row: AdminSubscriptionRow): BillingTarget => ({
   workspaceId: row.workspaceId,
   workspaceName: row.workspaceName,
@@ -127,44 +174,67 @@ const targetOf = (row: AdminSubscriptionRow): BillingTarget => ({
   providerStatus: row.providerStatus,
   cancelAtPeriodEnd: row.cancelAtPeriodEnd,
   complimentary: row.complimentary,
-  endsAt: row.providerStatus === "trialing" ? (row.trialEndAt ?? row.currentPeriodEndAt) : row.currentPeriodEndAt,
+  endsAt: periodEndOf(row),
+  ownerEmail: row.ownerEmail,
+  plan: tierName(row.tier),
 });
 
 function RowMenu({ row, onChoose }: { row: AdminSubscriptionRow; onChoose: Choose }) {
   const navigate = useNavigate();
-  const canReconcile = useCan("billing.reconcile");
-  const canManage = useCan("subscription.manage");
+  const { env } = useApp();
   const actions = new Set(subscriptionActions(targetOf(row)));
   // Opened after the menu has given focus back, or the dialog closes at once.
   const choose = (action: RowAction) => () => setTimeout(() => onChoose({ row, action }), 0);
-  const items: ActionMenuItem[] = [
+  const manage = "subscription.manage" as const;
+
+  const groups: MenuActionGroup[] = [
     {
-      value: "open",
-      label: "Open billing",
-      onSelect: () => void navigate({ to: "/workspaces/$id/billing", params: { id: row.workspaceId } }),
+      actions: [
+        {
+          key: "open",
+          label: "Open workspace",
+          icon: Layers,
+          onSelect: () => void navigate({ to: "/workspaces/$id/billing", params: { id: row.workspaceId } }),
+        },
+        {
+          key: "stripe",
+          label: "Open in Stripe",
+          icon: ExternalLink,
+          href: row.subscriptionId ? stripeUrl(env.appEnv, "subscriptions", row.subscriptionId) : undefined,
+          blocked: row.subscriptionId ? undefined : "No subscription in Stripe",
+        },
+      ],
     },
-    { value: "reconcile", label: "Reconcile", disabled: !canReconcile, onSelect: choose("reconcile") },
+    {
+      actions: [
+        ...(actions.has("change_plan")
+          ? [{ key: "change", label: "Change plan", icon: CreditCard, permission: manage, onSelect: choose("change") }]
+          : []),
+        ...(actions.has("apply_coupon")
+          ? [{ key: "coupon", label: "Apply coupon", icon: TicketPercent, permission: manage, onSelect: choose("coupon") }]
+          : []),
+        {
+          key: "reconcile",
+          label: "Reconcile billing",
+          icon: RefreshCw,
+          permission: "billing.reconcile" as const,
+          onSelect: choose("reconcile"),
+        },
+      ],
+    },
+    {
+      actions: actions.has("resume")
+        ? [{ key: "resume", label: "Undo cancellation", icon: Undo2, permission: manage, onSelect: choose("resume") }]
+        : [],
+    },
+    {
+      danger: true,
+      actions: actions.has("cancel_at_period_end")
+        ? [{ key: "cancel", label: "Cancel at period end", icon: XCircle, permission: manage, onSelect: choose("cancel") }]
+        : [],
+    },
   ];
-  if (actions.has("cancel_at_period_end")) {
-    items.push({ value: "cancel", label: "Cancel at period end", disabled: !canManage, onSelect: choose("cancel") });
-  }
-  if (actions.has("resume")) {
-    items.push({ value: "resume", label: "Undo cancellation", disabled: !canManage, onSelect: choose("resume") });
-  }
-  if (actions.has("apply_coupon")) {
-    items.push({ value: "coupon", label: "Apply coupon", disabled: !canManage, onSelect: choose("coupon") });
-  }
-  return (
-    <ActionMenu
-      ariaLabel={`Actions for ${row.workspaceName}`}
-      items={items}
-      trigger={
-        <IconButton size="xs" variant="ghost" aria-label={`Actions for ${row.workspaceName}`}>
-          <Ellipsis size={14} />
-        </IconButton>
-      }
-    />
-  );
+  return <ActionsMenu iconOnly label={`Actions for ${row.workspaceName}`} groups={groups} />;
 }
 
 const FILTERS: FilterDefinition[] = [
@@ -201,33 +271,7 @@ const FILTERS: FilterDefinition[] = [
   { key: "needsAttention", label: "Needs attention", type: "boolean" },
 ];
 
-const VIEWS = [
-  { name: "All", search: {} },
-  { name: "Active", search: { providerStatus: ["active"] } },
-  { name: "Past due or attention", search: { needsAttention: true } },
-  { name: "Free plans and trials", search: { providerStatus: ["trialing"] } },
-  { name: "Cancelling", search: { cancelAtPeriodEnd: true, providerStatus: ["active", "past_due"] } },
-  { name: "Ending in 7 days", search: { endsSoon: true } },
-];
-
-function Summary() {
-  const { transport, scope } = useAdminApi();
-  const result = useQuery(adminSubscriptionSummaryOptions(transport, scope));
-  if (result.error && !result.data) return <ErrorState error={result.error} onRetry={() => void result.refetch()} />;
-  const cards = [
-    ["Active paid", result.data?.active],
-    ["Trials and free plans", result.data?.trialing],
-    ["Past due or attention", result.data?.needsAttention],
-    ["Cancelling at period end", result.data?.cancelling],
-  ] as const;
-  return (
-    <Grid templateColumns={{ base: "repeat(2, minmax(0, 1fr))", lg: "repeat(4, minmax(0, 1fr))" }} gap="3">
-      {cards.map(([label, value]) => (
-        <StatCard key={label} label={label} value={formatNumber(value ?? 0)} loading={result.isPending} />
-      ))}
-    </Grid>
-  );
-}
+const PRESETS = Object.values(VIEWS);
 
 export function SubscriptionList() {
   const list = useListQuery(adminSubscriptionsListQuery);
@@ -237,8 +281,8 @@ export function SubscriptionList() {
   const [columns] = useState(() => buildColumns(menu.choose));
 
   return (
-    <Page title="Subscriptions" description="Paid plans, trials and free plans. Revenue figures are estimates at list price.">
-      <Summary />
+    <Page title="Subscriptions" note="Totals count every workspace. MRR is an estimate at list price.">
+      <SubscriptionSummary />
       <ResourceList
         id="subscriptions"
         label="Subscriptions"
@@ -248,7 +292,7 @@ export function SubscriptionList() {
         searchPlaceholder="Workspace, owner or ID"
         searchHint="Search by workspace, owner email, ID, cus_ or sub_"
         filters={FILTERS}
-        views={VIEWS}
+        views={PRESETS}
         getRowId={(row) => row.workspaceId}
         rowLink={(row) => ({ to: "/workspaces/$id/billing", params: { id: row.workspaceId } })}
         empty={{ title: "No subscriptions yet", description: "They appear after the first paid plan." }}
@@ -261,8 +305,9 @@ export function SubscriptionList() {
 }
 
 function ChosenAction({ row, action, opening }: Choice & { opening: Opening }) {
-  if (action === "reconcile") return <ReconcileBilling workspaceId={row.workspaceId} {...opening} />;
   const target = targetOf(row);
+  if (action === "reconcile") return <ReconcileBilling workspaceId={row.workspaceId} recipient={recipientOf(target)} {...opening} />;
+  if (action === "change") return <ChangePlan target={target} {...opening} />;
   if (action === "cancel") return <CancelAtPeriodEnd target={target} {...opening} />;
   if (action === "resume") return <ResumeSubscription target={target} {...opening} />;
   return <ApplyCoupon target={target} {...opening} />;

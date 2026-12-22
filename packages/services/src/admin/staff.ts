@@ -4,6 +4,7 @@ import type { AdminStaffListQuery, AdminStaffRow, AdminStaffUpdate } from "@narr
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { ExpectedDomainFailureError } from "../expected-domain-failure";
 import type { AdminActionOutcome } from "./admin-action";
+import { fullName } from "./workspaces";
 
 /** Clerk ids that are always Owner, from the API's configuration. */
 type Allowlist = ReadonlySet<string>;
@@ -40,7 +41,7 @@ const ACCOUNT = {
   lastSignInAt: true,
   deletedAt: true,
   suspendedAt: true,
-  staffMember: { select: { role: true, disabledAt: true, createdAt: true } },
+  staffMember: { select: { role: true, disabledAt: true, createdAt: true, addedByUserId: true } },
 } satisfies Prisma.UserSelect;
 
 export type StaffListAccount = Prisma.UserGetPayload<{ select: typeof ACCOUNT }>;
@@ -53,6 +54,8 @@ export function staffRows(
   query: Pick<AdminStaffListQuery, "q" | "role" | "status" | "sort">,
 ): AdminStaffRow[] {
   const needle = query.q?.toLowerCase();
+  // Only staff add staff, and nobody leaves the table, so the author is one of these accounts.
+  const names = new Map(accounts.map((account) => [account.id, fullName(account) ?? account.primaryEmail]));
   const rows = accounts.flatMap((account): AdminStaffRow[] => {
     const allowlisted = allowlist.has(account.clerkId);
     const member = account.staffMember;
@@ -62,7 +65,7 @@ export function staffRows(
       {
         userId: account.id,
         email: account.primaryEmail,
-        name: [account.firstName, account.lastName].filter(Boolean).join(" ") || null,
+        name: fullName(account),
         imageUrl: account.imageUrl,
         role,
         allowlisted,
@@ -70,6 +73,7 @@ export function staffRows(
         lastSignInAt: account.lastSignInAt?.toISOString() ?? null,
         lastActionAt: lastActions.get(account.id)?.toISOString() ?? null,
         addedAt: member?.createdAt.toISOString() ?? null,
+        addedBy: names.get(member?.addedByUserId ?? "") ?? null,
       },
     ];
   });

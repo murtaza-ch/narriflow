@@ -2,6 +2,7 @@ import type { readAdminCreditDays } from "@narriflow/services/admin/credit-days"
 import type { AdminCredits } from "@narriflow/services/admin/credits";
 import {
   adminCreditDaysQuery,
+  adminCreditGrantsQuery,
   adminCreditReasonSchema,
   adminCreditUsageQuery,
   adminGrantCreditsSchema,
@@ -20,6 +21,7 @@ const read = { kind: "staff", permission: "platform.read" } as const;
 
 export const creditsAdmission = {
   "GET /admin/credits/workspaces/:workspaceId": read,
+  "GET /admin/credits/workspaces/:workspaceId/grants": read,
   "GET /admin/credits/workspaces/:workspaceId/usage": read,
   "GET /admin/workspaces/:workspaceId/credits/daily": read,
   "POST /admin/credits/workspaces/:workspaceId/grants": { kind: "staff", permission: "credits.grant", audit: "credits.grant" },
@@ -42,6 +44,9 @@ export function createCreditsRoutes({ credits, creditDays }: CreditsRouteDeps) {
   return createRouteApp(creditsAdmission)
     .get("/admin/credits/workspaces/:workspaceId", uuidParams("workspaceId"), async (c) =>
       c.json(found(await credits.read(c.req.valid("param").workspaceId))),
+    )
+    .get("/admin/credits/workspaces/:workspaceId/grants", uuidParams("workspaceId"), validate("query", adminCreditGrantsQuery), async (c) =>
+      c.json(found(await credits.grants(c.req.valid("param").workspaceId, c.req.valid("query")))),
     )
     .get("/admin/credits/workspaces/:workspaceId/usage", uuidParams("workspaceId"), validate("query", adminCreditUsageQuery), async (c) =>
       c.json(await credits.usage(c.req.valid("param").workspaceId, c.req.valid("query"))),

@@ -1,15 +1,18 @@
 import { getPrismaClient } from "@narriflow/db/client";
-import { adminDateBounds } from "@narriflow/validators/admin/list";
+import { adminDateBounds, type AdminPage } from "@narriflow/validators/admin/list";
 import type { StaffRole } from "@narriflow/validators/admin/permissions";
 import type {
   AdminUserActivityEntry,
   AdminUserActivityQuery,
+  AdminUserApiKey,
+  AdminUserApiKeysQuery,
   AdminUserDetail,
   AdminUserRow,
   AdminUserSession,
   AdminUserSessions,
-  AdminUserStatus,
   AdminUsersListQuery,
+  AdminUserWorkspace,
+  AdminUserWorkspacesQuery,
 } from "@narriflow/validators/admin/users";
 import type { Prisma } from "@prisma/client";
 import { ExpectedDomainFailureError } from "../expected-domain-failure";
@@ -17,11 +20,10 @@ import type { AdminActionRequest } from "./admin-action";
 import type { AdminActions } from "./admin-action-runtime";
 import { type KeysetClause, keysetPage } from "./keyset";
 import { readStaffUserIds } from "./staff";
+import { USER_STATUS_WHERE, userSearch, userStatus } from "./user-facts";
 import { fullName, mergeActivity } from "./workspaces";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const MEMBERSHIP_LIMIT = 100;
-const API_KEY_LIMIT = 100;
+export { userSearch, userStatus };
 
 /** Clerk user IDs that are always staff Owners. */
 type StaffAllowlist = ReadonlySet<string>;
@@ -40,24 +42,6 @@ function database() {
   return prisma;
 }
 
-export function userSearch(q: string): Prisma.UserWhereInput {
-  if (UUID.test(q)) return { id: q };
-  if (q.startsWith("user_")) return { clerkId: q };
-  const contains = (value: string) => ({ contains: value, mode: "insensitive" as const });
-  if (q.includes("@")) return { primaryEmail: contains(q) };
-  return {
-    AND: q.split(/\s+/).map((word) => ({
-      OR: [{ firstName: contains(word) }, { lastName: contains(word) }, { primaryEmail: contains(word) }],
-    })),
-  };
-}
-
-const STATUS_WHERE: Record<AdminUserStatus, Prisma.UserWhereInput> = {
-  active: { deletedAt: null, suspendedAt: null },
-  suspended: { deletedAt: null, suspendedAt: { not: null } },
-  deleted: { deletedAt: { not: null } },
-};
-
 /** `taggedIds` carry one of the filtered tags; `staffIds` have a live staff role. */
 export function userFilters(
   query: AdminUsersListQuery,
@@ -66,7 +50,7 @@ export function userFilters(
   const staff: Prisma.UserWhereInput = { id: { in: context.staffIds }, deletedAt: null, suspendedAt: null };
   return [
     ...(query.q ? [userSearch(query.q)] : []),
-    ...(query.status ? [{ OR: query.status.map((status) => STATUS_WHERE[status]) }] : []),
+    ...(query.status ? [{ OR: query.status.map((status) => USER_STATUS_WHERE[status]) }] : []),
     ...(query.verified === undefined ? [] : [{ emailVerifiedAt: query.verified ? { not: null } : null }]),
     ...(query.staff === undefined ? [] : [query.staff ? staff : { NOT: staff }]),
     ...(query.tag ? [{ id: { in: context.taggedIds } }] : []),
@@ -74,8 +58,16 @@ export function userFilters(
   ];
 }
 
-export function userStatus(user: { deletedAt: Date | null; suspendedAt: Date | null }): AdminUserStatus {
-  return user.deletedAt ? "deleted" : user.suspendedAt ? "suspended" : "active";
+export function userWorkspaceFilters(
+  userId: string,
+  query: AdminUserWorkspacesQuery,
+): Prisma.WorkspaceMemberWhereInput[] {
+  return [
+    { userId },
+    ...(query.q ? [{ workspace: { name: { contains: query.q, mode: "insensitive" as const } } }] : []),
+    ...(query.role ? [{ role: { in: query.role } }] : []),
+    ...(query.status ? [{ workspace: { status: { in: query.status } } }] : []),
+  ];
 }
 
 /** The role staff admission would give this person now. */
@@ -194,31 +186,6 @@ export function createAdminUsers(options: AdminUsersOptions) {
           emailVerifiedAt: true,
           suspensionReason: true,
           authIdentities: { select: { provider: true }, orderBy: { linkedAt: "asc" } },
-          workspaceMemberships: {
-            orderBy: [{ joinedAt: "asc" }, { id: "asc" }],
-            take: MEMBERSHIP_LIMIT,
-            select: {
-              role: true,
-              joinedAt: true,
-              workspace: {
-                select: { id: true, name: true, personalOwnerUserId: true, pricingTier: true, status: true },
-              },
-            },
-          },
-          apiKeys: {
-            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-            take: API_KEY_LIMIT,
-            select: {
-              id: true,
-              name: true,
-              prefix: true,
-              workspaceId: true,
-              scopes: true,
-              lastUsedAt: true,
-              revokedAt: true,
-              createdAt: true,
-            },
-          },
         },
       });
       if (!user) return null;
@@ -235,7 +202,41 @@ export function createAdminUsers(options: AdminUsersOptions) {
         suspendedAt: user.suspendedAt?.toISOString() ?? null,
         suspensionReason: user.suspensionReason,
         deletedAt: user.deletedAt?.toISOString() ?? null,
-        workspaces: user.workspaceMemberships.map(({ role, joinedAt, workspace }) => ({
+      };
+    },
+
+    async workspaces(userId: string, query: AdminUserWorkspacesQuery): Promise<AdminPage<AdminUserWorkspace> | null> {
+      const filters = userWorkspaceFilters(userId, query);
+      const [user, page] = await Promise.all([
+        db().user.findUnique({ where: { id: userId }, select: { id: true } }),
+        keysetPage({
+          sort: query.sort,
+          cursor: query.cursor,
+          limit: query.limit,
+          type: "date",
+          rows: (clause) => {
+            const { where, orderBy, take } = clause();
+            return db().workspaceMember.findMany({
+              where: { AND: [...filters, where] },
+              orderBy,
+              take,
+              select: {
+                id: true,
+                role: true,
+                joinedAt: true,
+                workspace: {
+                  select: { id: true, name: true, personalOwnerUserId: true, pricingTier: true, status: true },
+                },
+              },
+            });
+          },
+          position: (row) => ({ value: row.joinedAt, id: row.id }),
+        }),
+      ]);
+      if (!user) return null;
+      return {
+        nextCursor: page.nextCursor,
+        items: page.items.map(({ role, joinedAt, workspace }) => ({
           id: workspace.id,
           name: workspace.name,
           isPersonal: workspace.personalOwnerUserId !== null,
@@ -244,7 +245,37 @@ export function createAdminUsers(options: AdminUsersOptions) {
           role,
           joinedAt: joinedAt.toISOString(),
         })),
-        apiKeys: user.apiKeys.map((key) => ({
+      };
+    },
+
+    async apiKeys(userId: string, query: AdminUserApiKeysQuery): Promise<AdminPage<AdminUserApiKey> | null> {
+      const filters: Prisma.ApiKeyWhereInput[] = [
+        { userId },
+        ...(query.active === undefined ? [] : [{ revokedAt: query.active ? null : { not: null } }]),
+      ];
+      const [user, page] = await Promise.all([
+        db().user.findUnique({ where: { id: userId }, select: { id: true } }),
+        keysetPage({
+          sort: query.sort,
+          cursor: query.cursor,
+          limit: query.limit,
+          type: "date",
+          rows: (clause) => {
+            const { where, orderBy, take } = clause();
+            return db().apiKey.findMany({
+              where: { AND: [...filters, where] },
+              orderBy,
+              take,
+              select: { id: true, name: true, prefix: true, scopes: true, lastUsedAt: true, revokedAt: true, createdAt: true },
+            });
+          },
+          position: (row) => ({ value: row.createdAt, id: row.id }),
+        }),
+      ]);
+      if (!user) return null;
+      return {
+        nextCursor: page.nextCursor,
+        items: page.items.map((key) => ({
           ...key,
           lastUsedAt: key.lastUsedAt?.toISOString() ?? null,
           revokedAt: key.revokedAt?.toISOString() ?? null,
@@ -293,8 +324,13 @@ export function createAdminUsers(options: AdminUsersOptions) {
       const user = await db().user.findUnique({ where: { id: userId }, select: { id: true } });
       if (!user) return null;
       const shows = (kind: AdminUserActivityEntry["kind"]) => !query.kind || query.kind.includes(kind);
-      type Timed = { at: Date; id: string; entry: AdminUserActivityEntry };
-      const timed = (at: Date, entry: AdminUserActivityEntry): Timed => ({ at, id: entry.id, entry });
+      type Unnamed = AdminUserActivityEntry extends infer Entry
+        ? Entry extends AdminUserActivityEntry
+          ? Omit<Entry, "workspaceName">
+          : never
+        : never;
+      type Timed = { at: Date; id: string; entry: Unnamed };
+      const timed = (at: Date, entry: Unnamed): Timed => ({ at, id: entry.id, entry });
 
       const audit = async ({ where, orderBy, take }: KeysetClause): Promise<Timed[]> => {
         const rows = await db().adminAuditEvent.findMany({
@@ -394,7 +430,18 @@ export function createAdminUsers(options: AdminUsersOptions) {
         },
         position: (row) => ({ value: row.at, id: row.id }),
       });
-      return { nextCursor: page.nextCursor, items: page.items.map((row) => row.entry) };
+      const workspaceIds = page.items.flatMap(({ entry }) => ("workspaceId" in entry ? [entry.workspaceId] : []));
+      const workspaces = await db().workspace.findMany({
+        where: { id: { in: [...new Set(workspaceIds)] } },
+        select: { id: true, name: true },
+      });
+      const names = new Map(workspaces.map((workspace) => [workspace.id, workspace.name]));
+      return {
+        nextCursor: page.nextCursor,
+        items: page.items.map(({ entry }): AdminUserActivityEntry =>
+          "workspaceId" in entry ? { ...entry, workspaceName: names.get(entry.workspaceId) ?? null } : entry,
+        ),
+      };
     },
   };
 }

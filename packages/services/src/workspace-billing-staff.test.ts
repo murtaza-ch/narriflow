@@ -113,7 +113,17 @@ function world(options: { subscriptions?: FakeSubscription[]; customerId?: strin
     },
     customers: { update: (id: string, params: unknown) => call("customers.update", [id, params], {}) },
     coupons: { retrieve: (id: string) => call("coupons.retrieve", [id], { id, valid: true, amount_off: null }) },
-    charges: { retrieve: (id: string) => call("charges.retrieve", [id], charges.get(id)) },
+    charges: {
+      retrieve: (id: string) => call("charges.retrieve", [id], charges.get(id)),
+      // The one charge a page holds, with more behind it.
+      list: (params: { customer: string }) =>
+        call("charges.list", [params], {
+          data: [...charges.values()]
+            .filter((charge) => charge.customer === params.customer)
+            .map((charge) => ({ ...charge, created: 0, amount: 2_900, currency: "usd" })),
+          has_more: true,
+        }),
+    },
     refunds: {
       list: ({ charge }: { charge: string }) =>
         call("refunds.list", [charge], { data: refunds.filter((refund) => refund.charge === charge) }),
@@ -432,6 +442,17 @@ describe("the account claim", () => {
     expect(made("subscriptions.cancel")).toHaveLength(0);
     // Released, the account reconciles again at once.
     expect(await billing.reconcileCurrentState(WORKSPACE)).toMatchObject({ kind: "reconciled" });
+  });
+});
+
+describe("payments", () => {
+  test("are read a page at a time, the next one after the last payment's ID", async () => {
+    const { staff, made } = world();
+
+    const page = await staff.listPayments(WORKSPACE, { limit: 25, cursor: "ch_before" });
+
+    expect(page).toMatchObject({ nextCursor: "ch_mine", items: [{ id: "ch_mine" }] });
+    expect(made("charges.list")[0]?.args[0]).toMatchObject({ customer: CUSTOMER, limit: 25, starting_after: "ch_before" });
   });
 });
 

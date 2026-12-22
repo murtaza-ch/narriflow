@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { adminCreditGrantsQuery } from "@narriflow/validators/admin/credits";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { type AdminActionRequest, type AdminActionStore, type AdminAuditRecord, createAdminActions } from "./admin-action";
 import { createAdminCredits } from "./credits";
@@ -167,5 +168,37 @@ describe("admin credits", () => {
     await expect(refund(WORKSPACE, "c")).rejects.toMatchObject({ code: "processing_usage_not_refundable" });
     expect(env.refunds).toHaveLength(1);
     expect(env.needsResolved()).toBe(1);
+  });
+});
+
+describe("credit grant pages", () => {
+  test("newest first, narrowed to revoked, and none for a missing workspace", async () => {
+    const reads: unknown[] = [];
+    let found: object | null = { id: WORKSPACE };
+    const row = { id: "0f8fad5b-d9cb-469f-a165-70867728950e", periodStart: NOW, credits: 100, reason: "Ticket", createdAt: NOW, revokedAt: null, auditEventId: "audit" };
+    const credits = createAdminCredits({
+      actions: {} as never,
+      database: () =>
+        ({
+          workspace: { findUnique: async () => found },
+          workspaceCreditGrant: {
+            findMany: async (args: unknown) => {
+              reads.push(args);
+              return [row];
+            },
+          },
+        }) as unknown as PrismaClient,
+    });
+    const query = adminCreditGrantsQuery.parse({ revoked: "false" });
+
+    expect(await credits.grants(WORKSPACE, query)).toEqual({
+      items: [{ ...row, periodStart: NOW.toISOString(), createdAt: NOW.toISOString() }],
+      nextCursor: null,
+    });
+    expect(reads).toMatchObject([
+      { where: { AND: [{ workspaceId: WORKSPACE }, { revokedAt: null }, {}] }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 26 },
+    ]);
+    found = null;
+    expect(await credits.grants(WORKSPACE, query)).toBeNull();
   });
 });

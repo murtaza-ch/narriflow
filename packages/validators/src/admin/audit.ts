@@ -76,8 +76,12 @@ export const adminAuditRowSchema = z.object({
 
 export type AdminAuditRow = z.infer<typeof adminAuditRowSchema>;
 
-/** A list row, with the Workspace's current name when it still exists. */
-export const adminAuditListRowSchema = adminAuditRowSchema.extend({ workspaceName: z.string().nullable() });
+/** A list row, with today's names of what it points at. Null when the record is gone or has no name. */
+export const adminAuditListRowSchema = adminAuditRowSchema.extend({
+  staffName: z.string().nullable(),
+  targetName: z.string().nullable(),
+  workspaceName: z.string().nullable(),
+});
 export type AdminAuditListRow = z.infer<typeof adminAuditListRowSchema>;
 
 export const adminAuditDetailSchema = adminAuditListRowSchema.extend({
@@ -92,6 +96,6 @@ export type AdminAuditDetail = z.infer<typeof adminAuditDetailSchema>;
 /** The values the log holds, for its filters. */
 export const adminAuditFacetsSchema = z.object({
   actions: z.array(z.string()),
-  staff: z.array(z.object({ userId: z.string(), email: z.string() })),
+  staff: z.array(z.object({ userId: z.string(), name: z.string() })),
 });
 export type AdminAuditFacets = z.infer<typeof adminAuditFacetsSchema>;

@@ -1,4 +1,4 @@
-import { Box, Flex, Menu, Portal } from "@chakra-ui/react";
+import { Box, Flex, Heading, Menu, Portal } from "@chakra-ui/react";
 import { IconButton } from "@narriflow/ui/components/button";
 import { SegmentedControl } from "@narriflow/ui/components/segmented-control";
 import { type AdminSort, type AdminSortDirection, parseAdminSort } from "@narriflow/validators/admin/list";
@@ -23,6 +23,7 @@ export interface SortOption {
 
 export function ListToolbar({
   id,
+  title,
   list,
   search,
   filters,
@@ -35,8 +36,10 @@ export function ListToolbar({
   columns,
 }: {
   id: string;
+  /** Names the list where the page does not. */
+  title?: string;
   list: Pick<ListState, "search" | "update" | "set">;
-  /** No search means no filters and no views either. */
+  /** Saved views need a search, and a page of their own. */
   search?: { placeholder: string; hint?: string };
   /** Filters not yet set. `undefined` when the list has none at all. */
   filters?: readonly FilterDefinition[];
@@ -52,15 +55,28 @@ export function ListToolbar({
   const tabs = views.slice(0, MAX_TABS);
   const rest = views.slice(MAX_TABS);
   const tab = tabs.find((view) => matchesView(current, view.search));
-  const savedViews = search ? <ViewsMenu id={id} presets={rest} search={current} onApply={list.set} /> : null;
+  const savedViews = search && !title ? <ViewsMenu id={id} presets={rest} search={current} onApply={list.set} /> : null;
   const active = sort ? parseAdminSort(sort) : null;
   // A strip cut off on a phone fades where more views are.
   const [stripRef, strip] = useScrollEdges();
   const mask = strip.end ? "linear-gradient(to right, black calc(100% - 32px), transparent)" : undefined;
+  // The column menu is not worth a band of its own; a phone sorts from here too.
+  const needed = Boolean(title || search || filters) || tabs.length > 0;
+  const onPhone = needed || sorts.length > 0;
 
   return (
-    <Box css={{ containerType: "inline-size" }} borderBottomWidth="1px" borderColor="border.subtle">
+    <Box
+      display={{ base: onPhone ? "block" : "none", md: needed ? "block" : "none" }}
+      css={{ containerType: "inline-size" }}
+      borderBottomWidth="1px"
+      borderColor="border.subtle"
+    >
       <Flex wrap="wrap" align="center" gap="2" px="4" py="3">
+        {title ? (
+          <Heading as="h2" flex={{ base: search ? "1 0 100%" : "1 0 auto", md: "1 0 auto" }} fontSize="14px" lineHeight="20px" fontWeight="600" letterSpacing="0">
+            {title}
+          </Heading>
+        ) : null}
         {tabs.length > 0 ? (
           <>
             <Box
@@ -88,7 +104,7 @@ export function ListToolbar({
         <Flex
           align="center"
           gap="2"
-          flex="1 1 auto"
+          flex={title ? { base: search ? "1 1 100%" : "0 1 auto", md: "0 1 auto" } : "1 1 auto"}
           minW="0"
           justify={tabs.length > 0 ? "flex-end" : "flex-start"}
           css={tabs.length > 0 ? { "@container (max-width: 1039px)": { flexBasis: "100%", justifyContent: "flex-start" } } : undefined}

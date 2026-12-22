@@ -1,13 +1,21 @@
-import { Link as ChakraLink, Text } from "@chakra-ui/react";
 import type { AdminAuditListRow, AdminTargetType } from "@narriflow/validators/admin/audit";
-import { Link, type LinkProps } from "@tanstack/react-router";
-import { ToneBadge } from "../../components/tone-badge";
-import { OUTCOMES, outcomeOf } from "../../lib/audit-outcome";
+import type { LinkProps } from "@tanstack/react-router";
+import { StatusText, ToneBadge } from "../../components/tone-badge";
+import { OUTCOMES, type Outcome, outcomeOf } from "../../lib/audit-outcome";
 import { recordLink } from "../../lib/open-record";
 
-export function OutcomeBadge({ event }: { event: Pick<AdminAuditListRow, "status" | "startedAt"> }) {
-  const { label, tone } = OUTCOMES[outcomeOf(event, Date.now())];
-  return <ToneBadge tone={tone}>{label}</ToneBadge>;
+/** "14:05:09": the log is read to the second. */
+export const clockTime = (date: Date) => date.toISOString().slice(11, 19);
+
+export function outcome(event: Pick<AdminAuditListRow, "status" | "startedAt">): Outcome {
+  return outcomeOf(event, Date.now());
+}
+
+/** Done is quiet; anything else stands out. */
+export function OutcomeMark({ event }: { event: Pick<AdminAuditListRow, "status" | "startedAt"> }) {
+  const kind = outcome(event);
+  if (kind === "succeeded") return <StatusText>Done</StatusText>;
+  return <ToneBadge tone={OUTCOMES[kind].tone}>{OUTCOMES[kind].label}</ToneBadge>;
 }
 
 export const TARGET_LABELS: Record<AdminTargetType, string> = {
@@ -25,37 +33,35 @@ export const TARGET_LABELS: Record<AdminTargetType, string> = {
 
 const UUID = /^[0-9a-f-]{36}$/i;
 
-/** The target's type and ID, linked to the page that shows it when there is one. */
-export function Target({ event }: { event: Pick<AdminAuditListRow, "targetType" | "targetId" | "workspaceId"> }) {
-  const { targetType, targetId, workspaceId } = event;
-  // A creation that failed has no ID yet.
-  const known = targetId !== "new";
-  const label = known ? (UUID.test(targetId) ? targetId.slice(0, 8) : targetId) : "not created";
+export const shortId = (id: string) => (UUID.test(id) ? id.slice(0, 8) : id);
 
-  const page = known ? targetPage(targetType, targetId, workspaceId) : null;
+type Targeted = Pick<AdminAuditListRow, "targetType" | "targetId" | "targetName" | "workspaceId" | "workspaceName">;
 
-  return (
-    <Text as="span" whiteSpace="nowrap">
-      {TARGET_LABELS[targetType]}{" "}
-      {page ? (
-        <ChakraLink asChild fontFamily="mono" fontSize="12px" title={targetId}>
-          <Link {...page}>{label}</Link>
-        </ChakraLink>
-      ) : (
-        <Text as="span" fontFamily="mono" fontSize="12px" color="fg.muted" title={targetId}>
-          {label}
-        </Text>
-      )}
-    </Text>
-  );
+/** The record's name: its own, or the workspace's that a subscription, payment or job belongs to. */
+export function targetName({ targetType, targetId, targetName, workspaceId, workspaceName }: Targeted): string | null {
+  if (targetType === "feature_flag") return targetId;
+  if (targetName || targetType === "user" || targetType === "staff" || targetType === "announcement" || targetType === "coupon") {
+    return targetName;
+  }
+  return workspaceName ?? (workspaceId ? shortId(workspaceId) : null);
 }
 
-function targetPage(type: AdminTargetType, id: string, workspaceId: string | null): LinkProps | null {
-  if (type === "announcement") return recordLink("/announcements", id);
-  if (type === "feature_flag") return recordLink("/flags", id);
-  if (type === "coupon") return { to: "/coupons" };
-  if (UUID.test(id) && (type === "user" || type === "staff")) return { to: "/users/$id", params: { id } };
-  if (UUID.test(id) && type === "workspace") return { to: "/workspaces/$id", params: { id } };
-  // Payments, jobs and the like are shown on their Workspace.
+/** Where the target is shown; payments, jobs and the like are shown on their workspace. */
+export function targetPage({ targetType, targetId, workspaceId }: Targeted): LinkProps | null {
+  // A creation that failed has no ID yet.
+  if (targetId === "new") return null;
+  if (targetType === "announcement") return recordLink("/announcements", targetId);
+  if (targetType === "feature_flag") return recordLink("/flags", targetId);
+  if (targetType === "coupon") return { to: "/coupons" };
+  if (UUID.test(targetId) && (targetType === "user" || targetType === "staff")) {
+    return { to: "/users/$id", params: { id: targetId } };
+  }
+  if (UUID.test(targetId) && targetType === "workspace") return { to: "/workspaces/$id", params: { id: targetId } };
   return workspaceId ? { to: "/workspaces/$id", params: { id: workspaceId } } : null;
+}
+
+/** The second line under a target's name, or the whole cell when it has no name. */
+export function targetKind(event: Targeted): string {
+  if (event.targetId === "new") return `${TARGET_LABELS[event.targetType]}, not created`;
+  return TARGET_LABELS[event.targetType];
 }

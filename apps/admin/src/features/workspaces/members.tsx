@@ -1,84 +1,182 @@
-import { Link as ChakraLink, Stack, Table, Text } from "@chakra-ui/react";
-import { adminWorkspaceMembersOptions } from "@narriflow/api-client/admin/workspaces";
-import type { AdminWorkspaceMembers } from "@narriflow/validators/admin/workspaces";
-import { Bone } from "@narriflow/ui/components/page-loading";
+import { Avatar, Stack, Text } from "@chakra-ui/react";
+import { adminWorkspaceInvitesOptions, adminWorkspaceMembersOptions } from "@narriflow/api-client/admin/workspaces";
+import { ADMIN_USER_STATUSES } from "@narriflow/validators/admin/users";
+import {
+  ADMIN_INVITE_STATUSES,
+  ADMIN_WORKSPACE_ROLES,
+  type AdminInviteStatus,
+  type AdminWorkspaceInvite,
+  type AdminWorkspaceMember,
+  adminWorkspaceInvitesQuery,
+  adminWorkspaceMembersQuery,
+} from "@narriflow/validators/admin/workspaces";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
-import { ErrorState } from "../../components/error-state";
-import { Panel } from "../../components/panel";
+import type { FilterDefinition } from "../../components/filters/types";
 import { RelativeTime } from "../../components/relative-time";
-import { SimpleTable } from "../../components/simple-table";
+import { createResourceColumns } from "../../components/table/columns";
+import { Identity } from "../../components/table/identity";
+import { ResourceList } from "../../components/table/resource-list";
 import { type Tone, ToneBadge } from "../../components/tone-badge";
-import { UserStatusBadge } from "../../components/user-status";
+import { USER_STATUS, UserStatusBadge } from "../../components/user-status";
 import { useAdminApi } from "../../lib/use-admin-api";
+import { usePagedList } from "../../lib/use-paged-list";
 
-const INVITE_STATUS: Record<AdminWorkspaceMembers["invites"][number]["status"], Tone> = {
-  pending: "info",
-  accepted: "success",
-  revoked: "neutral",
-  expired: "neutral",
+const INVITE_STATUS: Record<AdminInviteStatus, { tone: Tone; label: string }> = {
+  pending: { tone: "info", label: "Pending" },
+  accepted: { tone: "success", label: "Accepted" },
+  revoked: { tone: "neutral", label: "Revoked" },
+  expired: { tone: "neutral", label: "Expired" },
 };
 
-export function WorkspaceMembers({ id }: { id: string }) {
-  const { transport, scope } = useAdminApi();
-  const result = useQuery(adminWorkspaceMembersOptions(transport, scope, id));
-
-  if (!result.data) {
-    return result.error ? (
-      <ErrorState error={result.error} onRetry={() => void result.refetch()} />
-    ) : (
-      <Bone h="40" w="full" />
-    );
-  }
-
-  const { members, invites } = result.data;
+function Role({ role }: { role: string }) {
   return (
-    <Stack gap="4">
-      <Panel title="Members">
-        <SimpleTable label="Members" columns={["User", "Role", "Account", "Joined", "Last sign-in"]} empty="No members.">
-          {members.map((member) => (
-            <Table.Row key={member.userId}>
-              <Table.Cell>
-                <ChakraLink asChild fontWeight="500">
-                  <Link to="/users/$id" params={{ id: member.userId }}>
-                    {member.name ?? member.email ?? member.userId}
-                  </Link>
-                </ChakraLink>
-                {member.name ? <Text color="fg.muted">{member.email}</Text> : null}
-              </Table.Cell>
-              <Table.Cell textTransform="capitalize">{member.role}</Table.Cell>
-              <Table.Cell>
-                <UserStatusBadge status={member.userStatus} />
-              </Table.Cell>
-              <Table.Cell>
-                <RelativeTime value={member.joinedAt} />
-              </Table.Cell>
-              <Table.Cell>
-                <RelativeTime value={member.lastSignInAt} />
-              </Table.Cell>
-            </Table.Row>
-          ))}
-        </SimpleTable>
-      </Panel>
-      <Panel title="Invites">
-        <SimpleTable label="Invites" columns={["Email", "Role", "Status", "Sent", "Expires"]} empty="No invites.">
-          {invites.map((invite) => (
-            <Table.Row key={invite.id}>
-              <Table.Cell>{invite.email}</Table.Cell>
-              <Table.Cell textTransform="capitalize">{invite.role}</Table.Cell>
-              <Table.Cell>
-                <ToneBadge tone={INVITE_STATUS[invite.status]}>{invite.status}</ToneBadge>
-              </Table.Cell>
-              <Table.Cell>
-                <RelativeTime value={invite.createdAt} />
-              </Table.Cell>
-              <Table.Cell>
-                <RelativeTime value={invite.expiresAt} />
-              </Table.Cell>
-            </Table.Row>
-          ))}
-        </SimpleTable>
-      </Panel>
+    <Text as="span" textTransform="capitalize">
+      {role}
+    </Text>
+  );
+}
+
+const member = createResourceColumns<AdminWorkspaceMember>();
+const MEMBER_COLUMNS = member.columns([
+  member.accessor("name", {
+    header: "User",
+    meta: { lines: 2 },
+    cell: ({ row: { original } }) => (
+      <Identity
+        media={
+          <Avatar.Root size="xs" flexShrink={0}>
+            <Avatar.Fallback name={original.name ?? original.email ?? undefined} />
+          </Avatar.Root>
+        }
+        title={original.name ?? original.email ?? original.userId}
+        detail={original.name ? original.email : null}
+      />
+    ),
+  }),
+  member.accessor("role", {
+    header: "Role",
+    meta: { width: "96px", mobile: "detail" },
+    cell: (cell) => <Role role={cell.getValue()} />,
+  }),
+  member.accessor("userStatus", {
+    header: "Account",
+    meta: { width: "120px", mobile: "status" },
+    cell: (cell) => <UserStatusBadge status={cell.getValue()} />,
+  }),
+  member.accessor("joinedAt", {
+    header: "Joined",
+    meta: { sortField: "joinedAt", sortFirst: "asc", width: "128px", mobile: "detail", mobileLabel: "Joined" },
+    cell: (cell) => <RelativeTime value={cell.getValue()} />,
+  }),
+  member.accessor("lastSignInAt", {
+    header: "Last sign-in",
+    meta: { width: "128px" },
+    cell: (cell) => <RelativeTime value={cell.getValue()} />,
+  }),
+]);
+
+const invite = createResourceColumns<AdminWorkspaceInvite>();
+const INVITE_COLUMNS = invite.columns([
+  invite.accessor("email", {
+    header: "Email",
+    cell: (cell) => (
+      <Text fontWeight="500" overflowWrap="anywhere">
+        {cell.getValue()}
+      </Text>
+    ),
+  }),
+  invite.accessor("role", {
+    header: "Role",
+    meta: { width: "112px", mobile: "detail" },
+    cell: (cell) => <Role role={cell.getValue()} />,
+  }),
+  invite.accessor("status", {
+    header: "Status",
+    meta: { width: "128px", mobile: "status" },
+    cell: (cell) => <ToneBadge tone={INVITE_STATUS[cell.getValue()].tone}>{INVITE_STATUS[cell.getValue()].label}</ToneBadge>,
+  }),
+  invite.accessor("createdAt", {
+    header: "Sent",
+    meta: { sortField: "createdAt", width: "128px" },
+    cell: (cell) => <RelativeTime value={cell.getValue()} />,
+  }),
+  invite.accessor("expiresAt", {
+    header: "Expires",
+    meta: { width: "128px", mobile: "detail", mobileLabel: "Expires" },
+    cell: (cell) => <RelativeTime value={cell.getValue()} />,
+  }),
+]);
+
+const MEMBER_FILTERS: FilterDefinition[] = [
+  {
+    key: "role",
+    label: "Role",
+    type: "multi",
+    options: ADMIN_WORKSPACE_ROLES.map((value) => ({ value, label: value.charAt(0).toUpperCase() + value.slice(1) })),
+  },
+  {
+    key: "userStatus",
+    label: "Account",
+    type: "multi",
+    options: ADMIN_USER_STATUSES.map((value) => ({ value, label: USER_STATUS[value].label })),
+  },
+];
+
+const INVITE_FILTERS: FilterDefinition[] = [
+  {
+    key: "status",
+    label: "Status",
+    type: "multi",
+    options: ADMIN_INVITE_STATUSES.map((value) => ({ value, label: INVITE_STATUS[value].label })),
+  },
+];
+
+export function WorkspaceMembers({ id }: { id: string }) {
+  // Each list's page belongs to this Workspace.
+  return (
+    <Stack key={id} gap="4">
+      <Members id={id} />
+      <Invites id={id} />
     </Stack>
+  );
+}
+
+function Members({ id }: { id: string }) {
+  const list = usePagedList(adminWorkspaceMembersQuery);
+  const { transport, scope } = useAdminApi();
+  const result = useQuery(adminWorkspaceMembersOptions(transport, scope, id, list.query));
+  return (
+    <ResourceList
+      id="workspace-members"
+      label="Members"
+      titled
+      columns={MEMBER_COLUMNS}
+      list={list}
+      result={result}
+      searchPlaceholder="Name or email"
+      filters={MEMBER_FILTERS}
+      getRowId={(row) => row.userId}
+      rowLink={(row) => ({ to: "/users/$id", params: { id: row.userId } })}
+      empty={{ title: "No members" }}
+    />
+  );
+}
+
+function Invites({ id }: { id: string }) {
+  const list = usePagedList(adminWorkspaceInvitesQuery, { limit: 10 });
+  const { transport, scope } = useAdminApi();
+  const result = useQuery(adminWorkspaceInvitesOptions(transport, scope, id, list.query));
+  return (
+    <ResourceList
+      id="workspace-invites"
+      label="Invites"
+      titled
+      columns={INVITE_COLUMNS}
+      list={list}
+      result={result}
+      filters={INVITE_FILTERS}
+      getRowId={(row) => row.id}
+      empty={{ title: "No invites" }}
+    />
   );
 }

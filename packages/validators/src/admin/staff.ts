@@ -32,6 +32,8 @@ export const adminStaffRowSchema = z.object({
   lastActionAt: z.string().nullable(),
   /** Null for an allowlisted person with no staff record. */
   addedAt: z.string().nullable(),
+  /** The name or email of who added them. */
+  addedBy: z.string().nullable(),
 });
 export type AdminStaffRow = z.infer<typeof adminStaffRowSchema>;
 

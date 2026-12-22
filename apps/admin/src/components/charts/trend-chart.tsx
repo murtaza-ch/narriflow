@@ -1,6 +1,6 @@
 import { Chart, useChart } from "@chakra-ui/charts";
 import { Box, Flex, Text, useBreakpointValue } from "@chakra-ui/react";
-import { useId } from "react";
+import { useId, useRef } from "react";
 import { Area, Bar, BarChart, type BarShapeProps, CartesianGrid, ComposedChart, Line, Rectangle, Tooltip, XAxis, YAxis } from "recharts";
 import { chartVars, type ChartTone, toneColor } from "./colors";
 import { Swatch } from "./legend";
@@ -43,6 +43,8 @@ export interface TrendChartProps {
   /** The widest a bar gets. */
   maxBarSize?: number;
   label: string;
+  /** A click on a point, or Enter on the one the arrow keys reached. */
+  onSelect?: (key: string) => void;
 }
 
 /** Each drawn row: the point's index, and each series three ways (all, over, so far). */
@@ -89,7 +91,14 @@ export function TrendChart({
   height = { base: "180px", md: "280px" },
   maxBarSize = 24,
   label,
+  onSelect,
 }: TrendChartProps) {
+  // The point under the crosshair, for the keyboard.
+  const active = useRef(-1);
+  const select = (index: number) => {
+    const point = points[index];
+    if (point) onSelect?.(point.key);
+  };
   const gradient = useId().replaceAll(":", "");
   const narrow = useBreakpointValue({ base: true, md: false }) ?? false;
   const chart = useChart<Row>({ data: toRows(points, series), series: [] });
@@ -106,12 +115,14 @@ export function TrendChart({
       aspectRatio="auto"
       role="group"
       aria-label={label}
+      onKeyDown={onSelect ? (event) => event.key === "Enter" && select(active.current) : undefined}
       css={{
         ...chartVars,
+        ...(onSelect ? { "& .recharts-wrapper": { cursor: "pointer" } } : {}),
         "& .recharts-surface:focus-visible": { outline: "2px solid {colors.accent.solid}", outlineOffset: "2px" },
       }}
     >
-      <Frame responsive data={chart.data} stackOffset="sign" barCategoryGap="24%" margin={{ top: 8, right: 4, bottom: 0, left: 0 }} style={{ width: "100%", height: "100%" }}>
+      <Frame responsive data={chart.data} stackOffset="sign" barCategoryGap="24%" margin={{ top: 8, right: 4, bottom: 0, left: 0 }} style={{ width: "100%", height: "100%" }} onClick={onSelect ? (state) => select(Number(state.activeTooltipIndex ?? -1)) : undefined}>
         <defs>
           {series.map((item) => (
             <linearGradient key={item.id} id={`${gradient}-${item.id}`} x1="0" y1="0" x2="0" y2="1">
@@ -147,8 +158,10 @@ export function TrendChart({
           isAnimationActive={false}
           cursor={bars ? { fill: chart.color("bg.soft"), stroke: "none" } : { stroke: chart.color("border.emphasized"), strokeWidth: 1 }}
           offset={12}
-          content={({ active, payload }) => {
-            const point = active ? points[(payload[0]?.payload as Row | undefined)?.index ?? -1] : undefined;
+          content={({ active: shown, payload }) => {
+            const index = shown ? ((payload[0]?.payload as Row | undefined)?.index ?? -1) : -1;
+            active.current = index;
+            const point = points[index];
             return point ? <Readout point={point} series={series} format={format} /> : null;
           }}
         />
@@ -167,6 +180,15 @@ export function TrendChart({
                 // A gap of surface between the parts of a stack, where the bars are wide enough to keep one.
                 stroke={kind === "stacked" && points.length <= 31 ? panel : undefined}
                 isAnimationActive={false}
+                // A tap arrives before the chart knows which point is active, so the bar names its own.
+                onClick={
+                  onSelect
+                    ? (data, _, event) => {
+                        event.stopPropagation();
+                        select((data.payload as Row).index);
+                      }
+                    : undefined
+                }
                 shape={(props: BarShapeProps) => (
                   <Rectangle {...props} fillOpacity={points[(props.payload as Row).index]?.partial ? 0.4 : 1} />
                 )}

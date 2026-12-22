@@ -13,6 +13,7 @@ import type { Prisma } from "@prisma/client";
 import { ADMIN_ACTION_ABANDONED_AFTER_MS } from "./admin-action";
 import { keysetPage } from "./keyset";
 import { readStaffUserIds } from "./staff";
+import { fullName } from "./workspaces";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -75,21 +76,51 @@ function targetType(value: string): AdminTargetType {
   return ADMIN_TARGET_TYPES.find((type) => type === value) ?? "job";
 }
 
-function toRow(row: Row, workspaceNames: ReadonlyMap<string, string>): AdminAuditListRow {
+type Names = ReadonlyMap<string, string>;
+
+function toRow(row: Row, names: Names): AdminAuditListRow {
   return {
     ...row,
     startedAt: row.startedAt.toISOString(),
     finishedAt: row.finishedAt?.toISOString() ?? null,
     targetType: targetType(row.targetType),
-    workspaceName: row.workspaceId ? (workspaceNames.get(row.workspaceId) ?? null) : null,
+    staffName: names.get(row.staffUserId) ?? null,
+    targetName: names.get(row.targetId) ?? null,
+    workspaceName: row.workspaceId ? (names.get(row.workspaceId) ?? null) : null,
   };
 }
 
-async function workspaceNames(ids: ReadonlyArray<string | null>): Promise<Map<string, string>> {
-  const wanted = [...new Set(ids.filter((id): id is string => id !== null))];
-  if (wanted.length === 0) return new Map();
-  const rows = await database().workspace.findMany({ where: { id: { in: wanted } }, select: { id: true, name: true } });
-  return new Map(rows.map((row) => [row.id, row.name]));
+/** A log row keeps IDs, so a page's people, Workspaces and announcements are named in one read each. */
+async function readNames(rows: readonly Row[]): Promise<Names> {
+  const targets = (...types: AdminTargetType[]) =>
+    rows.flatMap((row) => (types.some((type) => type === row.targetType) && UUID.test(row.targetId) ? [row.targetId] : []));
+  const unique = (ids: Array<string | null>) => [...new Set(ids.filter((id): id is string => id !== null))];
+  const people = unique([...rows.map((row) => row.staffUserId), ...targets("user", "staff")]);
+  const workspaces = unique([...rows.map((row) => row.workspaceId), ...targets("workspace")]);
+  const announcements = unique(targets("announcement"));
+  const db = database();
+  const [users, spaces, notices] = await Promise.all([
+    people.length === 0
+      ? []
+      : db.user.findMany({
+          where: { id: { in: people } },
+          select: { id: true, primaryEmail: true, firstName: true, lastName: true },
+        }),
+    workspaces.length === 0
+      ? []
+      : db.workspace.findMany({ where: { id: { in: workspaces } }, select: { id: true, name: true } }),
+    announcements.length === 0
+      ? []
+      : db.announcement.findMany({ where: { id: { in: announcements } }, select: { id: true, title: true } }),
+  ]);
+  return new Map([
+    ...users.flatMap((user): Array<[string, string]> => {
+      const name = fullName(user) ?? user.primaryEmail;
+      return name ? [[user.id, name]] : [];
+    }),
+    ...spaces.map((space): [string, string] => [space.id, space.name]),
+    ...notices.map((notice): [string, string] => [notice.id, notice.title]),
+  ]);
 }
 
 export async function listAdminAudit(query: AdminAuditListQuery, now: Date = new Date()) {
@@ -105,7 +136,7 @@ export async function listAdminAudit(query: AdminAuditListQuery, now: Date = new
     },
     position: (row) => ({ value: row.startedAt, id: row.id }),
   });
-  const names = await workspaceNames(page.items.map((row) => row.workspaceId));
+  const names = await readNames(page.items);
   return { nextCursor: page.nextCursor, items: page.items.map((row) => toRow(row, names)) };
 }
 
@@ -119,7 +150,7 @@ export async function readAdminAuditEvent(id: string): Promise<AdminAuditDetail 
   if (!row) return null;
   const { idempotencyKey, inputHash, changes, result, ...summary } = row;
   return {
-    ...toRow(summary, await workspaceNames([row.workspaceId])),
+    ...toRow(summary, await readNames([summary])),
     idempotencyKey,
     inputHash,
     changes: stored(changes),
@@ -138,11 +169,11 @@ export async function readAdminAuditFacets(
   const staff = await database().user.findMany({
     where: { id: { in: await readStaffUserIds(database(), allowlist) } },
     orderBy: [{ primaryEmail: "asc" }, { id: "asc" }],
-    select: { id: true, primaryEmail: true },
+    select: { id: true, primaryEmail: true, firstName: true, lastName: true },
   });
   return {
     actions: [...actions],
-    staff: staff.map((user) => ({ userId: user.id, email: user.primaryEmail ?? user.id })),
+    staff: staff.map((user) => ({ userId: user.id, name: fullName(user) ?? user.primaryEmail ?? user.id })),
   };
 }
 

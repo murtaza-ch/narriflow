@@ -1,26 +1,32 @@
 import { getPrismaClient } from "@narriflow/db/client";
 import { resolvePricingTier, type BillingInterval } from "@narriflow/validators";
 import type {
+  AdminBillingAttempt,
+  AdminBillingAttemptsQuery,
+  AdminBillingTransition,
+  AdminBillingTransitionsQuery,
+  AdminBillingWebhook,
+  AdminBillingWebhooksQuery,
   AdminSubscriptionRow,
   AdminSubscriptionsListQuery,
   AdminSubscriptionsSummary,
   AdminWorkspaceBilling,
 } from "@narriflow/validators/admin/subscriptions";
-import { adminDateBounds, parseAdminDateRange } from "@narriflow/validators/admin/list";
+import { type AdminPage, adminDateBounds, parseAdminDateRange } from "@narriflow/validators/admin/list";
 import type { Prisma } from "@prisma/client";
 import { monthlyRevenueUsd } from "../platform-metrics";
-import { keysetPage } from "./keyset";
-import { workspaceSearch } from "./workspaces";
+import { type KeysetClause, keysetPage } from "./keyset";
+import { mergeActivity, workspaceSearch } from "./workspaces";
 
 const ENDS_SOON_MS = 7 * 86_400_000;
-const HISTORY_LIMIT = 20;
-const ATTEMPT_LIMIT = 10;
 
 function database() {
   const prisma = getPrismaClient();
   if (!prisma) throw new Error("DATABASE_URL is required for the admin dashboard");
   return prisma;
 }
+
+type Database = ReturnType<typeof database>;
 
 /** Every Workspace that has, or had, a subscription or holds a paid plan. */
 const SUBSCRIBERS: Prisma.WorkspaceBillingAccountWhereInput = {
@@ -179,53 +185,16 @@ export async function summarizeAdminSubscriptions(): Promise<AdminSubscriptionsS
   return { active, trialing, needsAttention, cancelling };
 }
 
-/** Recorded billing facts of one Workspace; nothing here calls Stripe. */
+/** Recorded billing facts of one Workspace; nothing here calls Stripe. Its histories are read apart. */
 export async function readAdminWorkspaceBilling(workspaceId: string): Promise<AdminWorkspaceBilling | null> {
-  const prisma = database();
-  const workspace = await prisma.workspace.findUnique({
+  const workspace = await database().workspace.findUnique({
     where: { id: workspaceId },
     select: { pricingTier: true, billingAccount: true },
   });
   if (!workspace) return null;
   const account = workspace.billingAccount;
   const tier = resolvePricingTier(workspace.pricingTier);
-  if (!account) return { workspaceId, tier, account: null, transitions: [], attempts: [], webhooks: [] };
-
-  const newest = { orderBy: [{ createdAt: "desc" as const }, { id: "desc" as const }] };
-  const [transitions, checkouts, planChanges, webhooks] = await Promise.all([
-    prisma.workspaceBillingTransition.findMany({
-      where: { billingAccountId: account.id },
-      ...newest,
-      take: HISTORY_LIMIT,
-    }),
-    prisma.workspaceCheckoutAttempt.findMany({
-      where: { billingAccountId: account.id },
-      ...newest,
-      take: ATTEMPT_LIMIT,
-      select: {
-        id: true,
-        targetTier: true,
-        interval: true,
-        returnDestination: true,
-        providerPhase: true,
-        sessionStatus: true,
-        paymentStatus: true,
-        createdAt: true,
-      },
-    }),
-    prisma.workspacePlanChangeAttempt.findMany({
-      where: { billingAccountId: account.id },
-      ...newest,
-      take: ATTEMPT_LIMIT,
-      select: { id: true, targetTier: true, interval: true, phase: true, createdAt: true },
-    }),
-    prisma.webhookDeliveryLog.findMany({
-      where: { workspaceBillingAccountId: account.id },
-      ...newest,
-      take: HISTORY_LIMIT,
-      select: { eventId: true, eventType: true, status: true, processedAt: true },
-    }),
-  ]);
+  if (!account) return { workspaceId, tier, account: null };
 
   return {
     workspaceId,
@@ -247,7 +216,62 @@ export async function readAdminWorkspaceBilling(workspaceId: string): Promise<Ad
       synchronizedSeats: account.synchronizedAdditionalSeats,
       lastVerifiedAt: iso(account.lastVerifiedAt),
     },
-    transitions: transitions.map((row) => ({
+  };
+}
+
+/**
+ * The histories hang off the billing account, whose ID each index starts with.
+ * Null for no such Workspace; a Workspace that never billed has no account.
+ */
+async function billingAccountOf(db: Database, workspaceId: string): Promise<{ id: string | undefined } | null> {
+  const workspace = await db.workspace.findUnique({
+    where: { id: workspaceId },
+    select: { billingAccount: { select: { id: true } } },
+  });
+  return workspace ? { id: workspace.billingAccount?.id } : null;
+}
+
+const NO_HISTORY = { items: [], nextCursor: null };
+
+export async function listAdminBillingTransitions(
+  workspaceId: string,
+  query: AdminBillingTransitionsQuery,
+  db: Database = database(),
+): Promise<AdminPage<AdminBillingTransition> | null> {
+  const account = await billingAccountOf(db, workspaceId);
+  if (!account) return null;
+  const billingAccountId = account.id;
+  if (!billingAccountId) return NO_HISTORY;
+  const page = await keysetPage({
+    sort: query.sort,
+    cursor: query.cursor,
+    limit: query.limit,
+    type: "date",
+    rows: (clause) => {
+      const { where, orderBy, take } = clause();
+      return db.workspaceBillingTransition.findMany({
+        where: { AND: [{ billingAccountId }, where] },
+        orderBy,
+        take,
+        select: {
+          id: true,
+          createdAt: true,
+          effectiveAt: true,
+          previousTier: true,
+          nextTier: true,
+          previousStatus: true,
+          nextStatus: true,
+          providerStatus: true,
+          reason: true,
+          sourceSubscriptionId: true,
+        },
+      });
+    },
+    position: (row) => ({ value: row.createdAt, id: row.id }),
+  });
+  return {
+    nextCursor: page.nextCursor,
+    items: page.items.map((row) => ({
       id: row.id,
       effectiveAt: row.effectiveAt.toISOString(),
       previousTier: resolvePricingTier(row.previousTier),
@@ -258,30 +282,126 @@ export async function readAdminWorkspaceBilling(workspaceId: string): Promise<Ad
       reason: row.reason,
       subscriptionId: row.sourceSubscriptionId,
     })),
-    attempts: [
-      ...checkouts.map((row) => ({
+  };
+}
+
+/** Checkouts and plan changes in one list: each table gives a page's worth, and the merge keeps the first of them. */
+export async function listAdminBillingAttempts(
+  workspaceId: string,
+  query: AdminBillingAttemptsQuery,
+  db: Database = database(),
+): Promise<AdminPage<AdminBillingAttempt> | null> {
+  const account = await billingAccountOf(db, workspaceId);
+  if (!account) return null;
+  const billingAccountId = account.id;
+  if (!billingAccountId) return NO_HISTORY;
+  const shows = (kind: AdminBillingAttempt["kind"]) => !query.kind || query.kind.includes(kind);
+  type Timed = { at: Date; id: string; entry: AdminBillingAttempt };
+
+  const checkouts = async ({ where, orderBy, take }: KeysetClause): Promise<Timed[]> => {
+    const rows = await db.workspaceCheckoutAttempt.findMany({
+      where: { AND: [{ billingAccountId }, where] },
+      orderBy,
+      take,
+      select: {
+        id: true,
+        targetTier: true,
+        interval: true,
+        returnDestination: true,
+        providerPhase: true,
+        sessionStatus: true,
+        paymentStatus: true,
+        createdAt: true,
+      },
+    });
+    return rows.map((row) => ({
+      at: row.createdAt,
+      id: row.id,
+      entry: {
         id: row.id,
-        kind: "checkout" as const,
+        kind: "checkout",
         tier: resolvePricingTier(row.targetTier),
         interval: row.interval,
         status: row.returnDestination === "admin:free-plan" ? "free plan" : (row.sessionStatus ?? row.providerPhase),
         paymentStatus: row.paymentStatus,
         createdAt: row.createdAt.toISOString(),
-      })),
-      ...planChanges.map((row) => ({
+      },
+    }));
+  };
+  const planChanges = async ({ where, orderBy, take }: KeysetClause): Promise<Timed[]> => {
+    const rows = await db.workspacePlanChangeAttempt.findMany({
+      where: { AND: [{ billingAccountId }, where] },
+      orderBy,
+      take,
+      select: { id: true, targetTier: true, interval: true, phase: true, createdAt: true },
+    });
+    return rows.map((row) => ({
+      at: row.createdAt,
+      id: row.id,
+      entry: {
         id: row.id,
-        kind: "plan_change" as const,
+        kind: "plan_change",
         tier: resolvePricingTier(row.targetTier),
         interval: row.interval,
         status: row.phase,
         paymentStatus: null,
         createdAt: row.createdAt.toISOString(),
-      })),
-    ].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-    webhooks: webhooks.map((row) => ({
+      },
+    }));
+  };
+
+  const direction = query.sort.endsWith(":asc") ? "asc" : "desc";
+  const page = await keysetPage<Timed>({
+    sort: query.sort,
+    cursor: query.cursor,
+    limit: query.limit,
+    type: "date",
+    rows: async (clause) => {
+      const reads = await Promise.all([
+        shows("checkout") ? checkouts(clause()) : [],
+        shows("plan_change") ? planChanges(clause()) : [],
+      ]);
+      return mergeActivity(reads.flat(), direction, query.limit + 1);
+    },
+    position: (row) => ({ value: row.at, id: row.id }),
+  });
+  return { nextCursor: page.nextCursor, items: page.items.map((row) => row.entry) };
+}
+
+export async function listAdminBillingWebhooks(
+  workspaceId: string,
+  query: AdminBillingWebhooksQuery,
+  db: Database = database(),
+): Promise<AdminPage<AdminBillingWebhook> | null> {
+  const account = await billingAccountOf(db, workspaceId);
+  if (!account) return null;
+  const workspaceBillingAccountId = account.id;
+  if (!workspaceBillingAccountId) return NO_HISTORY;
+  const page = await keysetPage({
+    sort: query.sort,
+    cursor: query.cursor,
+    limit: query.limit,
+    type: "date",
+    rows: (clause) => {
+      const { where, orderBy, take } = clause();
+      return db.webhookDeliveryLog.findMany({
+        where: {
+          AND: [{ workspaceBillingAccountId, ...(query.status ? { status: { in: query.status } } : {}) }, where],
+        },
+        orderBy,
+        take,
+        select: { id: true, eventId: true, eventType: true, status: true, createdAt: true, processedAt: true },
+      });
+    },
+    position: (row) => ({ value: row.createdAt, id: row.id }),
+  });
+  return {
+    nextCursor: page.nextCursor,
+    items: page.items.map((row) => ({
       eventId: row.eventId,
       eventType: row.eventType,
       status: row.status,
+      createdAt: row.createdAt.toISOString(),
       processedAt: row.processedAt.toISOString(),
     })),
   };
@@ -291,5 +411,8 @@ export const adminSubscriptions = {
   list: listAdminSubscriptions,
   summary: summarizeAdminSubscriptions,
   billing: readAdminWorkspaceBilling,
+  transitions: listAdminBillingTransitions,
+  attempts: listAdminBillingAttempts,
+  webhooks: listAdminBillingWebhooks,
 };
 export type AdminSubscriptions = typeof adminSubscriptions;

@@ -1,4 +1,4 @@
-import { Field, Flex, Stack, Text } from "@chakra-ui/react";
+import { Box, Field, Flex, Grid, Stack, Text } from "@chakra-ui/react";
 import {
   createAdminAnnouncement,
   endAdminAnnouncement,
@@ -23,7 +23,7 @@ import { type ReactElement, useState } from "react";
 import { ActionDialog } from "../../components/action-dialog";
 import { tierName } from "../../components/workspace-status";
 import { useWrite } from "../../lib/use-write";
-import { TONE_LABELS } from "./labels";
+import { audienceText, TONE_LABELS } from "./labels";
 import { type AnnouncementForm, announcementForm, EMPTY_ANNOUNCEMENT, readAnnouncementForm } from "./form";
 import { AnnouncementPreview } from "./preview";
 
@@ -37,79 +37,88 @@ function Fields({
   onChange(patch: Partial<AnnouncementForm>): void;
 }) {
   return (
-    <Stack gap="3">
-      <Field.Root required>
-        <Field.Label>Title</Field.Label>
-        <Input value={form.title} maxLength={ANNOUNCEMENT_TITLE_MAX} onChange={(event) => onChange({ title: event.target.value })} />
-      </Field.Root>
-      <Field.Root required>
-        <Field.Label>Message</Field.Label>
-        <Textarea rows={2} value={form.body} maxLength={ANNOUNCEMENT_BODY_MAX} onChange={(event) => onChange({ body: event.target.value })} />
-      </Field.Root>
-      <SegmentedControl
-        aria-label="Tone"
-        value={form.tone}
-        items={ANNOUNCEMENT_TONES.map((tone) => ({ value: tone, label: TONE_LABELS[tone] }))}
-        onValueChange={(tone) => onChange({ tone: tone as AnnouncementForm["tone"] })}
-      />
-      <Flex gap="2" wrap="wrap">
-        <Field.Root flex="1" minW="32">
-          <Field.Label>Link label</Field.Label>
-          <Input value={form.linkLabel} maxLength={ANNOUNCEMENT_LINK_LABEL_MAX} onChange={(event) => onChange({ linkLabel: event.target.value })} />
+    <Grid templateColumns={{ base: "minmax(0, 1fr)", lg: "minmax(0, 1fr) minmax(0, 1fr)" }} gap="6" alignItems="start">
+      <Stack gap="4" minW="0">
+        <Field.Root required>
+          <Field.Label>Title</Field.Label>
+          <Input value={form.title} maxLength={ANNOUNCEMENT_TITLE_MAX} onChange={(event) => onChange({ title: event.target.value })} />
         </Field.Root>
-        <Field.Root flex="2" minW="48">
-          <Field.Label>Link address</Field.Label>
-          <Input value={form.linkUrl} placeholder="/settings/billing or https://" onChange={(event) => onChange({ linkUrl: event.target.value })} />
+        <Field.Root required>
+          <Field.Label>Message</Field.Label>
+          <Textarea rows={3} value={form.body} maxLength={ANNOUNCEMENT_BODY_MAX} onChange={(event) => onChange({ body: event.target.value })} />
         </Field.Root>
-      </Flex>
-      <Stack as="fieldset" gap="1.5">
-        <Text as="legend" fontSize="13px" fontWeight="500" mb="1">
-          Plans
-        </Text>
-        <Flex gap="4" wrap="wrap">
-          {PRICING_TIER_ORDER.map((tier) => (
-            <Checkbox
-              key={tier}
-              size="sm"
-              checked={form.audienceTiers.includes(tier)}
-              onCheckedChange={(checked) =>
-                onChange({
-                  audienceTiers: checked
-                    ? [...form.audienceTiers, tier]
-                    : form.audienceTiers.filter((entry) => entry !== tier),
-                })
-              }
-            >
-              {tierName(tier)}
-            </Checkbox>
-          ))}
+        <Stack gap="1.5" align="flex-start">
+          <Text fontSize="13px" fontWeight="500">
+            Tone
+          </Text>
+          <SegmentedControl
+            aria-label="Tone"
+            value={form.tone}
+            items={ANNOUNCEMENT_TONES.map((tone) => ({ value: tone, label: TONE_LABELS[tone] }))}
+            onValueChange={(tone) => onChange({ tone: tone as AnnouncementForm["tone"] })}
+          />
+        </Stack>
+        <Flex gap="3" wrap="wrap">
+          <Field.Root flex="1" minW="32">
+            <Field.Label>Link label</Field.Label>
+            <Input value={form.linkLabel} maxLength={ANNOUNCEMENT_LINK_LABEL_MAX} onChange={(event) => onChange({ linkLabel: event.target.value })} />
+          </Field.Root>
+          <Field.Root flex="2" minW="48">
+            <Field.Label>Link address</Field.Label>
+            <Input value={form.linkUrl} placeholder="/settings/billing or https://" onChange={(event) => onChange({ linkUrl: event.target.value })} />
+          </Field.Root>
         </Flex>
-        <Text fontSize="12px" color="fg.muted">
-          None selected means every plan.
-        </Text>
+        <Stack as="fieldset" gap="1.5">
+          <Text as="legend" fontSize="13px" fontWeight="500" mb="1.5">
+            Audience
+          </Text>
+          <Flex gap="4" wrap="wrap">
+            {PRICING_TIER_ORDER.map((tier) => (
+              <Checkbox
+                key={tier}
+                size="sm"
+                checked={form.audienceTiers.includes(tier)}
+                onCheckedChange={(checked) =>
+                  onChange({
+                    audienceTiers: checked
+                      ? [...form.audienceTiers, tier]
+                      : form.audienceTiers.filter((entry) => entry !== tier),
+                  })
+                }
+              >
+                {tierName(tier)}
+              </Checkbox>
+            ))}
+          </Flex>
+          <Text fontSize="12px" color="fg.muted">
+            None selected means every plan.
+          </Text>
+        </Stack>
+        <Flex gap="3" wrap="wrap">
+          <Field.Root flex="1" minW="48">
+            <Field.Label>Starts (UTC)</Field.Label>
+            <Input type="datetime-local" value={form.startsAt} onChange={(event) => onChange({ startsAt: event.target.value })} />
+            <Field.HelperText>Empty starts on publish.</Field.HelperText>
+          </Field.Root>
+          <Field.Root flex="1" minW="48">
+            <Field.Label>Ends (UTC)</Field.Label>
+            <Input type="datetime-local" value={form.endsAt} onChange={(event) => onChange({ endsAt: event.target.value })} />
+            <Field.HelperText>Empty runs until ended.</Field.HelperText>
+          </Field.Root>
+        </Flex>
+        <Switch checked={form.dismissible} onCheckedChange={(dismissible) => onChange({ dismissible })}>
+          Dismissible
+        </Switch>
+        {problem && (form.title || form.body) ? (
+          <Text role="alert" fontSize="13px" color="danger.fg">
+            {problem}
+          </Text>
+        ) : null}
       </Stack>
-      <Flex gap="2" wrap="wrap">
-        <Field.Root flex="1">
-          <Field.Label>Starts (UTC)</Field.Label>
-          <Input type="datetime-local" value={form.startsAt} onChange={(event) => onChange({ startsAt: event.target.value })} />
-          <Field.HelperText>Empty starts on publish.</Field.HelperText>
-        </Field.Root>
-        <Field.Root flex="1">
-          <Field.Label>Ends (UTC)</Field.Label>
-          <Input type="datetime-local" value={form.endsAt} onChange={(event) => onChange({ endsAt: event.target.value })} />
-          <Field.HelperText>Empty runs until ended.</Field.HelperText>
-        </Field.Root>
-      </Flex>
-      <Switch checked={form.dismissible} onCheckedChange={(dismissible) => onChange({ dismissible })}>
-        People can close it
-      </Switch>
-      <AnnouncementPreview announcement={form} />
-      {problem && (form.title || form.body) ? (
-        <Text role="alert" fontSize="13px" color="danger.fg">
-          {problem}
-        </Text>
-      ) : null}
-    </Stack>
+      <Box minW="0" position={{ lg: "sticky" }} top="0">
+        <AnnouncementPreview announcement={form} />
+      </Box>
+    </Grid>
   );
 }
 
@@ -138,6 +147,7 @@ export function AnnouncementEditor({
       permission="announcements.manage"
       trigger={trigger}
       title={title}
+      size="xl"
       description="Saving keeps it as a draft. Customers see nothing until you publish."
       confirmLabel="Save draft"
       successMessage="Draft saved"
@@ -172,7 +182,7 @@ export function PublishAnnouncement({ announcement }: { announcement: AdminAnnou
       successMessage="Published"
       onOpen={() => setSeen(announcement)}
       consequences={[
-        "Customers on the chosen plans see it within five minutes of its start.",
+        `Customers on ${seen.audienceTiers.length > 0 ? audienceText(seen) : "every plan"} see it within five minutes of its start.`,
         "A published announcement cannot be edited. End it and publish a copy instead.",
       ]}
       onSubmit={({ reason, idempotencyKey }) =>
@@ -196,6 +206,7 @@ export function EndAnnouncement({ announcement }: { announcement: AdminAnnouncem
         </Button>
       }
       title="End announcement"
+      description={seen.title}
       confirmLabel="End now"
       successMessage="Announcement ended"
       onOpen={() => setSeen(announcement)}

@@ -1,6 +1,8 @@
 import type { adminWorkspaces } from "@narriflow/services/admin/workspaces";
 import {
   adminWorkspaceActivityQuery,
+  adminWorkspaceInvitesQuery,
+  adminWorkspaceMembersQuery,
   adminWorkspacesListQuery,
 } from "@narriflow/validators/admin/workspaces";
 import { createRouteApp } from "../../http/admission";
@@ -15,6 +17,7 @@ export const workspacesAdmission = {
   "GET /admin/workspaces": read,
   "GET /admin/workspaces/:id": read,
   "GET /admin/workspaces/:id/members": read,
+  "GET /admin/workspaces/:id/invites": read,
   "GET /admin/workspaces/:id/activity": read,
 } as const satisfies AdmissionTable;
 
@@ -31,8 +34,11 @@ export function createWorkspacesRoutes({ workspaces }: WorkspacesRouteDeps) {
     .get("/admin/workspaces/:id", uuidParams("id"), async (c) =>
       c.json(found(await workspaces.read(c.req.valid("param").id))),
     )
-    .get("/admin/workspaces/:id/members", uuidParams("id"), async (c) =>
-      c.json(found(await workspaces.members(c.req.valid("param").id))),
+    .get("/admin/workspaces/:id/members", uuidParams("id"), validate("query", adminWorkspaceMembersQuery), async (c) =>
+      c.json(found(await workspaces.members(c.req.valid("param").id, c.req.valid("query")))),
+    )
+    .get("/admin/workspaces/:id/invites", uuidParams("id"), validate("query", adminWorkspaceInvitesQuery), async (c) =>
+      c.json(found(await workspaces.invites(c.req.valid("param").id, c.req.valid("query")))),
     )
     .get(
       "/admin/workspaces/:id/activity",

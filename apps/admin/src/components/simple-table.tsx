@@ -91,6 +91,7 @@ export function SimpleTable({
             "& tbody td > *": { gridColumn: "2", minWidth: "0", maxWidth: "100%" },
             "& tbody td:first-of-type": {
               display: "block",
+              justifyItems: "normal",
               marginBottom: "2px",
               lineHeight: "20px",
               textAlign: "start",

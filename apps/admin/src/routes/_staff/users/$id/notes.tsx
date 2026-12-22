@@ -9,5 +9,5 @@ export const Route = createFileRoute("/_staff/users/$id/notes")({
 });
 
 function NotesTab() {
-  return <NotesPanel subject={{ targetType: "user", targetId: Route.useParams().id }} />;
+  return <NotesPanel subject={{ targetType: "user", targetId: Route.useParams().id }} tags />;
 }

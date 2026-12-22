@@ -7,9 +7,9 @@ export const savedViewsSchema = z.array(
 
 export type SavedView = z.infer<typeof savedViewsSchema>[number];
 
-/** A view remembers filters and sort, never the page it was saved on. */
+/** A view remembers filters and sort, never the page it was saved on or its size. */
 export function viewSearch(search: Record<string, unknown>): Record<string, string> {
-  const { cursor: _cursor, ...rest } = search;
+  const { cursor: _cursor, limit: _limit, ...rest } = search;
   return adminSearchParams(rest);
 }
 

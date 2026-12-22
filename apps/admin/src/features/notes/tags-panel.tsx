@@ -14,33 +14,38 @@ import { useCan } from "../../lib/staff";
 import { useAdminApi } from "../../lib/use-admin-api";
 import { useWrite } from "../../lib/use-write";
 
-/** The staff tags of a user or a Workspace. */
+/** The staff tags of a user or a Workspace, as a panel of their own. */
 export function TagsPanel({ subject }: { subject: AdminSubject }) {
+  return (
+    <Panel title="Tags" actions={<AddTag subject={subject} />}>
+      <TagList subject={subject} />
+    </Panel>
+  );
+}
+
+export function TagList({ subject }: { subject: AdminSubject }) {
   const { transport, scope } = useAdminApi();
   const result = useQuery(adminTagsOptions(transport, scope, subject));
 
-  return (
-    <Panel title="Tags" actions={<AddTag subject={subject} />}>
-      {result.data ? (
-        result.data.items.length === 0 ? (
-          <Text fontSize="13px" color="fg.muted">
-            No tags yet.
-          </Text>
-        ) : (
-          <Flex as="ul" gap="1.5" wrap="wrap" listStyleType="none">
-            {result.data.items.map((label) => (
-              <li key={label}>
-                <Tag subject={subject} label={label} />
-              </li>
-            ))}
-          </Flex>
-        )
-      ) : result.error ? (
-        <ErrorState error={result.error} onRetry={() => void result.refetch()} />
-      ) : (
-        <Bone h="6" w="full" />
-      )}
-    </Panel>
+  if (!result.data) {
+    return result.error ? (
+      <ErrorState error={result.error} onRetry={() => void result.refetch()} />
+    ) : (
+      <Bone h="6" w="32" />
+    );
+  }
+  return result.data.items.length === 0 ? (
+    <Text fontSize="13px" lineHeight="20px" color="fg.muted">
+      No tags.
+    </Text>
+  ) : (
+    <Flex as="ul" gap="1.5" wrap="wrap" listStyleType="none">
+      {result.data.items.map((label) => (
+        <li key={label}>
+          <Tag subject={subject} label={label} />
+        </li>
+      ))}
+    </Flex>
   );
 }
 
@@ -70,7 +75,7 @@ function Tag({ subject, label }: { subject: AdminSubject; label: string }) {
   );
 }
 
-function AddTag({ subject }: { subject: AdminSubject }) {
+export function AddTag({ subject }: { subject: AdminSubject }) {
   const write = useWrite();
   const [label, setLabel] = useState("");
   const parsed = adminTagLabelSchema.safeParse(label);

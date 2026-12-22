@@ -3,7 +3,7 @@ import { matchesView, removeView, saveView } from "./saved-views";
 
 describe("saved views", () => {
   test("remember filters and sort, never the page", () => {
-    const [view] = saveView([], " Over limit ", { tier: ["pro"], sort: "name:asc", cursor: "abc" });
+    const [view] = saveView([], " Over limit ", { tier: ["pro"], sort: "name:asc", cursor: "abc", limit: 50 });
     expect(view).toEqual({ name: "Over limit", search: { tier: "pro", sort: "name:asc" } });
   });
 
@@ -14,7 +14,7 @@ describe("saved views", () => {
   });
 
   test("a view is current whatever page you are on, but not with an extra filter", () => {
-    expect(matchesView({ q: "a", cursor: "x" }, { q: "a" })).toBe(true);
+    expect(matchesView({ q: "a", cursor: "x", limit: 100 }, { q: "a" })).toBe(true);
     expect(matchesView({ q: "a", tier: ["pro"] }, { q: "a" })).toBe(false);
   });
 });

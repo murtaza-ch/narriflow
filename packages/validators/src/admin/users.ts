@@ -4,11 +4,11 @@ import { ADMIN_ACTION_STATUSES, adminReasonSchema } from "./audit";
 import { adminBoolean, adminDateRange, adminListQuery, adminMultiSelect, adminPage } from "./list";
 import { adminTagFilter } from "./notes";
 import { staffRoleSchema } from "./permissions";
+import { ADMIN_WORKSPACE_ROLES, ADMIN_WORKSPACE_STATUSES } from "./workspaces";
 
 export const ADMIN_USER_STATUSES = ["active", "suspended", "deleted"] as const;
 export type AdminUserStatus = (typeof ADMIN_USER_STATUSES)[number];
 const status = z.enum(ADMIN_USER_STATUSES);
-const role = z.enum(["owner", "admin", "editor", "viewer"]);
 
 /** `q` takes a user or Clerk ID, part of an email address, or parts of a name. */
 export const adminUsersListQuery = adminListQuery({
@@ -48,32 +48,50 @@ export const adminUserDetailSchema = adminUserRowSchema.omit({ workspaces: true 
   suspendedAt: z.string().nullable(),
   suspensionReason: z.string().nullable(),
   deletedAt: z.string().nullable(),
-  workspaces: z.array(
-    z.object({
-      id: z.string(),
-      name: z.string(),
-      isPersonal: z.boolean(),
-      tier: pricingTierSchema,
-      status: z.enum(["active", "pending_payment", "restricted", "suspended", "closed"]),
-      role,
-      joinedAt: z.string(),
-    }),
-  ),
-  /** What the person's own settings page shows, never the secret or its hash. */
-  apiKeys: z.array(
-    z.object({
-      id: z.string(),
-      name: z.string(),
-      prefix: z.string(),
-      workspaceId: z.string().nullable(),
-      scopes: z.array(z.string()),
-      lastUsedAt: z.string().nullable(),
-      revokedAt: z.string().nullable(),
-      createdAt: z.string(),
-    }),
-  ),
 });
 export type AdminUserDetail = z.infer<typeof adminUserDetailSchema>;
+
+/** `q` takes part of a Workspace's name. */
+export const adminUserWorkspacesQuery = adminListQuery({
+  filters: { role: adminMultiSelect(ADMIN_WORKSPACE_ROLES), status: adminMultiSelect(ADMIN_WORKSPACE_STATUSES) },
+  sorts: ["joinedAt"],
+  defaultSort: "joinedAt:asc",
+});
+export type AdminUserWorkspacesQuery = z.output<typeof adminUserWorkspacesQuery>;
+
+export const adminUserWorkspaceSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  isPersonal: z.boolean(),
+  tier: pricingTierSchema,
+  status: z.enum(ADMIN_WORKSPACE_STATUSES),
+  role: z.enum(ADMIN_WORKSPACE_ROLES),
+  joinedAt: z.string(),
+});
+export type AdminUserWorkspace = z.infer<typeof adminUserWorkspaceSchema>;
+
+export const adminUserWorkspacePageSchema = adminPage(adminUserWorkspaceSchema);
+
+export const adminUserApiKeysQuery = adminListQuery({
+  filters: { active: adminBoolean() },
+  sorts: ["createdAt"],
+  defaultSort: "createdAt:desc",
+});
+export type AdminUserApiKeysQuery = z.output<typeof adminUserApiKeysQuery>;
+
+/** What the person's own settings page shows, never the secret or its hash. */
+export const adminUserApiKeySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  prefix: z.string(),
+  scopes: z.array(z.string()),
+  lastUsedAt: z.string().nullable(),
+  revokedAt: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type AdminUserApiKey = z.infer<typeof adminUserApiKeySchema>;
+
+export const adminUserApiKeyPageSchema = adminPage(adminUserApiKeySchema);
 
 export const adminUserSessionSchema = z.object({
   id: z.string(),
@@ -127,6 +145,7 @@ export const adminUserActivityEntrySchema = z.discriminatedUnion("kind", [
     at: z.string(),
     staffEmail: z.string().nullable(),
     workspaceId: z.string(),
+    workspaceName: z.string().nullable(),
     reason: z.string(),
     expiresAt: z.string(),
     endedAt: z.string().nullable(),
@@ -136,6 +155,7 @@ export const adminUserActivityEntrySchema = z.discriminatedUnion("kind", [
     id: z.string(),
     at: z.string(),
     workspaceId: z.string(),
+    workspaceName: z.string().nullable(),
     projectId: z.string(),
     intakeKind: z.enum(["upload", "link", "rss"]),
     state: z.enum(["reserved", "settled", "released", "refunded"]),
@@ -147,6 +167,7 @@ export const adminUserActivityEntrySchema = z.discriminatedUnion("kind", [
     id: z.string(),
     at: z.string(),
     workspaceId: z.string(),
+    workspaceName: z.string().nullable(),
     type: z.string(),
   }),
 ]);

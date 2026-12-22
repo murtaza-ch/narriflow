@@ -6,14 +6,16 @@ import { useState } from "react";
 import { formatMoney } from "../../lib/format";
 import { useWrite } from "../../lib/use-write";
 import { ActionDialog } from "../action-dialog";
+import type { RecipientProps } from "../recipient";
 import type { Opening } from "./dialog-props";
 import { centsToInput, parseDollars } from "./form";
 
 export function RefundPayment({
   workspaceId,
   payment,
+  recipient,
   ...opening
-}: Opening & { workspaceId: string; payment: AdminPayment }) {
+}: Opening & { workspaceId: string; payment: AdminPayment; recipient?: RecipientProps }) {
   const write = useWrite();
   const [amount, setAmount] = useState("");
   const cents = parseDollars(amount);
@@ -25,6 +27,7 @@ export function RefundPayment({
       {...opening}
       permission="payment.refund"
       title="Refund payment"
+      recipient={recipient}
       description={`${money(payment.amountCents)} payment, ${money(payment.refundableCents)} can be refunded.`}
       confirmLabel="Refund"
       successMessage="Refund sent"

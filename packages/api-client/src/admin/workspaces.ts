@@ -2,6 +2,8 @@ import type { WorkspacesRoutes } from "@narriflow/api/types/admin-workspaces";
 import { adminSearchParams } from "@narriflow/validators/admin/list";
 import type {
   AdminWorkspaceActivityQuery,
+  AdminWorkspaceInvitesQuery,
+  AdminWorkspaceMembersQuery,
   AdminWorkspacesListQuery,
 } from "@narriflow/validators/admin/workspaces";
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
@@ -40,14 +42,43 @@ export function adminWorkspaceOptions(transport: ApiTransport, scope: IdentitySc
   });
 }
 
-export function adminWorkspaceMembersOptions(transport: ApiTransport, scope: IdentityScope, id: string) {
+export function adminWorkspaceMembersOptions(
+  transport: ApiTransport,
+  scope: IdentityScope,
+  id: string,
+  query: AdminWorkspaceMembersQuery,
+) {
   const client = workspacesClient(transport, scope);
   return queryOptions({
-    queryKey: adminKey(scope, "workspaces", "detail", { id, part: "members" }),
+    queryKey: adminKey(scope, "workspaces", "detail", { id, part: "members", query }),
     queryFn: async ({ signal }) => {
-      const response = await client[":id"].members.$get({ param: { id } }, { init: { signal } });
+      const response = await client[":id"].members.$get(
+        { param: { id }, query: adminSearchParams(query) },
+        { init: { signal } },
+      );
       return response.json();
     },
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function adminWorkspaceInvitesOptions(
+  transport: ApiTransport,
+  scope: IdentityScope,
+  id: string,
+  query: AdminWorkspaceInvitesQuery,
+) {
+  const client = workspacesClient(transport, scope);
+  return queryOptions({
+    queryKey: adminKey(scope, "workspaces", "detail", { id, part: "invites", query }),
+    queryFn: async ({ signal }) => {
+      const response = await client[":id"].invites.$get(
+        { param: { id }, query: adminSearchParams(query) },
+        { init: { signal } },
+      );
+      return response.json();
+    },
+    placeholderData: keepPreviousData,
   });
 }
 

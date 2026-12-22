@@ -1,5 +1,6 @@
 import { Flex } from "@chakra-ui/react";
 import { type Tone, ToneBadge } from "../../components/tone-badge";
+import { words } from "../../lib/words";
 
 const STATUS: Record<string, [Tone, string]> = {
   draft: ["neutral", "Draft"],
@@ -22,17 +23,37 @@ const STATUS: Record<string, [Tone, string]> = {
   posted: ["success", "Posted"],
   inbox_delivered: ["success", "Sent to inbox"],
   failed: ["danger", "Failed"],
+  // Attempts have states of their own.
+  admitted: ["neutral", "Not started"],
+  released: ["neutral", "Handed back"],
+  claimed: ["info", "Starting"],
+  preparing: ["info", "Preparing"],
+  uploading: ["info", "Uploading"],
+  submission_started: ["info", "Submitting"],
+  retry_scheduled: ["neutral", "Retry scheduled"],
+  succeeded: ["success", "Succeeded"],
+  expired: ["warning", "Timed out"],
+  interrupted: ["warning", "Interrupted"],
 };
 
-export const STATUS_LABEL: Readonly<Record<string, string>> = Object.fromEntries(
-  Object.entries(STATUS).map(([status, [, label]]) => [status, label]),
-);
+export const statusOf = (status: string): { tone: Tone; label: string } => {
+  const [tone, label] = STATUS[status] ?? (["neutral", words(status)] as const);
+  return { tone, label };
+};
 
-/** Execution and publication states read as their raw names. */
-export function JobStatusBadge({ status, stuck = false }: { status: string; stuck?: boolean }) {
-  const [tone, label] = STATUS[status] ?? ["neutral", status.replaceAll("_", " ")];
+export function JobStatusBadge({
+  status,
+  stuck = false,
+  waiting = false,
+}: {
+  status: string;
+  stuck?: boolean;
+  /** A queued render that waits for a slot. */
+  waiting?: boolean;
+}) {
+  const { tone, label } = waiting ? { tone: "neutral" as const, label: "Waiting for capacity" } : statusOf(status);
   return (
-    <Flex gap="1" wrap="wrap">
+    <Flex as="span" display="inline-flex" align="center" gap="2">
       <ToneBadge tone={tone}>{label}</ToneBadge>
       {stuck ? <ToneBadge tone="warning">Stuck</ToneBadge> : null}
     </Flex>

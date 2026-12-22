@@ -1,10 +1,15 @@
 import { getPrismaClient } from "@narriflow/db/client";
 import { processingPeriodEnd, processingPeriodStart, resolvePricingTier } from "@narriflow/validators";
 import { adminDateBounds } from "@narriflow/validators/admin/list";
+import type { AdminPage } from "@narriflow/validators/admin/list";
 import type {
   AdminWorkspaceActivityEntry,
+  AdminInviteStatus,
   AdminWorkspaceDetail,
-  AdminWorkspaceMembers,
+  AdminWorkspaceInvite,
+  AdminWorkspaceInvitesQuery,
+  AdminWorkspaceMember,
+  AdminWorkspaceMembersQuery,
   AdminWorkspaceRow,
   AdminWorkspaceActivityQuery,
   AdminWorkspacesListQuery,
@@ -12,12 +17,11 @@ import type {
 import type { Prisma } from "@prisma/client";
 import { monthlyRevenueUsd } from "../platform-metrics";
 import { type KeysetClause, keysetPage } from "./keyset";
+import { USER_STATUS_WHERE, userSearch, userStatus } from "./user-facts";
 import { workspaceCredits } from "./workspace-credits";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FAILED_RUN_WINDOW_MS = 30 * 86_400_000;
-const MEMBER_LIMIT = 200;
-const INVITE_LIMIT = 50;
 
 function database() {
   const prisma = getPrismaClient();
@@ -289,70 +293,127 @@ export async function readAdminWorkspace(
   };
 }
 
+export function memberFilters(
+  workspaceId: string,
+  query: AdminWorkspaceMembersQuery,
+): Prisma.WorkspaceMemberWhereInput[] {
+  return [
+    { workspaceId },
+    ...(query.q ? [{ user: userSearch(query.q) }] : []),
+    ...(query.role ? [{ role: { in: query.role } }] : []),
+    ...(query.userStatus ? [{ user: { OR: query.userStatus.map((status) => USER_STATUS_WHERE[status]) } }] : []),
+  ];
+}
+
 export async function readAdminWorkspaceMembers(
   workspaceId: string,
-  now: Date = new Date(),
-): Promise<AdminWorkspaceMembers | null> {
+  query: AdminWorkspaceMembersQuery,
+): Promise<AdminPage<AdminWorkspaceMember> | null> {
   const prisma = database();
-  const workspace = await prisma.workspace.findUnique({
-    where: { id: workspaceId },
-    select: {
-      members: {
-        orderBy: [{ joinedAt: "asc" }, { id: "asc" }],
-        take: MEMBER_LIMIT,
-        select: {
-          userId: true,
-          role: true,
-          joinedAt: true,
-          user: {
-            select: {
-              primaryEmail: true,
-              firstName: true,
-              lastName: true,
-              lastSignInAt: true,
-              suspendedAt: true,
-              deletedAt: true,
+  const filters = memberFilters(workspaceId, query);
+  const [workspace, page] = await Promise.all([
+    prisma.workspace.findUnique({ where: { id: workspaceId }, select: { id: true } }),
+    keysetPage({
+      sort: query.sort,
+      cursor: query.cursor,
+      limit: query.limit,
+      type: "date",
+      rows: (clause) => {
+        const { where, orderBy, take } = clause();
+        return prisma.workspaceMember.findMany({
+          where: { AND: [...filters, where] },
+          orderBy,
+          take,
+          select: {
+            id: true,
+            userId: true,
+            role: true,
+            joinedAt: true,
+            user: {
+              select: {
+                primaryEmail: true,
+                firstName: true,
+                lastName: true,
+                lastSignInAt: true,
+                suspendedAt: true,
+                deletedAt: true,
+              },
             },
           },
-        },
+        });
       },
-      invites: {
-        orderBy: { expiresAt: "desc" },
-        take: INVITE_LIMIT,
-        select: {
-          id: true,
-          email: true,
-          role: true,
-          expiresAt: true,
-          acceptedAt: true,
-          revokedAt: true,
-          createdAt: true,
-        },
-      },
-    },
-  });
+      position: (row) => ({ value: row.joinedAt, id: row.id }),
+    }),
+  ]);
   if (!workspace) return null;
   return {
-    members: workspace.members.map(({ userId, role, joinedAt, user }) => ({
+    nextCursor: page.nextCursor,
+    items: page.items.map(({ userId, role, joinedAt, user }) => ({
       userId,
       email: user.primaryEmail,
       name: fullName(user),
       role,
-      userStatus: user.deletedAt ? "deleted" : user.suspendedAt ? "suspended" : "active",
+      userStatus: userStatus(user),
       joinedAt: joinedAt.toISOString(),
       lastSignInAt: user.lastSignInAt?.toISOString() ?? null,
     })),
-    invites: workspace.invites.map((invite) => ({
+  };
+}
+
+/** A status is read off the dates, the first that applies: accepted, revoked, expired, pending. */
+export function inviteStatusWhere(status: AdminInviteStatus, now: Date): Prisma.WorkspaceInviteWhereInput {
+  if (status === "accepted") return { acceptedAt: { not: null } };
+  if (status === "revoked") return { acceptedAt: null, revokedAt: { not: null } };
+  const open = { acceptedAt: null, revokedAt: null };
+  return { ...open, expiresAt: status === "expired" ? { lte: now } : { gt: now } };
+}
+
+export function inviteStatus(
+  invite: { acceptedAt: Date | null; revokedAt: Date | null; expiresAt: Date },
+  now: Date,
+): AdminInviteStatus {
+  if (invite.acceptedAt) return "accepted";
+  if (invite.revokedAt) return "revoked";
+  return invite.expiresAt <= now ? "expired" : "pending";
+}
+
+export async function readAdminWorkspaceInvites(
+  workspaceId: string,
+  query: AdminWorkspaceInvitesQuery,
+  now: Date = new Date(),
+): Promise<AdminPage<AdminWorkspaceInvite> | null> {
+  const prisma = database();
+  const filters: Prisma.WorkspaceInviteWhereInput[] = [
+    { workspaceId },
+    ...(query.status ? [{ OR: query.status.map((status) => inviteStatusWhere(status, now)) }] : []),
+  ];
+  const [workspace, page] = await Promise.all([
+    prisma.workspace.findUnique({ where: { id: workspaceId }, select: { id: true } }),
+    keysetPage({
+      sort: query.sort,
+      cursor: query.cursor,
+      limit: query.limit,
+      type: "date",
+      rows: (clause) => {
+        const { where, orderBy, take } = clause();
+        return prisma.workspaceInvite.findMany({
+          where: { AND: [...filters, where] },
+          orderBy,
+          take,
+          select: { id: true, email: true, role: true, expiresAt: true, acceptedAt: true, revokedAt: true, createdAt: true },
+        });
+      },
+      position: (row) => ({ value: row.createdAt, id: row.id }),
+    }),
+  ]);
+  if (!workspace) return null;
+  return {
+    nextCursor: page.nextCursor,
+    items: page.items.map((invite) => ({
       id: invite.id,
       email: invite.email,
       role: invite.role,
-      status: invite.acceptedAt
-        ? "accepted"
-        : invite.revokedAt
-          ? "revoked"
-          : invite.expiresAt <= now
-            ? "expired"
-            : "pending",
+      status: inviteStatus(invite, now),
       expiresAt: invite.expiresAt.toISOString(),
       createdAt: invite.createdAt.toISOString(),
     })),
@@ -451,5 +512,6 @@ export const adminWorkspaces = {
   list: listAdminWorkspaces,
   read: readAdminWorkspace,
   members: readAdminWorkspaceMembers,
+  invites: readAdminWorkspaceInvites,
   activity: readAdminWorkspaceActivity,
 };

@@ -3,7 +3,9 @@ import { adminSearchParams } from "@narriflow/validators/admin/list";
 import type {
   AdminRevokeSessionsCommand,
   AdminUserActivityQuery,
+  AdminUserApiKeysQuery,
   AdminUsersListQuery,
+  AdminUserWorkspacesQuery,
 } from "@narriflow/validators/admin/users";
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 import type { ApiTransport, BoundTransport, IdentityScope } from "../core";
@@ -35,6 +37,46 @@ export function adminUserOptions(transport: ApiTransport, scope: IdentityScope, 
       const response = await client[":id"].$get({ param: { id } }, { init: { signal } });
       return response.json();
     },
+  });
+}
+
+export function adminUserWorkspacesOptions(
+  transport: ApiTransport,
+  scope: IdentityScope,
+  id: string,
+  query: AdminUserWorkspacesQuery,
+) {
+  const client = usersClient(transport.identity(scope));
+  return queryOptions({
+    queryKey: adminKey(scope, "users", "detail", { id, part: "workspaces", query }),
+    queryFn: async ({ signal }) => {
+      const response = await client[":id"].workspaces.$get(
+        { param: { id }, query: adminSearchParams(query) },
+        { init: { signal } },
+      );
+      return response.json();
+    },
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function adminUserApiKeysOptions(
+  transport: ApiTransport,
+  scope: IdentityScope,
+  id: string,
+  query: AdminUserApiKeysQuery,
+) {
+  const client = usersClient(transport.identity(scope));
+  return queryOptions({
+    queryKey: adminKey(scope, "users", "detail", { id, part: "api-keys", query }),
+    queryFn: async ({ signal }) => {
+      const response = await client[":id"]["api-keys"].$get(
+        { param: { id }, query: adminSearchParams(query) },
+        { init: { signal } },
+      );
+      return response.json();
+    },
+    placeholderData: keepPreviousData,
   });
 }
 

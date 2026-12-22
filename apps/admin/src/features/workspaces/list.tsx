@@ -1,5 +1,5 @@
+import { Flex, Text } from "@chakra-ui/react";
 import { adminWorkspaceListOptions } from "@narriflow/api-client/admin/workspaces";
-import { Stack, Text } from "@chakra-ui/react";
 import { Meter } from "@narriflow/ui/components/meter";
 import { PRICING_TIER_ORDER } from "@narriflow/validators";
 import {
@@ -9,17 +9,24 @@ import {
   adminWorkspacesListQuery,
 } from "@narriflow/validators/admin/workspaces";
 import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import { ArrowUpRight, Copy, ExternalLink } from "lucide-react";
+import { ActionsMenu } from "../../components/actions-menu";
 import { CopyableId } from "../../components/copyable-id";
+import { copyText } from "../../components/copy-text";
 import type { FilterDefinition } from "../../components/filters/types";
 import { Page } from "../../components/page";
 import { RelativeTime } from "../../components/relative-time";
 import { createResourceColumns } from "../../components/table/columns";
 import { Identity } from "../../components/table/identity";
 import { ResourceList } from "../../components/table/resource-list";
+import { ToneBadge } from "../../components/tone-badge";
+import { HEALTH, HealthBadge, STATUS, StatusBadge, tierName, workspaceHealth } from "../../components/workspace-status";
+import { useApp } from "../../lib/app-context";
 import { formatNumber } from "../../lib/format";
-import { useListQuery } from "../../lib/use-list-query";
-import { HEALTH, HealthBadge, STATUS, StatusBadge, tierName } from "../../components/workspace-status";
 import { useAdminApi } from "../../lib/use-admin-api";
+import { useListQuery } from "../../lib/use-list-query";
+import { stripeUrl } from "../../lib/stripe";
 
 const column = createResourceColumns<AdminWorkspaceRow>();
 
@@ -39,51 +46,107 @@ const columns = column.columns([
   }),
   column.accessor("tier", {
     header: "Plan",
-    meta: { width: "168px", mobile: "detail" },
+    meta: { width: "160px", mobile: "detail" },
     cell: (cell) => {
       const { billingInterval, providerStatus } = cell.row.original;
-      return [tierName(cell.getValue()), billingInterval, providerStatus === "trialing" ? "trial" : null]
+      const tier = cell.getValue();
+      return [tierName(tier), tier === "free" ? null : billingInterval, providerStatus === "trialing" ? "trial" : null]
         .filter(Boolean)
         .join(" · ");
     },
   }),
-  column.accessor("status", {
-    header: "Status",
-    meta: { width: "128px", mobile: "status" },
-    cell: (cell) => <StatusBadge status={cell.getValue()} />,
-  }),
-  column.accessor("billingHealth", {
-    header: "Billing health",
-    meta: { width: "184px" },
-    cell: (cell) => <HealthBadge health={cell.getValue()} />,
+  column.accessor((row) => workspaceHealth(row).label, {
+    id: "health",
+    header: "Health",
+    meta: { width: "160px", mobile: "status" },
+    cell: (cell) => {
+      const { tone, label } = workspaceHealth(cell.row.original);
+      return <ToneBadge tone={tone}>{label}</ToneBadge>;
+    },
   }),
   column.accessor((row) => row.credits.used, {
     id: "credits",
     header: "Credits this month",
-    meta: { align: "end", width: "152px", mobile: "detail", mobileLabel: "Credits" },
+    meta: { align: "end", width: "232px", mobile: "detail", mobileLabel: "Credits" },
     cell: (cell) => <CreditsCell {...cell.row.original.credits} />,
   }),
   column.accessor("members", {
     header: "Members",
-    meta: { align: "end", width: "96px" },
+    meta: { align: "end", width: "104px", hidden: true },
     cell: (cell) => formatNumber(cell.getValue()),
   }),
   column.accessor("createdAt", {
     header: "Created",
-    meta: { sortField: "createdAt", width: "120px" },
+    meta: { sortField: "createdAt", width: "128px" },
     cell: (cell) => <RelativeTime value={cell.getValue()} />,
   }),
+  // The two facts "Health" folds into one, for someone who wants them apart.
+  column.accessor("status", { header: "Status", meta: { hidden: true }, cell: (cell) => <StatusBadge status={cell.getValue()} /> }),
+  column.accessor("billingHealth", {
+    header: "Billing health",
+    meta: { hidden: true },
+    cell: (cell) => <HealthBadge health={cell.getValue()} />,
+  }),
   column.accessor("id", { header: "ID", meta: { hidden: true }, cell: (cell) => <CopyableId value={cell.getValue()} /> }),
+  column.display({ id: "actions", header: "Actions", cell: ({ row }) => <RowMenu workspace={row.original} /> }),
 ]);
 
+/** `used` includes credits held by running work, hence the title's words. */
 function CreditsCell({ used, limit }: AdminWorkspaceRow["credits"]) {
   return (
-    <Stack as="span" display="inline-flex" gap="1" align="flex-end" verticalAlign="middle">
-      <Text as="span" whiteSpace="nowrap">
+    <Flex
+      as="span"
+      display="inline-flex"
+      align="center"
+      justify="flex-end"
+      gap="3"
+      verticalAlign="middle"
+      title={`${formatNumber(used)} used or held of ${formatNumber(limit)}`}
+    >
+      <Meter
+        w="24"
+        flexShrink={0}
+        display={{ base: "none", md: "block" }}
+        value={limit > 0 ? (used / limit) * 100 : 0}
+        palette={limit > 0 && used >= limit ? "warning" : "accent"}
+        aria-label="Credits used or held"
+      />
+      <Text as="span" whiteSpace="nowrap" minW={{ md: "88px" }} textAlign="end">
         {formatNumber(used)} / {formatNumber(limit)}
       </Text>
-      <Meter value={limit > 0 ? (used / limit) * 100 : 0} w="24" aria-label="Credits used" display={{ base: "none", md: "block" }} />
-    </Stack>
+    </Flex>
+  );
+}
+
+function RowMenu({ workspace }: { workspace: AdminWorkspaceRow }) {
+  const navigate = useNavigate();
+  const { env } = useApp();
+  const { customerId } = workspace;
+  return (
+    <ActionsMenu
+      iconOnly
+      label={`Actions for ${workspace.name}`}
+      groups={[
+        {
+          actions: [
+            {
+              key: "open",
+              label: "Open",
+              icon: ArrowUpRight,
+              onSelect: () => void navigate({ to: "/workspaces/$id", params: { id: workspace.id } }),
+            },
+            { key: "id", label: "Copy ID", icon: Copy, onSelect: () => void copyText(workspace.id, "Workspace ID") },
+            {
+              key: "stripe",
+              label: "Open in Stripe",
+              icon: ExternalLink,
+              blocked: customerId ? undefined : "This workspace has no Stripe customer.",
+              onSelect: () => customerId && window.open(stripeUrl(env.appEnv, "customers", customerId), "_blank", "noopener"),
+            },
+          ],
+        },
+      ]}
+    />
   );
 }
 
@@ -125,7 +188,7 @@ export function WorkspaceList() {
   const result = useQuery(adminWorkspaceListOptions(transport, scope, list.query));
 
   return (
-    <Page title="Workspaces" description="Accounts, their plans, credits and members.">
+    <Page title="Workspaces">
       <ResourceList
         id="workspaces"
         label="Workspaces"

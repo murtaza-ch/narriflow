@@ -10,19 +10,25 @@ import { useState } from "react";
 import { formatUtc } from "../../lib/format";
 import { useWrite } from "../../lib/use-write";
 import { ActionDialog } from "../action-dialog";
+import type { RecipientProps } from "../recipient";
 import { CouponPicker } from "./coupon-picker";
-import { type Opening, reportSync } from "./dialog-props";
+import { type Opening, recipientOf, reportSync } from "./dialog-props";
 import type { BillingTarget } from "./form";
 
 const endDate = (target: BillingTarget) => (target.endsAt ? formatUtc(new Date(target.endsAt)) : "the period end");
 
-export function ReconcileBilling({ workspaceId, ...opening }: Opening & { workspaceId: string }) {
+export function ReconcileBilling({
+  workspaceId,
+  recipient,
+  ...opening
+}: Opening & { workspaceId: string; recipient?: RecipientProps }) {
   const write = useWrite();
   return (
     <ActionDialog
       {...opening}
       permission="billing.reconcile"
       title="Reconcile billing"
+      recipient={recipient}
       description="Reads the subscription from Stripe and updates the plan and seats from it."
       confirmLabel="Reconcile"
       successMessage="Billing checked"
@@ -40,7 +46,7 @@ export function CancelAtPeriodEnd({ target, ...opening }: Opening & { target: Bi
       {...opening}
       permission="subscription.manage"
       title="Cancel at period end"
-      description={target.workspaceName}
+      recipient={recipientOf(target)}
       confirmLabel="Schedule cancellation"
       successMessage="Cancellation scheduled"
       changes={[{ label: "Subscription", before: "Renews", after: `Ends ${endDate(target)}` }]}
@@ -69,7 +75,7 @@ export function ResumeSubscription({ target, ...opening }: Opening & { target: B
       {...opening}
       permission="subscription.manage"
       title="Undo cancellation"
-      description={target.workspaceName}
+      recipient={recipientOf(target)}
       confirmLabel="Keep the subscription"
       successMessage="The subscription renews again"
       changes={[{ label: "Subscription", before: `Ends ${endDate(target)}`, after: "Renews" }]}
@@ -94,7 +100,7 @@ export function CancelNow({ target, ...opening }: Opening & { target: BillingTar
       {...opening}
       permission="subscription.manage"
       title="Cancel now"
-      description={target.workspaceName}
+      recipient={recipientOf(target)}
       confirmLabel="Cancel subscription now"
       successMessage="Subscription canceled"
       destructive
@@ -126,7 +132,8 @@ export function ApplyCoupon({ target, ...opening }: Opening & { target: BillingT
       {...opening}
       permission="subscription.manage"
       title="Apply a coupon"
-      description={`Added beside the discounts ${target.workspaceName} already has. It shows on the next invoice.`}
+      recipient={recipientOf(target)}
+      description="Added beside the discounts it already has. It shows on the next invoice."
       confirmLabel="Apply coupon"
       successMessage="Coupon applied"
       ready={coupon !== null}

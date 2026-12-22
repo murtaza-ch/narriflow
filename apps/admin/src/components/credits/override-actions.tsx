@@ -4,12 +4,12 @@ import { Input } from "@narriflow/ui/components/input";
 import { Select } from "@narriflow/ui/components/select";
 import { PLAN_CATALOG, type PricingTier } from "@narriflow/validators";
 import { OVERRIDABLE_LIMIT_KEYS, OVERRIDABLE_LIMIT_LABELS, type OverridableLimitKey } from "@narriflow/validators/admin/credits";
-import { type ReactElement, useState } from "react";
+import { useState } from "react";
 import { useWrite } from "../../lib/use-write";
 import { ActionDialog } from "../action-dialog";
+import type { Opening } from "../billing/dialog-props";
+import type { RecipientProps } from "../recipient";
 import { formatLimit, isLimitKey, LIMIT_UNITS, readLimit } from "./limit-units";
-
-type Trigger = ReactElement<{ onClick?: () => void; disabled?: boolean }>;
 
 /** A `datetime-local` value read as UTC, which the label says. */
 const expiryIso = (value: string) => (value ? new Date(`${value}:00.000Z`).toISOString() : null);
@@ -18,13 +18,13 @@ const expiryIso = (value: string) => (value ? new Date(`${value}:00.000Z`).toISO
  * Sets or replaces an override. With `limitKey` it edits that limit; without,
  * staff pick one of those the plan has.
  */
-export function SetLimitOverrideAction({ workspaceId, tier, limitKey, current, trigger }: {
+export function SetLimitOverrideAction({ workspaceId, tier, limitKey, current, recipient, ...opening }: Opening & {
+  recipient?: RecipientProps;
   workspaceId: string;
   tier: PricingTier;
   limitKey?: OverridableLimitKey;
   /** The override being edited. */
   current?: { value: number; expiresAt: string | null };
-  trigger: Trigger;
 }) {
   const write = useWrite();
   const [picked, setPicked] = useState<OverridableLimitKey | "">("");
@@ -45,7 +45,8 @@ export function SetLimitOverrideAction({ workspaceId, tier, limitKey, current, t
 
   return (
     <ActionDialog
-      trigger={trigger}
+      {...opening}
+      recipient={recipient}
       permission="limits.override"
       title={limitKey ? `${current ? "Edit" : "Add"} override: ${OVERRIDABLE_LIMIT_LABELS[limitKey].toLowerCase()}` : "Add limit override"}
       description="An override only raises a limit above the plan's. It applies to new work."
@@ -104,17 +105,16 @@ export function SetLimitOverrideAction({ workspaceId, tier, limitKey, current, t
   );
 }
 
-export function RemoveLimitOverrideAction({ workspaceId, limitKey, value, planDefault, trigger }: {
+export function RemoveLimitOverrideAction({ workspaceId, limitKey, value, planDefault, ...opening }: Opening & {
   workspaceId: string;
   limitKey: OverridableLimitKey;
   value: number;
   planDefault: number;
-  trigger: Trigger;
 }) {
   const write = useWrite();
   return (
     <ActionDialog
-      trigger={trigger}
+      {...opening}
       permission="limits.override"
       title={`Remove override: ${OVERRIDABLE_LIMIT_LABELS[limitKey].toLowerCase()}`}
       confirmLabel="Remove override"

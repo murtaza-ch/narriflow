@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { pricingTierSchema } from "../pricing";
 import { adminReasonSchema } from "./audit";
-import { adminListQuery, adminMultiSelect, adminPage } from "./list";
+import { adminBoolean, adminListQuery, adminMultiSelect, adminPage } from "./list";
 
 /** The plan limits staff can raise for one Workspace. */
 export const OVERRIDABLE_LIMIT_KEYS = [
@@ -72,6 +72,15 @@ export const adminCreditGrantSchema = z.object({
 });
 export type AdminCreditGrant = z.infer<typeof adminCreditGrantSchema>;
 
+export const adminCreditGrantsQuery = adminListQuery({
+  filters: { revoked: adminBoolean() },
+  sorts: ["createdAt"],
+  defaultSort: "createdAt:desc",
+});
+export type AdminCreditGrantsQuery = z.output<typeof adminCreditGrantsQuery>;
+
+export const adminCreditGrantPageSchema = adminPage(adminCreditGrantSchema);
+
 export const adminWorkspaceLimitSchema = z.object({
   key: overridableLimitKeySchema,
   /** What the plan gives. Zero means the plan has no such feature, so it can't be raised. */
@@ -100,13 +109,9 @@ export const adminWorkspaceCreditsSchema = z.object({
     reserved: z.number(),
     remaining: z.number(),
   }),
-  /** Newest first, at most `ADMIN_CREDIT_GRANT_LIMIT`. */
-  grants: z.array(adminCreditGrantSchema),
   limits: z.array(adminWorkspaceLimitSchema),
 });
 export type AdminWorkspaceCredits = z.infer<typeof adminWorkspaceCreditsSchema>;
-
-export const ADMIN_CREDIT_GRANT_LIMIT = 50;
 
 export const ADMIN_USAGE_STATES = ["reserved", "settled", "released", "refunded"] as const;
 

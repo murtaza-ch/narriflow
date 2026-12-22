@@ -1,5 +1,5 @@
 /** The flag editor's fields, what they say in words, and the setting they save. */
-import type { FeatureFlagSetting, PricingTier } from "@narriflow/validators";
+import { type FeatureFlagSetting, PRICING_TIER_ORDER, type PricingTier } from "@narriflow/validators";
 import type { AdminFlagRow } from "@narriflow/validators/admin/flags";
 import { tierName } from "../../components/workspace-status";
 
@@ -34,15 +34,21 @@ export function flagSetting(form: FlagForm) {
   };
 }
 
-export function targetingText(flag: Pick<AdminFlagRow, "mode" | "defaultEnabled" | "tiers" | "workspaces" | "percentage">): string {
+function listed(parts: string[]): string {
+  return parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+}
+
+/** The state as a sentence: who has the flag now. */
+export function stateText(flag: Pick<AdminFlagRow, "mode" | "defaultEnabled" | "tiers" | "workspaces" | "percentage">): string {
   const mode = flag.mode === "default" ? (flag.defaultEnabled ? "on" : "off") : flag.mode;
-  if (mode === "on") return "Everyone";
-  if (mode === "off") return "Nobody";
-  return [
-    flag.tiers.length ? `Plans: ${flag.tiers.map(tierName).join(", ")}` : null,
-    flag.workspaces.length ? `${flag.workspaces.length} ${flag.workspaces.length === 1 ? "Workspace" : "Workspaces"}` : null,
-    flag.percentage ? `${flag.percentage}%` : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  if (mode === "off") return "Off";
+  if (mode === "on") return "On for everyone";
+  const { tiers, workspaces, percentage } = flag;
+  const plans = PRICING_TIER_ORDER.filter((tier) => tiers.includes(tier)).map(tierName);
+  const parts = [
+    plans.length ? `${listed(plans)} ${plans.length === 1 ? "plan" : "plans"}` : null,
+    workspaces.length ? `${workspaces.length} ${workspaces.length === 1 ? "workspace" : "workspaces"}` : null,
+    percentage ? `${percentage}% of workspaces` : null,
+  ].filter((part): part is string => part !== null);
+  return `On for ${listed(parts)}`;
 }

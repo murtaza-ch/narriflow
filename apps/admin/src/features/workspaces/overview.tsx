@@ -1,93 +1,195 @@
-import { SimpleGrid, Stack, Text } from "@chakra-ui/react";
+import { Link as ChakraLink, Stack, Text } from "@chakra-ui/react";
 import type { AdminWorkspaceDetail } from "@narriflow/validators/admin/workspaces";
-import { Money } from "../../components/money";
+import { Link } from "@tanstack/react-router";
+import { CopyableId } from "../../components/copyable-id";
+import { RecordColumns } from "../../components/detail-layout";
+import { type Metric, MetricStrip } from "../../components/metric-strip";
 import { Panel } from "../../components/panel";
 import { Property, PropertyList } from "../../components/property-list";
-import { StatCard } from "../../components/stat-card";
-import { ToneBadge } from "../../components/tone-badge";
-import { formatNumber, formatUtc } from "../../lib/format";
+import { RelativeTime } from "../../components/relative-time";
+import { useApp } from "../../lib/app-context";
+import { formatMoney, formatNumber } from "../../lib/format";
+import { CreditMeter, DailyUsage } from "./credit-usage";
+import { RecentFailures } from "./failures";
 import { ProviderCost } from "./provider-cost";
+import { stripeUrl } from "../../lib/stripe";
 import { useWorkspace } from "./use-workspace";
 
 export function WorkspaceOverview({ id }: { id: string }) {
   const { data: workspace } = useWorkspace(id);
   // The layout shows the loading and error states of this same query.
   if (!workspace) return null;
-  const { counts, credits, integrations } = workspace;
+  // The record's `used` includes what running work holds.
+  const { used, reserved, limit, renewsAt } = workspace.credits;
 
   return (
     <Stack gap="4">
-      <SimpleGrid columns={{ base: 1, sm: 2, lg: 4 }} gap="3">
-        <StatCard
-          label="Est. monthly value"
-          value={<Money amountMinor={Math.round(workspace.estimatedMonthlyUsd * 100)} />}
-        />
-        <StatCard label="Credits used" value={`${formatNumber(credits.used)} / ${formatNumber(credits.limit)}`} />
-        <StatCard label="Projects" value={formatNumber(counts.projects)} />
-        <StatCard label="Clips" value={formatNumber(counts.clips)} />
-      </SimpleGrid>
-      <Attention workspace={workspace} />
-      <ProviderCost id={id} />
-      <Panel title="Integrations">
-        <PropertyList>
-          <Property label="API keys">{formatNumber(integrations.apiKeys)} active</Property>
-          <Property label="Webhooks">
-            {integrations.webhooks.active} active, {integrations.webhooks.disabled} disabled
-          </Property>
-          <Property label="Autopilot rules">
-            {integrations.autopilotRules.active} active, {integrations.autopilotRules.paused} paused
-          </Property>
-          <Property label="Social accounts">
-            {integrations.socialAccounts.active} active, {integrations.socialAccounts.expired} expired
-          </Property>
-          <Property label="Members">{formatNumber(counts.members)}</Property>
-        </PropertyList>
-      </Panel>
+      <MetricStrip label="Workspace figures" metrics={figures(workspace)} />
+      <RecordColumns
+        rail={
+          <>
+            <Details workspace={workspace} />
+            <Integrations integrations={workspace.integrations} />
+            <Stripe billing={workspace.billing} />
+          </>
+        }
+      >
+        <Stack gap="4">
+          <Panel
+            title="Credits this month"
+            description={
+              <>
+                {formatNumber(limit)} in all · renews <RelativeTime value={renewsAt} />
+              </>
+            }
+            actions={
+              <ChakraLink asChild fontSize="13px" fontWeight="500" color="accent.fg">
+                <Link to="/workspaces/$id/credits" params={{ id }}>
+                  Grants and limits
+                </Link>
+              </ChakraLink>
+            }
+          >
+            <Stack gap="4">
+              <CreditMeter used={used - reserved} held={reserved} limit={limit} />
+              <DailyUsage workspaceId={id} />
+            </Stack>
+          </Panel>
+          <ProviderCost id={id} />
+          <RecentFailures id={id} />
+        </Stack>
+      </RecordColumns>
     </Stack>
   );
 }
 
-function Attention({ workspace }: { workspace: AdminWorkspaceDetail }) {
-  const { attention, billing, suspendedAt, suspensionReason } = workspace;
-  const items = [
-    suspendedAt && {
-      tone: "danger" as const,
-      label: "Suspended",
-      text: `Since ${formatUtc(new Date(suspendedAt))}. ${suspensionReason ?? ""}`,
+function figures({ estimatedMonthlyUsd, credits, counts }: AdminWorkspaceDetail): Metric[] {
+  return [
+    {
+      id: "value",
+      label: "Est. monthly value",
+      value: formatMoney(Math.round(estimatedMonthlyUsd * 100)),
+      context: estimatedMonthlyUsd > 0 ? "List price" : "Not paying",
     },
-    billing?.attentionReason && { tone: "warning" as const, label: "Billing", text: billing.attentionReason },
-    attention.openSourceRefunds > 0 && {
-      tone: "warning" as const,
-      label: "Refunds",
-      text: `${formatNumber(attention.openSourceRefunds)} source refunds are open.`,
+    {
+      id: "left",
+      label: "Credits left",
+      value: formatNumber(Math.max(0, credits.limit - credits.used)),
+      context: `of ${formatNumber(credits.limit)}`,
     },
-    attention.failedImports > 0 && {
-      tone: "warning" as const,
-      label: "Imports",
-      text: `${formatNumber(attention.failedImports)} imports failed.`,
+    { id: "projects", label: "Projects", value: formatNumber(counts.projects) },
+    { id: "clips", label: "Clips", value: formatNumber(counts.clips) },
+    { id: "members", label: "Members", value: formatNumber(counts.members) },
+  ];
+}
+
+function Details({ workspace }: { workspace: AdminWorkspaceDetail }) {
+  const { owner } = workspace;
+  return (
+    <Panel title="Details">
+      <PropertyList>
+        <Property label="Owner">
+          <ChakraLink asChild color="accent.fg">
+            <Link to="/users/$id" params={{ id: owner.id }}>
+              {owner.name ?? owner.email ?? owner.id}
+            </Link>
+          </ChakraLink>
+          {owner.name && owner.email ? (
+            <Text fontSize="12px" lineHeight="16px" color="fg.muted">
+              {owner.email}
+            </Text>
+          ) : null}
+        </Property>
+        <Property label="Type">{workspace.isPersonal ? "Personal" : "Team"}</Property>
+        <Property label="Timezone">{workspace.timezone}</Property>
+        <Property label="Created">
+          <RelativeTime value={workspace.createdAt} />
+        </Property>
+      </PropertyList>
+    </Panel>
+  );
+}
+
+/** Only what is in use; the rest is named in one line. */
+function Integrations({ integrations }: { integrations: AdminWorkspaceDetail["integrations"] }) {
+  const { apiKeys, webhooks, autopilotRules, socialAccounts } = integrations;
+  const state = (parts: readonly (readonly [number, string])[]) =>
+    parts
+      .filter(([count]) => count > 0)
+      .map(([count, word]) => `${formatNumber(count)} ${word}`)
+      .join(", ");
+  const rows = [
+    { label: "API keys", none: "API keys", text: state([[apiKeys, "active"]]) },
+    { label: "Webhooks", none: "webhooks", text: state([[webhooks.active, "active"], [webhooks.disabled, "disabled"]]) },
+    {
+      label: "Autopilot rules",
+      none: "Autopilot rules",
+      text: state([[autopilotRules.active, "active"], [autopilotRules.paused, "paused"]]),
     },
-    attention.failedRuns > 0 && {
-      tone: "warning" as const,
-      label: "Jobs",
-      text: `${formatNumber(attention.failedRuns)} workflow runs failed in the last 30 days.`,
+    {
+      label: "Social accounts",
+      none: "social accounts",
+      text: state([[socialAccounts.active, "active"], [socialAccounts.expired, "expired"]]),
     },
-  ].filter((item) => !!item);
+  ];
+  const used = rows.filter((row) => row.text);
+  const unused = rows.filter((row) => !row.text).map((row) => row.none);
 
   return (
-    <Panel title="Needs attention">
-      {items.length === 0 ? (
-        <Text fontSize="13px" color="fg.muted">
-          Nothing needs attention.
+    <Panel title="Integrations">
+      <Stack gap="2">
+        {used.length > 0 ? (
+          <PropertyList>
+            {used.map((row) => (
+              <Property key={row.label} label={row.label}>
+                {row.text}
+              </Property>
+            ))}
+          </PropertyList>
+        ) : null}
+        {unused.length > 0 ? (
+          <Text fontSize="13px" lineHeight="20px" color="fg.muted">
+            No {new Intl.ListFormat("en-US", { type: "disjunction" }).format(unused)}.
+          </Text>
+        ) : null}
+      </Stack>
+    </Panel>
+  );
+}
+
+function Stripe({ billing }: { billing: AdminWorkspaceDetail["billing"] }) {
+  const { env } = useApp();
+  const records = [
+    { label: "Customer", id: billing?.customerId, kind: "customers" as const },
+    { label: "Subscription", id: billing?.subscriptionId, kind: "subscriptions" as const },
+  ];
+  const known = records.filter((record) => record.id);
+
+  return (
+    <Panel title="Stripe">
+      {known.length === 0 ? (
+        <Text fontSize="13px" lineHeight="20px" color="fg.muted">
+          No Stripe customer.
         </Text>
       ) : (
-        <Stack as="ul" gap="2" listStyleType="none" fontSize="13px">
-          {items.map((item) => (
-            <Stack as="li" key={item.label} direction="row" gap="2" align="baseline">
-              <ToneBadge tone={item.tone}>{item.label}</ToneBadge>
-              <Text>{item.text}</Text>
-            </Stack>
+        <PropertyList>
+          {known.map(({ label, id, kind }) => (
+            <Property key={label} label={label}>
+              <CopyableId value={id!} label={`${label.toLowerCase()} ID`} />
+              <ChakraLink
+                href={stripeUrl(env.appEnv, kind, id!)}
+                target="_blank"
+                rel="noreferrer"
+                display="block"
+                w="fit-content"
+                fontSize="12px"
+                color="accent.fg"
+              >
+                Open in Stripe
+              </ChakraLink>
+            </Property>
           ))}
-        </Stack>
+        </PropertyList>
       )}
     </Panel>
   );

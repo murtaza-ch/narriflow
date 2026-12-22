@@ -5,7 +5,7 @@ import {
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { useMemo } from "react";
 import type { z } from "zod";
-import { isListFiltered, mergeListSearch, patchList } from "./list-search";
+import { clearedList, isListFiltered, mergeListSearch, offsetAfter, patchList } from "./list-search";
 
 export interface ListState<Schema extends z.ZodObject = z.ZodObject> {
   /** What to send to the API: the URL state with defaults applied. */
@@ -16,7 +16,7 @@ export interface ListState<Schema extends z.ZodObject = z.ZodObject> {
   filtered: boolean;
   /** Merges into the URL; `undefined` removes a key. Back to the first page. */
   update(patch: Record<string, unknown>, options?: { replace?: boolean }): void;
-  /** Replaces every list key at once, as a saved view does. */
+  /** Replaces the search, filters and sort at once, as a saved view does. */
   set(next: Record<string, unknown>): void;
   /** Drops the search and filters, keeping the sort. */
   clearFilters(): void;
@@ -63,17 +63,14 @@ export function useListQuery<Schema extends z.ZodObject>(schema: Schema): ListSt
     search,
     filtered: isListFiltered(search),
     update: (patch, options) => write(patchList<Schema>(search, patch), options),
-    set: (next) => write(next),
-    clearFilters: () => {
-      const { sort, limit } = search as { sort?: string; limit?: number };
-      write({ sort, limit });
-    },
+    set: (next) => write({ limit: (search as { limit?: number }).limit, ...next }),
+    clearFilters: () => write(clearedList(search as Record<string, unknown>)),
     hasPreviousPage,
     offset,
     nextPage: (nextCursor, shown) =>
       write(
         { ...search, cursor: nextCursor },
-        { turnedPage: true, offset: offset === undefined || shown === undefined ? undefined : offset + shown },
+        { turnedPage: true, offset: offsetAfter(offset, shown) },
       ),
     previousPage: () => {
       if (fromPreviousPage) router.history.back();

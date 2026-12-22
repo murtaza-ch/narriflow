@@ -41,7 +41,7 @@ export function AddNote({ subject }: { subject: AdminSubject }) {
   return (
     <ActionDialog
       permission="notes.write"
-      trigger={<Button size="xs">Add note</Button>}
+      trigger={<Button size="xs" variant="outline">Add note</Button>}
       title="Add note"
       confirmLabel="Save note"
       successMessage="Note saved"
