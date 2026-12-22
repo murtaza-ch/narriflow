@@ -24,6 +24,8 @@ export type ClipSelectionProviderRequest = {
   schemaName: string;
   schema: Readonly<Record<string, unknown>>;
   maxOutputTokens: number;
+  /** OpenAI's faster lane, at about twice the price. Left out, the project default applies. */
+  serviceTier?: "priority";
   /** The window's own deadline. It caps a retry's due time and does not bound the call. */
   operationDeadlineAt: Date;
   /** The caller's one abort over the request and the body read. The provider adds no timer. */
@@ -82,7 +84,7 @@ export function createClipSelectionProvider(config: { apiKey: string; model: str
       try {
         input.signal.throwIfAborted();
         response = await fetchImpl("https://api.openai.com/v1/responses", { method: "POST", headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ model: config.model,
+          body: JSON.stringify({ model: config.model, ...(input.serviceTier ? { service_tier: input.serviceTier } : {}),
             // The default cache mode also charges 1.25x input to store the user prompt.
             ...(input.userPromptSentOnce ? { prompt_cache_options: { mode: "explicit" } } : {}),
             input: [{ role: "system", content: input.userPromptSentOnce

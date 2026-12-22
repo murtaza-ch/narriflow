@@ -107,7 +107,7 @@ test("a window sends its frozen output ceiling and caps a Retry-After at its dea
     preparation: { readWindow: async () => metadata },
     lifecycle: {
       admit: async () => ({ kind: "acquired", attempt: {}, input, dispatchIds: [] }),
-      start: async (_attempt: unknown, options: unknown) => { startOptions = options; return { kind: "started", now: T0, leaseExpiresAt: at(100_000), operationDeadlineAt: at(300_000) }; },
+      start: async (_attempt: unknown, options: unknown) => { startOptions = options; return { kind: "started", attempt: 1, now: T0, leaseExpiresAt: at(100_000), operationDeadlineAt: at(300_000) }; },
       retry: async (_attempt: unknown, value: unknown) => { failure = value; return { kind: "retried", dispatchIds: [] }; },
     },
     storage: { read: async () => encoded.bytes },
@@ -131,7 +131,7 @@ test("a proposer's call ends 150 s after it starts, or 50 s before its lease whe
       preparation: { readWindow: async () => metadata },
       lifecycle: {
         admit: async () => ({ kind: "acquired", attempt: {}, input, dispatchIds: [] }),
-        start: async () => { clock += delayMs; return { kind: "started", now: T0, leaseExpiresAt: at(leaseMs), operationDeadlineAt: at(600_000) }; },
+        start: async () => { clock += delayMs; return { kind: "started", attempt: 1, now: T0, leaseExpiresAt: at(leaseMs), operationDeadlineAt: at(600_000) }; },
         retry: async () => ({ kind: "retried", dispatchIds: [] }),
       },
       storage: { read: async () => encoded.bytes },
@@ -153,7 +153,7 @@ test("a proposer releases its database client before it reads its capsule and ag
     preparation: { readWindow: async () => { events.push("read"); return metadata; } },
     lifecycle: {
       admit: async () => { events.push("admit"); return { kind: "acquired", attempt: {}, input, dispatchIds: [] }; },
-      start: async () => { events.push("start"); return { kind: "started", now: T0, leaseExpiresAt: at(180_000), operationDeadlineAt: at(600_000) }; },
+      start: async () => { events.push("start"); return { kind: "started", attempt: 1, now: T0, leaseExpiresAt: at(180_000), operationDeadlineAt: at(600_000) }; },
       retry: async () => { events.push("retry"); return { kind: "retried", dispatchIds: [] }; },
     },
     storage: { read: async () => { events.push("storage read"); return encoded.bytes; } },
@@ -179,7 +179,7 @@ test("a start reply that arrives after the lease ends sends no paid request", as
       lifecycle: {
         admit: async () => ({ kind: "acquired", attempt: {}, input, dispatchIds: [] }),
         // The database stamps the start, then its reply takes 25 s to arrive: past a 20 s budget.
-        start: async () => { clock += 25_000; return { kind: "started", now: T0, leaseExpiresAt: at(leaseMs), operationDeadlineAt: at(deadlineMs) }; },
+        start: async () => { clock += 25_000; return { kind: "started", attempt: 1, now: T0, leaseExpiresAt: at(leaseMs), operationDeadlineAt: at(deadlineMs) }; },
         retry: async (_attempt: unknown, value: unknown) => { failure = value; return { kind: "retried", dispatchIds: [] }; },
       },
       storage: { read: async () => encoded.bytes },
@@ -264,7 +264,7 @@ type World = Awaited<ReturnType<typeof selectionWorld>>;
 
 interface EditorScript {
   admit?: unknown;
-  start?: { kind: string; now?: Date; leaseExpiresAt?: Date; operationDeadlineAt?: Date };
+  start?: { kind: string; attempt?: number; now?: Date; leaseExpiresAt?: Date; operationDeadlineAt?: Date };
   /** How long the start reply takes on the Worker's clock. */
   delayMs?: number;
   settleMs?: number;
@@ -287,7 +287,7 @@ function editorWindow(world: World, script: EditorScript = {}) {
       admit: async () => script.admit ?? { kind: "acquired", attempt: {}, dispatchIds: [] },
       expire: async () => ({ kind: "superseded", dispatchIds: [] }),
       start: async (_attempt: unknown, options: unknown) => { log.events.push("start"); log.starts.push(options); clock += script.delayMs ?? 0;
-        return script.start ?? { kind: "started", now: T0, leaseExpiresAt: at(240_000), operationDeadlineAt: at(960_000) }; },
+        return script.start ?? { kind: "started", attempt: 1, now: T0, leaseExpiresAt: at(240_000), operationDeadlineAt: at(960_000) }; },
       retry: async (_attempt: unknown, value: unknown) => { log.events.push("retry"); log.retries.push(value); return script.retry ?? { kind: "retried", dispatchIds: [] }; },
       planResultWrite: async () => { log.events.push("plan write"); return planResultWrite(); },
       complete: async (_attempt: unknown, value: unknown) => { log.events.push("complete"); log.completes.push(value); return script.complete ?? { kind: "completed", dispatchIds: [] }; },
@@ -304,6 +304,15 @@ function editorWindow(world: World, script: EditorScript = {}) {
 }
 
 describe("the editor window", () => {
+  test("the first call keeps the default tier, and every retry asks for priority", async () => {
+    const world = await selectionWorld();
+    for (const [attempt, tier] of [[1, undefined], [2, "priority"], [3, "priority"]] as const) {
+      const { log, run } = editorWindow(world, { start: { kind: "started", attempt, now: T0, leaseExpiresAt: at(240_000), operationDeadlineAt: at(960_000) } });
+      await run();
+      expect(log.requests.map(request => request.serviceTier)).toEqual([tier]);
+    }
+  });
+
   test("sends the frozen prompt, model, effort and schema once, and stores the audit under the whole binding", async () => {
     const world = await selectionWorld();
     const { log, run } = editorWindow(world);
@@ -334,7 +343,7 @@ describe("the editor window", () => {
       [240_000, 190_000, 0, 120_000], [240_000, 960_000, 40_000, 130_000]] as const) {
       const timeouts = spyOn(AbortSignal, "timeout");
       restores.push(timeouts);
-      await editorWindow(world, { delayMs, start: { kind: "started", now: T0, leaseExpiresAt: at(leaseMs), operationDeadlineAt: at(deadlineMs) } }).run();
+      await editorWindow(world, { delayMs, start: { kind: "started", attempt: 1, now: T0, leaseExpiresAt: at(leaseMs), operationDeadlineAt: at(deadlineMs) } }).run();
       expect(timeouts.mock.calls).toEqual([[abortMs]]);
       timeouts.mockRestore();
     }
@@ -346,7 +355,7 @@ describe("the editor window", () => {
       [240_000, 960_000, { code: "executor_lease_expired", dueAt: at(121_000) }],
       [240_000, 180_000, { code: "operation_deadline_exceeded" }],
     ] as const) {
-      const { log, run } = editorWindow(world, { delayMs: 121_000, start: { kind: "started", now: T0, leaseExpiresAt: at(leaseMs), operationDeadlineAt: at(deadlineMs) } });
+      const { log, run } = editorWindow(world, { delayMs: 121_000, start: { kind: "started", attempt: 1, now: T0, leaseExpiresAt: at(leaseMs), operationDeadlineAt: at(deadlineMs) } });
       await run();
       expect(log.requests).toHaveLength(0);
       expect(log.retries).toEqual([expected]);
@@ -1053,7 +1062,7 @@ describe("one editor row per proposer row with candidates", () => {
           input: world.input, proposer: editor.proposer }) },
         lifecycle: {
           admit: async () => ({ kind: "acquired", attempt: {}, dispatchIds: [] }),
-          start: async () => ({ kind: "started", now: T0, leaseExpiresAt: at(240_000), operationDeadlineAt: at(960_000) }),
+          start: async () => ({ kind: "started", attempt: 1, now: T0, leaseExpiresAt: at(240_000), operationDeadlineAt: at(960_000) }),
           planResultWrite: async () => ({ storageKey: `editor-${editor.windowIndex}` }),
           complete: async () => ({ kind: "completed", dispatchIds: [] }),
           retry: async (_attempt: unknown, value: unknown) => { throw new Error(`Unexpected retry ${JSON.stringify(value)}`); },
@@ -1215,7 +1224,7 @@ async function editedBy(world: World, answers: Record<number, string>) {
         startSec: editor.startSec, endSec: editor.endSec, input: world.input, proposer: editor.proposer }) },
       lifecycle: {
         admit: async () => ({ kind: "acquired", attempt: {}, dispatchIds: [] }),
-        start: async () => ({ kind: "started", now: T0, leaseExpiresAt: at(240_000), operationDeadlineAt: at(960_000) }),
+        start: async () => ({ kind: "started", attempt: 1, now: T0, leaseExpiresAt: at(240_000), operationDeadlineAt: at(960_000) }),
         planResultWrite: async () => ({ storageKey }),
         complete: async (_attempt: unknown, { tokensUsed, providerRequestId }: { tokensUsed: number; providerRequestId: string }) => { paid = { tokensUsed, providerRequestId }; return { kind: "completed", dispatchIds: [] }; },
         retry: async (_attempt: unknown, value: unknown) => { throw new Error(`Unexpected retry ${JSON.stringify(value)}`); },
@@ -1272,7 +1281,7 @@ describe("lengths of all three families in one run", () => {
           input: world.input, proposer: null }) },
         lifecycle: {
           admit: async () => ({ kind: "acquired", attempt: {}, dispatchIds: [] }),
-          start: async () => ({ kind: "started", now: T0, leaseExpiresAt: at(240_000), operationDeadlineAt: at(960_000) }),
+          start: async () => ({ kind: "started", attempt: 1, now: T0, leaseExpiresAt: at(240_000), operationDeadlineAt: at(960_000) }),
           planResultWrite: async () => ({ storageKey: `proposer-${slot}` }), complete: async () => ({ kind: "completed", dispatchIds: [] }),
           retry: async (_attempt: unknown, value: unknown) => { throw new Error(`Unexpected retry ${JSON.stringify(value)}`); },
         },
@@ -1449,7 +1458,7 @@ describe("the proposer's answer", () => {
       preparation: { readWindow: async () => metadata },
       lifecycle: {
         admit: async () => ({ kind: "acquired", attempt: {}, input, dispatchIds: [] }),
-        start: async () => ({ kind: "started", now: T0, leaseExpiresAt: at(240_000), operationDeadlineAt: at(960_000) }),
+        start: async () => ({ kind: "started", attempt: 1, now: T0, leaseExpiresAt: at(240_000), operationDeadlineAt: at(960_000) }),
         planResultWrite: async () => ({ storageKey: "result" }),
         complete: async () => { settled.push("completed"); return { kind: "completed", dispatchIds: [] }; },
         retry: async (_attempt: unknown, value: unknown) => { settled.push(value); return { kind: "retried", dispatchIds: [] }; },

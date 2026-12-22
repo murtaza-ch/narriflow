@@ -10,7 +10,7 @@ Evidence comes from two places:
 
 | Job | Model | Where |
 |---|---|---|
-| Clip selection | Proposer: `gpt-6-luna`, medium reasoning. Editor: `gpt-6.1-terra`, low reasoning. [Details](#clip-selection-proposer-and-editor) | `packages/services/src/clip-selection-runtime.ts`; `OPENAI_CLIP_EDITOR` in `packages/services/src/openai-models.ts` |
+| Clip selection | Proposer: `gpt-6-luna`, medium reasoning. Editor: `gpt-6.1-terra`, low reasoning. Retries use the priority tier. [Details](#clip-selection-proposer-and-editor) | `packages/services/src/clip-selection-runtime.ts`; `OPENAI_CLIP_EDITOR` in `packages/services/src/openai-models.ts` |
 | On-demand clip title suggestions, social copy, content suite, dubbing translation | `gpt-6-luna`, no reasoning | `OPENAI_TEXT_MODEL` in `packages/services/src/openai-models.ts` |
 | AI speech cleanup (fillers, repeats, false starts, bad takes) | `gpt-6.1-terra`, low reasoning. 62 clips, 10 languages, two blind judges: 96.9% precision vs `gpt-6-luna` low 87.5%; p95 6.8 s; about $0.003 per clip-minute (`.scratch/cleanup-vs-opus/ai-eval-v2.md`) | `SPEECH_CLEANUP_MODEL` in `packages/services/src/openai-models.ts`; Studio: `packages/services/src/speech-cleanup-analysis.ts`; generation: `packages/services/src/generation-speech-cleanup.ts` |
 | Speech-to-text | ElevenLabs `scribe_v3`; Urdu and unknown-language audio on `scribe_v2` | `scribeModelForLanguage` in `packages/validators/src/language.ts`; [ADR 0018](adr/0018-elevenlabs-scribe-transcription.md) |
