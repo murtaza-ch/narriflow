@@ -70,11 +70,13 @@ export function SimpleTable({
               borderColor: "var(--chakra-colors-border-subtle)",
             },
             "& tbody tr:last-of-type": { borderBottomWidth: "0" },
+            // The name is the first grid column; each thing in the cell stacks in the second.
             "& tbody td": {
-              display: "flex",
+              display: "grid",
+              gridTemplateColumns: "auto minmax(0, 1fr)",
+              columnGap: "12px",
               alignItems: "baseline",
-              justifyContent: "flex-end",
-              gap: "8px",
+              justifyItems: "end",
               width: "auto",
               maxWidth: "none",
               height: "auto",
@@ -86,7 +88,7 @@ export function SimpleTable({
               whiteSpace: "normal",
               overflowWrap: "anywhere",
             },
-            "& tbody td > *": { minWidth: "0" },
+            "& tbody td > *": { gridColumn: "2", minWidth: "0", maxWidth: "100%" },
             "& tbody td:first-of-type": {
               display: "block",
               marginBottom: "2px",
@@ -95,9 +97,9 @@ export function SimpleTable({
               fontWeight: "500",
             },
             "& tbody td::before": {
-              flexShrink: 0,
-              marginInlineEnd: "auto",
-              paddingInlineEnd: "4px",
+              justifySelf: "start",
+              // A mono value must not make its column's name mono.
+              fontFamily: "var(--chakra-fonts-body)",
               fontSize: "12px",
               lineHeight: "16px",
               whiteSpace: "nowrap",
