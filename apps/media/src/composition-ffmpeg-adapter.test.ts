@@ -1461,7 +1461,7 @@ describe("composition FFmpeg adapter", () => {
 			}),
 		).toEqual({
 			filterParts: [
-				"[0:v]crop=608:1080:656:0,scale=1080:1920,setsar=1,format=yuv420p[outv]",
+				"[0:v]crop=608:1080:656:0,scale=1080:1920:flags=lanczos,setsar=1,format=yuv420p[outv]",
 			],
 			backgroundImageInputRequired: false,
 			brollInputs: [],
@@ -1571,7 +1571,7 @@ describe("composition FFmpeg adapter", () => {
 				"[composition_scene_0_base_src]scale=1080:1920[composition_scene_0_canvas]",
 				"[1:v]trim=end_frame=1,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,format=yuv420p[composition_scene_0_background_image]",
 				"[composition_scene_0_canvas][composition_scene_0_background_image]overlay=0:0:eof_action=repeat[composition_scene_0_base]",
-				"[composition_scene_0_layer_0_src]crop=1918:1080:2:0,scale=1080:608[composition_scene_0_layer_0]",
+				"[composition_scene_0_layer_0_src]crop=1918:1080:2:0,scale=1080:608:flags=lanczos[composition_scene_0_layer_0]",
 				"[composition_scene_0_base][composition_scene_0_layer_0]overlay=0:656:shortest=1:format=auto,setsar=1,format=yuv420p[composition_scene_0]",
 				"[composition_scene_0]format=yuv420p[outv]",
 			],
@@ -1583,7 +1583,7 @@ describe("composition FFmpeg adapter", () => {
 			filterParts: [
 				"[0:v]settb=AVTB[composition_source_clock]",
 				"[composition_source_clock]trim=start=0.000000:end=5.000000,setpts=PTS-STARTPTS[composition_scene_0_trim]",
-				"[composition_scene_0_trim]crop=1918:1080:2:0,scale=1080:608,setsar=1,pad=1080:1920:0:656:color=0x123456,format=yuv420p[composition_scene_0]",
+				"[composition_scene_0_trim]crop=1918:1080:2:0,scale=1080:608:flags=lanczos,setsar=1,pad=1080:1920:0:656:color=0x123456,format=yuv420p[composition_scene_0]",
 				"[composition_scene_0]format=yuv420p[outv]",
 			],
 		});
@@ -1923,8 +1923,8 @@ describe("composition FFmpeg adapter", () => {
 				"[0:v]settb=AVTB[composition_source_clock]",
 				"[composition_source_clock]trim=start=0.000000:end=5.000000,setpts=PTS-STARTPTS[composition_scene_0_trim]",
 				"[composition_scene_0_trim]split=2[composition_scene_0_layer_0_src][composition_scene_0_layer_1_src]",
-				"[composition_scene_0_layer_0_src]crop=486:432:238:358,scale=1080:960[composition_scene_0_layer_0]",
-				"[composition_scene_0_layer_1_src]crop=486:432:1198:358,scale=1080:960[composition_scene_0_layer_1]",
+				"[composition_scene_0_layer_0_src]crop=486:432:238:358,scale=1080:960:flags=lanczos[composition_scene_0_layer_0]",
+				"[composition_scene_0_layer_1_src]crop=486:432:1198:358,scale=1080:960:flags=lanczos[composition_scene_0_layer_1]",
 				"[composition_scene_0_layer_0][composition_scene_0_layer_1]vstack=inputs=2,setsar=1,format=yuv420p[composition_scene_0]",
 				"[composition_scene_0]format=yuv420p[outv]",
 			],
@@ -1943,9 +1943,9 @@ describe("composition FFmpeg adapter", () => {
 			"[0:v]settb=AVTB[composition_source_clock]",
 			"[composition_source_clock]trim=start=0.000000:end=5.000000,setpts=PTS-STARTPTS[composition_scene_0_trim]",
 			"[composition_scene_0_trim]split=2[composition_scene_0_layer_0_src][composition_scene_0_layer_1_src]",
-			"[composition_scene_0_layer_0_src]crop=268:238:1440:734,scale=1080:960[composition_scene_0_layer_0]",
+			"[composition_scene_0_layer_0_src]crop=268:238:1440:734,scale=1080:960:flags=lanczos[composition_scene_0_layer_0]",
 			// The screen crop slides left until it ends at the facecam rect (x 0.72 = 1382.4 px).
-			"[composition_scene_0_layer_1_src]crop=1216:1080:166:0,scale=1080:960[composition_scene_0_layer_1]",
+			"[composition_scene_0_layer_1_src]crop=1216:1080:166:0,scale=1080:960:flags=lanczos[composition_scene_0_layer_1]",
 			"[composition_scene_0_layer_0][composition_scene_0_layer_1]vstack=inputs=2,setsar=1,format=yuv420p[composition_scene_0]",
 			"[composition_scene_0]format=yuv420p[outv]",
 		]);
