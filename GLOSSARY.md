@@ -351,7 +351,11 @@ One Workspace-owned claim on a UTC month's credits for one intake, keyed by its 
 _Avoid_: Quota row, usage counter, minutes balance, credit balance
 
 **Render Capacity**:
-The limit on Render Groups holding a deadline at once, set by `RENDER_MAX_ADMITTED_GROUPS`. A group without a slot waits unowned and uncharged, with no deadline, so overload delays renders instead of failing them. Waiters are ranked by fair queuing with each plan's render queue weight (ADR 0019).
+The limit on Render Groups holding a Render Permit at once, set by `RENDER_MAX_ADMITTED_GROUPS`. A group without a permit waits unowned and uncharged, with no deadline, so overload delays renders instead of failing them. Waiters are ranked by fair queuing with each plan's render queue weight (ADR 0019).
+
+**Render Permit**:
+One numbered place in Render Capacity, held by at most one Render Group. It is bound in the transaction that sets the group's deadline and is never released: it is free again once its group is settled, deleted or past that deadline.
+_Avoid_: Capacity lock, render token, released slot
 
 **Processing Capacity**:
 The number of a Workspace's videos in flight, derived under the Workspace usage lock from unsettled reservations plus Projects with an active Workflow Run or accepted export renders. Only intake admission is refused when it reaches the tier limit.

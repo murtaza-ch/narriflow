@@ -106,6 +106,85 @@ Go back:
 
 A message in the dead-letter queue failed for at least 5 minutes in a row. Its log line has the dispatch ID. The row's recovery page wakes it again, except for the accepted gaps in [ADR 0019](../adr/0019-serverless-execution.md). Fix the cause first and do not replay the message.
 
+## Render permits
+
+`RenderPermit` holds one row per render slot ([ADR 0019](../adr/0019-serverless-execution.md)). The sweep makes the rows match `RENDER_MAX_ADMITTED_GROUPS` in `apps/api/wrangler.jsonc`, so change that value and deploy. More slots appear with the next sweep. Slots above a lowered value go within 45 minutes, when their groups are done.
+
+Roll out:
+
+1. Apply the migration with the others pending. It adds one table and one index, changes no column, and binds every live group to a permit. The deployed Worker ignores it.
+2. Deploy from a clean tree at once. Until then the old code still admits groups without a permit.
+3. Run I1 below. Bind each group it returns by hand:
+
+   ```sql
+   UPDATE "RenderPermit" SET "groupId" = '<group id>'
+   WHERE "slot" = (
+     SELECT p."slot" FROM "RenderPermit" p LEFT JOIN "RenderGroup" g ON g."id" = p."groupId"
+     WHERE g."id" IS NULL OR g."status" NOT IN ('queued', 'running') OR g."operationDeadlineAt" IS NULL
+       OR g."operationDeadlineAt" <= (clock_timestamp() AT TIME ZONE 'UTC')
+     ORDER BY p."slot" LIMIT 1 FOR UPDATE OF p SKIP LOCKED);
+   ```
+
+   If it updates no row, no permit is free. Leave the group: it is done within 45 minutes. Run I1 again, because a grant can take the same permit in between.
+4. Groups already in line need nothing. Their old five-minute timer fires once more and finds the new code.
+5. Render one clip. The Worker logs show `render_capacity_granted`, and no `render_waiter_unregistered`. Then run I1 to I8.
+
+Go back:
+
+1. Revert the render permit commits and deploy from a clean tree. The reverted Worker counts live groups and ignores permits. Never use `wrangler rollback`, which also takes the Worker's secrets back.
+2. Groups that joined the line under the new code have no `nextAttemptAt`, so the old ranking skips them until their driver's 60-minute timer or the hourly `render_wakes` page. Wait for that page.
+3. Leave the table and the index in place. Before a second roll out, bind the live groups again with step 3 above.
+
+Invariants. Run them before, during and after a load test. `:n` is `RENDER_MAX_ADMITTED_GROUPS`.
+
+```sql
+-- I1: a live admitted group without a permit. Expect 0 rows.
+SELECT g."id" FROM "RenderGroup" g LEFT JOIN "RenderPermit" p ON p."groupId" = g."id"
+WHERE g."status" IN ('queued','running') AND g."operationDeadlineAt" > (clock_timestamp() AT TIME ZONE 'UTC') AND p."slot" IS NULL;
+
+-- I2: bound never exceeds N. Expect bound <= :n and above_n = 0 unless N was just lowered.
+SELECT count(*) FILTER (WHERE g."status" IN ('queued','running') AND g."operationDeadlineAt" > (clock_timestamp() AT TIME ZONE 'UTC')) AS bound,
+       count(*) AS permits, count(*) FILTER (WHERE p."slot" > :n) AS above_n
+FROM "RenderPermit" p LEFT JOIN "RenderGroup" g ON g."id" = p."groupId";
+
+-- I3: a waiter that already has a deadline. Expect 0.
+SELECT count(*) FROM "RenderGroup" WHERE "status" = 'queued' AND "capacityWaitSince" IS NOT NULL AND "operationDeadlineAt" IS NOT NULL;
+
+-- I4: a live admitted group without its watchdog. Expect 0 rows.
+SELECT g."id" FROM "RenderGroup" g
+WHERE g."status" IN ('queued','running') AND g."operationDeadlineAt" > (clock_timestamp() AT TIME ZONE 'UTC')
+  AND NOT EXISTS (SELECT 1 FROM "ExecutionDispatch" d WHERE d."subjectKind" = 'render_group' AND d."subjectId" = g."id"::text
+    AND d."generation" = g."generation" AND d."deadlineKind" = 'operation' AND d."observedDeadlineAt" = g."operationDeadlineAt");
+
+-- I5: a free permit while an eligible waiter has waited over 90 s. Expect 0 rows.
+SELECT f.free, w.oldest_wait_s FROM
+ (SELECT count(*) AS free FROM "RenderPermit" p LEFT JOIN "RenderGroup" g ON g."id" = p."groupId"
+   WHERE p."slot" <= :n AND (g."id" IS NULL OR g."status" NOT IN ('queued','running') OR g."operationDeadlineAt" <= (clock_timestamp() AT TIME ZONE 'UTC'))) f,
+ (SELECT EXTRACT(EPOCH FROM (clock_timestamp() AT TIME ZONE 'UTC') - min(g."capacityWaitSince")) AS oldest_wait_s
+   FROM "RenderGroup" g JOIN "WorkflowRun" r ON r."id" = g."workflowRunId" JOIN "Project" pr ON pr."id" = r."projectId" JOIN "Workspace" ws ON ws."id" = pr."workspaceId"
+   WHERE g."status" = 'queued' AND g."operationDeadlineAt" IS NULL AND g."capacityWaitSince" IS NOT NULL AND ws."status" = 'active'
+     AND g."deploymentEpoch" = (SELECT epoch FROM "ExecutionEpoch" WHERE id = 1)) w
+WHERE f.free > 0 AND w.oldest_wait_s > 90;
+
+-- I6: a capacity wake left undelivered over 2 minutes. Expect 0.
+SELECT count(*) FROM "ExecutionDispatch" WHERE "wakeKind" = 'capacity_granted' AND "acknowledgedAt" IS NULL AND "deadLetteredAt" IS NULL
+  AND "createdAt" < (clock_timestamp() AT TIME ZONE 'UTC') - interval '2 minutes';
+
+-- I7: deadlocks. Expect the same number before and after the load run.
+SELECT deadlocks FROM pg_stat_database WHERE datname = current_database();
+
+-- I8: a queued group nobody can wake: no deadline and no driver registration for its generation. Expect 0 rows.
+SELECT g."id" FROM "RenderGroup" g
+WHERE g."status" = 'queued' AND g."operationDeadlineAt" IS NULL
+  AND g."deploymentEpoch" = (SELECT epoch FROM "ExecutionEpoch" WHERE id = 1)
+  AND g."createdAt" < (clock_timestamp() AT TIME ZONE 'UTC') - interval '1 minute'
+  AND NOT EXISTS (SELECT 1 FROM "ExecutionDispatch" d WHERE d."kind" = 'operation_driver' AND d."subjectKind" = 'render_group'
+    AND d."subjectId" = g."id"::text AND d."generation" = g."generation" AND d."deploymentEpoch" = g."deploymentEpoch"
+    AND d."wakeKind" IS NULL AND d."deadlineKind" IS NULL);
+```
+
+I5 does not check Project access, so a waiter in an inaccessible Project can show a false row. I8 is also the follow-up to a `render_waiter_unregistered` log line. During a closed-mode restore both can show rows until the redispatch pages are done.
+
 ## Migrations and tests
 
 Prisma reads `packages/db/.env` and prefers `DIRECT_URL`. Verify both connection variables before migrations. Apply the committed chain once before running dependent code. Do not connect an old consumer to a migrated database or point two schedulers at the same database.
