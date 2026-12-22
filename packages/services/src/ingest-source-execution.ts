@@ -1,5 +1,5 @@
 import type { IngestJob, Prisma, PrismaClient } from "@prisma/client";
-import { planLimits, resolvePricingTier, youtubeMediaId } from "@narriflow/validators";
+import { hasFeature, planLimits, resolvePricingTier, youtubeMediaId } from "@narriflow/validators";
 import { ingestAcquisitionSchema, ingestNativeSourceCommandSchema,ingestSourceRefusalCommandSchema, sourceAudioBindingSchema, sourceVideoBindingSchema } from "@narriflow/validators/execution";
 import { createExecutorControl, ExecutorControlError, type ExecutorArtifactHead } from "./executor-control";
 import { createExecutionTransfer } from "./execution-transfer";
@@ -153,7 +153,8 @@ export function createIngestSourceExecution(options: {
       if (existingSourceAudio && (existingSourceAudio.mediaIdentity.provider !== mediaIdentity.provider || existingSourceAudio.mediaIdentity.mediaId !== mediaIdentity.mediaId ||
         existingSourceAudio.toolchainFingerprint !== options.toolchainFingerprint || existingSourceAudio.probeVersion !== "normalized-probe-v1")) throw new ExecutorControlError("authority_lost");
       const optionalProbe = await probe.descriptorForIngest(authority.fence);
-      const command = ingestNativeSourceCommandSchema.parse({ ...definition, ...(definition.kind==="youtube_source"?{maxSourceSeconds:planLimits(resolvePricingTier(job.project.workspace.pricingTier)).maxSourceSeconds}:{}),
+      const tier = resolvePricingTier(job.project.workspace.pricingTier);
+      const command = ingestNativeSourceCommandSchema.parse({ ...definition, ...(definition.kind==="youtube_source"?{maxSourceSeconds:planLimits(tier).maxSourceSeconds,maxShortSidePx:hasFeature(tier,"export.4k")?2160 as const:1080 as const}:{}),
         projectId: job.projectId, sourceRevision: job.sourceRevision,
         audioPolicy:acquisition.audioPolicy,sourceAudioId: existingSourceAudio?.sourceAudioId ?? attemptToken, toolchainFingerprint: options.toolchainFingerprint,
         probeVersion: "normalized-probe-v1", existingSourceAudio, languageProbe: optionalProbe?.input ?? null });

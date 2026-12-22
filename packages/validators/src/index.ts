@@ -61,6 +61,7 @@ export * from "./emoji-tagging";
 export * from "./filler-tagging";
 export * from "./transcript-tagging";
 export * from "./source-probe";
+export * from "./export-source";
 export * from "./scene-template";
 export * from "./scene-layout";
 export * from "./layout-evidence";
