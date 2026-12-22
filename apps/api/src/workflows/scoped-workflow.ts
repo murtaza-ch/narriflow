@@ -1,22 +1,35 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
-import { createDatabaseScope, type DatabaseScope } from "@narriflow/db/client";
+import { createDatabaseScope } from "@narriflow/db/client";
 import { executionDispatchIdentity } from "@narriflow/services/execution-dispatch";
 import { executionDispatchReferenceSchema, type ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { canRunWhileFenced } from "./execution-fence";
 import { databaseConnectionString } from "../database-lane";
 import type { ApiWorkerBindings } from "../worker-bindings";
 import { workflowDomainRegistry } from "./domain-runtime";
-import { runScopedCommand } from "./scoped-command";
-import { assertMetadataBound, dispatchContinuationInstanceId, workflowDispatchEventSchema, WORKFLOW_COMMAND_STEP, WORKFLOW_DISPATCH_EVENT, WORKFLOW_SELECTION_COMMAND_STEP, type WorkflowCommand, type WorkflowHandlerRegistry, type WorkflowKind, type WorkflowWake } from "./protocol";
+import { relayCommand, type RunCommand } from "./placed-relay";
+import { type CommandScope, runScopedCommand } from "./scoped-command";
+import { assertMetadataBound, dispatchContinuationInstanceId, workflowDispatchEventSchema, WORKFLOW_COMMAND_STEP, WORKFLOW_DISPATCH_EVENT, WORKFLOW_SELECTION_COMMAND_STEP, type WorkflowCommand, type WorkflowDirective, type WorkflowKind, type WorkflowWake } from "./protocol";
 
 const MAX_COMMAND_STEPS = 512;
+/** Runs one command of a step, in its own database scope. */
+export function createStepCommand(command = (env: ApiWorkerBindings): CommandScope => ({
+  registry: () => workflowDomainRegistry(env),
+  scope: () => createDatabaseScope({ connectionString: databaseConnectionString(env, "workflow_step") }),
+})): RunCommand {
+  return (input, env) => runScopedCommand(env, input, command(env));
+}
+const runHere = createStepCommand();
+
 /** Only one command is inside a scope. Workflows, not JavaScript timers, owns
  * every wait. Values kept between commands are validated references/metadata. */
 export abstract class ScopedDomainWorkflow extends WorkflowEntrypoint<ApiWorkerBindings, ExecutionDispatchReference> {
   protected abstract readonly workflowKind: WorkflowKind;
-  protected registry(): WorkflowHandlerRegistry { return workflowDomainRegistry(this.env); }
-  protected scope(): DatabaseScope { return createDatabaseScope({ connectionString: databaseConnectionString(this.env, "workflow_step") }); }
+  /** A command runs beside the database, except a selection window's: its provider call can keep it silent
+   * for nine minutes, too long to hold one internal call open. */
+  protected command(input: WorkflowCommand): Promise<WorkflowDirective> {
+    return (input.reference.subject.kind === "clip_selection_window" ? runHere : relayCommand)(input, this.env);
+  }
 
   override async run(event: Readonly<WorkflowEvent<ExecutionDispatchReference>>, step: WorkflowStep) {
     let reference: ExecutionDispatchReference;
@@ -34,7 +47,7 @@ export abstract class ScopedDomainWorkflow extends WorkflowEntrypoint<ApiWorkerB
     let wake: WorkflowWake = { type: "start" };
     for (let index = 0; index < MAX_COMMAND_STEPS; index++) {
       const input: WorkflowCommand = { reference, wake, instanceId: event.instanceId };
-      const directive = await step.do(`command-${index}`, commandStep, () => runScopedCommand(this.env, input, { registry: () => this.registry(), scope: () => this.scope() }));
+      const directive = await step.do(`command-${index}`, commandStep, () => this.command(input));
       if (directive.type === "complete") return { reference, disposition: directive.disposition };
       const until = new Date(directive.until).getTime();
       if (directive.type === "sleep") {

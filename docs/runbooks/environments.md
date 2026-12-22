@@ -15,7 +15,6 @@ Shared development switched to the owner's Neon account on 2026-11-23. The selec
 | API | `https://narriflow-api-dev.murtazach275.workers.dev` | `https://narriflow-api-candidate.murtazach275.workers.dev` |
 | Hyperdrive, web lane | `narriflow-dev-web` (id in `apps/api/wrangler.jsonc`), role `narriflow_web`, caching off, origin limit 30 | `89ce779c45464717afa3398590d531c5`, caching off. One config: a redeployed candidate must bind both lanes |
 | Hyperdrive, exec lane | `narriflow-dev-exec` (id in `apps/api/wrangler.jsonc`), role `narriflow_exec`, caching off, origin limit 30 | Same |
-| Hyperdrive before the split | `52c739ac003143d8b1fc07d2603b68ad`, role `neondb_owner`. Kept only to go back, see [Database lanes](#database-lanes) | None |
 | Wake queue | `narriflow-wakes-dev`, dead letters in `narriflow-wakes-dlq-dev`. See [Wake queue](#wake-queue) | None. A redeployed candidate needs its own pair |
 | Modal | Workspace `murtazach275`, environment `main`, app `narriflow-media-dev` | Workspace `murtazach275`, environment `main`, app `narriflow-media-gates` |
 | Storage | Private R2 `narriflow-dev` | Same bucket, exact owned fixture namespaces |
@@ -53,9 +52,8 @@ Roll out:
 3. Put the two printed ids in `apps/api/wrangler.jsonc`, run `bun run env:check` and commit.
 4. Apply pending migrations as the owner, then deploy the Worker. Both lanes reach the same database, so admission can stay open.
 5. Check `/api/ready`, then one page load and one render. `SELECT usename, count(*) FROM pg_stat_activity GROUP BY 1` must show both roles. `pg_stat_statements` joined to `pg_roles` on `userid` splits statements by lane. Look in the Worker logs for `permission denied`.
-6. Delete config `52c739ac003143d8b1fc07d2603b68ad` only when the split is accepted.
 
-Go back: revert the split commit and deploy it from a clean tree. The reverted Worker binds the old config again and needs no database change. Do not use `wrangler rollback`: it also takes the Worker's secrets back to that version. Leave the new roles and configs in place; they are unused. A missing grant does not need a rollback: run the script again with `-- --apply`.
+Go back: revert the split commit and deploy it from a clean tree. The config of the time before the split was deleted on 2026-12-22, so first create one for the owner role and put its id in the reverted `wrangler.jsonc`. The database needs no change. Do not use `wrangler rollback`: it also takes the Worker's secrets back to that version. Leave the new roles and configs in place; they are unused. A missing grant does not need a rollback: run the script again with `-- --apply`.
 
 `-- --apply --rotate=web` (or `exec`) sets a new password for one lane. New connections on that lane fail between the Postgres commit and the Hyperdrive update a moment later. Hyperdrive keeps its open connections. If Cloudflare refuses the update, the script says so and the same command finishes the job.
 

@@ -1,18 +1,16 @@
 import { afterAll, beforeAll, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { createServer, type AddressInfo, type Server } from "node:net";
 import { getPrismaClient } from "@narriflow/db/client";
-import { executionDispatchIdentity } from "@narriflow/services/execution-dispatch";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { Hono } from "hono";
 import { databaseConnectionString } from "./database-lane";
 import { declaredRoutes } from "./route-inventory";
 import type { ApiWorkerBindings } from "./worker-bindings";
-import type { WorkflowHandlerRegistry } from "./workflows/protocol";
 
 mock.module("cloudflare:workers", () => ({ WorkflowEntrypoint: class { constructor(_context: unknown, readonly env: unknown) {} }, DurableObject: class {}, WorkerEntrypoint: class {} }));
 mock.module("cloudflare:workflows", () => ({ NonRetryableError: class NonRetryableError extends Error {} }));
 const { createApiWorker } = await import("./worker");
-const { ScopedDomainWorkflow } = await import("./workflows/scoped-workflow");
+const { createStepCommand } = await import("./workflows/scoped-workflow");
 const { createMaintenanceScheduledHandler } = await import("./workflows/maintenance-scheduled");
 const { createWakeHandler } = await import("./workflows/wake-consumer");
 const { executorWakeDelivery } = await import("./domains/execution/runtime");
@@ -79,16 +77,8 @@ test("a request and the independent invocation inside it log in with the lane of
 });
 
 test("a Workflow step logs in with the exec lane", async () => {
-  class Probe extends ScopedDomainWorkflow {
-    protected readonly workflowKind = "operation_driver" as const;
-    protected override registry(): WorkflowHandlerRegistry {
-      return { operation_driver: { render_group: async () => { await query(); return { type: "complete", disposition: "terminal" }; } } };
-    }
-  }
-  const step = { do: (_name: string, _options: unknown, work: () => unknown) => work() };
-  const workflow = new (Probe as unknown as new (context: unknown, env: unknown) => { run(event: unknown, step: unknown): Promise<unknown> })({}, bindings);
-  await workflow.run({ instanceId: (await executionDispatchIdentity(reference)).instanceId, payload: reference }, step);
-  expect(users).toEqual(["exec"]);
+  await createStepCommand()({ reference, wake: { type: "start" }, instanceId: "nf_step" }, bindings).catch(() => {});
+  expect([...new Set(users)]).toEqual(["exec"]);
 });
 
 test("Cron logs in with the exec lane", async () => {

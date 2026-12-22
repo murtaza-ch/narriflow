@@ -9,10 +9,10 @@ import { databaseConnectionString } from "../database-lane";
 import type { ApiWorkerBindings } from "../worker-bindings";
 import { workflowDomainRegistry } from "./domain-runtime";
 import { canRunWhileFenced } from "./execution-fence";
+import { relayWake, type RunWake, type WakeNext } from "./placed-relay";
 import { createWorkerExecutionScheduler, failureCode, withTimeout } from "./scheduler";
 import { type CommandScope, runScopedCommand, withCommandScope } from "./scoped-command";
 import { armSweep, rearmSweep } from "./sweep";
-import { relayWake, type RunWake, type WakeNext } from "./wake-relay";
 
 /** The most Cloudflare delays one message. A longer wait is several hops. */
 const MAX_DELAY_SECONDS = 86_400;
@@ -38,7 +38,7 @@ export function createWakeHandler(command = (env: ApiWorkerBindings): CommandSco
 }
 
 /** Settles each message of a batch by itself, all at once; the work runs beside the database
- * (`wake-relay.ts`), one call and one database scope per message. A planned wait is a new message,
+ * (`placed-relay.ts`), one call and one database scope per message. A planned wait is a new message,
  * because retries are finite; `retry` is for failures only. */
 export function createWakeConsumer(run: RunWake = relayWake) {
   return async (batch: MessageBatch<unknown>, env: ApiWorkerBindings): Promise<void> => {

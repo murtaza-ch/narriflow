@@ -42,10 +42,17 @@ export const workflowDirectiveSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("sleep"), until: z.string().datetime() }),
 ]);
 export type WorkflowDirective = z.infer<typeof workflowDirectiveSchema>;
-export type WorkflowWake = { type: "start" } | { type: "dispatch"; delivery: WorkflowDispatchEvent } | { type: "deadline"; until: string; deliveryId: string; deadline?: z.infer<typeof executionDeadlineSchema> } | { type: "timer"; until: string };
+const workflowWakeSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("start") }),
+  z.strictObject({ type: z.literal("dispatch"), delivery: workflowDispatchEventSchema }),
+  z.strictObject({ type: z.literal("deadline"), until: z.string().datetime(), deliveryId: z.string().uuid(), deadline: executionDeadlineSchema.optional() }),
+  z.strictObject({ type: z.literal("timer"), until: z.string().datetime() }),
+]);
+export type WorkflowWake = z.infer<typeof workflowWakeSchema>;
 /** `instanceId` is the running Workflow instance, the same for every command and step retry of it.
  * A command the wake Queue runs carries its dispatch's continuation identity. */
-export interface WorkflowCommand { reference: ExecutionDispatchReference; wake: WorkflowWake; instanceId: string }
+export const workflowCommandSchema = z.strictObject({ reference: executionDispatchReferenceSchema, wake: workflowWakeSchema, instanceId: z.string().min(1).max(100) });
+export type WorkflowCommand = z.infer<typeof workflowCommandSchema>;
 /** A command re-reads the ledger and releases all coordinator claims before
  * returning wait metadata. A replayed directive grants no mutation authority. */
 export type WorkflowCommandHandler = (command: WorkflowCommand) => Promise<WorkflowDirective>;
