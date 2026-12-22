@@ -65,5 +65,5 @@
   // RENDER_MAX_ADMITTED_GROUPS is sized to the database: every admitted group's commands take the
   // Workspace lock over the exec lane's 30 origin connections, which page traffic does not share. The Modal
   // plan's container limit (with publication and lean containers) is only the ceiling.
-  "vars": { "ADMISSION_STATE": "open", "APP_ENV": "development", "TRUSTED_CLIENT_IP_HEADER": "cf-connecting-ip", "RENDER_MAX_ADMITTED_GROUPS": "40", "AUDIO_LIBRARY_PUBLIC_ORIGIN": "https://pub-2d1f824c186146b8ade40a818acfee53.r2.dev" }
+  "vars": { "ADMISSION_STATE": "open", "APP_ENV": "development", "TRUSTED_CLIENT_IP_HEADER": "cf-connecting-ip", "RENDER_MAX_ADMITTED_GROUPS": "80", "AUDIO_LIBRARY_PUBLIC_ORIGIN": "https://pub-2d1f824c186146b8ade40a818acfee53.r2.dev" }
 }
