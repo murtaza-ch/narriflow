@@ -768,7 +768,7 @@ model RenderGroup {
   @@index([status, leaseExpiresAt])
   @@index([deploymentEpoch, status, capacityWaitSince])
   @@index([workflowRunId, deploymentEpoch, status, errorCode, updatedAt, id], map: "RenderGroup_source_cancellation_page_idx")
-  // Raw partial index (not expressible in Prisma schema, see the 20261222000000_render_permits
+  // Raw partial index (not expressible in Prisma schema, see the 20261222130000_render_permits
   // migration): RenderGroup_capacity_waiters_idx, the groups waiting for a permit by run.
 }
 
