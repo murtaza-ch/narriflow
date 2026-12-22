@@ -135,11 +135,11 @@ export const FEATURES: readonly FeatureModule[] = [
   {
     id: "cleanup",
     tag: "Clean up",
-    heading: "Cut the silences and filler.",
-    body: () => "One tap takes out the dead air and the ums. The timeline closes up and the clip gets shorter.",
+    heading: "Cut the pauses and filler.",
+    body: () => "Speech cleanup finds the dead air, the ums and the bad takes. Review them, apply once, and the clip gets shorter.",
     label: "Removes",
-    chips: () => ["Silences", "Filler words", "Words you choose"],
-    action: { icon: "scissors", text: "Remove silences and filler words" },
+    chips: () => ["Pauses", "Filler words", "Bad takes"],
+    action: { icon: "scissors", text: "Speech cleanup: pauses and filler words" },
     Panel: CleanupPanel,
   },
   {

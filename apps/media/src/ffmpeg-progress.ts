@@ -1,5 +1,4 @@
-/** Reads FFmpeg's `-progress pipe:1` stream (`key=value` lines, as
- *  `parseProgressEndSec` in `quiet-ranges.ts` does after the fact) while it
+/** Reads FFmpeg's `-progress pipe:1` stream (`key=value` lines) while it
  *  runs, and reports the encoded share of `durationSec` (0 to 1) at each
  *  `out_time_us`. A line split across chunks is joined before it is read. */
 export function ffmpegProgressReader(durationSec: number, report: (share: number) => void): (chunk: Buffer) => void {

@@ -1,6 +1,6 @@
 import type { ClipSelectionWindow, Prisma, PrismaClient } from "@prisma/client";
-import { captionEmojiPicksSchema, fillerTaggingOutcomeSchema, listFillerClassifier, parseStoredContentPack, sourceProbeSchema, transcriptUtteranceSchema, type CaptionEmojiPick, type ClipLengthFamily, type ClipSelectionInput,
-  type ClipSelectionParent, type FillerTaggingOutcome, type TranscriptUtterance } from "@narriflow/validators";
+import { captionEmojiPicksSchema, parseStoredContentPack, sourceProbeSchema, transcriptUtteranceSchema, type CaptionEmojiPick, type ClipLengthFamily, type ClipSelectionInput,
+  type ClipSelectionParent, type TranscriptUtterance } from "@narriflow/validators";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { appendExecutionDispatch } from "./execution-dispatch";
 import { prepareDetectedClipSeed } from "./clip-detection-persistence";
@@ -67,36 +67,10 @@ async function confirmWrite(storage: ClipSelectionStorage, storageKey: string, o
 }
 export { confirmWrite as writeClipSelectionObject };
 
-/** Tags hesitation sounds for a language without a built-in list. Must
- *  finish by `deadline` (epoch ms) and never throw on provider failure. */
-export interface ClipSelectionFillerTagger {
-  tag(utterances: TranscriptUtterance[], languageCode: string, deadline: number): Promise<FillerTaggingOutcome>;
-}
-
-/** The utterances AI filler and emoji tagging cover: those the processing range keeps, as selection planning filters them. */
+/** The utterances AI emoji tagging covers: those the processing range keeps, as selection planning filters them. */
 export function selectionTaggingUtterances(input: Pick<ClipSelectionInput, "planning">): TranscriptUtterance[] {
   const { processingStartSec: start, processingEndSec: end } = input.planning.contentPack;
   return input.planning.utterances.filter((utterance) => (start === null || utterance.endSec > start) && (end === null || utterance.startSec < end));
-}
-
-/** Tags once per preparation, only when this generation removes fillers in
- *  a language without a list. Optional enrichment: any failure or invalid
- *  outcome is null (no AI cuts), never a failed generation. */
-export async function tagSelectionFillers(input: ClipSelectionInput, tagger: ClipSelectionFillerTagger | undefined, deadline: number): Promise<FillerTaggingOutcome | null> {
-  const { removeFillerWords, languageCode } = input.editor.cleanup;
-  if (!tagger || !removeFillerWords || !languageCode || listFillerClassifier(languageCode)) return null;
-  const utterances = selectionTaggingUtterances(input);
-  if (utterances.length === 0) return null;
-  try {
-    const outcome = fillerTaggingOutcomeSchema.safeParse(await tagger.tag(utterances, languageCode, deadline));
-    if (!outcome.success) return null;
-    const { keys: _keys, contract: _contract, ...counts } = outcome.data;
-    console.warn(JSON.stringify({ level: "info", message: "clip_filler_tagging", workflowRunId: input.parent.id, languageCode, ...counts, keyCount: outcome.data.keys.length }));
-    return outcome.data;
-  } catch (error) {
-    console.warn(JSON.stringify({ level: "warn", message: "clip_filler_tagging_failed", workflowRunId: input.parent.id, error: error instanceof Error ? error.message : String(error) }));
-    return null;
-  }
 }
 
 /** Suggests caption emojis over the source. Must finish by `deadline` (epoch
@@ -106,9 +80,9 @@ export interface ClipSelectionEmojiTagger {
     tagged: number; failed: number; skipped: number; tokensUsed: number }>;
 }
 
-/** Tags once per preparation, only when the pack adds emojis, over the same
- *  utterances as filler tagging. Optional enrichment: any failure or invalid
- *  outcome is null (clips without emojis), never a failed generation. */
+/** Tags once per preparation, only when the pack adds emojis. Optional
+ *  enrichment: any failure or invalid outcome is null (clips without emojis),
+ *  never a failed generation. */
 export async function tagSelectionEmojis(input: ClipSelectionInput, tagger: ClipSelectionEmojiTagger | undefined, deadline: number): Promise<CaptionEmojiPick[] | null> {
   if (!tagger || !input.planning.contentPack.addEmojis) return null;
   const utterances = selectionTaggingUtterances(input);
@@ -128,15 +102,17 @@ export async function tagSelectionEmojis(input: ClipSelectionInput, tagger: Clip
 }
 
 /**
- * The richest capsule that fits. Optional tags never make an input that fits
- * without them too large: emoji picks are dropped first, then filler tags. An
- * input too large even without tags throws as before.
+ * The richest capsule that fits. Optional emoji picks never make an input that
+ * fits without them too large. An input too large even without them throws as
+ * before. Speech cleanup's measurements are not optional here: Pause Ranges are
+ * at most 16,000 integers (~100 KB) and audio events a few KB (5,000 at most),
+ * against a 16 MiB cap that a three-hour transcript fills to about 3 MB.
  */
-export async function fitSelectionTags(withTags: (aiFillers: FillerTaggingOutcome | null, emojiPicks: CaptionEmojiPick[] | null) => ClipSelectionInput,
-  aiFillers: FillerTaggingOutcome | null, emojiPicks: CaptionEmojiPick[] | null, encode: typeof encodeClipSelectionInput = encodeClipSelectionInput) {
-  const options = [{ aiFillers, emojiPicks }, ...(emojiPicks ? [{ aiFillers, emojiPicks: null }] : []), ...(aiFillers ? [{ aiFillers: null, emojiPicks: null }] : [])];
+export async function fitSelectionTags(withTags: (emojiPicks: CaptionEmojiPick[] | null) => ClipSelectionInput,
+  emojiPicks: CaptionEmojiPick[] | null, encode: typeof encodeClipSelectionInput = encodeClipSelectionInput) {
+  const options = [emojiPicks, ...(emojiPicks ? [null] : [])];
   for (const [index, option] of options.entries()) {
-    try { return { ...option, encoded: await encode(withTags(option.aiFillers, option.emojiPicks)) }; }
+    try { return { emojiPicks: option, encoded: await encode(withTags(option)) }; }
     catch (error) { if (index === options.length - 1) throw error; }
   }
   throw new Error("unreachable");
@@ -164,22 +140,23 @@ export function plannedProposerRows(planning: ClipSelectionInput["planning"], pl
     userPrompt: prompts.get(search)![planWindow]! }));
 }
 
-/** The guidance line, then the client released, then filler and emoji tagging, which may spend up to
+/** The guidance line, then the client released, then emoji tagging, which may spend up to
  * `deadline` on provider I/O with no transaction open. A live client is ~22 MB of heap, so it is released
  * first. Guidance is a database read, so it now runs before tagging instead of beside it: a slow read
  * spends the shared tagging budget, and a tagger that finds the deadline passed skips its optional
  * enrichment (accepted 2026-12-14; the 2-minute command timeout is unchanged). A failed guidance read
  * gives `null` and the release still happens. */
 export async function tagSelection(input: { capsule: ClipSelectionInput; workspaceId: string; guidance?: { promptLine(workspaceId: string): Promise<string | null> };
-  releaseDatabase?: () => Promise<void>; fillerTagger?: ClipSelectionFillerTagger; emojiTagger?: ClipSelectionEmojiTagger; deadline: number }) {
+  releaseDatabase?: () => Promise<void>; emojiTagger?: ClipSelectionEmojiTagger; deadline: number }) {
   const audienceDataLine = await (input.guidance?.promptLine(input.workspaceId).catch(() => null) ?? Promise.resolve(null));
   await input.releaseDatabase?.();
-  const [tagged, taggedEmojis] = await Promise.all([
-    tagSelectionFillers(input.capsule, input.fillerTagger, input.deadline),
-    tagSelectionEmojis(input.capsule, input.emojiTagger, input.deadline),
-  ]);
-  return { audienceDataLine, tagged, taggedEmojis };
+  const taggedEmojis = await tagSelectionEmojis(input.capsule, input.emojiTagger, input.deadline);
+  return { audienceDataLine, taggedEmojis };
 }
+
+/** Emoji tagging ends this long after preparation starts; the 2-minute workflow command keeps the rest for persistence, delivery
+ * and scheduling. */
+export const SELECTION_TAGGING_BUDGET_MS = 45_000;
 
 /** How soon a run whose video has not arrived looks again. A video that never arrives cancels the run.
  * The transcript needs only the audio, so it can be first, but rarely by much: in 37 imports up to 2026-12-15 the video
@@ -189,12 +166,12 @@ const SOURCE_VIDEO_WAIT_MS = 15_000;
 /** `database` is read for each command, like the lifecycle's. */
 export function createClipSelectionPreparation(config: { database: () => PrismaClient; storage: ClipSelectionStorage; provider: ClipSelectionInput["provider"];
   editorProvider: ClipSelectionInput["editorPass"]["provider"]; guidance?: { promptLine(workspaceId: string): Promise<string | null> };
-  fillerTagger?: ClipSelectionFillerTagger; emojiTagger?: ClipSelectionEmojiTagger; fillerTaggingBudgetMs?: number; now?: () => number;
+  emojiTagger?: ClipSelectionEmojiTagger; taggingBudgetMs?: number; now?: () => number;
   /** Disposes the invocation's client before tagging; every later transaction reads `database()` afresh. */
   releaseDatabase?: () => Promise<void> }) {
   const transaction = <T>(body: (tx: Tx) => Promise<T>) => config.database().$transaction(body, { maxWait: 10_000, timeout: 30_000 });
   async function capsule(tx: Tx, state: NonNullable<Awaited<ReturnType<typeof lockClipSelectionParent>>>, parentReference: ExecutionDispatchReference, audienceDataLine: string | null,
-    aiFillers: FillerTaggingOutcome | null, emojiPicks: CaptionEmojiPick[] | null): Promise<ClipSelectionInput> {
+    emojiPicks: CaptionEmojiPick[] | null): Promise<ClipSelectionInput> {
     if (!state.run.contentPack || state.run.contentPack.draft) throw new WorkflowFailure("workflow_content_pack_invalid", "permanent", "Selection requires its committed Content Pack");
     // The parent lock reads only lineage. The capsule is the one place that needs the words.
     const pack = parseStoredContentPack(state.run.contentPack), transcript = await tx.transcript.findUniqueOrThrow({ where: { id: state.transcript.id }, include: { sourceAudio: true } });
@@ -205,11 +182,12 @@ export function createClipSelectionPreparation(config: { database: () => PrismaC
       sourceProbeDurationSec: probe.success ? probe.data.durationSec : null, utterances: transcriptUtteranceSchema.array().parse(transcript.utterancesJson ?? []), fullText: transcript.text ?? "",
       speakerCount: transcript.speakerCount, sourceLanguageCode: transcript.languageCode, audienceDataLine };
     const contract = await clipSelectionContract(searchedClipLengths(planning));
-    return { version: 7, parent: { id: state.run.id, projectId: state.project.id, generation: state.run.generation, deploymentEpoch: state.run.deploymentEpoch, inputHash: parentReference.inputHash },
+    return { version: 8, parent: { id: state.run.id, projectId: state.project.id, generation: state.run.generation, deploymentEpoch: state.run.deploymentEpoch, inputHash: parentReference.inputHash },
       transcript: { id: transcript.id, generation: transcript.selectionGeneration, attemptId: transcript.workflowAttemptId, contentHash: transcript.selectionContentHash,
         sourceRevision: transcript.sourceRevision, sourceAudioId: transcript.sourceAudioId, sourceAudioBindingHash: transcript.sourceAudio?.bindingHash ?? null },
       planning,
-      editor: prepareDetectedClipSeed(state.project, pack, { quietRanges: transcript.sourceAudio?.quietRanges ?? null, languageCode: transcript.languageCode, aiFillers, emojiPicks, defaultScenes }), provider: config.provider, ...contract,
+      editor: prepareDetectedClipSeed(state.project, pack, { pauseRanges: transcript.sourceAudio?.pauseRanges ?? null, audioEvents: transcript.audioEventsJson, languageCode: transcript.languageCode,
+        emojiPicks, defaultScenes }), provider: config.provider, ...contract,
       editorPass: { provider: { model: config.editorProvider.model, reasoningEffort: config.editorProvider.reasoningEffort }, ...contract.editorPass } };
   }
   async function register(tx: Tx, rows: ClipSelectionWindow[]): Promise<ClipSelectionPreparation> {
@@ -218,9 +196,8 @@ export function createClipSelectionPreparation(config: { database: () => PrismaC
   }
   return {
     async prepare(reference: ExecutionDispatchReference): Promise<ClipSelectionPreparation> {
-      // Filler and emoji tagging share this deadline; it must end well inside
-      // the 2-minute workflow command that runs preparation.
-      const taggingDeadline = (config.now ?? Date.now)() + (config.fillerTaggingBudgetMs ?? 60_000);
+      // Emoji tagging must end well inside the 2-minute workflow command that runs preparation.
+      const taggingDeadline = (config.now ?? Date.now)() + (config.taggingBudgetMs ?? SELECTION_TAGGING_BUDGET_MS);
       const initial = await transaction(async tx => {
         const state = await lockClipSelectionParent(tx, reference);
         if (!state) return { kind: "superseded" as const, dispatchIds: [] };
@@ -230,7 +207,7 @@ export function createClipSelectionPreparation(config: { database: () => PrismaC
         if (state.project.ingestStatus !== "ready") return { kind: "wait" as const, dueAt: new Date(state.now.getTime() + SOURCE_VIDEO_WAIT_MS), dispatchIds: [] };
         // The original was removed to save space, so nothing selected here could ever be rendered.
         if (!state.project.sourceStorageKey) return { kind: "refused" as const, errorCode: "source_video_unavailable", dispatchIds: [] };
-        return { kind: "new" as const, state, capsule: await capsule(tx, state, reference, null, null, null) };
+        return { kind: "new" as const, state, capsule: await capsule(tx, state, reference, null, null) };
       });
       if (initial.kind !== "new") return initial;
       // Before tagging, so a run no plan exists for ends with nothing spent and no window rows. Tags and guidance do not change the plan.
@@ -244,15 +221,15 @@ export function createClipSelectionPreparation(config: { database: () => PrismaC
       // Tagging is frozen here once. Spend policy (accepted): until the windows
       // commit, a failed command attempt or a concurrent preparation may tag
       // again, at most 11 times per command sequence (1 + 10 workflow retries),
-      // about $0.84 each for a 3-hour source (emoji tagging adds about $0.12
-      // when the pack adds emojis). The first committed capsule wins
-      // and losers reuse its windows below; once windows exist, nothing tags.
-      const { audienceDataLine, tagged, taggedEmojis } = await tagSelection({ capsule: initial.capsule, workspaceId: initial.state.project.workspaceId, guidance: config.guidance,
-        releaseDatabase: config.releaseDatabase, fillerTagger: config.fillerTagger, emojiTagger: config.emojiTagger, deadline: taggingDeadline });
-      const withTags = (aiFillers: FillerTaggingOutcome | null, emojiPicks: CaptionEmojiPick[] | null): ClipSelectionInput => ({ ...initial.capsule, planning: { ...initial.capsule.planning, audienceDataLine },
-        editor: { ...initial.capsule.editor, cleanup: { ...initial.capsule.editor.cleanup, aiFillers }, emojiPicks } });
+      // about $0.12 each for a 3-hour source when the pack adds emojis. The
+      // first committed capsule wins and losers reuse its windows below; once
+      // windows exist, nothing tags.
+      const { audienceDataLine, taggedEmojis } = await tagSelection({ capsule: initial.capsule, workspaceId: initial.state.project.workspaceId, guidance: config.guidance,
+        releaseDatabase: config.releaseDatabase, emojiTagger: config.emojiTagger, deadline: taggingDeadline });
+      const withTags = (emojiPicks: CaptionEmojiPick[] | null): ClipSelectionInput => ({ ...initial.capsule, planning: { ...initial.capsule.planning, audienceDataLine },
+        editor: { ...initial.capsule.editor, emojiPicks } });
       // The final check below reuses this choice of tags.
-      const { aiFillers, emojiPicks, encoded } = await fitSelectionTags(withTags, tagged, taggedEmojis), input = withTags(aiFillers, emojiPicks);
+      const { emojiPicks, encoded } = await fitSelectionTags(withTags, taggedEmojis), input = withTags(emojiPicks);
       const inputKey = `projects/${input.parent.projectId}/selection/${input.parent.id}/${crypto.randomUUID()}/${encoded.sha256}.json`;
       const planned = plannedProposerRows(input.planning, plan);
       const staged = await Promise.all(planned.map(async window => {
@@ -279,7 +256,7 @@ export function createClipSelectionPreparation(config: { database: () => PrismaC
         if (!state || !["queued", "waiting"].includes(state.run.status)) return { kind: "superseded", dispatchIds: [] };
         const existing = await tx.clipSelectionWindow.findMany({ where: { workflowRunId: state.run.id, workflowGeneration: state.run.generation, deploymentEpoch: state.run.deploymentEpoch }, orderBy: { windowIndex: "asc" } });
         if (existing.length) return register(tx, existing);
-        requireStagedCapsuleCurrent(encoded.sha256, (await encodeClipSelectionInput(await capsule(tx, state, reference, audienceDataLine, aiFillers, emojiPicks))).sha256);
+        requireStagedCapsuleCurrent(encoded.sha256, (await encodeClipSelectionInput(await capsule(tx, state, reference, audienceDataLine, emojiPicks))).sha256);
         for (const storageKey of objectKeys.slice().sort()) await lockPlannedExecutionObject(tx, { origin: "selection_execution", storageKey });
         await tx.mediaCleanupObligation.updateMany({ where: { origin: "selection_execution", cleanupClass: "execution_input", objectKey: { in: objectKeys } }, data: { nextAttemptAt: new Date(state.now.getTime() + 720_000) } });
         const rows: ClipSelectionWindow[] = [];

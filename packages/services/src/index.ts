@@ -536,6 +536,19 @@ export {
 	type ProcessingUsageSummary,
 } from "./processing-usage";
 export { getProcessingUsage } from "./processing-usage-runtime";
+export {
+  createSpeechCleanupAnalyzer,
+  releaseExpiredSpeechCleanupHolds,
+  releaseSpeechCleanupAnalysis,
+  reserveSpeechCleanupAnalysis,
+  settleSpeechCleanupAnalysis,
+  speechCleanupSubject,
+  SpeechCleanupError,
+  type SpeechCleanupAdmission,
+  type SpeechCleanupHold,
+  type SpeechCleanupSubject,
+} from "./speech-cleanup-analysis";
+export { speechCleanupAnalyzer } from "./speech-cleanup-analysis-runtime";
 export { createDriveTokenCipher, createGoogleDriveFileReader, driveDownloadRefusal, driveFileMediaUrl, DriveSourceError, googleDriveFileReader, readDriveFileMetadata, verifyDriveAccessToken, type DriveFileMetadata, type DriveFileReader, type DriveTokenCipher } from "./drive-source";
 export { IngestJobLifecycle, IngestJobClaimLost, IngestNotFailedError, IngestReselectRequiredError, IngestRetryLimitExceededError, type IngestClaimRef, type IngestFailureDecision, type IngestJobLifecycleDependencies } from "./ingest-job-lifecycle";
 

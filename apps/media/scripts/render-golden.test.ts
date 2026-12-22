@@ -30,6 +30,7 @@ import {
   loadLock,
   lockFindings,
   pipRequirements,
+  profileWheels,
 } from "./check-render-environment";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..", "..");
@@ -144,9 +145,15 @@ describe("pinned environment", () => {
     expect(docker).toContain(`${linux.model.sha256}  ${linux.model.path}`);
     expect(docker).toContain("--require-hashes");
     for (const name of Object.keys(linux.apt.direct)) expect(linux.apt.installed[name]).toBe(linux.apt.direct[name]!);
-    const requirements = pipRequirements(lock).trim().split("\n");
-    expect(requirements.length).toBe(linux.python.wheels.length);
-    for (const line of requirements) expect(line).toMatch(/^[\w.-]+==[\w.]+ --hash=sha256:[0-9a-f]{64}$/);
+    // Each image installs its own profile's wheels; together they cover every locked wheel.
+    const installed = new Set<string>();
+    for (const profile of ["render", "lean"] as const) {
+      const requirements = pipRequirements(lock, profile).trim().split("\n");
+      expect(requirements.length).toBe(profileWheels(lock, profile).length);
+      for (const line of requirements) expect(line).toMatch(/^[\w.-]+==[\w.]+ --hash=sha256:[0-9a-f]{64}$/);
+      for (const wheel of profileWheels(lock, profile)) installed.add(wheel.name);
+    }
+    expect([...installed].sort()).toEqual(linux.python.wheels.map((wheel) => wheel.name).sort());
   });
 });
 

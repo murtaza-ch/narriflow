@@ -108,6 +108,8 @@ describe("finalizeScribeTranscript", () => {
       languageCode: "en",
       durationSeconds: 188,
       rawStorageKey: h.stored[0]!.key,
+      // Measured: the fixture's Scribe result carries no audio events.
+      audioEvents: [],
     });
     expect(h.completed[0]!.speakerCount).toBeGreaterThan(1);
     expect((h.completed[0]!.utterances as unknown[]).length).toBeGreaterThan(0);

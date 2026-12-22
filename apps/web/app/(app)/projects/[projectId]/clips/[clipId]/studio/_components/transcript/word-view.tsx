@@ -259,7 +259,7 @@ export function WordView({ scrollRef }: { scrollRef: RefObject<HTMLDivElement | 
   // (`selection.revertRange !== null`) was only ever computed inside
   // `handleSelectionChange`, i.e. on the next DOM `selectionchange` event —
   // but `deletedRanges` can change with the DOM selection staying exactly
-  // where it was (⌘Z restoring a delete, or Remove-silence/Revert dispatched
+  // where it was (⌘Z restoring a delete, or speech cleanup/Revert dispatched
   // from elsewhere while this same range stays selected), leaving the
   // toolbar showing the stale mode for a selection that's already flipped
   // deleted/kept underneath it. Recompute against the CURRENT selection's

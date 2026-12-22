@@ -14,9 +14,10 @@ import {
   SCRIBE_MODEL_ID,
   workflowStageUpdatedEventSchema,
   planTranscript, parseStoredContentPack, sourceProbeSchema, fitSuppliedUtterances, scribeModelForLanguage, toProviderLanguageCode,
-  clipAspectRatioToDb, resolvePricingTier,
+  clipAspectRatioToDb, resolvePricingTier, audioEventsSchema,
 } from "@narriflow/validators";
 import type {
+  AudioEvent,
   ClipCategory,
   ClipSelectionSummary,
   ContentPack,
@@ -56,6 +57,7 @@ import { lockClipSelectionParent, clipSelectionLineageCurrent, clipSelectionMemb
 import { brandOwnerForWorkspace } from "./brand-ownership";
 import { acquireLibraryLockShared } from "./library-reference-guard";
 import { encodeSpareMoment } from "./spare-moment";
+import { linkGenerationSpeechCleanup, settleGenerationSpeechCleanup, type SettledGenerationCleanup } from "./generation-speech-cleanup";
 import { assertExportSnapshotFilesLive, detectedClipLibraryPlan, readExportSnapshotLibrary, stripDetectedClipRows, type LibraryWriteScope } from "./library-document-writers";
 import { admitCaptionedExportWithinTransaction, resolveClipExportOutput } from "./clip-export.service";
 import { clearProjectWatermarksWithinTransaction, type WatermarkClearanceResult } from "./watermark-clearance";
@@ -253,6 +255,9 @@ export interface CompleteTranscriptInput {
   speakerCount: number;
   durationSeconds: number | null;
   rawStorageKey: string | null;
+  /** Tagged audio events (laughter, applause, music). Omitted or null: not
+   *  measured, as for supplied captions. Replaces the previous transcript's. */
+  audioEvents?: AudioEvent[] | null;
 }
 
 export interface WorkflowLifecycleDependencies {
@@ -2396,6 +2401,8 @@ export class WorkflowRunLifecycle {
       speakerCount: input.speakerCount,
       durationSeconds: input.durationSeconds,
       rawStorageKey: input.rawStorageKey,
+      // SQL NULL, not JSON null: not measured.
+      audioEventsJson: input.audioEvents ? audioEventsSchema.parse(input.audioEvents) as Prisma.InputJsonValue : Prisma.DbNull,
       errorCode: null,
       completedAt,
     };
@@ -2506,17 +2513,21 @@ export class WorkflowRunLifecycle {
   /** Verified private results become Clips, render obligations and one terminal event together. */
   async finalizeClipSelection(reference: ExecutionDispatchReference, prepared: PreparedClipSelectionFinalization | null): Promise<ClipSelectionFinalizationResult> {
     const writable = prepared ? selectionWritableClips(prepared.outcome) : null;
-    // Rows that name no library file take no library lock and run no guard statement.
-    const libraryPlan = writable ? detectedClipLibraryPlan(writable) : null;
+    // Rows that name no library file take no library lock and run no guard statement. A clip with AI cleanup may be
+    // written from its Rule-based row instead, so the lock covers both; the strip plan is built from the rows chosen.
+    const fallbackRows = prepared?.outcome.kind === "edited" ? (prepared.outcome.speechCleanup ?? []).map(settlement => settlement.ruleClip) : [];
+    const needsLibrary = !!writable && (detectedClipLibraryPlan(writable) !== null || (fallbackRows.length > 0 && detectedClipLibraryPlan(fallbackRows) !== null));
     // Set by the attempt that commits; every attempt starts from zero, so a failed or retried attempt leaves nothing behind.
     let droppedLibraryMedia: { count: number; projectId: string } | null = null;
     let edited: CommittedClipSelection | null = null;
+    let speechCleanup: { settled: number; late: number; credits: number; workflowRunId: string } | null = null;
     const result: ClipSelectionFinalizationResult = await this.transaction(async tx => {
       droppedLibraryMedia = null;
       edited = null;
+      speechCleanup = null;
       // library lock before any asset or kit lock; see library-reference-guard.ts. It is the first lock of
       // the transaction, ahead of the epoch, Workspace usage, Project and run rows `lockClipSelectionParent` takes.
-      const libraryScope = libraryPlan ? await this.libraryScopeOfRun(tx, reference) : null;
+      const libraryScope = needsLibrary ? await this.libraryScopeOfRun(tx, reference) : null;
       if (libraryScope) await acquireLibraryLockShared(tx, libraryScope.workspaceId);
       const state = await lockClipSelectionParent(tx, reference);
       if (!state) return { kind: "superseded", dispatchIds: [] };
@@ -2576,9 +2587,26 @@ export class WorkflowRunLifecycle {
           errorCode: failureCode ?? "selection_window_failed", now, cause: origin.eventId }));
       } else {
         if (!writable?.length || (outcome?.kind !== "caption_only" && outcome?.kind !== "edited")) throw new Error("selection_finalization_clips_missing");
-        const dropped = await this.replaceDetectedClipsWithinTransaction(tx, origin, writable, outcome.kind === "edited" ? outcome.spares : [], libraryScope && libraryPlan ? { scope: libraryScope, plan: libraryPlan } : null);
+        // AI speech cleanup settles here, under the parent's exclusive Workspace usage lock, only where its clips are written.
+        // A clip whose hold can no longer settle is written with its Rule-based cuts instead. A hold a newer parent command
+        // took over means that command delivers: this one writes nothing and waits until its hold ends.
+        let clips = writable, linked: SettledGenerationCleanup[] = [];
+        if (outcome.kind === "edited" && outcome.speechCleanup?.length) {
+          const settled = await settleGenerationSpeechCleanup(tx, outcome.speechCleanup, writable, now);
+          if (settled.kind === "taken_over") return { kind: "wait", dueAt: settled.until, dispatchIds: [] };
+          clips = settled.rows;
+          linked = settled.linked;
+          speechCleanup = { workflowRunId: run.id, settled: settled.settled, late: settled.late, credits: settled.credits };
+        }
+        const libraryPlan = libraryScope ? detectedClipLibraryPlan(clips) : null;
+        const dropped = await this.replaceDetectedClipsWithinTransaction(tx, origin, clips, outcome.kind === "edited" ? outcome.spares : [], libraryScope && libraryPlan ? { scope: libraryScope, plan: libraryPlan } : null);
         if (dropped > 0) droppedLibraryMedia = { count: dropped, projectId: project.id };
-        deliveredClipIds = (await tx.clip.findMany({ where: { projectId: project.id, workflowRunId: run.id }, orderBy: { index: "asc" }, select: { id: true } })).map(clip => clip.id);
+        const inserted = await tx.clip.findMany({ where: { projectId: project.id, workflowRunId: run.id }, orderBy: { index: "asc" }, select: { id: true, index: true } });
+        deliveredClipIds = inserted.map(clip => clip.id);
+        if (linked.length) {
+          const idByIndex = new Map(inserted.map(clip => [clip.index, clip.id]));
+          await linkGenerationSpeechCleanup(tx, { projectId: project.id, linked, clipIds: clips.map(clip => idByIndex.get(clip.index) ?? "") });
+        }
         const pack = outcome.contentPack;
         let renders: RenderArtifactInput[] = [];
         if (pack.mode === "caption_only" && pack.captionedVideo) generationExport = await admitCaptionedExportWithinTransaction(tx, origin, pack.captionedVideo);
@@ -2606,6 +2634,8 @@ export class WorkflowRunLifecycle {
     // After commit only: one line per generated run, never for a refused or retried attempt.
     const dropped = droppedLibraryMedia as { count: number; projectId: string } | null;
     if (dropped) console.warn(JSON.stringify({ level: "info", message: "generation_library_media_dropped", count: dropped.count, projectId: dropped.projectId }));
+    const cleanup = speechCleanup as { settled: number; late: number; credits: number; workflowRunId: string } | null;
+    if (cleanup) console.warn(JSON.stringify({ level: "info", message: "generation_speech_cleanup_settled", ...cleanup }));
     const committed = edited as CommittedClipSelection | null;
     if (committed) {
       const { mergeRejected, ...counts } = committed;

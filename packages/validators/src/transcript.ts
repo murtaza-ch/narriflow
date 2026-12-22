@@ -34,6 +34,26 @@ export const transcriptUtteranceSchema = z.object({
   words: z.array(transcriptWordSchema).default([]),
 });
 
+/** Most audio events a transcript stores. A three-hour music-heavy source
+ *  measured 117 (Spike 0, S0.3); the cap only bounds a pathological result. */
+export const AUDIO_EVENTS_MAX = 5_000;
+export const AUDIO_EVENT_LABEL_MAX = 80;
+
+/** A tagged non-speech sound (laughter, applause, music) from Scribe's
+ *  `audio_event` tokens, on the transcript clock. Never a word, caption or
+ *  prompt input: speech cleanup only keeps its audio. */
+export const audioEventSchema = z.strictObject({
+  startSec: z.number().finite().nonnegative(),
+  endSec: z.number().finite().nonnegative(),
+  label: z.string().max(AUDIO_EVENT_LABEL_MAX),
+}).refine((event) => event.endSec > event.startSec, "An audio event ends after it starts");
+
+/** Ordered by start. Stored as `Transcript.audioEventsJson`: null when not
+ *  measured, [] when measured none. */
+export const audioEventsSchema = z.array(audioEventSchema).max(AUDIO_EVENTS_MAX)
+  .refine((events) => events.every((event, index) => index === 0 || events[index - 1]!.startSec <= event.startSec), "Audio events are ordered by start");
+export type AudioEvent = z.infer<typeof audioEventSchema>;
+
 export const transcriptSnapshotSchema = z.object({
   projectId: z.string().uuid(),
   status: transcriptStatusSchema,

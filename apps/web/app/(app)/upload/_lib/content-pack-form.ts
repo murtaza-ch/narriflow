@@ -4,6 +4,7 @@ import {
   captionPresetIdSchema,
   contentPackSchema,
   sourceLanguageCodeFromFormValue,
+  speechCleanupSettingsSchema,
   type CaptionPresetId,
   type ContentPack,
   type GenerationMode,
@@ -28,6 +29,18 @@ function readBoolean(formData: FormData, key: string, fallback: boolean) {
   return raw === "on" || raw === "true";
 }
 
+/** `speechCleanup` is one hidden field holding the setting as JSON. Missing or invalid is off. */
+function readSpeechCleanup(formData: FormData) {
+  const raw = formData.get("speechCleanup");
+  if (typeof raw !== "string" || raw === "") return { mode: "off" as const };
+  try {
+    const parsed = speechCleanupSettingsSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : { mode: "off" as const };
+  } catch {
+    return { mode: "off" as const };
+  }
+}
+
 function readCaptionPreset(formData: FormData): CaptionPresetId {
   const raw = String(
     formData.get("captionPreset") ?? BRAND_DEFAULT_CAPTION_PRESET_ID,
@@ -47,8 +60,7 @@ export function readContentPackFromForm(formData: FormData): ContentPack {
     captionPreset: readCaptionPreset(formData),
     mode: readMode(formData),
     autoHook: readBoolean(formData, "autoHook", true),
-    removeSilences: readBoolean(formData, "removeSilences", false),
-    removeFillerWords: readBoolean(formData, "removeFillerWords", false),
+    speechCleanup: readSpeechCleanup(formData),
     addEmojis: readBoolean(formData, "addEmojis", false),
     specificMoments: String(formData.get("specificMoments") ?? "").slice(
       0,

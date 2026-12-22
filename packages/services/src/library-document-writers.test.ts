@@ -133,7 +133,7 @@ function preparedRows(options: { music?: boolean; scenes?: DefaultSceneBlocks; c
   const seed = prepareDetectedClipSeed(
     { brandSnapshot: null, brandProfileSnapshot: options.music === false ? null : kit, sourceDurationSeconds: 60 },
     buildGenerationContentPack({}),
-    { quietRanges: null, languageCode: "en", defaultScenes: options.scenes ?? { intro: null, outro: null } },
+    { pauseRanges: null, audioEvents: null, languageCode: "en", defaultScenes: options.scenes ?? { intro: null, outro: null } },
   );
   return buildDetectedClipRows({
     projectId: "project-1", workflowRunId: "run-1", clips: Array.from({ length: options.clips ?? 2 }, () => detected), seed, utterances: slice,

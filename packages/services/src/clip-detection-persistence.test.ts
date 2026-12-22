@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { planClipComposition } from "@narriflow/composition-plan";
-import { BRAND_DEFAULT_CAPTION_PRESET_ID, DEFAULT_LAYOUT_PREFERENCES, brandProfileSnapshotSchema, buildCaptionedVideoContentPack, buildCaptionedVideoSettings, buildGenerationContentPack, DEFAULT_CAPTION_PRESET, encodeQuietRanges, fillerWordKey, normalizeTranscriptSliceForClip, type CaptionEmojiPick, type FillerTaggingOutcome,
-  type TranscriptUtterance, type TranscriptWord } from "@narriflow/validators";
+import { BRAND_DEFAULT_CAPTION_PRESET_ID, DEFAULT_LAYOUT_PREFERENCES, brandProfileSnapshotSchema, buildCaptionedVideoContentPack, buildCaptionedVideoSettings, buildGenerationContentPack, DEFAULT_CAPTION_PRESET, encodePauseRanges, normalizeTranscriptSliceForClip, type AiCleanupItem, type CaptionEmojiPick,
+  type SpeechCleanupSettings, type TranscriptUtterance, type TranscriptWord } from "@narriflow/validators";
 import { decodeClipEditorDocumentFromStorage } from "./clip-editor-document-codec";
-import { buildDetectedClipRows, prepareDetectedClipSeed, runDefaultCaptionPreset, type DetectedClip } from "./clip-detection-persistence";
+import { buildDetectedClipRows, clipAiCleanup, prepareDetectedClipSeed, runDefaultCaptionPreset, type DetectedClip } from "./clip-detection-persistence";
 
 function word(startSec: number, endSec: number, text: string): TranscriptWord {
   return { word: text, startSec, endSec, confidence: null };
@@ -24,7 +24,7 @@ function clip(): DetectedClip {
 }
 
 const project = { brandSnapshot: null, brandProfileSnapshot: null, sourceDurationSeconds: 60 };
-const quietRanges = encodeQuietRanges([{ startSec: 10.9, endSec: 13.6 }]);
+const pauseRanges = encodePauseRanges([{ startSec: 10.9, endSec: 13.6 }]);
 
 describe("generation framing", () => {
   test.each([
@@ -33,7 +33,7 @@ describe("generation framing", () => {
     { name: "captioned video Fill", pack: buildCaptionedVideoContentPack(buildCaptionedVideoSettings({ framing: "fill" })), layouts: ["fill"] },
     { name: "AI clipping", pack: buildGenerationContentPack({ mode: "clip" }), layouts: DEFAULT_LAYOUT_PREFERENCES["9:16"].layouts },
   ])("$name starts with $layouts", ({ pack, layouts }) => {
-    const seed = prepareDetectedClipSeed(project, pack, { quietRanges: null, languageCode: "en" });
+    const seed = prepareDetectedClipSeed(project, pack, { pauseRanges: null, audioEvents: null, languageCode: "en" });
     const [row] = buildDetectedClipRows({ projectId: "p", workflowRunId: "w", clips: [clip()], seed, utterances: slice,
       llmMeta: { provider: "openai", model: pack.mode === "caption_only" ? "caption-only" : "m", totalTokensUsed: 0 } });
     const document = decodeClipEditorDocumentFromStorage(row!, { durationSec: 60, wholeSource: seed.wholeSource });
@@ -58,7 +58,7 @@ describe("brand kit layout", () => {
   const brandProfileSnapshot = brandProfileSnapshotSchema.parse({ version: 1, profileId: "4d119c8d-acde-4d95-82a4-0e61210e61db", profileRevision: 3, name: "Kit",
     identity: {}, voice: {}, approvalRule: "none", style: null, audio: { music: [], sfx: [] }, layout: kitLayout });
   const layoutOf = (pack: ReturnType<typeof buildGenerationContentPack>, snapshot: unknown) => {
-    const seed = prepareDetectedClipSeed({ ...project, brandProfileSnapshot: snapshot }, pack, { quietRanges: null, languageCode: "en" });
+    const seed = prepareDetectedClipSeed({ ...project, brandProfileSnapshot: snapshot }, pack, { pauseRanges: null, audioEvents: null, languageCode: "en" });
     const [row] = buildDetectedClipRows({ projectId: "p", workflowRunId: "w", clips: [clip()], seed, utterances: slice,
       llmMeta: { provider: "openai", model: "m", totalTokensUsed: 0 } });
     return decodeClipEditorDocumentFromStorage(row!, { durationSec: 60, wholeSource: seed.wholeSource }).studioEdits.layout;
@@ -79,52 +79,66 @@ describe("brand kit layout", () => {
   });
 });
 
-function rows(settings: { removeSilences?: boolean; removeFillerWords?: boolean }, source = { quietRanges, languageCode: "en" as string | null }) {
-  const seed = prepareDetectedClipSeed(project, buildGenerationContentPack(settings), source);
-  return buildDetectedClipRows({ projectId: "p", workflowRunId: "w", clips: [clip()], seed, utterances: slice, llmMeta: { provider: "openai", model: "m", totalTokensUsed: 1 } });
+const PAUSES: SpeechCleanupSettings = { mode: "rule", pauses: "balanced", fillers: [] };
+const AI_FILLERS: SpeechCleanupSettings = { mode: "ai", pauses: "off", fillers: "balanced", badTakes: false };
+const AI_BOTH: SpeechCleanupSettings = { mode: "ai", pauses: "balanced", fillers: "balanced", badTakes: false };
+
+function rows(speechCleanup: SpeechCleanupSettings | undefined, source: { pauseRanges: unknown; languageCode: string | null; audioEvents?: unknown } = { pauseRanges, languageCode: "en" },
+  aiItems?: AiCleanupItem[]) {
+  const seed = prepareDetectedClipSeed(project, buildGenerationContentPack(speechCleanup ? { speechCleanup } : {}), { audioEvents: null, ...source });
+  return buildDetectedClipRows({ projectId: "p", workflowRunId: "w", clips: [clip()], seed, utterances: slice, llmMeta: { provider: "openai", model: "m", totalTokensUsed: 1 },
+    ...(aiItems ? { aiItems: new Map([[0, aiItems]]) } : {}) });
 }
+const um: AiCleanupItem = { id: "a1", kind: "hesitation", fromWordId: 1, toWordId: 1, startSec: 13.5, endSec: 13.8, text: "um" };
 
-describe("clip cleanup at generation", () => {
+describe("speech cleanup at generation", () => {
   test("no cleanup asked: clips start uncut", () => {
-    expect(rows({})[0]!.deletedRanges).toEqual([]);
+    expect(rows(undefined)[0]!.deletedRanges).toEqual([]);
+    expect(rows({ mode: "off" })[0]!.deletedRanges).toEqual([]);
   });
 
-  test("seeds silence and filler cuts into the clip's editable cuts", () => {
-    expect(rows({ removeSilences: true, removeFillerWords: true })[0]!.deletedRanges).toEqual([
-      { startSec: 11.15, endSec: 13.8 },
-    ]);
+  test("Rule-based pauses cut inside measured Pause Ranges only", () => {
+    const [cut] = rows(PAUSES)[0]!.deletedRanges as Array<{ startSec: number; endSec: number }>;
+    expect(cut!.startSec).toBeGreaterThan(11);
+    expect(cut!.endSec).toBeLessThan(13.5);
+    expect(cut!.endSec - cut!.startSec).toBeGreaterThan(2);
   });
 
-  test("unmeasured or invalid quiet audio turns silence removal off, not filler removal", () => {
+  test("missing or invalid Pause Ranges cut no pauses, and word rules still apply", () => {
     for (const stored of [null, [1, 2, 3], "garbage"]) {
-      expect(rows({ removeSilences: true, removeFillerWords: true }, { quietRanges: stored as never, languageCode: "en" })[0]!.deletedRanges).toEqual([
-        { startSec: 13.5, endSec: 13.8 },
-      ]);
+      expect(rows(PAUSES, { pauseRanges: stored, languageCode: "en" })[0]!.deletedRanges).toEqual([]);
+      expect(rows(AI_BOTH, { pauseRanges: stored, languageCode: "en" })[0]!.deletedRanges).toEqual(rows(AI_FILLERS)[0]!.deletedRanges);
     }
+    const [cut] = rows(AI_FILLERS)[0]!.deletedRanges as Array<{ startSec: number; endSec: number }>;
+    expect(cut!.startSec).toBeLessThanOrEqual(13.5);
+    expect(cut!.endSec).toBeGreaterThanOrEqual(13.8);
   });
 
-  test("filler removal follows the transcript language", () => {
-    expect(rows({ removeFillerWords: true }, { quietRanges, languageCode: "pt" })[0]!.deletedRanges).toEqual([]);
+  test("an AI clip without an analysis gets Rule-based cleanup in its language", () => {
+    // Portuguese "um" is also a word, so the rules keep it.
+    expect(rows(AI_FILLERS, { pauseRanges, languageCode: "pt" })[0]!.deletedRanges).toEqual([]);
   });
 
-  test("frozen AI tags remove a German filler; no tags or another speaker's key cut nothing", () => {
-    const de: TranscriptUtterance[] = [{ index: 0, speaker: 0, speakerLabel: "Speaker 1", startSec: 10, endSec: 30, text: "Also äh wir", confidence: null,
-      words: [word(10, 11, "Also,"), word(11.1, 11.4, "äh,"), word(11.5, 30, "wir")] }];
-    const aiFillers = (keys: string[]): FillerTaggingOutcome => ({ contract: { models: [{ model: "gpt-6-luna", reasoningEffort: "none" }], promptSha256: "a".repeat(64),
-      schemaSha256: "b".repeat(64), maxOutputTokens: 4000 }, chunks: 1, tagged: 1, failed: 0, skipped: 0, unsafe: 0, tokensUsed: 10, overflow: false, keys });
-    const run = (keys: string[] | null) => {
-      const seed = prepareDetectedClipSeed(project, buildGenerationContentPack({ removeFillerWords: true }), { quietRanges: null, languageCode: "de", aiFillers: keys ? aiFillers(keys) : null });
-      return buildDetectedClipRows({ projectId: "p", workflowRunId: "w", clips: [{ ...clip(), transcriptSlice: de }], seed, utterances: de, llmMeta: { provider: "openai", model: "m", totalTokensUsed: 1 } })[0]!.deletedRanges;
-    };
-    expect(run([fillerWordKey(0, de[0]!.words[1]!)])).toEqual([{ startSec: 11.1, endSec: 11.4 }]);
-    expect(run(null)).toEqual([]);
-    expect(run([fillerWordKey(1, de[0]!.words[1]!)])).toEqual([]);
+  test("an AI analysis cuts what the rules do not, and a stale item is not applied", () => {
+    const [cut] = rows(AI_FILLERS, { pauseRanges, languageCode: "pt" }, [um])[0]!.deletedRanges as Array<{ startSec: number; endSec: number }>;
+    expect(cut!.startSec).toBeLessThanOrEqual(13.5);
+    expect(cut!.endSec).toBeGreaterThanOrEqual(13.8);
+    expect(rows(AI_FILLERS, { pauseRanges, languageCode: "pt" }, [{ ...um, text: "uh" }])[0]!.deletedRanges).toEqual([]);
+    // A valid analysis with nothing to remove keeps every word, and pauses still follow their level.
+    expect(rows(AI_FILLERS, { pauseRanges, languageCode: "pt" }, [])[0]!.deletedRanges).toEqual([]);
+    expect(rows(AI_BOTH, { pauseRanges, languageCode: "pt" }, [])[0]!.deletedRanges).toEqual(rows(PAUSES)[0]!.deletedRanges);
+  });
+
+  test("an audio event keeps its audio", () => {
+    const laugh = [{ startSec: 11.5, endSec: 12.5, label: "laughter" }];
+    const cuts = rows(PAUSES, { pauseRanges, languageCode: "en", audioEvents: laugh })[0]!.deletedRanges as Array<{ startSec: number; endSec: number }>;
+    for (const cut of cuts) expect(cut.endSec <= 11.25 || cut.startSec >= 12.75).toBe(true);
   });
 });
 
 describe("Clip Emphasis Words at generation", () => {
   const build = (emphasisWords: string[] | undefined) => {
-    const seed = prepareDetectedClipSeed(project, buildGenerationContentPack({}), { quietRanges, languageCode: "en" });
+    const seed = prepareDetectedClipSeed(project, buildGenerationContentPack({}), { pauseRanges, audioEvents: null, languageCode: "en" });
     return buildDetectedClipRows({ projectId: "p", workflowRunId: "w", clips: [{ ...clip(), ...(emphasisWords ? { emphasisWords } : {}) }], seed, utterances: slice,
       llmMeta: { provider: "openai", model: "m", totalTokensUsed: 1 } })[0]!;
   };
@@ -143,19 +157,19 @@ describe("Caption Emojis at generation", () => {
   const pick = (key: string, id: string, strength: number): CaptionEmojiPick => ({ key, ref: { id }, strength });
   // So (10) um (13.5) we (13.9) go (15.1), plus a pick on a word outside the clip.
   const picks = [pick("10000", "waving-hand", 2), pick("13500", "thinking", 3), pick("13900", "people-hugging", 3), pick("15100", "rocket", 2), pick("50000", "flame", 3)];
-  const build = (settings: { addEmojis?: boolean; removeFillerWords?: boolean }, emojiPicks: CaptionEmojiPick[] | null, brandEmojis = false) => {
+  const build = (settings: { addEmojis?: boolean; speechCleanup?: SpeechCleanupSettings }, emojiPicks: CaptionEmojiPick[] | null, brandEmojis = false) => {
     const brand = { ...project, brandSnapshot: { captionPreset: { ...DEFAULT_CAPTION_PRESET, emojis: brandEmojis } } };
-    const seed = prepareDetectedClipSeed(brand, buildGenerationContentPack(settings), { quietRanges: null, languageCode: "en", emojiPicks });
+    const seed = prepareDetectedClipSeed(brand, buildGenerationContentPack(settings), { pauseRanges: null, audioEvents: null, languageCode: "en", emojiPicks });
     const [row] = buildDetectedClipRows({ projectId: "p", workflowRunId: "w", clips: [clip()], seed, utterances: slice, llmMeta: { provider: "openai", model: "m", totalTokensUsed: 1 } });
     return decodeClipEditorDocumentFromStorage(row!, { durationSec: 60, wholeSource: false });
   };
 
   test("keeps picks on the clip's kept words at balanced density", () => {
     // "um" is cut and the pick outside the clip has no word; "go" is 1.2 s after "we" in edited time.
-    const document = build({ addEmojis: true, removeFillerWords: true }, picks);
+    const document = build({ addEmojis: true, speechCleanup: AI_FILLERS }, picks);
     expect(document.studioEdits.captionEmojis).toEqual({ "10000": { id: "waving-hand" }, "13900": { id: "people-hugging" } });
     // Balanced keeps every strength, a mood or point (1) too.
-    expect(build({ addEmojis: true, removeFillerWords: true }, [pick("10000", "waving-hand", 1), ...picks.slice(1)]).studioEdits.captionEmojis)
+    expect(build({ addEmojis: true, speechCleanup: AI_FILLERS }, [pick("10000", "waving-hand", 1), ...picks.slice(1)]).studioEdits.captionEmojis)
       .toEqual({ "10000": { id: "waving-hand" }, "13900": { id: "people-hugging" } });
     expect(document.captionPreset.emojis).toBe(true);
   });
@@ -165,7 +179,7 @@ describe("Caption Emojis at generation", () => {
     const source: TranscriptUtterance[] = [{ ...slice[0]!, startSec: 9.4, text: "really So um we go", words: [word(9.4, 9.7, "really"), word(9.8, 11, "So"), ...slice[0]!.words.slice(1)] }];
     const sliced = normalizeTranscriptSliceForClip(source, 10, 30);
     expect(sliced[0]!.words[0]).toMatchObject({ word: "So", startSec: 10 });
-    const seed = prepareDetectedClipSeed(project, buildGenerationContentPack({ addEmojis: true }), { quietRanges: null, languageCode: "en",
+    const seed = prepareDetectedClipSeed(project, buildGenerationContentPack({ addEmojis: true }), { pauseRanges: null, audioEvents: null, languageCode: "en",
       emojiPicks: [pick("9400", "fire", 3), pick("9800", "waving-hand", 3)] });
     const [row] = buildDetectedClipRows({ projectId: "p", workflowRunId: "w", clips: [{ ...clip(), transcriptSlice: sliced }], seed, utterances: source,
       llmMeta: { provider: "openai", model: "m", totalTokensUsed: 1 } });
@@ -199,9 +213,36 @@ test("a 15-minute clip of very fast Japanese, timed per character, is stored lik
     return { index, speaker: 0, speakerLabel: "Speaker 1", startSec: line[0]!.startSec, endSec: line.at(-1)!.endSec, text: line.map((item) => item.word).join(""), confidence: null, words: line };
   });
   const source = { ...project, sourceDurationSeconds: durationSec };
-  const seed = prepareDetectedClipSeed(source, buildGenerationContentPack({ mode: "clip" }), { quietRanges: null, languageCode: "ja" });
+  const seed = prepareDetectedClipSeed(source, buildGenerationContentPack({ mode: "clip" }), { pauseRanges: null, audioEvents: null, languageCode: "ja" });
   const [row] = buildDetectedClipRows({ projectId: "p", workflowRunId: "w", clips: [{ ...clip(), startSec: 0, endSec: durationSec, transcriptSlice: fast }], seed, utterances: fast,
     llmMeta: { provider: "openai", model: "m", totalTokensUsed: 0 } });
   const document = decodeClipEditorDocumentFromStorage(row!, { durationSec, wholeSource: false });
   expect(document.transcriptSlice.flatMap((line) => line.words)).toHaveLength(words.length);
+});
+
+describe("what an AI cleanup charge pays for", () => {
+  const w = (text: string, startSec: number, endSec: number) => word(startSec, endSec, text);
+  // A 10 s clip whose 2.9 s "um" sits between two quiet gaps.
+  const utterances: TranscriptUtterance[] = [{ index: 0, speaker: 0, speakerLabel: "S1", startSec: 0, endSec: 9.5, text: "x", confidence: null,
+    words: [w("So", 0, 0.5), w("um", 0.8, 3.7), w("we", 4.6, 5), w("go", 5.1, 5.5), w("there", 5.6, 6), w("now", 6.1, 6.5), w("ok", 9, 9.5)] }];
+  const window = { startSec: 0, endSec: 10 };
+  const um: AiCleanupItem = { id: "ai:1-1", kind: "hesitation", fromWordId: 1, toWordId: 1, startSec: 0.8, endSec: 3.7, text: "um" };
+  const cleanup = (settings: SpeechCleanupSettings, pauseRanges: Array<{ startSec: number; endSec: number }> | null = null) =>
+    ({ settings, pauseRanges: pauseRanges && encodePauseRanges(pauseRanges), audioEvents: [], languageCode: "en" });
+  const balanced: SpeechCleanupSettings = { mode: "ai", pauses: "off", fillers: "balanced", badTakes: false };
+
+  test("the clip's AI cuts at the run's settings, and none when the settings apply no item", () => {
+    // A 1 s "um", well inside the limit.
+    const short: TranscriptUtterance[] = [{ ...utterances[0]!, words: [w("So", 0, 0.5), w("um", 0.8, 1.8), ...utterances[0]!.words.slice(2)] }];
+    const item = { ...um, endSec: 1.8 };
+    const applied = clipAiCleanup(cleanup(balanced), short, window, [item]);
+    expect(applied.overLimit).toBe(false);
+    expect(applied.cuts.length).toBeGreaterThan(0);
+    expect(applied.cuts.every((cut) => cut.startSec <= 0.8 && cut.endSec >= 1.8 && cut.endSec <= 4.6)).toBe(true);
+    expect(clipAiCleanup(cleanup({ ...balanced, fillers: "off", badTakes: true }), short, window, [item])).toEqual({ cuts: [], overLimit: false });
+  });
+
+  test("AI cuts that measured gaps extend past 30% of the clip are over the limit, and cut nothing", () => {
+    expect(clipAiCleanup(cleanup(balanced, [{ startSec: 0.5, endSec: 0.8 }, { startSec: 3.7, endSec: 4.6 }]), utterances, window, [um])).toEqual({ cuts: [], overLimit: true });
+  });
 });

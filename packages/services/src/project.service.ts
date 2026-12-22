@@ -5,7 +5,33 @@ import { readExecutionAdmission, assertExecutionAdmissionOpen, requireExecutionA
 import { lockExecutionRecoveryParents } from "./execution-recovery-locks";
 import { beginUserProjectPurge } from "./project-retention-execution";
 import { hasUnresolvedProviderOutcome } from "./project-provider-outcome";
-import { encodedQuietRangesSchema, type EncodedQuietRanges, type ZoomRecordingNotification } from "@narriflow/validators";
+import {
+	audioEventsSchema,
+	encodedPauseRangesSchema,
+	speechCleanupAnalysisResultSchema,
+	transcriptUtteranceSchema,
+	type AiCleanupItem,
+	type AudioEvent,
+	type EncodedPauseRanges,
+	type SpeechCleanupAnalysisResult,
+	type TranscriptUtterance,
+	type ZoomRecordingNotification,
+} from "@narriflow/validators";
+import { speechCleanupSubject } from "./speech-cleanup-analysis";
+
+/** `ProjectService.getClipSpeechCleanupSource`'s answer. */
+export interface ClipSpeechCleanupSource {
+	utterances: TranscriptUtterance[] | null;
+	pauseRanges: EncodedPauseRanges | null;
+	audioEvents: AudioEvent[] | null;
+	analysis: {
+		analysisId: string;
+		/** The clip's current subject: Analyze replays it free. Otherwise an older window's (provenance only). */
+		current: boolean;
+		status: SpeechCleanupAnalysisResult["status"];
+		items: AiCleanupItem[];
+	} | null;
+}
 
 /**
  * The only language a Project row may hold: a provider code, or null for
@@ -2109,16 +2135,63 @@ export class ProjectService {
 		return row ? (row.transcript?.languageCode ?? row.languageCode ?? null) : null;
 	}
 
-	/** Quiet Ranges of the Source Audio the Project's transcript was made from
-	 * (same clock as its words), or null when they were not measured. */
-	async getTranscriptQuietRanges(scope: ActorScope, projectId: string): Promise<EncodedQuietRanges | null> {
+	/**
+	 * What the Studio's speech cleanup reads for one saved clip:
+	 * - `utterances`: the source transcript exactly as the AI analysis reads it
+	 *   (`speechCleanupWords` numbers its words), null until it is completed;
+	 * - the Pause Ranges of its Source Audio and its tagged audio events, each
+	 *   null when not measured (or no longer valid);
+	 * - `analysis`: the settled Speech Cleanup Analysis of the clip's current
+	 *   subject (`current`, a re-analysis replays it free), else the latest one
+	 *   generation linked to this clip (provenance only).
+	 */
+	async getClipSpeechCleanupSource(scope: ActorScope, projectId: string, clipId: string): Promise<ClipSpeechCleanupSource> {
 		await this.requireActor(scope, "content.view");
-		const row = await this.requirePrisma().project.findFirst({
-			where: { id: projectId, workspaceId: scope.workspaceId, ...accessibleProjectWhere() },
-			select: { transcript: { select: { sourceAudio: { select: { quietRanges: true } } } } },
+		const prisma = this.requirePrisma();
+		const clip = await prisma.clip.findFirst({
+			where: { id: clipId, projectId, project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() } },
+			select: {
+				startSec: true,
+				endSec: true,
+				project: { select: { transcript: { select: {
+					id: true, status: true, selectionContentHash: true, utterancesJson: true, audioEventsJson: true,
+					sourceAudio: { select: { pauseRanges: true } },
+				} } } },
+			},
 		});
-		const parsed = encodedQuietRangesSchema.safeParse(row?.transcript?.sourceAudio?.quietRanges);
-		return parsed.success ? parsed.data : null;
+		const transcript = clip?.project.transcript ?? null;
+		const pauseRanges = encodedPauseRangesSchema.safeParse(transcript?.sourceAudio?.pauseRanges);
+		const audioEvents = audioEventsSchema.safeParse(transcript?.audioEventsJson);
+		const parsedUtterances = transcript?.status === "completed" ? transcriptUtteranceSchema.array().safeParse(transcript.utterancesJson ?? []) : null;
+		const utterances = parsedUtterances?.success ? parsedUtterances.data : null;
+		let analysis: ClipSpeechCleanupSource["analysis"] = null;
+		if (clip && transcript && utterances) {
+			const subjectHash = await speechCleanupSubject({
+				workspaceId: scope.workspaceId,
+				transcriptId: transcript.id,
+				transcriptContentHash: transcript.selectionContentHash,
+				window: { startSec: clip.startSec, endSec: clip.endSec },
+			}).then((subject) => subject.subjectHash, () => null);
+			const select = { id: true, subjectHash: true, resultJson: true } as const;
+			const row =
+				(subjectHash
+					? await prisma.speechCleanupAnalysis.findFirst({ where: { subjectHash, workspaceId: scope.workspaceId, state: "settled" }, select })
+					: null) ??
+				(await prisma.speechCleanupAnalysis.findFirst({
+					where: { clipId, workspaceId: scope.workspaceId, state: "settled" },
+					orderBy: [{ settledAt: "desc" }, { id: "asc" }],
+					select,
+				}));
+			const result = row ? speechCleanupAnalysisResultSchema.safeParse(row.resultJson) : null;
+			if (row && result?.success)
+				analysis = { analysisId: row.id, current: row.subjectHash === subjectHash, status: result.data.status, items: result.data.items };
+		}
+		return {
+			utterances,
+			pauseRanges: pauseRanges.success ? pauseRanges.data : null,
+			audioEvents: audioEvents.success ? audioEvents.data : null,
+			analysis,
+		};
 	}
 
 	async getProjectLanguageCodeForWorker(

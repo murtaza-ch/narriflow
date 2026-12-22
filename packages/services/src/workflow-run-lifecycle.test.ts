@@ -76,7 +76,7 @@ const proposerProof: ClipSelectionFinalizationProof = { selectionHash: SELECTION
 const editorProof: ClipSelectionFinalizationProof = { ...proposerProof, editors: [await editorReceipt(2)] };
 const editorsProof: ClipSelectionFinalizationProof = { ...proposerProof, editors: [await editorReceipt(2), await editorReceipt(3)] };
 const seedRows = (brandProfileSnapshot: unknown, mode: "clips" | "caption_only" = "clips") => {
-  const seed = prepareDetectedClipSeed({ brandSnapshot: null, brandProfileSnapshot, sourceDurationSeconds: 60 } as never, buildGenerationContentPack({}), { quietRanges: null, languageCode: "en" });
+  const seed = prepareDetectedClipSeed({ brandSnapshot: null, brandProfileSnapshot, sourceDurationSeconds: 60 } as never, buildGenerationContentPack({}), { pauseRanges: null, audioEvents: null, languageCode: "en" });
   return buildDetectedClipRows({ projectId: "project", workflowRunId: "run", seed, utterances: [], llmMeta: { provider: "openai", model: mode, totalTokensUsed: 1 }, clips: [{
     startSec: 10, endSec: 30, title: "t", hookText: "h", payoffText: null, reasoning: "r", category: "story", platformFit: ["tiktok"], hookStrengthScore: 50, emotionalIntensityScore: 50,
     storyCompletenessScore: 50, pacingScore: 50, durationOptimalityScore: 50, viralityScore: 50, tiktokScore: 50, youtubeScore: 50, instagramScore: 50, transcriptSlice: [] }] });

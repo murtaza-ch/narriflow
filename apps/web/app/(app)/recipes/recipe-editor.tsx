@@ -48,6 +48,8 @@ import { clipLengthsLabel, clipLimitLabel, clipLimitPhrase } from "../_shared/cl
 import { LANGUAGE_OPTIONS } from "../_shared/languages";
 import { LookGallery } from "../_shared/look-gallery";
 import { MomentSuggestions } from "../_shared/moment-suggestions";
+import { SpeechCleanupField } from "../_shared/speech-cleanup-field";
+import { speechCleanupCreditEstimate, speechCleanupCreditLine, speechCleanupSummary } from "../_shared/speech-cleanup-options";
 import { StyleThumb } from "../_shared/style-thumb";
 import { PaletteDots } from "../brand-kit/_components/brand-kit-ui";
 import { AccessNote, type WorkspaceAccess } from "../settings/_components/access-note";
@@ -297,7 +299,9 @@ export function RecipeEditor(props: RecipeEditorProps) {
   const findOff = draft.mode === "caption_only";
   // Finishing as it would save, for the step's summary line; null while a field is mid-edit.
   const finishing = "input" in result ? result.input.finishing : finishingFromDraftOrNull(draft);
-  const cleanups = [draft.removeSilences ? "Silences" : null, draft.removeFillerWords ? "filler words" : null].filter(Boolean).join(" and ");
+  // A Recipe has no video yet, so only a clip limit gives a number: "up to 6 credits per run".
+  const cleanupEstimate = findOff ? null : speechCleanupCreditEstimate(draft.speechCleanup, draft, null);
+  const cleanupCreditLine = findOff ? null : speechCleanupCreditLine(cleanupEstimate, draft.speechCleanup);
   const finishOn = draft.finishing.enabled && finishingAvailable;
   // Saving is still fine: finishing takes the clips there are.
   const topClipsNote =
@@ -336,12 +340,17 @@ export function RecipeEditor(props: RecipeEditorProps) {
       key: "clean",
       icon: <AudioLines size={15} />,
       title: "Clean up",
-      summary: cleanups ? `Removes ${cleanups.toLowerCase()}` : "Keeps the audio as recorded",
+      summary: speechCleanupSummary(draft.speechCleanup),
       body: (
-        <Stack gap="2">
-          <SwitchRow title="Remove silences" description="Cuts pauses where the audio is quiet." checked={draft.removeSilences} onChange={(removeSilences) => set({ removeSilences })} disabled={locked} />
-          <SwitchRow title="Remove filler words" description="Cuts um, uh and similar sounds." checked={draft.removeFillerWords} onChange={(removeFillerWords) => set({ removeFillerWords })} disabled={locked} />
-        </Stack>
+        <Box maxW="md">
+          <SpeechCleanupField
+            value={draft.speechCleanup}
+            onChange={(speechCleanup) => set({ speechCleanup })}
+            disabled={locked}
+            aiUnavailableReason={findOff ? "A captioned whole video gets Rule-based cleanup. AI cleanup runs on AI clips." : null}
+            note={cleanupCreditLine && cleanupEstimate ? `${cleanupCreditLine} per run` : cleanupCreditLine}
+          />
+        </Box>
       ),
     },
     {

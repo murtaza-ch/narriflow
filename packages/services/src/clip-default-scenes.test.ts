@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { buildGenerationContentPack, clipExportDurationSec, contentPackSchema, encodeQuietRanges, type DefaultSceneBlocks, type SceneBlock, type TranscriptUtterance,
+import { buildGenerationContentPack, clipExportDurationSec, contentPackSchema, encodePauseRanges, type DefaultSceneBlocks, type SceneBlock, type TranscriptUtterance,
   type TranscriptWord } from "@narriflow/validators";
 import { buildDetectedClipRows, prepareDetectedClipSeed, type DetectedClip } from "./clip-detection-persistence";
 import { DEFAULT_INTRO_SCENE_BLOCK_ID, DEFAULT_OUTRO_SCENE_BLOCK_ID, resolveDefaultSceneBlocks } from "./clip-default-scenes";
@@ -104,7 +104,7 @@ const project = { brandSnapshot: null, brandProfileSnapshot: null, sourceDuratio
 
 function seeded(defaultScenes: DefaultSceneBlocks, settings: Parameters<typeof buildGenerationContentPack>[0] = {}) {
   const seed = prepareDetectedClipSeed(project, buildGenerationContentPack(settings),
-    { quietRanges: encodeQuietRanges([{ startSec: 10.9, endSec: 13.6 }]), languageCode: "en", defaultScenes });
+    { pauseRanges: encodePauseRanges([{ startSec: 10.9, endSec: 13.6 }]), audioEvents: null, languageCode: "en", defaultScenes });
   const [row] = buildDetectedClipRows({ projectId: "p", workflowRunId: "w", clips: [clip], seed, utterances: slice, llmMeta: { provider: "openai", model: "m", totalTokensUsed: 1 } });
   return { seed, row: row!, blocks: (row!.sceneBlocks as SceneBlock[]).map(block => [block.id, block.anchorSec]) };
 }
@@ -119,7 +119,7 @@ describe("default scenes on new clips", () => {
 
   test("with cleanup ranges the outro lands on the canonical post-cleanup end", async () => {
     const { intro, outro } = await world().resolve();
-    const { row, blocks } = seeded({ intro, outro }, { removeSilences: true });
+    const { row, blocks } = seeded({ intro, outro }, { speechCleanup: { mode: "rule", pauses: "balanced", fillers: [] } });
     expect((row.deletedRanges as unknown[]).length).toBeGreaterThan(0);
     const sourceSec = clipExportDurationSec({ startSec: row.startSec, endSec: row.endSec, deletedRanges: row.deletedRanges, sceneBlocks: [] });
     expect(sourceSec).toBeLessThan(20);
@@ -151,10 +151,10 @@ describe("default scenes on new clips", () => {
 describe("the selection seed hash", () => {
   const parent = { id: "00000000-0000-4000-8000-000000000001", projectId: "00000000-0000-4000-8000-000000000002", generation: 1, deploymentEpoch: 1, inputHash: hex("a") };
   const contentPack = contentPackSchema.parse({ outputTypes: ["short_clip"], maxClips: 3, platformPlaybookVersion: "platform-playbook-v1" });
-  const capsuleHash = async (defaultScenes: DefaultSceneBlocks) => (await encodeClipSelectionInput({ version: 7, parent,
+  const capsuleHash = async (defaultScenes: DefaultSceneBlocks) => (await encodeClipSelectionInput({ version: 8, parent,
     transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: hex("b"), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
     planning: { projectTitle: "t", contentPack, sourceDurationSec: 60, sourceProbeDurationSec: 60, utterances: [], fullText: "", speakerCount: 1, sourceLanguageCode: "en", audienceDataLine: null },
-    editor: prepareDetectedClipSeed(project, contentPack, { quietRanges: null, languageCode: "en", defaultScenes }),
+    editor: prepareDetectedClipSeed(project, contentPack, { pauseRanges: null, audioEvents: null, languageCode: "en", defaultScenes }),
     provider: { model: "gpt-6-luna", reasoningEffort: "medium", maxOutputTokens: 32000 }, systemPrompts: { short: { proposer: "s", editor: "e" } }, responseSchemaHash: hex("c"),
     editorPass: { provider: { model: "gpt-6.1-terra", reasoningEffort: "low" }, userTemplate: "t", responseSchemaHash: hex("d"), requestVersion: 2 } })).sha256;
 

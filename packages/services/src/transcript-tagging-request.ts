@@ -2,7 +2,7 @@ import { openAiResponseText } from "./openai-responses";
 import { parseRetryAfterMs } from "./retry-after";
 
 // One streamed OpenAI Responses request with a strict JSON schema: the
-// request AI word taggers share (clip-filler-tagging.ts, clip-emoji-tagging.ts).
+// request AI word taggers share (clip-emoji-tagging.ts, speech cleanup).
 // It never throws; every failure is a `failed` result.
 
 export type TaggingFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;

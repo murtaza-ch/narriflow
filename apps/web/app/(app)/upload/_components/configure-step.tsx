@@ -13,6 +13,7 @@ import type { FinalizeAnswer, FinalizeSetupResult, FinalizeStartFailure, Generat
 import { ApiError, isApiError } from "@narriflow/api-client/core";
 import { upgradePromptFromFailure } from "@/lib/authenticated-request-browser";
 import { clipLengthsTooLong, processedSeconds } from "../../_shared/clip-limit-and-lengths";
+import { speechCleanupCreditEstimate, speechCleanupCreditLine } from "../../_shared/speech-cleanup-options";
 import type { UpgradePrompt } from "../../_components/upgrade";
 import { useIntake } from "../_lib/intake-context";
 import { failureFromApiError, intakeFailureMessage } from "../_lib/intake-failure";
@@ -323,6 +324,7 @@ export function ConfigureStep({
   // The length field says why. Submitting would spend credits on a run that can't make a clip.
   const tooShort = mode === "clip" && !committed && clipLengthsTooLong(clip.clipLengthRanges, videoSec);
   const notCreator = committed ? accepted?.finishing === "dropped_not_creator" : !canCommitFinishing;
+  const cleanupCreditLine = mode === "clip" && !committed ? speechCleanupCreditLine(speechCleanupCreditEstimate(clip.speechCleanup, clip, videoSec), clip.speechCleanup) : null;
 
   return (
     <Stack gap="5" maxW="860px" mx="auto" animation="fade-up">
@@ -362,10 +364,8 @@ export function ConfigureStep({
           setCaptionPreset={(captionPreset) => setClip({ captionPreset })}
           autoHook={clip.autoHook}
           setAutoHook={(autoHook) => setClip({ autoHook })}
-          removeSilences={clip.removeSilences}
-          setRemoveSilences={(removeSilences) => setClip({ removeSilences })}
-          removeFillerWords={clip.removeFillerWords}
-          setRemoveFillerWords={(removeFillerWords) => setClip({ removeFillerWords })}
+          speechCleanup={clip.speechCleanup}
+          setSpeechCleanup={(speechCleanup) => setClip({ speechCleanup })}
           addEmojis={clip.addEmojis}
           setAddEmojis={(addEmojis) => setClip({ addEmojis })}
           specificMoments={clip.specificMoments}
@@ -458,6 +458,11 @@ export function ConfigureStep({
                 </>
               )}
             </Button>
+            {cleanupCreditLine && (
+              <Text fontSize="12px" color="fg.muted" textAlign="center" fontVariantNumeric="tabular-nums">
+                {cleanupCreditLine}
+              </Text>
+            )}
             <Text fontSize="12px" color="fg.subtle" textAlign="center">
               Need more time?{" "}
               <chakra.button

@@ -27,9 +27,13 @@ describe("content pack form parsing", () => {
   });
 });
 
-test("silence and filler-word removal default off and travel through the form", () => {
-  expect(readContentPackFromForm(new FormData())).toMatchObject({ removeSilences: false, removeFillerWords: false });
-  expect(readContentPackFromForm(form({ removeSilences: "true", removeFillerWords: "true" }))).toMatchObject({ removeSilences: true, removeFillerWords: true });
+test("speech cleanup defaults off and travels through the form as one JSON field", () => {
+  expect(readContentPackFromForm(new FormData()).speechCleanup).toEqual({ mode: "off" });
+  const ai = { mode: "ai", pauses: "aggressive", fillers: "light", badTakes: true };
+  expect(readContentPackFromForm(form({ speechCleanup: JSON.stringify(ai) })).speechCleanup).toEqual(ai);
+  // A value outside the schema, or not JSON, is off rather than a failed submit.
+  expect(readContentPackFromForm(form({ speechCleanup: JSON.stringify({ mode: "ai" }) })).speechCleanup).toEqual({ mode: "off" });
+  expect(readContentPackFromForm(form({ speechCleanup: "{" })).speechCleanup).toEqual({ mode: "off" });
 });
 
 test("Add emojis defaults off and travels through the form", () => {

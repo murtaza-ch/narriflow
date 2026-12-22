@@ -14,6 +14,7 @@ import {
   type PricingTier,
 } from "@narriflow/validators";
 import { Hono } from "hono";
+import { speechCleanupSeed } from "./bootstrap";
 import { routeBodyLimit } from "../../body-limits";
 import { installRequestPolicy, requireAdmissionDeclaration } from "../../http/admission";
 import type { ApiEnv } from "../../http/env";
@@ -166,7 +167,20 @@ function harness(
       getProjectBrandSnapshot: read("brandSnapshot", null),
       getProjectBrandAudio: read("brandAudio", { music: [], sfx: [] }),
       getCaptionLanguage: read("captionLanguage", "ur"),
-      getTranscriptQuietRanges: read("quietRanges", [100, 50]),
+      getClipSpeechCleanupSource: read("cleanupSource", {
+        utterances: [
+          { startSec: 0, endSec: 2, text: "Um we ship.", speaker: 0, words: [] },
+          { startSec: 78, endSec: 80.5, text: "Inside the margin.", speaker: 0, words: [] },
+          { startSec: 81.5, endSec: 83, text: "Past the margin.", speaker: 0, words: [] },
+        ],
+        analysis: { analysisId: "analysis-1", current: true, status: "ok", items: [] },
+        pauseRanges: [100, 50, 1800, 300, 7000, 100],
+        audioEvents: [
+          { startSec: 0.5, endSec: 1, label: "(laughter)" },
+          { startSec: 20.1, endSec: 21, label: "(applause)" },
+          { startSec: 30, endSec: 31, label: "(music)" },
+        ],
+      }),
     },
     autoCensorService: {
       getPolicy: read("policy", { locale: "en", canApply: true }),
@@ -375,7 +389,19 @@ describe("Studio bootstrap", () => {
       editor: { revision: 7, document: { version: 1 } },
       source: { videoUrl: "https://signed.test/sources/a.mp4", previewId: "sources/a.mp4", purged: false },
       brandLogo: null,
-      quietRanges: [100, 50],
+      // The 0–20 s clip plus a 60 s margin (clamped at 0): Pause Ranges trimmed to
+      // it, events kept whole while their pad reaches it, utterances reaching it.
+      speechCleanup: {
+        coverage: { startSec: 0, endSec: 80 },
+        // The range at 92.5 s lies past the margin.
+        pauseRanges: [{ startSec: 1, endSec: 1.5 }, { startSec: 19.5, endSec: 22.5 }],
+        audioEvents: [
+          { startSec: 0.5, endSec: 1, label: "(laughter)" },
+          { startSec: 20.1, endSec: 21, label: "(applause)" },
+          { startSec: 30, endSec: 31, label: "(music)" },
+        ],
+        analysis: { analysisId: "analysis-1", current: true, status: "ok", items: [] },
+      },
       brandProfileId: PROFILE_ID,
       sceneWriteCapabilities: { cards: true, images: true, videos: true, templates: true },
       generatedImagesCapability: { reason: "available" },
@@ -388,12 +414,12 @@ describe("Studio bootstrap", () => {
         "brandAudio",
         "brandSnapshot",
         "captionLanguage",
+        "cleanupSource",
         "editor",
         "policy",
         "preview",
         "profile",
         "project",
-        "quietRanges",
         "retainedBroll",
         "retainedGraphicImages",
         "retainedOverlays",
@@ -1025,5 +1051,27 @@ describe("Editor rate tier and body ceilings", () => {
     expect(put.status).toBe(400);
     expect(patch.status).toBe(400);
     expect(reset.status).toBe(413);
+  });
+});
+
+describe("speechCleanupSeed", () => {
+  const utterance = (startSec: number, endSec: number) => ({ startSec, endSec, text: "x", speaker: 0, words: [] });
+
+  test("covers the clip plus the margin inside the source, and keeps the utterances reaching it", () => {
+    const seed = speechCleanupSeed(
+      { utterances: [utterance(10, 38.5), utterance(39.2, 45), utterance(200, 260), utterance(281.5, 290)], pauseRanges: null, audioEvents: null, analysis: null },
+      { startSec: 100, endSec: 250 },
+      280,
+    );
+    expect(seed.coverage).toEqual({ startSec: 40, endSec: 280 });
+    // 38.5 s ends more than a second before the coverage; 281.5 s starts more than a second after it.
+    expect(seed.utterances?.map((u) => u.startSec)).toEqual([39.2, 200]);
+    expect(seed.pauseRanges).toBeNull();
+    expect(seed.audioEvents).toBeNull();
+  });
+
+  test("an unfinished transcript sends no utterances", () => {
+    const seed = speechCleanupSeed({ utterances: null, pauseRanges: null, audioEvents: [], analysis: null }, { startSec: 0, endSec: 20 }, null);
+    expect(seed).toMatchObject({ coverage: { startSec: 0, endSec: 80 }, utterances: null, audioEvents: [] });
   });
 });

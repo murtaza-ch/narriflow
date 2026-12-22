@@ -1,5 +1,6 @@
 import type { ClipSelectionSummary, ContentPack } from "@narriflow/validators";
 import type { DetectedClipArtifactInput } from "./workflow-run-lifecycle";
+import type { GenerationCleanupSettlement } from "./generation-speech-cleanup";
 import { CLIP_EDITOR_REQUEST_VERSION, type ClipEditorMergeRejectReason } from "./clip-editor-pass";
 import { clipSelectionEditorInputHash } from "./clip-selection-input";
 import { editorProposerIndex, type ClipSelectionMembership, type ClipSelectionObjectReference } from "./clip-selection-window";
@@ -62,7 +63,9 @@ export interface PreparedClipSelectionFinalization {
     | { kind: "empty_pool" } & SelectionGaps
     | { kind: "edited"; clips: DetectedClipArtifactInput[]; contentPack: ContentPack; counts: ClipSelectionEditorCounts; belowFloor: boolean;
       /** The merged clips past the Clip Limit, in rank order, prepared like `clips`. They become `SpareMoment` rows. */
-      spares: DetectedClipArtifactInput[] } & SelectionGaps
+      spares: DetectedClipArtifactInput[];
+      /** AI speech cleanup results of delivered clips, settled with the clips; each falls back to its Rule-based row. */
+      speechCleanup?: GenerationCleanupSettlement<DetectedClipArtifactInput>[] } & SelectionGaps
     | { kind: "failure"; code: "selection_input_invalid" | "selection_result_invalid" | "selection_request_too_large" };
 }
 export type ClipSelectionFinalizationResult = { kind: "completed" | "failed" | "cancelled" | "superseded" | "not_prepared" | "phase_advanced"; dispatchIds: string[] }

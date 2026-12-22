@@ -29,6 +29,24 @@ describe("clips client", () => {
     expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ density: "expressive" });
   });
 
+  test("speech cleanup analysis posts the editor revision and settings and returns the guarded items", async () => {
+    const answer = {
+      analysisId: "analysis-1",
+      status: "ok",
+      charge: { credits: 2, cached: false },
+      items: [{ id: "ai:0", kind: "hesitation", fromWordId: 1, toWordId: 1, startSec: 0.6, endSec: 1.1, text: "um," }],
+    };
+    const { client, calls } = clientWith(() => jsonResponse(answer));
+    const result = await clipCommands.analyzeSpeechCleanup(client, PROJECT, CLIP, {
+      editorRevision: 7,
+      settings: { pauses: "balanced", fillers: "light", badTakes: true },
+    });
+    expect(result).toEqual(answer);
+    expect(calls[0]?.url).toBe(`https://api.example.test/api/projects/${PROJECT}/clips/${CLIP}/speech-cleanup/analyze`);
+    expect(calls[0]?.init.method).toBe("POST");
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ editorRevision: 7, settings: { pauses: "balanced", fillers: "light", badTakes: true } });
+  });
+
   test("a duplicate sends the intent's Idempotency-Key and no body", async () => {
     const { client, calls } = clientWith(() => jsonResponse({ id: "copy" }, { status: 201 }));
     expect(await clipCommands.duplicate(client, PROJECT, CLIP, "intent-1")).toEqual({ id: "copy" });

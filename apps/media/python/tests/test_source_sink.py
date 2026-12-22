@@ -76,7 +76,7 @@ class SourceSinkTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(trace, ['source_video'])
             self.assertIn('video', state)
 
-    def fixture(self, directory, *, seeded=False, probe_fails=False, provider="youtube", quiet="ok"):
+    def fixture(self, directory, *, seeded=False, probe_fails=False, provider="youtube", pause="ok"):
         trace, state = [], {}
         session = SimpleNamespace(fence={"reference": {"inputHash": "a"*64}, "attemptToken": str(uuid4()), "owner": str(uuid4())},
             assert_live=lambda: None, cancel_event=Event(), remaining_seconds=120, on_process_start=lambda pid: trace.append("start"))
@@ -120,18 +120,21 @@ class SourceSinkTests(unittest.IsolatedAsyncioTestCase):
                 trace.append('pin_commit');state['video']=options['facts_builder'](completed)['sourceVideo']
         async def loader(_session): trace.append("refresh"); return package(True)
         async def run(argv, **options):
-            if argv[1].endswith("quiet-ranges-cli.ts"):
-                trace.append("quiet_process")
-                request = json.loads(options["input_bytes"])
-                self.assertEqual(set(request), {"audioPath", "deadlineMs"})
-                self.assertEqual(request["audioPath"], str(audio.resolve()))
+            if argv[-1].endswith("pause_ranges.py"):
+                trace.append("pause_process")
+                self.assertEqual(argv[1], "-I")
+                self.assertEqual(json.loads(options["input_bytes"]), {"audioPath": str(audio.resolve())})
+                self.assertEqual(options["timeout_seconds"], 30)
                 self.assertNotIn("DATABASE_URL", options["env"])
-                if quiet == "fail": return SimpleNamespace(returncode=1, stdout=b"")
-                if quiet == "bad_json": return SimpleNamespace(returncode=0, stdout=b"not json")
-                if quiet == "malformed": return SimpleNamespace(returncode=0, stdout=b'{"quietRanges":[150,200,7]}')
-                if quiet == "null": return SimpleNamespace(returncode=0, stdout=b'{"quietRanges":null}')
-                if quiet == "raises": raise MediaProcessError("media_process_timeout")
-                return SimpleNamespace(returncode=0, stdout=b'{"quietRanges":[150,200,0,40]}')
+                self.assertIsNot(options["cancel_event"], session.cancel_event)
+                if pause == "fail": return SimpleNamespace(returncode=1, stdout=b"")
+                if pause == "bad_json": return SimpleNamespace(returncode=0, stdout=b"not json")
+                if pause == "malformed": return SimpleNamespace(returncode=0, stdout=b'{"pauseRanges":[20,-1]}')
+                if pause == "wrong_field": return SimpleNamespace(returncode=0, stdout=b'{"ranges":[20,100]}')
+                if pause == "null": return SimpleNamespace(returncode=0, stdout=b'{"pauseRanges":null}')
+                if pause == "raises": raise MediaProcessError("media_process_timeout")
+                if pause == "large": return SimpleNamespace(returncode=0, stdout=json.dumps({"pauseRanges": [999999, 999999] * 4200}).encode())
+                return SimpleNamespace(returncode=0, stdout=b'{"pauseRanges":[20,100,5,40]}')
             trace.append("probe_process")
             self.assertNotIn("DATABASE_URL", options["env"])
             self.assertNotIn("EXECUTOR_CONTROL_KEYS_JSON", options["env"])
@@ -151,7 +154,7 @@ class SourceSinkTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory:
             sink,audio,video,trace,state=self.fixture(directory,provider="rss")
             await sink.audio_ready(audio);await sink.video_ready(video,audio)
-            self.assertEqual(trace,["quiet_process","source_audio","refresh","probe_process","probe","source_video"])
+            self.assertEqual(trace,["pause_process","source_audio","refresh","probe_process","probe","source_video"])
             self.assertEqual(state['video']['mediaIdentity'],{'provider':'rss','mediaId':'episode1'})
             self.assertEqual(state['video']['probe']['audio'],{'sampleRate':48000,'channels':2})
             self.assertNotIn('sourceProbe',state['video']['probe'])
@@ -168,7 +171,7 @@ class SourceSinkTests(unittest.IsolatedAsyncioTestCase):
             sink, audio, video, trace, state = self.fixture(directory)
             await sink.audio_ready(audio)
             await sink.video_ready(video, audio)
-            self.assertEqual(trace, ["quiet_process", "source_audio", "refresh", "probe_process", "probe", "source_video"])
+            self.assertEqual(trace, ["pause_process", "source_audio", "refresh", "probe_process", "probe", "source_video"])
             self.assertEqual(state["audio"]["object"]["key"], "assigned/source_audio")
             self.assertEqual(state["video"]["audioTrack"], state["audio"]["audioTrack"])
 
@@ -184,25 +187,39 @@ class SourceSinkTests(unittest.IsolatedAsyncioTestCase):
             sink, audio, video, trace, state = self.fixture(directory, probe_fails=True)
             await sink.audio_ready(audio)
             await sink.video_ready(video, audio)
-            self.assertEqual(trace, ["quiet_process", "source_audio", "refresh", "probe_process", "source_video"])
+            self.assertEqual(trace, ["pause_process", "source_audio", "refresh", "probe_process", "source_video"])
 
-    async def test_measured_quiet_ranges_ride_beside_the_unchanged_audio_binding(self):
+    async def test_measured_pause_ranges_ride_beside_the_unchanged_audio_binding(self):
         with tempfile.TemporaryDirectory() as directory:
             sink, audio, video, trace, state = self.fixture(directory)
             await sink.audio_ready(audio)
-            self.assertEqual(set(state["audioFacts"]), {"sourceAudio", "quietRanges"})
-            self.assertEqual(state["audioFacts"]["quietRanges"], [150, 200, 0, 40])
-            self.assertNotIn("quietRanges", state["audio"])
+            self.assertEqual(set(state["audioFacts"]), {"sourceAudio", "pauseRanges"})
+            self.assertEqual(state["audioFacts"]["pauseRanges"], [20, 100, 5, 40])
+            self.assertNotIn("pauseRanges", state["audio"])
 
-    async def test_quiet_range_measurement_failures_publish_the_audio_without_ranges(self):
-        for quiet in ("fail", "bad_json", "malformed", "null", "raises"):
-            with self.subTest(quiet=quiet), tempfile.TemporaryDirectory() as directory:
-                sink, audio, video, trace, state = self.fixture(directory, quiet=quiet)
+    async def test_pause_range_measurement_failures_publish_the_audio_without_them(self):
+        for pause in ("fail", "bad_json", "malformed", "wrong_field", "null", "raises", "large"):
+            with self.subTest(pause=pause), tempfile.TemporaryDirectory() as directory:
+                sink, audio, video, trace, state = self.fixture(directory, pause=pause)
                 await sink.audio_ready(audio)
-                self.assertEqual(trace[:3], ["quiet_process", "source_audio", "refresh"])
+                self.assertEqual(trace[:3], ["pause_process", "source_audio", "refresh"])
                 self.assertEqual(set(state["audioFacts"]), {"sourceAudio"})
 
-    async def test_quiet_range_measurement_is_skipped_when_the_session_has_no_time_for_it(self):
+    async def test_stopping_the_measurement_does_not_cancel_the_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sink, audio, video, trace, state = self.fixture(directory)
+            original = sink._run
+            async def run(argv, **options):
+                if argv[-1].endswith("pause_ranges.py"):
+                    options["cancel_event"].set()
+                    raise MediaProcessError("media_execution_cancelled")
+                return await original(argv, **options)
+            sink._run = run
+            await sink.audio_ready(audio)
+            self.assertFalse(sink.session.cancel_event.is_set())
+            self.assertEqual(set(state["audioFacts"]), {"sourceAudio"})
+
+    async def test_pause_range_measurement_is_skipped_when_the_session_has_no_time_for_it(self):
         with tempfile.TemporaryDirectory() as directory:
             sink, audio, video, trace, state = self.fixture(directory)
             sink.session.remaining_seconds = 9
@@ -212,9 +229,9 @@ class SourceSinkTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_session_loss_during_measurement_still_stops_the_source(self):
         with tempfile.TemporaryDirectory() as directory:
-            sink, audio, video, trace, state = self.fixture(directory, quiet="fail")
+            sink, audio, video, trace, state = self.fixture(directory, pause="fail")
             def lost():
-                if "quiet_process" in trace: raise ExecutionControlError("execution_authority_lost")
+                if "pause_process" in trace: raise ExecutionControlError("execution_authority_lost")
             sink.session.assert_live = lost
             with self.assertRaisesRegex(ExecutionControlError, "execution_authority_lost"):
                 await sink.audio_ready(audio)

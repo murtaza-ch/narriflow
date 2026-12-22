@@ -55,8 +55,6 @@ import {
   type WorkspaceCensorWords,
   type AutoCensorAnalyticsInput,
   type BrandAudioSnapshot,
-  decodeQuietRanges,
-  type EncodedQuietRanges,
 } from "@narriflow/validators";
 import { TopBar, displayedSaveState } from "./top-bar";
 import { anotherTabCopy, checkpointCloudWithin, saveToastFor, type CloudCheckpoint } from "./checkpoint-cloud";
@@ -68,6 +66,8 @@ import { ToolSidebar } from "./tool-sidebar";
 import { Timeline } from "./timeline";
 import { zoomOutStep } from "./timeline-zoom";
 import { KeyboardShortcutsModal } from "./keyboard-shortcuts-modal";
+import { SpeechCleanupProvider } from "./speech-cleanup/speech-cleanup-provider";
+import type { SpeechCleanupSeed } from "./speech-cleanup/speech-cleanup-review";
 import type { DisplayClock, PlaybackClock } from "./playback-clock";
 import { buildStudioCutPlan, buildSegmentsFromUtterances,
 } from "./edited-timeline";
@@ -174,8 +174,8 @@ const STUDIO_MIN_VIEWPORT_WIDTH = 900;
 const TIMELINE_SNAP_THRESHOLD_SEC = 0.25;
 
 /** Shared guard for `deleteSelectedSegment` (timeline), `deleteSourceRange`
- *  (transcript selection, Phase B step 11), and `applyDetectedCuts` (Phase
- *  B step 12, which passes the whole batch of detected ranges at once):
+ *  (transcript selection, Phase B step 11), and `applyDetectedCuts` (speech
+ *  cleanup, which passes the whole batch of cuts at once):
  *  mirrors the worker's render-time `isEmpty` check (`buildClipCutPlan`) so a
  *  delete that would leave nothing renderable is rejected client-side
  *  before it's ever dispatched, instead of discovered later as a failed
@@ -285,6 +285,7 @@ export interface CaptionEmphasisChange {
 }
 export type ToolId =
   "ai"
+  | "cleanup"
   | "emojis"
   | "captions"
   | "brand"
@@ -617,16 +618,15 @@ interface StudioFields extends StudioState {
    *  `deletedRangesToCutMarkers` in edited-timeline.ts. */
   deletedRanges: SourceRange[];
   /** The same (window, deletedRanges) window `editedTimeMap` was built
-   *  from — pass this to `detectSilenceRanges` (Phase B step 12) so the
-   *  timeline's live preview can never disagree with what `applyDetectedCuts`
-   *  actually dispatches. */
+   *  from — speech cleanup proposes against it, so its review can never
+   *  disagree with what `applyDetectedCuts` actually dispatches. */
   clipWindow: ClipWindow;
   /** Server-seeded brand logo (URL + snapshot defaults), or null when the
    *  project has none. See `StudioBrandLogo`'s doc comment. */
   brandLogo: StudioBrandLogo | null;
-  /** Measured quiet audio of the source (decoded Quiet Ranges), or null when
-   *  it was not measured. Remove silence cuts only inside it when present. */
-  quietRanges: SourceRange[] | null;
+  /** Speech cleanup's evidence from the bootstrap (source words, Pause Ranges, audio events, the
+   *  settled analysis) around the clip as opened; null in harnesses without one. */
+  speechCleanupSeed: SpeechCleanupSeed | null;
   /** Clip Preparation's layout evidence (or its typed failure). It is
    *  server-seeded, then polled while the clip has none and read again
    *  when a render of the Project settles. This read-only measurement never enters the editor document,
@@ -661,7 +661,7 @@ interface StudioFields extends StudioState {
    *  source-second range instead of a timeline segment. Returns false (and
    *  toasts) when the delete was rejected, true once it was dispatched. */
   deleteSourceRange: (range: SourceRange) => boolean;
-  /** Remove silences and Remove filler words (`cleanup-cuts.ts`): unions
+  /** Speech cleanup's Apply (`speech-cleanup/`): unions
    *  `detected` with the existing manual `deletedRanges` and dispatches ONE
    *  undoable `setDeletedRanges` action. Same isEmpty guard/toast as every
    *  other delete path; returns false when blocked, empty, a no-op, or
@@ -734,6 +734,8 @@ interface StudioFields extends StudioState {
   replaceCaptionEmojis: (value: Record<string, CaptionEmojiRef>) => Readonly<Record<string, CaptionEmojiRef>> | undefined;
   /** Saves the document to the cloud now; true once the cloud holds the current revision. */
   checkpointCloud: () => Promise<CloudCheckpoint>;
+  /** The revision the cloud holds now (fresher than `editorRevision` right after a checkpoint). */
+  getCloudRevision: () => number;
   /** No Device Draft can hold the edits (browser storage unavailable): unsaved edits live only in this tab. */
   deviceDraftDegraded: boolean;
   setBrollUrl: (url: string | null, coalesceKey?: string) => void;
@@ -837,7 +839,8 @@ export function useStudio<const Keys extends StudioKeys<StudioFields>>(
 
 const StudioEditorTree = memo(function StudioEditorTree() {
   return (
-    <>
+    // Speech cleanup's review spans the tool panel, the transcript and the timeline's entry point.
+    <SpeechCleanupProvider>
       {/* Separate rounded panels on the frame, 8px apart: header, transcript,
           preview, tools and timeline each read as their own surface. */}
       <TopBar />
@@ -851,7 +854,7 @@ const StudioEditorTree = memo(function StudioEditorTree() {
       <Timeline />
       <KeyboardShortcutsModal />
       <CaptionEmojiPickerHost />
-    </>
+    </SpeechCleanupProvider>
   );
 });
 
@@ -923,8 +926,8 @@ interface StudioShellProps {
   /** Server-seeded brand logo (see studio/page.tsx and `StudioBrandLogo`'s
    *  doc comment), or null/omitted when the project has none. */
   brandLogo?: StudioBrandLogo | null;
-  /** The source's encoded Quiet Ranges from the bootstrap, or null when not measured. */
-  quietRanges?: EncodedQuietRanges | null;
+  /** Speech cleanup's evidence from the bootstrap (`SpeechCleanupSeed`). */
+  speechCleanup?: SpeechCleanupSeed | null;
   /** Server-seeded layout evidence (see `StudioFields.layoutEvidence`), or
    *  null/omitted when the clip has none yet. */
   layoutEvidence?: ClipLayoutEvidenceOutcome | null;
@@ -974,7 +977,7 @@ export function StudioShell({
   fetchSourceUrl,
   fetchLayout,
   brandLogo = null,
-  quietRanges: encodedQuietRanges = null,
+  speechCleanup: speechCleanupSeed = null,
   layoutEvidence: initialLayoutEvidence = null,
   compositionPlanQaFixture = null,
   visualAssets = [],
@@ -1222,10 +1225,9 @@ export function StudioShell({
   // (clipStartSec/clipEndSec both unset, e.g. a test harness) — building the
   // map from an empty window would otherwise yield a bogus zero duration.
   // Same (window, deletedRanges) window every delete-candidate check
-  // (computeDeleteCandidate, Remove-silence detection/apply) must use, kept
+  // (computeDeleteCandidate, speech cleanup's proposal/apply) must use, kept
   // as one memo so they can never disagree with editedTimeMap about where
   // the clip's bounds actually are.
-  const quietRanges = useMemo(() => (encodedQuietRanges ? decodeQuietRanges(encodedQuietRanges) : null), [encodedQuietRanges]);
   const clipWindow: ClipWindow = useMemo(() => {
     const hasRealBounds = doc.clipEndSec > doc.clipStartSec;
     return hasRealBounds
@@ -1774,11 +1776,10 @@ export function StudioShell({
     [doc.clipStartSec, doc.clipEndSec, doc.deletedRanges, studioSession],
   );
 
-  // Vizard-parity Phase B step 12: Remove silence (and Remove filler words).
-  // `detected` is a batch of ranges the caller (the timeline popover or the
-  // AI tools panel) already computed with `cleanup-cuts.ts` for its own live
-  // preview line — what's shown before Apply is exactly what gets unioned
-  // and dispatched here, never recomputed. Unions with the existing manual
+  // Speech cleanup's Apply. `detected` is the batch of cuts the review
+  // already finalized for the person's selection — what's shown before Apply
+  // is exactly what gets unioned and dispatched here, never recomputed.
+  // Unions with the existing manual
   // `deletedRanges` (never replaces them — a manual cut always survives)
   // and reuses the same isEmpty guard/toast every other delete path uses,
   // via `computeDeleteCandidate`'s multi-range form. One `setDeletedRanges`
@@ -1800,10 +1801,7 @@ export function StudioShell({
         });
         return false;
       }
-      // Every detected range already sits outside `doc.deletedRanges`
-      // (silence-detection.ts subtracts existingDeleted before returning),
-      // but guard defensively against a stale preview re-detecting nothing
-      // new rather than relying on that alone.
+      // Guard against a stale review whose cuts add nothing new.
       if (deletedRangesEqual(candidateRanges, doc.deletedRanges, clipWindow)) {
         return false;
       }
@@ -1929,6 +1927,7 @@ export function StudioShell({
       ),
     [studioSession, canTakeOver],
   );
+  const getCloudRevision = useCallback(() => studioSession.getSnapshot().cloud.revision, [studioSession]);
   const deviceDraftDegraded = durability.device === "degraded";
 
   const handleSave = useCallback(async () => {
@@ -2745,7 +2744,7 @@ export function StudioShell({
     previewVideoUrl, previewStartSec, waveformPeaksUrl, reloadPlayback,
     activeVideoUrl, activeOffsetSec, activeVideoKind, playerClipStartSec, playerClipEndSec,
     editedTimeMap, deletedRanges: doc.deletedRanges, clipWindow,
-    brandLogo, quietRanges, layoutEvidence, layoutPreparing, utterances,
+    brandLogo, speechCleanupSeed, layoutEvidence, layoutPreparing, utterances,
     updateParagraphText, editCaptionRow, replaceCaptionWords, addCaptionRowAfter, deleteCaptionRow, mergeCaptionRowWithNext,
     updateWord, deleteSourceRange, applyDetectedCuts,
     setPlaybackRate, setActiveTool, openTool, toolTarget, clearToolTarget, setShowTimeline, setTimelineSnapping, setAspectRatio,
@@ -2754,7 +2753,7 @@ export function StudioShell({
     selectTextLayer, deselectTextLayer, selectMusicBlock, deselectMusicBlock, splitSelectedMusicBlock, deleteSelectedMusicBlock,
     selectMotionGraphic, deselectMotionGraphic, removeMotionGraphic,
     selectMediaOverlay, selectSeam, selectAnimationBlock, deleteSelectedAnimationBlock, documentWritable: hasWriteOwnership && !sessionDraftConflict, getEditorDocument: getStudioDocument, retryMediaAccess,
-    setSegments, setStudioEdits, setCaptionEmphasis, setCaptionEmojis, replaceCaptionEmojis, checkpointCloud, deviceDraftDegraded, setBrollUrl, setBrollPreviewAsset, endCoalesce,
+    setSegments, setStudioEdits, setCaptionEmphasis, setCaptionEmojis, replaceCaptionEmojis, checkpointCloud, getCloudRevision, deviceDraftDegraded, setBrollUrl, setBrollPreviewAsset, endCoalesce,
     revertDeletedRange,
     togglePlay, seekTo, splitAtPlayhead, deleteSelectedSegment, handleSave, leaveStudio, leavingStudio, handleExport,
     reportCompositionPlanStatus, reportCaptionLayers, compositionPlanQaFixture,

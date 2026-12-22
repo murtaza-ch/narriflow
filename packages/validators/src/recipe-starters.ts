@@ -1,5 +1,6 @@
 import { buildGenerationContentPack, type GenerationSettingsInput } from "./integration";
 import type { RecipeInput } from "./recipe";
+import { defaultAiSpeechCleanup, defaultRuleSpeechCleanup } from "./speech-cleanup";
 
 /** A built-in Recipe a person starts from. Its input has no Brand Profile, so
  * a Recipe created from it gets the Workspace default brand. Starters use
@@ -15,7 +16,9 @@ const conversationShorts: GenerationSettingsInput = {
   clipLengthRanges: ["30_to_59s"],
   defaultAspectRatio: "9:16",
   autoHook: true,
-  removeSilences: true,
+  // Free Rule-based cleanup: long pauses, hesitations and stutters. A Recipe
+  // that runs unattended spends no AI credits unless someone chooses AI.
+  speechCleanup: defaultRuleSpeechCleanup(),
 };
 
 export const RECIPE_STARTERS: readonly RecipeStarter[] = [
@@ -28,15 +31,14 @@ export const RECIPE_STARTERS: readonly RecipeStarter[] = [
   {
     id: "talking-head",
     name: "Talking head, cleaned up",
-    tagline: "Short, tight clips with the pauses and ums taken out.",
+    tagline: "Short, tight clips with pauses, ums and retakes taken out by AI cleanup.",
     input: {
       name: "Talking head, cleaned up",
       contentPack: buildGenerationContentPack({
         clipLengthRanges: ["under_30s"],
         defaultAspectRatio: "9:16",
         autoHook: true,
-        removeSilences: true,
-        removeFillerWords: true,
+        speechCleanup: defaultAiSpeechCleanup(),
         addEmojis: true,
       }),
     },

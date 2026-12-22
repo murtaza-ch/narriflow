@@ -9,6 +9,12 @@ import {
 } from "@narriflow/validators";
 import { clipLengthsLabel, clipLimitPhrase } from "../_shared/clip-limit-and-lengths";
 import { describeFinishing } from "./finishing-form";
+import { speechCleanupRemovals } from "../_shared/speech-cleanup-options";
+
+/** "a", "a and b", "a, b and c". */
+function joinAnd(parts: readonly string[]): string {
+  return parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+}
 
 /** The steps a Recipe runs, in order. */
 export type RecipeStepKey = "find" | "clean" | "look" | "finish" | "deliver";
@@ -29,7 +35,7 @@ const DELIVERY_LABELS: Record<FinishingSettings["delivery"], string> = {
   send_review_round: "Review round",
 };
 
-type PipelinePack = Pick<ContentPack, "mode" | "maxClips" | "clipLengthRanges" | "removeSilences" | "removeFillerWords" | "autoHook" | "defaultAspectRatio">;
+type PipelinePack = Pick<ContentPack, "mode" | "maxClips" | "clipLengthRanges" | "speechCleanup" | "autoHook" | "defaultAspectRatio">;
 
 /**
  * A Recipe as one line of steps, only those that are on: Find · Clean up ·
@@ -59,8 +65,11 @@ export function recipePipeline(
     });
   }
 
-  const cleanups = [pack.removeSilences ? "silences" : null, pack.removeFillerWords ? "filler words" : null].filter((part): part is string => part !== null);
-  if (cleanups.length > 0) steps.push({ key: "clean", label: "Clean up", detail: `Removes ${cleanups.join(" and ")}`, locked: false });
+  const cleanups = speechCleanupRemovals(pack.speechCleanup);
+  if (cleanups.length > 0) {
+    const ai = pack.speechCleanup.mode === "ai";
+    steps.push({ key: "clean", label: ai ? "AI cleanup" : "Clean up", detail: `Removes ${joinAnd(cleanups)}${ai ? " with AI cleanup" : ""}`, locked: false });
+  }
 
   steps.push({ key: "look", label: options.look, detail: `Captions in ${options.look}`, locked: false });
 

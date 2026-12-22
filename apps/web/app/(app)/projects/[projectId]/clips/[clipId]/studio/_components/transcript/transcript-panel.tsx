@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { Box } from "@chakra-ui/react";
+import { Box, Flex } from "@chakra-ui/react";
 import type { TranscriptUtterance } from "@narriflow/validators";
 import { toaster } from "@narriflow/ui/components/toaster";
 import { useStudio } from "../studio-shell";
@@ -16,6 +16,8 @@ import { normalizeSearchQuery, searchMatches, searchOccurrences, type SearchMatc
 import { occurrenceSpans, sourceSpanEdits, sourceUtterances } from "./transcript-source";
 import { useActiveRow, useFollowActiveRow } from "./use-active-row";
 import { WordView } from "./word-view";
+import { useSpeechCleanup } from "../speech-cleanup/speech-cleanup-provider";
+import { SpeechCleanupTranscript } from "../speech-cleanup/speech-cleanup-transcript";
 
 // The Studio's transcript panel, after Vizard's "Edit subtitles": Sentence lists one row per caption
 // on the video, Paragraph groups utterances under their start times, Word shows running text for
@@ -270,6 +272,10 @@ export function TranscriptPanel({ initialView = "sentence" }: { initialView?: Tr
     [captions, clipInfo.clipTitle, editorDocument, language],
   );
   const tools = useMemo(() => ({ hasWords: plainText !== "", copyText: () => plainText, download }), [download, plainText]);
+  // While Speech cleanup is open with something to review, the transcript shows that review; the
+  // chosen view (and its search) come back when the panel closes.
+  const cleanup = useSpeechCleanup();
+  const reviewing = cleanup !== null && cleanup.open && cleanup.proposal !== null && cleanup.proposal.items.length > 0;
 
   return (
     <Box
@@ -282,6 +288,8 @@ export function TranscriptPanel({ initialView = "sentence" }: { initialView?: Tr
       flexDirection="column"
       overflow="hidden"
     >
+      {reviewing ? <SpeechCleanupTranscript review={cleanup} /> : null}
+      <Flex direction="column" flex="1" minH="0" display={reviewing ? "none" : "flex"}>
       <TranscriptHeader
         view={view}
         onViewChange={onViewChange}
@@ -323,6 +331,7 @@ export function TranscriptPanel({ initialView = "sentence" }: { initialView?: Tr
         )}
         <Box h="32px" />
       </Box>
+      </Flex>
     </Box>
   );
 }

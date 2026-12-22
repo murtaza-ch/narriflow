@@ -206,14 +206,12 @@ The same `generation` object works on `POST /uploads`, `POST /projects` and `POS
 | `captionPreset` | `brand_default` | A caption style ID, or `brand_default` for the Brand Profile's style. |
 | `mode` | `clip` | `clip` finds short clips. `caption_only` captions the whole video. |
 | `autoHook` | `true` | Add a generated hook to each clip. |
-| `removeSilences` | `false` | Cut pauses of 1 second or more from each clip, only where the audio is measured quiet, so music and laughter stay. |
-| `removeFillerWords` | `false` | Cut hesitation sounds ("um", "uh", German "äh", French "euh" and so on) from each clip. See [Filler words in other languages](#filler-words-in-other-languages). |
+| `speechCleanup` | `{"mode": "off"}` | Cut pauses, filler words and bad takes from each new clip, by rules (free) or by AI cleanup (credits). See [Speech cleanup](#speech-cleanup). |
 | `addEmojis` | `false` | Place emojis on each clip's captions, chosen by AI from what is said. A person can change or remove them in the Studio. |
 | `specificMoments` | `""` | Up to 500 characters describing moments to find. |
 | `processingStartSec`, `processingEndSec` | `null` | Process only this part of the video, in seconds. |
 | `languageCode` | `null` | The spoken language, or `null` to detect it. One of over 100 codes: ISO 639-1 where the language has one (`en`, `ur`, `ja`), otherwise ISO 639-3 (`yue`, `fil`, `ast`). The [OpenAPI document](https://api.narriflow.example/api/v1/openapi.json) lists every code. |
 
-`removeSilences` and `removeFillerWords` start each new clip with those cuts already made. A person can restore them in the Studio.
 
 ### Clip lengths
 
@@ -232,13 +230,34 @@ A length needs a processed part of the video at least as long as its shortest cl
 
 Every length you send that the video has room for gets at least one clip, as long as Narriflow finds a usable moment that long and `maxClips` leaves a place for it. When the best moment of a length is below the usual quality bar, Narriflow still delivers it. Its overall score can be low, or its opening or story can be weak, and the project page marks it. When `maxClips` is smaller than the number of lengths, the lengths with the best clips win. The project page in Narriflow says when a length got no clip, and why.
 
-The length applies to the clip as Narriflow selects it, before silence removal and any edits. The order you send the values in doesn't matter: Narriflow stores them shortest first.
+The length applies to the clip as Narriflow selects it, before speech cleanup and any edits. The order you send the values in doesn't matter: Narriflow stores them shortest first.
 
-### Filler words in other languages
+### Speech cleanup
 
-English transcripts use a fixed list: "um", "uh", "er" and "erm". For any other language, an AI model finds hesitation sounds in the transcript, and Narriflow cuts a word only when the model says it is a sound, not a word, and checks that it isn't a stretched-out real word. Real words are never cut on purpose, even when they work as fillers ("so", "like", "este", "जी"), so some hesitations stay.
+`speechCleanup` starts each new clip with its pauses, filler words or bad takes already cut. A person can restore any cut in the Studio. Omit it, or send `{"mode": "off"}`, to keep the audio as recorded.
 
-This works best where the transcript writes hesitations down, as it usually does for German, Dutch, French, Russian and Swedish. Hindi and Urdu transcripts rarely include them, so little is cut there. If tagging can't finish, the clip keeps its fillers rather than failing.
+**Rule-based** cleanup is free and gives the same cuts every time:
+
+```json
+{ "mode": "rule", "pauses": "balanced", "fillers": ["hesitation", "stutter"] }
+```
+
+**AI cleanup** reads each clip's transcript in any language and also finds false starts, repeated words and bad takes:
+
+```json
+{ "mode": "ai", "pauses": "balanced", "fillers": "balanced", "badTakes": true }
+```
+
+| Field | Values |
+| --- | --- |
+| `pauses` | `off`, `light` (pauses over 1 second), `balanced` (over 0.5 seconds) or `aggressive` (over 0.35 seconds). Rule-based cleanup also takes `{"minPauseSec": 0.8}`, from 0.3 to 3.0 seconds. |
+| `fillers` (`rule`) | A list of categories, each once: `hesitation` ("um", "uh", "äh", "euh" and their forms in Spanish, Portuguese, Italian, Indonesian, Hindi, Urdu, Arabic and Japanese), `stutter` ("I, I think", English), `stutter_content` ("very, very"), and the English phrases `you_know`, `i_mean`, `kind_of_sort_of`, `like` and `yeah`. An empty list cuts no words. |
+| `fillers` (`ai`) | `off`, `light` (hesitations and repeated words) or `balanced` (also false starts and filler phrases such as "you know"). |
+| `badTakes` (`ai`) | `true` cuts a line the same speaker says again soon after, keeping the last take. Never in a clip's first 4 seconds. |
+
+Every field of the mode you choose is required. Pauses are cut only where Narriflow measured no speech when it imported the video, and laughter and other sounds it hears in the audio stay. A video imported before that measurement existed gets no pause cuts; import it again to turn them on.
+
+AI cleanup costs 1 credit per started clip-minute for each analysis, even when it finds nothing to remove. Failed analyses are free; changing levels afterwards is free. A 45-second clip uses 1 credit and a 61-second clip uses 2. The charge is the same whichever levels you chose, and the analysis serves every other level in the Studio free. It runs only for clips you get, never for spares. With `fillers` set to `off` and `badTakes` set to `false`, AI cleanup cuts only pauses and is free. When it can't answer in time, the clip gets Rule-based cleanup with the same pauses, hesitations and stutters, and nothing is charged. A `caption_only` generation always uses Rule-based cleanup.
 
 ## Finishing
 

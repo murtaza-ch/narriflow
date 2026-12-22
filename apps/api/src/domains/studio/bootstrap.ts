@@ -12,8 +12,12 @@ import { type projectService } from "@narriflow/services/project.service";
 import { type sceneTemplateService } from "@narriflow/services/scene-template.service";
 import { type visualAssetService } from "@narriflow/services/visual-asset.service";
 import {
+  AUDIO_EVENT_PAD_SEC,
   brandPlanRequirement,
+  decodePauseRanges,
   type EditorDocument,
+  intersectRanges,
+  type SourceRange,
   brandTemplateSnapshotSchema,
   getEffectiveClipTiming,
   planFeatureRequirement,
@@ -28,7 +32,7 @@ export interface StudioReadDeps {
   >;
   projectService: Pick<
     typeof projectService,
-    "getProjectSnapshot" | "getProjectBrandSnapshot" | "getProjectBrandAudio" | "getCaptionLanguage" | "getTranscriptQuietRanges"
+    "getProjectSnapshot" | "getProjectBrandSnapshot" | "getProjectBrandAudio" | "getCaptionLanguage" | "getClipSpeechCleanupSource"
   >;
   autoCensorService: Pick<typeof autoCensorService, "getPolicy">;
   visualAssetService: Pick<
@@ -47,6 +51,46 @@ export interface StudioReadDeps {
 }
 
 const PRESIGN_SECONDS = 3600;
+
+/** How far past each clip edge the Studio's speech cleanup evidence reaches,
+ *  so a trim within it keeps measured pauses and the analysis's source words.
+ *  Beyond it the Studio treats the audio as unmeasured until the clip is
+ *  opened again. */
+export const SPEECH_CLEANUP_COVERAGE_MARGIN_SEC = 60;
+/** Utterances reaching this far past the coverage are sent too, so every word
+ *  `speechCleanupWords` keeps for a window inside the coverage is present. */
+const COVERAGE_UTTERANCE_SLACK_SEC = 1;
+
+/**
+ * Speech cleanup's evidence for the Studio, around one clip window: the
+ * coverage (the window plus a margin on each side, inside the source), the
+ * source utterances, Pause Ranges trimmed to the coverage, whole audio events
+ * whose padding reaches it, and the clip's settled analysis. Null stays null
+ * (not measured, or no completed transcript).
+ */
+export function speechCleanupSeed(
+  source: Awaited<ReturnType<StudioReadDeps["projectService"]["getClipSpeechCleanupSource"]>>,
+  window: { startSec: number; endSec: number },
+  sourceEdgeSec: number | null,
+) {
+  const coverage: SourceRange = {
+    startSec: Math.max(0, window.startSec - SPEECH_CLEANUP_COVERAGE_MARGIN_SEC),
+    endSec: Math.max(window.endSec, Math.min(sourceEdgeSec ?? Number.POSITIVE_INFINITY, window.endSec + SPEECH_CLEANUP_COVERAGE_MARGIN_SEC)),
+  };
+  const reach = { startSec: coverage.startSec - COVERAGE_UTTERANCE_SLACK_SEC, endSec: coverage.endSec + COVERAGE_UTTERANCE_SLACK_SEC };
+  return {
+    coverage,
+    utterances: source.utterances
+      ? source.utterances.filter((utterance) => utterance.endSec >= reach.startSec && utterance.startSec <= reach.endSec)
+      : null,
+    pauseRanges: source.pauseRanges ? intersectRanges([coverage], decodePauseRanges(source.pauseRanges)) : null,
+    audioEvents: source.audioEvents
+      ? source.audioEvents.filter((event) =>
+          event.endSec + AUDIO_EVENT_PAD_SEC > coverage.startSec && event.startSec - AUDIO_EVENT_PAD_SEC < coverage.endSec)
+      : null,
+    analysis: source.analysis,
+  };
+}
 
 /** The stored snapshot, or null when the project has none or it no longer parses. */
 function parseBrandSnapshot(raw: unknown) {
@@ -284,7 +328,7 @@ export async function loadStudioBootstrap(
 
   // A missing clip fails the whole read as clip_not_found, whichever read
   // settles first.
-  const [snapshot, clip, previewSource, rawBrandSnapshot, brandAudio, autoCensorPolicy, editorDoc, captionLanguage, quietRanges] =
+  const [snapshot, clip, previewSource, rawBrandSnapshot, brandAudio, autoCensorPolicy, editorDoc, captionLanguage, cleanupSource] =
     await Promise.all([
       deps.projectService.getProjectSnapshot(actor, projectId),
       deps.clipService.getClipSnapshot(actor, projectId, clipId),
@@ -297,7 +341,7 @@ export async function loadStudioBootstrap(
       deps.autoCensorService.getPolicy(actor, projectId),
       deps.clipService.getClipEditorDocument(actor, projectId, clipId),
       deps.projectService.getCaptionLanguage(actor, projectId),
-      deps.projectService.getTranscriptQuietRanges(actor, projectId),
+      deps.projectService.getClipSpeechCleanupSource(actor, projectId, clipId),
     ]);
   const project = snapshot.project;
   if (!project) throw new ClipActionError("clip_not_found");
@@ -383,9 +427,11 @@ export async function loadStudioBootstrap(
     },
     /** Effective transcript for the clip window; the web builds timeline segments from it. */
     utterances: effective.transcriptSlice,
-    /** Quiet Ranges of the whole source (encoded; decode with `decodeQuietRanges`), so
-     *  Remove silence never cuts music or laughter. Null when not measured. */
-    quietRanges,
+    /** Speech cleanup's evidence around the clip (`speechCleanupSeed`):
+     *  `coverage`, the source `utterances` the AI analysis numbers, measured
+     *  `pauseRanges` (VAD non-speech, loud runs excluded) and tagged
+     *  `audioEvents` (null when not measured), and the settled `analysis`. */
+    speechCleanup: speechCleanupSeed(cleanupSource, effective, project.sourceEdgeSec),
     editor: {
       revision: editorDoc.revision,
       document: editorDoc.document,

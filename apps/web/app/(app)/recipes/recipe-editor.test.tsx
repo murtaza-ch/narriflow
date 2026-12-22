@@ -85,7 +85,7 @@ describe("Recipe editor", () => {
     const html = render({ kind: "new", draft: starterDraft(starter, BRAND_PROFILE_ID, { finishingAvailable: true }), base: starter.parsed.contentPack });
     expect(html).toContain('value="Podcast to Shorts"');
     expect(html).toContain("Create recipe");
-    expect(html).toContain("Removes silences, then captions in the Acme look, 9:16.");
+    expect(html).toContain("Removes pauses and filler words, then captions in the Acme look, 9:16.");
   });
 
   test("a saved Recipe offers Update recipe and Save as new recipe, with its steps summarized and its usage", () => {

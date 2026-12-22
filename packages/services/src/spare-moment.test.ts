@@ -24,7 +24,7 @@ const slice: TranscriptUtterance[] = [{
 function prepared(options: { music?: boolean; cues?: boolean } = {}) {
   const kit = options.music ? { version: 1, profileId: "4d119c8d-acde-4d95-82a4-0e61210e61db", profileRevision: 3, name: "Kit", identity: {}, voice: {}, approvalRule: "none", style: null,
     audio: { music: [{ assetId: MUSIC, title: "Kit track", durationSec: 120 }], sfx: [] } } : null;
-  const seed = prepareDetectedClipSeed({ brandSnapshot: null, brandProfileSnapshot: kit, sourceDurationSeconds: 60 }, buildGenerationContentPack({}), { quietRanges: null, languageCode: "en" });
+  const seed = prepareDetectedClipSeed({ brandSnapshot: null, brandProfileSnapshot: kit, sourceDurationSeconds: 60 }, buildGenerationContentPack({}), { pauseRanges: null, audioEvents: null, languageCode: "en" });
   return buildDetectedClipRows({ projectId: PROJECT, workflowRunId: DETECTION, seed, utterances: slice, llmMeta: { provider: "openai", model: "m", totalTokensUsed: 1 }, clips: [{
     startSec: 10, endSec: 30, title: "Why we go", hookText: "So we go", payoffText: null, reasoning: "r", category: "story", platformFit: ["tiktok"],
     hookStrengthScore: 50, emotionalIntensityScore: 50, storyCompletenessScore: 50, pacingScore: 50, durationOptimalityScore: 50,

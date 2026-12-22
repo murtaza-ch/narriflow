@@ -119,6 +119,7 @@ export function createScribeFinalizer(deps: ScribeFinalizerDependencies) {
       utterances: normalized.utterances,
       speakerCount: normalized.speakerCount,
       durationSeconds: normalized.durationSeconds,
+      audioEvents: normalized.audioEvents,
       rawStorageKey,
     });
   };
