@@ -85,6 +85,8 @@ export interface RenderOutputExpectation {
 	height: number;
 	frameRate: FrameRate;
 	sampleAspectRatio: FrameRate;
+	/** A preview proxy of a source that states no pixel shape may state none too. */
+	mayOmitSampleAspectRatio?: boolean;
 	/** Inserted-scene concat preserves its authored variable frame spacing. */
 	variableFrameSpacing?: boolean;
 	audio: { sampleRate?: number; channels?: number } | null;
@@ -447,7 +449,10 @@ export async function validateRenderOutput(input: {
 		codes.push("output_video_codec_contract");
 	if (video.width !== expected.width || video.height !== expected.height)
 		codes.push("output_canvas_mismatch");
-	if (!equalRate(video.sampleAspectRatio, expected.sampleAspectRatio))
+	if (
+		!equalRate(video.sampleAspectRatio, expected.sampleAspectRatio) &&
+		!(expected.mayOmitSampleAspectRatio && video.sampleAspectRatio === null)
+	)
 		codes.push("output_sar_mismatch");
 	if (
 		(!expected.variableFrameSpacing &&

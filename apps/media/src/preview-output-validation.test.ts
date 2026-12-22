@@ -8,7 +8,7 @@ import { captionPresetSchema, editorDocumentSchema, studioEditsSchema } from "@n
 import { bindCompositionPlanAudioInputs, compileClipCompositionCommand, compileCompositionPlanAudioSchedule } from "./composition-ffmpeg-adapter";
 import { compositionOutputExpectation, RenderOutputInvalid, validateRenderOutput, type RenderOutputExpectation } from "./render-output-validation";
 import { buildClipPreviewArgs, clipPreviewOutputExpectation, encodeAndValidateClipPreview } from "./tasks/clip-preview";
-import { productionWorkerProcessModule as worker, WorkerProcessFailure, type WorkerMediaInspection } from "./worker-process";
+import { productionWorkerProcessModule as worker, resolveDisplayGeometry, WorkerProcessFailure, type WorkerMediaInspection } from "./worker-process";
 
 const signal = new AbortController().signal;
 const maxHeight = 90;
@@ -28,9 +28,10 @@ async function source(name: string, args: string[]) {
 /** The exact preparation command, read over HTTP as the executor reads it. */
 function previewCommand(name: string, probe: WorkerMediaInspection, window: { startSec: number; durationSec: number }) {
   const expected = clipPreviewOutputExpectation(probe, window, maxHeight);
-  const outputPath = join(directory, `${name}.preview.mp4`);
+  const outputPath = join(directory, `${name}.preview.mp4`), geometry = resolveDisplayGeometry(probe);
   const args = buildClipPreviewArgs({ ...policy.preview, sourcePath: `http://127.0.0.1:${server.port}/${name}`, outputPath, windowStartSec: window.startSec,
-    windowDurationSec: window.durationSec, hasAudio: probe.hasAudio, frameRate: expected.frameRate, maxHeight });
+    windowDurationSec: window.durationSec, hasAudio: probe.hasAudio, frameRate: expected.frameRate, maxHeight,
+    ...(geometry.anamorphic ? { squarePixelAspect: geometry.width / geometry.height } : {}) });
   return { args, expected, outputPath };
 }
 
@@ -113,6 +114,34 @@ describe("a preview of an imperfect source", () => {
     const window = { startSec: 0, durationSec: probe.durationSec! };
     const { expected, outputPath } = await encodePreview("no-stream-ends.mkv", probe, window);
     expect(await rejection(() => validateRenderOutput({ path: outputPath, expected: { ...expected, durationSec: 8 }, workerProcess: worker, signal }))).toEqual(["output_container_duration_mismatch"]);
+  }, 30_000);
+});
+
+describe("a source that states no pixel shape", () => {
+  /** The proxy as it was made, but read as stating `shape`. */
+  const stating = (shape: { numerator: number; denominator: number } | null) => ({ ...worker, execute: worker.execute.bind(worker), inspectMedia: async (request: Parameters<typeof worker.inspectMedia>[0]) => {
+    const inspected = await worker.inspectMedia(request);
+    return { ...inspected, facts: { ...inspected.facts!, videos: [{ ...inspected.facts!.videos[0]!, sampleAspectRatio: shape }] } };
+  } });
+  const check = (preview: Awaited<ReturnType<typeof encodePreview>>, shape: { numerator: number; denominator: number } | null) =>
+    validateRenderOutput({ path: preview.outputPath, expected: preview.expected, workerProcess: stating(shape), signal });
+
+  test("its proxy may state none, or the square one a decoder adds, but no other", async () => {
+    const { probe } = await source("no-shape.mp4", [...video(2), "-vf", "setsar=0"]);
+    expect(probe.facts?.videos[0]?.sampleAspectRatio).toBeNull();
+    const preview = await encodePreview("no-shape.mp4", probe, { startSec: 0, durationSec: 2 });
+    expect(preview.result.media.videos[0]?.sampleAspectRatio).toBeNull();
+    await check(preview, { numerator: 1, denominator: 1 });
+    expect(await rejection(() => check(preview, { numerator: 2, denominator: 1 }))).toEqual(["output_sar_mismatch"]);
+  }, 30_000);
+
+  test("a stated shape, square or not, is still owed", async () => {
+    for (const shape of ["1", "4/3"]) {
+      const name = `shape-${shape.replace("/", "-")}.mp4`;
+      const { probe } = await source(name, [...video(2), "-vf", `setsar=${shape}`]);
+      const preview = await encodePreview(name, probe, { startSec: 0, durationSec: 2 });
+      expect(await rejection(() => check(preview, null))).toEqual(["output_sar_mismatch"]);
+    }
   }, 30_000);
 });
 

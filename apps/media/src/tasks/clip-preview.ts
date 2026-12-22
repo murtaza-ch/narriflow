@@ -633,6 +633,7 @@ export function clipPreviewOutputExpectation(
     durationSec, ...dimensions,
     frameRate: probe.hasVideo ? probe.videoClock?.constantRate ?? video?.rFrameRate ?? standardFrameRate(probe.fps) ?? { numerator: 30, denominator: 1 } : { numerator: 25, denominator: 1 },
     sampleAspectRatio: sar,
+    ...(probe.hasVideo && video?.sampleAspectRatio === null ? { mayOmitSampleAspectRatio: true } : {}),
     audio: probe.hasAudio ? { channels: 1, ...(audio?.sampleRate ? { sampleRate: audio.sampleRate } : {}) } : null,
     color: hdrColorOf(probe) ? { mode: "asserted", tags: SDR_OUTPUT_COLOR } : passthroughColor(video),
     previewStreamEnds: { videoSec: windowEnd(video), audioSec: windowEnd(audio) },
