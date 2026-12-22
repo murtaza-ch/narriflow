@@ -49,8 +49,9 @@ function endsSoonWhere(endsSoon: boolean, now: Date): Prisma.WorkspaceBillingAcc
 
 function renewingWhere(range: string, now: Date): Prisma.WorkspaceBillingAccountWhereInput {
   const bounds = adminDateBounds(range, now);
-  // A preset reads "Last N days", so it must not run on into future renewals.
-  if (parseAdminDateRange(range)?.preset) bounds.lt = adminDateBounds(`..${now.toISOString().slice(0, 10)}`).lt;
+  const preset = parseAdminDateRange(range)?.preset;
+  // A preset looks back, so it must not run on into future renewals: a day preset ends with today.
+  if (preset) bounds.lt = preset === "24h" ? now : adminDateBounds(`..${now.toISOString().slice(0, 10)}`).lt;
   return { currentPeriodEndAt: bounds };
 }
 

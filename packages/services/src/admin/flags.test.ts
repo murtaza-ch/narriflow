@@ -8,22 +8,25 @@ const KEY = "web.announcements";
 const ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
 function build(existing: FeatureFlag | null = null, workspaces = 1) {
-  const writes: Array<{ create?: object; where: object }> = [];
+  const writes: Array<{ data?: object }> = [];
+  const matches = (where: { updatedAt: Date }) => existing?.updatedAt.getTime() === where.updatedAt.getTime();
+  const write = (applies: boolean, args: object) => {
+    if (applies) writes.push(args);
+    return { count: applies ? 1 : 0 };
+  };
   const tx = {
     workspace: { count: async () => workspaces },
     featureFlag: {
       findUnique: async () => existing,
-      upsert: async (args: { create: object; where: object }) => {
-        writes.push(args);
-        return { ...args.create, updatedAt: now };
-      },
-      delete: async (args: { where: object }) => void writes.push(args),
+      createMany: async (args: { data: object }) => write(existing === null, args),
+      updateMany: async (args: { where: { updatedAt: Date }; data: object }) => write(matches(args.where), args),
+      deleteMany: async (args: { where: { updatedAt: Date } }) => write(matches(args.where), args),
     },
   } as unknown as Prisma.TransactionClient;
   return { tx, writes };
 }
 
-const input = { state: "targeted" as const, tiers: ["pro" as const], workspaceIds: [ID], percentage: 10 };
+const input = { reviewedAt: null, state: "targeted" as const, tiers: ["pro" as const], workspaceIds: [ID], percentage: 10 };
 
 describe("setting a flag", () => {
   test("refuses a key the code does not declare", async () => {
@@ -41,12 +44,28 @@ describe("setting a flag", () => {
   test("keeps rules only while targeted", async () => {
     const { tx, writes } = build();
     const outcome = await setFeatureFlag(tx, KEY, { ...input, state: "off" });
-    expect(writes[0]?.create).toEqual({ key: KEY, state: "off", tiers: [], workspaceIds: [], percentage: null });
+    expect(writes[0]?.data).toEqual({ key: KEY, state: "off", tiers: [], workspaceIds: [], percentage: null });
     expect(outcome.changes).toMatchObject({ before: { state: "default" }, after: { state: "off" } });
   });
 
   test("resetting a flag that has no row is refused", async () => {
-    await expect(resetFeatureFlag(build().tx, KEY)).rejects.toMatchObject({ code: "flag_already_default" });
+    const reviewed = { reviewedAt: now.toISOString() };
+    await expect(resetFeatureFlag(build().tx, KEY, reviewed)).rejects.toMatchObject({ code: "flag_already_default" });
+  });
+
+  test("never writes over a setting the staff member did not see", async () => {
+    const current: FeatureFlag = { key: KEY, state: "on", tiers: [], workspaceIds: [], percentage: null, updatedAt: now };
+    const { tx, writes } = build(current);
+    const stale = new Date(now.getTime() - 1).toISOString();
+    for (const reviewedAt of [null, stale]) {
+      await expect(setFeatureFlag(tx, KEY, { ...input, reviewedAt })).rejects.toMatchObject({ code: "flag_changed" });
+    }
+    await expect(resetFeatureFlag(tx, KEY, { reviewedAt: stale })).rejects.toMatchObject({ code: "flag_changed" });
+    expect(writes).toEqual([]);
+
+    await setFeatureFlag(tx, KEY, { ...input, reviewedAt: now.toISOString() });
+    await resetFeatureFlag(tx, KEY, { reviewedAt: now.toISOString() });
+    expect(writes).toHaveLength(2);
   });
 });
 

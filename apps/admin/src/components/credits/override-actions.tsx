@@ -5,14 +5,12 @@ import { Select } from "@narriflow/ui/components/select";
 import { PLAN_CATALOG, type PricingTier } from "@narriflow/validators";
 import { OVERRIDABLE_LIMIT_KEYS, OVERRIDABLE_LIMIT_LABELS, type OverridableLimitKey } from "@narriflow/validators/admin/credits";
 import { useState } from "react";
+import { fromUtcField, toUtcField } from "../../lib/format";
 import { useWrite } from "../../lib/use-write";
 import { ActionDialog } from "../action-dialog";
 import type { Opening } from "../billing/dialog-props";
 import type { RecipientProps } from "../recipient";
 import { formatLimit, isLimitKey, LIMIT_UNITS, readLimit } from "./limit-units";
-
-/** A `datetime-local` value read as UTC, which the label says. */
-const expiryIso = (value: string) => (value ? new Date(`${value}:00.000Z`).toISOString() : null);
 
 /**
  * Sets or replaces an override. With `limitKey` it edits that limit; without,
@@ -33,14 +31,14 @@ export function SetLimitOverrideAction({ workspaceId, tier, limitKey, current, r
   const key = limitKey ?? picked;
   const planDefault = key ? PLAN_CATALOG[tier].limits[key] : 0;
   const value = key ? readLimit(key, typed, planDefault) : null;
-  const expiresAt = expiryIso(expiry);
-  const expiryValid = expiresAt === null || new Date(expiresAt) > new Date();
+  const expiresAt = fromUtcField(expiry);
+  const expiryValid = expiry === "" || (expiresAt !== null && new Date(expiresAt) > new Date());
 
   function reset() {
     setPicked("");
     setTyped(current && limitKey ? String(current.value / LIMIT_UNITS[limitKey].size) : "");
     // A passed expiry is not carried into the new override.
-    setExpiry(current?.expiresAt && new Date(current.expiresAt) > new Date() ? current.expiresAt.slice(0, 16) : "");
+    setExpiry(current?.expiresAt && new Date(current.expiresAt) > new Date() ? toUtcField(current.expiresAt) : "");
   }
 
   return (

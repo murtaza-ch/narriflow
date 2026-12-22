@@ -280,6 +280,7 @@ describe("suspending a user", () => {
     const world = build({ users: [user("owner", { suspendedAt: new Date() })] });
     world.clerk.down = true;
     expect(await code(world.suspensions.unsuspendUser("owner", reason, request))).toBe("sign_in_unban_failed");
+    await expect(world.suspensions.unsuspendUser("owner", reason, request)).rejects.toMatchObject({ rerunnable: true });
     expect(world.users.get("owner")!.suspendedAt).toBeInstanceOf(Date);
 
     world.clerk.down = false;

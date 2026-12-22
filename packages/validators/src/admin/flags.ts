@@ -36,6 +36,8 @@ export type AdminFlagRow = z.infer<typeof adminFlagRowSchema>;
 export const adminFlagUpdateSchema = z
   .strictObject({
     reason: adminReasonSchema,
+    /** `updatedAt` of the setting this was made from; null when the flag was on its default. */
+    reviewedAt: z.iso.datetime().nullable(),
     state: z.enum(["off", "on", "targeted"]),
     tiers: z.array(pricingTierSchema).default([]),
     workspaceIds: z
@@ -51,4 +53,5 @@ export const adminFlagUpdateSchema = z
   );
 export type AdminFlagUpdate = z.output<typeof adminFlagUpdateSchema>;
 
-export const adminFlagResetSchema = z.strictObject({ reason: adminReasonSchema });
+export const adminFlagResetSchema = z.strictObject({ reason: adminReasonSchema, reviewedAt: z.iso.datetime() });
+export type AdminFlagReset = z.output<typeof adminFlagResetSchema>;

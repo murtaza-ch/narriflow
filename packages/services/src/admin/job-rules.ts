@@ -57,12 +57,13 @@ export function isStuck(
   return kind === "posts" && job.status === "scheduled" && !!job.scheduledFor && job.scheduledFor < cutoff;
 }
 
+/** No column here may come out null: the list of jobs that are not stuck negates this. */
 export function stuckWhere(kind: AdminJobKind, now: Date): Record<string, unknown> {
   const cutoff = stuckBefore(now);
   const unfinished = { status: { in: [...UNFINISHED[kind]] } };
   return {
     updatedAt: { lt: cutoff },
-    ...(kind === "posts" ? { OR: [unfinished, { status: "scheduled", scheduledFor: { lt: cutoff } }] } : unfinished),
+    ...(kind === "posts" ? { OR: [unfinished, { status: "scheduled", scheduledFor: { not: null, lt: cutoff } }] } : unfinished),
   };
 }
 

@@ -17,4 +17,9 @@ describe("saved views", () => {
     expect(matchesView({ q: "a", cursor: "x", limit: 100 }, { q: "a" })).toBe(true);
     expect(matchesView({ q: "a", tier: ["pro"] }, { q: "a" })).toBe(false);
   });
+
+  test("the order options were picked in does not matter", () => {
+    expect(matchesView({ tier: ["pro", "creator"] }, { tier: ["creator", "pro"] })).toBe(true);
+    expect(matchesView({ tier: ["pro", "creator"] }, saveView([], "Mine", { tier: ["creator", "pro"] })[0]!.search)).toBe(true);
+  });
 });

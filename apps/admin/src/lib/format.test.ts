@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  fromUtcField,
   describeChange,
   describePointChange,
   formatAge,
@@ -87,4 +88,11 @@ describe("dates", () => {
     expect(formatAge(ago(48 * 60), now)).toBe("2 d");
     expect(formatAge(ago(-5), now)).toBe("now");
   });
+});
+
+test("a datetime field is read as UTC, with or without seconds", () => {
+  expect(fromUtcField("2026-12-30T14:00")).toBe("2026-12-30T14:00:00.000Z");
+  expect(fromUtcField("2026-12-30T14:00:05")).toBe("2026-12-30T14:00:05.000Z");
+  expect(fromUtcField("122026-12-30T14:00")).toBeNull();
+  expect(fromUtcField("")).toBeNull();
 });

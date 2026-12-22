@@ -8,10 +8,10 @@ import { createResourceColumns } from "../../components/table/columns";
 import { Identity } from "../../components/table/identity";
 import { ToneBadge } from "../../components/tone-badge";
 import { formatNumber } from "../../lib/format";
+import { words } from "../../lib/words";
 import { creditsWords } from "./diagnosis";
 import { formatDuration } from "./format";
-import { refundLabel, refundTarget, type RefundTarget } from "./job-actions";
-import { words } from "../../lib/words";
+import { type RefundTarget, refundLabel, refundTarget } from "./job-actions";
 import { causeWords } from "./words";
 
 const column = createResourceColumns<AdminWorkspaceProjectRow>();

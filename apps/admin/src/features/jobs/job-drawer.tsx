@@ -1,4 +1,4 @@
-import { Box, Flex, Heading, Link as ChakraLink, Stack, Text } from "@chakra-ui/react";
+import { Box, Link as ChakraLink, Flex, Heading, Stack, Text } from "@chakra-ui/react";
 import { adminJobOptions } from "@narriflow/api-client/admin/jobs";
 import { Bone } from "@narriflow/ui/components/page-loading";
 import { hasUserErrorMessage, userErrorMessage } from "@narriflow/validators";
@@ -13,12 +13,12 @@ import { RelativeTime } from "../../components/relative-time";
 import { Timeline, type TimelineEntry } from "../../components/timeline";
 import { formatNumber } from "../../lib/format";
 import { useAdminApi } from "../../lib/use-admin-api";
+import { words } from "../../lib/words";
 import { creditsSentence, diagnose, waitingForCapacity } from "./diagnosis";
 import { formatDuration, formatTook } from "./format";
 import { hasJobActions, JobButtons, type JobChoice, type RefundSlot } from "./job-actions";
 import { KINDS } from "./kinds";
 import { JobStatusBadge, statusOf } from "./status";
-import { words } from "../../lib/words";
 import { causeWords, stepLabel, typeLabel } from "./words";
 
 /** Everything known about one job except its content, and what staff can do with it. */

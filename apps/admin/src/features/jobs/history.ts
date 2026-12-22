@@ -1,7 +1,7 @@
 /** The figures behind the Outcomes chart. */
 import type { AdminJobHistory } from "@narriflow/validators/admin/jobs";
-import type { TrendPoint, TrendSeries } from "../../components/charts/trend-chart";
 import { dateTicks } from "../../components/charts/math";
+import type { TrendPoint, TrendSeries } from "../../components/charts/trend-chart";
 import { formatDay, formatNumber } from "../../lib/format";
 
 /** Failures sit on the baseline, so days compare. */

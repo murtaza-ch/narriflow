@@ -43,10 +43,10 @@ export function createFlagsRoutes({ flags, actions }: FlagsRouteDeps) {
     })
     .post("/admin/flags/:key/reset", keyParams, validate("json", adminFlagResetSchema), async (c) => {
       const { key } = c.req.valid("param");
-      const { reason } = c.req.valid("json");
+      const { reason, ...input } = c.req.valid("json");
       return c.json(
-        await actions.database(adminActionRequest(c, { target: target(key), input: { reason }, reason }), (tx) =>
-          flags.reset(tx, key),
+        await actions.database(adminActionRequest(c, { target: target(key), input: { ...input, reason }, reason }), (tx) =>
+          flags.reset(tx, key, input),
         ),
       );
     });

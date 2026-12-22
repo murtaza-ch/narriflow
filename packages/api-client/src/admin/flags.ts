@@ -1,5 +1,5 @@
 import type { FlagsRoutes } from "@narriflow/api/types/admin-flags";
-import type { AdminFlagsListQuery, AdminFlagUpdate } from "@narriflow/validators/admin/flags";
+import type { AdminFlagReset, AdminFlagsListQuery, AdminFlagUpdate } from "@narriflow/validators/admin/flags";
 import { adminSearchParams } from "@narriflow/validators/admin/list";
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 import type { ApiTransport, BoundTransport, IdentityScope } from "../core";
@@ -42,6 +42,6 @@ export function setAdminFlag(context: AdminWrite, key: string, json: AdminFlagUp
   return write(context, (client, options) => client[":key"].$put({ param: { key }, json }, options));
 }
 
-export function resetAdminFlag(context: AdminWrite, key: string, reason: string) {
-  return write(context, (client, options) => client[":key"].reset.$post({ param: { key }, json: { reason } }, options));
+export function resetAdminFlag(context: AdminWrite, key: string, json: AdminFlagReset) {
+  return write(context, (client, options) => client[":key"].reset.$post({ param: { key }, json }, options));
 }

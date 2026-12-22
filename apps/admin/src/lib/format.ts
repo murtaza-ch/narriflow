@@ -115,3 +115,14 @@ export function formatRelative(date: Date, now: Date = new Date()): string {
   }
   return "just now";
 }
+
+/** A UTC time as the text of a `datetime-local` field. */
+export function toUtcField(iso: string | null): string {
+  return iso?.slice(0, 16) ?? "";
+}
+
+/** A `datetime-local` field read as UTC, which its label says. Null when it is no time, as a six-digit year is. */
+export function fromUtcField(text: string): string | null {
+  const at = new Date(`${text}Z`);
+  return Number.isNaN(at.getTime()) ? null : at.toISOString();
+}

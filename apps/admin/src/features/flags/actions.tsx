@@ -22,9 +22,11 @@ const STATES = [
   { value: "targeted", label: "Targeted" },
 ];
 
-export function ConfigureFlag({ flag }: { flag: AdminFlagRow }) {
+export function ConfigureFlag({ flag: latest }: { flag: AdminFlagRow }) {
   const write = useWrite();
   const { transport, scope } = useAdminApi();
+  // The flag as it was on opening: a refetch must not pass a colleague's change off as one seen here.
+  const [flag, setFlag] = useState(latest);
   const [form, setForm] = useState<FlagForm>(() => flagForm(flag));
   const audience = useQuery(adminFlagAudienceOptions(transport, scope));
   const setting = flagSetting(form);
@@ -48,7 +50,10 @@ export function ConfigureFlag({ flag }: { flag: AdminFlagRow }) {
       confirmLabel="Save flag"
       successMessage="Flag saved"
       ready={setting !== null && !unchanged}
-      onOpen={() => setForm(flagForm(flag))}
+      onOpen={() => {
+        setFlag(latest);
+        setForm(flagForm(latest));
+      }}
       changes={
         setting && !unchanged
           ? [
@@ -69,7 +74,7 @@ export function ConfigureFlag({ flag }: { flag: AdminFlagRow }) {
           : undefined
       }
       onSubmit={async ({ reason, idempotencyKey }) => {
-        if (setting) await setAdminFlag(write(idempotencyKey), flag.key, { ...setting, reason });
+        if (setting) await setAdminFlag(write(idempotencyKey), flag.key, { ...setting, reason, reviewedAt: flag.updatedAt });
       }}
     >
       <Stack gap="3">
@@ -129,7 +134,8 @@ export function ConfigureFlag({ flag }: { flag: AdminFlagRow }) {
   );
 }
 
-export function ResetFlag({ flag }: { flag: AdminFlagRow }) {
+/** Only for a flag with a stored setting, last changed at `reviewedAt`. */
+export function ResetFlag({ flag, reviewedAt }: { flag: AdminFlagRow; reviewedAt: string }) {
   const write = useWrite();
   return (
     <ActionDialog
@@ -147,7 +153,7 @@ export function ResetFlag({ flag }: { flag: AdminFlagRow }) {
           ? `The flag follows its code default again: ${flag.defaultEnabled ? "on" : "off"} for everyone.`
           : "The code no longer declares this key. This removes its stored setting.",
       ]}
-      onSubmit={({ reason, idempotencyKey }) => resetAdminFlag(write(idempotencyKey), flag.key, reason)}
+      onSubmit={({ reason, idempotencyKey }) => resetAdminFlag(write(idempotencyKey), flag.key, { reason, reviewedAt })}
     />
   );
 }

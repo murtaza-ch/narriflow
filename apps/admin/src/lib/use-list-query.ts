@@ -32,8 +32,14 @@ export interface ListState<Schema extends z.ZodObject = z.ZodObject> {
 /** Marks a history entry whose previous entry is the page before this one. */
 type PagedState = { fromPreviousPage?: boolean; offset?: number };
 
-/** A list page's state, held in the URL. */
-export function useListQuery<Schema extends z.ZodObject>(schema: Schema): ListState<Schema> {
+/**
+ * A list page's state, held in the URL. `beside` gives the page's own keys to
+ * write next to each new list; `undefined` removes one.
+ */
+export function useListQuery<Schema extends z.ZodObject>(
+  schema: Schema,
+  beside?: (list: Record<string, unknown>) => Record<string, unknown>,
+): ListState<Schema> {
   const navigate = useNavigate();
   const router = useRouter();
   const location = useLocation();
@@ -47,7 +53,7 @@ export function useListQuery<Schema extends z.ZodObject>(schema: Schema): ListSt
   function write(list: Record<string, unknown>, options: { replace?: boolean; turnedPage?: boolean; offset?: number } = {}) {
     void navigate({
       to: ".",
-      search: mergeListSearch(schema, raw, list) as never,
+      search: mergeListSearch(schema, { ...raw, ...beside?.(list) }, list) as never,
       state: (previous) =>
         ({ ...previous, fromPreviousPage: options.turnedPage ?? false, offset: options.offset }) as typeof previous,
       replace: options.replace,

@@ -11,10 +11,10 @@ import { DetailDrawer } from "../../components/detail-drawer";
 import { ErrorState } from "../../components/error-state";
 import { Property, PropertyList } from "../../components/property-list";
 import { Timeline } from "../../components/timeline";
+import { tierName } from "../../components/workspace-status";
 import { auditTimeline } from "../../lib/action-words";
 import { useAdminApi } from "../../lib/use-admin-api";
 import { useStaffNames } from "../../lib/use-staff-names";
-import { tierName } from "../../components/workspace-status";
 import { ConfigureFlag, ResetFlag } from "./actions";
 import { FlagState } from "./labels";
 
@@ -42,7 +42,7 @@ export function FlagDrawer({
         flag ? (
           <>
             {flag.declared ? <ConfigureFlag flag={flag} /> : null}
-            {flag.mode !== "default" ? <ResetFlag flag={flag} /> : null}
+            {flag.updatedAt ? <ResetFlag flag={flag} reviewedAt={flag.updatedAt} /> : null}
           </>
         ) : null
       }

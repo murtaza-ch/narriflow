@@ -51,6 +51,9 @@ describe("admin subscriptions", () => {
     const ends = (renewing: string) => [...new Set(matching({ renewing }).map((row) => row.currentPeriodEndAt))];
 
     expect(ends("7d")).toEqual([day(-1), day(0)]);
+    expect(subscriptionFilters(adminSubscriptionsListQuery.parse({ renewing: "24h" }), now).at(-1)).toEqual({
+      currentPeriodEndAt: { gte: day(-1), lt: now },
+    });
     expect(ends("2026-12-25..2026-12-29")).toEqual([day(3), day(7)]);
   });
 });

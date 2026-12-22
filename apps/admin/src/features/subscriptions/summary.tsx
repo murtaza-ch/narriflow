@@ -39,7 +39,8 @@ const TOTALS: Total[] = [
 export function SubscriptionSummary() {
   const { transport, scope } = useAdminApi();
   const result = useQuery(adminSubscriptionSummaryOptions(transport, scope));
-  const current = useLocation({ select: (location) => location.search as Record<string, unknown> });
+  const raw = useLocation({ select: (location) => location.search as Record<string, unknown> });
+  const current = parseAdminListSearch(adminSubscriptionsListQuery, raw);
   if (result.error && !result.data) {
     return <PartialError what="The totals" error={result.error} onRetry={() => void result.refetch()} />;
   }

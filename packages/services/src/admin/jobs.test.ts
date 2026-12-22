@@ -51,7 +51,7 @@ describe("stuck", () => {
     expect(stuckWhere("renders", NOW)).toEqual({ updatedAt: { lt: ago(30) }, status: { in: ["queued", "running"] } });
     expect(stuckWhere("posts", NOW)).toMatchObject({
       updatedAt: { lt: ago(30) },
-      OR: [{ status: { in: expect.any(Array) } }, { status: "scheduled", scheduledFor: { lt: ago(30) } }],
+      OR: [{ status: { in: expect.any(Array) } }, { status: "scheduled", scheduledFor: { not: null, lt: ago(30) } }],
     });
   });
 });

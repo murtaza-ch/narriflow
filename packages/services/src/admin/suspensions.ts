@@ -239,7 +239,13 @@ export function createAdminSuspensions(options: {
         try {
           await signIn.unban(user.clerkId);
         } catch {
-          throw refuse("sign_in_unban_failed", "Clerk did not confirm that the ban was lifted. Nothing changed. Try again.");
+          // Nothing was done, so the same request may run again.
+          throw new ExpectedDomainFailureError({
+            code: "sign_in_unban_failed",
+            kind: "conflict",
+            message: "Clerk did not confirm that the ban was lifted. Nothing changed. Try again.",
+            rerunnable: true,
+          });
         }
         await database().user.update({ where: { id: userId }, data: { suspendedAt: null, suspensionReason: null } });
         // A suspension that committed meanwhile is banned again here.

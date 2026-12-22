@@ -91,16 +91,24 @@ export async function readFlagAudience(): Promise<Record<PricingTier, number>> {
   return counts;
 }
 
-function audited(row: FeatureFlag | null) {
+function audited(row: Omit<FeatureFlag, "key" | "updatedAt"> | null) {
   return row
     ? { state: row.state, tiers: row.tiers, workspaceIds: row.workspaceIds, percentage: row.percentage }
     : { state: "default" };
 }
 
+const changedMeanwhile = () =>
+  new ExpectedDomainFailureError({
+    code: "flag_changed",
+    kind: "conflict",
+    message: "This flag changed after you opened it. Close this, check it and try again.",
+  });
+
+/** Writes only over the setting the staff member saw, so one edit never drops another. */
 export async function setFeatureFlag(
   tx: Prisma.TransactionClient,
   key: string,
-  input: Omit<AdminFlagUpdate, "reason">,
+  { reviewedAt, ...input }: Omit<AdminFlagUpdate, "reason">,
 ): Promise<AdminActionOutcome<{ key: string }>> {
   if (!isFeatureFlagKey(key)) {
     throw new ExpectedDomainFailureError({ code: "not_found", kind: "missing", message: "No flag has this key." });
@@ -124,14 +132,19 @@ export async function setFeatureFlag(
     }
   }
   const before = await tx.featureFlag.findUnique({ where: { key } });
-  const after = await tx.featureFlag.upsert({ where: { key }, create: { key, ...data }, update: data });
-  return { result: { key }, changes: { before: audited(before), after: audited(after) } };
+  const { count } =
+    reviewedAt === null
+      ? await tx.featureFlag.createMany({ data: { key, ...data }, skipDuplicates: true })
+      : await tx.featureFlag.updateMany({ where: { key, updatedAt: new Date(reviewedAt) }, data });
+  if (count !== 1) throw changedMeanwhile();
+  return { result: { key }, changes: { before: audited(before), after: data } };
 }
 
 /** Removing the row puts the flag back on its code default. Also clears a key the code dropped. */
 export async function resetFeatureFlag(
   tx: Prisma.TransactionClient,
   key: string,
+  { reviewedAt }: { reviewedAt: string },
 ): Promise<AdminActionOutcome<{ key: string }>> {
   const before = await tx.featureFlag.findUnique({ where: { key } });
   if (!before) {
@@ -141,7 +154,8 @@ export async function resetFeatureFlag(
       message: "This flag already follows its default.",
     });
   }
-  await tx.featureFlag.delete({ where: { key } });
+  const { count } = await tx.featureFlag.deleteMany({ where: { key, updatedAt: new Date(reviewedAt) } });
+  if (count !== 1) throw changedMeanwhile();
   return { result: { key }, changes: { before: audited(before), after: audited(null) } };
 }
 

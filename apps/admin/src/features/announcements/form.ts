@@ -4,6 +4,7 @@ import {
   type AdminAnnouncementRow,
   adminAnnouncementInputSchema,
 } from "@narriflow/validators/admin/announcements";
+import { fromUtcField, toUtcField } from "../../lib/format";
 
 export interface AnnouncementForm {
   title: string;
@@ -30,8 +31,8 @@ export const EMPTY_ANNOUNCEMENT: AnnouncementForm = {
   dismissible: true,
 };
 
-const toField = (value: string | null) => value?.slice(0, 16) ?? "";
-const toTime = (value: string) => (value ? `${value}:00.000Z` : null);
+/** Text that is no time goes to the schema as it is, which refuses it. */
+const toTime = (value: string) => (value ? (fromUtcField(value) ?? value) : null);
 
 export function announcementForm(row: AdminAnnouncementRow): AnnouncementForm {
   return {
@@ -41,8 +42,8 @@ export function announcementForm(row: AdminAnnouncementRow): AnnouncementForm {
     linkLabel: row.linkLabel ?? "",
     linkUrl: row.linkUrl ?? "",
     audienceTiers: row.audienceTiers,
-    startsAt: toField(row.startsAt),
-    endsAt: toField(row.endsAt),
+    startsAt: toUtcField(row.startsAt),
+    endsAt: toUtcField(row.endsAt),
     dismissible: row.dismissible,
   };
 }

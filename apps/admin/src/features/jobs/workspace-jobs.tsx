@@ -3,8 +3,8 @@ import { adminWorkspaceProjectsOptions } from "@narriflow/api-client/admin/jobs"
 import { SegmentedControl } from "@narriflow/ui/components/segmented-control";
 import {
   ADMIN_JOB_KINDS,
-  adminJobListQueries,
   type AdminJobKind,
+  adminJobListQueries,
   adminWorkspaceProjectsQuery,
 } from "@narriflow/validators/admin/jobs";
 import { useQuery } from "@tanstack/react-query";
