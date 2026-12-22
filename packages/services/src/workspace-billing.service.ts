@@ -301,11 +301,14 @@ export interface WorkspaceBillingProvider extends WorkspacePlanChangeProvider {
     input: { workspaceId: string; subscriptionId: string },
     idempotencyKey: string,
   ): Promise<void>;
-  /** Sets a free plan's cancellation back to the end of its trial. */
+  /**
+   * Sets a free plan's cancellation back to the end of its trial, as the provider has it now.
+   * Answers that end, or null when this is not this Workspace's running free plan.
+   */
   endFreePlanAtTrialEnd?(
-    input: { workspaceId: string; subscriptionId: string; trialEnd: Date },
-    idempotencyKey: string,
-  ): Promise<void>;
+    input: { workspaceId: string; subscriptionId: string },
+    idempotencyKeyFor: (trialEnd: Date) => string,
+  ): Promise<{ trialEnd: Date; cancelAt: Date } | null>;
 }
 
 export interface ProviderCheckoutSession {
@@ -500,6 +503,8 @@ export interface WorkspaceBillingStore extends WorkspacePlanChangeStore {
     expectedSessionId: string | null;
     now: Date;
   }): Promise<boolean>;
+  /** Frees the slot if its holder has no session and a client key that starts with this. */
+  releaseCheckoutSlotOfKey(input: { workspaceId: string; clientKeyPrefix: string }): Promise<void>;
   bindCheckoutCustomer(input: {
     workspaceId: string;
     attemptId: string;
@@ -613,6 +618,8 @@ export class WorkspaceBillingError extends ExpectedDomainFailureError<
       kind: workspaceBillingFailureCatalog[code],
       message: workspaceBillingSafeMessages[code],
       ...(details ? { details } : {}),
+      // The account was held by another change, so this one did not run.
+      rerunnable: code === "plan_change_busy",
     });
     this.name = "WorkspaceBillingError";
   }
@@ -963,6 +970,17 @@ export function createPrismaWorkspaceBillingStore(options: {
         data: { activeBillingAccountId: null },
       });
       return released.count === 1;
+    },
+    async releaseCheckoutSlotOfKey(input) {
+      await prisma.workspaceCheckoutAttempt.updateMany({
+        where: {
+          billingAccount: { workspaceId: input.workspaceId },
+          activeBillingAccountId: { not: null },
+          providerSessionId: null,
+          clientIdempotencyKey: { startsWith: input.clientKeyPrefix },
+        },
+        data: { activeBillingAccountId: null },
+      });
     },
     async bindCheckoutCustomer(input) {
       await prisma.$transaction(async (tx) => {
@@ -1943,15 +1961,18 @@ export function createWorkspaceBillingModule(dependencies: {
       if (!complimentary || !trialEnd || cancelAt === undefined || (cancelAt && cancelAt <= trialEnd)) continue;
       try {
         if (!dependencies.provider.endFreePlanAtTrialEnd) throw new WorkspaceBillingError("plan_change_not_configured");
-        await callProvider("end_free_plan", () =>
+        const ends = await callProvider("end_free_plan", () =>
           dependencies.provider.endFreePlanAtTrialEnd!(
-            { workspaceId, subscriptionId: candidate.id, trialEnd },
+            { workspaceId, subscriptionId: candidate.id },
             // Per claim: Stripe replays a key for a day, and the end can be removed twice.
-            `workspace-free-plan-end-${candidate.id}-${trialEnd.getTime() / 1000}-${attemptId}`,
+            (end) => `workspace-free-plan-end-${candidate.id}-${end.getTime() / 1000}-${attemptId}`,
           ),
         );
-        candidate.cancelAt = trialEnd;
-        candidate.cancelAtPeriodEnd = true;
+        if (ends) {
+          candidate.trialEnd = ends.trialEnd;
+          candidate.cancelAt = ends.cancelAt;
+          candidate.cancelAtPeriodEnd = true;
+        }
       } catch {
         freePlanEndFailed = true;
         dependencies.diagnostics.record({ level: "warn", message: "workspace_billing_free_plan_end_failed", workspaceId, phase: "current_state" });

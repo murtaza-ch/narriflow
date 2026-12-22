@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ExpectedDomainFailureError } from "../expected-domain-failure";
+import { WorkspaceBillingError } from "../workspace-billing.service";
 import {
   ADMIN_ACTION_ABANDONED_AFTER_MS,
   type AdminActionRequest,
@@ -231,6 +232,22 @@ describe("provider actions", () => {
     expect(calls).toBe(2);
     expect(await run()).toEqual({ refunded: 1 });
     expect(rows()).toBe(1);
+  });
+
+  test("an action that could not start is told so, and is not answered that way for good", async () => {
+    const { actions, row } = build();
+    let busy = true;
+    const run = () =>
+      actions.provider(request(), async (auditEventId) => {
+        if (busy) throw new WorkspaceBillingError("plan_change_busy");
+        return { result: { auditEventId } };
+      });
+    expect(await code(run())).toBe("plan_change_busy");
+    expect(row()).toMatchObject({ status: "failed", errorCode: "plan_change_busy" });
+
+    busy = false;
+    expect(await run()).toEqual({ auditEventId: "audit-1" });
+    expect(row()).toMatchObject({ status: "succeeded" });
   });
 
   test("a request whose claim was taken over does not report success", async () => {

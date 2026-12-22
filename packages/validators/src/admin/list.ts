@@ -60,6 +60,7 @@ export function adminBoolean() {
 
 export const ADMIN_DATE_PRESETS = [
   "today",
+  "24h",
   "7d",
   "30d",
   "90d",
@@ -72,13 +73,15 @@ export const ADMIN_DATE_PRESET_LABELS: Readonly<
   Record<AdminDatePreset, string>
 > = {
   today: "Today",
+  "24h": "Last 24 hours",
   "7d": "Last 7 days",
   "30d": "Last 30 days",
   "90d": "Last 90 days",
   "365d": "Last 365 days",
 };
 
-const PRESET_DAYS: Record<AdminDatePreset, number> = {
+/** Calendar days, today included. `24h` is a rolling window, not a day. */
+const PRESET_DAYS: Record<Exclude<AdminDatePreset, "24h">, number> = {
   today: 1,
   "7d": 7,
   "30d": 30,
@@ -128,6 +131,7 @@ export function adminDateBounds(
 ): { gte?: Date; lt?: Date } {
   const range = parseAdminDateRange(value);
   if (!range) return {};
+  if (range.preset === "24h") return { gte: new Date(now.getTime() - DAY_MS) };
   if (range.preset) {
     const today = Date.UTC(
       now.getUTCFullYear(),

@@ -39,7 +39,8 @@ export function getLocalFetchDeviceExecution(bindings: ApiWorkerBindings) {
   };
   return createLocalFetchDeviceExecution({
     database,
-    requireActor: scope => workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "processing.consume"),
+    // The imports this fetches were accepted earlier.
+    requireActor: scope => workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "processing.consume", { acceptedWork: true }),
     delivery: {
       read: id => readExecutionDispatch(database(), id),
       replay: reference => deliverLocalFetchReference(reference, bindings),

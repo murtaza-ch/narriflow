@@ -147,6 +147,12 @@ describe("date ranges", () => {
     });
   });
 
+  test("24h is a rolling window, not the calendar day", () => {
+    expect(adminDateBounds("24h", now)).toEqual({
+      gte: new Date("2026-03-09T23:30:00.000Z"),
+    });
+  });
+
   test("an explicit end date includes that whole day", () => {
     expect(adminDateBounds("2026-02-01..2026-02-28", now)).toEqual({
       gte: new Date("2026-02-01T00:00:00.000Z"),

@@ -11,11 +11,18 @@ function build({ pinned = 0 } = {}) {
   const note = { staffUserId: "author", pinned: false, deletedAt: null as Date | null, body: "first" };
   const finished: unknown[] = [];
   const created: unknown[] = [];
+  const reads: string[] = [];
   const tx = {
-    $queryRaw: async () => [],
+    $queryRaw: async () => {
+      reads.push("lock");
+      return [];
+    },
     user: { findUnique: async () => ({ id: "user-1" }) },
     staffNote: {
-      findUnique: async () => note,
+      findUnique: async ({ select }: { select: { pinned?: boolean } }) => {
+        if (select.pinned) reads.push("pin state");
+        return note;
+      },
       count: async () => pinned,
       create: async ({ data }: { data: unknown }) => {
         created.push(data);
@@ -41,7 +48,7 @@ function build({ pinned = 0 } = {}) {
     transaction: (run) => run(tx),
   };
   const notes = createAdminNotes({ actions: createAdminActions(store) as unknown as AdminActions });
-  return { note, finished, created, notes };
+  return { note, finished, created, notes, reads };
 }
 
 function request(userId: string, role: StaffRole): AdminActionRequest {
@@ -101,6 +108,13 @@ describe("pinning", () => {
     expect(await code(notes.update("n", { pinned: true }, staff))).toBe("note_pin_limit");
     expect(created).toEqual([]);
     expect(note.pinned).toBe(false);
+  });
+
+  test("reads a note's pin state only once it holds the record's lock, even if already pinned", async () => {
+    const { note, notes, reads } = build();
+    note.pinned = true;
+    await notes.update("n", { pinned: true }, staff);
+    expect(reads).toEqual(["lock", "pin state"]);
   });
 
   test("leaves unpinned notes, edits of a pinned one and the 50th pin alone", async () => {

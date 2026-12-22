@@ -17,7 +17,7 @@ import {
 } from "./openai-assisted-copy-provider";
 import { requirePlanFeature } from "./plan-features";
 import { accessibleProjectWhere } from "./project-access";
-import { workspaceService } from "./workspace.service";
+import { type ActorCheck, workspaceService } from "./workspace.service";
 import { requirePrisma } from "./require-prisma";
 import { OPENAI_TEXT_MODEL } from "./openai-models";
 
@@ -227,7 +227,7 @@ function timeoutMs(environment: ServiceEnvironment) {
 		: 30_000;
 }
 
-function productionModule(environment: ServiceEnvironment = readServiceEnvironment(), beforeWrite?: BeforeCopyWrite) {
+function productionModule(environment: ServiceEnvironment = readServiceEnvironment(), beforeWrite?: BeforeCopyWrite, check?: ActorCheck) {
 	const apiKey = environment.OPENAI_API_KEY ?? "";
 	const model =
 		environment.OPENAI_ASSISTED_COPY_MODEL ??
@@ -245,6 +245,7 @@ function productionModule(environment: ServiceEnvironment = readServiceEnvironme
 				actorUserId,
 				workspaceId,
 				permission,
+				check,
 			);
 			requirePlanFeature(actor.pricingTier, "publishing.assistedCopy");
 		},
@@ -287,8 +288,8 @@ function productionModule(environment: ServiceEnvironment = readServiceEnvironme
 }
 
 export class AssistedSocialCopyService {
-	generate(input: GenerateAssistedCopyInput, options: {beforeWrite?: BeforeCopyWrite} = {}) {
-		return productionModule(readServiceEnvironment(),options.beforeWrite).generate(input);
+	generate(input: GenerateAssistedCopyInput, options: {beforeWrite?: BeforeCopyWrite} & ActorCheck = {}) {
+		return productionModule(readServiceEnvironment(),options.beforeWrite,options).generate(input);
 	}
 
 	requireProvenance(

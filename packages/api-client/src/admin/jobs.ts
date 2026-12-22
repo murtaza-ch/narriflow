@@ -1,6 +1,7 @@
 import type { JobsRoutes } from "@narriflow/api/types/admin-jobs";
 import type {
   AdminJobAction,
+  AdminJobHistoryRange,
   AdminJobKind,
   AdminJobsListQuery,
   AdminWorkspaceProjectsQuery,
@@ -53,6 +54,23 @@ export function adminJobAttentionOptions(transport: ApiTransport, scope: Identit
       const response = await client.attention.$get({}, { init: { signal } });
       return response.json();
     },
+  });
+}
+
+export function adminJobHistoryOptions(
+  transport: ApiTransport,
+  scope: IdentityScope,
+  kind: AdminJobKind,
+  range: AdminJobHistoryRange,
+) {
+  const client = jobsClient(transport.identity(scope));
+  return queryOptions({
+    queryKey: adminKey(scope, "jobs", "detail", { part: "history", kind, range }),
+    queryFn: async ({ signal }) => {
+      const response = await client[":kind"].history.$get({ param: { kind }, query: { range } }, { init: { signal } });
+      return response.json();
+    },
+    placeholderData: keepPreviousData,
   });
 }
 

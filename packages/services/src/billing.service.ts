@@ -528,17 +528,21 @@ export class BillingService {
             { idempotencyKey },
           );
         },
-        endFreePlanAtTrialEnd: async (input, idempotencyKey) => {
+        endFreePlanAtTrialEnd: async (input, idempotencyKeyFor) => {
           const stripe = this.stripe();
+          // Decided from this read alone: the plan may have been extended since the caller saw it.
           const subscription = await stripe.subscriptions.retrieve(input.subscriptionId);
-          if (subscription.metadata.workspaceId !== input.workspaceId || subscription.metadata.complimentary !== "true") {
-            throw new WorkspaceBillingError("plan_change_conflict");
-          }
+          const { status, metadata, trial_end: trialEnd, cancel_at: cancelAt } = subscription;
+          if (status !== "trialing" || !trialEnd) return null;
+          if (metadata.workspaceId !== input.workspaceId || metadata.complimentary !== "true") return null;
+          const trialEndsAt = new Date(trialEnd * 1000);
+          if (cancelAt && cancelAt <= trialEnd) return { trialEnd: trialEndsAt, cancelAt: new Date(cancelAt * 1000) };
           await stripe.subscriptions.update(
             input.subscriptionId,
-            { cancel_at: input.trialEnd.getTime() / 1000, proration_behavior: "none" },
-            { idempotencyKey },
+            { cancel_at: trialEnd, proration_behavior: "none" },
+            { idempotencyKey: idempotencyKeyFor(trialEndsAt) },
           );
+          return { trialEnd: trialEndsAt, cancelAt: trialEndsAt };
         },
       };
   }

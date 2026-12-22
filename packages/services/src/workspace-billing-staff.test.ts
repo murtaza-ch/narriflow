@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type Stripe from "stripe";
+import { createWorkspaceBillingStripeContractHarness } from "./billing.service";
 import { createInMemoryWorkspaceBillingStore } from "./workspace-billing.memory-store-test-support";
 import {
   createBillingCatalog,
@@ -93,6 +94,7 @@ function world(options: { subscriptions?: FakeSubscription[]; customerId?: strin
       },
       update: (id: string, params: Record<string, unknown>, request: unknown) => {
         const value = find(id);
+        if (params.metadata) value.metadata = { ...value.metadata, ...(params.metadata as Record<string, string>) };
         if (params.cancel_at_period_end !== undefined) value.cancel_at_period_end = params.cancel_at_period_end as boolean;
         if (params.cancel_at !== undefined) value.cancel_at = params.cancel_at === "" ? null : (params.cancel_at as number);
         if (params.trial_end !== undefined) value.trial_end = params.trial_end as number;
@@ -175,9 +177,8 @@ function world(options: { subscriptions?: FakeSubscription[]; customerId?: strin
       throw new Error("not used");
     },
     createPortalSession: async () => ({ url: "https://billing.stripe.test/portal" }),
-    endFreePlanAtTrialEnd: async ({ subscriptionId, trialEnd }, key) => {
-      await stripe.subscriptions.update(subscriptionId, { cancel_at: trialEnd.getTime() / 1000 }, { idempotencyKey: key });
-    },
+    endFreePlanAtTrialEnd: createWorkspaceBillingStripeContractHarness().providerWith({ stripe, catalog })
+      .endFreePlanAtTrialEnd,
   };
   const clock = { now: () => NOW };
   const billing = createWorkspaceBillingModule({
@@ -190,7 +191,7 @@ function world(options: { subscriptions?: FakeSubscription[]; customerId?: strin
   });
   const staff = createStaffBilling({ stripe, billing, catalog, store, provider, clock, wait: async () => undefined });
   const made = (name: string) => calls.filter((entry) => entry.name === name);
-  return { staff, billing, store, stripe, made, subscriptions };
+  return { staff, billing, store, stripe, provider, made, subscriptions };
 }
 
 const freePlan = (auditEventId: string, endsOn = "2027-02-01") => ({
@@ -260,7 +261,30 @@ describe("free plan", () => {
 
       await staff.startFreePlan(freePlan("audit-1"));
       expect(subscriptions.size).toBe(1);
+      expect((await checkout(store)).kind).toBe("created");
     }
+  });
+
+  test("a rerun cancels a plan it finds that is not the one asked for", async () => {
+    const { staff, subscriptions, made } = world({ customerId: null });
+    const { subscriptionId } = await staff.startFreePlan(freePlan("audit-1"));
+    subscriptions.get(subscriptionId)!.cancel_at = null;
+
+    await expect(staff.startFreePlan(freePlan("audit-1"))).rejects.toMatchObject({ code: "staff_billing_refused" });
+    expect(subscriptions.get(subscriptionId)!.status).toBe("canceled");
+    await expect(staff.startFreePlan(freePlan("audit-1"))).rejects.toMatchObject({
+      code: "staff_billing_subscription_ended",
+    });
+    expect(made("subscriptions.cancel")).toHaveLength(1);
+  });
+
+  test("a rerun keeps a plan whose end staff have moved since", async () => {
+    const { staff, made } = world({ customerId: null });
+    const { subscriptionId } = await staff.startFreePlan(freePlan("audit-1"));
+    await staff.changeFreePlanEnd({ workspaceId: WORKSPACE, subscriptionId, endsOn: "2027-03-01", auditEventId: "audit-2" });
+
+    expect((await staff.startFreePlan(freePlan("audit-1"))).subscriptionId).toBe(subscriptionId);
+    expect(made("subscriptions.cancel")).toHaveLength(0);
   });
 
   test("a refusal by Stripe frees the Checkout slot", async () => {
@@ -311,6 +335,29 @@ describe("free plan", () => {
     const keys = made("subscriptions.update").map((entry) => (entry.args[2] as { idempotencyKey: string }).idempotencyKey);
     expect(new Set(keys).size).toBe(2);
     for (const key of keys) expect(key).toContain(`${subscriptionId}-${subscription.trial_end}`);
+  });
+
+  test.each([
+    ["writes nothing over an extension that set both ends", true, 0],
+    ["writes the new end when the extension left the cancellation off", false, 1],
+  ])("an end repair %s", async (_name, extensionSetsCancel, updates) => {
+    const { staff, billing, provider, subscriptions, made } = world({ customerId: null });
+    const { subscriptionId } = await staff.startFreePlan(freePlan("audit-1"));
+    const subscription = subscriptions.get(subscriptionId)!;
+    const extended = subscription.trial_end! + 30 * 86_400;
+    subscription.cancel_at = null;
+    const read = provider.retrieveCurrentState;
+    provider.retrieveCurrentState = async (...args) => {
+      const stale = await read(...args);
+      subscription.trial_end = extended;
+      if (extensionSetsCancel) subscription.cancel_at = extended;
+      return stale;
+    };
+    await billing.reconcileCurrentState(WORKSPACE);
+
+    expect(subscription.trial_end).toBe(extended);
+    expect(subscription.cancel_at).toBe(extended);
+    expect(made("subscriptions.update")).toHaveLength(updates);
   });
 
   test("ends early, and a rerun finds it already ended", async () => {

@@ -177,14 +177,20 @@ export function createAdminActions<Tx>(store: AdminActionStore<Tx>, now: () => D
 
   async function fail(claim: { id: string; claimedAt: Date }, error: unknown): Promise<never> {
     if (error instanceof ClaimLost) throw inProgress();
-    const finish: AdminAuditFinish = isExpectedDomainFailure(error)
-      ? {
-          status: "refused",
-          finishedAt: now(),
-          errorCode: error.code,
-          result: { kind: error.kind, message: error.message, ...(error.details ? { details: error.details } : {}) },
-        }
-      : { status: "failed", finishedAt: now(), errorCode: "internal_error" };
+    // A refusal is replayed forever. What never started is stored as failed, so it runs again.
+    const finish: AdminAuditFinish =
+      isExpectedDomainFailure(error) && !error.rerunnable
+        ? {
+            status: "refused",
+            finishedAt: now(),
+            errorCode: error.code,
+            result: { kind: error.kind, message: error.message, ...(error.details ? { details: error.details } : {}) },
+          }
+        : {
+            status: "failed",
+            finishedAt: now(),
+            errorCode: isExpectedDomainFailure(error) ? error.code : "internal_error",
+          };
     try {
       await store.finish(claim.id, claim.claimedAt, finish);
     } catch {

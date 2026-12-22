@@ -67,6 +67,33 @@ describe("what a support session reads", () => {
       expect(lifetime).toBeLessThanOrEqual(600);
     }));
 
+  test("an uploaded library file answers with its thumbnail and no link to the file", () =>
+    withServiceEnvironment(R2, async () => {
+      const originals = [
+        "workspaces/w1/visual-assets/a1.png",
+        "workspaces/w1/audio-assets/a2.mp3",
+        "workspaces/w1/brand-fonts/f1.ttf",
+        "visual-assets/u1/a3.mp4",
+      ];
+      const links = await Promise.all(originals.map((key) => presignDownloadUrl({ key })));
+      const thumbnailUrl = await presignDownloadUrl({ key: "workspaces/w1/visual-assets/thumbnails/a1" });
+      const answer = (await read({ title: "Logo sting", links, thumbnailUrl })) as { thumbnailUrl: string };
+      expect(answer).toMatchObject({ title: "Logo sting", links: [null, null, null, null] });
+      expect(new URL(answer.thumbnailUrl).pathname).toBe(new URL(thumbnailUrl).pathname);
+    }));
+
+  test("no link outlives the session, however long the answer took", () =>
+    withServiceEnvironment(R2, async () => {
+      const sessionEnd = new Date(Date.now() + 90_500);
+      const signed = await presignDownloadUrl({ key: "projects/p1/renders/c1/9x16.mp4" });
+      const { url } = (await read({ url: signed }, sessionEnd)) as { url: string };
+      const params = new URL(url).searchParams;
+      const signedAt = Date.parse(
+        params.get("X-Amz-Date")!.replace(/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/, "$1-$2-$3T$4:$5:$6Z"),
+      );
+      expect(signedAt + Number(params.get("X-Amz-Expires")) * 1000).toBeLessThanOrEqual(sessionEnd.getTime());
+    }));
+
   test("a link never gets longer than it was granted", () =>
     withServiceEnvironment(R2, async () => {
       const signed = await presignDownloadUrl({ key: "brand/logo.png", expiresIn: 60 });

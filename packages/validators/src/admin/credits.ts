@@ -118,6 +118,16 @@ export const adminCreditUsageQuery = adminListQuery({
 });
 export type AdminCreditUsageQuery = z.output<typeof adminCreditUsageQuery>;
 
+export const ADMIN_CREDIT_DAYS_MAX = 365;
+
+export const adminCreditDaysQuery = z.strictObject({
+  days: z.coerce.number().int().min(1).max(ADMIN_CREDIT_DAYS_MAX).default(30),
+});
+
+/** Settled credits per UTC day, oldest first, ending with today. */
+export const adminCreditDaysSchema = z.object({ days: z.array(z.object({ date: z.string(), used: z.number() })) });
+export type AdminCreditDays = z.infer<typeof adminCreditDaysSchema>;
+
 /** One project's credits. Carries no title or other customer content. */
 export const adminCreditUsageRowSchema = z.object({
   id: z.string(),

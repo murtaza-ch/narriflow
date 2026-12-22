@@ -34,9 +34,13 @@ async function requireSubject(tx: Prisma.TransactionClient, { targetType, target
   if (!found) throw missing(targetType === "user" ? "This user was not found." : "This Workspace was not found.");
 }
 
-/** Lists show every pinned note at once, so there can be no more than that. Pins on a record take turns. */
-async function requirePinRoom(tx: Prisma.TransactionClient, { targetType, targetId }: AdminSubject) {
+/** Pins on a record take turns. Take this before reading a pin state or the pin count. */
+async function lockPins(tx: Prisma.TransactionClient, { targetId }: Pick<AdminSubject, "targetId">) {
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`staff-note-pin:${targetId}`}, 0)) IS NULL AS "locked"`;
+}
+
+/** Lists show every pinned note at once, so there can be no more than that. */
+async function requirePinRoom(tx: Prisma.TransactionClient, { targetType, targetId }: AdminSubject) {
   const pinned = await tx.staffNote.count({ where: { targetType, targetId, pinned: true, deletedAt: null } });
   if (pinned < PINNED_LIMIT) return;
   throw new ExpectedDomainFailureError({
@@ -127,7 +131,10 @@ export function createAdminNotes(options: AdminNotesOptions) {
     create(subject: AdminSubject, command: Required<AdminNoteCreateCommand>, request: AdminActionRequest) {
       return actions.database(request, async (tx) => {
         await requireSubject(tx, subject);
-        if (command.pinned) await requirePinRoom(tx, subject);
+        if (command.pinned) {
+          await lockPins(tx, subject);
+          await requirePinRoom(tx, subject);
+        }
         const note = await tx.staffNote.create({
           data: { ...subject, body: command.body, pinned: command.pinned, staffUserId: request.staff.userId },
           select: { id: true },
@@ -138,6 +145,11 @@ export function createAdminNotes(options: AdminNotesOptions) {
 
     update(noteId: string, command: AdminNoteUpdateCommand, request: AdminActionRequest) {
       return actions.database(request, async (tx) => {
+        if (command.pinned) {
+          // A note never moves, so its record can be read ahead of the lock.
+          const subject = await tx.staffNote.findUnique({ where: { id: noteId }, select: { targetId: true } });
+          if (subject) await lockPins(tx, subject);
+        }
         const note = await changeableNote(tx, noteId, request.staff);
         if (command.pinned && !note.pinned) await requirePinRoom(tx, note);
         await tx.staffNote.update({ where: { id: noteId }, data: command, select: { id: true } });

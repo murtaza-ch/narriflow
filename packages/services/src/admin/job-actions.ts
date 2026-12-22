@@ -49,8 +49,11 @@ export function createAdminJobActions(dependencies: JobActionDependencies) {
     const { id, projectId, workspaceId, ownerUserId: actorUserId } = target;
     if (target.kind === "imports") {
       if (action !== "retry") throw unsupported();
-      // The job staff looked at, so a newer attempt is never retried in its place.
-      const queued = await dependencies.ingest().retry({ projectId, workspaceId, actorUserId, expectedJobId: id });
+      // The job staff looked at, so a newer attempt is never retried in its place. The new
+      // attempt takes the audit event's ID, so a re-run answers with it instead of "superseded".
+      const queued = await dependencies
+        .ingest()
+        .retry({ projectId, workspaceId, actorUserId, expectedJobId: id, attemptId: auditEventId });
       return { queuedJobId: queued.queuedJobId, attemptsUsed: queued.attemptsUsed };
     }
     if (target.kind === "exports") {

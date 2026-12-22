@@ -16,6 +16,25 @@ function creditsClient(transport: BoundTransport) {
   return createRpcClient<CreditsRoutes>(transport).admin.credits.workspaces[":workspaceId"];
 }
 
+export function adminWorkspaceCreditDaysOptions(
+  transport: ApiTransport,
+  scope: IdentityScope,
+  workspaceId: string,
+  days = 30,
+) {
+  const client = createRpcClient<CreditsRoutes>(transport.identity(scope)).admin.workspaces[":workspaceId"].credits;
+  return queryOptions({
+    queryKey: adminKey(scope, "credits", "detail", { workspaceId, days }),
+    queryFn: async ({ signal }) => {
+      const response = await client.daily.$get(
+        { param: { workspaceId }, query: { days: String(days) } },
+        { init: { signal } },
+      );
+      return response.json();
+    },
+  });
+}
+
 export function adminWorkspaceCreditsOptions(transport: ApiTransport, scope: IdentityScope, workspaceId: string) {
   const client = creditsClient(transport.identity(scope));
   return queryOptions({

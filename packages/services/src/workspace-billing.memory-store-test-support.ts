@@ -195,6 +195,13 @@ export function createInMemoryWorkspaceBillingStore(
       releaseSlot(attempt);
       return true;
     },
+    async releaseCheckoutSlotOfKey(input) {
+      const holderId = checkoutSlots.get(input.workspaceId);
+      const holder = [...checkoutAttempts.values()].find((candidate) => candidate.id === holderId);
+      if (holder && !holder.providerSessionId && holder.clientIdempotencyKey.startsWith(input.clientKeyPrefix)) {
+        releaseSlot(holder);
+      }
+    },
     async bindCheckoutCustomer(input) {
       const row = rows.get(input.workspaceId);
       if (!row) throw new WorkspaceBillingError("workspace_not_found");

@@ -158,6 +158,14 @@ export function normalizeWorkspaceName(value: string) {
   return name;
 }
 
+export interface ActorCheck {
+  /**
+   * Set only by server work already accepted from this person: suspending them
+   * refuses new work, not that. Membership, role and Workspace state still apply.
+   */
+  acceptedWork?: boolean;
+}
+
 export class WorkspaceService {
   async listAccessibleWorkspaces(userId: string) {
     return requiredPrisma().workspaceMember.findMany({
@@ -255,7 +263,7 @@ export class WorkspaceService {
    * unavailable (role, status, plan) instead of refusing outright; anything
    * that acts goes through `requireActor`.
    */
-  async findActor(userId: string, workspaceId: string): Promise<WorkspaceActorContext | null> {
+  async findActor(userId: string, workspaceId: string, check: ActorCheck = {}): Promise<WorkspaceActorContext | null> {
     const membership = await requiredPrisma().workspaceMember.findUnique({
       where: { workspaceId_userId: { workspaceId, userId } },
       select: {
@@ -273,7 +281,7 @@ export class WorkspaceService {
         },
       },
     });
-    if (!membership || membership.user.deletedAt || membership.user.suspendedAt) return null;
+    if (!membership || membership.user.deletedAt || (membership.user.suspendedAt && !check.acceptedWork)) return null;
     return {
       actorUserId: userId,
       workspaceId: membership.workspace.id,
@@ -290,8 +298,9 @@ export class WorkspaceService {
     userId: string,
     workspaceId: string,
     capability: WorkspaceCapability = "content.view",
+    check: ActorCheck = {},
   ): Promise<WorkspaceActorContext> {
-    const context = await this.findActor(userId, workspaceId);
+    const context = await this.findActor(userId, workspaceId, check);
     if (!context) {
       throw new WorkspaceOperationError(
         "workspace_access_denied",

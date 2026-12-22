@@ -1338,7 +1338,8 @@ model WorkspaceBillingAccount {
   @@index([reconciliationEpoch, nextReconcileAt, id], map: "WorkspaceBillingAccount_recovery_page_idx")
   @@index([createdAt, id, reconciliationEpoch], map: "WorkspaceBillingAccount_restore_page_idx")
   @@index([currentPeriodEndAt, id])
-  @@index([lastVerifiedAt, id])
+  // The migration also says NULLS LAST, to match the list's keyset order.
+  @@index([lastVerifiedAt(sort: Desc), id(sort: Desc)])
   @@index([health, currentPeriodEndAt])
   @@index([providerStatus, firstPastDueAt])
 }

@@ -81,7 +81,7 @@ const messages: Record<StaffBillingErrorCode, string> = {
 
 export class StaffBillingError extends ExpectedDomainFailureError<StaffBillingErrorCode> {
   constructor(code: StaffBillingErrorCode, message: string = messages[code]) {
-    super({ code, kind: staffBillingFailures[code], message });
+    super({ code, kind: staffBillingFailures[code], message, rerunnable: code === "staff_billing_busy" });
     this.name = "StaffBillingError";
   }
 }
@@ -206,6 +206,21 @@ export function createStaffBilling(dependencies: {
     return Math.floor(endsAt / 1000);
   }
 
+  /** Starts the client key of every Checkout slot this action takes. */
+  const ownSlotKey = (auditEventId: string) => `complimentary-${auditEventId}-`;
+
+  /**
+   * Refuses a subscription that is not the free plan asked for, and cancels it so it cannot
+   * charge. One whose end staff have since moved was made as asked.
+   */
+  async function requireAsRequested(subscription: Stripe.Subscription, endsAt: number) {
+    const { status, trial_end: trialEnd, cancel_at: cancelAt, metadata } = subscription;
+    if (status === "trialing" && cancelAt === trialEnd && (trialEnd === endsAt || metadata.endChangedBy)) return;
+    if (hasEnded(subscription)) throw new StaffBillingError("staff_billing_subscription_ended");
+    await stripe.subscriptions.cancel(subscription.id);
+    throw new StaffBillingError("staff_billing_refused", "Stripe did not create the free plan as requested, so it was cancelled");
+  }
+
   /** The Billing Account's one Checkout slot, so no Checkout can finish beside the free plan. */
   async function takeCheckoutSlot(input: {
     workspaceId: string;
@@ -215,7 +230,7 @@ export function createStaffBilling(dependencies: {
     auditEventId: string;
   }): Promise<WorkspaceCheckoutAttempt> {
     const { workspaceId } = input;
-    const ownKey = `complimentary-${input.auditEventId}-`;
+    const ownKey = ownSlotKey(input.auditEventId);
     for (let pass = 0; pass < 3; pass += 1) {
       const prepared = await store.prepareCheckoutAttempt({
         workspaceId,
@@ -404,7 +419,18 @@ export function createStaffBilling(dependencies: {
           const made = (await listSubscriptions(projection.providerCustomerId)).find(
             (subscription) => subscription.metadata.auditEventId === auditEventId,
           );
-          if (made) return made.id;
+          if (made) {
+            const releaseOwnSlot = () =>
+              store.releaseCheckoutSlotOfKey({ workspaceId, clientKeyPrefix: ownSlotKey(auditEventId) });
+            try {
+              await requireAsRequested(made, endsAt);
+            } catch (error) {
+              if (isExpectedDomainFailure(error)) await releaseOwnSlot();
+              throw error;
+            }
+            await releaseOwnSlot();
+            return made.id;
+          }
         }
         if (projection.status === "closed" || projection.status === "suspended") {
           throw new StaffBillingError("staff_billing_workspace_unavailable");
@@ -440,10 +466,7 @@ export function createStaffBilling(dependencies: {
               { idempotencyKey: `narriflow_comp_create_${auditEventId}` },
             ),
           );
-          if (subscription.status !== "trialing" || subscription.cancel_at !== endsAt || subscription.trial_end !== endsAt) {
-            await stripe.subscriptions.cancel(subscription.id);
-            throw new StaffBillingError("staff_billing_refused", "Stripe did not create the free plan as requested, so it was cancelled");
-          }
+          await requireAsRequested(subscription, endsAt);
           return subscription.id;
         };
         let subscriptionId: string;
@@ -471,7 +494,8 @@ export function createStaffBilling(dependencies: {
         const updated = await atStripe(() =>
           stripe.subscriptions.update(
             subscription.id,
-            { trial_end: endsAt, cancel_at: endsAt, proration_behavior: "none" },
+            // The marker tells a rerun of the start action that this end is staff's own.
+            { trial_end: endsAt, cancel_at: endsAt, proration_behavior: "none", metadata: { endChangedBy: input.auditEventId } },
             { idempotencyKey: `narriflow_comp_end_date_${input.auditEventId}` },
           ),
         );

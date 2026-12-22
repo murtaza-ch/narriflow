@@ -167,6 +167,21 @@ export const adminJobDetailSchema = z.object({
 });
 export type AdminJobDetail = z.infer<typeof adminJobDetailSchema>;
 
+/** Hours for `24h`, UTC days otherwise, ending with the current one. */
+export const ADMIN_JOB_HISTORY_RANGES = ["24h", "7d", "30d"] as const;
+export type AdminJobHistoryRange = (typeof ADMIN_JOB_HISTORY_RANGES)[number];
+
+export const adminJobHistoryQuery = z.strictObject({ range: z.enum(ADMIN_JOB_HISTORY_RANGES).default("7d") });
+
+/** Jobs by the time they last changed, as the list reads them. `other` is neither completed nor failed. */
+export const adminJobHistorySchema = z.object({
+  kind: adminJobKindSchema,
+  range: z.enum(ADMIN_JOB_HISTORY_RANGES),
+  /** Oldest first; `at` is the bucket's start. */
+  buckets: z.array(z.object({ at: z.string(), completed: z.number(), failed: z.number(), other: z.number() })),
+});
+export type AdminJobHistory = z.infer<typeof adminJobHistorySchema>;
+
 /** Failed or stuck jobs of each kind, for the tabs. */
 export const adminJobAttentionSchema = z.record(adminJobKindSchema, z.number());
 export type AdminJobAttention = z.infer<typeof adminJobAttentionSchema>;

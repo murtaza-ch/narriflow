@@ -85,6 +85,16 @@ test("a suspended person is no actor, for a service or for Zoom", bindServiceTes
   }
 })));
 
+test("work accepted before a suspension goes on, unless the Workspace itself is stopped", bindServiceTestEnvironment(globals.bind(async () => {
+  for (const [status, admitted] of [["active", true], ["suspended", false]] as const) {
+    const row = memberRow(new Date());
+    globals.client = { workspaceMember: { findUnique: async () => ({ ...row, workspace: { ...row.workspace, status } }) } } as unknown as PrismaClient;
+    const accepted = service.requireActor("owner", "workspace", "processing.consume", { acceptedWork: true });
+    expect(await accepted.then(() => true, () => false)).toBe(admitted);
+    expect(await service.requireActor("owner", "workspace", "processing.consume").then(() => true, () => false)).toBe(false);
+  }
+})));
+
 test("a suspended person cannot send a webhook", async () => {
   const delivery = new OutboundDeliveryService({} as never, {} as never);
   for (const [suspendedAt, outcome] of [[null, "allowed"], [new Date(), "outbound_delivery_missing"]] as const) {

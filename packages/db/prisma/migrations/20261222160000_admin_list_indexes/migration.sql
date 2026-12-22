@@ -19,7 +19,8 @@ CREATE INDEX "SocialPost_updatedAt_id_idx" ON "SocialPost"("updatedAt", "id");
 CREATE INDEX "ProcessingUsageReservation_actorUserId_createdAt_id_idx" ON "ProcessingUsageReservation"("actorUserId", "createdAt", "id");
 
 -- CreateIndex
-CREATE INDEX "WorkspaceBillingAccount_lastVerifiedAt_id_idx" ON "WorkspaceBillingAccount"("lastVerifiedAt", "id");
+-- The subscriptions list's order, newest check first. The Prisma schema cannot say NULLS LAST.
+CREATE INDEX "WorkspaceBillingAccount_lastVerifiedAt_id_idx" ON "WorkspaceBillingAccount"("lastVerifiedAt" DESC NULLS LAST, "id" DESC);
 
 -- CreateIndex
 CREATE INDEX "AdminAuditEvent_requestId_idx" ON "AdminAuditEvent"("requestId");

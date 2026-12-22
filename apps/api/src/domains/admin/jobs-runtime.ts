@@ -1,5 +1,6 @@
 import { adminActions } from "@narriflow/services/admin/admin-action-runtime";
 import { adminJobActions } from "@narriflow/services/admin/job-actions-runtime";
+import { readAdminJobHistory } from "@narriflow/services/admin/job-history";
 import {
   listAdminJobs,
   listAdminWorkspaceProjects,
@@ -16,6 +17,7 @@ export function createJobsRouteDeps(_config: ApiConfig): JobsRouteDeps {
       read: readAdminJob,
       attention: readAdminJobAttention,
       projects: listAdminWorkspaceProjects,
+      history: readAdminJobHistory,
     },
     actions: adminJobActions,
     adminActions,

@@ -1,5 +1,6 @@
 import type { AdminActions } from "@narriflow/services/admin/admin-action-runtime";
 import type { AdminJobActions, RetryableJobKind } from "@narriflow/services/admin/job-actions";
+import type { readAdminJobHistory } from "@narriflow/services/admin/job-history";
 import type {
   listAdminJobs,
   listAdminWorkspaceProjects,
@@ -9,6 +10,7 @@ import type {
 import {
   type AdminJobAction,
   adminJobCommandSchema,
+  adminJobHistoryQuery,
   adminJobKindSchema,
   adminJobListQueries,
   adminJobPublishAgainSchema,
@@ -35,6 +37,7 @@ export const jobsAdmission = {
   "GET /admin/jobs/renders": read,
   "GET /admin/jobs/exports": read,
   "GET /admin/jobs/posts": read,
+  "GET /admin/jobs/:kind/history": read,
   "GET /admin/jobs/:kind/:id": read,
   "GET /admin/jobs/workspaces/:id/projects": read,
   "POST /admin/jobs/imports/:id/retry": retry("job.import.retry"),
@@ -51,6 +54,7 @@ export interface JobsRouteDeps {
     read: typeof readAdminJob;
     attention: typeof readAdminJobAttention;
     projects: typeof listAdminWorkspaceProjects;
+    history: typeof readAdminJobHistory;
   };
   actions: AdminJobActions;
   adminActions: Pick<AdminActions, "provider">;
@@ -100,6 +104,13 @@ export function createJobsRoutes({ jobs, actions, adminActions }: JobsRouteDeps)
       uuidParams("id"),
       validate("query", adminWorkspaceProjectsQuery),
       async (c) => c.json(await jobs.projects(c.req.valid("param").id, c.req.valid("query"))),
+    )
+    // Before `:kind/:id`, which would read `history` as an ID.
+    .get(
+      "/admin/jobs/:kind/history",
+      validate("param", z.object({ kind: adminJobKindSchema })),
+      validate("query", adminJobHistoryQuery),
+      async (c) => c.json(await jobs.history(c.req.valid("param").kind, c.req.valid("query").range)),
     )
     .get("/admin/jobs/:kind/:id", jobParams, async (c) => {
       const { kind, id } = c.req.valid("param");

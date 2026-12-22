@@ -1,5 +1,7 @@
+import type { readAdminCreditDays } from "@narriflow/services/admin/credit-days";
 import type { AdminCredits } from "@narriflow/services/admin/credits";
 import {
+  adminCreditDaysQuery,
   adminCreditReasonSchema,
   adminCreditUsageQuery,
   adminGrantCreditsSchema,
@@ -19,6 +21,7 @@ const read = { kind: "staff", permission: "platform.read" } as const;
 export const creditsAdmission = {
   "GET /admin/credits/workspaces/:workspaceId": read,
   "GET /admin/credits/workspaces/:workspaceId/usage": read,
+  "GET /admin/workspaces/:workspaceId/credits/daily": read,
   "POST /admin/credits/workspaces/:workspaceId/grants": { kind: "staff", permission: "credits.grant", audit: "credits.grant" },
   "POST /admin/credits/workspaces/:workspaceId/grants/:grantId/revoke": { kind: "staff", permission: "credits.grant", audit: "credits.revoke" },
   "PUT /admin/credits/workspaces/:workspaceId/overrides/:limitKey": { kind: "staff", permission: "limits.override", audit: "limits.set" },
@@ -29,11 +32,12 @@ export const creditsAdmission = {
 /** Services the credits routes call. `credits-runtime.ts` supplies the production instances. */
 export interface CreditsRouteDeps {
   credits: AdminCredits;
+  creditDays: typeof readAdminCreditDays;
 }
 
 const target = (workspaceId: string) => ({ type: "workspace" as const, id: workspaceId, workspaceId });
 
-export function createCreditsRoutes({ credits }: CreditsRouteDeps) {
+export function createCreditsRoutes({ credits, creditDays }: CreditsRouteDeps) {
   const overrideParams = validate("param", z.object({ workspaceId: z.string().uuid(), limitKey: overridableLimitKeySchema }));
   return createRouteApp(creditsAdmission)
     .get("/admin/credits/workspaces/:workspaceId", uuidParams("workspaceId"), async (c) =>
@@ -41,6 +45,9 @@ export function createCreditsRoutes({ credits }: CreditsRouteDeps) {
     )
     .get("/admin/credits/workspaces/:workspaceId/usage", uuidParams("workspaceId"), validate("query", adminCreditUsageQuery), async (c) =>
       c.json(await credits.usage(c.req.valid("param").workspaceId, c.req.valid("query"))),
+    )
+    .get("/admin/workspaces/:workspaceId/credits/daily", uuidParams("workspaceId"), validate("query", adminCreditDaysQuery), async (c) =>
+      c.json(await creditDays(c.req.valid("param").workspaceId, c.req.valid("query").days)),
     )
     .post("/admin/credits/workspaces/:workspaceId/grants", uuidParams("workspaceId"), validate("json", adminGrantCreditsSchema), async (c) => {
       const { workspaceId } = c.req.valid("param");

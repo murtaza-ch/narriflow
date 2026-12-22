@@ -316,6 +316,8 @@ export async function markUserDeletedByClerkId(clerkId: string) {
 
     const user = await tx.user.findUnique({ where: { clerkId }, select: { id: true, deletedAt: true } });
     if (!user) return { count: 0 };
+    // The User row before any owned Workspace: suspension's order, so the two cannot deadlock.
+    await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${user.id}::uuid FOR NO KEY UPDATE`;
 
     const now = new Date();
     await tx.authIdentity.deleteMany({ where: { userId: user.id } });

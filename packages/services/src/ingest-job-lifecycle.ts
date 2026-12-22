@@ -794,11 +794,28 @@ export class IngestJobLifecycle {
     actorUserId: string;
     /** The attempt the caller was looking at; a newer one refuses the retry. */
     expectedJobId?: string;
+    /** The ID the new attempt takes, so a caller that lost the answer gets it again. */
+    attemptId?: string;
   }): Promise<{
     queuedJobId: string;
     attemptsUsed: number;
     maxAttempts: number;
   }> {
+    // Ahead of every check: the attempt exists, so what has changed since cannot refuse it.
+    if (input.attemptId) {
+      const made = await this.deps.prisma.ingestJob.findFirst({
+        where: { id: input.attemptId, projectId: input.projectId, project: { workspaceId: input.workspaceId } },
+        select: { createdAt: true },
+      });
+      if (made)
+        return {
+          queuedJobId: input.attemptId,
+          attemptsUsed: await this.deps.prisma.ingestJob.count({
+            where: { projectId: input.projectId, createdAt: { lte: made.createdAt } },
+          }),
+          maxAttempts: MAX_INGEST_RETRY_ATTEMPTS,
+        };
+    }
     await this.deps.requireRetryActor(input.actorUserId, input.workspaceId);
     return this.deps.prisma.$transaction(async (tx) => {
       await requireExecutionAdmissionOpen(tx);
@@ -869,6 +886,7 @@ export class IngestJobLifecycle {
         data: { ingestStatus: "queued", ingestErrorCode: null },
       });
       const job = await this.enqueue(tx, {
+        id: input.attemptId,
         projectId: input.projectId,
         jobType: last.jobType,
         payload: last.payload as Prisma.InputJsonValue,

@@ -78,6 +78,9 @@ export async function resolveSupportActor(input: {
 
 /** Finished files a customer downloads. A support session gets no link to one. */
 const DOWNLOAD_ONLY_KEY = /^projects\/[^/]+\/(exports|export-bundles)\//;
+/** Uploaded library files. A support session sees their thumbnails and details, never the file itself. */
+const LIBRARY_ORIGINAL_KEY =
+  /^(workspaces\/[^/]+\/(visual-assets|audio-assets|brand-fonts)|(visual-assets|brand-fonts)\/[^/]+)\/[^/]+$/;
 const R2_HOST = ".r2.cloudflarestorage.com";
 
 /** The key a signed R2 URL reads, or null when it is not one. */
@@ -89,16 +92,15 @@ function signedObjectKey(url: URL): string | null {
   return decodeURIComponent(parts.join("/")) || null;
 }
 
-/** The same object, inline, for no longer than the session has left. Null: no link at all. */
-async function shortened(value: string, secondsLeft: number): Promise<string | null> {
+/** The same object, inline, gone by the time the session ends. Null: no link at all. */
+async function shortened(value: string, endsAt: Date | undefined): Promise<string | null> {
   try {
     const url = new URL(value);
     const key = signedObjectKey(url);
     const granted = Number(url.searchParams.get("X-Amz-Expires"));
-    const expiresIn = Math.min(granted, secondsLeft);
-    if (!key || DOWNLOAD_ONLY_KEY.test(key) || !(expiresIn >= 1)) return null;
+    if (!endsAt || !key || DOWNLOAD_ONLY_KEY.test(key) || LIBRARY_ORIGINAL_KEY.test(key) || !(granted >= 1)) return null;
     const cacheControl = url.searchParams.get("response-cache-control");
-    return await presignDownloadUrl({ key, expiresIn, ...(cacheControl ? { cacheControl } : {}) });
+    return await presignDownloadUrl({ key, expiresIn: granted, notAfter: endsAt, ...(cacheControl ? { cacheControl } : {}) });
   } catch {
     return null;
   }
@@ -108,7 +110,7 @@ async function shortened(value: string, secondsLeft: number): Promise<string | n
  * One rule for every field of every answer, so a route added later is covered
  * too. Fields keep their type, so the web app reads them as usual.
  */
-async function withheld(value: unknown, field: string, secondsLeft: number): Promise<unknown> {
+async function withheld(value: unknown, field: string, endsAt: Date | undefined): Promise<unknown> {
   if (typeof value === "string") {
     // The source a customer pasted may be a private link.
     if (field === "sourceMediaUrl" || field === "sourceUrl") return "";
@@ -116,17 +118,17 @@ async function withheld(value: unknown, field: string, secondsLeft: number): Pro
     // Still truthy: pages ask only whether a file exists.
     if (/storageKeys?$/i.test(field)) return value && "hidden";
     if (value.startsWith("r2://")) return "";
-    return value.includes("X-Amz-Signature") ? shortened(value, secondsLeft) : value;
+    return value.includes("X-Amz-Signature") ? shortened(value, endsAt) : value;
   }
   if (Array.isArray(value)) {
     // What this member may do with a post. A viewer may do nothing, and some services still read the member's own role.
     if (field === "allowedActions") return [];
-    return Promise.all(value.map((item) => withheld(item, field, secondsLeft)));
+    return Promise.all(value.map((item) => withheld(item, field, endsAt)));
   }
   if (value === null || typeof value !== "object") return value;
   return Object.fromEntries(
     await Promise.all(
-      Object.entries(value).map(async ([name, item]) => [name, await withheld(item, name, secondsLeft)]),
+      Object.entries(value).map(async ([name, item]) => [name, await withheld(item, name, endsAt)]),
     ),
   );
 }
@@ -144,8 +146,7 @@ export async function supportSessionResponse(
   if (!response.headers.get("content-type")?.includes("application/json")) {
     return response.status >= 400 ? response : null;
   }
-  const secondsLeft = endsAt ? Math.floor((endsAt.getTime() - Date.now()) / 1000) : 0;
-  const body = await withheld(await response.json(), "", secondsLeft);
+  const body = await withheld(await response.json(), "", endsAt);
   const headers = new Headers(response.headers);
   headers.delete("content-length");
   return new Response(JSON.stringify(body), { status: response.status, headers });
