@@ -1,5 +1,4 @@
 /** Reads of the audit log. Rows are written by `admin-action.ts` only. */
-import { getPrismaClient } from "@narriflow/db/client";
 import {
   ADMIN_TARGET_TYPES,
   type AdminAuditDetail,
@@ -9,23 +8,17 @@ import {
   type AdminTargetType,
 } from "@narriflow/validators/admin/audit";
 import { adminDateBounds } from "@narriflow/validators/admin/list";
+import { isUuid } from "@narriflow/validators/identifiers";
 import type { Prisma } from "@prisma/client";
 import { ADMIN_ACTION_ABANDONED_AFTER_MS } from "./admin-action";
+import { database } from "./database";
 import { keysetPage } from "./keyset";
 import { readStaffUserIds } from "./staff";
-import { fullName } from "./workspaces";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function database() {
-  const prisma = getPrismaClient();
-  if (!prisma) throw new Error("DATABASE_URL is required for the admin dashboard");
-  return prisma;
-}
+import { fullName } from "./user-facts";
 
 export function auditSearch(q: string): Prisma.AdminAuditEventWhereInput {
   const exact = [{ targetId: q }, { requestId: q }, { idempotencyKey: q }];
-  if (UUID.test(q)) return { OR: [{ id: q }, { workspaceId: q }, { staffUserId: q }, ...exact] };
+  if (isUuid(q)) return { OR: [{ id: q }, { workspaceId: q }, { staffUserId: q }, ...exact] };
   const part = { contains: q, mode: "insensitive" as const };
   return { OR: [...exact, { action: part }, { staffEmail: part }, { reason: part }] };
 }
@@ -93,7 +86,7 @@ function toRow(row: Row, names: Names): AdminAuditListRow {
 /** A log row keeps IDs, so a page's people, Workspaces and announcements are named in one read each. */
 async function readNames(rows: readonly Row[]): Promise<Names> {
   const targets = (...types: AdminTargetType[]) =>
-    rows.flatMap((row) => (types.some((type) => type === row.targetType) && UUID.test(row.targetId) ? [row.targetId] : []));
+    rows.flatMap((row) => (types.some((type) => type === row.targetType) && isUuid(row.targetId) ? [row.targetId] : []));
   const unique = (ids: Array<string | null>) => [...new Set(ids.filter((id): id is string => id !== null))];
   const people = unique([...rows.map((row) => row.staffUserId), ...targets("user", "staff")]);
   const workspaces = unique([...rows.map((row) => row.workspaceId), ...targets("workspace")]);

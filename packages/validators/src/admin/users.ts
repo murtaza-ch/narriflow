@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { pricingTierSchema } from "../pricing";
 import { ADMIN_ACTION_STATUSES, adminReasonSchema } from "./audit";
-import { adminBoolean, adminDateRange, adminListQuery, adminMultiSelect, adminPage } from "./list";
+import { adminBoolean, adminDateRange, adminListQuery, adminMultiSelect } from "./list";
 import { adminTagFilter } from "./notes";
 import { staffRoleSchema } from "./permissions";
 import { ADMIN_WORKSPACE_ROLES, ADMIN_WORKSPACE_STATUSES } from "./workspaces";
@@ -40,8 +40,6 @@ export const adminUserRowSchema = z.object({
 });
 export type AdminUserRow = z.infer<typeof adminUserRowSchema>;
 
-export const adminUserPageSchema = adminPage(adminUserRowSchema);
-
 export const adminUserDetailSchema = adminUserRowSchema.omit({ workspaces: true }).extend({
   emailVerifiedAt: z.string().nullable(),
   providers: z.array(z.enum(["google", "apple", "microsoft", "email_password"])),
@@ -70,8 +68,6 @@ export const adminUserWorkspaceSchema = z.object({
 });
 export type AdminUserWorkspace = z.infer<typeof adminUserWorkspaceSchema>;
 
-export const adminUserWorkspacePageSchema = adminPage(adminUserWorkspaceSchema);
-
 export const adminUserApiKeysQuery = adminListQuery({
   filters: { active: adminBoolean() },
   sorts: ["createdAt"],
@@ -90,8 +86,6 @@ export const adminUserApiKeySchema = z.object({
   createdAt: z.string(),
 });
 export type AdminUserApiKey = z.infer<typeof adminUserApiKeySchema>;
-
-export const adminUserApiKeyPageSchema = adminPage(adminUserApiKeySchema);
 
 export const adminUserSessionSchema = z.object({
   id: z.string(),

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { adminReasonSchema } from "./audit";
-import { adminListQuery, adminMultiSelect, adminPage } from "./list";
+import { adminListQuery, adminMultiSelect } from "./list";
 import { STAFF_ROLES, staffRoleSchema } from "./permissions";
 
 export const ADMIN_STAFF_STATUSES = ["active", "disabled", "suspended"] as const;
@@ -36,8 +36,6 @@ export const adminStaffRowSchema = z.object({
   addedBy: z.string().nullable(),
 });
 export type AdminStaffRow = z.infer<typeof adminStaffRowSchema>;
-
-export const adminStaffPageSchema = adminPage(adminStaffRowSchema);
 
 export const adminStaffAddSchema = z.strictObject({
   reason: adminReasonSchema,

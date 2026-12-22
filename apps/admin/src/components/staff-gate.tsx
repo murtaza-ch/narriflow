@@ -4,12 +4,12 @@
  */
 import { ClerkFailed, ClerkProvider, SignIn, useAuth, useClerk } from "@clerk/react";
 import { isApiError } from "@narriflow/api-client";
+import { adminSessionOptions } from "@narriflow/api-client/admin/session";
 import { Button } from "@narriflow/ui/components/button";
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useEffect, useSyncExternalStore } from "react";
 import { useApp } from "../lib/app-context";
 import { StaffProvider } from "../lib/staff";
-import { staffSessionQueryOptions } from "../lib/staff-session";
 import { ClerkStepUpProvider } from "../lib/step-up";
 import { CopyableId } from "./copyable-id";
 import { GateLoading, GateMessage, GateScreen } from "./gate-screen";
@@ -98,7 +98,7 @@ function SignedInGate({ children }: { children: Render }) {
 
 function StaffCheck({ userId, actions, children }: { userId: string; actions: AccountActions; children: Render }) {
   const { env, runtime } = useApp();
-  const session = useQuery(staffSessionQueryOptions(runtime.transport.identity({ userId }), userId));
+  const session = useQuery(adminSessionOptions(runtime.transport, { userId }));
   const error = isApiError(session.error) ? session.error : null;
   const signOut = (
     <Button variant="outline" onClick={actions.signOut}>

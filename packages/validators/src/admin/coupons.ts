@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { adminReasonSchema } from "./audit";
-import { adminBoolean, adminListQuery, adminPage } from "./list";
+import { adminBoolean, adminListQuery } from "./list";
 
 const stripeId = z.string().trim().min(1).max(100);
 
@@ -37,8 +37,6 @@ export const adminCouponSchema = z.object({
   createdAt: z.string(),
 });
 export type AdminCoupon = z.infer<typeof adminCouponSchema>;
-export const adminCouponsPageSchema = adminPage(adminCouponSchema);
-
 export const adminPromotionCodeSchema = z.object({
   id: z.string(),
   code: z.string(),
@@ -54,8 +52,6 @@ export const adminPromotionCodeSchema = z.object({
   createdAt: z.string(),
 });
 export type AdminPromotionCode = z.infer<typeof adminPromotionCodeSchema>;
-export const adminPromotionCodesPageSchema = adminPage(adminPromotionCodeSchema);
-
 const code = z
   .string()
   .trim()
@@ -98,7 +94,3 @@ export const adminCreatePromotionCodeInput = z.strictObject({
 export type AdminCreatePromotionCodeInput = z.infer<typeof adminCreatePromotionCodeInput>;
 
 export const adminCouponReasonInput = z.strictObject({ reason: adminReasonSchema });
-
-export const adminCouponCreatedSchema = z.object({ couponId: z.string(), code: z.string().nullable() });
-export const adminPromotionCodeChangeSchema = z.object({ id: z.string(), code: z.string() });
-export const adminCouponDeletedSchema = z.object({ couponId: z.string() });

@@ -1,10 +1,9 @@
-import { getPrismaClient } from "@narriflow/db/client";
 import type {
   AdminNote,
   AdminNoteCreateCommand,
-  AdminNoteUpdateCommand,
   AdminNotes,
   AdminNotesListQuery,
+  AdminNoteUpdateCommand,
   AdminSubject,
   AdminSubjectType,
 } from "@narriflow/validators/admin/notes";
@@ -12,17 +11,12 @@ import type { Prisma } from "@prisma/client";
 import { ExpectedDomainFailureError } from "../expected-domain-failure";
 import type { AdminActionRequest } from "./admin-action";
 import type { AdminActions } from "./admin-action-runtime";
+import { database } from "./database";
 import { keysetPage } from "./keyset";
-import { fullName } from "./workspaces";
+import { fullName } from "./user-facts";
 
 const PINNED_LIMIT = 50;
 const LABEL_LIMIT = 200;
-
-function database() {
-  const prisma = getPrismaClient();
-  if (!prisma) throw new Error("DATABASE_URL is required for the admin dashboard");
-  return prisma;
-}
 
 function missing(message: string) {
   return new ExpectedDomainFailureError({ code: "not_found", kind: "missing", message });

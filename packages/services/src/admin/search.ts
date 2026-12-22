@@ -1,20 +1,14 @@
-import { getPrismaClient } from "@narriflow/db/client";
 import { ADMIN_SEARCH_LIMIT, type AdminSearchResult } from "@narriflow/validators/admin/search";
+import { UUID_PATTERN } from "@narriflow/validators/identifiers";
 import type { Prisma } from "@prisma/client";
-import { fullName, workspaceSearch } from "./workspaces";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function database() {
-  const prisma = getPrismaClient();
-  if (!prisma) throw new Error("DATABASE_URL is required for the admin dashboard");
-  return prisma;
-}
+import { database } from "./database";
+import { fullName } from "./user-facts";
+import { workspaceSearch } from "./workspaces";
 
 /** Which users a search can mean. Null when it can only mean a Workspace. */
 export function userSearch(q: string): Prisma.UserWhereInput | null {
   if (q.startsWith("cus_") || q.startsWith("sub_")) return null;
-  if (UUID.test(q)) return { id: q };
+  if (UUID_PATTERN.test(q)) return { id: q };
   // A Clerk user id.
   if (q.startsWith("user_")) return { clerkId: q };
   const part = (value: string) => ({ contains: value, mode: "insensitive" as const });

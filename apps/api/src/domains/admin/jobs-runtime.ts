@@ -9,6 +9,7 @@ import {
 } from "@narriflow/services/admin/jobs";
 import type { ApiConfig } from "../../config";
 import type { JobsRouteDeps } from "./jobs";
+import { isolateCache } from "./metrics-cache";
 
 export function createJobsRouteDeps(_config: ApiConfig): JobsRouteDeps {
   return {
@@ -21,5 +22,6 @@ export function createJobsRouteDeps(_config: ApiConfig): JobsRouteDeps {
     },
     actions: adminJobActions,
     adminActions,
+    cached: isolateCache,
   };
 }

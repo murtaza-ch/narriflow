@@ -32,7 +32,7 @@ Style with theme tokens only. Reuse `packages/ui/src/components` before writing 
 
 ## Add a resource page
 
-1. **Schemas** in `packages/validators/src/admin/<resource>.ts`: the row, the detail and the list query.
+1. **Schemas** in `packages/validators/src/admin/<resource>.ts`: the row, the detail and the list query. The API, the services and the dashboard all read them from here.
 
    ```ts
    export const widgetListQuery = adminListQuery({
@@ -40,12 +40,17 @@ Style with theme tokens only. Reuse `packages/ui/src/components` before writing 
      sorts: ["name", "created"],
      defaultSort: "created:desc",
    });
-   export const widgetPage = adminPage(widgetRow);
    ```
 
-2. **Navigation**: one entry in `src/lib/navigation.ts` gives the sidebar link, breadcrumb, command palette result and `G` shortcut.
+2. **Service** in `packages/services/src/admin/<resource>.ts`. Lists go through `keysetPage`, which orders by the sort column and the ID and reads one row past the page, so no list counts rows or skips over them. A new sort needs an index that ends in the ID.
 
-3. **Route** in `src/routes/_staff/widgets/index.tsx`, kept thin:
+3. **API routes** in `apps/api/src/domains/admin/<resource>.ts`: an admission table with the staff permission each route needs (and `audit` for a change), then handlers that validate and call the service. `<resource>-runtime.ts` supplies the real services. Join both in `index.ts` beside them, and export the route type from `apps/api/src/types/admin-<resource>.ts`. `bun run --cwd apps/api test:inventory` fails on a route with no declaration.
+
+4. **Client** in `packages/api-client/src/admin/<resource>.ts`: `widgetListOptions(transport, scope, query)` with an `adminKey`, after adding the name to `AdminResource` in `index.ts`. `announcements.ts` is a good one to copy.
+
+5. **Navigation**: one entry in `src/lib/navigation.ts` gives the sidebar link, breadcrumb, command palette result and `G` shortcut.
+
+6. **Route** in `src/routes/_staff/widgets/index.tsx`, kept thin:
 
    ```tsx
    export const Route = createFileRoute("/_staff/widgets/")({
@@ -54,7 +59,7 @@ Style with theme tokens only. Reuse `packages/ui/src/components` before writing 
    });
    ```
 
-4. **List** in `src/features/widgets/widget-list.tsx`:
+7. **List** in `src/features/widgets/widget-list.tsx`:
 
    ```tsx
    const column = createResourceColumns<Widget>();
@@ -70,8 +75,9 @@ Style with theme tokens only. Reuse `packages/ui/src/components` before writing 
    ]);
 
    export function WidgetList() {
+     const { transport, scope } = useAdminApi();
      const list = useListQuery(widgetListQuery);
-     const result = useQuery(widgetListOptions(list.query));
+     const result = useQuery(widgetListOptions(transport, scope, list.query));
      return (
        <Page title="Widgets">
          <ResourceList
@@ -92,9 +98,9 @@ Style with theme tokens only. Reuse `packages/ui/src/components` before writing 
    }
    ```
 
-5. **Detail**: the parent route renders `DetailLayout` with `tabs` (links to its child routes), `aside` and `<Outlet />`. Build the inside from `Panel`, `PropertyList`, `Timeline` and the charts in `src/components/charts`. A list inside a record is a `ResourceList` with `titled`, fed by `usePagedList`.
+8. **Detail**: the parent route renders `DetailLayout` with `tabs` (links to its child routes), `aside` and `<Outlet />`. Build the inside from `Panel`, `PropertyList`, `Timeline` and the charts in `src/components/charts`. A list inside a record is a `ResourceList` with `titled`, fed by `usePagedList`.
 
-6. **Changes** are a command in `packages/api-client/src/admin/<resource>.ts`. `adminWrite` adds the idempotency key and a 60 second deadline, then refreshes `audit`, `staff` and the resources you name. Name every other one whose screens show what changed.
+9. **Changes** are a command in `packages/api-client/src/admin/<resource>.ts`. `adminWrite` adds the idempotency key and a 60 second deadline, then refreshes `audit`, `staff` and the resources you name. Name every other one whose screens show what changed.
 
    ```ts
    export function suspendAdminWidget(context: AdminWrite, id: string, reason: string) {
@@ -123,7 +129,7 @@ Style with theme tokens only. Reuse `packages/ui/src/components` before writing 
 
    When the outcome is unknown (no answer, a server error, the deadline) the dialog freezes what was sent and only offers to send it again, or to start a new change. That state lives in the dialog, so it must stay mounted. A dialog with a `trigger` does; one that a menu, a row or a drawer opens uses `useMenuDialogs` in the page, never in the part that closes. Closing such a dialog early leaves a "Review" notice that opens it again. A plain button that opens one is a `PermissionButton`.
 
-7. **Command palette**: to find records as well as pages, add a provider to `searchProviders` in `src/lib/search-providers.ts`.
+10. **Command palette**: to find records as well as pages, add a provider to `searchProviders` in `src/lib/search-providers.ts`.
 
 ## Lists
 

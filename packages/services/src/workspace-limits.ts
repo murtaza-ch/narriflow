@@ -33,6 +33,10 @@ export function liveOverride(
   return row ? Number(row.value) : null;
 }
 
+/**
+ * `now` is when the work was accepted, for work already under way: an override
+ * that runs out must not fail a video it admitted.
+ */
 export function workspaceLimits(
   tier: PricingTier,
   overrides: readonly WorkspaceLimitOverrideRow[] = [],

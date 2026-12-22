@@ -23,12 +23,15 @@ export const ADMIN_ACTION_STATUSES = ["started", "succeeded", "refused", "failed
 
 export type AdminActionStatus = (typeof ADMIN_ACTION_STATUSES)[number];
 
+export const ADMIN_REASON_MIN = 10;
+export const ADMIN_REASON_MAX = 500;
+
 /** Why a staff member did something. Required by every mutation except notes, tags and drafts. */
 export const adminReasonSchema = z
   .string()
   .trim()
-  .min(10, "Give a reason of at least 10 characters.")
-  .max(500, "Keep the reason under 500 characters.");
+  .min(ADMIN_REASON_MIN, `Give a reason of at least ${ADMIN_REASON_MIN} characters.`)
+  .max(ADMIN_REASON_MAX, `Keep the reason to ${ADMIN_REASON_MAX} characters or fewer.`);
 
 /** Several values of an open set, written `a,b` in the URL. */
 function commaList(value: z.ZodType<string>) {
@@ -73,8 +76,6 @@ export const adminAuditRowSchema = z.object({
   errorCode: z.string().nullable(),
   requestId: z.string(),
 });
-
-export type AdminAuditRow = z.infer<typeof adminAuditRowSchema>;
 
 /** A list row, with today's names of what it points at. Null when the record is gone or has no name. */
 export const adminAuditListRowSchema = adminAuditRowSchema.extend({

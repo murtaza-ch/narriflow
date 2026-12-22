@@ -38,3 +38,6 @@ export function createMetricsCache(options: { ttlMs?: number; followMs?: number;
 }
 
 export type MetricsCache = ReturnType<typeof createMetricsCache>;
+
+/** One per isolate: the app is rebuilt per request, so answers must outlive it. */
+export const isolateCache = createMetricsCache();

@@ -4,8 +4,8 @@
  * stay where they are.
  */
 import type { AdminJobAction } from "@narriflow/validators/admin/jobs";
-import { ExpectedDomainFailureError, isExpectedDomainFailure } from "../expected-domain-failure";
 import type { ClipExportService } from "../clip-export.service";
+import { ExpectedDomainFailureError, isExpectedDomainFailure } from "../expected-domain-failure";
 import type { IngestJobLifecycle } from "../ingest-job-lifecycle";
 import type { socialPublicationRecovery } from "../social-publication-recovery";
 

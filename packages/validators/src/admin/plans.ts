@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { pricingTierSchema } from "../pricing";
 import { overridableLimitKeySchema, OVERRIDABLE_LIMIT_KEYS } from "./credits";
-import { adminBoolean, adminListQuery, adminMultiSelect, adminPage } from "./list";
+import { adminBoolean, adminListQuery, adminMultiSelect } from "./list";
 
 /** What the plan catalog can't say: who is on each plan and whether Stripe has a price for it. */
 export const adminPlanFactsSchema = z.object({
@@ -48,8 +48,6 @@ export const adminPlanGrantRowSchema = z.object({
   createdAt: z.string(),
 });
 export type AdminPlanGrantRow = z.infer<typeof adminPlanGrantRowSchema>;
-export const adminPlanGrantPageSchema = adminPage(adminPlanGrantRowSchema);
-
 /** `q` takes a Workspace id or part of its name. */
 export const adminPlanOverridesQuery = adminListQuery({
   filters: {
@@ -75,4 +73,3 @@ export const adminPlanOverrideRowSchema = z.object({
   updatedAt: z.string(),
 });
 export type AdminPlanOverrideRow = z.infer<typeof adminPlanOverrideRowSchema>;
-export const adminPlanOverridePageSchema = adminPage(adminPlanOverrideRowSchema);

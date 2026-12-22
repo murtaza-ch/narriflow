@@ -1,14 +1,7 @@
 /** The rules of the action dialog, kept apart from its markup. */
 import { isReverificationCancelledError } from "@clerk/react/errors";
 import { isApiError } from "@narriflow/api-client";
-
-export const REASON_MIN = 10;
-export const REASON_MAX = 500;
-
-export function isReasonValid(reason: string): boolean {
-  const { length } = reason.trim();
-  return length >= REASON_MIN && length <= REASON_MAX;
-}
+import { adminReasonSchema } from "@narriflow/validators/admin/audit";
 
 export function canSubmitAction(form: {
   requireReason: boolean;
@@ -19,7 +12,7 @@ export function canSubmitAction(form: {
   ready: boolean;
 }): boolean {
   if (!form.ready) return false;
-  if (form.requireReason && !isReasonValid(form.reason)) return false;
+  if (form.requireReason && !adminReasonSchema.safeParse(form.reason).success) return false;
   if (form.confirmText !== undefined && form.typed.trim() !== form.confirmText) return false;
   return true;
 }

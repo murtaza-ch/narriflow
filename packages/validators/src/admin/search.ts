@@ -18,5 +18,3 @@ export const adminSearchResultSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type AdminSearchResult = z.infer<typeof adminSearchResultSchema>;
-
-export const adminSearchResponseSchema = z.object({ results: z.array(adminSearchResultSchema) });

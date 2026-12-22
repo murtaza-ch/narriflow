@@ -9,7 +9,7 @@ import { CreditLedger } from "./credit-ledger";
 import { CreditLimits } from "./credit-limits";
 import { CreditMonth } from "./credit-month";
 
-/** One Workspace's month, grants, project usage and limits. */
+/** One Workspace's month, limits, grants and project usage. */
 export function WorkspaceCredits({ id }: { id: string }) {
   const { transport, scope } = useAdminApi();
   const result = useQuery(adminWorkspaceCreditsOptions(transport, scope, id));
@@ -28,10 +28,10 @@ export function WorkspaceCredits({ id }: { id: string }) {
   return (
     <Stack gap="4">
       <CreditMonth workspaceId={id} month={result.data.month} />
+      <CreditLimits credits={result.data} />
       {/* The page of grants belongs to this Workspace. */}
       <CreditGrants key={id} workspaceId={id} />
       <CreditLedger workspaceId={id} />
-      <CreditLimits credits={result.data} />
     </Stack>
   );
 }

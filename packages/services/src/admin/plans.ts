@@ -1,13 +1,12 @@
 /** Who is on each plan, and every grant and override staff have given. Read only. */
-import { getPrismaClient } from "@narriflow/db/client";
 import {
   PLAN_CATALOG,
   PRICING_TIER_ORDER,
   processingPeriodStart,
   resolvePricingTier,
 } from "@narriflow/validators";
-import type { AdminPage } from "@narriflow/validators/admin/list";
 import type { OverridableLimitKey } from "@narriflow/validators/admin/credits";
+import type { AdminPage } from "@narriflow/validators/admin/list";
 import type {
   AdminPlanFacts,
   AdminPlanGrantRow,
@@ -15,19 +14,14 @@ import type {
   AdminPlanOverrideRow,
   AdminPlanOverridesQuery,
 } from "@narriflow/validators/admin/plans";
+import { isUuid } from "@narriflow/validators/identifiers";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { monthlyRevenueUsd, readMrrRows } from "../platform-metrics";
 import { readServiceEnvironment } from "../runtime-environment";
+import { database } from "./database";
 import { keysetPage } from "./keyset";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const INTERVALS = ["monthly", "annual"] as const;
-
-function database() {
-  const prisma = getPrismaClient();
-  if (!prisma) throw new Error("DATABASE_URL is required for the admin dashboard");
-  return prisma;
-}
 
 /** Whether each paid price has a Stripe price id (`STRIPE_PRICE_<TIER>_<INTERVAL>`). The id itself never leaves. */
 export function configuredPrices(environment: Record<string, unknown>): AdminPlanFacts["prices"] {
@@ -44,7 +38,7 @@ export function configuredPrices(environment: Record<string, unknown>): AdminPla
 }
 
 const workspaceSearch = (q: string): Prisma.WorkspaceWhereInput =>
-  UUID.test(q) ? { id: q } : { name: { contains: q, mode: "insensitive" } };
+  isUuid(q) ? { id: q } : { name: { contains: q, mode: "insensitive" } };
 
 export function createAdminPlans(options: {
   database?: () => PrismaClient;
@@ -61,7 +55,7 @@ export function createAdminPlans(options: {
         readMrrRows(db()),
         db().workspace.groupBy({
           by: ["pricingTier"],
-          where: { status: "active", pricingTier: { not: "free" }, billingAccount: { is: { providerStatus: "trialing" } } },
+          where: { status: { in: ["active", "suspended"] }, pricingTier: { not: "free" }, billingAccount: { is: { providerStatus: "trialing" } } },
           _count: { _all: true },
         }),
       ]);

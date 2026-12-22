@@ -1,15 +1,10 @@
-import { getPrismaClient } from "@narriflow/db/client";
 import { FEATURE_FLAG_KEYS, FEATURE_FLAGS, isFeatureFlagKey, type PricingTier } from "@narriflow/validators";
 import type { AdminFlagRow, AdminFlagsListQuery, AdminFlagUpdate } from "@narriflow/validators/admin/flags";
+import { parseAdminSort } from "@narriflow/validators/admin/list";
 import type { FeatureFlag, Prisma } from "@prisma/client";
 import { ExpectedDomainFailureError } from "../expected-domain-failure";
 import type { AdminActionOutcome } from "./admin-action";
-
-function database() {
-  const prisma = getPrismaClient();
-  if (!prisma) throw new Error("DATABASE_URL is required for the admin dashboard");
-  return prisma;
-}
+import { database } from "./database";
 
 export interface FlagEditor {
   staffEmail: string;
@@ -50,7 +45,7 @@ export function flagRows(
       updatedBy: row ? (editors.get(key)?.staffEmail ?? null) : null,
     };
   });
-  const [field, direction] = query.sort.split(":") as ["key" | "updatedAt", "asc" | "desc"];
+  const { field, direction } = parseAdminSort(query.sort);
   const sign = direction === "asc" ? 1 : -1;
   return rows
     .filter((row) => !query.mode || query.mode.includes(row.mode))

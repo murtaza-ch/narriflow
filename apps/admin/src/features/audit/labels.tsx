@@ -1,4 +1,5 @@
 import type { AdminAuditListRow, AdminTargetType } from "@narriflow/validators/admin/audit";
+import { UUID_PATTERN } from "@narriflow/validators/identifiers";
 import type { LinkProps } from "@tanstack/react-router";
 import { StatusText, ToneBadge } from "../../components/tone-badge";
 import { OUTCOMES, type Outcome, outcomeOf } from "../../lib/audit-outcome";
@@ -31,9 +32,8 @@ export const TARGET_LABELS: Record<AdminTargetType, string> = {
   support_session: "Support session",
 };
 
-const UUID = /^[0-9a-f-]{36}$/i;
 
-export const shortId = (id: string) => (UUID.test(id) ? id.slice(0, 8) : id);
+export const shortId = (id: string) => (UUID_PATTERN.test(id) ? id.slice(0, 8) : id);
 
 type Targeted = Pick<AdminAuditListRow, "targetType" | "targetId" | "targetName" | "workspaceId" | "workspaceName">;
 
@@ -53,10 +53,10 @@ export function targetPage({ targetType, targetId, workspaceId }: Targeted): Lin
   if (targetType === "announcement") return recordLink("/announcements", targetId);
   if (targetType === "feature_flag") return recordLink("/flags", targetId);
   if (targetType === "coupon") return { to: "/coupons" };
-  if (UUID.test(targetId) && (targetType === "user" || targetType === "staff")) {
+  if (UUID_PATTERN.test(targetId) && (targetType === "user" || targetType === "staff")) {
     return { to: "/users/$id", params: { id: targetId } };
   }
-  if (UUID.test(targetId) && targetType === "workspace") return { to: "/workspaces/$id", params: { id: targetId } };
+  if (UUID_PATTERN.test(targetId) && targetType === "workspace") return { to: "/workspaces/$id", params: { id: targetId } };
   return workspaceId ? { to: "/workspaces/$id", params: { id: workspaceId } } : null;
 }
 

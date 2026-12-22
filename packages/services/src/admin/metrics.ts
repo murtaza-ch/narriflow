@@ -3,7 +3,6 @@
  * and `operational-health.ts`, so the dashboard, the Discord summary and the
  * alerts never disagree; this module only adds the daily series and shapes.
  */
-import { getPrismaClient } from "@narriflow/db/client";
 import { PRICING_TIER_ORDER } from "@narriflow/validators";
 import {
   ADMIN_SERIES_RANGE_DAYS,
@@ -25,13 +24,13 @@ import {
   classifyTierChange,
   type DailyUsageRow,
   type InvoiceScale,
+  type MrrHistoryRow,
+  type MrrMetrics,
   metricWindows,
   monthlyRevenueUsd,
   monthlyShare,
-  type MrrHistoryRow,
-  type MrrMetrics,
-  paidPlanChanges,
   type PlatformMetrics,
+  paidPlanChanges,
   readCostScales,
   readDailyUsage,
   readMrrHistory,
@@ -42,15 +41,10 @@ import {
   usageUsd,
   type WindowMetrics,
 } from "../platform-metrics";
+import { database } from "./database";
 
 const DAY_MS = 86_400_000;
 const TOP_FAILURES = 10;
-
-function database() {
-  const prisma = getPrismaClient();
-  if (!prisma) throw new Error("DATABASE_URL is required for the admin dashboard");
-  return prisma;
-}
 
 const cents = (usd: number) => Math.round(usd * 100) / 100;
 const paying = (mrr: MrrMetrics) => Object.values(mrr.byTier).reduce((total, tier) => total + tier.workspaces, 0);

@@ -61,6 +61,7 @@ function build() {
         } as JobsRouteDeps["jobs"],
         actions: {} as AdminJobActions,
         adminActions: {} as AdminActions,
+        cached: (_key, read) => read(),
       }),
       createCreditsRoutes({
         credits: {} as AdminCredits,

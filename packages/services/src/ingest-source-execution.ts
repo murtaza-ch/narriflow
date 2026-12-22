@@ -98,7 +98,7 @@ export function createIngestSourceExecution(options: {
   async function current(authority:ExecutorLiveAuthority, database: Pick<Prisma.TransactionClient, "ingestJob"> = options.database){
     const {reference}=authority.fence;
     if(!["modal_execution","local_fetch"].includes(reference.kind)||reference.subject.kind!=="ingest_job")throw new ExecutorControlError("invalid_reference");
-    const job=await database.ingestJob.findUniqueOrThrow({where:{id:reference.subject.id},include:{project:{select:{sourceRevision:true,workspace:{select:{pricingTier:true,limitOverrides:{select:WORKSPACE_LIMIT_OVERRIDE_SELECT}}}}}}});
+    const job=await database.ingestJob.findUniqueOrThrow({where:{id:reference.subject.id},include:{project:{select:{sourceRevision:true,createdAt:true,workspace:{select:{pricingTier:true,limitOverrides:{select:WORKSPACE_LIMIT_OVERRIDE_SELECT}}}}}}});
     if(job.deploymentEpoch!==reference.deploymentEpoch||job.generation!==reference.generation||job.sourceRevision!==job.project.sourceRevision||reference.inputHash!==await ingestExecutionInputHash(job,options.toolchainFingerprint))throw new ExecutorControlError("authority_lost");
     if(authority.functionName!==(job.jobType==="upload_finalize"?"pin_source":"fetch_source")||reference.kind==="local_fetch"&&!isYouTube(job))throw new ExecutorControlError("invalid_reference");
     return job;
@@ -154,7 +154,7 @@ export function createIngestSourceExecution(options: {
       if (existingSourceAudio && (existingSourceAudio.mediaIdentity.provider !== mediaIdentity.provider || existingSourceAudio.mediaIdentity.mediaId !== mediaIdentity.mediaId ||
         existingSourceAudio.toolchainFingerprint !== options.toolchainFingerprint || existingSourceAudio.probeVersion !== "normalized-probe-v1")) throw new ExecutorControlError("authority_lost");
       const optionalProbe = await probe.descriptorForIngest(authority.fence);
-      const command = ingestNativeSourceCommandSchema.parse({ ...definition, ...(definition.kind==="youtube_source"?{maxSourceSeconds:workspaceLimits(resolvePricingTier(job.project.workspace.pricingTier),job.project.workspace.limitOverrides).maxSourceSeconds}:{}),
+      const command = ingestNativeSourceCommandSchema.parse({ ...definition, ...(definition.kind==="youtube_source"?{maxSourceSeconds:workspaceLimits(resolvePricingTier(job.project.workspace.pricingTier),job.project.workspace.limitOverrides,job.project.createdAt).maxSourceSeconds}:{}),
         projectId: job.projectId, sourceRevision: job.sourceRevision,
         audioPolicy:acquisition.audioPolicy,sourceAudioId: existingSourceAudio?.sourceAudioId ?? attemptToken, toolchainFingerprint: options.toolchainFingerprint,
         probeVersion: "normalized-probe-v1", existingSourceAudio, languageProbe: optionalProbe?.input ?? null });

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { type PricingTier, pricingTierSchema } from "../pricing";
 import { ADMIN_ACTION_STATUSES } from "./audit";
-import { adminBoolean, adminDateRange, adminListQuery, adminMultiSelect, adminPage } from "./list";
+import { adminBoolean, adminDateRange, adminListQuery, adminMultiSelect } from "./list";
 
 export const ADMIN_WORKSPACE_STATUSES = [
   "active",
@@ -64,8 +64,6 @@ export const adminWorkspaceRowSchema = z.object({
   createdAt: z.string(),
 });
 export type AdminWorkspaceRow = z.infer<typeof adminWorkspaceRowSchema>;
-
-export const adminWorkspacePageSchema = adminPage(adminWorkspaceRowSchema);
 
 export const adminWorkspaceDetailSchema = z.object({
   id: z.string(),
@@ -137,8 +135,6 @@ export const adminWorkspaceMemberSchema = z.object({
 });
 export type AdminWorkspaceMember = z.infer<typeof adminWorkspaceMemberSchema>;
 
-export const adminWorkspaceMemberPageSchema = adminPage(adminWorkspaceMemberSchema);
-
 export const adminWorkspaceInvitesQuery = adminListQuery({
   filters: { status: adminMultiSelect(ADMIN_INVITE_STATUSES) },
   sorts: ["createdAt"],
@@ -155,8 +151,6 @@ export const adminWorkspaceInviteSchema = z.object({
   createdAt: z.string(),
 });
 export type AdminWorkspaceInvite = z.infer<typeof adminWorkspaceInviteSchema>;
-
-export const adminWorkspaceInvitePageSchema = adminPage(adminWorkspaceInviteSchema);
 
 export const adminWorkspaceActivityQuery = adminListQuery({
   sorts: ["at"],
@@ -187,5 +181,3 @@ export const adminWorkspaceActivityEntrySchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type AdminWorkspaceActivityEntry = z.infer<typeof adminWorkspaceActivityEntrySchema>;
-
-export const adminWorkspaceActivitySchema = adminPage(adminWorkspaceActivityEntrySchema);

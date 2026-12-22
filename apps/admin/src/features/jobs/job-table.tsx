@@ -2,6 +2,7 @@ import { Flex, Text, useBreakpointValue } from "@chakra-ui/react";
 import { adminJobListOptions } from "@narriflow/api-client/admin/jobs";
 import { Button } from "@narriflow/ui/components/button";
 import type { AdminJobKind, AdminJobsListQuery } from "@narriflow/validators/admin/jobs";
+import { isUuid } from "@narriflow/validators/identifiers";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Fragment, useCallback, useMemo } from "react";
@@ -15,11 +16,10 @@ import { choiceKey, type JobChoice, JobChoiceDialog, type RefundSlot } from "./j
 import { JobDrawer } from "./job-drawer";
 import { jobFilterDefinitions, KINDS } from "./kinds";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Whether the server reads only the last 7 days for this query. */
 const windowed = (query: AdminJobsListQuery) =>
-  !query.updated && !query.stuck && !query.needsRefund && !(query.q && UUID.test(query.q));
+  !query.updated && !query.stuck && !query.needsRefund && !isUuid(query.q);
 
 /**
  * One kind's filters, table and drawer. `workspaceId` narrows it to one

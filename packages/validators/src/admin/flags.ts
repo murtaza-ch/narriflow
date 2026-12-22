@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { pricingTierSchema } from "../pricing";
 import { adminReasonSchema } from "./audit";
-import { adminListQuery, adminMultiSelect, adminPage } from "./list";
+import { adminListQuery, adminMultiSelect } from "./list";
 
 /** `default` means no row: the flag follows the value declared in code. */
 export const ADMIN_FLAG_MODES = ["default", "off", "on", "targeted"] as const;
@@ -32,8 +32,6 @@ export const adminFlagRowSchema = z.object({
   updatedBy: z.string().nullable(),
 });
 export type AdminFlagRow = z.infer<typeof adminFlagRowSchema>;
-
-export const adminFlagPageSchema = adminPage(adminFlagRowSchema);
 
 export const adminFlagUpdateSchema = z
   .strictObject({

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { adminReasonSchema } from "./audit";
-import { adminListQuery, adminPage } from "./list";
+import { adminListQuery } from "./list";
 
 /**
  * "Log in as a user", view only. The dashboard starts a session and opens the
@@ -54,8 +54,6 @@ export const adminSupportSessionRowSchema = z.object({
   expiresAt: z.string(),
 });
 export type AdminSupportSessionRow = z.infer<typeof adminSupportSessionRowSchema>;
-export const adminSupportSessionPageSchema = adminPage(adminSupportSessionRowSchema);
-
 /** The token is answered once. A replay of the same start carries none. */
 export const adminStartedSupportSessionSchema = z.object({
   id: z.string(),

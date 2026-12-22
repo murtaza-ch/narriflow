@@ -20,11 +20,6 @@ interface Redeemable {
   maxRedemptions: number | null;
 }
 
-export const redemptions = ({ timesRedeemed, maxRedemptions }: Redeemable) =>
-  maxRedemptions === null
-    ? formatNumber(timesRedeemed)
-    : `${formatNumber(timesRedeemed)} of ${formatNumber(maxRedemptions)}`;
-
 /** Times redeemed, with a meter only where there is a cap to fill. */
 export function Redeemed({ record, align = "end" }: { record: Redeemable; align?: "start" | "end" }) {
   const { timesRedeemed, maxRedemptions } = record;

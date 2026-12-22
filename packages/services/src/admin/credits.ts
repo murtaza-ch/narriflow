@@ -3,7 +3,6 @@
  * grant, revoke, limit override and refund. Every action takes the Workspace
  * usage lock, so no admission runs beside it.
  */
-import { getPrismaClient } from "@narriflow/db/client";
 import {
   creditsForSourceSeconds,
   PLAN_CATALOG,
@@ -21,10 +20,11 @@ import {
   type AdminWorkspaceCredits,
   OVERRIDABLE_LIMIT_KEYS,
   OVERRIDABLE_LIMIT_LABELS,
-  type OverridableLimitKey,
   OVERRIDE_MAXIMUMS,
+  type OverridableLimitKey,
 } from "@narriflow/validators/admin/credits";
-import type { AdminPage } from "@narriflow/validators/admin/list";
+import { type AdminPage, parseAdminSort } from "@narriflow/validators/admin/list";
+import { isUuid } from "@narriflow/validators/identifiers";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { libraryStorageUsage } from "../asset-library-storage";
 import { ExpectedDomainFailureError, type ExpectedDomainFailureKind } from "../expected-domain-failure";
@@ -33,15 +33,8 @@ import { SOCIAL_DESTINATION_SLOT_WHERE } from "../social-account-eligibility";
 import { effectiveLimit, WORKSPACE_LIMIT_OVERRIDE_SELECT } from "../workspace-limits";
 import type { AdminActionRequest } from "./admin-action";
 import type { AdminActions } from "./admin-action-runtime";
+import { database } from "./database";
 import { keysetPage } from "./keyset";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function database() {
-  const prisma = getPrismaClient();
-  if (!prisma) throw new Error("DATABASE_URL is required for the admin dashboard");
-  return prisma;
-}
 
 function refuse(code: string, kind: ExpectedDomainFailureKind, message: string) {
   return new ExpectedDomainFailureError({ code, kind, message });
@@ -202,10 +195,10 @@ export function createAdminCredits(options: AdminCreditsOptions) {
 
     /** The Workspace's credit ledger, one row per Project. */
     async usage(workspaceId: string, query: AdminCreditUsageQuery): Promise<AdminPage<AdminCreditUsageRow>> {
-      const field = query.sort.startsWith("updatedAt:") ? "updatedAt" : "createdAt";
+      const { field } = parseAdminSort(query.sort);
       const filters: Prisma.ProcessingUsageReservationWhereInput[] = [
         { workspaceId },
-        ...(query.q ? [UUID.test(query.q) ? { projectId: query.q } : { id: { in: [] } }] : []),
+        ...(query.q ? [isUuid(query.q) ? { projectId: query.q } : { id: { in: [] } }] : []),
         ...(query.state ? [{ state: { in: query.state } }] : []),
       ];
       const page = await keysetPage({

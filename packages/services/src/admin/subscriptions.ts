@@ -1,5 +1,5 @@
-import { getPrismaClient } from "@narriflow/db/client";
-import { resolvePricingTier, type BillingInterval } from "@narriflow/validators";
+import { type BillingInterval, resolvePricingTier } from "@narriflow/validators";
+import { type AdminPage, adminDateBounds, parseAdminDateRange, parseAdminSort } from "@narriflow/validators/admin/list";
 import type {
   AdminBillingAttempt,
   AdminBillingAttemptsQuery,
@@ -12,19 +12,13 @@ import type {
   AdminSubscriptionsSummary,
   AdminWorkspaceBilling,
 } from "@narriflow/validators/admin/subscriptions";
-import { type AdminPage, adminDateBounds, parseAdminDateRange } from "@narriflow/validators/admin/list";
 import type { Prisma } from "@prisma/client";
 import { monthlyRevenueUsd } from "../platform-metrics";
-import { type KeysetClause, keysetPage } from "./keyset";
-import { mergeActivity, workspaceSearch } from "./workspaces";
+import { database } from "./database";
+import { type KeysetClause, keysetPage, mergeActivity } from "./keyset";
+import { workspaceSearch } from "./workspaces";
 
 const ENDS_SOON_MS = 7 * 86_400_000;
-
-function database() {
-  const prisma = getPrismaClient();
-  if (!prisma) throw new Error("DATABASE_URL is required for the admin dashboard");
-  return prisma;
-}
 
 type Database = ReturnType<typeof database>;
 
@@ -122,11 +116,7 @@ const ROW = {
 
 export async function listAdminSubscriptions(query: AdminSubscriptionsListQuery, now: Date = new Date()) {
   const filters = subscriptionFilters(query, now);
-  const field = query.sort.slice(0, query.sort.indexOf(":")) as
-    | "currentPeriodEndAt"
-    | "firstPastDueAt"
-    | "lastVerifiedAt"
-    | "createdAt";
+  const { field } = parseAdminSort(query.sort);
   const page = await keysetPage({
     sort: query.sort,
     cursor: query.cursor,
@@ -349,7 +339,7 @@ export async function listAdminBillingAttempts(
     }));
   };
 
-  const direction = query.sort.endsWith(":asc") ? "asc" : "desc";
+  const { direction } = parseAdminSort(query.sort);
   const page = await keysetPage<Timed>({
     sort: query.sort,
     cursor: query.cursor,

@@ -1,7 +1,8 @@
 /** Jobs of one kind per hour or UTC day, for the chart above its list. */
-import { getPrismaClient } from "@narriflow/db/client";
+
 import type { AdminJobHistory, AdminJobHistoryRange, AdminJobKind } from "@narriflow/validators/admin/jobs";
 import { Prisma } from "@prisma/client";
+import { database } from "./database";
 import { FAILED_STATUSES } from "./job-rules";
 
 const HOUR_MS = 3_600_000;
@@ -77,8 +78,7 @@ export async function readAdminJobHistory(
   range: AdminJobHistoryRange,
   now: Date = new Date(),
 ): Promise<AdminJobHistory> {
-  const prisma = getPrismaClient();
-  if (!prisma) throw new Error("DATABASE_URL is required for the admin dashboard");
+  const prisma = database();
   const from = bucketStarts(range, now)[0];
   const format = Prisma.raw(RANGES[range].step === HOUR_MS ? `'YYYY-MM-DD"T"HH24'` : `'YYYY-MM-DD'`);
   const rows = await prisma.$queryRaw<JobHistoryRow[]>`

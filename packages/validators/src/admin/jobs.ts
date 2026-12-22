@@ -4,7 +4,7 @@
  */
 import { z } from "zod";
 import { socialPlatformSchema } from "../social";
-import { adminBoolean, adminDateRange, adminListQuery, adminMultiSelect, adminPage } from "./list";
+import { adminBoolean, adminDateRange, adminListQuery, adminMultiSelect } from "./list";
 import { adminReasonSchema } from "./audit";
 
 export const ADMIN_JOB_KINDS = ["imports", "runs", "renders", "exports", "posts"] as const;
@@ -139,8 +139,6 @@ export const adminJobRowSchema = z.object({
 });
 export type AdminJobRow = z.infer<typeof adminJobRowSchema>;
 
-export const adminJobPageSchema = adminPage(adminJobRowSchema);
-
 export const adminJobDetailSchema = z.object({
   job: adminJobRowSchema,
   fields: z.array(
@@ -187,15 +185,11 @@ export const adminJobAttentionSchema = z.record(adminJobKindSchema, z.number());
 export type AdminJobAttention = z.infer<typeof adminJobAttentionSchema>;
 
 export const adminJobCommandSchema = z.strictObject({ reason: adminReasonSchema });
-export type AdminJobCommand = z.infer<typeof adminJobCommandSchema>;
-
 /** Publishing again can post twice, so the risk is accepted by name. */
 export const adminJobPublishAgainSchema = z.strictObject({
   reason: adminReasonSchema,
   duplicateRiskAcknowledged: z.literal(true),
 });
-export type AdminJobPublishAgain = z.infer<typeof adminJobPublishAgainSchema>;
-
 /** The Projects of one Workspace, shown beside their jobs. */
 export const adminWorkspaceProjectsQuery = adminListQuery({ sorts: ["createdAt"], defaultSort: "createdAt:desc" });
 export type AdminWorkspaceProjectsQuery = z.output<typeof adminWorkspaceProjectsQuery>;
@@ -213,5 +207,3 @@ export const adminWorkspaceProjectRowSchema = z.object({
   createdAt: z.string(),
 });
 export type AdminWorkspaceProjectRow = z.infer<typeof adminWorkspaceProjectRowSchema>;
-
-export const adminWorkspaceProjectPageSchema = adminPage(adminWorkspaceProjectRowSchema);

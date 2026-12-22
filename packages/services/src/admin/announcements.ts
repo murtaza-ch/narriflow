@@ -1,4 +1,3 @@
-import { getPrismaClient } from "@narriflow/db/client";
 import {
   type AdminAnnouncementInput,
   type AdminAnnouncementRow,
@@ -7,18 +6,13 @@ import {
   type AdminAnnouncementUpdate,
   announcementState,
 } from "@narriflow/validators/admin/announcements";
+import { parseAdminSort } from "@narriflow/validators/admin/list";
+import { isUuid } from "@narriflow/validators/identifiers";
 import type { Announcement, Prisma } from "@prisma/client";
 import { ExpectedDomainFailureError } from "../expected-domain-failure";
 import type { AdminActionOutcome } from "./admin-action";
+import { database } from "./database";
 import { keysetPage } from "./keyset";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function database() {
-  const prisma = getPrismaClient();
-  if (!prisma) throw new Error("DATABASE_URL is required for the admin dashboard");
-  return prisma;
-}
 
 /** The rows in one state at `now`; the query form of `announcementState`. */
 export function announcementStateWhere(state: AdminAnnouncementState, now: Date): Prisma.AnnouncementWhereInput {
@@ -41,7 +35,7 @@ export function announcementFilters(query: AdminAnnouncementsListQuery, now: Dat
   return [
     ...(q
       ? [
-          UUID.test(q)
+          isUuid(q)
             ? { id: q }
             : {
                 OR: [
@@ -77,7 +71,7 @@ function toRow(row: Announcement, now: Date): AdminAnnouncementRow {
 }
 
 export async function listAdminAnnouncements(query: AdminAnnouncementsListQuery, now: Date = new Date()) {
-  const field = query.sort.slice(0, query.sort.indexOf(":")) as "updatedAt" | "createdAt" | "startsAt" | "endsAt";
+  const { field } = parseAdminSort(query.sort);
   const filters = announcementFilters(query, now);
   const page = await keysetPage({
     sort: query.sort,

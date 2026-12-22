@@ -1,5 +1,4 @@
-import { getPrismaClient } from "@narriflow/db/client";
-import { adminDateBounds, type AdminPage } from "@narriflow/validators/admin/list";
+import { type AdminPage, adminDateBounds, parseAdminSort } from "@narriflow/validators/admin/list";
 import type { StaffRole } from "@narriflow/validators/admin/permissions";
 import type {
   AdminUserActivityEntry,
@@ -18,10 +17,10 @@ import type { Prisma } from "@prisma/client";
 import { ExpectedDomainFailureError } from "../expected-domain-failure";
 import type { AdminActionRequest } from "./admin-action";
 import type { AdminActions } from "./admin-action-runtime";
-import { type KeysetClause, keysetPage } from "./keyset";
+import { database } from "./database";
+import { type KeysetClause, keysetPage, mergeActivity } from "./keyset";
 import { readStaffUserIds } from "./staff";
-import { USER_STATUS_WHERE, userSearch, userStatus } from "./user-facts";
-import { fullName, mergeActivity } from "./workspaces";
+import { fullName, USER_STATUS_WHERE, userSearch, userStatus } from "./user-facts";
 
 export { userSearch, userStatus };
 
@@ -34,12 +33,6 @@ export interface UserSessionDirectory {
   read(clerkUserId: string): Promise<{ banned: boolean; sessions: AdminUserSession[] } | null>;
   /** Ends every live session and returns how many. */
   revokeAll(clerkUserId: string): Promise<number>;
-}
-
-function database() {
-  const prisma = getPrismaClient();
-  if (!prisma) throw new Error("DATABASE_URL is required for the admin dashboard");
-  return prisma;
 }
 
 /** `taggedIds` carry one of the filtered tags; `staffIds` have a live staff role. */
@@ -143,7 +136,7 @@ export function createAdminUsers(options: AdminUsersOptions) {
         : [];
       const staffIds = query.staff === undefined ? [] : await readStaffUserIds(db(), allowlist, { disabledAt: null });
       const filters = userFilters(query, { staffIds, taggedIds: tagged.map((tag) => tag.targetId), now });
-      const field = query.sort.slice(0, query.sort.indexOf(":")) as "createdAt" | "lastSignInAt" | "primaryEmail";
+      const { field } = parseAdminSort(query.sort);
       const page = await keysetPage({
         sort: query.sort,
         cursor: query.cursor,
@@ -413,7 +406,7 @@ export function createAdminUsers(options: AdminUsersOptions) {
         );
       };
 
-      const direction = query.sort.endsWith(":asc") ? "asc" : "desc";
+      const { direction } = parseAdminSort(query.sort);
       const page = await keysetPage<Timed>({
         sort: query.sort,
         cursor: query.cursor,

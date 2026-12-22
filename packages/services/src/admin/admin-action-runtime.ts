@@ -1,13 +1,7 @@
-import { getPrismaClient } from "@narriflow/db/client";
 import type { Prisma } from "@prisma/client";
 import { PROCESSING_USAGE_TRANSACTION } from "../processing-usage";
 import { type AdminActionStore, createAdminActions } from "./admin-action";
-
-function database() {
-  const prisma = getPrismaClient();
-  if (!prisma) throw new Error("DATABASE_URL is required for admin actions");
-  return prisma;
-}
+import { database } from "./database";
 
 const RECORD = {
   id: true,

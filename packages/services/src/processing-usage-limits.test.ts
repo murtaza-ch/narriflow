@@ -25,6 +25,8 @@ function ledger(input: { tier?: string; now?: string } = {}) {
     rows: new Map<string, Reservation>(),
     /** Measured length of each Project's source, in minutes. */
     minutes: new Map<string, number>(),
+    /** When each Project was accepted. */
+    accepted: new Map<string, Date>(),
   };
   const spend = (periodStart: Date, status: string, field: "reservedSeconds" | "settledSeconds") =>
     [...state.rows.values()]
@@ -50,7 +52,7 @@ function ledger(input: { tier?: string; now?: string } = {}) {
     workspace: { findUnique: async () => ({ pricingTier: state.tier, status: "active", limitOverrides: state.overrides }) },
     workspaceLimitOverride: { findMany: async () => state.overrides },
     project: {
-      findUnique: async () => ({ workspaceId: "workspace" }),
+      findUnique: async ({ where }: { where: { id: string } }) => ({ workspaceId: "workspace", createdAt: state.accepted.get(where.id) }),
       findUniqueOrThrow: async ({ where }: { where: { id: string } }) => {
         const minutes = state.minutes.get(where.id);
         return {
@@ -64,7 +66,7 @@ function ledger(input: { tier?: string; now?: string } = {}) {
     processingUsageReservation: {
       findUnique: async ({ where }: { where: { projectId: string } }) => state.rows.get(where.projectId) ?? null,
       findUniqueOrThrow: async ({ where }: { where: { projectId: string } }) => state.rows.get(where.projectId)!,
-      create: async ({ data }: { data: Reservation }) => { state.rows.set(data.projectId, { ...data }); return data; },
+      create: async ({ data }: { data: Reservation }) => { state.accepted.set(data.projectId, state.now); state.rows.set(data.projectId, { ...data }); return data; },
       update: async ({ where, data }: { where: { projectId: string }; data: object }) => Object.assign(state.rows.get(where.projectId)!, data),
       updateMany: async ({ where, data }: { where: { projectId: string }; data: object }) => {
         Object.assign(state.rows.get(where.projectId)!, data);
@@ -177,6 +179,22 @@ describe("grants and overrides", () => {
     env.state.now = new Date("2026-10-20T00:00:00.000Z");
     expect((await env.summary()).inFlightLimit).toBe(2);
     expect(await env.usage.summarizeForTier("workspace", "free")).toMatchObject({ inFlightLimit: 2 });
+  });
+
+  test("an override that runs out does not fail a video it admitted, only the next one", async () => {
+    const env = ledger();
+    env.state.overrides.push(
+      override("monthlyCredits", 200, "2026-10-15T12:05:00.000Z"),
+      override("maxSourceSeconds", 4 * 3600, "2026-10-15T12:05:00.000Z"),
+    );
+    await env.reserve("running", 100);
+    await env.reserve("link");
+    env.state.now = new Date("2026-10-15T12:06:00.000Z");
+    env.state.minutes.set("running", 100).set("link", 90);
+    await env.usage.fitToSource(env.tx, "link");
+    expect(await env.usage.settle(env.tx, "running")).toMatchObject({ outcome: "settled", settledSeconds: 100 * 60 });
+    expect(await env.usage.settle(env.tx, "link")).toMatchObject({ outcome: "settled", settledSeconds: 90 * 60 });
+    await expect(env.reserve("next", 100)).rejects.toMatchObject({ code: "upload_too_long" });
   });
 
   test("a refund returns the credits once", async () => {

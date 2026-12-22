@@ -1,5 +1,6 @@
-import type { AdminPage } from "@narriflow/validators/admin/list";
+import { type AdminPage, type AdminSort, parseAdminSort } from "@narriflow/validators/admin/list";
 import { API_PLATFORM_ERROR_CODES } from "@narriflow/validators/api/errors";
+import { isUuid } from "@narriflow/validators/identifiers";
 import { ExpectedDomainFailureError } from "../expected-domain-failure";
 
 export type KeysetValue = Date | string | number | null;
@@ -18,8 +19,7 @@ export interface KeysetClause {
 }
 
 interface KeysetOptions<Row> {
-  /** `field:asc` or `field:desc`, as the list schema parsed it. */
-  sort: string;
+  sort: AdminSort;
   cursor?: string;
   limit: number;
   type: "date" | "string" | "number";
@@ -41,8 +41,6 @@ function invalidCursor() {
   });
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 export function encodeCursor(sort: string, { value, id }: KeysetPosition): string {
   return Buffer.from(JSON.stringify([sort, value, id])).toString("base64url");
 }
@@ -60,7 +58,7 @@ function decodeCursor(
   }
   if (!Array.isArray(parsed) || parsed.length !== 3 || parsed[0] !== sort) throw invalidCursor();
   const [, value, id] = parsed as [string, unknown, unknown];
-  if (typeof id !== "string" || !UUID.test(id)) throw invalidCursor();
+  if (!isUuid(id)) throw invalidCursor();
   if (value === null) {
     if (!nullable) throw invalidCursor();
     return { value: null, id };
@@ -86,9 +84,7 @@ function decodeCursor(
  * come last, are a second read and not `NULLS LAST`.
  */
 export async function keysetPage<Row>(options: KeysetOptions<Row>): Promise<AdminPage<Row>> {
-  const separator = options.sort.lastIndexOf(":");
-  const field = options.sort.slice(0, separator);
-  const direction = options.sort.slice(separator + 1) === "asc" ? "asc" : "desc";
+  const { field, direction } = parseAdminSort(options.sort);
   const after = direction === "asc" ? "gt" : "lt";
   const position = options.cursor ? decodeCursor(options.cursor, options) : null;
   const wanted = options.limit + 1;
@@ -123,4 +119,16 @@ export async function keysetPage<Row>(options: KeysetOptions<Row>): Promise<Admi
     items,
     nextCursor: rows.length > options.limit && last ? encodeCursor(options.sort, options.position(last)) : null,
   };
+}
+
+/** One page of a timeline read from several tables, each in the order they share: time, then ID. */
+export function mergeActivity<Row extends { at: Date; id: string }>(
+  rows: Row[],
+  direction: "asc" | "desc",
+  take: number,
+): Row[] {
+  const sign = direction === "asc" ? 1 : -1;
+  return rows
+    .sort((a, b) => sign * (a.at.getTime() - b.at.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)))
+    .slice(0, take);
 }

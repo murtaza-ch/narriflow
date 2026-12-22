@@ -1,4 +1,5 @@
 import { Box, chakra, Field, Flex, Grid, Stack, Text, VisuallyHidden } from "@chakra-ui/react";
+import { ADMIN_REASON_MAX, ADMIN_REASON_MIN } from "@narriflow/validators/admin/audit";
 import type { StaffPermission } from "@narriflow/validators/admin/permissions";
 import { Button } from "@narriflow/ui/components/button";
 import { CloseButton, Dialog, Portal } from "@narriflow/ui/components/dialog";
@@ -12,8 +13,6 @@ import {
   type ActionFailure,
   canSubmitAction,
   describeActionFailure,
-  REASON_MAX,
-  REASON_MIN,
   staysUnresolved,
 } from "../lib/action-form";
 import { permissionRequirement } from "../lib/permission-copy";
@@ -299,8 +298,8 @@ function OpenedDialog({
                           Reason
                           <Field.RequiredIndicator />
                         </Field.Label>
-                        <Textarea rows={3} value={reason} maxLength={REASON_MAX} onChange={(event) => setReason(event.target.value)} />
-                        <Field.HelperText>At least {REASON_MIN} characters. Saved in the audit log.</Field.HelperText>
+                        <Textarea rows={3} value={reason} maxLength={ADMIN_REASON_MAX} onChange={(event) => setReason(event.target.value)} />
+                        <Field.HelperText>At least {ADMIN_REASON_MIN} characters. Saved in the audit log.</Field.HelperText>
                       </Field.Root>
                     ) : null}
                     {confirmText !== undefined ? (

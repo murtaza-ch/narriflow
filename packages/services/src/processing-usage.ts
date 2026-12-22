@@ -362,7 +362,8 @@ export class ProcessingUsage {
     return lockWorkspaceUsage(tx, workspaceId);
   }
 
-  private async workspaceTier(db: Db, workspaceId: string) {
+  /** `at` decides which overrides count: now, or when work already under way was accepted. */
+  private async workspaceTier(db: Db, workspaceId: string, at: Date = this.now()) {
     const workspace = await db.workspace.findUnique({
       where: { id: workspaceId },
       select: { pricingTier: true, status: true, limitOverrides: { select: WORKSPACE_LIMIT_OVERRIDE_SELECT } },
@@ -372,7 +373,7 @@ export class ProcessingUsage {
     return {
       tier,
       status: workspace.status,
-      limits: workspaceLimits(tier, workspace.limitOverrides, this.now()),
+      limits: workspaceLimits(tier, workspace.limitOverrides, at),
     };
   }
 
@@ -544,7 +545,7 @@ export class ProcessingUsage {
   async fitToSource(tx: Tx, projectId: string): Promise<void> {
     const project = await tx.project.findUnique({
       where: { id: projectId },
-      select: { workspaceId: true },
+      select: { workspaceId: true, createdAt: true },
     });
     if (!project) return;
     await this.lockWorkspace(tx, project.workspaceId);
@@ -556,7 +557,7 @@ export class ProcessingUsage {
     const reservedSeconds = creditDebitSeconds(seconds);
     if (reservedSeconds === row.reservedSeconds) return;
     if (reservedSeconds > row.reservedSeconds) {
-      const { limits } = await this.workspaceTier(tx, row.workspaceId);
+      const { limits } = await this.workspaceTier(tx, row.workspaceId, project.createdAt);
       const { remainingSeconds } = await this.remaining(tx, row.workspaceId, limits, row.periodStart);
       if (sourceExceedsLimit(seconds, limits.maxSourceSeconds) || reservedSeconds > row.reservedSeconds + remainingSeconds) return;
     }
@@ -606,14 +607,14 @@ export class ProcessingUsage {
   async settle(tx: Tx, projectId: string): Promise<ProcessingUsageSettlement> {
     const head = await tx.project.findUnique({
       where: { id: projectId },
-      select: { workspaceId: true },
+      select: { workspaceId: true, createdAt: true },
     });
     if (!head) throw new Error("processing_usage_project_missing");
     await this.lockWorkspace(tx, head.workspaceId);
     const [row, seconds, workspace] = await Promise.all([
       tx.processingUsageReservation.findUnique({ where: { projectId } }),
       this.measuredSource(tx, projectId),
-      this.workspaceTier(tx, head.workspaceId),
+      this.workspaceTier(tx, head.workspaceId, head.createdAt),
     ]);
     if (row?.state === "settled" || row?.state === "refunded")
       return {

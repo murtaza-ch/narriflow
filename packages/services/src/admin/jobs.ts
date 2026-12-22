@@ -1,4 +1,3 @@
-import { getPrismaClient } from "@narriflow/db/client";
 import {
   ADMIN_JOB_DEFAULT_WINDOW,
   ADMIN_JOB_KINDS,
@@ -12,9 +11,11 @@ import {
   type AdminWorkspaceProjectsQuery,
 } from "@narriflow/validators/admin/jobs";
 import { adminDateBounds } from "@narriflow/validators/admin/list";
+import { isUuid } from "@narriflow/validators/identifiers";
 import type { Prisma } from "@prisma/client";
 import { renderGroupConfigurationFromIdentity } from "../render-group-contract";
 import { allowedSocialPublicationActions } from "../social-publication-recovery";
+import { database } from "./database";
 import {
   exportRetryable,
   FAILED_STATUSES,
@@ -25,17 +26,10 @@ import {
   jobFilters,
   ownerCanAct,
   stuckWhere,
-  UUID,
 } from "./job-rules";
 import { keysetPage } from "./keyset";
 
 const HISTORY_LIMIT = 50;
-
-function database() {
-  const prisma = getPrismaClient();
-  if (!prisma) throw new Error("DATABASE_URL is required for the admin dashboard");
-  return prisma;
-}
 
 const PROJECT = {
   id: true,
@@ -344,7 +338,7 @@ async function openRefundProjectIds(): Promise<string[]> {
 }
 
 async function jobIdOwner(q: string | undefined): Promise<JobIdOwner> {
-  if (!q || !UUID.test(q)) return "job";
+  if (!q || !isUuid(q)) return "job";
   const [project, workspace] = await Promise.all([
     database().project.findUnique({ where: { id: q }, select: { id: true } }),
     database().workspace.findUnique({ where: { id: q }, select: { id: true } }),

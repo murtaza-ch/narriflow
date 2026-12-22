@@ -132,6 +132,11 @@ export function RemoveLimitOverrideAction({ workspaceId, limitKey, value, planDe
         before: formatLimit(limitKey, Math.max(planDefault, value)),
         after: formatLimit(limitKey, planDefault),
       }]}
+      consequences={
+        limitKey === "monthlyCredits" || limitKey === "maxSourceSeconds"
+          ? ["Videos still processing that no longer fit the limit will fail."]
+          : undefined
+      }
       onSubmit={({ reason, idempotencyKey }) => 
         removeAdminLimitOverride(write(idempotencyKey), workspaceId, limitKey, { reason, reviewedAt: updatedAt })
       }

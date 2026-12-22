@@ -1,19 +1,14 @@
-import { getPrismaClient } from "@narriflow/db/client";
+import { parseAdminSort } from "@narriflow/validators/admin/list";
 import { STAFF_ROLES, type StaffRole } from "@narriflow/validators/admin/permissions";
 import type { AdminStaffListQuery, AdminStaffRow, AdminStaffUpdate } from "@narriflow/validators/admin/staff";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { ExpectedDomainFailureError } from "../expected-domain-failure";
 import type { AdminActionOutcome } from "./admin-action";
-import { fullName } from "./workspaces";
+import { database } from "./database";
+import { fullName } from "./user-facts";
 
 /** Clerk ids that are always Owner, from the API's configuration. */
 type Allowlist = ReadonlySet<string>;
-
-function database() {
-  const prisma = getPrismaClient();
-  if (!prisma) throw new Error("DATABASE_URL is required for the admin dashboard");
-  return prisma;
-}
 
 /**
  * The accounts with a staff record or an allowlisted id. Read from the staff
@@ -78,7 +73,7 @@ export function staffRows(
     ];
   });
 
-  const [field, direction] = query.sort.split(":") as ["role" | "createdAt" | "lastSignInAt", "asc" | "desc"];
+  const { field, direction } = parseAdminSort(query.sort);
   const sign = direction === "asc" ? 1 : -1;
   const value = (row: AdminStaffRow) =>
     field === "role" ? String(STAFF_ROLES.indexOf(row.role)) : (field === "createdAt" ? row.addedAt : row.lastSignInAt);

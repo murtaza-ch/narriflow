@@ -1,10 +1,9 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { getPrismaClient } from "@narriflow/db/client";
 import type { StaffRole } from "@narriflow/validators/admin/permissions";
 import {
   type AdminEndedSupportSession,
-  type AdminStartSupportSessionCommand,
   type AdminStartedSupportSession,
+  type AdminStartSupportSessionCommand,
   type AdminSupportSessionRow,
   type AdminSupportSessionsListQuery,
   SUPPORT_SESSION_MINUTES,
@@ -13,13 +12,8 @@ import type { Prisma } from "@prisma/client";
 import { ExpectedDomainFailureError } from "../expected-domain-failure";
 import type { AdminActionRequest } from "./admin-action";
 import { type AdminActions, adminActions } from "./admin-action-runtime";
+import { database } from "./database";
 import { type KeysetClause, keysetPage } from "./keyset";
-
-function database() {
-  const prisma = getPrismaClient();
-  if (!prisma) throw new Error("DATABASE_URL is required for support sessions");
-  return prisma;
-}
 
 /** Only this is stored: the database can never give a live token back. */
 export function hashSupportToken(token: string): string {

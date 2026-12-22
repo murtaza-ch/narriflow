@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { pricingTierSchema } from "../pricing";
 import { adminReasonSchema } from "./audit";
-import { adminBoolean, adminListQuery, adminMultiSelect, adminPage } from "./list";
+import { adminBoolean, adminListQuery, adminMultiSelect } from "./list";
 
 /** The plan limits staff can raise for one Workspace. */
 export const OVERRIDABLE_LIMIT_KEYS = [
@@ -84,8 +84,6 @@ export const adminCreditGrantsQuery = adminListQuery({
 });
 export type AdminCreditGrantsQuery = z.output<typeof adminCreditGrantsQuery>;
 
-export const adminCreditGrantPageSchema = adminPage(adminCreditGrantSchema);
-
 export const adminWorkspaceLimitSchema = z.object({
   key: overridableLimitKeySchema,
   /** What the plan gives. Zero means the plan has no such feature, so it can't be raised. */
@@ -95,8 +93,6 @@ export const adminWorkspaceLimitSchema = z.object({
   /** What the Workspace uses now, where the limit counts something. */
   usage: z.number().nullable(),
 });
-export type AdminWorkspaceLimit = z.infer<typeof adminWorkspaceLimitSchema>;
-
 export const adminWorkspaceCreditsSchema = z.object({
   workspaceId: z.string(),
   tier: pricingTierSchema,
@@ -154,5 +150,3 @@ export const adminCreditUsageRowSchema = z.object({
   updatedAt: z.string(),
 });
 export type AdminCreditUsageRow = z.infer<typeof adminCreditUsageRowSchema>;
-
-export const adminCreditUsagePageSchema = adminPage(adminCreditUsageRowSchema);

@@ -1,14 +1,8 @@
-import { getPrismaClient } from "@narriflow/db/client";
 import { clipExportService } from "../clip-export.service";
 import { getIngestJobLifecycle } from "../ingest-job-lifecycle-runtime";
 import { socialPublicationRecovery } from "../social-publication-recovery";
+import { database } from "./database";
 import { createAdminJobActions, type JobTarget, type RetryableJobKind } from "./job-actions";
-
-function database() {
-  const prisma = getPrismaClient();
-  if (!prisma) throw new Error("DATABASE_URL is required for the admin dashboard");
-  return prisma;
-}
 
 const PROJECT = { select: { id: true, workspaceId: true, workspace: { select: { ownerUserId: true } } } } as const;
 

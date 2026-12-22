@@ -2,7 +2,7 @@
  * What the jobs lists filter on and call stuck or retryable, as pure functions.
  * Each kind is its own table, so the column names differ while the rules do not.
  */
-import { MAX_INGEST_RETRY_ATTEMPTS, workspaceAllowsCapability, type WorkspaceAccessStatus, type WorkspaceCapability } from "@narriflow/validators";
+import { MAX_INGEST_RETRY_ATTEMPTS, type WorkspaceAccessStatus, type WorkspaceCapability, workspaceAllowsCapability } from "@narriflow/validators";
 import {
   ADMIN_JOB_DEFAULT_WINDOW,
   ADMIN_JOB_STUCK_MINUTES,
@@ -10,8 +10,8 @@ import {
   type AdminJobsListQuery,
 } from "@narriflow/validators/admin/jobs";
 import { adminDateBounds } from "@narriflow/validators/admin/list";
+import { isUuid } from "@narriflow/validators/identifiers";
 
-export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ERROR_CODE = /^[A-Za-z][A-Za-z0-9_.-]{0,99}$/;
 
 /**
@@ -79,7 +79,7 @@ export type JobIdOwner = "project" | "workspace" | "job";
  * one query leaves the database no index to use. Anything else is an error code.
  */
 export function jobSearch(kind: AdminJobKind, q: string, idOwner: JobIdOwner): Record<string, unknown> {
-  if (UUID.test(q)) {
+  if (isUuid(q)) {
     if (idOwner === "job") return { id: q };
     if (idOwner === "workspace") return inProject(kind, { workspaceId: q });
     return kind === "renders" ? { workflowRun: { projectId: q } } : { projectId: q };
@@ -95,7 +95,7 @@ export function jobSearch(kind: AdminJobKind, q: string, idOwner: JobIdOwner): R
  * an ID, the stuck jobs or the open refunds. Those must not lose old rows.
  */
 export function jobWindow(query: AdminJobsListQuery, now: Date): Record<string, unknown> | null {
-  const narrow = query.stuck === true || query.needsRefund === true || (query.q !== undefined && UUID.test(query.q));
+  const narrow = query.stuck === true || query.needsRefund === true || (query.q !== undefined && isUuid(query.q));
   const range = query.updated ?? (narrow ? null : ADMIN_JOB_DEFAULT_WINDOW);
   return range === null ? null : { updatedAt: adminDateBounds(range, now) };
 }

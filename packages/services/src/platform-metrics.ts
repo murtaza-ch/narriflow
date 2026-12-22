@@ -460,17 +460,29 @@ export const paidPlanChanges = (bounds: SqlBounds) => Prisma.sql`SELECT moved."e
       ORDER BY earlier."effectiveAt" DESC, earlier."createdAt" DESC, earlier.id DESC LIMIT 1) past ON true
   WHERE ${within(Prisma.sql`moved."effectiveAt"`, bounds)}`;
 
+/** What the Projects in `own` had executed, as a dispatch names it. */
+const ownSubjects = Prisma.sql`SELECT 'ingest_job' AS kind, id::text AS id FROM "IngestJob" WHERE "projectId" IN (SELECT id FROM own)
+  UNION ALL SELECT 'workflow_run', id::text FROM "WorkflowRun" WHERE "projectId" IN (SELECT id FROM own)
+  UNION ALL SELECT 'render_group', render_group.id::text FROM "RenderGroup" render_group JOIN "WorkflowRun" run ON run.id = render_group."workflowRunId" WHERE run."projectId" IN (SELECT id FROM own)
+  UNION ALL SELECT 'clip_preparation', id::text FROM "ClipPreparation" WHERE "projectId" IN (SELECT id FROM own)
+  UNION ALL SELECT 'social_publication', id::text FROM "SocialPost" WHERE "projectId" IN (SELECT id FROM own)
+  UNION ALL SELECT 'generated_media', id::text FROM "GeneratedMediaJob" WHERE "projectId" IN (SELECT id FROM own)
+  UNION ALL SELECT 'thumbnail_frame', id::text FROM "ThumbnailFrameOperation" WHERE "projectId" IN (SELECT id FROM own)`;
+
 /** Modal seconds, transcribed audio seconds and rendered clips per Workspace, with the
  * Workspace's plan at the window's start. Only attempts that ran on Modal are billed
  * as Modal: a laptop fetch shares `fetch_source` but runs under a `local_fetch` dispatch.
- * An attempt finds its Workspace through its dispatch's subject. */
+ * An attempt finds its Workspace through its dispatch's subject. For one Workspace
+ * the read starts from its Projects, so its cost does not grow with the platform. */
 function readCostRows(database: Database, bounds: SqlBounds, workspaceId?: string): Promise<CostRow[]> {
-  const only = workspaceId ? Prisma.sql`WHERE workspace.id = ${workspaceId}::uuid` : Prisma.empty;
+  const own = workspaceId ? Prisma.sql`own AS MATERIALIZED (SELECT id FROM "Project" WHERE "workspaceId" = ${workspaceId}::uuid), own_subject AS MATERIALIZED (${ownSubjects}),` : Prisma.empty;
+  const ownAttempt = workspaceId ? Prisma.sql`JOIN own_subject ON own_subject.kind = dispatch."subjectKind" AND own_subject.id = dispatch."subjectId"` : Prisma.empty;
+  const ownProject = (column: Prisma.Sql) => (workspaceId ? Prisma.sql`AND ${column} IN (SELECT id FROM own)` : Prisma.empty);
   const subject = (kind: string) => Prisma.sql`attempt."subjectKind" = ${kind} AND`;
   return query<CostRow>(database, Prisma.sql`/* metric:cost */
-    WITH plan_start AS (${planSince(bounds.from)}), provider_start AS (${providerBefore(bounds.from)}), attempt AS (
+    WITH ${own} plan_start AS (${planSince(bounds.from)}), provider_start AS (${providerBefore(bounds.from)}), attempt AS (
       SELECT run."functionName", EXTRACT(EPOCH FROM run."finishedAt" - run."processStartedAt")::double precision AS seconds, dispatch."subjectKind", ${uuidOrNull(Prisma.sql`dispatch."subjectId"`)} AS subject
-      FROM "ExecutionAttempt" run JOIN "ExecutionDispatch" dispatch ON dispatch.id = run."dispatchId"
+      FROM "ExecutionAttempt" run JOIN "ExecutionDispatch" dispatch ON dispatch.id = run."dispatchId" ${ownAttempt}
       WHERE ${within(Prisma.sql`run."finishedAt"`, bounds)} AND ${modalAttempt("run", "dispatch")}
     ), located AS (
       SELECT attempt."functionName" AS item, attempt.seconds AS amount,
@@ -485,9 +497,9 @@ function readCostRows(database: Database, bounds: SqlBounds, workspaceId?: strin
         LEFT JOIN "GeneratedMediaJob" media ON ${subject("generated_media")} media.id = attempt.subject
         LEFT JOIN "ThumbnailFrameOperation" thumbnail ON ${subject("thumbnail_frame")} thumbnail.id = attempt.subject
       UNION ALL SELECT 'transcription', "durationSeconds"::double precision, "projectId" FROM "Transcript"
-        WHERE status = 'completed' AND provider = 'elevenlabs' AND "durationSeconds" IS NOT NULL AND ${within(Prisma.sql`"completedAt"`, bounds)}
+        WHERE status = 'completed' AND provider = 'elevenlabs' AND "durationSeconds" IS NOT NULL AND ${within(Prisma.sql`"completedAt"`, bounds)} ${ownProject(Prisma.sql`"projectId"`)}
       UNION ALL SELECT 'clip', 1, clip."projectId" FROM "ClipRender" render JOIN "Clip" clip ON clip.id = render."clipId"
-        WHERE render.status = 'completed' AND ${within(Prisma.sql`render."completedAt"`, bounds)}
+        WHERE render.status = 'completed' AND ${within(Prisma.sql`render."completedAt"`, bounds)} ${ownProject(Prisma.sql`clip."projectId"`)}
     )
     SELECT workspace.id::text AS "workspaceId", ${planTierAt("plan_start", bounds.from)} AS tier, ${planStatusAt("plan_start", "provider_start", bounds.from)} AS status, account."billingInterval" AS interval,
       COALESCE(account."synchronizedAdditionalSeats", 0)::int AS seats, located.item, SUM(located.amount)::double precision AS amount
@@ -495,7 +507,6 @@ function readCostRows(database: Database, bounds: SqlBounds, workspaceId?: strin
       LEFT JOIN "WorkspaceBillingAccount" account ON account."workspaceId" = workspace.id
       LEFT JOIN plan_start ON plan_start."billingAccountId" = account.id
       LEFT JOIN provider_start ON provider_start."billingAccountId" = account.id
-    ${only}
     GROUP BY 1, 2, 3, 4, 5, 6`);
 }
 

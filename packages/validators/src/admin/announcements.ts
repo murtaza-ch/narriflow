@@ -2,7 +2,7 @@ import { z } from "zod";
 import { ANNOUNCEMENT_TONES } from "../api/notices";
 import { pricingTierSchema, type PricingTier } from "../pricing";
 import { adminReasonSchema } from "./audit";
-import { adminListQuery, adminMultiSelect, adminPage } from "./list";
+import { adminListQuery, adminMultiSelect } from "./list";
 
 export const ADMIN_ANNOUNCEMENT_STATES = ["draft", "scheduled", "live", "ended"] as const;
 export type AdminAnnouncementState = (typeof ADMIN_ANNOUNCEMENT_STATES)[number];
@@ -64,8 +64,6 @@ export const adminAnnouncementRowSchema = z.object({
   updatedAt: z.string(),
 });
 export type AdminAnnouncementRow = z.infer<typeof adminAnnouncementRowSchema>;
-
-export const adminAnnouncementPageSchema = adminPage(adminAnnouncementRowSchema);
 
 const time = z.iso.datetime({ offset: true }).nullable();
 

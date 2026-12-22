@@ -41,8 +41,8 @@ type VideoValidationInput = {
   sourceAudio: SourceAudio | null;
 };
 
-function maxSourceSeconds(workspace: { pricingTier: string; limitOverrides?: WorkspaceLimitOverrideRow[] }) {
-  return workspaceLimits(resolvePricingTier(workspace.pricingTier), workspace.limitOverrides).maxSourceSeconds;
+function maxSourceSeconds({ createdAt, workspace }: { createdAt: Date; workspace: { pricingTier: string; limitOverrides?: WorkspaceLimitOverrideRow[] } }) {
+  return workspaceLimits(resolvePricingTier(workspace.pricingTier), workspace.limitOverrides, createdAt).maxSourceSeconds;
 }
 
 /** Called only under the lifecycle's Workspace usage then Project locks. */
@@ -58,9 +58,9 @@ export function createSourceVideoValidator(usage: Pick<ProcessingUsage, "release
       }
       // Without bound audio the video is the only measured duration, so the
       // plan cap is enforced here instead of surfacing later at settlement.
-      const project = await tx.project.findUniqueOrThrow({ where: { id: input.ref.projectId }, select: { sourceRevision: true, workspace: { select: { pricingTier: true, limitOverrides: { select: WORKSPACE_LIMIT_OVERRIDE_SELECT } } } } });
+      const project = await tx.project.findUniqueOrThrow({ where: { id: input.ref.projectId }, select: { sourceRevision: true, createdAt: true, workspace: { select: { pricingTier: true, limitOverrides: { select: WORKSPACE_LIMIT_OVERRIDE_SELECT } } } } });
       if (project.sourceRevision !== input.ref.sourceRevision) throw new Error("source_revision_superseded");
-      if (sourceExceedsLimit(video.probe.durationSec, maxSourceSeconds(project.workspace))) {
+      if (sourceExceedsLimit(video.probe.durationSec, maxSourceSeconds(project))) {
         await usage.release(tx, { projectId: input.ref.projectId, reason: "ingest_max_duration_exceeded" });
         return { kind: "rejected", failureCode: "ingest_max_duration_exceeded" };
       }
@@ -79,9 +79,9 @@ export function createSourceVideoValidator(usage: Pick<ProcessingUsage, "release
       object: { key: row.storageKey, etag: row.etag, byteLength: Number(row.byteLength), sha256: row.checksumSha256 },
       durationSeconds: row.durationSeconds, wholeSource: true, audioStartTimeSec: row.audioStartTimeSec,
       probeVersion: row.probeVersion, toolchainFingerprint: row.toolchainFingerprint });
-    const project = await tx.project.findUniqueOrThrow({ where: { id: input.ref.projectId }, select: { sourceRevision: true, workspace: { select: { pricingTier: true, limitOverrides: { select: WORKSPACE_LIMIT_OVERRIDE_SELECT } } } } });
+    const project = await tx.project.findUniqueOrThrow({ where: { id: input.ref.projectId }, select: { sourceRevision: true, createdAt: true, workspace: { select: { pricingTier: true, limitOverrides: { select: WORKSPACE_LIMIT_OVERRIDE_SELECT } } } } });
     if (project.sourceRevision !== input.ref.sourceRevision) throw new Error("source_revision_superseded");
-    const maxSeconds = maxSourceSeconds(project.workspace);
+    const maxSeconds = maxSourceSeconds(project);
     if (sourceAudioMatchesVideo(audio, video, maxSeconds)) return { kind: "accepted" };
     const reservation = await tx.processingUsageReservation.findUnique({ where: { projectId: input.ref.projectId }, select: { state: true } });
     await usage.release(tx, { projectId: input.ref.projectId, reason: "source_audio_video_mismatch" });

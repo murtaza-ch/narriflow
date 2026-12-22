@@ -2,8 +2,9 @@
  * One Workspace's settled credits per UTC day. The definition is `creditsUsed`
  * of the platform's daily series (`metrics.ts`), so the two charts agree.
  */
-import { getPrismaClient } from "@narriflow/db/client";
+
 import type { AdminCreditDays } from "@narriflow/validators/admin/credits";
+import { database } from "./database";
 import { utcDays } from "./metrics";
 
 export interface CreditDayRow {
@@ -22,8 +23,7 @@ export async function readAdminCreditDays(
   days: number,
   now: Date = new Date(),
 ): Promise<AdminCreditDays> {
-  const prisma = getPrismaClient();
-  if (!prisma) throw new Error("DATABASE_URL is required for the admin dashboard");
+  const prisma = database();
   const dates = utcDays(now, days);
   const from = new Date(`${dates[0]}T00:00:00.000Z`);
   // `updatedAt` is never before `settledAt` and is indexed.

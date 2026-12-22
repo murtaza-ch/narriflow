@@ -67,8 +67,6 @@ export const adminSubscriptionRowSchema = z.object({
   createdAt: z.string(),
 });
 export type AdminSubscriptionRow = z.infer<typeof adminSubscriptionRowSchema>;
-export const adminSubscriptionsPageSchema = adminPage(adminSubscriptionRowSchema);
-
 export const adminSubscriptionsSummarySchema = z.object({
   active: z.number().int(),
   trialing: z.number().int(),
@@ -121,8 +119,6 @@ export const adminBillingTransitionSchema = z.object({
   subscriptionId: z.string().nullable(),
 });
 export type AdminBillingTransition = z.infer<typeof adminBillingTransitionSchema>;
-export const adminBillingTransitionsPageSchema = adminPage(adminBillingTransitionSchema);
-
 export const ADMIN_BILLING_ATTEMPT_KINDS = ["checkout", "plan_change"] as const;
 export const adminBillingAttemptsQuery = adminListQuery({
   filters: { kind: adminMultiSelect(ADMIN_BILLING_ATTEMPT_KINDS) },
@@ -140,8 +136,6 @@ export const adminBillingAttemptSchema = z.object({
   createdAt: z.string(),
 });
 export type AdminBillingAttempt = z.infer<typeof adminBillingAttemptSchema>;
-export const adminBillingAttemptsPageSchema = adminPage(adminBillingAttemptSchema);
-
 /** What an event of a billing account can be. An `unmapped` one has no account, so it is never listed here. */
 export const ADMIN_WEBHOOK_STATUSES = ["accepted", "reconciled", "ignored"] as const;
 export const adminBillingWebhooksQuery = adminListQuery({
@@ -160,8 +154,6 @@ export const adminBillingWebhookSchema = z.object({
   processedAt: z.string(),
 });
 export type AdminBillingWebhook = z.infer<typeof adminBillingWebhookSchema>;
-export const adminBillingWebhooksPageSchema = adminPage(adminBillingWebhookSchema);
-
 /** The subscription as Stripe has it now. */
 export const adminLiveSubscriptionSchema = z.object({
   subscription: z

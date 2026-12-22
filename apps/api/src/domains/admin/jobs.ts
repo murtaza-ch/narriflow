@@ -25,6 +25,7 @@ import { validate } from "../../http/route";
 import type { AdmissionTable } from "../platform/admission-table";
 import { uuidParams } from "../platform/params";
 import { found } from "./found";
+import type { MetricsCache } from "./metrics-cache";
 
 const read = { kind: "staff", permission: "platform.read" } as const;
 const retry = <const Action extends string>(audit: Action) =>
@@ -58,11 +59,12 @@ export interface JobsRouteDeps {
   };
   actions: AdminJobActions;
   adminActions: Pick<AdminActions, "provider">;
+  cached: MetricsCache;
 }
 
 const jobParams = validate("param", z.object({ kind: adminJobKindSchema, id: z.uuid() }));
 
-export function createJobsRoutes({ jobs, actions, adminActions }: JobsRouteDeps) {
+export function createJobsRoutes({ jobs, actions, adminActions, cached }: JobsRouteDeps) {
   /** The services open their own transactions, so this is a provider action: it can be run again. */
   async function act(
     c: Context<ApiEnv>,
@@ -83,7 +85,7 @@ export function createJobsRoutes({ jobs, actions, adminActions }: JobsRouteDeps)
   }
 
   return createRouteApp(jobsAdmission)
-    .get("/admin/jobs/attention", async (c) => c.json(await jobs.attention()))
+    .get("/admin/jobs/attention", async (c) => c.json(await cached("jobs-attention", () => jobs.attention())))
     .get("/admin/jobs/imports", validate("query", adminJobListQueries.imports), async (c) =>
       c.json(await jobs.list("imports", c.req.valid("query"))),
     )

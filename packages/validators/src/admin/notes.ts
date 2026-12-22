@@ -37,8 +37,6 @@ export const adminTagLabelSchema = z
   .regex(/^[^,]*$/, "A tag cannot contain a comma.");
 
 export const adminTagCommand = z.strictObject({ label: adminTagLabelSchema });
-export type AdminTagCommand = z.infer<typeof adminTagCommand>;
-
 /** A list filter of several tags, written `a,b` in the URL. */
 export function adminTagFilter() {
   return z.preprocess(

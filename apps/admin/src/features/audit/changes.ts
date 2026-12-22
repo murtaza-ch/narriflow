@@ -4,6 +4,7 @@
  * after } }`, and plain values; one record can mix them.
  */
 import type { PricingTier } from "@narriflow/validators";
+import { isUuid } from "@narriflow/validators/identifiers";
 import { tierName } from "../../components/workspace-status";
 import { formatDay, formatMoney, formatNumber, formatUtc } from "../../lib/format";
 
@@ -41,7 +42,6 @@ const FIELD_LABELS: Record<string, string> = {
 /** Fields whose text is a code from a fixed set, so it can be read as words. */
 const CODES = new Set(["duration", "health", "limitKey", "role", "signInBan", "state", "status", "tone"]);
 const PLANS = new Set(["audienceTiers", "plan", "tier", "tiers"]);
-const UUID = /^[0-9a-f-]{36}$/i;
 
 /** "cancelAtPeriodEnd" and "past_due" read as "Cancel at period end" and "Past due". */
 export function words(code: string): string {
@@ -68,7 +68,7 @@ export function describeValue(field: string, value: unknown): string {
   if (Array.isArray(value)) {
     if (value.length === 0) return "None";
     if (/workspaceids$/i.test(field)) return `${value.length} ${value.length === 1 ? "workspace" : "workspaces"}`;
-    if (value.every((entry) => typeof entry === "string" && UUID.test(entry))) return `${value.length} selected`;
+    if (value.every(isUuid)) return `${value.length} selected`;
     return value.map((entry) => describeValue(field, entry)).join(", ");
   }
   return JSON.stringify(value);

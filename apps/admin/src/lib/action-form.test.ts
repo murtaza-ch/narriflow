@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { ApiError } from "@narriflow/api-client";
+import { ADMIN_REASON_MAX } from "@narriflow/validators/admin/audit";
 import {
   canSubmitAction,
   describeActionFailure,
   isOutcomeUnknown,
-  REASON_MAX,
   StepUpError,
   staysUnresolved,
 } from "./action-form";
@@ -15,7 +15,7 @@ describe("when an action may be confirmed", () => {
   test("needs a reason of a real length", () => {
     expect(canSubmitAction(form)).toBe(true);
     expect(canSubmitAction({ ...form, reason: "   short   " })).toBe(false);
-    expect(canSubmitAction({ ...form, reason: "a".repeat(REASON_MAX + 1) })).toBe(false);
+    expect(canSubmitAction({ ...form, reason: "a".repeat(ADMIN_REASON_MAX + 1) })).toBe(false);
     expect(canSubmitAction({ ...form, requireReason: false, reason: "" })).toBe(true);
   });
 

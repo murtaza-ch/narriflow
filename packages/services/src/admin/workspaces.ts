@@ -1,40 +1,34 @@
-import { getPrismaClient } from "@narriflow/db/client";
 import { processingPeriodEnd, processingPeriodStart, resolvePricingTier } from "@narriflow/validators";
-import { adminDateBounds } from "@narriflow/validators/admin/list";
 import type { AdminPage } from "@narriflow/validators/admin/list";
+import { adminDateBounds, parseAdminSort } from "@narriflow/validators/admin/list";
 import type {
-  AdminWorkspaceActivityEntry,
   AdminInviteStatus,
+  AdminWorkspaceActivityEntry,
+  AdminWorkspaceActivityQuery,
   AdminWorkspaceDetail,
   AdminWorkspaceInvite,
   AdminWorkspaceInvitesQuery,
   AdminWorkspaceMember,
   AdminWorkspaceMembersQuery,
   AdminWorkspaceRow,
-  AdminWorkspaceActivityQuery,
   AdminWorkspacesListQuery,
 } from "@narriflow/validators/admin/workspaces";
+import { UUID_PATTERN } from "@narriflow/validators/identifiers";
 import type { Prisma } from "@prisma/client";
 import { monthlyRevenueUsd } from "../platform-metrics";
-import { type KeysetClause, keysetPage } from "./keyset";
-import { USER_STATUS_WHERE, userSearch, userStatus } from "./user-facts";
+import { database } from "./database";
+import { type KeysetClause, keysetPage, mergeActivity } from "./keyset";
+import { fullName, USER_STATUS_WHERE, userSearch, userStatus } from "./user-facts";
 import { workspaceCredits } from "./workspace-credits";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FAILED_RUN_WINDOW_MS = 30 * 86_400_000;
-
-function database() {
-  const prisma = getPrismaClient();
-  if (!prisma) throw new Error("DATABASE_URL is required for the admin dashboard");
-  return prisma;
-}
 
 /**
  * The shape of the search decides which column answers it, so each search uses
  * an index: IDs exactly, an address by the owner's email, anything else by name.
  */
 export function workspaceSearch(q: string): Prisma.WorkspaceWhereInput {
-  if (UUID.test(q)) return { OR: [{ id: q }, { ownerUserId: q }] };
+  if (UUID_PATTERN.test(q)) return { OR: [{ id: q }, { ownerUserId: q }] };
   if (q.startsWith("cus_")) return { billingAccount: { providerCustomerId: q } };
   if (q.startsWith("sub_")) return { billingAccount: { canonicalSubscriptionId: q } };
   if (q.includes("@")) return { owner: { primaryEmail: { contains: q, mode: "insensitive" } } };
@@ -114,7 +108,7 @@ export async function listAdminWorkspaces(
   query: AdminWorkspacesListQuery,
   now: Date = new Date(),
 ) {
-  const byName = query.sort.startsWith("name:");
+  const byName = parseAdminSort(query.sort).field === "name";
   const filters = workspaceFilters(query, now);
   const page = await keysetPage({
     sort: query.sort,
@@ -184,10 +178,6 @@ const DETAIL = {
     },
   },
 } satisfies Prisma.WorkspaceSelect;
-
-export function fullName(user: { firstName: string | null; lastName: string | null }): string | null {
-  return [user.firstName, user.lastName].filter(Boolean).join(" ") || null;
-}
 
 /** Account facts only: never a Project title, transcript, caption or media. */
 export async function readAdminWorkspace(
@@ -422,18 +412,6 @@ export async function readAdminWorkspaceInvites(
 
 type Timed = { at: Date; id: string; entry: AdminWorkspaceActivityEntry };
 
-/** Merges the two timelines in the order each was read in: time, then ID. */
-export function mergeActivity<Row extends { at: Date; id: string }>(
-  rows: Row[],
-  direction: "asc" | "desc",
-  take: number,
-): Row[] {
-  const sign = direction === "asc" ? 1 : -1;
-  return rows
-    .sort((a, b) => sign * (a.at.getTime() - b.at.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)))
-    .slice(0, take);
-}
-
 export async function readAdminWorkspaceActivity(
   workspaceId: string,
   query: AdminWorkspaceActivityQuery,
@@ -490,7 +468,7 @@ export async function readAdminWorkspaceActivity(
     }));
   };
 
-  const direction = query.sort.endsWith(":asc") ? "asc" : "desc";
+  const { direction } = parseAdminSort(query.sort);
   const page = await keysetPage<Timed>({
     sort: query.sort,
     cursor: query.cursor,
