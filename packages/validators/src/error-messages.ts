@@ -103,6 +103,8 @@ export const USER_ERROR_MESSAGES: Record<string, string> = {
 		"The video, or the part of it you chose, is too short for these clip lengths. Choose Auto or a shorter length. Clips of 3 to 5 minutes need 6 minutes of video, 5 to 10 need 10, and 10 to 15 need 20.",
 	source_video_unavailable:
 		"The original video isn't available, so we can't make clips from it. Upload the video again to make more.",
+	source_audio_unavailable:
+		"This video was imported without its audio because its captions were supplied or turned off. Import it again to make clips from its speech.",
 	whole_source_too_long:
 		"Caption-only videos can be up to 3 minutes. Trim the video and try again.",
 	whole_source_too_short:

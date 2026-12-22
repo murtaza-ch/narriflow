@@ -607,6 +607,15 @@ export class WorkflowRunLifecycle {
     return this.executionWakes(tx, ref, context.reference.inputHash, true);
   }
 
+  /** Ends a queued run that no attempt owns. The caller holds the run's locks from `lockExecution`. */
+  async failUnacquiredWithinTransaction(tx: TransactionClient, run: WorkflowRun, attemptId: string, errorCode: string): Promise<void> {
+    await tx.workflowRun.update({ where: { id: run.id }, data: { status: "failed", progress: 100, errorCode, nextAttemptAt: null } });
+    if (run.stage === "stt") await tx.transcript.updateMany({ where: { projectId: run.projectId, status: "queued" }, data: { status: "failed", errorCode } });
+    const event = { workflowRunId: run.id, projectId: run.projectId, stage: run.stage as WorkflowStage, attemptId };
+    await this.appendEvent(tx, { ...event, status: "failed", progress: 100, errorCode, transition: "expired_unacquired" });
+    await this.emitFinishedOperations(tx, event);
+  }
+
   async expireExecution(tx: TransactionClient, reference: ExecutionDispatchReference, attemptToken: string, observation: ExecutorExpiryObservation): Promise<ExecutorExpiryResult> {
     const state = await this.executionState(tx, reference, attemptToken);
     if (state.kind === "terminal") return { kind: state.disposition.disposition === "superseded" ? "superseded" : "terminal" };
@@ -621,11 +630,7 @@ export class WorkflowRunLifecycle {
     const absolute = admitted.operationDeadlineAt <= now;
     if (run.status === "queued" && !run.attemptId) {
       if (!absolute) return { kind: "superseded" };
-      await tx.workflowRun.update({ where: { id: run.id }, data: { status: "failed", progress: 100, errorCode: "operation_deadline_exceeded", nextAttemptAt: null } });
-      if (run.stage === "stt") await tx.transcript.updateMany({ where: { projectId: run.projectId, status: "queued" }, data: { status: "failed", errorCode: "operation_deadline_exceeded" } });
-      const event = { workflowRunId: run.id, projectId: run.projectId, stage: run.stage as WorkflowStage, attemptId: attemptToken };
-      await this.appendEvent(tx, { ...event, status: "failed", progress: 100, errorCode: "operation_deadline_exceeded", transition: "expired_unacquired" });
-      await this.emitFinishedOperations(tx, event);
+      await this.failUnacquiredWithinTransaction(tx, run, attemptToken, "operation_deadline_exceeded");
     } else {
       if (!run.attemptId || !run.leaseOwner || run.leaseExpiresAt === null || run.attemptId !== attemptToken) return { kind: "superseded" };
       await this.executionOwner(run.leaseOwner).failAttemptWithinTransaction(tx, { workflowRunId: run.id, projectId: run.projectId, stage: run.stage as WorkflowStage, attemptId: attemptToken, attemptCount: run.attemptCount },
