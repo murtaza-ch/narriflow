@@ -18,7 +18,7 @@ test("the untouched drawer submits no limit and Auto length", () => {
 
   expect(form.getAll("clipLengthRanges")).toEqual(["auto"]);
   expect(readContentPackFromForm(form)).toEqual(buildGenerationContentPack());
-  expect(html).toContain("Detection settings: All good clips, Auto length, All platforms");
+  expect(html).toContain("Detection settings: All good clips, Auto length");
 });
 
 test("a timeframe submits whole seconds at least one apart, and nothing for a handle on the source's edge", () => {

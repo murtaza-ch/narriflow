@@ -22,11 +22,8 @@ describe("content pack form parsing", () => {
     expect(readContentPackFromForm(form({ captionPreset: "karaoke" })).captionPreset).toBe("karaoke");
   });
 
-  test("advanced controls round-trip from the form's fields", () => {
-    const contentPack = readContentPackFromForm(form({ maxClips: "22", platformTargets: ["tiktok"], toneConstraints: "energetic, punchy" }));
-    expect(contentPack.maxClips).toBe(22);
-    expect(contentPack.platformTargets).toEqual(["tiktok"]);
-    expect(contentPack.toneConstraints).toEqual(["energetic", "punchy"]);
+  test("the clip limit round-trips from the form's field", () => {
+    expect(readContentPackFromForm(form({ maxClips: "22" })).maxClips).toBe(22);
   });
 });
 

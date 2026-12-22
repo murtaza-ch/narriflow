@@ -20,7 +20,6 @@ function post(path: string, body: unknown, method = "POST") {
 const contentPack = {
   outputTypes: ["short_clip"],
   maxClips: 10,
-  toneConstraints: [],
   platformPlaybookVersion: "platform-playbook-v1",
   mode: "clip",
 };
@@ -322,7 +321,7 @@ describe("Upload Sessions", () => {
     title: "Interview",
     source: { fileName: "a.mp4", sizeBytes: 1024, contentType: "video/mp4", browserFingerprint: "sha256:fp" },
     brandTemplateId: null,
-    generationContext: { contentPack: { ...contentPack, clipGenerationMode: "best", platformTargets: ["tiktok"], captionPreset: "brand_default", autoHook: true, specificMoments: "", processingStartSec: null, processingEndSec: null, clipLengthRanges: ["auto"], defaultAspectRatio: "9:16" }, languageCode: "en" },
+    generationContext: { contentPack: { ...contentPack, clipGenerationMode: "best", captionPreset: "brand_default", autoHook: true, specificMoments: "", processingStartSec: null, processingEndSec: null, clipLengthRanges: ["auto"], defaultAspectRatio: "9:16" }, languageCode: "en" },
   };
 
   test("open passes the validated intent with the admitted actor and maps reconciliation to 202 with Retry-After", async () => {

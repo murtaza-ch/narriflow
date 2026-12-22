@@ -165,8 +165,6 @@ dbDescribe("Ingest Job lifecycle PostgreSQL interface", () => {
         outputTypes: ["short_clip"],
         clipGenerationMode: "viral_moments",
         maxClips: 10,
-        platformTargets: ["tiktok"],
-        toneConstraints: [],
         captionPreset: "brand_default",
         platformPlaybookVersion: "2026-07-01",
       },
@@ -474,7 +472,7 @@ dbDescribe("Ingest Job lifecycle PostgreSQL interface", () => {
       const { project, job, workspace } = await fixture("ready");
       await prisma.contentPack.create({
         data: {
-          projectId: project.id, outputTypes: ["short_clip"], maxClips: 10, toneConstraints: [],
+          projectId: project.id, outputTypes: ["short_clip"], maxClips: 10,
           captionPreset: "brand_default", platformPlaybookVersion: "2026-07-01", mode: "caption_only",
           processingStartSec: options.window?.[0] ?? null, processingEndSec: options.window?.[1] ?? null,
           ...(options.plain ? {} : { captionedVideo }),

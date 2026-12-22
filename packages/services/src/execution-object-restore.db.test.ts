@@ -38,7 +38,7 @@ suite("Restore of immutable paid object results",()=>{
     const user=await db.user.create({data:{clerkId:`restore-object-${crypto.randomUUID()}`}}),workspace=await db.workspace.create({data:{ownerUserId:user.id,name:"Frozen results"}});
     const project=await db.project.create({data:{workspaceId:workspace.id,title:"Original frozen title",sourceMediaUrl:"r2://gate/source",sourceDurationSeconds:1800,ingestStatus:"ready"}});
     const settings=contentPackSchema.parse({outputTypes:["short_clip"],maxClips:3,platformPlaybookVersion:"platform-playbook-v1"});
-    const pack=await db.contentPack.create({data:{projectId:project.id,outputTypes:["short_clip"],maxClips:3,platformPlaybookVersion:"platform-playbook-v1",toneConstraints:settings.toneConstraints,captionPreset:settings.captionPreset,mode:settings.mode}});
+    const pack=await db.contentPack.create({data:{projectId:project.id,outputTypes:["short_clip"],maxClips:3,platformPlaybookVersion:"platform-playbook-v1",captionPreset:settings.captionPreset,mode:settings.mode}});
     // One 30-minute plan window under five passes: five speech-bearing proposer rows, slots 0-4.
     const utterances=Array.from({length:30},(_,index)=>({index,speaker:0,speakerLabel:"Speaker 1",startSec:index*60,endSec:index*60+20,text:"A complete story.",confidence:null,words:[{word:"story.",startSec:index*60,endSec:index*60+20,confidence:null}]}));
     await db.transcript.create({data:{projectId:project.id,status:"completed",workflowAttemptId:crypto.randomUUID(),sourceRevision:1,text:"A completed frozen transcript",utterancesJson:utterances,speakerCount:1,languageCode:"en"}});

@@ -1,7 +1,6 @@
 import {
   buildGenerationContentPack,
   type CaptionPresetId,
-  type ClipPlatformTarget,
   type ContentPack,
   contentPackSchema,
   type FinishingSettings,
@@ -10,7 +9,6 @@ import {
   type SourceLanguageCode,
   sourceLanguageCodeFromFormValue,
 } from "@narriflow/validators";
-import { toneWords } from "../../recipes/recipe-form";
 
 /** The clip settings the upload form shows, in every source's setup and in Configure. */
 export interface RecipeClipSettings {
@@ -24,9 +22,6 @@ export interface RecipeClipSettings {
   removeFillerWords: boolean;
   addEmojis: boolean;
   specificMoments: string;
-  platformTargets: ClipPlatformTarget[];
-  /** Comma-separated, matching the tone input's plain-text shape. */
-  toneConstraints: string;
 }
 
 /** What choosing a Recipe fills into the setup form. Every field stays
@@ -58,8 +53,6 @@ export function recipeFormSettings(recipe: RecipeFormSource): RecipeFormSettings
       removeFillerWords: pack.removeFillerWords,
       addEmojis: pack.addEmojis,
       specificMoments: pack.specificMoments,
-      platformTargets: pack.platformTargets,
-      toneConstraints: pack.toneConstraints.join(", "),
     },
   };
 }
@@ -74,16 +67,6 @@ export function blankFormSettings(mode: GenerationMode, brandProfileId: string |
   return recipeFormSettings({ languageCode: null, brandProfileId, contentPack: blankContentPack(mode) });
 }
 
-const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((value) => b.includes(value));
-
-/** The form's tone as Content Pack entries. The form holds tone as one comma
- * list, so a saved entry with a comma in it ("warm, but direct") reads back as
- * the same words; while the words are unchanged the saved entries are kept. */
-function packTone(text: string, saved: string[]): string[] {
-  const words = toneWords(text);
-  return JSON.stringify(words) === JSON.stringify(toneWords(saved.join(", "))) ? saved : words;
-}
-
 export interface ProcessingRange {
   processingStartSec: number | null;
   processingEndSec: number | null;
@@ -93,12 +76,10 @@ export interface ProcessingRange {
  * The Content Pack an import submits: the form's fields over `base`, the pack
  * they were filled from (the applied Recipe's, a resumed draft's, or the
  * defaults). What the form does not show carries over from `base`, so an
- * untouched Recipe submits exactly its own settings: tone and platforms written
- * the same way keep the base's entries and order, and an empty platform list
- * keeps the base's platforms. The processing range belongs to the source.
+ * untouched Recipe submits exactly its own settings. The processing range
+ * belongs to the source.
  */
 export function importContentPack(clip: RecipeClipSettings, base: ContentPack, range: ProcessingRange): ContentPack {
-  const platforms = clip.platformTargets.length === 0 || sameSet(clip.platformTargets, base.platformTargets) ? base.platformTargets : clip.platformTargets;
   const moments = clip.specificMoments.trim() === base.specificMoments.trim() ? base.specificMoments : clip.specificMoments.trim().slice(0, 500);
   return contentPackSchema.parse({
     ...base,
@@ -111,8 +92,6 @@ export function importContentPack(clip: RecipeClipSettings, base: ContentPack, r
     removeFillerWords: clip.removeFillerWords,
     addEmojis: clip.addEmojis,
     specificMoments: moments,
-    platformTargets: platforms,
-    toneConstraints: packTone(clip.toneConstraints, base.toneConstraints),
     captionPreset: clip.captionPreset,
     // A captioned video's own settings only fit a caption-only pack.
     captionedVideo: clip.mode === "caption_only" ? base.captionedVideo : undefined,
@@ -133,9 +112,9 @@ export interface RecipeEdits {
 
 /**
  * What the form changes on `recipe`: only fields whose saved value would
- * differ, so a language-only edit never rewrites the pack, and an unchanged
- * tone or platform order is never sent. The brand is left out: it sets the
- * look of this import and never marks the Recipe changed on its own.
+ * differ, so a language-only edit never rewrites the pack. The brand is left
+ * out: it sets the look of this import and never marks the Recipe changed on
+ * its own.
  */
 export function recipeEdits(form: RecipeFormSettings, recipe: Pick<RecipeFormSource, "languageCode" | "contentPack">): RecipeEdits {
   const language = formLanguage(form.languageCode);

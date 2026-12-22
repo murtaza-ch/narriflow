@@ -87,7 +87,7 @@ describeDb("Finishing runner on PostgreSQL", () => {
       sourceDurationSeconds: 120, ingestStatus: "ready", languageCode: "en" } });
     await usage(owner, project, "settled");
     const pack = await prisma.contentPack.create({ data: { projectId: project.id, outputTypes: ["short_clip"], clipGenerationMode: "best", maxClips: 5,
-      platformTargets: ["tiktok"], toneConstraints: [], captionPreset: "brand_default", platformPlaybookVersion: "test", defaultAspectRatio: "1:1" } });
+      captionPreset: "brand_default", platformPlaybookVersion: "test", defaultAspectRatio: "1:1" } });
     const stt = await prisma.workflowRun.create({ data: { projectId: project.id, stage: "stt", status: "completed", idempotencyKey: `stt:${randomUUID()}`, contentPackId: pack.id } });
     await prisma.transcript.create({ data: { projectId: project.id, status: "completed", provider: "elevenlabs", providerModel: "test" } });
     const detection = await prisma.workflowRun.create({ data: { projectId: project.id, stage: "moment_detection", status: "completed", idempotencyKey: `${stt.idempotencyKey}__moment_detection`, contentPackId: pack.id } });
@@ -905,7 +905,7 @@ describeDb("Finishing runner on PostgreSQL", () => {
 
     /** A generation the Autopilot rule imported, so grants for that rule cover it. */
     async function ruleGeneration(owner: Owner, scores: number[], finishing: FinishingSettingsInput) {
-      const recipe = await prisma.recipe.create({ data: { workspaceId: owner.workspaceId, createdByUserId: owner.user.id, name: "Weekly settings", contentPack: parseStoredContentPack({ ...PACK, platformTargets: ["tiktok"] }) as object, finishing: finishingSettingsSchema.parse(finishing) } });
+      const recipe = await prisma.recipe.create({ data: { workspaceId: owner.workspaceId, createdByUserId: owner.user.id, name: "Weekly settings", contentPack: parseStoredContentPack(PACK) as object, finishing: finishingSettingsSchema.parse(finishing) } });
       const rule = await prisma.autopilotRule.create({ data: { workspaceId: owner.workspaceId, createdByUserId: owner.user.id, name: "Weekly show", rssUrl: `https://feeds.example.test/${randomUUID()}.xml`, recipeId: recipe.id } });
       const sourceRuleFingerprint = (await ruleFingerprint(prisma, rule.id))!;
       const g = await finishedGeneration(owner, scores, finishing, { autopilotRuleId: rule.id, autopilotAuthority: { sourceRuleFingerprint, publish: (finishing.queueAccountIds ?? []).map(socialAccountId => ({ socialAccountId, grant: null })), review: null } });

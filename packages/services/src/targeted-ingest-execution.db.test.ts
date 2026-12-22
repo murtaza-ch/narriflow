@@ -285,7 +285,7 @@ dbDescribe("Targeted Ingest execution", () => {
       checksumSha256: binding.object.sha256, durationSeconds: binding.durationSeconds, audioStartTimeSec: binding.audioStartTimeSec,
       probeVersion: binding.probeVersion, toolchainFingerprint: binding.toolchainFingerprint } });
     const pack = await db.contentPack.create({ data: { projectId: f.project.id, draft, outputTypes: ["short_clip"], clipGenerationMode: "best", maxClips: 10,
-      platformTargets: ["tiktok"], toneConstraints: [], captionPreset: "brand_default", platformPlaybookVersion: "2026-07-01" } });
+      captionPreset: "brand_default", platformPlaybookVersion: "2026-07-01" } });
     const record = await db.$transaction(tx => appendExecutionDispatch(tx, { deploymentEpoch: f.epoch, kind: "import_pipeline", subject: { kind: "ingest_job", id: f.job.id },
       generation: 1, inputHash: f.reference.inputHash, dueAt: f.job.createdAt, wakeKind: "audio_ready" }));
     return { sourceAudio, pack, reference: record.reference };
@@ -428,7 +428,7 @@ dbDescribe("Targeted Ingest execution", () => {
   test("audio publication atomically admits an already committed pack without another pipeline read", async () => {
     const f = await fixture();
     await db.contentPack.create({ data: { projectId: f.project.id, outputTypes: ["short_clip"], clipGenerationMode: "best", maxClips: 10,
-      platformTargets: ["tiktok"], toneConstraints: [], captionPreset: "brand_default", platformPlaybookVersion: "2026-07-01" } });
+      captionPreset: "brand_default", platformPlaybookVersion: "2026-07-01" } });
     const fence = { reference: f.reference, attemptToken: f.token, owner: f.owner };
     await withServiceEnvironment({}, () => f.control.execute({ command: { action: "acquire", reference: f.reference, attemptToken: f.token, owner: f.owner, leaseSeconds: 120 }, verifiedRequest: f.verified() }));
     await withServiceEnvironment({}, () => f.control.execute({ command: { action: "process-start", fence }, verifiedRequest: f.verified() }));
@@ -449,7 +449,7 @@ dbDescribe("Targeted Ingest execution", () => {
   test("optional native probe waits unowned before provider intent and its same-owner commit wakes the exact STT run", async () => {
     const f = await fixture();
     await db.contentPack.create({ data: { projectId: f.project.id, outputTypes: ["short_clip"], clipGenerationMode: "best", maxClips: 10,
-      platformTargets: ["tiktok"], toneConstraints: [], captionPreset: "brand_default", platformPlaybookVersion: "2026-07-01" } });
+      captionPreset: "brand_default", platformPlaybookVersion: "2026-07-01" } });
     const fence = { reference: f.reference, attemptToken: f.token, owner: f.owner };
     const probe = createTranscriptionProbe({ database: db, workflow: f.workflow });
     expect(await probe.descriptorForIngest(fence)).toBeNull();
@@ -501,7 +501,7 @@ dbDescribe("Targeted Ingest execution", () => {
   test("already sealed mismatching video refuses audio admission before a debit or STT run exists", async () => {
     const f = await fixture();
     await db.contentPack.create({ data: { projectId: f.project.id, outputTypes: ["short_clip"], clipGenerationMode: "best", maxClips: 10,
-      platformTargets: ["tiktok"], toneConstraints: [], captionPreset: "brand_default", platformPlaybookVersion: "2026-07-01" } });
+      captionPreset: "brand_default", platformPlaybookVersion: "2026-07-01" } });
     const fence = { reference: f.reference, attemptToken: f.token, owner: f.owner };
     await withServiceEnvironment({}, () => f.control.execute({ command: { action: "acquire", reference: f.reference, attemptToken: f.token, owner: f.owner, leaseSeconds: 120 }, verifiedRequest: f.verified() }));
     await withServiceEnvironment({}, () => f.control.execute({ command: { action: "process-start", fence }, verifiedRequest: f.verified() }));
@@ -532,7 +532,7 @@ dbDescribe("Targeted Ingest execution", () => {
   test.each(["sealed_video", "source_audio_video_mismatch", "source_identity_mismatch"])("late mismatch %s cancels admitted provider work without erasing charged usage", async mode => {
     const f = await fixture();
     await db.contentPack.create({ data: { projectId: f.project.id, outputTypes: ["short_clip"], clipGenerationMode: "best", maxClips: 10,
-      platformTargets: ["tiktok"], toneConstraints: [], captionPreset: "brand_default", platformPlaybookVersion: "2026-07-01" } });
+      captionPreset: "brand_default", platformPlaybookVersion: "2026-07-01" } });
     const fence = { reference: f.reference, attemptToken: f.token, owner: f.owner };
     await withServiceEnvironment({}, () => f.control.execute({ command: { action: "acquire", reference: f.reference, attemptToken: f.token, owner: f.owner, leaseSeconds: 120 }, verifiedRequest: f.verified() }));
     await withServiceEnvironment({}, () => f.control.execute({ command: { action: "process-start", fence }, verifiedRequest: f.verified() }));
@@ -572,7 +572,7 @@ dbDescribe("Targeted Ingest execution", () => {
   async function audioAdmitted(executionDeadline?: Date) {
     const f = await fixture(executionDeadline);
     await db.contentPack.create({ data: { projectId: f.project.id, outputTypes: ["short_clip"], clipGenerationMode: "best", maxClips: 10,
-      platformTargets: ["tiktok"], toneConstraints: [], captionPreset: "brand_default", platformPlaybookVersion: "2026-07-01" } });
+      captionPreset: "brand_default", platformPlaybookVersion: "2026-07-01" } });
     const fence = { reference: f.reference, attemptToken: f.token, owner: f.owner };
     await withServiceEnvironment({}, () => f.control.execute({ command: { action: "acquire", reference: f.reference, attemptToken: f.token, owner: f.owner, leaseSeconds: 120 }, verifiedRequest: f.verified() }));
     await withServiceEnvironment({}, () => f.control.execute({ command: { action: "process-start", fence }, verifiedRequest: f.verified() }));

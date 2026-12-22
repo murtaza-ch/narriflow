@@ -14,7 +14,6 @@ const body = JSON.stringify({
   contentPack: {
     outputTypes: ["short_clip"],
     maxClips: 10,
-    toneConstraints: [],
     platformPlaybookVersion: "platform-playbook-v1",
     mode: "clip",
   },

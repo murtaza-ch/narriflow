@@ -12,6 +12,9 @@ export const clipPlatformTargetSchema = z.enum([
   "facebook_reels",
 ]);
 
+/** The platforms clips are picked for. The proposer's prompt names them, and a caption-only clip fits them all. */
+export const CLIP_PLATFORM_TARGETS: readonly z.infer<typeof clipPlatformTargetSchema>[] = ["tiktok", "youtube_shorts", "instagram_reels"];
+
 export const generationModeSchema = z.enum(["clip", "caption_only"]);
 
 /** The clip lengths a person can choose, shortest first. This order is the canonical one. */
@@ -58,11 +61,6 @@ export const contentPackSchema = z.object({
   /** Null is Auto. */
   maxClips: maxClipsSchema.default(null),
   clipLengthRanges: clipLengthRangesSchema.default(["auto"]),
-  platformTargets: z
-    .array(clipPlatformTargetSchema)
-    .min(1)
-    .default(["tiktok", "youtube_shorts", "instagram_reels"]),
-  toneConstraints: z.array(z.string()).default([]),
   captionPreset: captionPresetIdSchema.default(BRAND_DEFAULT_CAPTION_PRESET_ID),
   platformPlaybookVersion: z.string().min(1),
   mode: generationModeSchema.default("clip"),

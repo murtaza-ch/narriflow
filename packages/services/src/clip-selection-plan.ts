@@ -1,4 +1,4 @@
-import { CLIP_SELECTION_MAX_PASSES, CLIP_SELECTION_MAX_WINDOWS, clipLengthFamilies, clipLengthFamily, clipLengthPolicy, offeredClipLengthRanges, splitUtterancesIntoSentences, wholeSourceWindow,
+import { CLIP_PLATFORM_TARGETS, CLIP_SELECTION_MAX_PASSES, CLIP_SELECTION_MAX_WINDOWS, clipLengthFamilies, clipLengthFamily, clipLengthPolicy, offeredClipLengthRanges, splitUtterancesIntoSentences, wholeSourceWindow,
   wholeSourceWindowFault, USER_ERROR_MESSAGES, type ClipLengthRange, type ContentPack, type TranscriptUtterance } from "@narriflow/validators";
 import { WorkflowFailure } from "./workflow-attempt-contract";
 import { buildCaptionOnlyTranscriptSlice, buildUserPrompt, formatTranscriptForLlm, CLIP_SELECTION_WINDOW_SECONDS, CLIP_SELECTION_OVERLAP_SECONDS, type ClipSelectionTarget, type FinalDetectedClip } from "./clip-selection-policy";
@@ -98,7 +98,7 @@ export function buildClipSelectionPlan(input: ClipSelectionPlanInput): ParallelC
     const fault = wholeSourceWindowFault(window);
     if (fault) throw new WorkflowFailure(fault, "permanent", USER_ERROR_MESSAGES[fault]!);
     return { kind: "caption_only", clips: [{ startSec: window.startSec, endSec: window.endSec, title: input.projectTitle, hookText: input.projectTitle, payoffText: null,
-      reasoning: "Caption-only mode: full-length captioned render", category: "story", platformFit: pack.platformTargets, hookStrengthScore: 1, emotionalIntensityScore: 1,
+      reasoning: "Caption-only mode: full-length captioned render", category: "story", platformFit: [...CLIP_PLATFORM_TARGETS], hookStrengthScore: 1, emotionalIntensityScore: 1,
       storyCompletenessScore: 100, pacingScore: 1, durationOptimalityScore: 1, viralityScore: 1, tiktokScore: 1, youtubeScore: 1, instagramScore: 1,
       transcriptSlice: buildCaptionOnlyTranscriptSlice(all, window.startSec, window.endSec) }] };
   }
@@ -147,7 +147,7 @@ export function buildClipSelectionPlan(input: ClipSelectionPlanInput): ParallelC
 export function clipSelectionWindowPrompt(input: ClipSelectionPlanInput, plan: ParallelClipSelectionPlan, search: ClipSelectionTarget, window: PlannedClipSelectionWindow): string | null {
   if (!window.utterances.length) return null;
   const pack = input.contentPack;
-  return buildUserPrompt(input.projectTitle, formatTranscriptForLlm(window.utterances), search, pack.platformTargets, pack.toneConstraints,
+  return buildUserPrompt(input.projectTitle, formatTranscriptForLlm(window.utterances), search,
     input.speakerCount ?? 1, Math.round(plan.totalDurationSec / 60), {
       autoHook: pack.autoHook, specificMoments: pack.specificMoments, processingStartSec: pack.processingStartSec, processingEndSec: pack.processingEndSec,
       sourceLanguageCode: input.sourceLanguageCode, audienceDataLine: input.audienceDataLine,

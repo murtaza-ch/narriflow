@@ -541,7 +541,7 @@ dbDescribe("Brand Profile PostgreSQL contracts", () => {
     const placed = studioEditsSchema.parse({ visualBroll: [{ id: randomUUID(), asset: { kind: "visual_asset", id: asset.id, fingerprint: asset.fingerprint }, startSec: 1, endSec: 3, fit: "cover" }] });
     const clipIn = async (title: string, expiresAt: Date | null, document: { studioEdits?: object; sceneBlocks?: object[] } = { studioEdits: placed as object }) => {
       const project = await prisma.project.create({ data: { title, sourceMediaUrl: "r2://test/source.mp4", workspaceId: f.workspace.id, createdByUserId: f.user.id, expiresAt } });
-      const pack = await prisma.contentPack.create({ data: { projectId: project.id, outputTypes: ["short_clip"], maxClips: 1, toneConstraints: [], captionPreset: "bold-pop", platformPlaybookVersion: "test" } });
+      const pack = await prisma.contentPack.create({ data: { projectId: project.id, outputTypes: ["short_clip"], maxClips: 1, captionPreset: "bold-pop", platformPlaybookVersion: "test" } });
       const run = await prisma.workflowRun.create({ data: { projectId: project.id, idempotencyKey: `run-${randomUUID()}`, stage: "moment_detection", status: "completed", contentPackId: pack.id } });
       return prisma.clip.create({ data: {
         projectId: project.id, workflowRunId: run.id, index: 0, startSec: 0, endSec: 10, title, hookText: "Hook", reasoning: "Fixture", category: "hook", transcriptSlice: [], ...document,

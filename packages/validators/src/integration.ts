@@ -38,8 +38,6 @@ export function buildGenerationContentPack(input: z.input<typeof generationSetti
   return contentPackSchema.parse({
     outputTypes: ["short_clip"], clipGenerationMode: "best",
     maxClips: settings.maxClips, clipLengthRanges: settings.clipLengthRanges,
-    platformTargets: ["tiktok", "youtube_shorts", "instagram_reels"],
-    toneConstraints: ["concise", "conversational"],
     captionPreset: settings.captionPreset, platformPlaybookVersion: PLATFORM_PLAYBOOK_VERSION,
     mode: settings.mode, autoHook: settings.autoHook, removeSilences: settings.removeSilences, removeFillerWords: settings.removeFillerWords,
     addEmojis: settings.addEmojis,
@@ -113,11 +111,7 @@ export const recipeViewSchema = z.strictObject({
   recipeId: id, name: z.string().max(120), revision: z.number().int().positive(),
   brandProfileId: id.nullable().describe("Applied to intake; null applies no Brand Profile"),
   languageCode: z.string().max(30).nullable().describe("Source language; null detects it"),
-  // Output only: a Recipe stores these two, but inline generation settings don't take them.
-  generation: generationSettingsSchema.omit({ languageCode: true }).extend({
-    platformTargets: z.array(clipPlatformTargetSchema).min(1).describe("Platforms the clips are picked and written for"),
-    toneConstraints: z.array(z.string()).describe("Tone the clip copy keeps to, such as concise or conversational"),
-  }),
+  generation: generationSettingsSchema.omit({ languageCode: true }),
   finishing: finishingSettingsSchema.nullable(),
   updatedAt: date,
 });

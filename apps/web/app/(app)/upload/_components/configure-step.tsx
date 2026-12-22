@@ -370,10 +370,6 @@ export function ConfigureStep({
           setAddEmojis={(addEmojis) => setClip({ addEmojis })}
           specificMoments={clip.specificMoments}
           setSpecificMoments={(specificMoments) => setClip({ specificMoments })}
-          platformTargets={clip.platformTargets}
-          setPlatformTargets={(platformTargets) => setClip({ platformTargets })}
-          toneConstraints={clip.toneConstraints}
-          setToneConstraints={(toneConstraints) => setClip({ toneConstraints })}
         />
       )}
       <Stack

@@ -1722,7 +1722,6 @@ dbDescribe("WorkflowRunLifecycle PostgreSQL invariants", () => {
     const packData = {
       outputTypes: ["short_clip" as const],
       maxClips: 3,
-      toneConstraints: [],
       captionPreset: "brand_default",
       platformPlaybookVersion: "test",
     };
@@ -1771,8 +1770,6 @@ dbDescribe("WorkflowRunLifecycle PostgreSQL invariants", () => {
         outputTypes: ["short_clip"],
         clipGenerationMode: "best",
         maxClips: 3,
-        platformTargets: ["tiktok"],
-        toneConstraints: [],
         captionPreset: "brand_default",
         platformPlaybookVersion: "test",
         mode: "clip",

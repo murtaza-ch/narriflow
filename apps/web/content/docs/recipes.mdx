@@ -15,7 +15,7 @@ The editor shows the Recipe as a line of steps. The preview and **What this reci
 | Step | Settings |
 | --- | --- |
 | Source | The spoken language, or detect it |
-| Find clips | **AI clips** or **Caption only**, number of clips, clip length, **Start with a hook**, **Moments to include**, platforms and tone |
+| Find clips | **AI clips** or **Caption only**, number of clips, clip length, **Start with a hook**, **Moments to include** |
 | Clean up | **Remove silences**, **Remove filler words** |
 | Look | The brand or **No brand**, the caption style, the format, **Add emojis** |
 | Finish | Top clips, minimum score, export formats, resolution, and the platforms to write copy for |
@@ -56,7 +56,7 @@ When the Recipe on the import form has Finishing, a **Then** line under it says 
 ## Autopilot, the API and your assistants
 
 - **Autopilot.** Every rule uses one Recipe; pick it when you create or edit the rule. Editing the Recipe changes what the rule imports next, and episodes it already imported are untouched. If the Recipe's brand can't be applied, the rule pauses and says why. Choose another Recipe, or fix the brand and turn the rule back on.
-- **The API and your assistants.** Send `recipeId` instead of `brandProfileId`, `generation` and `finishing` when you submit a video, open an upload or generate clips. Sending a Recipe together with those settings is refused. List Recipes with `GET /recipes` or `narriflow_list_recipes`. Each one shows its `generation` settings, including its `platformTargets` and `toneConstraints`. API keys and assistants only read Recipes; create and edit them in Narriflow.
+- **The API and your assistants.** Send `recipeId` instead of `brandProfileId`, `generation` and `finishing` when you submit a video, open an upload or generate clips. Sending a Recipe together with those settings is refused. List Recipes with `GET /recipes` or `narriflow_list_recipes`. Each one shows its `generation` settings. API keys and assistants only read Recipes; create and edit them in Narriflow.
 
 Narriflow reads the Recipe when it accepts your request and tells you which revision it used. If you retry a request with the same idempotency key after editing the Recipe, you get the original result back rather than a conflict. A new key picks up your edit.
 

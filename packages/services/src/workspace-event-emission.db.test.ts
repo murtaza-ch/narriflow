@@ -31,7 +31,6 @@ setDefaultTimeout(180_000);
 
 const PACK = {
   outputTypes: ["short_clip"], clipGenerationMode: "best", maxClips: 3,
-  platformTargets: ["tiktok"], toneConstraints: [],
   captionPreset: "brand_default", platformPlaybookVersion: "test", mode: "clip", autoHook: true, specificMoments: "",
   processingStartSec: null, processingEndSec: null, clipLengthRanges: ["auto"], defaultAspectRatio: "9:16",
 } as const;

@@ -5,7 +5,6 @@ import {
   contentPackSchema,
   sourceLanguageCodeFromFormValue,
   type CaptionPresetId,
-  type ClipPlatformTarget,
   type ContentPack,
   type GenerationMode,
 } from "@narriflow/validators";
@@ -38,15 +37,6 @@ function readCaptionPreset(formData: FormData): CaptionPresetId {
 }
 
 export function readContentPackFromForm(formData: FormData): ContentPack {
-  const platformTargets = formData
-    .getAll("platformTargets")
-    .map((value) => String(value))
-    .filter(Boolean) as ClipPlatformTarget[];
-  const toneConstraints = String(formData.get("toneConstraints") ?? "")
-    .split(",")
-    .map((tone) => tone.trim())
-    .filter(Boolean);
-
   const clipLengthRanges = formData.getAll("clipLengthRanges");
 
   return contentPackSchema.parse({
@@ -54,14 +44,6 @@ export function readContentPackFromForm(formData: FormData): ContentPack {
     // No value is Auto, as the limit's "Auto" submits nothing.
     maxClips: formData.get("maxClips") ? Number(formData.get("maxClips")) : null,
     clipLengthRanges: clipLengthRanges.length > 0 ? clipLengthRanges : defaultContentPack.clipLengthRanges,
-    platformTargets:
-      platformTargets.length > 0
-        ? platformTargets
-        : defaultContentPack.platformTargets,
-    toneConstraints:
-      toneConstraints.length > 0
-        ? toneConstraints
-        : defaultContentPack.toneConstraints,
     captionPreset: readCaptionPreset(formData),
     mode: readMode(formData),
     autoHook: readBoolean(formData, "autoHook", true),

@@ -24,7 +24,7 @@ describe("the unsaved Recipe draft kept for this tab", () => {
 
   test("a draft written on a revision comes back on that revision", () => {
     const storage = memoryStorage();
-    const edited = { ...opened, name: "Renamed", toneConstraints: ["warm, but direct"] };
+    const edited = { ...opened, name: "Renamed", specificMoments: "the demo" };
     writeStoredDraft("k", { draft: edited, revision: 3 }, storage);
     expect(readStoredDraft("k", 3, opened, storage)).toEqual(edited);
     clearStoredDraft("k", storage);

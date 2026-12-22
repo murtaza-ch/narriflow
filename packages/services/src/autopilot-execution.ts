@@ -117,7 +117,8 @@ export class AutopilotExecution {
           return { result: { kind: "complete" }, ids: [(await appendRule(tx,recovered)).dispatchId,(await appendRule(tx,recovered,{ deadline: { kind: "operation", at: recovered.operationDeadlineAt! } })).dispatchId] };
         }
         const input = autopilotCycleInputSchema.parse(rule.executionInput);
-        if (operationFingerprint(input) !== rule.executionInputHash) throw Error("autopilot_cycle_input_invalid");
+        // The stored value, not the parsed one: a cycle frozen before a setting was removed still holds it.
+        if (operationFingerprint(rule.executionInput) !== rule.executionInputHash) throw Error("autopilot_cycle_input_invalid");
         const token = randomUUID(), leaseExpiresAt = new Date(Math.min(now.getTime()+AUTOPILOT_LEASE_MS,rule.operationDeadlineAt.getTime()));
         const claimed = await tx.autopilotRule.update({ where: { id: rule.id }, data: { claimToken: token, leaseExpiresAt } });
         return { action: rule.executionSelection === null ? "read_source" : "episode", row: claimed, input, claimToken: token,

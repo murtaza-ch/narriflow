@@ -573,8 +573,6 @@ model ContentPack {
   maxClips                Int?
   /// clipLengthRangesSchema: ["auto"], or explicit ranges in ascending order.
   clipLengthRanges        String[]     @default(["auto"])
-  platformTargets         String[]     @default(["tiktok", "youtube_shorts", "instagram_reels"])
-  toneConstraints         Json
   captionPreset           String
   platformPlaybookVersion String
   mode                    String       @default("clip")

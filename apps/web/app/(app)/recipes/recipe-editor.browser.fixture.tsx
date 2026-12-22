@@ -165,9 +165,8 @@ test("while Update recipe runs the form is read-only, then it shows what was sav
   expect(update).toHaveBeenCalledWith(saved.id, { name: "Renamed", expectedRevision: 3 });
   // In flight: nothing can be edited, so the answer can't overwrite newer edits.
   expect(name.disabled).toBe(true);
-  expect(button(dom, "TikTok").disabled).toBe(true);
+  expect(button(dom, "<30s").disabled).toBe(true);
   expect(q<HTMLTextAreaElement>(dom, "textarea").readOnly).toBe(true);
-  expect(button(dom, "Concise").disabled).toBe(true);
   await act(async () => request.resolve({ ...saved, name: "Renamed", revision: 4, warnings: [] }));
   expect(name.disabled).toBe(false);
   expect(name.value).toBe("Renamed");
@@ -234,15 +233,4 @@ test("a draft kept from an older revision is not put back over a newer save", as
   const dom = await render({ target: { kind: "edit", recipe: saved }, api: makeApi(), draftKey: key });
   expect(q<HTMLInputElement>(dom, 'input[aria-label="Recipe name"]').value).toBe("Weekly show");
   expect(browser.sessionStorage.getItem(key)).toBeNull();
-});
-
-test("a tone chip adds a whole entry and leaves a saved entry with a comma as it is", async () => {
-  const saved = recipe({ contentPack: { ...buildGenerationContentPack(), toneConstraints: ["warm, but direct"] } });
-  const update = mock(async (_id: string, input: { expectedRevision: number }) => ({ ...saved, revision: input.expectedRevision + 1, warnings: [] }));
-  const dom = await render({ target: { kind: "edit", recipe: saved }, api: makeApi({ update: update as never }), initialOpen: ["find"] });
-  expect(dom.textContent).toContain("warm, but direct");
-  await click(button(dom, "Concise"));
-  await click(button(dom, "Update recipe"));
-  const sent = update.mock.calls[0]?.[1] as { contentPack: { toneConstraints: string[] } };
-  expect(sent.contentPack.toneConstraints).toEqual(["warm, but direct", "concise"]);
 });

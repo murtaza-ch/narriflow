@@ -7,6 +7,7 @@ import {
   clipLengthFamilies,
   clipLengthPolicy,
   clipLengthRangesSchema,
+  contentPackInputSchema,
   contentPackSchema,
   EXPLICIT_CLIP_LENGTH_RANGES,
   generateProjectRequestSchema,
@@ -27,8 +28,6 @@ import { driveCommitRequestSchema, generationDraftSaveSchema, generationFinalize
 const baseContentPack = {
   outputTypes: ["short_clip"],
   clipGenerationMode: "best",
-  platformTargets: ["tiktok", "youtube_shorts", "instagram_reels"],
-  toneConstraints: ["concise"],
   captionPreset: BRAND_DEFAULT_CAPTION_PRESET_ID,
   platformPlaybookVersion: "platform-playbook-v1",
   mode: "clip",
@@ -125,6 +124,12 @@ describe("clipLengthFamilies", () => {
 });
 
 describe("parseStoredContentPack", () => {
+  test("a pack stored with the removed platform and tone settings still reads, and a request that sends them is refused", () => {
+    const old = { ...baseContentPack, platformTargets: ["tiktok"], toneConstraints: ["concise"] };
+    expect(parseStoredContentPack(old)).toEqual(parseStoredContentPack(baseContentPack));
+    expect(contentPackInputSchema.safeParse(old).success).toBe(false);
+  });
+
   test("rejects obsolete free-form caption presets instead of changing settings", () => {
     const stored = {
       ...baseContentPack,

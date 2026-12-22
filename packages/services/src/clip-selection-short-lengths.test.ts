@@ -77,7 +77,8 @@ async function selectionOf(durationSec: number, clipLengthRanges: ClipLengthRang
 }
 
 /** The fixture was written by the build before lengths over three minutes. It is never regenerated: a short choice, the
- * pair with a gap between its ranges included, must keep every request, window, pass, audit, merge and delivery. */
+ * pair with a gap between its ranges included, must keep every request, window, pass, audit, merge and delivery. Only the
+ * proposer requests' hashes were rewritten, once, when their tone line was removed: with that line back they were the old ones. */
 test.each(fixture.map((item) => [`${item.durationSec} s, ${item.clipLengthRanges.join(" + ")}, limit ${item.maxClips}`, item] as const))("unchanged: %s", async (_, item) => {
   expect(await selectionOf(item.durationSec, item.clipLengthRanges as ClipLengthRange[], item.maxClips)).toEqual(item.expected as never);
 });

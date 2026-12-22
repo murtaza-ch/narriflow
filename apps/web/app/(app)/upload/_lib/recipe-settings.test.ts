@@ -13,10 +13,7 @@ function recipe(overrides: Partial<RecipeSnapshot> = {}): RecipeSnapshot {
     revision: 2,
     brandProfileId: BRAND_PROFILE_ID,
     languageCode: "en",
-    contentPack: {
-      ...buildGenerationContentPack({ maxClips: 6, clipLengthRanges: ["30_to_59s"], defaultAspectRatio: "1:1", removeSilences: true }),
-      toneConstraints: ["punchy", "warm"],
-    },
+    contentPack: buildGenerationContentPack({ maxClips: 6, clipLengthRanges: ["30_to_59s"], defaultAspectRatio: "1:1", removeSilences: true }),
     finishing: finishingSettingsSchema.parse({ topClips: 3, delivery: "ready_to_review" }),
     ruleCount: 0,
     createdAt: "2026-10-01T00:00:00.000Z",
@@ -28,13 +25,13 @@ function recipe(overrides: Partial<RecipeSnapshot> = {}): RecipeSnapshot {
 describe("filling the setup form from a Recipe", () => {
   test("maps the Recipe's language, Brand Profile, and clip settings onto the form's fields", () => {
     const contentPack = buildGenerationContentPack({ maxClips: 6, clipLengthRanges: ["under_30s"], defaultAspectRatio: "1:1", autoHook: false, removeSilences: true, removeFillerWords: true, addEmojis: true, specificMoments: "the demo", mode: "caption_only" });
-    const settings = recipeFormSettings({ languageCode: "es", brandProfileId: BRAND_PROFILE_ID, contentPack: { ...contentPack, toneConstraints: ["punchy", "warm"] } });
+    const settings = recipeFormSettings({ languageCode: "es", brandProfileId: BRAND_PROFILE_ID, contentPack });
     expect(settings).toEqual({
       languageCode: "es",
       brandProfileId: BRAND_PROFILE_ID,
       clip: {
         mode: "caption_only", clipLengthRanges: ["under_30s"], captionPreset: "brand_default", defaultAspectRatio: "1:1", autoHook: false, removeSilences: true, removeFillerWords: true, addEmojis: true,
-        specificMoments: "the demo", platformTargets: ["tiktok", "youtube_shorts", "instagram_reels"], maxClips: 6, toneConstraints: "punchy, warm",
+        specificMoments: "the demo", maxClips: 6,
       },
     });
   });
@@ -54,32 +51,11 @@ describe("what an import submits", () => {
     expect(submitted).toMatchObject({ maxClips: 7, clipLengthRanges: ["under_30s", "90s_to_3m"] });
   });
 
-  test("a saved empty tone list is submitted empty, not as the browser's default tone", () => {
-    const saved = recipe({ contentPack: { ...recipe().contentPack, toneConstraints: [] } });
-    expect(importContentPack(recipeFormSettings(saved).clip, saved.contentPack, NO_RANGE).toneConstraints).toEqual([]);
-  });
-
-  test("a cleared platform list submits the Recipe's platforms; a reordered one keeps the Recipe's order", () => {
-    const saved = recipe({ contentPack: { ...recipe().contentPack, platformTargets: ["youtube_shorts"] } });
-    const { clip } = recipeFormSettings(saved);
-    expect(importContentPack({ ...clip, platformTargets: [] }, saved.contentPack, NO_RANGE).platformTargets).toEqual(["youtube_shorts"]);
-    const three = recipe();
-    const reversed = [...recipeFormSettings(three).clip.platformTargets].reverse();
-    expect(importContentPack({ ...recipeFormSettings(three).clip, platformTargets: reversed }, three.contentPack, NO_RANGE).platformTargets).toEqual(three.contentPack.platformTargets);
-  });
-
   test("a new limit and new lengths replace the saved ones; the source's processing range always travels", () => {
     const saved = recipe();
     const { clip } = recipeFormSettings(saved);
     const submitted = importContentPack({ ...clip, maxClips: null, clipLengthRanges: ["under_30s"] }, saved.contentPack, { processingStartSec: 5, processingEndSec: 65 });
     expect(submitted).toMatchObject({ maxClips: null, clipLengthRanges: ["under_30s"], processingStartSec: 5, processingEndSec: 65 });
-  });
-
-  test("a saved tone entry with a comma stays one entry while the words are unchanged", () => {
-    const saved = recipe({ contentPack: { ...recipe().contentPack, toneConstraints: ["warm, but direct"] } });
-    const { clip } = recipeFormSettings(saved);
-    expect(importContentPack(clip, saved.contentPack, NO_RANGE).toneConstraints).toEqual(["warm, but direct"]);
-    expect(importContentPack({ ...clip, toneConstraints: "warm, but direct, concise" }, saved.contentPack, NO_RANGE).toneConstraints).toEqual(["warm", "but direct", "concise"]);
   });
 });
 
@@ -88,8 +64,8 @@ describe("what the form changes on its Recipe", () => {
     expect(recipeEdits(recipeFormSettings(recipe()), recipe())).toEqual({});
   });
 
-  test("a language-only edit changes only the language, even over a saved empty tone list", () => {
-    const saved = recipe({ contentPack: { ...recipe().contentPack, toneConstraints: [] } });
+  test("a language-only edit changes only the language", () => {
+    const saved = recipe();
     const form = recipeFormSettings(saved);
     expect(recipeEdits({ ...form, languageCode: "fr" }, saved)).toEqual({ languageCode: "fr" });
     expect(recipeEdits({ ...form, languageCode: "auto" }, saved)).toEqual({ languageCode: null });
@@ -101,11 +77,9 @@ describe("what the form changes on its Recipe", () => {
     expect(recipeEdits({ ...form, clip: { ...form.clip, addEmojis: true } }, saved)).toEqual({ contentPack: { ...saved.contentPack, addEmojis: true } });
   });
 
-  test("writing the same settings differently is no change: tone spacing, platform order, trailing spaces", () => {
+  test("trailing spaces in the moments are no change", () => {
     const saved = recipe();
     const form = recipeFormSettings(saved);
-    expect(recipeEdits({ ...form, clip: { ...form.clip, toneConstraints: "punchy,warm " } }, saved)).toEqual({});
-    expect(recipeEdits({ ...form, clip: { ...form.clip, platformTargets: [...form.clip.platformTargets].reverse() } }, saved)).toEqual({});
     expect(recipeEdits({ ...form, clip: { ...form.clip, specificMoments: "  " } }, saved)).toEqual({});
   });
 

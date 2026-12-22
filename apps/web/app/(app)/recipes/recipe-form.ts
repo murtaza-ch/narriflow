@@ -3,7 +3,6 @@ import {
   contentPackSchema,
   recipeInputSchema,
   type CaptionPresetId,
-  type ClipPlatformTarget,
   type ContentPack,
   type GenerationMode,
   type RecipeSnapshot,
@@ -35,23 +34,12 @@ export interface RecipeDraft {
   autoHook: boolean;
   /** "Moments to include": what the clip finder should look for. */
   specificMoments: string;
-  platformTargets: ClipPlatformTarget[];
-  /** Tone entries exactly as saved; the tone chips add or remove whole entries. */
-  toneConstraints: string[];
   /** A built-in caption style's catalog id, or `brand_default` for the brand's look. */
   captionPreset: CaptionPresetId;
   removeSilences: boolean;
   removeFillerWords: boolean;
   addEmojis: boolean;
   finishing: FinishingDraft;
-}
-
-/** Tone words from a typed comma list. */
-export function toneWords(value: string): string[] {
-  return value
-    .split(",")
-    .map((word) => word.trim())
-    .filter(Boolean);
 }
 
 /** A blank Recipe: the default generation settings with the Workspace's default brand
@@ -72,8 +60,6 @@ export function draftFromRecipe(recipe: Pick<RecipeSnapshot, "name" | "brandProf
     defaultAspectRatio: recipe.contentPack.defaultAspectRatio,
     autoHook: recipe.contentPack.autoHook,
     specificMoments: recipe.contentPack.specificMoments,
-    platformTargets: recipe.contentPack.platformTargets,
-    toneConstraints: [...recipe.contentPack.toneConstraints],
     captionPreset: recipe.contentPack.captionPreset,
     removeSilences: recipe.contentPack.removeSilences,
     removeFillerWords: recipe.contentPack.removeFillerWords,
@@ -95,7 +81,6 @@ export function recipeFromDraft(
   options: RecipeSaveOptions = { finishingAvailable: true },
 ): { input: ParsedRecipeInput } | { error: string } {
   if (!draft.name.trim()) return { error: "Recipe name is required." };
-  if (draft.platformTargets.length === 0) return { error: "Choose at least one platform." };
   const finishing = options.finishingAvailable ? finishingFromDraft(draft.finishing) : { settings: null };
   if ("error" in finishing) return { error: finishing.error };
   const contentPack = contentPackSchema.safeParse({
@@ -106,8 +91,6 @@ export function recipeFromDraft(
     defaultAspectRatio: draft.defaultAspectRatio,
     autoHook: draft.autoHook,
     specificMoments: draft.specificMoments === base.specificMoments ? base.specificMoments : draft.specificMoments.trim(),
-    platformTargets: draft.platformTargets,
-    toneConstraints: draft.toneConstraints,
     captionPreset: draft.captionPreset,
     removeSilences: draft.removeSilences,
     removeFillerWords: draft.removeFillerWords,

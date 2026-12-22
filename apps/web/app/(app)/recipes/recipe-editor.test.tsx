@@ -71,7 +71,7 @@ describe("Recipe editor", () => {
     const order = ["Source", "Find clips", "Clean up", "Look", "Finish", "Deliver"].map((title) => html.indexOf(`>${title}</h3>`));
     expect(order.every((index) => index >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    for (const field of ["Moments to include", "Start with a hook", "Find clips for", "Tone", "Facebook Reels"]) expect(html).toContain(field);
+    for (const field of ["Moments to include", "Start with a hook"]) expect(html).toContain(field);
     // The side says what the Recipe does, live from the draft.
     expect(html).toContain('aria-label="What this recipe does"');
     expect(html).toContain("All good clips, waiting for your review");

@@ -282,7 +282,7 @@ dbDescribe("Library search PostgreSQL contracts", () => {
 
     async function generationRun(projectId: string, captionPresetId: string) {
       const pack = await prisma.contentPack.create({ data: {
-        projectId, outputTypes: ["short_clip"], maxClips: 5, toneConstraints: [], captionPreset: captionPresetId, platformPlaybookVersion: "test",
+        projectId, outputTypes: ["short_clip"], maxClips: 5, captionPreset: captionPresetId, platformPlaybookVersion: "test",
       } });
       return prisma.workflowRun.create({ data: { projectId, idempotencyKey: `run-${randomUUID()}`, stage: "moment_detection", status: "completed", contentPackId: pack.id } });
     }

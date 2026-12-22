@@ -582,10 +582,6 @@ export function UploadShell({
                 setAddEmojis={(addEmojis) => recipeForm.setClip({ addEmojis })}
                 specificMoments={clip.specificMoments}
                 setSpecificMoments={(specificMoments) => recipeForm.setClip({ specificMoments })}
-                platformTargets={clip.platformTargets}
-                setPlatformTargets={(platformTargets) => recipeForm.setClip({ platformTargets })}
-                toneConstraints={clip.toneConstraints}
-                setToneConstraints={(toneConstraints) => recipeForm.setClip({ toneConstraints })}
               />
             )
           }

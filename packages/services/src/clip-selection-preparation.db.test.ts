@@ -37,7 +37,7 @@ dbDescribe("Frozen selection preparation", () => {
     const project = await db.project.create({ data: { workspaceId: workspace.id, title: "Frozen source", sourceMediaUrl: "r2://gate/source", sourceStorageKey: "gate/source", sourceDurationSeconds: captionOnly ? 120 : 3600, ingestStatus: "ready" } });
     const settings = contentPackSchema.parse({ outputTypes: ["short_clip"], maxClips: 3, platformPlaybookVersion: "platform-playbook-v1", ...(captionOnly ? { mode: "caption_only" } : {}) });
     const pack = await db.contentPack.create({ data: { projectId: project.id, outputTypes: ["short_clip"], maxClips: 3, platformPlaybookVersion: "platform-playbook-v1",
-      toneConstraints: settings.toneConstraints, captionPreset: settings.captionPreset, mode: settings.mode } });
+      captionPreset: settings.captionPreset, mode: settings.mode } });
     const utterances = Array.from({ length: captionOnly ? 0 : sparse ? 1 : 60 }, (_, index) => ({ index, speaker: 0, speakerLabel: "Speaker 1", startSec: index * 60, endSec: index * 60 + 20,
       text: "A complete story.", confidence: null, words: [{ word: "story.", startSec: index * 60, endSec: index * 60 + 20, confidence: null }] }));
     const transcript = await db.transcript.create({ data: { projectId: project.id, status: "completed", workflowAttemptId: crypto.randomUUID(), sourceRevision: 1, text: captionOnly ? "" : "A completed frozen transcript", utterancesJson: utterances, speakerCount: 1, languageCode: "en" } });

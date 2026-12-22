@@ -32,8 +32,6 @@ import {
   CAPTION_PRESETS,
   type CaptionPresetId,
   clipAspectRatioOptions,
-  type ClipPlatformTarget,
-  clipPlatformTargetSchema,
   type ContentPack,
   DEFAULT_CAPTION_PRESET,
   isBrandDefaultCaptionPresetId,
@@ -42,18 +40,15 @@ import {
   recipeWarningSchema,
   type SocialPlatform,
 } from "@narriflow/validators";
-import { SocialPlatformMark } from "@/lib/social-platform-mark";
 import { SOCIAL_PLATFORM_LABELS } from "@/lib/social-post-status";
 import { PlanLimitNotice } from "../_components/plan-limit-notice";
 import { UpgradeGem } from "../_components/upgrade";
-import { ChoiceChip } from "../_shared/choice-chip";
 import { ClipLengthField, ClipLimitField } from "../_shared/clip-limit-and-length-fields";
 import { clipLengthsLabel, clipLimitLabel, clipLimitPhrase } from "../_shared/clip-limit-and-lengths";
 import { LANGUAGE_OPTIONS } from "../_shared/languages";
 import { LookGallery } from "../_shared/look-gallery";
 import { MomentSuggestions } from "../_shared/moment-suggestions";
 import { StyleThumb } from "../_shared/style-thumb";
-import { ToneChips } from "../_shared/tone-chips";
 import { PaletteDots } from "../brand-kit/_components/brand-kit-ui";
 import { AccessNote, type WorkspaceAccess } from "../settings/_components/access-note";
 import { RatioIcon } from "../upload/_components/format-settings";
@@ -725,12 +720,6 @@ function FieldLabel({ htmlFor, children, aside }: { htmlFor?: string; children: 
 function FindClipsFields({ draft, set, readOnly, disabled }: { draft: RecipeDraft; set: (patch: Partial<RecipeDraft>) => void; readOnly: boolean; disabled: boolean }) {
   const momentsId = useId();
   const clipMode = draft.mode === "clip";
-  function togglePlatform(platform: ClipPlatformTarget) {
-    const on = draft.platformTargets.includes(platform);
-    // At least one platform stays chosen.
-    if (on && draft.platformTargets.length === 1) return;
-    set({ platformTargets: on ? draft.platformTargets.filter((value) => value !== platform) : [...draft.platformTargets, platform] });
-  }
   return (
     <Stack gap="5">
       <SegmentedControl
@@ -772,30 +761,10 @@ function FindClipsFields({ draft, set, readOnly, disabled }: { draft: RecipeDraf
             {readOnly ? null : <MomentSuggestions value={draft.specificMoments} onChange={(specificMoments) => set({ specificMoments })} count={2} disabled={disabled} />}
           </Box>
           <SwitchRow title="Start with a hook" description="Prefers clips that open on an attention-grabbing line." checked={draft.autoHook} onChange={(autoHook) => set({ autoHook })} disabled={disabled} />
-          <Box role="group" aria-label="Find clips for">
-            <FieldLabel>Find clips for</FieldLabel>
-            <Flex wrap="wrap" gap="1.5">
-              {clipPlatformTargetSchema.options.map((platform) => (
-                <ChoiceChip key={platform} on={draft.platformTargets.includes(platform)} disabled={disabled} icon={<SocialPlatformMark platform={platform} size="4" />} onToggle={() => togglePlatform(platform)}>
-                  {SOCIAL_PLATFORM_LABELS[platform]}
-                </ChoiceChip>
-              ))}
-            </Flex>
-          </Box>
-          <Box role="group" aria-label="Tone">
-            <FieldLabel>Tone</FieldLabel>
-            {readOnly ? (
-              <Text fontSize="13px" color="fg.muted">
-                {draft.toneConstraints.join(", ") || "No tone set"}
-              </Text>
-            ) : (
-              <ToneChips value={draft.toneConstraints} onChange={(toneConstraints) => set({ toneConstraints })} disabled={disabled} />
-            )}
-          </Box>
         </>
       ) : (
         <Text fontSize="12.5px" color="fg.muted">
-          The whole video becomes one captioned clip, so clip count, length, moments and platforms don&apos;t apply.
+          The whole video becomes one captioned clip, so clip count, length and moments don&apos;t apply.
         </Text>
       )}
     </Stack>

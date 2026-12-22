@@ -911,7 +911,6 @@ export class WorkflowRunLifecycle {
             data: {
               ...input.contentPack,
               projectId: input.projectId,
-              toneConstraints: input.contentPack.toneConstraints,
             },
             select: { id: true },
           });
@@ -1113,7 +1112,6 @@ export class WorkflowRunLifecycle {
           data: {
             ...input.contentPack,
             projectId: input.projectId,
-            toneConstraints: input.contentPack.toneConstraints,
           },
           select: { id: true },
         });

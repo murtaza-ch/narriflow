@@ -23,7 +23,7 @@ async function promptsFor(clipLengthRanges: ClipLengthRange[]) {
     editorSystem: systemPrompts.short!.editor, editorUser: buildClipEditorRequest({ plan, search, rawClips: fixture.rawClips as ClipEditorRawClip[], projectTitle, sourceLanguageCode }).userPrompt };
 }
 
-/** The fixture was written by the build before clip limits and clip lengths, from the default Auto settings. */
+/** The fixture was written by the build before clip limits and clip lengths, from the default Auto settings. Its tone line was removed with that setting. */
 test("Auto with no limit sends the prompts the judged Auto sent, byte for byte, in five passes", async () => {
   const auto = await promptsFor(["auto"]);
   expect(sha256(auto.proposerSystem)).toBe(fixture.expected.proposerSystemSha256);

@@ -27,8 +27,6 @@ const CONTENT_PACK = {
   outputTypes: ["short_clip"],
   clipGenerationMode: "best",
   maxClips: 10,
-  platformTargets: ["tiktok", "youtube_shorts", "instagram_reels"],
-  toneConstraints: ["concise", "conversational"],
   captionPreset: "brand_default",
   platformPlaybookVersion: "2026-07-01",
   mode: "clip",

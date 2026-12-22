@@ -397,8 +397,7 @@ export function recipeView(recipe: Awaited<ReturnType<typeof recipeService.get>>
     brandProfileId: recipe.brandProfileId, languageCode: recipe.languageCode,
     generation: { maxClips: pack.maxClips, clipLengthRanges: pack.clipLengthRanges, defaultAspectRatio: pack.defaultAspectRatio,
       captionPreset: pack.captionPreset, mode: pack.mode, autoHook: pack.autoHook, removeSilences: pack.removeSilences, removeFillerWords: pack.removeFillerWords, addEmojis: pack.addEmojis, specificMoments: pack.specificMoments,
-      processingStartSec: pack.processingStartSec, processingEndSec: pack.processingEndSec,
-      platformTargets: pack.platformTargets, toneConstraints: pack.toneConstraints },
+      processingStartSec: pack.processingStartSec, processingEndSec: pack.processingEndSec },
     finishing: recipe.finishing,
     updatedAt: recipe.updatedAt,
   };

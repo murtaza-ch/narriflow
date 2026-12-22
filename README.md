@@ -118,7 +118,6 @@ Clip detection settings are stored in the latest content pack for each project:
 - Number of clips (`maxClips`): Auto by default, which is every good clip found. A limit is "up to" 1-100.
 - Clip length (`clipLengthRanges`): Auto by default, or one or more of under 30 s, 30-59 s, 60-89 s and 90 s-3 min.
 - Auto length: 25-180 seconds, preferring 30-180 with a 45-second target. `clipLengthPolicy` in `packages/validators/src/content-pack.ts` derives every duration from the chosen lengths.
-- Default platform targets: TikTok, YouTube Shorts, and Instagram Reels.
 - Clips render automatically after detection in the selected aspect ratio.
 
 Selection asks OpenAI for a large candidate pool. One editor pass then picks, re-cuts, scores, ranks and titles the clips, so a video may yield fewer than the clip limit a person set. See [ADR 0033](docs/adr/0033-clip-selection-editor-pass.md).

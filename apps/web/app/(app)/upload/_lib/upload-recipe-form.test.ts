@@ -205,7 +205,7 @@ describe("the applied snapshot", () => {
   });
 
   test("an import submits the applied Recipe's own pack until a field is edited", () => {
-    const tuned = { ...SQUARE, contentPack: { ...SQUARE.contentPack, toneConstraints: [], clipLengthRanges: ["under_30s" as const] } };
+    const tuned = { ...SQUARE, contentPack: { ...SQUARE.contentPack, clipLengthRanges: ["under_30s" as const] } };
     const opened = initialRecipeForm(context({ recipes: [tuned] }));
     expect(importGenerationContext(opened, NO_RANGE)).toEqual({ contentPack: tuned.contentPack, languageCode: "en" });
     expect(importGenerationContext(edit(opened, { addEmojis: true }), NO_RANGE).contentPack).toEqual({ ...tuned.contentPack, addEmojis: true });
@@ -230,7 +230,7 @@ describe("what an import sends", () => {
 describe("Save as new recipe", () => {
   const ACCOUNT = "00000000-0000-4000-8000-0000000000d1";
   const QUEUE = recipe("00000000-0000-4000-8000-0000000000e6", {
-    contentPack: { ...SQUARE.contentPack, toneConstraints: ["warm, but direct"] },
+    contentPack: { ...SQUARE.contentPack, specificMoments: "warm, but direct" },
     finishing: finishingSettingsSchema.parse({ topClips: 3, delivery: "propose_to_queue", queueAccountIds: [ACCOUNT] }),
   });
   const opened = () => initialRecipeForm(context({ recipes: [QUEUE], defaultRecipeId: QUEUE.id }));

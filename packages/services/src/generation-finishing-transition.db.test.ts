@@ -31,7 +31,6 @@ setDefaultTimeout(180_000);
 
 const PACK = {
   outputTypes: ["short_clip"], clipGenerationMode: "best", maxClips: 3,
-  platformTargets: ["tiktok"], toneConstraints: [],
   captionPreset: "brand_default", platformPlaybookVersion: "test", mode: "clip", autoHook: true, specificMoments: "",
   processingStartSec: null, processingEndSec: null, clipLengthRanges: ["auto"], defaultAspectRatio: "9:16",
 } as const;
@@ -117,7 +116,7 @@ dbDescribe("Finishing hooks on the generation lifecycle", () => {
     await prisma.processingUsageReservation.create({ data: { projectId: f.project.id, workspaceId: f.workspace.id, intakeKind: "link",
       periodStart: new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)), reservedSeconds: 60, state: "reserved" } });
     await prisma.contentPack.create({ data: { projectId: f.project.id, outputTypes: ["short_clip"], clipGenerationMode: "best", maxClips: 3,
-      platformTargets: ["tiktok"], toneConstraints: [], captionPreset: "brand_default", platformPlaybookVersion: "test", defaultAspectRatio: "1:1",
+      captionPreset: "brand_default", platformPlaybookVersion: "test", defaultAspectRatio: "1:1",
       finishing: { topClips: 2, minScore: 40, copyPlatforms: ["tiktok"], resolution: "1080p", delivery: "ready_to_review" } } });
     const lifecycle = new IngestJobLifecycle({ prisma, workflow: workflow(), usage: new ProcessingUsage({ prisma, log: () => {} }),
       requireRetryActor: async () => {}, sourceBucket: "finishing-test" });
@@ -143,7 +142,7 @@ dbDescribe("Finishing hooks on the generation lifecycle", () => {
       await prisma.processingUsageReservation.create({ data: { projectId: f.project.id, workspaceId: f.workspace.id, intakeKind: "link",
         periodStart: new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)), reservedSeconds: 60, state: "reserved" } });
       await prisma.contentPack.create({ data: { projectId: f.project.id, outputTypes: ["short_clip"], clipGenerationMode: "best", maxClips: 3,
-        platformTargets: ["tiktok"], toneConstraints: [], captionPreset: "brand_default", platformPlaybookVersion: "test", defaultAspectRatio: "1:1", autopilotRuleId,
+        captionPreset: "brand_default", platformPlaybookVersion: "test", defaultAspectRatio: "1:1", autopilotRuleId,
         finishing: { topClips: 2, minScore: 40, copyPlatforms: [], resolution: "1080p", delivery: "ready_to_review" } } });
       const lifecycle = new IngestJobLifecycle({ prisma, workflow: workflow(), usage: new ProcessingUsage({ prisma, log: () => {} }),
         requireRetryActor: async () => {}, sourceBucket: "finishing-test" });
@@ -175,7 +174,7 @@ dbDescribe("Finishing hooks on the generation lifecycle", () => {
     const f = await fixture();
     const job = await prisma.ingestJob.create({ data: { projectId: f.project.id, jobType: "link_import", payload: { acquisition: { audioPolicy: "none" } }, status: "completed", completedAt: new Date() } });
     const pack = await prisma.contentPack.create({ data: { projectId: f.project.id, outputTypes: ["short_clip"], clipGenerationMode: "best", maxClips: 3,
-      platformTargets: ["tiktok"], toneConstraints: [], captionPreset: "brand_default", platformPlaybookVersion: "test", defaultAspectRatio: "16:9",
+      captionPreset: "brand_default", platformPlaybookVersion: "test", defaultAspectRatio: "16:9",
       finishing: { topClips: 2, minScore: 40, copyPlatforms: [], resolution: "1080p", delivery: "ready_to_review" } } });
     const run = await prisma.workflowRun.create({ data: { projectId: f.project.id, stage: "stt", status: runStatus, errorCode: runStatus === "failed" ? "transcription_failed" : null,
       idempotencyKey: `other-path:${randomUUID()}`, contentPackId: pack.id } });
@@ -223,7 +222,7 @@ dbDescribe("Finishing hooks on the generation lifecycle", () => {
     await prisma.processingUsageReservation.create({ data: { projectId: f.project.id, workspaceId: f.workspace.id, intakeKind: "link",
       periodStart: new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)), reservedSeconds: 60, state: "reserved" } });
     await prisma.contentPack.create({ data: { projectId: f.project.id, outputTypes: ["short_clip"], clipGenerationMode: "best", maxClips: 3,
-      platformTargets: ["tiktok"], toneConstraints: [], captionPreset: "brand_default", platformPlaybookVersion: "test" } });
+      captionPreset: "brand_default", platformPlaybookVersion: "test" } });
     const lifecycle = new IngestJobLifecycle({ prisma, workflow: workflow(), usage: new ProcessingUsage({ prisma, log: () => {} }),
       requireRetryActor: async () => {}, sourceBucket: "finishing-test" });
     expect((await targetedHandoff(lifecycle, job.id)).kind).toMatch(/^(admitted|acknowledged)$/);

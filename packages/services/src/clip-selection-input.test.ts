@@ -55,7 +55,7 @@ test("the contract freezes one prompt set per family in use, and a capsule missi
 });
 test("a capsule from an older build no longer decodes, so its run can't resume under this build's lengths and passes", async () => {
   const bytes = new Uint8Array(await Bun.file(new URL("./clip-selection-input-v1.fixture.json", import.meta.url)).arrayBuffer());
-  const reference = { sha256: "e9dc779499e5dea9ef021c80d280464248b5f100cb48db6dc4f421cede184920", byteLength: bytes.byteLength };
+  const reference = { sha256: "cf31df6362406c4acd79f1cd814a96327363c4aaf307e04f58f56cba111ba184", byteLength: bytes.byteLength };
   expect(await clipSelectionBytesHash(bytes)).toBe(reference.sha256);
   await expect(decodeClipSelectionInput(bytes, reference, parent)).rejects.toThrow(/expected 7/);
   const previous = new TextEncoder().encode(JSON.stringify({ ...capsule(), version: 5 }));

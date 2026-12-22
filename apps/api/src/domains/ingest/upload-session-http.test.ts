@@ -25,8 +25,6 @@ const OPEN_PAYLOAD = {
       outputTypes: ["short_clip"],
       clipGenerationMode: "best",
       maxClips: 10,
-      platformTargets: ["tiktok", "youtube_shorts", "instagram_reels"],
-      toneConstraints: ["concise"],
       captionPreset: "brand_default",
       platformPlaybookVersion: "platform-playbook-v1",
       mode: "clip",

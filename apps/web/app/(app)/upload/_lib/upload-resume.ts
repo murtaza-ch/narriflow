@@ -1,4 +1,4 @@
-export const UPLOAD_RESUME_VERSION = 4;
+export const UPLOAD_RESUME_VERSION = 5;
 export const UPLOAD_RESUME_STORAGE_KEY = "narriflow.upload.sessions";
 /** A transfer that reported this recently belongs to a live tab, whichever tab that is. */
 export const UPLOAD_ACTIVE_WINDOW_MS = 2 * 60_000;

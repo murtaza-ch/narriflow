@@ -1,4 +1,4 @@
-import { CLIP_EMPHASIS_WORD_MAX_LENGTH, CLIP_EMPHASIS_WORDS_LIMIT, normalizeTranscriptSliceForClip, type BrollCue, type ClipCategory, type ClipLengthFamily, type ClipLengthInterval, type ClipLengthPolicy, type ClipPlatformTarget, type TranscriptUtterance } from "@narriflow/validators";
+import { CLIP_EMPHASIS_WORD_MAX_LENGTH, CLIP_EMPHASIS_WORDS_LIMIT, CLIP_PLATFORM_TARGETS, normalizeTranscriptSliceForClip, type BrollCue, type ClipCategory, type ClipLengthFamily, type ClipLengthInterval, type ClipLengthPolicy, type ClipPlatformTarget, type TranscriptUtterance } from "@narriflow/validators";
 
 export function buildCaptionOnlyTranscriptSlice(
   utterances: TranscriptUtterance[],
@@ -226,8 +226,6 @@ export function buildUserPrompt(
   title: string,
   formattedTranscript: string,
   { family, lengthPolicy }: ClipSelectionTarget,
-  platformTargets: ClipPlatformTarget[],
-  toneConstraints: string[],
   speakerCount: number,
   durationMinutes: number,
   options: {
@@ -239,11 +237,6 @@ export function buildUserPrompt(
     audienceDataLine?: string | null;
   },
 ): string {
-  const toneNote =
-    toneConstraints.length > 0
-      ? `\nTone preferences: ${toneConstraints.join(", ")}`
-      : "";
-
   const windowNote =
     options.processingStartSec !== null || options.processingEndSec !== null
       ? `\nProcessing window: ${options.processingStartSec ?? 0}s to ${options.processingEndSec ?? "end"}s. Only return clips inside this window.`
@@ -272,7 +265,7 @@ Source language: ${sourceLanguage}
 Duration: ~${durationMinutes} minutes
 Speakers: ${speakerCount}
 ${durationLines(lengthPolicy)}
-Platform targets: ${platformTargets.join(", ")}${toneNote}${windowNote}${userPriorities}
+Platform targets: ${CLIP_PLATFORM_TARGETS.join(", ")}${windowNote}${userPriorities}
 
 TRANSCRIPT:
 ${formattedTranscript}

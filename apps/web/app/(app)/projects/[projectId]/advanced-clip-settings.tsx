@@ -1,8 +1,8 @@
 "use client";
 
 import { useId, useState } from "react";
-import { Box, chakra, CloseButton, Drawer, Field, Flex, Grid, Stack, Text } from "@chakra-ui/react";
-import { Check, Info, SlidersHorizontal } from "lucide-react";
+import { Box, chakra, CloseButton, Drawer, Field, Flex, Stack, Text } from "@chakra-ui/react";
+import { Info, SlidersHorizontal } from "lucide-react";
 import { Button } from "@narriflow/ui/components/button";
 import { SegmentedControl } from "@narriflow/ui/components/segmented-control";
 import { Select } from "@narriflow/ui/components/select";
@@ -11,10 +11,8 @@ import { Textarea } from "@narriflow/ui/components/textarea";
 import {
   BRAND_DEFAULT_CAPTION_PRESET_ID,
   type CaptionPresetId,
-  type ClipPlatformTarget,
   type ContentPack,
 } from "@narriflow/validators";
-import { SocialPlatformMark } from "@/lib/social-platform-mark";
 import { CaptionPresetGallery } from "../../_shared/caption-preset-gallery";
 import { ClipLengthField, ClipLimitField } from "../../_shared/clip-limit-and-length-fields";
 import { CLIP_LENGTHS_TOO_LONG_FIELD, clipLengthsLabel, clipLengthsThatFit, clipLengthsTooLong, clipLimitLabel, processedSeconds } from "../../_shared/clip-limit-and-lengths";
@@ -23,13 +21,6 @@ import { InlineLabel, SettingsSection as Section, ToggleCard } from "../../_shar
 import type { ProcessingRange } from "../../upload/_lib/recipe-settings";
 import { ProcessingTimeframeFields } from "./processing-timeframe-fields";
 import { MomentSuggestions } from "../../_shared/moment-suggestions";
-import { ToneChips, toneWords } from "../../_shared/tone-chips";
-
-const platformOptions = [
-  { value: "tiktok", label: "TikTok", short: "TikTok" },
-  { value: "youtube_shorts", label: "YouTube Shorts", short: "Shorts" },
-  { value: "instagram_reels", label: "Instagram Reels", short: "Reels" },
-] as const;
 
 const modeItems = [
   { value: "clip", label: "AI clips" },
@@ -87,40 +78,18 @@ export function AdvancedClipSettings({
     processingStartSec: defaultProcessingStartSec,
     processingEndSec: defaultProcessingEndSec,
   });
-  const [platforms, setPlatforms] = useState<ClipPlatformTarget[]>(
-    platformOptions.map((option) => option.value),
-  );
   const [autoHook, setAutoHook] = useState(true);
   const [removeSilences, setRemoveSilences] = useState(false);
   const [removeFillerWords, setRemoveFillerWords] = useState(false);
   const [addEmojis, setAddEmojis] = useState(false);
   const [specificMoments, setSpecificMoments] = useState("");
-  const [toneConstraints, setToneConstraints] = useState("concise, conversational");
   const [captionPreset, setCaptionPreset] = useState(defaultCaptionPreset);
 
   const clipMode = mode === "clip";
   const videoSec = processedSeconds(sourceEdgeSec, timeframe);
-  const platformSummary =
-    platforms.length === platformOptions.length
-      ? "All platforms"
-      : platformOptions
-          .filter((option) => platforms.includes(option.value))
-          .map((option) => option.short)
-          .join("+");
   const summary = clipMode
-    ? [clipLimitLabel(maxClips), clipLengthsLabel(clipLengthsThatFit(clipLengthRanges, videoSec)) ?? "Auto length", platformSummary]
+    ? [clipLimitLabel(maxClips), clipLengthsLabel(clipLengthsThatFit(clipLengthRanges, videoSec)) ?? "Auto length"]
     : ["Caption only"];
-
-  // At least one platform stays selected; the last one can't be switched off.
-  function togglePlatform(value: ClipPlatformTarget) {
-    setPlatforms((current) =>
-      current.includes(value)
-        ? current.length > 1
-          ? current.filter((item) => item !== value)
-          : current
-        : [...current, value],
-    );
-  }
 
   return (
     <Box minW="0" maxW="full">
@@ -156,14 +125,10 @@ export function AdvancedClipSettings({
           {clipLengthRanges.map((range) => (
             <input key={range} type="hidden" name="clipLengthRanges" value={range} />
           ))}
-          {platforms.map((platform) => (
-            <input key={platform} type="hidden" name="platformTargets" value={platform} />
-          ))}
           <input type="hidden" name="autoHook" value={String(autoHook)} />
           <input type="hidden" name="removeSilences" value={String(removeSilences)} />
           <input type="hidden" name="removeFillerWords" value={String(removeFillerWords)} />
           <input type="hidden" name="specificMoments" value={specificMoments} />
-          <input type="hidden" name="toneConstraints" value={toneConstraints} />
         </>
       )}
       {/* No Portal on purpose: the mode control must stay inside the parent <form>. */}
@@ -241,56 +206,6 @@ export function AdvancedClipSettings({
                 )}
 
                 {clipMode && (
-                  <Section title="Platforms">
-                    <Grid templateColumns="repeat(3, minmax(0, 1fr))" gap="2">
-                      {platformOptions.map((option) => {
-                        const selected = platforms.includes(option.value);
-                        return (
-                          <chakra.button
-                            key={option.value}
-                            type="button"
-                            aria-pressed={selected}
-                            onClick={() => togglePlatform(option.value)}
-                            position="relative"
-                            display="flex"
-                            flexDirection="column"
-                            alignItems="flex-start"
-                            gap="3"
-                            p="3"
-                            borderRadius="l2"
-                            bg={selected ? "accent.subtle" : "bg.soft"}
-                            textAlign="left"
-                            cursor="pointer"
-                            transition="background-color 150ms ease"
-                            _hover={{ bg: selected ? "accent.muted" : "bg.softHover" }}
-                          >
-                            <SocialPlatformMark platform={option.value} size="6" />
-                            <Text fontSize="13px" fontWeight="500" color="fg" lineClamp={1}>
-                              {option.label}
-                            </Text>
-                            {selected && (
-                              <Flex
-                                position="absolute"
-                                top="2.5"
-                                right="2.5"
-                                boxSize="18px"
-                                align="center"
-                                justify="center"
-                                bg="accent.solid"
-                                color="accent.contrast"
-                                borderRadius="full"
-                              >
-                                <Check size={11} strokeWidth={3} />
-                              </Flex>
-                            )}
-                          </chakra.button>
-                        );
-                      })}
-                    </Grid>
-                  </Section>
-                )}
-
-                {clipMode && (
                   <Section title="Focus">
                     <ToggleCard
                       labelId={hookLabelId}
@@ -348,12 +263,6 @@ export function AdvancedClipSettings({
                         fontSize="13px"
                       />
                       <MomentSuggestions value={specificMoments} onChange={setSpecificMoments} />
-                    </Field.Root>
-                    <Field.Root>
-                      <Field.Label fontSize="13px" fontWeight="500">
-                        Tone
-                      </Field.Label>
-                      <ToneChips value={toneWords(toneConstraints)} onChange={(tones) => setToneConstraints(tones.join(", "))} />
                     </Field.Root>
                   </Section>
                 )}

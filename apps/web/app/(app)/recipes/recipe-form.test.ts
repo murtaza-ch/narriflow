@@ -120,33 +120,28 @@ describe("Recipe form", () => {
     expect(message).toContain("still export clips and write copy");
   });
 
-  test("moments, platforms, tone, caption style and mode round-trip through the draft", () => {
+  test("moments, caption style and mode round-trip through the draft", () => {
     const saved = recipe({
-      contentPack: {
-        ...buildGenerationContentPack({ mode: "caption_only", specificMoments: "When they talk about pricing", captionPreset: "headline" }),
-        platformTargets: ["tiktok", "facebook_reels"],
-        toneConstraints: ["energetic", "funny"],
-      },
+      contentPack: buildGenerationContentPack({ mode: "caption_only", specificMoments: "When they talk about pricing", captionPreset: "headline" }),
     });
     const opened = draftFromRecipe(saved);
-    expect(opened).toMatchObject({ mode: "caption_only", specificMoments: "When they talk about pricing", platformTargets: ["tiktok", "facebook_reels"], toneConstraints: ["energetic", "funny"], captionPreset: "headline" });
+    expect(opened).toMatchObject({ mode: "caption_only", specificMoments: "When they talk about pricing", captionPreset: "headline" });
     const same = recipeFromDraft(opened, saved.contentPack);
     if ("error" in same) throw new Error(same.error);
     expect(recipeChanges(same.input, saved, false)).toEqual({});
 
     const edited = recipeFromDraft(
-      { ...opened, mode: "clip", specificMoments: "  Bold claims  ", platformTargets: ["youtube_shorts"], toneConstraints: ["serious", "educational"], captionPreset: "brand_default" },
+      { ...opened, mode: "clip", specificMoments: "  Bold claims  ", captionPreset: "brand_default" },
       saved.contentPack,
     );
     if ("error" in edited) throw new Error(edited.error);
-    expect(edited.input.contentPack).toMatchObject({ mode: "clip", specificMoments: "Bold claims", platformTargets: ["youtube_shorts"], toneConstraints: ["serious", "educational"], captionPreset: "brand_default" });
+    expect(edited.input.contentPack).toMatchObject({ mode: "clip", specificMoments: "Bold claims", captionPreset: "brand_default" });
   });
 
   test("settings the form doesn't show carry over from a Recipe made by the API", () => {
     const saved = recipe({
       contentPack: {
         ...buildGenerationContentPack({ specificMoments: "pricing " }),
-        toneConstraints: ["warm, but direct"],
         processingStartSec: 30,
         processingEndSec: 600,
         outputTypes: ["short_clip", "quote_cards"],
@@ -156,22 +151,8 @@ describe("Recipe form", () => {
     if ("error" in result) throw new Error(result.error);
     expect(result.input.contentPack).toMatchObject({ processingStartSec: 30, processingEndSec: 600, outputTypes: saved.contentPack.outputTypes, maxClips: 12 });
     // Text the form would rewrite stays exactly as saved while untouched.
-    expect(result.input.contentPack.toneConstraints).toEqual(["warm, but direct"]);
     expect(result.input.contentPack.specificMoments).toBe("pricing ");
     expect(recipeChanges(result.input, saved, false)).toEqual({ contentPack: result.input.contentPack });
-  });
-
-  test("toggling a tone adds or removes a whole entry; saved entries keep their commas", () => {
-    const saved = recipe({ contentPack: { ...buildGenerationContentPack(), toneConstraints: ["warm, but direct"] } });
-    const opened = draftFromRecipe(saved);
-    expect(opened.toneConstraints).toEqual(["warm, but direct"]);
-    // What the Concise chip does: one more entry, the saved one untouched.
-    const added = recipeFromDraft({ ...opened, toneConstraints: [...opened.toneConstraints, "concise"] }, saved.contentPack);
-    if ("error" in added) throw new Error(added.error);
-    expect(added.input.contentPack.toneConstraints).toEqual(["warm, but direct", "concise"]);
-    const removed = recipeFromDraft({ ...opened, toneConstraints: [] }, saved.contentPack);
-    if ("error" in removed) throw new Error(removed.error);
-    expect(removed.input.contentPack.toneConstraints).toEqual([]);
   });
 
   test("below Pro a Recipe saves without Finishing; the draft keeps the settings", () => {
@@ -211,9 +192,5 @@ describe("Recipe form", () => {
     const edited = { ...result.input, finishing: { ...finishing, topClips: 5 } };
     expect(copyInput(edited, saved, "Copy", true, { finishingAvailable: true }).finishing).toMatchObject({ topClips: 5 });
     expect(copyInput(result.input, saved, "Copy", false, { finishingAvailable: false }).finishing).toBeNull();
-  });
-
-  test("a Recipe needs at least one platform", () => {
-    expect(recipeFromDraft({ ...emptyRecipeDraft(null), name: "Show", platformTargets: [] })).toEqual({ error: "Choose at least one platform." });
   });
 });
