@@ -17,7 +17,7 @@ import { ScopedDomainWorkflow } from "../../src/workflows/scoped-workflow";
 import { createWorkerExecutionScheduler } from "../../src/workflows/scheduler";
 import { workflowDispatchEventSchema, type WorkflowCommandHandler, type WorkflowKind } from "../../src/workflows/protocol";
 import type { CommandScope } from "../../src/workflows/scoped-command";
-import { createWakeConsumer } from "../../src/workflows/wake-consumer";
+import { createWakeConsumer, createWakeHandler } from "../../src/workflows/wake-consumer";
 import { databaseConnectionString } from "../../src/database-lane";
 import type { ApiWorkerBindings } from "../../src/worker-bindings";
 
@@ -107,7 +107,7 @@ const api = createApiWorker({ createApp(environment) {
     return new Response(null, { status: 404 });
   } };
 } });
-export default { queue: createWakeConsumer({ command: gateCommand }), fetch(request: Request, bindings: Bindings, context: ExecutionContext) {
+export default { queue: createWakeConsumer(createWakeHandler(gateCommand)), fetch(request: Request, bindings: Bindings, context: ExecutionContext) {
   if (typeof bindings.GATE_KEY === "string" && request.headers.get("X-Gate-Key") !== bindings.GATE_KEY) return new Response(null, { status: 401 });
   return api.fetch(request, bindings, context);
 } };

@@ -18,6 +18,8 @@ export interface ApiWorkerBindings {
   OPERATION_DRIVER: Workflow;
   /** The wake Queue. Local development has none: its deliveries go through `DEV_CLOUD`. */
   WAKES: Queue<WakeMessage>;
+  /** This Worker's own `fetch`, near the database (`workflows/wake-relay.ts`). Local development has none. */
+  PLACED_SELF: Pick<Fetcher, "fetch">;
   PROJECT_PROGRESS: DurableObjectNamespace<ProjectProgress>;
   RATE_LIMITER: DurableObjectNamespace<RateLimiter>;
   LOCAL_FETCH_MAILBOX: DurableObjectNamespace<LocalFetchMailbox>;

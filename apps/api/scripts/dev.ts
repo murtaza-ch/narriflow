@@ -69,10 +69,8 @@ try {
       remote: true,
     })),
     ...(base.images ? { images: { ...base.images, remote: true } } : {}),
+    // Nor PLACED_SELF, which only the Queue's consumer calls.
     services: [
-      ...(base.services ?? []).filter(
-        (service: { binding: string }) => service.binding !== "DEV_CLOUD",
-      ),
       {
         binding: "DEV_CLOUD",
         service: base.name,

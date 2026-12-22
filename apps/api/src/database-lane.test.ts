@@ -14,7 +14,7 @@ mock.module("cloudflare:workflows", () => ({ NonRetryableError: class NonRetryab
 const { createApiWorker } = await import("./worker");
 const { ScopedDomainWorkflow } = await import("./workflows/scoped-workflow");
 const { createMaintenanceScheduledHandler } = await import("./workflows/maintenance-scheduled");
-const { createWakeConsumer } = await import("./workflows/wake-consumer");
+const { createWakeHandler } = await import("./workflows/wake-consumer");
 const { executorWakeDelivery } = await import("./domains/execution/runtime");
 const { DevelopmentBindings } = await import("./development-bindings");
 
@@ -105,10 +105,9 @@ test("a detached executor wake logs in with the exec lane", async () => {
 });
 
 test("a wake message logs in with the exec lane", async () => {
-  const message = (body: unknown) => ({ messages: [{ id: "m", timestamp: new Date(), attempts: 1, body, ack() {}, retry() {} }] }) as unknown as MessageBatch<unknown>;
-  for (const body of [{ type: "run", reference }, { type: "deliver", dispatchId: reference.dispatchId }, { type: "sweep" }]) {
+  for (const body of [{ type: "run", reference }, { type: "deliver", dispatchId: reference.dispatchId }, { type: "sweep" }] as const) {
     users = [];
-    await createWakeConsumer()(message(body), bindings);
+    await createWakeHandler()(body, bindings).catch(() => {});
     expect({ type: body.type, users: [...new Set(users)] }).toEqual({ type: body.type, users: ["exec"] });
   }
 });

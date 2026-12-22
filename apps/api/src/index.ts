@@ -5,18 +5,25 @@ import { loadApiConfig } from "./config";
 import { installWorkerFailureReporter, productEventSender } from "./failure-reporter-runtime";
 import { createProductionApp } from "./runtime";
 import { createApiWorker } from "./worker";
+import type { ApiWorkerBindings } from "./worker-bindings";
 import { getWorkerMaintenanceRuntime } from "./workflows/maintenance-runtime";
 import { createMaintenanceScheduledHandler } from "./workflows/maintenance-scheduled";
-import { createWakeConsumer } from "./workflows/wake-consumer";
+import { createWakeConsumer, createWakeHandler } from "./workflows/wake-consumer";
+import { createWakeRelay } from "./workflows/wake-relay";
 
 installWorkerFailureReporter();
 
+const api = createApiWorker({
+  createApp(environment, runInvocation) {
+    return createProductionApp(loadApiConfig(environment), environment, runInvocation);
+  },
+});
+const wakes = createWakeRelay(createWakeHandler());
+
 export default {
-  ...createApiWorker({
-    createApp(environment, runInvocation) {
-      return createProductionApp(loadApiConfig(environment), environment, runInvocation);
-    },
-  }),
+  async fetch(request: Request, bindings: ApiWorkerBindings, context: ExecutionContext) {
+    return await wakes(request, bindings) ?? api.fetch(request, bindings, context);
+  },
   queue: createWakeConsumer(),
   scheduled: createMaintenanceScheduledHandler({ createRuntime: getWorkerMaintenanceRuntime, checkHealth: scheduledAt => runOperationalHealthCheck({ scheduledAt }),
     forwardEvents: scheduledAt => forwardProductEvents({ scheduledAt, send: productEventSender() }),

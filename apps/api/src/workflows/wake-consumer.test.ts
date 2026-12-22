@@ -10,7 +10,8 @@ import type { WorkflowCommand, WorkflowDirective } from "./protocol";
 mock.module("cloudflare:workers", () => ({ WorkflowEntrypoint: class {}, DurableObject: class {}, WorkerEntrypoint: class {} }));
 mock.module("cloudflare:workflows", () => ({ NonRetryableError: class NonRetryableError extends Error {} }));
 const { NonRetryableError } = await import("cloudflare:workflows");
-const { createWakeConsumer } = await import("./wake-consumer");
+const { createWakeConsumer, createWakeHandler } = await import("./wake-consumer");
+const { createWakeRelay } = await import("./wake-relay");
 
 const now = Date.parse("2026-12-22T10:00:00.000Z"), iso = (offsetMs: number) => new Date(now + offsetMs).toISOString();
 const reference: ExecutionDispatchReference = { dispatchId: crypto.randomUUID(), kind: "operation_driver", subject: { kind: "render_group", id: crypto.randomUUID() }, deploymentEpoch: 4, generation: 1, inputHash: "a".repeat(64) };
@@ -23,12 +24,18 @@ beforeEach(() => { setSystemTime(now); warn = spyOn(console, "warn").mockImpleme
 afterEach(() => { setSystemTime(); warn.mockRestore(); });
 const lines = (message: string) => warn.mock.calls.map((call: unknown[]) => JSON.parse(String(call[0]))).filter((line: { message: string }) => line.message === message);
 
-/** Consumes one message. Sweeps this isolate arms are its own business and are left out of `sent`. */
+const relayKeys = { PROGRESS_CONNECT_KEY_ID: "k", PROGRESS_CONNECT_KEYS_JSON: JSON.stringify({ k: Buffer.alloc(32, 7).toString("base64url") }) };
+
+/** Consumes one message, through the relay as deployed. Sweeps this isolate arms are its own business and are left out of `sent`. */
 async function consume(body: unknown, options: { handler?: (command: WorkflowCommand) => Promise<unknown>; attempts?: number; timestamp?: number; state?: string; refuse?: boolean; refuseSweep?: boolean; client?: unknown; kinds?: object } = {}) {
   const sent: { body: WakeMessage; delaySeconds?: number }[] = [], sweeps: unknown[] = [], outcome: unknown[] = [], commands: WorkflowCommand[] = [], order: string[] = [];
   let scopes = 0;
   const handler = async (command: WorkflowCommand) => { commands.push(command); return (options.handler ?? (async () => complete))(command); };
-  const env = { ADMISSION_STATE: options.state ?? "open", RENDER_MAX_ADMITTED_GROUPS: "20", WAKES: { send: async (message: WakeMessage, given: { delaySeconds: number }) => {
+  const relay = createWakeRelay(createWakeHandler(() => ({
+    registry: () => ({ operation_driver: { render_group: handler, clip_selection_window: handler }, maintenance: { maintenance: handler } } as never),
+    scope: () => { scopes++; order.push("scope"); return new DatabaseScope({ createClient: () => ({ client: (options.client ?? {}) as PrismaClient, dispose: async () => {} }) }); },
+  })));
+  const env = { ...relayKeys, PLACED_SELF: { fetch: (request: Request) => relay(request, env) }, ADMISSION_STATE: options.state ?? "open", RENDER_MAX_ADMITTED_GROUPS: "20", WAKES: { send: async (message: WakeMessage, given: { delaySeconds: number }) => {
     if (message.type === "sweep") {
       order.push("sweep");
       if (options.refuseSweep) throw new Error("Queue unavailable");
@@ -39,11 +46,7 @@ async function consume(body: unknown, options: { handler?: (command: WorkflowCom
     expect(outcome).toEqual([]); // The current message is acknowledged only after its successor is accepted.
     sent.push({ body: message, delaySeconds: given.delaySeconds });
   } } } as unknown as ApiWorkerBindings;
-  const consumer = createWakeConsumer({ command: () => ({
-    registry: () => ({ operation_driver: { render_group: handler, clip_selection_window: handler }, maintenance: { maintenance: handler } } as never),
-    scope: () => { scopes++; order.push("scope"); return new DatabaseScope({ createClient: () => ({ client: (options.client ?? {}) as PrismaClient, dispose: async () => {} }) }); },
-  }) });
-  await consumer({ messages: [{ id: "m", body, attempts: options.attempts ?? 1, timestamp: new Date(options.timestamp ?? now),
+  await createWakeConsumer()({ messages: [{ id: "m", body, attempts: options.attempts ?? 1, timestamp: new Date(options.timestamp ?? now),
     ack: () => { outcome.push("ack"); }, retry: (given: { delaySeconds: number }) => { outcome.push(`retry:${given.delaySeconds}`); } }] } as unknown as MessageBatch<unknown>, env);
   expect(outcome).toHaveLength(1);
   return { sent, sweeps, outcome: outcome[0], commands, scopes, order };

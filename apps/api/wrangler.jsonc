@@ -39,6 +39,9 @@
       "dead_letter_queue": "narriflow-wakes-dlq-dev"
     }]
   },
+  // This Worker's own fetch handler. `placement` moves only fetch, so a wake message, which Cloudflare
+  // can deliver anywhere, crosses this binding to run near the database (src/workflows/wake-relay.ts).
+  "services": [{ "binding": "PLACED_SELF", "service": "narriflow-api-dev" }],
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
   // Structured console lines (one JSON object each) are the only way to diagnose a production 500.
   "observability": { "enabled": true, "head_sampling_rate": 1 },
