@@ -75,6 +75,8 @@ describe("the default view", () => {
     expect(defaultStatus({}, false, 0, failed)).toBeNull();
     expect(defaultStatus({ show: "all" }, false, 3, failed)).toBeNull();
     expect(defaultStatus({ q: "code" }, true, 3, failed)).toBeNull();
+    // Page two of All stays All when something fails meanwhile.
+    expect(defaultStatus({ cursor: "two" }, false, 3, failed)).toBeNull();
   });
 });
 

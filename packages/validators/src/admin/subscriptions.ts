@@ -107,7 +107,7 @@ export type AdminWorkspaceBilling = z.infer<typeof adminWorkspaceBillingSchema>;
  * A Workspace's billing history, each list read a page at a time: newest first
  * unless turned.
  */
-export const adminBillingTransitionsQuery = adminListQuery({ sorts: ["createdAt"], defaultSort: "createdAt:desc" });
+export const adminBillingTransitionsQuery = adminListQuery({ sorts: ["effectiveAt"], defaultSort: "effectiveAt:desc" });
 export type AdminBillingTransitionsQuery = z.output<typeof adminBillingTransitionsQuery>;
 export const adminBillingTransitionSchema = z.object({
   id: z.string(),

@@ -3,6 +3,7 @@ import type {
   AdminCreditGrantsQuery,
   AdminCreditUsageQuery,
   AdminGrantCredits,
+  AdminRemoveLimitOverride,
   AdminSetLimitOverride,
   OverridableLimitKey,
 } from "@narriflow/validators/admin/credits";
@@ -122,10 +123,10 @@ export function removeAdminLimitOverride(
   context: AdminWrite,
   workspaceId: string,
   limitKey: OverridableLimitKey,
-  reason: string,
+  json: AdminRemoveLimitOverride,
 ) {
   return write(context, [], (client, options) =>
-    client.overrides[":limitKey"].remove.$post({ param: { workspaceId, limitKey }, json: { reason } }, options),
+    client.overrides[":limitKey"].remove.$post({ param: { workspaceId, limitKey }, json }, options),
   );
 }
 

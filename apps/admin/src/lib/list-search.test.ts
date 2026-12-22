@@ -22,6 +22,7 @@ describe("list URL state", () => {
   test("sorting and paging do not count as filtering", () => {
     expect(isListFiltered({ sort: "name:asc", cursor: "abc", limit: 50 })).toBe(false);
     expect(isListFiltered({ q: "a" })).toBe(true);
+    expect(isListFiltered({ q: undefined, sort: "name:asc" })).toBe(false);
   });
 });
 

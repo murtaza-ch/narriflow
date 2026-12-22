@@ -41,7 +41,7 @@ export const adminGrantCreditsSchema = z.strictObject({
 });
 export type AdminGrantCredits = z.infer<typeof adminGrantCreditsSchema>;
 
-/** Revoke a grant, remove an override, or refund a project's credits. */
+/** Revoke a grant or refund a project's credits. */
 export const adminCreditReasonSchema = z.strictObject({ reason: adminReasonSchema });
 
 export const adminSetLimitOverrideSchema = z.strictObject({
@@ -49,8 +49,13 @@ export const adminSetLimitOverrideSchema = z.strictObject({
   /** Null keeps the override until staff remove it. */
   expiresAt: z.iso.datetime().nullable(),
   reason: adminReasonSchema,
+  /** `updatedAt` of the override the staff member saw, null when they saw none. Another one is left alone. */
+  reviewedAt: z.iso.datetime().nullable(),
 });
 export type AdminSetLimitOverride = z.infer<typeof adminSetLimitOverrideSchema>;
+
+export const adminRemoveLimitOverrideSchema = z.strictObject({ reason: adminReasonSchema, reviewedAt: z.iso.datetime() });
+export type AdminRemoveLimitOverride = z.infer<typeof adminRemoveLimitOverrideSchema>;
 
 const limitOverrideValueSchema = z.object({
   value: z.number(),

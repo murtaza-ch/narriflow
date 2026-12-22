@@ -1,12 +1,13 @@
 import type { CouponsRoutes } from "@narriflow/api/types/admin-coupons";
-import type {
-  AdminCouponsListQuery,
-  AdminCreateCouponInput,
-  AdminCreatePromotionCodeInput,
-  AdminPromotionCodesListQuery,
+import {
+  type AdminCouponsListQuery,
+  type AdminCreateCouponInput,
+  type AdminCreatePromotionCodeInput,
+  type AdminPromotionCodesListQuery,
+  adminCouponsListQuery,
 } from "@narriflow/validators/admin/coupons";
-import { adminSearchParams } from "@narriflow/validators/admin/list";
-import { keepPreviousData, queryOptions } from "@tanstack/react-query";
+import { ADMIN_LIST_MAX_LIMIT, adminSearchParams } from "@narriflow/validators/admin/list";
+import { infiniteQueryOptions, keepPreviousData, queryOptions } from "@tanstack/react-query";
 import type { ApiTransport, BoundTransport, IdentityScope } from "../core";
 import { createRpcClient } from "../rpc";
 import { adminKey } from ".";
@@ -23,6 +24,23 @@ export function adminCouponListOptions(transport: ApiTransport, scope: IdentityS
     queryFn: async ({ signal }) =>
       (await client.$get({ query: adminSearchParams(query) }, { init: { signal } })).json(),
     placeholderData: keepPreviousData,
+  });
+}
+
+/** Coupons to choose from, newest first. Stripe cannot leave out the expired ones, so a page may hold few that work. */
+export function adminCouponChoicesOptions(transport: ApiTransport, scope: IdentityScope) {
+  const client = couponsClient(transport.identity(scope));
+  return infiniteQueryOptions({
+    queryKey: adminKey(scope, "coupons", "list", { choices: true }),
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam, signal }) =>
+      (
+        await client.$get(
+          { query: adminSearchParams(adminCouponsListQuery.parse({ limit: ADMIN_LIST_MAX_LIMIT, cursor: pageParam })) },
+          { init: { signal } },
+        )
+      ).json(),
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
 }
 

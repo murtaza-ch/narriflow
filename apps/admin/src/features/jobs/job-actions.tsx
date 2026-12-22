@@ -1,6 +1,5 @@
 import { Text } from "@chakra-ui/react";
 import { runAdminJobAction } from "@narriflow/api-client/admin/jobs";
-import { Button } from "@narriflow/ui/components/button";
 import { Checkbox } from "@narriflow/ui/components/checkbox";
 import type { AdminJobAction, AdminJobRow } from "@narriflow/validators/admin/jobs";
 import { Banknote, Building2, type LucideIcon, RefreshCw, RotateCcw, Send } from "lucide-react";
@@ -8,6 +7,7 @@ import { type ReactNode, useState } from "react";
 import { ActionDialog } from "../../components/action-dialog";
 import type { MenuActionGroup } from "../../components/actions-menu";
 import type { Opening } from "../../components/billing/dialog-props";
+import { PermissionButton } from "../../components/permission-button";
 import { formatNumber } from "../../lib/format";
 import { useWrite } from "../../lib/use-write";
 
@@ -22,7 +22,7 @@ export interface RefundTarget {
 
 /**
  * The credit refund of a Project. The route supplies it; this feature only
- * places it, behind its own button or after a menu choice.
+ * places it.
  */
 export type RefundSlot = (target: RefundTarget, opening: Opening) => ReactNode;
 
@@ -54,7 +54,7 @@ const ACTION: Record<AdminJobAction, { label: string; icon: LucideIcon }> = {
   publish_again: { label: "Publish again", icon: Send },
 };
 
-/** What a row's menu opened. */
+/** What a row's menu or the drawer opened. */
 export interface JobChoice {
   job: AdminJobRow;
   action: AdminJobAction | "refund";
@@ -183,7 +183,7 @@ function JobActionDialog({ job, action, ...opening }: Opening & { job: AdminJobR
   );
 }
 
-/** The dialog behind a row's menu choice. */
+/** The dialog behind a choice. */
 export function JobChoiceDialog({ choice, refund, opening }: { choice: JobChoice; refund?: RefundSlot; opening: Opening }) {
   const { job, action } = choice;
   if (action !== "refund") return <JobActionDialog job={job} action={action} {...opening} />;
@@ -196,8 +196,8 @@ export function hasJobActions(job: AdminJobRow, refund: RefundSlot | undefined):
   return job.actions.length > 0 || jobRefundTarget(job, refund) !== null;
 }
 
-/** The drawer's footer: one primary action, the rest beside it. */
-export function JobButtons({ job, refund }: { job: AdminJobRow; refund?: RefundSlot }) {
+/** The drawer's footer: one primary action, the rest beside it. The list holds the dialogs, for its menus too. */
+export function JobButtons({ job, refund, choose }: { job: AdminJobRow; refund?: RefundSlot; choose(choice: JobChoice): void }) {
   const target = jobRefundTarget(job, refund);
   return (
     <>
@@ -205,29 +205,24 @@ export function JobButtons({ job, refund }: { job: AdminJobRow; refund?: RefundS
         const Icon = ACTION[action].icon;
         const primary = index === 0 && action !== "publish_again";
         return (
-          <JobActionDialog
+          <PermissionButton
             key={action}
-            job={job}
-            action={action}
-            trigger={
-              <Button size="sm" variant={primary ? "solid" : "outline"}>
-                <Icon size={14} aria-hidden />
-                {ACTION[action].label}
-              </Button>
-            }
-          />
+            permission="jobs.retry"
+            size="sm"
+            variant={primary ? "solid" : "outline"}
+            onClick={() => choose({ job, action })}
+          >
+            <Icon size={14} aria-hidden />
+            {ACTION[action].label}
+          </PermissionButton>
         );
       })}
-      {target
-        ? refund?.(target, {
-            trigger: (
-              <Button size="sm" variant="outline">
-                <Banknote size={14} aria-hidden />
-                {refundLabel(target.credits)}
-              </Button>
-            ),
-          })
-        : null}
+      {target ? (
+        <PermissionButton permission="usage.refund" size="sm" variant="outline" onClick={() => choose({ job, action: "refund" })}>
+          <Banknote size={14} aria-hidden />
+          {refundLabel(target.credits)}
+        </PermissionButton>
+      ) : null}
     </>
   );
 }

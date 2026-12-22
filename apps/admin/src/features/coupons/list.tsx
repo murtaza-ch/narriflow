@@ -1,7 +1,6 @@
 import { Box, chakra, Flex, Text } from "@chakra-ui/react";
 import { adminCouponListOptions, adminPromotionCodeListOptions } from "@narriflow/api-client/admin/coupons";
 import { Button } from "@narriflow/ui/components/button";
-import { toaster } from "@narriflow/ui/components/toaster";
 import {
   type AdminCoupon,
   type AdminPromotionCode,
@@ -11,13 +10,15 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
 import { Ban, Copy, Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { ActionsMenu } from "../../components/actions-menu";
 import { discountAmount, discountDuration } from "../../components/billing/discount";
+import { copyText } from "../../components/copy-text";
 import type { FilterDefinition } from "../../components/filters/types";
 import { useMenuDialogs } from "../../components/menu-dialogs";
 import { Page } from "../../components/page";
 import { Panel } from "../../components/panel";
+import { PermissionButton } from "../../components/permission-button";
 import { RelativeTime } from "../../components/relative-time";
 import { createResourceColumns } from "../../components/table/columns";
 import { Identity } from "../../components/table/identity";
@@ -28,18 +29,6 @@ import { useListQuery } from "../../lib/use-list-query";
 import { DeactivateCode, DeleteCoupon, NewCoupon, NewPromotionCode } from "./actions";
 import { CodeDrawer, CouponDrawer } from "./drawers";
 import { CodeStatusBadge, CouponStatusBadge, Redeemed, restrictions } from "./labels";
-
-async function copyText(value: string) {
-  try {
-    await navigator.clipboard.writeText(value);
-    toaster.create({ type: "success", title: "Copied" });
-  } catch {
-    toaster.create({ type: "error", title: "The browser did not allow copying" });
-  }
-}
-
-/** Opened after the menu has given focus back, or the dialog closes at once. */
-const afterMenu = (run: () => void) => () => setTimeout(run, 0);
 
 /** True once Stripe has answered that there is neither a coupon nor a code. */
 function useNothingYet(): boolean {
@@ -57,37 +46,31 @@ export function Coupons() {
   // A search or filter keeps the list, whose own empty state offers to clear it.
   const nothing = useNothingYet() && !narrowed;
 
+  // Here, not beside each button: creating the first coupon replaces the empty page, button and all.
+  const create = useMenuDialogs<"coupon" | "code">((what) => what);
+  const newCoupon = (
+    <PermissionButton permission="coupons.manage" size="sm" onClick={() => create.choose("coupon")}>
+      <Plus size={14} aria-hidden />
+      New coupon
+    </PermissionButton>
+  );
+  const newCode = (
+    <PermissionButton permission="coupons.manage" size="sm" onClick={() => create.choose("code")}>
+      <Plus size={14} aria-hidden />
+      New code
+    </PermissionButton>
+  );
+
   return (
-    <Page
-      title="Coupons"
-      note="Read live from Stripe."
-      actions={
-        nothing ? null : coupons ? (
-          <NewCoupon
-            trigger={
-              <Button size="sm">
-                <Plus size={14} aria-hidden />
-                New coupon
-              </Button>
-            }
-          />
-        ) : (
-          <NewPromotionCode
-            trigger={
-              <Button size="sm">
-                <Plus size={14} aria-hidden />
-                New code
-              </Button>
-            }
-          />
-        )
-      }
-    >
-      {nothing ? <NothingYet /> : (
+    <Page title="Coupons" note="Read live from Stripe." actions={nothing ? null : coupons ? newCoupon : newCode}>
+      {nothing ? <NothingYet action={newCoupon} /> : (
         <>
           <Tabs />
           {coupons ? <CouponTable /> : <CodeTable />}
         </>
+      )}
+      {create.dialogs.map(({ key, choice, opening }) =>
+        choice === "coupon" ? <NewCoupon key={key} {...opening} /> : <NewPromotionCode key={key} {...opening} />,
       )}
     </Page>
   );
@@ -139,7 +122,7 @@ function Tabs() {
   );
 }
 
-function NothingYet() {
+function NothingYet({ action }: { action: ReactNode }) {
   return (
     <Panel label="Coupons">
       <Flex direction="column" align="center" textAlign="center" gap="3" py="10">
@@ -151,7 +134,7 @@ function NothingYet() {
             Create a coupon, then add a code customers enter at checkout.
           </Text>
         </Box>
-        <NewCoupon trigger={<Button size="sm">New coupon</Button>} />
+        {action}
       </Flex>
     </Panel>
   );
@@ -226,12 +209,12 @@ function buildCodeColumns(deactivate: (code: AdminPromotionCode) => void) {
             iconOnly
             label={`Actions for ${code.code}`}
             groups={[
-              { actions: [{ key: "copy", label: "Copy code", icon: Copy, onSelect: () => void copyText(code.code) }] },
+              { actions: [{ key: "copy", label: "Copy code", icon: Copy, onSelect: () => void copyText(code.code, "Code") }] },
               {
                 danger: true,
                 actions:
                   code.status === "active"
-                    ? [{ key: "deactivate", label: "Deactivate", icon: Ban, permission: "coupons.manage", onSelect: afterMenu(() => deactivate(code)) }]
+                    ? [{ key: "deactivate", label: "Deactivate", icon: Ban, permission: "coupons.manage", onSelect: () => deactivate(code) }]
                     : [],
               },
             ]}
@@ -359,21 +342,21 @@ function buildCouponColumns(choose: (coupon: AdminCoupon, action: CouponAction) 
             groups={[
               {
                 actions: [
-                  { key: "copy", label: "Copy coupon ID", icon: Copy, onSelect: () => void copyText(coupon.id) },
+                  { key: "copy", label: "Copy coupon ID", icon: Copy, onSelect: () => void copyText(coupon.id, "Coupon ID") },
                   {
                     key: "code",
                     label: "Create promotion code",
                     icon: Plus,
                     permission: "coupons.manage",
                     blocked: coupon.valid ? undefined : "Expired or used up",
-                    onSelect: afterMenu(() => choose(coupon, "code")),
+                    onSelect: () => choose(coupon, "code"),
                   },
                 ],
               },
               {
                 danger: true,
                 actions: [
-                  { key: "delete", label: "Delete coupon", icon: Trash2, permission: "coupons.manage", onSelect: afterMenu(() => choose(coupon, "delete")) },
+                  { key: "delete", label: "Delete coupon", icon: Trash2, permission: "coupons.manage", onSelect: () => choose(coupon, "delete") },
                 ],
               },
             ]}

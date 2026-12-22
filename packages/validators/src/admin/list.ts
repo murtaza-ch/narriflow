@@ -187,7 +187,7 @@ export function adminListQuery<
       .max(200)
       .transform((value) => value || undefined)
       .optional(),
-    cursor: z.string().min(1).max(512).optional(),
+    cursor: z.string().min(1).max(1024).optional(),
     limit: z.coerce
       .number()
       .int()

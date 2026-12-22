@@ -2,6 +2,7 @@ import { adminJobHistoryOptions } from "@narriflow/api-client/admin/jobs";
 import { adminJobListQueries, type AdminJobKind } from "@narriflow/validators/admin/jobs";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "@tanstack/react-router";
+import { useEffect } from "react";
 import { isListFiltered, patchList } from "../../lib/list-search";
 import { useAdminApi } from "../../lib/use-admin-api";
 import { type ListState, useListQuery } from "../../lib/use-list-query";
@@ -23,6 +24,12 @@ export function useJobList(kind: AdminJobKind): { list: ListState; waiting: bool
   const search = url.search as Record<string, unknown>;
   const status = defaultStatus(raw, url.filtered, failures, KINDS[kind].failed);
   const shown = status ? { ...search, status: [...status] } : search;
+  // Into the URL as soon as it is known, so a page turned or a link shared keeps the filter it was made with.
+  const defaulted = status !== null;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per arrival at the default view.
+  useEffect(() => {
+    if (status) url.update({ status: [...status] }, { replace: true });
+  }, [defaulted]);
   const waiting = week.isPending && !url.filtered && raw[SHOW_ALL.key] !== SHOW_ALL.value;
 
   /** Nothing left to filter by: the URL says so, or it would open on Failed again. */

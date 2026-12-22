@@ -136,8 +136,7 @@ function PaymentMenu({ payment, onRefund }: { payment: AdminPayment; onRefund: (
               icon: Undo2,
               permission: "payment.refund",
               blocked: payment.refundableCents > 0 ? undefined : "Nothing left to refund",
-              // Opened after the menu has given focus back, or the dialog closes at once.
-              onSelect: () => setTimeout(() => onRefund(payment), 0),
+              onSelect: () => onRefund(payment),
             },
           ],
         },

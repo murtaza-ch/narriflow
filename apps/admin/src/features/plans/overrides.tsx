@@ -103,8 +103,7 @@ function buildColumns(choose: Choose) {
 
 function RowMenu({ row, onChoose }: { row: AdminPlanOverrideRow; onChoose: Choose }) {
   const navigate = useNavigate();
-  // Opened after the menu has given focus back, or the dialog closes at once.
-  const choose = (action: Choice["action"]) => () => setTimeout(() => onChoose({ row, action }), 0);
+  const choose = (action: Choice["action"]) => () => onChoose({ row, action });
   return (
     <ActionsMenu
       iconOnly
@@ -165,7 +164,7 @@ export function PlanOverrides() {
             workspaceId={row.workspace.id}
             tier={row.tier}
             limitKey={row.limitKey}
-            current={{ value: row.value, expiresAt: row.expiresAt }}
+            current={row}
             {...opening}
           />
         ) : (
@@ -175,6 +174,7 @@ export function PlanOverrides() {
             limitKey={row.limitKey}
             value={row.live ? row.value : row.planDefault}
             planDefault={row.planDefault}
+            updatedAt={row.updatedAt}
             {...opening}
           />
         ),

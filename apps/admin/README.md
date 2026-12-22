@@ -94,7 +94,7 @@ Style with theme tokens only. Reuse `packages/ui/src/components` before writing 
 
 5. **Detail**: the parent route renders `DetailLayout` with `tabs` (links to its child routes), `aside` and `<Outlet />`. Build the inside from `Panel`, `PropertyList`, `Timeline` and the charts in `src/components/charts`. A list inside a record is a `ResourceList` with `titled`, fed by `usePagedList`.
 
-6. **Changes** are a command in `packages/api-client/src/admin/<resource>.ts`. `adminWrite` adds the idempotency key and a 60 second deadline, then refreshes `audit` and the resources you name. Name every one whose screens show what changed.
+6. **Changes** are a command in `packages/api-client/src/admin/<resource>.ts`. `adminWrite` adds the idempotency key and a 60 second deadline, then refreshes `audit`, `staff` and the resources you name. Name every other one whose screens show what changed.
 
    ```ts
    export function suspendAdminWidget(context: AdminWrite, id: string, reason: string) {
@@ -121,7 +121,7 @@ Style with theme tokens only. Reuse `packages/ui/src/components` before writing 
 
    The dialog asks for the reason, takes a new idempotency key after a clear refusal, runs Clerk step-up when the API answers `reverification_required`, and blocks itself with the required role when the person lacks the permission. The API checks every permission again; `useCan` only shapes the UI. Extra fields are children: hold their state outside, reset it in `onOpen`, and report validity with `ready`.
 
-   When the outcome is unknown (no answer, a server error, the deadline) the dialog freezes what was sent and only offers to send it again, or to start a new change. That state lives in the dialog, so it must stay mounted. A dialog with a `trigger` does; one that a menu opens uses `useMenuDialogs`.
+   When the outcome is unknown (no answer, a server error, the deadline) the dialog freezes what was sent and only offers to send it again, or to start a new change. That state lives in the dialog, so it must stay mounted. A dialog with a `trigger` does; one that a menu, a row or a drawer opens uses `useMenuDialogs` in the page, never in the part that closes. Closing such a dialog early leaves a "Review" notice that opens it again. A plain button that opens one is a `PermissionButton`.
 
 7. **Command palette**: to find records as well as pages, add a provider to `searchProviders` in `src/lib/search-providers.ts`.
 

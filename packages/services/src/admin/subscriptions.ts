@@ -255,7 +255,6 @@ export async function listAdminBillingTransitions(
         take,
         select: {
           id: true,
-          createdAt: true,
           effectiveAt: true,
           previousTier: true,
           nextTier: true,
@@ -267,7 +266,7 @@ export async function listAdminBillingTransitions(
         },
       });
     },
-    position: (row) => ({ value: row.createdAt, id: row.id }),
+    position: (row) => ({ value: row.effectiveAt, id: row.id }),
   });
   return {
     nextCursor: page.nextCursor,

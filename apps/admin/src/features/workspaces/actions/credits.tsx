@@ -11,7 +11,7 @@ export function GrantCredits({ workspace }: { workspace: AdminWorkspaceDetail })
     <GrantCreditsAction
       workspaceId={workspace.id}
       limit={limit}
-      left={Math.max(0, limit - used)}
+      used={used}
       recipient={recipientOf(workspace)}
       trigger={<Button size="sm">Grant credits</Button>}
     />

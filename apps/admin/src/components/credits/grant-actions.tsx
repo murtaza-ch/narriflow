@@ -9,17 +9,18 @@ import { ActionDialog } from "../action-dialog";
 import type { Opening } from "../billing/dialog-props";
 import type { RecipientProps } from "../recipient";
 
-export function GrantCreditsAction({ workspaceId, limit, left, recipient, ...opening }: Opening & {
+export function GrantCreditsAction({ workspaceId, limit, used, recipient, ...opening }: Opening & {
   workspaceId: string;
   /** This month's limit now. */
   limit: number;
-  /** What can still be spent this month, when the caller knows it. */
-  left?: number;
+  /** Used or held this month, which can be more than the limit. */
+  used: number;
   recipient?: RecipientProps;
 }) {
   const write = useWrite();
   const [typed, setTyped] = useState("");
   const credits = Number(typed);
+  const leftOf = (total: number) => Math.max(0, total - used);
   const valid = Number.isInteger(credits) && credits >= 1 && credits <= ADMIN_GRANT_MAX_CREDITS;
 
   return (
@@ -35,7 +36,7 @@ export function GrantCreditsAction({ workspaceId, limit, left, recipient, ...ope
       changes={
         valid
           ? [
-              ...(left === undefined ? [] : [{ label: "Left", before: formatNumber(left), after: formatNumber(left + credits) }]),
+              { label: "Left", before: formatNumber(leftOf(limit)), after: formatNumber(leftOf(limit + credits)) },
               { label: "Limit this month", before: formatNumber(limit), after: formatNumber(limit + credits) },
             ]
           : undefined

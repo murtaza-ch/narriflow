@@ -399,7 +399,7 @@ const history = (
     finishedAt: Date | null;
   }>,
 ): AdminJobDetail["history"] => ({
-  title,
+  title: entries.length === HISTORY_LIMIT ? `${title}, latest ${HISTORY_LIMIT}` : title,
   entries: entries.map((entry) => ({
     ...entry,
     errorCode: jobErrorCode(entry.errorCode),

@@ -106,7 +106,7 @@ export function useUserActions(user: AdminUserDetail) {
         <SuspendDialog
           key={key}
           user={user}
-          title={choice === "retry" ? "Retry the sign-in ban" : "Suspend user"}
+          retry={choice === "retry"}
           {...opening}
         />
       ),

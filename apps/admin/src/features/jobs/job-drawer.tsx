@@ -15,7 +15,7 @@ import { formatNumber } from "../../lib/format";
 import { useAdminApi } from "../../lib/use-admin-api";
 import { creditsSentence, diagnose, waitingForCapacity } from "./diagnosis";
 import { formatDuration, formatTook } from "./format";
-import { hasJobActions, JobButtons, type RefundSlot } from "./job-actions";
+import { hasJobActions, JobButtons, type JobChoice, type RefundSlot } from "./job-actions";
 import { KINDS } from "./kinds";
 import { JobStatusBadge, statusOf } from "./status";
 import { words } from "../../lib/words";
@@ -26,11 +26,13 @@ export function JobDrawer({
   kind,
   id,
   refund,
+  choose,
   onClose,
 }: {
   kind: AdminJobKind;
   id: string;
   refund?: RefundSlot;
+  choose(choice: JobChoice): void;
   onClose(): void;
 }) {
   const { transport, scope } = useAdminApi();
@@ -43,7 +45,7 @@ export function JobDrawer({
       title={job?.project.title ?? "Job"}
       status={job ? <JobStatusBadge status={job.status} stuck={job.stuck} waiting={waitingForCapacity(job)} /> : null}
       onClose={onClose}
-      footer={job && hasJobActions(job, refund) ? <JobButtons job={job} refund={refund} /> : undefined}
+      footer={job && hasJobActions(job, refund) ? <JobButtons job={job} refund={refund} choose={choose} /> : undefined}
     >
       {result.data ? (
         <JobRecord detail={result.data} />

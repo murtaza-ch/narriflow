@@ -26,7 +26,7 @@ export function adminStaffListOptions(transport: ApiTransport, scope: IdentitySc
 
 // The users pages show who is staff, and staff can change their own role.
 const write = <Result>(context: AdminWrite, send: (client: ReturnType<typeof staffClient>, request: AdminWriteRequest) => Promise<{ json(): Promise<Result> }>) =>
-  adminWrite(context, ["staff", "users", "session"], (client, request) => send(staffClient(client), request));
+  adminWrite(context, ["users", "session"], (client, request) => send(staffClient(client), request));
 
 export function addAdminStaff(context: AdminWrite, json: { email: string; role: StaffRole; reason: string }) {
   return write(context, (client, options) => client.$post({ json }, options));

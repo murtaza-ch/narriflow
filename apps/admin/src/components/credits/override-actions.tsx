@@ -24,7 +24,7 @@ export function SetLimitOverrideAction({ workspaceId, tier, limitKey, current, r
   tier: PricingTier;
   limitKey?: OverridableLimitKey;
   /** The override being edited. */
-  current?: { value: number; expiresAt: string | null };
+  current?: { value: number; expiresAt: string | null; updatedAt: string };
 }) {
   const write = useWrite();
   const [picked, setPicked] = useState<OverridableLimitKey | "">("");
@@ -65,7 +65,12 @@ export function SetLimitOverrideAction({ workspaceId, tier, limitKey, current, r
       onOpen={reset}
       onSubmit={({ reason, idempotencyKey }) => {
         if (!key || value === null) return Promise.resolve();
-        return setAdminLimitOverride(write(idempotencyKey), workspaceId, key, { value, expiresAt, reason });
+        return setAdminLimitOverride(write(idempotencyKey), workspaceId, key, {
+          value,
+          expiresAt,
+          reason,
+          reviewedAt: current?.updatedAt ?? null,
+        });
       }}
     >
       {limitKey ? null : (
@@ -105,11 +110,13 @@ export function SetLimitOverrideAction({ workspaceId, tier, limitKey, current, r
   );
 }
 
-export function RemoveLimitOverrideAction({ workspaceId, limitKey, value, planDefault, ...opening }: Opening & {
+export function RemoveLimitOverrideAction({ workspaceId, limitKey, value, planDefault, updatedAt, ...opening }: Opening & {
   workspaceId: string;
   limitKey: OverridableLimitKey;
   value: number;
   planDefault: number;
+  /** Of the override shown: a newer one is not removed. */
+  updatedAt: string;
 }) {
   const write = useWrite();
   return (
@@ -125,7 +132,9 @@ export function RemoveLimitOverrideAction({ workspaceId, limitKey, value, planDe
         before: formatLimit(limitKey, Math.max(planDefault, value)),
         after: formatLimit(limitKey, planDefault),
       }]}
-      onSubmit={({ reason, idempotencyKey }) => removeAdminLimitOverride(write(idempotencyKey), workspaceId, limitKey, reason)}
+      onSubmit={({ reason, idempotencyKey }) => 
+        removeAdminLimitOverride(write(idempotencyKey), workspaceId, limitKey, { reason, reviewedAt: updatedAt })
+      }
     />
   );
 }

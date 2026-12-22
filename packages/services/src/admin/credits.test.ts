@@ -37,10 +37,11 @@ function auditStore(tx: Prisma.TransactionClient): AdminActionStore<Prisma.Trans
 
 function world(input: { tier?: string; status?: string } = {}) {
   const grants = new Map<string, { id: string; workspaceId: string; credits: number; periodStart: Date; revokedAt: Date | null }>();
-  const overrides = new Map<string, { value: bigint; expiresAt: Date | null }>();
+  const overrides = new Map<string, { value: bigint; expiresAt: Date | null; updatedAt: Date }>();
   const reservation = { projectId: PROJECT, workspaceId: WORKSPACE, state: "settled", periodStart: NOW, settledSeconds: 45 * 60 };
   const refunds: unknown[] = [];
   let needsResolved = 0;
+  let saves = 0;
   const db = {
     $queryRaw: async () => [{ locked: true }],
     workspace: { findUnique: async () => ({ pricingTier: input.tier ?? "free", status: input.status ?? "active" }) },
@@ -60,7 +61,7 @@ function world(input: { tier?: string; status?: string } = {}) {
       findUnique: async ({ where }: { where: { workspaceId_limitKey: { limitKey: string } } }) =>
         overrides.get(where.workspaceId_limitKey.limitKey) ?? null,
       upsert: async ({ create }: { create: { limitKey: string; value: bigint; expiresAt: Date | null } }) => {
-        overrides.set(create.limitKey, create);
+        overrides.set(create.limitKey, { ...create, updatedAt: new Date(NOW.getTime() + ++saves) });
         return create;
       },
       delete: async ({ where }: { where: { workspaceId_limitKey: { limitKey: string } } }) => {
@@ -104,7 +105,12 @@ function request(action: string, idempotencyKey = `key-${++keys}`): AdminActionR
 }
 
 const grant = { credits: 100, reason: "Support ticket 4411" };
-const override = (value: number, expiresAt: string | null = null) => ({ value, expiresAt, reason: "Support ticket 4411" });
+const override = (value: number, expiresAt: string | null = null, reviewedAt: string | null = null) => ({
+  value,
+  expiresAt,
+  reason: "Support ticket 4411",
+  reviewedAt,
+});
 
 describe("admin credits", () => {
   test("a grant lands in the current UTC month, and a retry adds nothing", async () => {
@@ -151,10 +157,26 @@ describe("admin credits", () => {
 
     await set("monthlyCredits", 61);
     expect(env.overrides.get("monthlyCredits")?.value).toBe(61n);
-    await env.credits.removeOverride(WORKSPACE, "monthlyCredits", request("limits.remove"));
-    await expect(env.credits.removeOverride(WORKSPACE, "monthlyCredits", request("limits.remove"))).rejects.toMatchObject({
+    const seen = env.overrides.get("monthlyCredits")!.updatedAt.toISOString();
+    await env.credits.removeOverride(WORKSPACE, "monthlyCredits", seen, request("limits.remove"));
+    await expect(env.credits.removeOverride(WORKSPACE, "monthlyCredits", seen, request("limits.remove"))).rejects.toMatchObject({
       code: "not_found",
     });
+  });
+
+  test("an override that changed after staff saw it is neither replaced nor removed", async () => {
+    const env = world();
+    const set = (value: number, reviewedAt: string | null) =>
+      env.credits.setOverride(WORKSPACE, "monthlyCredits", override(value, null, reviewedAt), request("limits.set"));
+    await set(500, null);
+    const seen = env.overrides.get("monthlyCredits")!.updatedAt.toISOString();
+    await set(1_000, seen);
+
+    const changed = { code: "limit_override_changed" };
+    await expect(set(600, null)).rejects.toMatchObject(changed);
+    await expect(set(600, seen)).rejects.toMatchObject(changed);
+    await expect(env.credits.removeOverride(WORKSPACE, "monthlyCredits", seen, request("limits.remove"))).rejects.toMatchObject(changed);
+    expect(env.overrides.get("monthlyCredits")?.value).toBe(1_000n);
   });
 
   test("a replayed refund answers the first result and refunds once", async () => {

@@ -22,6 +22,8 @@ const SUSPEND_CONSEQUENCES = [
   "Media links already handed out work until they expire.",
 ];
 
+const RETRY_CONSEQUENCES = ["They are signed out everywhere and cannot sign in.", "Their Workspaces stay as they are."];
+
 const UNSUSPEND_CONSEQUENCES = [
   "They can sign in again.",
   "Workspaces suspended with them stay suspended. Unsuspend each one from its own page.",
@@ -47,12 +49,13 @@ export function UnsuspendDialog({ user, ...opening }: Opening & { user: AdminUse
 /** The Workspaces a suspension can take with the account: owned, and active or restricted. */
 const OWNED = adminUserWorkspacesQuery.parse({ role: "owner", status: "active,restricted" });
 
-/** Also how the sign-in ban is retried when Clerk did not confirm it. */
-export function SuspendDialog({ user, title, ...opening }: Opening & { user: AdminUserDetail; title: string }) {
+/** `retry` sends the sign-in ban again after Clerk did not confirm it, and leaves their Workspaces as they are. */
+export function SuspendDialog({ user, retry = false, ...opening }: Opening & { user: AdminUserDetail; retry?: boolean }) {
+  const title = retry ? "Retry the sign-in ban" : "Suspend user";
   const write = useWrite();
   const [includeOwned, setIncludeOwned] = useState(true);
   const { transport, scope } = useAdminApi();
-  const result = useQuery(adminUserWorkspacesOptions(transport, scope, user.id, OWNED));
+  const result = useQuery({ ...adminUserWorkspacesOptions(transport, scope, user.id, OWNED), enabled: !retry });
   const owned = result.data?.items ?? [];
 
   return (
@@ -61,18 +64,18 @@ export function SuspendDialog({ user, title, ...opening }: Opening & { user: Adm
       permission="user.suspend"
       recipient={recipientOf(user)}
       title={title}
-      consequences={SUSPEND_CONSEQUENCES}
+      consequences={retry ? RETRY_CONSEQUENCES : SUSPEND_CONSEQUENCES}
       confirmLabel={title}
-      successMessage="User suspended"
+      successMessage={retry ? "Sign-in ban sent" : "User suspended"}
       destructive
       confirmText={user.email ?? user.id}
       // Not before it is known whether there is anything to take with the account.
-      ready={result.data !== undefined}
+      ready={retry || result.data !== undefined}
       onOpen={() => setIncludeOwned(true)}
       onSubmit={async ({ reason, idempotencyKey }) => {
         const result = await suspendAdminUser(write(idempotencyKey), user.id, {
           reason,
-          includeOwnedWorkspaces: includeOwned && owned.length > 0,
+          includeOwnedWorkspaces: !retry && includeOwned && owned.length > 0,
         });
         if (!result.signInBlocked) {
           toaster.create({
@@ -83,7 +86,7 @@ export function SuspendDialog({ user, title, ...opening }: Opening & { user: Adm
         }
       }}
     >
-      {result.data === undefined ? (
+      {retry ? null : result.data === undefined ? (
         result.error ? (
           <ErrorState error={result.error} onRetry={() => void result.refetch()} />
         ) : (

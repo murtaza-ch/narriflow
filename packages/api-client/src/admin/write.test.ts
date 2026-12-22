@@ -35,13 +35,13 @@ describe("an admin write", () => {
     expect(sent?.headers).toEqual({ "Idempotency-Key": "key_1" });
     expect(timeout).toHaveBeenCalledWith(ADMIN_WRITE_DEADLINE_MS);
     expect(sent?.init.signal).toBe(timeout.mock.results[0]?.value as AbortSignal);
-    expect(invalidated).toEqual(["audit", "users"]);
+    expect(invalidated).toEqual(["audit", "staff", "users"]);
   });
 
   test("refreshes after a failure too, since the change may have landed", async () => {
     const { write, invalidated } = context();
     const lost = new DOMException("signal timed out", "TimeoutError");
     await expect(adminWrite(write, ["jobs"], () => Promise.reject(lost))).rejects.toBe(lost);
-    expect(invalidated).toEqual(["audit", "jobs"]);
+    expect(invalidated).toEqual(["audit", "staff", "jobs"]);
   });
 });

@@ -7,7 +7,7 @@ import { Textarea } from "@narriflow/ui/components/textarea";
 import { toaster } from "@narriflow/ui/components/toaster";
 import { useOpenAfterMount } from "@narriflow/ui/components/use-open-after-mount";
 import { ArrowRight } from "lucide-react";
-import { cloneElement, type FormEvent, type ReactElement, type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { cloneElement, type FormEvent, type ReactElement, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   type ActionFailure,
   canSubmitAction,
@@ -74,6 +74,8 @@ export interface ActionDialogProps extends ActionContent {
   open?: boolean;
   /** `unresolved`: keep this element mounted, or the submission is lost. */
   onClose?(unresolved: boolean): void;
+  /** Without a trigger: shows it again. */
+  onReopen?(): void;
   /** Why the trigger cannot be used now. */
   blocked?: string;
   permission: StaffPermission;
@@ -85,6 +87,7 @@ export function ActionDialog({
   trigger,
   open: controlledOpen,
   onClose,
+  onReopen,
   blocked,
   permission,
   onOpen,
@@ -101,9 +104,12 @@ export function ActionDialog({
   useLayoutEffect(() => {
     if (controlledOpen) onOpen?.();
   }, []);
+  const open = controlledOpen ?? ownOpen;
+  useReviewNotice(unresolved !== null && !open, content.title, trigger ? () => setOwnOpen(true) : onReopen);
   const unavailable = allowed ? blocked : permissionRequirement(permission);
 
-  if (unavailable !== undefined) {
+  // What was sent can be reviewed even if the change has since made the button unavailable.
+  if (unavailable !== undefined && !unresolved) {
     return trigger ? <BlockedButton reason={unavailable}>{trigger}</BlockedButton> : null;
   }
 
@@ -123,7 +129,7 @@ export function ActionDialog({
       {opening > 0 ? (
         <OpenedDialog
           key={opening}
-          open={controlledOpen ?? ownOpen}
+          open={open}
           onClose={(stillUnresolved) => {
             setOwnOpen(false);
             onClose?.(stillUnresolved);
@@ -136,6 +142,24 @@ export function ActionDialog({
       ) : null}
     </>
   );
+}
+
+/** Closed with the outcome unknown: the button may be gone by now, so a notice leads back. */
+function useReviewNotice(shown: boolean, title: string, reopen: (() => void) | undefined) {
+  const latest = useRef({ title, reopen });
+  latest.current = { title, reopen };
+  useEffect(() => {
+    if (!shown) return;
+    const id = toaster.create({
+      type: "warning",
+      title: `${latest.current.title}: outcome unknown`,
+      description: "The change may or may not have been made.",
+      duration: Number.POSITIVE_INFINITY,
+      closable: true,
+      action: { label: "Review", onClick: () => latest.current.reopen?.() },
+    });
+    return () => toaster.dismiss(id);
+  }, [shown]);
 }
 
 function OpenedDialog({

@@ -6,6 +6,7 @@ import {
   adminCreditReasonSchema,
   adminCreditUsageQuery,
   adminGrantCreditsSchema,
+  adminRemoveLimitOverrideSchema,
   adminSetLimitOverrideSchema,
   overridableLimitKeySchema,
 } from "@narriflow/validators/admin/credits";
@@ -72,11 +73,11 @@ export function createCreditsRoutes({ credits, creditDays }: CreditsRouteDeps) {
       const request = adminActionRequest(c, { target: target(workspaceId), input: { limitKey, ...command }, reason: command.reason });
       return c.json(await credits.setOverride(workspaceId, limitKey, command, request));
     })
-    .post("/admin/credits/workspaces/:workspaceId/overrides/:limitKey/remove", overrideParams, validate("json", adminCreditReasonSchema), async (c) => {
+    .post("/admin/credits/workspaces/:workspaceId/overrides/:limitKey/remove", overrideParams, validate("json", adminRemoveLimitOverrideSchema), async (c) => {
       const { workspaceId, limitKey } = c.req.valid("param");
-      const { reason } = c.req.valid("json");
-      const request = adminActionRequest(c, { target: target(workspaceId), input: { limitKey, reason }, reason });
-      return c.json(await credits.removeOverride(workspaceId, limitKey, request));
+      const { reason, reviewedAt } = c.req.valid("json");
+      const request = adminActionRequest(c, { target: target(workspaceId), input: { limitKey, reason, reviewedAt }, reason });
+      return c.json(await credits.removeOverride(workspaceId, limitKey, reviewedAt, request));
     })
     .post("/admin/credits/workspaces/:workspaceId/projects/:projectId/refund", uuidParams("workspaceId", "projectId"), validate("json", adminCreditReasonSchema), async (c) => {
       const { workspaceId, projectId } = c.req.valid("param");

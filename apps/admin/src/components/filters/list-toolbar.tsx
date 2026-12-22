@@ -3,7 +3,7 @@ import { IconButton } from "@narriflow/ui/components/button";
 import { SegmentedControl } from "@narriflow/ui/components/segmented-control";
 import { type AdminSort, type AdminSortDirection, parseAdminSort } from "@narriflow/validators/admin/list";
 import { ArrowDown, ArrowDownUp, ArrowUp } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { matchesView } from "../../lib/saved-views";
 import { useScrollEdges } from "../table/use-scroll-edges";
 import type { ListState } from "../../lib/use-list-query";
@@ -55,7 +55,13 @@ export function ListToolbar({
   const tabs = views.slice(0, MAX_TABS);
   const rest = views.slice(MAX_TABS);
   const tab = tabs.find((view) => matchesView(current, view.search));
-  const savedViews = search && !title ? <ViewsMenu id={id} presets={rest} search={current} onApply={list.set} /> : null;
+  // A view replaces the search, with whatever was still being typed.
+  const [applied, setApplied] = useState(0);
+  const apply = (next: Record<string, unknown>) => {
+    setApplied((count) => count + 1);
+    list.set(next);
+  };
+  const savedViews = search && !title ? <ViewsMenu id={id} presets={rest} search={current} onApply={apply} /> : null;
   const active = sort ? parseAdminSort(sort) : null;
   // A strip cut off on a phone fades where more views are.
   const [stripRef, strip] = useScrollEdges();
@@ -94,7 +100,7 @@ export function ListToolbar({
                 css={{ "& [data-part=item]": { whiteSpace: "nowrap" } }}
                 onValueChange={(name) => {
                   const next = tabs.find((view) => view.name === name);
-                  if (next) list.set(next.search);
+                  if (next) apply(next.search);
                 }}
               />
             </Box>
@@ -111,6 +117,7 @@ export function ListToolbar({
         >
           {search ? (
             <SearchField
+              key={applied}
               value={(current.q as string | undefined) ?? ""}
               placeholder={search.placeholder}
               hint={search.hint}

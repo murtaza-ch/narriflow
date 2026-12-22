@@ -59,6 +59,16 @@ async function lockedWorkspace(tx: Prisma.TransactionClient, workspaceId: string
 
 const closedWorkspace = () => refuse("workspace_closed", "conflict", "This workspace is closed.");
 
+/** Staff change the override they saw, never one a colleague set since. */
+function requireReviewed(current: { updatedAt: Date } | null, reviewedAt: string | null): void {
+  if ((current?.updatedAt.getTime() ?? null) === (reviewedAt === null ? null : Date.parse(reviewedAt))) return;
+  throw refuse(
+    "limit_override_changed",
+    "conflict",
+    reviewedAt === null ? "This limit already has an override. Edit it on the Credits tab." : "This override has changed. Close this and check it again.",
+  );
+}
+
 export interface AdminCreditsOptions {
   actions: Pick<AdminActions, "database">;
   database?: () => PrismaClient;
@@ -290,7 +300,8 @@ export function createAdminCredits(options: AdminCreditsOptions) {
           throw refuse("limit_override_expired", "invalid", "Choose an expiry in the future.");
         }
         const where = { workspaceId_limitKey: { workspaceId, limitKey: key } };
-        const previous = await tx.workspaceLimitOverride.findUnique({ where, select: { value: true, expiresAt: true } });
+        const previous = await tx.workspaceLimitOverride.findUnique({ where, select: { value: true, expiresAt: true, updatedAt: true } });
+        requireReviewed(previous, command.reviewedAt);
         const data = { value: BigInt(command.value), expiresAt, reason: command.reason, auditEventId };
         await tx.workspaceLimitOverride.upsert({ where, create: { workspaceId, limitKey: key, ...data }, update: data });
         return {
@@ -304,12 +315,13 @@ export function createAdminCredits(options: AdminCreditsOptions) {
       });
     },
 
-    removeOverride(workspaceId: string, key: OverridableLimitKey, request: AdminActionRequest) {
+    removeOverride(workspaceId: string, key: OverridableLimitKey, reviewedAt: string, request: AdminActionRequest) {
       return actions.database(request, async (tx) => {
         await lockedWorkspace(tx, workspaceId);
         const where = { workspaceId_limitKey: { workspaceId, limitKey: key } };
-        const previous = await tx.workspaceLimitOverride.findUnique({ where, select: { value: true, expiresAt: true } });
+        const previous = await tx.workspaceLimitOverride.findUnique({ where, select: { value: true, expiresAt: true, updatedAt: true } });
         if (!previous) throw refuse("not_found", "missing", "This limit has no override.");
+        requireReviewed(previous, reviewedAt);
         await tx.workspaceLimitOverride.delete({ where });
         return {
           result: { limitKey: key },

@@ -184,7 +184,7 @@ function RowMenu({ row, onChoose }: { row: AdminSubscriptionRow; onChoose: Choos
   const { env } = useApp();
   const actions = new Set(subscriptionActions(targetOf(row)));
   // Opened after the menu has given focus back, or the dialog closes at once.
-  const choose = (action: RowAction) => () => setTimeout(() => onChoose({ row, action }), 0);
+  const choose = (action: RowAction) => () => onChoose({ row, action });
   const manage = "subscription.manage" as const;
 
   const groups: MenuActionGroup[] = [

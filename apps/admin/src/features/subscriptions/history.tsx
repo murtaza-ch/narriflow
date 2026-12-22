@@ -45,7 +45,7 @@ const transitionColumn = createResourceColumns<AdminBillingTransition>();
 const TRANSITION_COLUMNS = transitionColumn.columns([
   transitionColumn.accessor("effectiveAt", {
     header: "Date",
-    meta: { sortField: "createdAt" },
+    meta: { sortField: "effectiveAt" },
     cell: ({ getValue }) => <RelativeTime value={getValue()} absolute />,
   }),
   transitionColumn.accessor((row) => moved(tierName(row.previousTier), tierName(row.nextTier)), {

@@ -102,7 +102,7 @@ function RowMenu({ grant, onRevoke }: { grant: AdminPlanGrantRow; onRevoke(grant
               icon: Undo2,
               permission: "credits.grant",
               // Opened after the menu has given focus back, or the dialog closes at once.
-              onSelect: () => setTimeout(() => onRevoke(grant), 0),
+              onSelect: () => onRevoke(grant),
             },
           ],
         },

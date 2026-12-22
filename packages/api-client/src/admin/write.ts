@@ -19,7 +19,7 @@ export interface AdminWriteRequest {
   init: { signal: AbortSignal };
 }
 
-/** `changed` names every resource whose screens show what this changes; `audit` always does. */
+/** `changed` names every resource whose screens show what this changes. `audit` and `staff`, for the last action, always do. */
 export async function adminWrite<Result>(
   { transport, queryClient, scope, idempotencyKey }: AdminWrite,
   changed: readonly AdminResource[],
@@ -33,6 +33,6 @@ export async function adminWrite<Result>(
     return await response.json();
   } finally {
     // Also after a failure: the change may have landed. Not awaited, so a slow read never holds the dialog.
-    void invalidateAdmin(queryClient, scope, "audit", ...changed);
+    void invalidateAdmin(queryClient, scope, "audit", "staff", ...changed);
   }
 }

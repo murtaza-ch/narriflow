@@ -121,7 +121,7 @@ export function JobTable({
           <JobChoiceDialog choice={choice} refund={refund} opening={opening} />
         </Fragment>
       ))}
-      {record.openId ? <JobDrawer kind={kind} id={record.openId} refund={refund} onClose={record.close} /> : null}
+      {record.openId ? <JobDrawer kind={kind} id={record.openId} refund={refund} choose={choose} onClose={record.close} /> : null}
     </>
   );
 }

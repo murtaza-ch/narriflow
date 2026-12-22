@@ -33,7 +33,7 @@ export function clearedList(search: Search): Search {
 const NOT_FILTERS = new Set(["cursor", "limit", "sort"]);
 
 export function isListFiltered(search: Search): boolean {
-  return Object.keys(search).some((key) => !NOT_FILTERS.has(key));
+  return Object.entries(search).some(([key, value]) => value !== undefined && !NOT_FILTERS.has(key));
 }
 
 /** Rows before the next page, when both are known. */

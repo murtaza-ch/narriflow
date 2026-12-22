@@ -11,7 +11,7 @@ export const recipientOf = ({ workspaceName, ownerEmail, plan }: BillingTarget):
 });
 
 /** How a billing action is opened: by its own button, or by the opener after a menu choice. */
-export type Opening = Pick<ActionDialogProps, "trigger" | "open" | "onClose">;
+export type Opening = Pick<ActionDialogProps, "trigger" | "open" | "onClose" | "onReopen">;
 
 /** Stripe changed, but the Workspace has not been updated from it yet. */
 export function reportSync({ synced }: { synced: boolean }) {

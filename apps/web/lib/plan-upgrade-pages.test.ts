@@ -58,7 +58,7 @@ function projectView(sourceSeconds: number | null, creditUsage: CreditUsage) {
     socialPosts: { items: [], nextCursor: null },
     workflowHistory: [],
     usage: {
-      tier: "free", remainingCredits: 60, limitCredits: 60, maxUploadSeconds: 3600, renewsAt: "2026-11-01T00:00:00.000Z",
+      tier: "free", remainingCredits: 60, limitCredits: 60, grantedCredits: 0, maxUploadSeconds: 3600, renewsAt: "2026-11-01T00:00:00.000Z",
     },
     finishing: null,
     creditUsage,
