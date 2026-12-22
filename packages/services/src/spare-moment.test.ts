@@ -3,6 +3,7 @@ import { createDatabaseTestContext } from "@narriflow/db/testing";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { buildGenerationContentPack, studioEditsSchema, type TranscriptUtterance } from "@narriflow/validators";
 import { buildDetectedClipRows, prepareDetectedClipSeed } from "./clip-detection-persistence";
+import * as clipPreparation from "./clip-preparation";
 import { ClipService } from "./clip.service";
 import { bindServiceTestEnvironment } from "./runtime-test-support";
 import { decodeSpareMoment, encodeSpareMoment } from "./spare-moment";
@@ -45,7 +46,7 @@ function matches(row: Row, where: Row = {}): boolean {
 }
 
 /** One Project over in-memory tables. A transaction that throws leaves them as they were, like PostgreSQL. */
-function fixture(options: { music?: boolean; live?: boolean } = {}) {
+function fixture(options: { music?: boolean; live?: boolean; ingestStatus?: string } = {}) {
   const state = {
     epochOpen: true, accessible: true, log: [] as string[], wakes: [] as string[], isolation: [] as Array<string | null>,
     clip: [{ id: "00000000-0000-4000-8000-0000000000c1", projectId: PROJECT, workflowRunId: DETECTION, index: 4 }] as Row[],
@@ -78,7 +79,7 @@ function fixture(options: { music?: boolean; live?: boolean } = {}) {
       delete: async ({ where }: Row) => { state[name] = state[name].filter((row) => !matches(row, where)); },
     };
   };
-  const project = { id: PROJECT, workspaceId: WORKSPACE, workflowEventSeq: 7, sourceDurationSeconds: 60, sourceProbe: null, workspace: { pricingTier: "creator" } };
+  const project = { id: PROJECT, workspaceId: WORKSPACE, ingestStatus: options.ingestStatus ?? "downloading", workflowEventSeq: 7, sourceDurationSeconds: 60, sourceProbe: null, workspace: { pricingTier: "creator" } };
   const client = {
     $queryRaw: async (first: TemplateStringsArray | Prisma.Sql, ...values: unknown[]) => {
       const sql = Array.isArray(first) ? (first as unknown as string[]).join("?") : (first as Prisma.Sql).text;
@@ -166,6 +167,18 @@ describe("adding a spare moment", () => {
     const named = fixture({ music: true });
     await named.add();
     expect(named.state.log.slice(0, 8)).toEqual(["library lock", "epoch", "receipt lock", "epoch", "usage lock", "project admission lock", "project row", "library rows"]);
+  });
+
+  test("refuses a ready Project without a usable source video, and lets a render wait for a video still being imported", async () => {
+    const live = spyOn(clipPreparation, "projectHasLiveSource").mockImplementation(async () => false);
+    restores.push(live);
+    const gone = fixture({ ingestStatus: "ready" });
+    await expect(gone.add()).rejects.toMatchObject({ code: "source_unavailable", kind: "unprocessable" });
+    expect(gone.renderRuns()).toEqual([]);
+    expect(gone.state.spareMoment).toHaveLength(1);
+    expect((await fixture({ ingestStatus: "downloading" }).add()).workflowRunId).not.toBeNull();
+    live.mockImplementation(async () => true);
+    expect((await fixture({ ingestStatus: "ready" }).add()).workflowRunId).not.toBeNull();
   });
 
   test("drops library media that was deleted since the run, and keeps what is live", async () => {

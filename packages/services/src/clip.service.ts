@@ -1,4 +1,5 @@
 import { createScheduledMediaCleanupAdmissionStore } from "./media-cleanup-admission";
+import { projectHasLiveSource } from "./clip-preparation";
 import { brandClipLayout, seedBrandMusic, runDefaultCaptionPreset } from "./clip-detection-persistence";
 export { seedBrandMusic, resolveClipCaptionPresetForContentPack } from "./clip-detection-persistence";
 import { readServiceEnvironment } from "./runtime-environment";
@@ -365,6 +366,7 @@ const clipActionFailureCatalog = {
   openai_not_configured: "unavailable",
   openai_rate_limited: "rate_limited",
 	project_not_found: "missing",
+  source_unavailable: "unprocessable",
   spare_moment_conflict: "conflict",
   spare_moment_unavailable: "missing",
 	transcript_not_ready: "conflict",
@@ -392,6 +394,7 @@ const clipActionSafeMessages: Record<ClipActionFailureCode, string> = {
   openai_not_configured: "AI suggestions are temporarily unavailable",
   openai_rate_limited: "AI suggestions are busy. Try again in a minute",
 	project_not_found: "Project not found",
+  source_unavailable: "Import this video again to export it",
   spare_moment_conflict: "This project's clips changed while the moment was being added. Try again",
   spare_moment_unavailable: "This moment is no longer available",
 	transcript_not_ready: "The transcript is not ready",
@@ -2186,8 +2189,11 @@ export class ClipService {
     const [clock] = await tx.$queryRaw<Array<{ now: Date }>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS "now"`;
     if (!clock) throw new ClipActionError("project_not_found");
     const project = await tx.project.findFirst({ where: { id: projectId, workspaceId: scope.workspaceId, ...accessibleProjectWhere(clock.now), workspace: { status: "active" } },
-      select: { workspace: { select: { pricingTier: true } } } });
+      select: { ingestStatus: true, workspace: { select: { pricingTier: true } } } });
     if (!project) throw new ClipActionError("project_not_found");
+    // Such a render could only hold a render permit until its deadline. While the video is still being
+    // imported the render waits for it, without a permit.
+    if (project.ingestStatus === "ready" && !(await projectHasLiveSource(tx, projectId))) throw new ClipActionError("source_unavailable");
     return { now: clock.now, tier: resolvePricingTier(project.workspace.pricingTier), admission };
   }
 
