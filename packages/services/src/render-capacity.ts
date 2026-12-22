@@ -156,7 +156,8 @@ export async function grantRenderPermits(tx: Tx, request: RenderPermitRequest): 
 
   for (let round = 1; round <= MAX_GRANT_ROUNDS && granted < MAX_GRANTS_PER_CALL; round++) {
     // G0: free permits, without a lock. The full system stops here. After `max` was lowered, each group
-    // still running above it takes up one place below, so the number of live groups never grows past `max`.
+    // still running above it takes up one place below. Grants at the same moment can each use that place, so
+    // until those groups end the total can briefly pass `max`.
     const [count] = await tx.$queryRaw<Array<{ free: number }>>`
       SELECT GREATEST(0, count(*) FILTER (WHERE p."slot" <= ${max}::int AND ${permitFree(now)})
         - count(*) FILTER (WHERE p."slot" > ${max}::int AND NOT ${permitFree(now)}))::int AS "free"

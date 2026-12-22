@@ -110,17 +110,18 @@ A message in the dead-letter queue failed for at least 5 minutes in a row. Its l
 
 `RenderPermit` holds one row per render slot ([ADR 0019](../adr/0019-serverless-execution.md)). The sweep makes the rows match `RENDER_MAX_ADMITTED_GROUPS` in `apps/api/wrangler.jsonc`, so change that value and deploy. More slots appear with the next sweep. Slots above a lowered value go within 45 minutes, when their groups are done.
 
-Roll out with admission fenced and nothing live, because the old Worker admits groups without a permit:
+Roll out with nothing live, because the old Worker admits groups without a permit. Run Wrangler in `apps/api`, from a clean tree of the commit it deploys:
 
-1. Fence the running Worker from its own clean tree: `bunx wrangler deploy --var ADMISSION_STATE:fenced`. Wait until no group is live:
+1. Stop new work on the old Worker: `bunx wrangler deploy --var ADMISSION_STATE:closed`. Running renders still finish. Wait until no group is live:
 
    ```sql
    SELECT count(*) FROM "RenderGroup"
    WHERE "status" IN ('queued', 'running') AND "operationDeadlineAt" > (clock_timestamp() AT TIME ZONE 'UTC');
    ```
 
+   Then deploy the same commit with `ADMISSION_STATE:fenced` and check the count again. Never fence first: a fenced Worker refuses the reports of running renders.
 2. Apply the migration with the others pending. It adds one table and one index and changes no column.
-3. Deploy the new code from a clean tree with admission open. I1 below returns no row.
+3. Deploy the new code with admission open. I1 below returns no row.
 4. Groups already in line need nothing. Their old five-minute timer fires once more and finds the new code.
 5. Render one clip. The Worker logs show `render_capacity_granted`, and no `render_waiter_unregistered`. Then run I1 to I8.
 
@@ -128,7 +129,7 @@ Go back:
 
 1. Revert the render permit commits and deploy from a clean tree. The reverted Worker counts live groups and ignores permits. Never use `wrangler rollback`, which also takes the Worker's secrets back.
 2. Groups that joined the line under the new code have no `nextAttemptAt`, so the old ranking skips them until their driver's 60-minute timer or the hourly `render_wakes` page. Wait for that page.
-3. Leave the table and the index in place. A second roll out needs the same fence: with nothing live, every permit reads as free.
+3. Leave the table and the index in place. A second roll out follows the same steps. With nothing live, every permit reads as free.
 
 Invariants. Run them before, during and after a load test. `:n` is `RENDER_MAX_ADMITTED_GROUPS`.
 
@@ -153,8 +154,10 @@ WHERE g."status" IN ('queued','running') AND g."operationDeadlineAt" > (clock_ti
 
 -- I5: a free permit while an eligible waiter has waited over 90 s. Expect 0 rows.
 SELECT f.free, w.oldest_wait_s FROM
- (SELECT count(*) AS free FROM "RenderPermit" p LEFT JOIN "RenderGroup" g ON g."id" = p."groupId"
-   WHERE p."slot" <= :n AND (g."id" IS NULL OR g."status" NOT IN ('queued','running') OR g."operationDeadlineAt" <= (clock_timestamp() AT TIME ZONE 'UTC'))) f,
+ (SELECT count(*) FILTER (WHERE p."slot" <= :n AND p.free) - count(*) FILTER (WHERE p."slot" > :n AND NOT p.free) AS free FROM
+   (SELECT p."slot", (g."id" IS NULL OR g."status" NOT IN ('queued','running') OR g."operationDeadlineAt" IS NULL
+      OR g."operationDeadlineAt" <= (clock_timestamp() AT TIME ZONE 'UTC')) AS free
+    FROM "RenderPermit" p LEFT JOIN "RenderGroup" g ON g."id" = p."groupId") p) f,
  (SELECT EXTRACT(EPOCH FROM (clock_timestamp() AT TIME ZONE 'UTC') - min(g."capacityWaitSince")) AS oldest_wait_s
    FROM "RenderGroup" g JOIN "WorkflowRun" r ON r."id" = g."workflowRunId" JOIN "Project" pr ON pr."id" = r."projectId" JOIN "Workspace" ws ON ws."id" = pr."workspaceId"
    WHERE g."status" = 'queued' AND g."operationDeadlineAt" IS NULL AND g."capacityWaitSince" IS NOT NULL AND ws."status" = 'active'
@@ -178,7 +181,7 @@ WHERE g."status" = 'queued' AND g."operationDeadlineAt" IS NULL
     AND d."wakeKind" IS NULL AND d."deadlineKind" IS NULL);
 ```
 
-I5 does not check Project access, so a waiter in an inaccessible Project can show a false row. I8 is also the follow-up to a `render_waiter_unregistered` log line. During a closed-mode restore both can show rows until the redispatch pages are done.
+I5 does not check Project access, so a waiter in an inaccessible Project can show a false row. I8 also shows a group whose video is still being imported, which gets its driver when the video is ready. I8 is also the follow-up to a `render_waiter_unregistered` log line. During a closed-mode restore both can show rows until the redispatch pages are done.
 
 ## Migrations and tests
 

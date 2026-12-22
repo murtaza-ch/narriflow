@@ -18,6 +18,8 @@ import type { ExecutionCommand } from "@narriflow/validators/execution";
 import type { ClipPreparationResult } from "@narriflow/validators/clip-preparation";
 import { clipPreparationEngineHash } from "./clip-preparation-policy";
 import { RenderGroupExecutionService, createRenderGroupExecution } from "./render-group-execution";
+import { resizeRenderPermits } from "./render-capacity";
+import { FIXTURE_RENDER_PERMITS } from "./render-execution-test-fixture";
 import { createRenderInputSnapshot } from "./render-input-snapshot";
 import { renderArtifactBindingHash } from "./render-artifact";
 import { createExecutionStorage } from "./execution-storage";
@@ -36,6 +38,7 @@ suite("Clip Preparation authority and publication", () => {
   afterAll(async () => { await db?.$disconnect(); });
 
   async function fixture(frozenExport = false, snapshotRevision?: number, siblingGroup = false, independentClips = false) {
+    await resizeRenderPermits(db, FIXTURE_RENDER_PERMITS);
     const user = await db.user.create({ data: { clerkId: `clip-preparation:${crypto.randomUUID()}` } });
     const workspace = await db.workspace.create({ data: { name: "Clip preparation gate", ownerUserId: user.id } });
     const epoch = (await db.executionEpoch.findUniqueOrThrow({ where: { id: 1 } })).epoch;
@@ -700,7 +703,7 @@ suite("Clip Preparation authority and publication", () => {
     }, write: async (key: string, bytes: Uint8Array) => {
       f.objects.set(key, bytes.slice()); return { etag: '"render-input"', byteLength: bytes.byteLength, sha256: createHash("sha256").update(bytes).digest("hex") };
     } };
-    return new RenderGroupExecutionService(database, { toolchainFingerprint: "e".repeat(64), preparation: f.service, inputStorage: storage,
+    return new RenderGroupExecutionService(database, { toolchainFingerprint: "e".repeat(64), maxAdmittedGroups: FIXTURE_RENDER_PERMITS, preparation: f.service, inputStorage: storage,
       snapshot: createRenderInputSnapshot(database, { object: async () => { throw new Error("No media assets requested"); } }),
       register: async ids => { expect(await db.executionDispatch.count({ where: { id: { in: [...ids] } } })).toBe(ids.length); } });
   }
