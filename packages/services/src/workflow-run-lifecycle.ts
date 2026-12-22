@@ -14,7 +14,7 @@ import {
   SCRIBE_MODEL_ID,
   workflowStageUpdatedEventSchema,
   planTranscript, parseStoredContentPack, sourceProbeSchema, fitSuppliedUtterances, scribeModelForLanguage, toProviderLanguageCode,
-  clipAspectRatioToDb, resolvePricingTier, audioEventsSchema,
+  clipAspectRatioToDb, resolvePricingTier, audioEventsSchema, USER_ERROR_MESSAGES,
 } from "@narriflow/validators";
 import type {
   AudioEvent,
@@ -1137,6 +1137,12 @@ export class WorkflowRunLifecycle {
       } else if (contentPackId) {
         await this.requireCommittedContentPack(tx, input.projectId, contentPackId);
       }
+      // The status is read before the audio: an import commits its Source Audio before it is ready, or takes none.
+      const project = await tx.project.findUniqueOrThrow({ where: { id: input.projectId }, select: { ingestStatus: true, sourceRevision: true, sourceProbe: true } });
+      const audio = await tx.sourceAudio.findUnique({ where: { projectId_sourceRevision: { projectId: input.projectId, sourceRevision: project.sourceRevision } }, select: { id: true } });
+      // Refused while the Transcript this run would replace is untouched. A running import can still bring the audio.
+      if (!audio && project.ingestStatus === "ready" && await this.transcribesSpeech(tx, contentPackId, project.sourceProbe))
+        throw new ExpectedDomainFailureError({ code: "source_audio_unavailable", kind: "unprocessable", message: USER_ERROR_MESSAGES.source_audio_unavailable! });
       const admitted = await this.admitWithinTransaction(tx, {
         projectId: input.projectId,
         idempotencyKey: input.idempotencyKey,
@@ -1156,8 +1162,6 @@ export class WorkflowRunLifecycle {
           data: { languageCode: input.languageCode },
         });
       }
-      const project = await tx.project.findUniqueOrThrow({ where: { id: input.projectId }, select: { sourceRevision: true } });
-      const audio = await tx.sourceAudio.findUnique({ where: { projectId_sourceRevision: { projectId: input.projectId, sourceRevision: project.sourceRevision } }, select: { id: true } });
       await tx.transcript.upsert({
         where: { projectId: input.projectId },
         create: {
@@ -1210,9 +1214,13 @@ export class WorkflowRunLifecycle {
     const requested = toProviderLanguageCode(project.languageCode);
     const models = requested ? [scribeModelForLanguage(requested)] : [scribeModelForLanguage(null), scribeModelForLanguage(toProviderLanguageCode(transcript.languageCode))];
     if (!transcript.providerModel || !models.includes(transcript.providerModel)) return false;
-    // Supplied or switched-off captions replace speech-to-text, so their own plan writes the Transcript.
+    return this.transcribesSpeech(tx, contentPackId, project.sourceProbe);
+  }
+
+  /** False when supplied or switched-off captions, or a source without sound, replace speech-to-text: their own plan writes the Transcript. */
+  private async transcribesSpeech(tx: TransactionClient, contentPackId: string | null, sourceProbe: Prisma.JsonValue): Promise<boolean> {
     const pack = contentPackId ? await tx.contentPack.findUnique({ where: { id: contentPackId } }) : null;
-    const probe = sourceProbeSchema.safeParse(project.sourceProbe);
+    const probe = sourceProbeSchema.safeParse(sourceProbe);
     return planTranscript({ captionedVideo: pack ? parseStoredContentPack(pack).captionedVideo : undefined, sourceProbe: probe.success ? probe.data : null }).kind === "speech_to_text";
   }
 
