@@ -35,7 +35,7 @@ import type { DrivePick } from "../_lib/google-drive-picker";
 import { useIntake } from "../_lib/intake-context";
 import { failureFromApiError, intakeFailureMessage } from "../_lib/intake-failure";
 import { upgradePromptFromFailure } from "@/lib/authenticated-request-browser";
-import { LengthButton, planFit, SourceCard, SourceCardFooter, type SourceSummary } from "./source-card";
+import { LengthButton, planFit, type PlanUsage, SourceCard, SourceCardFooter, type SourceSummary } from "./source-card";
 
 const PROVIDER_LOGOS: Record<LinkProviderId, string> = {
   youtube: socialLogoSrc("youtube", "light"),
@@ -89,17 +89,6 @@ function ErrorNotice({ message }: { message: string }) {
   );
 }
 
-interface UsageSummary {
-  tier: string;
-  usedCredits: number;
-  reservedCredits: number;
-  remainingCredits: number;
-  limitCredits: number;
-  maxUploadSeconds: number;
-  /** When this month's credits renew. */
-  renewsAt: Date | string;
-}
-
 export interface CommitStepResult {
   projectId: string;
   title: string;
@@ -126,7 +115,7 @@ interface CommitStepProps {
     effectiveDefaultId: string | null;
   };
   brandProfiles: { items: UploadBrandProfile[]; defaultId: string | null };
-  usageSummary: UsageSummary;
+  usageSummary: PlanUsage;
   /** A Google Drive Picker file; imported through its token instead of `linkUrl`. */
   driveFile: DrivePick | null;
   commitToken: string;

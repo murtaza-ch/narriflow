@@ -31,8 +31,8 @@ import { createUploadSessionBrowserAdapter } from "../_lib/upload-session-browse
 import type { DrivePick } from "../_lib/google-drive-picker";
 import type { SourcePickerConfig } from "../_lib/source-pickers";
 import { SourcePickers } from "./source-pickers";
-import { LengthButton, planFit } from "./source-card";
-import { LinkImportFlow, type LinkResumeData, type UploadUsageSummary } from "./link-import-flow";
+import { LengthButton, planFit, type PlanUsage } from "./source-card";
+import { LinkImportFlow, type LinkResumeData } from "./link-import-flow";
 
 type TabId = "file" | "link";
 
@@ -71,7 +71,7 @@ interface UploadShellProps {
   /** Present when the page mounted with `?project=<id>` — the link flow's
    *  Step 2 (Configure) resume, read from the resume query. */
   resumeData: LinkResumeData | null;
-  usageSummary: UploadUsageSummary;
+  usageSummary: PlanUsage;
   youtubeImportAvailable: boolean;
   youtubeImportUnavailableMessage: string;
   /** Cloud file pickers the deployment has configured. */

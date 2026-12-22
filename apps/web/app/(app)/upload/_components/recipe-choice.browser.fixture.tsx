@@ -162,7 +162,7 @@ function LinkCommit() {
       recipeLooks={looks}
       brandTemplates={{ builtIns: [], mine: [], effectiveDefaultId: null }}
       brandProfiles={{ items: [], defaultId: null }}
-      usageSummary={{ tier: "business", usedCredits: 0, reservedCredits: 0, remainingCredits: 1000, limitCredits: 1000, maxUploadSeconds: 7200, renewsAt: "2026-12-01T00:00:00.000Z" }}
+      usageSummary={{ tier: "business", usedCredits: 0, reservedCredits: 0, remainingCredits: 1000, limitCredits: 1000, grantedCredits: 0, maxUploadSeconds: 7200, renewsAt: "2026-12-01T00:00:00.000Z" }}
       driveFile={null}
       commitToken="00000000-0000-4000-8000-00000000c0de"
       onCommitted={() => {}}

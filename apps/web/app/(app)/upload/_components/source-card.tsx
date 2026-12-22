@@ -26,6 +26,7 @@ export interface PlanUsage {
   limitCredits: number;
   grantedCredits: number;
   maxUploadSeconds: number;
+  /** When this month's credits renew. */
   renewsAt: Date | string;
 }
 

@@ -117,7 +117,7 @@ async function mount(options: { resumed: { sourceDurationSec: number | null; cli
         linkProvider="gdrive"
         brandTemplates={{ builtIns: [], mine: [], effectiveDefaultId: null }}
         brandProfiles={{ items: [], defaultId: null }}
-        usageSummary={{ tier: "pro", usedCredits: 0, reservedCredits: 0, remainingCredits: 1000, limitCredits: 1000, maxUploadSeconds: 7200, renewsAt: "2026-12-01T00:00:00.000Z" }}
+        usageSummary={{ tier: "pro", usedCredits: 0, reservedCredits: 0, remainingCredits: 1000, limitCredits: 1000, grantedCredits: 0, maxUploadSeconds: 7200, renewsAt: "2026-12-01T00:00:00.000Z" }}
         resumeData={resumeData}
         driveFile={resumeData ? null : { fileId: "file-1", accessToken: "token", name: "Episode 12.mp4" }}
       />
@@ -208,7 +208,7 @@ async function mountScreen({ initialDrive = false }: { initialDrive?: boolean } 
               brandProfiles={{ items: [], defaultId: null }}
               resumeData={null}
               initialDrive={initialDrive}
-              usageSummary={{ tier: "pro", usedCredits: 0, reservedCredits: 0, remainingCredits: 1000, limitCredits: 1000, maxUploadSeconds: 7200, renewsAt: "2026-12-01T00:00:00.000Z" }}
+              usageSummary={{ tier: "pro", usedCredits: 0, reservedCredits: 0, remainingCredits: 1000, limitCredits: 1000, grantedCredits: 0, maxUploadSeconds: 7200, renewsAt: "2026-12-01T00:00:00.000Z" }}
               youtubeImportAvailable
               youtubeImportUnavailableMessage=""
               sourcePickers={{ googleDrive: null, dropboxAppKey: null }}
