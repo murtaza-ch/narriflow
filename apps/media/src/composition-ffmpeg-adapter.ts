@@ -1125,11 +1125,18 @@ function cropFilter(
 	return `crop=${crop.width}:${crop.height}:x='${cropCoordinateExpression(crop, track, sceneStartSec, "x")}':y='${cropCoordinateExpression(crop, track, sceneStartSec, "y")}'`;
 }
 
-function sourceLayerMaskSuffix(layer: CompositionSourceVideoLayer): string {
-	if (!layer.mask) return "";
+/**
+ * The parts that round a scaled layer's corners: `source` with the mask as its alpha, into `output`. The mask is one
+ * frame, drawn once and held for the layer's run: an expression run on every frame would cost more than the encode.
+ */
+function roundedCornerParts(
+	layer: CompositionSourceVideoLayer,
+	source: string,
+	maskLabel: string,
+	output: string,
+): string[] {
 	const { width, height } = layer.destination;
-	const rgbChannels = "r='r(X,Y)':g='g(X,Y)':b='b(X,Y)'";
-	const radius = layer.mask.radiusPx;
+	const radius = layer.mask!.radiusPx;
 	if (
 		!Number.isFinite(radius) ||
 		radius <= 0 ||
@@ -1141,7 +1148,10 @@ function sourceLayerMaskSuffix(layer: CompositionSourceVideoLayer): string {
 	const alpha =
 		`if(lte(hypot(max(abs(X-W/2)-(W/2-${formattedRadius}),0),` +
 		`max(abs(Y-H/2)-(H/2-${formattedRadius}),0)),${formattedRadius}),255,0)`;
-	return `,format=rgba,geq=${rgbChannels}:a='${alpha}'`;
+	return [
+		`color=c=black:s=${width}x${height}:r=1:d=1,format=gray,geq=lum='${alpha}'${maskLabel}`,
+		`${source}${maskLabel}alphamerge${output}`,
+	];
 }
 
 export function compileCompositionPlanInsertedSceneSequence(input: {
@@ -2170,11 +2180,12 @@ export function compileCompositionPlanVideo(input: {
 			layers.forEach((layer, layerIndex) => {
 				const crop = layer.sourceCrop;
 				const layerOutput = `[composition_scene_${sceneIndex}_layer_${layerIndex}]`;
-				const mask = sourceLayerMaskSuffix(layer);
-				parts.push(
-					`${layerSources[layerIndex]}${cropFilter(crop, layer.sourceCropTrack, scene.startSec)},` +
-						`scale=${layer.destination.width}:${layer.destination.height}${mask}${layerOutput}`,
-				);
+				const scaled = `${layerSources[layerIndex]}${cropFilter(crop, layer.sourceCropTrack, scene.startSec)},scale=${layer.destination.width}:${layer.destination.height}`;
+				if (layer.mask) {
+					const square = `[composition_scene_${sceneIndex}_layer_${layerIndex}_square]`;
+					const mask = `[composition_scene_${sceneIndex}_layer_${layerIndex}_mask]`;
+					parts.push(`${scaled},format=rgba${square}`, ...roundedCornerParts(layer, square, mask, layerOutput));
+				} else parts.push(`${scaled}${layerOutput}`);
 				const next =
 					layerIndex === layers.length - 1
 						? sceneOutput
