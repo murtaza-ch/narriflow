@@ -8,6 +8,8 @@ import { sha256Hex } from "./execution-hash";
 type Tx = Prisma.TransactionClient;
 type Revocation = Omit<ProgressRevocation, "projectId" | "authorizedBefore"> & { projectId?: string; authorizedBefore: number; afterProjectId?: string };
 const reasons = { workspace_membership_required: "m", workspace_restricted: "w", project_inaccessible: "p" } as const;
+/** Longest a transaction may still run after it recorded its revocation (the default timeout in `packages/db/src/client.ts`). */
+const REVOCATION_COMMIT_MAX_MS = 30_000;
 const pendingEventRanges = new WeakMap<Tx, Set<string>>();
 function compact(id: string): string {
   if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id)) throw new Error("Invalid progress revocation identity");
@@ -122,8 +124,9 @@ export async function flushProjectProgressDrains(tx: Tx): Promise<string[]> {
   return ids;
 }
 
-/** Cutoff is read from PostgreSQL after the owning mutation/lock, never from a
- * caller's clock. Reference contains identities and a cutoff, without content. */
+/** The recorded cutoff is read from PostgreSQL, never from a caller's clock, and
+ * precedes the commit: delivery moves it past the commit. Reference contains
+ * identities and a cutoff, without content. */
 export async function appendProgressRevocation(tx: Tx, scope: Omit<Revocation, "authorizedBefore" | "afterProjectId">): Promise<ExecutionDispatchRecord> {
   const [clock] = await tx.$queryRaw<Array<{ now: Date }>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS "now"`;
   if (!clock) throw new Error("Progress revocation clock unavailable");
@@ -185,7 +188,11 @@ export async function deliverProgressDispatch(database: PrismaClient, reference:
       const next = await database.$transaction((tx) => append(tx, { kind: "maintenance", id: encode({ ...scope, afterProjectId: projects.at(-1)!.id }) }, new Date(scope.authorizedBefore), reference.deploymentEpoch));
       continuationDispatchIds.push(next.reference.dispatchId);
     }
-    const revocation = { workspaceId: scope.workspaceId, ...(scope.actorUserId ? { actorUserId: scope.actorUserId } : {}), authorizedBefore: scope.authorizedBefore, error: scope.error };
+    // Until the owning transaction committed, a request could still read the old access and mint a ticket
+    // newer than the recorded cutoff. Delivery follows the commit, so its own clock covers every such ticket.
+    // The bound keeps a late retry from ending access that was granted again since.
+    const authorizedBefore = Math.min(Date.now(), scope.authorizedBefore + REVOCATION_COMMIT_MAX_MS);
+    const revocation = { workspaceId: scope.workspaceId, ...(scope.actorUserId ? { actorUserId: scope.actorUserId } : {}), authorizedBefore, error: scope.error };
     // A Workspace-wide revocation also closes the Workspace channel, once, with its first page.
     // No channel's failure stops another's; any failure fails the delivery, and a retry repeats all (idempotent).
     const channels: Array<string | null> = [...(!scope.projectId && !scope.afterProjectId ? [null] : []), ...projects.map((project) => project.id)];

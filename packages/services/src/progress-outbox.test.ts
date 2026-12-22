@@ -170,6 +170,23 @@ describe("progress delivery to both channels", () => {
     expect(others.sort()).toEqual([`revoke:${PROJECT}`, `revoke:${OTHER}`, "revoke:workspace"].sort());
   });
 
+  test("a revocation covers tickets authorized before its commit, and a late retry spares access granted since", async () => {
+    const db = fakeDatabase();
+    // Recorded at NOW, inside the transaction that removes the member.
+    const record = await appendProgressRevocation(db.tx as never, { workspaceId: WORKSPACE, actorUserId: OTHER, error: "workspace_membership_required" });
+    const cutoffs = async (deliveredAt: number) => {
+      setSystemTime(new Date(deliveredAt));
+      const seen = new Set<number>();
+      await withProgressDelivery(port({ revoke: async (input) => { seen.add(input.authorizedBefore); } }), () => deliverProgressDispatch(db.database, record.reference));
+      return [...seen];
+    };
+    // A ticket authorized 150 ms later still read the membership, because the removal committed at 200 ms.
+    const [cutoff] = await cutoffs(NOW.getTime() + 200);
+    expect(cutoff).toBeGreaterThanOrEqual(NOW.getTime() + 150);
+    // The person was added back; a retry ten minutes on does not close what they opened since.
+    expect(await cutoffs(NOW.getTime() + 600_000)).toEqual([NOW.getTime() + 30_000]);
+  });
+
   test("a Workspace revocation that fails before the Project revocations finish is never an unhandled rejection", async () => {
     const db = fakeDatabase();
     const record = await appendProgressRevocation(db.tx as never, { workspaceId: WORKSPACE, error: "workspace_restricted" });
