@@ -13,6 +13,7 @@
 import { rm, statfs as nodeStatfs } from "node:fs/promises";
 import { dirname } from "node:path";
 import { WorkflowFailure } from "@narriflow/services/workflow-attempt-contract";
+import type { ClipExportResolution } from "@narriflow/validators";
 import type { RenderConfig } from "./render-config";
 
 const MIB = 1024 * 1024;
@@ -25,6 +26,12 @@ const RENDER_GROUP_REALTIME_FACTOR = 8;
 const RENDER_GROUP_CEILING_MS = 45 * 60_000;
 const ESTIMATED_OUTPUT_BYTES_PER_SEC = 2 * MIB;
 const MIN_ESTIMATED_OUTPUT_BYTES = 16 * MIB;
+/**
+ * Bits per second, and bits, that a 4K encode may not exceed. Measured 2026-12-22 with veryfast at CRF 21: real 4K clips
+ * at 25 to 60 fps peak at 9 to 17 Mbps and never reach it. A 4K running crowd, which takes 92 Mbps unbounded, is held to
+ * about 44 and drops from 94 to 89 VMAF.
+ */
+export const ENCODER_CEILING_4K = { maxrate: 40_000_000, bufsize: 80_000_000 } as const;
 const DISK_BACKOFF_START_MS = 1_000;
 const DISK_BACKOFF_MAX_MS = 15_000;
 
@@ -46,6 +53,9 @@ export interface EncodeWorkSize {
   editedDurationSec: number;
   sourceWidth: number | null;
   sourceHeight: number | null;
+  /** The delivered frame. Absent when the work has no composed output (a preview proxy). */
+  outputWidth?: number;
+  outputHeight?: number;
   hdr: boolean;
 }
 
@@ -53,8 +63,15 @@ function clamp(value: number, minimum: number, maximum: number): number {
   return Math.min(maximum, Math.max(minimum, value));
 }
 
+function pixelWeight(width: number | null | undefined, height: number | null | undefined): number {
+  const pixels = width && height && width > 0 && height > 0 ? width * height : REFERENCE_PIXELS;
+  return clamp(pixels / REFERENCE_PIXELS, 1, MAX_PIXEL_WEIGHT);
+}
+
 /**
  * clamp(factor x edited duration x resolution weight x HDR weight, floor, ceiling).
+ * Reading a sharper source and drawing a larger frame are separate work, so their weights add. An output up to 1080p
+ * adds nothing.
  * Unknown or non-finite work size is the ceiling: a deadline is never shorter
  * than a legitimately long render, and never longer than the configured ceiling.
  */
@@ -62,13 +79,8 @@ export function renderEncodeDeadlineMs(work: EncodeWorkSize, policy: DeadlinePol
   const ceiling = policy.renderCommandTimeoutMs;
   const floor = Math.min(policy.renderDeadlineFloorMs, ceiling);
   if (!Number.isFinite(work.editedDurationSec) || work.editedDurationSec < 0) return ceiling;
-  const pixels =
-    work.sourceWidth && work.sourceHeight && work.sourceWidth > 0 && work.sourceHeight > 0
-      ? work.sourceWidth * work.sourceHeight
-      : REFERENCE_PIXELS;
-  const pixelWeight = clamp(pixels / REFERENCE_PIXELS, 1, MAX_PIXEL_WEIGHT);
-  const ms =
-    work.editedDurationSec * 1000 * policy.renderDeadlineRealtimeFactor * pixelWeight * (work.hdr ? HDR_WEIGHT : 1);
+  const weight = pixelWeight(work.sourceWidth, work.sourceHeight) + pixelWeight(work.outputWidth, work.outputHeight) - 1;
+  const ms = work.editedDurationSec * 1000 * policy.renderDeadlineRealtimeFactor * weight * (work.hdr ? HDR_WEIGHT : 1);
   if (!Number.isFinite(ms)) return ceiling;
   return Math.ceil(clamp(ms, floor, ceiling));
 }
@@ -84,10 +96,16 @@ export function renderGroupDeadlineMs(work: EncodeWorkSize & { variants: number 
   return Math.min(RENDER_GROUP_CEILING_MS, perVariant * Math.max(1, work.variants));
 }
 
-/** Conservative disk reservation for one encoded output (about twice a typical CRF 21 rate). */
-export function estimateRenderOutputBytes(editedDurationSec: number): number {
+/**
+ * Conservative disk reservation for one encoded output: about twice a typical CRF 21 rate up to 1080p; at 4K the most
+ * the encoder's ceiling allows, with 5 % for sound and the container.
+ */
+export function estimateRenderOutputBytes(editedDurationSec: number, resolution: ClipExportResolution): number {
   if (!Number.isFinite(editedDurationSec) || editedDurationSec < 0) return MIN_ESTIMATED_OUTPUT_BYTES;
-  return Math.max(MIN_ESTIMATED_OUTPUT_BYTES, Math.ceil(editedDurationSec * ESTIMATED_OUTPUT_BYTES_PER_SEC));
+  const bytes = resolution === "4k"
+    ? ((editedDurationSec * ENCODER_CEILING_4K.maxrate + ENCODER_CEILING_4K.bufsize) / 8) * 1.05
+    : editedDurationSec * ESTIMATED_OUTPUT_BYTES_PER_SEC;
+  return Math.max(MIN_ESTIMATED_OUTPUT_BYTES, Math.ceil(bytes));
 }
 
 // --- Disk facts and admission ------------------------------------------------

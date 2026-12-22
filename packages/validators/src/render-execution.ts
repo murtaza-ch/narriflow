@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { clipPreparationInputSchema, clipPreparationObjectSchema, clipPreparationResultSchema } from "./clip-preparation";
-import { clipAspectRatioDbSchema, clipRenderResolutionSchema } from "./clip";
+import { clipAspectRatioDbSchema, clipExportResolutionSchema } from "./clip";
 import { pricingTierSchema } from "./pricing";
 import { clipLayoutEvidenceFailureSchema, clipLayoutEvidenceSchema } from "./layout-evidence";
 import { editorDocumentSchema } from "./editor-document";
@@ -62,7 +62,7 @@ export const renderExecutionInputSchema = z.strictObject({
   /** Set for a dub's video export: the narration replaces the source's dialogue. */
   dub: renderDubSchema.nullable(),
   clip: z.strictObject({ index: z.number().int().nonnegative() }),
-  variants: z.array(z.strictObject({ renderId: id, aspectRatio: clipAspectRatioDbSchema, resolution: clipRenderResolutionSchema,
+  variants: z.array(z.strictObject({ renderId: id, aspectRatio: clipAspectRatioDbSchema, resolution: clipExportResolutionSchema,
     exportVariantId: id.nullable(), export: z.strictObject({ id, watermark: z.boolean() }).nullable() })).min(1).max(4),
   assets: z.strictObject({
     /** `width`, `height`, `durationSec` and `contentType` are the row's own facts: the displayed picture size a Media Overlay's geometry is planned from, and what tells a GIF from a still. */

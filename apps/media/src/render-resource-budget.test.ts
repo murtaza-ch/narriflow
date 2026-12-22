@@ -7,6 +7,7 @@ import {
   RenderResourceBudget,
   RenderResourceDeferral,
   ScratchFileRefs,
+  ENCODER_CEILING_4K,
   estimateRenderOutputBytes,
   freeSpaceFloorBytes,
   judgeAdmission,
@@ -87,6 +88,19 @@ describe("encode deadline", () => {
     expect(fourK).toBe(base * 4);
     expect(hdr).toBe(config.renderCommandTimeoutMs);
     expect(renderEncodeDeadlineMs({ ...sdr, editedDurationSec: 20, hdr: true }, config)).toBe(base * 3);
+  });
+
+  test("a 4K output adds its own work to the source's; outputs up to 1080p add nothing", () => {
+    const vertical = { editedDurationSec: 20, hdr: false };
+    const from = (sourceWidth: number, sourceHeight: number, outputWidth: number, outputHeight: number) =>
+      renderEncodeDeadlineMs({ ...vertical, sourceWidth, sourceHeight, outputWidth, outputHeight }, config);
+    expect([from(1920, 1080, 720, 1280), from(1920, 1080, 1080, 1920)]).toEqual([400_000, 400_000]);
+    expect([from(3840, 2160, 720, 1280), from(3840, 2160, 1080, 1920)]).toEqual([1_600_000, 1_600_000]);
+    expect(from(1920, 1080, 2160, 3840)).toBe(1_600_000);
+    // Decoding 4K and drawing 4K: weight 7, here above the ceiling.
+    expect(from(3840, 2160, 2160, 3840)).toBe(config.renderCommandTimeoutMs);
+    const group = (outputWidth: number, outputHeight: number) => renderGroupDeadlineMs({ ...vertical, sourceWidth: 3840, sourceHeight: 2160, outputWidth, outputHeight, variants: 1 }, config);
+    expect([group(1080, 1920), group(2160, 3840)]).toEqual([640_000, 1_120_000]);
   });
 
   test("a whole render group gets far less than the flat limit that let a 45s clip hang for 14 minutes", () => {
@@ -172,9 +186,18 @@ describe("disk admission", () => {
   });
 
   test("the output estimate has a floor and grows with duration", () => {
-    expect(estimateRenderOutputBytes(0)).toBe(16 * MIB);
-    expect(estimateRenderOutputBytes(60)).toBe(120 * MIB);
-    expect(estimateRenderOutputBytes(Number.NaN)).toBe(16 * MIB);
+    for (const resolution of ["720p", "1080p"] as const) {
+      expect(estimateRenderOutputBytes(0, resolution)).toBe(16 * MIB);
+      expect(estimateRenderOutputBytes(60, resolution)).toBe(120 * MIB);
+      expect(estimateRenderOutputBytes(Number.NaN, resolution)).toBe(16 * MIB);
+    }
+  });
+
+  test("a 4K estimate holds all the encoder's ceiling allows, and three minutes of it fits the scratch limit twice", () => {
+    for (const seconds of [5, 180]) {
+      expect(estimateRenderOutputBytes(seconds, "4k")).toBeGreaterThan((seconds * ENCODER_CEILING_4K.maxrate + ENCODER_CEILING_4K.bufsize) / 8);
+    }
+    expect(2 * estimateRenderOutputBytes(180, "4k")).toBeLessThan(scratchLimitBytes(config, 100 * GIB));
   });
 });
 
