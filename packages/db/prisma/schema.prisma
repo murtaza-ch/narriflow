@@ -692,6 +692,7 @@ model WorkflowRun {
   @@index([projectId, deploymentEpoch, status, errorCode, updatedAt, id], map: "WorkflowRun_source_cancellation_page_idx")
   @@index([contentPackId])
   @@index([status, updatedAt])
+  @@index([updatedAt, id])
 }
 
 enum RenderGroupStatus {
@@ -770,6 +771,7 @@ model RenderGroup {
   @@index([workflowRunId, deploymentEpoch, status, errorCode, updatedAt, id], map: "RenderGroup_source_cancellation_page_idx")
   // Raw partial index (not expressible in Prisma schema, see the 20261222130000_render_permits
   // migration): RenderGroup_capacity_waiters_idx, the groups waiting for a permit by run.
+  @@index([updatedAt, id])
 }
 
 /// One row per render slot, 1 to RENDER_MAX_ADMITTED_GROUPS. A permit is free when `groupId` is null
@@ -1060,6 +1062,7 @@ model IngestJob {
   @@index([status, generationHandoffRetryAt])
   @@index([projectId, status, createdAt])
   @@index([generationRunId])
+  @@index([updatedAt, id])
 }
 
 model WorkflowEvent {
@@ -1335,6 +1338,7 @@ model WorkspaceBillingAccount {
   @@index([reconciliationEpoch, nextReconcileAt, id], map: "WorkspaceBillingAccount_recovery_page_idx")
   @@index([createdAt, id, reconciliationEpoch], map: "WorkspaceBillingAccount_restore_page_idx")
   @@index([currentPeriodEndAt, id])
+  @@index([lastVerifiedAt, id])
   @@index([health, currentPeriodEndAt])
   @@index([providerStatus, firstPastDueAt])
 }
@@ -1993,6 +1997,7 @@ model ClipExport {
   @@index([workspaceId, createdAt(sort: Desc)])
   @@index([clipId, createdAt(sort: Desc)])
   @@index([status, updatedAt])
+  @@index([updatedAt, id])
 }
 
 model ClipExportVariant {
@@ -2785,6 +2790,7 @@ model ProcessingUsageReservation {
 
   @@index([workspaceId, periodStart, state])
   @@index([state, updatedAt])
+  @@index([actorUserId, createdAt, id])
 }
 
 model SceneTemplate {
@@ -3038,6 +3044,7 @@ model SocialPost {
   @@index([deploymentEpoch,standingGrantId,id])
   @@index([deploymentEpoch,id])
   @@index([createdAt,id], map: "SocialPost_restore_cursor_idx")
+  @@index([updatedAt, id])
 }
 
 model FrozenPublicationState {
@@ -4221,6 +4228,7 @@ model AdminAuditEvent {
   @@index([workspaceId, startedAt, id])
   @@index([staffUserId, startedAt, id])
   @@index([action, startedAt, id])
+  @@index([requestId])
 }
 
 /// Extra credits for one UTC month, on top of the plan.

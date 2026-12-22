@@ -1,5 +1,7 @@
 import { Box, Card, Flex, Table, Text } from "@chakra-ui/react";
+import { isApiErrorCode } from "@narriflow/api-client";
 import { type AdminPage, type AdminSort, parseAdminSort } from "@narriflow/validators/admin/list";
+import { API_PLATFORM_ERROR_CODES } from "@narriflow/validators/api/errors";
 import { Button } from "@narriflow/ui/components/button";
 import { EmptyState } from "@narriflow/ui/components/empty-state";
 import { Bone } from "@narriflow/ui/components/page-loading";
@@ -22,6 +24,8 @@ export interface PageResult<Row> {
   error: unknown;
   isPending: boolean;
   isFetching: boolean;
+  /** The rows answer the last filter or page while the new ones load. */
+  isPlaceholderData: boolean;
   refetch(): unknown;
 }
 
@@ -87,10 +91,25 @@ export function ResourceTable<Row extends RowData>({
     void navigate(link as never);
   }
 
+  const stale = result.isPlaceholderData;
+
   if (result.error && !result.data) {
     return (
       <Card.Root>
-        <ErrorState error={result.error} onRetry={() => void result.refetch()} />
+        {isApiErrorCode(result.error, API_PLATFORM_ERROR_CODES.invalidCursor) ? (
+          <EmptyState
+            icon={<SearchX />}
+            title="This page link is no longer valid"
+            action={
+              // An update with no change drops the cursor and keeps the filters.
+              <Button size="sm" variant="outline" onClick={() => list.update({})}>
+                Go to the first page
+              </Button>
+            }
+          />
+        ) : (
+          <ErrorState error={result.error} onRetry={() => void result.refetch()} />
+        )}
       </Card.Root>
     );
   }
@@ -166,7 +185,7 @@ export function ResourceTable<Row extends RowData>({
               })}
             </Table.Row>
           </Table.Header>
-          <Table.Body onKeyDown={moveRowFocus}>
+          <Table.Body onKeyDown={moveRowFocus} inert={stale} opacity={stale ? 0.5 : undefined}>
             {result.isPending
               ? Array.from({ length: 8 }, (_, row) => (
                   <Table.Row key={row} bg="transparent">
@@ -229,14 +248,14 @@ export function ResourceTable<Row extends RowData>({
           <Text fontSize="12px" color="fg.muted" aria-live="polite">
             {result.isFetching ? "Loading…" : `${rows.length} shown`}
           </Text>
-          <Button size="xs" variant="outline" disabled={!list.hasPreviousPage} onClick={() => list.previousPage()}>
+          <Button size="xs" variant="outline" disabled={stale || !list.hasPreviousPage} onClick={() => list.previousPage()}>
             <ChevronLeft size={14} aria-hidden />
             Previous
           </Button>
           <Button
             size="xs"
             variant="outline"
-            disabled={!result.data?.nextCursor}
+            disabled={stale || !result.data?.nextCursor}
             onClick={() => result.data?.nextCursor && list.nextPage(result.data.nextCursor)}
           >
             Next

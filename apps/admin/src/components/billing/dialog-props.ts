@@ -1,8 +1,8 @@
 import { toaster } from "@narriflow/ui/components/toaster";
 import type { ActionDialogProps } from "../action-dialog";
 
-/** How a billing action is opened: by its own button, or already open after a menu choice. */
-export type Opening = Pick<ActionDialogProps, "trigger" | "defaultOpen" | "onClose">;
+/** How a billing action is opened: by its own button, or by the opener after a menu choice. */
+export type Opening = Pick<ActionDialogProps, "trigger" | "open" | "onClose">;
 
 /** Stripe changed, but the Workspace has not been updated from it yet. */
 export function reportSync({ synced }: { synced: boolean }) {

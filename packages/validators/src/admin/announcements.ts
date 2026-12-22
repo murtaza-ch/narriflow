@@ -97,5 +97,12 @@ export const adminAnnouncementInputSchema = z
   });
 export type AdminAnnouncementInput = z.output<typeof adminAnnouncementInputSchema>;
 
+/** The row's `updatedAt` as the staff member saw it; a later change is a conflict. */
+const seenAt = z.iso.datetime();
+
+export const adminAnnouncementUpdateSchema = adminAnnouncementInputSchema.safeExtend({ updatedAt: seenAt });
+export type AdminAnnouncementUpdate = z.output<typeof adminAnnouncementUpdateSchema>;
+
 /** Publishing and ending. */
-export const adminAnnouncementCommandSchema = z.strictObject({ reason: adminReasonSchema });
+export const adminAnnouncementCommandSchema = z.strictObject({ reason: adminReasonSchema, updatedAt: seenAt });
+export type AdminAnnouncementCommand = z.output<typeof adminAnnouncementCommandSchema>;

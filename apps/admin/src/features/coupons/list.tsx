@@ -13,11 +13,12 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { Ellipsis } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { discountAmount, discountDuration } from "../../components/billing/discount";
 import { FilterBar } from "../../components/filters/filter-bar";
 import type { FilterDefinition } from "../../components/filters/types";
 import { Page } from "../../components/page";
+import { useMenuDialogs } from "../../components/menu-dialogs";
 import { RelativeTime } from "../../components/relative-time";
 import { createResourceColumns } from "../../components/table/columns";
 import { ResourceTable } from "../../components/table/resource-table";
@@ -155,8 +156,8 @@ function CodeTable() {
   const { transport, scope } = useAdminApi();
   const result = useQuery(adminPromotionCodeListOptions(transport, scope, list.query));
   const canManage = useCan("coupons.manage");
-  const [chosen, setChosen] = useState<AdminPromotionCode | null>(null);
-  const columns = useMemo(() => buildCodeColumns(canManage, setChosen), [canManage]);
+  const deactivate = useMenuDialogs<AdminPromotionCode>((code) => code.id);
+  const columns = useMemo(() => buildCodeColumns(canManage, deactivate.choose), [canManage, deactivate.choose]);
 
   return (
     <>
@@ -190,7 +191,9 @@ function CodeTable() {
         code={result.data?.items.find((code) => code.id === record.openId)}
         onClose={record.close}
       />
-      {chosen ? <DeactivateCode key={chosen.id} code={chosen} defaultOpen onClose={() => setChosen(null)} /> : null}
+      {deactivate.dialogs.map(({ key, choice, opening }) => (
+        <DeactivateCode key={key} code={choice} {...opening} />
+      ))}
     </>
   );
 }
@@ -255,12 +258,13 @@ function CouponTable() {
   const { transport, scope } = useAdminApi();
   const result = useQuery(adminCouponListOptions(transport, scope, list.query));
   const canManage = useCan("coupons.manage");
-  const [chosen, setChosen] = useState<{ coupon: AdminCoupon; action: CouponAction } | null>(null);
-  const columns = useMemo(
-    () => buildCouponColumns(canManage, (coupon, action) => setChosen({ coupon, action })),
-    [canManage],
+  const menu = useMenuDialogs<{ coupon: AdminCoupon; action: CouponAction }>(
+    ({ coupon, action }) => `${action}:${coupon.id}`,
   );
-  const opening = { defaultOpen: true, onClose: () => setChosen(null) };
+  const columns = useMemo(
+    () => buildCouponColumns(canManage, (coupon, action) => menu.choose({ coupon, action })),
+    [canManage, menu.choose],
+  );
 
   return (
     <>
@@ -280,8 +284,13 @@ function CouponTable() {
         coupon={result.data?.items.find((coupon) => coupon.id === record.openId)}
         onClose={record.close}
       />
-      {chosen?.action === "code" ? <NewPromotionCode key={chosen.coupon.id} couponId={chosen.coupon.id} {...opening} /> : null}
-      {chosen?.action === "delete" ? <DeleteCoupon key={chosen.coupon.id} coupon={chosen.coupon} {...opening} /> : null}
+      {menu.dialogs.map(({ key, choice, opening }) =>
+        choice.action === "code" ? (
+          <NewPromotionCode key={key} couponId={choice.coupon.id} {...opening} />
+        ) : (
+          <DeleteCoupon key={key} coupon={choice.coupon} {...opening} />
+        ),
+      )}
     </>
   );
 }

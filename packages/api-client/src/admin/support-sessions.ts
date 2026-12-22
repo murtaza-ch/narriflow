@@ -5,14 +5,14 @@ import type {
   AdminStartSupportSessionCommand,
   AdminSupportSessionsListQuery,
 } from "@narriflow/validators/admin/support-sessions";
-import type { QueryClient } from "@tanstack/query-core";
 import { queryOptions } from "@tanstack/react-query";
-import { type ApiTransport, IDEMPOTENCY_KEY_HEADER, type IdentityScope } from "../core";
+import type { ApiTransport, BoundTransport, IdentityScope } from "../core";
 import { createRpcClient } from "../rpc";
-import { adminKey, invalidateAdmin } from ".";
+import { adminKey } from ".";
+import { type AdminWrite, type AdminWriteRequest, adminWrite } from "./write";
 
-function supportSessionsClient(transport: ApiTransport, scope: IdentityScope) {
-  return createRpcClient<SupportSessionsRoutes>(transport.identity(scope)).admin["support-sessions"];
+function supportSessionsClient(transport: BoundTransport) {
+  return createRpcClient<SupportSessionsRoutes>(transport).admin["support-sessions"];
 }
 
 export function adminSupportSessionsOptions(
@@ -20,7 +20,7 @@ export function adminSupportSessionsOptions(
   scope: IdentityScope,
   query: AdminSupportSessionsListQuery,
 ) {
-  const client = supportSessionsClient(transport, scope);
+  const client = supportSessionsClient(transport.identity(scope));
   return queryOptions({
     queryKey: adminKey(scope, "support-sessions", "list", query),
     queryFn: async ({ signal }) => {
@@ -30,39 +30,17 @@ export function adminSupportSessionsOptions(
   });
 }
 
-/** What a mutation needs: where to send it, and which cache to refresh after. */
-export interface AdminSupportSessionWrite {
-  transport: ApiTransport;
-  queryClient: QueryClient;
-  scope: IdentityScope;
-  idempotencyKey: string;
-}
-
-async function write<Result>(
-  { transport, queryClient, scope, idempotencyKey }: AdminSupportSessionWrite,
-  send: (
-    client: ReturnType<typeof supportSessionsClient>,
-    options: { headers: Record<string, string> },
-  ) => Promise<{ json(): Promise<Result> }>,
-): Promise<Result> {
-  try {
-    const response = await send(supportSessionsClient(transport, scope), {
-      headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
-    });
-    return await response.json();
-  } finally {
-    // A Workspace's and a user's activity list support sessions.
-    await invalidateAdmin(queryClient, scope, "support-sessions", "audit", "workspaces", "users");
-  }
-}
+// A Workspace's and a user's activity list support sessions.
+const write = <Result>(context: AdminWrite, send: (client: ReturnType<typeof supportSessionsClient>, request: AdminWriteRequest) => Promise<{ json(): Promise<Result> }>) =>
+  adminWrite(context, ["support-sessions", "workspaces", "users"], (client, request) => send(supportSessionsClient(client), request));
 
 /** The answer holds the token once. It is returned to the caller and never cached. */
-export function startSupportSession(context: AdminSupportSessionWrite, json: AdminStartSupportSessionCommand) {
+export function startSupportSession(context: AdminWrite, json: AdminStartSupportSessionCommand) {
   return write(context, (client, options) => client.$post({ json }, options));
 }
 
 export function endAdminSupportSession(
-  context: AdminSupportSessionWrite,
+  context: AdminWrite,
   id: string,
   json: AdminEndSupportSessionCommand,
 ) {

@@ -1,10 +1,10 @@
 import { adminJobListOptions } from "@narriflow/api-client/admin/jobs";
 import { adminJobListQueries, type AdminJobKind } from "@narriflow/validators/admin/jobs";
 import { useQuery } from "@tanstack/react-query";
-import { type LinkProps, useLocation } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { FilterBar } from "../../components/filters/filter-bar";
 import { ResourceTable } from "../../components/table/resource-table";
+import { useOpenRecord } from "../../lib/open-record";
 import { useAdminApi } from "../../lib/use-admin-api";
 import { useListQuery } from "../../lib/use-list-query";
 import { jobColumns } from "./columns";
@@ -29,7 +29,7 @@ export function JobTable({
   const { transport, scope } = useAdminApi();
   const query = { ...list.query, ...(workspaceId ? { workspaceId } : {}) };
   const result = useQuery(adminJobListOptions(transport, scope, kind, query));
-  const inspect = (useLocation().search as { inspect?: string }).inspect;
+  const record = useOpenRecord(".");
   const columns = useMemo(
     () => jobColumns(kind, { workspace: !workspaceId, refund }),
     [kind, workspaceId, refund],
@@ -53,23 +53,13 @@ export function JobTable({
         list={list}
         result={result}
         getRowId={(job) => job.id}
-        rowLink={(job) => inspectLink(job.id)}
+        rowLink={(job) => record.link(job.id)}
         empty={{
           title: windowed ? `No ${label.toLowerCase()} in the last 7 days` : `No ${label.toLowerCase()} yet`,
           description: windowed ? "Pick a date under Updated to look further back." : undefined,
         }}
       />
-      {inspect ? <JobDrawer kind={kind} id={inspect} refund={refund} /> : null}
+      {record.openId ? <JobDrawer kind={kind} id={record.openId} refund={refund} onClose={record.close} /> : null}
     </>
   );
-}
-
-/** The open job is in the URL, so it can be linked to. */
-function inspectLink(id: string): LinkProps {
-  return {
-    to: ".",
-    search: (previous: Record<string, unknown>) => ({ ...previous, inspect: id }),
-    state: true,
-    resetScroll: false,
-  } as unknown as LinkProps;
 }

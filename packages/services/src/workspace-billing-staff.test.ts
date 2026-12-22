@@ -137,9 +137,17 @@ function world(options: { subscriptions?: FakeSubscription[]; customerId?: strin
   ]);
   const at = (seconds: number | null) => (seconds === null ? null : new Date(seconds * 1000));
   const provider: WorkspaceBillingProvider = {
-    verifyDelivery: () => {
-      throw new Error("not used");
-    },
+    verifyDelivery: (eventId) => ({
+      eventId,
+      eventType: "customer.subscription.updated",
+      providerCreatedAt: NOW,
+      liveMode: false,
+      apiVersion: null,
+      customerId: CUSTOMER,
+      subscriptionId: "sub_paid",
+      checkoutSessionId: null,
+      workspaceHint: WORKSPACE,
+    }),
     retrieveCurrentState: async (customerId) => ({
       customerId,
       ownership: { kind: "verified", workspaceId: WORKSPACE },
@@ -154,6 +162,7 @@ function world(options: { subscriptions?: FakeSubscription[]; customerId?: strin
           currentPeriodEnd: at(value.items.data[0]!.current_period_end),
           trialEnd: at(value.trial_end),
           cancelAtPeriodEnd: value.cancel_at_period_end || value.cancel_at !== null,
+          cancelAt: at(value.cancel_at),
           complimentary: value.metadata.complimentary === "true" && value.status === "trialing",
         })),
     }),
@@ -166,6 +175,9 @@ function world(options: { subscriptions?: FakeSubscription[]; customerId?: strin
       throw new Error("not used");
     },
     createPortalSession: async () => ({ url: "https://billing.stripe.test/portal" }),
+    endFreePlanAtTrialEnd: async ({ subscriptionId, trialEnd }, key) => {
+      await stripe.subscriptions.update(subscriptionId, { cancel_at: trialEnd.getTime() / 1000 }, { idempotencyKey: key });
+    },
   };
   const clock = { now: () => NOW };
   const billing = createWorkspaceBillingModule({
@@ -178,7 +190,7 @@ function world(options: { subscriptions?: FakeSubscription[]; customerId?: strin
   });
   const staff = createStaffBilling({ stripe, billing, catalog, store, provider, clock, wait: async () => undefined });
   const made = (name: string) => calls.filter((entry) => entry.name === name);
-  return { staff, billing, store, made, subscriptions };
+  return { staff, billing, store, stripe, made, subscriptions };
 }
 
 const freePlan = (auditEventId: string, endsOn = "2027-02-01") => ({
@@ -188,6 +200,19 @@ const freePlan = (auditEventId: string, endsOn = "2027-02-01") => ({
   endsOn,
   auditEventId,
 });
+
+/** What the owner's Checkout would find in the Billing Account's one slot. */
+const checkout = (store: ReturnType<typeof world>["store"]) =>
+  store.prepareCheckoutAttempt({
+    workspaceId: WORKSPACE,
+    actorUserId: "owner-1",
+    clientIdempotencyKey: "owner-checkout",
+    targetTier: "pro",
+    interval: "monthly",
+    catalogVersion: "pro:monthly:price_pro_monthly",
+    returnDestination: "/billing",
+    now: NOW,
+  });
 
 describe("free plan", () => {
   test("is a trial that cancels at its own end, and grants the plan through reconciliation", async () => {
@@ -218,6 +243,36 @@ describe("free plan", () => {
     expect(made("subscriptions.create")).toHaveLength(1);
   });
 
+  test("an unknown outcome keeps the Checkout slot, and the same action finishes with one subscription", async () => {
+    for (const reachedStripe of [true, false]) {
+      const { staff, store, stripe, subscriptions } = world({ customerId: null });
+      const create = stripe.subscriptions.create.bind(stripe.subscriptions) as (...args: unknown[]) => Promise<unknown>;
+      let lost = true;
+      stripe.subscriptions.create = (async (...args: unknown[]) => {
+        if (!lost) return create(...args);
+        lost = false;
+        if (reachedStripe) await create(...args);
+        throw new Error("socket hang up");
+      }) as unknown as typeof stripe.subscriptions.create;
+
+      await expect(staff.startFreePlan(freePlan("audit-1"))).rejects.toThrow("socket hang up");
+      expect((await checkout(store)).kind).toBe("held");
+
+      await staff.startFreePlan(freePlan("audit-1"));
+      expect(subscriptions.size).toBe(1);
+    }
+  });
+
+  test("a refusal by Stripe frees the Checkout slot", async () => {
+    const { staff, store, stripe } = world({ customerId: null });
+    stripe.subscriptions.create = (async () => {
+      throw Object.assign(new Error("No such price"), { type: "StripeInvalidRequestError" });
+    }) as unknown as typeof stripe.subscriptions.create;
+
+    await expect(staff.startFreePlan(freePlan("audit-1"))).rejects.toMatchObject({ code: "staff_billing_refused" });
+    expect((await checkout(store)).kind).toBe("created");
+  });
+
   test("refuses a paying customer and an end date that has passed", async () => {
     const { staff, made } = world({ subscriptions: [paidSubscription()] });
 
@@ -238,6 +293,24 @@ describe("free plan", () => {
     await expect(staff.cancelNow(target)).rejects.toMatchObject({ code: "staff_billing_free_plan" });
     await expect(billing.openPortal({ workspaceId: WORKSPACE, actorUserId: "owner-1", returnUrl: "https://app.test" }))
       .rejects.toMatchObject({ code: "billing_complimentary" });
+  });
+
+  test("gets its end back when an earlier portal session removes it, every time", async () => {
+    const { staff, billing, subscriptions, made } = world({ customerId: null });
+    const { subscriptionId } = await staff.startFreePlan(freePlan("audit-1"));
+    const subscription = subscriptions.get(subscriptionId)!;
+
+    await billing.reconcileCurrentState(WORKSPACE);
+    expect(made("subscriptions.update")).toHaveLength(0);
+
+    for (const removed of [null, subscription.trial_end! + 86_400]) {
+      subscription.cancel_at = removed;
+      await billing.reconcileCurrentState(WORKSPACE);
+      expect(subscription.cancel_at).toBe(subscription.trial_end);
+    }
+    const keys = made("subscriptions.update").map((entry) => (entry.args[2] as { idempotencyKey: string }).idempotencyKey);
+    expect(new Set(keys).size).toBe(2);
+    for (const key of keys) expect(key).toContain(`${subscriptionId}-${subscription.trial_end}`);
   });
 
   test("ends early, and a rerun finds it already ended", async () => {
@@ -288,18 +361,46 @@ describe("paid subscription commands", () => {
   });
 });
 
+describe("the account claim", () => {
+  const target = { workspaceId: WORKSPACE, subscriptionId: "sub_paid", auditEventId: "audit-1" };
+
+  test("still refuses a second command after a webhook queues a reconcile mid-command", async () => {
+    const { staff, billing, stripe, made } = world({ subscriptions: [paidSubscription()] });
+    const update = stripe.subscriptions.update.bind(stripe.subscriptions);
+    const second: Array<Promise<unknown>> = [];
+    let reconciled: unknown;
+    stripe.subscriptions.update = (async (...args: Parameters<typeof update>) => {
+      // Between the command's renew and its Stripe change.
+      await billing.acceptStripeDelivery("evt_1", "signature");
+      reconciled = await billing.reconcileCurrentState(WORKSPACE);
+      second.push(staff.cancelNow({ ...target, auditEventId: "audit-2" }).catch((error: unknown) => error));
+      await second[0];
+      return update(...args);
+    }) as typeof stripe.subscriptions.update;
+
+    await staff.cancelAtPeriodEnd(target);
+
+    expect(reconciled).toMatchObject({ kind: "unresolved", reason: "reconciliation_in_progress" });
+    expect(await second[0]).toMatchObject({ code: "plan_change_busy" });
+    expect(made("subscriptions.cancel")).toHaveLength(0);
+    // Released, the account reconciles again at once.
+    expect(await billing.reconcileCurrentState(WORKSPACE)).toMatchObject({ kind: "reconciled" });
+  });
+});
+
 describe("refund", () => {
-  const refund = (amountCents: number, auditEventId: string, chargeId = "ch_mine") => ({
+  const refund = (amountCents: number, auditEventId: string, { chargeId = "ch_mine", refundedCents = 0 } = {}) => ({
     workspaceId: WORKSPACE,
     chargeId,
     amountCents,
+    refundedCents,
     auditEventId,
   });
 
   test("never refunds another customer's payment", async () => {
     const { staff, made } = world();
 
-    await expect(staff.refund(refund(100, "audit-1", "ch_other"))).rejects.toMatchObject({
+    await expect(staff.refund(refund(100, "audit-1", { chargeId: "ch_other" }))).rejects.toMatchObject({
       code: "staff_billing_payment_missing",
     });
     expect(made("refunds.create")).toHaveLength(0);
@@ -309,14 +410,30 @@ describe("refund", () => {
     const { staff, made } = world();
 
     await staff.refund(refund(2_000, "audit-1"));
-    await expect(staff.refund(refund(901, "audit-2"))).rejects.toMatchObject({ code: "staff_billing_refund_amount" });
-    await staff.refund(refund(900, "audit-3"));
-    await expect(staff.refund(refund(1, "audit-4"))).rejects.toMatchObject({ code: "staff_billing_not_refundable" });
+    await expect(staff.refund(refund(901, "audit-2", { refundedCents: 2_000 }))).rejects.toMatchObject({
+      code: "staff_billing_refund_amount",
+    });
+    await staff.refund(refund(900, "audit-3", { refundedCents: 2_000 }));
+    await expect(staff.refund(refund(1, "audit-4", { refundedCents: 2_900 }))).rejects.toMatchObject({
+      code: "staff_billing_not_refundable",
+    });
 
     expect(made("refunds.create").map((entry) => (entry.args[1] as { idempotencyKey: string }).idempotencyKey)).toEqual([
       "narriflow_admin_refund_audit-1",
       "narriflow_admin_refund_audit-3",
     ]);
+  });
+
+  test("refuses when the payment was refunded after the screen was loaded", async () => {
+    const { staff, made } = world();
+
+    const both = await Promise.all(
+      ["audit-1", "audit-2"].map((id) => staff.refund(refund(1_000, id)).then(() => "refunded", (error) => error.code)),
+    );
+
+    expect(both.filter((outcome) => outcome === "refunded")).toHaveLength(1);
+    await expect(staff.refund(refund(1_000, "audit-3"))).rejects.toMatchObject({ code: "staff_billing_payment_changed" });
+    expect(made("refunds.create")).toHaveLength(1);
   });
 
   test("returns the first refund to a rerun, even when nothing is left", async () => {

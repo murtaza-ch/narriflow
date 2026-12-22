@@ -14,6 +14,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Ellipsis } from "lucide-react";
 import { useState } from "react";
+import type { Opening } from "../../components/billing/dialog-props";
 import { type BillingTarget, subscriptionActions } from "../../components/billing/form";
 import { ProviderStatusBadge, providerStatusLabel } from "../../components/billing/status";
 import {
@@ -25,6 +26,7 @@ import {
 import { ErrorState } from "../../components/error-state";
 import { FilterBar } from "../../components/filters/filter-bar";
 import type { FilterDefinition } from "../../components/filters/types";
+import { useMenuDialogs } from "../../components/menu-dialogs";
 import { Page } from "../../components/page";
 import { RelativeTime } from "../../components/relative-time";
 import { StatCard } from "../../components/stat-card";
@@ -38,7 +40,8 @@ import { useAdminApi } from "../../lib/use-admin-api";
 import { useListQuery } from "../../lib/use-list-query";
 
 type RowAction = "reconcile" | "cancel" | "resume" | "coupon";
-type Choose = (row: AdminSubscriptionRow, action: RowAction) => void;
+type Choice = { row: AdminSubscriptionRow; action: RowAction };
+type Choose = (choice: Choice) => void;
 
 const column = createResourceColumns<AdminSubscriptionRow>();
 
@@ -97,12 +100,11 @@ function buildColumns(choose: Choose) {
       header: "Renews or ends",
       meta: { sortField: "currentPeriodEndAt", sortFirst: "asc" },
       cell: (cell) => {
-        const row = cell.row.original;
-        const value = row.providerStatus === "trialing" ? (row.trialEndAt ?? cell.getValue()) : cell.getValue();
+        const value = cell.getValue();
         return (
           <Stack gap="1" align="flex-start">
             {value ? <RelativeTime value={value} /> : "—"}
-            {row.cancelAtPeriodEnd ? <ToneBadge tone="warning">Cancels</ToneBadge> : null}
+            {cell.row.original.cancelAtPeriodEnd ? <ToneBadge tone="warning">Cancels</ToneBadge> : null}
           </Stack>
         );
       },
@@ -137,7 +139,7 @@ function RowMenu({ row, onChoose }: { row: AdminSubscriptionRow; onChoose: Choos
   const canManage = useCan("subscription.manage");
   const actions = new Set(subscriptionActions(targetOf(row)));
   // Opened after the menu has given focus back, or the dialog closes at once.
-  const choose = (action: RowAction) => () => setTimeout(() => onChoose(row, action), 0);
+  const choose = (action: RowAction) => () => setTimeout(() => onChoose({ row, action }), 0);
   const items: ActionMenuItem[] = [
     {
       value: "open",
@@ -196,6 +198,7 @@ const FILTERS: FilterDefinition[] = [
       { value: "annual", label: "Annual" },
     ],
   },
+  { key: "renewing", label: "Renews or ends", type: "date" },
   { key: "cancelAtPeriodEnd", label: "Cancelling", type: "boolean" },
   { key: "endsSoon", label: "Ends within 7 days", type: "boolean" },
   { key: "needsAttention", label: "Needs attention", type: "boolean" },
@@ -233,9 +236,8 @@ export function SubscriptionList() {
   const list = useListQuery(adminSubscriptionsListQuery);
   const { transport, scope } = useAdminApi();
   const result = useQuery(adminSubscriptionListOptions(transport, scope, list.query));
-  const [chosen, setChosen] = useState<{ row: AdminSubscriptionRow; action: RowAction } | null>(null);
-  // The setter is stable, so the columns are built once.
-  const [columns] = useState(() => buildColumns((row, action) => setChosen({ row, action })));
+  const menu = useMenuDialogs<Choice>(({ row, action }) => `${row.workspaceId}:${action}`);
+  const [columns] = useState(() => buildColumns(menu.choose));
 
   return (
     <Page title="Subscriptions" description="Paid plans, trials and free plans. Revenue figures are estimates at list price.">
@@ -257,13 +259,14 @@ export function SubscriptionList() {
         rowLink={(row) => ({ to: "/workspaces/$id/billing", params: { id: row.workspaceId } })}
         empty={{ title: "No subscriptions yet", description: "They appear after the first paid plan." }}
       />
-      {chosen ? <ChosenAction key={`${chosen.row.workspaceId}:${chosen.action}`} {...chosen} onClose={() => setChosen(null)} /> : null}
+      {menu.dialogs.map(({ key, choice, opening }) => (
+        <ChosenAction key={key} {...choice} opening={opening} />
+      ))}
     </Page>
   );
 }
 
-function ChosenAction({ row, action, onClose }: { row: AdminSubscriptionRow; action: RowAction; onClose(): void }) {
-  const opening = { defaultOpen: true, onClose };
+function ChosenAction({ row, action, opening }: Choice & { opening: Opening }) {
   if (action === "reconcile") return <ReconcileBilling workspaceId={row.workspaceId} {...opening} />;
   const target = targetOf(row);
   if (action === "cancel") return <CancelAtPeriodEnd target={target} {...opening} />;

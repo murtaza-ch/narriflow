@@ -8,6 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { useState } from "react";
 import { tierName } from "../../components/workspace-status";
+import { answersEarlierText } from "../../lib/search-providers";
 import { useAdminApi } from "../../lib/use-admin-api";
 import { useDebounced } from "../../lib/use-debounced";
 
@@ -19,8 +20,9 @@ export function WorkspacePicker({ chosen, onChange }: { chosen: Chosen[]; onChan
   const [text, setText] = useState("");
   const query = useDebounced(text.trim(), 200);
   const search = useQuery({ ...adminSearchOptions(transport, scope, query), enabled: query.length >= 2 });
+  // Matches for earlier text are not offered: one press would add the wrong Workspace.
   const matches =
-    text.trim().length >= 2
+    query.length >= 2 && !answersEarlierText(text, query, search.isPlaceholderData)
       ? (search.data?.results ?? []).flatMap((result) =>
           result.kind === "workspace" && !chosen.some((workspace) => workspace.id === result.id) ? [result] : [],
         )

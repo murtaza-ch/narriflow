@@ -206,7 +206,7 @@ export class WorkspaceService {
       if (current) return { ...pending, status: current.status, pricingTier: current.pricingTier };
     }
     const [user, ownedCount, personalWorkspace] = await Promise.all([
-      prisma.user.findFirst({ where: { id: userId, deletedAt: null }, select: { id: true } }),
+      prisma.user.findFirst({ where: { id: userId, deletedAt: null, suspendedAt: null }, select: { id: true } }),
       prisma.workspace.count({ where: { ownerUserId: userId } }),
       prisma.workspace.findUnique({
         where: { personalOwnerUserId: userId },
@@ -260,7 +260,7 @@ export class WorkspaceService {
       where: { workspaceId_userId: { workspaceId, userId } },
       select: {
         role: true,
-        user: { select: { deletedAt: true } },
+        user: { select: { deletedAt: true, suspendedAt: true } },
         workspace: {
           select: {
             id: true,
@@ -273,7 +273,7 @@ export class WorkspaceService {
         },
       },
     });
-    if (!membership || membership.user.deletedAt) return null;
+    if (!membership || membership.user.deletedAt || membership.user.suspendedAt) return null;
     return {
       actorUserId: userId,
       workspaceId: membership.workspace.id,

@@ -16,7 +16,7 @@ import { useUser } from "../use-user";
 const SUSPEND_CONSEQUENCES = [
   "They are signed out everywhere and cannot sign in.",
   "API keys they created and assistants connected as them are refused.",
-  "Work already accepted in shared Workspaces continues, including their scheduled posts. Autopilot rules they created pause when next due.",
+  "Work already accepted in shared Workspaces continues, including their scheduled posts. Autopilot rules they created pause when next due, and automatic finishing of their projects stops.",
   "Stripe keeps billing. No subscription is cancelled, paused or refunded.",
   "Media links already handed out work until they expire.",
 ];

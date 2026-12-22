@@ -13,7 +13,8 @@ import { MODAL_FUNCTION_SIZES, modalUsdPerSecond, PROVIDER_INVOICES, TRANSCRIPTI
  * that starts earlier than one of those lists the sections it affects in `incomplete`.
  *
  * A `trialing` subscription is a complimentary plan staff gave: it has the plan and
- * pays nothing, so no revenue or paid count includes it. */
+ * pays nothing, so no revenue or paid count includes it. Suspending a Workspace
+ * does not stop its billing, so a suspended one counts as an active one does. */
 
 type Database = Pick<PrismaClient, "$queryRaw">;
 
@@ -438,12 +439,12 @@ const providerBefore = (at: Prisma.Sql) => Prisma.sql`SELECT DISTINCT ON ("billi
 /** A Workspace's tier at `at`: free before it existed. */
 const planTierAt = (plan: string, at: Prisma.Sql) =>
   Prisma.sql`(CASE WHEN workspace."createdAt" >= ${at} THEN 'free' ELSE COALESCE(${Prisma.raw(plan)}.tier, workspace."pricingTier"::text) END)`;
-/** A Workspace's status at `at`: closed from its `closedAt`, suspended from its
- * `suspendedAt`, and `trialing` while its plan was complimentary. Closing and
- * suspending write no billing transition, so either status read for an earlier
- * time is the later change showing through, and the Workspace was active then. */
+/** A Workspace's status at `at` as billing sees it: closed from its `closedAt`, and
+ * `trialing` while its plan was complimentary. A suspended one reads as active: it
+ * is still billed. Closing and suspending write no billing transition, so either
+ * status read for an earlier time is the later change showing through. */
 const planStatusAt = (plan: string, provider: string, at: Prisma.Sql) => Prisma.sql`(CASE WHEN workspace."createdAt" >= ${at} THEN 'active'
-  WHEN workspace."closedAt" <= ${at} THEN 'closed' WHEN workspace."suspendedAt" <= ${at} THEN 'suspended'
+  WHEN workspace."closedAt" <= ${at} THEN 'closed'
   WHEN (CASE WHEN ${Prisma.raw(plan)}."billingAccountId" IS NULL THEN account."providerStatus" ELSE ${Prisma.raw(provider)}."providerStatus" END) = 'trialing' THEN 'trialing'
   ELSE COALESCE(NULLIF(NULLIF(COALESCE(${Prisma.raw(plan)}.status, workspace.status::text), 'closed'), 'suspended'), 'active') END)`;
 
@@ -508,12 +509,12 @@ export async function readWorkspaceUsage(database: Database, workspaceId: string
 const modalAttempt = (run: string, dispatch: string) => Prisma.sql`${Prisma.raw(dispatch)}.kind = 'modal_execution' AND ${Prisma.raw(run)}."processStartedAt" IS NOT NULL
   AND ${Prisma.raw(run)}."functionName" IN (${sqlList(MODAL_FUNCTIONS)})`;
 
-/** Active paid Workspaces now. Pending, restricted, suspended and complimentary Workspaces are not revenue. */
+/** Paid Workspaces billed now. Pending, restricted and complimentary Workspaces are not revenue. */
 export function readMrrRows(database: Database): Promise<MrrRow[]> {
   return query<MrrRow>(database, Prisma.sql`/* metric:mrr */
     SELECT workspace."pricingTier"::text AS tier, account."billingInterval" AS interval, COUNT(*)::int AS workspaces, COALESCE(SUM(COALESCE(account."synchronizedAdditionalSeats", 0)), 0)::int AS seats
     FROM "Workspace" workspace LEFT JOIN "WorkspaceBillingAccount" account ON account."workspaceId" = workspace.id
-    WHERE workspace.status = 'active' AND workspace."pricingTier" <> 'free' AND account."providerStatus" IS DISTINCT FROM 'trialing' GROUP BY 1, 2`);
+    WHERE workspace.status IN ('active', 'suspended') AND workspace."pricingTier" <> 'free' AND account."providerStatus" IS DISTINCT FROM 'trialing' GROUP BY 1, 2`);
 }
 
 /** The same Workspaces at earlier instants, rebuilt from billing transitions.
@@ -549,7 +550,6 @@ export function readMrrHistory(database: Database, instants: readonly Date[]): P
     WHERE state.tier <> 'free' AND state.status IN ('active', 'closed', 'suspended') AND state.provider IS DISTINCT FROM 'trialing'
       AND workspace."createdAt" < moment.instant
       AND (workspace."closedAt" IS NULL OR workspace."closedAt" > moment.instant)
-      AND (workspace."suspendedAt" IS NULL OR workspace."suspendedAt" > moment.instant)
     GROUP BY 1, 2, 3`);
 }
 

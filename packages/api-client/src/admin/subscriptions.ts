@@ -11,14 +11,14 @@ import type {
   AdminSubscriptionInput,
   AdminSubscriptionsListQuery,
 } from "@narriflow/validators/admin/subscriptions";
-import type { QueryClient } from "@tanstack/query-core";
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
-import { type ApiTransport, IDEMPOTENCY_KEY_HEADER, type IdentityScope } from "../core";
+import type { ApiTransport, BoundTransport, IdentityScope } from "../core";
 import { createRpcClient } from "../rpc";
-import { adminKey, invalidateAdmin } from ".";
+import { type AdminResource, adminKey } from ".";
+import { type AdminWrite, type AdminWriteRequest, adminWrite } from "./write";
 
-function subscriptionsClient(transport: ApiTransport, scope: IdentityScope) {
-  return createRpcClient<SubscriptionsRoutes>(transport.identity(scope)).admin.subscriptions;
+function subscriptionsClient(transport: BoundTransport) {
+  return createRpcClient<SubscriptionsRoutes>(transport).admin.subscriptions;
 }
 
 export function adminSubscriptionListOptions(
@@ -26,7 +26,7 @@ export function adminSubscriptionListOptions(
   scope: IdentityScope,
   query: AdminSubscriptionsListQuery,
 ) {
-  const client = subscriptionsClient(transport, scope);
+  const client = subscriptionsClient(transport.identity(scope));
   return queryOptions({
     queryKey: adminKey(scope, "subscriptions", "list", query),
     queryFn: async ({ signal }) => {
@@ -38,7 +38,7 @@ export function adminSubscriptionListOptions(
 }
 
 export function adminSubscriptionSummaryOptions(transport: ApiTransport, scope: IdentityScope) {
-  const client = subscriptionsClient(transport, scope);
+  const client = subscriptionsClient(transport.identity(scope));
   return queryOptions({
     queryKey: adminKey(scope, "subscriptions", "detail", { part: "summary" }),
     queryFn: async ({ signal }) => (await client.summary.$get({}, { init: { signal } })).json(),
@@ -46,7 +46,7 @@ export function adminSubscriptionSummaryOptions(transport: ApiTransport, scope: 
 }
 
 export function adminWorkspaceBillingOptions(transport: ApiTransport, scope: IdentityScope, workspaceId: string) {
-  const client = subscriptionsClient(transport, scope);
+  const client = subscriptionsClient(transport.identity(scope));
   return queryOptions({
     queryKey: adminKey(scope, "subscriptions", "detail", { workspaceId }),
     queryFn: async ({ signal }) =>
@@ -56,7 +56,7 @@ export function adminWorkspaceBillingOptions(transport: ApiTransport, scope: Ide
 
 /** Read from Stripe, apart from what PostgreSQL holds. */
 export function adminLiveSubscriptionOptions(transport: ApiTransport, scope: IdentityScope, workspaceId: string) {
-  const client = subscriptionsClient(transport, scope);
+  const client = subscriptionsClient(transport.identity(scope));
   return queryOptions({
     queryKey: adminKey(scope, "subscriptions", "detail", { workspaceId, part: "live" }),
     queryFn: async ({ signal }) =>
@@ -65,7 +65,7 @@ export function adminLiveSubscriptionOptions(transport: ApiTransport, scope: Ide
 }
 
 export function adminPaymentsOptions(transport: ApiTransport, scope: IdentityScope, workspaceId: string) {
-  const client = subscriptionsClient(transport, scope);
+  const client = subscriptionsClient(transport.identity(scope));
   return queryOptions({
     queryKey: adminKey(scope, "subscriptions", "detail", { workspaceId, part: "payments" }),
     queryFn: async ({ signal }) =>
@@ -73,93 +73,87 @@ export function adminPaymentsOptions(transport: ApiTransport, scope: IdentitySco
   });
 }
 
-/** What a mutation needs: where to send it, and which cache to refresh after. */
-export interface AdminSubscriptionWrite {
-  transport: ApiTransport;
-  queryClient: QueryClient;
-  scope: IdentityScope;
-  idempotencyKey: string;
-}
-
 type Client = ReturnType<typeof subscriptionsClient>[":workspaceId"];
 
-async function write<Result>(
-  { transport, queryClient, scope, idempotencyKey }: AdminSubscriptionWrite,
-  send: (client: Client, options: { headers: Record<string, string> }) => Promise<{ json(): Promise<Result> }>,
-): Promise<Result> {
-  try {
-    const response = await send(subscriptionsClient(transport, scope)[":workspaceId"], {
-      headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
-    });
-    return await response.json();
-  } finally {
-    // Also after a failure: Stripe may already have changed.
-    await invalidateAdmin(queryClient, scope, "subscriptions", "workspaces", "audit");
-  }
-}
+/** A plan moves credits, subscribers per plan, flag audiences, revenue and cost. */
+const BILLING = ["subscriptions", "workspaces", "users", "plans", "credits", "metrics", "flags"] as const;
+
+const write = <Result>(
+  context: AdminWrite,
+  send: (client: Client, request: AdminWriteRequest) => Promise<{ json(): Promise<Result> }>,
+  changed: readonly AdminResource[] = BILLING,
+) =>
+  adminWrite(context, changed, (client, request) => send(subscriptionsClient(client)[":workspaceId"], request));
 
 export const reconcileAdminBilling = (
-  context: AdminSubscriptionWrite,
+  context: AdminWrite,
   workspaceId: string,
   json: AdminBillingReasonInput,
 ) => write(context, (client, options) => client.reconcile.$post({ param: { workspaceId }, json }, options));
 
 export const cancelAdminSubscriptionAtPeriodEnd = (
-  context: AdminSubscriptionWrite,
+  context: AdminWrite,
   workspaceId: string,
   json: AdminSubscriptionInput,
 ) => write(context, (client, options) => client.cancel.$post({ param: { workspaceId }, json }, options));
 
 export const resumeAdminSubscription = (
-  context: AdminSubscriptionWrite,
+  context: AdminWrite,
   workspaceId: string,
   json: AdminSubscriptionInput,
 ) => write(context, (client, options) => client.resume.$post({ param: { workspaceId }, json }, options));
 
 export const cancelAdminSubscriptionNow = (
-  context: AdminSubscriptionWrite,
+  context: AdminWrite,
   workspaceId: string,
   json: AdminSubscriptionInput,
 ) => write(context, (client, options) => client["cancel-now"].$post({ param: { workspaceId }, json }, options));
 
 export const applyAdminCoupon = (
-  context: AdminSubscriptionWrite,
+  context: AdminWrite,
   workspaceId: string,
   json: AdminApplyCouponInput,
-) => write(context, (client, options) => client.coupons.$post({ param: { workspaceId }, json }, options));
+) =>
+  // Stripe counts the redemption on the coupon.
+  write(context, (client, options) => client.coupons.$post({ param: { workspaceId }, json }, options), [
+    ...BILLING,
+    "coupons",
+  ]);
 
 export const quoteAdminPlanChange = (
-  context: AdminSubscriptionWrite,
+  context: AdminWrite,
   workspaceId: string,
   json: AdminPlanQuoteInput,
-) => write(context, (client, options) => client["plan-quote"].$post({ param: { workspaceId }, json }, options));
+) =>
+  // A quote changes nothing but the audit log.
+  write(context, (client, options) => client["plan-quote"].$post({ param: { workspaceId }, json }, options), []);
 
 export const confirmAdminPlanChange = (
-  context: AdminSubscriptionWrite,
+  context: AdminWrite,
   workspaceId: string,
   json: AdminPlanConfirmInput,
 ) => write(context, (client, options) => client.plan.$post({ param: { workspaceId }, json }, options));
 
 export const startAdminFreePlan = (
-  context: AdminSubscriptionWrite,
+  context: AdminWrite,
   workspaceId: string,
   json: AdminStartFreePlanInput,
 ) => write(context, (client, options) => client["free-plan"].$post({ param: { workspaceId }, json }, options));
 
 export const changeAdminFreePlanEnd = (
-  context: AdminSubscriptionWrite,
+  context: AdminWrite,
   workspaceId: string,
   json: AdminFreePlanEndDateInput,
 ) => write(context, (client, options) => client["free-plan"]["end-date"].$post({ param: { workspaceId }, json }, options));
 
 export const endAdminFreePlan = (
-  context: AdminSubscriptionWrite,
+  context: AdminWrite,
   workspaceId: string,
   json: AdminSubscriptionInput,
 ) => write(context, (client, options) => client["free-plan"].end.$post({ param: { workspaceId }, json }, options));
 
 export const refundAdminPayment = (
-  context: AdminSubscriptionWrite,
+  context: AdminWrite,
   workspaceId: string,
   json: AdminRefundInput,
 ) => write(context, (client, options) => client.refunds.$post({ param: { workspaceId }, json }, options));

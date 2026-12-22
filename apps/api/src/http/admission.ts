@@ -1,4 +1,4 @@
-import type { WorkspaceCapability } from "@narriflow/validators";
+import { roleHasWorkspaceCapability, type WorkspaceCapability } from "@narriflow/validators";
 import type { StaffPermission } from "@narriflow/validators/admin/permissions";
 import { SUPPORT_SESSION_HEADER } from "@narriflow/validators/admin/support-sessions";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
@@ -32,7 +32,7 @@ import type {
   RequestPolicyRuntime,
   SignedInActorScope,
 } from "./request-policy-runtime";
-import { supportSessionViewOnly } from "./support-session";
+import { supportSessionResponse, supportSessionViewOnly } from "./support-session";
 
 /** The operation's own limit, in addition to the tier baseline. Keys are `prefix:actorUserId|workspaceId`. */
 export interface OperationRate {
@@ -58,7 +58,7 @@ interface DeclarationCommon {
   /**
    * A support session may call this route. Only for a GET that changes nothing:
    * no write, provisioning, credential refresh, provider call, ticket or
-   * download grant. Undeclared routes are refused.
+   * download grant, and one a viewer may make. Undeclared routes are refused.
    */
   support?: true;
 }
@@ -310,6 +310,10 @@ export function createRouteApp(table: AdmissionTable): Hono<ApiEnv> {
         if (entry.support === "end" && key !== SUPPORT_SESSION_END_ROUTE) {
           throw new RouteRegistrationError(`${key} is not the support session end route`);
         }
+        // A support session reads as a viewer, so a route above that would only ever refuse it.
+        if (entry.support === true && entry.kind !== "signed_in" && !roleHasWorkspaceCapability("viewer", entry.capability)) {
+          throw new RouteRegistrationError(`${key} opens a route a viewer may not call to support sessions`);
+        }
       }
       registered.add(key);
       seal.declared(() => on(method, path, ...registrationChain(entry, handlers)));
@@ -382,20 +386,31 @@ export function requireAdmissionDeclaration(): MiddlewareHandler<ApiEnv> {
  * that names one reaches only a registration declared `support`. REST, MCP,
  * webhooks, sockets, the dashboard, unknown paths and every route added later
  * are refused here without anyone remembering to. The first registration that
- * matches is the one that answers, so that one decides.
+ * matches is the one that answers, so that one decides. Whatever it answers is
+ * then cut to what a support session may read.
  */
 export function supportSessionGate(
   refusalHeaders: (request: Request) => Record<string, string>,
 ): MiddlewareHandler<ApiEnv> {
+  const refuse = (c: Context<ApiEnv>) => {
+    const response = failureResponse({ ...supportSessionViewOnly(c.req.method).failure, requestId: requestIdOf(c) });
+    for (const [name, value] of Object.entries(refusalHeaders(c.req.raw))) response.headers.set(name, value);
+    return markEnvelope(c, response);
+  };
   return async (c, next) => {
     if (c.req.header(SUPPORT_SESSION_HEADER) === undefined || c.req.method === "OPTIONS") return next();
     const answering = matchedRoutes(c)
       .map((route) => registrationOf(route.handler))
       .find((mark) => mark !== undefined);
-    if (answering?.support) return next();
-    const response = failureResponse({ ...supportSessionViewOnly(c.req.method).failure, requestId: requestIdOf(c) });
-    for (const [name, value] of Object.entries(refusalHeaders(c.req.raw))) response.headers.set(name, value);
-    return markEnvelope(c, response);
+    if (!answering?.support) return refuse(c);
+    await next();
+    const actor = c.get("actor") ?? c.get("signedInActor");
+    const read = await supportSessionResponse(c.res, actor?.supportSession?.expiresAt);
+    if (read === c.res) return;
+    const answer = read ?? refuse(c);
+    // Hono copies the old headers onto a new response unless the old one is dropped first.
+    c.res = undefined;
+    c.res = answer;
   };
 }
 

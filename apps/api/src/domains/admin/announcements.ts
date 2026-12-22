@@ -4,6 +4,7 @@ import {
   adminAnnouncementCommandSchema,
   adminAnnouncementInputSchema,
   adminAnnouncementsListQuery,
+  adminAnnouncementUpdateSchema,
 } from "@narriflow/validators/admin/announcements";
 import { adminActionRequest, getStaff } from "../../http/admin";
 import { createRouteApp } from "../../http/admission";
@@ -48,7 +49,7 @@ export function createAnnouncementsRoutes({ announcements, actions }: Announceme
         ),
       );
     })
-    .put("/admin/announcements/:id", uuidParams("id"), validate("json", adminAnnouncementInputSchema), async (c) => {
+    .put("/admin/announcements/:id", uuidParams("id"), validate("json", adminAnnouncementUpdateSchema), async (c) => {
       const { id } = c.req.valid("param");
       const input = c.req.valid("json");
       return c.json(
@@ -63,20 +64,20 @@ export function createAnnouncementsRoutes({ announcements, actions }: Announceme
       validate("json", adminAnnouncementCommandSchema),
       async (c) => {
         const { id } = c.req.valid("param");
-        const { reason } = c.req.valid("json");
+        const command = c.req.valid("json");
         return c.json(
-          await actions.database(adminActionRequest(c, { target: target(id), input: { reason }, reason }), (tx) =>
-            announcements.publish(tx, id),
+          await actions.database(adminActionRequest(c, { target: target(id), input: command, reason: command.reason }), (tx) =>
+            announcements.publish(tx, id, command.updatedAt),
           ),
         );
       },
     )
     .post("/admin/announcements/:id/end", uuidParams("id"), validate("json", adminAnnouncementCommandSchema), async (c) => {
       const { id } = c.req.valid("param");
-      const { reason } = c.req.valid("json");
+      const command = c.req.valid("json");
       return c.json(
-        await actions.database(adminActionRequest(c, { target: target(id), input: { reason }, reason }), (tx) =>
-          announcements.end(tx, id),
+        await actions.database(adminActionRequest(c, { target: target(id), input: command, reason: command.reason }), (tx) =>
+          announcements.end(tx, id, command.updatedAt),
         ),
       );
     });

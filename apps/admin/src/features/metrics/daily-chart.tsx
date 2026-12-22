@@ -77,7 +77,8 @@ function Plot({ days, series, kind, unit }: Pick<DailyChartProps, "series" | "ki
         <Tooltip
           cursor={kind === "stack" ? { fill: chart.color("bg.soft") } : { stroke: chart.color("border.emphasized") }}
           isAnimationActive={false}
-          labelFormatter={(value) => formatDay(String(value))}
+          // Chakra calls this before anything is pointed at, with the word "value" for a label.
+          labelFormatter={(label, payload) => (payload.length > 0 ? formatDay(String(label)) : "")}
           content={<Chart.Tooltip formatter={(value) => format(Number(value))} />}
         />
         {series.length > 1 ? <Legend content={<Chart.Legend />} /> : null}

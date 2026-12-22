@@ -4,6 +4,7 @@ import {
   type AdminAnnouncementRow,
   type AdminAnnouncementState,
   type AdminAnnouncementsListQuery,
+  type AdminAnnouncementUpdate,
   announcementState,
 } from "@narriflow/validators/admin/announcements";
 import type { Announcement, Prisma } from "@prisma/client";
@@ -109,16 +110,17 @@ async function existing(tx: Prisma.TransactionClient, id: string): Promise<Annou
 }
 
 /**
- * Writes only if nobody has changed the row since it was read, so a publish
- * never puts out text its publisher did not see saved.
+ * Writes only if the row is still the one the staff member saw, so a publish
+ * never puts out text its publisher did not review.
  */
 async function writeUnchanged(
   tx: Prisma.TransactionClient,
-  row: Announcement,
+  id: string,
+  seenUpdatedAt: string,
   data: Prisma.AnnouncementUpdateManyMutationInput,
 ): Promise<void> {
-  const { count } = await tx.announcement.updateMany({ where: { id: row.id, updatedAt: row.updatedAt }, data });
-  if (count !== 1) throw conflict("The announcement changed just now. Check it and try again.");
+  const { count } = await tx.announcement.updateMany({ where: { id, updatedAt: new Date(seenUpdatedAt) }, data });
+  if (count !== 1) throw conflict("This announcement changed after you opened it. Close this, check it and try again.");
 }
 
 function dates(input: AdminAnnouncementInput) {
@@ -158,14 +160,14 @@ export async function createAnnouncement(
 export async function updateAnnouncement(
   tx: Prisma.TransactionClient,
   id: string,
-  input: AdminAnnouncementInput,
+  { updatedAt, ...input }: AdminAnnouncementUpdate,
 ): Promise<AdminActionOutcome<{ id: string }>> {
   const row = await existing(tx, id);
   if (row.status !== "draft" || row.archivedAt) {
     throw conflict("Only a draft can be edited. End it and publish a copy instead.");
   }
   const data = dates(input);
-  await writeUnchanged(tx, row, data);
+  await writeUnchanged(tx, id, updatedAt, data);
   return {
     result: { id },
     changes: { before: audited(row), after: audited(data), bodyChanged: row.body !== data.body },
@@ -175,12 +177,13 @@ export async function updateAnnouncement(
 export async function publishAnnouncement(
   tx: Prisma.TransactionClient,
   id: string,
+  seenUpdatedAt: string,
   now: Date = new Date(),
 ): Promise<AdminActionOutcome<{ id: string }>> {
   const row = await existing(tx, id);
   if (row.status !== "draft" || row.archivedAt) throw conflict("Only a draft can be published.");
   if (row.endsAt && row.endsAt <= now) throw conflict("The end time has passed. Change it, then publish.");
-  await writeUnchanged(tx, row, { status: "published", publishedAt: now });
+  await writeUnchanged(tx, id, seenUpdatedAt, { status: "published", publishedAt: now });
   return {
     result: { id },
     changes: { before: { state: "draft" }, after: { state: announcementState({ ...row, status: "published" }, now) } },
@@ -190,12 +193,13 @@ export async function publishAnnouncement(
 export async function endAnnouncement(
   tx: Prisma.TransactionClient,
   id: string,
+  seenUpdatedAt: string,
   now: Date = new Date(),
 ): Promise<AdminActionOutcome<{ id: string }>> {
   const row = await existing(tx, id);
   const state = announcementState(row, now);
   if (state !== "live" && state !== "scheduled") throw conflict("Only a live or scheduled announcement can be ended.");
-  await writeUnchanged(tx, row, { archivedAt: now });
+  await writeUnchanged(tx, id, seenUpdatedAt, { archivedAt: now });
   return { result: { id }, changes: { before: { state }, after: { state: "ended" } } };
 }
 

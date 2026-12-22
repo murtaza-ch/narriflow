@@ -1,4 +1,4 @@
-import { Box, Field, Flex, Grid, Stack, Text, VisuallyHidden } from "@chakra-ui/react";
+import { Box, chakra, Field, Flex, Grid, Stack, Text, VisuallyHidden } from "@chakra-ui/react";
 import type { StaffPermission } from "@narriflow/validators/admin/permissions";
 import { Button } from "@narriflow/ui/components/button";
 import { CloseButton, Dialog, Portal } from "@narriflow/ui/components/dialog";
@@ -7,11 +7,19 @@ import { Textarea } from "@narriflow/ui/components/textarea";
 import { toaster } from "@narriflow/ui/components/toaster";
 import { useOpenAfterMount } from "@narriflow/ui/components/use-open-after-mount";
 import { ArrowRight } from "lucide-react";
-import { cloneElement, type FormEvent, type ReactElement, type ReactNode, useId, useRef, useState } from "react";
-import { type ActionFailure, canSubmitAction, describeActionFailure, isOutcomeUnknown, REASON_MAX, REASON_MIN } from "../lib/action-form";
+import { cloneElement, type FormEvent, type ReactElement, type ReactNode, useRef, useState } from "react";
+import {
+  type ActionFailure,
+  canSubmitAction,
+  describeActionFailure,
+  REASON_MAX,
+  REASON_MIN,
+  staysUnresolved,
+} from "../lib/action-form";
 import { permissionRequirement } from "../lib/permission-copy";
 import { useCan } from "../lib/staff";
 import { useStepUp } from "../lib/step-up";
+import { BlockedButton } from "./blocked-button";
 import { CopyableId } from "./copyable-id";
 
 export interface ActionSubmit {
@@ -46,31 +54,44 @@ interface ActionContent {
   children?: ReactNode;
 }
 
+/** What was sent and got no clear answer: only this may be sent again. */
+interface Submission {
+  send(): Promise<unknown>;
+  changes: readonly ActionChange[] | undefined;
+}
+
 export interface ActionDialogProps extends ActionContent {
-  /** The button that opens the dialog. Leave it out with `defaultOpen`, as after a menu choice. */
-  trigger?: ReactElement<{ onClick?: () => void; disabled?: boolean; "aria-describedby"?: string }>;
-  defaultOpen?: boolean;
-  onClose?(): void;
+  /** The button that opens the dialog. Leave it out when the opener says it is open, as after a menu choice. */
+  trigger?: ReactElement<{ onClick?: () => void; disabled?: boolean }>;
+  /** Without a trigger: whether the dialog shows. */
+  open?: boolean;
+  /** `unresolved`: keep this element mounted, or the submission is lost. */
+  onClose?(unresolved: boolean): void;
+  /** Why the trigger cannot be used now. */
+  blocked?: string;
   permission: StaffPermission;
-  /** Called on each opening; reset the extra fields here. */
+  /** Called when the dialog starts fresh; reset the extra fields here. */
   onOpen?(): void;
 }
 
-export function ActionDialog({ trigger, defaultOpen = false, onClose, permission, onOpen, ...content }: ActionDialogProps) {
+export function ActionDialog({
+  trigger,
+  open: controlledOpen,
+  onClose,
+  blocked,
+  permission,
+  onOpen,
+  ...content
+}: ActionDialogProps) {
   const allowed = useCan(permission);
-  const [open, setOpen] = useState(defaultOpen);
-  const [opening, setOpening] = useState(defaultOpen ? 1 : 0);
-  const hintId = useId();
+  const [ownOpen, setOwnOpen] = useState(false);
+  const [opening, setOpening] = useState(controlledOpen ? 1 : 0);
+  // Held here so that closing and opening again cannot mint a second key.
+  const [unresolved, setUnresolved] = useState<Submission | null>(null);
+  const unavailable = allowed ? blocked : permissionRequirement(permission);
 
-  if (!allowed) {
-    if (!trigger) return null;
-    const requirement = permissionRequirement(permission);
-    return (
-      <Box as="span" title={requirement} display="inline-flex">
-        {cloneElement(trigger, { disabled: true, "aria-describedby": hintId })}
-        <VisuallyHidden id={hintId}>{requirement}</VisuallyHidden>
-      </Box>
-    );
+  if (unavailable !== undefined) {
+    return trigger ? <BlockedButton reason={unavailable}>{trigger}</BlockedButton> : null;
   }
 
   return (
@@ -78,20 +99,25 @@ export function ActionDialog({ trigger, defaultOpen = false, onClose, permission
       {trigger
         ? cloneElement(trigger, {
             onClick: () => {
-              onOpen?.();
-              setOpening((count) => count + 1);
-              setOpen(true);
+              if (!unresolved) {
+                onOpen?.();
+                setOpening((count) => count + 1);
+              }
+              setOwnOpen(true);
             },
           })
         : null}
       {opening > 0 ? (
         <OpenedDialog
           key={opening}
-          open={open}
-          onClose={() => {
-            setOpen(false);
-            onClose?.();
+          open={controlledOpen ?? ownOpen}
+          onClose={(stillUnresolved) => {
+            setOwnOpen(false);
+            onClose?.(stillUnresolved);
           }}
+          unresolved={unresolved}
+          onUnresolved={setUnresolved}
+          onOpen={onOpen}
           {...content}
         />
       ) : null}
@@ -102,6 +128,9 @@ export function ActionDialog({ trigger, defaultOpen = false, onClose, permission
 function OpenedDialog({
   open,
   onClose,
+  unresolved,
+  onUnresolved,
+  onOpen,
   title,
   description,
   confirmLabel,
@@ -114,37 +143,57 @@ function OpenedDialog({
   ready = true,
   onSubmit,
   children,
-}: ActionContent & { open: boolean; onClose(): void }) {
+}: ActionContent & {
+  open: boolean;
+  onClose(unresolved: boolean): void;
+  unresolved: Submission | null;
+  onUnresolved(submission: Submission | null): void;
+  onOpen?(): void;
+}) {
   const shown = useOpenAfterMount(open);
   const stepUp = useStepUp();
   const [verifying, setVerifying] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
-  // Once an outcome is unknown this key must stay, or a retry could apply the change twice.
-  const keyHeld = useRef(false);
   const [reason, setReason] = useState("");
   const [typed, setTyped] = useState("");
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<ActionFailure | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
-  const submittable = canSubmitAction({ requireReason, reason, confirmText, typed, ready });
+  const submittable = unresolved !== null || canSubmitAction({ requireReason, reason, confirmText, typed, ready });
+  const shownChanges = unresolved ? unresolved.changes : changes;
+  const close = () => onClose(unresolved !== null);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!submittable || pending) return;
+    const submission = unresolved ?? {
+      send: () => onSubmit({ reason: reason.trim(), idempotencyKey }),
+      changes,
+    };
     setPending(true);
     setFailure(null);
     try {
-      await stepUp(() => onSubmit({ reason: reason.trim(), idempotencyKey }), setVerifying);
+      await stepUp(submission.send, setVerifying);
+      onUnresolved(null);
       toaster.create({ type: "success", title: successMessage });
-      onClose();
+      onClose(false);
     } catch (error) {
-      if (isOutcomeUnknown(error)) keyHeld.current = true;
+      if (staysUnresolved(unresolved !== null, error)) onUnresolved(submission);
       // The server answers a used key with its first refusal, even after a correction.
-      else if (!keyHeld.current) setIdempotencyKey(crypto.randomUUID());
+      else setIdempotencyKey(crypto.randomUUID());
       setFailure(describeActionFailure(error));
     } finally {
       setPending(false);
     }
+  }
+
+  function startAgain() {
+    onUnresolved(null);
+    setIdempotencyKey(crypto.randomUUID());
+    setReason("");
+    setTyped("");
+    setFailure(null);
+    onOpen?.();
   }
 
   return (
@@ -153,11 +202,13 @@ function OpenedDialog({
       open={shown && !verifying}
       onOpenChange={(details) => {
         // A request in flight cannot be called back, so the dialog stays.
-        if (!details.open && !pending) onClose();
+        if (!details.open && !pending) close();
       }}
       role={destructive ? "alertdialog" : "dialog"}
       placement="center"
-      initialFocusEl={() => formRef.current?.querySelector<HTMLElement>("input, textarea, select") ?? null}
+      initialFocusEl={() =>
+        formRef.current?.querySelector<HTMLElement>("input:enabled, textarea:enabled, select:enabled") ?? null
+      }
     >
       <Portal>
         <Dialog.Backdrop />
@@ -178,44 +229,63 @@ function OpenedDialog({
               </Dialog.Header>
               <Dialog.Body overflowY="auto">
                 <Stack gap="4">
-                  {children}
-                  {changes?.length ? <Changes changes={changes} /> : null}
-                  {consequences?.length ? (
-                    <Box bg={destructive ? "danger.subtle" : "bg.soft"} borderRadius="l2" px="3" py="2.5">
-                      <Stack as="ul" gap="1" ps="4" fontSize="13px" listStyleType="disc">
-                        {consequences.map((line) => (
-                          <li key={line}>{line}</li>
-                        ))}
-                      </Stack>
-                    </Box>
-                  ) : null}
-                  {requireReason ? (
-                    <Field.Root required>
-                      <Field.Label>
-                        Reason
-                        <Field.RequiredIndicator />
-                      </Field.Label>
-                      <Textarea rows={3} value={reason} maxLength={REASON_MAX} onChange={(event) => setReason(event.target.value)} />
-                      <Field.HelperText>At least {REASON_MIN} characters. Saved in the audit log.</Field.HelperText>
-                    </Field.Root>
-                  ) : null}
-                  {confirmText !== undefined ? (
-                    <Field.Root required>
-                      <Field.Label>
-                        Type <Text as="code" fontFamily="mono">{confirmText}</Text> to confirm
-                      </Field.Label>
-                      <Input value={typed} autoComplete="off" spellCheck={false} onChange={(event) => setTyped(event.target.value)} />
-                    </Field.Root>
-                  ) : null}
+                  {/* Frozen from the first send, so what shows is what was sent. */}
+                  <chakra.fieldset
+                    disabled={pending || unresolved !== null}
+                    display="flex"
+                    flexDirection="column"
+                    gap="4"
+                    minW="0"
+                  >
+                    {children}
+                    {shownChanges?.length ? <Changes changes={shownChanges} /> : null}
+                    {consequences?.length ? (
+                      <Box bg={destructive ? "danger.subtle" : "bg.soft"} borderRadius="l2" px="3" py="2.5">
+                        <Stack as="ul" gap="1" ps="4" fontSize="13px" listStyleType="disc">
+                          {consequences.map((line) => (
+                            <li key={line}>{line}</li>
+                          ))}
+                        </Stack>
+                      </Box>
+                    ) : null}
+                    {requireReason ? (
+                      <Field.Root required>
+                        <Field.Label>
+                          Reason
+                          <Field.RequiredIndicator />
+                        </Field.Label>
+                        <Textarea rows={3} value={reason} maxLength={REASON_MAX} onChange={(event) => setReason(event.target.value)} />
+                        <Field.HelperText>At least {REASON_MIN} characters. Saved in the audit log.</Field.HelperText>
+                      </Field.Root>
+                    ) : null}
+                    {confirmText !== undefined ? (
+                      <Field.Root required>
+                        <Field.Label>
+                          Type <Text as="code" fontFamily="mono">{confirmText}</Text> to confirm
+                        </Field.Label>
+                        <Input value={typed} autoComplete="off" spellCheck={false} onChange={(event) => setTyped(event.target.value)} />
+                      </Field.Root>
+                    ) : null}
+                  </chakra.fieldset>
                   {failure ? <Failure failure={failure} /> : null}
+                  {unresolved && !pending ? (
+                    <Stack gap="2" align="flex-start" fontSize="13px">
+                      <Text color="fg.muted">
+                        To change anything, check the audit log first: the change may already be there.
+                      </Text>
+                      <Button type="button" size="xs" variant="outline" onClick={startAgain}>
+                        Start a new change
+                      </Button>
+                    </Stack>
+                  ) : null}
                 </Stack>
               </Dialog.Body>
               <Dialog.Footer>
-                <Button type="button" variant="outline" disabled={pending} onClick={onClose}>
-                  Cancel
+                <Button type="button" variant="outline" disabled={pending} onClick={close}>
+                  {unresolved ? "Close" : "Cancel"}
                 </Button>
                 <Button type="submit" colorPalette={destructive ? "danger" : "brand"} disabled={!submittable} loading={pending}>
-                  {confirmLabel}
+                  {unresolved ? "Try again" : confirmLabel}
                 </Button>
               </Dialog.Footer>
             </form>

@@ -1,5 +1,9 @@
-import { describe, expect, test } from "bun:test";
-import { allocateBundleFileNames, exportBundleRetentionMs } from "./campaign-operation.service";
+import { describe, expect, spyOn, test } from "bun:test";
+import { createDatabaseTestContext } from "@narriflow/db/testing";
+import type { PrismaClient } from "@prisma/client";
+import { allocateBundleFileNames, CampaignOperationService, exportBundleRetentionMs } from "./campaign-operation.service";
+import { bindServiceTestEnvironment } from "./runtime-test-support";
+import { workspaceService } from "./workspace.service";
 
 describe("export bundle naming", () => {
   test("freezes collision-safe deterministic variant names", () => {
@@ -27,4 +31,29 @@ describe("export bundle retention", () => {
     expect(() => exportBundleRetentionMs({ EXPORT_BUNDLE_RETENTION_DAYS: "31" })).toThrow();
     expect(() => exportBundleRetentionMs({ EXPORT_BUNDLE_RETENTION_DAYS: "7.5" })).toThrow();
   });
+});
+
+describe("listing campaign operations", () => {
+  const globals = createDatabaseTestContext();
+
+  test("reads named fields only, never claim tokens or idempotency keys", bindServiceTestEnvironment(globals.bind(async () => {
+    const actor = spyOn(workspaceService, "requireActor").mockResolvedValue({} as never);
+    let query: { select?: Record<string, unknown>; include?: unknown } = {};
+    globals.client = {
+      project: { findFirst: async () => ({ id: "project" }) },
+      campaignOperation: {
+        findMany: async (args: typeof query) => {
+          query = args;
+          return [];
+        },
+      },
+    } as unknown as PrismaClient;
+    await new CampaignOperationService().listOperations({ actorUserId: "user", workspaceId: "workspace", projectId: "project" });
+    actor.mockRestore();
+
+    expect(query.include).toBeUndefined();
+    for (const secret of ["claimToken", "leaseExpiresAt", "idempotencyKey", "requestFingerprint", "validatedOptions"]) {
+      expect(query.select).not.toHaveProperty(secret);
+    }
+  })));
 });

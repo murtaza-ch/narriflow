@@ -12,7 +12,7 @@ export const automationAdmission = {
   "POST /autopilot/rules/:ruleId/run-now": { kind: "workspace", capability: "processing.consume", deferRateRefusal: true, rate: { scope: "workspace", prefix: "autopilot-run", limit: 10, windowSeconds: 3600 } },
   // Screen aggregates.
   "GET /automation": { kind: "workspace", capability: "content.view", support: true },
-  "GET /automation/standing-grants": { kind: "workspace", capability: "content.view", support: true },
+  "GET /automation/standing-grants": { kind: "workspace", capability: "content.view" },
   // Standing grants belong to Owners and Admins, who hold workspace.manage.
   "POST /automation/standing-grants": { kind: "workspace", capability: "workspace.manage" },
   "POST /automation/standing-grants/:grantId/renew": { kind: "workspace", capability: "workspace.manage" },

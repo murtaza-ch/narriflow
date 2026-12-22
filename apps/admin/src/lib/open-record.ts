@@ -14,7 +14,8 @@ export function listSearchWithRecord<Schema extends z.ZodObject>(schema: Schema)
 }
 
 /** Opening and closing replace the history entry, so Back still pages the list. */
-export function recordLink(to: "/announcements" | "/flags" | "/audit" | "/coupons", id: string | undefined): LinkProps {
+/** `.` is the current page, for a list shown at more than one address. */
+export function recordLink(to: "/announcements" | "/flags" | "/audit" | "/coupons" | ".", id: string | undefined): LinkProps {
   return {
     to,
     search: ((previous: Record<string, unknown>) => ({ ...previous, open: id })) as never,

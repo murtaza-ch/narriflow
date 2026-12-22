@@ -1044,7 +1044,22 @@ export class CampaignOperationService {
       where: { workspaceId: scope.workspaceId, projectId: scope.projectId },
       orderBy: { createdAt: "desc" },
       take: 100,
-      include: {
+      // Named fields only: the row also holds its claim token, lease, idempotency key and stored input.
+      select: {
+        id: true,
+        projectId: true,
+        action: true,
+        status: true,
+        requestedCount: true,
+        succeededCount: true,
+        unchangedCount: true,
+        staleCount: true,
+        ineligibleCount: true,
+        failedCount: true,
+        retryOfId: true,
+        workflowRunId: true,
+        createdAt: true,
+        completedAt: true,
         items: { orderBy: { requestedClipId: "asc" }, select: { id: true, requestedClipId: true, clipId: true, expectedEditorRevision: true, status: true, errorCode: true, settledAt: true } },
         bundle: { select: { id: true, status: true, expiresAt: true, errorCode: true } },
         retries: { select: { id: true, status: true, createdAt: true } },

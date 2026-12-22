@@ -31,7 +31,6 @@ const ALLOWED = [
   "GET /api/audio-assets",
   "GET /api/audio-assets/:id/playback-url",
   "GET /api/automation",
-  "GET /api/automation/standing-grants",
   "GET /api/autopilot/rules",
   "GET /api/billing/state",
   "GET /api/brand-fonts",
@@ -40,7 +39,6 @@ const ALLOWED = [
   "GET /api/brand-profiles/:id",
   "GET /api/brand-profiles/:id/detail",
   "GET /api/brand-profiles/:id/scene-templates",
-  "GET /api/brand-profiles/:id/usage",
   "GET /api/brand-profiles/default",
   "GET /api/brand-templates",
   "GET /api/brand-templates/:id",
@@ -48,7 +46,6 @@ const ALLOWED = [
   "GET /api/brand-templates/:id/profile",
   "GET /api/home",
   "GET /api/ingest/:projectId",
-  "GET /api/ingest/configuration",
   "GET /api/performance/guidance",
   "GET /api/performance/what-worked",
   "GET /api/projects",
@@ -90,7 +87,6 @@ const ALLOWED = [
   "GET /api/visual-assets",
   "GET /api/workspace",
   "GET /api/workspace/bootstrap",
-  "GET /api/workspace/calendar/composer-options",
   "GET /api/workspace/calendar/filters",
   "GET /api/workspace/calendar/posts",
   "GET /api/workspace/censor-words",
@@ -207,10 +203,13 @@ function setup({ staff = staffAccount("support"), session = record(), identity =
     })),
   );
   const resolveWorkspaceContext = mock(async () => membership);
+  const presignAvatarUrls = mock(async (workspaces: { id: string }[]) =>
+    Object.fromEntries(workspaces.map(({ id }) => [id, `r2://bucket/avatars/${id}`])),
+  );
   const sessionRoutes = createSessionRoutes({
     listUserWorkspaces,
     resolveWorkspaceContext,
-    workspaceService: { presignAvatarUrls: async () => ({}) },
+    workspaceService: { presignAvatarUrls },
     projectService: {
       getAuthorizedUsageSummary: async () => ({
         tier: "pro",
@@ -254,6 +253,7 @@ function setup({ staff = staffAccount("support"), session = record(), identity =
     resolveWorkspaceContext,
     loadAppUser,
     listUserWorkspaces,
+    presignAvatarUrls,
   };
 }
 
@@ -332,11 +332,16 @@ describe("viewing as the customer", () => {
     expect(response.status).toBe(200);
     const body = (await response.json()) as {
       user: { id: string };
-      memberships: { id: string }[];
+      memberships: { id: string; role: string; avatarUrl: string }[];
+      capabilities: Record<string, boolean>;
       supportSession: { id: string; workspaceName: string; customer: { email: string } };
     };
     expect(body.user.id).toBe(customer.id);
-    expect(body.memberships.map((m) => m.id)).toEqual([WORKSPACE]);
+    // The customer is the owner; the session reads as a viewer, and every answer is filtered.
+    expect(body.memberships).toEqual([expect.objectContaining({ id: WORKSPACE, role: "viewer", avatarUrl: "" })]);
+    expect(body.capabilities).toMatchObject({ "content.view": true, "content.edit": false, "workspace.manage": false });
+    // The other Workspace's avatar is never signed.
+    expect(world.presignAvatarUrls.mock.calls.map(([workspaces]) => workspaces.map(({ id }) => id))).toEqual([[WORKSPACE]]);
     expect(body.supportSession).toMatchObject({ id: SESSION_ID, workspaceName: "Acme", customer: { email: customer.primaryEmail } });
     expect(world.resolveWorkspaceContext).not.toHaveBeenCalled();
     expect(world.resolveScopedWorkspace).not.toHaveBeenCalled();
@@ -351,7 +356,9 @@ describe("viewing as the customer", () => {
     const response = await world.call(`/api/projects/${OTHER_WORKSPACE}`);
     expect(response.status).toBe(404);
     expect(world.resolveProject).toHaveBeenCalledWith(
-      expect.objectContaining({ actor: expect.objectContaining({ actorUserId: customer.id, workspaceId: WORKSPACE }) }),
+      expect.objectContaining({
+        actor: expect.objectContaining({ actorUserId: customer.id, workspaceId: WORKSPACE, role: "viewer" }),
+      }),
     );
   });
 

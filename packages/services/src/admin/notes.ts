@@ -34,11 +34,23 @@ async function requireSubject(tx: Prisma.TransactionClient, { targetType, target
   if (!found) throw missing(targetType === "user" ? "This user was not found." : "This Workspace was not found.");
 }
 
+/** Lists show every pinned note at once, so there can be no more than that. Pins on a record take turns. */
+async function requirePinRoom(tx: Prisma.TransactionClient, { targetType, targetId }: AdminSubject) {
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`staff-note-pin:${targetId}`}, 0)) IS NULL AS "locked"`;
+  const pinned = await tx.staffNote.count({ where: { targetType, targetId, pinned: true, deletedAt: null } });
+  if (pinned < PINNED_LIMIT) return;
+  throw new ExpectedDomainFailureError({
+    code: "note_pin_limit",
+    kind: "conflict",
+    message: `Only ${PINNED_LIMIT} notes can be pinned here. Unpin one first.`,
+  });
+}
+
 /** The note, if it is there and this staff member may change it: its author or an Owner. */
 async function changeableNote(tx: Prisma.TransactionClient, noteId: string, staff: AdminActionRequest["staff"]) {
   const note = await tx.staffNote.findUnique({
     where: { id: noteId },
-    select: { staffUserId: true, pinned: true, deletedAt: true },
+    select: { targetType: true, targetId: true, staffUserId: true, pinned: true, deletedAt: true },
   });
   if (!note || note.deletedAt) throw missing("This note was not found.");
   if (note.staffUserId !== staff.userId && staff.role !== "owner") {
@@ -115,6 +127,7 @@ export function createAdminNotes(options: AdminNotesOptions) {
     create(subject: AdminSubject, command: Required<AdminNoteCreateCommand>, request: AdminActionRequest) {
       return actions.database(request, async (tx) => {
         await requireSubject(tx, subject);
+        if (command.pinned) await requirePinRoom(tx, subject);
         const note = await tx.staffNote.create({
           data: { ...subject, body: command.body, pinned: command.pinned, staffUserId: request.staff.userId },
           select: { id: true },
@@ -126,6 +139,7 @@ export function createAdminNotes(options: AdminNotesOptions) {
     update(noteId: string, command: AdminNoteUpdateCommand, request: AdminActionRequest) {
       return actions.database(request, async (tx) => {
         const note = await changeableNote(tx, noteId, request.staff);
+        if (command.pinned && !note.pinned) await requirePinRoom(tx, note);
         await tx.staffNote.update({ where: { id: noteId }, data: command, select: { id: true } });
         return {
           result: { id: noteId },

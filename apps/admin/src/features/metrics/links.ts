@@ -12,36 +12,52 @@ const jobs = (kind: AdminJobKind, search: Record<string, unknown> = {}): ListLin
   search,
 });
 
-/** Job lists read 7 days unless asked; older open work needs the longest range. */
-const ALL_OPEN = { updated: "365d" };
-
-const ATTENTION: Readonly<Record<string, ListLink>> = {
-  dispatch_dead_lettered: jobs("runs", { stuck: true }),
-  dispatch_undelivered: jobs("runs", { stuck: true }),
-  render_queue_stuck: jobs("renders", { status: ["queued"], stuck: true }),
-  render_failures: jobs("renders", { status: ["failed"] }),
-  attempts_expired: jobs("runs", { status: ["failed"] }),
-  generation_failures: jobs("runs", { status: ["failed"] }),
-  publish_failures: jobs("posts", { status: ["failed"] }),
-  publish_delay: jobs("posts"),
-  posts_need_attention: jobs("posts", { status: ["needs_attention"], ...ALL_OPEN }),
-  source_refunds_open: jobs("imports", { needsRefund: true, ...ALL_OPEN }),
-  billing_attention: { to: "/workspaces", search: { billingHealth: ["payment_action_required", "attention_required"] } },
+const HOUR_MS = 3_600_000;
+const WINDOW_MS: Readonly<Record<AdminMetricWindow, number>> = {
+  "1h": HOUR_MS,
+  "24h": 24 * HOUR_MS,
+  "7d": 7 * 24 * HOUR_MS,
+  "30d": 30 * 24 * HOUR_MS,
 };
 
-/** Null when no list shows the thing, such as an image job's unknown outcome. */
-export const attentionLink = (key: string): ListLink | null => ATTENTION[key] ?? null;
+/** Health alerts count the hour that ends 5 minutes before they are checked. */
+const ALERT_WINDOW_MS = HOUR_MS + 5 * 60_000;
 
-/** `kind` as `platform-metrics.ts` names failures: `workflow:<stage>`, `execution:<function>`, `render`, `publish` or `dub`. */
-export function failureLink(kind: string, code: string, window: AdminMetricWindow): ListLink {
-  const search = {
-    ...(code === "unknown" ? {} : { q: code }),
-    ...(window === "30d" ? { updated: "30d" } : {}),
-  };
+/** Job lists filter by UTC day, so a window opens on the day it starts in. */
+const since = (ms: number, now: Date) => `${new Date(now.getTime() - ms).toISOString().slice(0, 10)}..`;
+
+/** For counts with no window: without a range, a job list reads 7 days. */
+const EVER = "2000-01-01..";
+
+/** Only what a list holds. Dispatches, execution attempts, generation outcomes and image jobs have none. */
+const ATTENTION: Readonly<Record<string, (now: Date) => ListLink>> = {
+  render_queue_stuck: () => jobs("renders", { status: ["queued"], stuck: true }),
+  // A failed variant leaves its render group failed or partial.
+  render_failures: (now) => jobs("renders", { status: ["failed", "partial"], updated: since(ALERT_WINDOW_MS, now) }),
+  publish_failures: (now) => jobs("posts", { status: ["failed"], updated: since(ALERT_WINDOW_MS, now) }),
+  publish_delay: (now) => jobs("posts", { status: ["posted", "inbox_delivered"], updated: since(ALERT_WINDOW_MS, now) }),
+  posts_need_attention: () => jobs("posts", { status: ["needs_attention"], updated: EVER }),
+  source_refunds_open: () => jobs("imports", { needsRefund: true }),
+  billing_attention: () => ({
+    to: "/workspaces",
+    search: { billingHealth: ["payment_action_required", "attention_required"] },
+  }),
+};
+
+/** Null when no list shows what was counted. */
+export const attentionLink = (key: string, now: Date = new Date()): ListLink | null => ATTENTION[key]?.(now) ?? null;
+
+/** `kind` as `platform-metrics.ts` names failures. No list holds `execution:<function>` or `dub` failures. */
+export function failureLink(
+  kind: string,
+  code: string,
+  window: AdminMetricWindow,
+  now: Date = new Date(),
+): ListLink | null {
+  const search = { ...(code === "unknown" ? {} : { q: code }), updated: since(WINDOW_MS[window], now) };
   const [family, stage] = kind.split(":");
-  if (family === "render") return jobs("renders", { status: ["failed"], ...search });
+  if (family === "render") return jobs("renders", { status: ["failed", "partial"], ...search });
   if (family === "publish") return jobs("posts", { status: ["failed"], ...search });
-  if (family === "dub") return jobs("runs", { type: ["dubbing"], ...search });
   if (family === "workflow" && stage) return jobs("runs", { type: [stage], status: ["failed"], ...search });
-  return jobs("runs", search);
+  return null;
 }

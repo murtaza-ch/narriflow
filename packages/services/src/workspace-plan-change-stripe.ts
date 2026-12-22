@@ -48,6 +48,11 @@ export function ownsSchedule(schedule: Stripe.SubscriptionSchedule, workspaceId:
   return Boolean(workspaceId) && schedule.metadata?.app === "narriflow" && schedule.metadata?.workspaceId === workspaceId;
 }
 
+/** Releases a schedule and keeps the cancellation it carries. Ownership is the caller's check. */
+export async function releaseSchedule(stripe: Stripe, scheduleId: string): Promise<void> {
+  await stripe.subscriptionSchedules.release(scheduleId, { preserve_cancel_date: true }, { idempotencyKey: `narriflow_plan_release_${scheduleId}` });
+}
+
 function futurePhase(schedule: Stripe.SubscriptionSchedule): Phase | null {
   const currentEnd = schedule.current_phase?.end_date;
   if (currentEnd == null) return null;
@@ -273,7 +278,7 @@ export function createStripePlanChangeProvider(stripe: Stripe, catalog: BillingC
   const release = async (schedule: Stripe.SubscriptionSchedule, workspaceId: string) => {
     if (!ownsSchedule(schedule, workspaceId)) throw new WorkspaceBillingError("plan_change_schedule_conflict");
     try {
-      await stripe.subscriptionSchedules.release(schedule.id, { preserve_cancel_date: true }, { idempotencyKey: `narriflow_plan_release_${schedule.id}` });
+      await releaseSchedule(stripe, schedule.id);
     } catch (error) {
       planChangeFailure(error, "plan_change_conflict");
     }

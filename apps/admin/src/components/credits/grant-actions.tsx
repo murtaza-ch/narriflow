@@ -4,8 +4,8 @@ import { Input } from "@narriflow/ui/components/input";
 import { ADMIN_GRANT_MAX_CREDITS } from "@narriflow/validators/admin/credits";
 import { type ReactElement, useState } from "react";
 import { formatNumber } from "../../lib/format";
+import { useWrite } from "../../lib/use-write";
 import { ActionDialog } from "../action-dialog";
-import { useCreditsWrite } from "./use-credits-write";
 
 export function GrantCreditsAction({ workspaceId, limit, trigger }: {
   workspaceId: string;
@@ -13,7 +13,7 @@ export function GrantCreditsAction({ workspaceId, limit, trigger }: {
   limit: number;
   trigger: ReactElement<{ onClick?: () => void; disabled?: boolean }>;
 }) {
-  const write = useCreditsWrite();
+  const write = useWrite();
   const [typed, setTyped] = useState("");
   const credits = Number(typed);
   const valid = Number.isInteger(credits) && credits >= 1 && credits <= ADMIN_GRANT_MAX_CREDITS;
@@ -49,7 +49,7 @@ export function RevokeGrantAction({ workspaceId, grantId, credits, trigger }: {
   credits: number;
   trigger: ReactElement<{ onClick?: () => void; disabled?: boolean }>;
 }) {
-  const write = useCreditsWrite();
+  const write = useWrite();
   return (
     <ActionDialog
       trigger={trigger}

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { planChangeQuoteSchema, planChangeResultSchema } from "../billing-plan-change";
 import { billingIntervalSchema, paidPricingTierSchema, pricingTierSchema } from "../pricing";
 import { adminReasonSchema } from "./audit";
-import { adminBoolean, adminListQuery, adminMultiSelect, adminPage } from "./list";
+import { adminBoolean, adminDateRange, adminListQuery, adminMultiSelect, adminPage } from "./list";
 import { ADMIN_BILLING_HEALTH } from "./workspaces";
 
 export const ADMIN_PROVIDER_STATUSES = [
@@ -27,6 +27,8 @@ export const adminSubscriptionsListQuery = adminListQuery({
     endsSoon: adminBoolean(),
     /** Past due, unpaid, or health that needs a person. */
     needsAttention: adminBoolean(),
+    /** The day the current period ends or renews (UTC). */
+    renewing: adminDateRange(),
   },
   sorts: ["currentPeriodEndAt", "firstPastDueAt", "lastVerifiedAt", "createdAt"],
   defaultSort: "currentPeriodEndAt:asc",
@@ -192,6 +194,8 @@ export const adminFreePlanEndDateInput = z.strictObject({ subscriptionId, endsOn
 export const adminRefundInput = z.strictObject({
   chargeId: z.string().regex(/^(ch|py)_[A-Za-z0-9_]{1,128}$/),
   amountCents: z.number().int().positive().max(100_000_000),
+  /** What had been refunded on the screen that asked, so a second refund is never made blind. */
+  refundedCents: z.number().int().min(0).max(100_000_000),
   reason: adminReasonSchema,
 });
 

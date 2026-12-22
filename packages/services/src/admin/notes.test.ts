@@ -7,12 +7,20 @@ import { createAdminNotes } from "./notes";
 
 const SECRET = "The customer said their card was stolen.";
 
-function build() {
+function build({ pinned = 0 } = {}) {
   const note = { staffUserId: "author", pinned: false, deletedAt: null as Date | null, body: "first" };
   const finished: unknown[] = [];
+  const created: unknown[] = [];
   const tx = {
+    $queryRaw: async () => [],
+    user: { findUnique: async () => ({ id: "user-1" }) },
     staffNote: {
       findUnique: async () => note,
+      count: async () => pinned,
+      create: async ({ data }: { data: unknown }) => {
+        created.push(data);
+        return { id: "new" };
+      },
       update: async ({ data }: { data: Partial<typeof note> }) => Object.assign(note, data),
     },
   };
@@ -33,7 +41,7 @@ function build() {
     transaction: (run) => run(tx),
   };
   const notes = createAdminNotes({ actions: createAdminActions(store) as unknown as AdminActions });
-  return { note, finished, notes };
+  return { note, finished, created, notes };
 }
 
 function request(userId: string, role: StaffRole): AdminActionRequest {
@@ -80,5 +88,28 @@ describe("changing a note", () => {
     await notes.update("n", { body: SECRET }, request("author", "support"));
     expect(JSON.stringify(finished)).not.toContain(SECRET);
     expect(finished).toMatchObject([{ status: "succeeded", changes: { noteId: "n", textChanged: true } }]);
+  });
+});
+
+describe("pinning", () => {
+  const subject = { targetType: "user" as const, targetId: "user-1" };
+  const staff = request("author", "support");
+
+  test("stops at the 50 a list can show, for a new note and an old one", async () => {
+    const { note, created, notes } = build({ pinned: 50 });
+    expect(await code(notes.create(subject, { body: "one more", pinned: true }, staff))).toBe("note_pin_limit");
+    expect(await code(notes.update("n", { pinned: true }, staff))).toBe("note_pin_limit");
+    expect(created).toEqual([]);
+    expect(note.pinned).toBe(false);
+  });
+
+  test("leaves unpinned notes, edits of a pinned one and the 50th pin alone", async () => {
+    const full = build({ pinned: 50 });
+    expect(await code(full.notes.create(subject, { body: "plain", pinned: false }, staff))).toBe("resolved");
+    full.note.pinned = true;
+    expect(await code(full.notes.update("n", { body: "edited", pinned: true }, staff))).toBe("resolved");
+
+    const room = build({ pinned: 49 });
+    expect(await code(room.notes.update("n", { pinned: true }, staff))).toBe("resolved");
   });
 });

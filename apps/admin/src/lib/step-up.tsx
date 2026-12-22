@@ -7,6 +7,7 @@ import { useReverification, useSession } from "@clerk/react";
 import { isApiErrorCode } from "@narriflow/api-client";
 import { isReverificationHint, reverificationError } from "@clerk/shared/authorization-errors";
 import { createContext, type ReactNode, useCallback, useContext, useRef } from "react";
+import { StepUpError } from "./action-form";
 import { canReverify, NO_FACTOR_MESSAGE } from "./reverification-factors";
 
 /**
@@ -50,7 +51,7 @@ export function ClerkStepUpProvider({ children }: { children: ReactNode }) {
         // If Clerk cannot say, its dialog opens and reports what it finds.
         .catch(() => null);
       if (verification && !canReverify(verification.supportedFirstFactors)) {
-        throw new Error(NO_FACTOR_MESSAGE);
+        throw new StepUpError(NO_FACTOR_MESSAGE);
       }
       onVerifying?.(true);
       return reverificationError({ level: "first_factor", afterMinutes: 10 });
@@ -62,7 +63,7 @@ export function ClerkStepUpProvider({ children }: { children: ReactNode }) {
       try {
         const result: unknown = await guarded({ run, onVerifying });
         if (isReverificationHint(result)) {
-          throw new Error("Your identity could not be confirmed. Sign out, sign in again and retry.");
+          throw new StepUpError("Your identity could not be confirmed. Sign out, sign in again and retry.");
         }
         return result as Result;
       } finally {

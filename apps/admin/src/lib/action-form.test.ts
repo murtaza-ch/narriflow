@@ -1,6 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { ApiError } from "@narriflow/api-client";
-import { canSubmitAction, describeActionFailure, isOutcomeUnknown, REASON_MAX } from "./action-form";
+import {
+  canSubmitAction,
+  describeActionFailure,
+  isOutcomeUnknown,
+  REASON_MAX,
+  StepUpError,
+  staysUnresolved,
+} from "./action-form";
 
 const form = { requireReason: true, reason: "Duplicate charge", confirmText: undefined, typed: "", ready: true };
 
@@ -43,4 +50,23 @@ test("only a clear refusal lets the next attempt use a new key", () => {
   expect(isOutcomeUnknown(error(502))).toBe(true);
   expect(isOutcomeUnknown(error(409, "action_in_progress"))).toBe(true);
   expect(isOutcomeUnknown(new Error("network"))).toBe(true);
+});
+
+test("a write past its deadline, or with no answer at all, may have happened", () => {
+  const timeout = new DOMException("signal timed out", "TimeoutError");
+  expect(isOutcomeUnknown(timeout)).toBe(true);
+  expect(describeActionFailure(timeout).message).toBe("The server did not answer in time.");
+  expect(describeActionFailure(timeout).note).toContain("may have gone through");
+});
+
+test("an identity check that could not be done is a refusal", () => {
+  expect(isOutcomeUnknown(new StepUpError("Add a password."))).toBe(false);
+});
+
+test("once an outcome is unknown, a later refusal does not let go of the submission", () => {
+  const refusal = new ApiError({ code: "rate_limited", message: "No.", status: 429, requestId: "req_1" });
+  const lost = new ApiError({ code: "network_error", message: "No.", status: 0 });
+  expect(staysUnresolved(false, refusal)).toBe(false);
+  expect(staysUnresolved(false, lost)).toBe(true);
+  expect(staysUnresolved(true, refusal)).toBe(true);
 });

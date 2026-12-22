@@ -9,10 +9,10 @@ import { CopyableId } from "../../components/copyable-id";
 import { DetailDrawer } from "../../components/detail-drawer";
 import { ErrorState } from "../../components/error-state";
 import { Property, PropertyList } from "../../components/property-list";
+import { outcomeOf } from "../../lib/audit-outcome";
 import { formatUtc } from "../../lib/format";
 import { useAdminApi } from "../../lib/use-admin-api";
 import { OutcomeBadge, Target } from "./labels";
-import { outcomeOf } from "./outcome";
 
 export function AuditDrawer({ id, onClose }: { id: string | undefined; onClose(): void }) {
   const { transport, scope } = useAdminApi();

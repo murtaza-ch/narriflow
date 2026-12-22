@@ -242,6 +242,13 @@ describe("createRouteApp", () => {
     );
   });
 
+  test("refuses to open a support session route that a viewer may not call", () => {
+    const open = (capability: "content.view" | "brand.manage") =>
+      createRouteApp({ "GET /a": { kind: "workspace", capability, support: true } }).get("/a", ok);
+    expect(() => open("content.view")).not.toThrow();
+    expect(() => open("brand.manage")).toThrow("a viewer may not call");
+  });
+
   test("refuses every other way of adding routes", () => {
     const app = createRouteApp(table) as unknown as Record<string, (...args: unknown[]) => unknown>;
     for (const name of ["use", "all", "on", "route", "mount", "options", "basePath"]) {

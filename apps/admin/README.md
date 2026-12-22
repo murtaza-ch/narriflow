@@ -24,7 +24,7 @@ bun run --cwd apps/admin build   # writes dist/, and regenerates src/routeTree.g
 | --- | --- |
 | `src/routes` | One thin file per address. `_staff` is the signed-in layout; detail tabs are child routes, one file each. |
 | `src/features/<resource>` | That resource's columns, filters, dialogs and views. A feature never imports another feature. |
-| `src/components` | Shared pieces. They know nothing about any resource. |
+| `src/components` | Shared pieces. The top level knows nothing about any resource. `components/<domain>` (`billing`, `credits`) holds the actions that more than one feature uses. |
 | `src/lib` | Session, API access, URL state, formatting, navigation. |
 | `src/dev` | The component screen and its fixtures. |
 
@@ -86,20 +86,34 @@ Style with theme tokens only. Reuse `packages/ui/src/components` before writing 
 
 5. **Detail**: the parent route renders `DetailLayout` with `tabs` (links to its child routes), `aside` and `<Outlet />`. Build the inside from `Panel`, `PropertyList`, `Timeline`, `StatCard` and `ChartCard`.
 
-6. **Changes** go through `ActionDialog`:
+6. **Changes** are a command in `packages/api-client/src/admin/<resource>.ts`. `adminWrite` adds the idempotency key and a 60 second deadline, then refreshes `audit` and the resources you name. Name every one whose screens show what changed.
+
+   ```ts
+   export function suspendAdminWidget(context: AdminWrite, id: string, reason: string) {
+     return adminWrite(context, ["widgets", "workspaces"], (client, request) =>
+       widgetsClient(client)[":id"].suspend.$post({ param: { id }, json: { reason } }, request),
+     );
+   }
+   ```
+
+   The screen calls it from an `ActionDialog`, with `useWrite` for the context:
 
    ```tsx
+   const write = useWrite();
+
    <ActionDialog
      permission="workspace.suspend"
      trigger={<Button>Suspend</Button>}
      title="Suspend widget"
      confirmLabel="Suspend"
      destructive
-     onSubmit={({ reason, idempotencyKey }) => suspend.mutateAsync({ reason, idempotencyKey })}
+     onSubmit={({ reason, idempotencyKey }) => suspendAdminWidget(write(idempotencyKey), widget.id, reason)}
    />
    ```
 
-   It asks for the reason, keeps its idempotency key for every retry until the server clearly refuses, runs Clerk step-up when the API answers `reverification_required`, and disables itself with the required role when the person lacks the permission. The API checks every permission again; `useCan` only shapes the UI. Extra fields are children: hold their state outside, reset it in `onOpen`, and report validity with `ready`.
+   The dialog asks for the reason, takes a new idempotency key after a clear refusal, runs Clerk step-up when the API answers `reverification_required`, and blocks itself with the required role when the person lacks the permission. The API checks every permission again; `useCan` only shapes the UI. Extra fields are children: hold their state outside, reset it in `onOpen`, and report validity with `ready`.
+
+   When the outcome is unknown (no answer, a server error, the deadline) the dialog freezes what was sent and only offers to send it again, or to start a new change. That state lives in the dialog, so it must stay mounted. A dialog with a `trigger` does; one that a menu opens uses `useMenuDialogs`.
 
 7. **Command palette**: to find records as well as pages, add a provider to `searchProviders` in `src/lib/search-providers.ts`.
 

@@ -7,14 +7,14 @@ import type {
   AdminSubject,
   AdminSubjectType,
 } from "@narriflow/validators/admin/notes";
-import type { QueryClient } from "@tanstack/query-core";
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
-import { type ApiTransport, IDEMPOTENCY_KEY_HEADER, type IdentityScope } from "../core";
+import type { ApiTransport, BoundTransport, IdentityScope } from "../core";
 import { createRpcClient } from "../rpc";
-import { type AdminResource, adminKey, invalidateAdmin } from ".";
+import { type AdminResource, adminKey } from ".";
+import { type AdminWrite, type AdminWriteRequest, adminWrite } from "./write";
 
-function notesClient(transport: ApiTransport, scope: IdentityScope) {
-  return createRpcClient<NotesRoutes>(transport.identity(scope)).admin;
+function notesClient(transport: BoundTransport) {
+  return createRpcClient<NotesRoutes>(transport).admin;
 }
 
 export function adminNotesOptions(
@@ -23,7 +23,7 @@ export function adminNotesOptions(
   subject: AdminSubject,
   query: AdminNotesListQuery,
 ) {
-  const client = notesClient(transport, scope);
+  const client = notesClient(transport.identity(scope));
   return queryOptions({
     queryKey: adminKey(scope, "notes", "list", { ...subject, query }),
     queryFn: async ({ signal }) => {
@@ -38,7 +38,7 @@ export function adminNotesOptions(
 }
 
 export function adminTagsOptions(transport: ApiTransport, scope: IdentityScope, subject: AdminSubject) {
-  const client = notesClient(transport, scope);
+  const client = notesClient(transport.identity(scope));
   return queryOptions({
     queryKey: adminKey(scope, "notes", "detail", { ...subject, part: "tags" }),
     queryFn: async ({ signal }) => {
@@ -50,7 +50,7 @@ export function adminTagsOptions(transport: ApiTransport, scope: IdentityScope, 
 
 /** Every label in use, for a list's tag filter. */
 export function adminTagLabelsOptions(transport: ApiTransport, scope: IdentityScope, targetType: AdminSubjectType) {
-  const client = notesClient(transport, scope);
+  const client = notesClient(transport.identity(scope));
   return queryOptions({
     queryKey: adminKey(scope, "notes", "list", { targetType, part: "labels" }),
     queryFn: async ({ signal }) => {
@@ -60,44 +60,23 @@ export function adminTagLabelsOptions(transport: ApiTransport, scope: IdentitySc
   });
 }
 
-/** What a mutation needs: where to send it, and which cache to refresh after. */
-export interface AdminNotesWrite {
-  transport: ApiTransport;
-  queryClient: QueryClient;
-  scope: IdentityScope;
-  idempotencyKey: string;
-}
-
-async function write<Result>(
-  { transport, queryClient, scope, idempotencyKey }: AdminNotesWrite,
+const write = <Result>(
+  context: AdminWrite,
   changed: AdminResource[],
-  send: (
-    client: ReturnType<typeof notesClient>,
-    options: { headers: Record<string, string> },
-  ) => Promise<{ json(): Promise<Result> }>,
-): Promise<Result> {
-  try {
-    const response = await send(notesClient(transport, scope), {
-      headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
-    });
-    return await response.json();
-  } finally {
-    // Also after a failure: the change may have landed, or the note may be gone.
-    await invalidateAdmin(queryClient, scope, "notes", "audit", ...changed);
-  }
-}
+  send: (client: ReturnType<typeof notesClient>, request: AdminWriteRequest) => Promise<{ json(): Promise<Result> }>,
+) => adminWrite(context, ["notes", ...changed], (client, request) => send(notesClient(client), request));
 
-export function createAdminNote(context: AdminNotesWrite, subject: AdminSubject, json: AdminNoteCreateCommand) {
+export function createAdminNote(context: AdminWrite, subject: AdminSubject, json: AdminNoteCreateCommand) {
   return write(context, [], (client, options) =>
     client.notes[":targetType"][":targetId"].$post({ param: subject, json }, options),
   );
 }
 
-export function updateAdminNote(context: AdminNotesWrite, id: string, json: AdminNoteUpdateCommand) {
+export function updateAdminNote(context: AdminWrite, id: string, json: AdminNoteUpdateCommand) {
   return write(context, [], (client, options) => client.notes[":id"].$patch({ param: { id }, json }, options));
 }
 
-export function deleteAdminNote(context: AdminNotesWrite, id: string) {
+export function deleteAdminNote(context: AdminWrite, id: string) {
   return write(context, [], (client, options) => client.notes[":id"].$delete({ param: { id } }, options));
 }
 
@@ -105,13 +84,13 @@ export function deleteAdminNote(context: AdminNotesWrite, id: string) {
 const subjectResource = (subject: AdminSubject): AdminResource =>
   subject.targetType === "user" ? "users" : "workspaces";
 
-export function addAdminTag(context: AdminNotesWrite, subject: AdminSubject, label: string) {
+export function addAdminTag(context: AdminWrite, subject: AdminSubject, label: string) {
   return write(context, [subjectResource(subject)], (client, options) =>
     client.tags[":targetType"][":targetId"].$post({ param: subject, json: { label } }, options),
   );
 }
 
-export function removeAdminTag(context: AdminNotesWrite, subject: AdminSubject, label: string) {
+export function removeAdminTag(context: AdminWrite, subject: AdminSubject, label: string) {
   return write(context, [subjectResource(subject)], (client, options) =>
     client.tags[":targetType"][":targetId"].$delete({ param: subject, query: { label } }, options),
   );

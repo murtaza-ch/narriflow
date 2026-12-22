@@ -37,8 +37,8 @@ const store: AdminActionStore<Prisma.TransactionClient> = {
   },
   async claim(id, previous, next) {
     const { count } = await database().adminAuditEvent.updateMany({
-      where: { id, status: "started", startedAt: previous },
-      data: { startedAt: next },
+      where: { id, status: { in: ["started", "failed"] }, startedAt: previous },
+      data: { status: "started", startedAt: next, finishedAt: null, errorCode: null },
     });
     return count === 1;
   },

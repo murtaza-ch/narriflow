@@ -1,6 +1,7 @@
 /**
  * The admin dashboard's cache. Its keys share no prefix with the product's, and
- * each resource's queries and mutations live in `./<resource>`.
+ * each resource's queries and mutations live in `./<resource>`. Mutations go
+ * through `./write`.
  */
 import type { QueryClient } from "@tanstack/query-core";
 import { type CanonicalValue, canonicalize, type IdentityScope } from "../core";

@@ -9,7 +9,7 @@ export const brandAdmission = {
   "GET /brand-profiles/:id": { kind: "workspace", capability: "content.view", support: true },
   "GET /brand-profiles/:id/detail": { kind: "workspace", capability: "content.view", support: true },
   // Only managers see what deleting a profile would affect (the delete dialog).
-  "GET /brand-profiles/:id/usage": { kind: "workspace", capability: "brand.manage", support: true },
+  "GET /brand-profiles/:id/usage": { kind: "workspace", capability: "brand.manage" },
   "POST /brand-profiles": { kind: "workspace", capability: "brand.manage", deferRateRefusal: true },
   "POST /brand-profiles/logo/presign": { kind: "workspace", capability: "brand.manage", rate: { scope: "actor", prefix: "logo-presign", limit: 30 } },
   "PATCH /brand-profiles/:id": { kind: "workspace", capability: "brand.manage" },

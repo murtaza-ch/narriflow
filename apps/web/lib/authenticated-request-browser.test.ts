@@ -5,6 +5,7 @@ import {
   authenticatedActionResultMessage,
   classifyAuthenticatedRequestFailure,
   isAuthenticatedActionFailure,
+  creditsUpgradePrompt,
   upgradePromptFromFailure,
 } from "./authenticated-request-browser";
 
@@ -344,6 +345,16 @@ describe("upgradePromptFromFailure", () => {
     expect(
       classifyAuthenticatedRequestFailure({ error: "workspace_processing_capacity_reached" }, "/upload"),
     ).toMatchObject({ kind: "wait", retryAfterSeconds: 60 });
+  });
+
+  test("counts a monthly allowance staff set above the plan's, which every plan keeps", () => {
+    const details = { tier: "free", maxSeconds: 3600, seconds: 100 * 60, spentCredits: 250, requestedCredits: 100 };
+    const offered = (patch: object) => upgradePromptFromFailure({ error: "upload_too_long", details: { ...details, ...patch } })?.tier;
+    // 350 credits are more than Creator's own 300, but not more than the 1,000 it would keep.
+    expect(offered({})).toBe("pro");
+    expect(offered({ limitCredits: 1000 })).toBe("creator");
+    // Nothing to sell when the allowance in effect already covers the video.
+    expect(creditsUpgradePrompt("free", 0, 500, 0, 1000)).toBeNull();
   });
 
   test("offers a longer-video plan only when one admits the source", () => {

@@ -37,8 +37,10 @@ function build() {
     },
     async claim(id, previous, next) {
       const row = rows.get(id);
-      if (row?.status !== "started" || row.startedAt.getTime() !== previous.getTime()) return false;
-      row.startedAt = next;
+      if ((row?.status !== "started" && row?.status !== "failed") || row.startedAt.getTime() !== previous.getTime()) {
+        return false;
+      }
+      Object.assign(row, { status: "started", startedAt: next, errorCode: null });
       return true;
     },
     async finish(id, claimedAt, finish, tx) {
@@ -120,6 +122,8 @@ describe("database actions", () => {
     expect(await run({ input: { credits: 200 } })).toBe("idempotency_key_reused");
     expect(await run({ target: { type: "workspace", id: "ws-2" } })).toBe("idempotency_key_reused");
     expect(await run({ action: "workspace.suspend" })).toBe("idempotency_key_reused");
+    expect(await run({ target: { type: "workspace", id: "ws-1", workspaceId: "ws-2" } })).toBe("idempotency_key_reused");
+    expect(await run({ reason: "Another reason" })).toBe("idempotency_key_reused");
     expect(await run({ staff: { userId: "staff-2", email: "b@example.com", role: "admin" } })).toBe("resolved");
   });
 
@@ -148,17 +152,23 @@ describe("database actions", () => {
     expect(row()).toMatchObject({ status: "refused", errorCode: "plan_limit" });
   });
 
-  test("an unexpected failure rolls back, finishes as failed and is not run again", async () => {
-    const { actions, writes, row } = build();
+  test("an unexpected failure rolls back, finishes as failed and the same key runs it again", async () => {
+    const { actions, writes, row, advance } = build();
+    let down = true;
     const run = () =>
       actions.database(request(), async (tx) => {
-        tx.writes.push("partial");
-        throw new Error("boom");
+        tx.writes.push("grant");
+        if (down) throw new Error("boom");
+        return { result: {} };
       });
     expect(await code(run())).toBe("boom");
     expect(writes).toEqual([]);
     expect(row()).toMatchObject({ status: "failed" });
-    expect(await code(run())).toBe("action_failed");
+    down = false;
+    advance(1);
+    expect(await code(run())).toBe("resolved");
+    expect(writes).toEqual(["grant"]);
+    expect(row()).toMatchObject({ status: "succeeded", errorCode: null });
   });
 
   test("an audit row that cannot be finished rolls the change back", async () => {
@@ -197,6 +207,30 @@ describe("provider actions", () => {
     expect(seen).toEqual(["audit-1", "audit-1"]);
     expect(rows()).toBe(1);
     expect(row()).toMatchObject({ status: "succeeded" });
+  });
+
+  test("a lost provider answer is recovered at once under the same ID, by one caller", async () => {
+    const { actions, row, rows, advance } = build();
+    const made = new Set<string>();
+    let calls = 0;
+    let lost = true;
+    const run = () =>
+      actions.provider(request(), async (auditEventId) => {
+        calls += 1;
+        made.add(auditEventId);
+        if (lost) throw new Error("socket hang up");
+        return { result: { refunded: made.size } };
+      });
+    expect(await code(run())).toBe("socket hang up");
+    expect(row()).toMatchObject({ status: "failed" });
+
+    lost = false;
+    advance(1);
+    const [first, second] = await Promise.all([code(run()), code(run())]);
+    expect([first, second].sort()).toEqual(["action_in_progress", "resolved"]);
+    expect(calls).toBe(2);
+    expect(await run()).toEqual({ refunded: 1 });
+    expect(rows()).toBe(1);
   });
 
   test("a request whose claim was taken over does not report success", async () => {

@@ -16,6 +16,7 @@ import {
 } from "@narriflow/validators/admin/staff";
 import { useQuery } from "@tanstack/react-query";
 import { Lock } from "lucide-react";
+import { BlockedButton } from "../../components/blocked-button";
 import { FilterBar } from "../../components/filters/filter-bar";
 import type { FilterDefinition } from "../../components/filters/types";
 import { Page } from "../../components/page";
@@ -110,11 +111,11 @@ function RowActions({ member }: { member: AdminStaffRow }) {
       : null;
   if (blocked) {
     return (
-      <Box as="span" title={blocked} display="inline-flex">
-        <Button size="xs" variant="ghost" disabled aria-label={`Change access: ${blocked}`}>
+      <BlockedButton reason={blocked}>
+        <Button size="xs" variant="ghost">
           Change role
         </Button>
-      </Box>
+      </BlockedButton>
     );
   }
   return (

@@ -76,7 +76,10 @@ export interface AdminAuditFinish {
 export interface AdminActionStore<Tx> {
   /** Commits a `started` row, or returns the row that already holds this staff member's key. */
   start(row: NewAdminAuditRow): Promise<{ created: boolean; record: AdminAuditRecord }>;
-  /** Takes over an abandoned row: true only if it is still `started` since `previous`. */
+  /**
+   * Takes over an abandoned or `failed` row and marks it `started` since `next`:
+   * true for one caller only, while the row is unfinished or failed since `previous`.
+   */
   claim(id: string, previous: Date, next: Date): Promise<boolean>;
   /** Finishes a row still `started` since `claimedAt`; false when another request took it over. */
   finish(id: string, claimedAt: Date, finish: AdminAuditFinish, tx?: Tx): Promise<boolean>;
@@ -114,6 +117,8 @@ export function createAdminActions<Tx>(store: AdminActionStore<Tx>, now: () => D
       action: request.action,
       targetType: target.type,
       targetId: target.id,
+      workspaceId: target.workspaceId ?? null,
+      reason: request.reason ?? null,
       input: request.input,
     });
     const claimedAt = now();
@@ -138,21 +143,19 @@ export function createAdminActions<Tx>(store: AdminActionStore<Tx>, now: () => D
         "This Idempotency-Key was already used for a different request.",
       );
     }
-    if (record.status === "started") {
-      const abandoned = claimedAt.getTime() - record.startedAt.getTime() >= ADMIN_ACTION_ABANDONED_AFTER_MS;
-      if (!abandoned || !(await store.claim(record.id, record.startedAt, claimedAt))) throw inProgress();
+    // A failed run runs again under the same ID, so a provider change whose answer
+    // was lost is found instead of made twice. A failed database run rolled back.
+    if (record.status === "started" || record.status === "failed") {
+      const running =
+        record.status === "started" &&
+        claimedAt.getTime() - record.startedAt.getTime() < ADMIN_ACTION_ABANDONED_AFTER_MS;
+      if (running || !(await store.claim(record.id, record.startedAt, claimedAt))) throw inProgress();
       return { replayed: false, id: record.id, claimedAt };
     }
     request.onRecorded?.({ auditEventId: record.id, replayed: true });
     if (record.status === "refused") {
       const stored = record.result as StoredRefusal;
       throw new ExpectedDomainFailureError({ ...stored, code: record.errorCode ?? "request_failed" });
-    }
-    if (record.status === "failed") {
-      throw refusal(
-        API_PLATFORM_ERROR_CODES.actionFailed,
-        "This action failed. Check the result before you try again.",
-      );
     }
     return { replayed: true, answer: record.result as Answer };
   }
@@ -219,7 +222,7 @@ export function createAdminActions<Tx>(store: AdminActionStore<Tx>, now: () => D
     /**
      * For changes at a provider (Stripe, Clerk): the call runs outside any
      * transaction and must derive its provider keys from `auditEventId`, because
-     * an abandoned action is run again under the same ID.
+     * an abandoned or failed action is run again under the same ID.
      */
     async provider<Result extends object, Once extends object = Record<never, never>>(
       request: AdminActionRequest,

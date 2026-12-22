@@ -1,4 +1,4 @@
-import { appendBillingLeaseWatchdog, queueBillingReconciliation, recoverBillingReconciliation, type BillingReconciliationClaim } from "./billing-reconciliation";
+import { appendBillingLeaseWatchdog, claimSurvivesQueueing, commandClaimId, queueBillingReconciliation, recoverBillingReconciliation, type BillingReconciliationClaim } from "./billing-reconciliation";
 import { deliverExecutionDispatches } from "./execution-dispatch-runtime";
 import { readExecutionAdmission } from "./execution-admission";
 import { appendProgressRevocation, deliverProgressAfterCommit } from "./progress-outbox";
@@ -189,6 +189,8 @@ export interface ProviderSubscription {
   currentPeriodEnd: Date | null;
   trialEnd: Date | null;
   cancelAtPeriodEnd: boolean;
+  /** When the provider will cancel it, `null` when it has no such date. */
+  cancelAt?: Date | null;
   planChange?: BillingPlanChange | null;
   planScheduleId?: string | null;
   /** A free plan from Narriflow: a trial that ends at `trialEnd` and never charges. */
@@ -299,6 +301,11 @@ export interface WorkspaceBillingProvider extends WorkspacePlanChangeProvider {
     input: { workspaceId: string; subscriptionId: string },
     idempotencyKey: string,
   ): Promise<void>;
+  /** Sets a free plan's cancellation back to the end of its trial. */
+  endFreePlanAtTrialEnd?(
+    input: { workspaceId: string; subscriptionId: string; trialEnd: Date },
+    idempotencyKey: string,
+  ): Promise<void>;
 }
 
 export interface ProviderCheckoutSession {
@@ -398,6 +405,8 @@ export interface WorkspaceBillingStore extends WorkspacePlanChangeStore {
     workspaceId: string;
     now: Date;
     leaseMs: number;
+    /** A command changing the provider, whose claim a queued reconcile must wait for. */
+    command?: true;
   }): Promise<{
     workspaceId: string;
     attemptId: string;
@@ -1133,7 +1142,8 @@ export function createPrismaWorkspaceBillingStore(options: {
           const account = await tx.workspaceBillingAccount.findUniqueOrThrow({ where: { id: attempt.billingAccount.id } });
           const [clock] = await tx.$queryRaw<Array<{ now: Date }>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS "now"`;
           if (!clock) throw new WorkspaceBillingAttemptLost();
-          const reconciling = account.reconcileAttemptId !== null && account.leaseExpiresAt !== null && account.leaseExpiresAt > clock.now;
+          const reconciling = account.reconcileAttemptId !== null && account.leaseExpiresAt !== null && account.leaseExpiresAt > clock.now &&
+            !claimSurvivesQueueing(account.reconcileAttemptId, account.leaseExpiresAt, clock.now);
           await tx.workspaceBillingAccount.update({
             where: { id: attempt.billingAccount.id },
             data: {
@@ -1312,7 +1322,7 @@ export function createPrismaWorkspaceBillingStore(options: {
         await tx.workspaceBillingAccount.update({ where: { workspaceId: input.workspaceId }, data: { nextReconcileAt: clock.now } });
         const reference = await queueBillingReconciliation(tx, input.workspaceId);
         const account = await tx.workspaceBillingAccount.update({ where: { workspaceId: input.workspaceId },
-          data: { reconcileAttemptId: randomUUID(), reconciliationEpoch: epoch,
+          data: { reconcileAttemptId: input.command ? commandClaimId() : randomUUID(), reconciliationEpoch: epoch,
             leaseExpiresAt: new Date(clock.now.getTime() + input.leaseMs), attemptCount: { increment: 1 } } });
         const watchdogId = await appendBillingLeaseWatchdog(tx, reference, account.leaseExpiresAt!);
         return { claim: { workspaceId: account.workspaceId, attemptId: account.reconcileAttemptId!, attemptCount: account.attemptCount, dueAt: account.nextReconcileAt },
@@ -1324,8 +1334,9 @@ export function createPrismaWorkspaceBillingStore(options: {
         await prisma.$transaction(async tx => {
           const { epoch } = await readExecutionAdmission(tx);
           if (epoch !== prepared.reference.deploymentEpoch) return;
+          // By attempt alone: a command's claim outlives a later generation.
           await tx.workspaceBillingAccount.updateMany({ where: { workspaceId: input.workspaceId, reconciliationEpoch: epoch,
-            reconciliationGeneration: prepared.reference.generation, reconcileAttemptId: prepared.claim.attemptId },
+            reconcileAttemptId: prepared.claim.attemptId },
             data: { reconcileAttemptId: null, leaseExpiresAt: null, attemptCount: { decrement: 1 } } });
         });
         throw error;
@@ -1362,8 +1373,8 @@ export function createPrismaWorkspaceBillingStore(options: {
             : {}),
         },
         data: {
-          reconcileAttemptId: null,
-          leaseExpiresAt: null,
+          // Without an attempt the caller holds no claim: queueing decides what survives.
+          ...(input.attemptId ? { reconcileAttemptId: null, leaseExpiresAt: null } : {}),
           nextReconcileAt: input.nextReconcileAt,
           health: input.health,
           attentionReason: input.reason,
@@ -1925,6 +1936,27 @@ export function createWorkspaceBillingModule(dependencies: {
     if (providerState.ownership.workspaceId !== workspaceId) {
       return unresolved("workspace_mismatch");
     }
+    // A free plan must never charge, and a portal session opened before it can remove its end.
+    let freePlanEndFailed = false;
+    for (const candidate of providerState.subscriptions) {
+      const { complimentary, trialEnd, cancelAt } = candidate;
+      if (!complimentary || !trialEnd || cancelAt === undefined || (cancelAt && cancelAt <= trialEnd)) continue;
+      try {
+        if (!dependencies.provider.endFreePlanAtTrialEnd) throw new WorkspaceBillingError("plan_change_not_configured");
+        await callProvider("end_free_plan", () =>
+          dependencies.provider.endFreePlanAtTrialEnd!(
+            { workspaceId, subscriptionId: candidate.id, trialEnd },
+            // Per claim: Stripe replays a key for a day, and the end can be removed twice.
+            `workspace-free-plan-end-${candidate.id}-${trialEnd.getTime() / 1000}-${attemptId}`,
+          ),
+        );
+        candidate.cancelAt = trialEnd;
+        candidate.cancelAtPeriodEnd = true;
+      } catch {
+        freePlanEndFailed = true;
+        dependencies.diagnostics.record({ level: "warn", message: "workspace_billing_free_plan_end_failed", workspaceId, phase: "current_state" });
+      }
+    }
     let checkoutState = current.latestCheckout;
     if (current.latestCheckoutSessionId) {
       if (!dependencies.provider.retrieveCheckoutSession) {
@@ -2337,8 +2369,8 @@ export function createWorkspaceBillingModule(dependencies: {
         now: dependencies.clock.now(),
         attemptId,
         seat,
-        // Both are provider mutations that failed and retry on the changed cadence.
-        seatConvergenceFailed: seatConvergenceFailed || cancellationFailed,
+        // Each is a provider mutation that failed and retries on the changed cadence.
+        seatConvergenceFailed: seatConvergenceFailed || cancellationFailed || freePlanEndFailed,
       });
     } catch (error) {
       if (error instanceof WorkspaceBillingAttemptLost && providerSeatMutation) {

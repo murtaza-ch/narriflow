@@ -126,16 +126,22 @@ export async function readAdminAuditEvent(id: string): Promise<AdminAuditDetail 
   };
 }
 
-export async function readAdminAuditFacets(): Promise<AdminAuditFacets> {
-  const prisma = database();
-  const [actions, staff] = await Promise.all([
-    prisma.adminAuditEvent.groupBy({ by: ["action"], orderBy: { action: "asc" } }),
-    prisma.adminAuditEvent.groupBy({ by: ["staffUserId", "staffEmail"], orderBy: { staffEmail: "asc" } }),
-  ]);
+/**
+ * The filter choices, without reading the log, which only grows. `actions` are
+ * the ones routes declare; staff are the team and the allowlisted Clerk IDs.
+ */
+export async function readAdminAuditFacets(
+  actions: readonly string[],
+  allowlist: ReadonlySet<string>,
+): Promise<AdminAuditFacets> {
+  const staff = await database().user.findMany({
+    where: { OR: [{ staffMember: { isNot: null } }, { clerkId: { in: [...allowlist] } }] },
+    orderBy: [{ primaryEmail: "asc" }, { id: "asc" }],
+    select: { id: true, primaryEmail: true },
+  });
   return {
-    actions: actions.map((row) => row.action),
-    // Someone whose address changed appears once, under either address.
-    staff: [...new Map(staff.map((row) => [row.staffUserId, { userId: row.staffUserId, email: row.staffEmail }])).values()],
+    actions: [...actions],
+    staff: staff.map((user) => ({ userId: user.id, email: user.primaryEmail ?? user.id })),
   };
 }
 

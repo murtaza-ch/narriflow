@@ -10,6 +10,7 @@ import { DetailDrawer } from "../../components/detail-drawer";
 import { ErrorState } from "../../components/error-state";
 import { Property, PropertyList } from "../../components/property-list";
 import { Timeline } from "../../components/timeline";
+import { auditTimeline } from "../../lib/audit-outcome";
 import { useAdminApi } from "../../lib/use-admin-api";
 import { ConfigureFlag, ResetFlag } from "./actions";
 import { targetingText } from "./form";
@@ -72,13 +73,6 @@ export function FlagDrawer({ flagKey, onClose }: { flagKey: string | undefined; 
   );
 }
 
-const OUTCOME = {
-  succeeded: "success",
-  refused: "warning",
-  failed: "danger",
-  started: "warning",
-} as const;
-
 function RecentChanges({ flagKey }: { flagKey: string }) {
   const { transport, scope } = useAdminApi();
   const result = useQuery(
@@ -99,8 +93,7 @@ function RecentChanges({ flagKey }: { flagKey: string }) {
             id: event.id,
             at: event.startedAt,
             title: event.action,
-            tone: OUTCOME[event.status],
-            children: [event.staffEmail, event.reason].filter(Boolean).join(" · "),
+            ...auditTimeline(event),
           }))}
         />
       ) : result.error ? (

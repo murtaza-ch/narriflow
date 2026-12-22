@@ -42,7 +42,7 @@ export function RefundPayment({
       onOpen={() => setAmount(centsToInput(payment.refundableCents))}
       onSubmit={async ({ reason, idempotencyKey }) => {
         if (cents === null) return;
-        await refundAdminPayment(write(idempotencyKey), workspaceId, { chargeId: payment.id, amountCents: cents, reason });
+        await refundAdminPayment(write(idempotencyKey), workspaceId, { chargeId: payment.id, amountCents: cents, refundedCents: payment.refundedCents, reason });
       }}
     >
       <Field.Root required invalid={tooMuch || (amount !== "" && cents === null)}>

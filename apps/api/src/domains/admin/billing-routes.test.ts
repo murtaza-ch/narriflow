@@ -105,7 +105,7 @@ function build() {
 }
 
 const refused = async (response: Response) => [response.status, ((await response.json()) as { error: string }).error];
-const refund = { chargeId: "ch_1", amountCents: 500, reason: "Charged twice by mistake" };
+const refund = { chargeId: "ch_1", amountCents: 500, refundedCents: 0, reason: "Charged twice by mistake" };
 const reason = { reason: "Customer asked for it" };
 
 describe("staff billing routes", () => {
@@ -145,7 +145,7 @@ describe("staff billing routes", () => {
     const replay = await post(`/subscriptions/${WORKSPACE}/refunds`, "admin", refund);
 
     expect(replay.headers.get("idempotent-replayed")).toBe("true");
-    expect(refunds).toEqual([{ workspaceId: WORKSPACE, chargeId: "ch_1", amountCents: 500, auditEventId: "audit-1" }]);
+    expect(refunds).toEqual([{ workspaceId: WORKSPACE, chargeId: "ch_1", amountCents: 500, refundedCents: 0, auditEventId: "audit-1" }]);
     expect(rows).toEqual([expect.objectContaining({ action: "payment.refund", status: "succeeded", reason: refund.reason })]);
   });
 });

@@ -73,6 +73,7 @@ export type ProcessingUsageFailureDetails =
       tier: PricingTier;
       maxSeconds: number;
       seconds: number;
+      limitCredits: number;
       /** Settled plus reserved credits this period, so an upgrade offer can
        * require room for this video's credits as well as its length. */
       spentCredits: number;
@@ -176,7 +177,7 @@ function tooLong(input: {
     message: `This video is ${Math.ceil(seconds / 60)} min, over the ${Math.round(
       maxSeconds / 60,
     )}-min per-video limit ${whoseLimit(tier, maxSeconds, planDefinition(tier).limits.maxSourceSeconds)}. ${longerPlan ? "Upgrade for longer videos." : "Choose a shorter video."}`,
-    details: { tier, maxSeconds, seconds, spentCredits, requestedCredits, ...(granted > 0 ? { grantedCredits: granted } : {}) },
+    details: { tier, maxSeconds, seconds, limitCredits: limits.monthlyCredits + granted, spentCredits, requestedCredits, ...(granted > 0 ? { grantedCredits: granted } : {}) },
   });
 }
 

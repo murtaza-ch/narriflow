@@ -1,33 +1,20 @@
 import { Flex, Text } from "@chakra-ui/react";
 import { adminWorkspaceActivityOptions } from "@narriflow/api-client/admin/workspaces";
-import { Button } from "@narriflow/ui/components/button";
 import { Bone } from "@narriflow/ui/components/page-loading";
 import { type AdminWorkspaceActivityEntry, adminWorkspaceActivityQuery } from "@narriflow/validators/admin/workspaces";
 import { useQuery } from "@tanstack/react-query";
 import { ErrorState } from "../../components/error-state";
+import { PagedHistory } from "../../components/paged-history";
 import { Panel } from "../../components/panel";
 import { Timeline, type TimelineEntry } from "../../components/timeline";
+import { auditTimeline } from "../../lib/audit-outcome";
 import { useListQuery } from "../../lib/use-list-query";
 import { StatusBadge, tierName } from "../../components/workspace-status";
 import { useAdminApi } from "../../lib/use-admin-api";
 
-const OUTCOME = {
-  succeeded: { tone: "success", text: null },
-  refused: { tone: "warning", text: "Refused" },
-  failed: { tone: "danger", text: "Failed" },
-  started: { tone: "warning", text: "Outcome unknown" },
-} as const;
-
 function toTimeline(entry: AdminWorkspaceActivityEntry): TimelineEntry {
   if (entry.kind === "audit") {
-    const outcome = OUTCOME[entry.status];
-    return {
-      id: entry.id,
-      at: entry.at,
-      title: entry.action,
-      tone: outcome.tone,
-      children: [outcome.text, entry.staffEmail, entry.reason].filter(Boolean).join(" · "),
-    };
+    return { id: entry.id, at: entry.at, title: entry.action, ...auditTimeline({ ...entry, startedAt: entry.at }) };
   }
   return {
     id: entry.id,
@@ -60,17 +47,9 @@ export function WorkspaceActivity({ id }: { id: string }) {
   const { items, nextCursor } = result.data;
   return (
     <Panel title="Activity" description="Staff actions and billing changes.">
-      <Timeline entries={items.map(toTimeline)} />
-      {list.hasPreviousPage || nextCursor ? (
-        <Flex gap="2" justify="flex-end">
-          <Button size="xs" variant="outline" disabled={!list.hasPreviousPage} onClick={() => list.previousPage()}>
-            Newer
-          </Button>
-          <Button size="xs" variant="outline" disabled={!nextCursor} onClick={() => nextCursor && list.nextPage(nextCursor)}>
-            Older
-          </Button>
-        </Flex>
-      ) : null}
+      <PagedHistory list={list} nextCursor={nextCursor} stale={result.isPlaceholderData}>
+        <Timeline entries={items.map(toTimeline)} />
+      </PagedHistory>
     </Panel>
   );
 }

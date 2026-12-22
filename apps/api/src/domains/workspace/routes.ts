@@ -30,7 +30,7 @@ import { getIdempotencyKey, requireIdempotencyKey } from "../../http/idempotency
 import { enforceRecordedRateLimit } from "../../http/limits";
 import { validate } from "../../http/route";
 import { uuidParams } from "../platform/params";
-import { readMemberships, toSessionUser, toUsage } from "../session/projection";
+import { readMemberships, readSupportMemberships, toSessionUser, toUsage } from "../session/projection";
 import { workspaceAdmission as access } from "./admission";
 import { deliverWorkspaceInvite, type InviteDeliveryDeps } from "./invite-delivery";
 
@@ -114,9 +114,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRouteDeps) {
       const actor = getActor(c);
       const [memberships, usage] = await Promise.all([
         // A support session is one Workspace: the customer's others are not listed.
-        readMemberships(deps, actor.actorUserId).then((all) =>
-          actor.supportSession ? all.filter((entry) => entry.id === actor.workspaceId) : all,
-        ),
+        actor.supportSession ? readSupportMemberships(deps, actor) : readMemberships(deps, actor.actorUserId),
         projectService.getUsageSummary(actor),
       ]);
       const body: WorkspaceBootstrap = {

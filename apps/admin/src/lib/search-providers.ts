@@ -9,6 +9,11 @@ import type { LinkProps } from "@tanstack/react-router";
 import { Layers, type LucideIcon, User } from "lucide-react";
 import { NAV_ITEMS } from "./navigation";
 
+/** Whether results on screen answer something other than what is typed now, so none may be picked. */
+export function answersEarlierText(typed: string, asked: string, placeholder: boolean): boolean {
+  return placeholder || typed.trim() !== asked;
+}
+
 export interface SearchResult {
   id: string;
   label: string;

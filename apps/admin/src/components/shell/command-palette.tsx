@@ -7,7 +7,7 @@ import { Search } from "lucide-react";
 import { type KeyboardEvent, useDeferredValue, useEffect, useId, useRef, useState } from "react";
 import { signedInClient } from "../../lib/api";
 import { useApp } from "../../lib/app-context";
-import { type SearchResult, searchProviders } from "../../lib/search-providers";
+import { answersEarlierText, type SearchResult, searchProviders } from "../../lib/search-providers";
 import { useDebounced } from "../../lib/use-debounced";
 
 export function CommandPalette({ open, onClose }: { open: boolean; onClose(): void }) {
@@ -66,10 +66,11 @@ function Palette({ inputRef, onClose }: { inputRef: React.RefObject<HTMLInputEle
       provider,
       results: answers[index]?.data ?? [],
       // Remote results still on screen for earlier text.
-      stale: provider.remote === true && (query !== paused || answers[index]?.isPlaceholderData === true),
+      stale: provider.remote === true && answersEarlierText(text, paused, answers[index]?.isPlaceholderData === true),
     }))
     .filter((group) => group.results.length > 0);
   const results = groups.flatMap((group) => group.results);
+  const staleResults = new Set(groups.flatMap((group) => (group.stale ? group.results : [])));
   const current = results[Math.min(active, results.length - 1)];
   const optionId = (result: SearchResult) => `${id}-${result.id}`;
 
@@ -78,6 +79,8 @@ function Palette({ inputRef, onClose }: { inputRef: React.RefObject<HTMLInputEle
   });
 
   function choose(result: SearchResult, newTab: boolean) {
+    // Neither Enter nor a click may open an account that answered a shorter search.
+    if (staleResults.has(result)) return;
     if (newTab) {
       window.open(router.buildLocation(result.link as never).href, "_blank", "noopener");
     } else {
@@ -94,8 +97,6 @@ function Palette({ inputRef, onClose }: { inputRef: React.RefObject<HTMLInputEle
       setActive((index) => (results.length ? (index + step + results.length) % results.length : 0));
     } else if (event.key === "Enter" && current) {
       event.preventDefault();
-      // Enter must not open an account that answered a shorter search.
-      if (groups.some((group) => group.stale && group.results.includes(current))) return;
       choose(current, event.metaKey || event.ctrlKey);
     }
   }
@@ -136,6 +137,8 @@ function Palette({ inputRef, onClose }: { inputRef: React.RefObject<HTMLInputEle
                 id={optionId(result)}
                 role="option"
                 aria-selected={result === current}
+                aria-disabled={staleResults.has(result)}
+                opacity={staleResults.has(result) ? 0.5 : undefined}
                 display="flex"
                 alignItems="center"
                 gap="2.5"

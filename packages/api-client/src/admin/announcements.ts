@@ -1,14 +1,19 @@
 import type { AnnouncementsRoutes } from "@narriflow/api/types/admin-announcements";
-import type { AdminAnnouncementInput, AdminAnnouncementsListQuery } from "@narriflow/validators/admin/announcements";
+import type {
+  AdminAnnouncementCommand,
+  AdminAnnouncementInput,
+  AdminAnnouncementsListQuery,
+  AdminAnnouncementUpdate,
+} from "@narriflow/validators/admin/announcements";
 import { adminSearchParams } from "@narriflow/validators/admin/list";
-import type { QueryClient } from "@tanstack/query-core";
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
-import { type ApiTransport, IDEMPOTENCY_KEY_HEADER, type IdentityScope } from "../core";
+import type { ApiTransport, BoundTransport, IdentityScope } from "../core";
 import { createRpcClient } from "../rpc";
-import { adminKey, invalidateAdmin } from ".";
+import { adminKey } from ".";
+import { type AdminWrite, type AdminWriteRequest, adminWrite } from "./write";
 
-function announcementsClient(transport: ApiTransport, scope: IdentityScope) {
-  return createRpcClient<AnnouncementsRoutes>(transport.identity(scope)).admin.announcements;
+function announcementsClient(transport: BoundTransport) {
+  return createRpcClient<AnnouncementsRoutes>(transport).admin.announcements;
 }
 
 export function adminAnnouncementListOptions(
@@ -16,7 +21,7 @@ export function adminAnnouncementListOptions(
   scope: IdentityScope,
   query: AdminAnnouncementsListQuery,
 ) {
-  const client = announcementsClient(transport, scope);
+  const client = announcementsClient(transport.identity(scope));
   return queryOptions({
     queryKey: adminKey(scope, "announcements", "list", query),
     queryFn: async ({ signal }) => {
@@ -28,7 +33,7 @@ export function adminAnnouncementListOptions(
 }
 
 export function adminAnnouncementOptions(transport: ApiTransport, scope: IdentityScope, id: string) {
-  const client = announcementsClient(transport, scope);
+  const client = announcementsClient(transport.identity(scope));
   return queryOptions({
     queryKey: adminKey(scope, "announcements", "detail", { id }),
     queryFn: async ({ signal }) => {
@@ -38,44 +43,23 @@ export function adminAnnouncementOptions(transport: ApiTransport, scope: Identit
   });
 }
 
-/** What a mutation needs: where to send it, and which cache to refresh after. */
-export interface AdminAnnouncementWrite {
-  transport: ApiTransport;
-  queryClient: QueryClient;
-  scope: IdentityScope;
-  idempotencyKey: string;
-}
+const write = <Result>(
+  context: AdminWrite,
+  send: (client: ReturnType<typeof announcementsClient>, request: AdminWriteRequest) => Promise<{ json(): Promise<Result> }>,
+) => adminWrite(context, ["announcements"], (client, request) => send(announcementsClient(client), request));
 
-async function write<Result>(
-  { transport, queryClient, scope, idempotencyKey }: AdminAnnouncementWrite,
-  send: (
-    client: ReturnType<typeof announcementsClient>,
-    options: { headers: Record<string, string> },
-  ) => Promise<{ json(): Promise<Result> }>,
-): Promise<Result> {
-  try {
-    const response = await send(announcementsClient(transport, scope), {
-      headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
-    });
-    return await response.json();
-  } finally {
-    // Also after a failure: the change may have landed, or the row may have moved on.
-    await invalidateAdmin(queryClient, scope, "announcements", "audit");
-  }
-}
-
-export function createAdminAnnouncement(context: AdminAnnouncementWrite, json: AdminAnnouncementInput) {
+export function createAdminAnnouncement(context: AdminWrite, json: AdminAnnouncementInput) {
   return write(context, (client, options) => client.$post({ json }, options));
 }
 
-export function updateAdminAnnouncement(context: AdminAnnouncementWrite, id: string, json: AdminAnnouncementInput) {
+export function updateAdminAnnouncement(context: AdminWrite, id: string, json: AdminAnnouncementUpdate) {
   return write(context, (client, options) => client[":id"].$put({ param: { id }, json }, options));
 }
 
-export function publishAdminAnnouncement(context: AdminAnnouncementWrite, id: string, reason: string) {
-  return write(context, (client, options) => client[":id"].publish.$post({ param: { id }, json: { reason } }, options));
+export function publishAdminAnnouncement(context: AdminWrite, id: string, json: AdminAnnouncementCommand) {
+  return write(context, (client, options) => client[":id"].publish.$post({ param: { id }, json }, options));
 }
 
-export function endAdminAnnouncement(context: AdminAnnouncementWrite, id: string, reason: string) {
-  return write(context, (client, options) => client[":id"].end.$post({ param: { id }, json: { reason } }, options));
+export function endAdminAnnouncement(context: AdminWrite, id: string, json: AdminAnnouncementCommand) {
+  return write(context, (client, options) => client[":id"].end.$post({ param: { id }, json }, options));
 }

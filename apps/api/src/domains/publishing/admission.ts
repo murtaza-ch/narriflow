@@ -31,7 +31,7 @@ export const publishingAdmission = {
   "GET /publishing/proposals/count": { kind: "workspace", capability: "content.view", support: true },
   "GET /workspace/calendar/posts": { kind: "workspace", capability: "content.view", support: true },
   "GET /workspace/calendar/filters": { kind: "workspace", capability: "content.view", support: true },
-  "GET /workspace/calendar/composer-options": { kind: "workspace", capability: "publishing.manage", support: true },
+  "GET /workspace/calendar/composer-options": { kind: "workspace", capability: "publishing.manage" },
   "GET /performance/what-worked": { kind: "workspace", capability: "content.view", support: true },
   "GET /performance/guidance": { kind: "workspace", capability: "content.view", support: true },
 

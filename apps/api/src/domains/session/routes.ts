@@ -27,7 +27,7 @@ import { AuthenticatedRequestFailure } from "../../http/request-policy";
 import { type BrowserActorScope, WORKSPACE_HEADER, workspaceSelectionChanged } from "../../http/request-policy-runtime";
 import { validate } from "../../http/route";
 import { sessionAdmission as access } from "./admission";
-import { projectMemberships, toSessionUser, toUsage } from "./projection";
+import { projectMemberships, readSupportMemberships, toSessionUser, toUsage } from "./projection";
 
 /** Services the session routes call. `runtime.ts` supplies the production instances. */
 export interface SessionRouteDeps {
@@ -71,12 +71,9 @@ export function createSessionRoutes(deps: SessionRouteDeps) {
    * Workspace: the customer's other Workspaces are not part of the session.
    */
   async function supportBootstrap(actor: BrowserActorScope): Promise<SessionBootstrap> {
-    const listed = (await deps.listUserWorkspaces(actor.actorUserId)).filter(
-      ({ workspace }) => workspace.id === actor.workspaceId,
-    );
     const capabilities = workspaceCapabilities(actor);
     const [memberships, usage] = await Promise.all([
-      projectMemberships(deps, listed),
+      readSupportMemberships(deps, actor),
       capabilities["content.view"] ? deps.projectService.getAuthorizedUsageSummary(actor).then(toUsage) : null,
     ]);
     const session = actor.supportSession;

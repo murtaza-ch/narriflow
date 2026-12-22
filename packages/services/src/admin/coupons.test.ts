@@ -20,25 +20,47 @@ const stripeCode = (patch: Record<string, unknown> = {}) => ({
 
 function world(codes: ReturnType<typeof stripeCode>[] = []) {
   const creates: Array<{ name: string; params: unknown; key: string | undefined }> = [];
+  const known = new Set(["co_1", "co_spent"]);
   const stripe = {
     coupons: {
-      create: async (params: unknown, request: Stripe.RequestOptions) => {
+      create: async (params: { id: string }, request: Stripe.RequestOptions) => {
         creates.push({ name: "coupon", params, key: request.idempotencyKey });
-        return { id: "co_new" };
+        known.add(params.id);
+        return { id: params.id };
       },
-      retrieve: async (id: string) => ({ id, valid: id !== "co_spent" }),
+      retrieve: async (id: string) => {
+        if (!known.has(id)) throw Object.assign(new Error("No such coupon"), { code: "resource_missing" });
+        return { id, valid: id !== "co_spent" };
+      },
       del: async () => {
         throw Object.assign(new Error("No such coupon"), { code: "resource_missing" });
       },
     },
     promotionCodes: {
-      list: async ({ code }: { code?: string }) => ({
-        data: codes.filter((value) => !code || value.code === code),
+      list: async ({ code, coupon, active }: { code?: string; coupon?: string; active?: boolean }) => ({
+        data: codes.filter(
+          (value) =>
+            (!code || value.code === code) &&
+            (!coupon || value.promotion.coupon.id === coupon) &&
+            (active === undefined || value.active === active),
+        ),
         has_more: false,
       }),
-      create: async (params: { code?: string }, request: Stripe.RequestOptions) => {
+      create: async (
+        params: { code?: string; promotion: { coupon: string }; metadata: Record<string, string> },
+        request: Stripe.RequestOptions,
+      ) => {
         creates.push({ name: "code", params, key: request.idempotencyKey });
-        return { id: "promo_new", code: params.code ?? "GENERATED" };
+        const code = params.code ?? "GENERATED";
+        codes.push(
+          stripeCode({
+            id: "promo_new",
+            code,
+            metadata: params.metadata,
+            promotion: { type: "coupon", coupon: { id: params.promotion.coupon } },
+          }),
+        );
+        return { id: "promo_new", code };
       },
     },
   } as unknown as Stripe;
@@ -64,9 +86,24 @@ describe("admin coupons", () => {
   test("creating takes every provider key from the audit event", async () => {
     const { coupons, creates } = world();
 
-    expect(await coupons.createCoupon(coupon, "audit-1")).toEqual({ couponId: "co_new", code: "LAUNCH" });
+    expect(await coupons.createCoupon(coupon, "audit-1")).toEqual({ couponId: "narriflow_audit-1", code: "LAUNCH" });
     expect(creates.map((entry) => entry.key)).toEqual(["narriflow_coupon_audit-1", "narriflow_coupon_code_audit-1"]);
     expect(creates[0]!.params).toMatchObject({ amount_off: 500, currency: "usd" });
+  });
+
+  test("a late rerun finds what it made instead of making a second one", async () => {
+    const codes: ReturnType<typeof stripeCode>[] = [];
+    const { coupons, creates } = world(codes);
+    const own = { couponId: "co_1", firstTimeOnly: false, expiresOn: "2026-12-23", reason: "Partner offer" };
+
+    const first = await coupons.createCoupon(coupon, "audit-1");
+    const code = await coupons.createCode(own, "audit-2");
+    // Turned off since: it is still what this action made.
+    for (const made of codes) made.active = false;
+
+    expect(await coupons.createCoupon(coupon, "audit-1")).toEqual(first);
+    expect(await coupons.createCode(own, "audit-2")).toEqual(code);
+    expect(creates.map((entry) => entry.name)).toEqual(["coupon", "code", "code"]);
   });
 
   test("a spent coupon gets no new code, and an expiry date must be ahead", async () => {

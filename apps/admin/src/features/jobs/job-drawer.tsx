@@ -3,7 +3,7 @@ import { adminJobOptions } from "@narriflow/api-client/admin/jobs";
 import { Bone } from "@narriflow/ui/components/page-loading";
 import type { AdminJobDetail, AdminJobKind } from "@narriflow/validators/admin/jobs";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { CopyableId } from "../../components/copyable-id";
 import { DetailDrawer } from "../../components/detail-drawer";
 import { ErrorState } from "../../components/error-state";
@@ -19,27 +19,26 @@ import { KINDS, typeLabel } from "./kinds";
 import { JobStatusBadge } from "./status";
 
 /** Everything known about one job except its content, and what staff can do with it. */
-export function JobDrawer({ kind, id, refund }: { kind: AdminJobKind; id: string; refund?: RefundSlot }) {
-  const navigate = useNavigate();
+export function JobDrawer({
+  kind,
+  id,
+  refund,
+  onClose,
+}: {
+  kind: AdminJobKind;
+  id: string;
+  refund?: RefundSlot;
+  onClose(): void;
+}) {
   const { transport, scope } = useAdminApi();
   const result = useQuery(adminJobOptions(transport, scope, kind, id));
-
-  function close() {
-    void navigate({
-      to: ".",
-      search: ((previous: Record<string, unknown>) => ({ ...previous, inspect: undefined })) as never,
-      state: true,
-      replace: true,
-      resetScroll: false,
-    });
-  }
 
   const job = result.data?.job;
   return (
     <DetailDrawer
       open
       title={job?.project.title ?? "Job"}
-      onClose={close}
+      onClose={onClose}
       footer={job && hasJobActions(job, refund) ? <JobActions job={job} refund={refund} /> : undefined}
     >
       {result.data ? (

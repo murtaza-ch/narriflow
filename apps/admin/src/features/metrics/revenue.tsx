@@ -100,7 +100,7 @@ export function RevenuePage({ window, range, onChange }: RevenuePageProps) {
       <SimpleGrid columns={{ base: 1, xl: 3 }} gap="3">
         <DailyChart
           title="Estimated MRR"
-          description="At list price, rebuilt from billing changes."
+          description="Past months are estimated at today's list prices, rebuilt from billing changes."
           series={[{ field: "mrrUsd", label: "Estimated MRR" }]}
           kind="line"
           unit="usd"

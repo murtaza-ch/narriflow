@@ -27,8 +27,6 @@ import {
 } from "./job-rules";
 import { keysetPage } from "./keyset";
 
-/** Open refunds are few; this bounds the ID list the imports filter is built from. */
-const OPEN_REFUND_LIMIT = 500;
 const HISTORY_LIMIT = 50;
 
 function database() {
@@ -331,11 +329,13 @@ async function toRows(kind: AdminJobKind, jobs: JobSource[], now: Date): Promise
   return jobs.map((job) => jobRow(kind, job, credits(job.project.id), now));
 }
 
+/**
+ * Source Refund Needs have no Project relation: they outlive a purged Project.
+ * So the filter is built from IDs, and from all open ones or it misses imports.
+ */
 async function openRefundProjectIds(): Promise<string[]> {
   const needs = await database().sourceRefundNeed.findMany({
     where: { resolvedAt: null },
-    orderBy: { createdAt: "desc" },
-    take: OPEN_REFUND_LIMIT,
     select: { projectId: true },
   });
   return needs.map((need) => need.projectId);

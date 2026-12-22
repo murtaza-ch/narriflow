@@ -15,7 +15,8 @@ import { useAdminApi } from "../../lib/use-admin-api";
 import { attentionLink, failureLink, type ListLink } from "./links";
 
 /** The target lists check their own filters, so the search is passed as it is. */
-function ListAnchor({ link, children }: { link: ListLink; children: ReactNode }) {
+function ListAnchor({ link, children }: { link: ListLink | null; children: ReactNode }) {
+  if (!link) return children;
   return (
     <ChakraLink asChild fontWeight="500">
       {link.to === "/workspaces" ? (

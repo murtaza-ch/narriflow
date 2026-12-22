@@ -68,7 +68,7 @@ export function createBillingClaim(dependencies: {
    * preview. A person who confirms promptly must wait that out, not be refused by it. */
   async function claimWhenFree(workspaceId: string) {
     for (let retry = 0; ; retry++) {
-      const claim = await store.claimAccount({ workspaceId, now: clock.now(), leaseMs: Math.max(catalog.worker.leaseMs, 120_000) });
+      const claim = await store.claimAccount({ workspaceId, now: clock.now(), leaseMs: Math.max(catalog.worker.leaseMs, 120_000), command: true });
       if (claim || retry >= CLAIM_RETRIES) return claim;
       await wait(CLAIM_WAIT_MS);
     }

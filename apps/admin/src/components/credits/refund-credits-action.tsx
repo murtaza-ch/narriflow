@@ -1,8 +1,8 @@
 import { refundAdminProjectCredits } from "@narriflow/api-client/admin/credits";
 import type { ReactElement } from "react";
 import { formatNumber } from "../../lib/format";
+import { useWrite } from "../../lib/use-write";
 import { ActionDialog } from "../action-dialog";
-import { useCreditsWrite } from "./use-credits-write";
 
 /** Refunds one project's settled credits. */
 export function RefundCreditsAction({ workspaceId, projectId, credits, trigger }: {
@@ -12,7 +12,7 @@ export function RefundCreditsAction({ workspaceId, projectId, credits, trigger }
   credits?: number;
   trigger: ReactElement<{ onClick?: () => void; disabled?: boolean }>;
 }) {
-  const write = useCreditsWrite();
+  const write = useWrite();
   return (
     <ActionDialog
       trigger={trigger}

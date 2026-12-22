@@ -174,14 +174,14 @@ describe("admin job actions", () => {
     return { actions, calls };
   }
 
-  test("a retry runs as the Workspace owner", async () => {
+  test("a retry runs as the Workspace owner, on the attempt that was shown", async () => {
     const { actions, calls } = build();
     await actions.run({ ...target, kind: "imports" }, "retry", "audit-1");
     await actions.run({ ...target, kind: "exports", clipId: "clip-1" }, "retry", "audit-2");
     await actions.run({ ...target, kind: "exports", clipId: "clip-1", dubId: "dub-1" }, "retry", "audit-3");
     const scope = { workspaceId: "workspace-1", actorUserId: "owner-1" };
     expect(calls).toEqual([
-      ["ingest", { projectId: "project-1", ...scope }],
+      ["ingest", { projectId: "project-1", ...scope, expectedJobId: "post-1" }],
       ["export", [scope, "project-1", "clip-1", "post-1"]],
       ["dub", [scope, "project-1", "clip-1", "post-1"]],
     ]);

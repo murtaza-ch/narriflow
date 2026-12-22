@@ -127,9 +127,11 @@ export function AnnouncementEditor({
 }) {
   const write = useWrite();
   const [form, setForm] = useState(EMPTY_ANNOUNCEMENT);
+  // The version the form was filled from: a refresh must not move it under the form.
+  const [seen, setSeen] = useState(draft);
   const source = draft ?? copyOf;
   const { input, problem } = readAnnouncementForm(form);
-  const changed = !draft || JSON.stringify(form) !== JSON.stringify(announcementForm(draft));
+  const changed = !seen || JSON.stringify(form) !== JSON.stringify(announcementForm(seen));
 
   return (
     <ActionDialog
@@ -142,12 +144,13 @@ export function AnnouncementEditor({
       requireReason={false}
       ready={input !== null && changed}
       // A copy starts without the old window, which has usually passed.
-      onOpen={() =>
-        setForm(source ? { ...announcementForm(source), ...(draft ? {} : { startsAt: "", endsAt: "" }) } : EMPTY_ANNOUNCEMENT)
-      }
+      onOpen={() => {
+        setSeen(draft);
+        setForm(source ? { ...announcementForm(source), ...(draft ? {} : { startsAt: "", endsAt: "" }) } : EMPTY_ANNOUNCEMENT);
+      }}
       onSubmit={async ({ idempotencyKey }) => {
         if (!input) return;
-        if (draft) await updateAdminAnnouncement(write(idempotencyKey), draft.id, input);
+        if (seen) await updateAdminAnnouncement(write(idempotencyKey), seen.id, { ...input, updatedAt: seen.updatedAt });
         else await createAdminAnnouncement(write(idempotencyKey), input);
       }}
     >
@@ -158,6 +161,8 @@ export function AnnouncementEditor({
 
 export function PublishAnnouncement({ announcement }: { announcement: AdminAnnouncementRow }) {
   const write = useWrite();
+  // What the dialog shows is what gets published, even if the row moves meanwhile.
+  const [seen, setSeen] = useState(announcement);
   return (
     <ActionDialog
       permission="announcements.manage"
@@ -165,21 +170,23 @@ export function PublishAnnouncement({ announcement }: { announcement: AdminAnnou
       title="Publish announcement"
       confirmLabel="Publish"
       successMessage="Published"
+      onOpen={() => setSeen(announcement)}
       consequences={[
         "Customers on the chosen plans see it within five minutes of its start.",
         "A published announcement cannot be edited. End it and publish a copy instead.",
       ]}
-      onSubmit={({ reason, idempotencyKey }) => publishAdminAnnouncement(write(idempotencyKey), announcement.id, reason)}
+      onSubmit={({ reason, idempotencyKey }) =>
+        publishAdminAnnouncement(write(idempotencyKey), seen.id, { reason, updatedAt: seen.updatedAt })
+      }
     >
-      <AnnouncementPreview
-        announcement={{ ...announcement, linkLabel: announcement.linkLabel ?? "", linkUrl: announcement.linkUrl ?? "" }}
-      />
+      <AnnouncementPreview announcement={{ ...seen, linkLabel: seen.linkLabel ?? "", linkUrl: seen.linkUrl ?? "" }} />
     </ActionDialog>
   );
 }
 
 export function EndAnnouncement({ announcement }: { announcement: AdminAnnouncementRow }) {
   const write = useWrite();
+  const [seen, setSeen] = useState(announcement);
   return (
     <ActionDialog
       permission="announcements.manage"
@@ -191,9 +198,12 @@ export function EndAnnouncement({ announcement }: { announcement: AdminAnnouncem
       title="End announcement"
       confirmLabel="End now"
       successMessage="Announcement ended"
+      onOpen={() => setSeen(announcement)}
       destructive
       consequences={["Open tabs drop the banner within five minutes.", "An ended announcement cannot be restarted."]}
-      onSubmit={({ reason, idempotencyKey }) => endAdminAnnouncement(write(idempotencyKey), announcement.id, reason)}
+      onSubmit={({ reason, idempotencyKey }) =>
+        endAdminAnnouncement(write(idempotencyKey), seen.id, { reason, updatedAt: seen.updatedAt })
+      }
     />
   );
 }

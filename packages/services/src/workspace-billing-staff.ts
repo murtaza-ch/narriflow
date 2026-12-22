@@ -17,7 +17,7 @@ import type {
   AdminRefundResult,
   AdminSubscriptionChange,
 } from "@narriflow/validators/admin/subscriptions";
-import { ExpectedDomainFailureError, type ExpectedDomainFailureCatalog } from "./expected-domain-failure";
+import { ExpectedDomainFailureError, type ExpectedDomainFailureCatalog, isExpectedDomainFailure } from "./expected-domain-failure";
 import {
   CHECKOUT_PREPARATION_WINDOW_MS,
   ENDED_SUBSCRIPTION_STATUSES,
@@ -29,7 +29,7 @@ import {
   type WorkspaceCheckoutAttempt,
 } from "./workspace-billing.service";
 import { createBillingClaim } from "./workspace-plan-change";
-import { discountParams, ownsSchedule, preservePhase } from "./workspace-plan-change-stripe";
+import { discountParams, ownsSchedule, preservePhase, releaseSchedule } from "./workspace-plan-change-stripe";
 
 const staffBillingFailures = {
   staff_billing_busy: "conflict",
@@ -43,6 +43,7 @@ const staffBillingFailures = {
   staff_billing_not_free_plan: "conflict",
   staff_billing_not_refundable: "conflict",
   staff_billing_owner_deleted: "conflict",
+  staff_billing_payment_changed: "conflict",
   staff_billing_payment_missing: "missing",
   staff_billing_refund_amount: "unprocessable",
   staff_billing_refused: "unprocessable",
@@ -67,6 +68,7 @@ const messages: Record<StaffBillingErrorCode, string> = {
   staff_billing_not_free_plan: "This subscription is not a free plan",
   staff_billing_not_refundable: "This payment cannot be refunded",
   staff_billing_owner_deleted: "The owner deleted their account, so this cancellation stays",
+  staff_billing_payment_changed: "This payment was refunded since you loaded it. Reload and try again",
   staff_billing_payment_missing: "That payment is not this workspace's",
   staff_billing_refund_amount: "The amount is more than what can still be refunded",
   staff_billing_refused: "Stripe refused the request",
@@ -185,13 +187,11 @@ export function createStaffBilling(dependencies: {
   }
 
   /** A scheduled change would undo a cancellation, so Narriflow's own schedule goes first. */
-  async function releaseSchedule(subscription: Stripe.Subscription, workspaceId: string) {
+  async function releaseOwnSchedule(subscription: Stripe.Subscription, workspaceId: string) {
     const schedule = activeSchedule(subscription);
     if (!schedule) return;
     if (!ownsSchedule(schedule, workspaceId)) throw new StaffBillingError("staff_billing_schedule_conflict");
-    await atStripe(() =>
-      stripe.subscriptionSchedules.release(schedule.id, { preserve_cancel_date: true }, { idempotencyKey: `narriflow_plan_release_${schedule.id}` }),
-    );
+    await atStripe(() => releaseSchedule(stripe, schedule.id));
   }
 
   const listSubscriptions = async (customerId: string, expand?: string[]) =>
@@ -215,11 +215,12 @@ export function createStaffBilling(dependencies: {
     auditEventId: string;
   }): Promise<WorkspaceCheckoutAttempt> {
     const { workspaceId } = input;
+    const ownKey = `complimentary-${input.auditEventId}-`;
     for (let pass = 0; pass < 3; pass += 1) {
       const prepared = await store.prepareCheckoutAttempt({
         workspaceId,
         actorUserId: input.actorUserId,
-        clientIdempotencyKey: `complimentary-${input.auditEventId}-${randomUUID()}`,
+        clientIdempotencyKey: `${ownKey}${randomUUID()}`,
         targetTier: input.tier,
         interval: "monthly",
         catalogVersion: `complimentary:${input.tier}:${input.priceId}`,
@@ -229,7 +230,9 @@ export function createStaffBilling(dependencies: {
       if (prepared.kind === "created") return prepared.attempt;
       const holder = prepared.attempt;
       if (!holder.providerSessionId) {
-        if (clock.now().getTime() - holder.createdAt.getTime() < CHECKOUT_PREPARATION_WINDOW_MS) break;
+        // An earlier run of this action kept the slot because its outcome was unknown.
+        const kept = holder.clientIdempotencyKey.startsWith(ownKey);
+        if (!kept && clock.now().getTime() - holder.createdAt.getTime() < CHECKOUT_PREPARATION_WINDOW_MS) break;
         await store.releaseCheckoutSlot({ attemptId: holder.id, expectedSessionId: null, now: clock.now() });
         continue;
       }
@@ -276,7 +279,7 @@ export function createStaffBilling(dependencies: {
         if (isFreePlan(subscription)) throw new StaffBillingError("staff_billing_free_plan");
         if (cancelsAtPeriodEnd(subscription)) return subscription.id;
         await renew();
-        await releaseSchedule(subscription, input.workspaceId);
+        await releaseOwnSchedule(subscription, input.workspaceId);
         await atStripe(() =>
           stripe.subscriptions.update(subscription.id, { cancel_at_period_end: true }, { idempotencyKey: `narriflow_admin_cancel_${input.auditEventId}` }),
         );
@@ -311,7 +314,7 @@ export function createStaffBilling(dependencies: {
         if (hasEnded(subscription)) return subscription.id;
         if (isFreePlan(subscription)) throw new StaffBillingError("staff_billing_free_plan");
         await renew();
-        await releaseSchedule(subscription, input.workspaceId);
+        await releaseOwnSchedule(subscription, input.workspaceId);
         await atStripe(() =>
           stripe.subscriptions.cancel(subscription.id, { prorate: false, invoice_now: false }, { idempotencyKey: `narriflow_admin_cancel_now_${input.auditEventId}` }),
         );
@@ -407,7 +410,8 @@ export function createStaffBilling(dependencies: {
           throw new StaffBillingError("staff_billing_workspace_unavailable");
         }
         const attempt = await takeCheckoutSlot({ workspaceId, actorUserId: input.actorUserId, tier, priceId: price.priceId, auditEventId });
-        try {
+        const releaseSlot = () => store.releaseCheckoutSlot({ attemptId: attempt.id, expectedSessionId: null, now: clock.now() });
+        const create = async () => {
           const customerId =
             (await requireProjection(workspaceId)).providerCustomerId ??
             (await billing.resolveCheckoutCustomer({ workspaceId, actorUserId: projection.ownerUserId, attempt }));
@@ -438,12 +442,21 @@ export function createStaffBilling(dependencies: {
           );
           if (subscription.status !== "trialing" || subscription.cancel_at !== endsAt || subscription.trial_end !== endsAt) {
             await stripe.subscriptions.cancel(subscription.id);
-            throw new Error("Stripe did not create the free plan as requested");
+            throw new StaffBillingError("staff_billing_refused", "Stripe did not create the free plan as requested, so it was cancelled");
           }
           return subscription.id;
-        } finally {
-          await store.releaseCheckoutSlot({ attemptId: attempt.id, expectedSessionId: null, now: clock.now() });
+        };
+        let subscriptionId: string;
+        try {
+          subscriptionId = await create();
+        } catch (error) {
+          // After an unknown outcome the subscription may exist, so the slot stays with
+          // this action until it runs again or the preparation window ends.
+          if (isExpectedDomainFailure(error)) await releaseSlot();
+          throw error;
         }
+        await releaseSlot();
+        return subscriptionId;
       });
     },
 
@@ -544,33 +557,45 @@ export function createStaffBilling(dependencies: {
     },
 
     /** A refund returns money and leaves the plan as it is. */
-    async refund(input: { workspaceId: string; chargeId: string; amountCents: number; auditEventId: string }): Promise<AdminRefundResult> {
+    async refund(input: {
+      workspaceId: string;
+      chargeId: string;
+      amountCents: number;
+      /** Already refunded, as the staff member saw it. */
+      refundedCents: number;
+      auditEventId: string;
+    }): Promise<AdminRefundResult> {
       const { providerCustomerId } = await requireProjection(input.workspaceId);
       if (!providerCustomerId) throw new StaffBillingError("staff_billing_payment_missing");
-      const charge = await atStripe(() => stripe.charges.retrieve(input.chargeId));
-      if (objectId(charge.customer) !== providerCustomerId) throw new StaffBillingError("staff_billing_payment_missing");
       const answer = (refund: Stripe.Refund) => ({
         refundId: refund.id,
         amountCents: refund.amount,
         currency: refund.currency,
         status: refund.status,
       });
-      // Before the amount check: an earlier run's refund has already lowered what is left.
-      const made = (await atStripe(() => stripe.refunds.list({ charge: charge.id, limit: 100 }))).data.find(
-        (refund) => refund.metadata?.auditEventId === input.auditEventId,
-      );
-      if (made) return answer(made);
-      const refundable = refundableCents(charge);
-      if (refundable === 0) throw new StaffBillingError("staff_billing_not_refundable");
-      if (input.amountCents > refundable) throw new StaffBillingError("staff_billing_refund_amount");
-      return answer(
-        await atStripe(() =>
-          stripe.refunds.create(
-            { charge: charge.id, amount: input.amountCents, metadata: { workspaceId: input.workspaceId, auditEventId: input.auditEventId } },
-            { idempotencyKey: `narriflow_admin_refund_${input.auditEventId}` },
+      // One refund at a time, so two staff cannot both act on the same amount.
+      return withClaim(input.workspaceId, false, async (renew) => {
+        const charge = await atStripe(() => stripe.charges.retrieve(input.chargeId));
+        if (objectId(charge.customer) !== providerCustomerId) throw new StaffBillingError("staff_billing_payment_missing");
+        // Before the amount checks: an earlier run's refund has already changed them.
+        const made = (await atStripe(() => stripe.refunds.list({ charge: charge.id, limit: 100 }))).data.find(
+          (refund) => refund.metadata?.auditEventId === input.auditEventId,
+        );
+        if (made) return answer(made);
+        if (charge.amount_refunded !== input.refundedCents) throw new StaffBillingError("staff_billing_payment_changed");
+        const refundable = refundableCents(charge);
+        if (refundable === 0) throw new StaffBillingError("staff_billing_not_refundable");
+        if (input.amountCents > refundable) throw new StaffBillingError("staff_billing_refund_amount");
+        await renew();
+        return answer(
+          await atStripe(() =>
+            stripe.refunds.create(
+              { charge: charge.id, amount: input.amountCents, metadata: { workspaceId: input.workspaceId, auditEventId: input.auditEventId } },
+              { idempotencyKey: `narriflow_admin_refund_${input.auditEventId}` },
+            ),
           ),
-        ),
-      );
+        );
+      });
     },
   };
 }

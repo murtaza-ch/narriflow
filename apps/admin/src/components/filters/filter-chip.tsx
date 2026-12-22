@@ -40,7 +40,7 @@ export function FilterChip({
         </Popover.Trigger>
         <Portal>
           <Popover.Positioner>
-            <Popover.Content w="auto" minW="56" maxW="calc(100vw - 32px)">
+            <Popover.Content aria-label={filter.label} w="auto" minW="56" maxW="calc(100vw - 32px)">
               <Popover.Body p="3">
                 <FilterEditor filter={filter} value={value} onChange={onChange} />
               </Popover.Body>

@@ -1,6 +1,5 @@
 import { Box, Flex, Link as ChakraLink, Stack, Text } from "@chakra-ui/react";
 import { adminUserActivityOptions } from "@narriflow/api-client/admin/users";
-import { Button } from "@narriflow/ui/components/button";
 import { Bone } from "@narriflow/ui/components/page-loading";
 import { SegmentedControl } from "@narriflow/ui/components/segmented-control";
 import {
@@ -11,8 +10,10 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ErrorState } from "../../components/error-state";
+import { PagedHistory } from "../../components/paged-history";
 import { Panel } from "../../components/panel";
 import { Timeline, type TimelineEntry } from "../../components/timeline";
+import { auditTimeline } from "../../lib/audit-outcome";
 import { formatNumber, formatUtc } from "../../lib/format";
 import { useAdminApi } from "../../lib/use-admin-api";
 import { useListQuery } from "../../lib/use-list-query";
@@ -23,13 +24,6 @@ const KIND_LABELS: Record<AdminUserActivityEntry["kind"], string> = {
   usage: "Credit use",
   event: "Product events",
 };
-
-const OUTCOME = {
-  succeeded: { tone: "success", text: null },
-  refused: { tone: "warning", text: "Refused" },
-  failed: { tone: "danger", text: "Failed" },
-  started: { tone: "warning", text: "Outcome unknown" },
-} as const;
 
 function workspaceLink(id: string) {
   return (
@@ -44,13 +38,7 @@ function workspaceLink(id: string) {
 function toTimeline(entry: AdminUserActivityEntry): TimelineEntry {
   const base = { id: entry.id, at: entry.at };
   if (entry.kind === "audit") {
-    const outcome = OUTCOME[entry.status];
-    return {
-      ...base,
-      title: entry.action,
-      tone: outcome.tone,
-      children: [outcome.text, entry.staffEmail, entry.reason].filter(Boolean).join(" · "),
-    };
+    return { ...base, title: entry.action, ...auditTimeline({ ...entry, startedAt: entry.at }) };
   }
   if (entry.kind === "support_session") {
     const end = entry.endedAt ?? entry.expiresAt;
@@ -94,7 +82,6 @@ export function UserActivity({ id }: { id: string }) {
   const list = useListQuery(adminUserActivityQuery);
   const { transport, scope } = useAdminApi();
   const result = useQuery(adminUserActivityOptions(transport, scope, id, list.query));
-  const nextCursor = result.data?.nextCursor;
 
   return (
     <Panel title="Activity">
@@ -110,31 +97,18 @@ export function UserActivity({ id }: { id: string }) {
             onValueChange={(value) => list.update({ kind: value === "all" ? undefined : [value] })}
           />
         </Box>
-        {result.error && !result.data ? (
-          <ErrorState error={result.error} onRetry={() => void result.refetch()} />
-        ) : !result.data ? (
-          <Bone h="40" w="full" />
-        ) : (
-          <Timeline
-            entries={result.data.items.map(toTimeline)}
-            empty={list.filtered || list.hasPreviousPage ? "Nothing of this kind." : "Nothing has happened yet."}
-          />
-        )}
-        {list.hasPreviousPage || nextCursor ? (
-          <Flex gap="2" justify="flex-end">
-            <Button size="xs" variant="outline" disabled={!list.hasPreviousPage} onClick={() => list.previousPage()}>
-              Newer
-            </Button>
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={!nextCursor}
-              onClick={() => nextCursor && list.nextPage(nextCursor)}
-            >
-              Older
-            </Button>
-          </Flex>
-        ) : null}
+        <PagedHistory list={list} nextCursor={result.data?.nextCursor} stale={result.isPlaceholderData}>
+          {result.error && !result.data ? (
+            <ErrorState error={result.error} onRetry={() => void result.refetch()} />
+          ) : !result.data ? (
+            <Bone h="40" w="full" />
+          ) : (
+            <Timeline
+              entries={result.data.items.map(toTimeline)}
+              empty={list.filtered || list.hasPreviousPage ? "Nothing of this kind." : "Nothing has happened yet."}
+            />
+          )}
+        </PagedHistory>
       </Stack>
     </Panel>
   );

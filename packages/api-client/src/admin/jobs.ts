@@ -6,14 +6,14 @@ import type {
   AdminWorkspaceProjectsQuery,
 } from "@narriflow/validators/admin/jobs";
 import { adminSearchParams } from "@narriflow/validators/admin/list";
-import type { QueryClient } from "@tanstack/query-core";
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
-import { type ApiTransport, IDEMPOTENCY_KEY_HEADER, type IdentityScope } from "../core";
+import type { ApiTransport, BoundTransport, IdentityScope } from "../core";
 import { createRpcClient } from "../rpc";
-import { adminKey, invalidateAdmin } from ".";
+import { adminKey } from ".";
+import { type AdminWrite, adminWrite } from "./write";
 
-function jobsClient(transport: ApiTransport, scope: IdentityScope) {
-  return createRpcClient<JobsRoutes>(transport.identity(scope)).admin.jobs;
+function jobsClient(transport: BoundTransport) {
+  return createRpcClient<JobsRoutes>(transport).admin.jobs;
 }
 
 export function adminJobListOptions(
@@ -22,7 +22,7 @@ export function adminJobListOptions(
   kind: AdminJobKind,
   query: AdminJobsListQuery,
 ) {
-  const client = jobsClient(transport, scope);
+  const client = jobsClient(transport.identity(scope));
   return queryOptions({
     queryKey: adminKey(scope, "jobs", "list", { ...query, kind }),
     queryFn: async ({ signal }) => {
@@ -35,7 +35,7 @@ export function adminJobListOptions(
 }
 
 export function adminJobOptions(transport: ApiTransport, scope: IdentityScope, kind: AdminJobKind, id: string) {
-  const client = jobsClient(transport, scope);
+  const client = jobsClient(transport.identity(scope));
   return queryOptions({
     queryKey: adminKey(scope, "jobs", "detail", { kind, id }),
     queryFn: async ({ signal }) => {
@@ -46,7 +46,7 @@ export function adminJobOptions(transport: ApiTransport, scope: IdentityScope, k
 }
 
 export function adminJobAttentionOptions(transport: ApiTransport, scope: IdentityScope) {
-  const client = jobsClient(transport, scope);
+  const client = jobsClient(transport.identity(scope));
   return queryOptions({
     queryKey: adminKey(scope, "jobs", "detail", { part: "attention" }),
     queryFn: async ({ signal }) => {
@@ -62,7 +62,7 @@ export function adminWorkspaceProjectsOptions(
   workspaceId: string,
   query: AdminWorkspaceProjectsQuery,
 ) {
-  const client = jobsClient(transport, scope);
+  const client = jobsClient(transport.identity(scope));
   return queryOptions({
     queryKey: adminKey(scope, "jobs", "list", { ...query, projectsOf: workspaceId }),
     queryFn: async ({ signal }) => {
@@ -77,33 +77,25 @@ export function adminWorkspaceProjectsOptions(
 }
 
 /** A retry of an import or an export, or one of the three ways to act on a post. */
-export async function runAdminJobAction(
-  transport: ApiTransport,
-  queryClient: QueryClient,
-  scope: IdentityScope,
+export function runAdminJobAction(
+  context: AdminWrite,
   job: { kind: AdminJobKind; id: string },
   action: AdminJobAction,
-  command: { reason: string; idempotencyKey: string },
+  reason: string,
 ) {
-  const client = jobsClient(transport, scope);
-  const request = { param: { id: job.id }, json: { reason: command.reason } };
-  const options = { headers: { [IDEMPOTENCY_KEY_HEADER]: command.idempotencyKey } };
-  try {
-    const response = await (() => {
-      if (job.kind === "imports") return client.imports[":id"].retry.$post(request, options);
-      if (job.kind === "exports") return client.exports[":id"].retry.$post(request, options);
-      if (job.kind !== "posts") throw new Error(`${job.kind} cannot be retried`);
-      if (action === "retry") return client.posts[":id"].retry.$post(request, options);
-      if (action === "recheck") return client.posts[":id"].recheck.$post(request, options);
-      // The dialog asks for this acknowledgement before it can be sent.
-      return client.posts[":id"]["publish-again"].$post(
-        { ...request, json: { reason: command.reason, duplicateRiskAcknowledged: true } },
-        options,
-      );
-    })();
-    return await response.json();
-  } finally {
-    // Also after a failure: the service may have accepted it before the answer was lost.
-    await invalidateAdmin(queryClient, scope, "jobs", "audit", "workspaces");
-  }
+  const request = { param: { id: job.id }, json: { reason } };
+  // A retried import reserves credits again, and every list of failures moves.
+  return adminWrite(context, ["jobs", "workspaces", "users", "credits", "metrics"], (bound, options) => {
+    const client = jobsClient(bound);
+    if (job.kind === "imports") return client.imports[":id"].retry.$post(request, options);
+    if (job.kind === "exports") return client.exports[":id"].retry.$post(request, options);
+    if (job.kind !== "posts") throw new Error(`${job.kind} cannot be retried`);
+    if (action === "retry") return client.posts[":id"].retry.$post(request, options);
+    if (action === "recheck") return client.posts[":id"].recheck.$post(request, options);
+    // The dialog asks for this acknowledgement before it can be sent.
+    return client.posts[":id"]["publish-again"].$post(
+      { ...request, json: { reason, duplicateRiskAcknowledged: true } },
+      options,
+    );
+  });
 }

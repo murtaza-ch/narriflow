@@ -6,6 +6,7 @@ import type {
   AdminSubscriptionsSummary,
   AdminWorkspaceBilling,
 } from "@narriflow/validators/admin/subscriptions";
+import { adminDateBounds, parseAdminDateRange } from "@narriflow/validators/admin/list";
 import type { Prisma } from "@prisma/client";
 import { monthlyRevenueUsd } from "../platform-metrics";
 import { keysetPage } from "./keyset";
@@ -26,12 +27,32 @@ const SUBSCRIBERS: Prisma.WorkspaceBillingAccountWhereInput = {
   OR: [{ canonicalSubscriptionId: { not: null } }, { workspace: { pricingTier: { not: "free" } } }],
 };
 
+const OVERDUE_STATUSES = ["past_due", "unpaid"];
+const ATTENTION_HEALTH = ["attention_required", "payment_action_required"];
+
 const NEEDS_ATTENTION: Prisma.WorkspaceBillingAccountWhereInput = {
-  OR: [
-    { providerStatus: { in: ["past_due", "unpaid"] } },
-    { health: { in: ["attention_required", "payment_action_required"] } },
-  ],
+  OR: [{ providerStatus: { in: OVERDUE_STATUSES } }, { health: { in: ATTENTION_HEALTH } }],
 };
+
+// SQL's NOT drops rows whose column is null, so both opposites are written out.
+const NEEDS_NOTHING: Prisma.WorkspaceBillingAccountWhereInput = {
+  OR: [{ providerStatus: null }, { providerStatus: { notIn: OVERDUE_STATUSES } }],
+  health: { notIn: ATTENTION_HEALTH },
+};
+
+function endsSoonWhere(endsSoon: boolean, now: Date): Prisma.WorkspaceBillingAccountWhereInput {
+  const until = new Date(now.getTime() + ENDS_SOON_MS);
+  return endsSoon
+    ? { currentPeriodEndAt: { gte: now, lt: until } }
+    : { OR: [{ currentPeriodEndAt: null }, { currentPeriodEndAt: { lt: now } }, { currentPeriodEndAt: { gte: until } }] };
+}
+
+function renewingWhere(range: string, now: Date): Prisma.WorkspaceBillingAccountWhereInput {
+  const bounds = adminDateBounds(range, now);
+  // A preset reads "Last N days", so it must not run on into future renewals.
+  if (parseAdminDateRange(range)?.preset) bounds.lt = adminDateBounds(`..${now.toISOString().slice(0, 10)}`).lt;
+  return { currentPeriodEndAt: bounds };
+}
 
 export function subscriptionFilters(
   query: AdminSubscriptionsListQuery,
@@ -45,10 +66,9 @@ export function subscriptionFilters(
     ...(query.health ? [{ health: { in: query.health } }] : []),
     ...(query.interval ? [{ billingInterval: { in: query.interval } }] : []),
     ...(query.cancelAtPeriodEnd === undefined ? [] : [{ cancelAtPeriodEnd: query.cancelAtPeriodEnd }]),
-    ...(query.endsSoon
-      ? [{ currentPeriodEndAt: { gte: now, lt: new Date(now.getTime() + ENDS_SOON_MS) } }]
-      : []),
-    ...(query.needsAttention ? [NEEDS_ATTENTION] : []),
+    ...(query.endsSoon === undefined ? [] : [endsSoonWhere(query.endsSoon, now)]),
+    ...(query.needsAttention === undefined ? [] : [query.needsAttention ? NEEDS_ATTENTION : NEEDS_NOTHING]),
+    ...(query.renewing ? [renewingWhere(query.renewing, now)] : []),
   ];
 }
 

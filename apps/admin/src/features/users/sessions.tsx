@@ -2,7 +2,7 @@ import { Stack, Table, Text } from "@chakra-ui/react";
 import { adminUserSessionsOptions, revokeAdminUserSessions } from "@narriflow/api-client/admin/users";
 import { Button } from "@narriflow/ui/components/button";
 import { Bone } from "@narriflow/ui/components/page-loading";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { ActionDialog } from "../../components/action-dialog";
 import { CopyableId } from "../../components/copyable-id";
 import { ErrorState } from "../../components/error-state";
@@ -11,11 +11,12 @@ import { RelativeTime } from "../../components/relative-time";
 import { SimpleTable } from "../../components/simple-table";
 import { ToneBadge } from "../../components/tone-badge";
 import { useAdminApi } from "../../lib/use-admin-api";
+import { useWrite } from "../../lib/use-write";
 
 /** Read live from Clerk, so it loads and fails apart from the rest of the page. */
 export function SessionsPanel({ id }: { id: string }) {
   const { transport, scope } = useAdminApi();
-  const queryClient = useQueryClient();
+  const write = useWrite();
   const result = useQuery(adminUserSessionsOptions(transport, scope, id));
   const data = result.data;
 
@@ -39,7 +40,7 @@ export function SessionsPanel({ id }: { id: string }) {
             "They can sign in again unless the account is suspended.",
           ]}
           onSubmit={({ reason, idempotencyKey }) =>
-            revokeAdminUserSessions(transport, queryClient, scope, id, { reason, idempotencyKey })
+            revokeAdminUserSessions(write(idempotencyKey), id, { reason })
           }
         />
       }

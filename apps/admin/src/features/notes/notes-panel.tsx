@@ -1,10 +1,10 @@
 import { Box, Flex, Stack, Text } from "@chakra-ui/react";
 import { adminNotesOptions } from "@narriflow/api-client/admin/notes";
-import { Button } from "@narriflow/ui/components/button";
 import { Bone } from "@narriflow/ui/components/page-loading";
 import { type AdminNote, adminNotesListQuery, type AdminSubject } from "@narriflow/validators/admin/notes";
 import { useQuery } from "@tanstack/react-query";
 import { ErrorState } from "../../components/error-state";
+import { PagedHistory } from "../../components/paged-history";
 import { Panel } from "../../components/panel";
 import { RelativeTime } from "../../components/relative-time";
 import { ToneBadge } from "../../components/tone-badge";
@@ -19,40 +19,26 @@ export function NotesPanel({ subject }: { subject: AdminSubject }) {
   const { transport, scope } = useAdminApi();
   const result = useQuery(adminNotesOptions(transport, scope, subject, list.query));
   const notes = result.data ? [...result.data.pinned, ...result.data.items] : [];
-  const nextCursor = result.data?.nextCursor;
 
   return (
     <Panel title="Notes" description="Plain text, seen by staff only." actions={<AddNote subject={subject} />}>
-      {result.error && !result.data ? (
-        <ErrorState error={result.error} onRetry={() => void result.refetch()} />
-      ) : !result.data ? (
-        <Bone h="24" w="full" />
-      ) : notes.length === 0 ? (
-        <Text fontSize="13px" color="fg.muted">
-          No notes yet.
-        </Text>
-      ) : (
-        <Stack as="ul" gap="0" listStyleType="none">
-          {notes.map((note) => (
-            <Note key={note.id} note={note} />
-          ))}
-        </Stack>
-      )}
-      {list.hasPreviousPage || nextCursor ? (
-        <Flex gap="2" justify="flex-end" mt="3">
-          <Button size="xs" variant="outline" disabled={!list.hasPreviousPage} onClick={() => list.previousPage()}>
-            Newer
-          </Button>
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={!nextCursor}
-            onClick={() => nextCursor && list.nextPage(nextCursor)}
-          >
-            Older
-          </Button>
-        </Flex>
-      ) : null}
+      <PagedHistory list={list} nextCursor={result.data?.nextCursor} stale={result.isPlaceholderData}>
+        {result.error && !result.data ? (
+          <ErrorState error={result.error} onRetry={() => void result.refetch()} />
+        ) : !result.data ? (
+          <Bone h="24" w="full" />
+        ) : notes.length === 0 ? (
+          <Text fontSize="13px" color="fg.muted">
+            No notes yet.
+          </Text>
+        ) : (
+          <Stack as="ul" gap="0" listStyleType="none">
+            {notes.map((note) => (
+              <Note key={note.id} note={note} />
+            ))}
+          </Stack>
+        )}
+      </PagedHistory>
     </Panel>
   );
 }

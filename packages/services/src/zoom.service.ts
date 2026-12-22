@@ -6,7 +6,7 @@ import { deliverExecutionDispatches } from "./execution-dispatch-runtime";
 import { queueZoomNotification, ZOOM_NOTIFICATION_DEADLINE_MS } from "./zoom-execution";
 import { randomBytes } from "node:crypto";
 import type { Prisma } from "@prisma/client";
-import { workspaceAllowsCapability, type ZoomConnectionSnapshot } from "@narriflow/validators";
+import { workspaceAllowsCapability, type WorkspaceAccessRole, type ZoomConnectionSnapshot } from "@narriflow/validators";
 import type { ActorScope } from "./actor-scope";
 import { workspaceService, WorkspaceOperationError } from "./workspace.service";
 import { createZoomApi, ZoomRefusal, type ZoomApi } from "./zoom-api";
@@ -34,9 +34,10 @@ export class ZoomService {
   private api() { return this.deps.api ?? createZoomApi(this.config()); }
   private cipher() { return createZoomTokenCipher(this.config().encryptionKey); }
 
-  async listConnections(scope: ActorScope): Promise<ZoomConnectionSnapshot[]> {
+  /** `scope.role` is the role the request was admitted with: a viewer in a support session, whatever the membership says. */
+  async listConnections(scope: ActorScope & { role?: WorkspaceAccessRole }): Promise<ZoomConnectionSnapshot[]> {
     const actor = await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "content.view");
-    const admin = workspaceAllowsCapability(actor, "workspace.manage");
+    const admin = workspaceAllowsCapability({ role: scope.role ?? actor.role, status: actor.status }, "workspace.manage");
     const rows = await requirePrisma().zoomConnection.findMany({ where: { workspaceId: scope.workspaceId }, orderBy: { createdAt: "asc" } });
     return rows.map((row) => ({ id: row.id, userId: row.userId, displayName: row.displayName, revoked: row.revokedAt !== null || row.refreshOutcomeUnknown, canDisconnect: admin || row.userId === scope.actorUserId }));
   }

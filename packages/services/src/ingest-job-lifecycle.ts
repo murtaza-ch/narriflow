@@ -94,6 +94,15 @@ export class IngestNotFailedError extends ExpectedDomainFailureError<"ingest_not
     });
   }
 }
+export class IngestAttemptSupersededError extends ExpectedDomainFailureError<"ingest_attempt_superseded"> {
+  constructor() {
+    super({
+      code: "ingest_attempt_superseded",
+      kind: "conflict",
+      message: "This import has a newer attempt. Refresh and retry that one.",
+    });
+  }
+}
 /** A Drive intake can't be retried: its sealed token is gone, so the person picks the file again. */
 export class IngestReselectRequiredError extends ExpectedDomainFailureError<"drive_token_expired"> {
   constructor() {
@@ -783,6 +792,8 @@ export class IngestJobLifecycle {
     projectId: string;
     workspaceId: string;
     actorUserId: string;
+    /** The attempt the caller was looking at; a newer one refuses the retry. */
+    expectedJobId?: string;
   }): Promise<{
     queuedJobId: string;
     attemptsUsed: number;
@@ -835,16 +846,18 @@ export class IngestJobLifecycle {
           kind: "missing",
           message: "Project not found.",
         });
+      const last = await tx.ingestJob.findFirst({
+        where: { projectId: input.projectId },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      });
+      // Ahead of the status check: a newer attempt usually also means the Project is no longer failed.
+      if (input.expectedJobId && last && last.id !== input.expectedJobId) throw new IngestAttemptSupersededError();
       if (project.ingestStatus !== "failed") throw new IngestNotFailedError();
       const count = await tx.ingestJob.count({
         where: { projectId: input.projectId },
       });
       if (count >= MAX_INGEST_RETRY_ATTEMPTS)
         throw new IngestRetryLimitExceededError(MAX_INGEST_RETRY_ATTEMPTS);
-      const last = await tx.ingestJob.findFirst({
-        where: { projectId: input.projectId },
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      });
       if (!last)
         throw new ExpectedDomainFailureError({
           code: "ingest_retry_source_not_found",

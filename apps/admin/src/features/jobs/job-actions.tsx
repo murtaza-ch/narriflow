@@ -3,10 +3,9 @@ import { runAdminJobAction } from "@narriflow/api-client/admin/jobs";
 import { Button } from "@narriflow/ui/components/button";
 import { Checkbox } from "@narriflow/ui/components/checkbox";
 import type { AdminJobAction, AdminJobRow } from "@narriflow/validators/admin/jobs";
-import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { ActionDialog } from "../../components/action-dialog";
-import { useAdminApi } from "../../lib/use-admin-api";
+import { useWrite } from "../../lib/use-write";
 
 export interface RefundTarget {
   workspaceId: string;
@@ -86,8 +85,7 @@ function copyFor(job: AdminJobRow, action: AdminJobAction): ActionCopy {
 }
 
 function JobActionButton({ job, action }: { job: AdminJobRow; action: AdminJobAction }) {
-  const { transport, scope } = useAdminApi();
-  const queryClient = useQueryClient();
+  const write = useWrite();
   const [acknowledged, setAcknowledged] = useState(false);
   const copy = copyFor(job, action);
   const publishAgain = action === "publish_again";
@@ -108,7 +106,7 @@ function JobActionButton({ job, action }: { job: AdminJobRow; action: AdminJobAc
       destructive={publishAgain}
       ready={!publishAgain || acknowledged}
       onOpen={() => setAcknowledged(false)}
-      onSubmit={(command) => runAdminJobAction(transport, queryClient, scope, job, action, command)}
+      onSubmit={({ reason, idempotencyKey }) => runAdminJobAction(write(idempotencyKey), job, action, reason)}
     >
       {publishAgain ? (
         <Checkbox checked={acknowledged} onCheckedChange={setAcknowledged}>

@@ -182,6 +182,16 @@ describe("window reads", () => {
     expect(current[0]).toContain(`account."providerStatus" IS DISTINCT FROM 'trialing'`);
     expect(current[1]).toContain(`state.provider IS DISTINCT FROM 'trialing'`);
   });
+  test("a suspended Workspace is still billed, so it stays in revenue and paid counts", async () => {
+    const read = await texts();
+    for (const marker of ["plans", "cost"]) expect(read(marker)).not.toContain(`workspace."suspendedAt"`);
+    const current: string[] = [];
+    const database = { $queryRaw: async (query: Prisma.Sql) => { current.push(query.text); return []; } } as never;
+    await readMrrRows(database);
+    await readMrrHistory(database, [end]);
+    expect(current[0]).toContain(`workspace.status IN ('active', 'suspended')`);
+    expect(current[1]).not.toContain(`workspace."suspendedAt"`);
+  });
   test("published posts are grouped one row per post", async () => {
     expect((await texts())("social_successes")).toContain("GROUP BY 1, 2");
   });

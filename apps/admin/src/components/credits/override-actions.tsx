@@ -5,9 +5,9 @@ import { Select } from "@narriflow/ui/components/select";
 import { PLAN_CATALOG, type PricingTier } from "@narriflow/validators";
 import { OVERRIDABLE_LIMIT_KEYS, OVERRIDABLE_LIMIT_LABELS, type OverridableLimitKey } from "@narriflow/validators/admin/credits";
 import { type ReactElement, useState } from "react";
+import { useWrite } from "../../lib/use-write";
 import { ActionDialog } from "../action-dialog";
 import { formatLimit, isLimitKey, LIMIT_UNITS, readLimit } from "./limit-units";
-import { useCreditsWrite } from "./use-credits-write";
 
 type Trigger = ReactElement<{ onClick?: () => void; disabled?: boolean }>;
 
@@ -26,7 +26,7 @@ export function SetLimitOverrideAction({ workspaceId, tier, limitKey, current, t
   current?: { value: number; expiresAt: string | null };
   trigger: Trigger;
 }) {
-  const write = useCreditsWrite();
+  const write = useWrite();
   const [picked, setPicked] = useState<OverridableLimitKey | "">("");
   const [typed, setTyped] = useState("");
   const [expiry, setExpiry] = useState("");
@@ -111,7 +111,7 @@ export function RemoveLimitOverrideAction({ workspaceId, limitKey, value, planDe
   planDefault: number;
   trigger: Trigger;
 }) {
-  const write = useCreditsWrite();
+  const write = useWrite();
   return (
     <ActionDialog
       trigger={trigger}

@@ -1,5 +1,5 @@
 import type { adminAudit } from "@narriflow/services/admin/audit";
-import { adminAuditListQuery } from "@narriflow/validators/admin/audit";
+import { type AdminAuditFacets, adminAuditListQuery } from "@narriflow/validators/admin/audit";
 import { createRouteApp } from "../../http/admission";
 import { validate } from "../../http/route";
 import type { AdmissionTable } from "../platform/admission-table";
@@ -14,9 +14,17 @@ export const auditAdmission = {
   "GET /admin/audit/:id": read,
 } as const satisfies AdmissionTable;
 
+/** Every action a route in `table` writes to the audit log. */
+export function declaredAuditActions(table: AdmissionTable): string[] {
+  const actions = Object.values(table).flatMap((entry) =>
+    "kind" in entry && entry.kind === "staff" && entry.audit ? [entry.audit] : [],
+  );
+  return [...new Set(actions)].sort();
+}
+
 /** Services the audit routes call. `audit-runtime.ts` supplies the production instances. */
 export interface AuditRouteDeps {
-  audit: typeof adminAudit;
+  audit: Pick<typeof adminAudit, "list" | "read"> & { facets(): Promise<AdminAuditFacets> };
 }
 
 export function createAuditRoutes({ audit }: AuditRouteDeps) {

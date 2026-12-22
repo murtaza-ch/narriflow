@@ -72,7 +72,7 @@ export function OverviewPage({ window, range, onChange }: OverviewPageProps) {
         />
         <DailyChart
           title="Estimated MRR"
-          description="At list price, rebuilt from billing changes."
+          description="Past months are estimated at today's list prices, rebuilt from billing changes."
           series={[{ field: "mrrUsd", label: "Estimated MRR" }]}
           kind="line"
           unit="usd"
@@ -83,7 +83,8 @@ export function OverviewPage({ window, range, onChange }: OverviewPageProps) {
 
       <SimpleGrid columns={{ base: 1, xl: 2 }} gap="3" alignItems="start">
         <NeedsAttention />
-        <TopFailures data={data} window={window} />
+        {/* The failure above says why; a skeleton here would never fill. */}
+        {overview.error && !data ? null : <TopFailures data={data} window={window} />}
       </SimpleGrid>
     </Page>
   );

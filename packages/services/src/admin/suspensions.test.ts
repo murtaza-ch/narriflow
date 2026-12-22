@@ -51,9 +51,21 @@ function build(data: { users?: User[]; workspaces?: Workspace[] } = {}) {
   const bans: string[] = [];
   const revoked: string[] = [];
   const clerk = { down: false };
+  /** The SQL of every raw query, in order. */
+  const queries: string[] = [];
+  /** What happens elsewhere while a call is in flight. */
+  const meanwhile: { ban?: () => void; unban?: () => void; userUpdate?: () => void } = {};
+  const once = (name: keyof typeof meanwhile) => {
+    const run = meanwhile[name];
+    delete meanwhile[name];
+    run?.();
+  };
   const withOwner = (row: Workspace) => ({ ...row, owner: users.get(row.ownerUserId)! });
   const tx = {
-    $queryRaw: async () => [{ epoch: 1, admissionOpen: true }],
+    $queryRaw: async (sql: TemplateStringsArray) => {
+      queries.push(sql.join("?"));
+      return [{ epoch: 1, admissionOpen: true }];
+    },
     workspace: {
       findUnique: async ({ where }: { where: { id: string } }) => {
         const row = workspaces.get(where.id);
@@ -68,8 +80,11 @@ function build(data: { users?: User[]; workspaces?: Workspace[] } = {}) {
     },
     user: {
       findUnique: async ({ where }: { where: { id: string } }) => users.get(where.id) ?? null,
-      update: async ({ where, data }: { where: { id: string }; data: Partial<User> }) =>
-        Object.assign(users.get(where.id)!, data),
+      update: async ({ where, data }: { where: { id: string }; data: Partial<User> }) => {
+        Object.assign(users.get(where.id)!, data);
+        once("userUpdate");
+        return users.get(where.id)!;
+      },
     },
     workspaceMember: { findMany: async () => [{ workspaceId: "w1" }] },
   };
@@ -98,14 +113,16 @@ function build(data: { users?: User[]; workspaces?: Workspace[] } = {}) {
       async ban(id) {
         if (clerk.down) throw new Error("clerk down");
         bans.push(`ban:${id}`);
+        once("ban");
       },
       async unban(id) {
         if (clerk.down) throw new Error("clerk down");
         bans.push(`unban:${id}`);
+        once("unban");
       },
     },
   });
-  return { suspensions, users, workspaces, bans, revoked, clerk, finished };
+  return { suspensions, users, workspaces, bans, revoked, clerk, finished, queries, meanwhile };
 }
 
 const request: AdminActionRequest = {
@@ -199,6 +216,30 @@ describe("suspending a user", () => {
     expect(world.revoked).toContain("w1:workspace_membership_required");
   });
 
+  test("locks the person, then usage, then Workspaces, as work admitted for them does", async () => {
+    const world = build();
+    await world.suspensions.suspendUser("owner", withWorkspaces, request);
+    const at = (part: string) => world.queries.findIndex((sql) => sql.includes(part));
+    expect(at('FROM "User"')).toBeGreaterThan(-1);
+    expect(at("pg_advisory_xact_lock")).toBeGreaterThan(at('FROM "User"'));
+    expect(at('FROM "Workspace"')).toBeGreaterThan(at("pg_advisory_xact_lock"));
+  });
+
+  test("lifts its own ban again when an unsuspend lands while Clerk is banning", async () => {
+    const world = build();
+    world.meanwhile.ban = () => Object.assign(world.users.get("owner")!, { suspendedAt: null });
+    const result = await world.suspensions.suspendUser("owner", withWorkspaces, request);
+    expect(world.bans).toEqual(["ban:clerk-owner", "unban:clerk-owner"]);
+    expect(result.signInBlocked).toBe(false);
+  });
+
+  test("bans again when a suspension lands while an unsuspend is finishing", async () => {
+    const world = build({ users: [user("owner", { suspendedAt: new Date() })] });
+    world.meanwhile.userUpdate = () => Object.assign(world.users.get("owner")!, { suspendedAt: new Date() });
+    await world.suspensions.unsuspendUser("owner", reason, request);
+    expect(world.bans).toEqual(["unban:clerk-owner", "ban:clerk-owner"]);
+  });
+
   test("leaves their Workspaces alone when not asked", async () => {
     const world = build();
     await world.suspensions.suspendUser("owner", { ...reason, includeOwnedWorkspaces: false }, request);
@@ -244,5 +285,6 @@ describe("suspending a user", () => {
     world.clerk.down = false;
     await world.suspensions.unsuspendUser("owner", reason, request);
     expect(world.users.get("owner")!.suspendedAt).toBeNull();
+    expect(world.bans).toEqual(["unban:clerk-owner"]);
   });
 });

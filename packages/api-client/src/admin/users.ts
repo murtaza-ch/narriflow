@@ -5,18 +5,18 @@ import type {
   AdminUserActivityQuery,
   AdminUsersListQuery,
 } from "@narriflow/validators/admin/users";
-import type { QueryClient } from "@tanstack/query-core";
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
-import { type ApiTransport, IDEMPOTENCY_KEY_HEADER, type IdentityScope } from "../core";
+import type { ApiTransport, BoundTransport, IdentityScope } from "../core";
 import { createRpcClient } from "../rpc";
-import { adminKey, invalidateAdmin } from ".";
+import { adminKey } from ".";
+import { type AdminWrite, adminWrite } from "./write";
 
-function usersClient(transport: ApiTransport, scope: IdentityScope) {
-  return createRpcClient<UsersRoutes>(transport.identity(scope)).admin.users;
+function usersClient(transport: BoundTransport) {
+  return createRpcClient<UsersRoutes>(transport).admin.users;
 }
 
 export function adminUserListOptions(transport: ApiTransport, scope: IdentityScope, query: AdminUsersListQuery) {
-  const client = usersClient(transport, scope);
+  const client = usersClient(transport.identity(scope));
   return queryOptions({
     queryKey: adminKey(scope, "users", "list", query),
     queryFn: async ({ signal }) => {
@@ -28,7 +28,7 @@ export function adminUserListOptions(transport: ApiTransport, scope: IdentitySco
 }
 
 export function adminUserOptions(transport: ApiTransport, scope: IdentityScope, id: string) {
-  const client = usersClient(transport, scope);
+  const client = usersClient(transport.identity(scope));
   return queryOptions({
     queryKey: adminKey(scope, "users", "detail", { id }),
     queryFn: async ({ signal }) => {
@@ -40,7 +40,7 @@ export function adminUserOptions(transport: ApiTransport, scope: IdentityScope, 
 
 /** Read from the sign-in provider, apart from the rest of the user. */
 export function adminUserSessionsOptions(transport: ApiTransport, scope: IdentityScope, id: string) {
-  const client = usersClient(transport, scope);
+  const client = usersClient(transport.identity(scope));
   return queryOptions({
     queryKey: adminKey(scope, "users", "detail", { id, part: "sessions" }),
     queryFn: async ({ signal }) => {
@@ -56,7 +56,7 @@ export function adminUserActivityOptions(
   id: string,
   query: AdminUserActivityQuery,
 ) {
-  const client = usersClient(transport, scope);
+  const client = usersClient(transport.identity(scope));
   return queryOptions({
     queryKey: adminKey(scope, "users", "detail", { id, part: "activity", query }),
     queryFn: async ({ signal }) => {
@@ -70,22 +70,8 @@ export function adminUserActivityOptions(
   });
 }
 
-export async function revokeAdminUserSessions(
-  transport: ApiTransport,
-  queryClient: QueryClient,
-  scope: IdentityScope,
-  id: string,
-  command: AdminRevokeSessionsCommand & { idempotencyKey: string },
-) {
-  const { idempotencyKey, ...json } = command;
-  try {
-    const response = await usersClient(transport, scope)[":id"].sessions.revoke.$post(
-      { param: { id }, json },
-      { headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey } },
-    );
-    return await response.json();
-  } finally {
-    // Also after a failure: some sessions may have ended.
-    await invalidateAdmin(queryClient, scope, "users", "audit");
-  }
+export function revokeAdminUserSessions(context: AdminWrite, id: string, json: AdminRevokeSessionsCommand) {
+  return adminWrite(context, ["users"], (client, request) =>
+    usersClient(client)[":id"].sessions.revoke.$post({ param: { id }, json }, request),
+  );
 }

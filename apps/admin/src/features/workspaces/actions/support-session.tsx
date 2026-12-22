@@ -39,13 +39,9 @@ export function SupportSessionActions({ workspace }: { workspace: AdminWorkspace
       <LiveSupportSessions workspaceId={workspace.id} />
       <ActionDialog
         permission="support_session.start"
+        blocked={unavailable ? `This Workspace is ${workspace.status}.` : undefined}
         trigger={
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={unavailable}
-            title={unavailable ? `This Workspace is ${workspace.status}.` : undefined}
-          >
+          <Button size="sm" variant="outline">
             Log in as a user
           </Button>
         }

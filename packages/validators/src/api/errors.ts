@@ -53,7 +53,6 @@ export const API_PLATFORM_ERROR_CODES = {
   reverificationRequired: "reverification_required",
   idempotencyKeyReused: "idempotency_key_reused",
   actionInProgress: "action_in_progress",
-  actionFailed: "action_failed",
   invalidCursor: "invalid_cursor",
   supportSessionViewOnly: "support_session_view_only",
   /** The support session is unknown, expired, ended or no longer allowed. */

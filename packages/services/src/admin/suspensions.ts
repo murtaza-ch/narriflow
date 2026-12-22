@@ -101,6 +101,23 @@ export function createAdminSuspensions(options: {
     return user;
   }
 
+  /**
+   * Tells Clerk what the database says, and again if that changed meanwhile: a
+   * suspend and an unsuspend that overlap must not leave an active person
+   * banned. `told` is what Clerk was last told, when the caller already told it.
+   * Resolves to whether the person is banned.
+   */
+  async function matchSignInBan(userId: string, clerkId: string, told?: boolean) {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const user = await database().user.findUnique({ where: { id: userId }, select: { suspendedAt: true } });
+      const suspended = Boolean(user?.suspendedAt);
+      if (suspended === told) return suspended;
+      await (suspended ? signIn.ban(clerkId) : signIn.unban(clerkId));
+      told = suspended;
+    }
+    throw new Error("The suspension kept changing while Clerk was updated");
+  }
+
   return {
     async suspendWorkspace(workspaceId: string, command: AdminSuspensionCommand, request: AdminActionRequest) {
       const revocations: ExecutionDispatchRecord[] = [];
@@ -157,6 +174,13 @@ export function createAdminSuspensions(options: {
         const revocations: ExecutionDispatchRecord[] = [];
         const committed = await database().$transaction(async (tx) => {
           await readExecutionAdmission(tx);
+          // The User row, then usage locks, then Workspace rows: the order work admitted for a person takes them.
+          await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId}::uuid FOR NO KEY UPDATE`;
+          const user = await findUser(tx, userId);
+          if (userId === request.staff.userId) throw refuse("cannot_suspend_yourself", "You cannot suspend yourself.");
+          if (isStaff(user)) {
+            throw refuse("user_is_staff", "This person is staff. An Owner must remove their staff role first.");
+          }
           const owned = command.includeOwnedWorkspaces
             ? await tx.workspace.findMany({
                 where: { ownerUserId: userId, suspendedAt: null, status: { in: [...SUSPENDABLE] } },
@@ -164,14 +188,8 @@ export function createAdminSuspensions(options: {
                 orderBy: { id: "asc" },
               })
             : [];
-          // Every usage lock before any row lock, in one order.
+          // Every Workspace usage lock before any Workspace row lock, in one order.
           for (const { id } of owned) await lockWorkspaceUsage(tx, id);
-          await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId}::uuid FOR NO KEY UPDATE`;
-          const user = await findUser(tx, userId);
-          if (userId === request.staff.userId) throw refuse("cannot_suspend_yourself", "You cannot suspend yourself.");
-          if (isStaff(user)) {
-            throw refuse("user_is_staff", "This person is staff. An Owner must remove their staff role first.");
-          }
           if (!user.suspendedAt) {
             await tx.user.update({
               where: { id: userId },
@@ -199,13 +217,10 @@ export function createAdminSuspensions(options: {
           return { clerkId: user.clerkId, wasSuspended: Boolean(user.suspendedAt), suspendedWorkspaceIds };
         }, PROCESSING_USAGE_TRANSACTION);
         await deliverProgressAfterCommit(database(), revocations);
-        const signInBlocked = await signIn.ban(committed.clerkId).then(
-          () => true,
-          () => {
-            console.warn(JSON.stringify({ level: "warn", message: "admin_suspension_ban_failed", userId, auditEventId }));
-            return false;
-          },
-        );
+        const signInBlocked = await matchSignInBan(userId, committed.clerkId).catch(() => {
+          console.warn(JSON.stringify({ level: "warn", message: "admin_suspension_ban_failed", userId, auditEventId }));
+          return false;
+        });
         return {
           result: { userId, signInBlocked, workspacesSuspended: committed.suspendedWorkspaceIds.length },
           changes: {
@@ -219,7 +234,7 @@ export function createAdminSuspensions(options: {
 
     /** The ban is lifted first: if that fails, nothing changes and the person stays refused. */
     unsuspendUser(userId: string, _command: AdminSuspensionCommand, request: AdminActionRequest) {
-      return actions.provider(request, async () => {
+      return actions.provider(request, async (auditEventId) => {
         const user = await findUser(database(), userId);
         try {
           await signIn.unban(user.clerkId);
@@ -227,6 +242,10 @@ export function createAdminSuspensions(options: {
           throw refuse("sign_in_unban_failed", "Clerk did not confirm that the ban was lifted. Nothing changed. Try again.");
         }
         await database().user.update({ where: { id: userId }, data: { suspendedAt: null, suspensionReason: null } });
+        // A suspension that committed meanwhile is banned again here.
+        await matchSignInBan(userId, user.clerkId, false).catch(() => {
+          console.warn(JSON.stringify({ level: "warn", message: "admin_suspension_ban_failed", userId, auditEventId }));
+        });
         return {
           result: { userId },
           changes: { suspended: { before: Boolean(user.suspendedAt), after: false } },

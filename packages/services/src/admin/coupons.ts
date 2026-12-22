@@ -1,7 +1,8 @@
 /**
  * Coupons and promotion codes live in Stripe alone: nothing is mirrored here.
- * Creating takes its provider keys from the audit event ID, so running an
- * interrupted action again makes nothing twice.
+ * Creating takes its coupon ID and provider keys from the audit event ID and
+ * looks up what an earlier run made, so running an action again makes nothing
+ * twice, even after Stripe has forgotten the key.
  */
 import type {
   AdminCoupon,
@@ -70,13 +71,33 @@ export function createAdminCoupons(stripe: () => Stripe, clock: () => Date = () 
     return Math.floor(at / 1000);
   }
 
-  /** The active code with this text, unless this same action made it. */
-  async function takenCode(code: string, auditEventId: string): Promise<Stripe.PromotionCode | null> {
-    const [active] = (await atStripe(() => stripe().promotionCodes.list({ code, active: true, limit: 1 }))).data;
-    if (!active) return null;
-    if (active.metadata?.auditEventId !== auditEventId) throw new StaffBillingError("staff_billing_code_taken");
-    return active;
+  /** The coupon's promotion code that an earlier run of this action made. */
+  async function codeMadeBy(couponId: string, auditEventId: string): Promise<Stripe.PromotionCode | null> {
+    let cursor: string | undefined;
+    for (;;) {
+      const page = await atStripe(() =>
+        stripe().promotionCodes.list({ coupon: couponId, limit: 100, ...(cursor ? { starting_after: cursor } : {}) }),
+      );
+      const made = page.data.find((code) => code.metadata?.auditEventId === auditEventId);
+      if (made || !page.has_more) return made ?? null;
+      cursor = page.data.at(-1)?.id;
+    }
   }
+
+  async function requireFreeCode(code: string): Promise<void> {
+    const { data } = await atStripe(() => stripe().promotionCodes.list({ code, active: true, limit: 1 }));
+    if (data.length) throw new StaffBillingError("staff_billing_code_taken");
+  }
+
+  const findCoupon = (id: string): Promise<Stripe.Coupon | null> =>
+    atStripe(async () => {
+      try {
+        return await stripe().coupons.retrieve(id);
+      } catch (error) {
+        if (isMissing(error)) return null;
+        throw error;
+      }
+    });
 
   return {
     async listCoupons(query: AdminCouponsListQuery): Promise<AdminPage<AdminCoupon>> {
@@ -112,40 +133,48 @@ export function createAdminCoupons(stripe: () => Stripe, clock: () => Date = () 
     },
 
     async createCoupon(input: AdminCreateCouponInput, auditEventId: string) {
-      const redeemBy = input.redeemBy ? lastSecondOf(input.redeemBy) : undefined;
+      const couponId = `narriflow_${auditEventId}`;
+      const existing = await findCoupon(couponId);
+      const made = existing && input.code ? await codeMadeBy(couponId, auditEventId) : null;
+      if (existing && (!input.code || made)) return { couponId, code: made?.code ?? null };
       // Checked first so a taken code leaves no coupon behind.
-      const made = input.code ? await takenCode(input.code, auditEventId) : null;
-      const coupon = await atStripe(() =>
-        stripe().coupons.create(
-          {
-            name: input.name,
-            ...(input.discount.type === "percent"
-              ? { percent_off: input.discount.percent }
-              : { amount_off: input.discount.amountCents, currency: "usd" }),
-            duration: input.duration,
-            ...(input.durationInMonths ? { duration_in_months: input.durationInMonths } : {}),
-            ...(input.maxRedemptions ? { max_redemptions: input.maxRedemptions } : {}),
-            ...(redeemBy ? { redeem_by: redeemBy } : {}),
-            metadata: { auditEventId },
-          },
-          { idempotencyKey: `narriflow_coupon_${auditEventId}` },
-        ),
-      );
-      if (!input.code || made) return { couponId: coupon.id, code: made?.code ?? null };
+      if (input.code) await requireFreeCode(input.code);
+      if (!existing) {
+        const redeemBy = input.redeemBy ? lastSecondOf(input.redeemBy) : undefined;
+        await atStripe(() =>
+          stripe().coupons.create(
+            {
+              id: couponId,
+              name: input.name,
+              ...(input.discount.type === "percent"
+                ? { percent_off: input.discount.percent }
+                : { amount_off: input.discount.amountCents, currency: "usd" }),
+              duration: input.duration,
+              ...(input.durationInMonths ? { duration_in_months: input.durationInMonths } : {}),
+              ...(input.maxRedemptions ? { max_redemptions: input.maxRedemptions } : {}),
+              ...(redeemBy ? { redeem_by: redeemBy } : {}),
+              metadata: { auditEventId },
+            },
+            { idempotencyKey: `narriflow_coupon_${auditEventId}` },
+          ),
+        );
+      }
+      if (!input.code) return { couponId, code: null };
       const { code } = input;
       const created = await atStripe(() =>
         stripe().promotionCodes.create(
-          { promotion: { type: "coupon", coupon: coupon.id }, code, metadata: { auditEventId } },
+          { promotion: { type: "coupon", coupon: couponId }, code, metadata: { auditEventId } },
           { idempotencyKey: `narriflow_coupon_code_${auditEventId}` },
         ),
       );
-      return { couponId: coupon.id, code: created.code };
+      return { couponId, code: created.code };
     },
 
     async createCode(input: AdminCreatePromotionCodeInput, auditEventId: string) {
-      const expiresAt = input.expiresOn ? lastSecondOf(input.expiresOn) : undefined;
-      const made = input.code ? await takenCode(input.code, auditEventId) : null;
+      const made = await codeMadeBy(input.couponId, auditEventId);
       if (made) return { id: made.id, code: made.code };
+      const expiresAt = input.expiresOn ? lastSecondOf(input.expiresOn) : undefined;
+      if (input.code) await requireFreeCode(input.code);
       const coupon = await atStripe(() => stripe().coupons.retrieve(input.couponId));
       if (!coupon.valid) throw new StaffBillingError("staff_billing_coupon_invalid");
       const created = await atStripe(() =>

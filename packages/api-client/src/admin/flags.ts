@@ -1,18 +1,18 @@
 import type { FlagsRoutes } from "@narriflow/api/types/admin-flags";
 import type { AdminFlagsListQuery, AdminFlagUpdate } from "@narriflow/validators/admin/flags";
 import { adminSearchParams } from "@narriflow/validators/admin/list";
-import type { QueryClient } from "@tanstack/query-core";
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
-import { type ApiTransport, IDEMPOTENCY_KEY_HEADER, type IdentityScope } from "../core";
+import type { ApiTransport, BoundTransport, IdentityScope } from "../core";
 import { createRpcClient } from "../rpc";
-import { adminKey, invalidateAdmin } from ".";
+import { adminKey } from ".";
+import { type AdminWrite, type AdminWriteRequest, adminWrite } from "./write";
 
-function flagsClient(transport: ApiTransport, scope: IdentityScope) {
-  return createRpcClient<FlagsRoutes>(transport.identity(scope)).admin.flags;
+function flagsClient(transport: BoundTransport) {
+  return createRpcClient<FlagsRoutes>(transport).admin.flags;
 }
 
 export function adminFlagListOptions(transport: ApiTransport, scope: IdentityScope, query: AdminFlagsListQuery) {
-  const client = flagsClient(transport, scope);
+  const client = flagsClient(transport.identity(scope));
   return queryOptions({
     queryKey: adminKey(scope, "flags", "list", query),
     queryFn: async ({ signal }) => {
@@ -25,7 +25,7 @@ export function adminFlagListOptions(transport: ApiTransport, scope: IdentitySco
 
 /** Open Workspaces per plan, for the preview of a setting. */
 export function adminFlagAudienceOptions(transport: ApiTransport, scope: IdentityScope) {
-  const client = flagsClient(transport, scope);
+  const client = flagsClient(transport.identity(scope));
   return queryOptions({
     queryKey: adminKey(scope, "flags", "detail", { part: "audience" }),
     queryFn: async ({ signal }) => {
@@ -35,35 +35,13 @@ export function adminFlagAudienceOptions(transport: ApiTransport, scope: Identit
   });
 }
 
-/** What a mutation needs: where to send it, and which cache to refresh after. */
-export interface AdminFlagWrite {
-  transport: ApiTransport;
-  queryClient: QueryClient;
-  scope: IdentityScope;
-  idempotencyKey: string;
-}
+const write = <Result>(context: AdminWrite, send: (client: ReturnType<typeof flagsClient>, request: AdminWriteRequest) => Promise<{ json(): Promise<Result> }>) =>
+  adminWrite(context, ["flags"], (client, request) => send(flagsClient(client), request));
 
-async function write<Result>(
-  { transport, queryClient, scope, idempotencyKey }: AdminFlagWrite,
-  send: (
-    client: ReturnType<typeof flagsClient>,
-    options: { headers: Record<string, string> },
-  ) => Promise<{ json(): Promise<Result> }>,
-): Promise<Result> {
-  try {
-    const response = await send(flagsClient(transport, scope), {
-      headers: { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
-    });
-    return await response.json();
-  } finally {
-    await invalidateAdmin(queryClient, scope, "flags", "audit");
-  }
-}
-
-export function setAdminFlag(context: AdminFlagWrite, key: string, json: AdminFlagUpdate) {
+export function setAdminFlag(context: AdminWrite, key: string, json: AdminFlagUpdate) {
   return write(context, (client, options) => client[":key"].$put({ param: { key }, json }, options));
 }
 
-export function resetAdminFlag(context: AdminFlagWrite, key: string, reason: string) {
+export function resetAdminFlag(context: AdminWrite, key: string, reason: string) {
   return write(context, (client, options) => client[":key"].reset.$post({ param: { key }, json: { reason } }, options));
 }

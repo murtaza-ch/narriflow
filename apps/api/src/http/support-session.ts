@@ -7,6 +7,7 @@ import {
   type VerifiedClerkIdentity,
 } from "@narriflow/auth";
 import { hashSupportToken } from "@narriflow/services/admin/support-sessions";
+import { presignDownloadUrl } from "@narriflow/services/r2-storage";
 import { staffCan } from "@narriflow/validators/admin/permissions";
 import { supportSessionIdOf } from "@narriflow/validators/admin/support-sessions";
 import { API_PLATFORM_ERROR_CODES } from "@narriflow/validators/api/errors";
@@ -39,7 +40,8 @@ export function supportSessionEnded(): AuthenticatedRequestFailure {
  * Whom a support token lets this caller view right now, or null. Every
  * fact is read for this request: the caller is the staff member who started the
  * session and still holds the permission, the session is live, and the person
- * viewed is still an active member of a Workspace that is open.
+ * viewed is still an active member of a Workspace that is open. They are read
+ * as a viewer, whatever their own role is.
  */
 export async function resolveSupportActor(input: {
   token: string;
@@ -65,10 +67,86 @@ export async function resolveSupportActor(input: {
   if (!member || member.user.deletedAt || member.user.suspendedAt) return null;
   return {
     ...member,
+    context: { ...member.context, role: "viewer" },
     supportSession: {
       id: session.id,
       staff: { userId: staff.userId, email: staff.email, role: staff.role },
       expiresAt: session.expiresAt,
     },
   };
+}
+
+/** Finished files a customer downloads. A support session gets no link to one. */
+const DOWNLOAD_ONLY_KEY = /^projects\/[^/]+\/(exports|export-bundles)\//;
+const R2_HOST = ".r2.cloudflarestorage.com";
+
+/** The key a signed R2 URL reads, or null when it is not one. */
+function signedObjectKey(url: URL): string | null {
+  if (!url.hostname.endsWith(R2_HOST)) return null;
+  const parts = url.pathname.slice(1).split("/");
+  // `account.r2…/bucket/key` names the bucket in the path, `bucket.account.r2…/key` in the host.
+  if (url.hostname.slice(0, -R2_HOST.length).split(".").length === 1) parts.shift();
+  return decodeURIComponent(parts.join("/")) || null;
+}
+
+/** The same object, inline, for no longer than the session has left. Null: no link at all. */
+async function shortened(value: string, secondsLeft: number): Promise<string | null> {
+  try {
+    const url = new URL(value);
+    const key = signedObjectKey(url);
+    const granted = Number(url.searchParams.get("X-Amz-Expires"));
+    const expiresIn = Math.min(granted, secondsLeft);
+    if (!key || DOWNLOAD_ONLY_KEY.test(key) || !(expiresIn >= 1)) return null;
+    const cacheControl = url.searchParams.get("response-cache-control");
+    return await presignDownloadUrl({ key, expiresIn, ...(cacheControl ? { cacheControl } : {}) });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * One rule for every field of every answer, so a route added later is covered
+ * too. Fields keep their type, so the web app reads them as usual.
+ */
+async function withheld(value: unknown, field: string, secondsLeft: number): Promise<unknown> {
+  if (typeof value === "string") {
+    // The source a customer pasted may be a private link.
+    if (field === "sourceMediaUrl" || field === "sourceUrl") return "";
+    if (field === "sourceInput") return null;
+    // Still truthy: pages ask only whether a file exists.
+    if (/storageKeys?$/i.test(field)) return value && "hidden";
+    if (value.startsWith("r2://")) return "";
+    return value.includes("X-Amz-Signature") ? shortened(value, secondsLeft) : value;
+  }
+  if (Array.isArray(value)) {
+    // What this member may do with a post. A viewer may do nothing, and some services still read the member's own role.
+    if (field === "allowedActions") return [];
+    return Promise.all(value.map((item) => withheld(item, field, secondsLeft)));
+  }
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    await Promise.all(
+      Object.entries(value).map(async ([name, item]) => [name, await withheld(item, name, secondsLeft)]),
+    ),
+  );
+}
+
+/**
+ * What a support session may read of an answer: no source address, no storage
+ * key, no download, and no signed link that outlives the session. Null: a
+ * successful answer that is not JSON cannot be checked, so it must be refused.
+ */
+export async function supportSessionResponse(
+  response: Response,
+  endsAt: Date | undefined,
+): Promise<Response | null> {
+  if (response.status === 204) return response;
+  if (!response.headers.get("content-type")?.includes("application/json")) {
+    return response.status >= 400 ? response : null;
+  }
+  const secondsLeft = endsAt ? Math.floor((endsAt.getTime() - Date.now()) / 1000) : 0;
+  const body = await withheld(await response.json(), "", secondsLeft);
+  const headers = new Headers(response.headers);
+  headers.delete("content-length");
+  return new Response(JSON.stringify(body), { status: response.status, headers });
 }

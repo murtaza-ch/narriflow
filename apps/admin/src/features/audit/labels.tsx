@@ -1,17 +1,9 @@
 import { Link as ChakraLink, Text } from "@chakra-ui/react";
 import type { AdminAuditListRow, AdminTargetType } from "@narriflow/validators/admin/audit";
 import { Link, type LinkProps } from "@tanstack/react-router";
-import { type Tone, ToneBadge } from "../../components/tone-badge";
+import { ToneBadge } from "../../components/tone-badge";
+import { OUTCOMES, outcomeOf } from "../../lib/audit-outcome";
 import { recordLink } from "../../lib/open-record";
-import { outcomeOf, type Outcome } from "./outcome";
-
-const OUTCOMES: Record<Outcome, { label: string; tone: Tone }> = {
-  succeeded: { label: "Succeeded", tone: "success" },
-  refused: { label: "Refused", tone: "warning" },
-  failed: { label: "Failed", tone: "danger" },
-  running: { label: "In progress", tone: "info" },
-  unknown: { label: "Outcome unknown", tone: "warning" },
-};
 
 export function OutcomeBadge({ event }: { event: Pick<AdminAuditListRow, "status" | "startedAt"> }) {
   const { label, tone } = OUTCOMES[outcomeOf(event, Date.now())];

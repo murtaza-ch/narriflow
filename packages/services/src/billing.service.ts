@@ -331,6 +331,7 @@ export class BillingService {
       currentPeriodEnd:
         periodEnds.length > 0 ? new Date(Math.min(...periodEnds) * 1000) : null,
       trialEnd: secondsToDate(subscription.trial_end),
+      cancelAt: secondsToDate(subscription.cancel_at),
       // A cancellation set as a date is the same promise as one at period end.
       cancelAtPeriodEnd: subscription.cancel_at_period_end || (typeof subscription.cancel_at === "number" && periodEnds.length > 0 && subscription.cancel_at <= Math.min(...periodEnds)),
       complimentary: subscription.metadata.complimentary === "true" && subscription.status === "trialing",
@@ -524,6 +525,18 @@ export class BillingService {
           await stripe.subscriptions.update(
             input.subscriptionId,
             { cancel_at_period_end: true },
+            { idempotencyKey },
+          );
+        },
+        endFreePlanAtTrialEnd: async (input, idempotencyKey) => {
+          const stripe = this.stripe();
+          const subscription = await stripe.subscriptions.retrieve(input.subscriptionId);
+          if (subscription.metadata.workspaceId !== input.workspaceId || subscription.metadata.complimentary !== "true") {
+            throw new WorkspaceBillingError("plan_change_conflict");
+          }
+          await stripe.subscriptions.update(
+            input.subscriptionId,
+            { cancel_at: input.trialEnd.getTime() / 1000, proration_behavior: "none" },
             { idempotencyKey },
           );
         },

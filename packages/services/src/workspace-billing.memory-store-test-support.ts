@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { claimSurvivesQueueing, commandClaimId } from "./billing-reconciliation";
 import type { StoredPlanChangeQuote } from "./workspace-plan-change";
 import {
   nextVerifiedReconcileAt,
@@ -82,6 +83,15 @@ export function createInMemoryWorkspaceBillingStore(
       },
     ]),
   );
+
+  /** What queueing a reconcile does to a claim in the Prisma store. */
+  const queue = (workspaceId: string, now: Date) => {
+    const state = runtime.get(workspaceId);
+    if (state && !claimSurvivesQueueing(state.attemptId, state.leaseExpiresAt, now)) {
+      state.attemptId = null;
+      state.leaseExpiresAt = null;
+    }
+  };
 
   return {
     async readPlanChangeQuote(input) {
@@ -194,6 +204,7 @@ export function createInMemoryWorkspaceBillingStore(
         );
       }
       row.providerCustomerId = input.customerId;
+      queue(input.workspaceId, input.now);
     },
     async bindCheckoutSession(input) {
       const attempt = [...checkoutAttempts.values()].find(
@@ -283,6 +294,10 @@ export function createInMemoryWorkspaceBillingStore(
             ) ?? null;
       const workspaceId = matched?.workspaceId ?? null;
       deliveries.set(input.delivery.eventId, workspaceId);
+      if (input.wakeReconciliation && workspaceId) {
+        runtime.get(workspaceId)!.nextReconcileAt = input.receivedAt;
+        queue(workspaceId, input.receivedAt);
+      }
       return { kind: "accepted", workspaceId };
     },
     async claimAccount(input) {
@@ -293,7 +308,7 @@ export function createInMemoryWorkspaceBillingStore(
       ) {
         return null;
       }
-      const attemptId = randomUUID();
+      const attemptId = input.command ? commandClaimId() : randomUUID();
       state.attemptId = attemptId;
       state.leaseExpiresAt = new Date(input.now.getTime() + input.leaseMs);
       state.attemptCount += 1;
@@ -328,9 +343,12 @@ export function createInMemoryWorkspaceBillingStore(
       ) {
         return false;
       }
-      state.attemptId = null;
-      state.leaseExpiresAt = null;
+      if (input.attemptId) {
+        state.attemptId = null;
+        state.leaseExpiresAt = null;
+      }
       state.nextReconcileAt = input.nextReconcileAt;
+      queue(input.workspaceId, input.now);
       const row = rows.get(input.workspaceId);
       if (row) {
         row.health = input.health;
@@ -345,6 +363,7 @@ export function createInMemoryWorkspaceBillingStore(
       if (state.nextReconcileAt.getTime() > input.now.getTime()) {
         state.nextReconcileAt = input.now;
       }
+      queue(input.workspaceId, input.now);
     },
     setSuspendedAt(workspaceId, suspendedAt) {
       const current = rows.get(workspaceId);

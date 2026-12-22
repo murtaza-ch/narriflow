@@ -328,7 +328,7 @@ export function workspaceCost(
     if (row.item === "transcription") transcription += usd;
     else compute += usd;
   }
-  const pays = plan.tier !== "free" && plan.status === "active" && plan.providerStatus !== "trialing";
+  const pays = plan.tier !== "free" && (plan.status === "active" || plan.status === "suspended") && plan.providerStatus !== "trialing";
   const revenue = pays
     ? monthlyRevenueUsd({ tier: plan.tier, interval: plan.interval, workspaces: 1, seats: plan.seats }) *
       monthlyShare(ADMIN_WORKSPACE_COST_DAYS * DAY_MS)

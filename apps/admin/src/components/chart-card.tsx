@@ -44,10 +44,10 @@ export function ChartCard({
         ) : null
       }
     >
-      {loading ? (
-        <Bone h="56" w="full" />
-      ) : error ? (
+      {error ? (
         <ErrorState error={error} onRetry={onRetry} />
+      ) : loading ? (
+        <Bone h="56" w="full" />
       ) : table.rows.length === 0 ? (
         <Center h="56">
           <Text fontSize="13px" color="fg.muted">
