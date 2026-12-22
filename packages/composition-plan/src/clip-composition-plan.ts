@@ -41,6 +41,7 @@ import {
   type CaptionEmphasisWord,
   type CaptionPreset,
   type ClipAspectRatio,
+  type ClipExportResolution,
   type ClipLayoutEvidence,
   type ClipLayoutEvidenceOutcome,
   isClipLayoutEvidenceFailure,
@@ -124,7 +125,7 @@ export interface CompositionTarget {
   readonly width: number;
   readonly height: number;
   readonly outputTreatment?: {
-    readonly resolution: "720p" | "1080p";
+    readonly resolution: ClipExportResolution;
     readonly watermark: boolean;
   };
 }
@@ -556,7 +557,7 @@ export interface CompositionLogoVisualLayer {
   /** A free placement: the logo's centre in percent of the output frame. Set,
    *  it wins over `position` and `margin`. */
   readonly center: { readonly xPct: number; readonly yPct: number } | null;
-  readonly margin: typeof LOGO_MARGIN;
+  readonly margin: { readonly xPx: number; readonly yPx: number };
   readonly widthPx: number;
   readonly rotationDeg: 0;
   readonly opacity: number;
@@ -573,14 +574,16 @@ export const NARRIFLOW_WATERMARK_ART = {
   sha256: "e5ede2c73284d6e487fb3a1376d5362c9d955115e1e29a864a956f9badf4143c",
 } as const;
 
-/** The frame size after the output treatment's scale. For 720p this is
- * exactly what the export's `scale=trunc(iw*2/3/2)*2:trunc(ih*2/3/2)*2`
- * produces from the 1080p canvas. */
+/** The frame size a plan canvas is delivered at. For 720p this is exactly what
+ * the export's `scale=trunc(iw*2/3/2)*2:trunc(ih*2/3/2)*2` produces from the
+ * 1080p canvas. For 4K the render draws on a doubled canvas
+ * (`compositionRenderTarget`). */
 export function compositionOutputSize(
   canvas: { readonly width: number; readonly height: number },
-  resolution: "720p" | "1080p",
+  resolution: ClipExportResolution,
 ): { width: number; height: number } {
   if (resolution === "1080p") return { width: canvas.width, height: canvas.height };
+  if (resolution === "4k") return { width: canvas.width * 2, height: canvas.height * 2 };
   const side = (n: number) => 2 * Math.floor((n * 2) / 3 / 2);
   return { width: side(canvas.width), height: side(canvas.height) };
 }
@@ -604,7 +607,7 @@ export interface CompositionOutputTreatmentVisualLayer {
   readonly kind: "output-treatment";
   readonly activeRange: CompositionActiveRange;
   readonly destination: CompositionRect;
-  readonly resolution: "720p" | "1080p";
+  readonly resolution: ClipExportResolution;
   readonly scale: { readonly numerator: 1 | 2; readonly denominator: 1 | 3 };
   readonly watermark:
     | { readonly enabled: false }
@@ -670,6 +673,9 @@ export interface CompositionTargetPlan {
     readonly height: number;
     readonly divisibleBy: 2;
   };
+  /** Present only on a target doubled for a 4K render (`compositionRenderTarget`): the canvas it was planned on, which
+   * is still the one its ASS scripts are written on. */
+  readonly planCanvas?: { readonly width: number; readonly height: number };
   readonly visualLayers: readonly CompositionVisualLayer[];
   /**
    * Where captions are hidden, on the composition clock, in time order, merged: the spans of the
@@ -3462,7 +3468,9 @@ function visualLayersForTarget(input: {
       scale:
         target.outputTreatment.resolution === "720p"
           ? { numerator: 2, denominator: 3 }
-          : { numerator: 1, denominator: 1 },
+          : target.outputTreatment.resolution === "4k"
+            ? { numerator: 2, denominator: 1 }
+            : { numerator: 1, denominator: 1 },
       watermark: target.outputTreatment.watermark
         ? {
             enabled: true,

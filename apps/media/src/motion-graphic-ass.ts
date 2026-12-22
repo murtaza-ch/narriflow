@@ -1,5 +1,5 @@
 import { cutAtInsertedScenes, type ImagePiece, type Piece } from "@narriflow/caption-scene";
-import { type ClipCompositionPlan, type CompositionMotionGraphicVisualLayer, insertedSceneRanges } from "@narriflow/composition-plan";
+import { type ClipCompositionPlan, type CompositionMotionGraphicVisualLayer, compositionRenderScale, insertedSceneRanges } from "@narriflow/composition-plan";
 import { buildMotionGraphic, MOTION_GRAPHIC_Z_BAND } from "@narriflow/motion-graphics";
 import { DEFAULT_CAPTION_PRESET, type FrameRate } from "@narriflow/validators";
 import type { AssEvent } from "./ass-format";
@@ -54,6 +54,8 @@ export function renderMotionGraphicTrack(input: {
   readonly omitCodePoints?: ReadonlySet<number>;
   /** The exact rate of the frames the `ass` filter sees: events start and end on them (default 30/1). */
   readonly frameRate?: FrameRate;
+  /** Rendered pixels per canvas pixel, for the image overlays only (default 1); libass scales the scripts. */
+  readonly renderScale?: number;
 }): MotionGraphicTrack {
   if (input.layers.length === 0) return { runs: [], notices: [], omitted: [] };
   const forced = input.omitCodePoints ?? new Set<number>();
@@ -86,7 +88,7 @@ export function renderMotionGraphicTrack(input: {
       .map((piece, at) => ({ piece, at }))
       .filter((entry): entry is { piece: ImagePiece; at: number } => entry.piece.kind === "image")
       .sort((a, b) => a.piece.z - b.piece.z || a.at - b.at)
-      .flatMap(({ piece }) => imageOverlayOf(piece, frameRate) ?? []);
+      .flatMap(({ piece }) => imageOverlayOf(piece, frameRate, input.renderScale) ?? []);
     if (images.length > 0) {
       runs.push({ ass: assScript(events, input.canvas, DEFAULT_CAPTION_PRESET), images });
       events = [];
@@ -106,6 +108,7 @@ export function compileCompositionPlanMotionGraphics(plan: ClipCompositionPlan, 
     layers: target.visualLayers.filter((layer): layer is CompositionMotionGraphicVisualLayer => layer.kind === "motion_graphic"),
     canvas: target.canvas,
     insertedScenes: insertedSceneRanges(target),
+    renderScale: compositionRenderScale(target),
     ...(omitCodePoints ? { omitCodePoints } : {}),
     ...(frameRate ? { frameRate } : {}),
   });

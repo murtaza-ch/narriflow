@@ -11,6 +11,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { basename, extname, join } from "node:path";
 import {
 	compositionAssetRef,
+	compositionOutputSize,
+	compositionRenderPlan,
 	planClipComposition,
 	visualMediaKind,
 	type ClipCompositionPlan,
@@ -29,7 +31,7 @@ import {
 	clipAspectRatioDbSchema,
 	clipAspectRatioFromDb,
 	clipAspectRatioOptions,
-	clipRenderResolutionSchema,
+	clipExportResolutionSchema,
 	resolveClipRenderTiming,
 	resolveEffectiveLogoSettings,
 	parseClipLayoutEvidence,
@@ -38,7 +40,7 @@ import type {
 	BrandTemplateSnapshot,
 	ClipAspectRatio,
 	ClipRenderCaptionDiagnostics,
-	ClipRenderResolution,
+	ClipExportResolution,
 	EditorDocument,
 	StudioEdits,
 	StudioMusicBlock,
@@ -49,6 +51,7 @@ import { type RenderConfig } from "../render-config";
 import {
 	RenderResourceDeferral,
 	ScratchFileRefs,
+	ENCODER_CEILING_4K,
 	estimateRenderOutputBytes,
 	renderEncodeDeadlineMs,
 	renderResourceBudgetFor,
@@ -83,6 +86,7 @@ import {
 	renderOutputFrameRate,
 	compositionFrameRate,
 	type BoundCompositionAudioRenderRequest,
+	type CompositionEncoder,
 	type HdrColor,
 	type MotionGraphicStage,
 	type ResolvedSceneAsset,
@@ -562,9 +566,9 @@ interface PendingRenderOutput {
 	/** Target resolution for this specific render row (vizard-parity Phase C
 	 *  export options) — read off the ClipRender row, already entitlement-
 	 *  clamped by clip.service's triggerClipRendering/autoQueueDefaultRenders.
-	 *  Drives the per-output 2/3 downscale; independent of the watermark,
+	 *  Drives the per-output 2/3 downscale and the doubled 4K canvas; independent of the watermark,
 	 *  which is a run-level entitlement (see `applyWatermark` below). */
-	resolution: ClipRenderResolution;
+	resolution: ClipExportResolution;
 	watermark: boolean;
 }
 
@@ -1337,6 +1341,14 @@ function x264Crf(): string {
 	return currentRenderConfig().x264Crf || DEFAULT_X264_CRF;
 }
 
+function encoderFor(output: PendingRenderOutput): CompositionEncoder {
+	return {
+		preset: x264Preset(),
+		crf: x264Crf(),
+		...(output.resolution === "4k" ? { ceiling: ENCODER_CEILING_4K } : {}),
+	};
+}
+
 function runCommand(
 	command: string,
 	args: string[],
@@ -1787,7 +1799,7 @@ async function reserveOutputSlot(
 ): Promise<RenderReservation> {
 	const reservation = await reserveScratch(scratch, {
 		directory,
-		bytes: estimateRenderOutputBytes(editedDurationSec),
+		bytes: estimateRenderOutputBytes(editedDurationSec, output.resolution),
 		kind: "output",
 	});
 	scratch.files.retain(output.outputPath);
@@ -1807,14 +1819,18 @@ async function abandonOutputSlot(
 
 function encodeDeadlineFor(
 	probe: SourceProbe,
+	output: PendingRenderOutput,
 	editedDurationSec: number,
 	hdr: boolean,
 ): number {
+	const size = compositionOutputSize(aspectRatioConfig.get(output.aspectRatio)!, output.resolution);
 	return renderEncodeDeadlineMs(
 		{
 			editedDurationSec,
 			sourceWidth: probe.width,
 			sourceHeight: probe.height,
+			outputWidth: size.width,
+			outputHeight: size.height,
 			hdr: hdr || hdrColorOf(probe) !== null,
 		},
 		currentRenderConfig(),
@@ -2792,7 +2808,7 @@ async function renderClipGroup(input: {
 		// existed (or an unexpected value) degrades to the column's own DB
 		// default rather than failing the whole clip.
 		const resolution =
-			clipRenderResolutionSchema.safeParse(render.resolution).data ?? "1080p";
+			clipExportResolutionSchema.safeParse(render.resolution).data ?? "1080p";
 
 		return {
 			clipRenderId: render.id,
@@ -3356,6 +3372,8 @@ async function renderClipGroup(input: {
 	const textFrameRate = compositionFrameRate(probe);
 	let plannedAudio: BoundCompositionAudioRenderRequest | null = null;
 	let compositionPlan: ClipCompositionPlan | null = null;
+	/** What FFmpeg draws: `compositionPlan` with each 4K target doubled. The ASS scripts are written from `compositionPlan`. */
+	let renderPlan: ClipCompositionPlan | null = null;
 	/** The plan's caption emoji art, loaded once before any caption script is written. */
 	let captionEmojiArt: CaptionEmojiArtMap = new Map();
 	/** Rewrites an output's caption, Text Layer and Motion Graphic scripts without code points libass found no glyph for (one run burns all three). */
@@ -3507,6 +3525,7 @@ async function renderClipGroup(input: {
 			).length,
 		});
 		compositionPlan = planned.plan;
+		renderPlan = compositionRenderPlan(planned.plan);
 		await prepareAnimatedImages(planned.plan);
 		motionAnalytics = motionRenderAnalyticsMetadata(compositionDocument, {
 			applyScope: "clip",
@@ -3694,7 +3713,7 @@ async function renderClipGroup(input: {
   }), { clipId: output.clipId, clipRenderId: output.clipRenderId });
 
 	if (!probe.hasVideo) {
-		if (!compositionPlan || !plannedAudio) {
+		if (!compositionPlan || !renderPlan || !plannedAudio) {
 			throw new WorkflowWorkerError(
 				"clip_composition_plan_missing",
 				"Audio-only render requires a Clip Composition Plan",
@@ -3705,7 +3724,7 @@ async function renderClipGroup(input: {
 			let outputSlot: RenderReservation | null = null;
 			try {
 				const compositionForOutput = {
-					plan: compositionPlan,
+					plan: renderPlan,
 					targetId: output.clipRenderId,
 				};
 				const compileAudioOnly = (mixPeakCeiling: number | null) =>
@@ -3719,7 +3738,7 @@ async function renderClipGroup(input: {
 						source: probe,
 						plan: compositionForOutput.plan,
 						targetId: compositionForOutput.targetId,
-						encoder: { preset: x264Preset(), crf: x264Crf() },
+						encoder: encoderFor(output),
 						...(mixPeakCeiling === null ? {} : { mixPeakCeiling }),
 						assets: {
 							subtitlePath: output.subtitlePath ?? null,
@@ -3746,7 +3765,7 @@ async function renderClipGroup(input: {
 				let mixPeak: MixPeakResult | null = null;
 				await resourceBudget().trackEncode(() => executeRenderCommand({
           directory: tempDir,
-          deadlineMs: encodeDeadlineFor(probe, compositionPlan.editedDurationSec, false),
+          deadlineMs: encodeDeadlineFor(probe, output, compositionPlan.editedDurationSec, false),
           recordMixPeak: (result) => { mixPeak = result; },
 					primaryArgs: ffmpegArgs,
 					captionRecovery: captionRecoveryFor(output),
@@ -3820,7 +3839,7 @@ async function renderClipGroup(input: {
 			if (cutawayHdr) hdrAssets[plan.ref] = cutawayHdr;
 		}
 		for (const output of outputs) {
-			if (!compositionPlan || !plannedAudio) {
+			if (!compositionPlan || !renderPlan || !plannedAudio) {
 				throw new WorkflowWorkerError(
 					"clip_composition_plan_missing",
 					"Video render requires a Clip Composition Plan",
@@ -3828,7 +3847,7 @@ async function renderClipGroup(input: {
 				);
 			}
 			const compositionForOutput = {
-				plan: compositionPlan,
+				plan: renderPlan,
 				targetId: output.clipRenderId,
 			};
 			let outputSlot: RenderReservation | null = null;
@@ -3860,7 +3879,7 @@ async function renderClipGroup(input: {
 						targetId: compositionForOutput.targetId,
 						audio: plannedAudio,
 						cutPlan,
-						encoder: { preset: x264Preset(), crf: x264Crf() },
+						encoder: encoderFor(output),
 						...(mixPeakCeiling === null ? {} : { mixPeakCeiling }),
 						assets: {
 							broll: resolvedBrollAssets,
@@ -3891,6 +3910,7 @@ async function renderClipGroup(input: {
           directory: tempDir,
           deadlineMs: encodeDeadlineFor(
             probe,
+            output,
             compositionPlan.editedDurationSec,
             Object.keys(hdrAssets).length > 0,
           ),

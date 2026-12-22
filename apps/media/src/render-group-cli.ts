@@ -3,6 +3,8 @@ import { dirname, isAbsolute } from "node:path";
 import { renderGroup } from "./render-group";
 import { parseRenderConfig } from "./render-config";
 import { renderGroupDeadlineMs } from "./render-resource-budget";
+import { compositionOutputSize } from "@narriflow/composition-plan";
+import { clipAspectRatioFromDb, clipAspectRatioOptions } from "@narriflow/validators";
 import { renderExecutionInputSchema } from "@narriflow/validators/render-execution";
 
 const invalid = (): never => { throw new Error("render_command_invalid"); };
@@ -55,8 +57,11 @@ async function main() {
   const controller = new AbortController(), cancel = () => controller.abort(new Error("render_cancelled"));
   process.once("SIGTERM", cancel); process.once("SIGINT", cancel);
   const { sourceProbe } = input.preparation, { document } = input.edit;
+  const sizes = input.variants.filter(variant => command.renderIds.includes(variant.renderId)).map(variant =>
+    compositionOutputSize(clipAspectRatioOptions.find(option => option.value === clipAspectRatioFromDb[variant.aspectRatio])!, variant.resolution));
+  const largest = sizes.reduce((a, b) => b.width * b.height > a.width * a.height ? b : a, { width: 0, height: 0 });
   const deadlineMs = renderGroupDeadlineMs({ editedDurationSec: document.clipEndSec - document.clipStartSec, sourceWidth: sourceProbe.video?.width ?? null,
-    sourceHeight: sourceProbe.video?.height ?? null, hdr: false, variants: command.renderIds.length }, parseRenderConfig({}));
+    sourceHeight: sourceProbe.video?.height ?? null, outputWidth: largest.width, outputHeight: largest.height, hdr: false, variants: command.renderIds.length }, parseRenderConfig({}));
   const control = renderControlPorts(rpcUrl, controller.signal);
   const timer = setTimeout(() => {
     console.error(JSON.stringify({ level: "warn", message: "render_group_deadline_exceeded", deadlineMs }));

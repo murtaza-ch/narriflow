@@ -1,5 +1,5 @@
 import { stat } from "node:fs/promises";
-import type { ClipCompositionPlan } from "@narriflow/composition-plan";
+import { compositionOutputSize, type ClipCompositionPlan } from "@narriflow/composition-plan";
 import { WorkflowFailure } from "@narriflow/services/workflow-attempt-contract";
 import {
 	type FrameRate,
@@ -151,10 +151,10 @@ export function compositionOutputExpectation(input: {
 	const treatment = target.visualLayers.find(
 		(layer) => layer.kind === "output-treatment",
 	);
-	const scale =
-		treatment?.kind === "output-treatment" && treatment.resolution === "720p"
-			? 2 / 3
-			: 1;
+	const size = compositionOutputSize(
+		target.planCanvas ?? target.canvas,
+		treatment?.kind === "output-treatment" ? treatment.resolution : "1080p",
+	);
 	const sourceVideo = input.source.facts?.videos[0];
 	const sourceAudio = input.source.facts?.audios[0];
 	const sceneAudio = target.scenes.some((scene) =>
@@ -172,8 +172,8 @@ export function compositionOutputExpectation(input: {
 	const converted = rendersConvertedSdr(input.source, Boolean(input.hdrAssets));
 	return {
 		durationSec: input.plan.editedDurationSec,
-		width: Math.trunc((target.canvas.width * scale) / 2) * 2,
-		height: Math.trunc((target.canvas.height * scale) / 2) * 2,
+		width: size.width,
+		height: size.height,
 		frameRate:
 			target.kind === "audiogram"
 				? { numerator: 25, denominator: 1 }

@@ -51,8 +51,11 @@ export interface MotionGraphicImageOverlay {
   readonly mask: "circle" | { readonly radius: number };
 }
 
-/** The overlay of one image piece on frames of exactly `rate`, or null when no frame draws it. */
-export function imageOverlayOf(piece: ImagePiece, rate: FrameRate): MotionGraphicImageOverlay | null {
+/**
+ * The overlay of one image piece on frames of exactly `rate`, or null when no frame draws it. `renderScale` is
+ * `compositionRenderScale` of the target: unlike a script, an overlay is placed in rendered pixels.
+ */
+export function imageOverlayOf(piece: ImagePiece, rate: FrameRate, renderScale = 1): MotionGraphicImageOverlay | null {
   const problem = imagePieceProblem(piece);
   if (problem) throw new Error(`motion_graphic_image_invalid: ${problem}`);
   const { numerator: n, denominator: d } = rate;
@@ -63,10 +66,10 @@ export function imageOverlayOf(piece: ImagePiece, rate: FrameRate): MotionGraphi
   const samples: { frame: number; drawn: boolean; scale: number; cx: number; cy: number; alpha: number }[] = [];
   for (let frame = first; msAt(frame) < piece.toMs; frame++) {
     const pose = evaluatePiece(piece, msAt(frame));
-    const scale = Math.abs(pose.sx);
-    const drawn = pose.visible && pose.o > 0.002 && scale >= 1e-4;
+    const poseScale = Math.abs(pose.sx);
+    const drawn = pose.visible && pose.o > 0.002 && poseScale >= 1e-4;
     // The window is centred on the anchor point, which sits `origin` (scaled) before the pivot.
-    samples.push({ frame, drawn, scale, cx: pose.x - origin.dx * pose.sx, cy: pose.y - origin.dy * pose.sx, alpha: pose.o });
+    samples.push({ frame, drawn, scale: poseScale * renderScale, cx: (pose.x - origin.dx * pose.sx) * renderScale, cy: (pose.y - origin.dy * pose.sx) * renderScale, alpha: pose.o });
   }
   const from = samples.findIndex((sample) => sample.drawn);
   if (from === -1) return null;
