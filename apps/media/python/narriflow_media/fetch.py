@@ -25,8 +25,8 @@ from .proxy import BoundProxySession, ProxyConfigurationError, proxy_routes
 _logger = logging.getLogger(__name__)
 
 # The download service states neither size nor length, so time bounds a transfer that may be above
-# 1080p. Measured 2026-12-22: 16 to 46 MB/s, and 0.3 to 0.8 MB per second of 4K video. A 3-hour
-# 4K60 talk (8.7 GB) just fits, and 35 minutes of the operation stay for 1080p.
+# 1080p. Measured 2026-12-22: 3 to 89 MB/s, and 0.3 to 0.8 MB per second of 4K video (3 in HDR). At
+# 16 MB/s a 3-hour 4K60 talk (8.7 GB) just fits, and 35 minutes of the operation stay for 1080p.
 SHARPER_TRANSFER_SECONDS = 600
 
 

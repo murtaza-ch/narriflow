@@ -33,8 +33,10 @@ file cannot be used, the same operation imports 1080p instead:
 
 - The download, the remux or the probe failed.
 - The transfer took more than 10 minutes, or the file passed 10 GiB. The time
-  limit is the size rule, because no size or length is known beforehand: a 3-hour
-  4K60 talk (about 8.7 GB) takes about 9 minutes at the slowest speed measured.
+  limit is the size rule, because no size or length is known beforehand. Measured
+  speeds vary from 3 to 89 MB/s: at 16 MB/s a 3-hour 4K60 talk (about 8.7 GB)
+  fits, and at 3 MB/s only about 37 minutes of it does. HDR 4K60 is about 11 GB
+  an hour, so close to an hour is its limit.
 - The file is not the whole video: its sound and picture differ in length.
 
 An unavailable link or a video over the plan's length fails at once, because 1080p
@@ -85,11 +87,13 @@ the transfer. The proxy settings below are ignored while the token is set.
   link, or two when a 4K plan falls back to 1080p.
 - `format` takes `1080p`, `1440p` and `2160p` (same price). The answer is the best
   picture up to that quality, so `2160p` of a 1080p video returns 1080p. Measured
-  2026-12-22: everything asked at `2160p` came as AV1 of 2 to 6 Mb/s with AAC
-  sound, at 16 to 46 MB/s. `1080p` came as H.264 from another host at about
-  2 MB/s. No answer declared a length or a duration, and one of four `2160p` files
-  had lost the last seconds of its sound. It refused two of six `2160p` requests, one
-  for a video it had served an hour earlier.
+  2026-12-22: everything asked at `2160p` came as AV1 with AAC sound, 2 to 6 Mb/s
+  in SDR and 25 Mb/s in HDR (PQ), at 3 to 89 MB/s. `1080p` came as H.264 from
+  another host at 2 to 10 MB/s. No answer declared a length or a duration. The
+  2160p host sends no `Content-Type`, so an unlabelled file is accepted and the
+  probe decides. One of eight `2160p` files had lost the last seconds of its sound.
+  It refused 3 of 18 `2160p` requests, and served each of those videos at another
+  time.
 - The link lasts about five minutes and allows three opens, so it is never
   stored or retried later; a retry of the operation resolves a new link.
 - A missing, private or removed video fails as `source_link_unavailable`;
