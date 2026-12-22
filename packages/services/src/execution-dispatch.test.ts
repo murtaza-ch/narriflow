@@ -1,6 +1,8 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
+import { Prisma } from "@prisma/client";
 import { executionDispatchDelivery, executionDispatchIdentity, createExecutionDispatch, type ExecutionDispatchDatabase, type ExecutionDispatchRecord } from "./execution-dispatch";
+import { recoverPendingDispatchPage } from "./execution-maintenance-pages";
 
 const registration = {
   deploymentEpoch: 1, kind: "import_pipeline" as const,
@@ -113,6 +115,23 @@ describe("Execution Dispatch admission boundaries", () => {
     const result = await dispatch.confirmAccepted(["d66ad223-9e95-4cbe-8838-43ec01aa6df0"], receipt);
     expect(result).toEqual({ accepted: false, receipt, retryable: true, code: "scheduler_registration_pending", retryAfterSeconds: 1 });
     expect(result.receipt).toBe(receipt);
+  });
+});
+
+describe("Restore pages", () => {
+  test("no recovery read selects or counts them: they belong to their operator", async () => {
+    const statements: string[] = [];
+    const database = { $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const { sql } = Prisma.sql(strings, ...values);
+      if (sql.includes('"acknowledgedAt" IS NULL')) { statements.push(sql.replace(/\s+/g, " ")); return []; }
+      return [{ epoch: 4, now: new Date() }];
+    } };
+    const dispatch = createExecutionDispatch({ database: database as unknown as ExecutionDispatchDatabase, scheduler: { deliver: async () => { throw new Error("scheduler must not be called"); } } });
+    await dispatch.reconcile();
+    await dispatch.owesDelivery();
+    await recoverPendingDispatchPage(database as unknown as Prisma.TransactionClient, { deploymentEpoch: 4, cutoff: new Date(), after: null, limit: 32 });
+    expect(statements).toHaveLength(3);
+    for (const sql of statements) expect(sql).toContain(`AND NOT ("kind" = 'maintenance' AND "subjectId" LIKE 'rs2.%')`);
   });
 });
 

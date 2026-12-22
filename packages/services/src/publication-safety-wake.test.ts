@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import type { MaintenancePage } from "./execution-maintenance";
 import {
@@ -24,7 +24,7 @@ type Row = Record<string, unknown>;
  * planners and handlers issue. An unknown statement fails the test. */
 function store() {
 	const state = {
-		now: NOW, ledger: [] as Row[], receipts: new Map<string, Row>(), overdue: [] as Row[], sql: [] as string[], reads: 0, events: 0,
+		now: NOW, ledger: [] as Row[], receipts: new Map<string, Row>(), overdue: [] as Row[], sql: [] as string[], paged: [] as { sql: string; values: unknown[] }[], reads: 0, events: 0,
 		capture: { id: CAPTURE, trackedVideoId: VIDEO, slot: 0, state: "scheduled", attempts: 0, dueAt: new Date(CUTOFF.getTime() - HOUR), leaseOwner: null, leaseExpiresAt: null, skipReason: null } as Row,
 		receipt: { id: RECEIPT, attemptId: RECEIPT, platform: "youtube_shorts", platformPostId: "video", createdAt: new Date(CUTOFF.getTime() - HOUR), enrichedAt: null, providerProcessingStatus: "processing",
 			enrichmentClaimId: null, enrichmentLeaseExpiresAt: null, enrichmentNextCheckAt: null, enrichmentCheckCount: 0 } as Row,
@@ -53,7 +53,11 @@ function store() {
 			}
 			if (sql.startsWith('SELECT * FROM "ExecutionDispatch"')) return state.ledger.filter(row => row.id === values[0] || row.deliveryKey === values[0]);
 			if (sql.startsWith('INSERT INTO "WorkspaceEventKey"')) return [];
-			if (/LIMIT \?$/.test(sql)) return state.overdue;
+			if (/LIMIT \?$/.test(sql)) {
+				const statement = Prisma.sql(strings, ...values);
+				state.paged.push({ sql: statement.sql.replace(/\s+/g, " ").trim(), values: statement.values });
+				return state.overdue;
+			}
 			if (sql.includes("FOR UPDATE") || sql.includes("FOR SHARE") || sql.includes("advisory")) return [];
 			throw Error(`Unexpected SQL: ${sql}`);
 		},
@@ -198,6 +202,16 @@ describe("guidance chain repair", () => {
 		expect(all.state.ledger[0]).toMatchObject({ subjectId: `po1.g.${WORKSPACE}.${night.getTime()}`, dueAt: night, wakeKind: null });
 		expect(await appendPerformanceGuidance(all.tx, WORKSPACE, night)).toBe(planned.dispatchIds![0]!);
 		expect(all.state.ledger).toHaveLength(1);
+	});
+	test("the page asks for the Workspaces with 30 posts in the last 180 days, past its cursor", async () => {
+		const all = store(), since = new Date(NOW.getTime() - 180 * DAY);
+		const posts = 'SELECT w."id" FROM "Workspace" w WHERE EXISTS (SELECT 1 FROM "TrackedVideo" v WHERE v."workspaceId"=w."id" AND v."publishedAt" >= (?::timestamp) OFFSET ?)';
+		await planPerformanceGuidancePage(all.tx, page());
+		await planPerformanceGuidancePage(all.tx, { ...page(), after: { at: new Date(0), id: WORKSPACE } });
+		expect(all.state.paged).toEqual([
+			{ sql: `${posts} ORDER BY w."id" LIMIT ?`, values: [since, 29, 33] },
+			{ sql: `${posts} AND w."id" > ?::uuid ORDER BY w."id" LIMIT ?`, values: [since, 29, WORKSPACE, 33] },
+		]);
 	});
 	test("pages move by Workspace id", async () => {
 		const all = store(), second = WORKSPACE.replace(/1$/, "2");

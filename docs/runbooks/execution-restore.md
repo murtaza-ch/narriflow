@@ -70,7 +70,8 @@ finish it first; once Cron resumes, the hourly sweep recovers any open cleanup r
    metadata receipt remain committed when registration is pending. Closed-mode
    `resume` confirms that same unregistered boundary before describe/restart, so
    its first Workflow is created under the closed deployment.
-   Restore pages are instances of `narriflow-operation-dev`. Other wake messages
+   The sweep and the hourly scan never deliver a restore page, so this row waits for
+   `resume`. Restore pages are instances of `narriflow-operation-dev`. Other wake messages
    wait in the Queue while the Worker is `fenced`: each is sent again every minute
    without opening the database. Once the Worker leaves `fenced`, a message from
    before the restore names an old epoch or a missing row, and the ledger refuses it.

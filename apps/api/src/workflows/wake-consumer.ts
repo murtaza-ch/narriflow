@@ -9,7 +9,7 @@ import { workflowDomainRegistry } from "./domain-runtime";
 import { canRunWhileFenced } from "./execution-fence";
 import { createWorkerExecutionScheduler, failureCode, withTimeout } from "./scheduler";
 import { type CommandScope, runScopedCommand, withCommandScope } from "./scoped-command";
-import { armSweep } from "./sweep";
+import { armSweep, rearmSweep } from "./sweep";
 
 /** The most Cloudflare delays one message. A longer wait is several hops. */
 const MAX_DELAY_SECONDS = 86_400;
@@ -80,23 +80,29 @@ function defer(body: WakeMessage, env: ApiWorkerBindings, now: number): Next {
 
 async function consume(body: WakeMessage, env: ApiWorkerBindings, command: CommandScope): Promise<Next> {
   if (body.type === "run") return run(body, env, command);
-  // A fenced sweep only keeps the next one coming: every delivery would be refused and spend an attempt.
-  if (body.type === "sweep" && env.ADMISSION_STATE === "fenced") { await armSweep(env); return null; }
-  // A sweep arms only below, and only while a row is owed. Arming here too would keep an idle chain alive.
-  if (body.type === "deliver") await armSweep(env);
+  if (body.type === "sweep") return sweep(env, command);
+  await armSweep(env);
   return withTimeout(withCommandScope(env, command.scope, async (): Promise<Next> => {
-    const dispatch = getExecutionDispatch(createWorkerExecutionScheduler(env, { retryProgress: false }));
-    if (body.type === "sweep") {
-      await dispatch.reconcile({ limit: 100 });
-      if (await dispatch.owesDelivery()) await armSweep(env);
-      return null;
-    }
-    const outcome = await dispatch.deliver(body.dispatchId);
+    const outcome = await wakeDispatch(env).deliver(body.dispatchId);
     if (outcome.status === "pending") return { body, delayMs: outcome.retryAt.getTime() - Date.now() };
     if (outcome.status === "dead_lettered") throw new NonRetryableError("dispatch_dead_lettered");
     if (outcome.status === "unavailable") throw new Error("dispatch_unavailable");
     return null;
   }), HANDLER_TIMEOUT_MS);
+}
+
+const wakeDispatch = (env: ApiWorkerBindings) => getExecutionDispatch(createWorkerExecutionScheduler(env, { retryProgress: false }));
+
+/** Arms a successor only while a row is owed, or an idle chain would never end. A fenced sweep delivers
+ * nothing, because every delivery would be refused and spend an attempt; it only keeps the next one coming. */
+async function sweep(env: ApiWorkerBindings, command: CommandScope): Promise<null> {
+  const owed = env.ADMISSION_STATE === "fenced" || await withTimeout(withCommandScope(env, command.scope, async () => {
+    const dispatch = wakeDispatch(env);
+    await dispatch.reconcile({ limit: 100 });
+    return dispatch.owesDelivery();
+  }), HANDLER_TIMEOUT_MS);
+  if (owed) await rearmSweep(env, HANDLER_TIMEOUT_MS);
+  return null;
 }
 
 async function run({ reference }: RunMessage, env: ApiWorkerBindings, command: CommandScope): Promise<Next> {

@@ -1,5 +1,5 @@
 import { executionDispatchReferenceSchema } from "@narriflow/validators/execution";
-import { appendExecutionDispatches } from "./execution-dispatch";
+import { appendExecutionDispatches, notRestorePage } from "./execution-dispatch";
 import { Prisma } from "@prisma/client";
 import type { MaintenancePhaseHandler, MaintenancePosition } from "./execution-maintenance";
 
@@ -16,12 +16,13 @@ export const expireMcpTaskPage: MaintenancePhaseHandler = async (tx, page) => {
 };
 
 /** The hourly pass only repairs registration of existing current-epoch ledger
- * facts. Delivery/claim authority is rechecked by the outbox after commit. */
+ * facts. Delivery/claim authority is rechecked by the outbox after commit. Cron may run while
+ * admission is closed, so this pass leaves restore pages to their operator, like the sweep. */
 export const recoverPendingDispatchPage: MaintenancePhaseHandler = async (tx, page) => {
   const after = page.after ? Prisma.sql`AND ("nextDeliveryAt", id) > ((${page.after.at}::timestamp), ${page.after.id}::uuid)` : Prisma.empty;
   const rows = await tx.$queryRaw<Array<{ id: string; at: Date }>>`SELECT id, "nextDeliveryAt" AS at FROM "ExecutionDispatch"
     WHERE "deploymentEpoch" = ${page.deploymentEpoch} AND "acknowledgedAt" IS NULL AND "deadLetteredAt" IS NULL
-      AND "nextDeliveryAt" <= (${page.cutoff}::timestamp) AND ("deliveryLeaseExpiresAt" IS NULL OR "deliveryLeaseExpiresAt" <= clock_timestamp() AT TIME ZONE 'UTC') ${after}
+      AND "nextDeliveryAt" <= (${page.cutoff}::timestamp) AND ("deliveryLeaseExpiresAt" IS NULL OR "deliveryLeaseExpiresAt" <= clock_timestamp() AT TIME ZONE 'UTC') AND ${notRestorePage} ${after}
     ORDER BY "nextDeliveryAt", id LIMIT ${page.limit + 1}`;
   const selected = rows.slice(0, page.limit);
   return { processed: selected.length, next: rows.length > page.limit ? selected.at(-1)! : null, dispatchIds: selected.map(row => row.id) };

@@ -86,23 +86,25 @@ Roll out:
    The deploy stops those instances. Recovery pages repeat them after their due time: hourly for most families, daily for grants (`pub1.x`) and guidance (`po1.g`).
 4. Deploy from a clean tree at about half past the hour, so the next hourly recovery run is close. There is no migration.
 5. Import one short video and render one clip. In the Worker logs, `wake_message_handled` and `sweep_armed` appear, and `wake_message_rejected`, `wake_message_dead_lettered` and `sweep_arm_failed` do not. `narriflow-wakes-dlq-dev` stays empty.
-6. A few minutes after the work ends, this returns 0:
+6. A few minutes after the work ends, this returns 0. Do not count an unregistered restore page (`rs2.`), which waits for its operator:
 
    ```sql
    SELECT count(*) FROM "ExecutionDispatch"
    WHERE "deploymentEpoch" = (SELECT "epoch" FROM "ExecutionEpoch" WHERE "id" = 1)
-     AND "acknowledgedAt" IS NULL AND "deadLetteredAt" IS NULL;
+     AND "acknowledgedAt" IS NULL AND "deadLetteredAt" IS NULL
+     AND NOT ("kind" = 'maintenance' AND "subjectId" LIKE 'rs2.%');
    ```
 
 7. After one day without trouble, delete the old Workflow: `bunx wrangler workflows delete narriflow-maintenance-dev`.
 
 Go back:
 
-1. Remove the consumer: `bunx wrangler queues consumer remove narriflow-wakes-dev narriflow-api-dev`. The reverted Worker has no queue handler.
-2. Revert the Queue commit and deploy it from a clean tree. Keep the commit before it (safety wakes for grants, receipts, captures and guidance): it does not depend on the Queue. Never use `wrangler rollback`, which also takes the Worker's secrets back.
-3. Messages left in the queue are not read again. The next hourly and daily recovery runs repeat their rows. Delete both queues when the revert is final.
+1. Check that no execution restore is in progress. An acknowledged restore page is an instance of `narriflow-operation-dev`, and the reverted operator looks for it on `narriflow-maintenance-dev`. Finish the restore first.
+2. Remove the consumer: `bunx wrangler queues consumer remove narriflow-wakes-dev narriflow-api-dev`. The reverted Worker has no queue handler.
+3. Revert the Queue commit, and the review fixes on top of it, and deploy from a clean tree. Keep the commit before them (safety wakes for grants, receipts, captures and guidance): it does not depend on the Queue. Never use `wrangler rollback`, which also takes the Worker's secrets back.
+4. Messages left in the queue are not read again. The next hourly and daily recovery runs repeat their rows. Delete both queues when the revert is final.
 
-A message in the dead-letter queue failed for at least 5 minutes in a row. Its log line has the dispatch ID. The row's recovery page wakes it again, so fix the cause first and do not replay the message.
+A message in the dead-letter queue failed for at least 5 minutes in a row. Its log line has the dispatch ID. The row's recovery page wakes it again, except for the accepted gaps in [ADR 0019](../adr/0019-serverless-execution.md). Fix the cause first and do not replay the message.
 
 ## Migrations and tests
 

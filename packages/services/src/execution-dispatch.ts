@@ -83,6 +83,10 @@ export function executionDispatchContinuationId(reference: { dispatchId: string 
   return `nf_dispatch_${reference.dispatchId}`;
 }
 
+/** Recovery never delivers a restore page. The operator follows each one by its instance, and one that
+ * is committed but not registered marks the boundary only `resume` may cross. */
+export const notRestorePage = Prisma.sql`NOT ("kind" = 'maintenance' AND "subjectId" LIKE 'rs2.%')`;
+
 export interface ExecutionDispatchRecord {
   reference: ExecutionDispatchReference;
   deliveryKey: string;
@@ -430,6 +434,7 @@ export function createExecutionDispatch(input: {
       WHERE "deploymentEpoch" = ${currentEpoch} AND "acknowledgedAt" IS NULL AND "deadLetteredAt" IS NULL
         AND "nextDeliveryAt" <= (${now}::timestamp)
         AND ("deliveryLeaseExpiresAt" IS NULL OR "deliveryLeaseExpiresAt" <= (${now}::timestamp))
+        AND ${notRestorePage}
       ORDER BY "nextDeliveryAt", "id" LIMIT ${limit}
     `;
     const results = await boundedMap(rows, config.concurrency,
@@ -437,12 +442,12 @@ export function createExecutionDispatch(input: {
     return { inspected: rows.length, acknowledged: results.filter((result) => result.status === "acknowledged").length, results };
   }
 
-  /** Whether the current epoch has a row that is neither delivered nor dead-lettered, due now or later. */
+  /** Whether the current epoch has a row `reconcile` must still deliver, due now or later. */
   async function owesDelivery(): Promise<boolean> {
     const [row] = await database.$queryRaw<Array<{ undelivered: boolean }>>`
       SELECT EXISTS (SELECT 1 FROM "ExecutionDispatch"
         WHERE "deploymentEpoch" = (SELECT "epoch" FROM "ExecutionEpoch" WHERE "id" = 1)
-          AND "acknowledgedAt" IS NULL AND "deadLetteredAt" IS NULL) AS "undelivered"
+          AND "acknowledgedAt" IS NULL AND "deadLetteredAt" IS NULL AND ${notRestorePage}) AS "undelivered"
     `;
     return row?.undelivered === true;
   }

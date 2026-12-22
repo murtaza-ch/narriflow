@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, jest, mock, setSystemTime, spyOn, test }
 import { DatabaseScope } from "@narriflow/db/client";
 import { ExecutionDispatchPendingError } from "@narriflow/services/execution-dispatch";
 import type { ExecutionDispatchReference, WakeMessage } from "@narriflow/validators/execution";
-import type { PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import type { ApiWorkerBindings } from "../worker-bindings";
 import { nextArmingWindow } from "./arming-window";
 import type { WorkflowCommand, WorkflowDirective } from "./protocol";
@@ -24,24 +24,29 @@ afterEach(() => { setSystemTime(); warn.mockRestore(); });
 const lines = (message: string) => warn.mock.calls.map((call: unknown[]) => JSON.parse(String(call[0]))).filter((line: { message: string }) => line.message === message);
 
 /** Consumes one message. Sweeps this isolate arms are its own business and are left out of `sent`. */
-async function consume(body: unknown, options: { handler?: (command: WorkflowCommand) => Promise<unknown>; attempts?: number; timestamp?: number; state?: string; refuse?: boolean; client?: unknown; kinds?: object } = {}) {
-  const sent: { body: WakeMessage; delaySeconds?: number }[] = [], sweeps: unknown[] = [], outcome: unknown[] = [], commands: WorkflowCommand[] = [];
+async function consume(body: unknown, options: { handler?: (command: WorkflowCommand) => Promise<unknown>; attempts?: number; timestamp?: number; state?: string; refuse?: boolean; refuseSweep?: boolean; client?: unknown; kinds?: object } = {}) {
+  const sent: { body: WakeMessage; delaySeconds?: number }[] = [], sweeps: unknown[] = [], outcome: unknown[] = [], commands: WorkflowCommand[] = [], order: string[] = [];
   let scopes = 0;
   const handler = async (command: WorkflowCommand) => { commands.push(command); return (options.handler ?? (async () => complete))(command); };
   const env = { ADMISSION_STATE: options.state ?? "open", WAKES: { send: async (message: WakeMessage, given: { delaySeconds: number }) => {
-    if (message.type === "sweep") { sweeps.push(given); return; }
+    if (message.type === "sweep") {
+      order.push("sweep");
+      if (options.refuseSweep) throw new Error("Queue unavailable");
+      sweeps.push(given);
+      return;
+    }
     if (options.refuse) throw new Error("Queue unavailable");
     expect(outcome).toEqual([]); // The current message is acknowledged only after its successor is accepted.
     sent.push({ body: message, delaySeconds: given.delaySeconds });
   } } } as unknown as ApiWorkerBindings;
   const consumer = createWakeConsumer({ command: () => ({
     registry: () => ({ operation_driver: { render_group: handler, clip_selection_window: handler }, maintenance: { maintenance: handler } } as never),
-    scope: () => { scopes++; return new DatabaseScope({ createClient: () => ({ client: (options.client ?? {}) as PrismaClient, dispose: async () => {} }) }); },
+    scope: () => { scopes++; order.push("scope"); return new DatabaseScope({ createClient: () => ({ client: (options.client ?? {}) as PrismaClient, dispose: async () => {} }) }); },
   }) });
   await consumer({ messages: [{ id: "m", body, attempts: options.attempts ?? 1, timestamp: new Date(options.timestamp ?? now),
     ack: () => { outcome.push("ack"); }, retry: (given: { delaySeconds: number }) => { outcome.push(`retry:${given.delaySeconds}`); } }] } as unknown as MessageBatch<unknown>, env);
   expect(outcome).toHaveLength(1);
-  return { sent, sweeps, outcome: outcome[0], commands, scopes };
+  return { sent, sweeps, outcome: outcome[0], commands, scopes, order };
 }
 
 test("a completed command acknowledges its message, under the dispatch's continuation identity", async () => {
@@ -140,7 +145,7 @@ test("a duplicate runs the command again and leaves one successor each", async (
 
 test("a fence holds product work unchanged for a minute, without a database scope", async () => {
   for (const body of [run, { ...run, notBefore: iso(-5_000) }, deliver]) {
-    expect(await consume(body, { state: "fenced" })).toEqual({ outcome: "ack", sent: [{ body, delaySeconds: 60 }], scopes: 0, commands: [], sweeps: [] });
+    expect(await consume(body, { state: "fenced" })).toEqual({ outcome: "ack", sent: [{ body, delaySeconds: 60 }], scopes: 0, commands: [], sweeps: [], order: [] });
     expect(await consume(body, { state: "fenced", refuse: true, attempts: 2 })).toMatchObject({ outcome: "retry:12", scopes: 0 });
   }
 });
@@ -157,13 +162,15 @@ test("a restore page runs while fenced, and product work runs while closed", asy
 const row = (values: object = {}) => ({ id: reference.dispatchId, deploymentEpoch: 4, kind: "operation_driver", subjectKind: "render_group", subjectId: reference.subject.id, generation: 1, inputHash: reference.inputHash, deliveryKey: "ed_x", dueAt: new Date(now),
   nextDeliveryAt: new Date(now), deliveryToken: null, deliveryLeaseExpiresAt: null, deliveryAttempts: 1, acknowledgedAt: null, destinationId: null, wakeKind: null, deadlineKind: null, observedDeadlineAt: null, deadLetteredAt: null, errorCode: null, ...values });
 /** Answers the ledger's reads by their text. */
-function ledger(rows: object[], undelivered = false) {
+function ledger(rows: object[], undelivered = false, due: { id: string; subjectId: string }[] = []) {
   const statements: string[] = [];
-  const client = { $queryRaw: async (strings: TemplateStringsArray) => {
-    const sql = strings.join("?"); statements.push(sql);
-    if (sql.includes("EXISTS")) return [{ undelivered }];
+  const client = { $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+    const sql = Prisma.sql(strings, ...values).sql; statements.push(sql);
+    // Every due row, less the restore pages when the statement leaves them out.
+    const owed = due.filter(({ subjectId }) => !(sql.includes(`AND NOT ("kind" = 'maintenance' AND "subjectId" LIKE 'rs2.%')`) && subjectId.startsWith("rs2.")));
+    if (sql.includes("EXISTS")) return [{ undelivered: undelivered || owed.length > 0 }];
     if (sql.includes('"ExecutionEpoch"')) return [{ epoch: 4 }];
-    if (sql.includes('SELECT "id" FROM "ExecutionDispatch"')) return [];
+    if (sql.includes('SELECT "id" FROM "ExecutionDispatch"')) return owed;
     if (sql.includes('FROM "ExecutionDispatch"')) return rows;
     return [{ now: new Date(now) }];
   } } as unknown as PrismaClient;
@@ -199,10 +206,36 @@ test("a fenced sweep keeps the next one coming and reads nothing", async () => {
   expect(await consume({ type: "sweep" }, { state: "fenced" })).toMatchObject({ outcome: "ack", sweeps: [{ delaySeconds: 60 }], scopes: 0 });
 });
 
+test("a sweep whose successor is refused keeps its own message, open or fenced", async () => {
+  for (const state of ["open", "fenced"]) {
+    freshWindow();
+    const refused = () => consume({ type: "sweep" }, { state, refuseSweep: true, attempts: 2, client: ledger([], true).client });
+    expect(await refused()).toMatchObject({ outcome: "retry:12", sweeps: [] });
+    // Again at once, inside the cooldown the first refusal began.
+    expect(await refused()).toMatchObject({ outcome: "retry:12", order: state === "open" ? ["scope", "sweep"] : ["sweep"] });
+    expect(await consume({ type: "sweep" }, { state, client: ledger([], true).client })).toMatchObject({ outcome: "ack", sweeps: [{ delaySeconds: 60 }] });
+    // One is ahead now, so a further sweep needs nothing from the Queue.
+    expect(await consume({ type: "sweep" }, { state, refuseSweep: true, client: ledger([], true).client })).toMatchObject({ outcome: "ack" });
+  }
+  freshWindow();
+  expect(await consume({ type: "sweep" }, { refuseSweep: true, client: ledger([]).client })).toMatchObject({ outcome: "ack" });
+});
+
+test("a closed-mode sweep leaves an unregistered restore page to its operator", async () => {
+  const sweep = async (subjectId: string) => {
+    freshWindow();
+    const { client, statements } = ledger([], false, [{ id: crypto.randomUUID(), subjectId }]);
+    const result = await consume({ type: "sweep" }, { state: "closed", client });
+    return { outcome: result.outcome, successors: result.sweeps.length, claims: statements.filter(sql => sql.includes("FOR UPDATE")).length };
+  };
+  expect(await sweep("rs2.3.3.4.1793440800000.redispatch")).toEqual({ outcome: "ack", successors: 0, claims: 0 });
+  expect(await sweep(`ma1.${reference.dispatchId}`)).toEqual({ outcome: "ack", successors: 1, claims: 1 });
+});
+
 test("a run and a delivery arm the sweep before they open a scope", async () => {
   for (const body of [run, deliver]) {
     freshWindow();
     const notYet = await consume(body, { client: ledger([]).client });
-    expect(notYet).toMatchObject({ outcome: "ack", sweeps: [{ delaySeconds: 60 }], scopes: 1 });
+    expect(notYet).toMatchObject({ outcome: "ack", sweeps: [{ delaySeconds: 60 }], order: ["sweep", "scope"] });
   }
 });
