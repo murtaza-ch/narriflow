@@ -1,9 +1,9 @@
-import { Field, Menu, Portal } from "@chakra-ui/react";
+import { Field, Menu, Portal, Text } from "@chakra-ui/react";
 import { Button } from "@narriflow/ui/components/button";
 import { CloseButton, Dialog } from "@narriflow/ui/components/dialog";
 import { Input } from "@narriflow/ui/components/input";
 import { useOpenAfterMount } from "@narriflow/ui/components/use-open-after-mount";
-import { Bookmark, Check, Plus, Trash2 } from "lucide-react";
+import { Bookmark, Check, ChevronDown, Plus, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { matchesView, removeView, savedViewsSchema, saveView, type SavedView } from "../../lib/saved-views";
 import { useStoredState } from "../../lib/storage";
@@ -15,7 +15,7 @@ export interface PresetView {
   search: Record<string, unknown>;
 }
 
-/** Preset views from the screen, plus this person's own, kept in the browser. */
+/** This person's own views, kept in the browser, and the presets the tabs have no room for. */
 export function ViewsMenu({
   id,
   presets,
@@ -44,15 +44,23 @@ export function ViewsMenu({
     <>
       <Menu.Root positioning={{ placement: "bottom-start" }}>
         <Menu.Trigger asChild>
-          <Button size="sm" variant="ghost">
+          <Button size="sm" variant="ghost" flexShrink={0} minW="0" px={{ base: "2.5", md: "3" }}>
             <Bookmark size={14} aria-hidden />
-            {active?.name ?? "Views"}
+            <Text as="span" srOnly={{ base: true, md: false }} maxW="24ch" truncate>
+              {active?.name ?? "Views"}
+            </Text>
+            <ChevronDown size={14} aria-hidden />
           </Button>
         </Menu.Trigger>
         <Portal>
           <Menu.Positioner>
             <Menu.Content>
-              {presets.map((view) => item(view, "preset"))}
+              {presets.length > 0 ? (
+                <Menu.ItemGroup>
+                  <Menu.ItemGroupLabel>More views</Menu.ItemGroupLabel>
+                  {presets.map((view) => item(view, "preset"))}
+                </Menu.ItemGroup>
+              ) : null}
               {views.length > 0 ? (
                 <Menu.ItemGroup>
                   <Menu.ItemGroupLabel>Saved in this browser</Menu.ItemGroupLabel>

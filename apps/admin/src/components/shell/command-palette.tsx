@@ -1,6 +1,5 @@
-import { Box, chakra, Flex, InputGroup, Stack, Text } from "@chakra-ui/react";
+import { Box, chakra, Flex, Input, Kbd, Stack, Text } from "@chakra-ui/react";
 import { CloseButton, Dialog, Portal } from "@narriflow/ui/components/dialog";
-import { Input } from "@narriflow/ui/components/input";
 import { useQueries } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { Search } from "lucide-react";
@@ -24,11 +23,11 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose(): vo
       <Portal>
         <Dialog.Backdrop />
         <Dialog.Positioner>
-          <Dialog.Content maxW="lg" mt={{ base: "4", md: "16" }}>
+          <Dialog.Content maxW="560px" mt={{ base: "2", md: "16" }} overflow="clip">
             <Dialog.Title srOnly>Search and go to</Dialog.Title>
             <Palette inputRef={input} onClose={onClose} />
             <Dialog.CloseTrigger asChild>
-              <CloseButton size="sm" />
+              <CloseButton size="sm" top="2" insetEnd="2" />
             </Dialog.CloseTrigger>
           </Dialog.Content>
         </Dialog.Positioner>
@@ -61,16 +60,22 @@ function Palette({ inputRef, onClose }: { inputRef: React.RefObject<HTMLInputEle
   // Until the remote answer for what is typed arrives, the list is not final.
   const searching = query !== paused || answers.some((answer) => answer.isFetching);
   const failed = answers.some((answer) => answer.isError);
-  const groups = searchProviders
-    .map((provider, index) => ({
-      provider,
-      results: answers[index]?.data ?? [],
-      // Remote results still on screen for earlier text.
-      stale: provider.remote === true && answersEarlierText(text, paused, answers[index]?.isPlaceholderData === true),
-    }))
-    .filter((group) => group.results.length > 0);
-  const results = groups.flatMap((group) => group.results);
-  const staleResults = new Set(groups.flatMap((group) => (group.stale ? group.results : [])));
+
+  // One heading per kind of thing, whichever provider found it.
+  const sections = new Map<string, SearchResult[]>();
+  const staleResults = new Set<SearchResult>();
+  searchProviders.forEach((provider, index) => {
+    // Remote results still on screen for earlier text.
+    const stale = provider.remote === true && answersEarlierText(text, paused, answers[index]?.isPlaceholderData === true);
+    for (const result of answers[index]?.data ?? []) {
+      const heading = result.group ?? provider.group;
+      const section = sections.get(heading);
+      if (section) section.push(result);
+      else sections.set(heading, [result]);
+      if (stale) staleResults.add(result);
+    }
+  });
+  const results = [...sections.values()].flat();
   const current = results[Math.min(active, results.length - 1)];
   const optionId = (result: SearchResult) => `${id}-${result.id}`;
 
@@ -103,33 +108,43 @@ function Palette({ inputRef, onClose }: { inputRef: React.RefObject<HTMLInputEle
 
   return (
     <Stack gap="0">
-      <Box p="3" pe="12">
-        <InputGroup startElement={<Search size={15} aria-hidden />}>
-          <Input
-            ref={inputRef}
-            role="combobox"
-            aria-label="Search and go to"
-            aria-expanded={results.length > 0}
-            aria-controls={`${id}-list`}
-            aria-activedescendant={current ? optionId(current) : undefined}
-            aria-autocomplete="list"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="Search users, Workspaces or pages"
-            value={text}
-            onChange={(event) => {
-              setText(event.target.value);
-              setActive(0);
-            }}
-            onKeyDown={onKeyDown}
-          />
-        </InputGroup>
-      </Box>
-      <Box id={`${id}-list`} role="listbox" aria-label="Results" maxH="min(360px, 50dvh)" overflowY="auto" px="2" pb="2">
-        {groups.map(({ provider, results: entries }) => (
-          <Box key={provider.id} role="group" aria-label={provider.group}>
-            <Text aria-hidden fontSize="12px" color="fg.subtle" px="2" pt="2" pb="1">
-              {provider.group}
+      <Flex align="center" gap="3" ps="4" pe="12" h="12" borderBottomWidth="1px" borderColor="border">
+        <Box color="fg.muted" flexShrink={0} aria-hidden>
+          <Search size={16} />
+        </Box>
+        <Input
+          ref={inputRef}
+          role="combobox"
+          aria-label="Search and go to"
+          aria-expanded={results.length > 0}
+          aria-controls={`${id}-list`}
+          aria-activedescendant={current ? optionId(current) : undefined}
+          aria-autocomplete="list"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="Search users, Workspaces or pages"
+          value={text}
+          onChange={(event) => {
+            setText(event.target.value);
+            setActive(0);
+          }}
+          onKeyDown={onKeyDown}
+          // The whole row is the field, and it is the only one: no box or ring of its own.
+          unstyled
+          flex="1"
+          minW="0"
+          h="full"
+          fontSize="14px"
+          bg="transparent"
+          outline="none !important"
+        />
+      </Flex>
+      {/* A fixed height: results arriving never resize the dialog. */}
+      <Box id={`${id}-list`} role="listbox" aria-label="Results" h="min(440px, 60dvh)" overflowY="auto" px="2" py="1">
+        {[...sections].map(([heading, entries]) => (
+          <Box key={heading} role="group" aria-label={heading}>
+            <Text aria-hidden fontSize="12px" lineHeight="16px" color="fg.muted" px="2" pt="3" pb="1">
+              {heading}
             </Text>
             {entries.map((result) => (
               <chakra.div
@@ -141,36 +156,44 @@ function Palette({ inputRef, onClose }: { inputRef: React.RefObject<HTMLInputEle
                 opacity={staleResults.has(result) ? 0.5 : undefined}
                 display="flex"
                 alignItems="center"
-                gap="2.5"
-                px="2.5"
-                minH="9"
+                gap="3"
+                px="2"
+                h="12"
                 borderRadius="8px"
-                fontSize="14px"
                 cursor="pointer"
                 bg={result === current ? "bg.soft" : undefined}
                 onPointerMove={() => setActive(results.indexOf(result))}
                 onClick={(event) => choose(result, event.metaKey || event.ctrlKey)}
               >
-                {result.icon ? <result.icon size={15} aria-hidden /> : null}
-                <Flex flex="1" minW="0">
-                  <Text truncate>{result.label}</Text>
+                <Flex boxSize="7" borderRadius="8px" bg="bg.soft" align="center" justify="center" color="fg.muted" flexShrink={0}>
+                  {result.icon ? <result.icon size={16} aria-hidden /> : null}
                 </Flex>
-                {result.hint ? (
-                  <Text fontSize="12px" color="fg.subtle" truncate>
-                    {result.hint}
+                <Box flex="1" minW="0">
+                  <Text fontSize="13px" lineHeight="20px" fontWeight="500" truncate>
+                    {result.label}
                   </Text>
+                  {result.hint ? (
+                    <Text fontSize="12px" lineHeight="16px" color="fg.muted" truncate>
+                      {result.hint}
+                    </Text>
+                  ) : null}
+                </Box>
+                {result === current ? (
+                  <Kbd size="sm" aria-hidden display={{ base: "none", md: "inline-flex" }}>
+                    ↵
+                  </Kbd>
                 ) : null}
               </chakra.div>
             ))}
           </Box>
         ))}
         {failed ? (
-          <Text role="alert" fontSize="13px" color="danger.fg" px="2.5" py="2">
+          <Text role="alert" fontSize="13px" color="danger.fg" px="2" py="2">
             Users and Workspaces could not be searched.
           </Text>
         ) : null}
         {results.length === 0 && !failed ? (
-          <Text role="status" fontSize="13px" color="fg.muted" px="2.5" py="4">
+          <Text role="status" fontSize="13px" color="fg.muted" px="2" py="4">
             {searching ? "Searching…" : `Nothing matches “${query}”.`}
           </Text>
         ) : null}

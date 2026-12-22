@@ -21,6 +21,7 @@ import { useCan } from "../lib/staff";
 import { useStepUp } from "../lib/step-up";
 import { BlockedButton } from "./blocked-button";
 import { CopyableId } from "./copyable-id";
+import { Recipient, type RecipientProps } from "./recipient";
 
 export interface ActionSubmit {
   /** Trimmed. Empty when the dialog asks for no reason. */
@@ -37,6 +38,10 @@ export interface ActionChange {
 
 interface ActionContent {
   title: string;
+  /** Who the change is about. Shown first. */
+  recipient?: RecipientProps;
+  /** 560px rather than 512px, for a form with several groups of fields. */
+  wide?: boolean;
   description?: ReactNode;
   confirmLabel: string;
   successMessage?: string;
@@ -132,6 +137,8 @@ function OpenedDialog({
   onUnresolved,
   onOpen,
   title,
+  recipient,
+  wide = false,
   description,
   confirmLabel,
   successMessage = "Done",
@@ -213,22 +220,25 @@ function OpenedDialog({
       <Portal>
         <Dialog.Backdrop />
         <Dialog.Positioner>
-          <Dialog.Content maxW="lg">
+          <Dialog.Content maxW={wide ? "560px" : "512px"} maxH="calc(100dvh - 48px)">
             <form
               ref={formRef}
               onSubmit={submit}
               style={{ display: "flex", flexDirection: "column", minHeight: 0 }}
             >
-              <Dialog.Header flexDirection="column" alignItems="flex-start" gap="1">
-                <Dialog.Title>{title}</Dialog.Title>
+              <Dialog.Header flexDirection="column" alignItems="flex-start" gap="1" px="6" pt="5" pb="4" pe="14">
+                <Dialog.Title fontSize="16px" lineHeight="22px" fontWeight="600">
+                  {title}
+                </Dialog.Title>
                 {description ? (
-                  <Dialog.Description fontSize="13px" color="fg.muted">
+                  <Dialog.Description fontSize="13px" lineHeight="20px" color="fg.muted">
                     {description}
                   </Dialog.Description>
                 ) : null}
               </Dialog.Header>
-              <Dialog.Body overflowY="auto">
+              <Dialog.Body overflowY="auto" minH="0" px="6" pt="0.5" pb="4">
                 <Stack gap="4">
+                  {recipient ? <Recipient {...recipient} /> : null}
                   {/* Frozen from the first send, so what shows is what was sent. */}
                   <chakra.fieldset
                     disabled={pending || unresolved !== null}
@@ -280,7 +290,8 @@ function OpenedDialog({
                   ) : null}
                 </Stack>
               </Dialog.Body>
-              <Dialog.Footer>
+              {/* Outside the scrolling body: the decision never scrolls away. */}
+              <Dialog.Footer flexShrink={0} borderTopWidth="1px" borderColor="border.subtle" px="6" py="4">
                 <Button type="button" variant="outline" disabled={pending} onClick={close}>
                   {unresolved ? "Close" : "Cancel"}
                 </Button>

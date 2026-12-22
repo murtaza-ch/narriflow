@@ -33,6 +33,7 @@ export function jobColumns(kind: AdminJobKind, options: { workspace: boolean; re
           column.accessor((job) => job.workspace.name, {
             id: "workspace",
             header: "Workspace",
+            meta: { mobile: "detail" },
             cell: (cell) => (
               <ChakraLink asChild>
                 <Link to="/workspaces/$id" params={{ id: cell.row.original.workspace.id }}>
@@ -49,6 +50,7 @@ export function jobColumns(kind: AdminJobKind, options: { workspace: boolean; re
     }),
     column.accessor("status", {
       header: "Status",
+      meta: { mobile: "status" },
       cell: (cell) => <JobStatusBadge status={cell.getValue()} stuck={cell.row.original.stuck} />,
     }),
     ...(kind === "posts"
@@ -96,12 +98,13 @@ export function jobColumns(kind: AdminJobKind, options: { workspace: boolean; re
     }),
     column.accessor("updatedAt", {
       header: "Updated",
-      meta: { sortField: "updatedAt" },
+      meta: { sortField: "updatedAt", mobile: "detail", mobileLabel: "Updated" },
       cell: (cell) => <RelativeTime value={cell.getValue()} />,
     }),
     column.accessor("createdAt", { header: "Created", cell: (cell) => <RelativeTime value={cell.getValue()} /> }),
     column.accessor("id", {
       header: "ID",
+      meta: { hidden: true },
       cell: (cell) => <CopyableId value={cell.getValue()} />,
     }),
     column.display({

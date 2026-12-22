@@ -18,7 +18,7 @@ export function RefundPayment({
   const [amount, setAmount] = useState("");
   const cents = parseDollars(amount);
   const tooMuch = cents !== null && cents > payment.refundableCents;
-  const money = (value: number) => formatMoney(value, payment.currency);
+  const money = (value: number) => formatMoney(value, payment.currency, { exact: true });
 
   return (
     <ActionDialog

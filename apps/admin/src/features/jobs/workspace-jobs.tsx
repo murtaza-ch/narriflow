@@ -9,7 +9,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useMemo } from "react";
-import { ResourceTable } from "../../components/table/resource-table";
+import { ResourceList } from "../../components/table/resource-list";
 import { useAdminApi } from "../../lib/use-admin-api";
 import { useListQuery } from "../../lib/use-list-query";
 import type { RefundSlot } from "./job-actions";
@@ -62,7 +62,7 @@ function WorkspaceProjects({ workspaceId, refund }: { workspaceId: string; refun
   const columns = useMemo(() => projectColumns(workspaceId, refund), [workspaceId, refund]);
 
   return (
-    <ResourceTable
+    <ResourceList
       id="workspace-projects"
       label="Projects"
       columns={columns}

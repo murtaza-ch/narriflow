@@ -1,4 +1,4 @@
-import { Grid, IconButton, Stack, Text } from "@chakra-ui/react";
+import { Flex, Grid, IconButton } from "@chakra-ui/react";
 import {
   adminSubscriptionListOptions,
   adminSubscriptionSummaryOptions,
@@ -24,14 +24,14 @@ import {
   ResumeSubscription,
 } from "../../components/billing/subscription-actions";
 import { ErrorState } from "../../components/error-state";
-import { FilterBar } from "../../components/filters/filter-bar";
 import type { FilterDefinition } from "../../components/filters/types";
 import { useMenuDialogs } from "../../components/menu-dialogs";
 import { Page } from "../../components/page";
 import { RelativeTime } from "../../components/relative-time";
 import { StatCard } from "../../components/stat-card";
 import { createResourceColumns } from "../../components/table/columns";
-import { ResourceTable } from "../../components/table/resource-table";
+import { Identity } from "../../components/table/identity";
+import { ResourceList } from "../../components/table/resource-list";
 import { ToneBadge } from "../../components/tone-badge";
 import { HEALTH, HealthBadge, tierName } from "../../components/workspace-status";
 import { formatMoney, formatNumber } from "../../lib/format";
@@ -49,25 +49,22 @@ function buildColumns(choose: Choose) {
   return column.columns([
     column.accessor("workspaceName", {
       header: "Workspace",
-      cell: (cell) => (
-        <Stack gap="0">
-          <Text truncate>{cell.getValue()}</Text>
-          <Text truncate color="fg.muted" fontWeight="400">
-            {cell.row.original.ownerEmail}
-          </Text>
-        </Stack>
-      ),
+      meta: { lines: 2 },
+      cell: (cell) => <Identity title={cell.getValue()} detail={cell.row.original.ownerEmail} />,
     }),
     column.accessor("tier", {
       header: "Plan",
+      meta: { width: "144px", mobile: "detail" },
       cell: (cell) => [tierName(cell.getValue()), cell.row.original.interval].filter(Boolean).join(" · "),
     }),
     column.accessor("providerStatus", {
       header: "Status",
+      meta: { width: "136px", mobile: "status" },
       cell: (cell) => <ProviderStatusBadge status={cell.getValue()} complimentary={cell.row.original.complimentary} />,
     }),
     column.accessor("health", {
       header: "Health",
+      meta: { width: "200px" },
       cell: (cell) => (
         <span title={cell.row.original.attentionReason ?? undefined}>
           <HealthBadge health={cell.getValue()} />
@@ -76,13 +73,13 @@ function buildColumns(choose: Choose) {
     }),
     column.accessor("estimatedMrrUsd", {
       header: "Est. MRR",
-      meta: { align: "end" },
+      meta: { align: "end", width: "96px", mobile: "detail", mobileLabel: "MRR" },
       cell: (cell) =>
         cell.row.original.providerStatus === "trialing" ? "$0 (trial)" : formatMoney(Math.round(cell.getValue() * 100)),
     }),
     column.accessor("synchronizedSeats", {
       header: "Extra seats",
-      meta: { align: "end" },
+      meta: { align: "end", width: "96px", hidden: true },
       cell: (cell) => {
         const { tier, desiredSeats } = cell.row.original;
         const billed = cell.getValue() ?? 0;
@@ -98,20 +95,20 @@ function buildColumns(choose: Choose) {
     }),
     column.accessor("currentPeriodEndAt", {
       header: "Renews or ends",
-      meta: { sortField: "currentPeriodEndAt", sortFirst: "asc" },
+      meta: { sortField: "currentPeriodEndAt", sortFirst: "asc", width: "176px" },
       cell: (cell) => {
         const value = cell.getValue();
         return (
-          <Stack gap="1" align="flex-start">
+          <Flex as="span" gap="2" align="center">
             {value ? <RelativeTime value={value} /> : "—"}
             {cell.row.original.cancelAtPeriodEnd ? <ToneBadge tone="warning">Cancels</ToneBadge> : null}
-          </Stack>
+          </Flex>
         );
       },
     }),
     column.accessor("lastVerifiedAt", {
       header: "Last synced",
-      meta: { sortField: "lastVerifiedAt" },
+      meta: { sortField: "lastVerifiedAt", width: "128px" },
       cell: (cell) => <RelativeTime value={cell.getValue()} />,
     }),
     column.display({
@@ -242,19 +239,16 @@ export function SubscriptionList() {
   return (
     <Page title="Subscriptions" description="Paid plans, trials and free plans. Revenue figures are estimates at list price.">
       <Summary />
-      <FilterBar
-        id="subscriptions"
-        list={list}
-        searchPlaceholder="Search by workspace, owner email, ID, cus_ or sub_"
-        filters={FILTERS}
-        views={VIEWS}
-      />
-      <ResourceTable
+      <ResourceList
         id="subscriptions"
         label="Subscriptions"
         columns={columns}
         list={list}
         result={result}
+        searchPlaceholder="Workspace, owner or ID"
+        searchHint="Search by workspace, owner email, ID, cus_ or sub_"
+        filters={FILTERS}
+        views={VIEWS}
         getRowId={(row) => row.workspaceId}
         rowLink={(row) => ({ to: "/workspaces/$id/billing", params: { id: row.workspaceId } })}
         empty={{ title: "No subscriptions yet", description: "They appear after the first paid plan." }}

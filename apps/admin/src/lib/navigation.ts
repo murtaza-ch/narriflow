@@ -48,7 +48,7 @@ export const NAVIGATION: readonly NavGroup[] = [
     ],
   },
   {
-    label: "Revenue",
+    label: "Billing",
     items: [
       { to: "/subscriptions", label: "Subscriptions", description: "Stripe state per Workspace, renewals and failed payments.", icon: CreditCard, key: "s" },
       { to: "/revenue", label: "Revenue", description: "Recurring revenue, plan mix, provider costs and margin.", icon: LineChart, key: "r" },
@@ -73,7 +73,7 @@ export const NAVIGATION: readonly NavGroup[] = [
     label: "Team",
     items: [
       { to: "/staff", label: "Staff", description: "Who can use this dashboard and with what role.", icon: ShieldCheck, key: "t" },
-      { to: "/audit", label: "Audit", description: "Every change staff have made.", icon: ScrollText, key: "a" },
+      { to: "/audit", label: "Audit", description: "What staff did or tried to do.", icon: ScrollText, key: "a" },
     ],
   },
 ];

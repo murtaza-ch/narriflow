@@ -2,12 +2,11 @@ import { Stack, Text } from "@chakra-ui/react";
 import { adminFlagListOptions } from "@narriflow/api-client/admin/flags";
 import { ADMIN_FLAG_MODES, type AdminFlagRow, adminFlagsListQuery } from "@narriflow/validators/admin/flags";
 import { useQuery } from "@tanstack/react-query";
-import { FilterBar } from "../../components/filters/filter-bar";
 import type { FilterDefinition } from "../../components/filters/types";
 import { Page } from "../../components/page";
 import { RelativeTime } from "../../components/relative-time";
 import { createResourceColumns } from "../../components/table/columns";
-import { ResourceTable } from "../../components/table/resource-table";
+import { ResourceList } from "../../components/table/resource-list";
 import { ToneBadge } from "../../components/tone-badge";
 import { useOpenRecord } from "../../lib/open-record";
 import { useAdminApi } from "../../lib/use-admin-api";
@@ -43,12 +42,12 @@ const columns = column.columns([
       );
     },
   }),
-  column.accessor("mode", { header: "State", cell: (cell) => <ModeBadge flag={cell.row.original} /> }),
-  column.accessor((row) => targetingText(row), { id: "targeting", header: "On for" }),
+  column.accessor("mode", { header: "State", meta: { mobile: "status" }, cell: (cell) => <ModeBadge flag={cell.row.original} /> }),
+  column.accessor((row) => targetingText(row), { id: "targeting", header: "On for", meta: { mobile: "detail" } }),
   column.accessor("defaultEnabled", { header: "Code default", cell: (cell) => (cell.getValue() ? "On" : "Off") }),
   column.accessor("updatedAt", {
     header: "Updated",
-    meta: { sortField: "updatedAt" },
+    meta: { sortField: "updatedAt", mobile: "detail", mobileLabel: "Updated" },
     cell: (cell) => <RelativeTime value={cell.getValue()} />,
   }),
   column.accessor("updatedBy", { header: "Updated by", cell: (cell) => cell.getValue() ?? "—" }),
@@ -78,13 +77,15 @@ export function FlagList() {
 
   return (
     <Page title="Flags" description="Feature flags declared in code, and who they are on for.">
-      <FilterBar id="flags" list={list} searchPlaceholder="Search by key or name" filters={FILTERS} views={VIEWS} />
-      <ResourceTable
+      <ResourceList
         id="flags"
         label="Flags"
         columns={columns}
         list={list}
         result={result}
+        searchPlaceholder="Key or name"
+        filters={FILTERS}
+        views={VIEWS}
         getRowId={(flag) => flag.key}
         rowLink={(flag) => record.link(flag.key)}
         empty={{ title: "No flags", description: "Flags are declared in code." }}

@@ -9,12 +9,11 @@ import { STAFF_ROLE_LABELS } from "@narriflow/validators/admin/permissions";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { CopyableId } from "../../components/copyable-id";
-import { FilterBar } from "../../components/filters/filter-bar";
 import type { FilterDefinition } from "../../components/filters/types";
 import { Page } from "../../components/page";
 import { RelativeTime } from "../../components/relative-time";
 import { createResourceColumns } from "../../components/table/columns";
-import { ResourceTable } from "../../components/table/resource-table";
+import { ResourceList } from "../../components/table/resource-list";
 import { useOpenRecord } from "../../lib/open-record";
 import { useAdminApi } from "../../lib/use-admin-api";
 import { useListQuery } from "../../lib/use-list-query";
@@ -31,6 +30,7 @@ const columns = column.columns([
   }),
   column.accessor("staffEmail", {
     header: "Staff",
+    meta: { mobile: "detail" },
     cell: (cell) => (
       <Flex gap="1.5" align="center">
         <Text truncate maxW="200px">
@@ -42,6 +42,7 @@ const columns = column.columns([
   }),
   column.accessor("action", {
     header: "Action",
+    meta: { mobile: "detail" },
     cell: (cell) => (
       <Text fontFamily="mono" fontSize="12px" whiteSpace="nowrap">
         {cell.getValue()}
@@ -73,9 +74,10 @@ const columns = column.columns([
       </Stack>
     ),
   }),
-  column.accessor("status", { header: "Status", cell: (cell) => <OutcomeBadge event={cell.row.original} /> }),
+  column.accessor("status", { header: "Status", meta: { mobile: "status" }, cell: (cell) => <OutcomeBadge event={cell.row.original} /> }),
   column.accessor("requestId", {
     header: "Request ID",
+    meta: { hidden: true },
     cell: (cell) => <CopyableId value={cell.getValue()} label="request ID" />,
   }),
 ]);
@@ -171,19 +173,16 @@ export function AuditList() {
 
   return (
     <Page title="Audit" description="Every change staff have made.">
-      <FilterBar
-        id="audit"
-        list={list}
-        searchPlaceholder="Search by ID, request ID, action or reason"
-        filters={filters}
-        views={VIEWS}
-      />
-      <ResourceTable
+      <ResourceList
         id="audit"
         label="Audit events"
         columns={columns}
         list={list}
         result={result}
+        searchPlaceholder="ID, action or reason"
+        searchHint="Search by ID, request ID, action or reason"
+        filters={filters}
+        views={VIEWS}
         getRowId={(event) => event.id}
         rowLink={(event) => record.link(event.id)}
         empty={{ title: "Nothing recorded yet", description: "Staff changes appear here." }}

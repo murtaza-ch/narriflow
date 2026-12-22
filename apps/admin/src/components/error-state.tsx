@@ -13,8 +13,10 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () =>
         <TriangleAlert size={18} />
       </Flex>
       <Stack gap="1">
-        <Text fontWeight="500">This could not be loaded</Text>
-        <Text fontSize="13px" color="fg.muted">
+        <Text fontSize="14px" lineHeight="20px" fontWeight="600">
+          This could not be loaded
+        </Text>
+        <Text fontSize="13px" lineHeight="20px" color="fg.muted">
           {apiError?.message ?? "Something went wrong."}
         </Text>
       </Stack>

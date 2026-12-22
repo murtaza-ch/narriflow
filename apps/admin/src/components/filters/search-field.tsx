@@ -9,10 +9,14 @@ const DEBOUNCE_MS = 300;
 export function SearchField({
   value,
   placeholder,
+  hint = placeholder,
   onChange,
 }: {
   value: string;
+  /** Short enough to read in 280px. */
   placeholder: string;
+  /** Everything that can be searched, when the placeholder leaves some out. */
+  hint?: string;
   onChange(value: string): void;
 }) {
   const [text, setText] = useState(value);
@@ -39,12 +43,13 @@ export function SearchField({
   }, [text]);
 
   return (
-    <Box w={{ base: "full", md: "72" }}>
+    <Box flex={{ base: "1 1 0", md: "0 0 280px" }} minW="0">
       <InputGroup startElement={<Search size={14} aria-hidden />}>
         <Input
           type="search"
           data-page-search=""
-          aria-label={placeholder}
+          aria-label={hint}
+          title={hint === placeholder ? undefined : hint}
           placeholder={placeholder}
           maxLength={200}
           value={text}

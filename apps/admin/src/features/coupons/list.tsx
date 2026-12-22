@@ -15,13 +15,12 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import { Ellipsis } from "lucide-react";
 import { useMemo } from "react";
 import { discountAmount, discountDuration } from "../../components/billing/discount";
-import { FilterBar } from "../../components/filters/filter-bar";
 import type { FilterDefinition } from "../../components/filters/types";
 import { Page } from "../../components/page";
 import { useMenuDialogs } from "../../components/menu-dialogs";
 import { RelativeTime } from "../../components/relative-time";
 import { createResourceColumns } from "../../components/table/columns";
-import { ResourceTable } from "../../components/table/resource-table";
+import { ResourceList } from "../../components/table/resource-list";
 import { useOpenRecord } from "../../lib/open-record";
 import { useCan } from "../../lib/staff";
 import { useAdminApi } from "../../lib/use-admin-api";
@@ -102,12 +101,12 @@ function buildCodeColumns(canManage: boolean, deactivate: (code: AdminPromotionC
       header: "Code",
       cell: (cell) => <Text fontFamily="mono">{cell.getValue()}</Text>,
     }),
-    codeColumn.accessor("percentOff", { header: "Discount", cell: (cell) => discountAmount(cell.row.original) }),
+    codeColumn.accessor("percentOff", { header: "Discount", meta: { mobile: "detail" }, cell: (cell) => discountAmount(cell.row.original) }),
     codeColumn.accessor("duration", { header: "Lasts", cell: (cell) => discountDuration(cell.row.original) }),
-    codeColumn.accessor("status", { header: "Status", cell: (cell) => <CodeStatusBadge status={cell.getValue()} /> }),
+    codeColumn.accessor("status", { header: "Status", meta: { mobile: "status" }, cell: (cell) => <CodeStatusBadge status={cell.getValue()} /> }),
     codeColumn.accessor("timesRedeemed", {
       header: "Redemptions",
-      meta: { align: "end" },
+      meta: { align: "end", mobile: "detail", mobileLabel: "Redeemed" },
       cell: (cell) => redemptions(cell.row.original),
     }),
     codeColumn.accessor("firstTimeOnly", { header: "Restrictions", cell: (cell) => restrictions(cell.row.original) }),
@@ -161,27 +160,25 @@ function CodeTable() {
 
   return (
     <>
-      <FilterBar
-        id="promotion-codes"
-        list={list}
-        searchPlaceholder="Search by exact code"
-        filters={CODE_FILTERS}
-        views={CODE_VIEWS}
-      />
-      {list.query.coupon ? (
-        <Flex align="center" gap="2" fontSize="13px" color="fg.muted">
-          Codes of coupon <Text as="code" fontFamily="mono">{list.query.coupon}</Text>
-          <Button size="xs" variant="ghost" onClick={() => list.update({ coupon: undefined })}>
-            Show all codes
-          </Button>
-        </Flex>
-      ) : null}
-      <ResourceTable
+      <ResourceList
         id="promotion-codes"
         label="Promotion codes"
         columns={columns}
         list={list}
         result={result}
+        searchPlaceholder="Exact code"
+        chips={
+          list.query.coupon ? (
+            <Flex align="center" gap="2" fontSize="12px" color="fg.muted">
+              Codes of coupon <Text as="code" fontFamily="mono">{list.query.coupon}</Text>
+              <Button size="xs" variant="ghost" onClick={() => list.update({ coupon: undefined })}>
+                Show all codes
+              </Button>
+            </Flex>
+          ) : null
+        }
+        filters={CODE_FILTERS}
+        views={CODE_VIEWS}
         getRowId={(code) => code.id}
         rowLink={(code) => record.link(code.id)}
         empty={{ title: "No promotion codes yet", description: "Make one for a coupon to share it with customers." }}
@@ -208,9 +205,9 @@ function buildCouponColumns(canManage: boolean, choose: (coupon: AdminCoupon, ac
       header: "Coupon",
       cell: (cell) => cell.getValue() ?? cell.row.original.id,
     }),
-    couponColumn.accessor("percentOff", { header: "Discount", cell: (cell) => discountAmount(cell.row.original) }),
-    couponColumn.accessor("duration", { header: "Lasts", cell: (cell) => discountDuration(cell.row.original) }),
-    couponColumn.accessor("valid", { header: "Status", cell: (cell) => <CouponStatusBadge coupon={cell.row.original} /> }),
+    couponColumn.accessor("percentOff", { header: "Discount", meta: { mobile: "detail" }, cell: (cell) => discountAmount(cell.row.original) }),
+    couponColumn.accessor("duration", { header: "Lasts", meta: { mobile: "detail" }, cell: (cell) => discountDuration(cell.row.original) }),
+    couponColumn.accessor("valid", { header: "Status", meta: { mobile: "status" }, cell: (cell) => <CouponStatusBadge coupon={cell.row.original} /> }),
     couponColumn.accessor("timesRedeemed", {
       header: "Redemptions",
       meta: { align: "end" },
@@ -250,8 +247,6 @@ function buildCouponColumns(canManage: boolean, choose: (coupon: AdminCoupon, ac
   ]);
 }
 
-const NO_FILTERS: FilterDefinition[] = [];
-
 function CouponTable() {
   const list = useListQuery(adminCouponsListQuery);
   const record = useOpenRecord("/coupons");
@@ -268,13 +263,13 @@ function CouponTable() {
 
   return (
     <>
-      <FilterBar id="coupons" list={list} searchPlaceholder="Search by exact coupon ID" filters={NO_FILTERS} />
-      <ResourceTable
+      <ResourceList
         id="coupons"
         label="Coupons"
         columns={columns}
         list={list}
         result={result}
+        searchPlaceholder="Exact coupon ID"
         getRowId={(coupon) => coupon.id}
         rowLink={(coupon) => record.link(coupon.id)}
         empty={{ title: "No coupons yet", description: "A coupon takes money off a subscription." }}

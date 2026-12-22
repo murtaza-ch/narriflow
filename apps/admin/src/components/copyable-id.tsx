@@ -22,10 +22,19 @@ export function CopyableId({ value, label = "ID" }: { value: string; label?: str
 
   return (
     <HStack as="span" display="inline-flex" gap="0.5" minW="0" maxW="full">
-      <Text as="span" fontFamily="mono" fontSize="12px" color="fg.muted" truncate maxW="24ch" title={value}>
+      <Text as="span" fontFamily="mono" fontSize="12px" lineHeight="18px" color="fg.muted" truncate minW="0" maxW="24ch" title={value}>
         {value}
       </Text>
-      <IconButton aria-label={`Copy ${label}`} size="xs" variant="ghost" flexShrink={0} onClick={copy}>
+      <IconButton
+        aria-label={`Copy ${label}`}
+        size="xs"
+        variant="ghost"
+        flexShrink={0}
+        boxSize="6"
+        minW="6"
+        minH="6"
+        onClick={copy}
+      >
         {copied ? <Check size={12} /> : <Copy size={12} />}
       </IconButton>
       <VisuallyHidden aria-live="polite">{copied ? "Copied" : ""}</VisuallyHidden>

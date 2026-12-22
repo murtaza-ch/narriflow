@@ -1,5 +1,6 @@
 import { Box, Flex } from "@chakra-ui/react";
 import { Button } from "@narriflow/ui/components/button";
+import { ProgressParts } from "@narriflow/ui/components/progress";
 import type { ReactNode } from "react";
 import type { ListState } from "../lib/use-list-query";
 
@@ -18,7 +19,17 @@ export function PagedHistory({
 }) {
   return (
     <>
-      <Box inert={stale} opacity={stale ? 0.5 : undefined} aria-busy={stale}>
+      {/* The space is always there, so the line arriving moves nothing. */}
+      <Box h="2px" mb="1" aria-hidden={!stale}>
+        {stale ? (
+          <ProgressParts.Root value={null} aria-label="Loading">
+            <ProgressParts.Track h="2px">
+              <ProgressParts.Range bg="accent.solid" />
+            </ProgressParts.Track>
+          </ProgressParts.Root>
+        ) : null}
+      </Box>
+      <Box inert={stale} aria-busy={stale}>
         {children}
       </Box>
       {list.hasPreviousPage || nextCursor ? (

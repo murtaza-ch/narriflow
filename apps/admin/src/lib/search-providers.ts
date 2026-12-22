@@ -4,6 +4,7 @@
  */
 import type { BoundTransport } from "@narriflow/api-client";
 import { searchAdmin } from "@narriflow/api-client/admin/search";
+import { PLAN_CATALOG, type PricingTier } from "@narriflow/validators";
 import type { AdminSearchResult } from "@narriflow/validators/admin/search";
 import type { LinkProps } from "@tanstack/react-router";
 import { Layers, type LucideIcon, User } from "lucide-react";
@@ -16,7 +17,10 @@ export function answersEarlierText(typed: string, asked: string, placeholder: bo
 
 export interface SearchResult {
   id: string;
+  /** Heading it sits under, when it is not the provider's. */
+  group?: string;
   label: string;
+  /** Second line: what tells two of the same name apart. */
   hint?: string;
   icon?: LucideIcon;
   link: LinkProps;
@@ -53,6 +57,7 @@ export function accountResult(result: AdminSearchResult): SearchResult {
   if (result.kind === "user") {
     return {
       id: `user-${result.id}`,
+      group: "Users",
       label: result.name ?? result.email ?? result.id,
       hint: result.name ? (result.email ?? undefined) : "User",
       icon: User,
@@ -61,8 +66,9 @@ export function accountResult(result: AdminSearchResult): SearchResult {
   }
   return {
     id: `workspace-${result.id}`,
+    group: "Workspaces",
     label: result.name,
-    hint: result.ownerEmail ?? "Workspace",
+    hint: [result.ownerEmail, PLAN_CATALOG[result.tier as PricingTier]?.name ?? result.tier].filter(Boolean).join(" · "),
     icon: Layers,
     link: { to: "/workspaces/$id", params: { id: result.id } },
   };

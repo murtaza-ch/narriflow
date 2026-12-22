@@ -1,25 +1,19 @@
-import { Box, chakra, Drawer, Flex, Kbd, Text } from "@chakra-ui/react";
-import { Button, IconButton } from "@narriflow/ui/components/button";
+import { Box, chakra, Drawer, Flex, Text } from "@chakra-ui/react";
+import { IconButton } from "@narriflow/ui/components/button";
 import { CloseButton, Portal } from "@narriflow/ui/components/dialog";
-import { ShellHeader, ShellPanel } from "@narriflow/ui/components/shell-panel";
-import { useNavigate } from "@tanstack/react-router";
-import { Menu as MenuIcon, PanelLeftClose, PanelLeftOpen, Search } from "lucide-react";
+import { ShellPanel } from "@narriflow/ui/components/shell-panel";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import { ChevronLeft, Menu as MenuIcon, Search } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { z } from "zod";
-import { NAV_ITEMS } from "../../lib/navigation";
-import { useStaffSession } from "../../lib/staff";
+import { NAV_ITEMS, navItemFor } from "../../lib/navigation";
 import { useStoredState } from "../../lib/storage";
-import { AdminLogo } from "../admin-logo";
-import { AccountMenu } from "./account-menu";
-import { BreadcrumbProvider, Breadcrumbs } from "./breadcrumbs";
 import { CommandPalette } from "./command-palette";
-import { EnvironmentPill } from "./environment-pill";
 import { ShortcutsDialog } from "./shortcuts-dialog";
-import { SidebarNav } from "./sidebar-nav";
-import { ThemeToggle } from "./theme-toggle";
+import { Sidebar } from "./sidebar";
 import { useShortcuts } from "./use-shortcuts";
 
-const EXPANDED = "224px";
+const EXPANDED = "232px";
 const COLLAPSED = "64px";
 
 export function AdminShell({
@@ -32,11 +26,16 @@ export function AdminShell({
   children: ReactNode;
 }) {
   const navigate = useNavigate();
-  const { environment } = useStaffSession();
   const [collapsed, setCollapsed] = useStoredState("sidebar-collapsed", z.boolean(), false);
   const [dialog, setDialog] = useState<"palette" | "shortcuts" | "menu" | null>(null);
   const close = () => setDialog(null);
   const width = collapsed ? COLLAPSED : EXPANDED;
+  const sidebar = {
+    onSearch: () => setDialog("palette"),
+    onShortcuts: () => setDialog("shortcuts"),
+    onManageAccount,
+    onSignOut,
+  };
 
   useShortcuts({
     palette: () =>
@@ -60,7 +59,8 @@ export function AdminShell({
   });
 
   return (
-    <BreadcrumbProvider>
+    // The frame: the sidebar sits on it and the content sheet is inset in it.
+    <Box bg="bg.sidebar" minH="100dvh">
       <chakra.a
         href="#main"
         position="absolute"
@@ -77,61 +77,25 @@ export function AdminShell({
         Skip to content
       </chakra.a>
 
-      <Flex
-        as="aside"
-        display={{ base: "none", lg: "flex" }}
-        direction="column"
-        position="fixed"
-        insetY="0"
-        left="0"
-        w={width}
-      >
-        <Flex align="center" justify={collapsed ? "center" : "space-between"} h="64px" px={collapsed ? "2" : "5"} flexShrink={0}>
-          <AdminLogo showWordmark={!collapsed} />
-        </Flex>
-        <Box flex="1" overflowY="auto">
-          <SidebarNav collapsed={collapsed} />
-        </Box>
-        <Flex justify={collapsed ? "center" : "flex-end"} p="3">
-          <IconButton
-            size="sm"
-            variant="ghost"
-            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            aria-expanded={!collapsed}
-            onClick={() => setCollapsed(!collapsed)}
-          >
-            {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-          </IconButton>
-        </Flex>
-      </Flex>
+      <Box as="aside" display={{ base: "none", lg: "block" }} position="fixed" insetY="0" left="0" w={width}>
+        <Sidebar {...sidebar} collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} />
+      </Box>
 
       <Flex direction="column" ps={{ base: "0", lg: width }} pe={{ lg: "2" }} py={{ lg: "2" }} minH="100dvh">
         <ShellPanel>
-          <ShellHeader
-            h="56px"
-            start={
-              <>
-                <IconButton size="sm" variant="ghost" display={{ base: "inline-flex", lg: "none" }} aria-label="Open navigation" onClick={() => setDialog("menu")}>
-                  <MenuIcon size={16} />
-                </IconButton>
-                <Breadcrumbs />
-              </>
-            }
+          <PhoneBar onMenu={() => setDialog("menu")} onSearch={() => setDialog("palette")} />
+          <Box
+            as="main"
+            id="main"
+            tabIndex={-1}
+            flex="1"
+            w="full"
+            minW="0"
+            px={{ base: "4", md: "6" }}
+            pt={{ base: "4", lg: "5" }}
+            pb="8"
+            css={{ "@media (min-width: 1600px)": { paddingInline: "32px" } }}
           >
-            <Button size="sm" variant="subtle" aria-label="Search and go to" onClick={() => setDialog("palette")}>
-              <Search size={14} aria-hidden />
-              <Text as="span" display={{ base: "none", md: "inline" }} color="fg.muted">
-                Search
-              </Text>
-              <Kbd size="sm" display={{ base: "none", md: "inline-flex" }}>
-                ⌘K
-              </Kbd>
-            </Button>
-            <EnvironmentPill environment={environment} />
-            <ThemeToggle />
-            <AccountMenu onShortcuts={() => setDialog("shortcuts")} onManageAccount={onManageAccount} onSignOut={onSignOut} />
-          </ShellHeader>
-          <Box as="main" id="main" tabIndex={-1} flex="1" w="full" minW="0" maxW="1600px" mx="auto" px={{ base: "4", md: "6" }} pt="2" pb="8">
             {children}
           </Box>
         </ShellPanel>
@@ -141,15 +105,11 @@ export function AdminShell({
         <Portal>
           <Drawer.Backdrop />
           <Drawer.Positioner>
-            <Drawer.Content maxW="64">
-              <Drawer.Header>
-                <Drawer.Title>Narriflow admin</Drawer.Title>
-              </Drawer.Header>
-              <Drawer.Body px="1">
-                <SidebarNav onNavigate={close} />
-              </Drawer.Body>
+            <Drawer.Content maxW="272px" bg="bg.sidebar">
+              <Drawer.Title srOnly>Navigation</Drawer.Title>
+              <Sidebar {...sidebar} onNavigate={close} />
               <Drawer.CloseTrigger asChild>
-                <CloseButton size="sm" />
+                <CloseButton size="sm" top="2.5" />
               </Drawer.CloseTrigger>
             </Drawer.Content>
           </Drawer.Positioner>
@@ -157,6 +117,50 @@ export function AdminShell({
       </Drawer.Root>
       <CommandPalette open={dialog === "palette"} onClose={close} />
       <ShortcutsDialog open={dialog === "shortcuts"} onClose={close} />
-    </BreadcrumbProvider>
+    </Box>
+  );
+}
+
+/** Below the sidebar's width: menu, where you are, search. */
+function PhoneBar({ onMenu, onSearch }: { onMenu(): void; onSearch(): void }) {
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const entry = navItemFor(pathname);
+  // On a record the title is the way back to its list.
+  const record = entry?.to === "/users" || entry?.to === "/workspaces" ? pathname.split("/")[2] : undefined;
+  const label = entry?.label ?? "Admin";
+
+  return (
+    <Flex
+      as="header"
+      display={{ base: "flex", lg: "none" }}
+      align="center"
+      gap="2"
+      h="52px"
+      px="2"
+      flexShrink={0}
+      borderBottomWidth="1px"
+      borderColor="border.subtle"
+    >
+      <IconButton size="md" variant="ghost" aria-label="Open navigation" onClick={onMenu}>
+        <MenuIcon size={18} />
+      </IconButton>
+      <Box flex="1" minW="0" fontSize="14px" lineHeight="20px" fontWeight="600">
+        {entry && record ? (
+          <Flex asChild align="center" gap="1" minH="10" w="fit-content">
+            <Link to={entry.to}>
+              <ChevronLeft size={16} aria-hidden />
+              {label}
+            </Link>
+          </Flex>
+        ) : (
+          <Text truncate aria-hidden={entry ? true : undefined}>
+            {label}
+          </Text>
+        )}
+      </Box>
+      <IconButton size="md" variant="ghost" aria-label="Search and go to" onClick={onSearch}>
+        <Search size={18} />
+      </IconButton>
+    </Flex>
   );
 }

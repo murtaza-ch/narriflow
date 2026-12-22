@@ -9,12 +9,11 @@ import {
 } from "@narriflow/validators/admin/announcements";
 import { ANNOUNCEMENT_TONES } from "@narriflow/validators/api/notices";
 import { useQuery } from "@tanstack/react-query";
-import { FilterBar } from "../../components/filters/filter-bar";
 import type { FilterDefinition } from "../../components/filters/types";
 import { Page } from "../../components/page";
 import { RelativeTime } from "../../components/relative-time";
 import { createResourceColumns } from "../../components/table/columns";
-import { ResourceTable } from "../../components/table/resource-table";
+import { ResourceList } from "../../components/table/resource-list";
 import { tierName } from "../../components/workspace-status";
 import { useOpenRecord } from "../../lib/open-record";
 import { useCan } from "../../lib/staff";
@@ -38,12 +37,12 @@ const columns = column.columns([
       </Stack>
     ),
   }),
-  column.accessor("state", { header: "State", cell: (cell) => <StateBadge state={cell.getValue()} /> }),
+  column.accessor("state", { header: "State", meta: { mobile: "status" }, cell: (cell) => <StateBadge state={cell.getValue()} /> }),
   column.accessor("tone", { header: "Tone", cell: (cell) => TONE_LABELS[cell.getValue()] }),
-  column.accessor("audienceTiers", { header: "Plans", cell: (cell) => audienceText(cell.row.original) }),
+  column.accessor("audienceTiers", { header: "Plans", meta: { mobile: "detail" }, cell: (cell) => audienceText(cell.row.original) }),
   column.accessor("startsAt", {
     header: "Window",
-    meta: { sortField: "startsAt" },
+    meta: { sortField: "startsAt", mobile: "detail" },
     cell: (cell) => windowText(cell.row.original),
   }),
   column.accessor("dismissible", { header: "Closable", cell: (cell) => (cell.getValue() ? "Yes" : "No") }),
@@ -94,19 +93,15 @@ export function AnnouncementList() {
 
   return (
     <Page title="Announcements" description="Banners shown in the customer app." actions={create}>
-      <FilterBar
-        id="announcements"
-        list={list}
-        searchPlaceholder="Search by title, message or ID"
-        filters={FILTERS}
-        views={VIEWS}
-      />
-      <ResourceTable
+      <ResourceList
         id="announcements"
         label="Announcements"
         columns={columns}
         list={list}
         result={result}
+        searchPlaceholder="Title, message or ID"
+        filters={FILTERS}
+        views={VIEWS}
         getRowId={(announcement) => announcement.id}
         rowLink={(announcement) => record.link(announcement.id)}
         empty={{

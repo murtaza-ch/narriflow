@@ -17,13 +17,12 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { Lock } from "lucide-react";
 import { BlockedButton } from "../../components/blocked-button";
-import { FilterBar } from "../../components/filters/filter-bar";
 import type { FilterDefinition } from "../../components/filters/types";
 import { Page } from "../../components/page";
 import { Panel } from "../../components/panel";
 import { RelativeTime } from "../../components/relative-time";
 import { createResourceColumns } from "../../components/table/columns";
-import { ResourceTable } from "../../components/table/resource-table";
+import { ResourceList } from "../../components/table/resource-list";
 import { type Tone, ToneBadge } from "../../components/tone-badge";
 import { useStaffSession } from "../../lib/staff";
 import { useAdminApi } from "../../lib/use-admin-api";
@@ -64,7 +63,7 @@ const columns = column.columns([
   }),
   column.accessor("role", {
     header: "Role",
-    meta: { sortField: "role" },
+    meta: { sortField: "role", mobile: "detail" },
     cell: (cell) => (
       <Flex gap="1.5" align="center">
         <Badge variant="outline">{STAFF_ROLE_LABELS[cell.getValue()]}</Badge>
@@ -79,11 +78,12 @@ const columns = column.columns([
   }),
   column.accessor("status", {
     header: "Status",
+    meta: { mobile: "status" },
     cell: (cell) => <ToneBadge tone={STATUS[cell.getValue()].tone}>{STATUS[cell.getValue()].label}</ToneBadge>,
   }),
   column.accessor("lastSignInAt", {
     header: "Last sign-in",
-    meta: { sortField: "lastSignInAt" },
+    meta: { sortField: "lastSignInAt", mobile: "detail", mobileLabel: "Signed in" },
     cell: (cell) => <RelativeTime value={cell.getValue()} />,
   }),
   column.accessor("lastActionAt", {
@@ -157,13 +157,15 @@ export function StaffList() {
     <Page title="Staff" description="Who can use this dashboard and with what role." actions={<AddStaff />}>
       <Grid templateColumns={{ base: "minmax(0, 1fr)", xl: "minmax(0, 1fr) 340px" }} gap="5" alignItems="start">
         <Stack gap="3" minW="0">
-          <FilterBar id="staff" list={list} searchPlaceholder="Search by name, email or ID" filters={FILTERS} views={VIEWS} />
-          <ResourceTable
+          <ResourceList
             id="staff"
             label="Staff"
             columns={columns}
             list={list}
             result={result}
+            searchPlaceholder="Name, email or ID"
+            filters={FILTERS}
+            views={VIEWS}
             getRowId={(member) => member.userId}
             rowLink={(member) => ({ to: "/users/$id", params: { id: member.userId } })}
             empty={{ title: "No staff yet", description: "Add someone by their account email." }}

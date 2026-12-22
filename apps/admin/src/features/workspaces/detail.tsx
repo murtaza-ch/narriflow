@@ -1,10 +1,9 @@
 import { Flex, Link as ChakraLink, Stack, Text } from "@chakra-ui/react";
 import { Meter } from "@narriflow/ui/components/meter";
-import { Bone } from "@narriflow/ui/components/page-loading";
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { CopyableId } from "../../components/copyable-id";
-import { DetailLayout } from "../../components/detail-layout";
+import { DetailLayout, DetailLoading } from "../../components/detail-layout";
 import { ErrorState } from "../../components/error-state";
 import { Panel } from "../../components/panel";
 import { Property, PropertyList } from "../../components/property-list";
@@ -38,10 +37,7 @@ export function WorkspaceDetail({ id, children }: { id: string; children: ReactN
     return result.error ? (
       <ErrorState error={result.error} onRetry={() => void result.refetch()} />
     ) : (
-      <Stack gap="3" aria-busy>
-        <Bone h="8" w="64" />
-        <Bone h="40" w="full" />
-      </Stack>
+      <DetailLoading />
     );
   }
 

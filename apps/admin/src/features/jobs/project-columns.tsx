@@ -16,13 +16,13 @@ const SOURCES: Record<string, string> = { upload: "Upload", youtube: "YouTube", 
 export function projectColumns(workspaceId: string, refund?: RefundSlot) {
   return column.columns([
     column.accessor("title", { header: "Project", cell: (cell) => cell.getValue() }),
-    column.accessor("sourceType", { header: "Source", cell: (cell) => SOURCES[cell.getValue()] ?? cell.getValue() }),
+    column.accessor("sourceType", { header: "Source", meta: { mobile: "detail" }, cell: (cell) => SOURCES[cell.getValue()] ?? cell.getValue() }),
     column.accessor("durationSeconds", {
       header: "Video length",
       meta: { align: "end" },
       cell: (cell) => formatDuration(cell.getValue()),
     }),
-    column.accessor("ingestStatus", { header: "Import status", cell: (cell) => cell.getValue() }),
+    column.accessor("ingestStatus", { header: "Import status", meta: { mobile: "status" }, cell: (cell) => cell.getValue() }),
     column.accessor("errorCode", { header: "Error", cell: (cell) => <JobError code={cell.getValue()} /> }),
     column.accessor("clips", { header: "Clips", meta: { align: "end" }, cell: (cell) => formatNumber(cell.getValue()) }),
     column.accessor((project) => project.credits?.state ?? null, {
@@ -33,10 +33,10 @@ export function projectColumns(workspaceId: string, refund?: RefundSlot) {
     column.accessor("expiresAt", { header: "Expires", cell: (cell) => <RelativeTime value={cell.getValue()} /> }),
     column.accessor("createdAt", {
       header: "Created",
-      meta: { sortField: "createdAt" },
+      meta: { sortField: "createdAt", mobile: "detail" },
       cell: (cell) => <RelativeTime value={cell.getValue()} />,
     }),
-    column.accessor("id", { header: "ID", cell: (cell) => <CopyableId value={cell.getValue()} /> }),
+    column.accessor("id", { header: "ID", meta: { hidden: true }, cell: (cell) => <CopyableId value={cell.getValue()} /> }),
     column.display({
       id: "actions",
       header: "Actions",

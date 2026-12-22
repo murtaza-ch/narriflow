@@ -60,7 +60,13 @@ Style with theme tokens only. Reuse `packages/ui/src/components` before writing 
    const column = createResourceColumns<Widget>();
    // The first column names the record and becomes the row's link.
    const columns = column.columns([
-     column.accessor("name", { header: "Name", meta: { sortField: "name", sortFirst: "asc" } }),
+     column.accessor("name", {
+       header: "Widget",
+       meta: { sortField: "name", sortFirst: "asc", lines: 2 },
+       cell: (cell) => <Identity title={cell.getValue()} detail={cell.row.original.owner} />,
+     }),
+     column.accessor("state", { header: "State", meta: { mobile: "status", width: "120px" } }),
+     column.accessor("id", { header: "ID", meta: { hidden: true } }),
    ]);
 
    export function WidgetList() {
@@ -68,13 +74,15 @@ Style with theme tokens only. Reuse `packages/ui/src/components` before writing 
      const result = useQuery(widgetListOptions(list.query));
      return (
        <Page title="Widgets">
-         <FilterBar id="widgets" list={list} searchPlaceholder="Search by name or ID" filters={filters} />
-         <ResourceTable
+         <ResourceList
            id="widgets"
            label="Widgets"
            columns={columns}
            list={list}
            result={result}
+           searchPlaceholder="Name or ID"
+           filters={filters}
+           views={views}
            getRowId={(row) => row.id}
            rowLink={(row) => ({ to: "/widgets/$id", params: { id: row.id } })}
            empty={{ title: "No widgets yet" }}
@@ -119,4 +127,20 @@ Style with theme tokens only. Reuse `packages/ui/src/components` before writing 
 
 ## Lists
 
-State lives in the URL as plain strings (`?plan=pro,creator&sort=name:asc`). "Next" follows the API's cursor; "Previous" is browser history. Saved views and hidden columns are kept in this browser only.
+State lives in the URL as plain strings (`?plan=pro,creator&sort=name:asc`). "Next" follows the API's cursor; "Previous" is browser history. Saved views and column choices are kept in this browser only.
+
+`ResourceList` is one panel: preset views, search, filters, columns, the table and paging. The first five presets are tabs; the rest and the saved views are in the "Views" menu. A preset is active only when the search equals it.
+
+Column `meta`:
+
+| Key | Meaning |
+| --- | --- |
+| `width` | Fixed width from 768px up, also used while loading. |
+| `align` | `"end"` for numbers. |
+| `hidden` | Off until someone turns it on under "Columns". IDs are. |
+| `mobile` | Below 768px a row shows the first column, the one `"status"` column, up to two `"detail"` columns and the row menu. Nothing else. |
+| `mobileLabel` | Word before a detail: "MRR". |
+| `lines` | `2` for a two-line cell, so the loading row has its shape. |
+| `label` | Name under "Columns" when `header` is not a string. |
+
+A column with the id `actions` is the row menu: it is pinned right. Choose default columns that fit a 1440px screen. A table that does not fit scrolls inside its panel, and its header then no longer sticks to the page.

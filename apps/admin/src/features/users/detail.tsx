@@ -1,10 +1,9 @@
 import { Badge, Stack, Text } from "@chakra-ui/react";
-import { Bone } from "@narriflow/ui/components/page-loading";
 import { STAFF_ROLE_LABELS } from "@narriflow/validators/admin/permissions";
 import type { AdminUserDetail } from "@narriflow/validators/admin/users";
 import type { ReactNode } from "react";
 import { CopyableId } from "../../components/copyable-id";
-import { DetailLayout } from "../../components/detail-layout";
+import { DetailLayout, DetailLoading } from "../../components/detail-layout";
 import { ErrorState } from "../../components/error-state";
 import { Panel } from "../../components/panel";
 import { Property, PropertyList } from "../../components/property-list";
@@ -36,10 +35,7 @@ export function UserDetail({ id, tags, children }: { id: string; tags?: ReactNod
     return result.error ? (
       <ErrorState error={result.error} onRetry={() => void result.refetch()} />
     ) : (
-      <Stack gap="3" aria-busy>
-        <Bone h="8" w="64" />
-        <Bone h="40" w="full" />
-      </Stack>
+      <DetailLoading />
     );
   }
 

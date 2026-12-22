@@ -1,15 +1,14 @@
 import { Flex, SegmentGroup, Text } from "@chakra-ui/react";
 import { ApiError } from "@narriflow/api-client";
-import { Button } from "@narriflow/ui/components/button";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { CopyableId } from "../components/copyable-id";
 import type { FilterDefinition } from "../components/filters/types";
-import { FilterBar } from "../components/filters/filter-bar";
 import { Money } from "../components/money";
 import { RelativeTime } from "../components/relative-time";
 import { createResourceColumns } from "../components/table/columns";
-import { ResourceTable } from "../components/table/resource-table";
+import { Identity } from "../components/table/identity";
+import { ResourceList } from "../components/table/resource-list";
 import { ToneBadge } from "../components/tone-badge";
 import { formatNumber } from "../lib/format";
 import { useListQuery } from "../lib/use-list-query";
@@ -24,16 +23,20 @@ const STATUS = {
 } as const;
 
 const columns = column.columns([
-  column.accessor("name", { header: "Name", meta: { sortField: "name", sortFirst: "asc" } }),
-  column.accessor("email", { header: "Owner" }),
-  column.accessor("plan", { header: "Plan" }),
+  column.accessor("name", {
+    header: "Account",
+    meta: { sortField: "name", sortFirst: "asc", lines: 2 },
+    cell: (cell) => <Identity title={cell.getValue()} detail={cell.row.original.email} />,
+  }),
+  column.accessor("plan", { header: "Plan", meta: { mobile: "detail" } }),
   column.accessor("status", {
     header: "Status",
+    meta: { mobile: "status" },
     cell: (cell) => <ToneBadge tone={STATUS[cell.getValue()].tone}>{STATUS[cell.getValue()].label}</ToneBadge>,
   }),
   column.accessor("credits", {
     header: "Credits used",
-    meta: { sortField: "credits", align: "end" },
+    meta: { sortField: "credits", align: "end", mobile: "detail", mobileLabel: "Credits" },
     cell: (cell) => formatNumber(cell.getValue()),
   }),
   column.accessor("spendMinor", {
@@ -46,7 +49,7 @@ const columns = column.columns([
     meta: { sortField: "created" },
     cell: (cell) => <RelativeTime value={cell.getValue()} />,
   }),
-  column.accessor("id", { header: "ID", cell: (cell) => <CopyableId value={cell.getValue()} /> }),
+  column.accessor("id", { header: "ID", meta: { hidden: true }, cell: (cell) => <CopyableId value={cell.getValue()} /> }),
 ]);
 
 const filters: FilterDefinition[] = [
@@ -97,18 +100,7 @@ export function ListDemo() {
           <SegmentGroup.Items items={[...STATES]} />
         </SegmentGroup.Root>
       </Flex>
-      <FilterBar
-        id="dev-accounts"
-        list={list}
-        searchPlaceholder="Search by name, email or ID"
-        filters={filters}
-        views={VIEWS}
-      >
-        <Button size="sm" variant="outline">
-          Page action
-        </Button>
-      </FilterBar>
-      <ResourceTable
+      <ResourceList
         id="dev-accounts"
         label="Accounts"
         columns={columns}
@@ -117,6 +109,9 @@ export function ListDemo() {
         getRowId={(account) => account.id}
         rowLink={() => ({ to: "/_dev/components", search: true })}
         empty={{ title: "No accounts yet", description: "They appear here after the first sign-up." }}
+        searchPlaceholder="Name, email or ID"
+        filters={filters}
+        views={VIEWS}
       />
     </Flex>
   );

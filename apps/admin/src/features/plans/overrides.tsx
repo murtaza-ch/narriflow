@@ -7,11 +7,10 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { formatLimit } from "../../components/credits/limit-units";
 import { RemoveLimitOverrideAction, SetLimitOverrideAction } from "../../components/credits/override-actions";
-import { FilterBar } from "../../components/filters/filter-bar";
 import type { FilterDefinition } from "../../components/filters/types";
 import { RelativeTime } from "../../components/relative-time";
 import { createResourceColumns } from "../../components/table/columns";
-import { ResourceTable } from "../../components/table/resource-table";
+import { ResourceList } from "../../components/table/resource-list";
 import { ToneBadge } from "../../components/tone-badge";
 import { tierName } from "../../components/workspace-status";
 import { useAdminApi } from "../../lib/use-admin-api";
@@ -40,13 +39,14 @@ const columns = column.columns([
     ),
   }),
   column.accessor("tier", { header: "Plan", cell: (cell) => tierName(cell.getValue()) }),
-  column.accessor("limitKey", { header: "Limit", cell: (cell) => OVERRIDABLE_LIMIT_LABELS[cell.getValue()] }),
+  column.accessor("limitKey", { header: "Limit", meta: { mobile: "detail" }, cell: (cell) => OVERRIDABLE_LIMIT_LABELS[cell.getValue()] }),
   column.accessor("planDefault", {
     header: "Plan default",
     cell: ({ row }) => formatLimit(row.original.limitKey, row.original.planDefault),
   }),
   column.accessor("value", {
     header: "Override",
+    meta: { mobile: "status" },
     cell: ({ row }) => (
       <Flex gap="2" align="center" title={row.original.reason}>
         <Text as="span">{formatLimit(row.original.limitKey, row.original.value)}</Text>
@@ -57,6 +57,7 @@ const columns = column.columns([
   }),
   column.accessor("expiresAt", {
     header: "Expires",
+    meta: { mobile: "detail", mobileLabel: "Expires" },
     cell: (cell) => {
       const value = cell.getValue();
       return value ? <RelativeTime value={value} /> : "Never";
@@ -112,13 +113,14 @@ export function PlanOverrides() {
   const result = useQuery(adminPlanOverridesOptions(transport, scope, list.query));
   return (
     <Stack gap="3">
-      <FilterBar id="plan-overrides" list={list} searchPlaceholder="Search by workspace name or ID" filters={FILTERS} />
-      <ResourceTable
+      <ResourceList
         id="plan-overrides"
         label="Limit overrides"
         columns={columns}
         list={list}
         result={result}
+        searchPlaceholder="Workspace name or ID"
+        filters={FILTERS}
         getRowId={(row) => row.id}
         empty={{ title: "No limit overrides", description: "Add one from a workspace's page." }}
       />

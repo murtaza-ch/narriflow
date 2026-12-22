@@ -7,7 +7,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { DetailTabs } from "../../components/detail-layout";
 import { Page } from "../../components/page";
-import { useBreadcrumbLabel } from "../../components/shell/breadcrumbs";
 import { ToneBadge } from "../../components/tone-badge";
 import { formatNumber } from "../../lib/format";
 import { useAdminApi } from "../../lib/use-admin-api";
@@ -19,7 +18,6 @@ export function JobsPage({ kind, refund }: { kind: AdminJobKind; refund?: Refund
   const { transport, scope } = useAdminApi();
   const queryClient = useQueryClient();
   const attention = useQuery(adminJobAttentionOptions(transport, scope)).data;
-  useBreadcrumbLabel(KINDS[kind].label);
 
   return (
     <Page

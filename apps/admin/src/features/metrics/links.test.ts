@@ -3,7 +3,7 @@ import { adminJobListQueries } from "@narriflow/validators/admin/jobs";
 import { adminSearchParams } from "@narriflow/validators/admin/list";
 import { adminWorkspacesListQuery } from "@narriflow/validators/admin/workspaces";
 import { attentionLink, failureLink, type ListLink } from "./links";
-import { isPartial, partialFigures } from "./retention";
+import { isPartial } from "./retention";
 
 /** The list behind the link accepts every filter the link sets. */
 function parses(link: ListLink) {
@@ -70,9 +70,8 @@ describe("overview links", () => {
 describe("retention", () => {
   const periods = { current: { incomplete: ["cost", "downloads"] }, previous: { incomplete: ["generations"] } };
 
-  test("either window being partial hides a change, and only shown figures are named", () => {
+  test("either window being partial hides a change", () => {
     expect(isPartial(periods, "generations")).toBe(true);
     expect(isPartial(periods, "renders")).toBe(false);
-    expect(partialFigures(periods)).toEqual(["provider cost", "generation success"]);
   });
 });

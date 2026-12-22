@@ -8,6 +8,11 @@
     <meta name="referrer" content="no-referrer" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <title>Narriflow admin</title>
+    <!-- The frame's colour (bg.sidebar) before the theme's styles exist, so loading does not flash. -->
+    <style>
+      html.dark { background: #080808; }
+      html.light { background: #f0f1f3; }
+    </style>
     <script>
       // Runs before first paint, so the page never flashes the other theme.
       // Same key and default as the product's color mode provider.

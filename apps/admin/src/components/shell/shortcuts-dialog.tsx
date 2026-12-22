@@ -15,15 +15,17 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose(): v
       <Portal>
         <Dialog.Backdrop />
         <Dialog.Positioner>
-          <Dialog.Content maxW="sm">
+          <Dialog.Content maxW="sm" maxH="calc(100dvh - 48px)">
             <Dialog.Header>
-              <Dialog.Title>Keyboard shortcuts</Dialog.Title>
+              <Dialog.Title fontSize="16px" lineHeight="22px" fontWeight="600">
+                Keyboard shortcuts
+              </Dialog.Title>
             </Dialog.Header>
-            <Dialog.Body>
+            <Dialog.Body overflowY="auto">
               <Stack gap="4">
                 <List entries={GENERAL} />
                 <Stack gap="2">
-                  <Text fontSize="12px" color="fg.subtle">
+                  <Text fontSize="12px" color="fg.muted">
                     Press G, then
                   </Text>
                   <List entries={NAV_ITEMS.map((item) => [item.label, [item.key.toUpperCase()]] as [string, string[]])} />

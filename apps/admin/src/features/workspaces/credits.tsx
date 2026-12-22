@@ -18,14 +18,13 @@ import { formatLimit } from "../../components/credits/limit-units";
 import { RemoveLimitOverrideAction, SetLimitOverrideAction } from "../../components/credits/override-actions";
 import { RefundCreditsAction } from "../../components/credits/refund-credits-action";
 import { ErrorState } from "../../components/error-state";
-import { FilterBar } from "../../components/filters/filter-bar";
 import type { FilterDefinition } from "../../components/filters/types";
 import { Panel } from "../../components/panel";
 import { Property, PropertyList } from "../../components/property-list";
 import { RelativeTime } from "../../components/relative-time";
 import { SimpleTable } from "../../components/simple-table";
 import { createResourceColumns } from "../../components/table/columns";
-import { ResourceTable } from "../../components/table/resource-table";
+import { ResourceList } from "../../components/table/resource-list";
 import { type Tone, ToneBadge } from "../../components/tone-badge";
 import { formatNumber } from "../../lib/format";
 import { useAdminApi } from "../../lib/use-admin-api";
@@ -215,13 +214,15 @@ function Ledger({ id }: { id: string }) {
       <Text as="h2" fontSize="sm" fontWeight="500">
         Project credit ledger
       </Text>
-      <FilterBar id="credit-ledger" list={list} searchPlaceholder="Search by project ID" filters={FILTERS} />
-      <ResourceTable
+      <ResourceList
         id="credit-ledger"
         label="Project credit ledger"
+        noun="ledger entries"
         columns={columns}
         list={list}
         result={result}
+        searchPlaceholder="Project ID"
+        filters={FILTERS}
         getRowId={(row) => row.id}
         empty={{ title: "No credits used yet" }}
       />
@@ -234,8 +235,8 @@ function ledgerColumns(workspaceId: string) {
   return column.columns([
     column.accessor("projectId", { header: "Project", cell: (cell) => <CopyableId value={cell.getValue()} label="project ID" /> }),
     column.accessor("intakeKind", { header: "Intake", cell: (cell) => INTAKE[cell.getValue()] ?? cell.getValue() }),
-    column.accessor("periodStart", { header: "Month", cell: (cell) => formatMonth(cell.getValue()) }),
-    column.accessor("reservedCredits", { header: "Reserved", meta: { align: "end" }, cell: (cell) => formatNumber(cell.getValue()) }),
+    column.accessor("periodStart", { header: "Month", meta: { mobile: "detail" }, cell: (cell) => formatMonth(cell.getValue()) }),
+    column.accessor("reservedCredits", { header: "Reserved", meta: { align: "end", mobile: "detail", mobileLabel: "Reserved" }, cell: (cell) => formatNumber(cell.getValue()) }),
     column.accessor("settledCredits", {
       header: "Settled",
       meta: { align: "end" },
@@ -246,6 +247,7 @@ function ledgerColumns(workspaceId: string) {
     }),
     column.accessor("state", {
       header: "State",
+      meta: { mobile: "status" },
       cell: (cell) => <ToneBadge tone={STATE[cell.getValue()].tone}>{STATE[cell.getValue()].label}</ToneBadge>,
     }),
     column.accessor("reason", { header: "Reason", cell: (cell) => cell.getValue() ?? "—" }),
@@ -260,7 +262,7 @@ function ledgerColumns(workspaceId: string) {
       cell: (cell) => <RelativeTime value={cell.getValue()} />,
     }),
     column.display({
-      id: "refund",
+      id: "actions",
       header: "Actions",
       meta: { align: "end" },
       cell: ({ row }) =>

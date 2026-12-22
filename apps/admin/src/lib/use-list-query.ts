@@ -21,13 +21,16 @@ export interface ListState<Schema extends z.ZodObject = z.ZodObject> {
   /** Drops the search and filters, keeping the sort. */
   clearFilters(): void;
   hasPreviousPage: boolean;
-  nextPage(nextCursor: string): void;
+  /** Rows before this page. Unknown when the page was opened from a link. */
+  offset: number | undefined;
+  /** `shown` is the number of rows on this page, so the next one can count on. */
+  nextPage(nextCursor: string, shown?: number): void;
   /** Browser history. A page opened from a link goes to the first page. */
   previousPage(): void;
 }
 
 /** Marks a history entry whose previous entry is the page before this one. */
-type PagedState = { fromPreviousPage?: boolean };
+type PagedState = { fromPreviousPage?: boolean; offset?: number };
 
 /** A list page's state, held in the URL. */
 export function useListQuery<Schema extends z.ZodObject>(schema: Schema): ListState<Schema> {
@@ -35,23 +38,25 @@ export function useListQuery<Schema extends z.ZodObject>(schema: Schema): ListSt
   const router = useRouter();
   const location = useLocation();
   const raw = location.search as Record<string, unknown>;
-  const fromPreviousPage = (location.state as PagedState).fromPreviousPage === true;
+  const state = location.state as PagedState;
+  const fromPreviousPage = state.fromPreviousPage === true;
 
   const search = useMemo(() => parseAdminListSearch(schema, raw), [schema, raw]);
   const query = useMemo(() => schema.parse(search) as z.output<Schema>, [schema, search]);
 
-  function write(list: Record<string, unknown>, options: { replace?: boolean; turnedPage?: boolean } = {}) {
+  function write(list: Record<string, unknown>, options: { replace?: boolean; turnedPage?: boolean; offset?: number } = {}) {
     void navigate({
       to: ".",
       search: mergeListSearch(schema, raw, list) as never,
       state: (previous) =>
-        ({ ...previous, fromPreviousPage: options.turnedPage ?? false }) as typeof previous,
+        ({ ...previous, fromPreviousPage: options.turnedPage ?? false, offset: options.offset }) as typeof previous,
       replace: options.replace,
       resetScroll: false,
     });
   }
 
   const hasPreviousPage = (search as { cursor?: string }).cursor !== undefined;
+  const offset = hasPreviousPage ? state.offset : 0;
 
   return {
     query,
@@ -64,7 +69,12 @@ export function useListQuery<Schema extends z.ZodObject>(schema: Schema): ListSt
       write({ sort, limit });
     },
     hasPreviousPage,
-    nextPage: (nextCursor) => write({ ...search, cursor: nextCursor }, { turnedPage: true }),
+    offset,
+    nextPage: (nextCursor, shown) =>
+      write(
+        { ...search, cursor: nextCursor },
+        { turnedPage: true, offset: offset === undefined || shown === undefined ? undefined : offset + shown },
+      ),
     previousPage: () => {
       if (fromPreviousPage) router.history.back();
       else write({ ...search, cursor: undefined });

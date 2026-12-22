@@ -1,15 +1,16 @@
-import { Avatar, Box, Menu, Portal, Text } from "@chakra-ui/react";
+import { Avatar, Box, chakra, Menu, Portal, Text } from "@chakra-ui/react";
 import { STAFF_ROLE_LABELS } from "@narriflow/validators/admin/permissions";
-import { IconButton } from "@narriflow/ui/components/button";
 import { ExternalLink, Keyboard, LogOut, Settings } from "lucide-react";
 import { useApp } from "../../lib/app-context";
 import { useStaffSession } from "../../lib/staff";
 
 export function AccountMenu({
+  collapsed = false,
   onShortcuts,
   onManageAccount,
   onSignOut,
 }: {
+  collapsed?: boolean;
   onShortcuts(): void;
   onManageAccount?(): void;
   onSignOut?(): void;
@@ -19,14 +20,39 @@ export function AccountMenu({
   const name = staff.name || staff.email;
 
   return (
-    <Menu.Root positioning={{ placement: "bottom-end" }}>
+    <Menu.Root positioning={{ placement: "top-start" }}>
       <Menu.Trigger asChild>
-        <IconButton size="sm" variant="ghost" borderRadius="full" aria-label={`Account: ${name}`}>
-          <Avatar.Root size="2xs">
+        <chakra.button
+          type="button"
+          aria-label={`Account: ${name}`}
+          display="flex"
+          alignItems="center"
+          gap="2.5"
+          flex={collapsed ? "none" : "1"}
+          minW="0"
+          h="11"
+          px="1.5"
+          borderRadius="8px"
+          textAlign="start"
+          cursor="pointer"
+          _hover={{ bg: "bg.soft" }}
+          _expanded={{ bg: "bg.soft" }}
+        >
+          <Avatar.Root size="xs" flexShrink={0}>
             <Avatar.Fallback name={name} />
             <Avatar.Image src={staff.imageUrl ?? undefined} alt="" />
           </Avatar.Root>
-        </IconButton>
+          {collapsed ? null : (
+            <Box minW="0" lineHeight="16px">
+              <Text fontSize="13px" fontWeight="500" truncate>
+                {name}
+              </Text>
+              <Text fontSize="12px" color="fg.muted" truncate>
+                {STAFF_ROLE_LABELS[staff.role]}
+              </Text>
+            </Box>
+          )}
+        </chakra.button>
       </Menu.Trigger>
       <Portal>
         <Menu.Positioner>
@@ -38,7 +64,7 @@ export function AccountMenu({
               <Text color="fg.muted" truncate>
                 {staff.email}
               </Text>
-              <Text color="fg.subtle">{STAFF_ROLE_LABELS[staff.role]}</Text>
+              <Text color="fg.muted">{STAFF_ROLE_LABELS[staff.role]}</Text>
             </Box>
             <Menu.Separator />
             {onManageAccount ? (

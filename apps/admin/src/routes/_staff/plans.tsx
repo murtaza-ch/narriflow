@@ -1,5 +1,5 @@
 import { createFileRoute, Outlet } from "@tanstack/react-router";
-import { DetailLayout } from "../../components/detail-layout";
+import { Page } from "../../components/page";
 
 const TABS = [
   { label: "Catalog", link: { to: "/plans" } },
@@ -13,8 +13,8 @@ export const Route = createFileRoute("/_staff/plans")({
 
 function PlansLayout() {
   return (
-    <DetailLayout title="Plans" tabs={TABS}>
+    <Page title="Plans" tabs={TABS}>
       <Outlet />
-    </DetailLayout>
+    </Page>
   );
 }

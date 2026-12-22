@@ -1,8 +1,7 @@
-import { Flex, Grid, SimpleGrid, Stack, Text } from "@chakra-ui/react";
+import { Flex, SimpleGrid, Stack, Text } from "@chakra-ui/react";
 import { Chart, useChart } from "@chakra-ui/charts";
 import { ApiError } from "@narriflow/api-client";
 import { Bar, BarChart, CartesianGrid, Tooltip, XAxis, YAxis } from "recharts";
-import { ChartCard } from "../components/chart-card";
 import { CopyableId } from "../components/copyable-id";
 import { DetailLayout } from "../components/detail-layout";
 import { ErrorState } from "../components/error-state";
@@ -52,21 +51,9 @@ export function StatsDemo() {
         <StatCard label="Revenue" value={<Money amountMinor={4182500} />} change={{ current: 4182500, previous: 4182500 }} />
         <StatCard label="Active now" value="" loading />
       </SimpleGrid>
-      <Grid templateColumns={{ base: "minmax(0, 1fr)", xl: "repeat(3, minmax(0, 1fr))" }} gap="3">
-        <ChartCard
-          title="Credits used per day"
-          description="Last 14 days"
-          table={{ columns: ["Day", "Credits"], rows: CREDIT_DAYS.map((row) => [row.day, formatNumber(row.credits)]) }}
-        >
-          <CreditsChart />
-        </ChartCard>
-        <ChartCard title="Loading chart" table={{ columns: [], rows: [] }} loading>
-          {null}
-        </ChartCard>
-        <ChartCard title="Empty chart" table={{ columns: ["Day"], rows: [] }}>
-          {null}
-        </ChartCard>
-      </Grid>
+      <Panel title="Credits used per day" description="Last 14 days">
+        <CreditsChart />
+      </Panel>
     </Stack>
   );
 }

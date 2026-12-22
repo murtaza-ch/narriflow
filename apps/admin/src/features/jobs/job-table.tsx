@@ -2,8 +2,7 @@ import { adminJobListOptions } from "@narriflow/api-client/admin/jobs";
 import { adminJobListQueries, type AdminJobKind } from "@narriflow/validators/admin/jobs";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { FilterBar } from "../../components/filters/filter-bar";
-import { ResourceTable } from "../../components/table/resource-table";
+import { ResourceList } from "../../components/table/resource-list";
 import { useOpenRecord } from "../../lib/open-record";
 import { useAdminApi } from "../../lib/use-admin-api";
 import { useListQuery } from "../../lib/use-list-query";
@@ -39,19 +38,16 @@ export function JobTable({
 
   return (
     <>
-      <FilterBar
-        id={`jobs-${kind}`}
-        list={list}
-        searchPlaceholder="Search by job, project or Workspace ID, or error code"
-        filters={jobFilterDefinitions(kind)}
-        views={KINDS[kind].views}
-      />
-      <ResourceTable
+      <ResourceList
         id={`jobs-${kind}`}
         label={label}
         columns={columns}
         list={list}
         result={result}
+        searchPlaceholder="ID or error code"
+        searchHint="Search by job, project or Workspace ID, or error code"
+        filters={jobFilterDefinitions(kind)}
+        views={KINDS[kind].views}
         getRowId={(job) => job.id}
         rowLink={(job) => record.link(job.id)}
         empty={{

@@ -1,3 +1,6 @@
+/** A list of choices longer than this gets a search field. */
+export const SEARCHABLE_FROM = 7;
+
 export interface FilterOption {
   value: string;
   label: string;

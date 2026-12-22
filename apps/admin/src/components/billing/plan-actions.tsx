@@ -80,7 +80,7 @@ export function ChangePlan({ target, ...opening }: Opening & { target: BillingTa
       consequences={
         current
           ? current.kind === "immediate"
-            ? [`The saved card is charged ${formatMoney(current.amountDue, current.currency)} now.`]
+            ? [`The saved card is charged ${formatMoney(current.amountDue, current.currency, { exact: true })} now.`]
             : [`Takes effect ${formatUtc(new Date(current.effectiveAt))}. Nothing is charged now.`]
           : undefined
       }
@@ -121,7 +121,7 @@ export function ChangePlan({ target, ...opening }: Opening & { target: BillingTa
           {current ? (
             <Text fontSize="13px" fontVariantNumeric="tabular-nums">
               {tierName(current.tier)} {intervalName(current.interval).toLowerCase()}:{" "}
-              {formatMoney(current.amountDue, current.currency)} due now
+              {formatMoney(current.amountDue, current.currency, { exact: true })} due now
             </Text>
           ) : null}
         </Flex>

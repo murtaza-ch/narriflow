@@ -5,17 +5,14 @@ import { type AdminPlanGrantRow, adminPlanGrantsQuery } from "@narriflow/validat
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { RevokeGrantAction } from "../../components/credits/grant-actions";
-import { FilterBar } from "../../components/filters/filter-bar";
-import type { FilterDefinition } from "../../components/filters/types";
 import { RelativeTime } from "../../components/relative-time";
 import { createResourceColumns } from "../../components/table/columns";
-import { ResourceTable } from "../../components/table/resource-table";
+import { ResourceList } from "../../components/table/resource-list";
 import { tierName } from "../../components/workspace-status";
 import { formatNumber } from "../../lib/format";
 import { useAdminApi } from "../../lib/use-admin-api";
 import { useListQuery } from "../../lib/use-list-query";
 
-const NO_FILTERS: FilterDefinition[] = [];
 const month = new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
 
 const column = createResourceColumns<AdminPlanGrantRow>();
@@ -31,17 +28,17 @@ const columns = column.columns([
     ),
   }),
   column.accessor("tier", { header: "Plan", cell: (cell) => tierName(cell.getValue()) }),
-  column.accessor("periodStart", { header: "Month", cell: (cell) => month.format(new Date(cell.getValue())) }),
-  column.accessor("credits", { header: "Credits", meta: { align: "end" }, cell: (cell) => formatNumber(cell.getValue()) }),
+  column.accessor("periodStart", { header: "Month", meta: { mobile: "detail" }, cell: (cell) => month.format(new Date(cell.getValue())) }),
+  column.accessor("credits", { header: "Credits", meta: { align: "end", mobile: "status" }, cell: (cell) => formatNumber(cell.getValue()) }),
   column.accessor("reason", { header: "Reason" }),
-  column.accessor("grantedBy", { header: "Granted by", cell: (cell) => cell.getValue() ?? "—" }),
+  column.accessor("grantedBy", { header: "Granted by", meta: { mobile: "detail", mobileLabel: "By" }, cell: (cell) => cell.getValue() ?? "—" }),
   column.accessor("createdAt", {
     header: "Created",
     meta: { sortField: "createdAt" },
     cell: (cell) => <RelativeTime value={cell.getValue()} />,
   }),
   column.display({
-    id: "revoke",
+    id: "actions",
     header: "Actions",
     meta: { align: "end" },
     cell: ({ row }) => (
@@ -66,13 +63,14 @@ export function PlanGrants() {
   const result = useQuery(adminPlanGrantsOptions(transport, scope, list.query));
   return (
     <Stack gap="3">
-      <FilterBar id="plan-grants" list={list} searchPlaceholder="Search by workspace name or ID" filters={NO_FILTERS} />
-      <ResourceTable
+      <ResourceList
         id="plan-grants"
         label="Live credit grants"
+        noun="grants"
         columns={columns}
         list={list}
         result={result}
+        searchPlaceholder="Workspace name or ID"
         getRowId={(row) => row.id}
         empty={{ title: "No grants this month", description: "Grant credits from a workspace's page." }}
       />

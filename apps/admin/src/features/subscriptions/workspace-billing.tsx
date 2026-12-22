@@ -157,15 +157,15 @@ function Payments({ workspaceId }: { workspaceId: string }) {
                   <RelativeTime value={payment.createdAt} />
                 </Table.Cell>
                 <Table.Cell textAlign="end">
-                  <Money amountMinor={payment.amountCents} currency={payment.currency} />
+                  <Money amountMinor={payment.amountCents} currency={payment.currency} exact />
                 </Table.Cell>
                 <Table.Cell textAlign="end">
-                  {payment.refundedCents ? formatMoney(payment.refundedCents, payment.currency) : "—"}
+                  {payment.refundedCents ? formatMoney(payment.refundedCents, payment.currency, { exact: true }) : "—"}
                   {payment.refunds.some((refund) => refund.status && refund.status !== "succeeded") ? (
                     <Text color="fg.muted">
                       {payment.refunds
                         .filter((refund) => refund.status && refund.status !== "succeeded")
-                        .map((refund) => `${formatMoney(refund.amountCents, payment.currency)} ${refund.status}`)
+                        .map((refund) => `${formatMoney(refund.amountCents, payment.currency, { exact: true })} ${refund.status}`)
                         .join(", ")}
                     </Text>
                   ) : null}
