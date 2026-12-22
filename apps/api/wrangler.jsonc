@@ -32,8 +32,8 @@
   // One pool and one Postgres role per Database Lane (src/database-lane.ts). `bun run --cwd apps/api
   // database:roles -- --apply` creates both configs and prints these ids; `env:check` refuses a placeholder.
   "hyperdrive": [
-    { "binding": "HYPERDRIVE_WEB", "id": "PLACEHOLDER-narriflow-dev-web" },
-    { "binding": "HYPERDRIVE_EXEC", "id": "PLACEHOLDER-narriflow-dev-exec" }
+    { "binding": "HYPERDRIVE_WEB", "id": "5229255920ac4f9eb7e168fcc8db9795" },
+    { "binding": "HYPERDRIVE_EXEC", "id": "0cba0fb126e8485c934fea9da8b80a32" }
   ],
   "r2_buckets": [
     { "binding": "MEDIA_BUCKET", "bucket_name": "narriflow-dev" }
