@@ -262,6 +262,16 @@ describe("the light parent wake", () => {
     expect(f.dispatches.filter(row => (row as { deadlineKind?: string }).deadlineKind === "operation")).toHaveLength(1);
   }));
 
+  test("the locked settlement shares the Workspace lock and holds the Project lock alone", bindServiceTestEnvironment(async () => {
+    const f = await world({ lockedPath: "real", groups: groups => groups.map(group => group.id === ADMITTED ? { ...group, status: "queued", generation: 3 } : group),
+      dispatches: async (_rows, groups) => [await driver(groups[0]!), await driver(groups[1]!)] });
+    quietOutbox();
+    await f.lifecycle.settleRenderRun(reference);
+    expect(f.lockedCalls()).toBe(1);
+    // Two locks only, Workspace first: a second Workspace request would be a lock upgrade.
+    expect(f.sql.filter(statement => statement.includes("pg_advisory")).map(statement => statement.includes("_shared") ? "shared" : "exclusive")).toEqual(["shared", "exclusive"]);
+  }));
+
   test("a run that settled while the wake read it reports nothing and defers to the locked settlement", bindServiceTestEnvironment(async () => {
     quietOutbox();
     const f = await world({ runStatusAtLock: "completed" });

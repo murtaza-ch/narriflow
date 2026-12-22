@@ -2669,7 +2669,10 @@ export class WorkflowRunLifecycle {
     const id = reference.subject.id;
     const initial = await tx.workflowRun.findUnique({ where: { id }, include: { project: { select: { workspaceId: true } } } });
     if (!initial) return null;
-    await lockWorkspaceUsage(tx, initial.project.workspaceId);
+    // Shared: the render-run driver never touches the ledger, derives capacity for an admission or changes Workspace
+    // access, and it never later asks for exclusive on this key. Billing and closure still exclude it (ADR 0012).
+    // The Project lock below stays exclusive, so one Project's runs still settle one at a time.
+    await lockWorkspaceUsage(tx, initial.project.workspaceId, "shared");
     await this.lockAdmissionProject(tx, initial.projectId);
     await tx.$queryRaw`SELECT "id" FROM "Project" WHERE "id" = ${initial.projectId}::uuid FOR UPDATE`;
     await tx.$queryRaw`SELECT "id" FROM "WorkflowRun" WHERE "id" = ${id}::uuid FOR UPDATE`;
@@ -2701,7 +2704,7 @@ export class WorkflowRunLifecycle {
 
   /** A wake after the work set froze has nothing to admit when every live group
    * is covered. This read holds no lock, so outcome wakes do not queue behind the
-   * exclusive Workspace lock. Settlement re-reads under the locks; a stale true
+   * Project lock. Settlement re-reads under the locks; a stale true
    * skips only work that was already committed. */
   private async renderRunDispatched(reference: ExecutionDispatchReference): Promise<boolean> {
     const coverage = await this.renderRunCoverage(reference);

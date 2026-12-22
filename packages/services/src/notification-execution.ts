@@ -55,8 +55,8 @@ async function lockLeaf(tx:Tx,target:NotificationTarget){
  else if(target.kind==='retention')await tx.$queryRaw`SELECT id FROM "RetentionNoticeLedger" WHERE id=${target.id}::uuid FOR UPDATE`;
  else await tx.$queryRaw`SELECT id FROM "WebhookDisabledNotificationLedger" WHERE id=${target.id}::uuid FOR UPDATE`;
 }
-async function lock(tx:Tx,target:NotificationTarget,initial:View){
- await lockWorkspaceUsage(tx,initial.workspaceId);
+async function lock(tx:Tx,target:NotificationTarget,initial:View,usage:'exclusive'|'shared'){
+ await lockWorkspaceUsage(tx,initial.workspaceId,usage);
  if(contextual(target.kind)){
   await tx.$queryRaw`SELECT id FROM "Workspace" WHERE id=${initial.workspaceId}::uuid FOR SHARE`;
   if(target.kind==='retention'){await lockLeaf(tx,target);return;}
@@ -85,7 +85,10 @@ async function current(tx:Tx,reference:ExecutionDispatchReference,owner?:string)
  const target=notificationTarget(reference);if(!target)return null;
  const admission=await readExecutionAdmission(tx),record=await readExecutionDispatch(tx,reference.dispatchId);
  if(admission.epoch!==reference.deploymentEpoch||!record||JSON.stringify(record.reference)!==JSON.stringify(reference))return null;
- const initial=await view(tx,target);if(!initial)return null;await lock(tx,target,initial);
+ const initial=await view(tx,target);if(!initial)return null;
+ // Shared: a delivery only reads Workspace access and writes its own row, and never later asks for exclusive.
+ // Billing and closure still exclude it (ADR 0012).
+ await lock(tx,target,initial,'shared');
  const value=(await view(tx,target))!,now=await databaseNow(tx),row=value.row;
  if(row.deploymentEpoch!==reference.deploymentEpoch||row.generation!==reference.generation||hash(target,value)!==reference.inputHash)return null;
  const context=target.kind==='grant'?await readGrantNotificationContext(tx,target.id,now):target.kind==='webhook'?await readWebhookNotificationContext(tx,target.id):target.kind==='retention'?await readRetentionNoticeContext(tx,target.id,now):null;
@@ -185,7 +188,8 @@ export async function recoverNotificationDispatchIds(tx:Tx,value:unknown){
 export async function retryNotificationDeliveryWithinTransaction(tx:Tx,target:NotificationTarget,scope:{workspaceId:string;projectId:string}){
  const admission=await readExecutionAdmission(tx),initial=await view(tx,target);
  if(!initial||initial.workspaceId!==scope.workspaceId||initial.projectId!==scope.projectId)return false;
- await lock(tx,target,initial);const value=(await view(tx,target))!,now=await databaseNow(tx);
+ // Exclusive: this joins a caller's transaction, which may already hold or later need it.
+ await lock(tx,target,initial,'exclusive');const value=(await view(tx,target))!,now=await databaseNow(tx);
  if(value.row.deploymentEpoch!==admission.epoch||value.row.status!=='failed'||value.row.operationDeadlineAt<=now)return false;
  if(!admission.admissionOpen)throw Error('notification_retry_admission_closed');
  await update(tx,target,{status:'pending',generation:value.row.generation+1,attemptCount:0,claimToken:null,leaseExpiresAt:null,submissionStartedAt:null,nextAttemptAt:now,failureCode:null});
