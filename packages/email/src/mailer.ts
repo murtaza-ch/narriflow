@@ -23,8 +23,7 @@ interface ClerkEmailPayload {
   body?: string;
   html?: string;
   text?: string;
-  from?: string;
-  from_email_address?: string;
+  body_plain?: string;
 }
 
 /** Provider settings, passed by the caller: the Worker has no process environment to read. */
@@ -33,7 +32,7 @@ export interface MailerConfig {
   from?: string;
 }
 
-const DEFAULT_FROM = "Narriflow <no-reply@narriflow.app>";
+export const NOTIFICATION_FROM = "Narriflow <notifications@narriflow.ai>";
 
 /** The mail settings in a service environment. */
 export function mailerConfig(environment: Readonly<Record<string, string | undefined>>): MailerConfig {
@@ -67,7 +66,7 @@ export async function sendEmail(input: SendEmailInput, config: MailerConfig): Pr
   try {
     const response = await client.emails.send(
       {
-        from: input.from ?? config.from ?? DEFAULT_FROM,
+        from: input.from ?? config.from ?? NOTIFICATION_FROM,
         to: input.to,
         subject: input.subject,
         ...content,
@@ -143,12 +142,27 @@ export async function relayClerkEmail(
   return sendEmail(
     {
       to,
-      from: payload.from ?? payload.from_email_address,
+      from: "Narriflow <no-reply@narriflow.ai>",
       subject: payload.subject,
       html,
-      text: payload.text,
+      text: payload.text ?? payload.body_plain,
       idempotencyKey: options.idempotencyKey,
     },
     options,
   );
+}
+
+/** Adding a segment must never undo a previous global unsubscribe. */
+export async function subscribeToUpdates(email: string, apiKey: string, segmentId: string) {
+  const { contacts } = new Resend(apiKey);
+  const current = await contacts.get({ email });
+  if (current.error?.name === "not_found") {
+    const created = await contacts.create({ email, segments: [{ id: segmentId }] });
+    if (created.error) throw new Error("updates_contact_create_failed");
+    return;
+  }
+  if (current.error) throw new Error("updates_contact_lookup_failed");
+  if (current.data.unsubscribed) return;
+  const result = await contacts.segments.add({ contactId: current.data.id, segmentId });
+  if (result.error) throw new Error("updates_segment_add_failed");
 }

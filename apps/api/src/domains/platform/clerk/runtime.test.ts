@@ -6,6 +6,7 @@ class ClerkIdentityDeletedError extends Error {
   }
 }
 let syncOutcome: unknown;
+const subscriptions: string[] = [];
 const relayCalls: Array<{ payload: unknown; options: unknown }> = [];
 
 mock.module("@narriflow/auth", () => ({
@@ -19,6 +20,7 @@ mock.module("@narriflow/auth", () => ({
   verifyClerkWebhook: () => ({ type: "x", data: {} }),
 }));
 mock.module("@narriflow/email", () => ({
+  subscribeToUpdates: async (email: string) => subscriptions.push(email),
   mailerConfig: (environment: Record<string, string | undefined>) => ({ apiKey: environment.RESEND_API_KEY }),
   relayClerkEmail: async (payload: unknown, options: unknown) => {
     relayCalls.push({ payload, options });
@@ -27,7 +29,7 @@ mock.module("@narriflow/email", () => ({
 }));
 
 const { withServiceEnvironment } = await import("@narriflow/services/runtime-environment");
-const { createClerkWebhookDependencies } = await import("./runtime");
+const { createClerkWebhookDependencies, updatesAddress } = await import("./runtime");
 const deps = createClerkWebhookDependencies({ webhookSecret: "whsec", clerkClient: {} as never });
 
 describe("Clerk webhook runtime wiring", () => {
@@ -49,13 +51,31 @@ describe("Clerk webhook runtime wiring", () => {
     console.warn = warn;
     try {
       syncOutcome = new ClerkIdentityDeletedError("user_gone");
-      await expect(deps.syncUser({ id: "user_gone" })).resolves.toBeUndefined();
+      await expect(deps.syncUser({ id: "user_gone" }, false)).resolves.toBeUndefined();
       expect(warn).toHaveBeenCalledTimes(1);
       syncOutcome = new Error("db down");
-      await expect(deps.syncUser({ id: "user_1" })).rejects.toThrow("db down");
+      await expect(deps.syncUser({ id: "user_1" }, false)).rejects.toThrow("db down");
     } finally {
       console.warn = original;
       syncOutcome = null;
     }
   });
+});
+
+test("only a verified primary address with explicit consent qualifies for updates", () => {
+  const user = { primary_email_address_id: "a", email_addresses: [{ id: "a", email_address: "a@example.test", verification: { status: "verified" } }] };
+  expect(updatesAddress(user)).toBeUndefined();
+  const optedIn = { ...user, unsafe_metadata: { productUpdates: true } };
+  expect(updatesAddress(optedIn)).toBe("a@example.test");
+  expect(updatesAddress({ ...optedIn, primary_email_address_id: "b" })).toBeUndefined();
+  expect(updatesAddress({ ...optedIn, email_addresses: [{ id: "a", email_address: "a@example.test" }] })).toBeUndefined();
+});
+
+test("signup sync sends the opted-in address to Resend only on creation", async () => {
+  const user = { id: "u", unsafe_metadata: { productUpdates: true }, primary_email_address_id: "a", email_addresses: [{ id: "a", email_address: "a@example.test", verification: { status: "verified" } }] };
+  await withServiceEnvironment({ RESEND_API_KEY: "re_test", RESEND_UPDATES_SEGMENT_ID: "segment" }, async () => {
+    await deps.syncUser(user, true);
+    await deps.syncUser(user, false);
+  });
+  expect(subscriptions).toEqual(["a@example.test"]);
 });

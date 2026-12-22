@@ -161,8 +161,8 @@ describe("Clerk webhook adapter", () => {
     expect(applied).toEqual(["delete:user_9"]);
   });
 
-  test("email.* events are relayed and a relay failure records failure with a 500", async () => {
-    event = { type: "email.created", data: { to_email_address: "a@example.test", subject: "Code" } };
+  test("custom delivery emails are relayed and a relay failure records failure with a 500", async () => {
+    event = { type: "email.created", data: { delivered_by_clerk: false, to_email_address: "a@example.test", subject: "Code" } };
     expect((await handleClerkWebhook(post(), deps)).status).toBe(200);
     relay = { sent: false, reason: "Resend rejected" };
     const response = await handleClerkWebhook(post("{}", withId("msg_2")), deps);
@@ -172,6 +172,12 @@ describe("Clerk webhook adapter", () => {
       status: "failed",
       payload: { error: "Resend rejected", subjectId: null },
     });
+  });
+
+  test("Clerk-delivered email is never duplicated", async () => {
+    event = { type: "email.created", data: { delivered_by_clerk: true, to_email_address: "a@example.test", subject: "Code" } };
+    expect((await handleClerkWebhook(post(), deps)).status).toBe(200);
+    expect(applied).toEqual([]);
   });
 
   test("an email event without a recipient and subject is ignored but acknowledged", async () => {
@@ -211,7 +217,7 @@ describe("Clerk webhook adapter", () => {
 describe("Clerk email relay is retry-safe", () => {
   const emailEvent = (): ClerkWebhookEvent => ({
     type: "email.created",
-    data: { to_email_address: "person@example.test", subject: "Sign-in code", body: "123456" },
+    data: { delivered_by_clerk: false, to_email_address: "person@example.test", subject: "Sign-in code", body: "123456" },
   });
 
   test("overlapping deliveries of one event relay one email", async () => {

@@ -32,7 +32,7 @@ export interface ClerkWebhookDependencies {
     status: string;
     payload?: unknown;
   }): Promise<unknown>;
-  syncUser(payload: Record<string, unknown>): Promise<unknown>;
+  syncUser(payload: Record<string, unknown>, created: boolean): Promise<unknown>;
   markUserDeleted(clerkId: string): Promise<unknown>;
   /** `deliveryId` is the verified Svix message id: the same email event always carries the same id. */
   relayEmail(payload: Record<string, unknown>, deliveryId: string): Promise<EmailRelayResult>;
@@ -74,14 +74,14 @@ async function applyEvent(
 ): Promise<void> {
   if (event.type === "user.created" || event.type === "user.updated") {
     if (typeof event.data.id === "string") {
-      await deps.syncUser(event.data);
+      await deps.syncUser(event.data, event.type === "user.created");
     }
   } else if (event.type === "user.deleted") {
     const clerkId = subjectId(event);
     if (clerkId) {
       await deps.markUserDeleted(clerkId);
     }
-  } else if (event.type.startsWith("email.") && isEmailRelayPayload(event.data)) {
+  } else if (event.type === "email.created" && isEmailRelayPayload(event.data) && event.data.delivered_by_clerk === false) {
     const relayResult = await deps.relayEmail(event.data, deliveryId);
 
     if (!relayResult.sent) {
