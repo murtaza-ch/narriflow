@@ -1003,11 +1003,11 @@ export class WorkflowRunLifecycle {
     const exported = await tx.clipExport.update({
       where: { id: input.exportId },
       data: { retryCount: { increment: 1 } },
-      select: { retryCount: true },
+      select: { retryCount: true, clipId: true },
     });
     const active = await tx.workflowRun.findFirst({
       where: { projectId: input.projectId, stage: "clip_rendering", status: { in: ["queued", "running", "waiting"] } },
-      select: { id: true },
+      select: { id: true, attemptId: true, status: true, progress: true },
     });
     const admitted = active ?? await this.admitWithinTransaction(tx, {
       projectId: input.projectId, stage: "clip_rendering",
@@ -1016,6 +1016,12 @@ export class WorkflowRunLifecycle {
     await tx.clipExport.update({ where: { id: input.exportId }, data: { workflowRunId: admitted.id } });
     await syncClipExportAggregates(tx, ids);
     await this.dispatchRunWithinTransaction(tx, admitted.id);
+    // A new run's admission event already re-reads the Project and its exports. A run that was
+    // already live says nothing of its own, so open pages would keep showing the failed export.
+    if (active) await this.appendEvent(tx, { projectId: input.projectId, workflowRunId: active.id, attemptId: active.attemptId ?? active.id,
+      stage: "clip_rendering", status: active.status as WorkflowStatus, progress: active.progress, errorCode: null,
+      transition: `export_retried:${input.exportId}:${exported.retryCount}`,
+      changes: [{ kind: "export", id: input.exportId, clipId: exported.clipId, status: "pending" }] });
     return true;
   }
 
