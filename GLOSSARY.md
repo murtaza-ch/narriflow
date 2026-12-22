@@ -28,6 +28,10 @@ _Avoid_: Workspace user, effective user, owner-as-user
 One of the three connected database clients an API Worker isolate may hold at a time (ADR 0034). A scope takes a slot at its first query, not when it opens, and returns it after the client disconnects. A fetch waits up to 4 s and a Workflow step up to 8 s; a scope still waiting is refused as busy (503 `database_busy`, or a retried step). A scope nested in one that holds a slot borrows without waiting; a scope reopening after release and cron wait, then take a slot over the cap rather than be refused.
 _Avoid_: Connection (Hyperdrive owns connections), pool slot
 
+**Database Lane**:
+Which of the two Hyperdrive pools, each with its own Postgres role, a database scope connects through: `web` for page, API, MCP, webhook and laptop requests, `exec` for signed executor commands, Workflow steps, cron and wakes. It separates load, not rights (ADR 0019).
+_Avoid_: Shard, replica, read/write split
+
 ## Editing
 
 **Studio Editing Session**:

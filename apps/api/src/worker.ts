@@ -4,6 +4,7 @@ import { type ServiceEnvironment } from "@narriflow/services/runtime-environment
 import { withWorkerServices, workerServiceEnvironment } from "./worker-services";
 export { workerServiceEnvironment } from "./worker-services";
 import { healthResponse } from "./domains/platform/health";
+import { databaseConnectionString } from "./database-lane";
 import type { ApiWorkerBindings } from "./worker-bindings";
 import { executionRegistrationReceipt, ExecutionRegistrationPendingError, settleExecutionDispatches, withExecutionDispatches } from "@narriflow/services/execution-dispatch-runtime";
 import { continuesAcceptedWork, drainingResponse } from "./http/drain";
@@ -56,7 +57,7 @@ export function createApiWorker(dependencies: ApiWorkerDependencies) {
   };
 
   /** Everything after liveness. `current.scope` is the request's own database scope: independent
-   * invocations nest in it, so its count includes theirs. */
+   * invocations nest in it and share its lane, so its count includes theirs. */
   async function answer(request: Request, bindings: ApiWorkerBindings, context: ExecutionContext, observation: RequestObservation,
     current: { scope?: DatabaseScope }): Promise<Response> {
       const path = new URL(request.url).pathname;
@@ -69,8 +70,9 @@ export function createApiWorker(dependencies: ApiWorkerDependencies) {
         const environment = workerServiceEnvironment(bindings);
         // MCP callbacks can continue after fetch returns an SSE Response. Capture
         // settings and a factory, never a Prisma client or an open socket.
+        const connectionString = databaseConnectionString(bindings, { path });
         const openScope = (independent: boolean) => {
-          const scope = (dependencies.createScope ?? ((connectionString, priority) => createDatabaseScope({ connectionString, priority })))(bindings.HYPERDRIVE.connectionString, "request");
+          const scope = (dependencies.createScope ?? ((connectionString, priority) => createDatabaseScope({ connectionString, priority })))(connectionString, "request");
           if (!independent) current.scope = scope;
           return scope;
         };

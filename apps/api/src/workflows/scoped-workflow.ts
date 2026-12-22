@@ -9,6 +9,7 @@ import { executionDispatchReferenceSchema, type ExecutionDispatchReference } fro
 import { withWorkerServices, workerServiceEnvironment } from "../worker-services";
 import { withExecutionDispatches } from "@narriflow/services/execution-dispatch-runtime";
 import { canRunWhileFenced } from "./execution-fence";
+import { databaseConnectionString } from "../database-lane";
 import type { ApiWorkerBindings } from "../worker-bindings";
 import { workflowDispatchRedelivery, workflowDomainRegistry } from "./domain-runtime";
 import { assertMetadataBound, dispatchBackupInstanceId, dispatchContinuationInstanceId, WAKE_BACKUP_DELAY_MS, workflowDirectiveSchema, workflowDispatchEventSchema, WORKFLOW_COMMAND_STEP, WORKFLOW_DISPATCH_EVENT, WORKFLOW_SELECTION_COMMAND_STEP, type WorkflowHandlerRegistry, type WorkflowKind, type WorkflowWake } from "./protocol";
@@ -19,7 +20,7 @@ const MAX_COMMAND_STEPS = 512;
 export abstract class ScopedDomainWorkflow extends WorkflowEntrypoint<ApiWorkerBindings, ExecutionDispatchReference> {
   protected abstract readonly workflowKind: WorkflowKind;
   protected registry(): WorkflowHandlerRegistry { return workflowDomainRegistry(this.env); }
-  protected scope(): DatabaseScope { return createDatabaseScope({ connectionString: this.env.HYPERDRIVE.connectionString }); }
+  protected scope(): DatabaseScope { return createDatabaseScope({ connectionString: databaseConnectionString(this.env, "workflow_step") }); }
 
   override async run(event: Readonly<WorkflowEvent<ExecutionDispatchReference>>, step: WorkflowStep) {
     let reference: ExecutionDispatchReference;

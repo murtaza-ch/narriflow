@@ -2,6 +2,7 @@ import { createDatabaseScope, type DatabaseScope, type DatabaseSlotPriority, wit
 import type { createExecutionMaintenanceRuntime } from "@narriflow/services/execution-maintenance-runtime";
 import { withExecutionDispatches } from "@narriflow/services/execution-dispatch-runtime";
 import { logFailure } from "@narriflow/services/log-failure";
+import { databaseConnectionString } from "../database-lane";
 import type { ApiWorkerBindings } from "../worker-bindings";
 import { withWorkerServices, workerServiceEnvironment } from "../worker-services";
 
@@ -31,7 +32,7 @@ export function createMaintenanceScheduledHandler(dependencies: ScheduledDepende
     if (!Number.isFinite(scheduledAt.getTime())) throw Error("maintenance_schedule_invalid");
     await withWorkerServices(bindings, workerServiceEnvironment(bindings), () => withDatabaseScope(
       // Cron is never refused a Database Slot (it waits, then overdrafts): a refused run is not retried.
-      (dependencies.createScope ?? ((connectionString, priority) => createDatabaseScope({ connectionString, priority })))(bindings.HYPERDRIVE.connectionString, "cron"),
+      (dependencies.createScope ?? ((connectionString, priority) => createDatabaseScope({ connectionString, priority })))(databaseConnectionString(bindings, "cron"), "cron"),
       async () => {
         const hourly = cadence === "hourly";
         try {

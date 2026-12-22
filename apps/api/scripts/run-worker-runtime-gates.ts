@@ -22,7 +22,8 @@ const worker = await unstable_dev(fileURLToPath(new URL("./gates/runtime-probe.t
   persist: false,
   logLevel: "error",
   vars: {
-    HYPERDRIVE: { connectionString: "postgresql://unused.test/no_database_calls" },
+    HYPERDRIVE_WEB: { connectionString: "postgresql://unused.test/no_database_calls" },
+    HYPERDRIVE_EXEC: { connectionString: "postgresql://unused.test/no_database_calls" },
     CLERK_JWT_KEY: publicPem,
     ELEVENLABS_WEBHOOK_SECRET: webhookSecret,
     PEXELS_API_KEY: "local-stock-fixture",

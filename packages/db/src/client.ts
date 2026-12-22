@@ -3,7 +3,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
 import { clearLogs } from "@prisma/debug";
 
-/** Connections one invocation may hold. Hyperdrive's origin limit is 30, and these
+/** Connections one invocation may hold. Each Database Lane's origin limit is 30, and these
  * share the Worker's outbound connection budget with R2, Durable Object and Modal calls. */
 export const DATABASE_POOL_MAX_PER_INVOCATION = 4;
 

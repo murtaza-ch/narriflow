@@ -13,7 +13,9 @@ Shared development switched to the owner's Neon account on 2026-11-23. The selec
 | Database | `neondb` | `serverless_pipeline_gates` |
 | Direct endpoint | `ep-floral-dream-aiy6m4jd.c-4.us-east-1.aws.neon.tech` | `ep-wispy-field-b5wyn9o3.c-7.us-east-2.aws.neon.tech` |
 | API | `https://narriflow-api-dev.murtazach275.workers.dev` | `https://narriflow-api-candidate.murtazach275.workers.dev` |
-| Hyperdrive | `52c739ac003143d8b1fc07d2603b68ad`, caching off, origin limit 30 | `89ce779c45464717afa3398590d531c5`, caching off |
+| Hyperdrive, web lane | `narriflow-dev-web` (id in `apps/api/wrangler.jsonc`), role `narriflow_web`, caching off, origin limit 30 | `89ce779c45464717afa3398590d531c5`, caching off. One config: a redeployed candidate must bind both lanes |
+| Hyperdrive, exec lane | `narriflow-dev-exec` (id in `apps/api/wrangler.jsonc`), role `narriflow_exec`, caching off, origin limit 30 | Same |
+| Hyperdrive before the split | `52c739ac003143d8b1fc07d2603b68ad`, role `neondb_owner`. Kept only to roll back, see [Database lanes](#database-lanes) | None |
 | Modal | Workspace `murtazach275`, environment `main`, app `narriflow-media-dev` | Workspace `murtazach275`, environment `main`, app `narriflow-media-gates` |
 | Storage | Private R2 `narriflow-dev` | Same bucket, exact owned fixture namespaces |
 | Web | `https://narriflow-dev.vercel.app` | Local web or explicit candidate origin |
@@ -37,7 +39,24 @@ bun run env:check
 bun run dev
 ```
 
-The environment check compares local database identities, origins, Clerk, obsolete runtime settings and the Wrangler R2 account/bucket. It never prints values. Deployed bindings and secret stores require separate verification.
+The environment check compares local database identities, origins, Clerk, obsolete runtime settings, the Wrangler R2 account/bucket and the two Hyperdrive bindings. It never prints values. Deployed bindings and secret stores require separate verification.
+
+## Database lanes
+
+The deployed Worker reaches Postgres through two Hyperdrive pools ([ADR 0019](../adr/0019-serverless-execution.md)): `HYPERDRIVE_EXEC` for execution work, `HYPERDRIVE_WEB` for everything else. `apps/api/scripts/database-roles.ts` creates or repairs both roles, their grants and both configs. It connects as the owner through `DIRECT_URL` in `packages/db/.env` and uses the Wrangler login. Without `--apply` it only reads the state and prints the plan. Running it again keeps the passwords. Locally both bindings use the direct URL and its role.
+
+Roll out:
+
+1. As `neondb_owner`, run `SELECT setconfig FROM pg_db_role_setting WHERE setrole = 'neondb_owner'::regrole`. The new roles do not inherit these settings, so stop if it returns any.
+2. Run `bun run --cwd apps/api database:roles`, read the plan, then run it with `-- --apply`. The deployed Worker still uses the old config and is not affected.
+3. Put the two printed ids in `apps/api/wrangler.jsonc`, run `bun run env:check` and commit.
+4. Apply pending migrations as the owner, then deploy the Worker. Both lanes reach the same database, so admission can stay open.
+5. Check `/api/ready`, then one page load and one render. `SELECT usename, count(*) FROM pg_stat_activity GROUP BY 1` must show both roles. `pg_stat_statements` joined to `pg_roles` on `userid` splits statements by lane. Look in the Worker logs for `permission denied`.
+6. Delete config `52c739ac003143d8b1fc07d2603b68ad` only when the split is accepted.
+
+Go back: run `wrangler rollback <version>` to the version before the split. It still binds the old config and needs no database change. Read the note on Worker secrets below first. Leave the new roles and configs in place; they are unused. A missing grant does not need a rollback: run the script again with `-- --apply`.
+
+`-- --apply --rotate=web` (or `exec`) sets a new password for one lane. New connections on that lane fail between the Postgres commit and the Hyperdrive update a moment later. Hyperdrive keeps its open connections. If Cloudflare refuses the update, the script says so and the same command finishes the job.
 
 ## Migrations and tests
 

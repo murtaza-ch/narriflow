@@ -164,6 +164,24 @@ export function checkStorageBindings(api: EnvironmentValues, config: { account_i
   return issues;
 }
 
+/** One Hyperdrive config per Database Lane: each binding once, on its own created config, and nothing else. */
+export function checkHyperdriveBindings(config: { hyperdrive?: Array<{ binding?: string; id?: string }> }): EnvironmentCheckIssue[] {
+  const issues: EnvironmentCheckIssue[] = [];
+  const bindings = config.hyperdrive ?? [];
+  const lanes = ["HYPERDRIVE_WEB", "HYPERDRIVE_EXEC"];
+  for (const lane of lanes) {
+    const found = bindings.filter(value => value.binding === lane);
+    if (found.length !== 1) issues.push({ message: `Wrangler must bind ${lane} exactly once` });
+    else if (!/^[0-9a-f]{32}$/.test(found[0]?.id ?? "")) issues.push({ message: `Wrangler ${lane} id is missing or a placeholder; run the database:roles script in apps/api` });
+  }
+  for (const { binding } of bindings) {
+    if (!lanes.includes(binding ?? "")) issues.push({ message: `Wrangler still binds obsolete ${binding}` });
+  }
+  const ids = bindings.map(value => value.id).filter(Boolean);
+  if (new Set(ids).size !== ids.length) issues.push({ message: "Wrangler Hyperdrive bindings must not share one id" });
+  return issues;
+}
+
 export const ENVIRONMENT_FILES = {
   api: "apps/api/.dev.vars",
   web: "apps/web/.env.local",
@@ -185,7 +203,7 @@ export function runEnvironmentCheck(root = process.cwd()): { issues: Environment
   const leftovers = webBackendVariables(files.web);
   const config = ts.readConfigFile(resolve(root, "apps/api/wrangler.jsonc"), ts.sys.readFile);
   return {
-    issues: [...checkEnvironmentValues(files), ...(config.error ? [{ message: "Wrangler configuration could not be read" }] : checkStorageBindings(files.api, config.config))],
+    issues: [...checkEnvironmentValues(files), ...(config.error ? [{ message: "Wrangler configuration could not be read" }] : [...checkStorageBindings(files.api, config.config), ...checkHyperdriveBindings(config.config)])],
     warnings: leftovers.length > 0
       ? [`web env file still holds backend settings (remove them locally and on Vercel): ${leftovers.join(", ")}`]
       : [],
@@ -200,6 +218,6 @@ if (import.meta.main) {
     for (const issue of issues) console.error(`- ${issue.message}`);
     process.exitCode = 1;
   } else {
-    console.log("Environment check passed: API, web and migration files agree on database, origins, Clerk and storage.");
+    console.log("Environment check passed: API, web and migration files agree on database, origins, Clerk, storage and Hyperdrive bindings.");
   }
 }

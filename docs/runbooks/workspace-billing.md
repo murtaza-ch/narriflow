@@ -10,7 +10,7 @@ Stripe SDK requests and webhook fixtures are pinned to API version `2026-07-29.d
 
 Place secrets only in the owning app-local environment file; never create a root `.env` and never commit credentials:
 
-- `apps/api/.dev.vars` locally and Worker secrets when deployed: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PORTAL_CONFIGURATION_ID`, and all eight price IDs. The Worker uses its selected Hyperdrive binding.
+- `apps/api/.dev.vars` locally and Worker secrets when deployed: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PORTAL_CONFIGURATION_ID`, and all eight price IDs. The Worker uses its two Hyperdrive bindings.
 - `packages/db/.env`: `DATABASE_URL` and `DIRECT_URL` for migrations and disposable database drills.
 
 The price IDs are `STRIPE_PRICE_<TIER>_<INTERVAL>` for every paid tier in `PLAN_CATALOG` (`packages/validators/src/pricing.ts`) and `STRIPE_PRICE_BUSINESS_SEAT_MONTHLY` / `_ANNUAL`. The six base prices must map exactly once to Creator, Pro, and Business monthly/annual. The two additional-seat prices must map exactly once to Business monthly/annual and must not collide with a base price. The API validates this mapping before Billing work. The API additionally requires a `whsec_` webhook secret and `bpc_` portal configuration.

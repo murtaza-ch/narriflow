@@ -9,7 +9,7 @@ import { createApiWorker } from "./worker";
 import type { ApiWorkerBindings } from "./worker-bindings";
 
 const meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "scope-gate", version: "1" }, "io.modelcontextprotocol/clientCapabilities": {} };
-const bindings = { HYPERDRIVE: { connectionString: "fixture" }, FIXTURE_ID: "request-settings" } as unknown as ApiWorkerBindings;
+const bindings = { HYPERDRIVE_WEB: { connectionString: "fixture" }, FIXTURE_ID: "request-settings" } as unknown as ApiWorkerBindings;
 const context = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
 
 /** Exercise the SDK's actual SSE response and public registered callback seam. */

@@ -8,7 +8,9 @@ export interface ApiWorkerBindings {
   [name: string]: unknown;
   ADMISSION_STATE?: "open" | "closed" | "fenced";
   DEV_CLOUD?: DevelopmentCloudPort;
-  HYPERDRIVE: { readonly connectionString: string };
+  /** Read only through `database-lane.ts`. */
+  HYPERDRIVE_WEB: { readonly connectionString: string };
+  HYPERDRIVE_EXEC: { readonly connectionString: string };
   MEDIA_BUCKET: R2Bucket;
   IMPORT_PIPELINE: Workflow;
   RENDER_RUN: Workflow;

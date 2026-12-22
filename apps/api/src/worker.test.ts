@@ -9,7 +9,7 @@ import { createExecutionRoutes } from "./domains/execution/routes";
 import { apiErrorHandler } from "./http/errors";
 import type { ApiEnv } from "./http/env";
 
-const bindings = (key: string) => ({ HYPERDRIVE: { connectionString: key }, OPENAI_API_KEY: key }) as unknown as ApiWorkerBindings;
+const bindings = (key: string) => ({ HYPERDRIVE_WEB: { connectionString: key }, HYPERDRIVE_EXEC: { connectionString: key }, OPENAI_API_KEY: key }) as unknown as ApiWorkerBindings;
 const context = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
 
 test("static liveness needs neither configuration nor a database", async () => {

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { checkEnvironmentValues, checkStorageBindings, runEnvironmentCheck, webBackendVariables, type EnvironmentFiles, type EnvironmentValues } from "./env-check";
+import { dirname, join } from "node:path";
+import { checkEnvironmentValues, checkHyperdriveBindings, checkStorageBindings, runEnvironmentCheck, webBackendVariables, type EnvironmentFiles, type EnvironmentValues } from "./env-check";
 
 const database = "postgresql://user:password@ep-dev-pooler.us-east-1.aws.neon.tech/neondb?schema=public";
 const directDatabase = "postgresql://user:password@ep-dev.us-east-1.aws.neon.tech/neondb?schema=public";
@@ -97,6 +97,31 @@ describe("serverless env check", () => {
     ]);
     expect(checkStorageBindings(api(), { account_id: account, r2_buckets: [] })).toEqual([{ message: "api R2_BUCKET and Wrangler MEDIA_BUCKET do not agree" }]);
     expect(checkStorageBindings(api(), { ...config, r2_buckets: [...config.r2_buckets, ...config.r2_buckets] })).toEqual([{ message: "api R2_BUCKET and Wrangler MEDIA_BUCKET do not agree" }]);
+  });
+  test("binds each database lane once, to its own created Hyperdrive config", () => {
+    const web = { binding: "HYPERDRIVE_WEB", id: "a".repeat(32) }, exec = { binding: "HYPERDRIVE_EXEC", id: "b".repeat(32) };
+    const check = (...hyperdrive: { binding?: string; id?: string }[]) => messages(checkHyperdriveBindings({ hyperdrive }));
+    const unset = "Wrangler HYPERDRIVE_EXEC id is missing or a placeholder; run the database:roles script in apps/api";
+    expect(check(web, exec)).toEqual([]);
+    expect(messages(checkHyperdriveBindings({}))).toEqual(["Wrangler must bind HYPERDRIVE_WEB exactly once", "Wrangler must bind HYPERDRIVE_EXEC exactly once"]);
+    expect(check(web)).toEqual(["Wrangler must bind HYPERDRIVE_EXEC exactly once"]);
+    expect(check(web, exec, { ...exec, id: "c".repeat(32) })).toEqual(["Wrangler must bind HYPERDRIVE_EXEC exactly once"]);
+    expect(check(web, { binding: "HYPERDRIVE_EXEC" })).toEqual([unset]);
+    expect(check(web, { ...exec, id: "PLACEHOLDER-narriflow-dev-exec" })).toEqual([unset]);
+    expect(check(web, { ...exec, id: web.id })).toEqual(["Wrangler Hyperdrive bindings must not share one id"]);
+    expect(check(web, exec, { binding: "HYPERDRIVE", id: "c".repeat(32) })).toEqual(["Wrangler still binds obsolete HYPERDRIVE"]);
+  });
+  test("the whole check reads the Hyperdrive bindings of the Wrangler file", () => {
+    const root = mkdtempSync(join(tmpdir(), "narriflow-env-check-"));
+    try {
+      const { api: apiValues, web: webValues, db } = files();
+      for (const [path, values] of [["apps/api/.dev.vars", apiValues], ["apps/web/.env.local", webValues], ["packages/db/.env", db]] as const) {
+        mkdirSync(dirname(join(root, path)), { recursive: true });
+        writeFileSync(join(root, path), Object.entries(values).map(([name, value]) => `${name}=${value}`).join("\n"));
+      }
+      writeFileSync(join(root, "apps/api/wrangler.jsonc"), JSON.stringify({ account_id: account, r2_buckets: [{ binding: "MEDIA_BUCKET", bucket_name: "narriflow-dev" }], hyperdrive: [{ binding: "HYPERDRIVE", id: "c".repeat(32) }] }));
+      expect(messages(runEnvironmentCheck(root).issues)).toEqual(["Wrangler must bind HYPERDRIVE_WEB exactly once", "Wrangler must bind HYPERDRIVE_EXEC exactly once", "Wrangler still binds obsolete HYPERDRIVE"]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
   test("requires origins, Clerk, local Hyperdrive and migration database settings, and storage", () => {
     expect(messages(checkEnvironmentValues({ api: {}, web: {}, db: {} }))).toEqual(expect.arrayContaining([

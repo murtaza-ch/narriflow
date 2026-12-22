@@ -29,8 +29,11 @@
   // Structured console lines (one JSON object each) are the only way to diagnose a production 500.
   "observability": { "enabled": true, "head_sampling_rate": 1 },
   "dev": { "port": 4000 },
+  // One pool and one Postgres role per Database Lane (src/database-lane.ts). `bun run --cwd apps/api
+  // database:roles -- --apply` creates both configs and prints these ids; `env:check` refuses a placeholder.
   "hyperdrive": [
-    { "binding": "HYPERDRIVE", "id": "52c739ac003143d8b1fc07d2603b68ad" }
+    { "binding": "HYPERDRIVE_WEB", "id": "PLACEHOLDER-narriflow-dev-web" },
+    { "binding": "HYPERDRIVE_EXEC", "id": "PLACEHOLDER-narriflow-dev-exec" }
   ],
   "r2_buckets": [
     { "binding": "MEDIA_BUCKET", "bucket_name": "narriflow-dev" }
@@ -42,7 +45,7 @@
   ],
   // PostgreSQL admission is reopened only after migrations and runtime wiring.
   // RENDER_MAX_ADMITTED_GROUPS is sized to the database: every admitted group's commands take the
-  // Workspace lock over Hyperdrive's 30 origin connections. The Modal plan's container limit (with
-  // publication and lean containers) is only the ceiling.
+  // Workspace lock over the exec lane's 30 origin connections, which page traffic does not share. The Modal
+  // plan's container limit (with publication and lean containers) is only the ceiling.
   "vars": { "ADMISSION_STATE": "open", "APP_ENV": "development", "TRUSTED_CLIENT_IP_HEADER": "cf-connecting-ip", "RENDER_MAX_ADMITTED_GROUPS": "20", "AUDIO_LIBRARY_PUBLIC_ORIGIN": "https://pub-2d1f824c186146b8ade40a818acfee53.r2.dev" }
 }

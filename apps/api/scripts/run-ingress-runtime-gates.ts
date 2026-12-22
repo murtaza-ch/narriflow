@@ -15,7 +15,8 @@ const worker = await unstable_dev(fileURLToPath(new URL("./gates/ingress-runtime
   persist: false,
   logLevel: "error",
   vars: {
-    HYPERDRIVE: { connectionString: "postgresql://unused.invalid/no_database_calls" },
+    HYPERDRIVE_WEB: { connectionString: "postgresql://unused.invalid/no_database_calls" },
+    HYPERDRIVE_EXEC: { connectionString: "postgresql://unused.invalid/no_database_calls" },
     ELEVENLABS_WEBHOOK_SECRET: secret,
   },
   experimental: { disableExperimentalWarning: true, disableDevRegistry: true, watch: false },

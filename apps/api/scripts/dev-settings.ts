@@ -11,3 +11,9 @@ export function serializeDevelopmentSettings(settings: Readonly<Record<string, s
     throw new Error(`Cannot encode development setting ${name} as dotenv`);
   }).join("\n");
 }
+
+/** Wrangler reads one local connection string per Hyperdrive binding. Locally every lane uses the same direct
+ * URL and its role, so only the deployed Worker splits pools. */
+export function localHyperdriveConnections(bindings: readonly { binding: string }[], url: string): Record<string, string> {
+  return Object.fromEntries(bindings.map(({ binding }) => [`CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_${binding}`, url]));
+}

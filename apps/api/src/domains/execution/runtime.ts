@@ -28,6 +28,7 @@ import { getWorkflowRunLifecycle } from "@narriflow/services/workflow-run-lifecy
 import { createDriveTokenCipher } from "@narriflow/services/drive-source";
 import { zoomService } from "@narriflow/services/zoom.service";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
+import { databaseConnectionString } from "../../database-lane";
 import type { ApiWorkerBindings } from "../../worker-bindings";
 import { createAssignedArtifactStorage } from "./artifact-storage";
 import { createExecutorWakeDelivery } from "../../workflows/scheduler";
@@ -57,7 +58,7 @@ export function executorWakeDelivery(bindings: ApiWorkerBindings, waitUntil: ((w
   scope?: () => DatabaseScope;
 } = {}) {
   const deliver = options.deliver ?? createExecutorWakeDelivery(bindings);
-  const scope = options.scope ?? (() => createDatabaseScope({ connectionString: bindings.HYPERDRIVE.connectionString, priority: "background", detached: true }));
+  const scope = options.scope ?? (() => createDatabaseScope({ connectionString: databaseConnectionString(bindings, "executor_wake"), priority: "background", detached: true }));
   return async (ids: readonly string[], mode?: "background"): Promise<void> => {
     if (mode !== "background") return deliver(ids);
     if (!waitUntil) return;

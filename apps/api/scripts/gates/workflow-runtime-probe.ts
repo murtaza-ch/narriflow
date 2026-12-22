@@ -18,6 +18,7 @@ import { executionDispatchReferenceSchema, type ExecutionDispatchReference } fro
 import { ScopedDomainWorkflow } from "../../src/workflows/scoped-workflow";
 import { createWorkerExecutionScheduler } from "../../src/workflows/scheduler";
 import { dispatchContinuationInstanceId, workflowDispatchEventSchema, type WorkflowCommandHandler, type WorkflowHandlerRegistry, type WorkflowKind } from "../../src/workflows/protocol";
+import { databaseConnectionString } from "../../src/database-lane";
 import type { ApiWorkerBindings } from "../../src/worker-bindings";
 
 export class GateState extends DurableObject {
@@ -34,7 +35,7 @@ export class GateWorkflow extends ScopedDomainWorkflow {
     const id = crypto.randomUUID(); this.scopeId = id;
     return createDatabaseScope({ createClient: () => {
       const state = (this.env as Bindings).GATE_STATE.getByName(this.subject);
-      const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: this.env.HYPERDRIVE.connectionString, max: 1, connectionTimeoutMillis: 10_000, query_timeout: 10_000 }) });
+      const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseConnectionString(this.env, "workflow_step"), max: 1, connectionTimeoutMillis: 10_000, query_timeout: 10_000 }) });
       return { client, dispose: async () => { await client.$disconnect(); await state.record("close", id, "disposed"); } };
     } });
   }

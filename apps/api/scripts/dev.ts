@@ -4,10 +4,10 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import ts from "typescript";
-import { serializeDevelopmentSettings } from "./dev-settings";
+import { localHyperdriveConnections, serializeDevelopmentSettings } from "./dev-settings";
 
 // This CLI owns process environment and files. Runtime database code only sees
-// HYPERDRIVE; native jobs never receive either development database URL.
+// the two Hyperdrive bindings; native jobs never receive either development database URL.
 const api = fileURLToPath(new URL("..", import.meta.url)),
   configPath = join(api, "wrangler.jsonc");
 const parsed = ts.readConfigFile(configPath, ts.sys.readFile);
@@ -109,7 +109,7 @@ try {
       stderr: "inherit",
       env: {
         ...process.env,
-        CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: direct.href,
+        ...localHyperdriveConnections(base.hyperdrive, direct.href),
         CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "false",
         CLOUDFLARE_INCLUDE_PROCESS_ENV: "false",
       },

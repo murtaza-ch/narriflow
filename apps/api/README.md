@@ -2,7 +2,7 @@
 
 ## Shared cloud development resources
 
-`bun run dev` loads app-local settings and runs the API in Wrangler. Its development wrapper keeps database URLs out of Worker settings and supplies the direct TLS connection through Hyperdrive's local override. It builds a temporary configuration from `wrangler.jsonc`; configuration and secrets are not copied into a root `.env`.
+`bun run dev` loads app-local settings and runs the API in Wrangler. Its development wrapper keeps database URLs out of Worker settings and supplies the direct TLS connection to both Hyperdrive bindings through their local override. It builds a temporary configuration from `wrangler.jsonc`; configuration and secrets are not copied into a root `.env`.
 
 Workflows and Durable Objects cannot be direct remote bindings in local Wrangler. The local API therefore uses the `DEV_CLOUD` remote Service binding to this dev API's `DevelopmentBindings` entrypoint. That deployed Worker owns scheduler registrations, independent watchdogs, progress sockets, device mailboxes and rate counters. PostgreSQL remains the domain authority. RPC helpers are private JavaScript methods; the exposed methods accept finite transport operations only. No additional public HTTP RPC endpoint or bearer credential is added.
 

@@ -13,7 +13,7 @@ CORS_ALLOWED_ORIGINS=http://localhost:3000
 # Full frontend origins accepted in the Clerk session token's azp claim (no wildcard previews).
 CLERK_AUTHORIZED_PARTIES=http://localhost:3000
 # CLI-only URLs for Wrangler local Hyperdrive. The dev launcher removes both
-# before creating Worker bindings. Deployed Workers use the HYPERDRIVE binding.
+# before creating Worker bindings. Deployed Workers use the HYPERDRIVE_WEB and HYPERDRIVE_EXEC bindings.
 DATABASE_URL=
 DIRECT_URL=
 DATABASE_POOL_MAX=4

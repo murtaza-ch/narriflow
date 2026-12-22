@@ -38,7 +38,7 @@ test("hourly and daily Cron delivery use their original UTC time, invocation set
       expect(getPrismaClient()).toBe(database);
     } }),
   });
-  const bindings = (key: string) => ({ ADMISSION_STATE: "closed", SYNTHETIC_KEY: key, HYPERDRIVE: { connectionString: key } }) as unknown as ApiWorkerBindings;
+  const bindings = (key: string) => ({ ADMISSION_STATE: "closed", SYNTHETIC_KEY: key, HYPERDRIVE_EXEC: { connectionString: key } }) as unknown as ApiWorkerBindings;
   let finished = false;
   const hourly = scheduled(event("0 * * * *"), bindings("hourly"), context).then(() => { finished = true; });
   await scheduled(event("0 0 * * *", Date.parse("2026-10-31T00:00:00.000Z")), bindings("daily"), context);
@@ -61,7 +61,7 @@ test("unconfirmed registration fails the scheduled invocation and still releases
     createScope: () => createDatabaseScope({ createClient: () => ({ client: {} as unknown as NonNullable<ReturnType<typeof getPrismaClient>>, dispose: async () => { closed = true; } }) }),
     createRuntime: async () => ({ scheduled: async () => { getPrismaClient(); throw Error("scheduler_unavailable"); } }),
   });
-  await expect(scheduled(event("0 * * * *"), { ADMISSION_STATE: "open", HYPERDRIVE: { connectionString: "synthetic" } } as ApiWorkerBindings, context)).rejects.toThrow("scheduler_unavailable");
+  await expect(scheduled(event("0 * * * *"), { ADMISSION_STATE: "open", HYPERDRIVE_EXEC: { connectionString: "synthetic" } } as ApiWorkerBindings, context)).rejects.toThrow("scheduler_unavailable");
   expect(closed).toBe(true);
 });
 
@@ -74,7 +74,7 @@ function monitored(run: () => Promise<void>) {
     forwardEvents: async () => { order.push("events"); },
     summarizeDay: async scheduledAt => { order.push(`summary:${scheduledAt.toISOString()}`); },
   });
-  return { order, invoke: (cron: string) => scheduled(event(cron), { ADMISSION_STATE: "open", HYPERDRIVE: { connectionString: "synthetic" } } as ApiWorkerBindings, context) };
+  return { order, invoke: (cron: string) => scheduled(event(cron), { ADMISSION_STATE: "open", HYPERDRIVE_EXEC: { connectionString: "synthetic" } } as ApiWorkerBindings, context) };
 }
 
 test("the hourly run checks health only after maintenance is confirmed, and only the daily run posts the summary", async () => {
@@ -127,7 +127,7 @@ test("Cron takes a Database Slot without waiting when the gate is full", async (
       createScope: (_connectionString, priority) => { priorities.push(priority); return createDatabaseScope({ adapter: emptyPgAdapter(), slots, priority }); },
       createRuntime: async () => ({ scheduled: async () => { await getPrismaClient()!.$queryRaw`SELECT 1`; ran = true; } }),
     });
-    await scheduled(event("0 0 * * *", Date.parse("2026-10-31T00:00:00.000Z")), { ADMISSION_STATE: "open", HYPERDRIVE: { connectionString: "unused" } } as unknown as ApiWorkerBindings, context);
+    await scheduled(event("0 0 * * *", Date.parse("2026-10-31T00:00:00.000Z")), { ADMISSION_STATE: "open", HYPERDRIVE_EXEC: { connectionString: "unused" } } as unknown as ApiWorkerBindings, context);
     expect(priorities).toEqual(["cron"]);
     expect(ran).toBe(true);
     expect(slots.live).toBe(0);

@@ -3,7 +3,9 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { serializeDevelopmentSettings } from "../apps/api/scripts/dev-settings";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+import { localHyperdriveConnections, serializeDevelopmentSettings } from "../apps/api/scripts/dev-settings";
 import { createProgressTicketCodec, loadProgressTicketKeys } from "../packages/services/src/progress-ticket";
 
 test("local signing keys survive Bun loading and Wrangler secret loading before issuing progress tickets", async () => {
@@ -42,4 +44,12 @@ test("unrepresentable quote sequences and carriage returns fail without changing
   for (const value of [String.fromCharCode(39, 34, 92, 39), "first\rsecond"]) {
     expect(() => serializeDevelopmentSettings({ TEST: value })).toThrow("Cannot encode development setting TEST as dotenv");
   }
+});
+
+test("Wrangler gets a local connection for each committed Hyperdrive binding", async () => {
+  const config = ts.readConfigFile(fileURLToPath(new URL("../apps/api/wrangler.jsonc", import.meta.url)), ts.sys.readFile).config;
+  expect(localHyperdriveConnections(config.hyperdrive, "postgresql://local")).toEqual({
+    CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_WEB: "postgresql://local",
+    CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_EXEC: "postgresql://local",
+  });
 });

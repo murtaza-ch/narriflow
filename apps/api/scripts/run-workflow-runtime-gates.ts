@@ -20,7 +20,7 @@ const database = new PrismaClient({ adapter: new PrismaPg({ connectionString, ma
 const worker = await unstable_dev(fileURLToPath(new URL("./gates/workflow-runtime-probe.ts", import.meta.url)), {
   config: fileURLToPath(new URL("./gates/wrangler.workflow-runtime-probe.jsonc", import.meta.url)),
   local: true, ip: "127.0.0.1", port: 0, inspectorPort: 0, persist: false, logLevel: "error",
-  vars: { HYPERDRIVE: { connectionString }, API_ORIGIN: "https://api.narriflow.test", PROGRESS_CONNECT_KEY_ID: "gate", PROGRESS_CONNECT_KEYS_JSON: JSON.stringify({ gate: progressKey.toString("base64url") }) }, experimental: { disableExperimentalWarning: true, disableDevRegistry: true, watch: false },
+  vars: { HYPERDRIVE_WEB: { connectionString }, HYPERDRIVE_EXEC: { connectionString }, API_ORIGIN: "https://api.narriflow.test", PROGRESS_CONNECT_KEY_ID: "gate", PROGRESS_CONNECT_KEYS_JSON: JSON.stringify({ gate: progressKey.toString("base64url") }) }, experimental: { disableExperimentalWarning: true, disableDevRegistry: true, watch: false },
 });
 const checks: string[] = [];
 const reference = (name: string, subjectKind = "ingest_job") => ({ dispatchId: randomUUID(), deploymentEpoch: 1, kind: "import_pipeline", subject: { kind: subjectKind, id: `${name}-${randomUUID()}` }, generation: 1, inputHash: "a".repeat(64) });

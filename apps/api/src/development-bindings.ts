@@ -9,6 +9,7 @@ import type { ProgressScope, WorkflowStageUpdatedEvent, WorkspaceNotice } from "
 import type { DevelopmentCloudPort, DevelopmentProgressTicketScope } from "./development-cloud-port";
 import { createProgressTicketCodec, loadProgressTicketKeys } from "@narriflow/services/progress-ticket";
 import { PROGRESS_CONNECT_TICKET_MS, progressChannelName } from "@narriflow/validators/api/progress";
+import { databaseConnectionString } from "./database-lane";
 import type { ApiWorkerBindings } from "./worker-bindings";
 import { withWorkerServices, workerServiceEnvironment } from "./worker-services";
 import { createWorkerExecutionScheduler, registerProgressContinuations } from "./workflows/scheduler";
@@ -27,7 +28,7 @@ export class DevelopmentBindings extends WorkerEntrypoint<ApiWorkerBindings> imp
   #database<T>(operation: () => Promise<T>) {
     const bindings = this.#bindings();
     return withWorkerServices(bindings, workerServiceEnvironment(bindings), () => withDatabaseScope(
-      createDatabaseScope({ connectionString: bindings.HYPERDRIVE.connectionString }), () => withExecutionDispatches(operation)));
+      createDatabaseScope({ connectionString: databaseConnectionString(bindings, "development_dispatch") }), () => withExecutionDispatches(operation)));
   }
   async dispatch(value: ExecutionDispatchReference) {
     const reference = executionDispatchReferenceSchema.parse(value);

@@ -14,7 +14,7 @@ if (!connectionString || new URL(connectionString).hostname !== "ep-wispy-field-
 const worker = await unstable_dev(fileURLToPath(new URL("./gates/mcp-runtime-probe.ts", import.meta.url)), {
   config: fileURLToPath(new URL("./gates/wrangler.mcp-runtime-probe.jsonc", import.meta.url)),
   local: true, ip: "127.0.0.1", port: 0, inspectorPort: 0, persist: false, logLevel: "error",
-  vars: { HYPERDRIVE: { connectionString }, FIXTURE_ID: "isolated-sql" },
+  vars: { HYPERDRIVE_WEB: { connectionString }, FIXTURE_ID: "isolated-sql" },
   experimental: { disableExperimentalWarning: true, disableDevRegistry: true, watch: false },
 });
 const version = "2026-07-28";
