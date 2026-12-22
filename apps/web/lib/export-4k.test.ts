@@ -7,7 +7,7 @@ const output = (requested: "720p" | "1080p" | "4k", granted: "720p" | "1080p" | 
 
 test("the quickstart names the current 4K length limit", async () => {
   const page = await Bun.file(new URL("../content/docs/quickstart.mdx", import.meta.url)).text();
-  expect(page).toContain(`the clip ${MAX_4K_CLIP_SECONDS / 60} minutes or shorter`);
+  expect(page).toContain(`the clip ${MAX_4K_CLIP_SECONDS} seconds or shorter`);
 });
 
 describe("a lowered export is announced", () => {
@@ -18,7 +18,7 @@ describe("a lowered export is announced", () => {
 
   test("each reason is named", () => {
     expect(deliveredResolutionNotice(output("4k", "1080p", "source_resolution"))).toEqual({ title: "Exporting in 1080p", description: "4K needs a source video in 4K." });
-    expect(deliveredResolutionNotice(output("4k", "1080p", "clip_length"))?.description).toBe(`4K works for clips up to ${MAX_4K_CLIP_SECONDS / 60} minutes.`);
+    expect(deliveredResolutionNotice(output("4k", "1080p", "clip_length"))?.description).toBe(`4K works for clips up to ${MAX_4K_CLIP_SECONDS} seconds.`);
     expect(deliveredResolutionNotice(output("4k", "720p", "plan_limit"))?.description).toBe("Your plan exports up to 720p.");
   });
 });

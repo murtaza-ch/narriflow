@@ -3,7 +3,7 @@ import { type ClipExportOutputReason, type ClipExportResolution, MAX_4K_CLIP_SEC
 /** Why 4K is off for a clip, in the words under the resolution choices. */
 export const EXPORT_4K_REFUSAL_COPY = {
   source_resolution: "4K needs a source video in 4K.",
-  clip_length: `4K works for clips up to ${MAX_4K_CLIP_SECONDS / 60} minutes.`,
+  clip_length: `4K works for clips up to ${MAX_4K_CLIP_SECONDS} seconds.`,
 } as const satisfies Partial<Record<ClipExportOutputReason, string>>;
 
 /** What to tell a person whose export was accepted at another resolution than they chose, or null when it was not. */

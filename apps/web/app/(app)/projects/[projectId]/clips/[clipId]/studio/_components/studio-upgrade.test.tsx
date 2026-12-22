@@ -134,7 +134,7 @@ describe("Resolution choices", () => {
   });
 
   test("an unavailable 4K is disabled, not locked, and names its reason", () => {
-    for (const [refusal, reason] of [["source_resolution", "4K needs a source video in 4K."], ["clip_length", "4K works for clips up to 10 minutes."]] as const) {
+    for (const [refusal, reason] of [["source_resolution", "4K needs a source video in 4K."], ["clip_length", "4K works for clips up to 90 seconds."]] as const) {
       const markup = choices({ plan: free, prompts: studioUpgradePrompts("free", null), resolution: "720p", refusal4k: refusal });
       expect(markup).toContain('aria-disabled="true"');
       expect(markup).toContain(reason);
