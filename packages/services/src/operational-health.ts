@@ -10,12 +10,7 @@ import { readServiceEnvironment, type ServiceEnvironment } from "./runtime-envir
 const STUCK_DISPATCH_SECONDS = 75 * 60;
 /** The fair queue lets lower tiers wait on a busy day, and the deadline starts at admission. */
 const STUCK_RENDER_SECONDS = 60 * 60;
-const MIN_RENDER_FAILURES = 3;
-const RENDER_FAILURE_RATE = 0.2;
 const MIN_EXPIRED_ATTEMPTS = 3;
-const MIN_GENERATION_FAILURES = 3;
-const GENERATION_FAILURE_RATE = 0.2;
-const MIN_PUBLISH_FAILURES = 3;
 /** A post takes 30 to 45 seconds, so a clean batch of 10 stays under it. */
 const PUBLISH_DELAY_P95_SECONDS = 600;
 /** Fewer requests than this in an hour is too few for a rate to mean anything. */
@@ -35,6 +30,9 @@ export interface OperationalSnapshot {
   /** Intake and generation outcomes in the last hour, one per outcome. Cancels are neither. */
   failedGenerations: number;
   finishedGenerations: number;
+  /** AI clip-picking calls that failed after every retry: the run went on with fewer picks. */
+  failedSelectionCalls: number;
+  failedExports: number;
   publishFailures: number;
   /** p95 lateness of the last hour's automated direct posts; null with none. */
   publishDelayP95Seconds: number | null;
@@ -42,20 +40,23 @@ export interface OperationalSnapshot {
 type SnapshotRow = Omit<OperationalSnapshot, "failedRenders" | "finishedRenders" | "publishDelayP95Seconds"> & { renderOutcomes: RenderOutcome[] | null; publishDelays: PublishDelay[] | null };
 export interface OperationalAlert { key: string; severity: "critical" | "warning"; summary: string; }
 
-/** Thresholds live here so the runbook has one list to quote. */
+/** Thresholds live here so the runbook has one list to quote. Before launch every failed
+ * piece of work alerts (owner decision 2026-12-23). */
 export function evaluateOperationalHealth(snapshot: OperationalSnapshot): OperationalAlert[] {
   const alerts: OperationalAlert[] = [];
   if (snapshot.deadLettered > 0) alerts.push({ key: "dispatch_dead_lettered", severity: "critical", summary: `${snapshot.deadLettered} dispatches dead-lettered in the last 2 hours` });
   if (snapshot.oldestUndeliveredSeconds > STUCK_DISPATCH_SECONDS) alerts.push({ key: "dispatch_undelivered", severity: "critical", summary: `A dispatch has waited ${Math.round(snapshot.oldestUndeliveredSeconds / 60)} minutes for delivery` });
   if (snapshot.oldestRenderWaitSeconds > STUCK_RENDER_SECONDS) alerts.push({ key: "render_queue_stuck", severity: "critical", summary: `A render has waited ${Math.round(snapshot.oldestRenderWaitSeconds / 60)} minutes for a slot` });
-  if (snapshot.failedRenders >= MIN_RENDER_FAILURES && snapshot.failedRenders / Math.max(1, snapshot.finishedRenders) >= RENDER_FAILURE_RATE) {
+  if (snapshot.failedRenders > 0) {
     alerts.push({ key: "render_failures", severity: "warning", summary: `${snapshot.failedRenders} of ${snapshot.finishedRenders} renders failed in the last hour` });
   }
   if (snapshot.expiredAttempts >= MIN_EXPIRED_ATTEMPTS) alerts.push({ key: "attempts_expired", severity: "warning", summary: `${snapshot.expiredAttempts} execution attempts expired in the last hour` });
-  if (snapshot.failedGenerations >= MIN_GENERATION_FAILURES && snapshot.failedGenerations / Math.max(1, snapshot.finishedGenerations) >= GENERATION_FAILURE_RATE) {
+  if (snapshot.failedGenerations > 0) {
     alerts.push({ key: "generation_failures", severity: "warning", summary: `${snapshot.failedGenerations} of ${snapshot.finishedGenerations} intakes and generations failed in the last hour` });
   }
-  if (snapshot.publishFailures >= MIN_PUBLISH_FAILURES) alerts.push({ key: "publish_failures", severity: "warning", summary: `${snapshot.publishFailures} social posts failed in the last hour` });
+  if (snapshot.failedSelectionCalls > 0) alerts.push({ key: "selection_calls_failed", severity: "warning", summary: `${snapshot.failedSelectionCalls} AI clip-picking calls failed after every retry in the last hour, so a video may have fewer clips` });
+  if (snapshot.failedExports > 0) alerts.push({ key: "export_failures", severity: "warning", summary: `${snapshot.failedExports} exports failed in the last hour` });
+  if (snapshot.publishFailures > 0) alerts.push({ key: "publish_failures", severity: "warning", summary: `${snapshot.publishFailures} social posts failed in the last hour` });
   if (snapshot.publishDelayP95Seconds !== null && snapshot.publishDelayP95Seconds > PUBLISH_DELAY_P95_SECONDS) {
     alerts.push({ key: "publish_delay", severity: "warning", summary: `Posts published in the last hour went out ${Math.round(snapshot.publishDelayP95Seconds / 60)} minutes late at p95` });
   }
@@ -125,6 +126,8 @@ export async function readOperationalSnapshot(database: Pick<PrismaClient, "$que
       ${sharedMetricSql.renderOutcomes(hour)} AS "renderOutcomes",
       ${sharedMetricSql.generationOutcomes(hour, ["failed"])} AS "failedGenerations",
       ${sharedMetricSql.generationOutcomes(hour, FINISHED_STATES)} AS "finishedGenerations",
+      ${sharedMetricSql.failedSelectionCalls(hour)} AS "failedSelectionCalls",
+      ${sharedMetricSql.failedExports(hour)} AS "failedExports",
       ${sharedMetricSql.publishFailures(hour)} AS "publishFailures",
       ${sharedMetricSql.publishDelays(hour)} AS "publishDelays"
     FROM clock`;
