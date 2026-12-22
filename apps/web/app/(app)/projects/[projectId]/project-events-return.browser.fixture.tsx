@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from "bu
 import { Window } from "happy-dom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { ApiRuntime } from "@narriflow/api-client";
+import { type ApiRuntime, scopedKey } from "@narriflow/api-client";
 import type { WorkflowStageUpdatedEvent } from "@narriflow/validators";
 
 // The real provider, progress hub, socket client and query client. Only the
@@ -77,8 +77,8 @@ const show = (state: "visible" | "hidden") => act(async () => {
 /** Long enough for the unused connection to close. */
 const LINGERED_MS = 3_200;
 
-/** A Project page showing a running render, its stream open, then hidden while the run finishes. */
-async function finishedWhileHidden() {
+/** A Project page showing a running render, its stream open or (`refuse`) known down. */
+async function runningPage(stream: "replay" | "refuse" = "replay") {
   const { createRoot } = await import("react-dom/client");
   const { QueryClientProvider, useQuery } = await import("@tanstack/react-query");
   const { createApiRuntime } = await import("@narriflow/api-client");
@@ -86,8 +86,8 @@ async function finishedWhileHidden() {
   const { clipQueries, createClipsClient } = await import("@narriflow/api-client/clips");
   const { createExportsClient, exportQueries } = await import("@narriflow/api-client/exports");
   const { workspaceBootstrapQuery } = await import("@narriflow/api-client/workspace");
-  const { ProjectEventsProvider } = await import("./project-events-provider");
-  Object.assign(server, { seq: 4, log: [], sockets: "replay", reads: {} });
+  const { ProjectEventsProvider, useProjectStreamDown } = await import("./project-events-provider");
+  Object.assign(server, { seq: 4, log: [], sockets: stream, reads: {} });
   sockets.length = 0;
   visibility = "visible";
   runtime = createApiRuntime({
@@ -109,6 +109,7 @@ async function finishedWhileHidden() {
   runtime.selectWorkspace(scope.workspaceId);
   const transport = runtime.transport.scoped(scope);
   const stage = { status: "running", progress: 0, errorCode: null } as const;
+  const StreamState = () => <i>{useProjectStreamDown() ? "down" : ""}</i>;
   function Page() {
     const detail = useQuery(projectQueries.detail(createProjectsClient(transport), scope, PROJECT, "clips"));
     // Other reads the page mounts that a finished run changes.
@@ -122,6 +123,7 @@ async function finishedWhileHidden() {
       <ProjectEventsProvider projectId={PROJECT} snapshot={snapshot as never} initialEvents={[]} working={working} progressShown={false}
         pipeline={{ ingestStatus: "ready", ingestErrorCode: null, transcribe: stage, detect: stage, render: stage, mode: "clip", sourceSeconds: 600 } as never}>
         <p>{working ? "Rendering" : "Ready"}</p>
+        <StreamState />
       </ProjectEventsProvider>
     );
   }
@@ -130,13 +132,20 @@ async function finishedWhileHidden() {
   root = createRoot(node);
   await act(async () => root!.render(<QueryClientProvider client={runtime.queryClient}><Page /></QueryClientProvider>));
   await wait(50);
-  expect(node.textContent).toBe("Rendering");
-  expect(sockets).toHaveLength(1);
+  const page = { text: () => node.querySelector("p")?.textContent, down: () => node.querySelector("i")?.textContent === "down" };
+  expect(page.text()).toBe("Rendering");
+  expect(page.down()).toBe(stream === "refuse");
+  return page;
+}
+
+/** That page, hidden while the run finishes. */
+async function finishedWhileHidden(stream?: "refuse") {
+  const page = await runningPage(stream);
   await show("hidden");
   await wait(LINGERED_MS);
   finish();
   server.reads = {};
-  return { text: () => node.textContent };
+  return page;
 }
 
 describe("coming back to a Project that finished while the tab was hidden", () => {
@@ -183,5 +192,61 @@ describe("coming back to a Project that finished while the tab was hidden", () =
     await wait(500);
     expect(sockets.at(-1)!.sinceSeq).toBe(4);
     expect(server.reads).toEqual(RETURN_READS);
+  }, 20_000);
+
+  test("the stream was open and the page saw the finish while still hidden: the return replays it", async () => {
+    const page = await finishedWhileHidden();
+    // A read that was on its way when the tab hid lands with the finished run.
+    await act(async () => { await runtime.queryClient.refetchQueries({ queryKey: scopedKey(scope, "projects", "detail", PROJECT) }); });
+    await wait(50);
+    expect(page.text()).toBe("Ready");
+    server.reads = {};
+    await show("visible");
+    await wait(500);
+    expect(sockets.at(-1)!.sinceSeq).toBe(4);
+    expect(server.reads["spare-moments"]).toBe(1);
+    expect(server.reads.bootstrap).toBe(1);
+    // The return's read and the finish's.
+    expect(server.reads.detail).toBeLessThanOrEqual(2);
+  }, 20_000);
+
+  test("the stream was down before the tab hid: the return waits for its new stream and refreshes once", async () => {
+    const page = await finishedWhileHidden("refuse");
+    server.sockets = "hang";
+    await show("visible");
+    await wait(50);
+    expect(page.text()).toBe("Ready");
+    expect(page.down()).toBe(false);
+    expect(server.reads).toEqual({ detail: 1, "render-states": 1 });
+    await act(async () => sockets.at(-1)!.replay());
+    await wait(500);
+    expect(server.reads).toEqual(RETURN_READS);
+  }, 20_000);
+
+  test("a hidden tab forgets where its stream stood; a return before the connection closed hears it at once", async () => {
+    const page = await runningPage("refuse");
+    await show("hidden");
+    expect(page.down()).toBe(false);
+    const opened = sockets.length;
+    await show("visible");
+    // The same connection, still between two attempts.
+    expect(page.down()).toBe(true);
+    expect(sockets).toHaveLength(opened);
+    server.sockets = "replay";
+    await wait(1_500);
+    expect(page.down()).toBe(false);
+    // Open and hidden again for a moment: the return joins it, and a live finish refreshes the page once.
+    await show("hidden");
+    const before = sockets.length;
+    await show("visible");
+    await wait(50);
+    finish();
+    server.reads = {};
+    const event = server.log.at(-1)!;
+    await act(async () => sockets.at(-1)!.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "event", event }) })));
+    await wait(500);
+    expect(sockets).toHaveLength(before);
+    expect(page.text()).toBe("Ready");
+    expect(server.reads).toEqual({ detail: 1, "render-states": 1, "spare-moments": 1, bootstrap: 1 });
   }, 20_000);
 });

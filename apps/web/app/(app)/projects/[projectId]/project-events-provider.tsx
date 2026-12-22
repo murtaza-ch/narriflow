@@ -253,7 +253,7 @@ function ProjectEventsState({
   const [streamDown, setStreamDown] = useState(false);
   // The newest event this page holds, so a resumed stream replays only what it missed.
   const cursor = useRef(initialSeq);
-  // The page saw the work finish while its stream was still connecting.
+  // The page saw the work finish while its stream was still connecting or the tab was hidden.
   const finishOwed = useRef(false);
 
   // History and live join in render, so the first render after a refetch
@@ -295,6 +295,14 @@ function ProjectEventsState({
     },
   });
 
+  // A hidden tab leaves its stream, which then reports nothing more to this page. The return
+  // subscribes again and hears where the stream stands.
+  useEffect(() => {
+    if (visible) return;
+    setStreamOpen(false);
+    setStreamDown(false);
+  }, [visible]);
+
   // Work may have started or finished while the tab was hidden and the socket closed.
   const wasVisible = useRef(visible);
   useEffect(() => {
@@ -328,14 +336,15 @@ function ProjectEventsState({
 
   // Work the page saw finish brings in its results once. A stream that opens replayed the
   // terminal event, which does it; only a stream known to be down leaves it to the page.
+  // A finish seen while the tab is hidden waits for the return's stream.
   const wasWorking = useRef(working);
   useEffect(() => {
     if (wasWorking.current !== working) finishOwed.current = !working;
     wasWorking.current = working;
-    if (!finishOwed.current || !scope || !(streamOpen || streamDown)) return;
+    if (!finishOwed.current || !scope || !visible || !(streamOpen || streamDown)) return;
     finishOwed.current = false;
     if (!streamOpen) void invalidateAfterTerminalProgress(runtime.queryClient, scope, projectId);
-  }, [working, streamOpen, streamDown, runtime, scope, projectId]);
+  }, [working, visible, streamOpen, streamDown, runtime, scope, projectId]);
 
   const lastSeq = snapshot.lastSeq;
   const activeRun = snapshot.activeRun;
