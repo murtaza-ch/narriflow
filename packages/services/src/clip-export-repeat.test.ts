@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { createDatabaseScope, withDatabaseScope } from "@narriflow/db/client";
 import { clipExportService } from "./clip-export.service";
+import { withExecutionDispatches } from "./execution-dispatch-runtime";
+import * as progressOutbox from "./progress-outbox";
 import { withServiceEnvironment } from "./runtime-environment";
 import { WorkflowRunLifecycle } from "./workflow-run-lifecycle";
 import { workspaceService } from "./workspace.service";
@@ -172,6 +174,27 @@ describe("create-export on an identical export", () => {
     await create(client);
     expect(retries).toHaveLength(1);
     expect(handoffs).toEqual([EXPORT]);
+  });
+});
+
+describe("the live progress events of a create-export request", () => {
+  // Delivered by the request's own flush after commit. Without it they wait for the run's next step or the sweep.
+  const drainsOf = async (retried: boolean) => {
+    const { client, state } = fakeDatabase({ existing: exportRow([retried ? "failed" : "pending"]) });
+    lifecycle(state);
+    const order: string[] = [];
+    // The lifecycle appends the events; here each only marks when it ran.
+    const appended = async () => { order.push("events appended"); return true; };
+    stub(WorkflowRunLifecycle.prototype, retried ? "retryFailedClipExportWithinTransaction" : "handoffClipExportWithinTransaction", appended as never);
+    stub(progressOutbox, "flushProjectProgressDrains", async () => { order.push("drain appended"); return ["drain-1"]; });
+    let delivered: readonly string[] = [];
+    const committed = { executionDispatch: { findMany: async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map(id => ({ id })) } };
+    await withExecutionDispatches(() => create(client), { database: committed as never, deliver: async ids => { delivered = ids; } });
+    return { order, delivered };
+  };
+
+  test.each([["a new export", false], ["a failed export queued again", true]])("%s delivers them with the request", async (_name, retried) => {
+    expect(await drainsOf(retried)).toEqual({ order: ["events appended", "drain appended"], delivered: ["drain-1"] });
   });
 });
 

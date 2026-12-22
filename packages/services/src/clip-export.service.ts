@@ -880,6 +880,8 @@ export class ClipExportService {
         // queued nothing. The admission and Clip locks above are re-entrant for it.
         const retried = reused && await requeueFailedExport(tx, projectId, row);
         if (!retried) await new WorkflowRunLifecycle().handoffClipExportWithinTransaction(tx, row.id, scope.workspaceId);
+        // This transaction is the receipt's, not the lifecycle's, so nothing else collects its progress events.
+        for (const id of await flushProjectProgressDrains(tx)) collectExecutionDispatch(tx, id);
         const currentExport = await tx.clipExport.findUniqueOrThrow({ where: { id: row.id }, include: exportInclude });
         return {
           resourceType: "clip_export",
