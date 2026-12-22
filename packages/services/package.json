@@ -705,6 +705,7 @@
     "./export-bundle-runtime": "./src/export-bundle-runtime.ts",
     "./export-bundle-expiry": "./src/export-bundle-expiry.ts",
     "./export-bundle-recovery": "./src/export-bundle-recovery.ts",
+    "./render-capacity": "./src/render-capacity.ts",
     "./render-group-execution": "./src/render-group-execution.ts",
     "./render-group-runtime": "./src/render-group-runtime.ts",
     "./render-input-snapshot": "./src/render-input-snapshot.ts",

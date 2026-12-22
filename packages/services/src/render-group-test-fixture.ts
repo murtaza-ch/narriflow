@@ -4,7 +4,8 @@ import { WorkflowRunLifecycle, type WorkflowAttemptRef, WorkflowAttemptLost } fr
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { readExecutionDispatch } from "./execution-dispatch";
 import { RenderGroupLifecycle } from "./render-group-lifecycle";
-import { acquireFixtureRenderGroup, prepareFixtureSource } from "./render-execution-test-fixture";
+import { resizeRenderPermits } from "./render-capacity";
+import { acquireFixtureRenderGroup, FIXTURE_RENDER_PERMITS, prepareFixtureSource } from "./render-execution-test-fixture";
 
 export class RenderFixtureLifecycle extends WorkflowRunLifecycle {
   readonly fixturePrisma: PrismaClient;
@@ -37,10 +38,11 @@ export class RenderFixtureLifecycle extends WorkflowRunLifecycle {
     if (prepared.kind === "superseded") throw new WorkflowAttemptLost(attempt);
     // Deadlines start at admission, in each group's own driver. Fixtures run no
     // drivers, so take that step here.
+    await resizeRenderPermits(this.fixturePrisma, FIXTURE_RENDER_PERMITS);
     for (const id of prepared.dispatchIds) {
       const record = await readExecutionDispatch(this.fixturePrisma, id);
       if (record?.reference.kind !== "operation_driver" || record.reference.subject.kind !== "render_group" || record.wakeKind || record.deadlineKind) continue;
-      await new RenderGroupLifecycle({ prisma: this.fixturePrisma }).prepareInputDeadline(record.reference);
+      await new RenderGroupLifecycle({ prisma: this.fixturePrisma, maxAdmittedGroups: FIXTURE_RENDER_PERMITS }).prepareInputDeadline(record.reference);
     }
     const run = await this.fixturePrisma.workflowRun.findUniqueOrThrow({ where: { id: attempt.workflowRunId } });
     if (!run.renderWorkSetFrozenAt) throw Error("Render work set not prepared");

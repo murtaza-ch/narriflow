@@ -352,7 +352,7 @@ describe("render progress through executor control", () => {
     return { store, fences };
   }
   const report = (store: Store, fence: unknown, progress: number, request = verified(), wakes = wakeLog()) =>
-    createExecutorControl({ database: store.database, subjectKind: "render_group", domain: new RenderGroupLifecycle({ prisma: store.database }), deliverWakes: wakes.deliverWakes })
+    createExecutorControl({ database: store.database, subjectKind: "render_group", domain: new RenderGroupLifecycle({ prisma: store.database, maxAdmittedGroups: 1 }), deliverWakes: wakes.deliverWakes })
       .execute({ command: { action: "progress", fence, phase: "encoding", progress }, verifiedRequest: request });
   const published = (store: Store) => ordered(store.all("workflowEvent"), { seq: "asc" }).map(event => event.progress);
   const shares = (store: Store) => ordered(store.all("renderGroup"), { id: "asc" }).map(group => group.attemptProgress);

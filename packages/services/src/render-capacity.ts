@@ -1,24 +1,21 @@
 import { planLimits } from "@narriflow/validators";
-import { Prisma } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import { databaseNow } from "./execution-clock";
-import { appendExecutionDispatch, executionDispatchIdentity } from "./execution-dispatch";
+import { appendExecutionDispatches, executionDispatchIdentity } from "./execution-dispatch";
 import { accessibleProjectSql } from "./project-access";
 
 type Tx = Prisma.TransactionClient;
 
-const CAPACITY_LOCK = "render-capacity-admission";
-/** Waiters recheck on this timer. A release wake is only a faster hint. */
-const RETRY_MS = 5 * 60_000;
-const RETRY_JITTER_MS = 60_000;
-/** A waiter whose timer lapsed this long ago has lost its Workflow, so it holds no place in line. */
-const STALE_WAITER_MS = 15 * 60_000;
 /** Each ten minutes in line moves a waiter up one place, so no Workspace starves. */
 const AGE_MS_PER_PLACE = 10 * 60_000;
-const MAX_RANKED_WAITERS = 2_000;
-/** Delivered inside the executor's own command, so a release stays cheap. */
-const MAX_WAKES_PER_RELEASE = 8;
 /** A group's absolute deadline is this long after its grant, so the grant is derivable from it. */
 export const RENDER_OPERATION_MS = 45 * 60_000;
+/** The most permits one call binds. A release runs it inside the executor's own command. */
+export const MAX_GRANTS_PER_CALL = 8;
+/** A round repeats only for what a fresh read can fix: a permit or a waiter lost to another grant. */
+const MAX_GRANT_ROUNDS = 3;
+/** Grant calls in one sweep, each its own transaction. */
+const MAX_SWEEP_CALLS = 8;
 
 export interface RenderWaiter {
   id: string;
@@ -108,91 +105,223 @@ async function orderWithTurns(tx: Tx, waiters: readonly RenderWaiter[], active: 
   return orderRenderWaiters(waiters, active, now, lastGranted);
 }
 
-/** Spread by group so a burst of waiters does not recheck in one moment. */
-export function renderCapacityRetryAt(groupId: string, now: Date): Date {
-  const spread = Number.parseInt(groupId.replaceAll("-", "").slice(0, 8), 16) % RETRY_JITTER_MS;
-  return new Date(now.getTime() + RETRY_MS + spread);
+/** The one reader of `RENDER_MAX_ADMITTED_GROUPS`. Required, with no default: it must stay below the
+ * Modal plan's container limit. */
+export function maxAdmittedRenderGroups(settings: Readonly<Record<string, string | undefined>>): number {
+  const max = Number(settings.RENDER_MAX_ADMITTED_GROUPS);
+  if (!Number.isSafeInteger(max) || max <= 0) throw new Error("render_configuration_invalid");
+  return max;
 }
 
-/** A group holds a slot from admission until it settles or its deadline passes. */
-async function readActive(tx: Tx, deploymentEpoch: number, now: Date, excludeGroupId?: string) {
+/** A permit `p` whose group `g` (left joined) no longer holds it. No epoch term, so a restored group keeps its permit. */
+const permitFree = (now: Date) => Prisma.sql`(g."id" IS NULL OR g."status" NOT IN ('queued', 'running')
+  OR g."operationDeadlineAt" IS NULL OR g."operationDeadlineAt" <= (${now}::timestamp))`;
+/** A group `g` in line. These are the terms of the partial index `RenderGroup_capacity_waiters_idx`. */
+const waiting = Prisma.sql`g."status" = 'queued' AND g."operationDeadlineAt" IS NULL AND g."capacityWaitSince" IS NOT NULL`;
+/** A waiter that may be granted: a restricted Workspace or an inaccessible Project holds no place in line. */
+const grantable = (now: Prisma.Sql) => Prisma.sql`workspace."status" = 'active' AND ${accessibleProjectSql("project", now)}`;
+
+export interface RenderPermitRequest {
+  /** Slots above this are never bound. */
+  max: number;
+  deploymentEpoch: number;
+  /** The arriving group, already locked by the caller. It competes with everyone in line, and gets no wake. */
+  self?: Omit<RenderWaiter, "waitingSince"> & { capacityWaitSince: Date | null };
+}
+export interface RenderPermitGrant {
+  /** The database time every deadline of this call counts from. */
+  now: Date;
+  /** Set when `self` was granted: its deadline, already written. */
+  selfDeadlineAt: Date | null;
+  /** The watchdog and the wake of every other granted group. The caller delivers them after it commits. */
+  dispatchIds: string[];
+  /** A permit this call counted as free was still unbound when it ended. */
+  sawFree: boolean;
+}
+
+/** Hands free permits to the next waiters, at most `MAX_GRANTS_PER_CALL`. Every arrival, release and sweep
+ * runs it. A grant binds the permit and writes the deadline together, so a group is live only with a permit.
+ *
+ * It takes other groups' rows and permit rows with SKIP LOCKED only, so it never waits. The caller holds the
+ * epoch `FOR SHARE`, and on a release has already written the terminal status that frees its own permit.
+ * READ COMMITTED only: G2 and W1 need a fresh snapshot, and no caller sets a stronger isolation level. */
+export async function grantRenderPermits(tx: Tx, request: RenderPermitRequest): Promise<RenderPermitGrant> {
+  const { max, deploymentEpoch, self } = request, startedAt = Date.now();
+  const now = await databaseNow(tx), deadline = new Date(now.getTime() + RENDER_OPERATION_MS);
+  const result: RenderPermitGrant = { now, selfDeadlineAt: null, dispatchIds: [], sawFree: false };
+  /** Waiters another transaction holds, or that nothing can wake. They leave this call. */
+  const tried: string[] = [];
+  /** Slots locked here and verified free, not yet bound. */
+  let held: number[] = [], granted = 0;
+
+  for (let round = 1; round <= MAX_GRANT_ROUNDS && granted < MAX_GRANTS_PER_CALL; round++) {
+    // G0: free permits, without a lock. The full system stops here.
+    const [count] = await tx.$queryRaw<Array<{ free: number }>>`
+      SELECT count(*)::int AS "free" FROM "RenderPermit" p LEFT JOIN "RenderGroup" g ON g."id" = p."groupId"
+      WHERE p."slot" <= ${max}::int AND ${permitFree(now)}`;
+    const free = count?.free ?? 0, places = Math.min(free, MAX_GRANTS_PER_CALL - granted);
+    result.sawFree = free > 0;
+    if (places === 0) break;
+
+    // S1: the first `places` waiters of each run. Within a Workspace a place rises with arrival, so
+    // nobody past them can win one of `places` places.
+    const waiters = await tx.$queryRaw<RenderWaiter[]>`
+      WITH line AS (
+        SELECT g."id", g."workflowRunId", g."capacityWaitSince",
+          row_number() OVER (PARTITION BY g."workflowRunId" ORDER BY g."capacityWaitSince", g."id") AS "position"
+        FROM "RenderGroup" g
+        WHERE ${waiting} AND g."deploymentEpoch" = ${deploymentEpoch} AND g."id" <> ALL(${[...tried]}::uuid[]))
+      SELECT line."id", line."workflowRunId" AS "runId", line."capacityWaitSince" AS "waitingSince",
+        project."workspaceId", workspace."pricingTier"::text AS "tier"
+      FROM line
+      JOIN "WorkflowRun" run ON run."id" = line."workflowRunId"
+      JOIN "Project" project ON project."id" = run."projectId"
+      JOIN "Workspace" workspace ON workspace."id" = project."workspaceId"
+      WHERE line."position" <= ${places}::int AND ${grantable(Prisma.sql`(${now}::timestamp)`)}`;
+    // Its own row can be missing: a first arrival is not in line yet, and a long run is cut short.
+    if (self && !result.selfDeadlineAt && !tried.includes(self.id) && !waiters.some(waiter => waiter.id === self.id)) {
+      waiters.push({ id: self.id, workspaceId: self.workspaceId, runId: self.runId, tier: self.tier, waitingSince: self.capacityWaitSince ?? now });
+    }
+    if (!waiters.length) break;
+
+    // G1: lock permits, no more than can be used. A transaction's own locks are not skipped, so `held` is excluded.
+    let dropped = false;
+    const wanted = Math.min(waiters.length, places) - held.length;
+    if (wanted > 0) {
+      const locked = await tx.$queryRaw<Array<{ slot: number }>>`
+        SELECT p."slot" FROM "RenderPermit" p LEFT JOIN "RenderGroup" g ON g."id" = p."groupId"
+        WHERE p."slot" <= ${max}::int AND p."slot" <> ALL(${[...held]}::int[]) AND ${permitFree(now)}
+        ORDER BY p."slot" LIMIT ${wanted} FOR UPDATE OF p SKIP LOCKED`;
+      // G2: G1 can lock a permit that was bound after its snapshot, because Postgres rechecks the new permit
+      // row against the old group row. This separate statement reads both again under the lock.
+      if (locked.length) {
+        const verified = await tx.$queryRaw<Array<{ slot: number }>>`
+          SELECT p."slot" FROM "RenderPermit" p LEFT JOIN "RenderGroup" g ON g."id" = p."groupId"
+          WHERE p."slot" = ANY(${locked.map(permit => permit.slot)}::int[]) AND ${permitFree(now)}`;
+        dropped = verified.length < locked.length;
+        held = [...held, ...verified.map(permit => permit.slot)].sort((left, right) => left - right);
+      }
+    }
+    if (!held.length) {
+      if (dropped) continue;
+      break; // Every free permit is locked by another grant.
+    }
+
+    // A1 and the policy: who holds what, then who is next. One candidate needs neither.
+    const chosen = (waiters.length === 1 ? waiters : await orderWithTurns(tx, waiters, await readActive(tx, now), now)).slice(0, held.length);
+
+    // W1: lock the chosen waiters. One table, so the recheck of a changed row is sound.
+    const lockedWaiters = new Map((await tx.$queryRaw<Array<{ id: string; generation: number }>>`
+      SELECT g."id", g."generation" FROM "RenderGroup" g
+      WHERE g."id" = ANY(${chosen.map(waiter => waiter.id)}::uuid[]) AND g."status" = 'queued' AND g."operationDeadlineAt" IS NULL
+        AND g."deploymentEpoch" = ${deploymentEpoch}
+      FOR UPDATE SKIP LOCKED`).map(row => [row.id, row.generation]));
+
+    // R1: the driver registration a wake is addressed by, before anything is bound.
+    const others = await Promise.all(chosen.filter(waiter => waiter.id !== self?.id && lockedWaiters.has(waiter.id)).map(async waiter => {
+      const identity = { deploymentEpoch, kind: "operation_driver" as const, subject: { kind: "render_group" as const, id: waiter.id }, generation: lockedWaiters.get(waiter.id)! };
+      return { identity, deliveryKey: (await executionDispatchIdentity(identity)).deliveryKey };
+    }));
+    const inputHashes = new Map(others.length ? (await tx.executionDispatch.findMany({ where: { deliveryKey: { in: others.map(other => other.deliveryKey) } },
+      select: { subjectId: true, inputHash: true } })).map(row => [row.subjectId, row.inputHash]) : []);
+    const unregistered = others.filter(other => !inputHashes.has(other.identity.subject.id)).map(other => other.identity);
+    if (unregistered.length) {
+      // Nothing could wake it, so it leaves the line. A driver registered later puts it back.
+      await tx.$executeRaw`UPDATE "RenderGroup" SET "capacityWaitSince" = NULL, "updatedAt" = (${now}::timestamp) WHERE "id" = ANY(${unregistered.map(identity => identity.subject.id)}::uuid[])`;
+      for (const { subject, generation } of unregistered) console.warn(JSON.stringify({ level: "error", message: "render_waiter_unregistered", groupId: subject.id, generation }));
+    }
+    const winners = chosen.filter(waiter => lockedWaiters.has(waiter.id) && (waiter.id === self?.id || inputHashes.has(waiter.id)));
+    tried.push(...chosen.filter(waiter => !winners.includes(waiter)).map(waiter => waiter.id));
+
+    if (winners.length) {
+      const groupIds = winners.map(waiter => waiter.id), slots = held.slice(0, winners.length);
+      held = held.slice(winners.length);
+      await tx.$executeRaw`
+        UPDATE "RenderPermit" p SET "groupId" = v."groupId"
+        FROM unnest(${slots}::int[], ${groupIds}::uuid[]) AS v("slot", "groupId") WHERE p."slot" = v."slot"`;
+      await tx.$executeRaw`
+        UPDATE "RenderGroup" SET "operationDeadlineAt" = (${deadline}::timestamp), "capacityWaitSince" = NULL, "nextAttemptAt" = NULL, "updatedAt" = (${now}::timestamp)
+        WHERE "id" = ANY(${groupIds}::uuid[])`;
+      const appended = await appendExecutionDispatches(tx, others.flatMap(({ identity }) => {
+        const inputHash = inputHashes.get(identity.subject.id);
+        return inputHash === undefined ? [] : [
+          // The same row the driver's own preparation appends, so that append changes nothing.
+          { ...identity, inputHash, dueAt: deadline, deadlineKind: "operation" as const, observedDeadlineAt: deadline },
+          // A generation is granted once, so the wake needs no suffix.
+          { ...identity, inputHash, dueAt: now, wakeKind: "capacity_granted" },
+        ];
+      }));
+      result.dispatchIds.push(...appended.map(record => record.reference.dispatchId));
+      if (self && groupIds.includes(self.id)) result.selfDeadlineAt = deadline;
+      granted += winners.length;
+      for (const waiter of winners) console.warn(JSON.stringify({ level: "info", message: "render_capacity_granted", groupId: waiter.id,
+        waitedMs: now.getTime() - waiter.waitingSince.getTime(), grantMs: Date.now() - startedAt, round }));
+    }
+    result.sawFree = free > winners.length;
+    if (!dropped && winners.length === chosen.length) break;
+  }
+  return result;
+}
+
+/** Live groups by Workspace, read through their permits. */
+async function readActive(tx: Tx, now: Date): Promise<Map<string, number>> {
   const rows = await tx.$queryRaw<Array<{ workspaceId: string; active: number }>>`
-    SELECT project."workspaceId", COUNT(*)::int AS "active"
-    FROM "RenderGroup" render_group
-    JOIN "WorkflowRun" run ON run.id = render_group."workflowRunId"
-    JOIN "Project" project ON project.id = run."projectId"
-    WHERE render_group."deploymentEpoch" = ${deploymentEpoch} AND render_group.status IN ('queued', 'running')
-      AND render_group."operationDeadlineAt" > (${now}::timestamp)
-      AND render_group.id <> ${excludeGroupId ?? "00000000-0000-0000-0000-000000000000"}::uuid
+    SELECT project."workspaceId", count(*)::int AS "active"
+    FROM "RenderPermit" p
+    JOIN "RenderGroup" g ON g."id" = p."groupId"
+    JOIN "WorkflowRun" run ON run."id" = g."workflowRunId"
+    JOIN "Project" project ON project."id" = run."projectId"
+    WHERE g."status" IN ('queued', 'running') AND g."operationDeadlineAt" > (${now}::timestamp)
     GROUP BY project."workspaceId"`;
-  const active = new Map(rows.map(row => [row.workspaceId, row.active]));
-  return { active, total: rows.reduce((sum, row) => sum + row.active, 0) };
+  return new Map(rows.map(row => [row.workspaceId, row.active]));
 }
 
-async function readWaiters(tx: Tx, deploymentEpoch: number, now: Date) {
-  const liveAfter = new Date(now.getTime() - STALE_WAITER_MS);
-  return tx.$queryRaw<Array<RenderWaiter & { generation: number }>>`
-    SELECT render_group.id, render_group.generation, project."workspaceId", render_group."workflowRunId" AS "runId",
-      workspace."pricingTier"::text AS "tier",
-      render_group."capacityWaitSince" AS "waitingSince"
-    FROM "RenderGroup" render_group
-    JOIN "WorkflowRun" run ON run.id = render_group."workflowRunId"
-    JOIN "Project" project ON project.id = run."projectId"
-    JOIN "Workspace" workspace ON workspace.id = project."workspaceId"
-    WHERE render_group."deploymentEpoch" = ${deploymentEpoch} AND render_group.status = 'queued'
-      AND render_group."capacityWaitSince" IS NOT NULL AND render_group."nextAttemptAt" > (${liveAfter}::timestamp)
-      AND workspace.status = 'active' AND ${accessibleProjectSql("project", Prisma.sql`(${now}::timestamp)`)}
-    ORDER BY render_group."capacityWaitSince", render_group.id LIMIT ${MAX_RANKED_WAITERS}`;
+type PermitDatabase = Pick<PrismaClient, "$transaction" | "$queryRaw" | "$executeRaw">;
+
+/** Makes the rows match `max`. A slot above it goes once its group is done; until then no grant binds it. */
+export async function resizeRenderPermits(database: PermitDatabase, max: number): Promise<void> {
+  const [count] = await database.$queryRaw<Array<{ kept: number; extra: number }>>`
+    SELECT (count(*) FILTER (WHERE "slot" <= ${max}::int))::int AS "kept", (count(*) FILTER (WHERE "slot" > ${max}::int))::int AS "extra" FROM "RenderPermit"`;
+  if ((count?.kept ?? 0) < max) await database.$executeRaw`
+    INSERT INTO "RenderPermit" ("slot") SELECT wanted."slot" FROM generate_series(1, ${max}::int) AS wanted("slot")
+    WHERE NOT EXISTS (SELECT 1 FROM "RenderPermit" p WHERE p."slot" = wanted."slot") ON CONFLICT ("slot") DO NOTHING`;
+  if (count?.extra) await database.$transaction(async tx => {
+    const locked = await tx.$queryRaw<Array<{ slot: number }>>`SELECT "slot" FROM "RenderPermit" WHERE "slot" > ${max}::int FOR UPDATE SKIP LOCKED`;
+    // A separate statement for the same reason as G2 in `grantRenderPermits`.
+    if (locked.length) await tx.$executeRaw`
+      DELETE FROM "RenderPermit" p WHERE p."slot" = ANY(${locked.map(permit => permit.slot)}::int[]) AND NOT EXISTS (
+        SELECT 1 FROM "RenderGroup" g WHERE g."id" = p."groupId" AND g."status" IN ('queued', 'running')
+          AND g."operationDeadlineAt" > (clock_timestamp() AT TIME ZONE 'UTC'))`;
+  });
 }
 
-/** Caller holds this group's locks. Only this group is written under the capacity
- * lock, so no lock cycle can form. Not holding a slot leaves it unowned and uncharged. */
-export async function admitRenderCapacityWithinTransaction(tx: Tx, input: {
-  group: { id: string; workflowRunId: string; deploymentEpoch: number; capacityWaitSince: Date | null };
-  workspaceId: string; tier: string; maxAdmittedGroups: number;
-}): Promise<{ admitted: true; waitedMs: number } | { admitted: false; retryAt: Date }> {
-  const { group } = input;
-  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${CAPACITY_LOCK}, 0)) IS NULL AS "locked"`;
-  const now = await databaseNow(tx);
-  const { active, total } = await readActive(tx, group.deploymentEpoch, now);
-  const free = input.maxAdmittedGroups - total;
-  const self: RenderWaiter = { id: group.id, workspaceId: input.workspaceId, runId: group.workflowRunId, tier: input.tier, waitingSince: group.capacityWaitSince ?? now };
-  let admitted = false;
-  if (free > 0) {
-    const waiters: RenderWaiter[] = (await readWaiters(tx, group.deploymentEpoch, now)).filter(waiter => waiter.id !== group.id);
-    admitted = (await orderWithTurns(tx, [...waiters, self], active, now)).slice(0, free).some(waiter => waiter.id === group.id);
-  }
-  if (admitted) {
-    if (group.capacityWaitSince) await tx.renderGroup.update({ where: { id: group.id }, data: { capacityWaitSince: null, nextAttemptAt: null } });
-    return { admitted: true, waitedMs: now.getTime() - self.waitingSince.getTime() };
-  }
-  const retryAt = renderCapacityRetryAt(group.id, now);
-  await tx.renderGroup.update({ where: { id: group.id }, data: { capacityWaitSince: self.waitingSince, nextAttemptAt: retryAt } });
-  return { admitted: false, retryAt };
+/** The same conditions as a grant's own read, so a sweep never repeats for a group it cannot grant. */
+async function hasGrantableWaiter(database: PermitDatabase): Promise<boolean> {
+  const [row] = await database.$queryRaw<Array<{ waiting: boolean }>>`
+    SELECT EXISTS (SELECT 1 FROM "RenderGroup" g
+      JOIN "WorkflowRun" run ON run."id" = g."workflowRunId"
+      JOIN "Project" project ON project."id" = run."projectId"
+      JOIN "Workspace" workspace ON workspace."id" = project."workspaceId"
+      WHERE ${waiting} AND g."deploymentEpoch" = (SELECT "epoch" FROM "ExecutionEpoch" WHERE "id" = 1)
+        AND ${grantable(Prisma.sql`(clock_timestamp() AT TIME ZONE 'UTC')`)}) AS "waiting"`;
+  return row?.waiting === true;
 }
 
-/** A hint only, so it takes no capacity lock. Every woken group still has to win
- * its place under the lock, and a missed hint costs at most one retry timer. */
-export async function appendRenderCapacityWakesWithinTransaction(tx: Tx, input: {
-  releasedGroupId: string; deploymentEpoch: number; maxAdmittedGroups: number;
-}): Promise<string[]> {
-  const now = await databaseNow(tx);
-  const { active, total } = await readActive(tx, input.deploymentEpoch, now, input.releasedGroupId);
-  const free = input.maxAdmittedGroups - total;
-  if (free <= 0) return [];
-  const waiters = await readWaiters(tx, input.deploymentEpoch, now);
-  if (!waiters.length) return [];
-  const generations = new Map(waiters.map(waiter => [waiter.id, waiter.generation]));
-  const wakeKind = `cap_${input.releasedGroupId.replaceAll("-", "")}`;
-  const dispatchIds: string[] = [];
-  for (const waiter of (await orderWithTurns(tx, waiters, active, now)).slice(0, Math.min(free, MAX_WAKES_PER_RELEASE))) {
-    const identity = { deploymentEpoch: input.deploymentEpoch, kind: "operation_driver" as const,
-      subject: { kind: "render_group" as const, id: waiter.id }, generation: generations.get(waiter.id)! };
-    const driver = await tx.executionDispatch.findUnique({ where: { deliveryKey: (await executionDispatchIdentity(identity)).deliveryKey }, select: { inputHash: true } });
-    if (!driver) continue;
-    const replayed = await tx.executionDispatch.findUnique({ where: { deliveryKey: (await executionDispatchIdentity({ ...identity, wakeKind })).deliveryKey }, select: { dueAt: true } });
-    const wake = await appendExecutionDispatch(tx, { ...identity, inputHash: driver.inputHash, dueAt: replayed?.dueAt ?? now, wakeKind });
-    dispatchIds.push(wake.reference.dispatchId);
+/** The sweep's part: resizes the permits, then grants what no release or arrival could, such as a permit freed by a
+ * cancelled run or a passed deadline. `deliver` runs after each commit and must not throw for a failed delivery.
+ * Returns whether a waiter that could be granted is still in line, so another sweep must follow. */
+export async function sweepRenderPermits(database: PermitDatabase, options: { max: number; deliver(ids: readonly string[]): Promise<unknown> }): Promise<boolean> {
+  await resizeRenderPermits(database, options.max);
+  let remaining = await hasGrantableWaiter(database);
+  for (let call = 0; call < MAX_SWEEP_CALLS && remaining; call++) {
+    const { dispatchIds } = await database.$transaction(async tx => {
+      const [epoch] = await tx.$queryRaw<Array<{ epoch: number }>>`SELECT "epoch" FROM "ExecutionEpoch" WHERE "id" = 1 FOR SHARE`;
+      if (!epoch) throw new Error("Execution epoch unavailable");
+      return grantRenderPermits(tx, { max: options.max, deploymentEpoch: epoch.epoch });
+    });
+    if (!dispatchIds.length) break;
+    await options.deliver(dispatchIds);
+    remaining = await hasGrantableWaiter(database);
   }
-  return dispatchIds;
+  return remaining;
 }

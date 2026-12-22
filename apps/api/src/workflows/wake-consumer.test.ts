@@ -28,7 +28,7 @@ async function consume(body: unknown, options: { handler?: (command: WorkflowCom
   const sent: { body: WakeMessage; delaySeconds?: number }[] = [], sweeps: unknown[] = [], outcome: unknown[] = [], commands: WorkflowCommand[] = [], order: string[] = [];
   let scopes = 0;
   const handler = async (command: WorkflowCommand) => { commands.push(command); return (options.handler ?? (async () => complete))(command); };
-  const env = { ADMISSION_STATE: options.state ?? "open", WAKES: { send: async (message: WakeMessage, given: { delaySeconds: number }) => {
+  const env = { ADMISSION_STATE: options.state ?? "open", RENDER_MAX_ADMITTED_GROUPS: "20", WAKES: { send: async (message: WakeMessage, given: { delaySeconds: number }) => {
     if (message.type === "sweep") {
       order.push("sweep");
       if (options.refuseSweep) throw new Error("Queue unavailable");
@@ -162,12 +162,15 @@ test("a restore page runs while fenced, and product work runs while closed", asy
 const row = (values: object = {}) => ({ id: reference.dispatchId, deploymentEpoch: 4, kind: "operation_driver", subjectKind: "render_group", subjectId: reference.subject.id, generation: 1, inputHash: reference.inputHash, deliveryKey: "ed_x", dueAt: new Date(now),
   nextDeliveryAt: new Date(now), deliveryToken: null, deliveryLeaseExpiresAt: null, deliveryAttempts: 1, acknowledgedAt: null, destinationId: null, wakeKind: null, deadlineKind: null, observedDeadlineAt: null, deadLetteredAt: null, errorCode: null, ...values });
 /** Answers the ledger's reads by their text. */
-function ledger(rows: object[], undelivered = false, due: { id: string; subjectId: string }[] = []) {
+function ledger(rows: object[], undelivered = false, due: { id: string; subjectId: string }[] = [], renders: { waiting: boolean; permits?: number } = { waiting: false }) {
   const statements: string[] = [];
   const client = { $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
     const sql = Prisma.sql(strings, ...values).sql; statements.push(sql);
     // Every due row, less the restore pages when the statement leaves them out.
     const owed = due.filter(({ subjectId }) => !(sql.includes(`AND NOT ("kind" = 'maintenance' AND "subjectId" LIKE 'rs2.%')`) && subjectId.startsWith("rs2.")));
+    if (sql.includes('AS "waiting"')) return [{ waiting: renders.waiting }];
+    if (sql.includes('AS "kept"')) return [{ kept: renders.permits ?? 20, extra: 0 }];
+    if (sql.includes('AS "free"')) return [{ free: 0 }];
     if (sql.includes("EXISTS")) return [{ undelivered: undelivered || owed.length > 0 }];
     if (sql.includes('"ExecutionEpoch"')) return [{ epoch: 4 }];
     if (sql.includes('SELECT "id" FROM "ExecutionDispatch"')) return owed;
@@ -199,6 +202,22 @@ test("a sweep reconciles, and only an owed row brings the next one", async () =>
   let sweeps = 0;
   for (let index = 0; index < 100; index++) sweeps += (await consume({ type: "sweep" }, { client: ledger([], true).client })).sweeps.length;
   expect(sweeps).toBe(0);
+});
+
+test("a sweep grants render permits after it delivers, and a grantable waiter alone brings the next one", async () => {
+  freshWindow();
+  const { client, statements } = ledger([], false, [], { waiting: true });
+  expect(await consume({ type: "sweep" }, { client })).toMatchObject({ outcome: "ack", sweeps: [{ delaySeconds: 60 }] });
+  const at = (text: string) => statements.findIndex(sql => sql.includes(text));
+  expect(at('SELECT "id" FROM "ExecutionDispatch"')).toBeGreaterThanOrEqual(0);
+  expect(at('AS "kept"')).toBeGreaterThan(at('SELECT "id" FROM "ExecutionDispatch"'));
+  expect(at('AS "free"')).toBeGreaterThan(at('AS "waiting"'));
+  // The limit is the deployed setting.
+  const { client: resized, statements: resizing } = ledger([], false, [], { waiting: false, permits: 12 });
+  (resized as unknown as { $executeRaw: unknown }).$executeRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => { expect(values).toEqual([20]); resizing.push(strings.join("?")); return 8; };
+  freshWindow();
+  expect(await consume({ type: "sweep" }, { client: resized })).toMatchObject({ outcome: "ack", sweeps: [] });
+  expect(resizing.some(sql => sql.includes('INSERT INTO "RenderPermit"'))).toBe(true);
 });
 
 test("a fenced sweep keeps the next one coming and reads nothing", async () => {

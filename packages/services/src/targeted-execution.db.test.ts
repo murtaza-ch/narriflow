@@ -10,6 +10,8 @@ import type { ExecutionCommand } from "@narriflow/validators/execution";
 import { RenderGroupLifecycle, renderGroupParentSettlement, type RenderGroupExecutionReference } from "./render-group-lifecycle";
 import { RENDER_GROUP_MAX_UNCHARGED_ATTEMPTS, renderGroupExportIdentity } from "./render-group-contract";
 import { renderArtifactBindingHash } from "./render-artifact";
+import { resizeRenderPermits } from "./render-capacity";
+import { FIXTURE_RENDER_PERMITS } from "./render-execution-test-fixture";
 import { withServiceEnvironment } from "./runtime-environment";
 import { WorkflowRunLifecycle } from "./workflow-run-lifecycle";
 
@@ -62,7 +64,7 @@ dbDescribe("Targeted serverless domain execution", () => {
     const input = sealed ? await sealInput(group, run.projectId, deadline) : {};
     await db.executionAttempt.create({ data: { attemptToken, dispatchId: record.reference.dispatchId, deploymentEpoch: epoch, generation: 1, inputHash: record.reference.inputHash, functionName: "render_group", operationDeadlineAt: deadline,
       ...input, createdAt: executionDeadline ? new Date(executionDeadline.getTime() - 60_000) : undefined } });
-    const lifecycle = new RenderGroupLifecycle({ prisma: db, releaseGraceMs: 0 });
+    const lifecycle = new RenderGroupLifecycle({ prisma: db, releaseGraceMs: 0, maxAdmittedGroups: FIXTURE_RENDER_PERMITS });
     return { lifecycle, reference: record.reference, attemptToken, owner, deadline, group, variant, variants, run };
   }
 
@@ -74,7 +76,7 @@ dbDescribe("Targeted serverless domain execution", () => {
       readyObjects:clipPreparationReadyObjectsSchema.parse({preview:{storageKey:`projects/${projectId}/preparations/${group.clipId}/fixture-preview.mp4`,etag:'"preview"',byteLength:1024,sha256:"f".repeat(64)},peaks:null,manifest:{storageKey:`projects/${projectId}/preparations/${group.clipId}/fixture-manifest.json`,etag:'"manifest"',byteLength:1024,sha256:"f".repeat(64)}}),
       status: "completed", chargedAttempts: 1, completedAt: new Date(), result: { version: 1, fixture: "verified preparation fixture" } } });
     const input = { inputStorageKey: `projects/${projectId}/render-groups/${group.id}/${crypto.randomUUID()}.json`, inputEtag: '"render"', inputByteLength: 2000n, inputChecksumSha256: "e".repeat(64) };
-    await db.renderGroup.update({ where: { id: group.id }, data: { ...input, preparationId: preparation.id } });
+    await db.renderGroup.update({ where: { id: group.id }, data: { ...input, preparationId: preparation.id, operationDeadlineAt: deadline } });
     return input;
   }
 
@@ -135,7 +137,8 @@ dbDescribe("Targeted serverless domain execution", () => {
     expect(pending.kind === "settled" ? pending.wait?.deadlines : null).toEqual([]);
     expect(await db.workflowRun.findUniqueOrThrow({ where: { id: value.run.id } })).toMatchObject({ status: "waiting", leaseOwner: null, attemptId: null, attemptCount: 0 });
     const driver = (await Promise.all(prepared.dispatchIds.map(id => readExecutionDispatch(db,id)))).find(record => record?.reference.kind === "operation_driver" && record.deadlineKind === null)!;
-    await new RenderGroupLifecycle({ prisma: db }).prepareInputDeadline(driver.reference);
+    await resizeRenderPermits(db, FIXTURE_RENDER_PERMITS);
+    await new RenderGroupLifecycle({ prisma: db, maxAdmittedGroups: FIXTURE_RENDER_PERMITS }).prepareInputDeadline(driver.reference);
     const group = await db.renderGroup.findUniqueOrThrow({ where: { id: prepared.groups[0]!.groupId } });
     const modal = await db.$transaction(tx => appendExecutionDispatch(tx, { deploymentEpoch: epoch, kind: "modal_execution", subject: { kind: "render_group", id: group.id },
       generation: group.generation, inputHash: driver.reference.inputHash, dueAt: driver.dueAt }));

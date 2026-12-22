@@ -67,20 +67,28 @@ export class RenderGroupExecutionService {
   }
   async prepareExecution(reference: ExecutionDispatchReference): Promise<NativeValidationPreparation> {
     const initial = await this.domain.prepareInputDeadline(reference);
-    await this.dependencies.register(initial.dispatchIds);
-    if (initial.kind !== "ready") return initial;
+    if (initial.kind !== "ready") {
+      // A sleep relies on the group's own watchdog, so that one must be registered.
+      if (initial.kind === "sleep") await this.dependencies.register(initial.dispatchIds);
+      else await this.deliverCommitted(initial.dispatchIds);
+      return initial;
+    }
+    // Others' wakes first: this step repeats when its own watchdog cannot be registered, and a repeat no longer
+    // knows whom this one granted.
+    await this.deliverCommitted(initial.dispatchIds.filter(id => id !== initial.deadlineDispatchId));
+    await this.dependencies.register([initial.deadlineDispatchId]);
     if (!initial.group.inputStorageKey) {
       const admission = await this.dependencies.preparation.admitForGroup(reference);
       if (admission.kind === "failed") {
         // Terminal only after failPreparation returns: it settles the group, or the group was already terminal. When the
         // recheck no longer holds it throws a retryable error, and the driver admits again before the deadline.
         const { preparationId } = admission;
-        await this.dependencies.register(await this.domain.failPreparation(reference, preparationId, { code: admission.code ?? "clip_preparation_failed",
+        await this.deliverCommitted(await this.domain.failPreparation(reference, preparationId, { code: admission.code ?? "clip_preparation_failed",
           unusable: tx => this.dependencies.preparation.unusableWithinTransaction(tx, preparationId) }));
         return { kind: "terminal" };
       }
       if (admission.kind !== "ready") return { kind: "dependency_wait", dueAt: initial.deadlineAt, deadlineDispatchId: initial.deadlineDispatchId,
-        dispatchIds: [...new Set([...initial.dispatchIds, ...admission.dispatchIds])] };
+        dispatchIds: [...new Set([initial.deadlineDispatchId, ...admission.dispatchIds])] };
       const ready = await this.dependencies.preparation.readReadyForGroup(reference);
       if (!ready) throw new Error("render_input_unavailable");
       const input = await this.dependencies.snapshot(reference, ready);
@@ -94,7 +102,15 @@ export class RenderGroupExecutionService {
     }
     const prepared = await this.domain.admitPreparedExecution(reference);
     if (prepared.kind === "waiting") await this.dependencies.register(prepared.dispatchIds);
+    else await this.deliverCommitted(prepared.dispatchIds);
     return prepared;
+  }
+  /** Rows this step does not depend on: the end of its own group, and the wakes of groups it granted a permit. They
+   * are committed, so a failed delivery never fails the step; the sweep the step armed delivers them. */
+  private async deliverCommitted(ids: readonly string[]): Promise<void> {
+    if (!ids.length) return;
+    try { await this.dependencies.register(ids); }
+    catch { console.warn(JSON.stringify({ level: "warn", message: "render_wake_delivery_deferred", wakes: ids.length })); }
   }
 }
 

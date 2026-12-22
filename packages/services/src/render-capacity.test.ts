@@ -1,9 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { planLimits } from "@narriflow/validators";
-import type { Prisma } from "@prisma/client";
-import { admitRenderCapacityWithinTransaction, orderRenderWaiters, renderCapacityRetryAt, type RenderWaiter } from "./render-capacity";
+import { Prisma, type PrismaClient } from "@prisma/client";
+import { executionDispatchIdentity } from "./execution-dispatch";
+import { grantRenderPermits, MAX_GRANTS_PER_CALL, maxAdmittedRenderGroups, orderRenderWaiters, RENDER_OPERATION_MS, resizeRenderPermits, sweepRenderPermits, type RenderPermitRequest, type RenderWaiter } from "./render-capacity";
 
 const now = new Date("2026-11-06T12:00:00.000Z");
 function waiter(id: string, workspaceId: string, tier: string, minutesWaiting = 0, runId = id): RenderWaiter {
@@ -143,119 +144,337 @@ describe("runs take turns inside a Workspace", () => {
   });
 });
 
-describe("renderCapacityRetryAt", () => {
-  test("stays between five and six minutes, and differs by group", () => {
-    const first = renderCapacityRetryAt("00000000-0000-4000-8000-000000000000", now).getTime() - now.getTime();
-    const second = renderCapacityRetryAt("7fffffff-0000-4000-8000-000000000000", now).getTime() - now.getTime();
-    for (const delay of [first, second]) {
-      expect(delay).toBeGreaterThanOrEqual(300_000);
-      expect(delay).toBeLessThan(360_000);
+test("the head of each run is enough input: its first `n` waiters give the same first `n` places", () => {
+  for (let seed = 1; seed <= 300; seed++) {
+    const { waiters, active, lastGranted } = scenario(seed);
+    for (let free = 1; free <= MAX_GRANTS_PER_CALL; free++) {
+      const line = [...waiters].sort((left, right) => left.waitingSince.getTime() - right.waitingSince.getTime() || left.id.localeCompare(right.id));
+      const heads = line.filter(entry => line.filter(other => other.runId === entry.runId).indexOf(entry) < free);
+      expect(ids(orderRenderWaiters(heads, active, now, lastGranted)).slice(0, free)).toEqual(ids(orderRenderWaiters(waiters, active, now, lastGranted)).slice(0, free));
     }
-    expect(first).not.toBe(second);
+  }
+});
+
+const uuid = (index: number) => `${index.toString(16).padStart(8, "0")}-0000-4000-8000-000000000000`;
+const deadline = new Date(now.getTime() + RENDER_OPERATION_MS);
+type Waiting = RenderWaiter & { generation: number };
+/** Waiter `index` has waited `index` minutes less than an hour, in a run and Workspace of its own unless told. */
+const inLine = (index: number, over: Partial<Waiting> = {}): Waiting => ({ ...waiter(uuid(index), `w${index}`, "pro", 60 - index, uuid(0x1000 + index)), generation: 1, ...over });
+
+interface World {
+  /** Free slots, as one read finds them. */
+  free: number[];
+  waiters: Waiting[];
+  /** Slots another transaction holds: G1 skips them. */
+  lockedSlots?: number[];
+  /** Slots G1 locks and G2 finds bound, once each. */
+  lostSlots?: number[];
+  /** Waiters another transaction holds: W1 skips them. */
+  lockedWaiters?: string[];
+  /** The arriving group: not in the table's line, but locked by its own transaction. */
+  self?: string;
+  unregistered?: string[];
+  active?: Array<{ workspaceId: string; active: number }>;
+}
+/** Answers each statement of a grant from one small world, and applies its writes to it. */
+function permits(world: World) {
+  const steps: string[] = [], bound = new Map<number, string>(), cleared: string[] = [], appended: Array<Record<string, unknown>> = [], sql: Prisma.Sql[] = [];
+  const at = (step: string) => sql[steps.indexOf(step)]!;
+  const lost = [...world.lostSlots ?? []];
+  const free = () => world.free.filter(slot => !bound.has(slot));
+  let rows: Array<Record<string, unknown>> = [];
+  const run = (statement: Prisma.Sql) => {
+    const text = statement.sql.replace(/\s+/g, " "), values = statement.values as unknown[];
+    const step = (name: string) => { steps.push(name); sql.push(statement); };
+    if (/SELECT clock_timestamp\(\)/.test(text)) { step("now"); return [{ now }]; }
+    if (text.includes('AS "free"')) { step("G0"); return [{ free: free().length }]; }
+    if (text.includes("row_number()")) {
+      step("S1");
+      const tried = values.find(Array.isArray) as string[], places = values.filter(value => typeof value === "number")[1] as number;
+      const left = world.waiters.filter(entry => !tried.includes(entry.id) && !cleared.includes(entry.id) && ![...bound.values()].includes(entry.id));
+      return left.filter(entry => left.filter(other => other.runId === entry.runId).indexOf(entry) < places).map(({ generation: _generation, ...entry }) => entry);
+    }
+    if (text.includes("FOR UPDATE OF p SKIP LOCKED")) {
+      step("G1");
+      const held = values.find(Array.isArray) as number[], limit = values.at(-1) as number;
+      return free().filter(slot => !held.includes(slot) && !world.lockedSlots?.includes(slot)).slice(0, limit).map(slot => ({ slot }));
+    }
+    if (text.includes('p."slot" = ANY(') && text.includes("SELECT")) {
+      step("G2");
+      return (values.find(Array.isArray) as number[]).filter(slot => {
+        const index = lost.indexOf(slot);
+        if (index < 0) return true;
+        lost.splice(index, 1); bound.set(slot, "another-group");
+        return false;
+      }).map(slot => ({ slot }));
+    }
+    if (text.includes('AS "active"')) { step("A1"); return world.active ?? []; }
+    if (text.includes('MAX("operationDeadlineAt")')) { step("turns"); return []; }
+    if (text.includes("FOR UPDATE SKIP LOCKED")) {
+      step("W1");
+      return (values.find(Array.isArray) as string[]).filter(id => !world.lockedWaiters?.includes(id))
+        .map(id => ({ id, generation: world.waiters.find(entry => entry.id === id)?.generation ?? 1 }));
+    }
+    if (text.includes('SET "capacityWaitSince" = NULL, "updatedAt"')) { step("unregister"); cleared.push(...values.find(Array.isArray) as string[]); return []; }
+    if (text.includes('UPDATE "RenderPermit"')) {
+      step("bind permits");
+      const [slots, groups] = values.filter(Array.isArray) as [number[], string[]];
+      slots.forEach((slot, index) => { expect(bound.has(slot)).toBe(false); bound.set(slot, groups[index]!); });
+      return [];
+    }
+    if (text.includes('SET "operationDeadlineAt"')) { step("bind groups"); return []; }
+    if (text.includes('"ExecutionEpoch"')) { step(text.includes("FOR SHARE") ? "epoch lock" : "epoch"); return [{ epoch: 1 }]; }
+    if (text.includes('INSERT INTO "ExecutionDispatch"')) {
+      step("append");
+      rows = Array.from({ length: values.length / 12 }, (_, index) => {
+        const [id, kind, subjectKind, subjectId, generation, deploymentEpoch, inputHash, deliveryKey, dueAt, ...rest] = values.slice(index * 12, index * 12 + 12);
+        const [wakeKind, deadlineKind, observedDeadlineAt] = rest;
+        return { id, kind, subjectKind, subjectId, generation, deploymentEpoch, inputHash, deliveryKey, dueAt, nextDeliveryAt: now, wakeKind, deadlineKind, observedDeadlineAt, deliveryAttempts: 0, acknowledgedAt: null, destinationId: null, deadLetteredAt: null, errorCode: null };
+      });
+      appended.push(...rows);
+      return [];
+    }
+    if (text.includes('FROM "ExecutionDispatch"')) { step("read appended"); return rows; }
+    throw new Error(`Unexpected statement: ${text}`);
+  };
+  const raw = async (first: TemplateStringsArray | Prisma.Sql, ...values: unknown[]) => run("raw" in first ? Prisma.sql(first, ...values) : first as Prisma.Sql);
+  const tx = {
+    $queryRaw: raw, $executeRaw: raw,
+    executionDispatch: { findMany: async ({ where }: { where: { deliveryKey: { in: string[] } } }) => {
+      steps.push("R1"); sql.push(Prisma.empty);
+      const known = await Promise.all(world.waiters.filter(entry => !world.unregistered?.includes(entry.id)).map(async entry => ({ subjectId: entry.id, inputHash: "a".repeat(64),
+        deliveryKey: (await executionDispatchIdentity({ deploymentEpoch: 1, kind: "operation_driver", subject: { kind: "render_group", id: entry.id }, generation: entry.generation })).deliveryKey })));
+      return known.filter(row => where.deliveryKey.in.includes(row.deliveryKey));
+    } },
+  } as unknown as Prisma.TransactionClient;
+  return { tx, steps, at, sql, bound, cleared, appended,
+    grant: (over: Partial<RenderPermitRequest> = {}) => grantRenderPermits(tx, { max: 20, deploymentEpoch: 1, ...over }) };
+}
+const slots = (count: number) => Array.from({ length: count }, (_, index) => index + 1);
+const arriving = (over: Partial<NonNullable<RenderPermitRequest["self"]>> = {}) => ({ id: uuid(0xff), workspaceId: "self", runId: uuid(0x10ff), tier: "pro", capacityWaitSince: null, ...over });
+
+let warn: ReturnType<typeof spyOn>;
+beforeEach(() => { warn = spyOn(console, "warn").mockImplementation(() => {}); });
+afterEach(() => { warn.mockRestore(); });
+const logs = (message: string) => warn.mock.calls.map((call: unknown[]) => JSON.parse(String(call[0]))).filter((line: { message: string }) => line.message === message);
+const APPEND = ["epoch", "append", "read appended"];
+
+describe("grantRenderPermits", () => {
+  test("a full system costs the clock and one count", async () => {
+    const world = permits({ free: [], waiters: [inLine(1)] });
+    expect(await world.grant()).toEqual({ now, selfDeadlineAt: null, dispatchIds: [], sawFree: false });
+    expect(world.steps).toEqual(["now", "G0"]);
+  });
+
+  test("a free permit nobody waits for is not locked", async () => {
+    const world = permits({ free: slots(3), waiters: [] });
+    expect(await world.grant()).toMatchObject({ dispatchIds: [], sawFree: true });
+    expect(world.steps).toEqual(["now", "G0", "S1"]);
+  });
+
+  test("the statements run in the order the lock argument needs", async () => {
+    const world = permits({ free: [4, 9], waiters: [inLine(1), inLine(2), inLine(3)] });
+    const grant = await world.grant();
+    expect(world.steps).toEqual(["now", "G0", "S1", "G1", "G2", "A1", "W1", "R1", "bind permits", "bind groups", ...APPEND]);
+    expect([...world.bound]).toEqual([[4, uuid(1)], [9, uuid(2)]]);
+    expect(grant.sawFree).toBe(false);
+  });
+
+  test("one arrival on an idle system locks one of 20 free permits, and wakes nobody", async () => {
+    const world = permits({ free: slots(20), waiters: [] });
+    expect(await world.grant({ self: arriving() })).toEqual({ now, selfDeadlineAt: deadline, dispatchIds: [], sawFree: true });
+    expect(world.steps).toEqual(["now", "G0", "S1", "G1", "G2", "W1", "bind permits", "bind groups"]);
+    expect(world.at("G1").values.at(-1)).toBe(1);
+    // Each run is cut to the most places this call can fill.
+    expect(world.at("S1").sql).toContain('line."position" <= ?::int');
+    expect(world.at("S1").values.filter(value => typeof value === "number")).toEqual([1, MAX_GRANTS_PER_CALL]);
+    expect([...world.bound]).toEqual([[1, uuid(0xff)]]);
+    // One transaction writes the permit and the deadline that makes the group live.
+    expect(world.at("bind groups").values).toEqual([deadline, now, [uuid(0xff)]]);
+  });
+
+  test("another waiter gets its watchdog and its wake, addressed by its driver's registration", async () => {
+    const world = permits({ free: [1], waiters: [inLine(1, { generation: 3 })] });
+    const { dispatchIds } = await world.grant();
+    // `toMatchObject` accepts any date for a date, so each field is compared with `toEqual`.
+    expect(world.appended.map(({ id, subjectId, generation, inputHash, dueAt, deadlineKind, observedDeadlineAt, wakeKind }) => {
+      expect(dispatchIds).toContain(id as string);
+      return { subjectId, generation, inputHash, dueAt, deadlineKind, observedDeadlineAt, wakeKind };
+    })).toEqual([
+      { subjectId: uuid(1), generation: 3, inputHash: "a".repeat(64), dueAt: deadline, deadlineKind: "operation", observedDeadlineAt: deadline, wakeKind: null },
+      { subjectId: uuid(1), generation: 3, inputHash: "a".repeat(64), dueAt: now, deadlineKind: null, observedDeadlineAt: null, wakeKind: "capacity_granted" },
+    ]);
+    expect(dispatchIds).toHaveLength(2);
+    expect(logs("render_capacity_granted")).toMatchObject([{ groupId: uuid(1), waitedMs: 59 * 60_000, round: 1 }]);
+  });
+
+  test("an arrival behind the line grants the waiters ahead of it and is refused", async () => {
+    const world = permits({ free: [1], waiters: [inLine(1)] });
+    const grant = await world.grant({ self: arriving() });
+    expect(grant).toMatchObject({ selfDeadlineAt: null, sawFree: false });
+    expect(grant.dispatchIds).toHaveLength(2);
+    expect([...world.bound.values()]).toEqual([uuid(1)]);
+  });
+
+  test("an arrival its run's cut left out competes with its real age", async () => {
+    // The table's line does not return it, as when its run has more waiters than there are free permits.
+    const since = new Date(now.getTime() - 3 * 60 * 60_000);
+    const world = permits({ free: [1], waiters: [inLine(1)] });
+    expect((await world.grant({ self: arriving({ capacityWaitSince: since }) })).selfDeadlineAt).toEqual(deadline);
+    expect(logs("render_capacity_granted")).toMatchObject([{ groupId: uuid(0xff), waitedMs: 3 * 60 * 60_000 }]);
+  });
+
+  test("a permit bound since the first read is not bound again, and the round repeats for another", async () => {
+    const world = permits({ free: [1, 2], waiters: [], lostSlots: [1] });
+    expect((await world.grant({ self: arriving() })).selfDeadlineAt).toEqual(deadline);
+    expect(world.steps.filter(step => step === "G0")).toHaveLength(2);
+    expect([...world.bound]).toEqual([[1, "another-group"], [2, uuid(0xff)]]);
+  });
+
+  test("a waiter another transaction holds is left out, and the next round reads past it", async () => {
+    const world = permits({ free: [1], waiters: [inLine(1), inLine(2)], lockedWaiters: [uuid(1)] });
+    expect((await world.grant()).sawFree).toBe(false);
+    expect([...world.bound]).toEqual([[1, uuid(2)]]);
+    const second = world.sql[world.steps.lastIndexOf("S1")]!;
+    expect(second.values.find(Array.isArray)).toEqual([uuid(1)]);
+    // The permit the first round verified is still held, so it is not locked twice.
+    expect(world.steps.filter(step => step === "G1")).toHaveLength(1);
+  });
+
+  test("a waiter nothing could wake takes no permit and leaves the line", async () => {
+    const world = permits({ free: [1], waiters: [inLine(1), inLine(2)], unregistered: [uuid(1)] });
+    await world.grant();
+    expect(world.cleared).toEqual([uuid(1)]);
+    expect([...world.bound]).toEqual([[1, uuid(2)]]);
+    expect(logs("render_waiter_unregistered")).toEqual([{ level: "error", message: "render_waiter_unregistered", groupId: uuid(1), generation: 1 }]);
+    const alone = permits({ free: [1], waiters: [inLine(1)], unregistered: [uuid(1)] });
+    expect(await alone.grant()).toMatchObject({ dispatchIds: [], sawFree: true });
+    expect(alone.steps).not.toContain("bind permits");
+  });
+
+  test("three rounds at most", async () => {
+    const line = slots(6).map(index => inLine(index));
+    const world = permits({ free: [1], waiters: line, lockedWaiters: line.map(entry => entry.id) });
+    expect(await world.grant()).toMatchObject({ dispatchIds: [], sawFree: true });
+    expect(world.steps.filter(step => step === "G0")).toHaveLength(3);
+    const losing = permits({ free: slots(5), waiters: [], lostSlots: slots(5) });
+    expect(await losing.grant({ self: arriving() })).toMatchObject({ selfDeadlineAt: null, sawFree: true });
+    expect(losing.steps.filter(step => step === "G0")).toHaveLength(3);
+  });
+
+  test("free permits that other grants hold are reported, not waited for", async () => {
+    const world = permits({ free: [1, 2], waiters: [], lockedSlots: [1, 2] });
+    expect(await world.grant({ self: arriving() })).toMatchObject({ selfDeadlineAt: null, sawFree: true });
+    expect(world.steps).toEqual(["now", "G0", "S1", "G1"]);
+  });
+
+  test("eight grants cost the same statements as one, and a call stops at eight", async () => {
+    const line = slots(12).map(index => inLine(index));
+    const one = permits({ free: slots(1), waiters: line }), eight = permits({ free: slots(8), waiters: line }), more = permits({ free: slots(20), waiters: line });
+    await one.grant();
+    expect((await eight.grant()).dispatchIds).toHaveLength(16);
+    expect(one.bound.size).toBe(1);
+    expect(eight.bound.size).toBe(8);
+    expect(eight.steps).toEqual(one.steps);
+    expect((await more.grant()).sawFree).toBe(true);
+    expect(more.bound.size).toBe(MAX_GRANTS_PER_CALL);
+    expect(more.steps).toEqual(one.steps);
+  });
+
+  test("turns are read only when one Workspace waits in two runs, and the run served longest ago goes first", async () => {
+    const shared = [inLine(1, { workspaceId: "w" }), inLine(2, { workspaceId: "w" })];
+    const world = permits({ free: [1], waiters: shared });
+    await world.grant();
+    expect(world.steps).toEqual(["now", "G0", "S1", "G1", "G2", "A1", "turns", "W1", "R1", "bind permits", "bind groups", ...APPEND]);
+    // The driver settles a group without a permit at a clock reading taken before it writes the deadline.
+    expect(world.at("turns").sql.replace(/\s+/g, " ")).toContain('AND ("settledAt" IS NULL OR "settledAt" > "operationDeadlineAt" - ?::int * interval \'1 millisecond\')');
+  });
+
+  test("every lock a grant takes skips a locked row, and slots above the limit are out of reach", async () => {
+    const world = permits({ free: [1], waiters: [inLine(1), inLine(2)] });
+    await world.grant({ max: 7 });
+    for (const statement of world.sql) if (/FOR (NO KEY )?UPDATE/.test(statement.sql)) expect(statement.sql).toContain("SKIP LOCKED");
+    for (const step of ["G0", "G1"]) {
+      expect(world.at(step).sql).toContain('p."slot" <= ?::int');
+      expect(world.at(step).values).toContain(7);
+    }
   });
 });
 
-describe("admitRenderCapacityWithinTransaction", () => {
-  const groupId = "11111111-1111-4111-8111-111111111111";
-  const runId = "33333333-3333-4333-8333-333333333333";
-  function transaction(input: { active?: Array<{ workspaceId: string; active: number }>; waiters?: Array<RenderWaiter & { generation: number }>;
-    lastGranted?: Array<{ runId: string; deadline: Date }> }) {
-    const writes: Array<Record<string, unknown>> = [], statements: string[] = [];
-    const tx = {
-      $queryRaw: async (parts: TemplateStringsArray) => {
-        const sql = parts.join("?");
-        statements.push(sql);
-        if (sql.includes("pg_advisory_xact_lock")) return [{ locked: false }];
-        if (sql.includes("clock_timestamp")) return [{ now }];
-        if (sql.includes("COUNT(*)")) return input.active ?? [];
-        if (sql.includes('MAX("operationDeadlineAt")')) return input.lastGranted ?? [];
-        return input.waiters ?? [];
-      },
-      renderGroup: { update: async (call: { data: Record<string, unknown> }) => { writes.push(call.data); return call.data; } },
-    } as unknown as Prisma.TransactionClient;
-    return { tx, writes, statements };
+describe("the sweep's permits", () => {
+  /** A database whose permits hold `slots` rows, with the grant world behind `$transaction`. */
+  function database(input: { kept: number; extra?: number; waiting: boolean[]; free?: number[]; waiters?: Waiting[] }) {
+    const world = permits({ free: input.free ?? [], waiters: input.waiters ?? [] });
+    const statements: Prisma.Sql[] = [], waiting = [...input.waiting];
+    const raw = async (parts: TemplateStringsArray, ...values: unknown[]) => {
+      const statement = Prisma.sql(parts, ...values);
+      statements.push(statement);
+      if (statement.sql.includes('AS "kept"')) return [{ kept: input.kept, extra: input.extra ?? 0 }];
+      if (statement.sql.includes("EXISTS (SELECT 1 FROM \"RenderGroup\"") && statement.sql.includes('AS "waiting"')) return [{ waiting: waiting.length > 1 ? waiting.shift() : waiting[0] }];
+      if (statement.sql.includes('"slot" > ?::int FOR UPDATE')) return [{ slot: 21 }, { slot: 22 }];
+      if (statement.sql.includes('INSERT INTO "RenderPermit"') || statement.sql.includes('DELETE FROM "RenderPermit"')) return 1;
+      return (world.tx.$queryRaw as unknown as (...given: unknown[]) => Promise<unknown>)(parts, ...values);
+    };
+    const client = { ...world.tx, $queryRaw: raw, $executeRaw: raw } as unknown as PrismaClient;
+    (client as unknown as { $transaction: unknown }).$transaction = (work: (tx: unknown) => unknown) => work({ ...client, $executeRaw: (first: TemplateStringsArray | Prisma.Sql, ...values: unknown[]) =>
+      "raw" in first ? raw(first, ...values) : (world.tx.$executeRaw as unknown as (statement: unknown) => unknown)(first),
+      $queryRaw: (first: TemplateStringsArray | Prisma.Sql, ...values: unknown[]) => "raw" in first ? raw(first, ...values) : (world.tx.$queryRaw as unknown as (statement: unknown) => unknown)(first) });
+    return { client, world, texts: () => statements.map(statement => statement.sql.replace(/\s+/g, " ").trim()) };
   }
-  const request = (overrides: { capacityWaitSince?: Date | null; maxAdmittedGroups?: number } = {}) => ({
-    group: { id: groupId, workflowRunId: runId, deploymentEpoch: 1, capacityWaitSince: overrides.capacityWaitSince ?? null },
-    workspaceId: "w", tier: "pro", maxAdmittedGroups: overrides.maxAdmittedGroups ?? 2,
+
+  test("permits already the right number cost one read", async () => {
+    const { client, texts } = database({ kept: 20, waiting: [false] });
+    await resizeRenderPermits(client, 20);
+    expect(texts()).toHaveLength(1);
   });
 
-  test("a free slot and an empty queue admit at once, with nothing to clear", async () => {
-    const { tx, writes } = transaction({ active: [{ workspaceId: "other", active: 1 }] });
-    expect(await admitRenderCapacityWithinTransaction(tx, request())).toEqual({ admitted: true, waitedMs: 0 });
-    expect(writes).toEqual([]);
+  test("a raised limit adds the missing slots, and a lowered one drops only slots whose group is done", async () => {
+    const raised = database({ kept: 20, waiting: [false] });
+    await resizeRenderPermits(raised.client, 40);
+    expect(raised.texts()[1]).toStartWith('INSERT INTO "RenderPermit"');
+    const lowered = database({ kept: 20, extra: 2, waiting: [false] });
+    await resizeRenderPermits(lowered.client, 20);
+    expect(lowered.texts()).toHaveLength(3);
+    expect(lowered.texts()[1]).toEndWith("FOR UPDATE SKIP LOCKED");
+    expect(lowered.texts()[2]).toContain("AND NOT EXISTS ( SELECT 1 FROM \"RenderGroup\" g WHERE g.\"id\" = p.\"groupId\"");
   });
 
-  test("a full system never reads the queue, and parks the group with a timer", async () => {
-    const { tx, writes, statements } = transaction({ active: [{ workspaceId: "a", active: 1 }, { workspaceId: "b", active: 1 }] });
-    const outcome = await admitRenderCapacityWithinTransaction(tx, request());
-    expect(outcome.admitted).toBe(false);
-    expect(writes).toEqual([{ capacityWaitSince: now, nextAttemptAt: renderCapacityRetryAt(groupId, now) }]);
-    expect(statements.some(sql => sql.includes('AS "waitingSince"'))).toBe(false);
+  test("with nobody to grant it opens no transaction and asks for no successor", async () => {
+    const { client, world } = database({ kept: 20, waiting: [false], free: slots(5) });
+    expect(await sweepRenderPermits(client, { max: 20, deliver: async () => { throw new Error("nothing to deliver"); } })).toBe(false);
+    expect(world.steps).toEqual([]);
   });
 
-  test("the capacity lock is taken before anything is counted", async () => {
-    const { tx, statements } = transaction({});
-    await admitRenderCapacityWithinTransaction(tx, request());
-    expect(statements[0]).toContain("pg_advisory_xact_lock");
+  test("it grants under the epoch lock until the line is empty, and delivers after each commit", async () => {
+    const delivered: number[] = [];
+    const { client, world } = database({ kept: 20, waiting: [true, true, false], free: slots(20), waiters: slots(10).map(index => inLine(index)) });
+    expect(await sweepRenderPermits(client, { max: 20, deliver: async given => { delivered.push(given.length); } })).toBe(false);
+    expect(delivered).toEqual([16, 4]);
+    expect(world.bound.size).toBe(10);
+    expect(world.steps.slice(0, 2)).toEqual(["epoch lock", "now"]);
   });
 
-  test("a free slot goes to whoever is ahead in line, not to whoever woke first", async () => {
-    const ahead = { ...waiter("22222222-2222-4222-8222-222222222222", "other", "business", 30), generation: 1 };
-    const { tx, writes } = transaction({ active: [{ workspaceId: "w", active: 1 }], waiters: [ahead] });
-    const outcome = await admitRenderCapacityWithinTransaction(tx, request());
-    expect(outcome.admitted).toBe(false);
-    expect(writes).toHaveLength(1);
+  test("a full system stops at one call and keeps the next sweep coming", async () => {
+    const { client, world } = database({ kept: 20, waiting: [true], waiters: [inLine(1)] });
+    expect(await sweepRenderPermits(client, { max: 20, deliver: async () => {} })).toBe(true);
+    expect(world.steps).toEqual(["epoch lock", "now", "G0"]);
   });
 
-  test("waiting again keeps the original place in line", async () => {
-    const since = new Date(now.getTime() - 20 * 60_000);
-    const { tx, writes } = transaction({ active: [{ workspaceId: "a", active: 2 }] });
-    await admitRenderCapacityWithinTransaction(tx, request({ capacityWaitSince: since }));
-    expect(writes[0]?.capacityWaitSince).toEqual(since);
+  test("a waiter counts only under a grant's own conditions, so a restricted Workspace cannot keep sweeps alive", async () => {
+    const { client, world, texts } = database({ kept: 20, waiting: [true, false], free: [1], waiters: [inLine(1)] });
+    await sweepRenderPermits(client, { max: 20, deliver: async () => {} });
+    const check = texts().find(text => text.includes('AS "waiting"'))!, line = world.at("S1").sql.replace(/\s+/g, " ");
+    for (const condition of [`g."status" = 'queued' AND g."operationDeadlineAt" IS NULL AND g."capacityWaitSince" IS NOT NULL`,
+      `workspace."status" = 'active' AND "project"."purgeStartedAt" IS NULL AND ("project"."expiresAt" IS NULL OR "project"."expiresAt" >`]) {
+      expect(check).toContain(condition);
+      expect(line).toContain(condition);
+    }
   });
+});
 
-  test("admission clears the wait, including the timer that would block acquisition", async () => {
-    const since = new Date(now.getTime() - 20 * 60_000);
-    const { tx, writes } = transaction({});
-    expect(await admitRenderCapacityWithinTransaction(tx, request({ capacityWaitSince: since }))).toEqual({ admitted: true, waitedMs: 20 * 60_000 });
-    expect(writes).toEqual([{ capacityWaitSince: null, nextAttemptAt: null }]);
-  });
-
-  test("a group already in the queue is not counted against itself", async () => {
-    const since = new Date(now.getTime() - 20 * 60_000);
-    const self = { id: groupId, workspaceId: "w", runId: runId, tier: "pro", waitingSince: since, generation: 1 };
-    const { tx } = transaction({ waiters: [self] });
-    const outcome = await admitRenderCapacityWithinTransaction(tx, request({ capacityWaitSince: since, maxAdmittedGroups: 1 }));
-    expect(outcome.admitted).toBe(true);
-  });
-
-  const lastGrantedRead = (statements: string[]) => statements.find(sql => sql.includes('MAX("operationDeadlineAt")'));
-
-  test("one run per Workspace in line costs no extra statement", async () => {
-    const elsewhere = { ...waiter("22222222-2222-4222-8222-222222222222", "other", "pro", 30, "44444444-4444-4444-8444-444444444444"), generation: 1 };
-    const sameRun = { ...waiter("55555555-5555-4555-8555-555555555555", "w", "pro", 30, runId), generation: 1 };
-    const { tx, statements } = transaction({ waiters: [elsewhere, sameRun] });
-    await admitRenderCapacityWithinTransaction(tx, request({ maxAdmittedGroups: 3 }));
-    expect(lastGrantedRead(statements)).toBeUndefined();
-  });
-
-  test("two runs in one Workspace read when each was last served, and the run served longest ago goes first", async () => {
-    const batchRun = "44444444-4444-4444-8444-444444444444";
-    const batch = { ...waiter("22222222-2222-4222-8222-222222222222", "w", "pro", 30, batchRun), generation: 1 };
-    const { tx, statements } = transaction({ waiters: [batch], lastGranted: [{ runId: batchRun, deadline: new Date(now.getTime() + 44 * 60_000) }] });
-    const outcome = await admitRenderCapacityWithinTransaction(tx, request({ capacityWaitSince: new Date(now.getTime() - 5 * 60_000), maxAdmittedGroups: 1 }));
-    expect(lastGrantedRead(statements)).toContain("= ANY(");
-    expect(outcome.admitted).toBe(true);
-  });
-
-  test("a group settled without ever taking a slot does not count as a grant", async () => {
-    const batch = { ...waiter("22222222-2222-4222-8222-222222222222", "w", "pro", 30, "44444444-4444-4444-8444-444444444444"), generation: 1 };
-    const { tx, statements } = transaction({ waiters: [batch] });
-    await admitRenderCapacityWithinTransaction(tx, request({ maxAdmittedGroups: 1 }));
-    // The driver settles such a group at a clock reading taken before it writes the deadline.
-    expect(lastGrantedRead(statements)?.replace(/\s+/g, " ")).toContain('AND ("settledAt" IS NULL OR "settledAt" > "operationDeadlineAt" - ?::int * interval \'1 millisecond\')');
-  });
+test("the permit limit is required, whole and positive", () => {
+  expect(maxAdmittedRenderGroups({ RENDER_MAX_ADMITTED_GROUPS: "20" })).toBe(20);
+  for (const value of [undefined, "", "0", "-1", "1.5", "many"]) expect(() => maxAdmittedRenderGroups({ RENDER_MAX_ADMITTED_GROUPS: value })).toThrow("render_configuration_invalid");
 });
 
 test("the immutability trigger lets a capacity wait change", () => {

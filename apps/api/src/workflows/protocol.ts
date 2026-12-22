@@ -26,7 +26,7 @@ export function wakeRepeatsWaiter(reference: ExecutionDispatchReference, wakeKin
   if (wakeKind === null) return false;
   if (reference.kind === "render_run") return reference.subject.kind === "workflow_run" && /^group_[a-f0-9]{32}$/.test(wakeKind);
   if (reference.kind !== "operation_driver") return false;
-  if (reference.subject.kind === "render_group") return wakeKind === "execution_finished" || wakeKind === "preparation_outcome";
+  if (reference.subject.kind === "render_group") return ["execution_finished", "preparation_outcome", "capacity_granted"].includes(wakeKind);
   return reference.subject.kind === "workflow_run" && /^sel_[a-f0-9]{32}$/.test(wakeKind);
 }
 export const workflowDispatchEventSchema = z.strictObject({

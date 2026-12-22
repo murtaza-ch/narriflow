@@ -768,6 +768,16 @@ model RenderGroup {
   @@index([status, leaseExpiresAt])
   @@index([deploymentEpoch, status, capacityWaitSince])
   @@index([workflowRunId, deploymentEpoch, status, errorCode, updatedAt, id], map: "RenderGroup_source_cancellation_page_idx")
+  // Raw partial index (not expressible in Prisma schema, see the 20261222000000_render_permits
+  // migration): RenderGroup_capacity_waiters_idx, the groups waiting for a permit by run.
+}
+
+/// One row per render slot, 1 to RENDER_MAX_ADMITTED_GROUPS. A permit is free when `groupId` is null
+/// or names a group that is no longer queued or running before its deadline. Nothing releases one, and
+/// only `grantRenderPermits` binds one, so there is no relation to keep in step.
+model RenderPermit {
+  slot    Int     @id
+  groupId String? @unique @db.Uuid
 }
 
 /// Historical membership survives deletion or reassignment of a ClipRender.

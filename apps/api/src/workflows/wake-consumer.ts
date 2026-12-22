@@ -1,7 +1,9 @@
 import { NonRetryableError } from "cloudflare:workflows";
-import { createDatabaseScope } from "@narriflow/db/client";
+import { createDatabaseScope, getPrismaClient } from "@narriflow/db/client";
 import { executionDispatchContinuationId } from "@narriflow/services/execution-dispatch";
 import { getExecutionDispatch } from "@narriflow/services/execution-dispatch-runtime";
+import { maxAdmittedRenderGroups, sweepRenderPermits } from "@narriflow/services/render-capacity";
+import { readServiceEnvironment } from "@narriflow/services/runtime-environment";
 import { wakeMessageSchema, type WakeMessage } from "@narriflow/validators/execution";
 import { databaseConnectionString } from "../database-lane";
 import type { ApiWorkerBindings } from "../worker-bindings";
@@ -93,13 +95,17 @@ async function consume(body: WakeMessage, env: ApiWorkerBindings, command: Comma
 
 const wakeDispatch = (env: ApiWorkerBindings) => getExecutionDispatch(createWorkerExecutionScheduler(env, { retryProgress: false }));
 
-/** Arms a successor only while a row is owed, or an idle chain would never end. A fenced sweep delivers
- * nothing, because every delivery would be refused and spend an attempt; it only keeps the next one coming. */
+/** Delivers what is due, then grants free render permits. Arms a successor only while a row is owed or a waiter
+ * could be granted, or an idle chain would never end. A fenced sweep does neither, because every delivery would
+ * be refused and spend an attempt; it only keeps the next one coming. */
 async function sweep(env: ApiWorkerBindings, command: CommandScope): Promise<null> {
   const owed = env.ADMISSION_STATE === "fenced" || await withTimeout(withCommandScope(env, command.scope, async () => {
     const dispatch = wakeDispatch(env);
     await dispatch.reconcile({ limit: 100 });
-    return dispatch.owesDelivery();
+    const database = getPrismaClient();
+    if (!database) throw new Error("A sweep requires a database scope");
+    const waiting = await sweepRenderPermits(database, { max: maxAdmittedRenderGroups(readServiceEnvironment()), deliver: ids => dispatch.confirmAccepted(ids, null) });
+    return await dispatch.owesDelivery() || waiting;
   }), HANDLER_TIMEOUT_MS);
   if (owed) await rearmSweep(env, HANDLER_TIMEOUT_MS);
   return null;

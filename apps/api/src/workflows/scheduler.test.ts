@@ -292,20 +292,22 @@ async function wakeWith(input: { kind?: "operation_driver" | "render_run"; subje
 const hex = "c".repeat(32), group = { kind: "render_group" as const, id: crypto.randomUUID() }, run = { kind: "workflow_run" as const, id: crypto.randomUUID() };
 
 test("a wake a live waiter accepted still sends a guarantee, but one that lets the waiter go first", async () => {
-  for (const wake of [{ subject: group, wakeKind: "execution_finished" }, { subject: group, wakeKind: "preparation_outcome" }, { subject: run, wakeKind: `sel_${hex}` },
+  for (const wake of [{ subject: group, wakeKind: "execution_finished" }, { subject: group, wakeKind: "preparation_outcome" }, { subject: group, wakeKind: "capacity_granted" }, { subject: run, wakeKind: `sel_${hex}` },
     { kind: "render_run" as const, subject: run, wakeKind: `group_${hex}` }]) {
     for (const status of ["queued", "running", "waiting"]) expect(await wakeWith({ ...wake, status })).toEqual({ events: 1, delaySeconds: WAKE_BACKUP_DELAY_MS / 1_000 });
   }
 });
 
 test("the guarantee runs at once when the waiter refused, closed, stopped or cannot be read", async () => {
-  const wake = { subject: group, wakeKind: "execution_finished" };
-  expect(await wakeWith({ ...wake, refuses: true, status: "waiting" })).toEqual({ events: 0, delaySeconds: 0 });
-  for (const status of ["complete", "errored", "terminated", "paused", "waitingForPause", "unknown", undefined]) expect(await wakeWith({ ...wake, status })).toEqual({ events: 1, delaySeconds: 0 });
+  for (const wakeKind of ["execution_finished", "capacity_granted"]) {
+    const wake = { subject: group, wakeKind };
+    expect(await wakeWith({ ...wake, refuses: true, status: "waiting" })).toEqual({ events: 0, delaySeconds: 0 });
+    for (const status of ["complete", "errored", "terminated", "paused", "waitingForPause", "unknown", undefined]) expect(await wakeWith({ ...wake, status })).toEqual({ events: 1, delaySeconds: 0 });
+  }
 });
 
 test("a wake that carries its own work never waits behind another instance", async () => {
-  for (const wake of [{ subject: { kind: "clip_preparation" as const, id: crypto.randomUUID() }, wakeKind: `groups_${hex}` }, { subject: group, wakeKind: `cap_${hex}` },
+  for (const wake of [{ subject: { kind: "clip_preparation" as const, id: crypto.randomUUID() }, wakeKind: `groups_${hex}` }, { subject: run, wakeKind: "capacity_granted" },
     { subject: run, wakeKind: "execution_finished" }]) {
     expect(await wakeWith({ ...wake, status: "waiting" })).toMatchObject({ delaySeconds: 0 });
   }

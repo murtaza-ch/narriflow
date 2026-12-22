@@ -203,5 +203,6 @@
   "20261220010000_publication_budget_window",
   "20261220080000_product_event_cursor",
   "20261221010000_workflow_event_run_stage_index",
-  "20261221020000_render_group_attempt_progress"
+  "20261221020000_render_group_attempt_progress",
+  "20261222000000_render_permits"
 ]

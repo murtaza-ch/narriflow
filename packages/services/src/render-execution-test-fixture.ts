@@ -10,6 +10,7 @@ import { createExecutorControl } from "./executor-control";
 import { IngestJobLifecycle } from "./ingest-job-lifecycle";
 import { ingestExecutionInputHash } from "./ingest-source-execution";
 import { ProcessingUsage } from "./processing-usage";
+import { resizeRenderPermits } from "./render-capacity";
 import { WorkflowRunLifecycle } from "./workflow-run-lifecycle";
 import { ClipPreparationService, type ClipPreparationArtifactCommit } from "./clip-preparation";
 import { decodeClipPreparationInput } from "./clip-preparation-input";
@@ -146,14 +147,18 @@ async function preparationForGroup(db: PrismaClient, reference: ExecutionDispatc
   return { service, storage };
 }
 
+/** Enough permits that no fixture waits. A database suite seeds them before it admits a group. */
+export const FIXTURE_RENDER_PERMITS = 1_000;
+
 export async function acquireFixtureRenderGroup(db: PrismaClient, reference: ExecutionDispatchReference, options: { start?: boolean } = {}) {
   const group = await db.renderGroup.findUniqueOrThrow({ where: { id: reference.subject.id }, include: { workflowRun: true } });
   await prepareFixtureSource(db, group.workflowRun.projectId);
   // Production admits render capacity (and stamps the group deadline) before preparation admission.
-  const admitted = await new RenderGroupLifecycle({ prisma: db, maxAdmittedGroups: 1_000 }).prepareInputDeadline(reference);
+  await resizeRenderPermits(db, FIXTURE_RENDER_PERMITS);
+  const admitted = await new RenderGroupLifecycle({ prisma: db, maxAdmittedGroups: FIXTURE_RENDER_PERMITS }).prepareInputDeadline(reference);
   if (admitted.kind !== "ready") throw Error(`Fixture render capacity not admitted: ${admitted.kind}`);
   const preparation = await preparationForGroup(db, reference);
-  const service = new RenderGroupExecutionService(db, { maxAdmittedGroups: 1_000, toolchainFingerprint: fingerprint, preparation: preparation.service, inputStorage: preparation.storage,
+  const service = new RenderGroupExecutionService(db, { maxAdmittedGroups: FIXTURE_RENDER_PERMITS, toolchainFingerprint: fingerprint, preparation: preparation.service, inputStorage: preparation.storage,
     snapshot: createRenderInputSnapshot(db, { object: async () => null, readArtifactJson: async () => { throw Error("No dub in fixture"); } }), register: ids => confirmed(db, ids) });
   const prepared = await service.prepareExecution(reference);
   if (prepared.kind !== "waiting") throw Error(`Fixture render not admitted: ${prepared.kind}`);

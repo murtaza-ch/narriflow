@@ -64,7 +64,7 @@ function transaction(kind: "export" | "automatic") {
   return { tx: tx as Prisma.TransactionClient, writes };
 }
 
-const lifecycle = () => new RenderGroupLifecycle({ prisma: {} as PrismaClient });
+const lifecycle = () => new RenderGroupLifecycle({ prisma: {} as PrismaClient, maxAdmittedGroups: 1 });
 /** Runs a command; a written event ends it at `STOP`, a silent one returns its result. */
 const settle = (run: Promise<boolean>) => run.then((result) => expect(result).toBe(true), (error) => expect(error).toBe(STOP));
 const events = (writes: Write[]) => writes.filter((write) => write.model === "workflowEvent" && write.method === "create")

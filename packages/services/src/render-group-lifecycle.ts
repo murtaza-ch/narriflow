@@ -32,7 +32,7 @@ import { clipPreparationObjectSchema, type ClipPreparationObject } from "@narrif
 import { lockPlannedExecutionObject } from "./execution-object-cleanup";
 import type { NativeValidationPreparation } from "./native-validation-execution";
 import { appendExecutionDispatch, appendStableExecutionDispatch, readExecutionDispatch } from "./execution-dispatch";
-import { admitRenderCapacityWithinTransaction, appendRenderCapacityWakesWithinTransaction, RENDER_OPERATION_MS } from "./render-capacity";
+import { grantRenderPermits, RENDER_OPERATION_MS } from "./render-capacity";
 import { lockWorkspaceUsage } from "./processing-usage";
 import { appendWorkflowRunDispatch } from "./workflow-dispatch";
 import type { ExecutorArtifactCommit, ExecutorDomainLock, ExecutorMutationResult, ExecutorFailureInput, ExecutorMutationContext, ExecutorProgressInput, ExecutorReleaseInput, ExecutorExpiryObservation, ExecutorExpiryResult } from "./executor-domain-control";
@@ -476,6 +476,12 @@ export async function cancelRenderGroupsWithinTransaction(
   await failUnfinishedRendersWithinTransaction(tx, { workflowRunId }, errorCode, await databaseNow(tx));
 }
 
+/** A granted permit wakes the waiter, so this read is a safety net. It is short only when a permit was free and
+ * out of reach, and spread by group so a burst of arrivals does not read again in one moment. */
+function capacityRereadAt(groupId: string, now: Date, sawFree: boolean): Date {
+  return new Date(now.getTime() + (sawFree ? 5_000 + Number.parseInt(groupId.slice(0, 4), 16) % 5_000 : 60 * 60_000));
+}
+
 /** One parent wake per group outcome. The group's own Workflow never waits on it. */
 async function groupOutcomeWake(groupId: string, generation: number, retry: boolean): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([groupId, generation, retry])));
@@ -484,14 +490,14 @@ async function groupOutcomeWake(groupId: string, generation: number, retry: bool
 
 export interface RenderGroupLifecycleDependencies {
   prisma?: PrismaClient;
-  /** Groups that may hold a deadline at once. Omitted only by tests that do not exercise admission. */
-  maxAdmittedGroups?: number;
+  /** Groups that may hold a render permit, and so a deadline, at once. */
+  maxAdmittedGroups: number;
 }
 export class RenderGroupLifecycle {
   private readonly prisma: PrismaClient;
-  private readonly maxAdmittedGroups: number | undefined;
+  private readonly maxAdmittedGroups: number;
   private readonly releaseGraceMs = 30_000;
-  constructor(deps: RenderGroupLifecycleDependencies = {}) {
+  constructor(deps: RenderGroupLifecycleDependencies) {
     const prisma = deps.prisma ?? getPrismaClient();
     if (!prisma) throw new Error("Database client unavailable");
     this.prisma = prisma;
@@ -644,13 +650,13 @@ export class RenderGroupLifecycle {
       admitted.inputStorageKey !== group.inputStorageKey || admitted.inputEtag !== group.inputEtag || admitted.inputByteLength !== group.inputByteLength || admitted.inputChecksumSha256 !== group.inputChecksumSha256 ||
       group.status !== "queued" || (group.nextAttemptAt && group.nextAttemptAt > now) ||
       context.leaseExpiresAt <= now || context.leaseExpiresAt > context.operationDeadlineAt || context.operationDeadlineAt <= now ||
-      (group.operationDeadlineAt && group.operationDeadlineAt.getTime() !== context.operationDeadlineAt.getTime())) throw new RenderGroupAttemptLost(attempt);
+      group.operationDeadlineAt?.getTime() !== context.operationDeadlineAt.getTime()) throw new RenderGroupAttemptLost(attempt);
     const members = await memberSnapshot(tx, ref);
     const decision = deriveRenderGroupSettlement({ members, chargedAttemptCount: group.chargedAttemptCount, databaseNow: await databaseNow(tx) });
     if (decision.status !== "queued" || !decision.retryVariantIds.length) throw new RenderGroupAttemptLost(attempt);
     await tx.renderGroupExecution.create({ data: { token: attempt.token, groupId: group.id, owner: attempt.owner, claimedAt: now } });
     await tx.renderGroup.update({ where: { id: group.id }, data: { status: "running", attemptToken: attempt.token, attemptProgress: null, leaseOwner: attempt.owner,
-      leaseExpiresAt: context.leaseExpiresAt, heartbeatAt: now, nextAttemptAt: null, operationDeadlineAt: context.operationDeadlineAt } });
+      leaseExpiresAt: context.leaseExpiresAt, heartbeatAt: now, nextAttemptAt: null } });
     const watchdog = await appendExecutionDispatch(tx, { deploymentEpoch: ref.deploymentEpoch, kind: "operation_driver", subject: { kind: "render_group", id: ref.groupId },
       generation: ref.generation, inputHash: context.reference.inputHash, dueAt: context.operationDeadlineAt, deadlineKind: "operation", observedDeadlineAt: context.operationDeadlineAt });
     const acquired = await appendExecutionDispatch(tx, { deploymentEpoch: ref.deploymentEpoch, kind: "operation_driver", subject: { kind: "render_group", id: ref.groupId },
@@ -685,8 +691,9 @@ export class RenderGroupLifecycle {
     const parent = await appendWorkflowRunDispatch(tx, ref.workflowRunId);
     const parentWake = await appendExecutionDispatch(tx, { ...parent.reference, dueAt: now, wakeKind: await groupOutcomeWake(current.id, current.generation, retry) });
     const ids = [finished.reference.dispatchId, parentWake.reference.dispatchId];
-    if (!retry && this.maxAdmittedGroups !== undefined) ids.push(...await appendRenderCapacityWakesWithinTransaction(tx, {
-      releasedGroupId: ref.groupId, deploymentEpoch: ref.deploymentEpoch, maxAdmittedGroups: this.maxAdmittedGroups }));
+    // The caller has written this group's terminal status, so its permit is free here and goes to the next waiter
+    // in the same commit.
+    if (!retry) ids.push(...(await grantRenderPermits(tx, { max: this.maxAdmittedGroups, deploymentEpoch: ref.deploymentEpoch })).dispatchIds);
     if (retry) {
       const identity = { deploymentEpoch: current.deploymentEpoch, kind: "operation_driver" as const, subject: { kind: "render_group" as const, id: current.id }, generation: current.generation };
       const queued = await appendExecutionDispatch(tx, { ...identity, inputHash: inputHash, dueAt: current.nextAttemptAt ?? now });
@@ -724,24 +731,27 @@ export class RenderGroupLifecycle {
     let { group } = state;
     const project = await tx.project.findFirst({ where: { id: parent.projectId, ...accessibleProjectWhere(now), workspace: { status: "active" } }, select: { id: true, workspaceId: true, workspace: { select: { pricingTier: true } } } });
     if (!project) return { kind: "superseded", dispatchIds: [] };
-    if (!group.operationDeadlineAt && group.status === "queued" && this.maxAdmittedGroups !== undefined) {
-      const unsettled = deriveRenderGroupSettlement({ members, chargedAttemptCount: group.chargedAttemptCount, databaseNow: now }).status === "queued";
-      const slot = unsettled ? await admitRenderCapacityWithinTransaction(tx, { group, workspaceId: project.workspaceId, tier: project.workspace.pricingTier, maxAdmittedGroups: this.maxAdmittedGroups }) : null;
-      if (slot && !slot.admitted) {
-        // Only the group's own driver keeps the timer. Any other wake has done its job.
-        return registered.wakeKind ? { kind: "superseded", dispatchIds: [] } : { kind: "capacity_wait", dueAt: slot.retryAt, dispatchIds: [] };
+    /** Wakes for other groups this admission granted. They are committed whatever becomes of this one. */
+    let granted: string[] = [];
+    if (!group.operationDeadlineAt && group.status === "queued" &&
+      deriveRenderGroupSettlement({ members, chargedAttemptCount: group.chargedAttemptCount, databaseNow: now }).status === "queued") {
+      const grant = await grantRenderPermits(tx, { max: this.maxAdmittedGroups, deploymentEpoch: group.deploymentEpoch,
+        self: { id: group.id, workspaceId: project.workspaceId, runId: group.workflowRunId, tier: project.workspace.pricingTier, capacityWaitSince: group.capacityWaitSince } });
+      granted = grant.dispatchIds;
+      if (!grant.selfDeadlineAt) {
+        if (!group.capacityWaitSince) await tx.renderGroup.update({ where: { id: group.id }, data: { capacityWaitSince: grant.now } });
+        // Only the group's own driver waits. Any other wake has done its job.
+        return registered.wakeKind ? { kind: "superseded", dispatchIds: granted } : { kind: "capacity_wait", dueAt: capacityRereadAt(group.id, grant.now, grant.sawFree), dispatchIds: granted };
       }
-      if (slot?.admitted && group.capacityWaitSince) {
-        console.warn(JSON.stringify({ level: "info", message: "render_capacity_admitted", groupId: group.id, waitedMs: slot.waitedMs }));
-        group = { ...group, capacityWaitSince: null, nextAttemptAt: null };
-      }
+      group = { ...group, operationDeadlineAt: grant.selfDeadlineAt, capacityWaitSince: null, nextAttemptAt: null };
     }
-    // The clock starts at admission, so time spent waiting for a slot cannot fail the group.
+    // The clock starts at the grant, so time spent waiting for a permit cannot fail the group. Only a group with
+    // nothing left to render is still without a deadline here: it settles below, in this transaction, without a permit.
     const deadlineAt = group.operationDeadlineAt ?? new Date((await databaseNow(tx)).getTime()+RENDER_OPERATION_MS);
     if (!group.operationDeadlineAt) await tx.renderGroup.update({ where: { id: group.id }, data: { operationDeadlineAt: deadlineAt } });
     const watchdog = await appendExecutionDispatch(tx, { deploymentEpoch: group.deploymentEpoch, generation: group.generation, kind: "operation_driver", subject: reference.subject,
       inputHash: reference.inputHash, dueAt: deadlineAt, deadlineKind: "operation", observedDeadlineAt: deadlineAt });
-    const dispatchIds = [watchdog.reference.dispatchId];
+    const dispatchIds = [watchdog.reference.dispatchId, ...granted];
     if (group.status === "queued" && deadlineAt <= now) {
       const expired = await this.expireQueuedExecution(tx, state, reference, reference.dispatchId);
       return { kind: "terminal", dispatchIds: [...dispatchIds, ...("dispatchIds" in expired ? expired.dispatchIds ?? [] : [])] };
@@ -791,7 +801,7 @@ export class RenderGroupLifecycle {
     });
   }
 
-  async admitPreparedExecution(reference: ExecutionDispatchReference): Promise<NativeValidationPreparation> {
+  async admitPreparedExecution(reference: ExecutionDispatchReference): Promise<Extract<NativeValidationPreparation, { kind: "waiting" }> | Exclude<RenderGroupInputPreparation, { kind: "ready" }>> {
     return this.transaction(async tx => {
       const state = await this.prepareInputWithinTransaction(tx, reference);
       if (state.kind !== "ready") return state;

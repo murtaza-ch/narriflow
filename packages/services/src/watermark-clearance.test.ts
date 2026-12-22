@@ -365,7 +365,7 @@ describe("ClipRender.watermark is written on completion and cleared on every res
   for (const watermark of [true, false]) {
     test(`completion records the sealed group configuration's watermark (${watermark})`, bindServiceTestEnvironment(async () => {
       const { tx, writes } = proxyTransaction(groupRows(watermark, "rendering"));
-      await expect(new RenderGroupLifecycle({ prisma: {} as PrismaClient })
+      await expect(new RenderGroupLifecycle({ prisma: {} as PrismaClient, maxAdmittedGroups: 1 })
         .completeClipRenderVariantWithinTransaction(tx, attempt, RENDER, { storageKey: "renders/out.mp4", sizeBytes: 10, durationSec: 4 })).rejects.toBe(STOP);
       const update = writes.find((write) => write.model === "clipRender" && write.method === "update");
       expect(update?.args.data).toMatchObject({ status: "completed", storageKey: "renders/out.mp4", watermark });
@@ -374,7 +374,7 @@ describe("ClipRender.watermark is written on completion and cleared on every res
 
   test("a group retry resets the render and clears watermark", bindServiceTestEnvironment(async () => {
     const { tx, writes } = proxyTransaction(groupRows(true, "failed"));
-    const lifecycle = new RenderGroupLifecycle({ prisma: {} as PrismaClient }) as unknown as {
+    const lifecycle = new RenderGroupLifecycle({ prisma: {} as PrismaClient, maxAdmittedGroups: 1 }) as unknown as {
       finishWithinTransaction(tx: Prisma.TransactionClient, input: unknown, expired: boolean): Promise<unknown>;
     };
     await expect(lifecycle.finishWithinTransaction(tx, { ...attempt, result: "failed", errorCode: "render_failed", failureDisposition: "retryable" }, false)).rejects.toBe(STOP);
