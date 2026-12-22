@@ -165,6 +165,8 @@ interface World {
   /** Free slots, as one read finds them. */
   free: number[];
   waiters: Waiting[];
+  /** Groups still running in slots above a lowered `max`. */
+  runningAbove?: number;
   /** Slots another transaction holds: G1 skips them. */
   lockedSlots?: number[];
   /** Slots G1 locks and G2 finds bound, once each. */
@@ -187,7 +189,7 @@ function permits(world: World) {
     const text = statement.sql.replace(/\s+/g, " "), values = statement.values as unknown[];
     const step = (name: string) => { steps.push(name); sql.push(statement); };
     if (/SELECT clock_timestamp\(\)/.test(text)) { step("now"); return [{ now }]; }
-    if (text.includes('AS "free"')) { step("G0"); return [{ free: free().length }]; }
+    if (text.includes('AS "free"')) { step("G0"); expect(text).toContain('p."slot" > ?::int AND NOT'); return [{ free: Math.max(0, free().length - (world.runningAbove ?? 0)) }]; }
     if (text.includes("row_number()")) {
       step("S1");
       const tried = values.find(Array.isArray) as string[], places = values.filter(value => typeof value === "number")[1] as number;
@@ -278,6 +280,16 @@ describe("grantRenderPermits", () => {
     expect(world.steps).toEqual(["now", "G0", "S1", "G1", "G2", "A1", "W1", "R1", "bind permits", "bind groups", ...APPEND]);
     expect([...world.bound]).toEqual([[4, uuid(1)], [9, uuid(2)]]);
     expect(grant.sawFree).toBe(false);
+  });
+
+  test("groups still running above a lowered limit count against it", async () => {
+    const line = slots(4).map(index => inLine(index));
+    const one = permits({ free: [1, 2, 3], waiters: line, runningAbove: 2 });
+    expect((await one.grant({ max: 3 })).dispatchIds).toHaveLength(2);
+    expect([...one.bound.keys()]).toEqual([1]);
+    const full = permits({ free: [1, 2, 3], waiters: line, runningAbove: 5 });
+    expect(await full.grant({ max: 3 })).toMatchObject({ dispatchIds: [], sawFree: false });
+    expect(full.steps).toEqual(["now", "G0"]);
   });
 
   test("one arrival on an idle system locks one of 20 free permits, and wakes nobody", async () => {

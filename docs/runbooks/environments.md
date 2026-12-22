@@ -110,22 +110,17 @@ A message in the dead-letter queue failed for at least 5 minutes in a row. Its l
 
 `RenderPermit` holds one row per render slot ([ADR 0019](../adr/0019-serverless-execution.md)). The sweep makes the rows match `RENDER_MAX_ADMITTED_GROUPS` in `apps/api/wrangler.jsonc`, so change that value and deploy. More slots appear with the next sweep. Slots above a lowered value go within 45 minutes, when their groups are done.
 
-Roll out:
+Roll out with admission fenced and nothing live, because the old Worker admits groups without a permit:
 
-1. Apply the migration with the others pending. It adds one table and one index, changes no column, and binds every live group to a permit. The deployed Worker ignores it.
-2. Deploy from a clean tree at once. Until then the old code still admits groups without a permit.
-3. Run I1 below. Bind each group it returns by hand:
+1. Fence the running Worker from its own clean tree: `bunx wrangler deploy --var ADMISSION_STATE:fenced`. Wait until no group is live:
 
    ```sql
-   UPDATE "RenderPermit" SET "groupId" = '<group id>'
-   WHERE "slot" = (
-     SELECT p."slot" FROM "RenderPermit" p LEFT JOIN "RenderGroup" g ON g."id" = p."groupId"
-     WHERE g."id" IS NULL OR g."status" NOT IN ('queued', 'running') OR g."operationDeadlineAt" IS NULL
-       OR g."operationDeadlineAt" <= (clock_timestamp() AT TIME ZONE 'UTC')
-     ORDER BY p."slot" LIMIT 1 FOR UPDATE OF p SKIP LOCKED);
+   SELECT count(*) FROM "RenderGroup"
+   WHERE "status" IN ('queued', 'running') AND "operationDeadlineAt" > (clock_timestamp() AT TIME ZONE 'UTC');
    ```
 
-   If it updates no row, no permit is free. Leave the group: it is done within 45 minutes. Run I1 again, because a grant can take the same permit in between.
+2. Apply the migration with the others pending. It adds one table and one index and changes no column.
+3. Deploy the new code from a clean tree with admission open. I1 below returns no row.
 4. Groups already in line need nothing. Their old five-minute timer fires once more and finds the new code.
 5. Render one clip. The Worker logs show `render_capacity_granted`, and no `render_waiter_unregistered`. Then run I1 to I8.
 
@@ -133,7 +128,7 @@ Go back:
 
 1. Revert the render permit commits and deploy from a clean tree. The reverted Worker counts live groups and ignores permits. Never use `wrangler rollback`, which also takes the Worker's secrets back.
 2. Groups that joined the line under the new code have no `nextAttemptAt`, so the old ranking skips them until their driver's 60-minute timer or the hourly `render_wakes` page. Wait for that page.
-3. Leave the table and the index in place. Before a second roll out, bind the live groups again with step 3 above.
+3. Leave the table and the index in place. A second roll out needs the same fence: with nothing live, every permit reads as free.
 
 Invariants. Run them before, during and after a load test. `:n` is `RENDER_MAX_ADMITTED_GROUPS`.
 
