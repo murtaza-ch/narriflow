@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { BRAND_DEFAULT_CAPTION_PRESET_ID, captionPresetIdSchema } from "./caption-preset";
-import { clipAspectRatioSchema, clipCategorySchema, clipRenderResolutionSchema, clipStatusSchema } from "./clip";
+import { clipAspectRatioSchema, clipCategorySchema, clipExportResolutionSchema, clipStatusSchema } from "./clip";
 import { clipExportStatusSchema } from "./clip-export";
 import { captionedVideoSettingsSchema, type CaptionedVideoSettings } from "./captioned-video";
 import { clipPlatformTargetSchema, clipLengthRangesSchema, contentPackSchema, generationModeSchema, maxClipsSchema, PLATFORM_PLAYBOOK_VERSION } from "./content-pack";
@@ -97,13 +97,13 @@ export function refuseRecipeWithInlineSettings(
 export const clipExportRequestSchema = z.strictObject({
   expectedRevision: z.number().int().nonnegative(),
   aspectRatios: z.array(clipAspectRatioSchema).min(1).max(4).refine((values) => new Set(values).size === values.length, "Choose each format once"),
-  resolution: clipRenderResolutionSchema,
+  resolution: clipExportResolutionSchema,
 });
 export type ClipExportRequest = z.infer<typeof clipExportRequestSchema>;
 
 export const projectViewSchema = z.strictObject({ projectId: id, workspaceId: id, title: z.string().max(500), sourceType: z.enum(["upload", "youtube", "rss", "link", "zoom"]), ingestStatus: ingestStatusSchema, durationSeconds: z.number().nonnegative().nullable(), languageCode: z.string().max(30).nullable(), createdAt: date, reviewUrl: link });
 export const clipViewSchema = z.strictObject({ clipId: id, projectId: id, editorRevision: z.number().int().nonnegative(), title: z.string().max(500).nullable(), status: clipStatusSchema, startSec: z.number().nonnegative(), endSec: z.number().nonnegative(), durationSec: z.number().nonnegative(), hookText: text, reasoning: text, category: clipCategorySchema, platformFit: z.array(clipPlatformTargetSchema), scores: z.strictObject({ virality: z.number().min(0).max(100), hookStrength: z.number().min(0).max(100), emotionalIntensity: z.number().min(0).max(100), storyCompleteness: z.number().min(0).max(100), pacing: z.number().min(0).max(100), durationOptimality: z.number().min(0).max(100) }), hasPreview: z.boolean(), transcriptExcerpt: z.string().max(2_000).optional(), reviewUrl: link });
-export const exportViewSchema = z.strictObject({ exportId: id, projectId: id, clipId: id, editorRevision: z.number().int().nonnegative(), currentEditorRevision: z.number().int().nonnegative(), isOlderVersion: z.boolean(), resolution: clipRenderResolutionSchema, watermark: z.boolean(), status: clipExportStatusSchema, progress: z.number().min(0).max(100), createdAt: date, completedAt: date.nullable(), variants: z.array(z.strictObject({ variantId: id, aspectRatio: clipAspectRatioSchema, resolution: clipRenderResolutionSchema, status: z.enum(["pending", "rendering", "completed", "failed"]), hasAsset: z.boolean(), durationSeconds: z.number().nonnegative().nullable() })), reviewUrl: link });
+export const exportViewSchema = z.strictObject({ exportId: id, projectId: id, clipId: id, editorRevision: z.number().int().nonnegative(), currentEditorRevision: z.number().int().nonnegative(), isOlderVersion: z.boolean(), resolution: clipExportResolutionSchema, watermark: z.boolean(), status: clipExportStatusSchema, progress: z.number().min(0).max(100), createdAt: date, completedAt: date.nullable(), variants: z.array(z.strictObject({ variantId: id, aspectRatio: clipAspectRatioSchema, resolution: clipExportResolutionSchema, status: z.enum(["pending", "rendering", "completed", "failed"]), hasAsset: z.boolean(), durationSeconds: z.number().nonnegative().nullable() })), reviewUrl: link });
 
 /** A Recipe as integrations see it: the generation settings a request would
  * send inline, plus the Brand Profile, language, and finishing. */

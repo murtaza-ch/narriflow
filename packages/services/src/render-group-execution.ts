@@ -6,6 +6,7 @@ import { decodeRenderExecutionInput, encodeRenderExecutionInput } from "./render
 import { prepareRenderArtifact, renderArtifactBindingHash } from "./render-artifact";
 import type { ClipPreparationService, ReadyClipPreparation } from "./clip-preparation";
 import { RenderGroupLifecycle } from "./render-group-lifecycle";
+import { renderGroupConfigurationFromIdentity, type RenderGroupConfiguration } from "./render-group-contract";
 import type { NativeValidationPreparation } from "./native-validation-execution";
 import { createExecutorControl, ExecutorControlError, type ExecutorArtifactHead } from "./executor-control";
 import type { ExecutorArtifactCommit } from "./executor-domain-control";
@@ -115,9 +116,9 @@ export class RenderGroupExecutionService {
 }
 
 /** The frozen edit and watermark agree with the group's configuration, and an automatic group's work revision with that edit. */
-export function capsuleMatchesWork(input: Pick<RenderExecutionInput, "edit" | "watermark">, work: { editorRevision: number | null }, configuration: unknown): boolean {
-  return Array.isArray(configuration) && configuration.length === 5 && input.edit.editorRevision === configuration[2] && input.watermark === configuration[4] &&
-    (configuration[0] !== "automatic" || work.editorRevision === input.edit.editorRevision);
+export function capsuleMatchesWork(input: Pick<RenderExecutionInput, "edit" | "watermark">, work: { editorRevision: number | null }, configuration: RenderGroupConfiguration): boolean {
+  return input.edit.editorRevision === configuration.editorRevision && input.watermark === configuration.watermark &&
+    (configuration.exportId !== null || work.editorRevision === input.edit.editorRevision);
 }
 
 /** Same capsule drives provenance, current output assignments and exact scoped reads. */
@@ -147,12 +148,12 @@ export function createRenderGroupExecution(options: {
     if (!prepared || !work?.input || !work.pending.length ||
       [authority.input, work.input].some(tuple => tuple.storageKey !== prepared.tuple.storageKey || tuple.etag !== prepared.tuple.etag ||
         Number(tuple.byteLength) !== prepared.tuple.byteLength || tuple.sha256 !== prepared.tuple.sha256)) throw new ExecutorControlError("authority_lost");
-    const input = prepared.input, configuration: unknown = JSON.parse(work.exportIdentity);
+    const input = prepared.input, configuration = renderGroupConfigurationFromIdentity(work.clipId, work.exportIdentity);
     if (input.groupId !== ref.groupId || input.workflowRunId !== ref.workflowRunId || input.workSetGeneration !== ref.workSetGeneration ||
       input.preparation.projectId !== ref.projectId || input.preparation.clipId !== work.clipId || input.preparation.preparationId !== work.preparationId || input.preparation.bindingHash !== work.bindingHash ||
       input.preparation.sourceRevision !== work.sourceRevision || input.preparation.source.storageKey !== work.sourceStorageKey ||
       !capsuleMatchesWork(input, work, configuration)) throw new ExecutorControlError("authority_lost");
-    const [, exportId, , , watermark] = configuration as unknown[], pending = work.pending;
+    const { exportId, watermark } = configuration, pending = work.pending;
     if (pending.some(member => {
       const variant = input.variants.find(value => value.renderId === member.id);
       return !variant || variant.aspectRatio !== member.aspectRatio || variant.resolution !== member.resolution || variant.exportVariantId !== member.exportVariantId ||

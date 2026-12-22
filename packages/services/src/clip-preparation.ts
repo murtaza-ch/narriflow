@@ -22,6 +22,7 @@ import { linkedPreparationAdmission, preparationBindingHash, preparationKey, pre
 import { FENCE_RUN_ROUNDS, eligibleAdmittingRunsSql } from "./clip-preparation-runs";
 import type { ExecutorArtifactCommit, ExecutorDomainLock, ExecutorMutationContext, ExecutorMutationResult, ExecutorFailureInput, ExecutorReleaseInput, ExecutorProgressInput, ExecutorExpiryObservation, ExecutorExpiryResult } from "./executor-domain-control";
 import { derivePeaksStorageKey } from "./clip-preview-storage";
+import { renderGroupConfigurationFromIdentity } from "./render-group-contract";
 import type { ExecutorLiveAuthority } from "./executor-control";
 
 type Tx = Prisma.TransactionClient;
@@ -77,6 +78,10 @@ export const clipPreparationRetryDelayMs = (job: Pick<ClipPreparation, "generati
   5000 * 2 ** Math.max(job.chargedAttempts, clipPreparationUnchargedAttempts(job) - 1);
 export class ClipPreparationError extends Error {
   constructor(readonly code: "clip_preparation_unavailable" | "clip_preparation_input_invalid", readonly preparationId?: string) { super(code); this.name = "ClipPreparationError"; }
+}
+function groupConfigurationOf(group: Pick<RenderGroup, "clipId" | "exportIdentity">) {
+  try { return renderGroupConfigurationFromIdentity(group.clipId, group.exportIdentity); }
+  catch { throw new ClipPreparationError("clip_preparation_input_invalid"); }
 }
 export interface ClipPreparationDependencies {
   toolchainFingerprint: string;
@@ -319,23 +324,21 @@ export class ClipPreparationService {
     const liveSource = liveSourceOf({ id: project.id, sourceStorageKey: project.sourceStorageKey, sourceSizeBytes: project.sourceSizeBytes, sourceRevision: project.sourceRevision, sourceProbe: project.sourceProbe }, sourceRow);
     if (!liveSource) throw new ClipPreparationError("clip_preparation_input_invalid");
     const probe = liveSource.sourceProbe;
-    const configuration: unknown = JSON.parse(group.exportIdentity);
-    if (!Array.isArray(configuration) || configuration.length !== 5 || !["automatic", "export"].includes(configuration[0]) ||
-      !Number.isSafeInteger(configuration[2]) || configuration[2] < 0 || typeof configuration[3] !== "string" || typeof configuration[4] !== "boolean") throw new ClipPreparationError("clip_preparation_input_invalid");
-    const frozen = configuration[0] === "export";
-    if ((configuration[1] === null) === frozen || (!frozen && clip.editorRevision !== configuration[2])) throw new ClipPreparationError("clip_preparation_input_invalid");
+    const configuration = groupConfigurationOf(group);
+    const frozen = configuration.exportId !== null;
+    if (!frozen && clip.editorRevision !== configuration.editorRevision) throw new ClipPreparationError("clip_preparation_input_invalid");
     const variants: VariantInputRead[] = rows.flatMap(row => row.variantId ? [{ id: row.variantId, clipId: row.variantClipId,
       workflowRunId: row.variantWorkflowRunId, resolution: row.variantResolution, editorRevision: row.variantEditorRevision,
       clipSnapshot: row.variantClipSnapshot, exportId: row.variantExportId }] : []);
     if (variants.length !== group.memberIds.length || variants.some(variant => variant.clipId !== clip.id || variant.workflowRunId !== group.workflowRunId ||
-      variant.resolution !== configuration[3] || (variant.editorRevision ?? clip.editorRevision) !== configuration[2] || variant.exportId !== configuration[1])) throw new ClipPreparationError("clip_preparation_input_invalid");
+      variant.resolution !== configuration.resolution || (variant.editorRevision ?? clip.editorRevision) !== configuration.editorRevision || variant.exportId !== configuration.exportId)) throw new ClipPreparationError("clip_preparation_input_invalid");
     const document = frozen ? decodeFrozenClipEditorDocument(variants[0]!.clipSnapshot, probe.durationSec) : decodeClipEditorDocumentFromStorage(clip, { durationSec: probe.durationSec, wholeSource: clip.wholeSource });
     const first = frozen ? variants[0]!.clipSnapshot as Record<string, unknown> : clip;
     const wholeSource = first.wholeSource, llmModel = first.llmModel;
     if (typeof wholeSource !== "boolean" || typeof llmModel !== "string" || !llmModel) throw new ClipPreparationError("clip_preparation_input_invalid");
     if (frozen && variants.some(variant => {
       const snapshot = variant.clipSnapshot as Record<string, unknown> | null;
-      return !snapshot || snapshot.editorRevision !== configuration[2] || snapshot.wholeSource !== wholeSource || snapshot.llmModel !== llmModel ||
+      return !snapshot || snapshot.editorRevision !== configuration.editorRevision || snapshot.wholeSource !== wholeSource || snapshot.llmModel !== llmModel ||
         digest(decodeFrozenClipEditorDocument(snapshot, probe.durationSec)) !== digest(document);
     })) throw new ClipPreparationError("clip_preparation_input_invalid");
     if ((group.status === "running" && group.preparationId === null)) throw new ClipPreparationError("clip_preparation_input_invalid");
@@ -348,7 +351,7 @@ export class ClipPreparationService {
       speech: transcriptSpeechReader(tx, project.id), toolchainFingerprint: this.dependencies.toolchainFingerprint, engineHash: this.dependencies.engineHash };
     return { groupId: group.id, projectId: project.id, clipId: clip.id, groupStatus: group.status, linkedPreparationId: group.preparationId, deploymentEpoch: epoch.epoch, clock, groupDeadlineAt,
       permissionExpiresAt: project.expiresAt ?? undefined, clipPreviewStorageKey: snapshot.previewStorageKey, live,
-      edit: { editorRevision: configuration[2] as number, wholeSource, llmModel, document } };
+      edit: { editorRevision: configuration.editorRevision, wholeSource, llmModel, document } };
   }
 
   /** Reuses the same source/editor/export validation without registering any

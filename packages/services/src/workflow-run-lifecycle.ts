@@ -57,7 +57,7 @@ import { brandOwnerForWorkspace } from "./brand-ownership";
 import { acquireLibraryLockShared } from "./library-reference-guard";
 import { encodeSpareMoment } from "./spare-moment";
 import { assertExportSnapshotFilesLive, detectedClipLibraryPlan, readExportSnapshotLibrary, stripDetectedClipRows, type LibraryWriteScope } from "./library-document-writers";
-import { admitCaptionedExportWithinTransaction, resolveClipExportOutput } from "./clip-export.service";
+import { admitCaptionedExportWithinTransaction, resolvePlanRenderOutput } from "./clip-export.service";
 import { clearProjectWatermarksWithinTransaction, type WatermarkClearanceResult } from "./watermark-clearance";
 import { assertSelectionProof, selectionProofPredatesRows, selectionSummaryOf, selectionWritableClips, type ClipSelectionEditorCounts, type ClipSelectionFinalizationResult, type PreparedClipSelectionFinalization } from "./clip-selection-finalization";
 
@@ -2584,7 +2584,7 @@ export class WorkflowRunLifecycle {
         if (pack.mode === "caption_only" && pack.captionedVideo) generationExport = await admitCaptionedExportWithinTransaction(tx, origin, pack.captionedVideo);
         else {
           const workspace = await tx.workspace.findUniqueOrThrow({ where: { id: project.workspaceId }, select: { pricingTier: true } });
-          const resolution = resolveClipExportOutput(resolvePricingTier(workspace.pricingTier), "1080p").granted.resolution;
+          const resolution = resolvePlanRenderOutput(resolvePricingTier(workspace.pricingTier), "1080p").resolution;
           renders = deliveredClipIds.map(clipId => ({ clipId, aspectRatio: clipAspectRatioToDb[pack.defaultAspectRatio], resolution, status: "pending" }));
         }
         const render = await this.admitAutoRenderWorkWithinTransaction(tx, origin, { idempotencyKey: `auto-render-${run.id}`, renders });
@@ -2682,7 +2682,7 @@ export class WorkflowRunLifecycle {
       const configurations: RenderGroupAdmission[] = existingGroups
         ? existingGroups.map(group => ({ configuration: renderGroupConfigurationFromIdentity(group.clipId, group.exportIdentity), variantIds: group.members.map(member => member.clipRenderId) }))
         : partitionRenderGroups(await tx.clipRender.findMany({ where: { workflowRunId: run.id }, orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-          select: { id: true, clipId: true, resolution: true, editorRevision: true, clip: { select: { editorRevision: true } }, exportVariant: { select: { exportId: true, watermark: true } } } }),
+          select: { id: true, clipId: true, aspectRatio: true, resolution: true, editorRevision: true, clip: { select: { editorRevision: true } }, exportVariant: { select: { exportId: true, watermark: true } } } }),
           !hasFeature(resolvePricingTier(workspace.pricingTier), "export.noWatermark"));
       const groups = await admitRenderGroupsWithinTransaction(tx, { workflowRunId: run.id, projectId: run.projectId, groups: configurations });
       await tx.workflowRun.update({ where: { id: run.id }, data: { status: "waiting", attemptId: null, leaseOwner: null, leaseExpiresAt: null, heartbeatAt: null, nextAttemptAt: null } });

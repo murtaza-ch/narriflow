@@ -51,7 +51,7 @@ async function harness(options: { dub: boolean; dubOverrides?: Record<string, un
   const project = { id: ids.project, workspaceId: ids.workspace, sourceRevision: 1, sourceStorageKey: object.storageKey, brandSnapshot: null, languageCode: "en", transcript: { languageCode: "en" },
     workspace: { id: ids.workspace, ownerUserId: id(), personalOwnerUserId: null, pricingTier: "free" } };
   const group = { id: ids.group, generation: 1, deploymentEpoch: 1, preparationId: raw.preparationId, clipId: ids.clip, workflowRunId: ids.run, workSetGeneration: id(),
-    exportIdentity: JSON.stringify(["automatic", ids.exported, 4, 1, true]), members: [{ clipRenderId: ids.render, invalidatedAt: null }], workflowRun: { project } };
+    exportIdentity: JSON.stringify(["export", ids.exported, 4, "720p", true]), members: [{ clipRenderId: ids.render, invalidatedAt: null }], workflowRun: { project } };
   const render = { id: ids.render, aspectRatio: "ratio_9_16", resolution: "720p", exportVariantId: ids.variant, exportVariant: { exportId: ids.exported, watermark: true },
     clipSnapshot: { index: 0, title: null, hookText: "frozen", category: "hook", ...(options.layout ? { layoutEvidence: options.layout.frozen } : {}) } };
   const dubRow = { id: ids.dub, projectId: ids.project, clipId: ids.clip, status: "completed", targetLanguageCode: "ur", requestHash, editorRevision: 4,

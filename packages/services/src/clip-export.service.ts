@@ -12,17 +12,23 @@ import {
   clipAspectRatioFromDb,
   clipAspectRatioOptions,
   clipAspectRatioToDb,
-  clipRenderResolutionSchema,
+  clipExportResolutionSchema,
+  clip4kRefusal,
   type ClipAspectRatio,
+  type ClipExportOutputReason,
+  type ClipExportResolution,
   type ClipExportSnapshot,
   type ClipExportStatus,
   type ClipRenderResolution,
   type EditorDocument,
   type PricingTier,
+  clipExportDurationSec,
   clipSourceEdgeSec,
   editorDocumentUsesTransitions,
   isCensorSegmentStale,
   resolvePricingTier,
+  sourceProbeSchema,
+  sourceSupports4k,
 } from "@narriflow/validators";
 import type {
   ExportDownloadGrant,
@@ -38,7 +44,7 @@ import { brandOwnerForWorkspace, brandOwnerWhereFor } from "./brand-ownership";
 import { analyticsService } from "./analytics.service";
 import { accessibleProjectWhere, guestAccessibleProjectWhere } from "./project-access";
 import { headObject, presignDownloadUrl } from "./r2-storage";
-import { clipExportSubtitleFiles, effectiveCaptionLanguage } from "./clip-export-subtitles";
+import { clipExportSubtitleFiles, effectiveCaptionLanguage, resolveRenderedClipDocument } from "./clip-export-subtitles";
 import { workspaceService } from "./workspace.service";
 import { WorkflowRunLifecycle, type WorkflowAttemptRef } from "./workflow-run-lifecycle";
 import { projectHasLiveSource } from "./clip-preparation";
@@ -166,7 +172,7 @@ export function clipExportSubtitleBaseName(clipTitle: string, editorRevision: nu
 export function clipExportDownloadFileName(input: {
   clipTitle: string;
   aspectRatio: ClipAspectRatio;
-  resolution: ClipRenderResolution;
+  resolution: ClipExportResolution;
   editorRevision: number;
 }): string {
   const titleSlug = clipTitleSlug(input.clipTitle);
@@ -179,7 +185,7 @@ export function clipExportDownloadFileName(input: {
 export function buildClipExportFingerprint(input: {
   editorRevision: number;
   aspectRatios: ClipAspectRatio[];
-  resolution: ClipRenderResolution;
+  resolution: ClipExportResolution;
   watermark: boolean;
   /** A dub's video export is its own output, never an ordinary export's match. */
   dubId?: string;
@@ -200,21 +206,36 @@ export function buildClipExportFingerprint(input: {
 }
 
 export interface ClipExportOutput {
-  requested: { resolution: ClipRenderResolution };
-  granted: { resolution: ClipRenderResolution; watermark: boolean };
-  /** Set when the plan changed the requested output. */
-  reason: "plan_limit" | null;
+  requested: { resolution: ClipExportResolution };
+  granted: { resolution: ClipExportResolution; watermark: boolean };
+  /** Set when the granted output differs from the requested one. */
+  reason: ClipExportOutputReason | null;
 }
 
-/** Exports never change silently: callers see what they asked for, what the
- * plan grants, and why the two differ. */
-export function resolveClipExportOutput(tier: PricingTier, requested: ClipRenderResolution): ClipExportOutput {
-  const resolution = requested === "1080p" && !hasFeature(tier, "export.1080p") ? "720p" : requested;
-  const watermark = !hasFeature(tier, "export.noWatermark");
+/** What the plan grants a render nobody chose 4K for: automatic and batch renders, dubs, captioned
+ * videos and reissued files. The type keeps 4K out of them. */
+export function resolvePlanRenderOutput(tier: PricingTier, requested: ClipRenderResolution): { resolution: ClipRenderResolution; watermark: boolean } {
+  return {
+    resolution: requested === "1080p" && !hasFeature(tier, "export.1080p") ? "720p" : requested,
+    watermark: !hasFeature(tier, "export.noWatermark"),
+  };
+}
+
+/** Exports never change silently: callers see what they asked for, what is
+ * granted, and why the two differ. 4K depends on the clip as well as the plan;
+ * the plan is named first because it applies to every clip. */
+export function resolveClipExportOutput(
+  tier: PricingTier,
+  requested: ClipExportResolution,
+  clip: Parameters<typeof clip4kRefusal>[0],
+): ClipExportOutput {
+  const plan = resolvePlanRenderOutput(tier, requested === "4k" ? "1080p" : requested);
+  const refusal = requested !== "4k" ? null : hasFeature(tier, "export.4k") ? clip4kRefusal(clip) : "plan_limit";
+  const resolution = requested === "4k" && !refusal ? "4k" : plan.resolution;
   return {
     requested: { resolution: requested },
-    granted: { resolution, watermark },
-    reason: resolution !== requested || watermark ? "plan_limit" : null,
+    granted: { resolution, watermark: plan.watermark },
+    reason: refusal ?? (resolution !== requested || plan.watermark ? "plan_limit" : null),
   };
 }
 
@@ -299,7 +320,7 @@ export async function findCoveringInFlightExport(
   input: {
     clipId: string;
     editorRevision: number;
-    resolution: ClipRenderResolution;
+    resolution: ClipExportResolution;
     watermark: boolean;
     aspectRatios: ClipAspectRatio[];
   },
@@ -336,7 +357,7 @@ async function upsertClipExport(
     clip: Parameters<typeof frozenClipSnapshot>[0];
     sourceDurationSec: number | null;
     fingerprint: string;
-    resolution: ClipRenderResolution;
+    resolution: ClipExportResolution;
     watermark: boolean;
     aspectRatios: ClipAspectRatio[];
     /** Set for a dub's video export; every other export has none. */
@@ -401,7 +422,7 @@ export async function admitCaptionedExportWithinTransaction(tx: Prisma.Transacti
         },
       });
       if (!clip) throw new ClipExportError("clip_not_found", "Clip not found");
-      const { granted } = resolveClipExportOutput(resolvePricingTier(clip.project.workspace.pricingTier), settings.resolution);
+      const granted = resolvePlanRenderOutput(resolvePricingTier(clip.project.workspace.pricingTier), settings.resolution);
       const aspectRatios = normalizeAspectRatios(settings.aspectRatios);
       const { row } = await upsertClipExport(tx, {
         workspaceId: clip.project.workspaceId,
@@ -461,7 +482,7 @@ export async function admitDubExportWithinTransaction(
     durationSec: clipSourceEdgeSec(clip.project),
     wholeSource: clip.wholeSource,
   }));
-  const { granted } = resolveClipExportOutput(tier, "1080p");
+  const granted = resolvePlanRenderOutput(tier, "1080p");
   const aspectRatios = [target.aspectRatio];
   const { row } = await upsertClipExport(tx, {
     workspaceId: target.workspaceId,
@@ -517,7 +538,7 @@ async function toExportSnapshot(
     row.variants.map(async (variant) => {
       const aspectRatioDb = clipAspectRatioDbSchema.parse(variant.aspectRatio);
       const aspectRatio = clipAspectRatioFromDb[aspectRatioDb];
-      const resolution = clipRenderResolutionSchema.parse(variant.resolution);
+      const resolution = clipExportResolutionSchema.parse(variant.resolution);
       const [previewUrl, downloadUrl] =
         includeDownloadUrls && variant.status === "completed" && variant.storageKey
           ? await Promise.all([
@@ -561,7 +582,7 @@ async function toExportSnapshot(
     editorRevision: row.editorRevision,
     currentEditorRevision: row.clip.editorRevision,
     isOlderVersion: row.clip.editorRevision > row.editorRevision,
-    resolution: clipRenderResolutionSchema.parse(row.resolution),
+    resolution: clipExportResolutionSchema.parse(row.resolution),
     watermark: row.watermark,
     status: row.status as ClipExportStatus,
     progress: row.progress,
@@ -713,7 +734,7 @@ export class ClipExportService {
     input: {
       expectedRevision: number;
       aspectRatios: ClipAspectRatio[];
-      resolution: ClipRenderResolution;
+      resolution: ClipExportResolution;
     },
     idempotencyKey: string,
     mutation?: IntegrationMutation,
@@ -721,7 +742,7 @@ export class ClipExportService {
     await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "processing.consume");
     const prisma = requirePrisma();
     let clip: NonNullable<Awaited<ReturnType<typeof loadClip>>>;
-    let resolution: ClipRenderResolution;
+    let resolution: ClipExportResolution;
     let watermark: boolean;
     let aspectRatios: ClipAspectRatio[];
     let fingerprint: string;
@@ -790,7 +811,11 @@ export class ClipExportService {
         })),
       );
 
-      output = resolveClipExportOutput(tier, input.resolution);
+      const rendered = resolveRenderedClipDocument(clip, clipSourceEdgeSec(clip.project));
+      output = resolveClipExportOutput(tier, input.resolution, {
+        sourceSupports4k: sourceSupports4k(sourceProbeSchema.safeParse(clip.project.sourceProbe).data ?? null),
+        durationSec: clipExportDurationSec({ ...rendered, startSec: rendered.clipStartSec, endSec: rendered.clipEndSec }),
+      });
       ({ resolution, watermark } = output.granted);
       aspectRatios = normalizeAspectRatios(input.aspectRatios);
       fingerprint = buildClipExportFingerprint({
@@ -944,7 +969,7 @@ export class ClipExportService {
     const expiresAt = new Date(Date.now() + EXPORT_DOWNLOAD_TTL_SECONDS * 1000).toISOString();
     const variants = await Promise.all(ready.map(async (variant) => {
       const aspectRatio = clipAspectRatioFromDb[clipAspectRatioDbSchema.parse(variant.aspectRatio)];
-      const resolution = clipRenderResolutionSchema.parse(variant.resolution);
+      const resolution = clipExportResolutionSchema.parse(variant.resolution);
       const fileName = clipExportDownloadFileName({ clipTitle, aspectRatio, resolution, editorRevision: row.editorRevision });
       return {
         variantId: variant.id, aspectRatio, resolution, watermark: variant.watermark, fileName,

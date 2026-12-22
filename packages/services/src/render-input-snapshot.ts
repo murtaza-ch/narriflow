@@ -8,6 +8,7 @@ import { documentFontReferences } from "./brand-font-contract";
 import type { ReadyClipPreparation } from "./clip-preparation";
 import { effectiveCaptionLanguage } from "./clip-export-subtitles";
 import type { ExecutorArtifactCommit } from "./executor-domain-control";
+import { renderGroupConfigurationFromIdentity } from "./render-group-contract";
 import { renderDubSegments, renderDubTimingArtifact, verifyRenderDub, type RenderDubSource } from "./render-dub";
 
 type AssetObject = ReturnType<typeof renderAssetObjectSchema.parse>;
@@ -63,8 +64,7 @@ export function createRenderInputSnapshot(database: PrismaClient, dependencies: 
       return { group, project, variants, visuals, fonts, audio, dub, layoutEvidence: stored.layoutEvidence, clip: { index: stored.index } };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
     const { group, project } = metadata;
-    const configuration: unknown = JSON.parse(group.exportIdentity);
-    if (!Array.isArray(configuration) || configuration.length !== 5 || typeof configuration[4] !== "boolean") throw new Error("render_input_invalid");
+    const configuration = renderGroupConfigurationFromIdentity(group.clipId, group.exportIdentity);
     const freeze = async (key: string, expectedSha?: string, expectedBytes?: number): Promise<AssetObject | null> => {
       const value = await dependencies.object(key);
       if (!value) return null;
@@ -98,7 +98,7 @@ export function createRenderInputSnapshot(database: PrismaClient, dependencies: 
     const layout = chooseRenderLayoutEvidence({ clipEvidence: metadata.layoutEvidence, prepared: ready.result.layout,
       window: { startSec: timing.startSec, endSec: timing.endSec }, sourceIdentity: compositionAssetRef("source", preparation.projectId) });
     return renderExecutionInputSchema.parse({ version: 1, kind: "render_group", groupId: group.id, workflowRunId: group.workflowRunId, workSetGeneration: group.workSetGeneration,
-      watermark: configuration[4],
+      watermark: configuration.watermark,
       preparation, edit, prepared: { result: ready.result, layout }, workspace: { id: project.workspaceId, ownerUserId: project.workspace.ownerUserId, pricingTier: resolvePricingTier(project.workspace.pricingTier) },
       captionLanguage: dubInput ? dubInput.language : effectiveCaptionLanguage(project), brandSnapshot: project.brandSnapshot, dub: dubInput, clip, variants,
       assets: { visuals, fonts, audio, logo: logoObject ? { name: "brand_logo", object: logoObject } : null } });

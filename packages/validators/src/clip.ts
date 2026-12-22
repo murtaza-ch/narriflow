@@ -464,6 +464,8 @@ export type ClipAspectRatioDb = z.infer<typeof clipAspectRatioDbSchema>;
 export type ClipRenderVariant = z.infer<typeof clipRenderVariantSchema>;
 export type ClipRenderResolution = z.infer<typeof clipRenderResolutionSchema>;
 export type ClipExportResolution = z.infer<typeof clipExportResolutionSchema>;
+/** A resolution as people read it. */
+export const CLIP_EXPORT_RESOLUTION_LABELS: Record<ClipExportResolution, string> = { "720p": "720p", "1080p": "1080p", "4k": "4K" };
 export type ClipSnapshot = z.infer<typeof clipSnapshotSchema>;
 /**
  * A clip as the Project page lists it: its transcript lines without per-word timings. The page shows each line's

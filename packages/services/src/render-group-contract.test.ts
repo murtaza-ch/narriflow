@@ -3,7 +3,9 @@ import type { RenderGroupStatus } from "@prisma/client";
 import {
   deriveRenderGroupSettlement,
   deriveRenderParentSettlement,
+  partitionRenderGroups,
   renderGroupChargeTransition,
+  renderGroupConfigurationFromIdentity,
   renderGroupExportIdentity,
   renderGroupExecutionInputHash,
   renderGroupOwnsMember,
@@ -64,6 +66,34 @@ describe("Render Group identity and fencing", () => {
       { ...config, exportId: "export-b" }, { ...config, exportId: null },
       { ...config, editorRevision: 8 }, { ...config, resolution: "720p" }, { ...config, watermark: true },
     ]) expect(renderGroupExportIdentity(changed)).not.toBe(identity);
+  });
+
+  test("a 4K export is one group per aspect ratio, each naming its own; 720p and 1080p identities are unchanged", () => {
+    const row = (id: string, aspectRatio: string, resolution: string, exportId: string | null = "export-a") => ({ id, clipId: "clip", aspectRatio, resolution, editorRevision: 7,
+      clip: { editorRevision: 9 }, exportVariant: exportId ? { exportId, watermark: false } : null });
+    const sealed = (rows: ReturnType<typeof row>[]) => partitionRenderGroups(rows, true).map(group => [renderGroupExportIdentity(group.configuration), group.variantIds]);
+    expect(sealed([row("a", "ratio_9_16", "1080p"), row("b", "ratio_1_1", "1080p"), row("c", "ratio_9_16", "1080p", null)])).toEqual([
+      ['["export","export-a",7,"1080p",false]', ["a", "b"]], ['["automatic",null,7,"1080p",true]', ["c"]]]);
+    expect(sealed([row("a", "ratio_9_16", "4k"), row("b", "ratio_1_1", "4k")])).toEqual([
+      ['["export","export-a",7,"4k",false,"ratio_9_16"]', ["a"]], ['["export","export-a",7,"4k",false,"ratio_1_1"]', ["b"]]]);
+  });
+
+  test("a replay rebuilds the sealed configuration, and refuses an identity whose shape does not fit its resolution", () => {
+    const sharp = { clipId: "clip", exportId: "export-a", editorRevision: 7, resolution: "4k", watermark: false, aspectRatio: "ratio_9_16" };
+    const full = { clipId: "clip", exportId: null, editorRevision: 7, resolution: "1080p", watermark: true };
+    for (const configuration of [sharp, full])
+      expect(renderGroupConfigurationFromIdentity("clip", renderGroupExportIdentity(configuration))).toEqual(configuration);
+    for (const identity of ['["export","export-a",7,"4k",false]', '["export","export-a",7,"1080p",false,"ratio_9_16"]', '["export","export-a",7,"4k",false,""]', '["export",null,7,"1080p",false]', '"text"'])
+      expect(() => renderGroupConfigurationFromIdentity("clip", identity)).toThrow("render_group_configuration_invalid");
+  });
+
+  test("the dispatch hash tells two aspect ratios of one 4K export apart", async () => {
+    const hash = (aspectRatio: string) => {
+      const configuration = { clipId: "clip", exportId: "export-a", editorRevision: 7, resolution: "4k", watermark: false, aspectRatio };
+      return renderGroupExecutionInputHash({ parentInputHash: "a".repeat(64), workflowRunId: "run", groupId: "group", workSetGeneration: "work-set",
+        exportIdentity: renderGroupExportIdentity(configuration), memberIds: ["a"], configuration });
+    };
+    expect(await hash("ratio_9_16")).not.toBe(await hash("ratio_1_1"));
   });
 
   test("coordinator reclaim leaves the same generation and healthy child valid", () => {
