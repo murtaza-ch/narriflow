@@ -1,6 +1,6 @@
 import {getNotificationExecution} from "@narriflow/services/notification-execution-runtime";
 import {getGenerationFinishing} from "@narriflow/services/generation-finishing-runtime";
-import { deliverExecutionDispatches, getExecutionDispatch } from "@narriflow/services/execution-dispatch-runtime";
+import { deliverExecutionDispatches } from "@narriflow/services/execution-dispatch-runtime";
 import { getPrismaClient } from "@narriflow/db/client";
 import { readExecutionDispatch, type ExecutionDispatchRecord } from "@narriflow/services/execution-dispatch";
 import { noticeJobWake } from "@narriflow/services/workspace-notice";
@@ -243,7 +243,7 @@ export function workflowDomainRegistry(bindings: ApiWorkerBindings): WorkflowHan
   const publication = createPublicationDriver({ now: Date.now,
     prepare: reference => getPublicationExecution().prepareExecution(reference),
     expire: async (deadline, deliveryId) => (await createWorkerExecutor(deadline.reference,bindings)).control.expireDeadline({ deadline, deliveryId }),
-    deliver: ids => Promise.all(ids.map(id => getExecutionDispatch().deliver(id))),
+    deliver: ids => deliverNativeDispatches(bindings, ids),
     watchAcquisition,
   });
   const maintenance: WorkflowCommandHandler = async ({ reference, instanceId }) => {

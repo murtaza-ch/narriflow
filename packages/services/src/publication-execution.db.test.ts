@@ -291,6 +291,13 @@ suite("Revision-bound publication execution", () => {
 			},
 			register,
 		});
+		// The driver delivers what a waiting publication names.
+		const prepareExecution = domain.prepareExecution.bind(domain);
+		domain.prepareExecution = async (value) => {
+			const prepared = await prepareExecution(value);
+			if (prepared.kind === "waiting") await register(prepared.dispatchIds);
+			return prepared;
+		};
 		const control = createExecutorControl({
 			database: db,
 			domain,

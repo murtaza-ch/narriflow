@@ -296,8 +296,8 @@ export class ExportBundleExecution extends WorkflowRunLifecycle {
       if(attempt.functionName!=='export_bundle'||attempt.operationDeadlineAt.getTime()!==state.bundle.operationDeadlineAt.getTime()||attempt.inputStorageKey!==object.storageKey||attempt.inputEtag!==object.etag||attempt.inputByteLength!==BigInt(object.byteLength)||attempt.inputChecksumSha256!==object.sha256||state.run.status==='running'&&state.run.attemptId!==attempt.attemptToken)return invalid();
       return {kind:'waiting' as const,deadline:{reference:native.reference,attemptToken:attempt.attemptToken,kind:'operation' as const,observedDeadlineAt:state.bundle.operationDeadlineAt.toISOString()},deliveryId:initial.watchdog.reference.dispatchId,dispatchIds:[initial.watchdog.reference.dispatchId,native.reference.dispatchId]};
     });
-    if(!prepared)return {kind:'terminal'};
-    await this.bundleDependencies.register(prepared.dispatchIds);return prepared;
+    // The driver confirms the watchdog and then starts the build, without a client while Modal answers.
+    return prepared??{kind:'terminal'};
   }
 }
 
