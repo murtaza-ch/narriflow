@@ -185,7 +185,7 @@ class ScopedSourceSink:
             async with asyncio.timeout(SOURCE_THUMBNAIL_TIMEOUT_SECONDS):
                 result = await self._run([self._bun, str(Path(__file__).resolve().parents[2] / 'src/source-thumbnails-cli.ts')],
                     input_bytes=json.dumps({'sourcePath': str(artifact.path.resolve()), 'outputDirectory': str(artifact.path.parent.resolve()),
-                        'durationSec': artifact.probe['sourceProbe']['durationSec']}).encode(), env=_environment(),
+                        'durationSec': artifact.probe['sourceProbe']['durationSec'], 'video': artifact.probe['facts']['videos'][0]}).encode(), env=_environment(),
                     timeout_seconds=min(20, self.session.remaining_seconds), max_file_bytes=256*1024,
                     on_start=self.session.on_process_start, cancel_event=ChildCancellation(self.session.cancel_event))
                 self.session.assert_live()

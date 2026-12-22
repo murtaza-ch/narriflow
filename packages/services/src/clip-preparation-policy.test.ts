@@ -11,8 +11,8 @@ test("speech for the preparation is every source utterance touching the padded w
   expect(clipPreparationSpeech([], { startSec: 0, endSec: 10 })).toEqual([]);
 });
 
-test("policy version 11 is part of the engine identity", () => {
-  expect(CLIP_PREPARATION_POLICY.version).toBe(11);
+test("policy version 12 is part of the engine identity", () => {
+  expect(CLIP_PREPARATION_POLICY.version).toBe(12);
 });
 
 test.each([150, 180])("a %i s document is prepared whole", (durationSec) => {

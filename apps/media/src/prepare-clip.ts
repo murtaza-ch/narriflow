@@ -8,7 +8,7 @@ import { sourceProbeSchema } from "@narriflow/validators";
 import type { ClipPreparationInput, ClipPreparationResult } from "@narriflow/validators/clip-preparation";
 import { analyzeLayoutEvidence, type LayoutDetectionInput, type LayoutEvidenceDetectors } from "./layout-evidence";
 import { createLayoutEvidenceDetectors } from "./layout-evidence-runtime";
-import { hdrColorOf } from "./composition-ffmpeg-adapter";
+import { hdrColorOf } from "./hdr-to-sdr";
 import type { RenderConfig } from "./render-config";
 import { renderEncodeDeadlineMs } from "./render-resource-budget";
 import { executorProcessFailure, resolveDisplayGeometry, type WorkerProcessModule } from "./worker-process";
@@ -53,10 +53,11 @@ export async function prepareClip(options: {
   const gridRate = probe.hasVideo ? probe.videoClock?.constantRate : null;
   const gridSeekSec = gridRate ? await timed("gridSeek", () => resolveSourceFrameGridSeek({ workerProcess, sourcePath: options.sourcePath, seekSec: window.startSec, rate: gridRate, signal,
     deadlineMs: config.probeCommandTimeoutMs, openArgs: HTTP_SOURCE_ARGS })) : 0;
-  const args = probe.hasVideo ? buildClipPreviewArgs({ ...shared, hasAudio: probe.hasAudio, frameRate: expected.frameRate, variableClock: Boolean(gridRate), gridSeekSec,
+  const hdr = hdrColorOf(probe);
+  const args = probe.hasVideo ? buildClipPreviewArgs({ ...shared, hdr, hasAudio: probe.hasAudio, frameRate: expected.frameRate, variableClock: Boolean(gridRate), gridSeekSec,
     ...(geometry.anamorphic ? { squarePixelAspect: geometry.width / geometry.height } : {}) })
     : buildAudiogramPreviewArgs({ ...shared, highlightColor: input.audiogramColor });
-  const deadlineMs = renderEncodeDeadlineMs({ editedDurationSec: window.durationSec, sourceWidth: probe.width, sourceHeight: probe.height, hdr: hdrColorOf(probe) !== null }, config);
+  const deadlineMs = renderEncodeDeadlineMs({ editedDurationSec: window.durationSec, sourceWidth: probe.width, sourceHeight: probe.height, hdr: hdr !== null }, config);
   await timed("preview", () => encodeAndValidateClipPreview({ workerProcess, signal, args, outputPath: previewPath, expected, deadlineMs }));
   const extractPeaks = async (): Promise<string | null> => {
     if (!probe.hasAudio) return null;
