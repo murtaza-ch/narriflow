@@ -371,6 +371,8 @@ describe("the live read's deadline", () => {
   }
 
   test("sockets that drop 10 minutes after the last read: 40 tabs read across the whole period, not together", async () => {
+    // The jitter comes from the clock, so the start is fixed: about one start in 40 puts 11 tabs inside 5 seconds.
+    jest.setSystemTime(new Date("2026-12-22T00:00:00.000Z"));
     const tabs: ReturnType<typeof quiet>[] = [];
     /** A tab on a healthy page with nothing the live read follows, until its socket drops. */
     function quiet(index: number) {
