@@ -25,7 +25,7 @@ The immutable request fact set whose actor user ID always names the signed-in pe
 _Avoid_: Workspace user, effective user, owner-as-user
 
 **Database Slot**:
-One of the three connected database clients an API Worker isolate may hold at a time (ADR 0034). A scope takes a slot at its first query, not when it opens, and returns it after the client disconnects. A fetch waits up to 4 s and a Workflow step or wake message up to 8 s; a scope still waiting is refused as busy (503 `database_busy`, or a retried step or message). A scope nested in one that holds a slot borrows without waiting; a scope reopening after release and cron wait, then take a slot over the cap rather than be refused.
+One of the six connected database clients an API Worker isolate may hold at a time (ADR 0034). A scope takes a slot at its first query, not when it opens, and returns it after the client disconnects. A fetch waits up to 4 s and a Workflow step or wake message up to 8 s; a scope still waiting is refused as busy (503 `database_busy`, or a retried step or message). A scope nested in one that holds a slot borrows without waiting; a scope reopening after release and cron wait, then take a slot over the cap rather than be refused.
 _Avoid_: Connection (Hyperdrive owns connections), pool slot
 
 **Database Lane**:

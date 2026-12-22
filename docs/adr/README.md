@@ -39,4 +39,4 @@ Add an ADR when a decision is costly to reverse, would surprise a reader without
 - [0031: Media Overlays share one geometry and one timing rule; animated images have one decoder; library deletes meet writers on one lock](0031-media-overlays.md)
 - [0032: Picture effects are single-stream; Seams are keyed by source time; one effect tree serves preview and export](0032-picture-effects.md)
 - [0033: One editor pass over the proposer pool picks, cuts and ranks the clips](0033-clip-selection-editor-pass.md)
-- [0034: Database admission is per isolate: three Database Slots, bounded waits](0034-database-slots.md)
+- [0034: Database admission is per isolate: six Database Slots, bounded waits](0034-database-slots.md)
