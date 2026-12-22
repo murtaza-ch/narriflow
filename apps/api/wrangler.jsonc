@@ -25,8 +25,8 @@
     { "binding": "OPERATION_DRIVER", "name": "narriflow-operation-dev", "class_name": "OperationDriver" }
   ],
   // Scheduled wakes, deadline checks and delivery retries (src/workflows/wake-consumer.ts). A consumer
-  // runs its five messages at once, because Cloudflare begins a burst with one consumer; three
-  // consumers take at most 15 of the exec lane's 30 origin connections. The consumer sets its own retry
+  // runs its five messages at once, because Cloudflare begins a burst with one consumer and lets one
+  // invocation open six connections; eight consumers take at most 40 of the exec lane's 60 origin connections. The consumer sets its own retry
   // delay, which spends max_retries in about 5.5 minutes, like a Workflow command step.
   "queues": {
     "producers": [{ "binding": "WAKES", "queue": "narriflow-wakes-dev" }],
@@ -35,7 +35,7 @@
       "max_batch_size": 5,
       "max_batch_timeout": 0,
       "max_retries": 10,
-      "max_concurrency": 3,
+      "max_concurrency": 8,
       "dead_letter_queue": "narriflow-wakes-dlq-dev"
     }]
   },
@@ -63,7 +63,7 @@
   ],
   // PostgreSQL admission is reopened only after migrations and runtime wiring.
   // RENDER_MAX_ADMITTED_GROUPS is sized to the database: every admitted group's commands take the
-  // Workspace lock over the exec lane's 30 origin connections, which page traffic does not share. The Modal
+  // Workspace lock over the exec lane's 60 origin connections, which page traffic does not share. The Modal
   // plan's container limit (with publication and lean containers) is only the ceiling.
   "vars": { "ADMISSION_STATE": "open", "APP_ENV": "development", "TRUSTED_CLIENT_IP_HEADER": "cf-connecting-ip", "RENDER_MAX_ADMITTED_GROUPS": "80", "AUDIO_LIBRARY_PUBLIC_ORIGIN": "https://pub-2d1f824c186146b8ade40a818acfee53.r2.dev" }
 }

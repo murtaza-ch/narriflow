@@ -2,9 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { hyperdriveApi, ownerOrigin, parseArguments, provisionLanes, type Origin } from "../apps/api/scripts/database-roles";
 
 const origin: Origin = { host: "ep-test.us-east-1.aws.neon.tech", port: 5432, database: "neondb" };
+const CONNECTIONS = { web: 30, exec: 60 };
 const ids = { "narriflow-dev-web": "a".repeat(32), "narriflow-dev-exec": "b".repeat(32) } as Record<string, string>;
 const existing = (lane: "web" | "exec", change: object = {}) => ({ id: ids[`narriflow-dev-${lane}`]!, name: `narriflow-dev-${lane}`,
-  origin: { ...origin, scheme: "postgres", user: `narriflow_${lane}` }, caching: { disabled: true }, origin_connection_limit: 30, ...change });
+  origin: { ...origin, scheme: "postgres", user: `narriflow_${lane}` }, caching: { disabled: true }, origin_connection_limit: CONNECTIONS[lane], ...change });
 
 const GRANTS = [
   "ALTER ROLE narriflow_web LOGIN NOCREATEDB NOCREATEROLE",
@@ -63,7 +64,7 @@ describe("database lane roles", () => {
     expect(new Set(passwords).size).toBe(2);
     for (const password of passwords) expect(password).toMatch(/^[\w-]{43}$/);
     const config = (lane: "web" | "exec", password: string) => ({ method: "POST", path: "", body: { name: `narriflow-dev-${lane}`,
-      origin: { scheme: "postgres", ...origin, user: `narriflow_${lane}`, password }, caching: { disabled: true }, origin_connection_limit: 30 } });
+      origin: { scheme: "postgres", ...origin, user: `narriflow_${lane}`, password }, caching: { disabled: true }, origin_connection_limit: CONNECTIONS[lane] } });
     expect(writes).toEqual([config("web", passwords[0]!), config("exec", passwords[1]!)]);
     expect(output.slice(-2)).toEqual([`HYPERDRIVE_WEB id: ${ids["narriflow-dev-web"]}`, `HYPERDRIVE_EXEC id: ${ids["narriflow-dev-exec"]}`]);
   });
