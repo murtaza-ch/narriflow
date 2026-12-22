@@ -498,6 +498,14 @@ interface PushPiece extends DrawnPiece {
  */
 const PUSH_IN_RELEASE_FRAMES = 2;
 
+/** FFmpeg refuses an expression nested more than 100 deep, and a plain sum nests once per term: sum in groups. */
+function sum(terms: readonly string[]): string {
+	const size = 16;
+	if (terms.length <= size) return terms.join("+");
+	const groups = Array.from({ length: Math.ceil(terms.length / size) }, (_, group) => terms.slice(group * size, (group + 1) * size));
+	return groups.map((group) => `(${group.join("+")})`).join("+");
+}
+
 /**
  * Push in, one side of every window: each frame is drawn at 11 scales `M = S (1 + radial k / 5)`, k = -5..5, centred on
  * black and averaged (`fps = 11F`, `scale`, `overlay`, `tmix`, keep the 11th of each frame's taps, back on the 1 / F
@@ -538,7 +546,7 @@ function pushInChain(
 		progresses.push(`between(ld(3),${first},${last})*${progress(item, clock.frameTime(frame))}`);
 		trims.push(`${label(`t${index}`)}trim=start_frame=${first}:end_frame=${last + 1},setpts=PTS-STARTPTS${output}`);
 	});
-	const p = `st(4,0*st(3,floor(${tapIndex}/${TAPS}))+${progresses.join("+")})`;
+	const p = `st(4,0*st(3,floor(${tapIndex}/${TAPS}))+${sum(progresses)})`;
 	const { scaleX, radial: smear } = windows[0]!.item.tracks;
 	const scale = printTrack(trackSide(scaleX!, side), p);
 	const radial = printTrack(trackSide(smear!, side), "ld(4)");
@@ -554,7 +562,7 @@ function pushInChain(
 	const scaled = label("s");
 	const base = label("b");
 	return [
-		`${input}select='${reads.join("+")}',settb=${clock.den}/${clock.num},setpts=N,${pad}fps=${clock.text(TAPS)},scale=w='2*round(${num(width / 2)}*${scale}*(1+${radial}*${tap}))':h=-2:${PER_FRAME_SCALE}${scaled}`,
+		`${input}select='${sum(reads)}',settb=${clock.den}/${clock.num},setpts=N,${pad}fps=${clock.text(TAPS)},scale=w='2*round(${num(width / 2)}*${scale}*(1+${radial}*${tap}))':h=-2:${PER_FRAME_SCALE}${scaled}`,
 		`${blackCanvas(clock, canvas, frames, TAPS)}${base}`,
 		`${base}${scaled}overlay=x='(W-w)/2':y='(H-h)/2':eval=frame:shortest=1,tmix=frames=${TAPS},select='eq(mod(round(t*${clock.text(TAPS)}),${TAPS}),${TAPS - 1})',setpts='PTS-${TAPS - 1}/(${clock.text(TAPS)}*TB)',format=${STAGE_PIXEL_FORMAT},setsar=1,split=${windows.length}${windows.map((_, index) => label(`t${index}`)).join("")}`,
 		...trims,

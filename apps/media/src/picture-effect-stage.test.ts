@@ -643,6 +643,12 @@ describe.skipIf(!hasFfmpeg)("real FFmpeg: Push ins that share a chain", () => {
     expect(crcs(windows)).toEqual(expected);
   }, 60_000);
 
+  test("the most Transitions a plan can hold, all Push ins, render every frame", () => {
+    const windows = Array.from({ length: 128 }, (_, i) => push(0.2 + 0.4 * i, 0.3));
+    const lines = frameCrcs(compile(planOf(windows, { durationSec: 52 })).join(";"), testsrc(52));
+    expect(lines).toHaveLength(52 * 30);
+  }, 60_000);
+
   test("memory stays flat: more Push ins add none, and the picture after one does not queue behind it", () => {
     const seconds = 40;
     // FFmpeg's own peak, compared as a ratio: its unit differs between Linux and macOS.
