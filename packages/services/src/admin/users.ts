@@ -16,6 +16,7 @@ import { ExpectedDomainFailureError } from "../expected-domain-failure";
 import type { AdminActionRequest } from "./admin-action";
 import type { AdminActions } from "./admin-action-runtime";
 import { type KeysetClause, keysetPage } from "./keyset";
+import { readStaffUserIds } from "./staff";
 import { fullName, mergeActivity } from "./workspaces";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -57,16 +58,12 @@ const STATUS_WHERE: Record<AdminUserStatus, Prisma.UserWhereInput> = {
   deleted: { deletedAt: { not: null } },
 };
 
-/** `taggedIds` are the users that carry one of the filtered tags. */
+/** `taggedIds` carry one of the filtered tags; `staffIds` have a live staff role. */
 export function userFilters(
   query: AdminUsersListQuery,
-  context: { allowlist: StaffAllowlist; taggedIds: string[]; now: Date },
+  context: { staffIds: string[]; taggedIds: string[]; now: Date },
 ): Prisma.UserWhereInput[] {
-  const staff: Prisma.UserWhereInput = {
-    deletedAt: null,
-    suspendedAt: null,
-    OR: [{ clerkId: { in: [...context.allowlist] } }, { staffMember: { is: { disabledAt: null } } }],
-  };
+  const staff: Prisma.UserWhereInput = { id: { in: context.staffIds }, deletedAt: null, suspendedAt: null };
   return [
     ...(query.q ? [userSearch(query.q)] : []),
     ...(query.status ? [{ OR: query.status.map((status) => STATUS_WHERE[status]) }] : []),
@@ -152,7 +149,8 @@ export function createAdminUsers(options: AdminUsersOptions) {
             distinct: ["targetId"],
           })
         : [];
-      const filters = userFilters(query, { allowlist, taggedIds: tagged.map((tag) => tag.targetId), now });
+      const staffIds = query.staff === undefined ? [] : await readStaffUserIds(db(), allowlist, { disabledAt: null });
+      const filters = userFilters(query, { staffIds, taggedIds: tagged.map((tag) => tag.targetId), now });
       const field = query.sort.slice(0, query.sort.indexOf(":")) as "createdAt" | "lastSignInAt" | "primaryEmail";
       const page = await keysetPage({
         sort: query.sort,

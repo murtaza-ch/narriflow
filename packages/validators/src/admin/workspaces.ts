@@ -48,6 +48,9 @@ export const adminWorkspaceRowSchema = z.object({
   billingInterval: z.string().nullable(),
   providerStatus: z.string().nullable(),
   billingHealth: z.string().nullable(),
+  cancelAtPeriodEnd: z.boolean(),
+  /** The Stripe customer. */
+  customerId: z.string().nullable(),
   status,
   /** This UTC month. `used` includes credits held by running work. */
   credits: z.object({ used: z.number(), limit: z.number() }),

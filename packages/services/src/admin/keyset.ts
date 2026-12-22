@@ -25,7 +25,10 @@ interface KeysetOptions<Row> {
   type: "date" | "string" | "number";
   /** Rows without a value come last in both directions. */
   nullable?: boolean;
-  /** `clause(column)` names the database column when it is not the sort field. */
+  /**
+   * Reads one range; a nullable sort may ask twice. `clause(column)` names the
+   * database column when it is not the sort field.
+   */
   rows(clause: (column?: string) => KeysetClause): Promise<Row[]>;
   position(row: Row): KeysetPosition;
 }
@@ -76,6 +79,11 @@ function decodeCursor(
 /**
  * One page of an admin list, ordered by (sort column, ID) so equal values are
  * neither skipped nor repeated. No total count is read.
+ *
+ * Every read is one range of the (column, ID) index, so page 400 costs what
+ * page 1 does. That is why a cursor also bounds the column on its own: an
+ * index cannot start from the `OR`. It is also why rows without a value, which
+ * come last, are a second read and not `NULLS LAST`.
  */
 export async function keysetPage<Row>(options: KeysetOptions<Row>): Promise<AdminPage<Row>> {
   const separator = options.sort.lastIndexOf(":");
@@ -83,26 +91,31 @@ export async function keysetPage<Row>(options: KeysetOptions<Row>): Promise<Admi
   const direction = options.sort.slice(separator + 1) === "asc" ? "asc" : "desc";
   const after = direction === "asc" ? "gt" : "lt";
   const position = options.cursor ? decodeCursor(options.cursor, options) : null;
+  const wanted = options.limit + 1;
 
-  const rows = await options.rows((column = field) => {
-    let where: KeysetClause["where"] = {};
-    if (position && position.value === null) {
-      where = { [column]: null, id: { [after]: position.id } };
-    } else if (position) {
-      where = {
-        OR: [
-          { [column]: { [after]: position.value } },
-          { [column]: position.value, id: { [after]: position.id } },
-          ...(options.nullable ? [{ [column]: null }] : []),
-        ],
-      };
-    }
+  const valued = (column: string): KeysetClause["where"] => {
+    if (!position) return options.nullable ? { [column]: { not: null } } : {};
     return {
-      where,
-      orderBy: [{ [column]: options.nullable ? { sort: direction, nulls: "last" } : direction }, { id: direction }],
-      take: options.limit + 1,
+      [column]: { [`${after}e`]: position.value },
+      OR: [{ [column]: { [after]: position.value } }, { id: { [after]: position.id } }],
     };
-  });
+  };
+  const rows =
+    position?.value === null
+      ? []
+      : await options.rows((column = field) => ({
+          where: valued(column),
+          orderBy: [{ [column]: direction }, { id: direction }],
+          take: wanted,
+        }));
+  if (options.nullable && rows.length < wanted) {
+    const rest = await options.rows((column = field) => ({
+      where: { [column]: null, ...(position?.value === null ? { id: { [after]: position.id } } : {}) },
+      orderBy: [{ id: direction }],
+      take: wanted - rows.length,
+    }));
+    rows.push(...rest);
+  }
 
   const items = rows.slice(0, options.limit);
   const last = items.at(-1);

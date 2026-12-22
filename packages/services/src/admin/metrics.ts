@@ -25,6 +25,7 @@ import {
   classifyTierChange,
   type DailyUsageRow,
   type InvoiceScale,
+  metricWindows,
   monthlyRevenueUsd,
   monthlyShare,
   type MrrHistoryRow,
@@ -128,13 +129,15 @@ export async function readAdminMetricsOverview(
   now: Date = new Date(),
 ): Promise<AdminMetricsOverview> {
   const prisma = database();
-  const metrics = await readPlatformMetrics(prisma, { window, end: now });
-  const atStart = buildMrr(await readMrrHistory(prisma, [new Date(metrics.current.from)]));
+  const [metrics, atStart] = await Promise.all([
+    readPlatformMetrics(prisma, { window, end: now }),
+    readMrrHistory(prisma, [metricWindows(window, now).current.from]),
+  ]);
   const workspaces = await prisma.workspace.findMany({
     where: { id: { in: metrics.current.cost.worstWorkspaces.map((row) => row.workspaceId) } },
     select: { id: true, name: true },
   });
-  return overviewFrom(metrics, atStart, new Map(workspaces.map((row) => [row.id, row.name])));
+  return overviewFrom(metrics, buildMrr(atStart), new Map(workspaces.map((row) => [row.id, row.name])));
 }
 
 // ---------------------------------------------------------------------------

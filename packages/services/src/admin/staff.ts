@@ -1,7 +1,7 @@
 import { getPrismaClient } from "@narriflow/db/client";
 import { STAFF_ROLES, type StaffRole } from "@narriflow/validators/admin/permissions";
 import type { AdminStaffListQuery, AdminStaffRow, AdminStaffUpdate } from "@narriflow/validators/admin/staff";
-import type { Prisma } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { ExpectedDomainFailureError } from "../expected-domain-failure";
 import type { AdminActionOutcome } from "./admin-action";
 
@@ -12,6 +12,22 @@ function database() {
   const prisma = getPrismaClient();
   if (!prisma) throw new Error("DATABASE_URL is required for the admin dashboard");
   return prisma;
+}
+
+/**
+ * The accounts with a staff record or an allowlisted id. Read from the staff
+ * table first: one query over both conditions would scan every user.
+ */
+export async function readStaffUserIds(
+  prisma: PrismaClient,
+  allowlist: Allowlist,
+  members: Prisma.StaffMemberWhereInput = {},
+): Promise<string[]> {
+  const [staff, owners] = await Promise.all([
+    prisma.staffMember.findMany({ where: members, select: { userId: true } }),
+    prisma.user.findMany({ where: { clerkId: { in: [...allowlist] } }, select: { id: true } }),
+  ]);
+  return [...new Set([...staff.map((member) => member.userId), ...owners.map((owner) => owner.id)])];
 }
 
 const ACCOUNT = {
@@ -79,18 +95,15 @@ export function staffRows(
 /** The team is small, so it is read whole and answered as one page. */
 export async function listAdminStaff(query: AdminStaffListQuery, allowlist: Allowlist) {
   const prisma = database();
-  const accounts = await prisma.user.findMany({
-    where: { OR: [{ staffMember: { isNot: null } }, { clerkId: { in: [...allowlist] } }] },
-    select: ACCOUNT,
-  });
-  const actions = await prisma.adminAuditEvent.groupBy({
-    by: ["staffUserId"],
-    where: { staffUserId: { in: accounts.map((account) => account.id) } },
-    _max: { startedAt: true },
-  });
-  const lastActions = new Map(
-    actions.flatMap((row) => (row._max.startedAt ? [[row.staffUserId, row._max.startedAt] as const] : [])),
-  );
+  const ids = await readStaffUserIds(prisma, allowlist);
+  // The log only grows, so each person's latest action is one index lookup.
+  const [accounts, actions] = await Promise.all([
+    prisma.user.findMany({ where: { id: { in: ids } }, select: ACCOUNT }),
+    prisma.$queryRaw<Array<{ userId: string; at: Date }>>`
+      SELECT staff.id::text AS "userId", latest."startedAt" AS at FROM unnest(${ids}::uuid[]) staff(id)
+      CROSS JOIN LATERAL (SELECT "startedAt" FROM "AdminAuditEvent" WHERE "staffUserId" = staff.id ORDER BY "startedAt" DESC LIMIT 1) latest`,
+  ]);
+  const lastActions = new Map(actions.map((row) => [row.userId, row.at]));
   return { items: staffRows(accounts, lastActions, allowlist, query), nextCursor: null };
 }
 

@@ -20,10 +20,12 @@ import {
   FAILED_STATUSES,
   importRetryable,
   isStuck,
+  type JobIdOwner,
   jobErrorCode,
   jobFilters,
   ownerCanAct,
   stuckWhere,
+  UUID,
 } from "./job-rules";
 import { keysetPage } from "./keyset";
 
@@ -341,8 +343,17 @@ async function openRefundProjectIds(): Promise<string[]> {
   return needs.map((need) => need.projectId);
 }
 
+async function jobIdOwner(q: string | undefined): Promise<JobIdOwner> {
+  if (!q || !UUID.test(q)) return "job";
+  const [project, workspace] = await Promise.all([
+    database().project.findUnique({ where: { id: q }, select: { id: true } }),
+    database().workspace.findUnique({ where: { id: q }, select: { id: true } }),
+  ]);
+  return project ? "project" : workspace ? "workspace" : "job";
+}
+
 export async function listAdminJobs(kind: AdminJobKind, query: AdminJobsListQuery, now: Date = new Date()) {
-  const filters = jobFilters(kind, query, now);
+  const filters = jobFilters(kind, query, now, await jobIdOwner(query.q));
   if (kind === "imports" && query.needsRefund !== undefined) {
     const ids = await openRefundProjectIds();
     filters.push({ projectId: query.needsRefund ? { in: ids } : { notIn: ids } });

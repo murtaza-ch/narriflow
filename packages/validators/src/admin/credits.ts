@@ -128,10 +128,12 @@ export const adminCreditDaysQuery = z.strictObject({
 export const adminCreditDaysSchema = z.object({ days: z.array(z.object({ date: z.string(), used: z.number() })) });
 export type AdminCreditDays = z.infer<typeof adminCreditDaysSchema>;
 
-/** One project's credits. Carries no title or other customer content. */
+/** One project's credits. */
 export const adminCreditUsageRowSchema = z.object({
   id: z.string(),
   projectId: z.string(),
+  /** Null when the project no longer exists. */
+  projectTitle: z.string().nullable(),
   intakeKind: z.string(),
   periodStart: z.string(),
   reservedCredits: z.number(),

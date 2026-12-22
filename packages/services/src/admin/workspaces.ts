@@ -66,7 +66,9 @@ const ROW = {
   pricingTier: true,
   status: true,
   createdAt: true,
-  billingAccount: { select: { billingInterval: true, providerStatus: true, health: true } },
+  billingAccount: {
+    select: { billingInterval: true, providerStatus: true, health: true, cancelAtPeriodEnd: true, providerCustomerId: true },
+  },
   _count: { select: { members: true } },
 } satisfies Prisma.WorkspaceSelect;
 
@@ -140,6 +142,8 @@ export async function listAdminWorkspaces(
         billingInterval: row.billingAccount?.billingInterval ?? null,
         providerStatus: row.billingAccount?.providerStatus ?? null,
         billingHealth: row.billingAccount?.health ?? null,
+        cancelAtPeriodEnd: row.billingAccount?.cancelAtPeriodEnd ?? false,
+        customerId: row.billingAccount?.providerCustomerId ?? null,
         status: row.status,
         credits: { used, limit },
         members: row._count.members,

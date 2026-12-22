@@ -74,13 +74,17 @@ describe("list filters", () => {
       { updatedAt: { gte: new Date("2026-12-22T00:00:00.000Z") } },
       { workflowRun: { project: { workspaceId: ID } } },
     ]);
-    expect(jobSearch("runs", ID)).toEqual({
-      OR: [{ id: ID }, { project: { id: ID } }, { project: { workspaceId: ID } }],
-    });
+  });
+
+  test("an ID is matched on the one column it belongs to", () => {
+    expect(jobSearch("runs", ID, "job")).toEqual({ id: ID });
+    expect(jobSearch("runs", ID, "project")).toEqual({ projectId: ID });
+    expect(jobSearch("runs", ID, "workspace")).toEqual({ project: { workspaceId: ID } });
+    expect(jobSearch("renders", ID, "project")).toEqual({ workflowRun: { projectId: ID } });
   });
 
   test("an import error code is matched in the stored message or on its Project", () => {
-    expect(jobSearch("imports", "youtube_unavailable")).toEqual({
+    expect(jobSearch("imports", "youtube_unavailable", "job")).toEqual({
       OR: [
         { lastError: "youtube_unavailable" },
         { lastError: { startsWith: "youtube_unavailable:" } },
@@ -181,7 +185,7 @@ describe("admin job actions", () => {
     await actions.run({ ...target, kind: "exports", clipId: "clip-1", dubId: "dub-1" }, "retry", "audit-3");
     const scope = { workspaceId: "workspace-1", actorUserId: "owner-1" };
     expect(calls).toEqual([
-      ["ingest", { projectId: "project-1", ...scope, expectedJobId: "post-1" }],
+      ["ingest", { projectId: "project-1", ...scope, expectedJobId: "post-1", attemptId: "audit-1" }],
       ["export", [scope, "project-1", "clip-1", "post-1"]],
       ["dub", [scope, "project-1", "clip-1", "post-1"]],
     ]);

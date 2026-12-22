@@ -154,7 +154,7 @@ export function createAdminCredits(options: AdminCreditsOptions) {
       };
     },
 
-    /** The Workspace's credit ledger, one row per Project. No titles or content. */
+    /** The Workspace's credit ledger, one row per Project. */
     async usage(workspaceId: string, query: AdminCreditUsageQuery): Promise<AdminPage<AdminCreditUsageRow>> {
       const field = query.sort.startsWith("updatedAt:") ? "updatedAt" : "createdAt";
       const filters: Prisma.ProcessingUsageReservationWhereInput[] = [
@@ -173,11 +173,18 @@ export function createAdminCredits(options: AdminCreditsOptions) {
         },
         position: (row) => ({ value: row[field], id: row.id }),
       });
+      // The ledger outlives its Projects, so it holds no relation to them.
+      const projects = await db().project.findMany({
+        where: { id: { in: page.items.map((row) => row.projectId) }, workspaceId },
+        select: { id: true, title: true },
+      });
+      const titles = new Map(projects.map((project) => [project.id, project.title]));
       return {
         nextCursor: page.nextCursor,
         items: page.items.map((row) => ({
           id: row.id,
           projectId: row.projectId,
+          projectTitle: titles.get(row.projectId) ?? null,
           intakeKind: row.intakeKind,
           periodStart: row.periodStart.toISOString(),
           reservedCredits: Math.floor(row.reservedSeconds / 60),

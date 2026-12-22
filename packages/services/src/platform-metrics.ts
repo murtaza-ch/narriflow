@@ -521,12 +521,16 @@ export function readMrrRows(database: Database): Promise<MrrRow[]> {
  * `point` indexes `instants`. Each transition ends one state of its account and the
  * Workspace's row is the state since the last one, so a state covers `(since, until]`,
  * as `planStatusAt` reads it. Transitions record tier and status only: interval and
- * seats are today's. */
-export function readMrrHistory(database: Database, instants: readonly Date[]): Promise<MrrHistoryRow[]> {
-  if (!instants.length) return Promise.resolve([]);
-  const moments = Prisma.join(instants.map((instant, index) => Prisma.sql`(${index}::int, ${instant}::timestamp)`));
-  return query<MrrHistoryRow>(database, Prisma.sql`/* metric:mrr_history */
-    WITH moment(point, instant) AS (VALUES ${moments}),
+ * seats are today's.
+ *
+ * `instants` must ascend. A state then covers one run of points, so the query returns
+ * only where Workspaces join and leave each plan, and the counts are added up here:
+ * its cost does not grow with the number of instants. */
+export async function readMrrHistory(database: Database, instants: readonly Date[]): Promise<MrrHistoryRow[]> {
+  if (!instants.length) return [];
+  const moments = Prisma.sql`ARRAY[${Prisma.join(instants.map((instant) => Prisma.sql`${instant}::timestamp`))}]`;
+  const changes = await query<MrrHistoryRow>(database, Prisma.sql`/* metric:mrr_history */
+    WITH moment AS (SELECT ${moments} AS instants),
     history AS (
       SELECT "billingAccountId", "effectiveAt" AS until, LAG("effectiveAt") OVER step AS since,
         "previousTier"::text AS tier, "previousStatus"::text AS status, LAG("providerStatus") OVER step AS provider
@@ -540,17 +544,36 @@ export function readMrrHistory(database: Database, instants: readonly Date[]): P
       SELECT workspace.id, workspace."pricingTier"::text, workspace.status::text, account."providerStatus", latest.since, NULL::timestamp
       FROM "Workspace" workspace LEFT JOIN "WorkspaceBillingAccount" account ON account."workspaceId" = workspace.id
         LEFT JOIN latest ON latest."billingAccountId" = account.id
+    ), span AS (
+      -- width_bucket counts the instants at or before a time. A Workspace counts from the
+      -- first instant after it exists, and no longer at the instant it closes.
+      SELECT state.tier, account."billingInterval" AS interval, COALESCE(account."synchronizedAdditionalSeats", 0) AS seats,
+        width_bucket(GREATEST(state.since, workspace."createdAt"), moment.instants) AS first,
+        LEAST(width_bucket(state.until, moment.instants), width_bucket(workspace."closedAt" - interval '1 microsecond', moment.instants), ${instants.length}::int) AS past
+      FROM state CROSS JOIN moment
+        JOIN "Workspace" workspace ON workspace.id = state."workspaceId"
+        LEFT JOIN "WorkspaceBillingAccount" account ON account."workspaceId" = workspace.id
+      WHERE state.tier <> 'free' AND state.status IN ('active', 'closed', 'suspended') AND state.provider IS DISTINCT FROM 'trialing'
     )
-    SELECT moment.point, state.tier, account."billingInterval" AS interval, COUNT(*)::int AS workspaces,
-      COALESCE(SUM(COALESCE(account."synchronizedAdditionalSeats", 0)), 0)::int AS seats
-    FROM state
-      JOIN moment ON (state.since IS NULL OR moment.instant > state.since) AND (state.until IS NULL OR moment.instant <= state.until)
-      JOIN "Workspace" workspace ON workspace.id = state."workspaceId"
-      LEFT JOIN "WorkspaceBillingAccount" account ON account."workspaceId" = workspace.id
-    WHERE state.tier <> 'free' AND state.status IN ('active', 'closed', 'suspended') AND state.provider IS DISTINCT FROM 'trialing'
-      AND workspace."createdAt" < moment.instant
-      AND (workspace."closedAt" IS NULL OR workspace."closedAt" > moment.instant)
-    GROUP BY 1, 2, 3`);
+    SELECT change.point, span.tier, span.interval, SUM(change.sign)::int AS workspaces, SUM(change.sign * span.seats)::int AS seats
+    FROM span CROSS JOIN LATERAL (VALUES (span.first, 1), (span.past, -1)) change(point, sign)
+    WHERE span.first < span.past GROUP BY 1, 2, 3`);
+  return runningCounts(changes, instants.length);
+}
+
+/** Adds up what joined and left each plan before or at every point. */
+export function runningCounts(changes: readonly MrrHistoryRow[], points: number): MrrHistoryRow[] {
+  const totals: Record<string, MrrHistoryRow> = {}, rows: MrrHistoryRow[] = [];
+  const ordered = [...changes].sort((a, b) => a.point - b.point);
+  for (let point = 0, next = 0; point < points; point++) {
+    for (let change = ordered[next]; change && change.point <= point; change = ordered[++next]) {
+      const total = entry(totals, `${change.tier}:${change.interval}`, () => ({ ...change, workspaces: 0, seats: 0 }));
+      total.workspaces += change.workspaces;
+      total.seats += change.seats;
+    }
+    for (const total of Object.values(totals)) if (total.workspaces > 0) rows.push({ ...total, point });
+  }
+  return rows;
 }
 
 /** `readMonthUsage` split by UTC day, for any window. */
@@ -803,5 +826,6 @@ export async function readPlatformMetrics(database: Database, input: { window: M
   const scales = await readCostScales(database, asOf, invoices);
   const mrr = buildMrr(await readMrrRows(database));
   const build = async (window: TimeWindow) => buildWindowMetrics({ window, asOf, rows: await readWindowRows(database, window), invoices, scales });
-  return { window: input.window, generatedAt: asOf.toISOString(), mrr, current: await build(windows.current), previous: await build(windows.previous) };
+  const [current, previous] = await Promise.all([build(windows.current), build(windows.previous)]);
+  return { window: input.window, generatedAt: asOf.toISOString(), mrr, current, previous };
 }

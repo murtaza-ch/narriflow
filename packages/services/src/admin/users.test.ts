@@ -21,14 +21,10 @@ describe("user search", () => {
 
 describe("user filters", () => {
   const filters = (search: Record<string, string>, taggedIds: string[] = []) =>
-    userFilters(adminUsersListQuery.parse(search), { allowlist: new Set(["user_founder"]), taggedIds, now: NOW });
-  const staff = {
-    deletedAt: null,
-    suspendedAt: null,
-    OR: [{ clerkId: { in: ["user_founder"] } }, { staffMember: { is: { disabledAt: null } } }],
-  };
+    userFilters(adminUsersListQuery.parse(search), { staffIds: [ID], taggedIds, now: NOW });
+  const staff = { id: { in: [ID] }, deletedAt: null, suspendedAt: null };
 
-  test("staff covers the allowlist and live staff rows, and `false` is everyone else", () => {
+  test("staff is a live account with a staff role, and `false` is everyone else", () => {
     expect(filters({ staff: "true" })).toEqual([staff]);
     expect(filters({ staff: "false" })).toEqual([{ NOT: staff }]);
   });

@@ -3,7 +3,7 @@ import { Prisma } from "@prisma/client";
 import { BUSINESS_ADDITIONAL_SEAT_PRICE_CENTS, PLAN_CATALOG } from "@narriflow/validators";
 import { modalUsdPerSecond, TRANSCRIPTION_USD_PER_HOUR } from "./operating-cost-rates";
 import {
-  buildCost, classifyTierChange, missingPriceInputs, costScales, incompleteSections, latestInvoices, metricWindows, monthlyRevenueUsd, monthWindow, PURGEABLE_SECTIONS, readMonthUsage, readMrrHistory, readMrrRows, readPlatformMetrics,
+  buildCost, classifyTierChange, missingPriceInputs, costScales, incompleteSections, latestInvoices, metricWindows, monthlyRevenueUsd, monthWindow, PURGEABLE_SECTIONS, readMonthUsage, readMrrHistory, readMrrRows, readPlatformMetrics, runningCounts,
   readWindowRows, type CostRow, type PlanRow,
 } from "./platform-metrics";
 
@@ -191,6 +191,15 @@ describe("window reads", () => {
     await readMrrHistory(database, [end]);
     expect(current[0]).toContain(`workspace.status IN ('active', 'suspended')`);
     expect(current[1]).not.toContain(`workspace."suspendedAt"`);
+  });
+  test("revenue history adds up who joined and left each plan before every instant", () => {
+    const change = (point: number, tier: string, workspaces: number, seats = 0) => ({ point, tier, interval: "month", workspaces, seats });
+    expect(runningCounts([change(2, "pro", -1, -3), change(0, "pro", 2, 3), change(1, "creator", 1), change(3, "creator", -1)], 4)).toEqual([
+      change(0, "pro", 2, 3),
+      change(1, "pro", 2, 3), change(1, "creator", 1),
+      change(2, "pro", 1), change(2, "creator", 1),
+      change(3, "pro", 1),
+    ]);
   });
   test("published posts are grouped one row per post", async () => {
     expect((await texts())("social_successes")).toContain("GROUP BY 1, 2");

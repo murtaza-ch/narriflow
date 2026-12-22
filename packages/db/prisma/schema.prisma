@@ -1339,7 +1339,7 @@ model WorkspaceBillingAccount {
   @@index([createdAt, id, reconciliationEpoch], map: "WorkspaceBillingAccount_restore_page_idx")
   @@index([currentPeriodEndAt, id])
   // The migration also says NULLS LAST, to match the list's keyset order.
-  @@index([lastVerifiedAt(sort: Desc), id(sort: Desc)])
+  @@index([lastVerifiedAt, id])
   @@index([health, currentPeriodEndAt])
   @@index([providerStatus, firstPastDueAt])
 }
@@ -2791,6 +2791,7 @@ model ProcessingUsageReservation {
 
   @@index([workspaceId, periodStart, state])
   @@index([state, updatedAt])
+  @@index([workspaceId, createdAt, id])
   @@index([actorUserId, createdAt, id])
 }
 
@@ -3385,7 +3386,7 @@ model ProgramAnalyticsEvent {
   @@index([workspaceId, createdAt])
   @@index([projectId, createdAt])
   @@index([type, createdAt])
-  @@index([actorUserId])
+  @@index([actorUserId, createdAt, id])
   @@index([createdAt, id])
 }
 

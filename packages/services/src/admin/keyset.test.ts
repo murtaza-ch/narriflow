@@ -29,7 +29,9 @@ function matches(row: Row, where: Record<string, unknown>): boolean {
     if (condition instanceof Date || typeof condition !== "object") return comparable(value) === comparable(condition);
     if (value === null) return false;
     const [operator, bound] = Object.entries(condition as Record<string, unknown>)[0] as [string, unknown];
-    return operator === "gt" ? comparable(value) > comparable(bound) : comparable(value) < comparable(bound);
+    if (operator === "not") return value !== bound;
+    if (operator.endsWith("e") && comparable(value) === comparable(bound)) return true;
+    return operator.startsWith("gt") ? comparable(value) > comparable(bound) : comparable(value) < comparable(bound);
   });
 }
 
@@ -38,13 +40,8 @@ function find(rows: Row[], clause: KeysetClause): Row[] {
     .filter((row) => matches(row, clause.where))
     .sort((a, b) => {
       for (const order of clause.orderBy) {
-        const [key, spec] = Object.entries(order)[0] as [keyof Row, string | { sort: string }];
-        const direction = typeof spec === "string" ? spec : spec.sort;
+        const [key, direction] = Object.entries(order)[0] as [keyof Row, string];
         const [left, right] = [a[key], b[key]];
-        if (left === null || right === null) {
-          if (left === right) continue;
-          return left === null ? 1 : -1;
-        }
         if (comparable(left) === comparable(right)) continue;
         return (comparable(left) < comparable(right) ? -1 : 1) * (direction === "asc" ? 1 : -1);
       }
@@ -82,6 +79,22 @@ describe("keysetPage", () => {
 
   test.each([1, 2, 3, 7])("pages of %i ascending keep missing values last", async (limit) => {
     expect(await walk("at:asc", limit)).toEqual([2, 1, 3, 6, 5, 4, 7]);
+  });
+
+  test("a cursor bounds the sort column on its own, so an index can start there", async () => {
+    const clauses: KeysetClause[] = [];
+    await keysetPage<Row>({
+      sort: "at:desc",
+      cursor: encodeCursor("at:desc", { value: day(2), id: uuid(3) }),
+      limit: 2,
+      type: "date",
+      rows: async (clause) => {
+        clauses.push(clause());
+        return [];
+      },
+      position: (row) => ({ value: row.at, id: row.id }),
+    });
+    expect(clauses.map((clause) => clause.where.at)).toEqual([{ lte: day(2) }]);
   });
 
   test("the last full page has no next cursor", async () => {

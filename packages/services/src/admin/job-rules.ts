@@ -71,10 +71,18 @@ function inProject(kind: AdminJobKind, project: Record<string, unknown>): Record
   return kind === "renders" ? { workflowRun: { project } } : { project };
 }
 
-/** An ID matches the job, its Project or its Workspace; anything else is an error code. */
-export function jobSearch(kind: AdminJobKind, q: string): Record<string, unknown> {
+/** What a searched ID belongs to. */
+export type JobIdOwner = "project" | "workspace" | "job";
+
+/**
+ * An ID is looked up first and then matched on one column: matching all three in
+ * one query leaves the database no index to use. Anything else is an error code.
+ */
+export function jobSearch(kind: AdminJobKind, q: string, idOwner: JobIdOwner): Record<string, unknown> {
   if (UUID.test(q)) {
-    return { OR: [{ id: q }, inProject(kind, { id: q }), inProject(kind, { workspaceId: q })] };
+    if (idOwner === "job") return { id: q };
+    if (idOwner === "workspace") return inProject(kind, { workspaceId: q });
+    return kind === "renders" ? { workflowRun: { projectId: q } } : { projectId: q };
   }
   if (kind !== "imports") return { errorCode: q };
   return {
@@ -95,12 +103,17 @@ export function jobWindow(query: AdminJobsListQuery, now: Date): Record<string, 
 const TYPE_COLUMN: Partial<Record<AdminJobKind, string>> = { imports: "jobType", runs: "stage", posts: "platform" };
 
 /** Every condition of a list except the cursor and the open refunds. */
-export function jobFilters(kind: AdminJobKind, query: AdminJobsListQuery, now: Date): Array<Record<string, unknown>> {
+export function jobFilters(
+  kind: AdminJobKind,
+  query: AdminJobsListQuery,
+  now: Date,
+  idOwner: JobIdOwner = "job",
+): Array<Record<string, unknown>> {
   const window = jobWindow(query, now);
   const type = TYPE_COLUMN[kind];
   return [
     ...(window ? [window] : []),
-    ...(query.q ? [jobSearch(kind, query.q)] : []),
+    ...(query.q ? [jobSearch(kind, query.q, idOwner)] : []),
     ...(query.status ? [{ status: { in: query.status } }] : []),
     ...(query.type && type ? [{ [type]: { in: query.type } }] : []),
     ...(query.workspaceId ? [inProject(kind, { workspaceId: query.workspaceId })] : []),

@@ -12,6 +12,7 @@ import { adminDateBounds } from "@narriflow/validators/admin/list";
 import type { Prisma } from "@prisma/client";
 import { ADMIN_ACTION_ABANDONED_AFTER_MS } from "./admin-action";
 import { keysetPage } from "./keyset";
+import { readStaffUserIds } from "./staff";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -135,7 +136,7 @@ export async function readAdminAuditFacets(
   allowlist: ReadonlySet<string>,
 ): Promise<AdminAuditFacets> {
   const staff = await database().user.findMany({
-    where: { OR: [{ staffMember: { isNot: null } }, { clerkId: { in: [...allowlist] } }] },
+    where: { id: { in: await readStaffUserIds(database(), allowlist) } },
     orderBy: [{ primaryEmail: "asc" }, { id: "asc" }],
     select: { id: true, primaryEmail: true },
   });
