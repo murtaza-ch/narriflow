@@ -1,9 +1,14 @@
 import { expect, test } from "bun:test";
-import { ingestExecutionInputHash, ingestYouTubeMediaId } from "./ingest-source-execution";
+import { ingestExecutionInputHash, ingestYouTubeMediaId, youtubeShortSideLimit } from "./ingest-source-execution";
 
 test("the native source command receives a normalized YouTube identity", () => {
   for (const url of ["https://youtu.be/dQw4w9WgXcQ", "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10", "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ", "https://m.youtube.com/shorts/dQw4w9WgXcQ"]) expect(ingestYouTubeMediaId(url)).toBe("dQw4w9WgXcQ");
   for (const url of ["https://youtube.com.evil.test/watch?v=dQw4w9WgXcQ", "https://youtube.com/watch?v=dQw4w9WgXcQ&v=abcdefghijk", "https://user@youtube.com/watch?v=dQw4w9WgXcQ", "https://youtube.com/watch?v=short", "file:///tmp/source", "https://youtube.com:8443/watch?v=dQw4w9WgXcQ"]) expect(() => ingestYouTubeMediaId(url)).toThrow("invalid_reference");
+});
+
+test("a 4K plan's first YouTube attempt may bring 2160p and every retry takes 1080p", () => {
+  for (const tier of ["pro", "business"] as const) expect([0, 1, 2].map(attempts => youtubeShortSideLimit(tier, attempts))).toEqual([2160, 1080, 1080]);
+  for (const tier of ["free", "creator"] as const) expect(youtubeShortSideLimit(tier, 0)).toBe(1080);
 });
 
 test("frozen ingest input survives JSONB key ordering and changes with source, epoch and image", async () => {

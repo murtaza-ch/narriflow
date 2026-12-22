@@ -1,5 +1,5 @@
 import type { IngestJob, Prisma, PrismaClient } from "@prisma/client";
-import { hasFeature, planLimits, resolvePricingTier, youtubeMediaId } from "@narriflow/validators";
+import { hasFeature, planLimits, resolvePricingTier, type PricingTier, youtubeMediaId } from "@narriflow/validators";
 import { ingestAcquisitionSchema, ingestNativeSourceCommandSchema,ingestSourceRefusalCommandSchema, sourceAudioBindingSchema, sourceVideoBindingSchema } from "@narriflow/validators/execution";
 import { createExecutorControl, ExecutorControlError, type ExecutorArtifactHead } from "./executor-control";
 import { createExecutionTransfer } from "./execution-transfer";
@@ -80,6 +80,11 @@ export async function prepareIngestSourceExecution(options: {
   });
 }
 
+/** A first attempt on a 4K plan may bring up to 2160p. A retry takes 1080p, so a large file cannot fail an import twice. */
+export function youtubeShortSideLimit(tier: PricingTier, attemptCount: number): 1080 | 2160 {
+  return attemptCount === 0 && hasFeature(tier, "export.4k") ? 2160 : 1080;
+}
+
 export function createIngestSourceExecution(options: {
   database: PrismaClient; domain: IngestJobLifecycle; workflow: WorkflowRunLifecycle;
   storage: ReturnType<typeof createExecutionStorage>; toolchainFingerprint: string;
@@ -154,7 +159,7 @@ export function createIngestSourceExecution(options: {
         existingSourceAudio.toolchainFingerprint !== options.toolchainFingerprint || existingSourceAudio.probeVersion !== "normalized-probe-v1")) throw new ExecutorControlError("authority_lost");
       const optionalProbe = await probe.descriptorForIngest(authority.fence);
       const tier = resolvePricingTier(job.project.workspace.pricingTier);
-      const command = ingestNativeSourceCommandSchema.parse({ ...definition, ...(definition.kind==="youtube_source"?{maxSourceSeconds:planLimits(tier).maxSourceSeconds,maxShortSidePx:hasFeature(tier,"export.4k")?2160 as const:1080 as const}:{}),
+      const command = ingestNativeSourceCommandSchema.parse({ ...definition, ...(definition.kind==="youtube_source"?{maxSourceSeconds:planLimits(tier).maxSourceSeconds,maxShortSidePx:youtubeShortSideLimit(tier,job.attemptCount)}:{}),
         projectId: job.projectId, sourceRevision: job.sourceRevision,
         audioPolicy:acquisition.audioPolicy,sourceAudioId: existingSourceAudio?.sourceAudioId ?? attemptToken, toolchainFingerprint: options.toolchainFingerprint,
         probeVersion: "normalized-probe-v1", existingSourceAudio, languageProbe: optionalProbe?.input ?? null });

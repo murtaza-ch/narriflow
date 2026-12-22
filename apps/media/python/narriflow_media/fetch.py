@@ -24,6 +24,11 @@ from .proxy import BoundProxySession, ProxyConfigurationError, proxy_routes
 
 _logger = logging.getLogger(__name__)
 
+# The download service states neither size nor length, so time bounds a transfer that may be above
+# 1080p. Measured 2026-12-22: 16 to 46 MB/s, and 0.3 to 0.8 MB per second of 4K video. A 3-hour
+# 4K60 talk (8.7 GB) just fits, and 35 minutes of the operation stay for 1080p.
+SHARPER_TRANSFER_SECONDS = 600
+
 
 class SourceFetchFailure(RuntimeError):
     def __init__(self, code: str, retryable: bool = False):
@@ -252,6 +257,11 @@ def configured_proxy_routes(*, static_urls: str | None, rotating_template: str |
     if not routes:
         raise SourceFetchFailure("source_fetch_mode_forbidden")
     return routes
+
+
+def log_sharper_failure(error: Exception):
+    """The import goes on in 1080p. A fixed code only, never the exception text."""
+    _logger.warning(log_context.line({"level": "warn", "message": "youtube_sharper_source_failed", "code": getattr(error, "code", type(error).__name__)}))
 
 
 def _log_route(session: BoundProxySession, outcome: str, code: str | None = None):

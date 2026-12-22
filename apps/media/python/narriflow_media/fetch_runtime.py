@@ -1,24 +1,33 @@
 """Pinned yt-dlp processes and the shared normalized probe for source fetches."""
 from __future__ import annotations
 
+import asyncio
 import importlib.metadata
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
 import time
 from typing import Callable
 from threading import Event
 from urllib.parse import urlsplit
 
-from .fetch import DownloadedSource, ProviderAccessBlocked, ResolvedSource, SourceFetchFailure, link_unavailable, probe_failure, provider_block
+from .fetch import (SHARPER_TRANSFER_SECONDS, DownloadedSource, ProviderAccessBlocked, ResolvedSource,
+                    SourceFetchFailure, link_unavailable, log_sharper_failure, probe_failure, provider_block)
 from .manifest import MAX_SOURCE_BYTES, YouTubeSource, toolchain_versions
 from .process import FILE_SIZE_LIMIT_EXIT_CODE, PROGRESS_MARKER, ChildCancellation, printed_output, report_progress_line, run_owned_process_async
 from .proxy import BoundProxySession
 from .token_helper import OwnedTokenHelper
 
-FORMAT_PREFERENCE = "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best/bestvideo[height<=1080]/bestvideo"
+# yt-dlp's `res` is the short side, so a portrait Short is chosen as 1080x1920. A `height<=1080`
+# filter gave it 608x1080.
+FORMAT_PREFERENCE = "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best/bestvideo"
+FORMAT_SORT = "res:1080"
+# Real pictures only: YouTube also offers its own upscales. Any codec: above 1080p there is no H.264.
+SHARPER_VIDEO = 'bestvideo[height>1080][width>1080][format_note!~=?"AI-upscaled|DAMAGED"]'
+SHARPER_SORT = "res:2160"
 
 
 class YtDlpSourceRuntime:
@@ -26,7 +35,7 @@ class YtDlpSourceRuntime:
                  deadline_seconds: float = 45 * 60, bun_executable: str = "bun",
                  cancel_event: Event | None = None, token_server_home: Path | None = None,
                  assert_owned: Callable[[], None] | None = None, max_source_seconds: int | None = None,
-                 on_download_progress: Callable[[float], None] | None = None):
+                 on_download_progress: Callable[[float], None] | None = None, sharper: bool = False):
         try:
             if (token_server_home is None) == (token_provider_url is None) or token_server_home is not None and not callable(assert_owned):
                 raise ValueError()
@@ -52,6 +61,8 @@ class YtDlpSourceRuntime:
         self._token_home, self._assert_owned = token_server_home, assert_owned
         self._max_source_seconds = max_source_seconds
         self._on_download_progress = on_download_progress
+        self._sharper = sharper
+        self._stated_seconds: float | None = None
         self._helper: OwnedTokenHelper | None = None
         self._session_directory: Path | None = None
         self._deadline = time.monotonic() + deadline_seconds
@@ -100,12 +111,12 @@ class YtDlpSourceRuntime:
         return args + (session.yt_dlp_arguments() if session is not None else ["--proxy", ""])
 
     async def _yt_dlp(self, args: list[str], session: BoundProxySession | None,
-                      on_progress: Callable[[float], None] | None = None):
+                      on_progress: Callable[[float], None] | None = None, timeout: float = 45 * 60):
         if self._helper is not None:
             self._helper.assert_live()
         result = await run_owned_process_async(
             [sys.executable, "-I", "-m", "yt_dlp", *self._arguments(session), *args],
-            timeout_seconds=self._remaining(), env=self._environment(session), on_start=self._start,
+            timeout_seconds=self._remaining(timeout), env=self._environment(session), on_start=self._start,
             # Audio and video run side by side. When a block on one cancels the
             # other, only that process stops; the next exit stays allowed.
             cancel_event=ChildCancellation(self._cancel),
@@ -137,7 +148,7 @@ class YtDlpSourceRuntime:
             await helper.__aenter__()
             self._helper, self._session_directory, self._token_url = helper, work.resolve(), helper.url
         output = await self._yt_dlp([
-            "--format", FORMAT_PREFERENCE, "--skip-download", "--no-simulate", "--write-info-json",
+            "--format", FORMAT_PREFERENCE, "--format-sort", FORMAT_SORT, "--skip-download", "--no-simulate", "--write-info-json",
             "--output", str(work / "metadata.%(ext)s"), "--print", "%(id)j", source.url,
         ], session)
         try:
@@ -154,6 +165,9 @@ class YtDlpSourceRuntime:
             duration = facts.get("duration")
             if self._max_source_seconds is not None and type(duration) in {int, float} and duration > self._max_source_seconds:
                 raise SourceFetchFailure("ingest_max_duration_exceeded")
+            self._stated_seconds = duration if type(duration) in {int, float} else None
+            if self._sharper and not any(min(value.get("height") or 0, value.get("width") or 0) > 1080 for value in facts.get("formats") or []):
+                self._sharper = False
             formats = facts.get("requested_formats")
             if not isinstance(formats, list):
                 formats = [facts]
@@ -178,19 +192,21 @@ class YtDlpSourceRuntime:
             await self._helper.close()
             self._helper, self._session_directory = None, None
 
-    async def _download(self, selected: ResolvedSource, session: BoundProxySession | None, work: Path, audio: bool):
+    async def _download(self, selected: ResolvedSource, session: BoundProxySession | None, work: Path, audio: bool, sharper: bool = False):
         work.mkdir(parents=True, exist_ok=True)
         if audio and selected.audio_format_id is None:
             raise SourceFetchFailure("source_audio_video_mismatch")
-        format_id = selected.audio_format_id if audio else selected.video_format_id if selected.audio_format_id is None or selected.video_format_id == selected.audio_format_id else f"{selected.video_format_id}+{selected.audio_format_id}"
+        video_format = SHARPER_VIDEO if sharper else selected.video_format_id
+        format_id = selected.audio_format_id if audio else video_format if selected.audio_format_id is None or video_format == selected.audio_format_id else f"{video_format}+{selected.audio_format_id}"
         args = ["--load-info-json", str(selected.metadata_path), "--format", format_id,
                 "--output", str(work / ("audio.%(ext)s" if audio else "video.%(ext)s")), "--print", "after_move:filepath"]
         if audio:
             args += ["--extract-audio", "--audio-format", "best"]
         else:
-            args += ["--merge-output-format", "mp4"]
+            args += ["--merge-output-format", "mp4", *(["--format-sort", SHARPER_SORT] if sharper else [])]
         # The video is the long transfer; its percent stands for the download.
-        output = await self._yt_dlp(args, session, None if audio else self._on_download_progress)
+        output = await self._yt_dlp(args, session, None if audio else self._on_download_progress,
+                                    timeout=SHARPER_TRANSFER_SECONDS if sharper else 45 * 60)
         try:
             path = Path(printed_output(output).decode().strip()).resolve()
             if not path.is_relative_to(work.resolve()) or not path.is_file() or not 0 < path.stat().st_size <= MAX_SOURCE_BYTES:
@@ -204,6 +220,20 @@ class YtDlpSourceRuntime:
         return await self._download(selected, session, work, True)
 
     async def download_video(self, selected: ResolvedSource, session: BoundProxySession | None, work: Path):
+        if self._sharper:
+            directory = work / "sharper"
+            try:
+                downloaded = await self._download(selected, session, directory, False, sharper=True)
+                # Checked here, while 1080p can still replace it.
+                probe = await self.probe(downloaded.path)
+                if probe["hasVideo"] is not True or self._stated_seconds is not None and abs(probe["durationSec"] - self._stated_seconds) > 2:
+                    raise SourceFetchFailure("source_audio_video_mismatch")
+                return downloaded
+            except Exception as error:
+                # Whatever went wrong, 1080p follows on the same exit. A lost owner stops that one too.
+                log_sharper_failure(error)
+            self._sharper = False
+            await asyncio.to_thread(shutil.rmtree, directory, True)
         return await self._download(selected, session, work, False)
 
     async def probe(self, path: Path):

@@ -3,6 +3,8 @@ from __future__ import annotations
 import io
 import json
 import os
+import subprocess
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import tempfile
@@ -12,8 +14,8 @@ import unittest
 from unittest.mock import patch
 import wave
 
-from narriflow_media.fetch import ResolvedSource, SourceFetchFailure
-from narriflow_media.fetch_runtime import YtDlpSourceRuntime
+from narriflow_media.fetch import SHARPER_TRANSFER_SECONDS, ProviderAccessBlocked, ResolvedSource, SourceFetchFailure
+from narriflow_media.fetch_runtime import FORMAT_PREFERENCE, FORMAT_SORT, SHARPER_SORT, SHARPER_VIDEO, YtDlpSourceRuntime
 from narriflow_media.manifest import YouTubeSource
 from narriflow_media.proxy import bind_proxy_session
 
@@ -132,6 +134,96 @@ class NativeSourceRuntimeTests(unittest.IsolatedAsyncioTestCase):
             server.shutdown()
             server.server_close()
             thread.join(timeout=2)
+
+
+def video(format_id, width, height, vcodec, note=""):
+    ext = "webm" if vcodec == "vp9" else "mp4"
+    return {"format_id": format_id, "url": "http://source.invalid/video", "ext": ext, "protocol": "https", "width": width, "height": height,
+            "vcodec": vcodec, "acodec": "none", "format_note": note or f"{min(width, height)}p", "tbr": width}
+
+
+class FormatChoiceTests(unittest.TestCase):
+    """The pinned yt-dlp decides, over the format lists YouTube returns."""
+    sound = [{"format_id": "140", "url": "http://source.invalid/audio", "ext": "m4a", "protocol": "https", "vcodec": "none", "acodec": "mp4a.40.2", "abr": 129},
+             {"format_id": "251", "url": "http://source.invalid/audio", "ext": "webm", "protocol": "https", "vcodec": "none", "acodec": "opus", "abr": 132}]
+
+    def chosen(self, formats, expression, sort):
+        with tempfile.TemporaryDirectory() as directory:
+            info = Path(directory) / "info.json"
+            info.write_text(json.dumps({"id": "_123456789-", "title": "Formats", "extractor": "youtube", "extractor_key": "Youtube",
+                                        "webpage_url": "https://www.youtube.com/watch?v=_123456789-", "duration": 60, "formats": [*self.sound, *formats]}))
+            result = subprocess.run([sys.executable, "-I", "-m", "yt_dlp", "--ignore-config", "--no-warnings", "--load-info-json", str(info),
+                                     "--simulate", "--format", expression, "--format-sort", sort, "--print", "format_id"], capture_output=True, text=True)
+        return result.stdout.strip() if result.returncode == 0 else None
+
+    def test_1080p_and_the_sharper_picture_are_chosen_by_the_short_side(self):
+        cases = {
+            "landscape": ([video("136", 1280, 720, "avc1.4d401f"), video("137", 1920, 1080, "avc1.640028"), video("399", 1920, 1080, "av01.0.08M.08"),
+                           video("400", 2560, 1440, "av01.0.12M.08"), video("315", 3840, 2160, "vp9"), video("401", 3840, 2160, "av01.0.12M.08")], "399", "401"),
+            # A height of 1080 here is only 608 px wide.
+            "portrait": ([video("134", 608, 1080, "avc1.4d401f"), video("399", 1080, 1920, "av01.0.08M.08"), video("401", 2160, 3840, "av01.0.12M.08")], "399", "401"),
+            "two to one": ([video("399", 1920, 960, "av01.0.08M.08"), video("401", 3840, 1920, "av01.0.12M.08")], "399", "401"),
+            "4K in VP9 only": ([video("137", 1920, 1080, "avc1.640028"), video("313", 3840, 2160, "vp9")], "137", "313"),
+            "1440p at most": ([video("399", 1920, 1080, "av01.0.08M.08"), video("400", 2560, 1440, "av01.0.12M.08")], "399", "400"),
+            "8K": ([video("399", 1920, 1080, "av01.0.08M.08"), video("401", 3840, 2160, "av01.0.12M.08"), video("571", 7680, 4320, "av01.0.16M.08")], "399", "401"),
+            "1080p at most": ([video("399", 1920, 1080, "av01.0.08M.08")], "399", None),
+            "only an upscale above 1080p": ([video("399", 1920, 1080, "av01.0.08M.08"), video("401-sr", 3840, 2160, "av01.0.12M.08", "2160p, AI-upscaled")], "399", None),
+        }
+        for name, (formats, usual, sharper) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.chosen(formats, FORMAT_PREFERENCE, FORMAT_SORT), f"{usual}+140")
+                self.assertEqual(self.chosen(formats, f"{SHARPER_VIDEO}+140", SHARPER_SORT), None if sharper is None else f"{sharper}+140")
+
+
+class SharperDownloadTests(unittest.IsolatedAsyncioTestCase):
+    async def download(self, *, sharper, failure=None, seconds=60.0, times=1, widths=(1920, 3840)):
+        """The formats asked for, the delivered file and the log lines."""
+        asked, source = [], YouTubeSource("_123456789-")
+        class Runtime(YtDlpSourceRuntime):
+            async def _yt_dlp(self, args, session, on_progress=None, timeout=2700):
+                if "--skip-download" in args:
+                    (work / "metadata.info.json").write_text(json.dumps({"id": source.media_id, "duration": 60, "requested_formats": [
+                        {"format_id": "399", "vcodec": "av01", "acodec": "none"}, {"format_id": "140", "vcodec": "none", "acodec": "mp4a"}],
+                        "formats": [{"width": width, "height": width * 9 // 16} for width in widths]}))
+                    return json.dumps(source.media_id).encode()
+                name = args[args.index("--format") + 1]
+                asked.append((name, timeout))
+                if failure is not None and name.startswith(SHARPER_VIDEO):
+                    raise failure
+                path = Path(args[args.index("--output") + 1].replace("%(ext)s", "mp4"))
+                path.unlink(missing_ok=True)
+                path.write_bytes(b"media")
+                return f"{path}\n".encode()
+            async def probe(self, path):
+                return {"hasVideo": True, "durationSec": seconds}
+        with tempfile.TemporaryDirectory() as directory, patch("narriflow_media.fetch_runtime.log_sharper_failure") as log:
+            work = Path(directory).resolve()
+            runtime = Runtime(token_provider_url="http://127.0.0.1:4416", on_process_start=lambda pid: None, sharper=sharper)
+            selected = await runtime.resolve(source, None, work)
+            for _ in range(times):
+                path = (await runtime.download_video(selected, None, work)).path.relative_to(work)
+            self.assertEqual((work / "sharper").exists(), path.parts[0] == "sharper")
+        return asked, str(path), [call.args[0].code for call in log.call_args_list]
+
+    async def test_a_1080p_command_downloads_the_selected_format_alone(self):
+        self.assertEqual(await self.download(sharper=False), ([("399+140", 2700)], "video.mp4", []))
+
+    async def test_a_4k_plan_downloads_the_sharper_picture_with_the_same_sound_in_bounded_time(self):
+        self.assertEqual(await self.download(sharper=True), ([(f"{SHARPER_VIDEO}+140", SHARPER_TRANSFER_SECONDS)], "sharper/video.mp4", []))
+
+    async def test_any_failure_of_the_sharper_picture_ends_in_1080p_and_is_not_tried_again(self):
+        for failure in [SourceFetchFailure("source_size_exceeded"), SourceFetchFailure("source_fetch_failed", True), ProviderAccessBlocked()]:
+            with self.subTest(failure.code):
+                asked, path, log = await self.download(sharper=True, failure=failure, times=2)
+                self.assertEqual([name for name, _ in asked], [f"{SHARPER_VIDEO}+140", "399+140", "399+140"])
+                self.assertEqual((path, log), ("video.mp4", [failure.code]))
+
+    async def test_a_sharper_file_that_was_cut_short_ends_in_1080p(self):
+        _asked, path, log = await self.download(sharper=True, seconds=50.0)
+        self.assertEqual((path, log), ("video.mp4", ["source_audio_video_mismatch"]))
+
+    async def test_nothing_sharper_is_asked_for_when_there_is_none(self):
+        self.assertEqual(await self.download(sharper=True, widths=(1280, 1920)), ([("399+140", 2700)], "video.mp4", []))
 
 
 if __name__ == "__main__":
