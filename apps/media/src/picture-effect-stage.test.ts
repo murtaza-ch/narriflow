@@ -146,22 +146,40 @@ describe("filter shapes", () => {
 
   test("Push in is two pieces split at the cut frame, each 11 radial taps averaged; the incoming side pads with mirrors", () => {
     const part = graphOf([{ effect: "push-in", startSec: 1, endSec: 1.6 }]);
-    // The seam at 1.3 s is frame 39.
-    expect(part).toContain("trim=start_frame=30:end_frame=39,setpts=PTS-STARTPTS");
-    expect(part).toContain("trim=start_frame=39:end_frame=48,setpts=PTS-STARTPTS");
+    // The seam at 1.3 s is frame 39. Each side reads its 9 frames and the two after them, and returns the 9.
+    expect(part).toContain("select='between(n,30,40)',settb=1/30,setpts=N,fps=330");
+    expect(part).toContain("select='between(n,39,49)',settb=1/30,setpts=N,pad=");
+    expect(part.match(/trim=start_frame=0:end_frame=9,setpts=PTS-STARTPTS/g)).toHaveLength(2);
     expect(part).toContain("concat=n=4:v=1:a=0");
     expect(part.match(/fps=330,scale=w='2\*round\(/g)).toHaveLength(2);
     expect(part.match(/tmix=frames=11,select='eq\(mod\(round\(t\*330\),11\),10\)',setpts='PTS-10\/\(330\*TB\)'/g)).toHaveLength(2);
     expect(part.match(/color=c=black:s=270x480:r=330:/g)).toHaveLength(2);
+    // Each canvas comes before its `scale`, or enlarged taps wait for it in memory.
+    expect(part.match(/color=c=black:s=270x480:r=330:[^;]*;[^;]*select='between[^;]*,scale=w='/g)).toHaveLength(2);
     // Taps come from the timestamp, never a frame counter.
     expect(part).toContain("mod(round(t*330),11)-5)/5");
-    expect(part).not.toMatch(/[(,]n[),/]/);
+    for (const [scale] of part.matchAll(/scale=w='[^']*'/g)) expect(scale).not.toMatch(/[(,]n[),/]/);
     // Incoming: 2.5x canvas with even mirrored borders (202 = 2 * round(0.75 * 270 / 2), 360 likewise).
     expect(part).toContain("pad=674:1200:202:360,fillborders=left=202:right=202:top=360:bottom=360:mode=mirror,fps=330");
     expect(part.match(/pad=/g)).toHaveLength(1);
     expect(part).toContain("scale=w='2*round(337*");
     expect(part).toContain(":h=-2:eval=frame:flags=bilinear:threads=1");
     expect(part.match(/overlay=x='\(W-w\)\/2':y='\(H-h\)\/2':eval=frame:shortest=1/g)).toHaveLength(2);
+  });
+
+  test("every Push in shares two chains: their number does not grow with the windows", () => {
+    const pushes = (count: number): Window[] => Array.from({ length: count }, (_, i) => ({ effect: "push-in", startSec: i + 0.2, endSec: i + 0.8 }));
+    const chains = (count: number) => compile(planOf(pushes(count), { durationSec: 61 })).join(";").match(/tmix=/g)?.length;
+    expect([1, 6, 60].map(chains)).toEqual([2, 2, 2]);
+  });
+
+  test("touching Push ins read a frame once: a window starts inside the frames read after the one before it", () => {
+    // Two outgoing slices, frames 30..32 and 33..35: the second starts on the first's two extra frames.
+    const slice = (startSec: number, endSec: number): Window => ({ effect: "push-in", startSec, endSec, pStart: 0, pEnd: 0.3, durationSec: 0.6 });
+    const part = graphOf([slice(1, 1.1), slice(1.1, 1.2)]);
+    expect(part).toContain("select='between(n,30,34)+between(n,35,37)'");
+    expect(part).toContain("trim=start_frame=0:end_frame=3,");
+    expect(part).toContain("trim=start_frame=3:end_frame=6,");
   });
 
   test("Stretch blurs horizontally first, scales both axes per frame and centres the result on black", () => {
@@ -604,6 +622,51 @@ describe.skipIf(!hasFfmpeg)("real FFmpeg: every effect keeps the frame count, th
       }
     }
   });
+});
+
+describe.skipIf(!hasFfmpeg)("real FFmpeg: Push ins that share a chain", () => {
+  const push = (startSec: number, durationSec: number): Window => ({ effect: "push-in", startSec, endSec: startSec + durationSec });
+  const slice = (startSec: number, endSec: number, pStart: number, pEnd: number): Window => ({ effect: "push-in", startSec, endSec, pStart, pEnd, durationSec: 0.6 });
+
+  test.each([
+    ["different lengths, clip start and clip end", FPS30, [push(0, 0.6), push(1, 0.31), push(1.7, 1.2), push(3.05, 0.123), push(4.1, 0.9)]],
+    ["different lengths at 30000/1001", NTSC, [push(0, 0.6), push(1, 0.31), push(1.7, 1.2), push(3.05, 0.123), push(4.1, 0.9)]],
+    ["touching, down to one frame", FPS30, [push(1, 0.6), push(1.6, 0.4), push(2, 0.1), push(2.1, 0.034), push(2.134, 0.034), push(2.168, 0.6)]],
+    ["slices of a window, with their own progress ranges", FPS30, [slice(1, 1.2, 0, 1 / 3), slice(1.2, 1.3, 1 / 3, 0.5), slice(1.3, 1.6, 0.5, 1), slice(4.97, 5, 0.85, 1)]],
+    ["between a Slide, a Stretch and a Light", NTSC, [push(0.5, 0.6), { effect: "slide-left", startSec: 1.1, endSec: 1.6 }, push(1.6, 0.5), { effect: "stretch", startSec: 2.1, endSec: 2.6 }, { effect: "light", startSec: 3, endSec: 3.5 }, push(3.5, 0.6)]],
+  ] as [string, FrameRate, Window[]][])("%s: each window draws the frames it draws alone", (_, fps, windows) => {
+    const source = testsrc(5, `${fps.numerator}/${fps.denominator}`);
+    const crcs = (list: readonly Window[]) => frameCrcs(compile(planOf(list, { durationSec: 5 }), fps).join(";"), source);
+    const expected = frameCrcs(`[0:v]fps=${fps.numerator}/${fps.denominator}[outv]`, source);
+    for (const window of windows) {
+      const { firstFrame, endFrame } = pictureEffectWindowTiming(windowOf(window), fps, 5)!;
+      expected.splice(firstFrame, endFrame - firstFrame, ...crcs([window]).slice(firstFrame, endFrame));
+    }
+    expect(crcs(windows)).toEqual(expected);
+  }, 60_000);
+
+  test("the most Transitions a plan can hold, all Push ins, render every frame", () => {
+    const windows = Array.from({ length: 128 }, (_, i) => push(0.2 + 0.4 * i, 0.3));
+    const lines = frameCrcs(compile(planOf(windows, { durationSec: 52 })).join(";"), testsrc(52));
+    expect(lines).toHaveLength(52 * 30);
+  }, 60_000);
+
+  test("memory stays flat: more Push ins add none, and the picture after one does not queue behind it", () => {
+    const seconds = 40;
+    // FFmpeg's own peak, compared as a ratio: its unit differs between Linux and macOS.
+    const peak = (windows: readonly Window[]) => {
+      const graph = compile(planOf(windows, { durationSec: seconds })).join(";");
+      const run = spawnSync("ffmpeg", ["-hide_banner", "-benchmark", "-f", "lavfi", "-i", testsrc(seconds), "-filter_complex", graph, "-map", "[outv]", "-f", "null", "-"], { encoding: "utf8" });
+      if (run.status !== 0) throw new Error(`ffmpeg failed: ${run.stderr}`);
+      return Number(run.stderr.match(/maxrss=(\d+)/)![1]);
+    };
+    const early = peak([push(1, 0.6)]);
+    const late = peak([push(38, 0.6)]);
+    const twenty = peak(Array.from({ length: 20 }, (_, i) => push(1 + 1.9 * i, 0.6)));
+    console.info(JSON.stringify({ message: "push_in_memory", early, late, twenty }));
+    expect(early).toBeLessThan(1.6 * late);
+    expect(twenty).toBeLessThan(1.6 * late);
+  }, 120_000);
 });
 
 describe.skipIf(!hasFfmpeg)("real FFmpeg: rest poses", () => {

@@ -5,7 +5,7 @@ const LONG_SIDE_4K_PX = 3840;
 const SHORT_SIDE_4K_PX = 2160;
 
 /** The longest edited clip delivered in 4K. Provisional: the measured render time at 4K sets the final value. */
-export const MAX_4K_CLIP_SECONDS = 600;
+export const MAX_4K_CLIP_SECONDS = 90;
 
 /**
  * Whether a source has the pixels for a 4K export: at least 3840 px on its long

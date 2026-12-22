@@ -48,7 +48,8 @@ LEAN_RESOURCES = dict(cpu=(2, 2), memory=(4096, 4096),
 # Measured 2026-12-17 on 17 real jobs, 3 runs each, against a fixed 4 CPU / 8 GiB:
 # 38% less wall time and a 33% smaller bill, with the same output bytes on the same kind
 # of processor. FFmpeg's own thread counts stay pinned in `ffmpeg-thread-policy.ts`.
-RENDER_RESOURCES = dict(cpu=(2, 8), memory=(2048, 8192),
+# The memory limit is room for 4K; Modal kills a container that goes over it.
+RENDER_RESOURCES = dict(cpu=(2, 8), memory=(2048, 16384),
                         min_containers=0, buffer_containers=0, scaledown_window=2,
                         retries=0, startup_timeout=60)
 # The default ephemeral quota is already 512 GiB. Requesting disk explicitly
