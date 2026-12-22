@@ -1,4 +1,5 @@
-import { planPublicationRecoveryPage, planPublicationRestorePage, planStandingGrantExpiryPage, planPublicationReceiptRecoveryPage, planPerformanceCaptureRecoveryPage, planPublicationReceiptRedispatchPage, planPerformanceCaptureRedispatchPage, planStandingGrantRedispatchPage, planPublicationGuidanceRedispatchPage } from "./publication-maintenance";
+import type { MaintenancePage } from "./execution-maintenance";
+import { planPerformanceGuidancePage, planPublicationRecoveryPage, planPublicationRestorePage, planStandingGrantExpiryPage, planPublicationReceiptRecoveryPage, planPerformanceCaptureRecoveryPage, planPublicationReceiptRedispatchPage, planPerformanceCaptureRedispatchPage, planStandingGrantRedispatchPage, planPublicationGuidanceRedispatchPage } from "./publication-maintenance";
 import {publishingQueue} from "./publishing-queue.service";
 import {acceptProposalUnderGrant} from "./standing-grant-runtime";
 import {appendYouTubeReceiptEnrichment,appendPerformanceCapture,trackPublishedVideo,appendPerformanceGuidance,createPublicationObservations} from "./publication-observations";
@@ -1890,19 +1891,32 @@ suite("Revision-bound publication execution", () => {
   const captures=await db.$transaction(tx=>planPerformanceCaptureRecoveryPage(tx,page));
   expect(receipts.processed).toBe(1);expect(captures.processed).toBe(1);
   const records=await db.executionDispatch.findMany({where:{id:{in:[...receipts.dispatchIds!,...captures.dispatchIds!]}}});
-  expect(records.map(row=>row.subjectId).sort()).toEqual([`po1.yw.${f.receipt.id}.${owner}.5000`,`po1.cw.${capture.id}.${owner}.5000`].sort());
-  expect(records.every(row=>row.dueAt.getTime()===5000)).toBe(true);
+  const subjects=[`po1.yw.${f.receipt.id}.${owner}.5000`,`po1.cw.${capture.id}.${owner}.5000`].sort();
+  const bases=records.filter(row=>row.wakeKind===null),wakes=records.filter(row=>row.wakeKind==="publication_safety_6000");
+  expect(bases.map(row=>row.subjectId).sort()).toEqual(subjects);expect(wakes.map(row=>row.subjectId).sort()).toEqual(subjects);
+  expect(bases.every(row=>row.dueAt.getTime()===5000)).toBe(true);expect(wakes.every(row=>row.dueAt.getTime()===6000)).toBe(true);
   expect((await db.providerReceipt.findUniqueOrThrow({where:{id:f.receipt.id}})).enrichmentCheckCount).toBe(0);
   expect((await db.performanceCapture.findUniqueOrThrow({where:{id:capture.id}})).attempts).toBe(0);
  });
 
+ test("the daily guidance page names exactly the Workspaces with enough posts inside the window",async()=>{
+  const enough=await fixture(),old=await fixture(),few=await fixture(),day=86400_000;
+  const videos=(workspaceId:string,count:number,ageDays:number)=>db.trackedVideo.createMany({data:Array.from({length:count},()=>({workspaceId,platform:"youtube_shorts" as const,platformPostId:crypto.randomUUID(),publishedAt:new Date(Date.now()-ageDays*day)}))});
+  await videos(enough.post.workspaceId!,30,1);await videos(old.post.workspaceId!,29,1);await videos(old.post.workspaceId!,5,181);await videos(few.post.workspaceId!,29,1);
+  const ids:string[]=[];let after:MaintenancePage["after"]=null;
+  for(let i=0;i<500;i++){const out=await db.$transaction(tx=>planPerformanceGuidancePage(tx,{deploymentEpoch:1,cutoff:new Date(),after,limit:1}));ids.push(...out.dispatchIds!);if(!out.next)break;after=out.next;}
+  const subjects=(await db.executionDispatch.findMany({where:{id:{in:ids}}})).map(row=>row.subjectId),next=Math.ceil(Date.now()/day)*day;
+  expect(subjects).toContain(`po1.g.${enough.post.workspaceId}.${next}`);
+  for(const other of [old,few])expect(subjects.some(id=>id.includes(other.post.workspaceId!))).toBe(false);
+ });
  test("daily grant expiry only restores the matching revision timer and leaves future grants alone",async()=>{
   const due=await publicationGrant(await fixture(),new Date(7000)),future=await publicationGrant(await fixture(),new Date(9000));
   const page={deploymentEpoch:1,cutoff:new Date(8000),after:{at:new Date(6500),id:"00000000-0000-0000-0000-000000000000"},limit:1};
   const planned=await db.$transaction(tx=>planStandingGrantExpiryPage(tx,page));
-  expect(planned.processed).toBe(1);expect(planned.next).toBeNull();expect(planned.dispatchIds).toHaveLength(1);
+  expect(planned.processed).toBe(1);expect(planned.next).toBeNull();expect(planned.dispatchIds).toHaveLength(2);
   const timer=await db.executionDispatch.findUniqueOrThrow({where:{id:planned.dispatchIds![0]}});
   expect(timer.subjectId).toBe(`pub1.x.${due.id}.1.7000`);expect(timer.dueAt).toEqual(due.expiresAt);
+  expect(await db.executionDispatch.findUniqueOrThrow({where:{id:planned.dispatchIds![1]}})).toMatchObject({subjectId:timer.subjectId,wakeKind:"publication_safety_8000",dueAt:page.cutoff});
   expect((await db.standingGrant.findUniqueOrThrow({where:{id:due.id}})).status).toBe("active");
   expect((await db.standingGrant.findUniqueOrThrow({where:{id:future.id}})).status).toBe("active");
   expect(await db.$transaction(tx=>planStandingGrantExpiryPage(tx,page))).toEqual(planned);

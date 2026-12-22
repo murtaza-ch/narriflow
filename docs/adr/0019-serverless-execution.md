@@ -16,6 +16,8 @@ A Workflow orchestrates dispatch, waits and deadlines. Every step rereads the do
 
 Cleanup safety observations use due-intent pages and cutoff-specific hourly wakes. A base dispatch may already be acknowledged while its Workflow has errored; replaying that acknowledgement cannot repair execution. The wake registers an independent Maintenance continuation that rereads the same epoch, generation, immutable input and cleanup holds. Daily cleanup pages continue to register missing base obligations. Neither path resets ownership, attempts or deadlines.
 
+The same rule covers every phase whose base row has a fixed identity (amended 2026-12-22). Overdue Standing Grant expiries, YouTube receipt checks and Performance Captures get a `publication_safety_<cutoff>` wake beside their base row, only when the base row's own due time has passed under the page's locks, because their handlers take lateness from the ledger. The restore redispatch pages append the base row alone. The nightly Performance Guidance chain has no row to wake once a night is lost, so the daily `performance_guidance` phase appends the coming night for each Workspace whose chain would still continue; the night is the identity, so a live chain never runs twice. One gap is accepted: a source cancellation too large for one page continues through a `cancel_` wake, and no phase repeats it, because its subjects are already terminal. Losing that page loses the failure events and finish notices of the subjects it had not reached, and their drivers learn of the cancellation at their own next wake; the cancellation itself stands.
+
 ## Fencing and lock order
 
 An admission transaction first locks the singleton Execution Epoch `FOR SHARE`.

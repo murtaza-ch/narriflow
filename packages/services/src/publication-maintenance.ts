@@ -10,7 +10,9 @@ import { appendPublicationDispatch } from "./publication-dispatch";
 import { appendPublicationGrantExpiry, restorePublication } from "./publication-producers";
 import { appendPerformanceCapture, appendYouTubeReceiptEnrichment, appendPerformanceGuidance, isPublicationObservationReference, publicationObservationInputHash } from "./publication-observations";
 import { lockPublicationAttempt } from "./publication-locks";
-import { readExecutionDispatch } from "./execution-dispatch";
+import { appendExecutionDispatch, readExecutionDispatch } from "./execution-dispatch";
+import { databaseNow } from "./execution-clock";
+import { GUIDANCE_WINDOW_DAYS, MINIMUM_GUIDANCE_WORKSPACE_POSTS } from "./performance-guidance";
 
 type Tx = Prisma.TransactionClient;
 type Position = { id: string; at: Date };
@@ -31,6 +33,16 @@ function result(rows: Position[], limit: number, ids: string[]): MaintenancePage
   const dispatchIds = [...new Set(ids)];
   if (dispatchIds.length > 127) throw Error("publication_maintenance_dispatch_bound");
   return { processed: Math.min(rows.length, limit), next: rows.length > limit ? { at: rows[limit - 1]!.at, id: rows[limit - 1]!.id } : null, dispatchIds };
+}
+/** An acknowledged base row never runs again, so a run lost after its acknowledgement
+ * needs a row of its own. The wake names the same subject, whose handler re-reads it.
+ * Handlers take lateness from the ledger alone, so an obligation that is not overdue
+ * under the page's locks gets no wake: one would end a live lease. */
+async function withSafetyWake(tx: Tx, id: string, cutoff: Date): Promise<string[]> {
+  const base = await readExecutionDispatch(tx, id);
+  if (!base || base.dueAt > cutoff) return [id];
+  const wake = await appendExecutionDispatch(tx, { ...base.reference, subject: base.reference.subject, dueAt: cutoff, wakeKind: `publication_safety_${cutoff.getTime()}` });
+  return [id, wake.reference.dispatchId];
 }
 
 /** Cursor order and lock order differ. Every page locks shared parents and
@@ -66,7 +78,7 @@ export const planPublicationRecoveryPage: MaintenancePhaseHandler = async (tx, p
 };
 
 /** Expiry itself belongs to the exact grant/revision timer and its audit
- * transaction. A maintenance page only restores that obligation. */
+ * transaction. A maintenance page only restores that obligation and wakes it. */
 export const planStandingGrantExpiryPage: MaintenancePhaseHandler = (tx, page) => planGrantPage(tx,page,false);
 /** Final restore registers even future accepted expiries before reopening. */
 export const planStandingGrantRedispatchPage: MaintenancePhaseHandler = (tx, page) => planGrantPage(tx,page,true);
@@ -80,7 +92,10 @@ async function planGrantPage(tx: Tx, page: MaintenancePage, redispatch: boolean)
   await lockParents(tx, selected);
   for (const row of selected) {
     const grant = await tx.standingGrant.findUnique({ where: { id: row.id } });
-    if (grant && ["active", "paused"].includes(grant.status) && (redispatch || grant.expiresAt <= page.cutoff)) ids.push(await appendPublicationGrantExpiry(tx, grant));
+    if (grant && ["active", "paused"].includes(grant.status) && (redispatch || grant.expiresAt <= page.cutoff)) {
+      const id = await appendPublicationGrantExpiry(tx, grant);
+      ids.push(...redispatch ? [id] : await withSafetyWake(tx, id, page.cutoff));
+    }
   }
   return result(rows, page.limit, ids);
 }
@@ -102,7 +117,7 @@ async function planReceiptPage(tx: Tx, page: MaintenancePage, redispatch: boolea
   for (const row of [...selected].sort((a, b) => a.id.localeCompare(b.id))) {
     await tx.$queryRaw`SELECT "id" FROM "ProviderReceipt" WHERE "id"=${row.id}::uuid FOR UPDATE`;
     const id = await appendYouTubeReceiptEnrichment(tx, row.id);
-    if (id) ids.push(id);
+    if (id) ids.push(...redispatch ? [id] : await withSafetyWake(tx, id, page.cutoff));
   }
   return result(rows, page.limit, ids);
 }
@@ -122,7 +137,7 @@ async function planCapturePage(tx: Tx, page: MaintenancePage, redispatch: boolea
   for (const row of [...selected].sort((a, b) => a.id.localeCompare(b.id))) {
     await tx.$queryRaw`SELECT "id" FROM "PerformanceCapture" WHERE "id"=${row.id}::uuid FOR UPDATE`;
     const id = await appendPerformanceCapture(tx, row.id);
-    if (id) ids.push(id);
+    if (id) ids.push(...redispatch ? [id] : await withSafetyWake(tx, id, page.cutoff));
   }
   return result(rows, page.limit, ids);
 }
@@ -171,6 +186,23 @@ export const planPublicationGuidanceRedispatchPage: ExecutionRestorePhaseHandler
     ids.push(await appendPerformanceGuidance(tx,row.workspaceId,row.dueAt));
   }
   return result(rows,page.limit,ids);
+};
+
+/** Each night's guidance appends the next one, so a lost night ends the chain. This
+ * appends the coming night for every Workspace whose chain would still continue, by the
+ * chain's own condition. The night is the identity: a live chain gets no second run.
+ * The cursor is the Workspace id alone, so every position carries the same time. */
+export const planPerformanceGuidancePage: MaintenancePhaseHandler = async (tx, page) => {
+  await validate(tx, page);
+  const since = new Date((await databaseNow(tx)).getTime() - GUIDANCE_WINDOW_DAYS * 86_400_000);
+  const found = await tx.$queryRaw<Array<{ id: string }>>`SELECT w."id" FROM "Workspace" w
+    WHERE EXISTS (SELECT 1 FROM "TrackedVideo" v WHERE v."workspaceId"=w."id" AND v."publishedAt" >= (${since}::timestamp) OFFSET ${MINIMUM_GUIDANCE_WORKSPACE_POSTS - 1})
+      ${page.after ? Prisma.sql`AND w."id" > ${page.after.id}::uuid` : Prisma.empty}
+    ORDER BY w."id" LIMIT ${page.limit + 1}`;
+  const rows = found.map(row => ({ id: row.id, at: new Date(0) })), ids: string[] = [];
+  await lockParents(tx, rows.slice(0, page.limit).map(row => ({ workspaceId: row.id })));
+  for (const row of rows.slice(0, page.limit)) ids.push(await appendPerformanceGuidance(tx, row.id));
+  return result(rows, page.limit, ids);
 };
 
 /** Daily authority reconciliation is a bounded command page. It preserves

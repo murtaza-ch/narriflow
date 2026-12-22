@@ -25,7 +25,7 @@ import { closeOwnerlessWorkspacesPage,createClosedWorkspacePurgePage,eraseDelete
 import { createWorkspaceClosureInventory,planClosureInventoryPage } from "./workspace-closure-inventory";
 import { ProcessingUsage } from "./processing-usage";
 import { reconcileGenerationUsagePage } from "./generated-media-usage-ledger";
-const externalMaintenance=["finishing_wakes","publication_wakes","publication_receipts","publication_captures","bundle_wakes","dubbing_wakes","grants","bundle_expiry","autopilot_wakes","zoom_notification_wakes","notification_wakes","review_notification_wakes","grant_notification_wakes","grant_authority","webhook_notification_wakes","retention_notice_wakes"] as const;
+const externalMaintenance=["finishing_wakes","publication_wakes","publication_receipts","publication_captures","bundle_wakes","dubbing_wakes","grants","bundle_expiry","autopilot_wakes","zoom_notification_wakes","notification_wakes","review_notification_wakes","grant_notification_wakes","grant_authority","performance_guidance","webhook_notification_wakes","retention_notice_wakes"] as const;
 const externalRestore=["finishing","publication","bundle","dubbing","autopilot","zoom_notifications","notifications","review_notifications","grant_notifications","webhook_notifications","retention_notices"] as const;
 const externalRedispatch=["publication_receipts","publication_captures","grants","publication_guidance"] as const;
 /** Fresh per DB/env invocation. No service, connection, object bytes or

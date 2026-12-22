@@ -78,6 +78,7 @@ async function append(tx: Tx, id: string, dueAt: Date) {
 	collectExecutionDispatch(tx, record.reference.dispatchId);
 	return record.reference.dispatchId;
 }
+/** Only the one base row of a subject. A maintenance page's safety wake is delivered on its own. */
 async function recover(tx: Tx, id: string, epoch: number) {
 	const rows = await tx.executionDispatch.findMany({
 		where: {
@@ -85,6 +86,8 @@ async function recover(tx: Tx, id: string, epoch: number) {
 			kind: "maintenance",
 			subjectKind: "maintenance",
 			subjectId: id,
+			wakeKind: null,
+			deadlineKind: null,
 			acknowledgedAt: null,
 			deadLetteredAt: null,
 		},

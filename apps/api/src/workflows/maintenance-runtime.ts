@@ -12,7 +12,7 @@ import { uploadSessionService } from "@narriflow/services/upload-session.service
 import { billingService } from "@narriflow/services/billing.service";
 import { planFinishingRecoveryPage, planFinishingRestorePage } from "@narriflow/services/generation-finishing-maintenance";
 import { planProjectNotificationRecoveryPage, planProjectNotificationRestorePage,planGrantNotificationRecoveryPage,planGrantNotificationRestorePage,planWebhookNotificationRecoveryPage,planWebhookNotificationRestorePage,planRetentionNoticeRecoveryPage,planRetentionNoticeRestorePage, planReviewNotificationRecoveryPage, planReviewNotificationRestorePage } from "@narriflow/services/notification-maintenance";
-import { planPublicationRecoveryPage, planPublicationRestorePage, planPublicationReceiptRecoveryPage, planPublicationReceiptRedispatchPage, planPerformanceCaptureRecoveryPage, planPerformanceCaptureRedispatchPage, planStandingGrantExpiryPage,planStandingGrantAuthorityPage, planStandingGrantRedispatchPage, planPublicationGuidanceRedispatchPage } from "@narriflow/services/publication-maintenance";
+import { planPublicationRecoveryPage, planPublicationRestorePage, planPublicationReceiptRecoveryPage, planPublicationReceiptRedispatchPage, planPerformanceCaptureRecoveryPage, planPerformanceCaptureRedispatchPage, planStandingGrantExpiryPage,planStandingGrantAuthorityPage, planStandingGrantRedispatchPage, planPublicationGuidanceRedispatchPage, planPerformanceGuidancePage } from "@narriflow/services/publication-maintenance";
 import { recoverExportBundleWakesPage, expireExportBundlesPage, restoreExportBundlesPage } from "@narriflow/services/export-bundle-recovery";
 import { recoverDubbingWakesPage, restoreDubbingPage } from "@narriflow/services/dubbing-recovery";
 import { planAutopilotRecoveryPage, planAutopilotRestorePage, planZoomNotificationRecoveryPage, planZoomNotificationRestorePage } from "@narriflow/services/autopilot-maintenance";
@@ -27,6 +27,7 @@ const ports = {
     dubbing_wakes: recoverDubbingWakesPage,
     grants: planStandingGrantExpiryPage,
     grant_authority:planStandingGrantAuthorityPage,
+    performance_guidance: planPerformanceGuidancePage,
     bundle_expiry: expireExportBundlesPage,
     autopilot_wakes: planAutopilotRecoveryPage,
     zoom_notification_wakes: planZoomNotificationRecoveryPage,
