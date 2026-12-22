@@ -34,7 +34,10 @@ async function acquisitionAuthority(database: PrismaClient, reference: Execution
 
 /** Resolve the already admitted tuple; a transport retry never invents a new
  * token or chooses arbitrarily between ambiguous admissions. */
-export function createModalDispatch(database: PrismaClient, bridge: ReturnType<typeof createModalBridgeClient>) {
+export function createModalDispatch(database: PrismaClient, bridge: ReturnType<typeof createModalBridgeClient>, options: {
+  /** Runs once the spawn needs no more SQL. A cold bridge answers after 4 to 8 s, and a waiting client holds a Database Slot. */
+  releaseDatabase?(): Promise<void>;
+} = {}) {
   return {
     async spawn(value: ExecutionDispatchReference): Promise<ExecutionDispatchConfirmation> {
       const reference = executionDispatchReferenceSchema.parse(value);
@@ -47,6 +50,7 @@ export function createModalDispatch(database: PrismaClient, bridge: ReturnType<t
       const attempt = admitted[0]!;
       const functionName = executionMediaFunctionSchema.safeParse(attempt.functionName);
       if (!functionName.success) throw new ExecutionDispatchError("invalid_dispatch");
+      await options.releaseDatabase?.();
       const result = await bridge.command({ action: "spawn", reference, attemptToken: attempt.attemptToken, function: functionName.data }, reference.dispatchId);
       if (result.disposition !== "spawned") throw new ExecutionDispatchError("invalid_confirmation");
       return { status: "confirmed_created", destinationId: result.callId };

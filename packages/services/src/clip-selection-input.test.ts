@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { clipLengthPolicy, contentPackSchema, DEFAULT_CAPTION_PRESET, studioEditsSchema, type ClipLengthRange, type ClipSelectionEditorResult } from "@narriflow/validators";
+import { AUDIO_EVENTS_MAX, clipLengthPolicy, contentPackSchema, DEFAULT_CAPTION_PRESET, encodePauseRanges, PAUSE_RANGES_MAX_INTERVALS, studioEditsSchema, type ClipLengthRange, type ClipSelectionEditorResult } from "@narriflow/validators";
 import { CLIP_EDITOR_CHAPTER_SYSTEM_PROMPT } from "./clip-editor-prompt-chapter";
 import { CLIP_EDITOR_LONG_SYSTEM_PROMPT } from "./clip-editor-prompt-long";
 import { clipSelectionBytesHash, clipSelectionContract, clipSelectionContractMatches, encodeClipSelectionInput, decodeClipSelectionInput, encodeClipSelectionResult, decodeClipSelectionResult,
@@ -7,11 +7,11 @@ import { clipSelectionBytesHash, clipSelectionContract, clipSelectionContractMat
 import { proposerSystemPrompt } from "./clip-selection-policy";
 
 const parent = { id: "00000000-0000-4000-8000-000000000001", projectId: "00000000-0000-4000-8000-000000000002", generation: 1, deploymentEpoch: 1, inputHash: "a".repeat(64) };
-const capsule = () => ({ version: 7 as const, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
+const capsule = () => ({ version: 8 as const, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
   planning: { projectTitle: "Frozen title", contentPack: contentPackSchema.parse({ outputTypes: ["short_clip"], platformPlaybookVersion: "platform-playbook-v1" }),
     sourceDurationSec: 3600, sourceProbeDurationSec: 3600, utterances: [], fullText: "private transcript", speakerCount: 1, sourceLanguageCode: "en", audienceDataLine: "Frozen audience data" },
   editor: { captionPreset: DEFAULT_CAPTION_PRESET, studioEdits: studioEditsSchema.parse({}), sourceDurationSec: 3600, wholeSource: false,
-    cleanup: { removeSilences: false, removeFillerWords: false, quietRanges: null, languageCode: "en", aiFillers: null }, emojiPicks: null, title: null, defaultScenes: { intro: null, outro: null } },
+    cleanup: { settings: { mode: "off" }, pauseRanges: null, audioEvents: null, languageCode: "en" }, emojiPicks: null, title: null, defaultScenes: { intro: null, outro: null } },
   provider: { model: "gpt-6-luna", reasoningEffort: "medium", maxOutputTokens: 32000 }, systemPrompts: { short: { proposer: "Frozen system prompt", editor: "e" } }, responseSchemaHash: "c".repeat(64),
   editorPass: { provider: { model: "gpt-6.1-terra", reasoningEffort: "low" }, userTemplate: "t", responseSchemaHash: "d".repeat(64), requestVersion: 2 } });
 test("private selection input canonical bytes bind the frozen Transcript, settings, guidance and editor seed", async () => {
@@ -55,11 +55,24 @@ test("the contract freezes one prompt set per family in use, and a capsule missi
 });
 test("a capsule from an older build no longer decodes, so its run can't resume under this build's lengths and passes", async () => {
   const bytes = new Uint8Array(await Bun.file(new URL("./clip-selection-input-v1.fixture.json", import.meta.url)).arrayBuffer());
-  const reference = { sha256: "cf31df6362406c4acd79f1cd814a96327363c4aaf307e04f58f56cba111ba184", byteLength: bytes.byteLength };
+  const reference = { sha256: "7cbfb4b75148f8ff4b8494a77b3f2fcf1fa44e17b9c671d9e4dc29e82a081221", byteLength: bytes.byteLength };
   expect(await clipSelectionBytesHash(bytes)).toBe(reference.sha256);
-  await expect(decodeClipSelectionInput(bytes, reference, parent)).rejects.toThrow(/expected 7/);
-  const previous = new TextEncoder().encode(JSON.stringify({ ...capsule(), version: 5 }));
-  await expect(decodeClipSelectionInput(previous, { sha256: await clipSelectionBytesHash(previous), byteLength: previous.byteLength }, parent)).rejects.toThrow(/expected 7/);
+  await expect(decodeClipSelectionInput(bytes, reference, parent)).rejects.toThrow(/expected 8/);
+  const previous = new TextEncoder().encode(JSON.stringify({ ...capsule(), version: 7 }));
+  await expect(decodeClipSelectionInput(previous, { sha256: await clipSelectionBytesHash(previous), byteLength: previous.byteLength }, parent)).rejects.toThrow(/expected 8/);
+});
+test("speech cleanup's largest measurements fit the capsule with room to spare, and round-trip", async () => {
+  // A three-hour source at the stored caps: 8,000 Pause Ranges (16,000 integers) and 5,000 audio events.
+  const pauseRanges = encodePauseRanges(Array.from({ length: PAUSE_RANGES_MAX_INTERVALS }, (_, i) => ({ startSec: i * 1.35, endSec: i * 1.35 + 0.42 })))!;
+  const audioEvents = Array.from({ length: AUDIO_EVENTS_MAX }, (_, i) => ({ startSec: i * 2, endSec: i * 2 + 1, label: "laughter" }));
+  const base = capsule();
+  const withCleanup = { ...base, editor: { ...base.editor, cleanup: { settings: { mode: "ai" as const, pauses: "balanced" as const, fillers: "balanced" as const, badTakes: false }, pauseRanges, audioEvents, languageCode: "en" } } };
+  const [plain, measured] = [await encodeClipSelectionInput(base), await encodeClipSelectionInput(withCleanup)];
+  // Under 0.5 MB together, against a 16 MiB cap that a three-hour transcript fills to about 3 MB.
+  expect(measured.byteLength - plain.byteLength).toBeLessThan(512 * 1024);
+  expect(await decodeClipSelectionInput(measured.bytes, measured, parent)).toEqual(withCleanup);
+  // Settings outside the speech cleanup schema are refused.
+  expect(() => encodeClipSelectionInput({ ...base, editor: { ...base.editor, cleanup: { ...base.editor.cleanup, settings: { mode: "ai" } } } } as never)).toThrow();
 });
 test("a capsule frozen before emoji picks existed decodes with no picks, so finalization keeps its paid window results", async () => {
   const { emojiPicks: _omitted, ...editor } = capsule().editor;

@@ -23,8 +23,9 @@ import {
   ExpectedDomainFailureError,
   type ExpectedDomainFailureCatalog,
 } from "./expected-domain-failure";
-import { readExecutionAdmission, assertExecutionAdmissionOpen } from "./execution-admission";
+import { readExecutionAdmission, assertExecutionAdmissionOpen, type ExecutionAdmission } from "./execution-admission";
 import type { MaintenancePage, MaintenancePageResult } from "./execution-maintenance";
+import { releaseExpiredSpeechCleanupHolds } from "./speech-cleanup-analysis";
 
 type Tx = Prisma.TransactionClient;
 
@@ -105,6 +106,8 @@ function creditsExhausted(input: {
   periodStart: Date;
   remainingSeconds: number;
   requestedSeconds: number | null;
+  /** What needs the credits, for the message: a video unless named. */
+  subject?: string;
 }) {
   const plan = planDefinition(input.tier);
   const limitCredits = plan.limits.monthlyCredits;
@@ -127,7 +130,7 @@ function creditsExhausted(input: {
     message:
       requestedCredits === null || remainingCredits <= 0
         ? `This workspace has used its ${limitCredits} ${plan.name} credits for this month. Credits renew on ${renewal} (UTC)${upgradeNote}.`
-        : `This video needs ${requestedCredits} credits, but the workspace has ${remainingCredits} of ${limitCredits} ${plan.name} credits left this month. Credits renew on ${renewal} (UTC)${upgradeNote}.`,
+        : `${input.subject ?? "This video"} needs ${requestedCredits} ${requestedCredits === 1 ? "credit" : "credits"}, but the workspace has ${remainingCredits} of ${limitCredits} ${plan.name} credits left this month. Credits renew on ${renewal} (UTC)${upgradeNote}.`,
     details: {
       tier: input.tier,
       limitCredits,
@@ -347,17 +350,66 @@ export class ProcessingUsage {
     };
   }
 
+  /** Settled and held seconds of one month: intakes plus Speech Cleanup
+   * Analyses. A cleanup hold counts only until it expires, so a crashed
+   * attempt stops holding credits before the sweep releases it. */
   private async periodUsage(db: Db, workspaceId: string, periodStart: Date) {
+    const now = this.now();
     const rows = await db.$queryRaw<
       Array<{ settled: number; reserved: number }>
     >`
-      SELECT
-        COALESCE(SUM("settledSeconds") FILTER (WHERE "state" = 'settled'), 0)::int AS "settled",
-        COALESCE(SUM("reservedSeconds") FILTER (WHERE "state" = 'reserved'), 0)::int AS "reserved"
-      FROM "ProcessingUsageReservation"
-      WHERE "workspaceId" = ${workspaceId}::uuid AND "periodStart" = ${periodStart}
+      SELECT (intake."settled" + cleanup."settled")::int AS "settled",
+        (intake."reserved" + cleanup."reserved")::int AS "reserved"
+      FROM (
+        SELECT COALESCE(SUM("settledSeconds") FILTER (WHERE "state" = 'settled'), 0) AS "settled",
+          COALESCE(SUM("reservedSeconds") FILTER (WHERE "state" = 'reserved'), 0) AS "reserved"
+        FROM "ProcessingUsageReservation"
+        WHERE "workspaceId" = ${workspaceId}::uuid AND "periodStart" = ${periodStart}
+      ) intake, (
+        SELECT COALESCE(SUM("debitSeconds") FILTER (WHERE "state" = 'settled'), 0) AS "settled",
+          COALESCE(SUM("debitSeconds") FILTER (WHERE "state" = 'reserved' AND "expiresAt" > (${now}::timestamp)), 0) AS "reserved"
+        FROM "SpeechCleanupAnalysis"
+        WHERE "workspaceId" = ${workspaceId}::uuid AND "periodStart" = ${periodStart}
+      ) cleanup
     `;
     return { settled: rows[0]?.settled ?? 0, reserved: rows[0]?.reserved ?? 0 };
+  }
+
+  /**
+   * Admits a feature debit (a Speech Cleanup Analysis) against the same
+   * monthly credits, in the caller's transaction. The caller read execution
+   * admission and holds the exclusive Workspace usage lock. Refuses a closed
+   * admission, an inactive Workspace, and a debit above the remaining
+   * credits (`credits_exhausted`); a zero debit is never refused for credits.
+   * Feature debits never occupy Processing Capacity.
+   */
+  async admitFeatureDebit(
+    tx: Tx,
+    input: { workspaceId: string; debitSeconds: number; subject: string; admission: ExecutionAdmission },
+  ): Promise<{ periodStart: Date; remainingSeconds: number }> {
+    if (!Number.isSafeInteger(input.debitSeconds) || input.debitSeconds < 0 || input.debitSeconds % 60 !== 0)
+      throw new Error("processing_usage_feature_debit_invalid");
+    assertExecutionAdmissionOpen(input.admission);
+    const { tier, status } = await this.workspaceTier(tx, input.workspaceId);
+    if (status !== "active") throw inactiveWorkspace();
+    const periodStart = processingPeriodStart(this.now());
+    const remainingSeconds = await this.remainingSeconds(tx, input.workspaceId, tier, periodStart);
+    if (input.debitSeconds > 0 && input.debitSeconds > remainingSeconds) {
+      const failure = creditsExhausted({ tier, periodStart, remainingSeconds, requestedSeconds: input.debitSeconds, subject: input.subject });
+      this.log({
+        level: "warn",
+        message: "processing_usage_feature_debit_refused",
+        intent: "reserve",
+        disposition: "refused",
+        workspaceId: input.workspaceId,
+        projectId: "",
+        reservedSeconds: input.debitSeconds,
+        remainingSeconds,
+        failureCode: failure.code,
+      });
+      throw failure;
+    }
+    return { periodStart, remainingSeconds };
   }
 
   private async remainingSeconds(
@@ -836,6 +888,12 @@ export class ProcessingUsage {
     tx: Tx,
     page: Pick<MaintenancePage, "cutoff" | "after" | "limit">,
   ): Promise<MaintenancePageResult> {
+    // Expired Speech Cleanup holds stopped counting at expiry; the first page
+    // of each sweep marks a bounded batch of them released.
+    if (!page.after) {
+      const released = await releaseExpiredSpeechCleanupHolds(tx, { before: page.cutoff, now: this.now() });
+      if (released > 0) console.warn(JSON.stringify({ level: "info", message: "speech_cleanup_holds_released", released }));
+    }
     const before = new Date(page.cutoff.getTime() - STRANDED_RESERVATION_GRACE_MS);
     const candidates = await tx.$queryRaw<
       Array<{ id: string; projectId: string; updatedAt: Date; reason: string }>

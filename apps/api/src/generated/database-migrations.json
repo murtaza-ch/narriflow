@@ -206,5 +206,9 @@
   "20261221020000_render_group_attempt_progress",
   "20261222120000_render_group_progress_mutable",
   "20261222130000_render_permits",
-  "20261222140000_drop_platform_targets_and_tone"
+  "20261222140000_drop_platform_targets_and_tone",
+  "20261222150000_speech_cleanup_analysis",
+  "20261222160000_pause_ranges_and_audio_events",
+  "20261222170000_content_pack_speech_cleanup",
+  "20261222180000_drop_source_audio_quiet_ranges"
 ]

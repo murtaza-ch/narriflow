@@ -23,6 +23,9 @@ const retryDelaySeconds = (attempts: number) => Math.min(60, 6 * attempts);
 /** `max_retries` in wrangler.jsonc. Cloudflare does not say whether it counts the first delivery, so
  * the last one is attempt 10 or 11. */
 const LAST_ATTEMPTS = 10;
+/** A sweep message covers what its isolate committed in the first 30 of the 60 seconds before it arrives
+ * (`sweep.ts`), so a sweep that started this recently has already covered it. */
+const SWEEP_MERGE_MS = 10_000;
 /** How often one message runs a handler that keeps naming a time already past. */
 const OVERDUE_RUNS = 3;
 
@@ -41,6 +44,9 @@ export function createWakeHandler(command = (env: ApiWorkerBindings): CommandSco
  * (`placed-relay.ts`), one call and one database scope per message. A planned wait is a new message,
  * because retries are finite; `retry` is for failures only. */
 export function createWakeConsumer(run: RunWake = relayWake) {
+  // After a burst every isolate's sweep arrives at once, and they would hold up the messages of live work.
+  // A sweep joins one this isolate started just before. That one keeps its own message until it succeeds.
+  let sweptAt = -Infinity;
   return async (batch: MessageBatch<unknown>, env: ApiWorkerBindings): Promise<void> => {
     await Promise.all(batch.messages.map(async message => {
       const startedAt = Date.now(), parsed = wakeMessageSchema.safeParse(message.body);
@@ -50,6 +56,10 @@ export function createWakeConsumer(run: RunWake = relayWake) {
         return;
       }
       const body = parsed.data, context = { ...describe(body), attempts: message.attempts };
+      if (body.type === "sweep") {
+        if (startedAt < sweptAt + SWEEP_MERGE_MS) { message.ack(); return; }
+        sweptAt = startedAt;
+      }
       try {
         const deferred = defer(body, env, startedAt);
         const next = deferred ?? await run(body, env);
@@ -59,6 +69,7 @@ export function createWakeConsumer(run: RunWake = relayWake) {
         if (!deferred) log("info", "wake_message_handled", { ...context, handlerMs: Date.now() - startedAt,
           ...(body.type === "run" && message.attempts === 1 ? { lagMs: startedAt - Math.max(message.timestamp.getTime(), body.notBefore ? Date.parse(body.notBefore) : 0) } : {}) });
       } catch (failure) {
+        if (body.type === "sweep") sweptAt = -Infinity;
         if (failure instanceof NonRetryableError) {
           log("error", "wake_message_rejected", { ...context, errorCode: failure.message.split(":")[0] });
           message.ack();

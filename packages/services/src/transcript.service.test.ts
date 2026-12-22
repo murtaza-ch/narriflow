@@ -148,6 +148,28 @@ describe("normalizeElevenLabsTranscript", () => {
       { word: "there.", startSec: 1.1, endSec: 1.4, confidence: 0.99, spaceBefore: true },
     ]);
     expect(normalized.text).toBe("Hi there.");
+    expect(normalized.audioEvents).toEqual([
+      { startSec: 0, endSec: 0.5, label: "(laughter)" },
+      { startSec: 0.75, endSec: 1, label: "(applause)" },
+    ]);
+  });
+
+  test("audio events are finite, clipped to the source, ordered, and labelled within the cap", () => {
+    const normalized = normalizeElevenLabsTranscript(
+      payloadOf([
+        event(" [Musik] ", 180, 200), word("Hi.", 1, 1.4), event("(laughter)", -0.2, 0.4),
+        event("(bad)", Number.NaN, 2), { ...event("(none)", 3, 3) }, { type: "audio_event", start: 5, end: 6 },
+        event("😀".repeat(50), 7, 8),
+      ]),
+      options,
+    );
+    expect(normalized.audioEvents).toEqual([
+      { startSec: 0, endSec: 0.4, label: "(laughter)" },
+      { startSec: 5, endSec: 6, label: "" },
+      { startSec: 7, endSec: 8, label: "😀".repeat(40) },
+      { startSec: 180, endSec: 188.4, label: "[Musik]" },
+    ]);
+    expect(wordsOf(normalized).map((w) => w.word)).toEqual(["Hi."]);
   });
 
   test("word confidence is the exponent of Scribe's logprob; utterance confidence is the mean", () => {

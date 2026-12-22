@@ -44,7 +44,7 @@ export interface StudioRouteDeps {
   analyzeSceneDocumentMutation: typeof analyzeSceneDocumentMutation;
   projectService: Pick<
     typeof projectService,
-    "getProjectSnapshot" | "getProjectBrandSnapshot" | "getProjectBrandAudio" | "getCaptionLanguage" | "getTranscriptQuietRanges"
+    "getProjectSnapshot" | "getProjectBrandSnapshot" | "getProjectBrandAudio" | "getCaptionLanguage" | "getClipSpeechCleanupSource"
   >;
   autoCensorService: Pick<
     typeof autoCensorService,

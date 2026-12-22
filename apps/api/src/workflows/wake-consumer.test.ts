@@ -277,3 +277,25 @@ test("a batch runs together, and each message settles by itself", async () => {
   expect(sent).toEqual([[deliver, { delaySeconds: 4 }]]);
   expect(most).toBe(3);
 });
+
+test("sweeps that arrive together run once, and a failed one lets the next try", async () => {
+  let ran = 0, fail = false;
+  const settled: string[] = [];
+  const consumer = createWakeConsumer(async () => { ran++; if (fail) throw new Error("database_unavailable"); return null; });
+  const send = (count: number) => consumer({ messages: Array.from({ length: count }, () => ({ body: { type: "sweep" }, attempts: 1, timestamp: new Date(now),
+    ack: () => { settled.push("ack"); }, retry: () => { settled.push("retry"); } })) } as unknown as MessageBatch<unknown>, {} as ApiWorkerBindings);
+  await send(5);
+  await send(5);
+  expect([ran, settled.splice(0)]).toEqual([1, Array(10).fill("ack")]);
+  // Ten seconds on, a sweep can cover rows the last one could not.
+  setSystemTime(now + 10_000);
+  await send(2);
+  expect([ran, settled.splice(0)]).toEqual([2, ["ack", "ack"]]);
+  // The failed sweep keeps its message, and the next one does not wait for it.
+  setSystemTime(now + 20_000);
+  fail = true;
+  await send(1);
+  fail = false;
+  await send(1);
+  expect([ran, settled.splice(0)]).toEqual([4, ["retry", "ack"]]);
+});

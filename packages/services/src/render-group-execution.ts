@@ -102,8 +102,8 @@ export class RenderGroupExecutionService {
       await this.domain.adoptInput(reference, ready.preparationId, { storageKey: key, ...stored });
     }
     const prepared = await this.domain.admitPreparedExecution(reference);
-    if (prepared.kind === "waiting") await this.dependencies.register(prepared.dispatchIds);
-    else await this.deliverCommitted(prepared.dispatchIds);
+    // The driver confirms a waiting group's watchdog and then starts its render, without a client while Modal answers.
+    if (prepared.kind !== "waiting") await this.deliverCommitted(prepared.dispatchIds);
     return prepared;
   }
   /** Rows this step does not depend on: the end of its own group, and the wakes of groups it granted a permit. They

@@ -2,6 +2,7 @@ import { executeExecutionPage } from "./execution-page-receipt";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { executionDispatchReferenceSchema, type ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { appendExecutionDispatch, readExecutionDispatch } from "./execution-dispatch";
+import { settleExecutionDispatches } from "./execution-dispatch-runtime";
 import { readExecutionAdmission } from "./execution-admission";
 import { sha256Hex } from "./execution-hash";
 import { runPostCommitTasks, takePostCommitTasks } from "./post-commit";
@@ -74,7 +75,8 @@ export class ExecutionMaintenanceService {
       const { epoch } = await readExecutionAdmission(tx);
       return this.append(tx, epoch, input.cadence, cutoff, phases(input.cadence)[0]!, null);
     });
-    await this.options.register([reference.dispatchId]);
+    // A sweep can hold the committed row at this moment. That is not a failed run, which would skip the health check.
+    await settleExecutionDispatches([reference.dispatchId], { deliver: this.options.register });
     return reference;
   }
   async run(value: ExecutionDispatchReference): Promise<MaintenanceResult> {

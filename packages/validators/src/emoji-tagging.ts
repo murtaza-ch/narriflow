@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { captionWordIsMinor, captionWordIsNegation, captionWordIsNumber, captionWordKey, captionWordKeySchema } from "./caption-emphasis";
 import { captionEmojiDensitySchema, captionEmojiRefOnWord, captionEmojiRefSchema, captionWordComparable, DEFAULT_CAPTION_EMOJI_DENSITY, type CaptionEmojiPick, type CaptionEmojiRef } from "./caption-emojis";
-import { isFillerWord } from "./filler-words";
+import { isHesitationToken } from "./speech-cleanup-rules";
 import { forgesTaggingStructure, shownTaggingToken } from "./transcript-tagging";
 import type { TranscriptUtterance, TranscriptWord } from "./transcript";
 
@@ -66,7 +66,7 @@ const LINE_END = /[,.?!;:،؟۔।]["”’)]*$/u;
 function eligible(word: TranscriptWord, languageCode: string | null): boolean {
   const text = word.word;
   return captionWordComparable(text) !== "" && !captionWordIsMinor(text, languageCode) && !captionWordIsMinor(text, "en")
-    && !captionWordIsNumber(text, languageCode) && !isFillerWord(word, languageCode);
+    && !captionWordIsNumber(text, languageCode) && !isHesitationToken(text, languageCode);
 }
 
 /** English discourse words ("like, it was weird", "just think") the model pictured as such (🔐 on "like", ticket 34).

@@ -9,7 +9,6 @@ import {
 } from "@narriflow/validators";
 import type { StudioFields } from "../../studio-shell";
 import type { StudioUpgradePrompts } from "../../studio-upgrade";
-import { silenceCuts } from "../../cleanup-cuts";
 import type { CaptionEmojiRun } from "../../emoji/caption-emoji-runs";
 import type { CaptionEmojiWord } from "../../emoji/caption-emoji-words";
 import type { CaptionEmojiEditor } from "../../emoji/use-caption-emojis";
@@ -58,11 +57,12 @@ function fixtureDocument(scenario: AiToolsScenario): EditorDocument {
   const clipEndSec = utterances.at(-1)!.endSec + 0.4;
   const applied = scenario === "applied";
   const deletedRanges = applied
-    ? silenceCuts({ utterances, clipWindow: { startSec: 0, endSec: clipEndSec }, deletedRanges: [], quietRanges: null }).ranges.concat([
+    ? [
         { startSec: 0.55, endSec: 1.2 },
-        { startSec: 5.5, endSec: 6.1 },
+        { startSec: 3.8, endSec: 6.1 },
+        { startSec: 8.6, endSec: 10.7 },
         { startSec: 14.05, endSec: 14.6 },
-      ])
+      ]
     : [];
   return editorDocumentSchema.parse({
     version: 1,
@@ -98,7 +98,7 @@ export function aiToolsFixtureFields(
     utterances: document.transcriptSlice,
     clipWindow,
     deletedRanges: document.deletedRanges,
-    quietRanges: null,
+    speechCleanupSeed: null,
     editedTimeMap,
     aspectRatio: "9:16",
     studioEdits: document.studioEdits,

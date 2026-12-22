@@ -112,6 +112,7 @@ async function preparationForGroup(db: PrismaClient, reference: ExecutionDispatc
   const driver = await db.executionDispatch.findFirstOrThrow({ where: { subjectKind: "clip_preparation", subjectId: admission.preparationId, kind: "operation_driver", deadlineKind: null } });
   const prepared = await service.prepareExecution((await readExecutionDispatch(db, driver.id))!.reference);
   if (prepared.kind !== "waiting") throw Error("Fixture preparation was not admitted");
+  await confirmed(db, prepared.dispatchIds);
   const heads = new Map<string, { etag: string; contentType: string; byteLength: bigint; sha256: string }>();
   let manifest: ClipPreparationResult;
   const control = createExecutorControl({ database: db, subjectKind: "clip_preparation", domain: service, deliverWakes: ids => confirmed(db, ids), artifacts: {
@@ -162,6 +163,7 @@ export async function acquireFixtureRenderGroup(db: PrismaClient, reference: Exe
     snapshot: createRenderInputSnapshot(db, { object: async () => null, readArtifactJson: async () => { throw Error("No dub in fixture"); } }), register: ids => confirmed(db, ids) });
   const prepared = await service.prepareExecution(reference);
   if (prepared.kind !== "waiting") throw Error(`Fixture render not admitted: ${prepared.kind}`);
+  await confirmed(db, prepared.dispatchIds);
   const heads = new Map<string, { etag: string; contentType: string; byteLength: bigint; sha256: string }>();
   const outcomes = new Map<string, unknown>();
   let loseWakeAck = false;

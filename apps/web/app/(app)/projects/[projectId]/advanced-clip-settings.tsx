@@ -12,6 +12,7 @@ import {
   BRAND_DEFAULT_CAPTION_PRESET_ID,
   type CaptionPresetId,
   type ContentPack,
+  type SpeechCleanupSettings,
 } from "@narriflow/validators";
 import { CaptionPresetGallery } from "../../_shared/caption-preset-gallery";
 import { ClipLengthField, ClipLimitField } from "../../_shared/clip-limit-and-length-fields";
@@ -21,6 +22,8 @@ import { InlineLabel, SettingsSection as Section, ToggleCard } from "../../_shar
 import type { ProcessingRange } from "../../upload/_lib/recipe-settings";
 import { ProcessingTimeframeFields } from "./processing-timeframe-fields";
 import { MomentSuggestions } from "../../_shared/moment-suggestions";
+import { SpeechCleanupField } from "../../_shared/speech-cleanup-field";
+import { speechCleanupCreditEstimate, speechCleanupCreditLine } from "../../_shared/speech-cleanup-options";
 
 const modeItems = [
   { value: "clip", label: "AI clips" },
@@ -66,8 +69,6 @@ export function AdvancedClipSettings({
   compact = false,
 }: AdvancedClipSettingsProps) {
   const hookLabelId = useId();
-  const silencesLabelId = useId();
-  const fillerLabelId = useId();
   const emojisLabelId = useId();
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState("clip");
@@ -79,8 +80,8 @@ export function AdvancedClipSettings({
     processingEndSec: defaultProcessingEndSec,
   });
   const [autoHook, setAutoHook] = useState(true);
-  const [removeSilences, setRemoveSilences] = useState(false);
-  const [removeFillerWords, setRemoveFillerWords] = useState(false);
+  // Off until the person turns it on; the row then offers AI cleanup first.
+  const [speechCleanup, setSpeechCleanup] = useState<SpeechCleanupSettings>({ mode: "off" });
   const [addEmojis, setAddEmojis] = useState(false);
   const [specificMoments, setSpecificMoments] = useState("");
   const [captionPreset, setCaptionPreset] = useState(defaultCaptionPreset);
@@ -90,6 +91,7 @@ export function AdvancedClipSettings({
   const summary = clipMode
     ? [clipLimitLabel(maxClips), clipLengthsLabel(clipLengthsThatFit(clipLengthRanges, videoSec)) ?? "Auto length"]
     : ["Caption only"];
+  const cleanupCreditLine = clipMode ? speechCleanupCreditLine(speechCleanupCreditEstimate(speechCleanup, { maxClips, clipLengthRanges }, videoSec), speechCleanup) : null;
 
   return (
     <Box minW="0" maxW="full">
@@ -126,8 +128,7 @@ export function AdvancedClipSettings({
             <input key={range} type="hidden" name="clipLengthRanges" value={range} />
           ))}
           <input type="hidden" name="autoHook" value={String(autoHook)} />
-          <input type="hidden" name="removeSilences" value={String(removeSilences)} />
-          <input type="hidden" name="removeFillerWords" value={String(removeFillerWords)} />
+          <input type="hidden" name="speechCleanup" value={JSON.stringify(speechCleanup)} />
           <input type="hidden" name="specificMoments" value={specificMoments} />
         </>
       )}
@@ -218,28 +219,7 @@ export function AdvancedClipSettings({
                         inputProps={{ "aria-labelledby": hookLabelId }}
                       />
                     </ToggleCard>
-                    <ToggleCard
-                      labelId={silencesLabelId}
-                      title="Remove silences"
-                      description="Cuts pauses where the audio is quiet"
-                    >
-                      <Switch
-                        checked={removeSilences}
-                        onCheckedChange={setRemoveSilences}
-                        inputProps={{ "aria-labelledby": silencesLabelId }}
-                      />
-                    </ToggleCard>
-                    <ToggleCard
-                      labelId={fillerLabelId}
-                      title="Remove filler words"
-                      description="Cuts um, uh and similar sounds"
-                    >
-                      <Switch
-                        checked={removeFillerWords}
-                        onCheckedChange={setRemoveFillerWords}
-                        inputProps={{ "aria-labelledby": fillerLabelId }}
-                      />
-                    </ToggleCard>
+                    <SpeechCleanupField value={speechCleanup} onChange={setSpeechCleanup} note={cleanupCreditLine} portalled={false} />
                     <Field.Root>
                       <Flex justify="space-between" align="center" w="full">
                         <Field.Label fontSize="13px" fontWeight="500">

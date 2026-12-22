@@ -171,7 +171,7 @@ function StudioData({
         fetchSourceUrl={pollers.fetchSourceUrl}
         fetchLayout={pollers.fetchLayout}
         brandLogo={seed.brandLogo}
-        quietRanges={seed.quietRanges}
+        speechCleanup={seed.speechCleanup}
         // Clip Preparation's layout evidence rides alongside the document as a
         // read-only sibling; it never folds into the editor document.
         layoutEvidence={seed.editor.layoutEvidence}

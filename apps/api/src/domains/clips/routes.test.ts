@@ -411,6 +411,33 @@ describe("emoji suggestions", () => {
   });
 });
 
+describe("speech cleanup analyze", () => {
+  const url = `${base}/${CLIP_ID}/speech-cleanup/analyze`;
+  const body = { editorRevision: 3, settings: { pauses: "balanced", fillers: "balanced", badTakes: true } };
+  const request = (value: unknown): RequestInit => ({ method: "POST", headers, body: JSON.stringify(value) });
+  const result = { analysisId: "a1", status: "ok", charge: { credits: 1, cached: false }, items: [] };
+
+  test("hands the clip, the revision and the settings to the analyzer and returns its answer", async () => {
+    const analyze = mock(async () => result);
+    const app = appWith({ speechCleanupAnalyzer: (() => ({ analyze })) as never });
+    const response = await app.request(url, request(body));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(result);
+    const calls = analyze.mock.calls as unknown as [unknown, string, string, unknown][];
+    expect(calls.map((call) => [call[1], call[2], call[3]])).toEqual([[PROJECT_ID, CLIP_ID, body]]);
+  });
+
+  test("a malformed body or :clipId is a 400, and a viewer cannot spend credits", async () => {
+    const analyze = mock(async () => result);
+    const deps = { speechCleanupAnalyzer: (() => ({ analyze })) as never };
+    for (const [target, value] of [[url, { ...body, editorRevision: -1 }], [url, { ...body, extra: true }], [`${base}/not-a-uuid/speech-cleanup/analyze`, body]] as const) {
+      expect((await appWith(deps).request(target, request(value))).status).toBe(400);
+    }
+    expect((await appWith(deps, { role: "viewer" }).request(url, request(body))).status).toBe(403);
+    expect(analyze).not.toHaveBeenCalled();
+  });
+});
+
 describe("apply caption preset to all", () => {
   test("hands the preset and the excluded clip to the service and returns its counts", async () => {
     const result = { updated: 3, captionEmojis: { added: 2, failed: 1 } };

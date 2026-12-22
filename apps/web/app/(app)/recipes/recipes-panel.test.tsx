@@ -61,7 +61,7 @@ const handlers = { onEdit: noop, onDuplicate: noop, onToggleDefault: noop, onDel
 
 describe("Recipes panel", () => {
   test("each card shows its look playing, its brand, its steps in order, and where it is used", () => {
-    const contentPack = buildGenerationContentPack({ clipLengthRanges: ["30_to_59s"], removeSilences: true });
+    const contentPack = buildGenerationContentPack({ clipLengthRanges: ["30_to_59s"], speechCleanup: { mode: "rule", pauses: "balanced", fillers: [] } });
     const finishing = finishingSettingsSchema.parse({ topClips: 3 });
     const html = render([recipe({ ruleCount: 2, contentPack, finishing })]);
     expect(html).toContain("Weekly show");

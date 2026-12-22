@@ -18,3 +18,9 @@ export {
 export { requestThumbnailFrameSchema } from "../assisted-publishing";
 export { applyStudioEditsToAllSchema } from "../studio-edits";
 export { suggestClipEmojisSchema, type SuggestClipEmojis } from "../emoji-tagging";
+export {
+  analyzeSpeechCleanupRequestSchema,
+  analyzeSpeechCleanupResponseSchema,
+  type AnalyzeSpeechCleanupRequest,
+  type AnalyzeSpeechCleanupResponse,
+} from "../speech-cleanup";

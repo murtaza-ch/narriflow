@@ -1,6 +1,6 @@
 import {getNotificationExecution} from "@narriflow/services/notification-execution-runtime";
 import {getGenerationFinishing} from "@narriflow/services/generation-finishing-runtime";
-import { deliverExecutionDispatches, getExecutionDispatch } from "@narriflow/services/execution-dispatch-runtime";
+import { deliverExecutionDispatches } from "@narriflow/services/execution-dispatch-runtime";
 import { getPrismaClient } from "@narriflow/db/client";
 import { readExecutionDispatch, type ExecutionDispatchRecord } from "@narriflow/services/execution-dispatch";
 import { noticeJobWake } from "@narriflow/services/workspace-notice";
@@ -35,7 +35,7 @@ import { executionDeadlineSchema, type ExecutionDispatchReference } from "@narri
 import { NonRetryableError } from "cloudflare:workflows";
 import type { ApiWorkerBindings } from "../worker-bindings";
 import { createWorkerExecutor, getWorkerRenderGroupService, getWorkerWorkflowRunService } from "../domains/execution/runtime";
-import { createAcquisitionWatch, createWorkerModalDispatch } from "./scheduler";
+import { createAcquisitionWatch, createWorkerModalDispatch, deliverNativeDispatches } from "./scheduler";
 import type { WorkflowCommandHandler, WorkflowDirective, WorkflowHandlerRegistry } from "./protocol";
 import { createNativeOperationDriver } from "./native-operation-driver";
 import { handOffImport, type NativeStepPhases, withNativeStepPhases } from "./native-step-phases";
@@ -111,12 +111,16 @@ export function workflowDomainRegistry(bindings: ApiWorkerBindings): WorkflowHan
   };
   const native: WorkflowCommandHandler = command => withNativeStepPhases(command.reference, phases => nativeStep(command, phases));
   const nativeStep = async (command: Parameters<WorkflowCommandHandler>[0], phases: NativeStepPhases | null): Promise<WorkflowDirective> => {
-    const database = getPrismaClient();
-    if (!database) throw new Error("Native driver requires a database scope");
-    const record = await readExecutionDispatch(database, command.reference.dispatchId);
+    // Read at each use: starting Modal releases the client, and a released one must not be queried.
+    const requireDatabase = () => {
+      const database = getPrismaClient();
+      if (!database) throw new Error("Native driver requires a database scope");
+      return database;
+    };
+    const record = await readExecutionDispatch(requireDatabase(), command.reference.dispatchId);
     if (!record || JSON.stringify(record.reference) !== JSON.stringify(command.reference)) return { type: "complete", disposition: "superseded" };
     // A generated image or webhook test committed a change before it appended this wake.
-    await noticeJobWake(database, record);
+    await noticeJobWake(requireDatabase(), record);
     if (command.reference.kind === "import_pipeline" && command.reference.subject.kind === "ingest_job") {
       const handoff = await handOffImport(phases, () => getIngestJobLifecycle().handoffGeneration(command.reference), deliverExecutionDispatches);
       if (handoff.kind === "deferred") {
@@ -133,15 +137,15 @@ export function workflowDomainRegistry(bindings: ApiWorkerBindings): WorkflowHan
     return createNativeOperationDriver({ now: Date.now, prepare: async reference => {
       phases?.mark("prepare");
       if (reference.subject.kind !== "ingest_job") return (await nativeDomain(reference, bindings)).prepareExecution(reference);
-      const job = await database.ingestJob.findUnique({ where: { id: reference.subject.id }, select: { jobType: true, payload: true } });
+      const job = await requireDatabase().ingestJob.findUnique({ where: { id: reference.subject.id }, select: { jobType: true, payload: true } });
       if (!job) return { kind: "superseded" };
       const environment = readServiceEnvironment();
       const local = environment.YOUTUBE_FETCH_MODE === "local" && job.jobType === "link_import" && job.payload && typeof job.payload === "object" && !Array.isArray(job.payload) && job.payload.provider === "youtube";
       const toolchainFingerprint = (local ? environment.MEDIA_LOCAL_FETCH_TOOLCHAIN_FINGERPRINT : environment.MEDIA_FETCH_TOOLCHAIN_FINGERPRINT) ?? "";
-      return prepareIngestSourceExecution({ database, domain: getIngestJobLifecycle(), reference, toolchainFingerprint, executionKind: local ? "local_fetch" : "modal_execution" });
+      return prepareIngestSourceExecution({ database: requireDatabase(), domain: getIngestJobLifecycle(), reference, toolchainFingerprint, executionKind: local ? "local_fetch" : "modal_execution" });
     },
       expire: async (deadline, deliveryId) => (await createWorkerExecutor(deadline.reference, bindings)).control.expireDeadline({ deadline, deliveryId }),
-      deliver: ids => { phases?.mark("deliver"); return Promise.all(ids.map(id => getExecutionDispatch().deliver(id))); },
+      deliver: ids => { phases?.mark("deliver"); return deliverNativeDispatches(bindings, ids); },
       watchAcquisition: deadline => { phases?.mark("watch"); return watchAcquisition(deadline); },
     })(command);
   };
@@ -239,7 +243,7 @@ export function workflowDomainRegistry(bindings: ApiWorkerBindings): WorkflowHan
   const publication = createPublicationDriver({ now: Date.now,
     prepare: reference => getPublicationExecution().prepareExecution(reference),
     expire: async (deadline, deliveryId) => (await createWorkerExecutor(deadline.reference,bindings)).control.expireDeadline({ deadline, deliveryId }),
-    deliver: ids => Promise.all(ids.map(id => getExecutionDispatch().deliver(id))),
+    deliver: ids => deliverNativeDispatches(bindings, ids),
     watchAcquisition,
   });
   const maintenance: WorkflowCommandHandler = async ({ reference, instanceId }) => {

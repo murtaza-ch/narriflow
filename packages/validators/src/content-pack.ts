@@ -2,6 +2,7 @@ import { z } from "zod";
 import { BRAND_DEFAULT_CAPTION_PRESET_ID, captionPresetIdSchema } from "./caption-preset";
 import { captionedVideoSettingsSchema } from "./captioned-video";
 import { outputTypeSchema } from "./output-type";
+import { speechCleanupSettingsSchema } from "./speech-cleanup";
 
 export const clipGenerationModeSchema = z.enum(["best"]);
 
@@ -65,8 +66,8 @@ export const contentPackSchema = z.object({
   platformPlaybookVersion: z.string().min(1),
   mode: generationModeSchema.default("clip"),
   autoHook: z.boolean().default(true),
-  removeSilences: z.boolean().default(false),
-  removeFillerWords: z.boolean().default(false),
+  /** Pause, filler and bad-take removal seeded into each new clip's cuts. Omitted is off. */
+  speechCleanup: speechCleanupSettingsSchema,
   /** AI places emojis on each new clip's captions; at import it alone decides the clip preset's `emojis`. */
   addEmojis: z.boolean().default(false),
   specificMoments: z.string().max(500).default(""),

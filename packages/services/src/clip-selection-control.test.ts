@@ -6,6 +6,7 @@ import { CLIP_EDITOR_JSON_SCHEMA, CLIP_EDITOR_SYSTEM_PROMPT } from "./clip-edito
 import { createClipSelectionControl, type ClipSelectionControlPorts } from "./clip-selection-control";
 import type { PreparedClipSelectionFinalization } from "./clip-selection-finalization";
 import { IsolateSlots } from "@narriflow/db/client";
+import * as clipDetectionPersistence from "./clip-detection-persistence";
 import * as selectionInput from "./clip-selection-input";
 import { buildClipSelectionPlan, clipSelectionSlots } from "./clip-selection-plan";
 import { createClipSelectionPreparation, plannedProposerRows } from "./clip-selection-preparation";
@@ -24,6 +25,7 @@ const autoContract = await selectionInput.clipSelectionContract(["auto"]);
 const editorPass: ClipSelectionInput["editorPass"] = { provider: { model: "gpt-6.1-terra", reasoningEffort: "low" }, ...autoContract.editorPass };
 /** The passes of an Auto run over more than ten minutes, as every fixture below is unless it says otherwise. */
 const PASSES = 5;
+const AI_FILLERS: ContentPack["speechCleanup"] = { mode: "ai", pauses: "off", fillers: "balanced", badTakes: false };
 const T0 = new Date("2026-10-31T00:00:00Z");
 const at = (ms: number) => new Date(T0.getTime() + ms);
 
@@ -40,12 +42,12 @@ function previousSchema() {
 }
 
 function capsule(responseSchemaHash: string): ClipSelectionInput {
-  return { version: 7, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
+  return { version: 8, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
     planning: { projectTitle: "Title", contentPack: contentPackSchema.parse({ outputTypes: ["short_clip"], platformPlaybookVersion: "platform-playbook-v1" }),
       sourceDurationSec: 700, sourceProbeDurationSec: 700, fullText: "We grew fast.", speakerCount: 1, sourceLanguageCode: "en", audienceDataLine: null,
       utterances: [{ index: 0, speaker: 0, speakerLabel: "Speaker 1", startSec: 1, endSec: 4, text: "We grew fast.", confidence: null, words: [] }] },
     editor: { captionPreset: DEFAULT_CAPTION_PRESET, studioEdits: studioEditsSchema.parse({}), sourceDurationSec: 700, wholeSource: false,
-      cleanup: { removeSilences: false, removeFillerWords: false, quietRanges: null, languageCode: "en", aiFillers: null }, emojiPicks: null, defaultScenes: { intro: null, outro: null } },
+      cleanup: { settings: { mode: "off" }, pauseRanges: null, audioEvents: null, languageCode: "en" }, emojiPicks: null, defaultScenes: { intro: null, outro: null } },
     provider: { model: "gpt-6-luna", reasoningEffort: "medium", maxOutputTokens: 32000 }, systemPrompts: autoContract.systemPrompts, responseSchemaHash, editorPass };
 }
 
@@ -217,7 +219,7 @@ async function selectionWorld(options: { clips?: unknown[]; windows?: unknown[][
   const frozen: ClipSelectionInput = { ...base, ...contract, editorPass: { ...editorPass, ...contract.editorPass, ...options.editorPass },
     planning: { ...base.planning, sourceDurationSec: durationSec, sourceProbeDurationSec: durationSec, utterances: sentences.slice(0, durationSec / 10), fullText: "transcript",
       contentPack },
-    editor: { ...base.editor, sourceDurationSec: durationSec, wholeSource: captioned } };
+    editor: { ...base.editor, sourceDurationSec: durationSec, wholeSource: captioned, cleanup: { ...base.editor.cleanup, settings: contentPack.speechCleanup } } };
   const encoded = await encodeClipSelectionInput(frozen);
   const input = { storageKey: "input", etag: '"e"', sha256: encoded.sha256, byteLength: encoded.byteLength };
   const planWindows = options.windows ?? [options.clips ?? [raw(0, 49), raw(120, 169)]];
@@ -524,7 +526,8 @@ const advanced = { kind: "phase_advanced", dispatchIds: [] };
 const proposing = { kind: "proposing", dueWindows: [] };
 const editing = { kind: "editing", dueWindows: [] };
 
-function parentRun(script: { storage?: ClipSelectionControlPorts["storage"]; prepare?: unknown[]; refusals?: unknown[]; reads?: unknown[]; ensures?: unknown[]; finals?: unknown[]; deliver?: (ids: readonly string[]) => Promise<void> }) {
+function parentRun(script: { storage?: ClipSelectionControlPorts["storage"]; prepare?: unknown[]; refusals?: unknown[]; reads?: unknown[]; ensures?: unknown[]; finals?: unknown[]; deliver?: (ids: readonly string[]) => Promise<void>;
+  speechCleanup?: ClipSelectionControlPorts["speechCleanup"]; decodes?: IsolateSlots }) {
   const log = { delivered: [] as string[][], refused: [] as string[], finals: [] as Array<PreparedClipSelectionFinalization | null>, ensures: [] as Array<Record<string, unknown>> };
   const prepare = [...script.prepare ?? []], reads = [...script.reads ?? []], ensures = [...script.ensures ?? []], finals = [...script.finals ?? []], refusals = [...script.refusals ?? []];
   const next = (queue: unknown[], name: string) => { if (!queue.length) throw new Error(`Unexpected ${name}`); return queue.shift(); };
@@ -541,6 +544,7 @@ function parentRun(script: { storage?: ClipSelectionControlPorts["storage"]; pre
     deliver: script.deliver ?? (async (ids: readonly string[]) => { log.delivered.push([...ids]); }),
     releaseDatabase: async () => {},
     provider: { generate: async () => { throw new Error("The parent never calls the provider"); } },
+    speechCleanup: script.speechCleanup, decodes: script.decodes,
   } as unknown as ClipSelectionControlPorts;
   const control = createClipSelectionControl(ports);
   return { log, run: () => control.runParent(parentReference) };
@@ -803,8 +807,8 @@ describe("the parent loop", () => {
   });
 
   /** Runs the editor window for real, then returns what `readFinalization` reports over its row. */
-  async function editedState(answer: string) {
-    const world = await selectionWorld();
+  async function editedState(answer: string, options: Parameters<typeof selectionWorld>[0] = {}) {
+    const world = await selectionWorld(options);
     const window = editorWindow(world, { generate: async () => completed(answer) });
     await window.run();
     const stored = world.objects.get("editor-result")!;
@@ -822,6 +826,108 @@ describe("the parent loop", () => {
     for (const clip of outcome.clips) expect(clip).toMatchObject({ llmProvider: "openai", llmModel: "gpt-6.1-terra", llmTokensUsed: 570 });
     expect(outcome.counts).toEqual({ editors: 1, passes: 5, failedProposers: 0, oversizedPools: 0, uncoveredWindows: [], screened: 0, candidates: 2, delivered: 2, rejected: 0,
       noValidCuts: 0, merged: 2, mergeRejected: { same_payoff_line: 0, near_duplicate: 0, below_score_floor: 0, over_safety_cap: 0 }, editorInputTokens: 50, editorOutputTokens: 20 });
+  });
+
+  /** AI speech cleanup ports that record what they are asked; every subject reserves a hold (or meets `busy`, another owner's
+   * live hold) and the model finds nothing unless `removals` says what it removes from the transcript it is shown. */
+  function cleanupPorts(decodes?: IsolateSlots, options: { busy?: Date; removals?: (user: string) => unknown[] } = {}) {
+    const calls = { reserved: [] as Array<{ startSec: number; endSec: number }>, asked: 0, liveDecodes: [] as number[], released: [] as string[] };
+    const ports: NonNullable<ClipSelectionControlPorts["speechCleanup"]> = {
+      reserve: async ({ windows }) => windows.map((window, index) => {
+        calls.reserved.push(window);
+        return { subject: { subjectHash: `s${index}`, startMs: 0, endMs: 0, windowMs: 0, debitSeconds: 60 },
+          admission: options.busy ? { kind: "in_progress", analysisId: `a${index}`, expiresAt: options.busy }
+            : { kind: "reserved", hold: { analysisId: `a${index}`, attemptToken: `t${index}`, expiresAt: at(300_000), debitSeconds: 60, periodStart: T0 } } };
+      }),
+      requestModel: async ({ user }) => { calls.asked++; calls.liveDecodes.push(decodes?.live ?? -1); return { kind: "ok", report: { removals: options.removals?.(user) ?? [] }, tokens: 1 }; },
+      release: async (holds, reason) => { calls.released.push(...holds.map(hold => `${hold.analysisId}:${reason}`)); return holds.length; },
+      modelVersion: "gpt-6.1-terra:low",
+      now: () => T0.getTime(),
+      log: () => {},
+    };
+    return { calls, ports };
+  }
+
+  test("AI cleanup runs for the delivered clips only, after the decode permit is released, and settles with them", async () => {
+    // Two picks and a Clip Limit of one: one delivered clip and one spare.
+    const { world, state } = await editedState(twoPicks, { contentPack: { speechCleanup: AI_FILLERS, maxClips: 1 } });
+    const decodes = new IsolateSlots({ label: "selection_decode", capacity: 2, reclaimMs: 30_000, waitMs: { request: 1_000, background: 1_000 } });
+    const cleanup = cleanupPorts(decodes);
+    const { log, run } = parentRun({ storage: world.storage, reads: [state], finals: [{ kind: "completed", dispatchIds: [] }], speechCleanup: cleanup.ports, decodes });
+    await run();
+    const outcome = log.finals[0]!.outcome;
+    if (outcome.kind !== "edited") throw new Error(`Expected edited, got ${outcome.kind}`);
+    expect(outcome.clips).toHaveLength(1);
+    expect(outcome.spares).toHaveLength(1);
+    // Only the delivered clip's window is reserved and asked, with no capsule decode held.
+    expect(cleanup.calls.reserved).toEqual([{ startSec: outcome.clips[0]!.startSec, endSec: outcome.clips[0]!.endSec }]);
+    expect(cleanup.calls.asked).toBe(1);
+    expect(cleanup.calls.liveDecodes).toEqual([0]);
+    expect(outcome.speechCleanup).toHaveLength(1);
+    expect(outcome.speechCleanup![0]).toMatchObject({ clipIndex: 0, hold: { analysisId: "a0", attemptToken: "t0" }, result: { status: "nothing", items: [] },
+      modelVersion: "gpt-6.1-terra:low", ruleClip: { index: 0 } });
+    // The command's end releases what it staged; the ledger leaves a settled row alone.
+    expect(cleanup.calls.released).toEqual(["a0:command_ended"]);
+  });
+
+  test("a clip that gets its AI row settles its result whatever the run's settings cut", async () => {
+    // The model calls the clip's first word a hesitation; Fillers off with Bad takes on applies no hesitation, and the
+    // result still settles with the clip: every analysis a clip gets its AI row from is charged.
+    const firstWord = (user: string) => { const text = /Line\d+/.exec(user)![0]; return [{ kind: "hesitation", from: 0, to: 0, text }]; };
+    const cases = [AI_FILLERS, { mode: "ai", pauses: "off", fillers: "off", badTakes: true }] as const;
+    for (const speechCleanup of cases) {
+      const { world, state } = await editedState(twoPicks, { contentPack: { speechCleanup, maxClips: 1 } });
+      const cleanup = cleanupPorts(undefined, { removals: firstWord });
+      const { log, run } = parentRun({ storage: world.storage, reads: [state], finals: [{ kind: "completed", dispatchIds: [] }], speechCleanup: cleanup.ports });
+      await run();
+      const outcome = log.finals[0]!.outcome;
+      if (outcome.kind !== "edited") throw new Error(`Expected edited, got ${outcome.kind}`);
+      expect(outcome.speechCleanup).toHaveLength(1);
+      expect(outcome.speechCleanup![0]).toMatchObject({ result: { status: "ok", items: [{ kind: "hesitation" }] } });
+      expect(outcome.speechCleanup![0]).not.toHaveProperty("chargeable");
+    }
+  });
+
+  test("a clip whose AI cuts pass the limit keeps its Rule-based row, and its hold goes back unpaid at once", async () => {
+    const { world, state } = await editedState(twoPicks, { contentPack: { speechCleanup: AI_FILLERS, maxClips: 1 } });
+    const rule = await finalizeEdited(world, state);
+    restores.push(spyOn(clipDetectionPersistence, "clipAiCleanup").mockImplementation(() => ({ cuts: [], overLimit: true })));
+    const cleanup = cleanupPorts(undefined, { removals: (user) => [{ kind: "hesitation", from: 0, to: 0, text: /Line\d+/.exec(user)![0] }] });
+    const { log, run } = parentRun({ storage: world.storage, reads: [state], finals: [{ kind: "completed", dispatchIds: [] }], speechCleanup: cleanup.ports });
+    await run();
+    const outcome = log.finals[0]!.outcome;
+    if (outcome.kind !== "edited" || rule.kind !== "edited") throw new Error("Expected edited");
+    expect(outcome.speechCleanup).toBeUndefined();
+    expect(outcome.clips).toEqual(rule.clips);
+    expect(cleanup.calls.released).toEqual(["a0:over_limit", "a0:command_ended"]);
+  });
+
+  test("another owner's live hold on a delivered clip defers the command: nothing is asked or finalized", async () => {
+    const { world, state } = await editedState(twoPicks, { contentPack: { speechCleanup: AI_FILLERS, maxClips: 1 } });
+    const cleanup = cleanupPorts(undefined, { busy: at(45_000) });
+    const { log, run } = parentRun({ storage: world.storage, reads: [state], speechCleanup: cleanup.ports });
+    expect(await run()).toEqual({ kind: "wait", dueAt: at(45_000) });
+    expect(log.finals).toEqual([]);
+    expect([cleanup.calls.asked, cleanup.calls.released]).toEqual([0, []]);
+  });
+
+  test("a pack without AI cleanup, or without the port, never reserves or asks", async () => {
+    const { world, state } = await editedState(twoPicks, { contentPack: { speechCleanup: { mode: "rule", pauses: "balanced", fillers: [] } } });
+    const cleanup = cleanupPorts();
+    const { log, run } = parentRun({ storage: world.storage, reads: [state], finals: [{ kind: "completed", dispatchIds: [] }], speechCleanup: cleanup.ports });
+    await run();
+    expect(log.finals[0]!.outcome).toMatchObject({ kind: "edited" });
+    expect((log.finals[0]!.outcome as { speechCleanup?: unknown }).speechCleanup).toBeUndefined();
+    expect(cleanup.calls).toEqual({ reserved: [], asked: 0, liveDecodes: [], released: [] });
+  });
+
+  test("a caption-only whole source gets Rule-based cleanup and never reaches the model", async () => {
+    const world = await selectionWorld({ clips: [], contentPack: { mode: "caption_only", speechCleanup: AI_FILLERS } });
+    const cleanup = cleanupPorts();
+    const { log, run } = parentRun({ storage: world.storage, reads: [needsEditor(world)], finals: [{ kind: "completed", dispatchIds: [] }], speechCleanup: cleanup.ports });
+    await run();
+    expect(log.finals[0]!.outcome).toMatchObject({ kind: "caption_only" });
+    expect(cleanup.calls).toEqual({ reserved: [], asked: 0, liveDecodes: [], released: [] });
   });
 
   test("an editor that picked nothing finalizes with no rows", async () => {
@@ -1003,7 +1109,7 @@ async function freshPreparation(options: { contentPack?: Partial<ContentPack>; d
   let transcriptReads = 0;
   const tx = { $queryRaw: async () => [], workflowRun: { update: async () => ({}) }, mediaCleanupObligation: { updateMany: async () => ({ count: 0 }) },
     transcript: { findUniqueOrThrow: async () => ({ id: "00000000-0000-4000-8000-000000000003", read: ++transcriptReads, selectionGeneration: 1, workflowAttemptId: null, selectionContentHash: "b".repeat(64), sourceRevision: 1,
-      sourceAudioId: options.audioSec ? "00000000-0000-4000-8000-000000000004" : null, sourceAudio: options.audioSec ? { durationSeconds: options.audioSec, quietRanges: null, bindingHash: "c".repeat(64) } : null, durationSeconds: options.durationSec, utterancesJson: sentences.slice(0, Math.floor((options.audioSec ?? options.durationSec) / 10)), text: "transcript", speakerCount: 1, languageCode: "en" }) },
+      sourceAudioId: options.audioSec ? "00000000-0000-4000-8000-000000000004" : null, sourceAudio: options.audioSec ? { durationSeconds: options.audioSec, pauseRanges: null, bindingHash: "c".repeat(64) } : null, durationSeconds: options.durationSec, utterancesJson: sentences.slice(0, Math.floor((options.audioSec ?? options.durationSec) / 10)), text: "transcript", speakerCount: 1, languageCode: "en" }) },
     clipSelectionWindow: { findMany: async () => [...rows], create: async ({ data }: { data: Record<string, unknown> }) => { const row = { status: "queued", generation: 1, retryAt: null, ...data }; rows.push(row); return row; } } };
   const base = capsule(await schemaHash(CLIP_DETECTION_JSON_SCHEMA));
   restores.push(spyOn(selectionWindow, "lockClipSelectionParent").mockImplementation((async () => ({ now: T0, transcript: { id: base.transcript.id },
@@ -1048,7 +1154,7 @@ test("preparation freezes the prompts of the chosen clip lengths, and the contra
     const bytes = objects.get(rows[0]!.inputStorageKey as string)!;
     const frozen = await selectionInput.decodeClipSelectionInput(bytes, { sha256: await clipSelectionBytesHash(bytes), byteLength: bytes.byteLength }, { ...parent });
     const contract = await selectionInput.clipSelectionContract(clipLengthRanges);
-    expect(frozen).toMatchObject({ version: 7, systemPrompts: contract.systemPrompts, editorPass: contract.editorPass });
+    expect(frozen).toMatchObject({ version: 8, systemPrompts: contract.systemPrompts, editorPass: contract.editorPass });
     expect(await selectionInput.clipSelectionContractMatches(frozen)).toBe(true);
     const other: ContentPack["clipLengthRanges"] = clipLengthRanges[0] === "auto" ? ["under_30s"] : ["auto"];
     expect(await selectionInput.clipSelectionContractMatches({ ...frozen, planning: { ...frozen.planning, contentPack: { ...frozen.planning.contentPack, clipLengthRanges: other } } })).toBe(false);

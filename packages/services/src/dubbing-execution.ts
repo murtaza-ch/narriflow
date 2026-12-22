@@ -308,7 +308,8 @@ export class DubbingExecution extends WorkflowRunLifecycle {
       return { ...state, watch };
     });
     if (!initial) return { kind: "superseded" };
-    await this.dubbingDependencies.register([initial.watch.reference.dispatchId]);
+    // Past the deadline this step does the watchdog's work itself, also when the watchdog can no longer be delivered.
+    if (initial.deadlineAt > initial.now) await this.dubbingDependencies.register([initial.watch.reference.dispatchId]);
     if (initial.run.status === "queued" && !initial.run.attemptId && this.outstanding(initial.dub)) {
       await this.transition(async tx => { const state = await this.current(tx, reference, false);if (state) await this.failUnowned(tx, state, reference, "dub_provider_outcome_unknown"); });
       return { kind: "terminal" };
@@ -356,10 +357,12 @@ export class DubbingExecution extends WorkflowRunLifecycle {
       const attempt = attempts[0] ?? await tx.executionAttempt.create({ data: { attemptToken: randomUUID(), dispatchId: native.reference.dispatchId, deploymentEpoch: reference.deploymentEpoch,
         generation: reference.generation, inputHash: reference.inputHash, functionName: "dub_mix", operationDeadlineAt: state.deadlineAt, inputStorageKey: object.storageKey, inputEtag: object.etag, inputByteLength: BigInt(object.byteLength), inputChecksumSha256: object.sha256 } });
       if (attempt.functionName !== "dub_mix" || attempt.operationDeadlineAt.getTime() !== state.deadlineAt.getTime() || attempt.inputStorageKey !== object.storageKey || attempt.inputEtag !== object.etag || attempt.inputByteLength !== BigInt(object.byteLength) || attempt.inputChecksumSha256 !== object.sha256 || state.run.status === "running" && state.run.attemptId !== attempt.attemptToken) throw Error("dubbing_attempt_invalid");
-      return { kind: "waiting" as const, deadline: { reference: native.reference, attemptToken: attempt.attemptToken, kind: "operation" as const, observedDeadlineAt: state.deadlineAt.toISOString() }, deliveryId: initial.watch.reference.dispatchId, dispatchIds: [initial.watch.reference.dispatchId, native.reference.dispatchId] };
+      return { kind: "waiting" as const, deadline: { reference: native.reference, attemptToken: attempt.attemptToken, kind: "operation" as const, observedDeadlineAt: state.deadlineAt.toISOString() }, deliveryId: initial.watch.reference.dispatchId };
     });
     if (!prepared) return { kind: "terminal" };
-    await this.dubbingDependencies.register(prepared.dispatchIds);return prepared;
+    // Named outside the transition, which registers what it returns: the driver confirms the watchdog and then starts
+    // the dub, without a client while Modal answers.
+    return { ...prepared, dispatchIds: [prepared.deliveryId, prepared.deadline.reference.dispatchId] };
   }
 }
 

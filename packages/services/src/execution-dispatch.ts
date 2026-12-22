@@ -142,6 +142,22 @@ export async function readExecutionDispatch(db: QueryClient, id: string): Promis
 
 /** Caller owns the transaction. Domain changes and scheduling intent commit or roll back together. */
 export async function appendExecutionDispatch(tx: Tx, input: AppendExecutionDispatchInput): Promise<ExecutionDispatchRecord> {
+  return insertExecutionDispatch(tx, input, () => epoch(tx));
+}
+
+/** The same append for an obligation of the current epoch, whatever it is: one epoch read. */
+export async function appendCurrentExecutionDispatch(tx: Tx, input: Omit<AppendExecutionDispatchInput, "deploymentEpoch">): Promise<ExecutionDispatchRecord> {
+  const deploymentEpoch = await epoch(tx);
+  return insertExecutionDispatch(tx, { ...input, deploymentEpoch }, async () => deploymentEpoch);
+}
+
+/** A retry may compute a later due time for the same obligation. The first one
+ * stands; every other field must still match exactly. */
+export async function appendStableExecutionDispatch(tx: Tx, input: AppendExecutionDispatchInput): Promise<ExecutionDispatchRecord> {
+  return insertExecutionDispatch(tx, input, () => epoch(tx), true);
+}
+
+async function insertExecutionDispatch(tx: Tx, input: AppendExecutionDispatchInput, currentEpoch: () => Promise<number>, firstDueAtStands = false): Promise<ExecutionDispatchRecord> {
   if (!validDate(input.dueAt) || typeof input.inputHash !== "string" || !/^[a-f0-9]{64}$/.test(input.inputHash)) {
     throw new ExecutionDispatchError("invalid_dispatch");
   }
@@ -152,7 +168,7 @@ export async function appendExecutionDispatch(tx: Tx, input: AppendExecutionDisp
     observedDeadlineAt: input.observedDeadlineAt == null ? null : new Date(input.observedDeadlineAt),
   };
   const identity = await executionDispatchIdentity(value);
-  if (await epoch(tx) !== value.deploymentEpoch) throw new ExecutionDispatchError("epoch_superseded");
+  if (await currentEpoch() !== value.deploymentEpoch) throw new ExecutionDispatchError("epoch_superseded");
   const id = crypto.randomUUID();
   const inserted = await tx.$queryRaw<DispatchRow[]>`
     INSERT INTO "ExecutionDispatch" ("id", "kind", "subjectKind", "subjectId", "generation", "deploymentEpoch", "inputHash", "deliveryKey", "dueAt", "nextDeliveryAt", "wakeKind", "deadlineKind", "observedDeadlineAt", "updatedAt")
@@ -165,18 +181,11 @@ export async function appendExecutionDispatch(tx: Tx, input: AppendExecutionDisp
   if (!existing) throw new ExecutionDispatchError("dispatch_conflict");
   if (existing.kind !== value.kind || existing.subjectKind !== value.subject.kind || existing.subjectId !== value.subject.id ||
     existing.generation !== value.generation || existing.deploymentEpoch !== value.deploymentEpoch || existing.inputHash !== value.inputHash ||
-    existing.dueAt.getTime() !== value.dueAt.getTime() || existing.wakeKind !== value.wakeKind || existing.deadlineKind !== value.deadlineKind ||
+    (!firstDueAtStands && existing.dueAt.getTime() !== value.dueAt.getTime()) || existing.wakeKind !== value.wakeKind || existing.deadlineKind !== value.deadlineKind ||
     (existing.observedDeadlineAt?.getTime() ?? null) !== (value.observedDeadlineAt?.getTime() ?? null)) {
     throw new ExecutionDispatchError("dispatch_conflict");
   }
   return asRecord(existing);
-}
-
-/** A retry may compute a later due time for the same obligation. The first one
- * stands; every other field must still match exactly. */
-export async function appendStableExecutionDispatch(tx: Tx, input: AppendExecutionDispatchInput): Promise<ExecutionDispatchRecord> {
-  const existing = await tx.executionDispatch.findUnique({ where: { deliveryKey: (await executionDispatchIdentity(input)).deliveryKey }, select: { dueAt: true } });
-  return appendExecutionDispatch(tx, { ...input, dueAt: existing?.dueAt ?? input.dueAt });
 }
 
 /** Bounded fan-out has the same immutable identity checks as a single append,
@@ -305,15 +314,16 @@ async function boundedMap<T, R>(items: readonly T[], concurrency: number, action
 }
 
 export function createExecutionDispatch(input: {
-  database: ExecutionDispatchDatabase;
+  /** Read again for each use, so a getter lets a scheduler release the client during its own call. */
+  readonly database: ExecutionDispatchDatabase;
   scheduler: ExecutionDispatchScheduler;
   options?: ExecutionDispatchOptions;
 }) {
-  const { database, scheduler } = input;
+  const { scheduler } = input;
   const config = settings(input.options ?? {});
 
   async function claim(id: string): Promise<{ row: DispatchRow; token: string } | ExecutionDispatchDeliveryResult> {
-    return database.$transaction(async (tx) => {
+    return input.database.$transaction(async (tx) => {
       const currentEpoch = await epoch(tx, true);
       const row = await locked(tx, id);
       if (!row) return { status: "missing", dispatchId: id };
@@ -346,7 +356,7 @@ export function createExecutionDispatch(input: {
     const id = claimed.row.id;
     // Which check found the lease gone. Logged after the transaction; counting these is reliability step 1.
     let leaseLost: "lease_check" | "acknowledge" | "defer" | undefined;
-    const result = await database.$transaction(async (tx): Promise<ExecutionDispatchDeliveryResult> => {
+    const result = await input.database.$transaction(async (tx): Promise<ExecutionDispatchDeliveryResult> => {
       const currentEpoch = await epoch(tx, true);
       const row = await locked(tx, id);
       if (!row) return { status: "missing", dispatchId: id };
@@ -425,11 +435,11 @@ export function createExecutionDispatch(input: {
   async function reconcile(options: { limit?: number } = {}) {
     const limit = options.limit ?? 100;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new ExecutionDispatchError("invalid_dispatch");
-    const currentEpoch = await epoch(database);
+    const currentEpoch = await epoch(input.database);
     // Bind one DB clock observation so the due bound is an index condition.
     // Active claims also set nextDeliveryAt to their lease expiry.
-    const now = await databaseNow(database);
-    const rows = await database.$queryRaw<Array<{ id: string }>>`
+    const now = await databaseNow(input.database);
+    const rows = await input.database.$queryRaw<Array<{ id: string }>>`
       SELECT "id" FROM "ExecutionDispatch"
       WHERE "deploymentEpoch" = ${currentEpoch} AND "acknowledgedAt" IS NULL AND "deadLetteredAt" IS NULL
         AND "nextDeliveryAt" <= (${now}::timestamp)
@@ -444,7 +454,7 @@ export function createExecutionDispatch(input: {
 
   /** Whether the current epoch has a row `reconcile` must still deliver, due now or later. */
   async function owesDelivery(): Promise<boolean> {
-    const [row] = await database.$queryRaw<Array<{ undelivered: boolean }>>`
+    const [row] = await input.database.$queryRaw<Array<{ undelivered: boolean }>>`
       SELECT EXISTS (SELECT 1 FROM "ExecutionDispatch"
         WHERE "deploymentEpoch" = (SELECT "epoch" FROM "ExecutionEpoch" WHERE "id" = 1)
           AND "acknowledgedAt" IS NULL AND "deadLetteredAt" IS NULL AND ${notRestorePage}) AS "undelivered"
@@ -452,7 +462,7 @@ export function createExecutionDispatch(input: {
     return row?.undelivered === true;
   }
 
-  return { deliver, confirmAccepted, reconcile, owesDelivery, read: (id: string) => readExecutionDispatch(database, id) };
+  return { deliver, confirmAccepted, reconcile, owesDelivery, read: (id: string) => readExecutionDispatch(input.database, id) };
 }
 
 export type ExecutionDispatchService = ReturnType<typeof createExecutionDispatch>;

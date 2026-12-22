@@ -1,21 +1,21 @@
 import { z } from "zod";
 import { captionPresetSchema } from "./caption-preset";
-import { encodedQuietRangesSchema } from "./clip-cleanup";
+import { encodedPauseRangesSchema } from "./clip-cleanup";
 import { captionEmojiPicksSchema } from "./emoji-tagging";
-import { fillerTaggingOutcomeSchema } from "./filler-tagging";
 import { clipCategorySchema, clipDetectionLlmResponseSchema } from "./clip";
 import { clipLengthRangesSchema, contentPackSchema, EXPLICIT_CLIP_LENGTH_RANGES } from "./content-pack";
 import { studioEditsSchema } from "./studio-edits";
 import { brandTitleSchema } from "./text-layer";
 import { sceneBlockSchema } from "./timed-edits";
-import { transcriptUtteranceSchema } from "./transcript";
+import { speechCleanupSettingsSchema } from "./speech-cleanup";
+import { audioEventsSchema, transcriptUtteranceSchema } from "./transcript";
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const positive = z.number().finite().positive();
 export const clipSelectionParentSchema = z.strictObject({ id: z.uuid(), projectId: z.uuid(), generation: z.number().int().positive(), deploymentEpoch: z.number().int().positive(), inputHash: hash });
 const familyPromptsSchema = z.strictObject({ proposer: z.string().min(1), editor: z.string().min(1) });
 export const clipSelectionInputSchema = z.strictObject({
-  version: z.literal(7),
+  version: z.literal(8),
   parent: clipSelectionParentSchema,
   transcript: z.strictObject({ id: z.uuid(), generation: z.number().int().positive(), attemptId: z.uuid().nullable(), contentHash: hash,
     sourceRevision: z.number().int().positive(), sourceAudioId: z.uuid().nullable(), sourceAudioBindingHash: hash.nullable() })
@@ -23,9 +23,10 @@ export const clipSelectionInputSchema = z.strictObject({
   planning: z.strictObject({ projectTitle: z.string(), contentPack: contentPackSchema, sourceDurationSec: positive.nullable(), sourceProbeDurationSec: positive.nullable(),
     utterances: z.array(transcriptUtteranceSchema), fullText: z.string(), speakerCount: z.number().int().nonnegative().nullable(), sourceLanguageCode: z.string().nullable(), audienceDataLine: z.string().nullable() }),
   editor: z.strictObject({ captionPreset: captionPresetSchema, studioEdits: studioEditsSchema, sourceDurationSec: positive.nullable(), wholeSource: z.boolean(),
-    cleanup: z.strictObject({ removeSilences: z.boolean(), removeFillerWords: z.boolean(), quietRanges: encodedQuietRangesSchema.nullable(), languageCode: z.string().nullable(),
-      /** AI-tagged fillers frozen at preparation (non-English only); null when tagging did not run. */
-      aiFillers: fillerTaggingOutcomeSchema.nullable() }),
+    /** Speech cleanup for every clip of the run, with the source's measurements: encoded Pause Ranges and tagged
+     * audio events, each null when not measured. */
+    cleanup: z.strictObject({ settings: speechCleanupSettingsSchema, pauseRanges: encodedPauseRangesSchema.nullable(), audioEvents: audioEventsSchema.nullable(),
+      languageCode: z.string().nullable() }),
     /** AI emoji picks over the whole source, frozen at preparation when the pack adds emojis; null when tagging did not run or did not fit. */
     emojiPicks: captionEmojiPicksSchema.nullable().default(null),
     /** The project's brand title settings, frozen at preparation; null is the built-in default. */

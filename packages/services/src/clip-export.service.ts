@@ -37,6 +37,9 @@ import type {
   WorkspaceExportVariant,
 } from "@narriflow/validators/api/exports";
 import { syncClipExportAggregate } from "./clip-export-aggregates";
+import { collectExecutionDispatch } from "./execution-dispatch-runtime";
+import { flushProjectProgressDrains } from "./progress-outbox";
+import { appendWorkflowEvent } from "./workflow-event-append";
 import { flushWorkspaceEvents } from "./workspace-event";
 export { deriveClipExportAggregate } from "./clip-export-aggregate";
 import { hasFeature, requirePlanFeature } from "./plan-features";
@@ -902,6 +905,8 @@ export class ClipExportService {
         // queued nothing. The admission and Clip locks above are re-entrant for it.
         const retried = reused && await requeueFailedExport(tx, projectId, row);
         if (!retried) await new WorkflowRunLifecycle().handoffClipExportWithinTransaction(tx, row.id, scope.workspaceId);
+        // This transaction is the receipt's, not the lifecycle's, so nothing else collects its progress events.
+        for (const id of await flushProjectProgressDrains(tx)) collectExecutionDispatch(tx, id);
         const currentExport = await tx.clipExport.findUniqueOrThrow({ where: { id: row.id }, include: exportInclude });
         return {
           resourceType: "clip_export",
@@ -1310,9 +1315,12 @@ export class ClipExportService {
           workspaceId: scope.workspaceId,
           project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() },
         },
-        select: { id: true },
+        select: { projectId: true, clipId: true },
       });
       if (!owned) throw new ClipExportError("export_not_found", "Export not found");
+      // The event below takes the Project row after the export's rows; admission takes them the
+      // other way round, so both hold the Project's admission lock first.
+      await new WorkflowRunLifecycle().lockRenderAdmissionWithinTransaction(tx, owned.projectId, scope.workspaceId);
 
       // Match the worker's child-before-aggregate lock order. A worker which has
       // claimed a variant wins; shared runs and already rendering variants continue.
@@ -1339,7 +1347,20 @@ export class ClipExportService {
       if (cancelled.count === 0) return false;
 
       await syncClipExportAggregate(tx, exportId);
+      // Open pages follow exports on the Project's live channel. Pending variants always wait on a
+      // live run (`handoffClipExportWithinTransaction`), which is the run this change belongs to.
+      const run = await tx.workflowRun.findFirst({
+        where: { projectId: owned.projectId, stage: "clip_rendering", status: { in: ["queued", "running", "waiting"] } },
+        select: { id: true, attemptId: true, status: true, progress: true },
+      });
+      if (run) await appendWorkflowEvent(tx, {
+        projectId: owned.projectId, workflowRunId: run.id, attemptId: run.attemptId ?? run.id,
+        stage: "clip_rendering", status: run.status as "queued" | "running" | "waiting", progress: run.progress, errorCode: null,
+        transition: `export_cancelled:${exportId}:${completedAt.getTime()}`,
+        changes: [{ kind: "export", id: exportId, clipId: owned.clipId, status: "failed" }],
+      });
       await flushWorkspaceEvents(tx);
+      for (const id of await flushProjectProgressDrains(tx)) collectExecutionDispatch(tx, id);
       return true;
     });
   }

@@ -442,13 +442,25 @@
             "name": "opencv-python-headless",
             "version": "5.0.0.93",
             "filename": "opencv_python_headless-5.0.0.93-cp37-abi3-manylinux_2_28_x86_64.whl",
-            "sha256": "ed709fdf9aa0bd1f2ed8549e71d19449b03a675bb581eb292285f6861953be37"
+            "sha256": "ed709fdf9aa0bd1f2ed8549e71d19449b03a675bb581eb292285f6861953be37",
+            "profiles": [
+              "render"
+            ]
           },
           {
             "name": "numpy",
             "version": "2.5.4",
             "filename": "numpy-2.5.4-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
             "sha256": "6ffa07666f8da0eef81d149934a626d0d95fbd6838432a33e66245423a9062c0"
+          },
+          {
+            "name": "onnxruntime",
+            "version": "1.32.0",
+            "filename": "onnxruntime-1.32.0-cp313-cp313-manylinux_2_28_x86_64.whl",
+            "sha256": "02ea12a28c069ea8510093d95a7f6ff8126bfd9fc5c0d3381c03b80fb2b424ba",
+            "profiles": [
+              "lean"
+            ]
           }
         ]
       },

@@ -7,6 +7,7 @@ import {
   type GenerationMode,
   type RecipeSnapshot,
   type SourceLanguageCode,
+  type SpeechCleanupSettings,
   sourceLanguageCodeFromFormValue,
 } from "@narriflow/validators";
 
@@ -18,8 +19,8 @@ export interface RecipeClipSettings {
   captionPreset: CaptionPresetId;
   defaultAspectRatio: ContentPack["defaultAspectRatio"];
   autoHook: boolean;
-  removeSilences: boolean;
-  removeFillerWords: boolean;
+  /** Shown, and submitted, for AI clips only; a caption-only import keeps its base pack's. */
+  speechCleanup: SpeechCleanupSettings;
   addEmojis: boolean;
   specificMoments: string;
 }
@@ -49,15 +50,15 @@ export function recipeFormSettings(recipe: RecipeFormSource): RecipeFormSettings
       captionPreset: pack.captionPreset,
       defaultAspectRatio: pack.defaultAspectRatio,
       autoHook: pack.autoHook,
-      removeSilences: pack.removeSilences,
-      removeFillerWords: pack.removeFillerWords,
+      speechCleanup: pack.speechCleanup,
       addEmojis: pack.addEmojis,
       specificMoments: pack.specificMoments,
     },
   };
 }
 
-/** The Content Pack an import with no Recipe starts from. */
+/** The Content Pack an import with no Recipe starts from. Speech cleanup starts off, as in the project
+ * drawer, a new Recipe, the API and MCP (owner decision 2026-12-23); turning it on offers AI cleanup first. */
 export function blankContentPack(mode: GenerationMode): ContentPack {
   return buildGenerationContentPack({ mode });
 }
@@ -88,8 +89,8 @@ export function importContentPack(clip: RecipeClipSettings, base: ContentPack, r
     clipLengthRanges: clip.clipLengthRanges,
     defaultAspectRatio: clip.defaultAspectRatio,
     autoHook: clip.autoHook,
-    removeSilences: clip.removeSilences,
-    removeFillerWords: clip.removeFillerWords,
+    // The form shows cleanup for AI clips only, so a caption-only import never takes a hidden choice.
+    speechCleanup: clip.mode === "clip" ? clip.speechCleanup : base.mode === "caption_only" ? base.speechCleanup : { mode: "off" },
     addEmojis: clip.addEmojis,
     specificMoments: moments,
     captionPreset: clip.captionPreset,

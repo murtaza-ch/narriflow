@@ -479,7 +479,9 @@ export class PublicationExecution
     if(!Array.isArray(transitions)||transitions.length>128||transitions.some(id=>typeof id!=="string"||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)))throw new PublicationExecutionError("publication_dispatch_repair_bound");
     ids.push(...transitions);
    }
-   return [...new Set(ids)];
+   // A start is the driver's to deliver, after its watchdog.
+   const starts=await tx.executionDispatch.findMany({where:{id:{in:ids},kind:"modal_execution"},select:{id:true}});
+   return [...new Set(ids)].filter(id=>!starts.some(start=>start.id===id));
   });
   if(repaired.length)await this.ports.register(repaired);
 		await this.expireAccountSlot(reference);
@@ -1127,8 +1129,7 @@ export class PublicationExecution
 				observedDeadlineAt: until,
 			}),
 		);
-		const dispatchIds = [dispatchId, watch.reference.dispatchId];
-		await this.ports.register(dispatchIds);
+		// The driver confirms the watchdog and then starts the publication, without a client while Modal answers.
 		return {
 			kind: "waiting",
 			deadline: {
@@ -1138,7 +1139,7 @@ export class PublicationExecution
 				observedDeadlineAt: until.toISOString(),
 			},
 			deliveryId: watch.reference.dispatchId,
-			dispatchIds,
+			dispatchIds: [watch.reference.dispatchId, dispatchId],
 		};
 	}
 	async lockExecution(

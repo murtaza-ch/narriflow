@@ -384,8 +384,7 @@ describe("ClipRender.watermark is written on completion and cleared on every res
 
   test("a manual Render resets a finished default render and clears watermark", bindServiceTestEnvironment(async () => {
     const { tx, writes } = proxyTransaction({
-      clip: { count: () => 1 },
-      clipRender: { findMany: () => [{ id: RENDER, clipId: CLIP, aspectRatio: "ratio_9_16", status: "completed" }] },
+      clip: { findMany: () => [{ renders: [{ id: RENDER, clipId: CLIP, aspectRatio: "ratio_9_16", status: "completed" }] }] },
       workflowRun: { findUnique: () => null, findFirst: () => { throw STOP; } },
     });
     await expect(new WorkflowRunLifecycle({ prisma: {} as PrismaClient }).admitClipRendering({ projectId: PROJECT, idempotencyKey: "render:1",

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { createExecutorControl } from "./executor-control";
 import type { VerifiedExecutionRequest } from "./execution-signature";
@@ -166,11 +166,12 @@ class Store {
         write("project", next);
         return [{ workflowEventSeq: next.workflowEventSeq }];
       }
-      if (/^SELECT event.seq FROM "WorkflowEvent" event/.test(sql)) {
+      if (/^SELECT \(\? ORDER BY event.seq ASC LIMIT 1\) AS "first"/.test(sql)) {
+        const projectId = (values[0] as Prisma.Sql).values[0];
         const owed = new Set(rows("executionDispatch").filter(row => row.subjectKind === "workflow_event").map(row => row.subjectId));
-        const seqs = rows("workflowEvent").filter(event => event.projectId === values[0] && event.progressRequired && !event.progressPublishedAt && owed.has(event.id))
+        const seqs = rows("workflowEvent").filter(event => event.projectId === projectId && event.progressRequired && !event.progressPublishedAt && owed.has(event.id))
           .map(event => event.seq as number).sort((a, b) => a - b);
-        return seqs.length ? [{ seq: /ASC/.test(sql) ? seqs[0] : seqs.at(-1) }] : [];
+        return [{ first: seqs[0] ?? null, last: seqs.at(-1) ?? null }];
       }
       if (/^INSERT INTO "ExecutionDispatch"/.test(sql)) {
         const [id, kind, subjectKind, subjectId, generation, deploymentEpoch, inputHash, deliveryKey, dueAt, wakeKind, deadlineKind, observedDeadlineAt] = values;

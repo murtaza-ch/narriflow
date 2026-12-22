@@ -73,6 +73,13 @@ describe("wakes for the groups a preparation granted a permit", () => {
     domain.admitPreparedExecution = async () => last;
     return { service, registered };
   }
+
+  test("a waiting render is left to the driver, which alone calls Modal", async () => {
+    const group = { id: reference.subject.id, inputStorageKey: "input" }, prepared = { kind: "waiting", deliveryId: "d-watchdog", dispatchIds: ["d-watchdog", "d-native"] };
+    const { service, registered } = outcomes({ kind: "ready", group, dispatchIds: ["d-own"], deadlineDispatchId: "d-own" }, prepared);
+    expect(await service.prepareExecution(reference)).toEqual(prepared as never);
+    expect(registered).toEqual([["d-own"]]);
+  });
   const ready = (inputStorageKey: string | null) => ({ kind: "ready", group: { id: id(), inputStorageKey }, parent: { id: id() }, deadlineAt: dueAt, deadlineDispatchId: "d-own", dispatchIds: ["d-own", "d-other"] });
 
   test("are delivered for every outcome that carries them, and a failed delivery never fails the step", async () => {

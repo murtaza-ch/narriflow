@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { DEFAULT_CAPTION_PRESET, contentPackSchema, studioEditsSchema, type CaptionEmojiPick, type ClipSelectionInput, type FillerTaggingOutcome, type TranscriptUtterance } from "@narriflow/validators";
+import { DEFAULT_CAPTION_PRESET, contentPackSchema, studioEditsSchema, type CaptionEmojiPick, type ClipSelectionInput, type TranscriptUtterance } from "@narriflow/validators";
 import { clipSelectionBytesHash, decodeClipSelectionInput, encodeClipSelectionInput } from "./clip-selection-input";
 import { fitSelectionTags, tagSelectionEmojis, type ClipSelectionEmojiTagger } from "./clip-selection-preparation";
 
@@ -10,12 +10,12 @@ const utterances = [utterance(0, 0), utterance(1, 100), utterance(2, 200)];
 
 function input(over: { addEmojis?: boolean; processing?: [number | null, number | null] } = {}): ClipSelectionInput {
   const [processingStartSec, processingEndSec] = over.processing ?? [null, null];
-  return { version: 7, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
+  return { version: 8, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
     planning: { projectTitle: "Lisbon weekend", contentPack: contentPackSchema.parse({ outputTypes: ["short_clip"], platformPlaybookVersion: "platform-playbook-v1",
       addEmojis: over.addEmojis ?? true, processingStartSec, processingEndSec }),
       sourceDurationSec: 300, sourceProbeDurationSec: 300, utterances, fullText: "x", speakerCount: 1, sourceLanguageCode: "ur", audienceDataLine: null },
     editor: { captionPreset: DEFAULT_CAPTION_PRESET, studioEdits: studioEditsSchema.parse({}), sourceDurationSec: 300, wholeSource: false,
-      cleanup: { removeSilences: false, removeFillerWords: false, quietRanges: null, languageCode: "ur", aiFillers: null }, emojiPicks: null, title: null, defaultScenes: { intro: null, outro: null } },
+      cleanup: { settings: { mode: "off" }, pauseRanges: null, audioEvents: null, languageCode: "ur" }, emojiPicks: null, title: null, defaultScenes: { intro: null, outro: null } },
     provider: { model: "gpt-6-luna", reasoningEffort: "medium", maxOutputTokens: 32000 }, systemPrompts: { short: { proposer: "p", editor: "e" } }, responseSchemaHash: "c".repeat(64),
     editorPass: { provider: { model: "gpt-6.1-terra", reasoningEffort: "low" }, userTemplate: "t", responseSchemaHash: "d".repeat(64), requestVersion: 2 } };
 }
@@ -77,25 +77,22 @@ test("a capsule stored before emoji picks existed decodes with no picks instead 
   expect((await encodeClipSelectionInput(decoded)).sha256).not.toBe(await clipSelectionBytesHash(bytes));
 });
 
-test("the size fit drops emoji picks first, then filler tags, and rethrows when nothing fits", async () => {
-  const fillers = { keys: ["k"] } as unknown as FillerTaggingOutcome, picks = [pick("400")];
-  const withTags = (aiFillers: FillerTaggingOutcome | null, emojiPicks: CaptionEmojiPick[] | null) => ({ aiFillers, emojiPicks }) as unknown as ClipSelectionInput;
+test("the size fit drops emoji picks, and rethrows when nothing fits", async () => {
+  const picks = [pick("400")];
+  const withTags = (emojiPicks: CaptionEmojiPick[] | null) => ({ emojiPicks }) as unknown as ClipSelectionInput;
   const tried: string[] = [];
-  const limit = (fits: (value: { aiFillers: unknown; emojiPicks: unknown }) => boolean) => async (value: ClipSelectionInput) => {
-    const tags = value as unknown as { aiFillers: unknown; emojiPicks: unknown };
-    tried.push(`${tags.aiFillers ? "F" : "-"}${tags.emojiPicks ? "E" : "-"}`);
+  const limit = (fits: (value: { emojiPicks: unknown }) => boolean) => async (value: ClipSelectionInput) => {
+    const tags = value as unknown as { emojiPicks: unknown };
+    tried.push(tags.emojiPicks ? "E" : "-");
     if (!fits(tags)) throw new Error("Selection object byte limit exceeded");
     return { bytes: new Uint8Array([1]), sha256: "d".repeat(64), byteLength: 1 };
   };
-  expect(await fitSelectionTags(withTags, fillers, picks, limit((tags) => tags.emojiPicks === null))).toMatchObject({ aiFillers: fillers, emojiPicks: null });
-  expect(tried).toEqual(["FE", "F-"]);
+  expect(await fitSelectionTags(withTags, picks, limit((tags) => tags.emojiPicks === null))).toMatchObject({ emojiPicks: null });
+  expect(tried).toEqual(["E", "-"]);
   tried.length = 0;
-  expect(await fitSelectionTags(withTags, fillers, picks, limit((tags) => tags.aiFillers === null))).toMatchObject({ aiFillers: null, emojiPicks: null });
-  expect(tried).toEqual(["FE", "F-", "--"]);
+  expect(await fitSelectionTags(withTags, picks, limit(() => true))).toMatchObject({ emojiPicks: picks });
+  expect(tried).toEqual(["E"]);
   tried.length = 0;
-  expect(await fitSelectionTags(withTags, null, picks, limit(() => true))).toMatchObject({ aiFillers: null, emojiPicks: picks });
-  expect(tried).toEqual(["-E"]);
-  tried.length = 0;
-  await expect(fitSelectionTags(withTags, null, null, limit(() => false))).rejects.toThrow("byte limit");
-  expect(tried).toEqual(["--"]);
+  await expect(fitSelectionTags(withTags, null, limit(() => false))).rejects.toThrow("byte limit");
+  expect(tried).toEqual(["-"]);
 });

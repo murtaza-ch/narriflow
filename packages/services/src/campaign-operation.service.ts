@@ -56,7 +56,8 @@ import {
 } from "./expected-domain-failure";
 import { requirePrisma } from "./require-prisma";
 
-const CAMPAIGN_OPERATION_LEASE_MS = 10 * 60_000;
+/** How long one request owns a campaign operation, or one of its items. */
+export const CAMPAIGN_OPERATION_LEASE_MS = 10 * 60_000;
 
 const CAMPAIGN_OPERATION_FAILURES = {
   campaign_brand_profile_stale: "conflict",
@@ -585,11 +586,13 @@ async function authorizeCampaignProject<T extends ActorScope & { projectId: stri
   scope: T,
   capability: import("./workspace.service").WorkspaceCapability,
 ) {
-  const actor = await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, capability);
-  const project = await requirePrisma().project.findFirst({
-    where: { id: scope.projectId, workspaceId: scope.workspaceId, ...accessibleProjectWhere() },
-    select: { id: true },
-  });
+  const [actor, project] = await Promise.all([
+    workspaceService.requireActor(scope.actorUserId, scope.workspaceId, capability),
+    requirePrisma().project.findFirst({
+      where: { id: scope.projectId, workspaceId: scope.workspaceId, ...accessibleProjectWhere() },
+      select: { id: true },
+    }),
+  ]);
   if (!project) throw new CampaignOperationError("campaign_operation_not_found", "Project was not found");
   return { ...scope, ...actor };
 }
@@ -840,8 +843,9 @@ export class CampaignOperationService {
       ineligible: count("ineligible"),
       failed: count("failed"),
     };
-    const settled = await prisma.campaignOperation.update({
-      where: { id: operation.id },
+    // The hourly recovery may have ended it since this request read it as running: its result stands.
+    await prisma.campaignOperation.updateMany({
+      where: { id: operation.id, status: "running" },
       data: {
         status:
           counts.stale + counts.ineligible + counts.failed > 0
@@ -855,6 +859,7 @@ export class CampaignOperationService {
         completedAt: new Date(),
       },
     });
+    const settled = await prisma.campaignOperation.findUniqueOrThrow({ where: { id: operation.id } });
     return { ...campaignOperationSnapshot(settled), replayed: false };
   }
 
@@ -874,10 +879,13 @@ export class CampaignOperationService {
     const normalizedIds = [...new Set(input.clipIds)].sort();
     const requestFingerprint = fingerprint({ action: "render_selected", clipIds: normalizedIds, aspectRatios: input.aspectRatios ?? null, resolution: input.resolution, retryOfId: input.retryOfId ?? null });
     const prisma = requirePrisma();
-    const replay = await prisma.campaignOperation.findUnique({
-      where: { workspaceId_projectId_action_idempotencyKey: { workspaceId: input.workspaceId, projectId: input.projectId, action: "render_selected", idempotencyKey: input.idempotencyKey } },
-      include: { items: { select: { requestedClipId: true, status: true, result: true } } },
-    });
+    const [replay, clips] = await Promise.all([
+      prisma.campaignOperation.findUnique({
+        where: { workspaceId_projectId_action_idempotencyKey: { workspaceId: input.workspaceId, projectId: input.projectId, action: "render_selected", idempotencyKey: input.idempotencyKey } },
+        include: { items: { select: { requestedClipId: true, status: true, result: true } } },
+      }),
+      prisma.clip.findMany({ where: { projectId: input.projectId, id: { in: normalizedIds }, project: { workspaceId: input.workspaceId, ...accessibleProjectWhere() } }, select: { id: true, editorRevision: true } }),
+    ]);
     if (replay) {
       if (replay.requestFingerprint !== requestFingerprint) throw new CampaignOperationError("campaign_operation_idempotency_conflict", "Idempotency key was reused with different input");
       const completedResult = replay.status === "completed" || replay.status === "partial"
@@ -893,7 +901,8 @@ export class CampaignOperationService {
         });
         return { ...completedResult, operationId: replay.id, replayed: true };
       }
-      if (replay.status === "running" && replay.actorUserId !== input.actorUserId) throw new CampaignOperationError("campaign_operation_forbidden", "Only the original actor can resume this pending operation");
+      if (replay.status !== "running") throw new CampaignOperationError("campaign_operation_not_retryable", "This campaign operation has already ended");
+      if (replay.actorUserId !== input.actorUserId) throw new CampaignOperationError("campaign_operation_forbidden", "Only the original actor can resume this pending operation");
       await prisma.campaignOperation.updateMany({ where: { id: replay.id, status: "running", leaseExpiresAt: { lte: new Date() } }, data: { claimToken: null, leaseExpiresAt: null } });
       const claimToken = randomUUID();
       const claimed = await prisma.campaignOperation.updateMany({ where: { id: replay.id, status: "running", claimToken: null }, data: { claimToken, leaseExpiresAt: new Date(Date.now() + CAMPAIGN_OPERATION_LEASE_MS) } });
@@ -918,7 +927,6 @@ export class CampaignOperationService {
         throw error;
       }
     }
-    const clips = await prisma.clip.findMany({ where: { projectId: input.projectId, id: { in: normalizedIds }, project: { workspaceId: input.workspaceId, ...accessibleProjectWhere() } }, select: { id: true, editorRevision: true } });
     const byId = new Map(clips.map((clip) => [clip.id, clip]));
     let operation;
     const operationClaimToken = randomUUID();
@@ -1167,6 +1175,7 @@ export class CampaignOperationService {
     }
     const operationClaimToken = randomUUID();
     if (replay) {
+      if (replay.status !== "running") throw new CampaignOperationError("campaign_operation_not_retryable", "This campaign operation has already ended");
       await prisma.campaignOperation.updateMany({ where: { id: replay.id, status: "running", leaseExpiresAt: { lte: new Date() } }, data: { claimToken: null, leaseExpiresAt: null } });
       const claimed = await prisma.campaignOperation.updateMany({ where: { id: replay.id, status: "running", claimToken: null }, data: { claimToken: operationClaimToken, leaseExpiresAt: new Date(Date.now() + CAMPAIGN_OPERATION_LEASE_MS) } });
       if (claimed.count !== 1) throw new CampaignOperationError("campaign_operation_in_progress", "Campaign operation is already in progress");
@@ -1878,8 +1887,9 @@ export class CampaignOperationService {
       ineligible: count("ineligible"),
       failed: count("failed"),
     };
-    const settled = await prisma.campaignOperation.update({
-      where: { id: operation.id },
+    // The hourly recovery may have ended it since this request read it as running: its result stands.
+    await prisma.campaignOperation.updateMany({
+      where: { id: operation.id, status: "running" },
       data: {
 				status: counts.stale + counts.ineligible + counts.failed > 0 ? "partial" : "completed",
         succeededCount: counts.succeeded,
@@ -1890,6 +1900,7 @@ export class CampaignOperationService {
         completedAt: new Date(),
       },
     });
+    const settled = await prisma.campaignOperation.findUniqueOrThrow({ where: { id: operation.id } });
     return { ...campaignOperationSnapshot(settled), replayed: false };
   }
 }

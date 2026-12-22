@@ -350,6 +350,14 @@
       "types": "./src/processing-usage-runtime.ts",
       "default": "./src/processing-usage-runtime.ts"
     },
+    "./speech-cleanup-analysis": {
+      "types": "./src/speech-cleanup-analysis.ts",
+      "default": "./src/speech-cleanup-analysis.ts"
+    },
+    "./speech-cleanup-analysis-runtime": {
+      "types": "./src/speech-cleanup-analysis-runtime.ts",
+      "default": "./src/speech-cleanup-analysis-runtime.ts"
+    },
     "./generation-finishing-runtime": {
       "types": "./src/generation-finishing-runtime.ts",
       "default": "./src/generation-finishing-runtime.ts"

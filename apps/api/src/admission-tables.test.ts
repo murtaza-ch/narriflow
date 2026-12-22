@@ -17,6 +17,7 @@ const PRESERVED_LIMITS: ReadonlyArray<readonly [string, "actor" | "workspace", s
   ["POST /ingest/rss/import", "workspace", "rss-import", 5, 60, "processing.consume"],
   ["POST /projects/:id/clips/:clipId/title-suggestions", "actor", "clip-title-suggest", 30, 60, "processing.consume"],
   ["POST /projects/:id/clips/:clipId/emojis/suggest", "actor", "clip-emoji-suggest", 30, 60, "processing.consume"],
+  ["POST /projects/:id/clips/:clipId/speech-cleanup/analyze", "actor", "clip-speech-cleanup", 10, 60, "processing.consume"],
   ["POST /projects/:id/clips/:clipId/duplicate", "actor", "clip-duplicate", 30, 60, "content.edit"],
   ["POST /projects/:id/clips/apply-caption-preset", "actor", "clip-caption-preset-apply", 30, 60, "content.edit"],
   ["POST /projects/:id/clips/render", "actor", "render", 20, 60, "processing.consume"],

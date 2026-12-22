@@ -302,8 +302,16 @@ function panelBody(props: ToolPanelProps): ReactNode {
         <PanelList
           rows={[
             { icon: "smile", name: "Add emojis", note: "Emojis that match what is said" },
-            { icon: "wave", name: "Remove silences", note: silences ? `${silences} silences found` : "No silences found" },
-            { icon: "mute", name: "Remove filler words", note: fillers ? `${fillers} filler words found` : "No filler words found" },
+            {
+              icon: "wave",
+              name: "Speech cleanup",
+              note:
+                silences || fillers
+                  ? [silences ? `${silences} ${silences === 1 ? "pause" : "pauses"}` : null, fillers ? `${fillers} filler ${fillers === 1 ? "word" : "words"}` : null]
+                      .filter(Boolean)
+                      .join(" and ") + " to review"
+                  : "Nothing to clean up",
+            },
             { icon: "scan", name: "Auto reframe", note: "Keep the speaker in frame", value: "On" },
             { icon: "shield", name: "Auto-censor", note: "No sensitive words found" },
           ]}

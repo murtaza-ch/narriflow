@@ -270,6 +270,23 @@ describe("REST v1 idempotency and errors", () => {
     expect(intake.mock.calls[1]![2]).toMatchObject({ generationContext: { contentPack: { addEmojis: false } } });
   }));
 
+  test("speechCleanup rides to intake, omitted is off, and an incomplete or out-of-range one is refused", bindServiceTestEnvironment(async () => {
+    const intake = spy(projectService, "queueLinkIngest").mockResolvedValue(linkIntake() as never);
+    const { call } = harness();
+    const submit = (idempotencyKey: string, generation: object) => call("/projects", { method: "POST", idempotencyKey, json: { url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", generation } });
+    const ai = { mode: "ai", pauses: "aggressive", fillers: "light", badTakes: true };
+    const rule = { mode: "rule", pauses: { minPauseSec: 0.8 }, fillers: ["hesitation", "you_know"] };
+    expect((await submit("cleanup-none", {})).status).toBe(202);
+    expect((await submit("cleanup-ai", { speechCleanup: ai })).status).toBe(202);
+    expect((await submit("cleanup-rule", { speechCleanup: rule })).status).toBe(202);
+    expect(intake.mock.calls.map((call) => (call[2] as { generationContext: { contentPack: { speechCleanup: unknown } } }).generationContext.contentPack.speechCleanup))
+      .toEqual([{ mode: "off" }, ai, rule]);
+    for (const [index, refused] of [{ speechCleanup: { mode: "ai" } }, { speechCleanup: { mode: "ai", pauses: "off", fillers: "aggressive", badTakes: false } }, { speechCleanup: { mode: "rule", pauses: { minPauseSec: 0.1 }, fillers: [] } }].entries()) {
+      expect((await submit(`cleanup-refused-${index}`, refused)).status).toBe(400);
+    }
+    expect(intake).toHaveBeenCalledTimes(3);
+  }));
+
   test("the clip limit and lengths ride to intake with Auto defaults, and the removed fields are refused before any work", bindServiceTestEnvironment(async () => {
     const intake = spy(projectService, "queueLinkIngest").mockResolvedValue(linkIntake() as never);
     const { call } = harness();
@@ -885,7 +902,7 @@ describe("REST v1 Recipes", () => {
     const listed = await (await call("/recipes")).json();
     expect(listed).toEqual({ recipes: [{
       recipeId: RECIPE_ID, name: "Weekly show", revision: 3, brandProfileId: BRAND_ID, languageCode: "en", finishing: null, updatedAt: "2026-10-02T00:00:00.000Z",
-      generation: { maxClips: 6, clipLengthRanges: ["auto"], defaultAspectRatio: "1:1", captionPreset: "brand_default", mode: "clip", autoHook: true, removeSilences: false, removeFillerWords: false, addEmojis: false, specificMoments: "", processingStartSec: null, processingEndSec: null },
+      generation: { maxClips: 6, clipLengthRanges: ["auto"], defaultAspectRatio: "1:1", captionPreset: "brand_default", mode: "clip", autoHook: true, speechCleanup: { mode: "off" }, addEmojis: false, specificMoments: "", processingStartSec: null, processingEndSec: null },
     }] });
     expect(await (await call(`/recipes/${RECIPE_ID}`)).json()).toEqual({ recipe: listed.recipes[0] });
   }));
@@ -893,7 +910,7 @@ describe("REST v1 Recipes", () => {
   test("a Recipe that adds emojis reads back with addEmojis on", bindServiceTestEnvironment(async () => {
     spy(recipeService, "get").mockResolvedValue(snapshot({ contentPack: buildGenerationContentPack({ addEmojis: true }) }) as never);
     const { call } = harness();
-    expect((await (await call(`/recipes/${RECIPE_ID}`)).json()).recipe.generation).toMatchObject({ addEmojis: true, removeFillerWords: false });
+    expect((await (await call(`/recipes/${RECIPE_ID}`)).json()).recipe.generation).toMatchObject({ addEmojis: true, speechCleanup: { mode: "off" } });
   }));
 
   test("an unknown Recipe is a 404 with a stable code", bindServiceTestEnvironment(async () => {

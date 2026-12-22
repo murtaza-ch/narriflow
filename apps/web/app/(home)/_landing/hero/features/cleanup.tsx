@@ -57,7 +57,7 @@ const REST_MS = ((CLEAN_WORDS[CLEAN_EMOJIS[1]?.word ?? 0]?.start ?? 6) + 0.25) *
  * tools panel and the Studio's timeline, already holding that clip's scene strips, fade in around it once it is clear
  * of them; all of it follows the scroll. While the scene rests its demo follows the scroll too (`stageDemo`; in blocks
  * mode a script plays it): a drawn
- * cursor applies Remove silences (the silences close), Remove filler words (they strike through and close) and Add
+ * cursor applies Speech cleanup's pauses (the silences close), then its filler words (they strike through and close) and Add
  * emojis (Narriflow's own emoji by the words in the big clip's caption). The visitor can apply and undo each row,
  * play, and drag the playhead (pointer, arrow keys); the caption follows it.
  */
@@ -549,13 +549,13 @@ function toolRows(applied: Applied): ToolRow[] {
     {
       id: "silences",
       icon: "audioLines",
-      title: "Remove silences",
-      description: applied.silences ? `Removed ${silences} silences, ${SILENCE_SEC.toFixed(1)} s shorter` : `${silences} silences, ${SILENCE_SEC.toFixed(1)} s shorter`,
+      title: "Speech cleanup · Pauses",
+      description: applied.silences ? `Removed ${silences} pauses, ${SILENCE_SEC.toFixed(1)} s shorter` : `${silences} pauses, ${SILENCE_SEC.toFixed(1)} s shorter`,
     },
     {
       id: "fillers",
       icon: "messageOff",
-      title: "Remove filler words",
+      title: "Speech cleanup · Filler words",
       description: applied.fillers ? `Removed ${fillers} filler words, ${FILLER_SEC.toFixed(1)} s shorter` : `${fillers} filler words, ${FILLER_SEC.toFixed(1)} s shorter`,
     },
     { id: "reframe", icon: "scanFace", title: "Auto reframe", description: "Keep the speaker in frame", open: "On" },

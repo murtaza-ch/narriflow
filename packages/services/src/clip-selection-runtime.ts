@@ -9,8 +9,12 @@ import { createClipSelectionControl } from "./clip-selection-control";
 import { createClipSelectionProvider } from "./clip-selection-provider";
 import { createClipSelectionStorage } from "./clip-selection-storage";
 import { OPENAI_CLIP_EDITOR, OPENAI_TEXT_MODEL } from "./openai-models";
-import { FILLER_TAGGING_DEFAULTS, FILLER_TAGGING_MODELS, tagTranscriptFillers } from "./clip-filler-tagging";
 import { tagCaptionEmojis } from "./clip-emoji-tagging";
+import { reserveGenerationSpeechCleanup, type GenerationCleanupPorts } from "./generation-speech-cleanup";
+import { ProcessingUsage } from "./processing-usage";
+import { releaseSpeechCleanupHolds, SPEECH_CLEANUP_MAX_OUTPUT_TOKENS } from "./speech-cleanup-analysis";
+import { SPEECH_CLEANUP_MODEL } from "./openai-models";
+import { requestTaggingReport } from "./transcript-tagging-request";
 
 /** A required positive-integer setting; a missing one names itself instead of becoming NaN. */
 function requiredLimit(settings: Record<string, string | undefined>, name: string) {
@@ -35,16 +39,23 @@ export function getClipSelectionControl() {
   // below are required explicit configuration and have no default.
   const provider = { model: settings.OPENAI_CLIP_MODEL ?? OPENAI_TEXT_MODEL, reasoningEffort: "medium", maxOutputTokens: Number.isFinite(configuredOutputTokens) && configuredOutputTokens > 0 ? Math.round(configuredOutputTokens) : 32000 };
   const apiKey = settings.OPENAI_API_KEY ?? "";
-  const fillerTagger = { tag: (utterances: Parameters<typeof tagTranscriptFillers>[0], languageCode: string, deadline: number) => tagTranscriptFillers(utterances, languageCode,
-    { apiKey, models: FILLER_TAGGING_MODELS, deadline, concurrency: FILLER_TAGGING_DEFAULTS.concurrency, maxOutputTokens: FILLER_TAGGING_DEFAULTS.maxOutputTokens }) };
   const emojiTagger = { tag: (input: Parameters<typeof tagCaptionEmojis>[0]) => tagCaptionEmojis(input, { apiKey }) };
+  const speechCleanup: GenerationCleanupPorts = {
+    reserve: input => reserveGenerationSpeechCleanup(database(), { usage: new ProcessingUsage({ prisma: database() }), newToken: () => crypto.randomUUID() }, input),
+    requestModel: apiKey ? input => requestTaggingReport({ apiKey, deadline: input.deadline, maxOutputTokens: SPEECH_CLEANUP_MAX_OUTPUT_TOKENS, signal: input.signal }, SPEECH_CLEANUP_MODEL,
+      { system: input.system, user: input.user, schemaName: "speech_cleanup", schema: input.schema }) : null,
+    release: (holds, reason) => releaseSpeechCleanupHolds(database(), { holds, reason, now: new Date() }),
+    modelVersion: `${SPEECH_CLEANUP_MODEL.model}:${SPEECH_CLEANUP_MODEL.reasoningEffort}`,
+    releaseDatabase: releaseDatabaseClient,
+    now: () => Date.now(),
+  };
   return createClipSelectionControl({ preparation: createClipSelectionPreparation({ database, storage, provider, editorProvider: OPENAI_CLIP_EDITOR,
-    guidance: { promptLine: workspaceId => getPerformanceGuidance().promptLine(workspaceId) }, fillerTagger, emojiTagger, fillerTaggingBudgetMs: FILLER_TAGGING_DEFAULTS.budgetMs,
+    guidance: { promptLine: workspaceId => getPerformanceGuidance().promptLine(workspaceId) }, emojiTagger,
     releaseDatabase: releaseDatabaseClient }),
     lifecycle: createClipSelectionLifecycle({ database, maxInFlightRequests: requiredLimit(settings, "OPENAI_SELECTION_MAX_IN_FLIGHT_REQUESTS"), maxEstimatedTokens: requiredLimit(settings, "OPENAI_SELECTION_MAX_ESTIMATED_TOKENS") }),
     finalization: { finalizeClipSelection: (reference, prepared) => getWorkflowRunLifecycle().finalizeClipSelection(reference, prepared),
       refuseClipSelection: (reference, code) => getWorkflowRunLifecycle().refuseClipSelection(reference, code) },
-    storage, deliver: deliverExecutionDispatches, releaseDatabase: releaseDatabaseClient,
+    storage, deliver: deliverExecutionDispatches, releaseDatabase: releaseDatabaseClient, speechCleanup,
     provider: { generate: input => createClipSelectionProvider({ ...input.configuration, apiKey }).generate(input) },
     observeProvider: input => console.warn(JSON.stringify({ level: "info", message: "clip_selection_provider_limits", ...input })),
   });

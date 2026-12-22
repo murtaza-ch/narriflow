@@ -7,6 +7,7 @@ import { clipPlatformTargetSchema, clipLengthRangesSchema, contentPackSchema, ge
 import { finishingSettingsSchema, type FinishingSettingsInput } from "./finishing";
 import { ingestStatusSchema } from "./ingest";
 import { sourceLanguageCodeSchema } from "./language";
+import { speechCleanupSettingsSchema } from "./speech-cleanup";
 
 /** Transport-neutral command inputs and resource views shared by the MCP
  * server and the public REST API. Transport envelopes (MCP's workspaceId and
@@ -24,8 +25,7 @@ export const generationSettingsSchema = z.strictObject({
   captionPreset: captionPresetIdSchema.default(BRAND_DEFAULT_CAPTION_PRESET_ID),
   mode: generationModeSchema.default("clip"),
   autoHook: z.boolean().default(true),
-  removeSilences: z.boolean().default(false).describe("Cut pauses where the audio is quiet from each clip"),
-  removeFillerWords: z.boolean().default(false).describe("Cut hesitation sounds such as um and uh from each clip, in any transcript language"),
+  speechCleanup: speechCleanupSettingsSchema.describe("Pause, filler and bad-take removal for each new clip. Omitted is off. rule is free and deterministic. ai costs 1 credit per started clip minute of each delivered clip; when the AI answer fails, the clip gets rule cleanup and is not charged"),
   addEmojis: z.boolean().default(false).describe("Place emojis on each clip's captions, chosen by AI from what is said"),
   specificMoments: z.string().max(500).default(""),
   processingStartSec: z.number().int().min(0).nullable().default(null),
@@ -39,7 +39,7 @@ export function buildGenerationContentPack(input: z.input<typeof generationSetti
     outputTypes: ["short_clip"], clipGenerationMode: "best",
     maxClips: settings.maxClips, clipLengthRanges: settings.clipLengthRanges,
     captionPreset: settings.captionPreset, platformPlaybookVersion: PLATFORM_PLAYBOOK_VERSION,
-    mode: settings.mode, autoHook: settings.autoHook, removeSilences: settings.removeSilences, removeFillerWords: settings.removeFillerWords,
+    mode: settings.mode, autoHook: settings.autoHook, speechCleanup: settings.speechCleanup,
     addEmojis: settings.addEmojis,
     specificMoments: settings.specificMoments,
     processingStartSec: settings.processingStartSec, processingEndSec: settings.processingEndSec,

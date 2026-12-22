@@ -2,6 +2,7 @@ import { campaignOperationService } from "@narriflow/services/campaign-operation
 import { clipEditorDocumentPersistence } from "@narriflow/services/clip-editor-document-persistence";
 import { clipService } from "@narriflow/services/clip.service";
 import { clipsCommands } from "@narriflow/services/clips-commands-runtime";
+import { speechCleanupAnalyzer } from "@narriflow/services/speech-cleanup-analysis-runtime";
 import { thumbnailFramePreparationService } from "@narriflow/services/thumbnail-frame-preparation-runtime";
 import { afterResponse } from "../../http/after-response";
 import type { ApiConfig } from "../../config";
@@ -15,6 +16,7 @@ export function createClipsRouteDeps(_config: ApiConfig): ClipsRouteDeps {
     campaignOperationService,
     clipsCommands,
     thumbnailFramePreparationService,
+    speechCleanupAnalyzer,
     afterResponse,
   };
 }

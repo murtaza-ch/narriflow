@@ -12,7 +12,7 @@ Evidence comes from two places:
 |---|---|---|
 | Clip selection | Proposer: `gpt-6-luna`, medium reasoning. Editor: `gpt-6.1-terra`, low reasoning. [Details](#clip-selection-proposer-and-editor) | `packages/services/src/clip-selection-runtime.ts`; `OPENAI_CLIP_EDITOR` in `packages/services/src/openai-models.ts` |
 | On-demand clip title suggestions, social copy, content suite, dubbing translation | `gpt-6-luna`, no reasoning | `OPENAI_TEXT_MODEL` in `packages/services/src/openai-models.ts` |
-| Filler words (non-English) | `gpt-6-luna`, no reasoning, alone | `FILLER_TAGGING_MODELS` in `packages/services/src/clip-filler-tagging.ts` |
+| AI speech cleanup (fillers, repeats, false starts, bad takes) | `gpt-6.1-terra`, low reasoning. 62 clips, 10 languages, two blind judges: 96.9% precision vs `gpt-6-luna` low 87.5%; p95 6.8 s; about $0.003 per clip-minute (`.scratch/cleanup-vs-opus/ai-eval-v2.md`) | `SPEECH_CLEANUP_MODEL` in `packages/services/src/openai-models.ts`; Studio: `packages/services/src/speech-cleanup-analysis.ts`; generation: `packages/services/src/generation-speech-cleanup.ts` |
 | Speech-to-text | ElevenLabs `scribe_v3`; Urdu and unknown-language audio on `scribe_v2` | `scribeModelForLanguage` in `packages/validators/src/language.ts`; [ADR 0018](adr/0018-elevenlabs-scribe-transcription.md) |
 | Dubbing voice | `gpt-4o-mini-tts` (**shuts down 2027-01-06**) | `packages/services/src/dubbing.service.ts` |
 | Studio AI images (text-free B-roll) | `gpt-image-2.6-flare`, medium (switched from `gpt-image-2` on 2026-11-13) | `OPENAI_IMAGE_MODEL` / `OPENAI_IMAGE_QUALITY` Worker secrets; `apps/media/src/openai-image-provider.ts` |

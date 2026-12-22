@@ -65,9 +65,11 @@ RUN set -eux; \
 
 # Distribution packages lag YouTube extractor changes by months. Pin the
 # upstream release that removed the broken android_vr default client and added
-# working fallback clients for the August 2026 HTTP 403 regression. Auto-reframe:
-# OpenCV YuNet face detector (CPU-only, MIT, ~232 KB) and numpy. Every wheel is
-# pinned by version and SHA-256 in the lock; pip refuses anything else.
+# working fallback clients for the August 2026 HTTP 403 regression. Auto-reframe
+# (render): OpenCV YuNet face detector (CPU-only, MIT, ~232 KB) and numpy. Pause
+# Ranges at ingest (lean): ONNX Runtime and numpy run the Silero VAD model that
+# ships in apps/media/python/narriflow_media/models. Every wheel is pinned by
+# version, SHA-256 and profile in the lock; pip refuses anything else.
 RUN bun /opt/narriflow-runtime/check-render-environment.ts --emit-pip-requirements --profile "$MEDIA_PROFILE" > /tmp/requirements.lock \
   && pip3 install --no-cache-dir --break-system-packages --require-hashes --no-deps -r /tmp/requirements.lock \
   && rm /tmp/requirements.lock \

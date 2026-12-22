@@ -1,8 +1,7 @@
 "use client";
 
 import { memo, useRef, useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode, type RefObject } from "react";
-import { Box, Flex, Text, Slider, Popover, Portal, Stack, Tooltip } from "@chakra-ui/react";
-import { Button } from "@narriflow/ui/components/button";
+import { Box, Flex, Text, Slider, Portal, Tooltip } from "@chakra-ui/react";
 import { toaster } from "@narriflow/ui/components/toaster";
 import {
   PanelBottomClose,
@@ -33,13 +32,11 @@ import {
   editedToSource,
   sourceToEdited,
   sourceRangeToEdited,
-  silenceLeadInSec,
 } from "@narriflow/validators";
 import type { EditedTimeMap, SceneBlock, SourceRange, TranscriptUtterance } from "@narriflow/validators";
 import { canWriteSceneBlock, nearestSceneDropSec, sceneDropBoundaries as sceneDropBoundariesFrom, sceneDurationRange, sceneMoveAnchor } from "./timeline-scene-edits";
 import type { ClipPreviewPeaks } from "@narriflow/validators/clip-preview-peaks";
 import { useStudio } from "./studio-shell";
-import { REMOVE_SILENCE_DEFAULTS, silenceCuts } from "./cleanup-cuts";
 import { resolveTrimPosition, trimLimits, trimSourceCeilingSec } from "./trim-control";
 import { usePlaybackTime } from "./playback-clock";
 import { deletedRangesToCutMarkers, projectSegmentToEdited, type CutMarker } from "./edited-timeline";
@@ -628,176 +625,20 @@ function CtrlBtn({
   );
 }
 
-// ─── Remove silence (vizard-parity.md Phase B step 12) ────────────────────────
+// ─── Speech cleanup ─────────────────────────────────────────────────────────
 //
-// Seeded from the pause-marker UX above (same underlying signal — gaps
-// between words — surfaced as an on-demand batch action instead of just an
-// inline chip): a small popover recomputes `detectSilenceRanges` (pure, from
-// packages/validators) on every slider move for a live "N silences · −X.Xs"
-// line, with no dispatch until Apply. Apply hands the CURRENT preview's
-// exact ranges to `applyDetectedCuts`, which unions them with the existing
-// manual `deletedRanges` and dispatches one undoable `setDeletedRanges`.
+// The timeline's way into Speech cleanup: the same panel (and review) the AI tools row opens.
 
-const SILENCE_MIN_SEC_RANGE = { min: 0.3, max: 3.0, step: 0.1 };
-const SILENCE_PAD_SEC_RANGE = { min: 0, max: 0.5, step: 0.05 };
-
-function RemoveSilencePopover() {
-  const { utterances, clipWindow, deletedRanges, applyDetectedCuts, quietRanges } = useStudio("utterances", "clipWindow", "deletedRanges", "applyDetectedCuts", "quietRanges");
-  const [open, setOpen] = useState(false);
-  const [minSilenceSec, setMinSilenceSec] = useState(REMOVE_SILENCE_DEFAULTS.minSilenceSec);
-  const [padSec, setPadSec] = useState(REMOVE_SILENCE_DEFAULTS.padSec);
-
-  // Defaults reset per open — no persistence across sessions of the popover,
-  // keeping the scope tight (design doc §2).
-  const handleOpenChange = useCallback((next: boolean) => {
-    setOpen(next);
-    if (next) {
-      setMinSilenceSec(REMOVE_SILENCE_DEFAULTS.minSilenceSec);
-      setPadSec(REMOVE_SILENCE_DEFAULTS.padSec);
-    }
-  }, []);
-
-  const cuts = useMemo(
-    () => (open ? silenceCuts({ utterances, clipWindow, deletedRanges, quietRanges }, { minSilenceSec, padSec }) : null),
-    [open, utterances, clipWindow, minSilenceSec, padSec, deletedRanges, quietRanges],
-  );
-  const detected = cuts?.ranges ?? [];
-  const totalRemovedSec = cuts?.removedSec ?? 0;
-
-  const handleApply = useCallback(() => {
-    if (applyDetectedCuts(detected)) setOpen(false);
-  }, [applyDetectedCuts, detected]);
-
+function SpeechCleanupButton() {
+  const { activeTool, openTool, setActiveTool } = useStudio("activeTool", "openTool", "setActiveTool");
+  const open = activeTool === "cleanup";
   return (
-    <Popover.Root
-      open={open}
-      onOpenChange={(e) => handleOpenChange(e.open)}
-      positioning={{ placement: "top-start" }}
-    >
-      <Popover.Trigger asChild>
-        <Box>
-          <CtrlBtn icon={<AudioLines size={14} />} title="Remove silence" active={open} />
-        </Box>
-      </Popover.Trigger>
-      <Portal>
-        <Popover.Positioner>
-          <Popover.Content
-            w="300px"
-            p="5"
-            bg="studio.surface"
-            color="studio.fg"
-            borderWidth="0"
-            borderRadius="14px"
-            boxShadow="none"
-            aria-label="Remove silence settings"
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.stopPropagation();
-                handleOpenChange(false);
-              }
-            }}
-          >
-            <Stack gap="4">
-              <Text fontSize="16px" fontWeight="500">
-                Remove silence
-              </Text>
-
-              <Stack gap="1.5">
-                <Flex justify="space-between" align="baseline">
-                  <Text fontSize="13px" color="studio.fgMuted">
-                    Min silence
-                  </Text>
-                  <Text fontSize="13px" color="studio.fg" fontVariantNumeric="tabular-nums">
-                    {minSilenceSec.toFixed(1)}s
-                  </Text>
-                </Flex>
-                <Slider.Root
-                  value={[minSilenceSec]}
-                  min={SILENCE_MIN_SEC_RANGE.min}
-                  max={SILENCE_MIN_SEC_RANGE.max}
-                  step={SILENCE_MIN_SEC_RANGE.step}
-                  onValueChange={(e) => setMinSilenceSec(e.value[0]!)}
-                  size="sm"
-                  css={studioSliderCss}
-                  aria-label={["Minimum silence duration"]}
-                  getAriaValueText={({ value }) => `${value.toFixed(1)} seconds`}
-                >
-                  <Slider.Control>
-                    <Slider.Track>
-                      <Slider.Range />
-                    </Slider.Track>
-                    <Slider.Thumbs />
-                  </Slider.Control>
-                </Slider.Root>
-              </Stack>
-
-              <Stack gap="1.5">
-                <Flex justify="space-between" align="baseline">
-                  <Text fontSize="13px" color="studio.fgMuted">
-                    Keep padding
-                  </Text>
-                  <Text fontSize="13px" color="studio.fg" fontVariantNumeric="tabular-nums">
-                    {padSec === 0 ? "0s" : `${padSec.toFixed(2)}s · ${silenceLeadInSec(padSec).toFixed(2)}s before speech`}
-                  </Text>
-                </Flex>
-                <Slider.Root
-                  value={[padSec]}
-                  min={SILENCE_PAD_SEC_RANGE.min}
-                  max={SILENCE_PAD_SEC_RANGE.max}
-                  step={SILENCE_PAD_SEC_RANGE.step}
-                  onValueChange={(e) => setPadSec(e.value[0]!)}
-                  size="sm"
-                  css={studioSliderCss}
-                  aria-label={["Silence padding"]}
-                  getAriaValueText={({ value }) => value === 0 ? "No padding" : `${value.toFixed(2)} seconds after speech, ${silenceLeadInSec(value).toFixed(2)} before`}
-                >
-                  <Slider.Control>
-                    <Slider.Track>
-                      <Slider.Range />
-                    </Slider.Track>
-                    <Slider.Thumbs />
-                  </Slider.Control>
-                </Slider.Root>
-              </Stack>
-
-              <Text fontSize="13px" color="studio.fgMuted">
-                {detected.length === 0
-                  ? `No silences ≥ ${minSilenceSec.toFixed(1)}s`
-                  : `${detected.length} silence${detected.length === 1 ? "" : "s"} · −${totalRemovedSec.toFixed(1)}s`}
-              </Text>
-
-              <Flex justify="flex-end" gap="2" pt="1">
-                <Button
-                  h="36px"
-                  px="3.5"
-                  borderRadius="8px"
-                  variant="ghost"
-                  color="studio.fgMuted"
-                  fontSize="13px"
-                  _hover={{ bg: "studio.raised", color: "studio.fg" }}
-                  onClick={() => handleOpenChange(false)}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  h="36px"
-                  px="3.5"
-                  borderRadius="8px"
-                  bg="studio.fg"
-                  color="studio.canvas"
-                  fontSize="13px"
-                  _hover={{ opacity: 0.9 }}
-                  disabled={detected.length === 0}
-                  onClick={handleApply}
-                >
-                  Apply
-                </Button>
-              </Flex>
-            </Stack>
-          </Popover.Content>
-        </Popover.Positioner>
-      </Portal>
-    </Popover.Root>
+    <CtrlBtn
+      icon={<AudioLines size={14} />}
+      title="Speech cleanup: remove pauses and filler words"
+      active={open}
+      onClick={() => (open ? setActiveTool(null) : openTool("cleanup"))}
+    />
   );
 }
 
@@ -2757,7 +2598,7 @@ export function Timeline() {
             title="Delete selected clip (Backspace)"
             disabled={!showTimeline}
           />
-          {showTimeline && <RemoveSilencePopover />}
+          {showTimeline && <SpeechCleanupButton />}
           </CtrlGroup>
         </Flex>
 

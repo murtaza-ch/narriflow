@@ -262,6 +262,26 @@ test("a 202 that dispatch registration turns into a 503 is logged and measured a
   } finally { warn.mockRestore(); }
 });
 
+test("a progress drain that cannot be delivered never turns an accepted request into a 503", async () => {
+  const { collectExecutionDispatch } = await import("@narriflow/services/execution-dispatch-runtime");
+  const drain = { id: crypto.randomUUID(), kind: "project_progress", subjectKind: "maintenance", subjectId: "pe1.project.0.1" };
+  const client = { executionDispatch: { findMany: async () => [drain] } };
+  const worker = createApiWorker({
+    createScope: () => createDatabaseScope({ createClient: () => ({ client: client as unknown as NonNullable<ReturnType<typeof getPrismaClient>>, dispose: async () => {} }) }),
+    createApp: () => new Hono().post("/api/clips/render", c => { collectExecutionDispatch({} as never, drain.id); return c.json({ accepted: true }, 202); }),
+  });
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const submitted: Promise<unknown>[] = [];
+    // No scheduler is bound and the lane has no database, so the delivery itself fails.
+    const response = await worker.fetch(new Request("https://api.test/api/clips/render", { method: "POST" }), bindings("k"),
+      { waitUntil: (work: Promise<unknown>) => { submitted.push(work); } } as unknown as ExecutionContext);
+    expect(response.status).toBe(202);
+    expect(submitted).toHaveLength(1);
+    expect(await submitted[0]).toBeUndefined();
+  } finally { warn.mockRestore(); }
+});
+
 test("a failure before Hono answered is logged under the fixed Worker route", async () => {
   const worker = createApiWorker({ createApp: () => { throw new Error("config exploded"); } });
   const warn = spyOn(console, "warn").mockImplementation(() => {});

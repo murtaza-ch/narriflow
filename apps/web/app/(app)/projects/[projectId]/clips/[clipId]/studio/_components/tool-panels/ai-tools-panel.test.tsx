@@ -12,6 +12,7 @@ const { aiToolsFixtureEmojiEditor, aiToolsFixtureFields } = await import("./ai-t
 const { studioUpgradePrompts } = await import("../studio-upgrade");
 const { TOOLS, RAIL_TOOLS, PANEL_MAP, ToolSidebar } = await import("../tool-sidebar");
 const { useEmojiToolRow } = await import("./ai-tools/emoji-row");
+const { useCleanupToolRow } = await import("./ai-tools/cleanup-row");
 const { showGraphicsPanelView } = await import("../graphics-panel-view");
 
 const render = (node: React.ReactNode) => renderToStaticMarkup(<ChakraProvider value={system}>{node}</ChakraProvider>);
@@ -26,7 +27,7 @@ function renderPanel(scenario: Scenario, emoji: EmojiInput = { run: { status: "i
 
 /** Row titles in the order they render. */
 function rowTitles(markup: string): string[] {
-  return [...markup.matchAll(/<p[^>]*>(Add emojis|Remove silences|Remove filler words|Auto-censor|Emphasize keywords|B-roll)<\/p>/g)].map((match) => match[1]!);
+  return [...markup.matchAll(/<p[^>]*>(Add emojis|Speech cleanup|Auto-censor|Emphasize keywords|B-roll)<\/p>/g)].map((match) => match[1]!);
 }
 
 /** The markup of the row titled `title`, up to the next row. */
@@ -42,14 +43,13 @@ const applyButtons = (markup: string) => [...markup.matchAll(/<button[^>]*>(?:<[
 describe("AI tools panel", () => {
   test("a fresh English clip lists every tool in order, with Apply where one click does it", () => {
     const markup = renderPanel("fresh");
-    expect(rowTitles(markup)).toEqual(["Add emojis", "Remove silences", "Remove filler words", "Auto-censor", "Emphasize keywords", "B-roll"]);
+    expect(rowTitles(markup)).toEqual(["Add emojis", "Speech cleanup", "Auto-censor", "Emphasize keywords", "B-roll"]);
     expect(row(markup, "Add emojis")).toContain("AI adds emojis that match what is said");
-    expect(row(markup, "Remove silences")).toMatch(/2 silences, \d+\.\d s shorter/);
-    expect(row(markup, "Remove filler words")).toMatch(/3 filler words, \d+\.\d s shorter/);
+    expect(row(markup, "Speech cleanup")).toContain("Remove pauses, filler words and bad takes");
     expect(row(markup, "Auto-censor")).toContain("2 words found");
     expect(row(markup, "B-roll")).toContain("Add visuals over your clip");
-    // Emojis, silences, fillers.
-    expect(applyButtons(markup)).toBe(3);
+    // Emojis only: Speech cleanup opens its review panel.
+    expect(applyButtons(markup)).toBe(1);
   });
 
   test("Auto-censor on a plan that cannot apply carries the plan gem, as the Censor panel does", () => {
@@ -60,16 +60,15 @@ describe("AI tools panel", () => {
   test("applied tools show their state and the way to edit them; nothing left to cut has no button", () => {
     const markup = renderPanel("applied", { run: { status: "idle" }, shown: 12 });
     expect(row(markup, "Add emojis")).toContain("12 emojis");
-    expect(row(markup, "Remove silences")).toContain("No silences found");
-    expect(row(markup, "Remove filler words")).toContain("No filler words found");
+    expect(row(markup, "Speech cleanup")).toContain("<button");
     expect(row(markup, "B-roll")).toContain("Cutaway added");
     expect(applyButtons(markup)).toBe(0);
   });
 
   test("tools that cannot work for this clip are left out, not greyed", () => {
     const markup = renderPanel("urdu-audio");
-    // No filler list for Urdu, no hero word on a classic style.
-    expect(rowTitles(markup)).toEqual(["Add emojis", "Remove silences", "Auto-censor", "B-roll"]);
+    // No hero word on a classic style; Speech cleanup works in every language.
+    expect(rowTitles(markup)).toEqual(["Add emojis", "Speech cleanup", "Auto-censor", "B-roll"]);
     expect(markup).not.toMatch(/<button[^>]*(\sdisabled[\s=>]|aria-disabled="true")/);
   });
 
@@ -83,7 +82,8 @@ describe("AI tools panel", () => {
     expect(rowTitles(markup)).toContain("Add emojis");
     expect(row(markup, "Auto-censor")).toContain("<button");
     expect(row(markup, "B-roll")).toContain("<button");
-    expect(row(markup, "Remove silences")).not.toContain("<button");
+    // Speech cleanup opens its panel read-only, as the chevrons do.
+    expect(row(markup, "Speech cleanup")).toContain("<button");
   });
 });
 
@@ -100,7 +100,7 @@ describe("AI tools panel: the emoji row in each run state", () => {
     const running = renderPanel("fresh", { run: { status: "running", density: "balanced" } });
     expect(row(running, "Add emojis")).toMatch(/aria-label="Add emojis, working"/);
     expect(row(running, "Add emojis")).not.toContain(">Apply<");
-    expect(row(running, "Remove silences")).toContain(">Apply<");
+    expect(row(running, "Speech cleanup")).toContain("<button");
     expect(running.match(/aria-busy="true"/g)).toHaveLength(1);
   });
 
@@ -163,10 +163,10 @@ describe("tool rail", () => {
     expect(new Set(ids).size).toBe(ids.length);
     // PANEL_MAP is a Record over every ToolId, so equal key sets mean every tool has a title and a panel.
     expect([...ids].sort()).toEqual(Object.keys(PANEL_MAP).sort());
-    // Ten tools, "My library" (the Asset Library panel) and Transitions.
+    // Ten tools, "My library" (the Asset Library panel), Transitions and Speech cleanup.
     expect(ids).toContain("library");
     expect(ids).toContain("transitions");
-    expect(ids).toHaveLength(12);
+    expect(ids).toHaveLength(13);
   });
 
   test("Auto-censor has no rail button: it opens from AI tools, which stays selected", () => {
@@ -188,6 +188,23 @@ describe("tool rail", () => {
     const selected = [...markup.matchAll(/<button[^>]*role="tab"[^>]*aria-selected="true"[^>]*aria-label="([^"]+)"/g)].map((match) => match[1]);
     expect(selected).toEqual(["AI tools"]);
     expect(markup).not.toContain('aria-label="Emojis"');
+  });
+
+  test("Speech cleanup is a child of AI tools, opened from its row and the timeline", () => {
+    expect(TOOLS.find((tool) => tool.id === "cleanup")).toMatchObject({ label: "Speech cleanup", parent: "ai" });
+    expect(RAIL_TOOLS.map((tool) => tool.id)).not.toContain("cleanup");
+    const opened: unknown[] = [];
+    fields = aiToolsFixtureFields("fresh", { upgradePrompts: studioUpgradePrompts("pro", null), openTool: (opening: unknown) => opened.push(opening) }) as unknown as Record<string, unknown>;
+    let control: ReturnType<typeof useCleanupToolRow> | null = null;
+    function Probe() {
+      control = useCleanupToolRow();
+      return null;
+    }
+    render(<Probe />);
+    const shown = control as ReturnType<typeof useCleanupToolRow> | null;
+    if (shown?.control.kind !== "open") throw new Error("expected a chevron");
+    shown.control.onOpen();
+    expect(opened).toEqual(["cleanup"]);
   });
 
   test("Graphics: the library is titled Motion graphics; a graphic's settings go back to it", () => {

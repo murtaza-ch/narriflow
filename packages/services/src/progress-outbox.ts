@@ -1,6 +1,6 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
-import { appendExecutionDispatch, createExecutionDispatch, type ExecutionDispatchConfirmation, type ExecutionDispatchRecord } from "./execution-dispatch";
+import { appendCurrentExecutionDispatch, appendExecutionDispatch, createExecutionDispatch, type ExecutionDispatchConfirmation, type ExecutionDispatchRecord } from "./execution-dispatch";
 import { progressDeliveryPort } from "./progress-delivery";
 import { progressEvent, type ProgressRevocation } from "./progress-feed";
 import { sha256Hex } from "./execution-hash";
@@ -8,6 +8,8 @@ import { sha256Hex } from "./execution-hash";
 type Tx = Prisma.TransactionClient;
 type Revocation = Omit<ProgressRevocation, "projectId" | "authorizedBefore"> & { projectId?: string; authorizedBefore: number; afterProjectId?: string };
 const reasons = { workspace_membership_required: "m", workspace_restricted: "w", project_inaccessible: "p" } as const;
+/** Longest a transaction may still run after it recorded its revocation (the default timeout in `packages/db/src/client.ts`). */
+const REVOCATION_COMMIT_MAX_MS = 30_000;
 const pendingEventRanges = new WeakMap<Tx, Set<string>>();
 function compact(id: string): string {
   if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id)) throw new Error("Invalid progress revocation identity");
@@ -36,8 +38,8 @@ async function hash(kind: string, id: string): Promise<string> {
   return await sha256Hex(JSON.stringify(["project_progress", kind, id]));
 }
 async function append(tx: Tx, subject: ExecutionDispatchReference["subject"], dueAt: Date, deploymentEpoch?: number): Promise<ExecutionDispatchRecord> {
-  const epoch = deploymentEpoch ?? (await tx.executionEpoch.findUniqueOrThrow({ where: { id: 1 } })).epoch;
-  return appendExecutionDispatch(tx, { deploymentEpoch: epoch, kind: "project_progress", subject, wakeKind: subject.kind === "workflow_event" ? "progress.event" : "progress.revoke", generation: 1, inputHash: await hash(subject.kind, subject.id), dueAt });
+  const dispatch = { kind: "project_progress" as const, subject, wakeKind: subject.kind === "workflow_event" ? "progress.event" : "progress.revoke", generation: 1, inputHash: await hash(subject.kind, subject.id), dueAt };
+  return deploymentEpoch === undefined ? appendCurrentExecutionDispatch(tx, dispatch) : appendExecutionDispatch(tx, { ...dispatch, deploymentEpoch });
 }
 
 /** Called in the same transaction as the event. No delivery can precede commit. */
@@ -106,24 +108,21 @@ export async function flushProjectProgressDrains(tx: Tx): Promise<string[]> {
   if (ranges.size > 128) throw new Error("Progress transaction exceeds its Project limit");
   const ids: string[] = [];
   for (const projectId of ranges) {
-    const [first] = await tx.$queryRaw<Array<{ seq: number }>>`SELECT event.seq FROM "WorkflowEvent" event WHERE event."projectId" = ${projectId}::uuid
+    const owed = Prisma.sql`SELECT event.seq FROM "WorkflowEvent" event WHERE event."projectId" = ${projectId}::uuid
       AND event."progressRequired" = true AND event."progressPublishedAt" IS NULL AND EXISTS (
         SELECT 1 FROM "ExecutionDispatch" dispatch JOIN "ExecutionEpoch" epoch ON epoch.id = 1 AND epoch.epoch = dispatch."deploymentEpoch"
-        WHERE dispatch.kind = 'project_progress' AND dispatch."subjectKind" = 'workflow_event' AND dispatch."subjectId" = event.id::text)
-      ORDER BY event.seq ASC LIMIT 1`;
-    if (!first) continue;
-    const [last] = await tx.$queryRaw<Array<{ seq: number }>>`SELECT event.seq FROM "WorkflowEvent" event WHERE event."projectId" = ${projectId}::uuid
-      AND event."progressRequired" = true AND event."progressPublishedAt" IS NULL AND EXISTS (
-        SELECT 1 FROM "ExecutionDispatch" dispatch JOIN "ExecutionEpoch" epoch ON epoch.id = 1 AND epoch.epoch = dispatch."deploymentEpoch"
-        WHERE dispatch.kind = 'project_progress' AND dispatch."subjectKind" = 'workflow_event' AND dispatch."subjectId" = event.id::text)
-      ORDER BY event.seq DESC LIMIT 1`;
-    if (last) ids.push((await append(tx, { kind: "maintenance", id: eventRangeId(projectId, first.seq - 1, last.seq) }, new Date(0))).reference.dispatchId);
+        WHERE dispatch.kind = 'project_progress' AND dispatch."subjectKind" = 'workflow_event' AND dispatch."subjectId" = event.id::text)`;
+    const [range] = await tx.$queryRaw<Array<{ first: number | null; last: number | null }>>`SELECT
+      (${owed} ORDER BY event.seq ASC LIMIT 1) AS "first", (${owed} ORDER BY event.seq DESC LIMIT 1) AS "last"`;
+    if (range?.first == null || range.last == null) continue;
+    ids.push((await append(tx, { kind: "maintenance", id: eventRangeId(projectId, range.first - 1, range.last) }, new Date(0))).reference.dispatchId);
   }
   return ids;
 }
 
-/** Cutoff is read from PostgreSQL after the owning mutation/lock, never from a
- * caller's clock. Reference contains identities and a cutoff, without content. */
+/** The recorded cutoff is read from PostgreSQL, never from a caller's clock, and
+ * precedes the commit: delivery moves it past the commit. Reference contains
+ * identities and a cutoff, without content. */
 export async function appendProgressRevocation(tx: Tx, scope: Omit<Revocation, "authorizedBefore" | "afterProjectId">): Promise<ExecutionDispatchRecord> {
   const [clock] = await tx.$queryRaw<Array<{ now: Date }>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS "now"`;
   if (!clock) throw new Error("Progress revocation clock unavailable");
@@ -185,7 +184,11 @@ export async function deliverProgressDispatch(database: PrismaClient, reference:
       const next = await database.$transaction((tx) => append(tx, { kind: "maintenance", id: encode({ ...scope, afterProjectId: projects.at(-1)!.id }) }, new Date(scope.authorizedBefore), reference.deploymentEpoch));
       continuationDispatchIds.push(next.reference.dispatchId);
     }
-    const revocation = { workspaceId: scope.workspaceId, ...(scope.actorUserId ? { actorUserId: scope.actorUserId } : {}), authorizedBefore: scope.authorizedBefore, error: scope.error };
+    // Until the owning transaction committed, a request could still read the old access and mint a ticket
+    // newer than the recorded cutoff. Delivery follows the commit, so its own clock covers every such ticket.
+    // The bound keeps a late retry from ending access that was granted again since.
+    const authorizedBefore = Math.min(Date.now(), scope.authorizedBefore + REVOCATION_COMMIT_MAX_MS);
+    const revocation = { workspaceId: scope.workspaceId, ...(scope.actorUserId ? { actorUserId: scope.actorUserId } : {}), authorizedBefore, error: scope.error };
     // A Workspace-wide revocation also closes the Workspace channel, once, with its first page.
     // No channel's failure stops another's; any failure fails the delivery, and a retry repeats all (idempotent).
     const channels: Array<string | null> = [...(!scope.projectId && !scope.afterProjectId ? [null] : []), ...projects.map((project) => project.id)];

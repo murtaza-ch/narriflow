@@ -7,6 +7,7 @@ import type { ExecutionRestorePage } from "./execution-restore";
 import type { MaintenancePage } from "./execution-maintenance";
 import { expireExportBundle } from "./export-bundle-expiry";
 import { readExecutionAdmission } from "./execution-admission";
+import { settleStrandedCampaignOperation, strandedCampaignOperationRows } from "./campaign-operation-recovery";
 
 type Tx = Prisma.TransactionClient;
 export type ExportBundleRestoreProof = Pick<ExecutionRestorePage, "snapshotEpoch" | "fenceAboveEpoch" | "deploymentEpoch" | "cutoff">;
@@ -55,7 +56,9 @@ function pageLimit(limit: number) {
 }
 
 type PageRow = { id: string; at: Date; workspaceId: string; projectId: string; workflowRunId: string };
-async function lockPageParents(tx: Tx, rows: readonly PageRow[]) {
+/** A campaign operation lost before its work was admitted has no run. */
+type WakeRow = Omit<PageRow, "workflowRunId"> & { workflowRunId: string | null };
+async function lockPageParents(tx: Tx, rows: readonly WakeRow[]) {
   const workspaces = [...new Set(rows.map(row => row.workspaceId))].sort();
   for (const id of workspaces) await lockWorkspaceUsage(tx, id);
   for (const id of workspaces) await tx.$queryRaw`SELECT id FROM "Workspace" WHERE id=${id}::uuid FOR UPDATE`;
@@ -63,7 +66,7 @@ async function lockPageParents(tx: Tx, rows: readonly PageRow[]) {
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${id},0)) IS NULL AS locked`;
     await tx.$queryRaw`SELECT id FROM "Project" WHERE id=${id}::uuid FOR UPDATE`;
   }
-  for (const id of [...new Set(rows.map(row => row.workflowRunId))].sort()) await tx.$queryRaw`SELECT id FROM "WorkflowRun" WHERE id=${id}::uuid FOR UPDATE`;
+  for (const id of [...new Set(rows.flatMap(row => row.workflowRunId ?? []))].sort()) await tx.$queryRaw`SELECT id FROM "WorkflowRun" WHERE id=${id}::uuid FOR UPDATE`;
 }
 
 /** Exact indexed pages feed the same targeted expiry transition. */
@@ -93,17 +96,18 @@ export async function restoreExportBundlesPage(tx: Tx, page: ExecutionRestorePag
   return { processed: selected.length, next: rows.length > limit ? { at: selected.at(-1)!.at, id: selected.at(-1)!.id } : null, dispatchIds: [] };
 }
 
-/** Repairs known accepted obligations without admitting another native owner. */
+/** Repairs known accepted obligations without admitting another native owner, and ends the campaign operations a crash left before any admission. */
 export async function recoverExportBundleWakesPage(tx: Tx, page: MaintenancePage) {
   const limit = pageLimit(page.limit);
   if ((await readExecutionAdmission(tx)).epoch !== page.deploymentEpoch || page.after?.tie) throw Error("bundle_recovery_page_invalid");
-  const after = page.after ? Prisma.sql`AND (bundle."createdAt",bundle.id)>((${page.after.at}::timestamp),${page.after.id}::uuid)` : Prisma.empty;
-  const rows = await tx.$queryRaw<PageRow[]>`SELECT bundle.id,bundle."createdAt" AS at,bundle."workflowRunId",operation."workspaceId",operation."projectId" FROM "ExportBundle" bundle
+  const after = page.after ? Prisma.sql`WHERE (at,id)>((${page.after.at}::timestamp),${page.after.id}::uuid)` : Prisma.empty;
+  const rows = await tx.$queryRaw<WakeRow[]>`SELECT * FROM (SELECT bundle.id,bundle."createdAt" AS at,bundle."workflowRunId",operation."workspaceId",operation."projectId" FROM "ExportBundle" bundle
     JOIN "CampaignOperation" operation ON operation.id=bundle."operationId" WHERE bundle.status IN ('queued','building') AND bundle."deploymentEpoch"=${page.deploymentEpoch}
-      AND bundle."createdAt"<=(${page.cutoff}::timestamp) ${after} ORDER BY bundle."createdAt",bundle.id LIMIT ${limit + 1}`;
+      AND bundle."createdAt"<=(${page.cutoff}::timestamp) UNION ALL ${strandedCampaignOperationRows(page.cutoff)}) lost ${after} ORDER BY at,id LIMIT ${limit + 1}`;
   const selected = rows.slice(0, limit);
   await lockPageParents(tx, selected);
   for (const row of selected) {
+    if (!row.workflowRunId) { await settleStrandedCampaignOperation(tx, row.id, page.cutoff); continue; }
     const bundle = await tx.exportBundle.findUniqueOrThrow({ where: { id: row.id } });
     const run = await tx.workflowRun.findUniqueOrThrow({ where: { id: row.workflowRunId } });
     if (bundle.deploymentEpoch !== page.deploymentEpoch || run.deploymentEpoch !== page.deploymentEpoch || run.stage !== "export_bundle" || !["queued", "building"].includes(bundle.status)) continue;
@@ -112,6 +116,9 @@ export async function recoverExportBundleWakesPage(tx: Tx, page: MaintenancePage
     const driver = prior ? (await readExecutionDispatch(tx, prior.id))! : await appendWorkflowRunDispatch(tx, run.id);
     const watch = await appendExecutionDispatch(tx, { ...driver.reference, dueAt: bundle.operationDeadlineAt, deadlineKind: "operation", observedDeadlineAt: bundle.operationDeadlineAt });
     collectExecutionDispatch(tx, driver.reference.dispatchId);collectExecutionDispatch(tx, watch.reference.dispatchId);
+    // An acknowledged driver never runs again, so a run lost after its acknowledgement needs a row of its own.
+    if (driver.acknowledgedAt || driver.deadLetteredAt) collectExecutionDispatch(tx, (await appendExecutionDispatch(tx, { ...driver.reference, dueAt: page.cutoff,
+      wakeKind: `bundle_safety_${page.cutoff.getTime()}` })).reference.dispatchId);
   }
   return { processed: selected.length, next: rows.length > limit ? { at: selected.at(-1)!.at, id: selected.at(-1)!.id } : null, dispatchIds: takeExecutionDispatchIds(tx) };
 }

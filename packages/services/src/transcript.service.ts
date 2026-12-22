@@ -1,4 +1,5 @@
 import type {
+  AudioEvent,
   SourceLanguageCodeValue,
   TranscriptExportFormat,
   TranscriptSnapshot,
@@ -6,6 +7,8 @@ import type {
   TranscriptWord,
 } from "@narriflow/validators";
 import {
+  AUDIO_EVENT_LABEL_MAX,
+  AUDIO_EVENTS_MAX,
   joinTranscriptWords,
   languageScript,
   normalizeProviderLanguageCode,
@@ -44,6 +47,8 @@ export interface NormalizedTranscript {
   utterances: TranscriptUtterance[];
   speakerCount: number;
   durationSeconds: number | null;
+  /** Scribe's audio events on the transcript clock; [] when it tagged none. */
+  audioEvents: AudioEvent[];
   rawPayload: unknown;
 }
 
@@ -137,6 +142,7 @@ function emptyScribeTranscript(
     utterances: [],
     speakerCount: 0,
     durationSeconds: options.durationSeconds === null ? null : Math.round(options.durationSeconds),
+    audioEvents: scribeAudioEvents(Array.isArray(payload.words) ? payload.words : [], options.durationSeconds),
     rawPayload,
   };
 }
@@ -240,6 +246,34 @@ function scribeWords(tokens: unknown[], language: SourceLanguageCodeValue | null
   return words;
 }
 
+/** A label cut to AUDIO_EVENT_LABEL_MAX UTF-16 units without splitting a character. */
+function eventLabel(text: string): string {
+  let label = "";
+  for (const character of text.trim()) {
+    if (label.length + character.length > AUDIO_EVENT_LABEL_MAX) break;
+    label += character;
+  }
+  return label;
+}
+
+/** Scribe's `audio_event` tokens (laughter, applause, music) as time ranges:
+ *  finite, clipped to the source, ordered by start and capped. A malformed
+ *  event is dropped; it never fails the transcript, and it is never a word. */
+function scribeAudioEvents(tokens: unknown[], durationSeconds: number | null): AudioEvent[] {
+  const end = durationSeconds !== null && Number.isFinite(durationSeconds) && durationSeconds > 0 ? durationSeconds : Infinity;
+  const events: AudioEvent[] = [];
+  for (const entry of tokens) {
+    const token = asObject(entry) as ScribeToken | null;
+    if (token?.type !== "audio_event") continue;
+    if (typeof token.start !== "number" || typeof token.end !== "number" || !Number.isFinite(token.start) || !Number.isFinite(token.end)) continue;
+    const startSec = Math.max(0, token.start);
+    const endSec = Math.min(end, token.end);
+    if (!(endSec > startSec)) continue;
+    events.push({ startSec, endSec, label: typeof token.text === "string" ? eventLabel(token.text) : "" });
+  }
+  return events.sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec).slice(0, AUDIO_EVENTS_MAX);
+}
+
 /** Normalizes a Scribe transcript into speaker turns split at sentence ends.
  * Any malformed content throws a permanent `TranscriptNormalizationError`. */
 export function normalizeElevenLabsTranscript(
@@ -303,6 +337,7 @@ export function normalizeElevenLabsTranscript(
     utterances,
     speakerCount: new Set(utterances.map((utterance) => utterance.speaker)).size,
     durationSeconds: Math.round(durationSeconds),
+    audioEvents: scribeAudioEvents(payload.words ?? [], options.durationSeconds),
     rawPayload,
   };
 }

@@ -2280,20 +2280,132 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
               "null",
             ],
           },
-          "removeFillerWords": {
-            "default": false,
-            "description": "Cut hesitation sounds such as um and uh from each clip, in any transcript language",
-            "type": "boolean",
-          },
-          "removeSilences": {
-            "default": false,
-            "description": "Cut pauses where the audio is quiet from each clip",
-            "type": "boolean",
-          },
           "specificMoments": {
             "default": "",
             "maxLength": 500,
             "type": "string",
+          },
+          "speechCleanup": {
+            "default": {
+              "mode": "off",
+            },
+            "description": "Pause, filler and bad-take removal for each new clip. Omitted is off. rule is free and deterministic. ai costs 1 credit per started clip minute of each delivered clip; when the AI answer fails, the clip gets rule cleanup and is not charged",
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "mode": {
+                    "enum": [
+                      "off",
+                    ],
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "mode",
+                ],
+                "type": "object",
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "fillers": {
+                    "items": {
+                      "enum": [
+                        "hesitation",
+                        "stutter",
+                        "stutter_content",
+                        "you_know",
+                        "i_mean",
+                        "kind_of_sort_of",
+                        "like",
+                        "yeah",
+                      ],
+                      "type": "string",
+                    },
+                    "maxItems": 8,
+                    "type": "array",
+                  },
+                  "mode": {
+                    "enum": [
+                      "rule",
+                    ],
+                    "type": "string",
+                  },
+                  "pauses": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "off",
+                          "light",
+                          "balanced",
+                          "aggressive",
+                        ],
+                        "type": "string",
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "minPauseSec": {
+                            "maximum": 3,
+                            "minimum": 0.3,
+                            "type": "number",
+                          },
+                        },
+                        "required": [
+                          "minPauseSec",
+                        ],
+                        "type": "object",
+                      },
+                    ],
+                  },
+                },
+                "required": [
+                  "mode",
+                  "pauses",
+                  "fillers",
+                ],
+                "type": "object",
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "badTakes": {
+                    "type": "boolean",
+                  },
+                  "fillers": {
+                    "enum": [
+                      "off",
+                      "light",
+                      "balanced",
+                    ],
+                    "type": "string",
+                  },
+                  "mode": {
+                    "enum": [
+                      "ai",
+                    ],
+                    "type": "string",
+                  },
+                  "pauses": {
+                    "enum": [
+                      "off",
+                      "light",
+                      "balanced",
+                      "aggressive",
+                    ],
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "mode",
+                  "pauses",
+                  "fillers",
+                  "badTakes",
+                ],
+                "type": "object",
+              },
+            ],
           },
         },
         "type": "object",
@@ -3417,20 +3529,132 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
                   "null",
                 ],
               },
-              "removeFillerWords": {
-                "default": false,
-                "description": "Cut hesitation sounds such as um and uh from each clip, in any transcript language",
-                "type": "boolean",
-              },
-              "removeSilences": {
-                "default": false,
-                "description": "Cut pauses where the audio is quiet from each clip",
-                "type": "boolean",
-              },
               "specificMoments": {
                 "default": "",
                 "maxLength": 500,
                 "type": "string",
+              },
+              "speechCleanup": {
+                "default": {
+                  "mode": "off",
+                },
+                "description": "Pause, filler and bad-take removal for each new clip. Omitted is off. rule is free and deterministic. ai costs 1 credit per started clip minute of each delivered clip; when the AI answer fails, the clip gets rule cleanup and is not charged",
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "mode": {
+                        "enum": [
+                          "off",
+                        ],
+                        "type": "string",
+                      },
+                    },
+                    "required": [
+                      "mode",
+                    ],
+                    "type": "object",
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "fillers": {
+                        "items": {
+                          "enum": [
+                            "hesitation",
+                            "stutter",
+                            "stutter_content",
+                            "you_know",
+                            "i_mean",
+                            "kind_of_sort_of",
+                            "like",
+                            "yeah",
+                          ],
+                          "type": "string",
+                        },
+                        "maxItems": 8,
+                        "type": "array",
+                      },
+                      "mode": {
+                        "enum": [
+                          "rule",
+                        ],
+                        "type": "string",
+                      },
+                      "pauses": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "off",
+                              "light",
+                              "balanced",
+                              "aggressive",
+                            ],
+                            "type": "string",
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "minPauseSec": {
+                                "maximum": 3,
+                                "minimum": 0.3,
+                                "type": "number",
+                              },
+                            },
+                            "required": [
+                              "minPauseSec",
+                            ],
+                            "type": "object",
+                          },
+                        ],
+                      },
+                    },
+                    "required": [
+                      "mode",
+                      "pauses",
+                      "fillers",
+                    ],
+                    "type": "object",
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "badTakes": {
+                        "type": "boolean",
+                      },
+                      "fillers": {
+                        "enum": [
+                          "off",
+                          "light",
+                          "balanced",
+                        ],
+                        "type": "string",
+                      },
+                      "mode": {
+                        "enum": [
+                          "ai",
+                        ],
+                        "type": "string",
+                      },
+                      "pauses": {
+                        "enum": [
+                          "off",
+                          "light",
+                          "balanced",
+                          "aggressive",
+                        ],
+                        "type": "string",
+                      },
+                    },
+                    "required": [
+                      "mode",
+                      "pauses",
+                      "fillers",
+                      "badTakes",
+                    ],
+                    "type": "object",
+                  },
+                ],
               },
             },
             "type": "object",

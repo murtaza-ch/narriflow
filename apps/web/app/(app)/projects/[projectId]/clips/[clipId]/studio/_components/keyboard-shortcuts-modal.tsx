@@ -36,6 +36,15 @@ const COLUMNS: readonly (readonly Group[])[] = [
         { command: "Deselect, close or cancel", win: [["Esc"]], mac: [["Esc"]] },
       ],
     },
+    {
+      title: "Speech cleanup review",
+      shortcuts: [
+        { command: "Next item", win: [["J"]], mac: [["J"]] },
+        { command: "Previous item", win: [["K"]], mac: [["K"]] },
+        { command: "Keep the item", win: [["Enter"]], mac: [["Return"]] },
+        { command: "Remove the item", win: [["X"]], mac: [["X"]] },
+      ],
+    },
   ],
   [
     {
