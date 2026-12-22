@@ -305,15 +305,16 @@ async function boundedMap<T, R>(items: readonly T[], concurrency: number, action
 }
 
 export function createExecutionDispatch(input: {
-  database: ExecutionDispatchDatabase;
+  /** Read again for each use, so a getter lets a scheduler release the client during its own call. */
+  readonly database: ExecutionDispatchDatabase;
   scheduler: ExecutionDispatchScheduler;
   options?: ExecutionDispatchOptions;
 }) {
-  const { database, scheduler } = input;
+  const { scheduler } = input;
   const config = settings(input.options ?? {});
 
   async function claim(id: string): Promise<{ row: DispatchRow; token: string } | ExecutionDispatchDeliveryResult> {
-    return database.$transaction(async (tx) => {
+    return input.database.$transaction(async (tx) => {
       const currentEpoch = await epoch(tx, true);
       const row = await locked(tx, id);
       if (!row) return { status: "missing", dispatchId: id };
@@ -346,7 +347,7 @@ export function createExecutionDispatch(input: {
     const id = claimed.row.id;
     // Which check found the lease gone. Logged after the transaction; counting these is reliability step 1.
     let leaseLost: "lease_check" | "acknowledge" | "defer" | undefined;
-    const result = await database.$transaction(async (tx): Promise<ExecutionDispatchDeliveryResult> => {
+    const result = await input.database.$transaction(async (tx): Promise<ExecutionDispatchDeliveryResult> => {
       const currentEpoch = await epoch(tx, true);
       const row = await locked(tx, id);
       if (!row) return { status: "missing", dispatchId: id };
@@ -425,11 +426,11 @@ export function createExecutionDispatch(input: {
   async function reconcile(options: { limit?: number } = {}) {
     const limit = options.limit ?? 100;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new ExecutionDispatchError("invalid_dispatch");
-    const currentEpoch = await epoch(database);
+    const currentEpoch = await epoch(input.database);
     // Bind one DB clock observation so the due bound is an index condition.
     // Active claims also set nextDeliveryAt to their lease expiry.
-    const now = await databaseNow(database);
-    const rows = await database.$queryRaw<Array<{ id: string }>>`
+    const now = await databaseNow(input.database);
+    const rows = await input.database.$queryRaw<Array<{ id: string }>>`
       SELECT "id" FROM "ExecutionDispatch"
       WHERE "deploymentEpoch" = ${currentEpoch} AND "acknowledgedAt" IS NULL AND "deadLetteredAt" IS NULL
         AND "nextDeliveryAt" <= (${now}::timestamp)
@@ -444,7 +445,7 @@ export function createExecutionDispatch(input: {
 
   /** Whether the current epoch has a row `reconcile` must still deliver, due now or later. */
   async function owesDelivery(): Promise<boolean> {
-    const [row] = await database.$queryRaw<Array<{ undelivered: boolean }>>`
+    const [row] = await input.database.$queryRaw<Array<{ undelivered: boolean }>>`
       SELECT EXISTS (SELECT 1 FROM "ExecutionDispatch"
         WHERE "deploymentEpoch" = (SELECT "epoch" FROM "ExecutionEpoch" WHERE "id" = 1)
           AND "acknowledgedAt" IS NULL AND "deadLetteredAt" IS NULL AND ${notRestorePage}) AS "undelivered"
@@ -452,7 +453,7 @@ export function createExecutionDispatch(input: {
     return row?.undelivered === true;
   }
 
-  return { deliver, confirmAccepted, reconcile, owesDelivery, read: (id: string) => readExecutionDispatch(database, id) };
+  return { deliver, confirmAccepted, reconcile, owesDelivery, read: (id: string) => readExecutionDispatch(input.database, id) };
 }
 
 export type ExecutionDispatchService = ReturnType<typeof createExecutionDispatch>;

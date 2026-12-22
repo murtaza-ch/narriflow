@@ -165,9 +165,13 @@ export function withExecutionDispatchScheduler<T>(scheduler: ExecutionDispatchSc
 /** Resolve the current invocation's client; never cache a service across scopes. */
 export function getExecutionDispatch(scheduler = scheduling.getStore(), options?: ExecutionDispatchOptions) {
   if (!scheduler) throw new ExecutionDispatchError("scheduler_unavailable");
-  const database = getPrismaClient();
-  if (!database) throw new Error("Execution dispatch requires a database scope");
-  return createExecutionDispatch({ database, scheduler, options });
+  const current = () => {
+    const database = getPrismaClient();
+    if (!database) throw new Error("Execution dispatch requires a database scope");
+    return database;
+  };
+  current();
+  return createExecutionDispatch({ get database() { return current(); }, scheduler, options });
 }
 
 /** Domain commits return identifiers. Confirmation happens after commit, and

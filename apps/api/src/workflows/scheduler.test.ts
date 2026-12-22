@@ -8,7 +8,7 @@ import type { WakeMessage } from "@narriflow/validators/execution";
 import type { PrismaClient } from "@prisma/client";
 import type { ApiWorkerBindings } from "../worker-bindings";
 import { dispatchContinuationInstanceId, WAKE_BACKUP_DELAY_MS } from "./protocol";
-import { createAcquisitionWatch, createExecutorWakeDelivery, createWorkerExecutionScheduler, deliverLocalFetchReference, registerProgressContinuations } from "./scheduler";
+import { createAcquisitionWatch, createExecutorWakeDelivery, createWorkerExecutionScheduler, deliverLocalFetchReference, deliverNativeDispatches, registerProgressContinuations } from "./scheduler";
 import { canRunWhileFenced } from "./execution-fence";
 import { EXECUTION_RESTORE_PHASES } from "@narriflow/services/execution-restore";
 
@@ -248,6 +248,52 @@ test("a refused retry message for an acquisition check never fails the driver st
   const deadline = { reference: spawned, attemptToken: crypto.randomUUID(), kind: "operation" as const, observedDeadlineAt: new Date().toISOString() };
   const watch = createAcquisitionWatch({} as ApiWorkerBindings, { register: async () => crypto.randomUUID(), deliver: async () => { throw new Error("Database down"); } });
   await expect(watch(deadline)).resolves.toBeUndefined();
+});
+
+/** Real ledger deliveries of Modal starts over a scope whose clients refuse any use after they close. */
+async function deliverStarts(count: number) {
+  const events: string[] = [], now = new Date();
+  const rows = new Map(Array.from({ length: count }, () => {
+    const id = crypto.randomUUID();
+    return [id, { id, kind: "modal_execution", subjectKind: "render_group", subjectId: crypto.randomUUID(), generation: 1, deploymentEpoch: 1, inputHash: "a".repeat(64), deliveryKey: id, dueAt: now,
+      nextDeliveryAt: now, deliveryToken: null as unknown, deliveryLeaseExpiresAt: null as Date | null, deliveryAttempts: 0, acknowledgedAt: null, destinationId: null, wakeKind: null, deadlineKind: null,
+      observedDeadlineAt: null, deadLetteredAt: null, errorCode: null }] as const;
+  }));
+  let made = 0;
+  const scope = new DatabaseScope({ createClient: () => {
+    const name = `client-${++made}`;
+    let open = true;
+    const use = () => { if (!open) throw new Error(`${name} is closed`); };
+    const $queryRaw = async (sql: TemplateStringsArray, ...values: unknown[]) => {
+      use();
+      const text = sql.join("?");
+      if (text.includes('"ExecutionEpoch"')) return [{ epoch: 1 }];
+      if (text.includes("FOR UPDATE")) return [rows.get(String(values[0]))];
+      if (!text.includes("UPDATE")) return [{ now }];
+      const row = rows.get(String(values.at(-1)))!;
+      Object.assign(row, { deliveryToken: values[0], deliveryLeaseExpiresAt: new Date(now.getTime() + 30_000), deliveryAttempts: 1 });
+      return [row];
+    };
+    const client = { $transaction: async (work: (tx: unknown) => unknown) => { use(); return work({ $queryRaw, $executeRaw: async () => { use(); events.push(`${name} acknowledges`); return 1; } }); },
+      executionAttempt: { findMany: async () => { use(); return [{ attemptToken: crypto.randomUUID(), functionName: "render_group" }]; } } } as unknown as PrismaClient;
+    return { client, dispose: async () => { open = false; events.push(`${name} closed`); } };
+  } });
+  const bridge = spyOn(globalThis, "fetch").mockImplementation((async () => { events.push("modal"); return Response.json({ disposition: "spawned", callId: "fc-test" }); }) as unknown as typeof fetch);
+  const environment = { MODAL_BRIDGE_ORIGIN: "https://bridge.modal.run", MODAL_BRIDGE_KEY_ID: "test", MODAL_BRIDGE_KEYS_JSON: JSON.stringify({ test: Buffer.alloc(32, 1).toString("base64") }) };
+  try {
+    const results = await scope.run(() => withServiceEnvironment(environment, () => deliverNativeDispatches({} as ApiWorkerBindings, [...rows.keys()])));
+    return { events, statuses: results.map(result => result.status) };
+  } finally { bridge.mockRestore(); }
+}
+
+test("a Modal start on its own gives its client back until Modal answers", async () => {
+  expect(await deliverStarts(1)).toEqual({ events: ["client-1 closed", "modal", "client-2 acknowledges", "client-2 closed"], statuses: ["acknowledged"] });
+});
+
+test("Modal starts delivered together keep the client they share", async () => {
+  const { events, statuses } = await deliverStarts(2);
+  expect(statuses).toEqual(["acknowledged", "acknowledged"]);
+  expect(events.filter(event => event.startsWith("client"))).toEqual(["client-1 acknowledges", "client-1 acknowledges", "client-1 closed"]);
 });
 
 test("a local fetch spawn is acknowledged as a registration", async () => {

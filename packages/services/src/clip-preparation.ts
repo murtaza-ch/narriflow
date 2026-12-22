@@ -666,7 +666,8 @@ export class ClipPreparationService {
       return { kind: "waiting" as const, deadline: { reference: native.reference, attemptToken, kind, observedDeadlineAt: until.toISOString() }, deliveryId: watchdog.reference.dispatchId,
         dispatchIds: [watchdog.reference.dispatchId, native.reference.dispatchId] };
     });
-    await this.dependencies.register(result.dispatchIds);
+    // The driver confirms a waiting job's watchdog and then starts it, without a client while Modal answers.
+    if (result.kind !== "waiting") await this.dependencies.register(result.dispatchIds);
     return result;
   }
 
