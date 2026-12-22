@@ -3,6 +3,7 @@ import {
 	createInMemoryPublicationSchedulingStore,
 	createSocialPublicationScheduling,
 	socialAccountCanPublishAt,
+	EXPORT_4K_POSTING_MESSAGE,
 	PublicationIntentConflictError,
 	type FrozenPublicationState,
 	type PublicationFreezePorts,
@@ -480,6 +481,20 @@ describe("publication freeze policy through admission", () => {
 		await expect(h.module.schedule({ ...baseInput, clipExportId: readyExport.id, clipExportVariantId: "variant-1" }))
 			.rejects.toMatchObject({ code: "publication_export_mismatch" });
 		expect(await h.store.count()).toBe(0);
+	});
+
+	test("a 4K export is refused with the way out, and a post without one asks for a 1080p export", async () => {
+		const sharp = { ...readyExport, resolution: "4k", variants: readyExport.variants.map((variant) => ({ ...variant, resolution: "4k" })) };
+		const refused = policyHarness({ readExport: async () => sharp });
+		await expect(refused.module.schedule({ ...baseInput, clipExportId: readyExport.id, clipExportVariantId: "variant-1" }))
+			.rejects.toMatchObject({ code: "publication_export_mismatch", message: EXPORT_4K_POSTING_MESSAGE });
+		expect(await refused.store.count()).toBe(0);
+
+		// Whatever the clip's latest export is, the post names its own 1080p one.
+		const asked: string[] = [];
+		const h = policyHarness({ createExport: async (input) => { asked.push(input.resolution); return readyExport.id; } });
+		await h.module.schedule(baseInput);
+		expect(asked).toEqual(["1080p"]);
 	});
 
 	test("creates a missing exact export explicitly and never recreates it on replay", async () => {

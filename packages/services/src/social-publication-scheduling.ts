@@ -185,6 +185,9 @@ export interface PublicationSchedulingStore {
 	}): Promise<void>;
 }
 
+/** Shared by every place that refuses to post a 4K export. */
+export const EXPORT_4K_POSTING_MESSAGE = "Posts go out in 1080p and this export is 4K. Export the clip in 1080p and post that one.";
+
 const publicationIntentFailureCatalog = {
 	clip_not_found: "missing",
 	editor_revision_conflict: "conflict",
@@ -356,6 +359,8 @@ async function freezePublication(
 	}
 	const exportId = input.clipExportId ?? await ports.createExport(input);
 	const exported = await ports.readExport(exportId);
+	// Platforms re-encode every upload, so a 4K file would only post slower. Checked before the generic mismatch to name the way out.
+	if (exported?.resolution === "4k") throw new PublicationIntentStateError("publication_export_mismatch", EXPORT_4K_POSTING_MESSAGE);
 	if (!exported || exported.workspaceId !== input.workspaceId || exported.projectId !== input.projectId ||
 		exported.clipId !== input.clipId || exported.editorRevision !== input.expectedEditorRevision || exported.resolution !== input.resolution ||
 		// An export made while Free keeps its mark; a plan without one never posts it.

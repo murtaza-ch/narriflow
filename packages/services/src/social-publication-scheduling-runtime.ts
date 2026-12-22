@@ -16,6 +16,7 @@ import { reviewApprovalGate } from "./review-approval-gate.prisma";
 import { workspaceService } from "./workspace.service";
 import { requirePublishableSocialAccount } from "./social-account-eligibility";
 import { createSocialPublicationScheduling, PublicationIntentConflictError, PublicationIntentStateError, type PublicationIntent, type PublicationSchedulingStore } from "./social-publication-scheduling";
+export { EXPORT_4K_POSTING_MESSAGE } from "./social-publication-scheduling";
 import { requirePrisma } from "./require-prisma";
 
 const publicationIntentInclude = {
