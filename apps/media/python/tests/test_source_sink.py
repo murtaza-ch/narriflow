@@ -33,6 +33,8 @@ class SourceSinkTests(unittest.IsolatedAsyncioTestCase):
             if not argv[1].endswith("source-thumbnails-cli.ts"):
                 return await original(argv, **options)
             trace.append("thumbnail_process")
+            # The probe's own picture facts travel with the file: they say whether it is HDR.
+            self.assertEqual(json.loads(options["input_bytes"])["video"], video.probe["facts"]["videos"][0])
             self.assertLessEqual(options["timeout_seconds"], 20)
             self.assertNotIn("DATABASE_URL", options["env"])
             if fail: return SimpleNamespace(returncode=1, stdout=b"")
