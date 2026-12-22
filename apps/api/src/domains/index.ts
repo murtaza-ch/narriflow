@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { ApiEnv } from "../http/env";
+import { adminAdmission } from "./admin";
 import { assetLibraryAdmission } from "./asset-library/admission";
 import { automationAdmission } from "./automation/admission";
 import { billingAdmission } from "./billing/admission";
@@ -73,6 +74,7 @@ export interface ApiWebhookRoutes {
  */
 export const ADMISSION_TABLES = {
   platform: platformAdmission,
+  admin: adminAdmission,
   session: sessionAdmission,
   workspace: workspaceAdmission,
   billing: billingAdmission,

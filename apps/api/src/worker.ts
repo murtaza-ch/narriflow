@@ -10,7 +10,7 @@ import { armSweep } from "./workflows/sweep";
 import { executionRegistrationReceipt, ExecutionRegistrationPendingError, settleExecutionDispatches, withExecutionDispatches } from "@narriflow/services/execution-dispatch-runtime";
 import { continuesAcceptedWork, drainingResponse } from "./http/drain";
 import { firstPartyRefusalHeaders } from "./http/cors";
-import { loadCorsAllowedOrigins } from "./config";
+import { loadAdminOrigin, loadCorsAllowedOrigins } from "./config";
 import { databaseBusyResponse, GENERIC_SERVER_MESSAGE, jsonError } from "./http/errors";
 import { logFailure } from "@narriflow/services/log-failure";
 import { readExecutionRegistrationReceipt, executionRegistrationFailureResponse } from "./http/execution-registration";
@@ -33,6 +33,8 @@ function refusalHeaders(bindings: ApiWorkerBindings, request: Request): Record<s
     return firstPartyRefusalHeaders(loadCorsAllowedOrigins({
       CORS_ALLOWED_ORIGINS: typeof bindings.CORS_ALLOWED_ORIGINS === "string" ? bindings.CORS_ALLOWED_ORIGINS : undefined,
       WEB_ORIGIN: typeof bindings.WEB_ORIGIN === "string" ? bindings.WEB_ORIGIN : undefined,
+    }), loadAdminOrigin({
+      ADMIN_ORIGIN: typeof bindings.ADMIN_ORIGIN === "string" ? bindings.ADMIN_ORIGIN : undefined,
     }))(request);
   } catch {
     return {};

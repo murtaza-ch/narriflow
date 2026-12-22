@@ -2,9 +2,10 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
 /**
- * Guards the web/API split. The web app is a client of the API: it may not
- * import backend packages, run server actions, expose backend route handlers or
- * ship backend module names and secret variable names in its client bundle.
+ * Guards the web/API split. The browser apps (web and admin) are clients of the
+ * API: they may not import backend packages, run server actions, expose backend
+ * route handlers or ship backend module names and secret variable names in
+ * their client bundles.
  * Biome's noRestrictedImports catches the common case while editing; this
  * script also follows relative paths and dependency manifests, and scans the
  * built client chunks when a build exists (`--bundle` makes the build mandatory).
@@ -19,7 +20,13 @@ export const BACKEND_PACKAGES = [
   "@narriflow/api",
 ] as const;
 
-/** Dependencies the web app no longer needs: they belong to the API or the native executor. */
+/** The apps that ship code to browsers, and where each one's build lands. */
+const BROWSER_APPS = [
+  { directory: "apps/web", bundle: ".next/static" },
+  { directory: "apps/admin", bundle: "dist" },
+] as const;
+
+/** Dependencies a browser app must not declare: they belong to the API or the native executor. */
 export const BACKEND_DEPENDENCIES = [
   ...BACKEND_PACKAGES,
   "@prisma/client",
@@ -98,9 +105,9 @@ function reachesBackendDirectory(specifier: string, file: string, repositoryRoot
   return BACKEND_DIRECTORIES.some((directory) => target === directory || target.startsWith(`${directory}/`));
 }
 
-export function checkImports(webRoot: string, repositoryRoot: string): Violation[] {
+export function checkImports(appRoot: string, repositoryRoot: string): Violation[] {
   const violations: Violation[] = [];
-  for (const file of sourceFiles(webRoot)) {
+  for (const file of sourceFiles(appRoot)) {
     const source = readFileSync(file, "utf8");
     const shown = relative(repositoryRoot, file);
     for (const specifier of importSpecifiers(source)) {
@@ -115,21 +122,21 @@ export function checkImports(webRoot: string, repositoryRoot: string): Violation
   return violations;
 }
 
-export function checkRouteHandlers(webRoot: string, repositoryRoot: string): Violation[] {
+export function checkRouteHandlers(appRoot: string, repositoryRoot: string): Violation[] {
   const allowed = new Set<string>(ALLOWED_ROUTE_HANDLERS);
-  return sourceFiles(join(webRoot, "app"))
+  return sourceFiles(join(appRoot, "app"))
     .filter((file) => /(?:^|[\\/])route\.[cm]?[jt]sx?$/.test(file))
-    .map((file) => ({ file, relativeToWeb: relative(webRoot, file).split(sep).join("/") }))
-    .filter(({ relativeToWeb }) => !allowed.has(relativeToWeb))
-    .map(({ file, relativeToWeb }) => ({
+    .map((file) => ({ file, relativeToApp: relative(appRoot, file).split(sep).join("/") }))
+    .filter(({ relativeToApp }) => !allowed.has(relativeToApp))
+    .map(({ file, relativeToApp }) => ({
       rule: "route-handler",
       file: relative(repositoryRoot, file),
-      detail: `${relativeToWeb} is a backend route handler; only docs and blog content handlers may live in web`,
+      detail: `${relativeToApp} is a backend route handler; only docs and blog content handlers may live in web`,
     }));
 }
 
-export function checkManifest(webRoot: string, repositoryRoot: string): Violation[] {
-  const path = join(webRoot, "package.json");
+export function checkManifest(appRoot: string, repositoryRoot: string): Violation[] {
+  const path = join(appRoot, "package.json");
   const manifest = JSON.parse(readFileSync(path, "utf8")) as {
     dependencies?: Record<string, string>;
     devDependencies?: Record<string, string>;
@@ -205,20 +212,27 @@ export function scanClientBundle(staticRoot: string, serverNames: readonly strin
   return violations;
 }
 
+function presentApps(repositoryRoot: string) {
+  return BROWSER_APPS.filter((app) => existsSync(join(repositoryRoot, app.directory, "package.json")));
+}
+
 export function runChecks(repositoryRoot: string, options: { requireBundle?: boolean } = {}): Violation[] {
-  const webRoot = join(repositoryRoot, "apps/web");
-  const violations = [
-    ...checkImports(webRoot, repositoryRoot),
-    ...checkRouteHandlers(webRoot, repositoryRoot),
-    ...checkManifest(webRoot, repositoryRoot),
-  ];
-  const staticRoot = join(webRoot, ".next/static");
-  if (existsSync(staticRoot)) {
-    violations.push(...scanClientBundle(staticRoot, serverVariableNames(repositoryRoot)));
-  } else if (options.requireBundle) {
-    violations.push({ rule: "client-bundle", file: "apps/web/.next/static", detail: "no build to scan; run the web build first" });
-  }
-  return violations;
+  const serverNames = serverVariableNames(repositoryRoot);
+  return presentApps(repositoryRoot).flatMap((app) => {
+    const root = join(repositoryRoot, app.directory);
+    const violations = [
+      ...checkImports(root, repositoryRoot),
+      ...checkRouteHandlers(root, repositoryRoot),
+      ...checkManifest(root, repositoryRoot),
+    ];
+    const bundle = join(root, app.bundle);
+    if (existsSync(bundle)) {
+      violations.push(...scanClientBundle(bundle, serverNames));
+    } else if (options.requireBundle) {
+      violations.push({ rule: "client-bundle", file: `${app.directory}/${app.bundle}`, detail: `no build to scan; build ${app.directory} first` });
+    }
+    return violations;
+  });
 }
 
 if (import.meta.main) {
@@ -229,7 +243,9 @@ if (import.meta.main) {
     for (const violation of violations) console.error(`- [${violation.rule}] ${violation.file}: ${violation.detail}`);
     process.exitCode = 1;
   } else {
-    const scanned = existsSync(join(root, "apps/web/.next/static")) ? "client bundle scanned" : "no build present, bundle not scanned";
-    console.log(`Web/API split check passed: no backend imports, Server Actions or route handlers; ${scanned}.`);
+    const bundles = presentApps(root).map(
+      (app) => `${app.directory} ${existsSync(join(root, app.directory, app.bundle)) ? "bundle scanned" : "not built, bundle not scanned"}`,
+    );
+    console.log(`Web/API split check passed: no backend imports, Server Actions or route handlers; ${bundles.join("; ")}.`);
   }
 }

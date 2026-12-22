@@ -346,3 +346,33 @@ describe("createRouteApp", () => {
     ]);
   });
 });
+
+describe("route inventory and the admin chain", () => {
+  const read = { kind: "staff", permission: "platform.read" } as const;
+
+  test("a staff mutation must name its audit action", () => {
+    const table = {
+      "POST /admin/a": { ...read, audit: "a.create" },
+      "DELETE /admin/b": read,
+    } as const;
+    const app = appWith((a) => a.route("/api", createRouteApp(table).post("/admin/a", ok).delete("/admin/b", ok)));
+    const declared = new Map<string, AdmissionEntry>(
+      Object.entries(table).map(([key, entry]) => [key.replace(" /", " /api/"), entry]),
+    );
+    expect(checkRouteInventory(app, declared).problems).toEqual([
+      expect.objectContaining({ kind: "unaudited_staff_mutation", route: "DELETE /api/admin/b" }),
+    ]);
+  });
+
+  test("admin paths are staff routes and no other path is", () => {
+    const table = { "GET /admin/open": WORKSPACE_READ, "GET /elsewhere": read } as const;
+    const app = appWith((a) => a.route("/api", createRouteApp(table).get("/admin/open", ok).get("/elsewhere", ok)));
+    const declared = new Map<string, AdmissionEntry>(
+      Object.entries(table).map(([key, entry]) => [key.replace(" /", " /api/"), entry]),
+    );
+    expect(checkRouteInventory(app, declared).problems.map((found) => found.kind)).toEqual([
+      "admin_without_staff",
+      "admin_without_staff",
+    ]);
+  });
+});

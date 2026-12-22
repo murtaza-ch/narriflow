@@ -9,7 +9,7 @@ export type RouteMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 export type RouteKey = `${RouteMethod} /${string}`;
 
 /** Trust models that are not a Clerk session. `public_health` is the unauthenticated liveness/readiness pair. */
-export type RouteTrust = IndependentTrust | "public_health" | "staff";
+export type RouteTrust = IndependentTrust | "public_health";
 
 export type AdmissionEntry = AdmissionDeclaration | { readonly trust: RouteTrust };
 

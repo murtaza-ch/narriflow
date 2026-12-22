@@ -1,0 +1,157 @@
+import { Box, chakra, Flex, InputGroup, Stack, Text } from "@chakra-ui/react";
+import { CloseButton, Dialog, Portal } from "@narriflow/ui/components/dialog";
+import { Input } from "@narriflow/ui/components/input";
+import { useQueries } from "@tanstack/react-query";
+import { useNavigate, useRouter } from "@tanstack/react-router";
+import { Search } from "lucide-react";
+import { type KeyboardEvent, useDeferredValue, useEffect, useId, useRef, useState } from "react";
+import { signedInClient } from "../../lib/api";
+import { useApp } from "../../lib/app-context";
+import { type SearchResult, searchProviders } from "../../lib/search-providers";
+
+export function CommandPalette({ open, onClose }: { open: boolean; onClose(): void }) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <Dialog.Root
+      open={open}
+      onOpenChange={(details) => !details.open && onClose()}
+      placement="top"
+      initialFocusEl={() => input.current}
+      lazyMount
+      unmountOnExit
+    >
+      <Portal>
+        <Dialog.Backdrop />
+        <Dialog.Positioner>
+          <Dialog.Content maxW="lg" mt={{ base: "4", md: "16" }}>
+            <Dialog.Title srOnly>Search and go to</Dialog.Title>
+            <Palette inputRef={input} onClose={onClose} />
+            <Dialog.CloseTrigger asChild>
+              <CloseButton size="sm" />
+            </Dialog.CloseTrigger>
+          </Dialog.Content>
+        </Dialog.Positioner>
+      </Portal>
+    </Dialog.Root>
+  );
+}
+
+function Palette({ inputRef, onClose }: { inputRef: React.RefObject<HTMLInputElement | null>; onClose(): void }) {
+  const { runtime } = useApp();
+  const navigate = useNavigate();
+  const router = useRouter();
+  const id = useId();
+  const [text, setText] = useState("");
+  const query = useDeferredValue(text.trim());
+  const [active, setActive] = useState(0);
+
+  const answers = useQueries({
+    queries: searchProviders.map((provider) => ({
+      queryKey: ["nf-admin", "palette", provider.id, query],
+      queryFn: async ({ signal }: { signal: AbortSignal }) =>
+        provider.search(query, { client: signedInClient(runtime), signal }),
+      placeholderData: (previous: SearchResult[] | undefined) => previous,
+    })),
+  });
+  const groups = searchProviders
+    .map((provider, index) => ({ provider, results: answers[index]?.data ?? [] }))
+    .filter((group) => group.results.length > 0);
+  const results = groups.flatMap((group) => group.results);
+  const current = results[Math.min(active, results.length - 1)];
+  const optionId = (result: SearchResult) => `${id}-${result.id}`;
+
+  useEffect(() => {
+    if (current) document.getElementById(optionId(current))?.scrollIntoView({ block: "nearest" });
+  });
+
+  function choose(result: SearchResult, newTab: boolean) {
+    if (newTab) {
+      window.open(router.buildLocation(result.link as never).href, "_blank", "noopener");
+    } else {
+      void navigate(result.link as never);
+    }
+    onClose();
+  }
+
+  function onKeyDown(event: KeyboardEvent) {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      setActive((index) => (results.length ? (index + step + results.length) % results.length : 0));
+    } else if (event.key === "Enter" && current) {
+      event.preventDefault();
+      choose(current, event.metaKey || event.ctrlKey);
+    }
+  }
+
+  return (
+    <Stack gap="0">
+      <Box p="3" pe="12">
+        <InputGroup startElement={<Search size={15} aria-hidden />}>
+          <Input
+            ref={inputRef}
+            role="combobox"
+            aria-label="Search and go to"
+            aria-expanded={results.length > 0}
+            aria-controls={`${id}-list`}
+            aria-activedescendant={current ? optionId(current) : undefined}
+            aria-autocomplete="list"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="Go to a page"
+            value={text}
+            onChange={(event) => {
+              setText(event.target.value);
+              setActive(0);
+            }}
+            onKeyDown={onKeyDown}
+          />
+        </InputGroup>
+      </Box>
+      <Box id={`${id}-list`} role="listbox" aria-label="Results" maxH="min(360px, 50dvh)" overflowY="auto" px="2" pb="2">
+        {groups.map(({ provider, results: entries }) => (
+          <Box key={provider.id} role="group" aria-label={provider.group}>
+            <Text aria-hidden fontSize="12px" color="fg.subtle" px="2" pt="2" pb="1">
+              {provider.group}
+            </Text>
+            {entries.map((result) => (
+              <chakra.div
+                key={result.id}
+                id={optionId(result)}
+                role="option"
+                aria-selected={result === current}
+                display="flex"
+                alignItems="center"
+                gap="2.5"
+                px="2.5"
+                minH="9"
+                borderRadius="8px"
+                fontSize="14px"
+                cursor="pointer"
+                bg={result === current ? "bg.soft" : undefined}
+                onPointerMove={() => setActive(results.indexOf(result))}
+                onClick={(event) => choose(result, event.metaKey || event.ctrlKey)}
+              >
+                {result.icon ? <result.icon size={15} aria-hidden /> : null}
+                <Flex flex="1" minW="0">
+                  <Text truncate>{result.label}</Text>
+                </Flex>
+                {result.hint ? (
+                  <Text fontSize="12px" color="fg.subtle" truncate>
+                    {result.hint}
+                  </Text>
+                ) : null}
+              </chakra.div>
+            ))}
+          </Box>
+        ))}
+        {results.length === 0 ? (
+          <Text role="status" fontSize="13px" color="fg.muted" px="2.5" py="4">
+            Nothing matches “{query}”.
+          </Text>
+        ) : null}
+      </Box>
+    </Stack>
+  );
+}

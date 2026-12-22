@@ -35,6 +35,17 @@ describe("API configuration", () => {
     expect([...config.staffAllowlist]).toEqual(["user_a", "user_b"]);
   });
 
+  test("the admin area is off without ADMIN_ORIGIN and never shares a customer origin", () => {
+    expect(loadApiConfig(valid).adminOrigin).toBeNull();
+    expect(loadApiConfig({ ...valid, ADMIN_ORIGIN: "http://localhost:3001" }).adminOrigin).toBe("http://localhost:3001");
+    for (const value of ["http://localhost:3000", "http://localhost:4000", "http://127.0.0.1:3000"]) {
+      expect(problems({ ...valid, ADMIN_ORIGIN: value })).toHaveLength(1);
+    }
+    expect(problems({ ...valid, ADMIN_ORIGIN: "http://localhost:3001/admin" })).toContain(
+      "ADMIN_ORIGIN must be a full origin without a path",
+    );
+  });
+
   test("keeps CORS origins and authorized parties distinct, exact and never the API itself", () => {
     expect(
       loadApiConfig({ ...valid, CORS_ALLOWED_ORIGINS: "https://a.example,https://a.example" }).corsAllowedOrigins,

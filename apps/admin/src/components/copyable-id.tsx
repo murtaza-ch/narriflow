@@ -1,0 +1,34 @@
+import { HStack, IconButton, Text, VisuallyHidden } from "@chakra-ui/react";
+import { Check, Copy } from "lucide-react";
+import { useEffect, useState } from "react";
+
+export function CopyableId({ value, label = "ID" }: { value: string; label?: string }) {
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+    } catch {
+      // Without clipboard access the value is still selectable.
+    }
+  }
+
+  return (
+    <HStack as="span" display="inline-flex" gap="0.5" minW="0" maxW="full">
+      <Text as="span" fontFamily="mono" fontSize="12px" color="fg.muted" truncate maxW="24ch" title={value}>
+        {value}
+      </Text>
+      <IconButton aria-label={`Copy ${label}`} size="xs" variant="ghost" flexShrink={0} onClick={copy}>
+        {copied ? <Check size={12} /> : <Copy size={12} />}
+      </IconButton>
+      <VisuallyHidden aria-live="polite">{copied ? "Copied" : ""}</VisuallyHidden>
+    </HStack>
+  );
+}

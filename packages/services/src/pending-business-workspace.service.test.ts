@@ -27,6 +27,7 @@ describe("pending Business workspace removal policy", () => {
       defaultRecipe: "defaultRecipeId must be null; a default Recipe is also counted under recipes.",
       members: "Exactly the creator with the owner role is required.",
       billingAccount: "Unpaid account, attempts and all billing history are checked separately.",
+      supportSessions: "View-only staff sessions hold no content and end with the Workspace; the audit stays.",
     };
     const relations = Prisma.dmmf.datamodel.models.find((model) => model.name === "Workspace")!
       .fields.filter((field) => field.kind === "object").map((field) => field.name).sort();

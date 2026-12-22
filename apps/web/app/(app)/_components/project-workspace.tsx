@@ -8,7 +8,7 @@ import { Box, Flex } from "@chakra-ui/react";
 import { Button } from "@narriflow/ui/components/button";
 import { Logo } from "@narriflow/ui/components/logo";
 import styles from "./project-workspace.module.css";
-import { ShellPanel } from "./shell-panel";
+import { ShellPanel } from "@narriflow/ui/components/shell-panel";
 
 /**
  * The open Project's frame. It never reads the URL: the gallery or desk view

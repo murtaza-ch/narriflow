@@ -128,8 +128,9 @@ export const RATE_TIERS = {
   streamStart: { limit: 60, windowSeconds: 60 },
   publicRead: { limit: 60, windowSeconds: 60 },
   guestExchange: { limit: 30, windowSeconds: 60 },
-  adminRead: { limit: 60, windowSeconds: 60 },
-  adminMutation: { limit: 10, windowSeconds: 60 },
+  /** Per staff member. */
+  adminRead: { limit: 240, windowSeconds: 60 },
+  adminMutation: { limit: 30, windowSeconds: 60 },
 } as const;
 
 /**

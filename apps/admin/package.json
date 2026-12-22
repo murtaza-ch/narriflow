@@ -1,0 +1,43 @@
+{
+  "name": "@narriflow/admin",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "start": "vite preview",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "bun test",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@chakra-ui/charts": "3.34.0",
+    "@chakra-ui/react": "3.34.0",
+    "@clerk/react": "6.19.8",
+    "@clerk/shared": "4.55.0",
+    "@emotion/react": "11.14.0",
+    "@fontsource-variable/geist": "5.3.1",
+    "@fontsource-variable/geist-mono": "5.3.1",
+    "@narriflow/api-client": "workspace:*",
+    "@narriflow/ui": "workspace:*",
+    "@narriflow/validators": "workspace:*",
+    "@tanstack/react-query": "5.105.0",
+    "@tanstack/react-router": "1.171.0",
+    "@tanstack/react-table": "9.3.1",
+    "lucide-react": "0.577.0",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "react-is": "19.2.8",
+    "recharts": "3.11.3",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@tanstack/router-plugin": "1.170.1",
+    "@types/node": "26.2.0",
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.4",
+    "@vitejs/plugin-react": "6.3.1",
+    "vite": "8.4.4"
+  }
+}

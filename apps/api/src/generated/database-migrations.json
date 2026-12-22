@@ -206,5 +206,6 @@
   "20261221020000_render_group_attempt_progress",
   "20261222120000_render_group_progress_mutable",
   "20261222130000_render_permits",
-  "20261222140000_drop_platform_targets_and_tone"
+  "20261222140000_drop_platform_targets_and_tone",
+  "20261222150000_admin_dashboard"
 ]

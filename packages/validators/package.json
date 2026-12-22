@@ -23,6 +23,10 @@
       "types": "./src/api/*.ts",
       "default": "./src/api/*.ts"
     },
+    "./admin/*": {
+      "types": "./src/admin/*.ts",
+      "default": "./src/admin/*.ts"
+    },
     "./clip-preview-peaks": {
       "types": "./src/clip-preview-peaks.ts",
       "default": "./src/clip-preview-peaks.ts"

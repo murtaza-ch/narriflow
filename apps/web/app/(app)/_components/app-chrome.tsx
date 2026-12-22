@@ -31,7 +31,7 @@ import { ThemeToggle } from "./theme-toggle";
 import { GlobalSearch, GlobalSearchPlaceholder } from "./global-search";
 import { CreditsMenu, CreditsMenuPlaceholder } from "./credits-menu";
 import { LockedButton, UpgradeProvider } from "./upgrade";
-import { ShellHeader, ShellPanel } from "./shell-panel";
+import { ShellHeader, ShellPanel } from "@narriflow/ui/components/shell-panel";
 import { WorkspaceStatusNotice } from "./workspace-status-notice";
 import type { WorkspaceMenuPresentation, WorkspaceSwitcherItem } from "./workspace-switcher";
 import { beginSignOut, useApiRuntime, useWorkspaceScope } from "@/app/_components/api-provider";

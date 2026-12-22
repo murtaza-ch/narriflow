@@ -21,7 +21,9 @@ DATABASE_POOL_IDLE_TIMEOUT_MS=30000
 DATABASE_POOL_CONNECTION_TIMEOUT_MS=10000
 API_STREAM_MAX_CONNECTIONS=100
 API_STREAM_MAX_CONNECTIONS_PER_ACTOR=5
-# Exact Clerk user IDs of platform staff, comma separated. Empty by default.
+# The admin dashboard's origin. Empty turns /api/admin/* off (every path answers 404).
+ADMIN_ORIGIN=http://localhost:3001
+# Exact Clerk user IDs that are always staff Owners, comma separated. Empty by default.
 PLATFORM_STAFF_CLERK_USER_IDS=
 # Cloudflare overwrites this header. The local launcher does not trust client forwarding.
 TRUSTED_CLIENT_IP_HEADER=cf-connecting-ip

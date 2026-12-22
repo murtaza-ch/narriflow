@@ -8,7 +8,7 @@ import { Logo } from "@narriflow/ui/components/logo";
 import { NavLink } from "@narriflow/ui/components/nav-link";
 import { Button, IconButton } from "@narriflow/ui/components/button";
 import { LineBone } from "@narriflow/ui/components/page-loading";
-import { ShellHeader, ShellPanel } from "./shell-panel";
+import { ShellHeader, ShellPanel } from "@narriflow/ui/components/shell-panel";
 
 const accountLinks = [
   { label: "Profile", href: "/settings/profile", icon: UserRound },

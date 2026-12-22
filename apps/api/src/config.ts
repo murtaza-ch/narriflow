@@ -17,8 +17,12 @@ export interface ApiConfig {
     /** Full frontend origins accepted in the session token's `azp`. */
     authorizedParties: readonly string[];
   };
-  /** Exact Clerk user IDs of platform staff. Server-only; empty by default. */
+  /** Exact Clerk user IDs that are always staff Owners. Server-only; empty by default. */
   staffAllowlist: StaffAllowlist;
+  /** The admin dashboard's origin. Null turns `/api/admin/*` off: every path answers 404. */
+  adminOrigin: string | null;
+  /** Which shared resources this deployment uses; shown to staff. */
+  appEnv: "development" | "production";
   streams: { maxConnections: number; maxConnectionsPerActor: number };
   /** The one header the ingress overwrites with the client address, or null. */
   trustedClientIpHeader: string | null;
@@ -93,6 +97,33 @@ export function loadCorsAllowedOrigins(env: ApiEnvironment): string[] {
   return webOrigin ? [webOrigin] : [];
 }
 
+/** Optional. A session is staff only if its audience is exactly this origin, which no customer origin may be. */
+function adminOriginSetting(
+  env: ApiEnvironment,
+  others: readonly string[],
+  production: boolean,
+  problems: string[],
+): string | null {
+  if (!env.ADMIN_ORIGIN?.trim()) return null;
+  const value = origin(env, "ADMIN_ORIGIN", problems);
+  if (!value) return null;
+  if (others.includes(value)) {
+    problems.push("ADMIN_ORIGIN must differ from API_ORIGIN, WEB_ORIGIN, CORS_ALLOWED_ORIGINS and CLERK_AUTHORIZED_PARTIES");
+  }
+  if (production && !value.startsWith("https://") && !isLoopback(value)) {
+    problems.push("ADMIN_ORIGIN must use https in production");
+  }
+  return value;
+}
+
+/**
+ * The ingress refusal path needs the admin origin without loading runtime
+ * settings. An unreadable value selects no origin.
+ */
+export function loadAdminOrigin(env: ApiEnvironment): string | null {
+  return parseOrigin(env.ADMIN_ORIGIN?.trim() ?? "") ?? null;
+}
+
 /**
  * Validates the core and Clerk setting groups the HTTP layer depends on.
  * Optional provider capabilities (Stripe, social, AI, ...) are validated by the
@@ -140,6 +171,17 @@ export function loadApiConfig(env: ApiEnvironment): ApiConfig {
     problems.push("TRUSTED_CLIENT_IP_HEADER must be a header name");
   }
 
+  const adminOrigin = adminOriginSetting(
+    env,
+    [apiOrigin, webOrigin, ...corsAllowedOrigins, ...authorizedParties],
+    nodeEnv === "production",
+    problems,
+  );
+  const appEnv =
+    env.APP_ENV === "production" || env.APP_ENV === "development"
+      ? env.APP_ENV
+      : nodeEnv === "production" ? "production" : "development";
+
   const config: ApiConfig = {
     nodeEnv,
     apiOrigin,
@@ -151,6 +193,8 @@ export function loadApiConfig(env: ApiEnvironment): ApiConfig {
       authorizedParties,
     },
     staffAllowlist: parseStaffAllowlist(env.PLATFORM_STAFF_CLERK_USER_IDS),
+    adminOrigin,
+    appEnv,
     streams: {
       maxConnections: positiveInteger(env, "API_STREAM_MAX_CONNECTIONS", 100, problems),
       maxConnectionsPerActor: positiveInteger(

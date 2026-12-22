@@ -68,6 +68,7 @@ export function createBillingTestApp(input: {
     mcp: empty(),
     progressSocket: empty(),
     execution: empty(),
-    admin: { rateLimit: async () => ({ allowed: true }) as never },
+    admin: [],
+    ingressRateLimit: async () => ({ allowed: true }) as never,
   });
 }

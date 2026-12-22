@@ -108,4 +108,27 @@ describe("web/API split guard", () => {
     expect(rules(root)).toEqual([]);
     expect(rules(root, { requireBundle: true })).toEqual(["client-bundle:apps/web/.next/static"]);
   });
+
+  test("holds the admin app to the same rules", () => {
+    const root = repository({
+      "apps/admin/package.json": JSON.stringify({ dependencies: { "@narriflow/db": "workspace:*" } }),
+      "apps/admin/src/a.ts": `import { s } from "@narriflow/services";`,
+      "apps/admin/src/b.ts": `import { f } from "../../api/src/env";`,
+      "apps/admin/dist/assets/index.js": `new PrismaClient()`,
+    });
+    expect(runChecks(root).map((violation) => `${violation.rule}:${violation.detail}`).sort()).toEqual([
+      "backend-dependency:@narriflow/db",
+      "backend-import:../../api/src/env",
+      "backend-import:@narriflow/services",
+      "client-bundle:PrismaClient",
+    ]);
+  });
+
+  test("a required bundle scan needs every browser app's build", () => {
+    const root = repository({
+      "apps/admin/package.json": JSON.stringify({}),
+      "apps/web/.next/static/chunks/a.js": "fine",
+    });
+    expect(rules(root, { requireBundle: true })).toEqual(["client-bundle:apps/admin/dist"]);
+  });
 });

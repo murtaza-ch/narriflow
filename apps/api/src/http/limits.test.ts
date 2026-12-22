@@ -143,8 +143,8 @@ describe("rate tiers", () => {
     expect(RATE_TIERS.streamStart).toEqual({ limit: 60, windowSeconds: 60 });
     expect(RATE_TIERS.publicRead).toEqual({ limit: 60, windowSeconds: 60 });
     expect(RATE_TIERS.guestExchange).toEqual({ limit: 30, windowSeconds: 60 });
-    expect(RATE_TIERS.adminRead).toEqual({ limit: 60, windowSeconds: 60 });
-    expect(RATE_TIERS.adminMutation).toEqual({ limit: 10, windowSeconds: 60 });
+    expect(RATE_TIERS.adminRead).toEqual({ limit: 240, windowSeconds: 60 });
+    expect(RATE_TIERS.adminMutation).toEqual({ limit: 30, windowSeconds: 60 });
   });
 
   test("baseline keys include the Workspace so tenants never share a bucket", () => {

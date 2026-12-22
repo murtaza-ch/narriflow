@@ -49,6 +49,13 @@ export const API_PLATFORM_ERROR_CODES = {
   requestPolicyMissing: "request_policy_missing",
   serverDraining: "server_draining",
   internalError: "internal_error",
+  /** A staff action needs the session's first factor verified in the last ten minutes. */
+  reverificationRequired: "reverification_required",
+  idempotencyKeyReused: "idempotency_key_reused",
+  actionInProgress: "action_in_progress",
+  actionFailed: "action_failed",
+  invalidCursor: "invalid_cursor",
+  supportSessionViewOnly: "support_session_view_only",
 } as const;
 export type ApiPlatformErrorCode =
   (typeof API_PLATFORM_ERROR_CODES)[keyof typeof API_PLATFORM_ERROR_CODES];

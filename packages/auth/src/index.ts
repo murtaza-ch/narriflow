@@ -29,9 +29,12 @@ export {
 } from "./identity";
 export {
   parseStaffAllowlist,
-  resolvePlatformActor,
-  type PlatformActor,
+  resolveStaffActor,
+  staffDirectory,
+  type StaffAccount,
+  type StaffActor,
   type StaffAllowlist,
+  type StaffDirectory,
 } from "./staff";
 export {
   verifyClerkWebhook,

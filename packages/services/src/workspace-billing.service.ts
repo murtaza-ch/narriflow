@@ -1711,9 +1711,9 @@ function billingView(row: WorkspaceBillingProjection): WorkspaceBillingView {
     plan: row.pricingTier,
     interval: row.interval,
     status: productStatus(),
-    // The billing screens know three states. A closed Workspace has no member who can open them, and
-    // "restricted" is the nearest true answer: nothing can be done there but wait.
-    workspaceAccessStatus: row.status === "closed" ? "restricted" : row.status,
+    // The billing screens know three states. A closed or suspended Workspace has no member who can
+    // act in it, and "restricted" is the nearest true answer: nothing can be done there but wait.
+    workspaceAccessStatus: row.status === "closed" || row.status === "suspended" ? "restricted" : row.status,
     health: row.health,
     renewalOrEndAt: (row.trialEnd ?? row.currentPeriodEnd)?.toISOString() ?? null,
     cancelAtPeriodEnd: row.cancelAtPeriodEnd,

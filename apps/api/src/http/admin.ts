@@ -1,196 +1,157 @@
-import type { PlatformActor } from "@narriflow/auth";
-import { Hono, type Context, type MiddlewareHandler } from "hono";
-import { guardMiddleware, registerRoute } from "./admission";
+import type { StaffActor } from "@narriflow/auth";
+import type { AdminActionRequest } from "@narriflow/services/admin/admin-action";
+import { staffCan } from "@narriflow/validators/admin/permissions";
+import { API_PLATFORM_ERROR_CODES } from "@narriflow/validators/api/errors";
+import type { Context, MiddlewareHandler } from "hono";
+import { routePath } from "hono/route";
+import type { StaffDeclaration } from "./admission";
 import type { ApiEnv } from "./env";
 import {
-  apiNotFoundHandler,
   failureResponse,
+  GENERIC_SERVER_MESSAGE,
+  jsonError,
   markEnvelope,
   requestIdOf,
 } from "./errors";
+import { getIdempotencyKey, requireIdempotencyKey } from "./idempotency";
 import { RATE_TIERS } from "./limits";
-import type { RateLimitCheck } from "./request-policy";
+import type { AuthenticatedRequestFailureValue } from "./request-policy";
 
-/** What a durable admin audit record binds. Never contains secrets or request bodies. */
-export interface AdminAuditEntry {
-  staffClerkUserId: string;
-  action: string;
-  target: string;
-  requestId: string;
-  outcome: "succeeded" | "refused" | "failed";
-  occurredAt: Date;
+/** A step-up route needs the session's first factor verified fewer than this many minutes ago. */
+export const STEP_UP_MINUTES = 10;
+
+type Refusal = Omit<AuthenticatedRequestFailureValue, "requestId">;
+
+const SIGN_IN: Refusal = {
+  code: "authentication_required",
+  category: "authentication",
+  status: 401,
+  message: "Sign in to continue.",
+};
+const STAFF_REQUIRED: Refusal = {
+  code: "staff_required",
+  category: "authorization",
+  status: 403,
+  message: "This area is restricted to platform staff.",
+};
+const CAPABILITY_DENIED: Refusal = {
+  code: "capability_denied",
+  category: "authorization",
+  status: 403,
+  message: "Your staff role does not allow this.",
+};
+const REVERIFY: Refusal = {
+  code: API_PLATFORM_ERROR_CODES.reverificationRequired,
+  category: "authorization",
+  status: 403,
+  message: "Confirm it is you to continue.",
+};
+const LIMITER_UNAVAILABLE: Refusal = {
+  code: "mutations_unavailable",
+  category: "unavailable",
+  status: 503,
+  message: "New mutations are paused while the request limiter is unavailable",
+  retryAfterSeconds: 5,
+};
+
+function recentlyVerified(fva: readonly [number, number] | null): boolean {
+  const minutes = fva?.[0];
+  // -1 means the factor was never verified.
+  return minutes !== undefined && minutes >= 0 && minutes < STEP_UP_MINUTES;
 }
 
 /**
- * Durable storage for admin mutations, injected by the future operator
- * module. There is deliberately no default and no no-op implementation.
+ * Staff admission, declared per route as `{ kind: "staff", permission }`: a
+ * verified session minted for the admin origin, a live staff record whose role
+ * holds the permission, and for `stepUp` routes a recent first factor. A
+ * refusal happens here, before any audit row. Staff get their own limits,
+ * keyed by person, and never a Workspace.
  */
-export interface AdminAudit {
-  record(entry: AdminAuditEntry): Promise<void>;
-}
-
-export interface AdminDependencies {
-  rateLimit(input: {
-    key: string;
-    limit: number;
-    windowSeconds: number;
-  }): Promise<RateLimitCheck>;
-  audit?: AdminAudit;
-  now?: () => Date;
-}
-
-export class AdminAuditRequiredError extends Error {
-  constructor(action: string) {
-    super(`Admin mutation "${action}" cannot be registered without an AdminAudit`);
-    this.name = "AdminAuditRequiredError";
-  }
-}
-
-/** Every staff route is guarded by the area's `requireStaff`; the registration records that trust. */
-const STAFF = { trust: "staff" } as const;
-
-function isMutation(method: string): boolean {
-  return method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
-}
-
-/**
- * Staff admission: a verified Clerk session whose user ID is on the
- * server-side allowlist. A Workspace Admin membership, a header or any client
- * metadata cannot satisfy it. Staff get their own 60/min read and 10/min
- * mutation buckets, keyed by staff identity, and never a Workspace.
- */
-export function requireStaff(
-  dependencies: Pick<AdminDependencies, "rateLimit">,
-): MiddlewareHandler<ApiEnv> {
+export function admitStaff(declaration: StaffDeclaration): MiddlewareHandler<ApiEnv> {
+  const requireKey = requireIdempotencyKey();
   return async (c, next) => {
+    const runtime = c.get("policyRuntime");
     const actors = c.get("requestActors");
-    if (!actors) throw new Error("installRequestPolicy must precede admin routes");
+    if (!runtime || !actors) throw new Error("installRequestPolicy must precede admin routes");
     const requestId = requestIdOf(c);
-    const identity = await actors.identity();
-    if (!identity) {
-      return markEnvelope(
-        c,
-        failureResponse({
-          code: "authentication_required",
-          category: "authentication",
-          status: 401,
-          message: "Sign in to continue.",
-          requestId,
-        }),
-      );
-    }
-    const staff = await actors.platform();
-    if (!staff) {
-      return markEnvelope(
-        c,
-        failureResponse({
-          code: "staff_required",
-          category: "authorization",
-          status: 403,
-          message: "This area is restricted to platform staff.",
-          requestId,
-        }),
-      );
-    }
-    const tier = isMutation(c.req.method)
-      ? RATE_TIERS.adminMutation
-      : RATE_TIERS.adminRead;
-    const check = await dependencies.rateLimit({
-      key: `api-admin-${isMutation(c.req.method) ? "mutation" : "read"}:${staff.clerkUserId}`,
+    const refuse = (failure: Refusal) => markEnvelope(c, failureResponse({ ...failure, requestId }));
+    const mutation = !["GET", "HEAD", "OPTIONS"].includes(c.req.method);
+
+    if (!(await actors.session())) return refuse(SIGN_IN);
+    const session = await actors.adminSession();
+    if (!session) return refuse(STAFF_REQUIRED);
+    const tier = mutation ? RATE_TIERS.adminMutation : RATE_TIERS.adminRead;
+    const check = await runtime.rateLimit({
+      key: `api-admin-${mutation ? "mutation" : "read"}:${session.clerkUserId}`,
       ...tier,
     });
+    if (mutation && check.availability === "unavailable") return refuse(LIMITER_UNAVAILABLE);
     if (!check.allowed) {
-      return markEnvelope(
-        c,
-        failureResponse({
-          code: "rate_limited",
-          category: "rate_limit",
-          status: 429,
-          message: "Too many requests. Wait before trying again.",
+      return refuse({
+        code: "rate_limited",
+        category: "rate_limit",
+        status: 429,
+        message: "Too many requests. Wait before trying again.",
+        retryAfterSeconds: Math.max(1, Math.ceil(check.retryAfterSeconds ?? tier.windowSeconds)),
+      });
+    }
+    const staff = await actors.staff();
+    if (!staff) return refuse(STAFF_REQUIRED);
+    if (!staffCan(staff.role, declaration.permission)) return refuse(CAPABILITY_DENIED);
+    if (declaration.stepUp && !recentlyVerified(session.fva)) return refuse(REVERIFY);
+
+    c.set("staff", staff);
+    c.set("staffDeclaration", declaration);
+    if (!mutation) return next();
+
+    // Read before `next`: later handlers move the request's route index on.
+    const route = routePath(c);
+    // Every mutation is keyed, so a retry answers with the first outcome.
+    await requireKey(c, async () => {
+      await next();
+    });
+    if (c.res.status < 400 && !c.get("adminAudited")) {
+      console.warn(
+        JSON.stringify({
+          level: "error",
+          message: "admin_mutation_without_audit",
+          method: c.req.method,
+          route,
           requestId,
-          retryAfterSeconds: Math.max(
-            1,
-            Math.ceil(check.retryAfterSeconds ?? tier.windowSeconds),
-          ),
         }),
       );
+      c.res = markEnvelope(c, jsonError(500, "internal_error", GENERIC_SERVER_MESSAGE, requestId));
     }
-    c.set("platformActor", staff);
-    await next();
   };
 }
 
-export function getPlatformActor(c: Context<ApiEnv>): PlatformActor {
-  const actor = c.get("platformActor");
-  if (!actor) throw new Error("requireStaff did not admit this route");
-  return actor;
-}
-
-export interface AdminMutationRoute {
-  method: "POST" | "PUT" | "PATCH" | "DELETE";
-  path: string;
-  /** Stable audit action name, for example `workspace.suspend`. */
-  action: string;
-  /** The audited subject, derived from the admitted request. */
-  target(c: Context<ApiEnv>): string;
-}
-
-export interface AdminRoutes {
-  /** Mount at `/api/admin`. Every path beneath it is staff-guarded. */
-  app: Hono<ApiEnv>;
-  read(path: string, handler: (c: Context<ApiEnv>) => Response | Promise<Response>): void;
-  /** Throws `AdminAuditRequiredError` at registration when no audit was injected. */
-  mutation(
-    route: AdminMutationRoute,
-    handler: (c: Context<ApiEnv>) => Response | Promise<Response>,
-  ): void;
+export function getStaff(c: Context<ApiEnv>): StaffActor {
+  const staff = c.get("staff");
+  if (!staff) throw new Error("Staff admission did not admit this route");
+  return staff;
 }
 
 /**
- * The reserved `/admin/*` group. It ships no operations: every path answers
- * 404 to an admitted staff request. Future reads register through `read`;
- * future mutations through `mutation`, which refuses to register without an
- * injected durable audit and records the outcome of every call.
+ * What `adminActions.database` or `.provider` needs from the request: the
+ * admitted staff member, the route's declared audit name, the request ID and
+ * the Idempotency-Key. Pass the validated input, never the raw body.
  */
-export function createAdminRoutes(dependencies: AdminDependencies): AdminRoutes {
-  const app = new Hono<ApiEnv>();
-  app.use("*", guardMiddleware(requireStaff(dependencies)));
-  app.notFound(apiNotFoundHandler);
-  const now = dependencies.now ?? (() => new Date());
-
+export function adminActionRequest(
+  c: Context<ApiEnv>,
+  fields: Pick<AdminActionRequest, "target" | "input" | "reason">,
+): AdminActionRequest {
+  const { userId, email, role } = getStaff(c);
+  const action = c.get("staffDeclaration")?.audit;
+  if (!action) throw new Error(`Route ${routePath(c)} declares no audit action`);
   return {
-    app,
-    read(path, handler) {
-      registerRoute(app, "GET", path, STAFF, [async (c) => handler(c)]);
-    },
-    mutation(route, handler) {
-      const { audit } = dependencies;
-      if (!audit) throw new AdminAuditRequiredError(route.action);
-      registerRoute(app, route.method, route.path, STAFF, [async (c) => {
-        const staff = getPlatformActor(c);
-        let outcome: AdminAuditEntry["outcome"] = "succeeded";
-        let response: Response | undefined;
-        let failure: unknown;
-        try {
-          response = await handler(c);
-          if (response.status >= 400) {
-            outcome = response.status >= 500 ? "failed" : "refused";
-          }
-        } catch (error) {
-          outcome = "failed";
-          failure = error;
-        }
-        await audit.record({
-          staffClerkUserId: staff.clerkUserId,
-          action: route.action,
-          target: route.target(c),
-          requestId: requestIdOf(c),
-          outcome,
-          occurredAt: now(),
-        });
-        if (failure !== undefined) throw failure;
-        return response as Response;
-      }]);
+    ...fields,
+    staff: { userId, email, role },
+    action,
+    idempotencyKey: getIdempotencyKey(c),
+    requestId: requestIdOf(c),
+    onRecorded({ replayed }) {
+      c.set("adminAudited", true);
+      if (replayed) c.header("Idempotent-Replayed", "true");
     },
   };
 }

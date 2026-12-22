@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./provider": "./src/provider.tsx",
+    "./client-provider": "./src/client-provider.tsx",
     "./theme": "./src/theme.ts",
     "./code-theme": "./src/code-theme.ts",
     "./components/*": "./src/components/*.tsx"
@@ -21,6 +22,11 @@
     "react-dom": "^19.2.8",
     "next": "^16.4.6",
     "framer-motion": "^12.0.0"
+  },
+  "peerDependenciesMeta": {
+    "next": {
+      "optional": true
+    }
   },
   "dependencies": {
     "@chakra-ui/react": "3.34.0",

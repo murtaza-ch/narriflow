@@ -8,7 +8,7 @@ import type { ApiEnv } from "./http/env";
 const PROTOCOL_PREFIXES = ["/api/v1", "/mcp", "/.well-known/"] as const;
 
 export interface InventoryProblem {
-  kind: "undeclared_route" | "phantom_declaration" | "missing_admission" | "duplicate_registration" | "shadowed_route" | "unexpected_path" | "unregistered_handler";
+  kind: "undeclared_route" | "phantom_declaration" | "missing_admission" | "duplicate_registration" | "shadowed_route" | "unexpected_path" | "unregistered_handler" | "admin_without_staff" | "unaudited_staff_mutation";
   route: string;
   detail?: string;
 }
@@ -46,17 +46,22 @@ function endpointGroups(app: Hono<ApiEnv>): Map<string, EndpointGroup> {
 
 /**
  * `ALL` entries (`use`, `all`, `on` with every method) answer any method, so
- * they are not endpoints but can still answer an endpoint. Entries before the
- * fail-closed guard are the app's own composition middleware (request ID,
- * CORS, limits, policy install); every `ALL` entry behind it must belong to a
- * declared registration or a marked trust-area guard, exactly as the runtime
+ * they are not endpoints but can still answer an endpoint. Entries ahead of the
+ * first fail-closed guard are the app's own composition middleware (request ID,
+ * CORS, limits, policy install), and so are the entries a later chain mounts on
+ * its guard's path ahead of that guard. Every other `ALL` entry must belong to
+ * a declared registration or a chain's marked terminal, exactly as the runtime
  * guard requires. Without a guard in the app, every `ALL` entry is checked.
  */
 function unregisteredAllEntries(app: Hono<ApiEnv>): InventoryProblem[] {
-  const guardAt = app.routes.findIndex((route) => isAdmissionGuard(route.handler));
+  const guards = app.routes.flatMap((route, index) =>
+    isAdmissionGuard(route.handler) ? [{ index, path: route.path }] : [],
+  );
+  const firstGuard = guards[0]?.index ?? -1;
   const problems: InventoryProblem[] = [];
   app.routes.forEach((route, index) => {
-    if (index <= guardAt || route.method !== "ALL" || isProtocol(route.path)) return;
+    if (index <= firstGuard || route.method !== "ALL" || isProtocol(route.path)) return;
+    if (guards.some((guard) => guard.path === route.path && index <= guard.index)) return;
     if (registrationOf(route.handler) === undefined) {
       problems.push({
         kind: "unregistered_handler",
@@ -66,6 +71,21 @@ function unregisteredAllEntries(app: Hono<ApiEnv>): InventoryProblem[] {
     }
   });
   return problems;
+}
+
+/**
+ * `/api/admin/*` is staff and nothing else is, and every staff mutation names
+ * the audit action it records.
+ */
+function staffProblems(key: string, entry: AdmissionEntry): InventoryProblem[] {
+  const [method, path] = key.split(" ") as [string, string];
+  const staff = "kind" in entry && entry.kind === "staff" ? entry : null;
+  if (path.startsWith("/api/admin/") !== (staff !== null)) {
+    return [{ kind: "admin_without_staff", route: key, detail: "only /api/admin routes are declared staff, and all of them are" }];
+  }
+  return staff && method !== "GET" && !staff.audit
+    ? [{ kind: "unaudited_staff_mutation", route: key, detail: "a staff mutation declares no audit action" }]
+    : [];
 }
 
 /** Declared keys (`METHOD /api/path`) with their entries, from every domain's admission table. */
@@ -87,7 +107,7 @@ function samplePath(pattern: string): string {
 
 /**
  * Every entry answering a route must come from one `createRouteApp` /
- * `registerRoute` registration whose first entry is the declared admission (or
+ * route registration whose first entry is the declared admission (or
  * trust). Entries of another registration, or registered any other way, are
  * duplicates of the route and are reported even when the other registration is
  * itself guarded.
@@ -156,8 +176,9 @@ export function checkRouteInventory(
     }
   }
 
-  for (const key of declared.keys()) {
+  for (const [key, entry] of declared) {
     if (!groups.has(key)) problems.push({ kind: "phantom_declaration", route: key });
+    problems.push(...staffProblems(key, entry));
   }
   problems.push(...unregisteredAllEntries(app));
   return { problems, checkedRoutes, protocolRoutes };

@@ -26,6 +26,12 @@ declare const verifiedIdentityBrand: unique symbol;
 export interface VerifiedClerkIdentity {
   readonly clerkUserId: string;
   readonly sessionId: string | null;
+  /** The origin the session token was issued to. Null when the token names none. */
+  readonly azp: string | null;
+  /** True when someone else is acting as this user (a Clerk actor token). */
+  readonly act: boolean;
+  /** Minutes since the first and second factor were verified; -1 means never. Null when the token carries none. */
+  readonly fva: readonly [number, number] | null;
   readonly [verifiedIdentityBrand]: true;
 }
 
@@ -139,7 +145,13 @@ export function createBearerAuthenticator(
         if (auth.userId) {
           return {
             status: "authenticated",
-            identity: { clerkUserId: auth.userId, sessionId: auth.sessionId ?? null } as VerifiedClerkIdentity,
+            identity: {
+              clerkUserId: auth.userId,
+              sessionId: auth.sessionId ?? null,
+              azp: auth.sessionClaims?.azp ?? null,
+              act: Boolean(auth.actor),
+              fva: auth.factorVerificationAge ?? null,
+            } as VerifiedClerkIdentity,
           };
         }
         return { status: "unauthenticated", reason: "rejected_token" };

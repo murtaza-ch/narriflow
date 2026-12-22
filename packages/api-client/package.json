@@ -14,6 +14,10 @@
       "types": "./src/openapi/index.ts",
       "default": "./src/openapi/index.ts"
     },
+    "./admin/*": {
+      "types": "./src/admin/*.ts",
+      "default": "./src/admin/*.ts"
+    },
     "./*": {
       "types": "./src/*/index.ts",
       "default": "./src/*/index.ts"

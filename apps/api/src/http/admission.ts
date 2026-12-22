@@ -1,4 +1,5 @@
 import type { WorkspaceCapability } from "@narriflow/validators";
+import type { StaffPermission } from "@narriflow/validators/admin/permissions";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { matchedRoutes, routePath } from "hono/route";
 import type {
@@ -6,6 +7,7 @@ import type {
   AdmissionTable,
   RouteMethod,
 } from "../domains/platform/admission-table";
+import { admitStaff } from "./admin";
 import type { ApiEnv } from "./env";
 import {
   failureResponse,
@@ -52,7 +54,19 @@ interface DeclarationCommon {
   deferRateRefusal?: boolean;
 }
 
-export type AdmissionDeclaration =
+/** A `/admin/*` route. Who may call it is one named permission; see `http/admin.ts`. */
+export interface StaffDeclaration {
+  kind: "staff";
+  permission: StaffPermission;
+  /** Needs the first factor verified again within the last ten minutes. */
+  stepUp?: true;
+  /** The audit action name, for example `workspace.suspend`. Required on every non-GET route. */
+  audit?: string;
+}
+
+export type AdmissionDeclaration = StaffDeclaration | CustomerDeclaration;
+
+type CustomerDeclaration =
   | (DeclarationCommon & {
       kind: "signed_in";
       rate?: OperationRate & { scope: "actor" };
@@ -89,10 +103,11 @@ export type IndependentTrust =
 
 const REGISTRATION_MARK = Symbol.for("narriflow.api.registration");
 const GUARD_MARK = Symbol.for("narriflow.api.admission-guard");
+const TERMINAL_MARK = Symbol.for("narriflow.api.terminal");
 
 /** What a route entry in a mounted app says about the registration that created it. */
 export interface RegistrationMark {
-  /** Identity of the registration; every entry of one `registerRoute` call shares it. */
+  /** Identity of the registration; every entry of one route's chain shares it. */
   readonly registration: object;
   /** The first entry of a registration is its admission or trust declaration. */
   readonly role: "admission" | "trust" | "handler";
@@ -108,13 +123,17 @@ export function registrationOf(handler: unknown): RegistrationMark | undefined {
   return composed === undefined ? undefined : registrationOf(composed);
 }
 
-/** True for the app-level fail-closed guard (also through Hono's composed-handler wrapper). */
-export function isAdmissionGuard(handler: unknown): boolean {
+function marked(handler: unknown, mark: symbol): boolean {
   if (typeof handler !== "function") return false;
   const record = handler as unknown as Record<string | symbol, unknown>;
-  if (record[GUARD_MARK] === true) return true;
+  if (record[mark] === true) return true;
   const composed = record.__COMPOSED_HANDLER;
-  return composed === undefined ? false : isAdmissionGuard(composed);
+  return composed === undefined ? false : marked(composed, mark);
+}
+
+/** True for the app-level fail-closed guard (also through Hono's composed-handler wrapper). */
+export function isAdmissionGuard(handler: unknown): boolean {
+  return marked(handler, GUARD_MARK);
 }
 
 function tag(
@@ -160,11 +179,14 @@ function registrationChain(
 }
 
 /**
- * Marks an app-level guard middleware that belongs to a trust area (the staff
- * `use("*")`), so the fail-closed guard accepts the area's handlers.
+ * Marks the last handler of a chain that owns its paths (the admin area's 404).
+ * It never calls `next`, so nothing mounted after it can answer, and the
+ * fail-closed guard does not look past it.
  */
-export function guardMiddleware(handler: MiddlewareHandler<ApiEnv>): MiddlewareHandler<ApiEnv> {
-  return tag(handler, { registration: {}, role: "admission" });
+export function terminalMiddleware(handler: MiddlewareHandler<ApiEnv>): MiddlewareHandler<ApiEnv> {
+  const terminal = tag(handler, { registration: {}, role: "admission" });
+  Object.defineProperty(terminal, TERMINAL_MARK, { value: true });
+  return terminal;
 }
 
 export class RouteRegistrationError extends Error {
@@ -276,20 +298,6 @@ export function createRouteApp(table: AdmissionTable): Hono<ApiEnv> {
   return app;
 }
 
-/**
- * Registers one route on an app that is not built by `createRouteApp` (the
- * reserved staff area, which owns its guard). Same chain, same marks.
- */
-export function registerRoute(
-  app: Hono<ApiEnv>,
-  method: RouteMethod,
-  path: string,
-  entry: AdmissionEntry,
-  handlers: readonly MiddlewareHandler<ApiEnv>[],
-): void {
-  onOf(app)(method, path, ...registrationChain(entry, handlers));
-}
-
 /** App-level: makes the policy and this request's fresh actor promises available to `admit`. */
 export function installRequestPolicy(
   runtime: RequestPolicyRuntime,
@@ -302,7 +310,7 @@ export function installRequestPolicy(
 }
 
 /**
- * App-level, registered after every other `use("*")` and before the domain
+ * App-level, registered after every other `use` of its chain and before the domain
  * routes: every handler that can answer this request must belong to a
  * registration that begins with its admission or trust declaration. A handler
  * registered any other way (a raw Hono registration or `use`, in front of or
@@ -312,7 +320,9 @@ export function installRequestPolicy(
 export function requireAdmissionDeclaration(): MiddlewareHandler<ApiEnv> {
   const guard: MiddlewareHandler<ApiEnv> = async (c, next) => {
     const downstream = matchedRoutes(c).slice(c.req.routeIndex + 1);
-    if (downstream.every((route) => registrationOf(route.handler) !== undefined)) {
+    const terminal = downstream.findIndex((route) => marked(route.handler, TERMINAL_MARK));
+    const reachable = terminal === -1 ? downstream : downstream.slice(0, terminal + 1);
+    if (reachable.every((route) => registrationOf(route.handler) !== undefined)) {
       await next();
       return;
     }
@@ -323,7 +333,7 @@ export function requireAdmissionDeclaration(): MiddlewareHandler<ApiEnv> {
         message: "authenticated_request_surface_missing",
         adapter: "hono",
         method: c.req.method,
-        route: routePath(c, -1),
+        route: reachable.at(-1)?.path,
         requestId,
       }),
     );
@@ -342,7 +352,7 @@ export function requireAdmissionDeclaration(): MiddlewareHandler<ApiEnv> {
 }
 
 function admissionOf(
-  declaration: AdmissionDeclaration,
+  declaration: CustomerDeclaration,
   c: Context<ApiEnv>,
 ): AuthenticatedRequestAdmission {
   switch (declaration.kind) {
@@ -369,7 +379,7 @@ function admissionOf(
 type RuleActor = { actorUserId: string; workspaceId?: string };
 
 function rateRules(
-  declaration: AdmissionDeclaration,
+  declaration: CustomerDeclaration,
   c: Context<ApiEnv>,
 ): RateLimitRule<RuleActor>[] {
   const tier = declaration.tier ?? defaultTierForMethod(c.req.method);
@@ -418,6 +428,7 @@ async function diagnoseResponse(response: Response) {
 export function admit(
   declaration: AdmissionDeclaration,
 ): MiddlewareHandler<ApiEnv> {
+  if (declaration.kind === "staff") return admitStaff(declaration);
   return async (c, next) => {
     const runtime = c.get("policyRuntime");
     const actors = c.get("requestActors");

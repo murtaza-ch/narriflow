@@ -22,6 +22,8 @@ const contentCounts = {
   generationFinishings: true, reviewerOptOuts: true,
   // Accepted notices are protected content until their own bounded retention removes them.
   grantPauseNotifications: true, webhookDisabledNotifications: true, retentionNotices: true, outboundDeliveries: true,
+  // What staff gave a Workspace is not the purchaser's to discard.
+  creditGrants: true, limitOverrides: true,
 } as const;
 
 export const pendingBusinessWorkspaceSelection = {
