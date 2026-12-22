@@ -47,9 +47,9 @@ class NativeFileRuntime:
                 raise ExecutionControlError('execution_start_unconfirmed' if error.code=='media_process_start_unconfirmed' else 'execution_authority_lost') from None
             raise SourceFetchFailure('source_download_failed',True) from None
 
-    async def download(self,source,work,*,attempts=None):
+    async def download(self,source,work,*,attempts=None,timeout=2700):
         path=work/'original.bin'
-        body={'source':source,'outputPath':str(path.resolve()),'deadlineMs':max(1,int(min(2700,self.session.remaining_seconds)*1000))}
+        body={'source':source,'outputPath':str(path.resolve()),'deadlineMs':max(1,int(min(timeout,self.session.remaining_seconds)*1000))}
         if attempts is not None:body['attempts']=attempts
         # The downloader prints its percent when the length is declared; the session throttles what it sends.
         report=lambda line:report_progress_line(line,lambda percent:self.session.report_progress('downloading',percent))

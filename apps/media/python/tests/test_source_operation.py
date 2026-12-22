@@ -9,7 +9,8 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from narriflow_media.fetch import FileSnapshot,SourceFetchFailure
+from narriflow_media.control import ExecutionControlError
+from narriflow_media.fetch import SHARPER_TRANSFER_SECONDS,FileSnapshot,SourceFetchFailure
 from narriflow_media.file_source_runtime import publish_original
 from narriflow_media.source_runtime import run_fetch_source,run_pin_source,run_service_youtube_source
 from narriflow_media.transfer import WorkPackage, _wire
@@ -29,7 +30,7 @@ class SourceOperationTests(unittest.IsolatedAsyncioTestCase):
             "durationSeconds":120,"wholeSource":True,"audioStartTimeSec":0,
             "probeVersion":"normalized-probe-v1","toolchainFingerprint":"a"*64}
         command = {"kind":"youtube_source","audioPolicy":"pending_pack","projectId":project_id,"sourceRevision":1,"mediaId":"dQw4w9WgXcQ",
-            "maxSourceSeconds":3600,"sourceAudioId": audio_id, "toolchainFingerprint":"a"*64,"probeVersion":"normalized-probe-v1",
+            "maxSourceSeconds":3600,"maxShortSidePx":1080,"sourceAudioId": audio_id, "toolchainFingerprint":"a"*64,"probeVersion":"normalized-probe-v1",
             "existingSourceAudio":audio if seeded else None,"languageProbe":None}
         package = WorkPackage("fetch_source","b"*64,_wire(command),_wire([]),_wire([]),_wire(fence))
         class Runtime:
@@ -106,7 +107,7 @@ class SourceOperationTests(unittest.IsolatedAsyncioTestCase):
         session,package,trace,_runtime,_sink,_verify,_fetch = self.fixture()
         downloads=[]
         class Runtime:
-            async def download(self,source,work,attempts=None):
+            async def download(self,source,work,attempts=None,timeout=None):
                 assert attempts==1
                 downloads.append(source);raise SourceFetchFailure("download_reached")
         class Sink:
@@ -127,7 +128,7 @@ class SourceOperationTests(unittest.IsolatedAsyncioTestCase):
             return SimpleNamespace(url="https://api.fastsaver.io/v1/tunnel?id=x",duration_seconds=60)
         for code,expected,retryable in [("remote_media_invalid_content_type","source_download_failed",True),("remote_media_too_large","remote_media_too_large",False)]:
             class Runtime:
-                async def download(self,source,work,attempts=None):raise SourceFetchFailure(code)
+                async def download(self,source,work,attempts=None,timeout=None):raise SourceFetchFailure(code)
             with self.subTest(code=code), tempfile.TemporaryDirectory() as directory:
                 with self.assertRaises(SourceFetchFailure) as raised:
                     await run_service_youtube_source(session,package,Path(directory),token="apify_api_"+"T"*36,
@@ -139,7 +140,7 @@ class SourceOperationTests(unittest.IsolatedAsyncioTestCase):
         async def resolve(token,media_id,timeout,request):
             return SimpleNamespace(url="https://api.fastsaver.io/v1/tunnel?id=x",duration_seconds=60)
         class Runtime:
-            async def download(self,source,work,attempts=None):return work/"original.mp4","video/mp4"
+            async def download(self,source,work,attempts=None,timeout=None):return work/"original.mp4","video/mp4"
             async def remux_faststart(self,path,work):return path
         for code,expected,retryable in [("source_audio_video_mismatch","source_download_failed",True),("ingest_max_duration_exceeded","ingest_max_duration_exceeded",False)]:
             with self.subTest(code=code), tempfile.TemporaryDirectory() as directory, \
@@ -156,7 +157,7 @@ class SourceOperationTests(unittest.IsolatedAsyncioTestCase):
         async def resolve(token,media_id,timeout,request):
             return SimpleNamespace(url="https://api.fastsaver.io/v1/tunnel?id=x",duration_seconds=60)
         class Runtime:
-            async def download(self,source,work,attempts=None):
+            async def download(self,source,work,attempts=None,timeout=None):
                 path=work/"original.mp4";path.write_bytes(b"v");return path,"video/mp4"
             async def remux_faststart(self,path,work):return path
             async def probe(self,path):return {"durationSec":60.0,"hasAudio":True,"hasVideo":path.name=="original.mp4","probeVersion":"normalized-probe-v1",
@@ -171,6 +172,89 @@ class SourceOperationTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory:
             await run_service_youtube_source(session,package,Path(directory),token="apify_api_"+"T"*36,sink_class=Sink,resolve=resolve,runtime=Runtime())
         self.assertEqual((pads,events),([None],["audio","video"]))
+
+    async def service_import(self,*,limit=2160,failure=None,cut_sound=0.0,usual_failure=None):
+        """One service import over fakes. `failure` breaks a step of the 2160p file. Returns the trace and the qualities asked for."""
+        session,package,_trace,_runtime,_sink,_verify,_fetch = self.fixture()
+        package=WorkPackage("fetch_source",package.input_hash,_wire({**package.command,"maxShortSidePx":limit}),_wire([]),_wire([{"role":"source_video","contentTypes":["video/mp4"]}]),_wire(session.fence))
+        trace,asked,failure=[],[],failure or {}
+        def step(name,work):
+            sharper=work.name=="sharper"
+            trace.append(f"2160p {name}" if sharper else name)
+            if sharper and name in failure:raise failure[name]
+            if not sharper and usual_failure is not None:raise usual_failure
+        def request(*,max_short_side,**options):
+            asked.append(max_short_side)
+        async def resolve(token,media_id,timeout,request):
+            return SimpleNamespace(url="https://api.fastsaver.io/v1/tunnel?id=x",duration_seconds=None)
+        class Runtime:
+            async def download(self,source,work,attempts=None,timeout=None):
+                step("download",work);assert timeout==(SHARPER_TRANSFER_SECONDS if work.name=="sharper" else 2700)
+                path=work/"original.bin";path.write_bytes(b"raw");return path,"video/mp4"
+            async def remux_faststart(self,path,work):
+                step("remux",work);output=work/"original.mp4";path.rename(output);return output
+            async def probe(self,path):
+                seconds=120.0-(cut_sound if path.name=="audio.m4a" and path.parent.name=="sharper" else 0)
+                return {"durationSec":seconds,"hasAudio":True,"hasVideo":path.name=="original.mp4","probeVersion":"normalized-probe-v1",
+                    "facts":{"audios":[{"index":1,"codec":"aac","sampleRate":48000,"channels":2,"startTimeSec":0}],"videos":[]}}
+            async def hash(self,path):return FileSnapshot.read(path),hashlib.sha256(path.read_bytes()).hexdigest()
+            async def extract_audio(self,path,probe,work,*,pad_to_seconds=None):
+                audio=work/"audio.m4a";audio.write_bytes(b"a");return audio
+        class Sink:
+            def __init__(self,*args,**options):pass
+            async def audio_ready(self,artifact):trace.append("audio published")
+            async def video_ready(self,video,audio):
+                trace.append("video published");assert video.path.is_file()
+                if "publish" in failure:raise failure["publish"]
+        with tempfile.TemporaryDirectory() as directory,patch("narriflow_media.source_runtime.log_sharper_failure") as log, \
+                patch("narriflow_media.source_runtime.curl_request",request):
+            try:await run_service_youtube_source(session,package,Path(directory),token="apify_api_"+"T"*36,sink_class=Sink,resolve=resolve,runtime=Runtime())
+            except Exception as error:trace.append(error.code)
+            if log.called:self.assertFalse((Path(directory)/"sharper").exists())
+            return trace,asked,[entry.args[0].code for entry in log.call_args_list]
+
+    usual_trace=["download","remux","audio published","video published"]
+
+    async def test_a_1080p_command_makes_one_1080p_import_as_before(self):
+        self.assertEqual(await self.service_import(limit=1080),(self.usual_trace,[1080],[]))
+
+    async def test_a_4k_plan_publishes_the_best_picture_up_to_2160p_from_one_download(self):
+        self.assertEqual(await self.service_import(),(["2160p download","2160p remux","audio published","video published"],[2160],[]))
+
+    async def test_a_2160p_file_that_cannot_be_used_ends_in_1080p_in_the_same_operation(self):
+        for name,options,code in [
+            ("refused",{"failure":{"download":SourceFetchFailure("source_provider_access_denied")}},"source_provider_access_denied"),
+            ("over 10 GiB",{"failure":{"download":SourceFetchFailure("remote_media_too_large")}},"remote_media_too_large"),
+            ("over the transfer time",{"failure":{"download":SourceFetchFailure("worker_invalid_payload")}},"worker_invalid_payload"),
+            ("no remux",{"failure":{"remux":SourceFetchFailure("source_download_failed",True)}},"source_download_failed"),
+            ("sound cut short",{"cut_sound":3.6},"source_download_failed")]:
+            with self.subTest(name):
+                trace,asked,log=await self.service_import(**options)
+                self.assertEqual((trace[-4:],asked,log),(self.usual_trace,[2160,1080],[code]))
+                self.assertEqual(trace.count("audio published"),1)
+
+    async def test_a_failure_that_1080p_shares_is_not_asked_twice(self):
+        for code in ["source_link_unavailable","ingest_max_duration_exceeded"]:
+            self.assertEqual(await self.service_import(failure={"download":SourceFetchFailure(code)}),(["2160p download",code],[2160],[]))
+
+    async def test_when_1080p_fails_too_its_own_failure_ends_the_attempt(self):
+        trace,asked,_log=await self.service_import(failure={"download":SourceFetchFailure("source_provider_access_denied")},usual_failure=SourceFetchFailure("source_link_unavailable"))
+        self.assertEqual((trace,asked),(["2160p download","download","source_link_unavailable"],[2160,1080]))
+
+    async def test_lost_authority_or_a_failed_upload_never_starts_the_1080p_import(self):
+        lost=ExecutionControlError("execution_authority_lost")
+        self.assertEqual((await self.service_import(failure={"download":lost}))[:2],(["2160p download","execution_authority_lost"],[2160]))
+        self.assertEqual((await self.service_import(failure={"publish":lost}))[:2],
+            (["2160p download","2160p remux","audio published","video published","execution_authority_lost"],[2160]))
+
+    async def test_a_command_without_a_known_quality_limit_is_refused(self):
+        for limit in [None,1440]:
+            session,package,trace,runtime,sink,verify,fetch = self.fixture()
+            package=WorkPackage("fetch_source",package.input_hash,_wire({**package.command,"maxShortSidePx":limit}),_wire([]),_wire([]),_wire(session.fence))
+            with self.assertRaisesRegex(SourceFetchFailure,"source_runtime_invalid"):
+                await run_fetch_source(session,package,Path("/unused"),mode="local",development=True,
+                    token_server_home=Path("/trusted/token-helper"),runtime_class=runtime,sink_class=sink,verify_runtime=verify,fetch=fetch)
+            self.assertEqual(trace,[])
 
     async def test_the_measured_duration_enforces_the_plan_cap_before_any_hash_or_extraction(self):
         calls=[]
