@@ -1,7 +1,7 @@
 import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 import type { InferResponseType } from "hono/client";
 import { scopedKey, STALE_TIME, type WorkspaceScope } from "../core";
-import { liveRead } from "../progress/live-read";
+import { type LiveReadQuery, liveRead } from "../progress/live-read";
 import type { ProjectTab } from "@narriflow/validators/api/projects";
 import { canonicalListFilters, listRequestQuery, type ProjectListFilters } from "./filters";
 import type { ProjectsClient } from "./index";
@@ -29,9 +29,9 @@ export function projectThumbnailRefreshInterval(items: readonly { thumbnail?: { 
  * active, on the shared down cadence, whichever is sooner. With the socket up,
  * patches re-read it.
  */
-function projectListRefreshInterval(items: readonly ProjectListPage["items"][number][], down: boolean): number | false {
+function projectListRefreshInterval<TData>(query: LiveReadQuery<TData>, items: readonly ProjectListPage["items"][number][], down: boolean): number | false {
   const renewal = projectThumbnailRefreshInterval(items);
-  const live = liveRead({ inFlight: () => down && items.some((item) => item.progress.active), down }).refetchInterval({ state: { data: undefined } });
+  const live = liveRead<TData>({ inFlight: () => down && items.some((item) => item.progress.active), down }).refetchInterval(query);
   return renewal !== false && live !== false ? Math.min(renewal, live) : renewal || live;
 }
 
@@ -66,7 +66,7 @@ export const projectQueries = {
     return queryOptions<HomeData>({
       queryKey: scopedKey(scope, "projects", PROJECT_RESOURCES.home),
       staleTime: STALE_TIME.default,
-      refetchInterval: (query) => projectListRefreshInterval(query.state.data?.items ?? [], down),
+      refetchInterval: (query) => projectListRefreshInterval(query, query.state.data?.items ?? [], down),
       queryFn: async ({ signal }): Promise<HomeData> =>
         (await client.home.$get(undefined, withSignal(signal))).json() as Promise<HomeData>,
     });
@@ -99,7 +99,7 @@ export const projectQueries = {
           await client.projects.$get({ query: listRequestQuery(filters, pageParam) }, withSignal(signal))
         ).json() as Promise<ProjectListPage>,
       getNextPageParam: (last: ProjectListPage) => last.nextCursor,
-      refetchInterval: (query) => projectListRefreshInterval(query.state.data?.pages.flatMap((page) => page.items) ?? [], down),
+      refetchInterval: (query) => projectListRefreshInterval(query, query.state.data?.pages.flatMap((page) => page.items) ?? [], down),
     });
   },
 

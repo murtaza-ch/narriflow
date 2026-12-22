@@ -8,6 +8,7 @@ import { exportQueries } from "../exports/queries";
 import type { ProjectsClient } from "../projects";
 import { projectQueries } from "../projects/queries";
 import type { ProgressMessage } from "./events";
+import { liveRead } from "./live-read";
 import type { ProgressSocketOptions, StreamEnd } from "./socket";
 import { fakeTransport } from "./test-support";
 import { createWorkspaceProgressHub } from "./workspace";
@@ -104,6 +105,8 @@ function tab({ active = true, thumbnailExpiresInMs = null, pages = 1 }: { active
       runs[0]!.onStatus?.({ state: "open", attempt: 0 });
     },
     push: (message: ProgressMessage) => runs[0]!.onEvent(message),
+    /** Every screen renders again with fresh options, as React does. */
+    rerender() { home.setOptions(homeOptions()); list.setOptions(listOptions()); },
     status: (state: "open" | "reconnecting") => runs[0]!.onStatus?.(state === "open" ? { state, attempt: 0 } : { state, attempt: 1, retryInMs: 1_000, error: null }),
     hold(read: string) {
       let release!: () => void;
@@ -173,9 +176,10 @@ describe("a hidden tab of a busy Workspace", () => {
     page.stop();
   });
 
+  // Home stays fresh for 30 s, longer than these tabs are hidden: only a mark brings it back on return.
   test("a change owed before the tab hid is read on return, not while hidden", async () => {
     const page = await mounted();
-    await page.push({ kind: "notice", notice: { kind: "clip", id: PROJECT } });
+    await page.push({ kind: "notice", notice: { kind: "project", id: PROJECT } });
     await advance(1_000);
     focusManager.setFocused(false);
     await advance(10_000);
@@ -183,24 +187,24 @@ describe("a hidden tab of a busy Workspace", () => {
     focusManager.setFocused(true);
     await advance(20_000);
     // Reads past their own freshness come along; none is made twice.
-    expect(page.reads["render states"]).toBe(1);
+    expect(page.reads.home).toBe(1);
     expect(Math.max(...Object.values(page.reads))).toBe(1);
     page.stop();
   });
 
   test("changes during a read still in flight when the tab hid: it is read once more, on return, however many there were", async () => {
     const page = await mounted();
-    const release = page.hold("render states");
-    void page.queryClient.refetchQueries({ queryKey: scopedKey(scope, "exports", "render-states", PROJECT) });
+    const release = page.hold("home");
+    void page.queryClient.refetchQueries({ queryKey: scopedKey(scope, "projects", "home") });
     await settle();
     focusManager.setFocused(false);
-    for (let i = 0; i < 20; i += 1) await page.push({ kind: "notice", notice: { kind: "clip", id: PROJECT } });
+    for (let i = 0; i < 20; i += 1) await page.push({ kind: "notice", notice: { kind: "project", id: PROJECT } });
     release();
     await advance(10_000);
-    expect(page.reads["render states"]).toBe(1);
+    expect(page.reads.home).toBe(1);
     focusManager.setFocused(true);
     await advance(10_000);
-    expect(page.reads["render states"]).toBe(2);
+    expect(page.reads.home).toBe(2);
     page.stop();
   });
 
@@ -306,5 +310,95 @@ describe("Home and the explorer while the Workspace socket is down", () => {
     await advance(5 * MINUTE);
     expect(short.reads.home).toBeGreaterThanOrEqual(14);
     short.stop();
+  });
+
+  test("a Home that renders again every 5 s still reads its active card on the down cadence", async () => {
+    const page = await opened({});
+    page.status("reconnecting");
+    const times: number[] = [];
+    await advance(10 * MINUTE, (elapsed) => {
+      while (times.length < page.reads.home!) times.push(elapsed);
+      if (elapsed % 5_000 === 0) page.rerender();
+    });
+    expect(times.length).toBeGreaterThanOrEqual(13);
+    expect(busiestMinute(times)).toBeLessThanOrEqual(2);
+    page.stop();
+  });
+});
+
+describe("the live read's deadline", () => {
+  /** One mounted live read whose options are set again, as fresh objects, as often as its component renders. */
+  function reader(key: string) {
+    const queryClient = createApiQueryClient();
+    const reads: number[] = [];
+    let down = false;
+    let fail = false;
+    const options = () => ({
+      queryKey: [key], retry: false,
+      queryFn: async () => { reads.push(Date.now()); if (fail) throw new Error("unavailable"); return { active: true }; },
+      ...liveRead<{ active: boolean }>({ inFlight: () => true, down }),
+    });
+    const observer = new QueryObserver(queryClient, options());
+    const stop = observer.subscribe(() => {});
+    return {
+      reads,
+      rerender: () => observer.setOptions(options()),
+      set(next: { down?: boolean; fail?: boolean }) { down = next.down ?? down; fail = next.fail ?? fail; observer.setOptions(options()); },
+      stop() { stop(); queryClient.clear(); },
+    };
+  }
+  const gaps = (times: number[]) => times.slice(1).map((at, index) => at - times[index]!);
+
+  for (const every of [250, 750, 5_000]) {
+    test(`a component that renders every ${every} ms still reads every 60 to 90 s, 30 to 45 s while down, failures included`, async () => {
+      const read = reader("render");
+      const render = (elapsed: number) => { if (elapsed % every === 0) read.rerender(); };
+      await advance(10 * MINUTE, render);
+      expect(read.reads.length).toBeGreaterThanOrEqual(6);
+      expect(Math.min(...gaps(read.reads))).toBeGreaterThanOrEqual(60_000);
+      // A read is late by at most the due window and one step of this clock.
+      expect(Math.max(...gaps(read.reads))).toBeLessThanOrEqual(91_500);
+      for (const fail of [false, true]) {
+        read.set({ down: true, fail });
+        await advance(2 * MINUTE, render);
+        read.reads.length = 0;
+        await advance(10 * MINUTE, render);
+        expect(Math.min(...gaps(read.reads))).toBeGreaterThanOrEqual(30_000);
+        expect(Math.max(...gaps(read.reads))).toBeLessThanOrEqual(46_500);
+      }
+      read.stop();
+    });
+  }
+
+  test("sockets that drop 10 minutes after the last read: 40 tabs read across the whole period, not together", async () => {
+    const tabs: ReturnType<typeof quiet>[] = [];
+    /** A tab on a healthy page with nothing the live read follows, until its socket drops. */
+    function quiet(index: number) {
+      const queryClient = createApiQueryClient();
+      const reads: number[] = [];
+      let down = false;
+      const options = () => ({ queryKey: ["tab", index], queryFn: async () => { reads.push(Date.now()); return {}; }, ...liveRead<object>({ inFlight: () => down, down }) });
+      const observer = new QueryObserver(queryClient, options());
+      const stop = observer.subscribe(() => {});
+      return { reads, drop() { down = true; observer.setOptions(options()); }, stop() { stop(); queryClient.clear(); } };
+    }
+    for (let index = 0; index < 40; index += 1) {
+      tabs.push(quiet(index));
+      await settle();
+      // The deploy's snapshot reached them within milliseconds of one another.
+      jest.advanceTimersByTime(1 + (index % 7));
+    }
+    await advance(10 * MINUTE);
+    expect(tabs.every((each) => each.reads.length === 1)).toBe(true);
+    const dropped = Date.now();
+    for (const each of tabs) each.drop();
+    await advance(MINUTE);
+    const first = tabs.map((each) => each.reads[1]! - dropped);
+    expect(Math.max(...first)).toBeLessThanOrEqual(46_000);
+    expect(Math.min(...first)).toBeLessThan(15_000);
+    expect(Math.max(...first)).toBeGreaterThan(30_000);
+    // No 5 seconds holds more than a quarter of them.
+    for (const start of first) expect(first.filter((at) => at >= start && at < start + 5_000).length).toBeLessThanOrEqual(10);
+    for (const each of tabs) each.stop();
   });
 });

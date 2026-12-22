@@ -2,7 +2,7 @@
 
 import { CLIENT_ERROR_CODES, invalidateScoped } from "@narriflow/api-client/core";
 import { ingestKeys, ingestSnapshotQueryOptions } from "@narriflow/api-client/ingest";
-import { liveRead, liveReadDelayMs, nextStreamDown, useProgressStream } from "@narriflow/api-client/progress";
+import { liveRead, nextStreamDown, useProgressStream } from "@narriflow/api-client/progress";
 import type { WorkflowStageUpdatedEvent } from "@narriflow/validators";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -48,7 +48,7 @@ export function useIngestStream(
   initial: IngestStreamState,
   {
     attempt = 0,
-    downDelayMs = () => liveReadDelayMs(true),
+    downDelayMs,
   }: { attempt?: number; /** Scales the stream-down wait in tests. */ downDelayMs?: () => number } = {},
 ): IngestStreamState {
   const runtime = useApiRuntime();

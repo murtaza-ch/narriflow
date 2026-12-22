@@ -1,5 +1,8 @@
-import { liveReadDelayMs } from "@narriflow/api-client/progress";
+import { type LiveReadQuery, liveRead } from "@narriflow/api-client/progress";
 import type { ClipExportSnapshot } from "@narriflow/validators";
+
+/** The part of the export detail its refresh reads. */
+type ExportRefreshData = { status: ClipExportSnapshot["status"]; variants: readonly { hasAsset: boolean }[] };
 
 /** Statuses whose formats may still change, by the worker or a retry: the page follows the progress stream. */
 export const ACTIVE_EXPORT_STATUSES: ReadonlySet<string> = new Set(["queued", "rendering", "partial_ready"]);
@@ -22,10 +25,7 @@ export const FILE_URL_REFRESH_MS = 45 * 60_000;
  * files renews their signed links every 45 minutes so they never expire on
  * screen. Otherwise it never repeats.
  */
-export function exportRefreshMs(
-  state: { status: ClipExportSnapshot["status"] | undefined; streamDown: boolean; hasFiles: boolean },
-  delayMs: (down: boolean) => number = liveReadDelayMs,
-): number | false {
-  if (state.status && RENDERING_EXPORT_STATUSES.has(state.status)) return delayMs(state.streamDown);
-  return state.status && state.hasFiles ? FILE_URL_REFRESH_MS : false;
+export function exportRefreshMs(query: LiveReadQuery<ExportRefreshData>, streamDown: boolean): number | false {
+  const live = liveRead<ExportRefreshData>({ inFlight: (data) => data !== undefined && RENDERING_EXPORT_STATUSES.has(data.status), down: streamDown }).refetchInterval(query);
+  return live || (query.state.data?.variants.some((variant) => variant.hasAsset) ? FILE_URL_REFRESH_MS : false);
 }

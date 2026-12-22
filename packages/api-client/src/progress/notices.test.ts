@@ -230,8 +230,9 @@ describe("the live read", () => {
       expect(delay).toBeLessThanOrEqual(90_000);
     }
     const inFlight = (data: number | undefined) => data === 1;
-    const at = (data: number | undefined) => ({ state: { data } });
-    expect(liveRead<number>({ inFlight }).refetchInterval(at(1))).toBeGreaterThanOrEqual(60_000);
+    // Just read: a whole period is left.
+    const at = (data: number | undefined) => ({ state: { data, dataUpdatedAt: Date.now(), errorUpdatedAt: 0 } });
+    expect(liveRead<number>({ inFlight }).refetchInterval(at(1))).toBeGreaterThan(59_000);
     expect(liveRead<number>({ inFlight, down: true }).refetchInterval(at(1))).toBeLessThanOrEqual(45_000);
     expect(liveRead<number>({ inFlight }).refetchInterval(at(2))).toBe(false);
     expect(liveRead<number>({ inFlight, down: true }).refetchInterval(at(2))).toBe(false);
@@ -239,8 +240,8 @@ describe("the live read", () => {
   });
 
   test("follows up 2, 5, 10 and 20 s after an action, then the shared cadence", () => {
-    const at = { state: { data: undefined } };
-    const after = (elapsed: number) => liveRead({ inFlight: () => true, since: 0, now: () => elapsed, delayMs: () => 60_000 }).refetchInterval(at);
+    // Each follow-up has just been read.
+    const after = (elapsed: number) => liveRead({ inFlight: () => true, since: 0, now: () => elapsed, delayMs: () => 60_000 }).refetchInterval({ state: { data: undefined, dataUpdatedAt: elapsed, errorUpdatedAt: 0 } });
     expect(FOLLOW_UP_READS_MS).toEqual([2_000, 5_000, 10_000, 20_000]);
     expect(after(0)).toBe(2_000);
     expect(after(2_000)).toBe(3_000);

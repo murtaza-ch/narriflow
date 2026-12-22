@@ -150,12 +150,7 @@ export function ExportDeliveryClient({
 		refetchOnMount: false,
 		refetchOnWindowFocus: false,
 		// The live read while the export renders, and the signed-URL expiry refresh once it holds files.
-		refetchInterval: (query) =>
-			exportRefreshMs({
-				status: query.state.data?.status,
-				streamDown,
-				hasFiles: query.state.data?.variants.some((variant) => variant.hasAsset) ?? false,
-			}),
+		refetchInterval: (query) => exportRefreshMs(query, streamDown),
 		refetchIntervalInBackground: false,
 	});
 	// The last good read; the screen unmounts this view in the render where the read is gone.
