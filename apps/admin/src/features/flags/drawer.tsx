@@ -11,23 +11,18 @@ import { DetailDrawer } from "../../components/detail-drawer";
 import { ErrorState } from "../../components/error-state";
 import { Property, PropertyList } from "../../components/property-list";
 import { Timeline } from "../../components/timeline";
-import { auditTimeline } from "../../lib/audit-outcome";
+import { auditTimeline } from "../../lib/action-words";
 import { useAdminApi } from "../../lib/use-admin-api";
 import { useStaffNames } from "../../lib/use-staff-names";
 import { tierName } from "../../components/workspace-status";
 import { ConfigureFlag, ResetFlag } from "./actions";
 import { FlagState } from "./labels";
 
-/** How a change in the flag's history reads. The route passes the audit words in. */
-type ActionWords = (action: string) => string;
-
 export function FlagDrawer({
   flagKey,
-  actionWords,
   onClose,
 }: {
   flagKey: string | undefined;
-  actionWords: ActionWords;
   onClose(): void;
 }) {
   const { transport, scope } = useAdminApi();
@@ -53,7 +48,7 @@ export function FlagDrawer({
       }
     >
       {flag ? (
-        <Flag flag={flag} actionWords={actionWords} />
+        <Flag flag={flag} />
       ) : result.error ? (
         <ErrorState error={result.error} onRetry={() => void result.refetch()} />
       ) : result.isSuccess ? (
@@ -68,7 +63,7 @@ export function FlagDrawer({
 }
 
 /** Each block is a child of the drawer body, which draws the hairlines between them. */
-function Flag({ flag, actionWords }: { flag: AdminFlagRow; actionWords: ActionWords }) {
+function Flag({ flag }: { flag: AdminFlagRow }) {
   const { byEmail } = useStaffNames();
   return (
     <>
@@ -105,12 +100,12 @@ function Flag({ flag, actionWords }: { flag: AdminFlagRow; actionWords: ActionWo
           </Property>
         ) : null}
       </PropertyList>
-      <RecentChanges flagKey={flag.key} actionWords={actionWords} />
+      <RecentChanges flagKey={flag.key} />
     </>
   );
 }
 
-function RecentChanges({ flagKey, actionWords }: { flagKey: string; actionWords: ActionWords }) {
+function RecentChanges({ flagKey }: { flagKey: string }) {
   const { transport, scope } = useAdminApi();
   const { byUserId } = useStaffNames();
   const result = useQuery(
@@ -130,7 +125,6 @@ function RecentChanges({ flagKey, actionWords }: { flagKey: string; actionWords:
           entries={result.data.items.map((event) => ({
             id: event.id,
             at: event.startedAt,
-            title: actionWords(event.action),
             ...auditTimeline({ ...event, staffEmail: byUserId.get(event.staffUserId) ?? event.staffEmail }),
           }))}
         />

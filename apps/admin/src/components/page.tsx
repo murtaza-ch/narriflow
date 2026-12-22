@@ -1,6 +1,7 @@
 import { Box, Flex, Heading, Stack, Text } from "@chakra-ui/react";
-import { Link, type LinkProps } from "@tanstack/react-router";
+import { Link, type LinkProps, useLocation } from "@tanstack/react-router";
 import { type ReactNode, useEffect } from "react";
+import { ScrollStrip } from "./scroll-strip";
 
 /** Lists and analytics read wider than records. */
 export const CONTENT_WIDTH = { list: "1440px", record: "1200px" } as const;
@@ -75,41 +76,36 @@ export interface PageTab {
 
 /** Each tab is a child route, so a tab's code and reads load when it is opened. */
 export function DetailTabs({ tabs }: { tabs: readonly PageTab[] }) {
+  const path = useLocation({ select: (location) => location.pathname });
   return (
-    <Flex
-      as="nav"
-      aria-label="Sections"
-      gap="4"
-      overflowX="auto"
-      overflowY="hidden"
-      flexShrink={0}
-      borderBottomWidth="1px"
-      borderColor="border.subtle"
-      css={{ scrollbarWidth: "none", "&::-webkit-scrollbar": { display: "none" } }}
-    >
-      {tabs.map((tab) => (
-        <Box
-          // Tabs of one route differ only in their params.
-          key={JSON.stringify([tab.link.to, tab.link.params])}
-          asChild
-          flexShrink={0}
-          py="2.5"
-          px="1"
-          fontSize="13px"
-          lineHeight="20px"
-          fontWeight="500"
-          color="fg.muted"
-          borderBottomWidth="2px"
-          borderColor="transparent"
-          _hover={{ color: "fg" }}
-          _currentPage={{ color: "fg", borderColor: "accent.solid" }}
-          _focusVisible={{ outlineOffset: "-2px" }}
-        >
-          <Link {...tab.link} activeOptions={{ exact: true, includeSearch: false }} replace resetScroll={false}>
-            {tab.label}
-          </Link>
-        </Box>
-      ))}
-    </Flex>
+    <Box as="nav" aria-label="Sections" flexShrink={0} borderBottomWidth="1px" borderColor="border.subtle">
+      <ScrollStrip current={path}>
+        <Flex gap="4" w="max-content">
+          {tabs.map((tab) => (
+            <Box
+              // Tabs of one route differ only in their params.
+              key={JSON.stringify([tab.link.to, tab.link.params])}
+              asChild
+              flexShrink={0}
+              py="2.5"
+              px="1"
+              fontSize="13px"
+              lineHeight="20px"
+              fontWeight="500"
+              color="fg.muted"
+              borderBottomWidth="2px"
+              borderColor="transparent"
+              _hover={{ color: "fg" }}
+              _currentPage={{ color: "fg", borderColor: "accent.solid" }}
+              _focusVisible={{ outlineOffset: "-2px" }}
+            >
+              <Link {...tab.link} activeOptions={{ exact: true, includeSearch: false }} replace resetScroll={false}>
+                {tab.label}
+              </Link>
+            </Box>
+          ))}
+        </Flex>
+      </ScrollStrip>
+    </Box>
   );
 }

@@ -144,3 +144,5 @@ Column `meta`:
 | `label` | Name under "Columns" when `header` is not a string. |
 
 A column with the id `actions` is the row menu: it is pinned right. Choose default columns that fit a 1440px screen. A table that does not fit scrolls inside its panel, and its header then no longer sticks to the page.
+
+A row of tabs or views that can be wider than a phone goes in a `ScrollStrip`: it brings the selected one into view and fades the cut edge.

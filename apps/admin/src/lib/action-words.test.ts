@@ -9,6 +9,8 @@ describe("audit words", () => {
   });
 
   test("only a finished action reads as done", () => {
+    expect(auditActionWords("user.suspend", "refused")).toBe("Tried to suspend user");
+    expect(auditActionWords("user.suspend", "running")).toBe("Trying to suspend user");
     expect(auditSentence("workspace.suspend", "succeeded")).toEqual({ lead: "suspended", tail: ".", about: "target" });
     expect(auditSentence("workspace.suspend", "refused").lead).toBe("tried to suspend");
     expect(auditSentence("workspace.suspend", "unknown").tail).toContain("never finished");

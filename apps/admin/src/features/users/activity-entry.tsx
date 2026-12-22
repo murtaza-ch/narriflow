@@ -3,11 +3,8 @@ import type { AdminUserActivityEntry } from "@narriflow/validators/admin/users";
 import { Link } from "@tanstack/react-router";
 import { AuditLink } from "../../components/audit-link";
 import type { TimelineEntry } from "../../components/timeline";
-import { auditTimeline } from "../../lib/audit-outcome";
+import { auditTimeline } from "../../lib/action-words";
 import { formatNumber, formatUtc } from "../../lib/format";
-
-/** How an audit action key reads. The route hands it in: the audit feature owns the words. */
-export type ActionWords = (action: string) => string;
 
 type Usage = Extract<AdminUserActivityEntry, { kind: "usage" }>;
 
@@ -25,14 +22,11 @@ function eventTitle(type: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-export function userActivityEntry(entry: AdminUserActivityEntry, actionWords: ActionWords): TimelineEntry {
+export function userActivityEntry(entry: AdminUserActivityEntry): TimelineEntry {
   const base = { id: entry.id, at: entry.at };
   if (entry.kind === "audit") {
-    return {
-      ...base,
-      title: <AuditLink id={entry.id}>{actionWords(entry.action)}</AuditLink>,
-      ...auditTimeline({ ...entry, startedAt: entry.at }),
-    };
+    const { title, ...event } = auditTimeline({ ...entry, startedAt: entry.at });
+    return { ...base, title: <AuditLink id={entry.id}>{title}</AuditLink>, ...event };
   }
   const workspace = (
     <ChakraLink asChild color="fg.muted" textDecoration="underline" textDecorationColor="border.emphasized">

@@ -14,7 +14,7 @@ const NONE: ScrollEdges = { overflowing: false, start: false, end: false };
  * Watches a horizontal scroll box. A table that fits is left without a scroll
  * box of its own, so its header can stick to the page; this says when that is.
  */
-export function useScrollEdges(): [(node: HTMLDivElement | null) => void, ScrollEdges] {
+export function useScrollEdges(): [(node: HTMLDivElement | null) => void, ScrollEdges, HTMLDivElement | null] {
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const [edges, setEdges] = useState(NONE);
 
@@ -46,5 +46,5 @@ export function useScrollEdges(): [(node: HTMLDivElement | null) => void, Scroll
     };
   }, [box]);
 
-  return [setBox, edges];
+  return [setBox, edges, box];
 }

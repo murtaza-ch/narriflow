@@ -12,24 +12,26 @@ export interface Bucket<Day> {
   to: string;
   /** Holds today, so it is not over. */
   partial: boolean;
+  /** The days left over at the start: fewer than the other buckets hold. */
+  short: boolean;
   /** Oldest first, never empty. */
   days: readonly Day[];
 }
 
 /**
  * One point per day, or per 7 days for ranges longer than `weeklyOver`. Weeks
- * are counted back from today, and the days left over join the oldest one, so
- * no total loses a day. The last day of `days` is today.
+ * are counted back from today; the days left over make a short first bucket, so
+ * no total loses a day and no bar holds more than a week. The last day is today.
  */
 export function bucketDays<Day extends { date: string }>(days: readonly Day[], weeklyOver = WEEKLY_OVER_DAYS): Bucket<Day>[] {
   const size = days.length > weeklyOver ? 7 : 1;
-  const count = Math.floor(days.length / size);
+  const count = Math.ceil(days.length / size);
   return Array.from({ length: count }, (_, index) => {
     const end = days.length - (count - 1 - index) * size;
-    const slice = days.slice(index === 0 ? 0 : end - size, end);
+    const slice = days.slice(Math.max(0, end - size), end);
     const first = slice[0] as Day;
     const last = slice[slice.length - 1] as Day;
-    return { key: first.date, from: first.date, to: last.date, partial: index === count - 1, days: slice };
+    return { key: first.date, from: first.date, to: last.date, partial: index === count - 1, short: slice.length < size, days: slice };
   });
 }
 

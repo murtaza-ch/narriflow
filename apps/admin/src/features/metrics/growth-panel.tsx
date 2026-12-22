@@ -52,7 +52,7 @@ export function GrowthPanel({
   return (
     <Panel
       title="Growth"
-      description={range === "365d" ? "The past year, in UTC days" : `Changes compare with the ${ADMIN_SERIES_RANGE_DAYS[range]} days before`}
+      description={range === "365d" ? "The past year, by week in UTC" : `Changes compare with the ${ADMIN_SERIES_RANGE_DAYS[range]} days before`}
       actions={
         <Flex align="center" gap="2">
           <RangePicker value={range} onChange={(next) => onChange({ range: next })} />

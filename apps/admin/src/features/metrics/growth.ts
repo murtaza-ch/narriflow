@@ -141,7 +141,8 @@ export const GROWTH: Readonly<Record<GrowthMetric, Definition>> = {
 /** The figures of every metric for the range, from a series that reaches it. */
 export function growthFigures(days: readonly AdminMetricsDay[], range: AdminSeriesRange) {
   const { current, previous } = splitRange(days, ADMIN_SERIES_RANGE_DAYS[range]);
-  const buckets = bucketDays(current);
+  // A short first week would start every line with a rise.
+  const buckets = bucketDays(current).filter((bucket) => !bucket.short);
   return {
     days: current,
     metrics: GROWTH_METRICS.map((id) => {
@@ -169,6 +170,7 @@ export function chartPoints(buckets: readonly Bucket<AdminMetricsDay>[], definit
     key: bucket.key,
     title: rangeLabel(bucket, now),
     partial: bucket.partial,
+    short: bucket.short,
     values: definition.point(bucket.days),
     more: definition.more?.(bucket.days),
   }));

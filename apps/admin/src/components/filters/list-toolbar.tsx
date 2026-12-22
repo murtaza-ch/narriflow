@@ -5,7 +5,7 @@ import { type AdminSort, type AdminSortDirection, parseAdminSort } from "@narrif
 import { ArrowDown, ArrowDownUp, ArrowUp } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { matchesView } from "../../lib/saved-views";
-import { useScrollEdges } from "../table/use-scroll-edges";
+import { ScrollStrip } from "../scroll-strip";
 import type { ListState } from "../../lib/use-list-query";
 import { FilterMenu } from "./filter-menu";
 import { SearchField } from "./search-field";
@@ -63,9 +63,6 @@ export function ListToolbar({
   };
   const savedViews = search && !title ? <ViewsMenu id={id} presets={rest} search={current} onApply={apply} /> : null;
   const active = sort ? parseAdminSort(sort) : null;
-  // A strip cut off on a phone fades where more views are.
-  const [stripRef, strip] = useScrollEdges();
-  const mask = strip.end ? "linear-gradient(to right, black calc(100% - 32px), transparent)" : undefined;
   // The column menu is not worth a band of its own; a phone sorts from here too.
   const needed = Boolean(title || search || filters) || tabs.length > 0;
   const onPhone = needed || sorts.length > 0;
@@ -85,14 +82,7 @@ export function ListToolbar({
         ) : null}
         {tabs.length > 0 ? (
           <>
-            <Box
-              ref={stripRef}
-              flex={{ base: "1 1 0", md: "0 1 auto" }}
-              minW="0"
-              overflowX="auto"
-              maskImage={mask}
-              css={{ scrollbarWidth: "none", "&::-webkit-scrollbar": { display: "none" } }}
-            >
+            <ScrollStrip current={tab?.name} flex={{ base: "1 1 0", md: "0 1 auto" }}>
               <SegmentedControl
                 aria-label="Views"
                 value={tab?.name ?? null}
@@ -103,7 +93,7 @@ export function ListToolbar({
                   if (next) apply(next.search);
                 }}
               />
-            </Box>
+            </ScrollStrip>
             {savedViews}
           </>
         ) : null}

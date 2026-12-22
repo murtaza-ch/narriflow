@@ -25,7 +25,7 @@ export function AuditDrawer({ id, onClose }: { id: string | undefined; onClose()
   return (
     <DetailDrawer
       open={id !== undefined}
-      title={event ? auditActionWords(event.action) : "Audit event"}
+      title={event ? auditActionWords(event.action, outcome(event)) : "Audit event"}
       status={event ? <OutcomeMark event={event} /> : null}
       onClose={onClose}
     >

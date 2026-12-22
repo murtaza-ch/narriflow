@@ -1,7 +1,7 @@
 import { Chart, useChart } from "@chakra-ui/charts";
 import { Box, Flex, Text, useBreakpointValue } from "@chakra-ui/react";
 import { useId, useRef } from "react";
-import { Area, Bar, BarChart, type BarShapeProps, CartesianGrid, ComposedChart, Line, Rectangle, Tooltip, XAxis, YAxis } from "recharts";
+import { Area, Bar, BarChart, type BarShapeProps, CartesianGrid, ComposedChart, Line, Rectangle, ReferenceLine, Tooltip, XAxis, YAxis } from "recharts";
 import { chartVars, type ChartTone, toneColor } from "./colors";
 import { Swatch } from "./legend";
 import { valueTicks } from "./math";
@@ -19,8 +19,10 @@ export interface TrendPoint {
   key: string;
   /** The date, as the readout heads it. */
   title: string;
-  /** Still being counted: drawn lighter or dashed, and "so far" in the readout. */
+  /** Still being counted: hatched or dashed, and "so far" in the readout. */
   partial?: boolean;
+  /** Covers less time than the other points: a hatched bar. */
+  short?: boolean;
   values: Readonly<Record<string, number>>;
   /** Figures the readout lists that are not drawn. */
   more?: readonly { label: string; value: string }[];
@@ -130,6 +132,15 @@ export function TrendChart({
               <stop offset="100%" stopColor={toneColor(item.tone ?? "primary")} stopOpacity={0} />
             </linearGradient>
           ))}
+          {bars
+            ? series.map((item) => (
+                <pattern key={item.id} id={`${gradient}-${item.id}-hatch`} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                  <rect width="6" height="6" fill={panel} />
+                  <rect width="6" height="6" fill={toneColor(item.tone ?? "primary")} fillOpacity={0.35} />
+                  <rect width="3" height="6" fill={toneColor(item.tone ?? "primary")} />
+                </pattern>
+              ))
+            : null}
         </defs>
         <CartesianGrid stroke={chart.color("border.subtle")} vertical={false} />
         <XAxis
@@ -148,12 +159,13 @@ export function TrendChart({
           // A short plot would drop lines, zero among them.
           interval={0}
           domain={[yTicks[0] as number, yTicks[yTicks.length - 1] as number]}
-          tickFormatter={(value: number) => formatAxis(Math.abs(value))}
+          tickFormatter={(value: number) => (value < 0 ? `-${formatAxis(-value)}` : formatAxis(value))}
           axisLine={false}
           tickLine={false}
           tickMargin={8}
           stroke={chart.color("fg.muted")}
         />
+        {(yTicks[0] as number) < 0 ? <ReferenceLine y={0} stroke={chart.color("border.emphasized")} /> : null}
         <Tooltip
           isAnimationActive={false}
           cursor={bars ? { fill: chart.color("bg.soft"), stroke: "none" } : { stroke: chart.color("border.emphasized"), strokeWidth: 1 }}
@@ -189,9 +201,10 @@ export function TrendChart({
                       }
                     : undefined
                 }
-                shape={(props: BarShapeProps) => (
-                  <Rectangle {...props} fillOpacity={points[(props.payload as Row).index]?.partial ? 0.4 : 1} />
-                )}
+                shape={(props: BarShapeProps) => {
+                  const point = points[(props.payload as Row).index];
+                  return <Rectangle {...props} fill={point?.partial || point?.short ? `url(#${gradient}-${item.id}-hatch)` : color} />;
+                }}
               />
             );
           }

@@ -48,7 +48,7 @@ test("has no change for a year, which has no year before it", () => {
   const { unit, buckets } = plotBuckets("users", current);
   expect(metrics.every((metric) => metric.change === undefined)).toBe(true);
   expect(unit).toBe("week");
-  expect(buckets).toHaveLength(52);
+  expect(buckets).toHaveLength(53);
   expect(metrics.find((metric) => metric.id === "users")?.total).toBe(365);
 });
 

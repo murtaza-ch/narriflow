@@ -40,12 +40,12 @@ function buildColumns(choose: Choose) {
   return column.columns([
     column.accessor("workspace", {
       header: "Workspace",
-      meta: { lines: 2 },
+      meta: { lines: 2, width: "clamp(190px, calc(39vw - 310px), 280px)" },
       cell: (cell) => <Identity title={cell.getValue().name} detail={tierName(cell.row.original.tier)} />,
     }),
     column.accessor("limitKey", {
       header: "Limit",
-      meta: { width: "232px", mobile: "detail", lines: 2 },
+      meta: { width: "clamp(170px, calc(39vw - 330px), 232px)", mobile: "detail", lines: 2 },
       cell: (cell) => (
         <Identity
           title={
@@ -59,7 +59,7 @@ function buildColumns(choose: Choose) {
     }),
     column.accessor("planDefault", {
       header: "Plan default",
-      meta: { align: "end", width: "104px" },
+      meta: { align: "end", width: "108px" },
       cell: ({ row }) => formatLimit(row.original.limitKey, row.original.planDefault),
     }),
     column.accessor("value", {
@@ -69,7 +69,7 @@ function buildColumns(choose: Choose) {
     }),
     column.accessor("live", {
       header: "Status",
-      meta: { width: "168px", mobile: "detail" },
+      meta: { width: "128px", mobile: "detail" },
       cell: ({ row }) => (
         <Flex as="span" display="inline-flex">
           {!row.original.live ? (

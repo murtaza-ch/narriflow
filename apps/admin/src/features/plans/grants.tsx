@@ -50,7 +50,7 @@ function buildColumns(revoke: (grant: AdminPlanGrantRow) => void) {
     }),
     column.accessor("reason", {
       header: "Reason",
-      meta: { width: "280px" },
+      meta: { width: "clamp(200px, calc(50vw - 440px), 280px)" },
       cell: (cell) => (
         <Text as="span" title={cell.getValue()}>
           {cell.getValue()}

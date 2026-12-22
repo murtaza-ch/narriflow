@@ -86,7 +86,7 @@ const VIEWS = [
   { name: "Off", search: { mode: ["off"] } },
 ];
 
-export function FlagList({ actionWords }: { actionWords(action: string): string }) {
+export function FlagList() {
   const list = useListQuery(adminFlagsListQuery);
   const record = useOpenRecord("/flags");
   const { transport, scope } = useAdminApi();
@@ -109,7 +109,7 @@ export function FlagList({ actionWords }: { actionWords(action: string): string 
         rowLink={(flag) => record.link(flag.key)}
         empty={{ title: "No flags", description: "Flags are declared in code." }}
       />
-      <FlagDrawer flagKey={record.openId} actionWords={actionWords} onClose={record.close} />
+      <FlagDrawer flagKey={record.openId} onClose={record.close} />
     </Page>
   );
 }

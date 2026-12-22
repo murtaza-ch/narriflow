@@ -30,11 +30,14 @@ export function OverviewPage({ window, range, metric, onChange }: OverviewPagePr
       <Grid templateColumns={{ base: "minmax(0, 1fr)", xl: "minmax(0, 7fr) minmax(0, 5fr)" }} gap="4" alignItems="start">
         <ReliabilityPanel window={window} onChange={(next) => onChange({ window: next })} />
         <Stack gap="4">
-          <PlanMix
-            data={overview.isPlaceholderData ? undefined : overview.data}
-            error={overview.error}
-            onRetry={() => void overview.refetch()}
-          />
+          {/* Both panels read one answer; its failure is said once, beside the period that can be changed. */}
+          {overview.error && !overview.data ? null : (
+            <PlanMix
+              data={overview.isPlaceholderData ? undefined : overview.data}
+              error={overview.error}
+              onRetry={() => void overview.refetch()}
+            />
+          )}
           <NewestUsers />
         </Stack>
       </Grid>

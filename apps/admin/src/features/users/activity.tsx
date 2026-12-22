@@ -15,7 +15,7 @@ import { Panel } from "../../components/panel";
 import { Timeline } from "../../components/timeline";
 import { useAdminApi } from "../../lib/use-admin-api";
 import { useListQuery } from "../../lib/use-list-query";
-import { type ActionWords, userActivityEntry } from "./activity-entry";
+import { userActivityEntry } from "./activity-entry";
 
 const KIND_LABELS: Record<AdminUserActivityEntry["kind"], string> = {
   audit: "Staff actions",
@@ -30,7 +30,7 @@ const ITEMS = [
 ];
 
 /** Staff actions on the account and what the person did, newest first. */
-export function UserActivity({ id, actionWords }: { id: string; actionWords: ActionWords }) {
+export function UserActivity({ id }: { id: string }) {
   const list = useListQuery(adminUserActivityQuery);
   const { transport, scope } = useAdminApi();
   const result = useQuery(adminUserActivityOptions(transport, scope, id, list.query));
@@ -53,7 +53,7 @@ export function UserActivity({ id, actionWords }: { id: string; actionWords: Act
             <Bone h="40" w="full" />
           ) : (
             <Timeline
-              entries={result.data.items.map((entry) => userActivityEntry(entry, actionWords))}
+              entries={result.data.items.map(userActivityEntry)}
               empty={list.filtered || list.hasPreviousPage ? "No recorded activity of this kind." : "No recorded activity."}
             />
           )}

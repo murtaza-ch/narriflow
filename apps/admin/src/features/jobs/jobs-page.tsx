@@ -5,7 +5,6 @@ import { Button } from "@narriflow/ui/components/button";
 import { ADMIN_JOB_KINDS, type AdminJobKind } from "@narriflow/validators/admin/jobs";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
-import { useEffect, useRef } from "react";
 import { Page } from "../../components/page";
 import { formatNumber } from "../../lib/format";
 import { useAdminApi } from "../../lib/use-admin-api";
@@ -40,13 +39,6 @@ export function JobsPage({ kind, refund }: { kind: AdminJobKind; refund?: Refund
   const { transport, scope } = useAdminApi();
   const queryClient = useQueryClient();
   const attention = useQuery(adminJobAttentionOptions(transport, scope)).data;
-  // On a phone the strip scrolls, and the last kinds start outside it.
-  const current = useRef<HTMLParagraphElement>(null);
-  const counted = attention !== undefined;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new kind moves the current tab, and the counts widen the strip
-  useEffect(() => {
-    current.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [kind, counted]);
 
   return (
     <Page
@@ -59,7 +51,7 @@ export function JobsPage({ kind, refund }: { kind: AdminJobKind; refund?: Refund
       }
       tabs={ADMIN_JOB_KINDS.map((entry) => ({
         label: (
-          <Text as="span" display="inline-flex" alignItems="center" gap="1.5" ref={entry === kind ? current : undefined}>
+          <Text as="span" display="inline-flex" alignItems="center" gap="1.5">
             {KINDS[entry].label}
             {attention && attention[entry] > 0 ? <TabCount count={attention[entry]} /> : null}
           </Text>

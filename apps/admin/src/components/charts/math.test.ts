@@ -34,10 +34,11 @@ describe("bucketDays", () => {
   test("groups a year into weeks that end today, losing no day", () => {
     const year = days(365);
     const buckets = bucketDays(year);
-    expect(buckets).toHaveLength(52);
+    expect(buckets).toHaveLength(53);
     expect(sumOf(buckets, (bucket) => bucket.days.length)).toBe(365);
-    // The one day over joins the oldest week.
-    expect(buckets[0]?.days).toHaveLength(8);
+    // The one day over is a bucket of its own, never an eight day week.
+    expect(buckets[0]).toMatchObject({ from: "2025-12-23", to: "2025-12-23", short: true });
+    expect(buckets.filter((bucket) => bucket.short)).toHaveLength(1);
     expect(buckets.at(-1)).toMatchObject({ from: "2026-12-16", to: "2026-12-22", partial: true });
     expect(sumOf(buckets, (bucket) => sumOf(bucket.days, (day) => day.signups))).toBe(365);
     // A balance takes the week's closing value, never a sum.
@@ -102,9 +103,9 @@ describe("dateTicks", () => {
 
   test("labels month starts when a quarter is drawn by week", () => {
     const weeks = bucketDays(days(90), 31);
-    expect(weeks).toHaveLength(12);
-    // The weeks that hold Nov 1 and Dec 1; Oct 1 sits in the oldest week.
-    expect(dateTicks(weeks, false)).toEqual(["2026-09-24", "2026-10-28", "2026-11-25"]);
+    expect(weeks).toHaveLength(13);
+    // The weeks that hold Oct 1, Nov 1 and Dec 1.
+    expect(dateTicks(weeks, false)).toEqual(["2026-09-30", "2026-10-28", "2026-11-25"]);
   });
 
   test("labels each of a few weeks by its first day", () => {

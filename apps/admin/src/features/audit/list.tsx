@@ -19,13 +19,13 @@ import { useAdminApi } from "../../lib/use-admin-api";
 import { useListQuery } from "../../lib/use-list-query";
 import { auditActionWords } from "../../lib/action-words";
 import { AuditDrawer } from "./drawer";
-import { clockTime, OutcomeMark, shortId, TARGET_LABELS, targetKind, targetName, targetPage } from "./labels";
+import { clockTime, outcome, OutcomeMark, shortId, TARGET_LABELS, targetKind, targetName, targetPage } from "./labels";
 
 const column = createResourceColumns<AdminAuditListRow>();
 
 function Time({ event }: { event: AdminAuditListRow }) {
   const date = new Date(event.startedAt);
-  const title = auditActionWords(event.action);
+  const title = auditActionWords(event.action, outcome(event));
   return (
     <>
       <Box display={{ base: "none", md: "block" }}>
@@ -56,11 +56,12 @@ function Time({ event }: { event: AdminAuditListRow }) {
 }
 
 function What({ event }: { event: AdminAuditListRow }) {
+  const title = auditActionWords(event.action, outcome(event));
   return (
     // The event takes what the other columns leave, so its text is cut by width.
     <Box maxW={{ md: "170px", xl: "360px", "2xl": "560px" }}>
-      <Text truncate fontWeight="500" color="fg" title={auditActionWords(event.action)}>
-        {auditActionWords(event.action)}
+      <Text truncate fontWeight="500" color="fg" title={title}>
+        {title}
       </Text>
       {event.reason ? (
         <Text truncate fontSize="12px" lineHeight="16px" color="fg.muted" title={event.reason}>

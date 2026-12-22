@@ -19,7 +19,7 @@ import { ToneBadge } from "../../components/tone-badge";
 import { tierName, workspaceHealth } from "../../components/workspace-status";
 import { useAdminApi } from "../../lib/use-admin-api";
 import { usePagedList } from "../../lib/use-paged-list";
-import { type ActionWords, userActivityEntry } from "./activity-entry";
+import { userActivityEntry } from "./activity-entry";
 import { ApiKeys } from "./api-keys";
 import { IdentityPanel } from "./identity";
 import { SessionsPanel } from "./sessions";
@@ -27,7 +27,7 @@ import { useUser } from "./use-user";
 
 const RECENT = adminUserActivityQuery.parse({ limit: 3 });
 
-export function UserOverview({ id, tags, actionWords }: { id: string; tags: ReactNode; actionWords: ActionWords }) {
+export function UserOverview({ id, tags }: { id: string; tags: ReactNode }) {
   const { data: user } = useUser(id);
   // The layout shows the loading and error states of this same query.
   if (!user) return null;
@@ -45,7 +45,7 @@ export function UserOverview({ id, tags, actionWords }: { id: string; tags: Reac
       {/* Each list's page belongs to this person. */}
       <Stack key={id} gap="4">
         <Workspaces id={id} />
-        <RecentActivity id={id} actionWords={actionWords} />
+        <RecentActivity id={id} />
         <ApiKeys id={id} />
       </Stack>
     </RecordColumns>
@@ -118,7 +118,7 @@ function Workspaces({ id }: { id: string }) {
   );
 }
 
-function RecentActivity({ id, actionWords }: { id: string; actionWords: ActionWords }) {
+function RecentActivity({ id }: { id: string }) {
   const { transport, scope } = useAdminApi();
   const result = useQuery(adminUserActivityOptions(transport, scope, id, RECENT));
 
@@ -136,7 +136,7 @@ function RecentActivity({ id, actionWords }: { id: string; actionWords: ActionWo
       {result.data ? (
         <Box>
           <Timeline
-            entries={result.data.items.map((entry) => userActivityEntry(entry, actionWords))}
+            entries={result.data.items.map(userActivityEntry)}
             empty="No recorded activity."
           />
         </Box>

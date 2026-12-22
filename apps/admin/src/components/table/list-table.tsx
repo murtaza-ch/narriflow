@@ -38,6 +38,8 @@ function phoneCss(slot: PhoneSlot | undefined, label: string | undefined) {
       borderWidth: "0",
       height: "auto",
       maxWidth: slot === "identity" ? "none" : "100%",
+      // The link inside cuts its own text; the cell would cut its focus ring.
+      ...(slot === "identity" ? { overflow: "visible" } : {}),
       ...(slot === "detail"
         ? {
             marginTop: "4px",
@@ -362,7 +364,8 @@ function BodyCell({ meta, children, ...rest }: Table.CellProps & { meta: Resourc
       whiteSpace="nowrap"
       overflow="hidden"
       textOverflow="ellipsis"
-      maxW={meta?.width ?? "280px"}
+      // Narrower on a small laptop, where 280px would push the last column out.
+      maxW={meta?.width ?? "clamp(220px, 19vw, 280px)"}
       borderColor="border.subtle"
       {...rest}
     >

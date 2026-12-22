@@ -455,8 +455,8 @@ const DETAILS: Readonly<Record<AdminJobKind, (jobId: string, project: JobProject
     return {
       fields: [
         text("Source", project.sourceType),
-        text("Import status", project.ingestStatus),
-        text("Import error", jobErrorCode(project.ingestErrorCode)),
+        text("Project import", project.ingestStatus),
+        text("Project error", jobErrorCode(project.ingestErrorCode)),
         time("Started", job.startedAt),
         time("Completed", job.completedAt),
         time("Lease ends", job.claimExpiresAt),

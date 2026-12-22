@@ -19,7 +19,9 @@ const column = createResourceColumns<AdminJobRow>();
 /** Full width at 1440; narrower screens keep the reason in view beside the name. */
 const WIDTH = {
   identity: "clamp(180px, calc(24vw - 66px), 280px)",
-  status: "clamp(170px, calc(33vw - 170px), 300px)",
+  status: "clamp(170px, calc(33vw - 190px), 300px)",
+  /** A post also shows its account. */
+  postStatus: "clamp(170px, calc(33vw - 230px), 260px)",
   date: "150px",
 };
 
@@ -121,7 +123,7 @@ export function jobColumns(kind: AdminJobKind, options: JobColumnOptions) {
 
   const status = column.accessor("status", {
     header: "Status",
-    meta: { mobile: "status", lines: 2, width: WIDTH.status },
+    meta: { mobile: "status", lines: 2, width: posts ? WIDTH.postStatus : WIDTH.status },
     cell: (cell) => <StatusCell job={cell.row.original} />,
   });
 

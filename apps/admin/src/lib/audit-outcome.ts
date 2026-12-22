@@ -19,18 +19,3 @@ export const OUTCOMES: Record<Outcome, { label: string; tone: Tone }> = {
   running: { label: "In progress", tone: "info" },
   unknown: { label: "Outcome unknown", tone: "warning" },
 };
-
-/** An audit event in a timeline: success goes unsaid. */
-export function auditTimeline(event: {
-  status: AdminActionStatus;
-  startedAt: string;
-  staffEmail: string | null;
-  reason: string | null;
-}): { tone: Tone; children: string } {
-  const outcome = outcomeOf(event, Date.now());
-  const { label, tone } = OUTCOMES[outcome];
-  return {
-    tone,
-    children: [outcome === "succeeded" ? null : label, event.staffEmail, event.reason].filter(Boolean).join(" · "),
-  };
-}
