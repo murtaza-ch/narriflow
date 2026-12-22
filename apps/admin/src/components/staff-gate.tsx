@@ -21,6 +21,12 @@ export interface AccountActions {
 
 type Render = (actions: AccountActions) => ReactNode;
 
+/** Staff are added in the dashboard, so the card names it and offers no sign-up. */
+const SIGN_IN_TEXT = {
+  signIn: { start: { title: "Sign in to Narriflow admin", subtitle: "Use your staff account" } },
+};
+const SIGN_IN_ONLY = { elements: { footerAction: { display: "none" } } };
+
 /** Clerk's own dialogs take the product's colours. */
 const APPEARANCE = {
   variables: {
@@ -40,7 +46,7 @@ const APPEARANCE = {
 export function StaffGate({ children }: { children: Render }) {
   const { env } = useApp();
   return (
-    <ClerkProvider publishableKey={env.clerkPublishableKey} telemetry={false} afterSignOutUrl="/" appearance={APPEARANCE}>
+    <ClerkProvider publishableKey={env.clerkPublishableKey} telemetry={false} afterSignOutUrl="/" appearance={APPEARANCE} localization={SIGN_IN_TEXT}>
       <ClerkFailed>
         <GateMessage
           title="Sign-in is unavailable"
@@ -74,7 +80,7 @@ function SignedInGate({ children }: { children: Render }) {
   if (!userId) {
     return (
       <GateScreen>
-        <SignIn routing="hash" withSignUp={false} fallbackRedirectUrl={window.location.href} />
+        <SignIn routing="hash" withSignUp={false} appearance={SIGN_IN_ONLY} fallbackRedirectUrl={window.location.href} />
       </GateScreen>
     );
   }

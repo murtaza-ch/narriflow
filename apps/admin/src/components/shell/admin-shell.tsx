@@ -1,7 +1,6 @@
 import { Box, chakra, Drawer, Flex, Kbd, Text } from "@chakra-ui/react";
 import { Button, IconButton } from "@narriflow/ui/components/button";
 import { CloseButton, Portal } from "@narriflow/ui/components/dialog";
-import { Logo } from "@narriflow/ui/components/logo";
 import { ShellHeader, ShellPanel } from "@narriflow/ui/components/shell-panel";
 import { useNavigate } from "@tanstack/react-router";
 import { Menu as MenuIcon, PanelLeftClose, PanelLeftOpen, Search } from "lucide-react";
@@ -10,6 +9,7 @@ import { z } from "zod";
 import { NAV_ITEMS } from "../../lib/navigation";
 import { useStaffSession } from "../../lib/staff";
 import { useStoredState } from "../../lib/storage";
+import { AdminLogo } from "../admin-logo";
 import { AccountMenu } from "./account-menu";
 import { BreadcrumbProvider, Breadcrumbs } from "./breadcrumbs";
 import { CommandPalette } from "./command-palette";
@@ -87,14 +87,7 @@ export function AdminShell({
         w={width}
       >
         <Flex align="center" justify={collapsed ? "center" : "space-between"} h="64px" px={collapsed ? "2" : "5"} flexShrink={0}>
-          <Flex align="baseline" gap="2">
-            <Logo size="md" showWordmark={!collapsed} />
-            {collapsed ? null : (
-              <Text fontSize="12px" color="fg.muted">
-                Admin
-              </Text>
-            )}
-          </Flex>
+          <AdminLogo showWordmark={!collapsed} />
         </Flex>
         <Box flex="1" overflowY="auto">
           <SidebarNav collapsed={collapsed} />
