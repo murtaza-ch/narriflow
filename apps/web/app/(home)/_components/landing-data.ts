@@ -298,7 +298,7 @@ export const FAQS = [
   },
   {
     q: "Is there a free plan?",
-    a: "Yes. Free includes 60 credits a month, the full editor, 720p exports with a watermark, and projects kept for 3 days. Paid plans remove the watermark, export in 1080p, and add publishing and brand tools.",
+    a: "Yes. Free includes 60 credits a month, the full editor, 720p exports with a watermark, and projects kept for 3 days. Paid plans remove the watermark, export in 1080p, and add publishing and brand tools. Pro and Business also export in 4K when your video is in 4K.",
   },
   {
     q: "Can I automate it?",

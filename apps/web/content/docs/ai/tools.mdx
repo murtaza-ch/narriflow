@@ -40,7 +40,7 @@ Omit `brandProfileId` on `narriflow_submit_video` and `narriflow_upload_video` t
 
 ## Exports and downloads
 
-- `narriflow_create_clip_export` (Write, `exports:write`). Exports the exact editor revision you reviewed, in one to four aspect ratios (9:16, 1:1, 16:9 or 4:5) at 720p or 1080p. The result states the resolution and watermark your plan grants.
+- `narriflow_create_clip_export` (Write, `exports:write`). Exports the exact editor revision you reviewed, in one to four aspect ratios (9:16, 1:1, 16:9 or 4:5) at 720p, 1080p or 4K. The result states the resolution and watermark granted, and the reason when they differ from the request. 4K needs the Pro or Business plan, a 4K source video and a clip within the [length limit](/docs/quickstart). Social posts need a 1080p export.
 - `narriflow_get_clip_export` (Read, `exports:read`). Reads an export's progress and its Narriflow page.
 - `narriflow_get_export_download` (Read, `exports:read`). Issues fresh private download links for a finished export's video files, plus SRT and VTT subtitles. Links last 15 minutes. Call again for new ones.
 - `narriflow_get_clip_timeline` (Read, `exports:read`). Returns a clip's current edit as an editor timeline (`xmeml` for Premiere Pro, `fcpxml` for Final Cut Pro and DaVinci Resolve, or `edl`), its SRT captions, and a private 15-minute download link for the original video. Save the video under the returned file name beside the timeline. See [Edit in your own editor](/docs/editor-timelines).

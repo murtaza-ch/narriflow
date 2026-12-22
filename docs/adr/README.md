@@ -40,3 +40,4 @@ Add an ADR when a decision is costly to reverse, would surprise a reader without
 - [0032: Picture effects are single-stream; Seams are keyed by source time; one effect tree serves preview and export](0032-picture-effects.md)
 - [0033: One editor pass over the proposer pool picks, cuts and ranks the clips](0033-clip-selection-editor-pass.md)
 - [0034: Database admission is per isolate: three Database Slots, bounded waits](0034-database-slots.md)
+- [0035: 4K is a Clip Export a person asks for, decided at admission and rendered one aspect at a time](0035-4k-exports.md)

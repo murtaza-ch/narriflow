@@ -279,7 +279,7 @@ The fixed membership of Clip Render Variants assigned to one clip-rendering Work
 _Avoid_: Pending renders, render queue, Render Group
 
 **Render Group**:
-One partition of a Render Work Set containing one clip and one frozen export configuration, including its requested aspect variants. Groups can execute and retry independently while belonging to the same Workflow Run.
+One partition of a Render Work Set containing one clip and one frozen export configuration, including its requested aspect variants. A 4K group holds exactly one variant (ADR 0035). Groups can execute and retry independently while belonging to the same Workflow Run.
 _Avoid_: Render Work Set, per-clip Workflow Run, render queue
 
 **Clip Candidate**:

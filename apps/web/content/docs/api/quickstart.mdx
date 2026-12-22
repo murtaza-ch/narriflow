@@ -237,7 +237,7 @@ def wait_for(operation_id):
 
     </CodeGroup>
 
-    The response's `output` shows the resolution you requested and the one your plan granted, with a `reason` of `plan_limit` when they differ.
+    The response's `output` shows the resolution you requested and the one granted. When they differ, `reason` says why: `plan_limit`, `source_resolution` (you asked for `4k` and the source video is not in 4K) or `clip_length` (the clip is too long for 4K).
   </Step>
   <Step title="Download the files">
     `GET /exports/{id}/download` issues fresh download links that last 15 minutes, plus SRT and VTT subtitles. Call it again for new links.
