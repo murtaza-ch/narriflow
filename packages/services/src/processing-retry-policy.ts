@@ -58,6 +58,7 @@ export const PERMANENT_FAILURE_CODES: ReadonlySet<string> = new Set([
   "clip_length_exceeds_source",
   "source_video_unavailable",
   "source_audio_unavailable",
+  "ingest_handoff_unavailable",
   "whole_source_too_long",
   "whole_source_too_short",
   "dub_transcript_empty",

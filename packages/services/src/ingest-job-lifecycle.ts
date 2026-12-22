@@ -1,6 +1,6 @@
 import {appendProjectNotificationIntent} from "./notification-execution";
 import { appendProgressEventDispatch, flushProjectProgressDrains, queueProjectProgressCatchup } from "./progress-outbox";
-import { requireExecutionAdmissionOpen, readExecutionAdmission } from "./execution-admission";
+import { ExecutionAdmissionError, requireExecutionAdmissionOpen, readExecutionAdmission } from "./execution-admission";
 import { Prisma, type PrismaClient, type IngestJob, type SourceAudio, type Project } from "@prisma/client";
 import {
   sourceLanguageCodeSchema,
@@ -63,6 +63,10 @@ export type IngestVideoValidator = (tx: Prisma.TransactionClient, input: {
 }) => Promise<{ kind: "accepted" | "waiting_for_audio" } | { kind: "rejected"; failureCode: "source_audio_video_mismatch" | "ingest_max_duration_exceeded" }>;
 
 const PENDING_STT_PROVIDER_MODEL = SCRIBE_MODEL_ID;
+/** How long a hand-off that could start keeps being tried. The same 45 minutes as an import's own operation
+ * deadline, and as the longest a transcription waits for its Source Audio. */
+const HANDOFF_GIVE_UP_MS = 45 * 60_000;
+const HANDOFF_UNAVAILABLE = "ingest_handoff_unavailable";
 
 /** Ingest percent while the source downloads. Normalizing (75) and ready (100) come after it. */
 const INGEST_DOWNLOAD_BAND = { start: 10, end: 70 } as const;
@@ -987,7 +991,7 @@ export class IngestJobLifecycle {
       }, PROCESSING_USAGE_TRANSACTION);
     } catch (error) {
       if (error instanceof IngestJobClaimLost) return { kind: "superseded", dispatchIds: [] };
-      const code = error instanceof ExpectedDomainFailureError ? error.code : "ingest_handoff_unavailable";
+      const code = error instanceof ExpectedDomainFailureError ? error.code : HANDOFF_UNAVAILABLE;
       return this.deps.prisma.$transaction(async (tx) => {
         const state = await this.lockHandoff(tx, id, reference);
         if (state.kind !== "ready") return { kind: state.kind, dispatchIds: [] };
@@ -1005,7 +1009,16 @@ export class IngestJobLifecycle {
           await flushWorkspaceEvents(tx);
           return { kind: "refused", dispatchIds: [...await flushProjectProgressDrains(tx), ...takeExecutionDispatchIds(tx)] };
         }
-        console.warn(JSON.stringify({ level: "warn", message: "ingest_generation_handoff_deferred", jobId: id, projectId: state.project.id, errorCode: code }));
+        // The age counts from the newest thing the hand-off needed: a long download or days on the settings page are
+        // not failures. One failure is never enough, and closed admission says nothing about this import.
+        const readyAt = Math.max(...[state.job.startedAt, state.job.completedAt, state.audio?.createdAt, pack?.updatedAt].map((at) => at?.getTime() ?? 0));
+        const giveUp = state.job.generationHandoffRetryAt !== null && !(error instanceof ExecutionAdmissionError) && state.now.getTime() - readyAt >= HANDOFF_GIVE_UP_MS;
+        console.warn(JSON.stringify({ level: "warn", message: giveUp ? "ingest_generation_handoff_abandoned" : "ingest_generation_handoff_deferred", jobId: id, projectId: state.project.id, errorCode: code }));
+        if (giveUp) {
+          await this.failHandoff(tx, state.job, HANDOFF_UNAVAILABLE, USER_ERROR_MESSAGES[HANDOFF_UNAVAILABLE]!);
+          await flushWorkspaceEvents(tx);
+          return { kind: "refused", dispatchIds: [...await flushProjectProgressDrains(tx), ...takeExecutionDispatchIds(tx)] };
+        }
         const retryAt = new Date(state.now.getTime() + 60_000);
         await tx.ingestJob.updateMany({ where: { id, generationHandoffAt: null }, data: { generationHandoffRetryAt: retryAt } });
         return { kind: "deferred", retryAt, dispatchIds: [] };

@@ -360,6 +360,8 @@ export const USER_ERROR_MESSAGES: Record<string, string> = {
 		"Reconnect the selected social account before creating a new scheduled post.",
 	publication_capability_version_mismatch:
 		"This post was prepared with an older publishing setup. Create a new scheduled post.",
+	ingest_handoff_unavailable:
+		"Your video was imported, but we couldn't start making clips from it. Its credits were returned. Retry the import, or contact support if it keeps happening.",
 	ingest_retries_exhausted:
 		"We retried this upload automatically a few times and it kept failing. Try again, or contact support if it keeps happening.",
 	workflow_retries_exhausted:
