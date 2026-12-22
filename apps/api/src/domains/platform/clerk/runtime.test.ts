@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from "bun:test";
+import { describe, expect, mock, spyOn, test } from "bun:test";
 
 class ClerkIdentityDeletedError extends Error {
   constructor(readonly clerkId: string) {
@@ -6,12 +6,17 @@ class ClerkIdentityDeletedError extends Error {
   }
 }
 let syncOutcome: unknown;
+const steps: string[] = [];
 const relayCalls: Array<{ payload: unknown; options: unknown }> = [];
 
 mock.module("@narriflow/auth", () => ({
   claimWebhookDelivery: async () => "claimed",
   ClerkIdentityDeletedError,
-  markUserDeletedByClerkId: async () => undefined,
+  // The identity's own transaction, reduced to the hook it gives its caller.
+  markUserDeletedByClerkId: async (_clerkId: string, revokeAccess?: (tx: unknown, access: { userId: string; workspaceIds: string[] }) => Promise<void>) => {
+    await revokeAccess?.("deletion-tx", { userId: "user-1", workspaceIds: ["workspace-1", "workspace-2"] });
+    steps.push("commit");
+  },
   recordWebhookDeliveryLog: async () => undefined,
   syncClerkUserPayload: async () => {
     if (syncOutcome) throw syncOutcome;
@@ -26,11 +31,33 @@ mock.module("@narriflow/email", () => ({
   },
 }));
 
+const { createDatabaseScope, withDatabaseScope } = await import("@narriflow/db/client");
+const progressOutbox = await import("@narriflow/services/progress-outbox");
 const { withServiceEnvironment } = await import("@narriflow/services/runtime-environment");
 const { createClerkWebhookDependencies } = await import("./runtime");
 const deps = createClerkWebhookDependencies({ webhookSecret: "whsec", clerkClient: {} as never });
 
 describe("Clerk webhook runtime wiring", () => {
+  test("deleting an account revokes its live progress in every Workspace, recorded with the deletion and delivered after it", async () => {
+    const append = spyOn(progressOutbox, "appendProgressRevocation").mockImplementation((async (tx: unknown, scope: { workspaceId: string }) => {
+      steps.push(`append:${scope.workspaceId}`);
+      expect(tx).toBe("deletion-tx");
+      expect(scope).toEqual({ workspaceId: scope.workspaceId, actorUserId: "user-1", error: "workspace_membership_required" });
+      return scope.workspaceId;
+    }) as never);
+    const deliver = spyOn(progressOutbox, "deliverProgressAfterCommit").mockImplementation((async (_database: unknown, records: unknown[]) => {
+      steps.push(`deliver:${records.join(",")}`);
+    }) as never);
+    try {
+      const database = createDatabaseScope({ createClient: () => ({ client: {} as never, dispose: async () => {} }) });
+      await withDatabaseScope(database, () => deps.markUserDeleted("user_gone"));
+      expect(steps).toEqual(["append:workspace-1", "append:workspace-2", "commit", "deliver:workspace-1,workspace-2"]);
+    } finally {
+      append.mockRestore();
+      deliver.mockRestore();
+    }
+  });
+
   test("the Resend idempotency key is purpose-bound and stable per Svix message", async () => {
     await withServiceEnvironment({ RESEND_API_KEY: "re_worker" }, async () => {
       await deps.relayEmail({ subject: "Code" }, "msg_abc");

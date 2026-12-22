@@ -219,6 +219,7 @@ const prisma = {
   },
   workspaceMember: {
     findFirst: membershipFindFirst,
+    findMany: mock(async () => [{ workspaceId: workspace.id }, { workspaceId: OTHER_WORKSPACE_ID }]),
     findUnique: membershipFindUnique,
     upsert: membershipUpsert,
   },
@@ -530,6 +531,17 @@ describe("Clerk user sync uniqueness races", () => {
       "api-keys-revoked",
       `user-soft-delete:${user.clerkId}`,
     ]);
+  });
+
+  test("user.deleted hands every Workspace the user could reach to the caller, inside the transaction", async () => {
+    userByClerkId = { ...user } as User;
+    await markUserDeletedByClerkId(user.clerkId, async (tx, access) => {
+      expect(tx).toBe(prisma as never);
+      expect(access).toEqual({ userId: user.id, workspaceIds: [workspace.id, OTHER_WORKSPACE_ID] });
+      calls.push("access-revoked");
+    });
+    expect(calls.indexOf("access-revoked")).toBeGreaterThan(calls.indexOf("identity-lock"));
+    expect(calls.indexOf("access-revoked")).toBeLessThan(calls.indexOf(`user-soft-delete:${user.clerkId}`));
   });
 
   test("a tombstoned Clerk identity is never created or updated again", async () => {

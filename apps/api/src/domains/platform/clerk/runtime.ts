@@ -7,7 +7,10 @@ import {
   verifyClerkWebhook,
   type ClerkUserDirectory,
 } from "@narriflow/auth";
+import { getPrismaClient } from "@narriflow/db/client";
 import { mailerConfig, relayClerkEmail } from "@narriflow/email";
+import type { ExecutionDispatchRecord } from "@narriflow/services/execution-dispatch";
+import { appendProgressRevocation, deliverProgressAfterCommit } from "@narriflow/services/progress-outbox";
 import { readServiceEnvironment } from "@narriflow/services/runtime-environment";
 import type { ClerkWebhookDependencies } from "./webhook";
 
@@ -41,7 +44,17 @@ export function createClerkWebhookDependencies(
         );
       }
     },
-    markUserDeleted: markUserDeletedByClerkId,
+    // Ends the person's open live-progress sockets the way removing a member does.
+    markUserDeleted: async (clerkId) => {
+      const revocations: ExecutionDispatchRecord[] = [];
+      await markUserDeletedByClerkId(clerkId, async (tx, { userId, workspaceIds }) => {
+        for (const workspaceId of workspaceIds) {
+          revocations.push(await appendProgressRevocation(tx, { workspaceId, actorUserId: userId, error: "workspace_membership_required" }));
+        }
+      });
+      const prisma = getPrismaClient();
+      if (prisma) await deliverProgressAfterCommit(prisma, revocations);
+    },
     // Purpose-bound and stable per Svix message: Resend returns the first result
     // for a repeated key, so a retry after a failed log write sends nothing new.
     relayEmail: (payload, deliveryId) =>

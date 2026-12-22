@@ -293,8 +293,14 @@ async function ensureFirstUseBrandTemplate(userId: string): Promise<void> {
  * only readable through admission, which now refuses their owner. Runs under the
  * identity lock, so a concurrent create/update either finishes first (and is
  * then deleted here) or sees the tombstone and writes nothing.
+ *
+ * `revokeAccess` runs in the same transaction with every Workspace the user could
+ * reach: live progress is ended by `@narriflow/services`, which this package cannot import.
  */
-export async function markUserDeletedByClerkId(clerkId: string) {
+export async function markUserDeletedByClerkId(
+  clerkId: string,
+  revokeAccess?: (tx: Tx, access: { userId: string; workspaceIds: string[] }) => Promise<void>,
+) {
   const settled: OwnedWorkspaceSettlement[] = [];
   const result = await getRequiredPrisma().$transaction(async (tx) => {
     settled.length = 0;
@@ -328,6 +334,11 @@ export async function markUserDeletedByClerkId(clerkId: string) {
           reason: "granter_deleted",
         })),
       });
+    }
+    if (revokeAccess) {
+      // Read before the memberships go. An owner nobody succeeds keeps theirs, but not their access.
+      const memberships = await tx.workspaceMember.findMany({ where: { userId: user.id }, select: { workspaceId: true } });
+      await revokeAccess(tx, { userId: user.id, workspaceIds: memberships.map((membership) => membership.workspaceId) });
     }
     settled.push(...(await settleDeletedOwnerWorkspaces(tx, user.id, now)));
     await removeDeletedUserMemberships(tx, user.id, now);
