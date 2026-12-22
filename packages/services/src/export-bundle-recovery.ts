@@ -112,6 +112,9 @@ export async function recoverExportBundleWakesPage(tx: Tx, page: MaintenancePage
     const driver = prior ? (await readExecutionDispatch(tx, prior.id))! : await appendWorkflowRunDispatch(tx, run.id);
     const watch = await appendExecutionDispatch(tx, { ...driver.reference, dueAt: bundle.operationDeadlineAt, deadlineKind: "operation", observedDeadlineAt: bundle.operationDeadlineAt });
     collectExecutionDispatch(tx, driver.reference.dispatchId);collectExecutionDispatch(tx, watch.reference.dispatchId);
+    // An acknowledged driver never runs again, so a run lost after its acknowledgement needs a row of its own.
+    if (driver.acknowledgedAt || driver.deadLetteredAt) collectExecutionDispatch(tx, (await appendExecutionDispatch(tx, { ...driver.reference, dueAt: page.cutoff,
+      wakeKind: `bundle_safety_${page.cutoff.getTime()}` })).reference.dispatchId);
   }
   return { processed: selected.length, next: rows.length > limit ? { at: selected.at(-1)!.at, id: selected.at(-1)!.id } : null, dispatchIds: takeExecutionDispatchIds(tx) };
 }
