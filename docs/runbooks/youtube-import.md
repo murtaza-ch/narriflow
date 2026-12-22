@@ -44,6 +44,11 @@ would fail too. A failed try logs one line,
 `{"message":"youtube_sharper_source_failed","code":...}`. A retry of the import is
 always sent with 1080, so a large file cannot fail an import twice.
 
+When the download service refuses the 2160p link, it is asked once more after 5
+seconds, and 1080p follows a second refusal. The second try logs
+`{"message":"youtube_sharper_second_try","outcome":"served"|<code>}`; drop the try
+if the logs show that it seldom helps.
+
 Through the download service the Source Audio comes from the same file, so
 transcription waits for the transfer: about 1 to 3 minutes for an hour of 4K.
 With yt-dlp the audio is a separate download, and transcription does not wait.

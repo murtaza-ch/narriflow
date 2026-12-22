@@ -264,6 +264,11 @@ def log_sharper_failure(error: Exception):
     _logger.warning(log_context.line({"level": "warn", "message": "youtube_sharper_source_failed", "code": getattr(error, "code", type(error).__name__)}))
 
 
+def log_sharper_second_try(outcome: str):
+    """`served`, or the fixed code of the second failure."""
+    _logger.warning(log_context.line({"level": "info" if outcome == "served" else "warn", "message": "youtube_sharper_second_try", "outcome": outcome}))
+
+
 def _log_route(session: BoundProxySession, outcome: str, code: str | None = None):
     # The route label and a fixed failure code only. Never the URL (it carries
     # the proxy credentials) or exception text.

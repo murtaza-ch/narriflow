@@ -173,19 +173,21 @@ class SourceOperationTests(unittest.IsolatedAsyncioTestCase):
             await run_service_youtube_source(session,package,Path(directory),token="apify_api_"+"T"*36,sink_class=Sink,resolve=resolve,runtime=Runtime())
         self.assertEqual((pads,events),([None],["audio","video"]))
 
-    async def service_import(self,*,limit=2160,failure=None,cut_sound=0.0,usual_failure=None):
-        """One service import over fakes. `failure` breaks a step of the 2160p file. Returns the trace and the qualities asked for."""
+    async def service_import(self,*,limit=2160,failure=None,cut_sound=0.0,usual_failure=None,links=(),wait=0,assert_live=None,second_tries=None):
+        """One service import over fakes. `failure` breaks a step of the 2160p file; `links` are the failures of the first link requests. Returns the trace and the qualities asked for."""
         session,package,_trace,_runtime,_sink,_verify,_fetch = self.fixture()
         package=WorkPackage("fetch_source",package.input_hash,_wire({**package.command,"maxShortSidePx":limit}),_wire([]),_wire([{"role":"source_video","contentTypes":["video/mp4"]}]),_wire(session.fence))
-        trace,asked,failure=[],[],failure or {}
+        trace,asked,failure,links=[],[],failure or {},list(links)
+        if assert_live is not None:session.assert_live=assert_live
         def step(name,work):
             sharper=work.name=="sharper"
             trace.append(f"2160p {name}" if sharper else name)
             if sharper and name in failure:raise failure[name]
             if not sharper and usual_failure is not None:raise usual_failure
-        def request(*,max_short_side,**options):
-            asked.append(max_short_side)
+        def request(*,max_short_side,**options):return max_short_side
         async def resolve(token,media_id,timeout,request):
+            asked.append(request)
+            if links:raise links.pop(0)
             return SimpleNamespace(url="https://api.fastsaver.io/v1/tunnel?id=x",duration_seconds=None)
         class Runtime:
             async def download(self,source,work,attempts=None,timeout=None):
@@ -207,9 +209,12 @@ class SourceOperationTests(unittest.IsolatedAsyncioTestCase):
                 trace.append("video published");assert video.path.is_file()
                 if "publish" in failure:raise failure["publish"]
         with tempfile.TemporaryDirectory() as directory,patch("narriflow_media.source_runtime.log_sharper_failure") as log, \
-                patch("narriflow_media.source_runtime.curl_request",request):
+                patch("narriflow_media.source_runtime.curl_request",request),patch("narriflow_media.source_runtime.SECOND_TRY_WAIT_SECONDS",wait), \
+                patch("narriflow_media.source_runtime.log_sharper_second_try") as second:
             try:await run_service_youtube_source(session,package,Path(directory),token="apify_api_"+"T"*36,sink_class=Sink,resolve=resolve,runtime=Runtime())
             except Exception as error:trace.append(error.code)
+            if second_tries is not None:second_tries.extend(entry.args[0] for entry in second.call_args_list)
+            else:self.assertFalse(second.called)
             if log.called:self.assertFalse((Path(directory)/"sharper").exists())
             return trace,asked,[entry.args[0].code for entry in log.call_args_list]
 
@@ -223,7 +228,7 @@ class SourceOperationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_2160p_file_that_cannot_be_used_ends_in_1080p_in_the_same_operation(self):
         for name,options,code in [
-            ("refused",{"failure":{"download":SourceFetchFailure("source_provider_access_denied")}},"source_provider_access_denied"),
+            ("web page",{"failure":{"download":SourceFetchFailure("remote_media_invalid_content_type")}},"source_download_failed"),
             ("over 10 GiB",{"failure":{"download":SourceFetchFailure("remote_media_too_large")}},"remote_media_too_large"),
             ("over the transfer time",{"failure":{"download":SourceFetchFailure("worker_invalid_payload")}},"worker_invalid_payload"),
             ("no remux",{"failure":{"remux":SourceFetchFailure("source_download_failed",True)}},"source_download_failed"),
@@ -237,8 +242,31 @@ class SourceOperationTests(unittest.IsolatedAsyncioTestCase):
         for code in ["source_link_unavailable","ingest_max_duration_exceeded"]:
             self.assertEqual(await self.service_import(failure={"download":SourceFetchFailure(code)}),(["2160p download",code],[2160],[]))
 
+    async def test_a_refused_2160p_link_is_asked_for_once_more_and_then_1080p(self):
+        refused=lambda:SourceFetchFailure("source_provider_access_denied")
+        tries=[]
+        self.assertEqual(await self.service_import(links=[refused()],second_tries=tries),(["2160p download","2160p remux","audio published","video published"],[2160,2160],[]))
+        self.assertEqual(tries,["served"])
+        tries=[]
+        self.assertEqual(await self.service_import(links=[refused(),refused()],second_tries=tries),(self.usual_trace,[2160,2160,1080],["source_provider_access_denied"]))
+        self.assertEqual(tries,["source_provider_access_denied"])
+        # The 1080p request keeps its one try.
+        self.assertEqual(await self.service_import(limit=1080,links=[refused()]),(["source_provider_access_denied"],[1080],[]))
+
+    async def test_only_a_refusal_is_asked_for_again(self):
+        for code in ["source_link_unavailable","youtube_download_service_invalid"]:
+            self.assertEqual(await self.service_import(links=[SourceFetchFailure(code)]),([code],[2160],[]))
+        self.assertEqual(await self.service_import(links=[SourceFetchFailure("source_download_failed",True)]),(self.usual_trace,[2160,1080],["source_download_failed"]))
+
+    async def test_lost_authority_ends_the_wait_before_a_second_link(self):
+        calls=[]
+        def assert_live():
+            calls.append(None)
+            if len(calls)>1:raise ExecutionControlError("execution_authority_lost")
+        self.assertEqual(await self.service_import(links=[SourceFetchFailure("source_provider_access_denied")],wait=5,assert_live=assert_live),(["execution_authority_lost"],[2160],[]))
+
     async def test_when_1080p_fails_too_its_own_failure_ends_the_attempt(self):
-        trace,asked,_log=await self.service_import(failure={"download":SourceFetchFailure("source_provider_access_denied")},usual_failure=SourceFetchFailure("source_link_unavailable"))
+        trace,asked,_log=await self.service_import(failure={"download":SourceFetchFailure("remote_media_too_large")},usual_failure=SourceFetchFailure("source_link_unavailable"))
         self.assertEqual((trace,asked),(["2160p download","download","source_link_unavailable"],[2160,1080]))
 
     async def test_lost_authority_or_a_failed_upload_never_starts_the_1080p_import(self):

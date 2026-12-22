@@ -7,7 +7,7 @@ from pathlib import Path
 import shutil
 
 from .control import ExecutorSession
-from .fetch import SHARPER_TRANSFER_SECONDS, ExistingSourceAudio, SourceFetchFailure, configured_proxy_routes, fetch_source, log_sharper_failure
+from .fetch import SHARPER_TRANSFER_SECONDS, ExistingSourceAudio, SourceFetchFailure, configured_proxy_routes, fetch_source, log_sharper_failure, log_sharper_second_try
 from .fetch_runtime import YtDlpSourceRuntime
 from .file_source_runtime import NativeFileRuntime, publish_original, run_direct_source
 from .youtube_download_service import RESOLVE_SECONDS, curl_request, resolve_service_download
@@ -15,6 +15,9 @@ from .manifest import SourceManifestError, YouTubeSource
 from .process import run_owned_process_async, verified_runtime_id
 from .source_sink import ScopedSourceSink, _environment
 from .transfer import WorkPackage
+
+
+SECOND_TRY_WAIT_SECONDS = 5
 
 
 async def verify_source_runtime(session, *, bun_executable="bun"):
@@ -96,7 +99,8 @@ async def run_fetch_source(session: ExecutorSession, package: WorkPackage, work:
 async def run_service_youtube_source(session: ExecutorSession, package: WorkPackage, work: Path, *, token: str,
                                      bun_executable="bun", sink_class=ScopedSourceSink, resolve=None, runtime=None):
     """A YouTube original through the download service. A 4K plan asks for the best picture
-    up to 2160p first; a file that cannot be used is replaced by 1080p in the same operation."""
+    up to 2160p first, once more when the service refuses the link; a file that cannot be used is
+    replaced by 1080p in the same operation."""
     session.assert_live()
     runtime = runtime if runtime is not None else NativeFileRuntime(session, bun_executable=bun_executable)
     sink = sink_class(session, package, work, bun_executable=bun_executable)
@@ -121,9 +125,26 @@ async def _publish_from_service(session, package, work: Path, *, token, resolve,
     """The direct-original path: one download, probe, hash, audio extracted from that same file, publish."""
     command, cap = package.command, package.command["maxSourceSeconds"]
     request = curl_request(work=work, on_start=session.on_process_start, cancel_event=session.cancel_event, max_short_side=max_short_side)
-    resolved = await (resolve or resolve_service_download)(token, command["mediaId"],
-        timeout=min(RESOLVE_SECONDS, max(1, session.remaining_seconds - 60)), request=request)
-    session.assert_live()
+    async def link():
+        found = await (resolve or resolve_service_download)(token, command["mediaId"],
+            timeout=min(RESOLVE_SECONDS, max(1, session.remaining_seconds - 60)), request=request)
+        session.assert_live()
+        return found
+    try:
+        resolved = await link()
+    except SourceFetchFailure as error:
+        if max_short_side == 1080 or error.code != "source_provider_access_denied":
+            raise
+        # The service refuses some 2160p requests for a video it serves at another time.
+        for _ in range(SECOND_TRY_WAIT_SECONDS):
+            await asyncio.sleep(1)
+            session.assert_live()
+        try:
+            resolved = await link()
+        except SourceFetchFailure as again:
+            log_sharper_second_try(again.code)
+            raise
+        log_sharper_second_try("served")
     # Refuse an over-cap video before paying for its transfer when the service
     # reports a duration; the measured probe below enforces it either way.
     if resolved.duration_seconds is not None and resolved.duration_seconds > cap:
