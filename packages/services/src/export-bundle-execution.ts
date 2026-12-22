@@ -18,6 +18,7 @@ import type { ExecutorExpiryObservation,ExecutorExpiryResult,ExecutorArtifactCom
 import type { createExecutionStorage } from "./execution-storage";
 import { createExecutionTransfer } from "./execution-transfer";
 import { WorkflowFailure } from "./workflow-attempt-contract";
+import { lockWorkspaceUsage } from "./processing-usage";
 
 type Tx=Prisma.TransactionClient;
 type ObjectFacts=ExportBundleExecutionInput["sources"][number]["object"];
@@ -56,9 +57,16 @@ export class ExportBundleExecution extends WorkflowRunLifecycle {
     const ledger=await readExecutionDispatch(tx,reference.dispatchId);
     if(!epoch||epoch.epoch!==reference.deploymentEpoch||reference.subject.kind!=="workflow_run"||!['operation_driver','modal_execution'].includes(reference.kind)||
       !ledger||JSON.stringify(ledger.reference)!==JSON.stringify(reference))return null;
-    const initial=await tx.workflowRun.findUnique({where:{id:reference.subject.id}});
+    const initial=await tx.workflowRun.findUnique({where:{id:reference.subject.id},include:{project:{select:{workspaceId:true}}}});
     if(!initial||initial.stage!=="export_bundle")return null;
-    const locked=await super.lockExecution(tx,reference,initial.attemptId??reference.dispatchId);
+    // The owner is read under the locks: a build that starts while this waits for them owns the run by then, and
+    // an owner read before would make this end that healthy build as superseded.
+    await lockWorkspaceUsage(tx,initial.project.workspaceId);
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${initial.projectId},0)) IS NULL AS locked`;
+    await tx.$queryRaw`SELECT id FROM "Project" WHERE id=${initial.projectId}::uuid FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM "WorkflowRun" WHERE id=${initial.id}::uuid FOR UPDATE`;
+    const {attemptId}=await tx.workflowRun.findUniqueOrThrow({where:{id:initial.id},select:{attemptId:true}});
+    const locked=await super.lockExecution(tx,reference,attemptId??reference.dispatchId);
     if(locked.kind!=="current"){
       if(['failed','cancelled','superseded'].includes(locked.disposition.disposition)){
         const run=await tx.workflowRun.findUniqueOrThrow({where:{id:initial.id}});
@@ -236,8 +244,9 @@ export class ExportBundleExecution extends WorkflowRunLifecycle {
       return {...state,watchdog};
     });
     if(!initial)return {kind:'superseded'};
-    await this.bundleDependencies.register([initial.watchdog.reference.dispatchId]);
-    if(initial.bundle.operationDeadlineAt<=initial.now){
+    // Past the deadline this step does the watchdog's work itself, also when the watchdog can no longer be delivered.
+    if(initial.bundle.operationDeadlineAt>initial.now)await this.bundleDependencies.register([initial.watchdog.reference.dispatchId]);
+    else{
       const expired=await this.expirePreparationDeadline(initial.watchdog.reference,{kind:'operation',observedDeadlineAt:initial.bundle.operationDeadlineAt});
       if(expired.kind==='native'){
         const attempt=await this.database.executionAttempt.findUnique({where:{attemptToken:expired.attemptToken}});

@@ -308,7 +308,8 @@ export class DubbingExecution extends WorkflowRunLifecycle {
       return { ...state, watch };
     });
     if (!initial) return { kind: "superseded" };
-    await this.dubbingDependencies.register([initial.watch.reference.dispatchId]);
+    // Past the deadline this step does the watchdog's work itself, also when the watchdog can no longer be delivered.
+    if (initial.deadlineAt > initial.now) await this.dubbingDependencies.register([initial.watch.reference.dispatchId]);
     if (initial.run.status === "queued" && !initial.run.attemptId && this.outstanding(initial.dub)) {
       await this.transition(async tx => { const state = await this.current(tx, reference, false);if (state) await this.failUnowned(tx, state, reference, "dub_provider_outcome_unknown"); });
       return { kind: "terminal" };

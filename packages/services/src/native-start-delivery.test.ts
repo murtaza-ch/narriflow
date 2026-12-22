@@ -8,6 +8,7 @@ import * as progressOutbox from "./progress-outbox";
 import * as publicationDispatch from "./publication-dispatch";
 import { PublicationExecution } from "./publication-execution";
 import * as publicationLocks from "./publication-locks";
+import { WorkflowRunLifecycle } from "./workflow-run-lifecycle";
 import * as workspaceEvent from "./workspace-event";
 
 const WATCHDOG = "watchdog", START = "start", DEADLINE = new Date("2026-12-23T10:45:00.000Z"), NOW = new Date("2026-12-23T10:00:00.000Z");
@@ -57,4 +58,42 @@ test("a publication leaves its Modal start to the driver, also when the step run
   for (const [method, answer] of [["epoch", 1], ["expireAccountSlot", undefined]] as const) spies.push(spyOn(domain as never, method as never).mockImplementation((async () => answer) as never));
   expect(await domain.prepareExecution(post)).toMatchObject({ kind: "waiting", deliveryId: WATCHDOG, dispatchIds: [WATCHDOG, START], deadline: { reference: { dispatchId: START }, attemptToken: "token" } });
   expect(registered).toEqual(["next-wake"]);
+});
+
+test("past its deadline a bundle or a dub ends without its watchdog's delivery, which may be dead", async () => {
+  const late = new Date(DEADLINE.getTime() + 1), dead = async () => { throw new Error("dispatch_dead_lettered"); };
+  const bundle = new ExportBundleExecution(ledger("export_bundle").database, { toolchainFingerprint: "c".repeat(64), register: dead } as never);
+  spies.push(spyOn(bundle as never, "bundleState" as never).mockImplementation((async () => ({ run, now: late, bundle: { ...input, operationDeadlineAt: DEADLINE } })) as never));
+  const dub = new DubbingExecution(ledger("dub_mix").database, { toolchainFingerprint: "c".repeat(64), register: dead } as never);
+  spies.push(spyOn(dub as never, "current" as never).mockImplementation((async () => ({ run, now: late, deadlineAt: DEADLINE, dub: input })) as never));
+  for (const domain of [bundle, dub]) {
+    const expire = spyOn(domain, "expirePreparationDeadline").mockImplementation((async () => ({ kind: "expired" })) as never);
+    spies.push(expire);
+    expect(await domain.prepareExecution(reference)).toEqual({ kind: "terminal" });
+    expect(expire).toHaveBeenCalledTimes(1);
+  }
+});
+
+test("a bundle's step reads who owns the run only under the locks, so a build that just started is left alone", async () => {
+  const order: string[] = [];
+  let owner: string | null = null;
+  const queued = { ...run, stage: "export_bundle", projectId: "project", project: { workspaceId: "workspace" } };
+  const tx = {
+    $queryRaw: async (strings: TemplateStringsArray) => {
+      const sql = strings.join("?");
+      if (sql.includes("ExecutionEpoch")) return [{ epoch: 1 }];
+      // The build acquires the run while this step waits for the Workspace lock.
+      if (sql.includes("pg_advisory")) owner = "live-build";
+      order.push(/"(Project|WorkflowRun)"/.exec(sql)?.[1] ?? "advisory");
+      return [];
+    },
+    workflowRun: { findUnique: async () => ({ ...queued, attemptId: owner }), findUniqueOrThrow: async () => ({ attemptId: owner }) },
+  };
+  spies.push(spyOn(executionDispatch, "readExecutionDispatch").mockImplementation((async () => ({ reference })) as never));
+  const asked: unknown[] = [];
+  spies.push(spyOn(WorkflowRunLifecycle.prototype, "lockExecution").mockImplementation((async (_tx: unknown, _reference: unknown, token: string) => { asked.push(token); return { kind: "terminal", disposition: { disposition: "completed" } }; }) as never));
+  const bundle = new ExportBundleExecution({} as PrismaClient, { toolchainFingerprint: "c".repeat(64) } as never);
+  expect(await (bundle as unknown as { bundleState(tx: unknown, reference: unknown): Promise<unknown> }).bundleState(tx, reference)).toBeNull();
+  expect(asked).toEqual(["live-build"]);
+  expect(order).toEqual(["advisory", "advisory", "Project", "WorkflowRun"]);
 });
