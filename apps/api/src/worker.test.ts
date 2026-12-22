@@ -1,10 +1,11 @@
-import { expect, spyOn, test } from "bun:test";
+import { expect, setSystemTime, spyOn, test } from "bun:test";
 import { Hono } from "hono";
 import { getPrismaClient, createDatabaseScope, DatabaseBusyError, IsolateSlots } from "@narriflow/db/client";
 import { emptyPgAdapter } from "@narriflow/db/testing";
 import { readServiceEnvironment } from "@narriflow/services/runtime-environment";
 import { createApiWorker } from "./worker";
 import type { ApiWorkerBindings } from "./worker-bindings";
+import { nextArmingWindow } from "./workflows/arming-window";
 import { createExecutionRoutes } from "./domains/execution/routes";
 import { apiErrorHandler } from "./http/errors";
 import type { ApiEnv } from "./http/env";
@@ -271,4 +272,33 @@ test("a failure before Hono answered is logged under the fixed Worker route", as
     expect(line).toMatchObject({ route: "(worker)", status: 500, method: "GET", requestId: response.headers.get("X-Request-ID") ?? expect.any(String) });
     expect(JSON.stringify(line)).not.toContain("secret-id");
   } finally { warn.mockRestore(); }
+});
+
+test("a request that may commit arms the sweep before its scope opens; a read never does", async () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => undefined);
+  try {
+    const observed: Record<string, string[]> = {};
+    for (const method of ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"]) {
+      setSystemTime(nextArmingWindow());
+      const order: string[] = [];
+      observed[method] = order;
+      const worker = createApiWorker({ createApp: () => ({ fetch: async () => { order.push("handler"); return new Response(null, { status: 204 }); } }),
+        createScope: () => { order.push("scope"); return createDatabaseScope({ adapter: emptyPgAdapter() }); } });
+      const env = { ...bindings("unused"), WAKES: { send: async () => { order.push("sweep"); } } } as unknown as ApiWorkerBindings;
+      expect((await worker.fetch(new Request("https://api.test/api/projects", { method }), env, context)).status).toBe(204);
+    }
+    const read = ["scope", "handler"], write = ["sweep", ...read];
+    expect(observed).toEqual({ GET: read, HEAD: read, OPTIONS: read, POST: write, PUT: write, PATCH: write, DELETE: write });
+  } finally { setSystemTime(); warn.mockRestore(); }
+});
+
+test("a request is answered while the Queue is down", async () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => undefined);
+  setSystemTime(nextArmingWindow());
+  try {
+    const worker = createApiWorker({ createApp: () => ({ fetch: async () => new Response(null, { status: 204 }) }), createScope: () => createDatabaseScope({ adapter: emptyPgAdapter() }) });
+    const env = { ...bindings("unused"), WAKES: { send: async () => { throw new Error("Queue unavailable"); } } } as unknown as ApiWorkerBindings;
+    expect((await worker.fetch(new Request("https://api.test/api/projects", { method: "POST" }), env, context)).status).toBe(204);
+    expect(warn.mock.calls.some(([line]) => String(line).includes("sweep_arm_failed"))).toBe(true);
+  } finally { setSystemTime(); warn.mockRestore(); }
 });

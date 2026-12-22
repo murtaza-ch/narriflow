@@ -3,7 +3,7 @@ import { DatabaseScope } from "@narriflow/db/client";
 import { executionDispatchIdentity, ExecutionDispatchPendingError } from "@narriflow/services/execution-dispatch";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import type { PrismaClient } from "@prisma/client";
-import { dispatchBackupInstanceId, dispatchContinuationInstanceId, WAKE_BACKUP_DELAY_MS, type WorkflowHandlerRegistry } from "./protocol";
+import { dispatchContinuationInstanceId, WORKFLOW_COMMAND_STEP, WORKFLOW_SELECTION_COMMAND_STEP, type WorkflowHandlerRegistry, type WorkflowKind } from "./protocol";
 
 mock.module("cloudflare:workers", () => ({ WorkflowEntrypoint: class { constructor(_context: unknown, readonly env: unknown) {} }, DurableObject: class {}, WorkerEntrypoint: class {} }));
 mock.module("cloudflare:workflows", () => ({ NonRetryableError: class NonRetryableError extends Error {} }));
@@ -11,30 +11,47 @@ const { ScopedDomainWorkflow } = await import("./scoped-workflow");
 
 const reference: ExecutionDispatchReference = { dispatchId: crypto.randomUUID(), kind: "operation_driver", subject: { kind: "render_group", id: crypto.randomUUID() }, deploymentEpoch: 1, generation: 1, inputHash: "a".repeat(64) };
 
-/** The order of durable sleeps and commands one Maintenance instance performs. */
-async function steps(instanceId: string) {
-  const order: string[] = [];
+/** Runs one instance whose every command completes, and reports the step options it chose. */
+async function start(workflowKind: WorkflowKind, payload: ExecutionDispatchReference, instanceId: string, env: unknown = {}) {
+  const commands: { instanceId: string; options: unknown }[] = [];
+  let options: unknown;
+  const complete = async (command: { instanceId: string }) => { commands.push({ instanceId: command.instanceId, options }); return { type: "complete" as const, disposition: "terminal" as const }; };
   class Probe extends ScopedDomainWorkflow {
-    protected readonly workflowKind = "maintenance" as const;
-    protected override registry(): WorkflowHandlerRegistry {
-      return { operation_driver: { render_group: async command => { order.push(`command:${command.wake.type}`); return { type: "complete", disposition: "terminal" }; } } };
-    }
+    protected readonly workflowKind = workflowKind;
+    protected override registry(): WorkflowHandlerRegistry { return { [payload.kind]: { [payload.subject.kind]: complete } }; }
     protected override scope() { return new DatabaseScope({ createClient: () => ({ client: {} as PrismaClient, dispose: async () => {} }) }); }
   }
-  const step = { do: (_name: string, _options: unknown, work: () => unknown) => work(), sleep: async (name: string, delay: number) => { order.push(`sleep:${name}:${delay}`); } };
-  const workflow = new (Probe as unknown as new (context: unknown, env: unknown) => { run(event: unknown, step: unknown): Promise<unknown> })({}, {});
-  const output = await workflow.run({ instanceId, payload: reference }, step);
-  return { order, output };
+  const step = { do: (_name: string, given: unknown, work: () => unknown) => { options = given; return work(); } };
+  const workflow = new (Probe as unknown as new (context: unknown, env: unknown) => { run(event: unknown, step: unknown): Promise<unknown> })({}, env);
+  await workflow.run({ instanceId, payload }, step);
+  return commands;
 }
+const windowReference: ExecutionDispatchReference = { ...reference, subject: { kind: "clip_selection_window", id: crypto.randomUUID() } };
+const restorePage: ExecutionDispatchReference = { ...reference, kind: "maintenance", deploymentEpoch: 4, subject: { kind: "maintenance", id: "rs2.3.3.4.1793440800000.attempts" } };
 
-test("the backup of a delivered wake lets the waiter go first, then reads the ledger itself", async () => {
-  const result = await steps(dispatchBackupInstanceId(reference));
-  expect(result.order).toEqual([`sleep:waiter-first:${WAKE_BACKUP_DELAY_MS}`, "command:start"]);
-  expect(result.output).toEqual({ reference, disposition: "terminal" });
+test("a selection window's continuation runs on the Operation Driver with the nine-minute step", async () => {
+  const instanceId = dispatchContinuationInstanceId(windowReference);
+  expect(await start("operation_driver", windowReference, instanceId)).toEqual([{ instanceId, options: WORKFLOW_SELECTION_COMMAND_STEP }]);
 });
 
-test("a continuation that owns its wake runs at once", async () => {
-  expect((await steps(dispatchContinuationInstanceId(reference))).order).toEqual(["command:start"]);
+test("no other subject and no other class accepts a continuation id", async () => {
+  await expect(start("operation_driver", reference, dispatchContinuationInstanceId(reference))).rejects.toThrow("wrong_workflow_instance");
+  await expect(start("operation_driver", restorePage, dispatchContinuationInstanceId(restorePage))).rejects.toThrow("wrong_workflow_instance");
+  await expect(start("render_run", { ...windowReference, kind: "render_run" }, dispatchContinuationInstanceId(windowReference))).rejects.toThrow("wrong_workflow_instance");
+  await expect(start("operation_driver", windowReference, dispatchContinuationInstanceId({ dispatchId: crypto.randomUUID() } as ExecutionDispatchReference))).rejects.toThrow("wrong_workflow_instance");
+});
+
+test("a restore page runs on the Operation Driver under its own id, even while fenced", async () => {
+  const { instanceId } = await executionDispatchIdentity(restorePage);
+  expect(await start("operation_driver", restorePage, instanceId, { ADMISSION_STATE: "fenced" })).toEqual([{ instanceId, options: WORKFLOW_COMMAND_STEP }]);
+  const redispatch = { ...restorePage, subject: { kind: "maintenance" as const, id: "rs2.3.3.4.1793440800000.redispatch_grants" } };
+  await expect(start("operation_driver", redispatch, (await executionDispatchIdentity(redispatch)).instanceId, { ADMISSION_STATE: "fenced" })).rejects.toThrow("execution_fenced");
+  for (const kind of ["render_run", "import_pipeline"] as const) await expect(start(kind, restorePage, instanceId)).rejects.toThrow("wrong_workflow_entrypoint");
+});
+
+test("progress work never starts an instance", async () => {
+  const progress: ExecutionDispatchReference = { ...reference, kind: "project_progress", subject: { kind: "workflow_event", id: "e" } };
+  await expect(start("operation_driver", progress, (await executionDispatchIdentity(progress)).instanceId)).rejects.toThrow("wrong_workflow_entrypoint");
 });
 
 test("a wake interrupts a command that is waiting for a busy delivery", async () => {
@@ -66,7 +83,7 @@ test("a failed maintenance command reports its dispatch, never the cursor or the
   const maintenance: ExecutionDispatchReference = { dispatchId: crypto.randomUUID(), kind: "maintenance", deploymentEpoch: 1, generation: 1, inputHash: "c".repeat(64),
     subject: { kind: "maintenance", id: `mt1.h.1766232000000.deadlines.1766231000000.${compact}` } };
   class Probe extends ScopedDomainWorkflow {
-    protected readonly workflowKind = "maintenance" as const;
+    protected readonly workflowKind = "operation_driver" as const;
     protected override registry(): WorkflowHandlerRegistry {
       return { maintenance: { maintenance: async () => { throw new TypeError("page failed"); } } };
     }

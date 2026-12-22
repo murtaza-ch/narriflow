@@ -53,7 +53,7 @@ export function createModalDispatch(database: PrismaClient, bridge: ReturnType<t
     },
 
     /** The watchdog otherwise sees nothing until the operation deadline. One
-     * Maintenance instance per spawned attempt polls the outcome below. */
+     * maintenance check per spawned attempt polls the outcome below. */
     async watchAcquisition(value: ExecutionDispatchReference): Promise<string | null> {
       const reference = executionDispatchReferenceSchema.parse(value);
       const attempt = await database.executionAttempt.findFirst({ where: { dispatchId: reference.dispatchId }, select: { operationDeadlineAt: true } });

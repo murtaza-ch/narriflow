@@ -25,7 +25,7 @@ Correction, 2026-12-16: this ADR first blamed the query compiler's WASM memory f
 ## Alternatives
 
 - **One engine per isolate.** The shared parameter graph takes most of its gain. It would also remove the per-client compiler, but it leaves the lock queue and per-invocation heap unbounded, needs deeper Prisma internals no test can cover before deploy, and would still want a gate sized to the database. Reopen it if slot waits, not database time, limit throughput.
-- **Cutting concurrency at the source** (fewer Maintenance continuations). One burst can still open a client in every invocation at once, so it cannot bound memory. It stays a separate load item.
+- **Cutting concurrency at the source.** One burst can still open a client in every invocation at once, so it cannot bound memory. It was done separately as a load item: wakes now run on a Queue with at most 6 consumers (ADR 0019).
 - **A gate in `DatabaseScope.run()`** before the operation. It admits scopes that never query and cannot cover a reopened client without making `getPrismaClient()` async.
 
 ## Consequences

@@ -18,7 +18,7 @@ The earlier `retention:replay-tombstones` command belonged to the retired worker
 ## Verification
 
 1. Confirm no Project whose SHA-256 ID hash appears in an unexpired tombstone exists in `Project`.
-2. After reopening, watch the maintenance Workflow for failed retention pages and the project-not-found rate for at least 30 minutes.
+2. After reopening, watch the Worker logs for failed retention pages (`workflow_command_failed`, `wake_message_dead_lettered`) and the project-not-found rate for at least 30 minutes.
 
 ## Backup policy
 

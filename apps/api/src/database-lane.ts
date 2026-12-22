@@ -1,7 +1,7 @@
 import type { ApiWorkerBindings } from "./worker-bindings";
 
 /** Who opens a database scope: a fetch, by its path, or work with no request of its own. */
-export type DatabaseCaller = { readonly path: string } | "workflow_step" | "cron" | "executor_wake" | "development_dispatch";
+export type DatabaseCaller = { readonly path: string } | "workflow_step" | "wake_message" | "cron" | "executor_wake" | "development_dispatch";
 
 /** The signed executor commands (`domains/execution/routes.ts`). The laptop's `/api/dev-device/*` stays on the web lane. */
 const EXECUTOR_ROUTES = "/api/execution/";

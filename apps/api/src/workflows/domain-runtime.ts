@@ -35,7 +35,7 @@ import { executionDeadlineSchema, type ExecutionDispatchReference } from "@narri
 import { NonRetryableError } from "cloudflare:workflows";
 import type { ApiWorkerBindings } from "../worker-bindings";
 import { createWorkerExecutor, getWorkerRenderGroupService, getWorkerWorkflowRunService } from "../domains/execution/runtime";
-import { createAcquisitionWatch, createWorkerExecutionScheduler, createWorkerModalDispatch } from "./scheduler";
+import { createAcquisitionWatch, createWorkerModalDispatch } from "./scheduler";
 import type { WorkflowCommandHandler, WorkflowDirective, WorkflowHandlerRegistry } from "./protocol";
 import { createNativeOperationDriver } from "./native-operation-driver";
 import { handOffImport, type NativeStepPhases, withNativeStepPhases } from "./native-step-phases";
@@ -63,18 +63,6 @@ function directive(result: DomainResult, deliveryId: string): WorkflowDirective 
   if ("dueAt" in result && result.kind === "wait") return { type: "wait", until: result.dueAt.toISOString(), deliveryId };
   if ("dueAt" in result && result.kind === "sleep") return { type: "sleep", until: result.dueAt.toISOString() };
   return { type: "complete", disposition: result.kind === "superseded" ? "superseded" : "terminal" };
-}
-
-/** Runs one committed obligation to acknowledgement on the outbox's own backoff.
- * It only delivers: the domain command still runs behind its usual fences. */
-export function workflowDispatchRedelivery(bindings: ApiWorkerBindings): WorkflowCommandHandler {
-  return async ({ reference }) => {
-    const outcome = await getExecutionDispatch(createWorkerExecutionScheduler(bindings)).deliver(reference.dispatchId);
-    if (outcome.status === "acknowledged") return { type: "complete", disposition: "terminal" };
-    if (outcome.status === "superseded" || outcome.status === "missing") return { type: "complete", disposition: "superseded" };
-    if (outcome.status === "pending") return { type: "sleep", until: outcome.retryAt.toISOString() };
-    throw new NonRetryableError(`dispatch_${outcome.status}`);
-  };
 }
 
 /** Domain owners install their targeted command handlers here. Missing kinds
@@ -307,8 +295,7 @@ export function workflowDomainRegistry(bindings: ApiWorkerBindings): WorkflowHan
     });
     return result.kind === "sleep" ? { type: "sleep", until: result.dueAt.toISOString() } : { type: "complete", disposition: result.kind === "superseded" ? "superseded" : "terminal" };
   };
-  const progress = workflowDispatchRedelivery(bindings);
-  return { maintenance: { maintenance, export_bundle: bundleExpiry }, project_progress: { maintenance: progress, workflow_event: progress },
+  return { maintenance: { maintenance, export_bundle: bundleExpiry },
     import_pipeline: { ingest_job: native }, render_run: { workflow_run: render },
     operation_driver: { thumbnail_frame: native, outbound_probe: native, outbound_delivery: native, generated_media: native, clip_preparation: native, render_group: native, ingest_job: native,
       workflow_run: workflow, clip_selection_window: selectionWindow, workspace_billing: billing, library_index: library, generation_finishing: finishing, notification: emailNotification, social_publication: publication, completion_callback: notification, webhook_subscription: notification,

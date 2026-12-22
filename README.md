@@ -9,7 +9,7 @@ Current domain vocabulary lives in [GLOSSARY.md](GLOSSARY.md). [ADR0019](docs/ad
 | Path | Responsibility |
 | --- | --- |
 | `apps/web` | Next.js16 UI, public docs and Clerk sign-in on Vercel. Calls the API directly |
-| `apps/api` | Hono on Cloudflare Workers. First-party routes, public REST, remote MCP, webhooks, Workflows and Durable Objects |
+| `apps/api` | Hono on Cloudflare Workers. First-party routes, public REST, remote MCP, webhooks, Workflows, the wake Queue and Durable Objects |
 | `apps/media` | One-shot Modal Functions and outbound laptop fetch agent. Pinned Python/Bun images own native media and arbitrary-URL egress |
 | `apps/mcp` | Authenticated stdio bridge to the remote MCP endpoint |
 | `packages/services` | Domain transitions, usage, fenced execution, dispatch and recovery |
@@ -23,13 +23,13 @@ Current domain vocabulary lives in [GLOSSARY.md](GLOSSARY.md). [ADR0019](docs/ad
 
 ## Execution model
 
-PostgreSQL owns admission, usage, attempts, artifacts and terminal outcomes. A domain transition commits its dispatch obligation in the same transaction. Cloudflare Workflows schedules exact references, waits durably and rereads the ledger before each action. Hourly safety recovery and daily retention use bounded indexed pages.
+PostgreSQL owns admission, usage, attempts, artifacts and terminal outcomes. A domain transition commits its dispatch obligation in the same transaction. Cloudflare Workflows schedules exact references, waits durably and rereads the ledger before each action. Short wakes, deadline checks and delivery retries run as messages on one Cloudflare Queue. Hourly safety recovery and daily retention use bounded indexed pages.
 
 Modal and the laptop hold no database credential. Each invocation acquires an executor owner through the signed API, records its real process start and publishes only assigned artifacts under the live fence. Cancellation revokes database authority before best-effort external cancellation. Attempt-unique R2 keys protect committed objects from stale executors.
 
 Source acquisition preserves a whole original video and an independently verified audio binding. Audio can start Scribe while video finishes. Supplied or declined captions preserve their own path. Selection uses bounded concurrent transcript windows followed by one global finalizer. Deduplicated preparation supplies render groups, Studio preview, audio peaks and layout evidence. A RenderRun parent remains unleased while its children work and settles the frozen batch once.
 
-ProjectProgress uses authorized hibernating WebSockets. RateLimiter is a separate Durable Object and new mutations fail closed when it is unavailable. Hyperdrive query caching is off; Prisma connections belong to one request or Workflow step. Liveness and DO keepalives do not open Postgres.
+ProjectProgress uses authorized hibernating WebSockets. RateLimiter is a separate Durable Object and new mutations fail closed when it is unavailable. Hyperdrive query caching is off; Prisma connections belong to one request, Workflow step or wake message. Liveness and DO keepalives do not open Postgres.
 
 ## Local environment files
 
@@ -50,9 +50,9 @@ Run `bun run env:check` before startup. It checks the three local files, databas
 
 ## Cloud services
 
-Cloudflare requires Workers Paid, Workflows, Durable Objects, uncached Hyperdrive and a private R2 bucket. Use account `5359f28d385b8632c3abee12d1f5b011`, owned by `murtazach275@gmail.com`. Native execution uses Modal workspace `murtazach275`, environment `main`.
+Cloudflare requires Workers Paid, Workflows, Queues, Durable Objects, uncached Hyperdrive and a private R2 bucket. Use account `5359f28d385b8632c3abee12d1f5b011`, owned by `murtazach275@gmail.com`. Native execution uses Modal workspace `murtazach275`, environment `main`.
 
-Keep bindings in `apps/api/wrangler.jsonc`. Cloudflare's dashboard can edit a deployed Worker's bindings, but record the configuration in Git before deploying. The development launcher generates a local `remote: true` Service binding to the selected deployed Worker's `DevelopmentBindings` entrypoint. That Worker owns the real Workflows and progress/mailbox Durable Objects. Both ends must use the same database, epoch, signing keys and storage selection.
+Keep bindings in `apps/api/wrangler.jsonc`. Cloudflare's dashboard can edit a deployed Worker's bindings, but record the configuration in Git before deploying. The development launcher generates a local `remote: true` Service binding to the selected deployed Worker's `DevelopmentBindings` entrypoint. That Worker owns the real Workflows, wake Queue and progress/mailbox Durable Objects. Both ends must use the same database, epoch, signing keys and storage selection.
 
 R2 CORS must allow each web origin, direct uploads and the `ETag` response header. Keep a verified seven-day incomplete-multipart abort rule. Application cleanup acts on exact admitted keys and rechecks current references and grant holds.
 

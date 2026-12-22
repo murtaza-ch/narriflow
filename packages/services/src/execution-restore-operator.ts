@@ -47,6 +47,7 @@ export function parseExecutionRestoreOperatorArgs(argv: readonly string[]): Exec
   return command === "resume" ? { command, dispatchId: dispatchId!, ...common } : { command: "inspect", ...(dispatchId ? { dispatchId } : {}), ...common };
 }
 function object(value: unknown): value is Record<string, unknown> { return Boolean(value && typeof value === "object" && !Array.isArray(value)); }
+/** Restore pages keep a Workflow instance each, because the operator describes and restarts one by its id. */
 export function restoreWorkflowTarget(value: unknown, environment?: string) {
   const bad = () => new ExecutionRestoreOperatorError("restore_operator_configuration_invalid");
   if (!object(value)) throw bad();
@@ -58,9 +59,9 @@ export function restoreWorkflowTarget(value: unknown, environment?: string) {
   const accountId = selected.account_id ?? value.account_id;
   const workflows = selected.workflows;
   if (accountId !== RESTORE_CLOUDFLARE_ACCOUNT_ID || !Array.isArray(workflows)) throw bad();
-  const bindings = workflows.filter(item => object(item) && item.binding === "MAINTENANCE");
+  const bindings = workflows.filter(item => object(item) && item.binding === "OPERATION_DRIVER");
   const binding = bindings[0];
-  if (bindings.length !== 1 || !object(binding) || binding.class_name !== "Maintenance" || typeof binding.name !== "string" || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(binding.name)) throw bad();
+  if (bindings.length !== 1 || !object(binding) || binding.class_name !== "OperationDriver" || typeof binding.name !== "string" || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(binding.name)) throw bad();
   return { accountId: RESTORE_CLOUDFLARE_ACCOUNT_ID, workflowName: binding.name };
 }
 const REGISTERED = new Set(["queued", "running", "paused", "errored", "terminated", "complete", "waiting", "waitingForPause"]);

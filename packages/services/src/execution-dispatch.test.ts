@@ -1,6 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
-import { executionDispatchIdentity, createExecutionDispatch, type ExecutionDispatchDatabase } from "./execution-dispatch";
+import { executionDispatchDelivery, executionDispatchIdentity, createExecutionDispatch, type ExecutionDispatchDatabase, type ExecutionDispatchRecord } from "./execution-dispatch";
 
 const registration = {
   deploymentEpoch: 1, kind: "import_pipeline" as const,
@@ -24,6 +24,15 @@ describe("Execution Dispatch identity", () => {
 
 
 describe("Execution Dispatch admission boundaries", () => {
+  test("only a wake kind makes a delivery a wake: a bare deadline row is a registration", () => {
+    const at = new Date("2026-10-31T00:02:00.000Z"), mode = (values: Partial<ExecutionDispatchRecord>) =>
+      executionDispatchDelivery({ wakeKind: null, deadlineKind: null, observedDeadlineAt: null, ...values } as ExecutionDispatchRecord).mode;
+    expect(mode({})).toBe("registration");
+    expect(mode({ deadlineKind: "operation", observedDeadlineAt: at })).toBe("registration");
+    expect(mode({ wakeKind: "execution_acquired", deadlineKind: "lease", observedDeadlineAt: at })).toBe("wake");
+    expect(mode({ wakeKind: "execution_finished" })).toBe("wake");
+  });
+
   test("rejects invalid authority and incomplete observed deadlines", async () => {
     for (const changes of [
       { deploymentEpoch: 0 }, { generation: 2147483648 }, { wakeKind: "private/unsafe" },

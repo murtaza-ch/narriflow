@@ -7,6 +7,7 @@ import { createProductionApp } from "./runtime";
 import { createApiWorker } from "./worker";
 import { getWorkerMaintenanceRuntime } from "./workflows/maintenance-runtime";
 import { createMaintenanceScheduledHandler } from "./workflows/maintenance-scheduled";
+import { createWakeConsumer } from "./workflows/wake-consumer";
 
 installWorkerFailureReporter();
 
@@ -16,6 +17,7 @@ export default {
       return createProductionApp(loadApiConfig(environment), environment, runInvocation);
     },
   }),
+  queue: createWakeConsumer(),
   scheduled: createMaintenanceScheduledHandler({ createRuntime: getWorkerMaintenanceRuntime, checkHealth: scheduledAt => runOperationalHealthCheck({ scheduledAt }),
     forwardEvents: scheduledAt => forwardProductEvents({ scheduledAt, send: productEventSender() }),
     summarizeDay: scheduledAt => runDailySummary({ scheduledAt }) }),
@@ -29,4 +31,3 @@ export { DevelopmentBindings } from "./development-bindings";
 export { ImportPipeline } from "./workflows/import-pipeline";
 export { RenderRun } from "./workflows/render-run";
 export { OperationDriver } from "./workflows/operation-driver";
-export { Maintenance } from "./workflows/maintenance";

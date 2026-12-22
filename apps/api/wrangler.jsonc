@@ -13,7 +13,7 @@
   // round trips; run fetch handlers near that database.
   "placement": { "region": "aws:us-east-1" },
   "routes": [],
-  // Each Cron registers one bounded metadata page; Workflows own continuation.
+  // Each Cron registers one bounded metadata page; wake messages own continuation.
   // Fenced snapshots refuse Cron before DB access. Remove both with crons: []
   // while performing the explicit closed-mode restore redispatch procedure.
   "triggers": { "crons": ["0 * * * *", "0 0 * * *"] },
@@ -22,9 +22,23 @@
   "workflows": [
     { "binding": "IMPORT_PIPELINE", "name": "narriflow-import-dev", "class_name": "ImportPipeline" },
     { "binding": "RENDER_RUN", "name": "narriflow-render-dev", "class_name": "RenderRun" },
-    { "binding": "OPERATION_DRIVER", "name": "narriflow-operation-dev", "class_name": "OperationDriver" },
-    { "binding": "MAINTENANCE", "name": "narriflow-maintenance-dev", "class_name": "Maintenance" }
+    { "binding": "OPERATION_DRIVER", "name": "narriflow-operation-dev", "class_name": "OperationDriver" }
   ],
+  // Scheduled wakes, deadline checks and delivery retries (src/workflows/wake-consumer.ts). One message
+  // per invocation, so a slow one delays no other and each holds one Database Slot; six consumers
+  // take at most six of the exec lane's 30 origin connections. The consumer sets its own retry
+  // delay, which spends max_retries in about 5.5 minutes, like a Workflow command step.
+  "queues": {
+    "producers": [{ "binding": "WAKES", "queue": "narriflow-wakes-dev" }],
+    "consumers": [{
+      "queue": "narriflow-wakes-dev",
+      "max_batch_size": 1,
+      "max_batch_timeout": 0,
+      "max_retries": 10,
+      "max_concurrency": 6,
+      "dead_letter_queue": "narriflow-wakes-dlq-dev"
+    }]
+  },
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
   // Structured console lines (one JSON object each) are the only way to diagnose a production 500.
   "observability": { "enabled": true, "head_sampling_rate": 1 },

@@ -83,19 +83,6 @@ export function executionDispatchContinuationId(reference: { dispatchId: string 
   return `nf_dispatch_${reference.dispatchId}`;
 }
 
-/** The continuation of a wake that a live waiter has already been told about. It
- * waits before it reads, so it repeats the command only if the waiter did not act. */
-export function executionDispatchBackupId(reference: { dispatchId: string }): string {
-  validateId(reference.dispatchId);
-  return `nf_backup_${reference.dispatchId}`;
-}
-
-/** Owns redelivery of one committed obligation. It never runs the domain command. */
-export function executionDispatchRetryId(reference: { dispatchId: string }): string {
-  validateId(reference.dispatchId);
-  return `nf_retry_${reference.dispatchId}`;
-}
-
 export interface ExecutionDispatchRecord {
   reference: ExecutionDispatchReference;
   deliveryKey: string;
@@ -227,6 +214,16 @@ export interface ExecutionDispatchDelivery {
   wakeKind: string | null;
   deadlineKind: ExecutionDeadlineKind | null;
   observedDeadlineAt: Date | null;
+}
+
+/** What a scheduler is asked to deliver. A deadline row without a wake kind is a registration: it is
+ * confirmed by its own instance id. Every path to a scheduler builds its delivery here. */
+export function executionDispatchDelivery(record: ExecutionDispatchRecord): ExecutionDispatchDelivery {
+  return {
+    reference: record.reference, deliveryKey: record.deliveryKey, instanceId: record.instanceId, dueAt: record.dueAt,
+    mode: record.wakeKind === null ? "registration" : "wake", wakeKind: record.wakeKind,
+    deadlineKind: record.deadlineKind, observedDeadlineAt: record.observedDeadlineAt,
+  };
 }
 
 export type ExecutionDispatchConfirmation = {
@@ -395,11 +392,7 @@ export function createExecutionDispatch(input: {
     const claimed = await claim(id);
     if ("status" in claimed) return claimed;
     const record = await asRecord(claimed.row);
-    const delivery: ExecutionDispatchDelivery = {
-      reference: record.reference, deliveryKey: record.deliveryKey, instanceId: record.instanceId, dueAt: record.dueAt,
-      mode: record.wakeKind === null ? "registration" : "wake", wakeKind: record.wakeKind,
-      deadlineKind: record.deadlineKind, observedDeadlineAt: record.observedDeadlineAt,
-    };
+    const delivery = executionDispatchDelivery(record);
     let confirmation: ExecutionDispatchConfirmation;
     try {
       confirmation = await scheduler.deliver(delivery);
@@ -424,7 +417,7 @@ export function createExecutionDispatch(input: {
       : { accepted: false, receipt, retryable: true, code: "scheduler_registration_pending", retryAfterSeconds: 1 };
   }
 
-  /** Called by the hourly safety Workflow, never installed as a polling loop. */
+  /** Called by the hourly safety phase and by the armed sweep, never installed as a polling loop. */
   async function reconcile(options: { limit?: number } = {}) {
     const limit = options.limit ?? 100;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new ExecutionDispatchError("invalid_dispatch");
@@ -444,7 +437,17 @@ export function createExecutionDispatch(input: {
     return { inspected: rows.length, acknowledged: results.filter((result) => result.status === "acknowledged").length, results };
   }
 
-  return { deliver, confirmAccepted, reconcile, read: (id: string) => readExecutionDispatch(database, id) };
+  /** Whether the current epoch has a row that is neither delivered nor dead-lettered, due now or later. */
+  async function owesDelivery(): Promise<boolean> {
+    const [row] = await database.$queryRaw<Array<{ undelivered: boolean }>>`
+      SELECT EXISTS (SELECT 1 FROM "ExecutionDispatch"
+        WHERE "deploymentEpoch" = (SELECT "epoch" FROM "ExecutionEpoch" WHERE "id" = 1)
+          AND "acknowledgedAt" IS NULL AND "deadLetteredAt" IS NULL) AS "undelivered"
+    `;
+    return row?.undelivered === true;
+  }
+
+  return { deliver, confirmAccepted, reconcile, owesDelivery, read: (id: string) => readExecutionDispatch(database, id) };
 }
 
 export type ExecutionDispatchService = ReturnType<typeof createExecutionDispatch>;

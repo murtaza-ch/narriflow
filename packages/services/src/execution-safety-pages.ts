@@ -7,7 +7,7 @@ import { executionDispatchReferenceSchema, type ExecutionSubject } from "@narrif
 
 type SubjectKind = ExecutionSubject["kind"];
 /** A wake for an inaccessible Project or a restricted Workspace does nothing
- * but add a ledger row and a Workflow. Reactivation returns the row to the page. */
+ * but add a ledger row and a wake message. Reactivation returns the row to the page. */
 function liveProject(projectId: Prisma.Sql) {
   return Prisma.sql`EXISTS (SELECT 1 FROM "Project" project JOIN "Workspace" workspace ON workspace.id = project."workspaceId"
     WHERE project.id = ${projectId} AND ${accessibleProjectSql("project", Prisma.sql`(clock_timestamp() AT TIME ZONE 'UTC')`)} AND workspace.status = 'active')`;
@@ -60,7 +60,7 @@ export const recoverGeneratedMediaWakePage = recovery("GeneratedMediaJob", "gene
 export const recoverOutboundProbeWakePage = recovery("OutboundProbe", "outbound_probe", Prisma.sql`status IN ('queued','processing')`);
 export const recoverOutboundDeliveryWakePage = recovery("OutboundDelivery", "outbound_delivery", Prisma.sql`status IN ('queued','processing')`);
 
-/** A cleanup page can be acknowledged before its Workflow fails. If any due,
+/** A cleanup page can be acknowledged before its message fails. If any due,
  * claimable obligation exists, queue one new page; it claims every due row and
  * schedules the next due time. Daily repair re-queues every open row due by its cutoff. */
 export const recoverMediaCleanupWakePage: MaintenancePhaseHandler = async (tx, page) => {

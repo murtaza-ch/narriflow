@@ -1,18 +1,14 @@
-import { logFailure } from "@narriflow/services/log-failure";
-import {runWorkflowCommand, workflowCommandFault} from "./dispatch-retry";
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
-import { createDatabaseScope, withDatabaseScope, type DatabaseScope } from "@narriflow/db/client";
-import { executionDispatchIdentity, executionDispatchRetryId } from "@narriflow/services/execution-dispatch";
-import { dispatchLogContext } from "@narriflow/services/execution-log-context";
+import { createDatabaseScope, type DatabaseScope } from "@narriflow/db/client";
+import { executionDispatchIdentity } from "@narriflow/services/execution-dispatch";
 import { executionDispatchReferenceSchema, type ExecutionDispatchReference } from "@narriflow/validators/execution";
-import { withWorkerServices, workerServiceEnvironment } from "../worker-services";
-import { withExecutionDispatches } from "@narriflow/services/execution-dispatch-runtime";
 import { canRunWhileFenced } from "./execution-fence";
 import { databaseConnectionString } from "../database-lane";
 import type { ApiWorkerBindings } from "../worker-bindings";
-import { workflowDispatchRedelivery, workflowDomainRegistry } from "./domain-runtime";
-import { assertMetadataBound, dispatchBackupInstanceId, dispatchContinuationInstanceId, WAKE_BACKUP_DELAY_MS, workflowDirectiveSchema, workflowDispatchEventSchema, WORKFLOW_COMMAND_STEP, WORKFLOW_DISPATCH_EVENT, WORKFLOW_SELECTION_COMMAND_STEP, type WorkflowHandlerRegistry, type WorkflowKind, type WorkflowWake } from "./protocol";
+import { workflowDomainRegistry } from "./domain-runtime";
+import { runScopedCommand } from "./scoped-command";
+import { assertMetadataBound, dispatchContinuationInstanceId, workflowDispatchEventSchema, WORKFLOW_COMMAND_STEP, WORKFLOW_DISPATCH_EVENT, WORKFLOW_SELECTION_COMMAND_STEP, type WorkflowCommand, type WorkflowHandlerRegistry, type WorkflowKind, type WorkflowWake } from "./protocol";
 
 const MAX_COMMAND_STEPS = 512;
 /** Only one command is inside a scope. Workflows, not JavaScript timers, owns
@@ -27,34 +23,18 @@ export abstract class ScopedDomainWorkflow extends WorkflowEntrypoint<ApiWorkerB
     try { assertMetadataBound(event.payload); reference = executionDispatchReferenceSchema.parse(event.payload); }
     catch { throw new NonRetryableError("invalid_workflow_reference"); }
     if (this.env.ADMISSION_STATE === "fenced" && !canRunWhileFenced(reference)) throw new NonRetryableError("execution_fenced");
-    const redelivery = this.workflowKind === "maintenance" && event.instanceId === executionDispatchRetryId(reference);
-    const backup = this.workflowKind === "maintenance" && event.instanceId === dispatchBackupInstanceId(reference);
-    const continuation = redelivery || backup || (this.workflowKind === "maintenance" && event.instanceId === dispatchContinuationInstanceId(reference));
-    if (!continuation && reference.kind !== this.workflowKind && !(this.workflowKind === "maintenance" && reference.kind === "project_progress")) throw new NonRetryableError("wrong_workflow_entrypoint");
+    const selectionWindow = reference.subject.kind === "clip_selection_window";
+    // An Operation Driver also runs two kinds of work that are not its own instances: the continuation of
+    // a selection window, whose command outlasts a wake message, and a Maintenance page an operator follows by id.
+    const operationDriver = this.workflowKind === "operation_driver";
+    const continuation = operationDriver && selectionWindow && event.instanceId === dispatchContinuationInstanceId(reference);
+    if (reference.kind !== this.workflowKind && !(operationDriver && reference.kind === "maintenance")) throw new NonRetryableError("wrong_workflow_entrypoint");
     if (!continuation && event.instanceId !== (await executionDispatchIdentity(reference)).instanceId) throw new NonRetryableError("wrong_workflow_instance");
-    const commandStep = !redelivery && reference.subject.kind === "clip_selection_window" ? WORKFLOW_SELECTION_COMMAND_STEP : WORKFLOW_COMMAND_STEP;
-    if (backup) await step.sleep("waiter-first", WAKE_BACKUP_DELAY_MS);
+    const commandStep = selectionWindow ? WORKFLOW_SELECTION_COMMAND_STEP : WORKFLOW_COMMAND_STEP;
     let wake: WorkflowWake = { type: "start" };
     for (let index = 0; index < MAX_COMMAND_STEPS; index++) {
-      const input = { reference, wake, instanceId: event.instanceId };
-      const directive = await step.do(`command-${index}`, commandStep, () => runWorkflowCommand(reference.dispatchId, () =>
-        withWorkerServices(this.env, workerServiceEnvironment(this.env), () => withDatabaseScope(this.scope(), () => withExecutionDispatches(async () => {
-          // Construct the registry after entering the new scope. A factory may
-          // resolve service ports here but cannot retain a prior step's client.
-          try {
-            const handler = redelivery ? workflowDispatchRedelivery(this.env) : this.registry()[reference.kind]?.[reference.subject.kind];
-            if (!handler) throw new NonRetryableError(`unsupported_workflow_subject:${reference.kind}:${reference.subject.kind}`);
-            const output = await handler(input);
-            try { assertMetadataBound(output); return workflowDirectiveSchema.parse(output); }
-            catch { throw new NonRetryableError("invalid_workflow_directive"); }
-          } catch (failure) {
-            // Non-faults are rethrown unlogged; the health check sees stuck work. A busy database stays a
-            // plain retryable failure, so the step keeps its wake.
-            if (workflowCommandFault(failure)) logFailure("workflow_command_failed", failure, { ...dispatchLogContext(reference) });
-            throw failure;
-          }
-        })))),
-      );
+      const input: WorkflowCommand = { reference, wake, instanceId: event.instanceId };
+      const directive = await step.do(`command-${index}`, commandStep, () => runScopedCommand(this.env, input, { registry: () => this.registry(), scope: () => this.scope() }));
       if (directive.type === "complete") return { reference, disposition: directive.disposition };
       const until = new Date(directive.until).getTime();
       if (directive.type === "sleep") {

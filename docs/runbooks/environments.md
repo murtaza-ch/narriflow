@@ -1,6 +1,6 @@
 # Shared development environment
 
-The serverless code uses local Next.js, a local Cloudflare API through Wrangler, one deployed Worker/Workflows environment and Modal Functions. The browser calls the API origin directly. Human links use the web origin. See [ADR0019](../adr/0019-serverless-execution.md).
+The serverless code uses local Next.js, a local Cloudflare API through Wrangler, one deployed Worker, Workflows and wake Queue environment, and Modal Functions. The browser calls the API origin directly. Human links use the web origin. See [ADR0019](../adr/0019-serverless-execution.md).
 
 Shared development switched to the owner's Neon account on 2026-11-23. The selected `deployed-dev/neondb` database has all 170 migrations applied, with its existing 4 Users, 5 Workspaces, 10 Projects and 10 Clips preserved. The candidate remains on the previous project, isolated and closed. Full performance and end-to-end acceptance is deferred to owner testing; see [the cutover record](serverless-cutover.md).
 
@@ -16,11 +16,12 @@ Shared development switched to the owner's Neon account on 2026-11-23. The selec
 | Hyperdrive, web lane | `narriflow-dev-web` (id in `apps/api/wrangler.jsonc`), role `narriflow_web`, caching off, origin limit 30 | `89ce779c45464717afa3398590d531c5`, caching off. One config: a redeployed candidate must bind both lanes |
 | Hyperdrive, exec lane | `narriflow-dev-exec` (id in `apps/api/wrangler.jsonc`), role `narriflow_exec`, caching off, origin limit 30 | Same |
 | Hyperdrive before the split | `52c739ac003143d8b1fc07d2603b68ad`, role `neondb_owner`. Kept only to go back, see [Database lanes](#database-lanes) | None |
+| Wake queue | `narriflow-wakes-dev`, dead letters in `narriflow-wakes-dlq-dev`. See [Wake queue](#wake-queue) | None. A redeployed candidate needs its own pair |
 | Modal | Workspace `murtazach275`, environment `main`, app `narriflow-media-dev` | Workspace `murtazach275`, environment `main`, app `narriflow-media-gates` |
 | Storage | Private R2 `narriflow-dev` | Same bucket, exact owned fixture namespaces |
 | Web | `https://narriflow-dev.vercel.app` | Local web or explicit candidate origin |
 
-Cloudflare account `5359f28d385b8632c3abee12d1f5b011` belongs to `murtazach275@gmail.com`. Use that account for Wrangler, bindings and R2. The candidate has admission closed. Shared Workflows are `narriflow-import-dev`, `narriflow-render-dev`, `narriflow-operation-dev` and `narriflow-maintenance-dev`. Its bridge is `https://murtazach275--narriflow-media-dev-bridge.us-east.modal.run`. Shared HTTP and PostgreSQL admission are open. Worker placement is `aws:us-east-1`, matching the selected database. Close admission during future migration and deployment wiring. Do not use a shared-database local API with the isolated candidate's scheduler binding.
+Cloudflare account `5359f28d385b8632c3abee12d1f5b011` belongs to `murtazach275@gmail.com`. Use that account for Wrangler, bindings and R2. The candidate has admission closed. Shared Workflows are `narriflow-import-dev`, `narriflow-render-dev` and `narriflow-operation-dev`. Its bridge is `https://murtazach275--narriflow-media-dev-bridge.us-east.modal.run`. Shared HTTP and PostgreSQL admission are open. Worker placement is `aws:us-east-1`, matching the selected database. Close admission during future migration and deployment wiring. Do not use a shared-database local API with the isolated candidate's scheduler binding.
 
 The retiring infrastructure is Railway project `3dbc2617-db01-4c86-a3f7-2d5b2ae5bc00`, environment `a7248225-c37b-4054-80a3-045424c006a0`, API `ba6b549f-56b3-4df3-9c24-91f5dfa4ee3b` and worker `194b54c2-54c8-41ff-ac1f-1d496e1611b7`. The prior API origin is `https://narriflowapi-dev.up.railway.app`. Upstash `narriflow-dev-live` has ID `af538fa1-440d-47ed-896e-c78ae9a6a409`. These identifiers are retained for the explicit stop/revoke/delete procedure, not for starting old consumers.
 
@@ -28,9 +29,9 @@ The retiring infrastructure is Railway project `3dbc2617-db01-4c86-a3f7-2d5b2ae5
 
 Keep secrets only in `apps/api/.dev.vars`, `apps/web/.env.local` and `packages/db/.env`, plus the optional `apps/mcp/.env` containing bridge credentials. Root dotenv files are forbidden because Bun can autoload them into unrelated native children. Do not generate a root `.env.local` through Neon CLI deployment.
 
-Web holds public configuration and the Clerk secret needed by its proxy. The API owns database, storage control, provider and encryption settings. Deployed API requests and Workflow steps receive the database through Hyperdrive. The launcher reads local `DATABASE_URL`/`DIRECT_URL` only to configure local Hyperdrive and removes them before creating Worker bindings. Media and the laptop never receive a database URL.
+Web holds public configuration and the Clerk secret needed by its proxy. The API owns database, storage control, provider and encryption settings. Deployed API requests, Workflow steps and wake messages receive the database through Hyperdrive. The launcher reads local `DATABASE_URL`/`DIRECT_URL` only to configure local Hyperdrive and removes them before creating Worker bindings. Media and the laptop never receive a database URL.
 
-`apps/api/scripts/dev.ts` derives a temporary local Wrangler configuration from the versioned configuration. A `remote: true` Service binding calls the deployed Worker's `DevelopmentBindings` entrypoint for cloud Workflows and Durable Objects. Dashboard bindings are possible for deployed Workers; record every persistent binding in Wrangler before deploying. Verify local DB identity, deployed Hyperdrive target, storage, epoch and signing keys agree before starting development.
+`apps/api/scripts/dev.ts` derives a temporary local Wrangler configuration from the versioned configuration. A `remote: true` Service binding calls the deployed Worker's `DevelopmentBindings` entrypoint for cloud Workflows, the wake Queue and Durable Objects. The local configuration has no queue, so a local process neither sends nor consumes wake messages. Dashboard bindings are possible for deployed Workers; record every persistent binding in Wrangler before deploying. Verify local DB identity, deployed Hyperdrive target, storage, epoch and signing keys agree before starting development.
 
 Keep `NEXT_PUBLIC_APP_URL=http://localhost:3000`, `NEXT_PUBLIC_API_URL=http://localhost:4000`, corresponding API origins, `NODE_ENV=development` and local allowed origins when syncing shared secrets. Check the selected resource settings selectively; do not replace the whole local file with a deployed environment.
 
@@ -57,6 +58,51 @@ Roll out:
 Go back: revert the split commit and deploy it from a clean tree. The reverted Worker binds the old config again and needs no database change. Do not use `wrangler rollback`: it also takes the Worker's secrets back to that version. Leave the new roles and configs in place; they are unused. A missing grant does not need a rollback: run the script again with `-- --apply`.
 
 `-- --apply --rotate=web` (or `exec`) sets a new password for one lane. New connections on that lane fail between the Postgres commit and the Hyperdrive update a moment later. Hyperdrive keeps its open connections. If Cloudflare refuses the update, the script says so and the same command finishes the job.
+
+## Wake queue
+
+Wakes, deadline checks and delivery retries are messages on `narriflow-wakes-dev` ([ADR 0019](../adr/0019-serverless-execution.md)). The Worker is its only producer and consumer. Settings live in the `queues` block of `apps/api/wrangler.jsonc`. Default message retention (4 days) is enough, because no message is delayed more than a day.
+
+Roll out:
+
+1. Check that no execution restore is in progress. Its pages on the old Maintenance Workflow would lose their code.
+2. Create both queues, on the account above:
+
+   ```sh
+   bunx wrangler queues create narriflow-wakes-dev
+   bunx wrangler queues create narriflow-wakes-dlq-dev
+   ```
+
+3. List the rows whose old Maintenance instance may still be asleep past the next day:
+
+   ```sql
+   SELECT COALESCE("deadlineKind", split_part("subjectId", '.', 1)) AS family, count(*), max("dueAt")
+   FROM "ExecutionDispatch"
+   WHERE ("kind" = 'maintenance' OR "deadlineKind" IS NOT NULL) AND "acknowledgedAt" IS NOT NULL
+     AND "dueAt" > clock_timestamp() AT TIME ZONE 'UTC'
+   GROUP BY 1 ORDER BY 1;
+   ```
+
+   The deploy stops those instances. Recovery pages repeat them after their due time: hourly for most families, daily for grants (`pub1.x`) and guidance (`po1.g`).
+4. Deploy from a clean tree at about half past the hour, so the next hourly recovery run is close. There is no migration.
+5. Import one short video and render one clip. In the Worker logs, `wake_message_handled` and `sweep_armed` appear, and `wake_message_rejected`, `wake_message_dead_lettered` and `sweep_arm_failed` do not. `narriflow-wakes-dlq-dev` stays empty.
+6. A few minutes after the work ends, this returns 0:
+
+   ```sql
+   SELECT count(*) FROM "ExecutionDispatch"
+   WHERE "deploymentEpoch" = (SELECT "epoch" FROM "ExecutionEpoch" WHERE "id" = 1)
+     AND "acknowledgedAt" IS NULL AND "deadLetteredAt" IS NULL;
+   ```
+
+7. After one day without trouble, delete the old Workflow: `bunx wrangler workflows delete narriflow-maintenance-dev`.
+
+Go back:
+
+1. Remove the consumer: `bunx wrangler queues consumer remove narriflow-wakes-dev narriflow-api-dev`. The reverted Worker has no queue handler.
+2. Revert the Queue commit and deploy it from a clean tree. Keep the commit before it (safety wakes for grants, receipts, captures and guidance): it does not depend on the Queue. Never use `wrangler rollback`, which also takes the Worker's secrets back.
+3. Messages left in the queue are not read again. The next hourly and daily recovery runs repeat their rows. Delete both queues when the revert is final.
+
+A message in the dead-letter queue failed for at least 5 minutes in a row. Its log line has the dispatch ID. The row's recovery page wakes it again, so fix the cause first and do not replay the message.
 
 ## Migrations and tests
 

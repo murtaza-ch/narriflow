@@ -12,9 +12,9 @@ test("restore commands require concrete proof files and resume names one exact d
   expect(parseExecutionRestoreOperatorArgs(["resume", "--dispatch-id", id])).toEqual({ command: "resume", dispatchId: id });
   for (const args of [["begin", "--expected-epoch", "7"], ["begin", "--expected-epoch", "07", "--fence-above-epoch", "8"], ["resume", "--dispatch-id", "latest"], ["inspect", "--expected-epoch", "1"], ["begin", "--expected-epoch", "2", "--expected-epoch", "3", "--fence-above-epoch", "4"]]) expect(() => parseExecutionRestoreOperatorArgs(args)).toThrow("restore_operator_arguments_invalid");
 });
-test("the selected Wrangler configuration must be this account's explicit Maintenance binding", () => {
-  const config = { account_id: "5359f28d385b8632c3abee12d1f5b011", workflows: [{ binding: "MAINTENANCE", name: "narriflow-maintenance-candidate", class_name: "Maintenance" }] };
-  expect(restoreWorkflowTarget(config)).toEqual({ accountId: config.account_id, workflowName: "narriflow-maintenance-candidate" });
+test("the selected Wrangler configuration must be this account's explicit Operation Driver binding", () => {
+  const config = { account_id: "5359f28d385b8632c3abee12d1f5b011", workflows: [{ binding: "OPERATION_DRIVER", name: "narriflow-operation-candidate", class_name: "OperationDriver" }] };
+  expect(restoreWorkflowTarget(config)).toEqual({ accountId: config.account_id, workflowName: "narriflow-operation-candidate" });
   expect(() => restoreWorkflowTarget({ ...config, account_id: "a".repeat(32) })).toThrow("restore_operator_configuration_invalid");
   expect(() => restoreWorkflowTarget(config, "dev")).toThrow("restore_operator_configuration_invalid");
 });
@@ -24,30 +24,30 @@ async function delivery(): Promise<ExecutionDispatchDelivery> {
 }
 test("initial registration passes only the exact reference and deterministic instance ID as raw argv", async () => {
   const row = await delivery(), calls: readonly string[][] = [];
-  const commands = createWranglerRestoreCommands({ workflowName: "narriflow-maintenance-candidate", configPath,
+  const commands = createWranglerRestoreCommands({ workflowName: "narriflow-operation-candidate", configPath,
     run: async args => { (calls as string[][]).push([...args]); return { id: row.instanceId, status: "queued" }; } });
   expect(await commands.scheduler.deliver(row)).toEqual({ status: "confirmed_created", destinationId: row.instanceId });
   expect(calls).toHaveLength(1);
-  expect(calls[0]!.slice(0, 3)).toEqual(["workflows", "trigger", "narriflow-maintenance-candidate"]);
+  expect(calls[0]!.slice(0, 3)).toEqual(["workflows", "trigger", "narriflow-operation-candidate"]);
   expect(JSON.parse(calls[0]![3]!)).toEqual(row.reference);
   expect(calls[0]!.slice(4)).toEqual(["--id", row.instanceId, "--config", configPath, "--json"]);
 });
 test("a lost create response is confirmed independently, while an unrelated ID cannot acknowledge", async () => {
   const row = await delivery(); let calls = 0;
-  const commands = createWranglerRestoreCommands({ workflowName: "narriflow-maintenance-candidate", configPath,
+  const commands = createWranglerRestoreCommands({ workflowName: "narriflow-operation-candidate", configPath,
     run: async args => { calls++; if (args[1] === "trigger") throw new Error("Lost response"); return { id: row.instanceId, status: "running" }; } });
   expect(await commands.scheduler.deliver(row)).toEqual({ status: "confirmed_existing", destinationId: row.instanceId });
   expect(calls).toBe(2);
-  const wrong = createWranglerRestoreCommands({ workflowName: "narriflow-maintenance-candidate", configPath, run: async () => ({ id: "unrelated", status: "running" }) });
+  const wrong = createWranglerRestoreCommands({ workflowName: "narriflow-operation-candidate", configPath, run: async () => ({ id: "unrelated", status: "running" }) });
   await expect(wrong.scheduler.deliver(row)).rejects.toThrow("restore_operator_registration_unconfirmed");
 });
 test("resume restarts only a known failed instance or a completed instance with its exact committed page receipt", async () => {
   const row = await delivery(), calls: string[][] = [];
   let state = "errored";
-  const commands = createWranglerRestoreCommands({ workflowName: "narriflow-maintenance-candidate", configPath,
+  const commands = createWranglerRestoreCommands({ workflowName: "narriflow-operation-candidate", configPath,
     run: async args => { calls.push([...args]); if (args[2] === "restart") { state = "queued"; return {}; } return { id: row.instanceId, status: state }; } });
   expect(await commands.resume(row.instanceId, { hasCommittedPage: false })).toEqual({ kind: "restarted", before: { id: row.instanceId, status: "errored" }, after: { id: row.instanceId, status: "queued" } });
-  expect(calls[1]).toEqual(["workflows", "instances", "restart", "narriflow-maintenance-candidate", row.instanceId, "--config", configPath, "--json"]);
+  expect(calls[1]).toEqual(["workflows", "instances", "restart", "narriflow-operation-candidate", row.instanceId, "--config", configPath, "--json"]);
   state = "complete"; calls.length = 0;
   await expect(commands.resume(row.instanceId, { hasCommittedPage: false })).rejects.toThrow("restore_operator_completed_without_receipt");
   expect(calls).toHaveLength(1);
@@ -55,7 +55,7 @@ test("resume restarts only a known failed instance or a completed instance with 
 });
 test("a fresh authority refusal after describe prevents restart and wake delivery cannot use the operator registration port", async () => {
   const row = await delivery(); let calls = 0;
-  const commands = createWranglerRestoreCommands({ workflowName: "narriflow-maintenance-candidate", configPath, run: async () => { calls++; return { id: row.instanceId, status: "errored" }; } });
+  const commands = createWranglerRestoreCommands({ workflowName: "narriflow-operation-candidate", configPath, run: async () => { calls++; return { id: row.instanceId, status: "errored" }; } });
   await expect(commands.scheduler.deliver({ ...row, mode: "wake", wakeKind: "changed" })).rejects.toThrow("restore_operator_dispatch_invalid");
   expect(calls).toBe(0);
   await expect(commands.resume(row.instanceId, { hasCommittedPage: false, beforeRestart: async () => { throw new Error("epoch changed"); } })).rejects.toThrow("epoch changed");

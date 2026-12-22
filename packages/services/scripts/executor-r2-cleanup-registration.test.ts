@@ -4,7 +4,7 @@ import { executionDispatchIdentity, type ExecutionDispatchDelivery } from "../sr
 import { cleanupWorkflowTarget, createGateCleanupScheduler } from "./executor-r2-cleanup-registration";
 
 const config = { name: "narriflow-api-candidate", account_id: "5359f28d385b8632c3abee12d1f5b011", vars: { ADMISSION_STATE: "closed" }, triggers: { crons: [] },
-  workflows: [{ binding: "MAINTENANCE", class_name: "Maintenance", name: "narriflow-maintenance-candidate" }] };
+  workflows: [{ binding: "OPERATION_DRIVER", class_name: "OperationDriver", name: "narriflow-operation-candidate" }] };
 const target = cleanupWorkflowTarget(config, "/private/candidate-closed.jsonc");
 async function fixture() {
   const reference = { dispatchId: randomUUID(), deploymentEpoch: 3, kind: "maintenance" as const, subject: { kind: "maintenance" as const, id: `mc1.1793500000000.${randomUUID().replaceAll("-", "")}` }, generation: 1, inputHash: "a".repeat(64) };
@@ -12,8 +12,8 @@ async function fixture() {
   return { reference, delivery };
 }
 
-test("cleanup gate requires the isolated closed candidate and exact Maintenance binding", () => {
-  expect(target.workflowName).toBe("narriflow-maintenance-candidate");
+test("cleanup gate requires the isolated closed candidate and exact Operation Driver binding", () => {
+  expect(target.workflowName).toBe("narriflow-operation-candidate");
   for (const value of [{ ...config, name: "narriflow-api-dev" }, { ...config, vars: { ADMISSION_STATE: "fenced" } },
     { ...config, triggers: { crons: ["0 * * * *"] } }, { ...config, account_id: "foreign-account" }]) expect(() => cleanupWorkflowTarget(value, "candidate.jsonc")).toThrow();
 });

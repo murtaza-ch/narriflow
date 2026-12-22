@@ -1,0 +1,121 @@
+import { NonRetryableError } from "cloudflare:workflows";
+import { createDatabaseScope } from "@narriflow/db/client";
+import { executionDispatchContinuationId } from "@narriflow/services/execution-dispatch";
+import { getExecutionDispatch } from "@narriflow/services/execution-dispatch-runtime";
+import { wakeMessageSchema, type WakeMessage } from "@narriflow/validators/execution";
+import { databaseConnectionString } from "../database-lane";
+import type { ApiWorkerBindings } from "../worker-bindings";
+import { workflowDomainRegistry } from "./domain-runtime";
+import { canRunWhileFenced } from "./execution-fence";
+import { createWorkerExecutionScheduler, failureCode, withTimeout } from "./scheduler";
+import { type CommandScope, runScopedCommand, withCommandScope } from "./scoped-command";
+import { armSweep } from "./sweep";
+
+/** The most Cloudflare delays one message. A longer wait is several hops. */
+const MAX_DELAY_SECONDS = 86_400;
+const FENCED_DELAY_MS = 60_000;
+/** The budget and backoff of a Workflow command step: 2 minutes, then 6, 12 ... 60 seconds. */
+const HANDLER_TIMEOUT_MS = 120_000;
+const retryDelaySeconds = (attempts: number) => Math.min(60, 6 * attempts);
+/** `max_retries` in wrangler.jsonc. Cloudflare does not say whether it counts the first delivery, so
+ * the last one is attempt 10 or 11. */
+const LAST_ATTEMPTS = 10;
+/** How often one message runs a handler that keeps naming a time already past. */
+const OVERDUE_RUNS = 3;
+
+type RunMessage = Extract<WakeMessage, { type: "run" }>;
+/** Send this and acknowledge the current message; null when the message is finished. */
+type Next = { body: WakeMessage; delayMs: number } | null;
+
+export interface WakeConsumerDependencies {
+  command?(env: ApiWorkerBindings): CommandScope;
+}
+
+/** One message per invocation (`max_batch_size: 1`), each in its own database scope. A planned wait
+ * is a new message, because retries are finite; `retry` is for failures only. */
+export function createWakeConsumer(dependencies: WakeConsumerDependencies = {}) {
+  const command = dependencies.command ?? ((env: ApiWorkerBindings): CommandScope => ({
+    registry: () => workflowDomainRegistry(env),
+    scope: () => createDatabaseScope({ connectionString: databaseConnectionString(env, "wake_message") }),
+  }));
+
+  return async (batch: MessageBatch<unknown>, env: ApiWorkerBindings): Promise<void> => {
+    for (const message of batch.messages) {
+      const startedAt = Date.now(), parsed = wakeMessageSchema.safeParse(message.body);
+      if (!parsed.success) {
+        log("error", "wake_message_rejected", { attempts: message.attempts, errorCode: "invalid_wake_message" });
+        message.ack();
+        continue;
+      }
+      const body = parsed.data, context = { ...describe(body), attempts: message.attempts };
+      try {
+        const deferred = defer(body, env, startedAt);
+        const next = deferred ?? await consume(body, env, command(env));
+        if (next) await env.WAKES.send(next.body, { delaySeconds: Math.min(MAX_DELAY_SECONDS, Math.max(1, Math.ceil(next.delayMs / 1_000))) });
+        message.ack();
+        // A retried message carries its first send time, so only a first attempt measures lag.
+        if (!deferred) log("info", "wake_message_handled", { ...context, handlerMs: Date.now() - startedAt,
+          ...(body.type === "run" && message.attempts === 1 ? { lagMs: startedAt - Math.max(message.timestamp.getTime(), body.notBefore ? Date.parse(body.notBefore) : 0) } : {}) });
+      } catch (failure) {
+        if (failure instanceof NonRetryableError) {
+          log("error", "wake_message_rejected", { ...context, errorCode: failure.message.split(":")[0] });
+          message.ack();
+          continue;
+        }
+        const last = message.attempts >= LAST_ATTEMPTS;
+        log(last ? "error" : "warn", last ? "wake_message_dead_lettered" : "wake_message_retried", { ...context, errorCode: failureCode(failure) });
+        message.retry({ delaySeconds: retryDelaySeconds(message.attempts) });
+      }
+    }
+  };
+}
+
+/** Messages that wait again without opening a database scope: one that arrived before its time, and
+ * any product work while a deploy or restore is fenced. After a restore the ledger refuses old references. */
+function defer(body: WakeMessage, env: ApiWorkerBindings, now: number): Next {
+  if (body.type === "run" && body.notBefore && Date.parse(body.notBefore) > now + 1_000) return { body, delayMs: Date.parse(body.notBefore) - now };
+  if (env.ADMISSION_STATE !== "fenced" || body.type === "sweep" || body.type === "run" && canRunWhileFenced(body.reference)) return null;
+  return { body, delayMs: FENCED_DELAY_MS };
+}
+
+async function consume(body: WakeMessage, env: ApiWorkerBindings, command: CommandScope): Promise<Next> {
+  if (body.type === "run") return run(body, env, command);
+  // A fenced sweep only keeps the next one coming: every delivery would be refused and spend an attempt.
+  if (body.type === "sweep" && env.ADMISSION_STATE === "fenced") { await armSweep(env); return null; }
+  // A sweep arms only below, and only while a row is owed. Arming here too would keep an idle chain alive.
+  if (body.type === "deliver") await armSweep(env);
+  return withTimeout(withCommandScope(env, command.scope, async (): Promise<Next> => {
+    const dispatch = getExecutionDispatch(createWorkerExecutionScheduler(env, { retryProgress: false }));
+    if (body.type === "sweep") {
+      await dispatch.reconcile({ limit: 100 });
+      if (await dispatch.owesDelivery()) await armSweep(env);
+      return null;
+    }
+    const outcome = await dispatch.deliver(body.dispatchId);
+    if (outcome.status === "pending") return { body, delayMs: outcome.retryAt.getTime() - Date.now() };
+    if (outcome.status === "dead_lettered") throw new NonRetryableError("dispatch_dead_lettered");
+    if (outcome.status === "unavailable") throw new Error("dispatch_unavailable");
+    return null;
+  }), HANDLER_TIMEOUT_MS);
+}
+
+async function run({ reference }: RunMessage, env: ApiWorkerBindings, command: CommandScope): Promise<Next> {
+  // The scheduler gives these a Workflow instance: a consumer has no nine-minute budget.
+  if (reference.subject.kind === "clip_selection_window") throw new NonRetryableError("wake_subject_refused");
+  for (let overdue = 0; overdue <= OVERDUE_RUNS; overdue++) {
+    const directive = await withTimeout(runScopedCommand(env, { reference, wake: { type: "start" }, instanceId: executionDispatchContinuationId(reference) }, command), HANDLER_TIMEOUT_MS);
+    if (directive.type === "complete") return null;
+    const delayMs = Date.parse(directive.until) - Date.now();
+    if (delayMs > 0) return { body: { type: "run", reference, notBefore: directive.until }, delayMs };
+  }
+  throw new Error("wake_overdue");
+}
+
+/** Safe fields only: a subject id can be a cursor or carry an attempt token. */
+function describe(body: WakeMessage) {
+  return { type: body.type, ...(body.type === "run" ? { dispatchId: body.reference.dispatchId, kind: body.reference.kind, subjectKind: body.reference.subject.kind }
+    : body.type === "deliver" ? { dispatchId: body.dispatchId } : {}) };
+}
+function log(level: "info" | "warn" | "error", message: string, context: Record<string, unknown>) {
+  console.warn(JSON.stringify({ level, message, ...context }));
+}

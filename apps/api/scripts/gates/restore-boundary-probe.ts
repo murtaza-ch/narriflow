@@ -10,7 +10,7 @@ import type { ApiWorkerBindings } from "../../src/worker-bindings";
 
 interface Bindings extends ApiWorkerBindings { GATE_DATABASE_URL: string; GATE_DATABASE_SCHEMA: string }
 export class RestoreBoundaryGate extends ScopedDomainWorkflow {
-  protected readonly workflowKind: WorkflowKind = "maintenance";
+  protected readonly workflowKind: WorkflowKind = "operation_driver";
   protected override scope() {
     const bindings = this.env as Bindings, url = new URL(bindings.GATE_DATABASE_URL);
     if (!["localhost", "127.0.0.1"].includes(url.hostname) || url.port !== "55432" || !url.pathname.startsWith("/narriflow_serverless_gates_") ||
@@ -35,6 +35,6 @@ export default { async fetch(request: Request, bindings: Bindings) {
   const url = new URL(request.url);
   if (url.pathname === "/register" && request.method === "POST") return Response.json(await createWorkerExecutionScheduler(bindings).deliver(await request.json()));
   const id = url.searchParams.get("id") ?? "";
-  if (url.pathname === "/status" && /^nf_[a-f0-9]{64}$/.test(id)) return Response.json(await (await bindings.MAINTENANCE.get(id)).status());
+  if (url.pathname === "/status" && /^nf_[a-f0-9]{64}$/.test(id)) return Response.json(await (await bindings.OPERATION_DRIVER.get(id)).status());
   return new Response(null, { status: 404 });
 } };

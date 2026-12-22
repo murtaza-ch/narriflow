@@ -5,7 +5,7 @@ import { createDatabaseScope, withDatabaseScope } from "@narriflow/db/client";
 import { withServiceEnvironment } from "@narriflow/services/runtime-environment";
 import { withExecutionDispatchScheduler } from "@narriflow/services/execution-dispatch-runtime";
 import { assertExecutionDatabaseTestTarget } from "@narriflow/services/execution-db-test-support";
-import { executionDispatchIdentity, readExecutionDispatch } from "@narriflow/services/execution-dispatch";
+import { readExecutionDispatch } from "@narriflow/services/execution-dispatch";
 import { createMediaCleanupControl, queueMediaCleanupBatchWithinTransaction } from "@narriflow/services/media-cleanup-control";
 import { mediaCleanupObjectRetainUntil } from "@narriflow/services/media-cleanup-holds";
 import { createWorkerExecutionScheduler } from "./scheduler";
@@ -50,20 +50,20 @@ suite("Production API Maintenance composition", () => {
     const base = (await database.$transaction(tx => queueMediaCleanupBatchWithinTransaction(tx, [intent.id])))[0]!;
     await database.executionDispatch.update({ where: { id: base.dispatchId }, data: { acknowledgedAt: new Date(), destinationId: "errored-cleanup-page" } });
     const before = await database.executionDispatch.findUniqueOrThrow({ where: { id: base.dispatchId } });
-    const commands: Array<{ id: string; params: unknown }> = [];
+    const commands: Array<typeof base> = [];
     const bindings = { OPERATION_DRIVER: { get: async () => ({ sendEvent: async () => { throw Error("Errored original driver"); } }) },
-      MAINTENANCE: { create: async (input: { id: string; params: unknown }) => { commands.push(input); return { id: input.id }; } } } as unknown as ApiWorkerBindings;
+      WAKES: { send: async (message: { type: string; reference: typeof base }) => { if (message.type === "run") commands.push(message.reference); } } } as unknown as ApiWorkerBindings;
     const environment = { R2_ACCOUNT_ID: "a".repeat(32), R2_BUCKET: "synthetic-cleanup-maintenance", R2_ACCESS_KEY_ID: "synthetic", R2_SECRET_ACCESS_KEY: "synthetic", MEDIA_RENDER_TOOLCHAIN_FINGERPRINT: "b".repeat(64) };
     const invoke = <T>(operation: () => Promise<T>) => withServiceEnvironment(environment, () => withExecutionDispatchScheduler(createWorkerExecutionScheduler(bindings), () =>
       withDatabaseScope(createDatabaseScope({ createClient: () => { const db = client(); return { client: db, dispose: () => db.$disconnect() }; } }), operation)));
     await invoke(async () => (await getWorkerMaintenanceRuntime()).scheduled({ cadence: "hourly", scheduledAt: new Date(), admissionState: "closed" }));
     for (let index = 0; index < commands.length; index++) {
       const command = commands[index]!;
-      if (isMaintenanceRuntimeSubject((command.params as typeof base).subject.id)) await invoke(async () => (await getWorkerMaintenanceRuntime()).run(command.params as typeof base));
+      if (isMaintenanceRuntimeSubject(command.subject.id)) await invoke(async () => (await getWorkerMaintenanceRuntime()).run(command));
     }
-    const wake = commands.map(command => command.params as typeof base).find(reference => reference.subject.id.startsWith("mc1.") && reference.dispatchId !== base.dispatchId);
+    const wake = commands.find(reference => reference.subject.id.startsWith("mc1.") && reference.dispatchId !== base.dispatchId);
     expect(wake).toBeDefined();
-    expect(commands.find(command => command.params === wake)?.id).toBe((await executionDispatchIdentity(wake!)).instanceId);
+    expect((await database.executionDispatch.findUniqueOrThrow({ where: { id: wake!.dispatchId } })).destinationId).toBe(`queue:${wake!.dispatchId}`);
     expect(await database.executionDispatch.findUniqueOrThrow({ where: { id: base.dispatchId } })).toEqual(before);
     let deletes = 0;
     const cleanup = createMediaCleanupControl({ database, register: async () => {}, hold: mediaCleanupObjectRetainUntil, storage: { deleteBatch: async keys => { expect(keys).toEqual([intent.objectKey]); deletes++; return new Set(keys); } } });

@@ -71,17 +71,19 @@ try {
   await until(async () => (await call("/status", completed)).status === "complete");
   const late = { ...completed, dispatchId: randomUUID() };
   assert.equal((await call("/late-wake", late)).status, "confirmed_notified");
-  await until(async () => (await call("/continuation-status", late)).status === "complete");
-  const lateLog = await call("/stats", late) as Log; allClosed(lateLog);
-  assert.equal(lateLog.filter(row => row.kind === "query").length, 2);
-  checks.push("late_wake_after_closed_parent_runs_distinct_fresh_scope_continuation");
+  const ran = async (target: typeof late, queries: number) => {
+    const settled = (log: Log) => log.filter(row => row.kind === "query").length === queries && log.filter(row => row.kind === "close").length === queries;
+    await until(async () => settled(await call("/stats", target) as Log));
+    return await call("/stats", target) as Log;
+  };
+  const lateLog = await ran(late, 2); allClosed(lateLog);
+  checks.push("late_wake_after_closed_parent_runs_in_the_queue_on_a_fresh_scope");
   const watchdog = { ...completed, dispatchId: randomUUID() };
   assert.equal((await call("/deadline", watchdog)).status, "confirmed_created");
-  await until(async () => (await call("/continuation-status", watchdog)).status === "complete");
-  assert.equal((await call("/deadline", watchdog)).status, "confirmed_existing");
-  const deadlineLog = await call("/stats", watchdog) as Log; allClosed(deadlineLog);
-  assert.equal(deadlineLog.filter(row => row.kind === "query").length, 3);
-  checks.push("deadline_has_independent_durable_instance_and_duplicate_registration_does_not_restart");
+  allClosed(await ran(watchdog, 3));
+  assert.equal((await call("/deadline", watchdog)).status, "confirmed_created");
+  allClosed(await ran(watchdog, 4));
+  checks.push("deadline_runs_in_the_queue_and_a_duplicate_registration_only_reads_again");
   }
   if(process.env.WORKFLOW_GATE_PROGRESS_ONLY!=="1"){
   const pending=reference("pending");await call("/create",pending);
@@ -109,17 +111,13 @@ try {
   assert.equal(revoked.status, 200, await revoked.clone().text());
   await until(async () => frames.some((frame) => frame.control?.error === "workspace_restricted"));
   const prefix = `pr1.${Buffer.from(workspace.id.replaceAll("-", ""), "hex").toString("base64url")}.`;
-  const { continuationInstances } = await revoked.json() as { continuationInstances: string[] };
-  assert.equal(continuationInstances.length, 1);
-  await until(async () => {
-    const status = await (await worker.fetch(`/maintenance-status?instanceId=${continuationInstances[0]}`)).json() as { status: string; error?: unknown };
-    if (status.status === "errored") throw new Error(`Progress continuation failed: ${JSON.stringify(status.error)}`);
-    return status.status === "complete";
-  });
+  const { continuationIds } = await revoked.json() as { continuationIds: string[] };
+  assert.equal(continuationIds.length, 1);
+  await until(async () => (await database.executionDispatch.findUnique({ where: { id: continuationIds[0]! } }))?.acknowledgedAt != null);
   const acknowledgements = await database.executionDispatch.findMany({ where: { kind: "project_progress", subjectId: { startsWith: prefix } }, select: { acknowledgedAt: true, errorCode: true } });
   assert.equal(acknowledgements.length, loseProgressAck ? 1 : 2);
   assert.ok(acknowledgements.every((row) => row.acknowledgedAt !== null), JSON.stringify(acknowledgements));
-  checks.push(loseProgressAck ? "uncertain_progress_ack_registers_maintenance_retry_and_eventually_checkpoints" : "postcommit_progress_continuation_workflow_revokes_online_second_page");
+  checks.push(loseProgressAck ? "uncertain_progress_ack_enqueues_a_delivery_and_eventually_checkpoints" : "postcommit_progress_continuation_message_revokes_online_second_page");
   process.stdout.write(`${JSON.stringify({ runtime: "workerd-workflows", database: "isolated-direct-neon", checks, passed: checks.length })}\n`);
 } finally {
   socket?.terminate();

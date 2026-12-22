@@ -53,6 +53,18 @@ export const executionDispatchReferenceSchema = z.strictObject({
   inputHash: sha256,
 });
 
+/** One Queue message of the API Worker. It names a ledger row and carries no authority: every
+ * consumer reads the ledger again, so a lost, late or repeated message only changes when that happens. */
+export const wakeMessageSchema = z.discriminatedUnion("type", [
+  /** Runs the reference's handler. `notBefore` is set on every delayed one, so it can wait in several hops. */
+  z.strictObject({ type: z.literal("run"), reference: executionDispatchReferenceSchema, notBefore: z.string().datetime().optional() }),
+  /** Delivers this ledger row until it is settled, on the outbox's own backoff. */
+  z.strictObject({ type: z.literal("deliver"), dispatchId: z.string().uuid() }),
+  /** Delivers committed rows whose invocation ended before it did. */
+  z.strictObject({ type: z.literal("sweep") }),
+]);
+export type WakeMessage = z.infer<typeof wakeMessageSchema>;
+
 export type ExecutionDispatchKind = z.infer<typeof executionDispatchKindSchema>;
 export type ExecutionSubjectKind = z.infer<typeof executionSubjectKindSchema>;
 export type ExecutionSubject = z.infer<typeof executionSubjectSchema>;

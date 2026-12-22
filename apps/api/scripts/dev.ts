@@ -61,6 +61,9 @@ try {
     preview_urls: false,
     routes: [],
     triggers: {},
+    // Every delivery goes through DEV_CLOUD to the deployed Worker, which owns the wake Queue. A
+    // local producer would fill a simulated queue whose consumer runs beside the real one.
+    queues: {},
     r2_buckets: (base.r2_buckets ?? []).map((bucket: object) => ({
       ...bucket,
       remote: true,

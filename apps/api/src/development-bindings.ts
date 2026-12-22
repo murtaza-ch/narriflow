@@ -1,6 +1,6 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { createDatabaseScope, getPrismaClient, withDatabaseScope } from "@narriflow/db/client";
-import { ExecutionDispatchError, readExecutionDispatch } from "@narriflow/services/execution-dispatch";
+import { ExecutionDispatchError, executionDispatchDelivery, readExecutionDispatch } from "@narriflow/services/execution-dispatch";
 import { withExecutionDispatches } from "@narriflow/services/execution-dispatch-runtime";
 import type { LocalFetchDeviceClaims } from "@narriflow/services/local-fetch-device";
 import type { ProgressRevocation } from "@narriflow/services/progress-feed";
@@ -37,9 +37,7 @@ export class DevelopmentBindings extends WorkerEntrypoint<ApiWorkerBindings> imp
       const record = await readExecutionDispatch(database, reference.dispatchId);
       const epoch = await database.executionEpoch.findUnique({ where: { id: 1 } });
       if (!record || JSON.stringify(record.reference) !== JSON.stringify(reference) || epoch?.epoch !== reference.deploymentEpoch) throw new ExecutionDispatchError("epoch_superseded");
-      return createWorkerExecutionScheduler(this.#bindings()).deliver({ reference: record.reference, deliveryKey: record.deliveryKey, instanceId: record.instanceId,
-        dueAt: record.dueAt, mode: record.wakeKind !== null || record.deadlineKind !== null ? "wake" : "registration",
-        wakeKind: record.wakeKind, deadlineKind: record.deadlineKind, observedDeadlineAt: record.observedDeadlineAt });
+      return createWorkerExecutionScheduler(this.#bindings()).deliver(executionDispatchDelivery(record));
     });
   }
   async progressContinuations(ids: readonly string[]) {

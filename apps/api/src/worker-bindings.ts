@@ -2,6 +2,7 @@ import type { ProjectProgress } from "./durable-objects/project-progress";
 import type { RateLimiter } from "./durable-objects/rate-limiter";
 import type { LocalFetchMailbox } from "./durable-objects/local-fetch-mailbox";
 import type { DevelopmentCloudPort } from "./development-cloud-port";
+import type { WakeMessage } from "@narriflow/validators/execution";
 import type { ApiMetricsDataset } from "@narriflow/services/api-metrics";
 /** Bindings are supplied to an invocation. They are never copied into process.env. */
 export interface ApiWorkerBindings {
@@ -15,7 +16,8 @@ export interface ApiWorkerBindings {
   IMPORT_PIPELINE: Workflow;
   RENDER_RUN: Workflow;
   OPERATION_DRIVER: Workflow;
-  MAINTENANCE: Workflow;
+  /** The wake Queue. Local development has none: its deliveries go through `DEV_CLOUD`. */
+  WAKES: Queue<WakeMessage>;
   PROJECT_PROGRESS: DurableObjectNamespace<ProjectProgress>;
   RATE_LIMITER: DurableObjectNamespace<RateLimiter>;
   LOCAL_FETCH_MAILBOX: DurableObjectNamespace<LocalFetchMailbox>;

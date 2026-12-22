@@ -1,6 +1,6 @@
 import { getPrismaClient } from "@narriflow/db/client";
 import { deliverExecutionDispatches, getExecutionDispatch } from "@narriflow/services/execution-dispatch-runtime";
-import { ExecutionDispatchError, executionDispatchRetryId, type ExecutionDispatchConfirmation, type ExecutionDispatchDeliveryResult, type ExecutionDispatchScheduler } from "@narriflow/services/execution-dispatch";
+import { ExecutionDispatchError, type ExecutionDispatchConfirmation, type ExecutionDispatchDeliveryResult, type ExecutionDispatchScheduler } from "@narriflow/services/execution-dispatch";
 import { deliverProgressDispatch } from "@narriflow/services/progress-outbox";
 import { createModalDispatch } from "@narriflow/services/modal-dispatch";
 import { createModalBridgeClient } from "@narriflow/services/modal-bridge";
@@ -9,7 +9,7 @@ import { requireLocalFetchDevelopment } from "@narriflow/services/local-fetch-de
 import { executionKeyRing } from "../execution-keys";
 import { executionDispatchReferenceSchema, type ExecutionDeadline, type ExecutionDispatchReference } from "@narriflow/validators/execution";
 import type { ApiWorkerBindings } from "../worker-bindings";
-import { assertMetadataBound, dispatchBackupInstanceId, dispatchContinuationInstanceId, wakeRepeatsWaiter, workflowDispatchEventSchema, WORKFLOW_DISPATCH_EVENT } from "./protocol";
+import { assertMetadataBound, dispatchContinuationInstanceId, WAKE_BACKUP_DELAY_MS, wakeRepeatsWaiter, workflowDispatchEventSchema, WORKFLOW_DISPATCH_EVENT } from "./protocol";
 import { canRunWhileFenced } from "./execution-fence";
 import { recordSchedulerCall } from "../http/logging";
 
@@ -60,10 +60,15 @@ async function createConfirmed(binding: Workflow, id: string, reference: Executi
   }
 }
 
+interface SchedulerOptions {
+  /** False when the caller itself repeats a failed delivery, so one failure never leaves two owners. */
+  retryProgress?: boolean;
+}
+
 /** Called in a request/command step's fresh scope. Only text settings and
  * bindings are captured; each SQL lookup resolves that invocation's client. */
-export function createWorkerExecutionScheduler(bindings: ApiWorkerBindings): ExecutionDispatchScheduler {
-  const scheduler = createDestinationScheduler(bindings);
+export function createWorkerExecutionScheduler(bindings: ApiWorkerBindings, options: SchedulerOptions = {}): ExecutionDispatchScheduler {
+  const scheduler = createDestinationScheduler(bindings, options);
   return {
     // A request's log line reports how long its destinations took to confirm.
     async deliver(delivery) {
@@ -74,7 +79,7 @@ export function createWorkerExecutionScheduler(bindings: ApiWorkerBindings): Exe
   };
 }
 
-function createDestinationScheduler(bindings: ApiWorkerBindings): ExecutionDispatchScheduler {
+function createDestinationScheduler(bindings: ApiWorkerBindings, { retryProgress = true }: SchedulerOptions): ExecutionDispatchScheduler {
   return {
     async deliver(delivery) {
       const reference = executionDispatchReferenceSchema.parse(delivery.reference);
@@ -88,9 +93,9 @@ function createDestinationScheduler(bindings: ApiWorkerBindings): ExecutionDispa
         if (!database) throw new Error("Progress dispatch requires a database scope");
         try { return await deliverProgressDispatch(database, reference); }
         catch (cause) {
-          // A known delivery failure registers its bounded retry immediately;
-          // hourly safety reconciliation is recovery for abandoned gaps only.
-          await registerProgressContinuations(bindings, [reference.dispatchId]);
+          // A known delivery failure enqueues its bounded retry immediately;
+          // the sweep is recovery for abandoned gaps only.
+          if (retryProgress) await enqueueDeliveries(bindings, [reference.dispatchId], DELIVERY_RETRY_SECONDS);
           throw cause;
         }
       }
@@ -99,17 +104,29 @@ function createDestinationScheduler(bindings: ApiWorkerBindings): ExecutionDispa
         return createWorkerModalDispatch().spawn(reference);
       }
       if (reference.kind === "local_fetch") return deliverLocalFetchReference(reference, bindings);
+      const wake = delivery.mode === "wake";
+      // Runs this reference's handler once, whatever its own instance is doing. A row that names
+      // no waiter is confirmed by its own instance id, as the ledger requires of a registration.
+      const run = async (delayMs = 0): Promise<ExecutionDispatchConfirmation> => {
+        // A selection window's command can hold a provider call for nine minutes, longer than a
+        // consumer may keep its place, so it gets a Workflow instance.
+        if (reference.subject.kind === "clip_selection_window") {
+          const confirmed = await createConfirmed(bindings.OPERATION_DRIVER, dispatchContinuationInstanceId(reference), reference);
+          return wake ? { ...confirmed, status: "confirmed_notified" } : confirmed;
+        }
+        await bindings.WAKES.send({ type: "run", reference, ...(delayMs ? { notBefore: new Date(Date.now() + delayMs).toISOString() } : {}) }, { delaySeconds: delayMs / 1_000 });
+        return wake ? { status: "confirmed_notified", destinationId: `queue:${reference.dispatchId}` } : { status: "confirmed_created", destinationId: delivery.instanceId };
+      };
+      if (reference.kind === "maintenance") {
+        // The restore operator describes and restarts a page by its instance id.
+        return !wake && reference.subject.id.startsWith("rs2.") ? createConfirmed(bindings.OPERATION_DRIVER, delivery.instanceId, reference) : run();
+      }
       const binding = reference.kind === "import_pipeline" ? bindings.IMPORT_PIPELINE
         : reference.kind === "render_run" ? bindings.RENDER_RUN
-        : reference.kind === "operation_driver" ? bindings.OPERATION_DRIVER
-        : reference.kind === "maintenance" ? bindings.MAINTENANCE : null;
+        : reference.kind === "operation_driver" ? bindings.OPERATION_DRIVER : null;
       if (!binding) throw new ExecutionDispatchError("scheduler_unavailable");
-      const independent = () => createConfirmed(bindings.MAINTENANCE, dispatchContinuationInstanceId(reference), reference);
-      if (delivery.deadlineKind !== null || /^(?:cancel_|stt_)[a-f0-9]{32}$/.test(delivery.wakeKind ?? "")) {
-        const confirmed = await independent();
-        return { ...confirmed, status: delivery.mode === "wake" ? "confirmed_notified" : confirmed.status };
-      }
-      if (delivery.mode === "registration") return createConfirmed(binding, delivery.instanceId, reference);
+      if (delivery.deadlineKind !== null || /^(?:cancel_|stt_)[a-f0-9]{32}$/.test(delivery.wakeKind ?? "")) return run();
+      if (!wake) return createConfirmed(binding, delivery.instanceId, reference);
       const payload = workflowDispatchEventSchema.parse({ reference, wakeKind: delivery.wakeKind, deadlineKind: delivery.deadlineKind, observedDeadlineAt: delivery.observedDeadlineAt?.toISOString() ?? null });
       assertMetadataBound(payload);
       let waiterTold = false;
@@ -117,46 +134,45 @@ function createDestinationScheduler(bindings: ApiWorkerBindings): ExecutionDispa
         const instance = await binding.get(delivery.instanceId);
         await instance.sendEvent({ type: WORKFLOW_DISPATCH_EVENT, payload });
         waiterTold = wakeRepeatsWaiter(reference, delivery.wakeKind) && LIVE.has((await instance.status()).status);
-      } catch { /* The independently registered command owns delivery. */ }
+      } catch { /* The separately accepted command owns delivery. */ }
       // sendEvent can acknowledge an event after the instance has closed. It
-      // accelerates the original waiter, but only an independently confirmed
-      // command guarantees that this committed obligation will be re-read. A
-      // live waiter acts within a second, so its backup reads later instead of
-      // competing with it for the same locks.
-      const confirmed = waiterTold ? await createConfirmed(bindings.MAINTENANCE, dispatchBackupInstanceId(reference), reference) : await independent();
-      return { status: "confirmed_notified", destinationId: confirmed.destinationId };
+      // accelerates the original waiter, but only a separately accepted command
+      // guarantees that this committed obligation will be re-read. A live waiter
+      // acts within a second, so its backup reads later instead of competing
+      // with it for the same locks.
+      return run(waiterTold ? WAKE_BACKUP_DELAY_MS : 0);
     },
   };
 }
 
+/** The first retry of a delivery that just failed; the row's own backoff starts at the same second. */
+const DELIVERY_RETRY_SECONDS = 1;
+const QUEUE_BATCH_MAX = 100;
+
+/** Hands committed rows to the wake Queue, which redelivers each on the outbox's own backoff. It
+ * reads nothing, so a database fault cannot stop it; a row that is already settled costs one read there. */
+async function enqueueDeliveries(bindings: ApiWorkerBindings, ids: readonly string[], delaySeconds: number): Promise<void> {
+  const messages = [...new Set(ids)].map(dispatchId => ({ body: { type: "deliver" as const, dispatchId } }));
+  for (let offset = 0; offset < messages.length; offset += QUEUE_BATCH_MAX) await bindings.WAKES.sendBatch(messages.slice(offset, offset + QUEUE_BATCH_MAX), { delaySeconds });
+}
+
 /** Executor outcomes commit their wakes first. A transient delivery failure then
- * continues in a retry Workflow on the outbox's own backoff, so a project does
- * not pause until the hourly sweep. If that cannot register either, the executor
- * gets the failure and replays its exact command. */
+ * continues in the wake Queue on the outbox's own backoff, so a project does not
+ * pause until the next sweep. If that is refused too, the executor gets the
+ * failure and replays its exact command. */
 export function createExecutorWakeDelivery(bindings: ApiWorkerBindings) {
   return async (ids: readonly string[]): Promise<void> => {
     try { await deliverExecutionDispatches(ids); }
     catch (failure) {
       if (bindings.DEV_CLOUD) throw failure;
-      await continueDispatchDelivery(bindings, ids);
+      await enqueueDeliveries(bindings, ids, DELIVERY_RETRY_SECONDS);
       console.warn(JSON.stringify({ level: "warn", message: "executor_wake_delivery_continued", wakes: ids.length }));
     }
   };
 }
 
-/** Each still-open dispatch gets its retry Workflow, which redelivers on the
- * outbox's own backoff (a second for the first retry). */
-async function continueDispatchDelivery(bindings: ApiWorkerBindings, ids: readonly string[]): Promise<void> {
-  const dispatch = getExecutionDispatch(createWorkerExecutionScheduler(bindings));
-  for (const id of new Set(ids)) {
-    const record = await dispatch.read(id);
-    if (!record || record.acknowledgedAt || record.deadLetteredAt) continue;
-    await createConfirmed(bindings.MAINTENANCE, executionDispatchRetryId(record.reference), record.reference);
-  }
-}
-
 /** Logs carry a stable code, never a driver's raw message (it can embed a connection string). */
-function failureCode(error: unknown): string {
+export function failureCode(error: unknown): string {
   if (error instanceof ExecutionDispatchError) return error.code;
   const code = (error as { code?: unknown } | null)?.code;
   if (typeof code === "string" && /^P\d{4}$/.test(code)) return code;
@@ -164,17 +180,18 @@ function failureCode(error: unknown): string {
 }
 /** The watch is optional work inside a driver step: the whole of it gets one bounded wait.
  * Registering and first delivering the check must finish before the last
- * `ACQUISITION_RETRY_RESERVE_MS` of it, which stay for handing a committed check to its retry Workflow. */
+ * `ACQUISITION_RETRY_RESERVE_MS` of it, which stay for handing a committed check to the wake Queue. */
 const ACQUISITION_WATCH_BUDGET_MS = 15_000;
 const ACQUISITION_RETRY_RESERVE_MS = 5_000;
-class AcquisitionWatchTimeout extends Error {
-  override name = "AcquisitionWatchTimeout";
+class WorkTimeout extends Error {
+  override name = "WorkTimeout";
 }
 
-async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+/** Stops waiting, never the work: a query still in flight finishes or dies with its invocation. */
+export async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new AcquisitionWatchTimeout()), ms); })]);
+    return await Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new WorkTimeout()), ms); })]);
   } finally {
     clearTimeout(timer);
   }
@@ -188,7 +205,7 @@ export interface AcquisitionWatchPorts {
 
 /** Starts the acquisition watch after a confirmed spawn. The check must arm
  * within the 180 s acquisition window, so an unconfirmed delivery continues in
- * its retry Workflow rather than waiting for the hourly sweep. It never fails
+ * the wake Queue rather than waiting for the next sweep. It never fails
  * the driver step, and holds it at most `ACQUISITION_WATCH_BUDGET_MS`: a lost
  * watch costs detection only. A query still in flight at the budget is not
  * cancelled; the driver simply stops waiting for it. */
@@ -199,7 +216,7 @@ export function createAcquisitionWatch(bindings: ApiWorkerBindings, ports: Acqui
   async function watch(dispatchId: string, reference: ExecutionDispatchReference, state: { check: string | null }, reserveAt: number): Promise<void> {
     const untilReserve = () => Math.max(0, reserveAt - Date.now());
     try {
-      // A registration still in flight at the reserve may commit later: the hourly sweep then redelivers that row.
+      // A registration still in flight at the reserve may commit later: the next sweep then delivers that row.
       state.check = await withTimeout(ports.register(reference), untilReserve());
       if (!state.check) return;
       const outcome = await withTimeout(ports.deliver(state.check), untilReserve());
@@ -211,8 +228,8 @@ export function createAcquisitionWatch(bindings: ApiWorkerBindings, ports: Acqui
     // A check that never committed has no outbox row, so nothing can redeliver it:
     // this attempt is then watched only by its operation deadline.
     if (!state.check) return;
-    // If this also fails, the hourly sweep redelivers the committed check, as before the retry existed.
-    try { await continueDispatchDelivery(bindings, [state.check]); }
+    // If this also fails, the next sweep delivers the committed check.
+    try { await enqueueDeliveries(bindings, [state.check], DELIVERY_RETRY_SECONDS); }
     catch (error) {
       console.warn(JSON.stringify({ level: "warn", message: "modal_acquisition_retry_unregistered", dispatchId, checkId: state.check, errorCode: failureCode(error) }));
     }
@@ -228,15 +245,10 @@ export function createAcquisitionWatch(bindings: ApiWorkerBindings, ports: Acqui
   };
 }
 
-/** Each progress page is a distinct bounded Maintenance invocation. A parent
- * page acknowledges only after all continuation instances are confirmed. */
+/** Each progress page is a distinct bounded delivery. A parent page
+ * acknowledges only after the Queue has accepted all its continuations. */
 export async function registerProgressContinuations(bindings: ApiWorkerBindings, ids: readonly string[]): Promise<void> {
   if (ids.length > 100) throw new Error("Progress continuation limit exceeded");
   if (bindings.DEV_CLOUD) return bindings.DEV_CLOUD.progressContinuations(ids);
-  const dispatch = getExecutionDispatch(createWorkerExecutionScheduler(bindings));
-  for (const id of new Set(ids)) {
-    const record = await dispatch.read(id);
-    if (!record || record.reference.kind !== "project_progress") throw new Error("Progress continuation unavailable");
-    await createConfirmed(bindings.MAINTENANCE, record.instanceId, record.reference);
-  }
+  await enqueueDeliveries(bindings, ids, 0);
 }

@@ -5,6 +5,7 @@ import { logFailure } from "@narriflow/services/log-failure";
 import { databaseConnectionString } from "../database-lane";
 import type { ApiWorkerBindings } from "../worker-bindings";
 import { withWorkerServices, workerServiceEnvironment } from "../worker-services";
+import { armSweep } from "./sweep";
 
 type MaintenanceRuntime = Pick<Awaited<ReturnType<typeof createExecutionMaintenanceRuntime>>, "scheduled">;
 interface ScheduledDependencies {
@@ -19,7 +20,7 @@ interface ScheduledDependencies {
   createScope?(connectionString: string, priority: DatabaseSlotPriority): DatabaseScope;
 }
 
-/** Cron only registers the first bounded metadata page. The Workflow owns all
+/** Cron only registers the first bounded metadata page. Wake messages own all
  * later pages, and each invocation closes its database scope before returning. */
 export function createMaintenanceScheduledHandler(dependencies: ScheduledDependencies) {
   return async (controller: ScheduledController, bindings: ApiWorkerBindings, _context: ExecutionContext): Promise<void> => {
@@ -30,6 +31,7 @@ export function createMaintenanceScheduledHandler(dependencies: ScheduledDepende
     if (!cadence || !Number.isSafeInteger(controller.scheduledTime)) throw Error("maintenance_schedule_invalid");
     const scheduledAt = new Date(controller.scheduledTime);
     if (!Number.isFinite(scheduledAt.getTime())) throw Error("maintenance_schedule_invalid");
+    await armSweep(bindings);
     await withWorkerServices(bindings, workerServiceEnvironment(bindings), () => withDatabaseScope(
       // Cron is never refused a Database Slot (it waits, then overdrafts): a refused run is not retried.
       (dependencies.createScope ?? ((connectionString, priority) => createDatabaseScope({ connectionString, priority })))(databaseConnectionString(bindings, "cron"), "cron"),

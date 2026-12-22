@@ -1,5 +1,4 @@
 import { withProgressDelivery, progressDeliveryPort } from "@narriflow/services/progress-delivery";
-import { getExecutionDispatch } from "@narriflow/services/execution-dispatch-runtime";
 import { Hono } from "hono";
 import { createApiWorker } from "../../src/worker";
 import { createProgressSocketRoutes } from "../../src/domains/progress/socket";
@@ -7,7 +6,6 @@ import { createProgressTicketCodec, loadProgressTicketKeys } from "@narriflow/se
 import { appendProgressRevocation, deliverProgressAfterCommit } from "@narriflow/services/progress-outbox";
 import { readProgressReplay } from "@narriflow/services/progress-feed";
 import type { ApiEnv } from "../../src/http/env";
-export { Maintenance } from "../../src/workflows/maintenance";
 export { ProjectProgress } from "../../src/durable-objects/project-progress";
 import { DurableObject } from "cloudflare:workers";
 import { PrismaClient } from "@prisma/client";
@@ -17,7 +15,9 @@ import { ExecutionDispatchPendingError, executionDispatchIdentity } from "@narri
 import { executionDispatchReferenceSchema, type ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { ScopedDomainWorkflow } from "../../src/workflows/scoped-workflow";
 import { createWorkerExecutionScheduler } from "../../src/workflows/scheduler";
-import { dispatchContinuationInstanceId, workflowDispatchEventSchema, type WorkflowCommandHandler, type WorkflowHandlerRegistry, type WorkflowKind } from "../../src/workflows/protocol";
+import { workflowDispatchEventSchema, type WorkflowCommandHandler, type WorkflowKind } from "../../src/workflows/protocol";
+import type { CommandScope } from "../../src/workflows/scoped-command";
+import { createWakeConsumer } from "../../src/workflows/wake-consumer";
 import { databaseConnectionString } from "../../src/database-lane";
 import type { ApiWorkerBindings } from "../../src/worker-bindings";
 
@@ -26,43 +26,42 @@ export class GateState extends DurableObject {
   async record(kind: string, scope: string, detail: string) { this.ctx.storage.sql.exec("INSERT INTO log(kind, scope, detail) VALUES (?, ?, ?)", kind, scope, detail); }
   async read() { return this.ctx.storage.sql.exec<{ kind: string; scope: string; detail: string }>("SELECT kind, scope, detail FROM log ORDER BY id").toArray(); }
 }
-interface Bindings extends ApiWorkerBindings { GATE_WORKFLOW: Workflow<ExecutionDispatchReference>; GATE_CONTINUATION: Workflow<ExecutionDispatchReference>; GATE_STATE: DurableObjectNamespace<GateState> }
+interface Bindings extends ApiWorkerBindings { GATE_WORKFLOW: Workflow<ExecutionDispatchReference>; GATE_STATE: DurableObjectNamespace<GateState> }
+/** The gate's one handler, on the scope that records when it closes. A Workflow step and a wake message share it. */
+function gateCommand(env: ApiWorkerBindings): CommandScope {
+  let scopeId = "", subject = "";
+  const state = () => (env as Bindings).GATE_STATE.getByName(subject);
+  const handler: WorkflowCommandHandler = async ({ reference, wake }) => {
+    subject = reference.subject.id;
+    const id = scopeId, client = getPrismaClient()!;
+    await state().record("open", id, wake.type);
+    const [row] = await client.$queryRaw<Array<{ answer: number }>>`SELECT 42::integer AS answer`;
+    if (row?.answer !== 42) throw new Error("SQL result mismatch");
+    await state().record("query", id, wake.type);
+    if (subject.startsWith("pending")) {
+      const queries = (await state().read()).filter(row => row.kind === "query");
+      if (queries.length === 1) throw new ExecutionDispatchPendingError(new Date(Date.now() + 1000));
+      return { type: "complete", disposition: "terminal" };
+    }
+    if (subject.startsWith("continuation")) return { type: "complete", disposition: "terminal" };
+    if (subject.startsWith("early") && wake.type === "start") return { type: "sleep", until: new Date(Date.now() + 1_000).toISOString() };
+    if (wake.type === "start" || wake.type === "timer") return { type: "wait", until: new Date(Date.now() + (subject.startsWith("timeout") ? 1_100 : 20_000)).toISOString(), deliveryId: crypto.randomUUID() };
+    return { type: "complete", disposition: "terminal" };
+  };
+  return { registry: () => ({ import_pipeline: { ingest_job: handler } }), scope: () => {
+    const id = crypto.randomUUID(); scopeId = id;
+    return createDatabaseScope({ createClient: () => {
+      const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseConnectionString(env, "workflow_step"), max: 1, connectionTimeoutMillis: 10_000, query_timeout: 10_000 }) });
+      return { client, dispose: async () => { await client.$disconnect(); if (subject) await state().record("close", id, "disposed"); } };
+    } });
+  } };
+}
 export class GateWorkflow extends ScopedDomainWorkflow {
   protected readonly workflowKind: WorkflowKind = "import_pipeline";
-  private scopeId = "";
-  private subject = "";
-  protected override scope() {
-    const id = crypto.randomUUID(); this.scopeId = id;
-    return createDatabaseScope({ createClient: () => {
-      const state = (this.env as Bindings).GATE_STATE.getByName(this.subject);
-      const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseConnectionString(this.env, "workflow_step"), max: 1, connectionTimeoutMillis: 10_000, query_timeout: 10_000 }) });
-      return { client, dispose: async () => { await client.$disconnect(); await state.record("close", id, "disposed"); } };
-    } });
-  }
-  protected override registry(): WorkflowHandlerRegistry {
-    const handler: WorkflowCommandHandler = async ({ reference, wake }) => {
-      this.subject = reference.subject.id;
-      const state = (this.env as Bindings).GATE_STATE.getByName(this.subject);
-      const scopeId = this.scopeId;
-      const client = getPrismaClient()!;
-      await state.record("open", scopeId, wake.type);
-      const [row] = await client.$queryRaw<Array<{ answer: number }>>`SELECT 42::integer AS answer`;
-      if (row?.answer !== 42) throw new Error("SQL result mismatch");
-      await state.record("query", scopeId, wake.type);
-      if(reference.subject.id.startsWith("pending")){
-        const queries=(await state.read()).filter(row=>row.kind==="query");
-        if(queries.length===1)throw new ExecutionDispatchPendingError(new Date(Date.now()+1000));
-        return{type:"complete",disposition:"terminal"};
-      }
-      if (reference.subject.id.startsWith("continuation")) return { type: "complete", disposition: "terminal" };
-      if (reference.subject.id.startsWith("early") && wake.type === "start") return { type: "sleep", until: new Date(Date.now() + 1_000).toISOString() };
-      if (wake.type === "start" || wake.type === "timer") return { type: "wait", until: new Date(Date.now() + (reference.subject.id.startsWith("timeout") ? 1_100 : 20_000)).toISOString(), deliveryId: crypto.randomUUID() };
-      return { type: "complete", disposition: "terminal" };
-    };
-    return { import_pipeline: { ingest_job: handler } };
-  }
+  private readonly command = gateCommand(this.env);
+  protected override scope() { return this.command.scope(); }
+  protected override registry() { return this.command.registry(); }
 }
-export class GateContinuation extends GateWorkflow { protected override readonly workflowKind: WorkflowKind = "maintenance"; }
 
 const api = createApiWorker({ createApp(environment) {
   return { async fetch(request, resourceBindings, context) {
@@ -85,22 +84,13 @@ const api = createApiWorker({ createApp(environment) {
       const port = progressDeliveryPort()!;
       let lostAcknowledgement = false;
       await withProgressDelivery({ ...port, revoke: async (input) => { await port.revoke(input); if (url.searchParams.get("loseAck") === "1" && !lostAcknowledgement) { lostAcknowledgement = true; throw new Error("Injected lost DO acknowledgement"); } }, registerContinuations: async (ids) => { await port.registerContinuations(ids); continuationIds.push(...ids); } }, () => deliverProgressAfterCommit(database, [record]));
-      const dispatch = getExecutionDispatch(createWorkerExecutionScheduler(bindings));
-      const continuationInstances: string[] = [];
-      for (const id of continuationIds) continuationInstances.push((await dispatch.read(id))!.instanceId);
-      return Response.json({ dispatchId: record.reference.dispatchId, continuationInstances });
-    }
-    if (url.pathname === "/maintenance-status") {
-      const id = url.searchParams.get("instanceId") ?? "";
-      if (!/^nf_[a-f0-9]{64}$/.test(id)) return new Response(null, { status: 400 });
-      return Response.json(await (await bindings.MAINTENANCE.get(id)).status());
+      return Response.json({ dispatchId: record.reference.dispatchId, continuationIds });
     }
     const reference = executionDispatchReferenceSchema.parse(JSON.parse(url.searchParams.get("reference") ?? "null"));
     const identity = await executionDispatchIdentity(reference);
     if (url.pathname === "/stats") return Response.json(await bindings.GATE_STATE.getByName(reference.subject.id).read());
-    const actual = { ...bindings, IMPORT_PIPELINE: bindings.GATE_WORKFLOW, MAINTENANCE: bindings.GATE_CONTINUATION };
+    const actual = { ...bindings, IMPORT_PIPELINE: bindings.GATE_WORKFLOW };
     const scheduler = createWorkerExecutionScheduler(actual);
-    if (url.pathname === "/continuation-status") return Response.json(await (await bindings.GATE_CONTINUATION.get(dispatchContinuationInstanceId(reference))).status());
     if (url.pathname === "/deadline") return Response.json(await scheduler.deliver({ reference, ...identity, dueAt: new Date(), mode: "registration", wakeKind: null, deadlineKind: "operation", observedDeadlineAt: new Date() }));
     if (url.pathname === "/create") return Response.json(await scheduler.deliver({ reference, ...identity, dueAt: new Date(), mode: "registration", wakeKind: null, deadlineKind: null, observedDeadlineAt: null }));
     const instance = await bindings.GATE_WORKFLOW.get(identity.instanceId);
@@ -117,7 +107,7 @@ const api = createApiWorker({ createApp(environment) {
     return new Response(null, { status: 404 });
   } };
 } });
-export default { fetch(request: Request, bindings: Bindings, context: ExecutionContext) {
+export default { queue: createWakeConsumer({ command: gateCommand }), fetch(request: Request, bindings: Bindings, context: ExecutionContext) {
   if (typeof bindings.GATE_KEY === "string" && request.headers.get("X-Gate-Key") !== bindings.GATE_KEY) return new Response(null, { status: 401 });
   return api.fetch(request, bindings, context);
 } };

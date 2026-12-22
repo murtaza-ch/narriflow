@@ -1,9 +1,10 @@
-import { expect, spyOn, test } from "bun:test";
+import { expect, setSystemTime, spyOn, test } from "bun:test";
 import { createDatabaseScope, IsolateSlots, getPrismaClient } from "@narriflow/db/client";
 import { emptyPgAdapter } from "@narriflow/db/testing";
 import { installFailureReporter } from "@narriflow/services/log-failure";
 import { readServiceEnvironment } from "@narriflow/services/runtime-environment";
 import type { ApiWorkerBindings } from "../worker-bindings";
+import { nextArmingWindow } from "./arming-window";
 import { createMaintenanceScheduledHandler } from "./maintenance-scheduled";
 
 const context = { waitUntil() { throw Error("Registration must be awaited"); } } as unknown as ExecutionContext;
@@ -84,6 +85,20 @@ test("the hourly run checks health only after maintenance is confirmed, and only
   const daily = monitored(async () => {});
   await daily.invoke("0 0 * * *");
   expect(daily.order).toEqual(["maintenance", "summary:2026-10-31T02:00:00.000Z"]);
+});
+
+test("Cron arms the sweep before it opens a database scope", async () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => undefined);
+  setSystemTime(nextArmingWindow());
+  try {
+    const order: string[] = [];
+    const scheduled = createMaintenanceScheduledHandler({
+      createScope: () => { order.push("scope"); return createDatabaseScope({ createClient: () => ({ client: {} as unknown as NonNullable<ReturnType<typeof getPrismaClient>>, dispose: async () => {} }) }); },
+      createRuntime: async () => ({ scheduled: async () => {} }),
+    });
+    await scheduled(event("0 * * * *"), { ADMISSION_STATE: "open", HYPERDRIVE_EXEC: { connectionString: "synthetic" }, WAKES: { send: async (body: unknown) => { order.push(JSON.stringify(body)); } } } as unknown as ApiWorkerBindings, context);
+    expect(order).toEqual(['{"type":"sweep"}', "scope"]);
+  } finally { setSystemTime(); warn.mockRestore(); }
 });
 
 test("a failed daily run still posts the summary, and is reported", async () => {

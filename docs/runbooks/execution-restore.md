@@ -70,6 +70,10 @@ finish it first; once Cron resumes, the hourly sweep recovers any open cleanup r
    metadata receipt remain committed when registration is pending. Closed-mode
    `resume` confirms that same unregistered boundary before describe/restart, so
    its first Workflow is created under the closed deployment.
+   Restore pages are instances of `narriflow-operation-dev`. Other wake messages
+   wait in the Queue while the Worker is `fenced`: each is sent again every minute
+   without opening the database. Once the Worker leaves `fenced`, a message from
+   before the restore names an old epoch or a missing row, and the ledger refuses it.
 10. After a repaired deployment, explicit `resume --dispatch-id` may restart a known
    errored or terminated instance. The CLI proves the current registered source
    pair, describes the deterministic instance, rechecks the phase-appropriate Worker mode and
@@ -93,7 +97,7 @@ Use a private operator env file with explicit `DIRECT_URL` and `API_ORIGIN`.
 Pooled PostgreSQL URLs and noncanonical HTTPS origins are refused. The selected
 schema must contain its own epoch and migration tables; missing tables cannot
 fall through to `public`. The CLI defaults to `apps/api/wrangler.jsonc`; `--config`
-and `--env` select another explicit configuration. Its `MAINTENANCE` binding must
+and `--env` select another explicit configuration. Its `OPERATION_DRIVER` binding must
 belong to account `5359f28d385b8632c3abee12d1f5b011`. Wrangler uses its existing login
 or an operator-provided `CLOUDFLARE_API_TOKEN`, without a credential-file reader.
 

@@ -85,9 +85,9 @@ Local apps and deployed development apps intentionally use the same resources.
 | Neon                    | `narriflow-dev` (`fragrant-sun-47011044`) / `deployed-dev` / `neondb`                      |
 | R2 bucket               | `narriflow-dev`, Cloudflare account `5359f28d385b8632c3abee12d1f5b011`                     |
 | Web                     | Local Next.js and Vercel `narriflow-dev`                                                   |
-| API / scheduler / media | One Cloudflare Worker + Workflows environment per database, Modal workspace `murtazach275` |
+| API / scheduler / media | One Cloudflare Worker + Workflows + wake Queue environment per database, Modal workspace `murtazach275` |
 
-- PostgreSQL owns domain state and dispatch obligations. Workflows schedule exact references; executors acquire a live owner through the signed control API. No polling scheduler or DB credential in Modal or the laptop.
+- PostgreSQL owns domain state and dispatch obligations. Workflows and the wake Queue schedule exact references; executors acquire a live owner through the signed control API. No polling scheduler or DB credential in Modal or the laptop.
 - Local web/API development uses the same selected cloud schedulers and resources as deployed development. Bind the local API through a `remote: true` Service binding. Do not pair a local database with another environment's scheduler or Hyperdrive.
 - Apply migrations once before dependent code. Verify both migration URLs and the deployed Hyperdrive target. Candidate gates use separate isolated resources until the single cutover is accepted.
 - Run `bun run env:check` before local startup. It checks local consistency without printing secrets; deployed bindings and secrets require separate verification. Keep localhost origins while syncing shared provider and encryption settings selectively.

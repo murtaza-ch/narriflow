@@ -6,6 +6,7 @@ export { workerServiceEnvironment } from "./worker-services";
 import { healthResponse } from "./domains/platform/health";
 import { databaseConnectionString } from "./database-lane";
 import type { ApiWorkerBindings } from "./worker-bindings";
+import { armSweep } from "./workflows/sweep";
 import { executionRegistrationReceipt, ExecutionRegistrationPendingError, settleExecutionDispatches, withExecutionDispatches } from "@narriflow/services/execution-dispatch-runtime";
 import { continuesAcceptedWork, drainingResponse } from "./http/drain";
 import { firstPartyRefusalHeaders } from "./http/cors";
@@ -76,7 +77,7 @@ export function createApiWorker(dependencies: ApiWorkerDependencies) {
           if (!independent) current.scope = scope;
           return scope;
         };
-        const invoke = <T>(operation: () => Promise<T>, independent: boolean): Promise<T> => withWorkerServices(bindings, environment, () => {
+        const runInScope = <T>(operation: () => Promise<T>, independent: boolean): Promise<T> => withWorkerServices(bindings, environment, () => {
           const scope = openScope(independent);
           // The request's own invocation times its phases; an independent RPC runs inside them.
           if (!independent) observation.phases ??= {};
@@ -108,6 +109,12 @@ export function createApiWorker(dependencies: ApiWorkerDependencies) {
             }
           });
         });
+        // Before anything commits. An RPC that outlives the response arms its own.
+        const mayCommit = !["GET", "HEAD", "OPTIONS"].includes(request.method);
+        const invoke: typeof runInScope = async (operation, independent) => {
+          if (mayCommit) await armSweep(bindings);
+          return runInScope(operation, independent);
+        };
         const runInvocation: WorkerInvocation = operation => invoke(operation, true);
         let response: Response | undefined;
         try { return await invoke(async () => response = await dependencies.createApp(environment, runInvocation).fetch(request, bindings, context), false); }

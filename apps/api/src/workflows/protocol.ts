@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { executionDeadlineSchema, executionDispatchReferenceSchema, type ExecutionDispatchKind, type ExecutionDispatchReference, type ExecutionSubjectKind } from "@narriflow/validators/execution";
-import { executionDispatchBackupId, executionDispatchContinuationId } from "@narriflow/services/execution-dispatch";
+import { executionDispatchContinuationId } from "@narriflow/services/execution-dispatch";
 
 export const WORKFLOW_METADATA_MAX_BYTES = 64 * 1024;
 export const WORKFLOW_DISPATCH_EVENT = "dispatch";
@@ -11,9 +11,9 @@ export const WORKFLOW_COMMAND_STEP = { retries: { limit: 10, delay: "6 seconds",
 /** A clip selection window command holds one provider call and its settlement. This is
  * only a ceiling: the window's own lease and abort end the call sooner. */
 export const WORKFLOW_SELECTION_COMMAND_STEP = { ...WORKFLOW_COMMAND_STEP, timeout: "9 minutes" } as const;
-export type WorkflowKind = "import_pipeline" | "render_run" | "operation_driver" | "maintenance";
-/** Independent continuations must remain runnable after their domain's main
- * Workflow has completed. The dispatch UUID is their durable identity. */
+export type WorkflowKind = "import_pipeline" | "render_run" | "operation_driver";
+/** A continuation must remain runnable after its domain's main Workflow has completed, so the
+ * dispatch UUID is its identity. Only a clip selection window still gets an instance under it. */
 export function dispatchContinuationInstanceId(reference: ExecutionDispatchReference): string {
   return executionDispatchContinuationId(reference);
 }
@@ -29,9 +29,6 @@ export function wakeRepeatsWaiter(reference: ExecutionDispatchReference, wakeKin
   if (reference.subject.kind === "render_group") return wakeKind === "execution_finished" || wakeKind === "preparation_outcome";
   return reference.subject.kind === "workflow_run" && /^sel_[a-f0-9]{32}$/.test(wakeKind);
 }
-export function dispatchBackupInstanceId(reference: ExecutionDispatchReference): string {
-  return executionDispatchBackupId(reference);
-}
 export const workflowDispatchEventSchema = z.strictObject({
   reference: executionDispatchReferenceSchema,
   wakeKind: z.string().regex(/^[a-z][a-z0-9_.-]{0,39}$/),
@@ -46,7 +43,8 @@ export const workflowDirectiveSchema = z.discriminatedUnion("type", [
 ]);
 export type WorkflowDirective = z.infer<typeof workflowDirectiveSchema>;
 export type WorkflowWake = { type: "start" } | { type: "dispatch"; delivery: WorkflowDispatchEvent } | { type: "deadline"; until: string; deliveryId: string; deadline?: z.infer<typeof executionDeadlineSchema> } | { type: "timer"; until: string };
-/** `instanceId` is the running Workflow instance: the same for every command and step retry of it. */
+/** `instanceId` is the running Workflow instance, the same for every command and step retry of it.
+ * A command the wake Queue runs carries its dispatch's continuation identity. */
 export interface WorkflowCommand { reference: ExecutionDispatchReference; wake: WorkflowWake; instanceId: string }
 /** A command re-reads the ledger and releases all coordinator claims before
  * returning wait metadata. A replayed directive grants no mutation authority. */
