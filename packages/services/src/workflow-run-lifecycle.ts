@@ -3214,7 +3214,13 @@ export class WorkflowRunLifecycle {
     });
     if (!lateVariant) return null;
     // An export's run can settle beside the clips' run, which adopts these renders or drains them itself.
-    if (await this.liveClipRun(tx, attempt.projectId)) return null;
+    const clips = await this.liveClipRun(tx, attempt.projectId);
+    if (clips) {
+      // So a repeated request for such an export finds the run that renders it now.
+      await tx.clipExport.updateMany({ where: { projectId: attempt.projectId, workflowRunId: attempt.workflowRunId,
+        variants: { some: { render: { status: "pending", workflowRunId: null } } } }, data: { workflowRunId: clips.id } });
+      return null;
+    }
     const followUp = await this.admitWithinTransaction(tx, {
       projectId: attempt.projectId,
       idempotencyKey: `drain-${attempt.workflowRunId}`,

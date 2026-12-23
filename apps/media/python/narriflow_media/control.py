@@ -31,7 +31,7 @@ MAX_RESPONSE_BYTES = 64 * 1024
 COMMAND_WINDOW_SECONDS = 90
 RENEW_INTERVAL_SECONDS = 30
 # Progress is a cosmetic signal with a fixed write budget: a rise of 10 points
-# at least 5 s after the last send, one at a time, at most 6 per execution.
+# at least 5 s after the last send, one at a time, at most 10 per execution.
 PROGRESS_STEP_POINTS = 10
 PROGRESS_INTERVAL_SECONDS = 5
 PROGRESS_MAX_SENDS = 10

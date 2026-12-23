@@ -27,13 +27,13 @@ async function snapshot(tx:Tx,page:ExecutionRestorePage,service:ClipPreparationS
       AND NOT EXISTS(SELECT 1 FROM "ClipPreparation" current WHERE current."clipId"=job."clipId" AND current."bindingHash"=job."bindingHash" AND current."deploymentEpoch"=${page.deploymentEpoch})
       AND NOT (job.status IN ('queued','running') AND EXISTS(SELECT 1 FROM "ClipPreparation" better WHERE better."clipId"=job."clipId" AND better."bindingHash"=job."bindingHash" AND better."deploymentEpoch"=job."deploymentEpoch"
         AND better.status='completed' AND better."readyObjects" #>> '{preview,storageKey}'=c."previewStorageKey" AND (better."result" #>> '{layout,reason}') IS DISTINCT FROM 'analysis_unavailable'))
-      AND (job.status IN ('queued','running') OR EXISTS(SELECT 1 FROM "RenderGroup" g JOIN "WorkflowRun" r ON r.id=g."workflowRunId" WHERE g."clipId"=job."clipId" AND g."deploymentEpoch"=${page.deploymentEpoch} AND g.status='queued' AND r.status='queued' AND NOT EXISTS(SELECT 1 FROM "RenderGroupMember" m WHERE m."groupId"=g.id AND m."invalidatedAt" IS NOT NULL) AND p."sourceRevision"=job."sourceRevision"))
+      AND (job.status IN ('queued','running') OR EXISTS(SELECT 1 FROM "RenderGroup" g JOIN "WorkflowRun" r ON r.id=g."workflowRunId" WHERE g."clipId"=job."clipId" AND g."deploymentEpoch"=${page.deploymentEpoch} AND g.status='queued' AND r.status='waiting' AND NOT EXISTS(SELECT 1 FROM "RenderGroupMember" m WHERE m."groupId"=g.id AND m."invalidatedAt" IS NOT NULL) AND p."sourceRevision"=job."sourceRevision"))
       ${after} ORDER BY job."createdAt",job.id LIMIT 2`;
   const target=candidates[0];if(!target)return null;
   if(lock)await lockExecutionRecoveryParents(tx,[target]);
   const job=await tx.clipPreparation.findUniqueOrThrow({where:{id:target.id}});
   const groups=await tx.$queryRaw<Array<{id:string}>>`SELECT g.id FROM "RenderGroup" g JOIN "WorkflowRun" r ON r.id=g."workflowRunId" JOIN "Project" p ON p.id=r."projectId"
-    WHERE g."clipId"=${job.clipId}::uuid AND g."deploymentEpoch"=${page.deploymentEpoch} AND g.status='queued' AND r.status='queued'
+    WHERE g."clipId"=${job.clipId}::uuid AND g."deploymentEpoch"=${page.deploymentEpoch} AND g.status='queued' AND r.status='waiting'
       AND NOT EXISTS(SELECT 1 FROM "RenderGroupMember" m WHERE m."groupId"=g.id AND m."invalidatedAt" IS NOT NULL) AND p."sourceRevision"=${job.sourceRevision} AND p."purgeStartedAt" IS NULL AND (p."expiresAt" IS NULL OR p."expiresAt">(${page.cutoff}::timestamp))
       ORDER BY g.id LIMIT 1`;
   // The job's own window and colour stay: a smaller window derived from the group would not be the row that finished.
