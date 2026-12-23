@@ -111,6 +111,17 @@ class CurlRequestTests(unittest.IsolatedAsyncioTestCase):
         owner.set()
         self.assertTrue(seen["cancel_event"].is_set())
 
+    async def test_the_quality_asked_for_follows_the_plan(self):
+        bodies = []
+        async def run(argv, **options):
+            bodies.append(json.loads(Path(argv[argv.index("--data-binary") + 1][1:]).read_text()))
+            return SimpleNamespace(returncode=0, stdout=b"201", stderr=b"")
+        with tempfile.TemporaryDirectory() as directory, patch("narriflow_media.youtube_download_service.run_owned_process_async", run):
+            for limit in [{}, {"max_short_side": 1080}, {"max_short_side": 2160}]:
+                await curl_request(work=Path(directory), on_start=lambda pid: None, cancel_event=Event(), **limit)(TOKEN, VIDEO, 120)
+        self.assertEqual([body["format"] for body in bodies], ["1080p", "1080p", "2160p"])
+        self.assertEqual(bodies[0]["urls"], [f"https://www.youtube.com/watch?v={VIDEO}"])
+
     async def test_a_curl_failure_or_lost_ownership_maps_to_retryable_or_authority_loss(self):
         async def failed(argv, **options):
             return SimpleNamespace(returncode=28, stdout=b"000", stderr=b"timeout")

@@ -93,7 +93,7 @@ import {
   tryDerivePeaksStorageKey,
 } from "./clip-preview-storage";
 import { analyticsService } from "./analytics.service";
-import { assertClipExportDocumentAllowed, resolveClipExportOutput } from "./clip-export.service";
+import { assertClipExportDocumentAllowed, resolvePlanRenderOutput } from "./clip-export.service";
 import { accessibleProjectWhere } from "./project-access";
 import { OpenAiResponsesError, requestOpenAiText } from "./openai-responses";
 import { workspaceService } from "./workspace.service";
@@ -2203,7 +2203,7 @@ export class ClipService {
     resolution: ClipRenderResolution; tier: PricingTier; now: Date; admission: ExecutionAdmission }) {
     const { projectId, clips, tier } = input;
     for (const clip of clips) assertClipExportDocumentAllowed(tier, decodeClipEditorDocumentFromStorage(clip, { durationSec: null, wholeSource: clip.wholeSource }));
-    const resolution = resolveClipExportOutput(tier, input.resolution).granted.resolution;
+    const resolution = resolvePlanRenderOutput(tier, input.resolution).resolution;
     const aspectRatios = input.aspectRatios.map(aspectRatio => clipAspectRatioToDb[aspectRatio]);
     const admitted = await getWorkflowRunLifecycle().admitClipRendering({ projectId, idempotencyKey: `render:${input.receiptId}`,
       variants: clips.flatMap(clip => aspectRatios.map(aspectRatio => ({ clipId: clip.id, aspectRatio, resolution }))) }, { tx, admission: input.admission });

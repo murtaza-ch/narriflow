@@ -42,8 +42,9 @@ export async function downloadDirectSource(raw:IngestDirectRead,targetPath:strin
     throw new DirectSourceFailure("source_download_failed",response.status===429||response.status>=500);
    }
    assertResponseContentLength(response,maximum);
-   const contentType=response.headers.get("content-type")?.split(";",1)[0]?.trim().toLowerCase();
-   if(!contentType||!contentType.startsWith("audio/")&&!contentType.startsWith("video/")&&!GENERIC_MEDIA_CONTENT_TYPES.has(contentType))throw new DirectSourceFailure("remote_media_invalid_content_type");
+   // A file without a label is treated as plain bytes (RFC 9110, 8.3). The download service's 4K links have none.
+   const contentType=response.headers.get("content-type")?.split(";",1)[0]?.trim().toLowerCase()||"application/octet-stream";
+   if(!contentType.startsWith("audio/")&&!contentType.startsWith("video/")&&!GENERIC_MEDIA_CONTENT_TYPES.has(contentType))throw new DirectSourceFailure("remote_media_invalid_content_type");
    const declared=Number(response.headers.get("content-length")??""),progress=options.onProgress&&Number.isSafeInteger(declared)&&declared>0?byteProgress(declared,options.onProgress):null;
    const file=createWriteStream(targetPath,{flags:"wx",mode:0o600});created=true;
    const body=Readable.fromWeb(response.body as import("node:stream/web").ReadableStream),limit=createByteLimitTransform(maximum);

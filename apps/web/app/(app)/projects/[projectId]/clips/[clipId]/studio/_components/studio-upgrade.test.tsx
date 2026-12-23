@@ -27,6 +27,7 @@ describe("Studio upgrade prompts", () => {
     const prompts = studioUpgradePrompts("pro", null);
     expect(prompts).toEqual({
       export1080p: null,
+      export4k: null,
       watermark: null,
       motionGraphics: null,
       transitions: null,
@@ -98,30 +99,48 @@ describe("Studio upgrade prompts", () => {
 });
 
 describe("Resolution choices", () => {
-  test("a locked 1080p never selects", () => {
-    expect(resolutionAction("1080p", false)).toBe("upgrade");
-    expect(resolutionAction("1080p", true)).toBe("select");
-    expect(resolutionAction("720p", false)).toBe("select");
-  });
-
-  test("locked 1080p stays visible with a gem and the required plan", () => {
-    const prompt = studioUpgradePrompts("free", null).export1080p;
-    const markup = renderToStaticMarkup(
+  const free = { can1080pExport: false, canExport4k: false };
+  const pro = { can1080pExport: true, canExport4k: true };
+  const choices = (props: Partial<Parameters<typeof ResolutionChoices>[0]>) =>
+    renderToStaticMarkup(
       <ChakraProvider value={system}>
-        <ResolutionChoices can1080pExport={false} prompt={prompt} resolution="720p" onSelect={() => undefined} onUpgrade={() => undefined} />
+        <ResolutionChoices plan={pro} refusal4k={null} prompts={studioUpgradePrompts("pro", null)} resolution="1080p" onSelect={() => undefined} onUpgrade={() => undefined} {...props} />
       </ChakraProvider>,
     );
+
+  test("a locked choice never selects, and a 4K the clip can't have never sells an upgrade", () => {
+    expect(resolutionAction("720p", free, null)).toBe("select");
+    expect(resolutionAction("1080p", free, null)).toBe("upgrade");
+    expect(resolutionAction("4k", free, null)).toBe("upgrade");
+    expect(resolutionAction("4k", { ...free, can1080pExport: true }, null)).toBe("upgrade");
+    expect(resolutionAction("4k", free, "source_resolution")).toBe("unavailable");
+    expect(resolutionAction("1080p", pro, "source_resolution")).toBe("select");
+    expect(resolutionAction("4k", pro, "clip_length")).toBe("unavailable");
+    expect(resolutionAction("4k", pro, null)).toBe("select");
+  });
+
+  test("locked choices stay visible with a gem and the required plan", () => {
+    const markup = choices({ plan: free, prompts: studioUpgradePrompts("free", null), resolution: "720p" });
     expect(markup).toContain("1080p");
     expect(markup).toContain("needs Creator");
-    expect(markup).toContain('aria-haspopup="dialog"');
+    expect(markup).toContain("needs Pro");
+    expect(markup.match(/aria-haspopup="dialog"/g)).toHaveLength(2);
   });
 
-  test("entitled 1080p shows no lock", () => {
-    const markup = renderToStaticMarkup(
-      <ChakraProvider value={system}>
-        <ResolutionChoices can1080pExport prompt={null} resolution="1080p" onSelect={() => undefined} onUpgrade={() => undefined} />
-      </ChakraProvider>,
-    );
+  test("entitled choices show no lock", () => {
+    const markup = choices({ resolution: "4k" });
     expect(markup).not.toContain("needs");
+    expect(markup).not.toContain("aria-disabled");
+  });
+
+  test("an unavailable 4K is disabled, not locked, and names its reason", () => {
+    for (const [refusal, reason] of [["source_resolution", "4K needs a source video in 4K."], ["clip_length", "4K works for clips up to 90 seconds."]] as const) {
+      const markup = choices({ plan: free, prompts: studioUpgradePrompts("free", null), resolution: "720p", refusal4k: refusal });
+      expect(markup).toContain('aria-disabled="true"');
+      expect(markup).toContain(reason);
+      const id = /aria-describedby="([^"]+)"/.exec(markup)?.[1];
+      expect(id && markup.includes(`id="${id}"`)).toBe(true);
+      expect(markup).not.toContain("needs Pro");
+    }
   });
 });

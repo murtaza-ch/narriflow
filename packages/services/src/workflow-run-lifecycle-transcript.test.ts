@@ -1,5 +1,5 @@
 import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test";
-import { buildGenerationContentPack } from "@narriflow/validators";
+import { buildGenerationContentPack, USER_ERROR_MESSAGES } from "@narriflow/validators";
 import * as mediaCleanup from "./media-cleanup";
 import * as libraryIndex from "./library-index";
 import { WorkflowRunLifecycle } from "./workflow-run-lifecycle";
@@ -54,7 +54,7 @@ test("a first result, or the same one again, schedules nothing", async () => {
 
 /** Admits a generation over a stored transcript and reports which run it dispatched and what it wrote. */
 async function regenerate(change: { transcript?: Record<string, unknown> | null; project?: Record<string, unknown>; audioId?: string | null; languageCode?: string | null; captionedVideo?: unknown } = {}) {
-  const queued: unknown[] = [], languages: unknown[] = [], dispatched: string[] = [], completed: unknown[] = [], children: unknown[] = [];
+  const queued: unknown[] = [], languages: unknown[] = [], dispatched: string[] = [], completed: unknown[] = [], children: unknown[] = [], admissions: unknown[] = [];
   const transcript = change.transcript === null ? null : { status: "completed", provider: "elevenlabs", providerModel: "scribe_v3", languageCode: "en", sourceRevision: 1, sourceAudioId: "audio", ...change.transcript };
   const run = { id: RUN, projectId: PROJECT, idempotencyKey: "again", deploymentEpoch: 1, contentPackId: PACK_ID };
   const audioId = change.audioId === undefined ? "audio" : change.audioId;
@@ -74,13 +74,16 @@ async function regenerate(change: { transcript?: Record<string, unknown> | null;
     },
   };
   const lifecycle = new WorkflowRunLifecycle({ prisma: {} as never });
-  for (const [method, answer] of [["appendEvent", { id: "event" }], ["lockAdmissionProject", undefined], ["admitWithinTransaction", { id: RUN, created: true }]] as const)
+  for (const [method, answer] of [["appendEvent", { id: "event" }], ["lockAdmissionProject", undefined]] as const)
     spies.push(spyOn(lifecycle as never, method as never).mockImplementation((async () => answer) as never));
+  spies.push(spyOn(lifecycle as never, "admitWithinTransaction" as never).mockImplementation((async () => { admissions.push(RUN); return { id: RUN, created: true }; }) as never));
   spies.push(spyOn(lifecycle, "dispatchRunWithinTransaction").mockImplementation((async (_tx: unknown, id: string) => { dispatched.push(id); return { reference: { dispatchId: id } }; }) as never));
+  const refused = (error: unknown) => ({ error, id: null });
   const admitted = await lifecycle.admitTranscript({ projectId: PROJECT, idempotencyKey: "again", contentPack: buildGenerationContentPack({ maxClips: 5 }),
-    ...(change.languageCode === undefined ? { languageCode: "en" } : { languageCode: change.languageCode }), transcriptProvider: "elevenlabs", transcriptProviderModel: "scribe_v3" }, tx as never);
-  expect(admitted).toEqual({ id: RUN, created: true });
-  return { queued, languages, dispatched, completed, children };
+    ...(change.languageCode === undefined ? { languageCode: "en" } : { languageCode: change.languageCode }), transcriptProvider: "elevenlabs", transcriptProviderModel: "scribe_v3" }, tx as never).catch(refused);
+  const error = "error" in admitted ? admitted.error : null;
+  if (!error) expect(admitted).toEqual({ id: RUN, created: true });
+  return { queued, languages, dispatched, completed, children, admissions, error };
 }
 
 test("clips made again from the same audio and language start from the saved transcript", async () => {
@@ -109,5 +112,24 @@ test("anything that could change the words transcribes again", async () => {
   for (const change of changes) {
     const again = await regenerate(change);
     expect({ change, dispatched: again.dispatched, queued: again.queued.length, completed: again.completed.length }).toEqual({ change, dispatched: [RUN], queued: 1, completed: 0 });
+  }
+});
+
+test("a generation that must transcribe is refused while the good transcript is untouched, when the import took no audio", async () => {
+  const supplied = { transcript: { provider: "supplied_captions", providerModel: null, sourceAudioId: null }, audioId: null };
+  const refused = await regenerate({ ...supplied, project: { ingestStatus: "ready" } });
+  expect(refused.error).toMatchObject({ code: "source_audio_unavailable", kind: "unprocessable", message: USER_ERROR_MESSAGES.source_audio_unavailable });
+  expect({ queued: refused.queued, languages: refused.languages, dispatched: refused.dispatched, admissions: refused.admissions }).toEqual({ queued: [], languages: [], dispatched: [], admissions: [] });
+
+  // A running import can still bring its audio, and these generations never read it.
+  const probe = { durationSec: 10, video: null };
+  for (const change of [
+    { ...supplied, project: { ingestStatus: "normalizing" } },
+    { ...supplied, project: { ingestStatus: "ready", sourceProbe: { ...probe, audio: null } } },
+    { ...supplied, project: { ingestStatus: "ready" }, captionedVideo: { framing: "fit", aspectRatios: ["9:16"], resolution: "1080p", captions: { source: "none" } } },
+    { project: { ingestStatus: "ready" }, languageCode: "ur" },
+  ]) {
+    const admitted = await regenerate(change);
+    expect({ change, error: admitted.error, dispatched: admitted.dispatched }).toEqual({ change, error: null, dispatched: [RUN] });
   }
 });

@@ -1,4 +1,4 @@
-import { CLIP_EDITOR_MAX_CANDIDATES, type ClipSelectionInput, type ClipSelectionParent, type EmptyClipLength } from "@narriflow/validators";
+import { CLIP_EDITOR_MAX_CANDIDATES, speechCleanupAsksModel, type ClipSelectionInput, type ClipSelectionParent, type EmptyClipLength } from "@narriflow/validators";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { databaseIsolateId, IsolateSlots } from "@narriflow/db/client";
 import { buildClipEditorRequest, buildSelectionAudit, ClipEditorRequestTooLarge, clipIsInRange, cutIsWeak, deliverMergedClips, editedClipToDetectedClip, lastResortPrompt, mergeEditedClips, momentSentences, validateClipEditorResponse, CLIP_EDITOR_REQUEST_VERSION,
@@ -13,7 +13,9 @@ import { writeClipSelectionObject, type ClipSelectionEditorRowRequest, type Clip
 import { CLIP_SELECTION_DECODE_WAIT_MS, CLIP_SELECTION_ROLE_BUDGET, providerBudget, type createClipSelectionLifecycle, type ClipSelectionObjectReference, type ClipSelectionRole,
   type ClipSelectionWindowAdmission, type ClipSelectionWindowSettlement } from "./clip-selection-window";
 import { WorkflowFailure } from "./workflow-attempt-contract";
-import { buildDetectedClipRows } from "./clip-detection-persistence";
+import { buildDetectedClipRows, clipAiCleanup, utterancesNear, type DetectedClip } from "./clip-detection-persistence";
+import { createGenerationSpeechCleanup, PARENT_COMMAND_MS, type GenerationCleanupPorts, type GenerationCleanupSettlement } from "./generation-speech-cleanup";
+import type { DetectedClipArtifactInput } from "./workflow-run-lifecycle";
 import type { WorkflowRunLifecycle } from "./workflow-run-lifecycle";
 import type { ClipSelectionFinalizationProof, ClipSelectionFinalizationResult, ClipSelectionProposerReceipt, PreparedClipSelectionFinalization, SelectionGaps } from "./clip-selection-finalization";
 
@@ -31,6 +33,16 @@ export interface ClipSelectionControlPorts {
   /** Default: this isolate's. */
   decodes?: IsolateSlots;
   finalization?: Pick<WorkflowRunLifecycle, "finalizeClipSelection" | "refuseClipSelection">;
+  /** AI speech cleanup of delivered clips. Without it every clip gets Rule-based cleanup. */
+  speechCleanup?: GenerationCleanupPorts;
+}
+
+/** What AI speech cleanup of the delivered clips needs once the capsule is out of scope: the delivered clips, their
+ * seed and the source utterances near them, never the capsule or the plan. */
+interface DeliveredCleanup {
+  rows: Parameters<typeof buildDetectedClipRows>[0];
+  transcript: { id: string; contentHash: string };
+  languageCode: string | null;
 }
 
 /** Capsules one isolate decodes at once. A decode peaks near 10 MB and a run's rows start, and answer, together. A step
@@ -102,9 +114,11 @@ function selectionGaps(plan: ParallelClipSelectionPlan, results: Array<Parameter
   return { uncheckedWindows: new Set([...uncheckedBy.values()].flatMap(windows => [...windows])).size, emptyLengths };
 }
 const totalTokens = (results: Array<{ tokensUsed: number }>) => results.reduce((sum, result) => sum + result.tokensUsed, 0);
+function clipRowsInput(parent: ClipSelectionParent, capsule: ClipSelectionInput, clips: DetectedClip[], model: string, totalTokensUsed: number): Parameters<typeof buildDetectedClipRows>[0] {
+  return { projectId: parent.projectId, workflowRunId: parent.id, clips, seed: capsule.editor, utterances: capsule.planning.utterances, llmMeta: { provider: "openai", model, totalTokensUsed } };
+}
 function clipRows(parent: ClipSelectionParent, capsule: ClipSelectionInput, clips: FinalDetectedClip[], model: string, totalTokensUsed: number) {
-  return buildDetectedClipRows({ projectId: parent.projectId, workflowRunId: parent.id, clips, seed: capsule.editor, utterances: capsule.planning.utterances,
-    llmMeta: { provider: "openai", model, totalTokensUsed } });
+  return buildDetectedClipRows(clipRowsInput(parent, capsule, clips, model, totalTokensUsed));
 }
 
 /** Workflow steps receive only these metadata dispositions, never private input or model text. */
@@ -265,10 +279,11 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
       return { editors };
     });
   }
-  /** Every editor row's stored picks, merged into one ranked list across passes, as Clip rows. Each row's request is
-   * rebuilt from the same plan and its own proposer row's pool, so a kept clip maps back through its own pass. */
-  async function editedEvidence({ parent, proof }: Extract<FinalizationRead, { kind: "edited" }>): Promise<PreparedClipSelectionFinalization> {
-    const built = await overEvidence(proof, async () => {
+  /** Every editor row's stored picks, merged into one ranked list across passes, as Clip rows with Rule-based cleanup. Each
+   * row's request is rebuilt from the same plan and its own proposer row's pool, so a kept clip maps back through its own
+   * pass. When the run asks for AI cleanup, `cleanup` carries what the delivered clips need for it. */
+  async function editedEvidence({ parent, proof }: Extract<FinalizationRead, { kind: "edited" }>): Promise<{ evidence: PreparedClipSelectionFinalization; cleanup?: DeliveredCleanup }> {
+    return overEvidence(proof, async () => {
       const { capsule, results } = await readProposals(parent, proof);
       const plan = buildClipSelectionPlan(capsule.planning);
       if (plan.kind !== "selection") throw new Error("Selection window mismatch");
@@ -297,10 +312,12 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
       const editedSlots = new Set(rows.map(row => row.slot));
       const covered = (planWindow: number) => plan.searches.every(search => rows.some(row => row.windowIndex === planWindow && row.pass >= search.firstPass && row.pass < search.firstPass + search.passes));
       const tokensUsed = totalTokens(results) + sum(row => row.editor.tokensUsed);
-      const prepared = (items: typeof merge.clips) => clipRows(parent, capsule,
-        items.map(item => editedClipToDetectedClip(item.clip, requests.get(`${item.pass}:${item.windowIndex}`)!, plan)), capsule.editorPass.provider.model, tokensUsed);
+      const detected = (items: typeof merge.clips) => items.map(item => editedClipToDetectedClip(item.clip, requests.get(`${item.pass}:${item.windowIndex}`)!, plan));
+      const prepared = (items: typeof merge.clips) => clipRows(parent, capsule, detected(items), capsule.editorPass.provider.model, tokensUsed);
+      const delivered = detected(delivery.delivered);
+      const { cleanup } = capsule.editor;
       const evidence: PreparedClipSelectionFinalization = { proof, outcome: { kind: "edited", contentPack: capsule.planning.contentPack,
-        clips: prepared(delivery.delivered), spares: prepared(delivery.spares), belowFloor: delivery.delivered.some(({ clip }) => cutIsWeak(clip)),
+        clips: clipRows(parent, capsule, delivered, capsule.editorPass.provider.model, tokensUsed), spares: prepared(delivery.spares), belowFloor: delivery.delivered.some(({ clip }) => cutIsWeak(clip)),
         ...selectionGaps(plan, results, editedSlots, merge.clips, delivery.delivered),
         counts: { editors: rows.length, passes: plan.passes, failedProposers: windowCount - proof.windows.length,
           // The editor request refuses exactly these pools (`ClipEditorRequestTooLarge`).
@@ -309,9 +326,42 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
           candidates: sum(row => row.editor.audit.candidates.length), delivered: sum(row => row.editor.audit.delivered),
           rejected: sum(row => row.editor.audit.rejectedTotal), noValidCuts: sum(row => row.editor.audit.outcome === "no_valid_cuts" ? 1 : 0), merged: merge.clips.length, mergeRejected,
           editorInputTokens: sum(row => row.editor.inputTokens), editorOutputTokens: sum(row => row.editor.outputTokens) } } };
-      return { evidence };
+      if (!ports.speechCleanup || !delivered.length || !speechCleanupAsksModel(cleanup.settings)) return { evidence };
+      const deliveredRows = clipRowsInput(parent, capsule, delivered, capsule.editorPass.provider.model, tokensUsed);
+      return { evidence, cleanup: { rows: { ...deliveredRows, utterances: utterancesNear(deliveredRows.utterances, delivered) },
+        transcript: { id: capsule.transcript.id, contentHash: capsule.transcript.contentHash }, languageCode: cleanup.languageCode } };
     });
-    return built.evidence;
+  }
+
+  /** The delivered clips' AI speech cleanup, outside the decode permit and any transaction: a clip with an analysis gets a row
+   * with its cuts, and a fresh result goes to finalization to settle with its Rule-based row as the fallback. `deferUntil`:
+   * another owner is analyzing one of the clips, so the command finalizes nothing and waits. */
+  async function withSpeechCleanup(run: ReturnType<typeof createGenerationSpeechCleanup> | null,
+    built: { evidence: PreparedClipSelectionFinalization; cleanup?: DeliveredCleanup }): Promise<PreparedClipSelectionFinalization | { deferUntil: Date }> {
+    const { evidence, cleanup } = built;
+    if (!run || !cleanup || evidence.outcome.kind !== "edited") return evidence;
+    const { rows } = cleanup, parent = { workflowRunId: rows.workflowRunId, projectId: rows.projectId };
+    const windowOf = (clip: (typeof rows.clips)[number]) => ({ startSec: clip.startSec, endSec: clip.endSec });
+    const outcomes = await run.analyze({ ...parent, transcript: cleanup.transcript, languageCode: cleanup.languageCode, utterances: rows.utterances,
+      clips: rows.clips.map((clip, index) => ({ index, window: windowOf(clip) })) });
+    const defer = [...outcomes.values()].find(outcome => outcome.kind === "defer");
+    if (defer) return { deferUntil: defer.until };
+    // AI cuts past 30% of a clip reject the analysis for that clip: it keeps its Rule-based row, and a fresh hold goes back unpaid.
+    const ai = new Map([...outcomes].flatMap(([index, outcome]) => outcome.kind === "ai"
+      ? [[index, { outcome, ...clipAiCleanup(rows.seed.cleanup, rows.utterances, windowOf(rows.clips[index]!), outcome.items) }] as const] : []));
+    const overLimit = [...ai.values()].flatMap(({ outcome, overLimit }) => overLimit && outcome.settlement ? [outcome.settlement.hold] : []);
+    if (overLimit.length) await run.release(overLimit, "over_limit");
+    const aiItems = new Map([...ai].flatMap(([index, { outcome, overLimit }]) => overLimit ? [] : [[index, outcome.items] as const]));
+    if (!aiItems.size) return evidence;
+    const aiRows = buildDetectedClipRows({ ...rows, aiItems });
+    const settlements: GenerationCleanupSettlement<DetectedClipArtifactInput>[] = [];
+    const clips = evidence.outcome.clips.map((ruleClip, index) => {
+      const clip = ai.get(index);
+      if (!clip || clip.overLimit) return ruleClip;
+      if (clip.outcome.settlement) settlements.push({ clipIndex: index, ...clip.outcome.settlement, ruleClip });
+      return aiRows[index]!;
+    });
+    return { ...evidence, outcome: { ...evidence.outcome, clips, speechCleanup: settlements } };
   }
 
   return {
@@ -324,6 +374,8 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
     async runParent(reference: ExecutionDispatchReference): Promise<ClipSelectionControlResult> {
       const { finalization } = ports;
       if (!finalization) throw new Error("Selection finalization port is required");
+      // One command's AI cleanup: its holds last until shortly after this command's own timeout.
+      const cleanup = ports.speechCleanup ? createGenerationSpeechCleanup(ports.speechCleanup, { endsAt: now().getTime() + PARENT_COMMAND_MS }) : null;
       /** Null asks for another pass: the rows moved past what this pass read. */
       async function finalize(evidence: PreparedClipSelectionFinalization | null): Promise<ClipSelectionControlResult | null> {
         return settle(await finalization!.finalizeClipSelection(reference, evidence));
@@ -342,7 +394,10 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
         if (prepared.kind !== "prepared") return prepared.kind === "superseded" ? { kind: "complete", outcome: "superseded" } : finalize(null);
         const state = await ports.preparation.readFinalization(reference);
         if (state.kind === "superseded") return { kind: "complete", outcome: "superseded" };
-        if (state.kind === "edited") return finalize(await decoding(() => editedEvidence(state)));
+        if (state.kind === "edited") {
+          const evidence = await withSpeechCleanup(cleanup, await decoding(() => editedEvidence(state)));
+          return "deferUntil" in evidence ? { kind: "wait", dueAt: evidence.deferUntil } : finalize(evidence);
+        }
         if (state.kind === "needs_editor") {
           const next = await decoding(() => judgePool(state));
           if ("evidence" in next) return finalize(next.evidence);
@@ -359,11 +414,17 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
         }
         return finalize(null);
       }
-      for (let count = 0; count < PARENT_PASSES; count++) {
-        const result = await pass();
-        if (result) return result;
+      try {
+        for (let count = 0; count < PARENT_PASSES; count++) {
+          const result = await pass();
+          if (result) return result;
+        }
+        throw new WorkflowFailure("selection_phase_busy", "retryable", "Selection phases kept advancing");
+      } finally {
+        // A hold that settled with its clips is left alone; any other is freed now, so a step retry can reserve afresh.
+        await cleanup?.releaseStaged("command_ended").catch(error => console.warn(JSON.stringify({ level: "warn", message: "generation_speech_cleanup_release_failed",
+          workflowRunId: reference.subject.id, error: error instanceof Error ? error.message : String(error) })));
       }
-      throw new WorkflowFailure("selection_phase_busy", "retryable", "Selection phases kept advancing");
     },
     /** `owner` names the Workflow instance (`clipSelectionWindowOwner`), so a step's retry finds the attempt an earlier try left. */
     async runWindow(reference: ExecutionDispatchReference, options: { owner: string; signal?: AbortSignal }): Promise<ClipSelectionControlResult> {
@@ -402,9 +463,11 @@ export function createClipSelectionControl(ports: ClipSelectionControlPorts) {
       if (allowance.kind === "too_late") return outOfTime(allowance.limit, now());
       let settlement: ClipSelectionWindowSettlement;
       try {
+        // A first call that failed usually ran out of time on a slow default tier, and a retry there runs out too.
+        // On 2026-12-22 that lost 8 of 10 editors; priority answered the same requests in 23 to 31 s.
         const ask = async (request: PreparedWindowCall["request"], abortMs: number) => {
           const signal = AbortSignal.any([...(options.signal ? [options.signal] : []), AbortSignal.timeout(abortMs)]);
-          const answer = await ports.provider.generate({ ...request, operationDeadlineAt: started.operationDeadlineAt, signal });
+          const answer = await ports.provider.generate({ ...request, ...(started.attempt > 1 ? { serviceTier: "priority" as const } : {}), operationDeadlineAt: started.operationDeadlineAt, signal });
           try { ports.observeProvider?.({ windowId: reference.subject.id, role, providerRequestId: answer.providerRequestId, rateLimitHeaders: answer.rateLimitHeaders }); } catch { /* Diagnostics cannot change a valid result. */ }
           return answer;
         };

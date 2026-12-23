@@ -2,6 +2,7 @@ import type { SocialPlatform } from "@narriflow/validators";
 import { clipLengthsLabel, clipLimitLabel, clipLimitPhrase } from "../_shared/clip-limit-and-lengths";
 import type { RecipeDraft } from "./recipe-form";
 import { recipeLookLabel } from "./recipe-pipeline";
+import { speechCleanupRemovals } from "../_shared/speech-cleanup-options";
 
 export interface DescribeRecipeContext {
   /** The chosen brand's name, or null for none (or one that is gone). */
@@ -69,12 +70,11 @@ export function describeRecipe(draft: RecipeDraft, context: DescribeRecipeContex
     else if (traits) details.push(`Clips ${traits}.`);
   }
 
-  const cleanups = [draft.removeSilences ? "silences" : null, draft.removeFillerWords ? "filler words" : null].filter(
-    (part): part is string => part !== null,
-  );
+  const cleanups = speechCleanupRemovals(draft.speechCleanup);
+  const withAi = draft.speechCleanup.mode === "ai" ? " with AI cleanup" : "";
   const look = recipeLookLabel(draft.captionPreset, context.brandName);
   const lookPhrase = `${draft.captionPreset === "brand_default" && !context.brandName ? "the default look" : `the ${look}`}${draft.addEmojis ? " with emojis" : ""}, ${draft.defaultAspectRatio}`;
-  details.push(cleanups.length > 0 ? `Removes ${list(cleanups)}, then captions in ${lookPhrase}.` : `Captions in ${lookPhrase}.`);
+  details.push(cleanups.length > 0 ? `Removes ${list(cleanups)}${withAi}, then captions in ${lookPhrase}.` : `Captions in ${lookPhrase}.`);
 
   if (finishing.enabled && !context.finishingAvailable) {
     details.push("Finishing is saved but needs the Pro plan to run.");

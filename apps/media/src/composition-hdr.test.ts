@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import sharp from "sharp";
 import { compositionAssetRef, planClipComposition } from "@narriflow/composition-plan";
 import {
   captionPresetSchema,
@@ -12,8 +13,11 @@ import {
   compileClipCompositionCommand,
   compileCompositionPlanAudioSchedule,
   hdrColorOf,
+  SDR_OUTPUT_COLOR,
   type HdrColor,
 } from "./composition-ffmpeg-adapter";
+import { generateSourceThumbnails } from "./source-thumbnails";
+import { buildClipPreviewArgs, clipPreviewOutputExpectation, encodeAndValidateClipPreview, HTTP_SOURCE_ARGS } from "./tasks/clip-preview";
 import { productionWorkerProcessModule, type WorkerMediaInspection } from "./worker-process";
 
 // ---------------------------------------------------------------------------
@@ -392,6 +396,70 @@ describe("SDR sources keep their exact path", () => {
       expect(args.join(" ")).not.toMatch(/zscale|tonemap|composition_sdr_source/);
     });
   }, 60_000);
+});
+
+/** What an HDR10 file carries beside its tags; x264 writes it into an output whose frames still hold it. */
+const HDR10_METADATA = ":master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400";
+
+describe("what a person sees before the export has the export's colours", () => {
+  const previewOf = async (directory: string, sourcePath: string, source: WorkerMediaInspection) => {
+    const outputPath = join(directory, "preview.mp4"), window = { startSec: 0, durationSec: 3 };
+    const expected = clipPreviewOutputExpectation(source, window, HEIGHT);
+    const built = buildClipPreviewArgs({ sourcePath, outputPath, windowStartSec: 0, windowDurationSec: 3, hasAudio: false, frameRate: expected.frameRate, maxHeight: HEIGHT, x264Crf: "8", hdr: hdrColorOf(source) });
+    // FFmpeg refuses the HTTP options, which follow `-y`, on this local file.
+    const args = ["-y", ...built.slice(1 + HTTP_SOURCE_ARGS.length)];
+    await encodeAndValidateClipPreview({ workerProcess: productionWorkerProcessModule, signal, args, outputPath, expected, deadlineMs: 60_000 });
+    return { outputPath, expected };
+  };
+
+  for (const transfer of ["smpte2084", "arib-std-b67"] as const) {
+    test(`${transfer}: the Studio preview and the thumbnail match the export's patches`, async () => {
+      await productionWorkerProcessModule.withScratchDirectory("narriflow-hdr-preview-", async (directory) => {
+        const sourcePath = await hdrClip(directory, "hdr", transfer, 3, `:sar=1${transfer === "smpte2084" ? HDR10_METADATA : ""}`);
+        const source = await productionWorkerProcessModule.inspectMedia({ sourcePath, signal, deadlineMs: 30_000 });
+        const exportPath = join(directory, "out.mp4");
+        await render({ source, sourcePath, outputPath: exportPath });
+        const exported = await patchCodes(exportPath, 0.5);
+        // The output check refuses a converted file that still says it is HDR10.
+        const { masteringDisplay, contentLight } = (await productionWorkerProcessModule.inspectMedia({ sourcePath: exportPath, signal, deadlineMs: 30_000 })).facts!.videos[0]!;
+        expect({ masteringDisplay, contentLight }).toEqual({ masteringDisplay: null, contentLight: null });
+
+        const preview = await previewOf(directory, sourcePath, source);
+        expect(preview.expected.color).toEqual({ mode: "asserted", tags: SDR_OUTPUT_COLOR });
+        expect(await videoFacts(preview.outputPath)).toMatchObject({ pix_fmt: "yuv420p", color_range: "tv", color_space: "bt709", color_transfer: "bt709", color_primaries: "bt709" });
+        for (const error of worstError(await patchCodes(preview.outputPath, 0.5), exported)) {
+          expect({ patch: error.patch, ok: error.luma <= 2 && error.chroma <= 2 }).toEqual({ patch: error.patch, ok: true });
+        }
+
+        const { variants } = await generateSourceThumbnails({ sourcePath, durationSec: 3, outputDirectory: directory, hdr: hdrColorOf(source) }, signal);
+        const image = await sharp(variants[1]!.path).raw().toBuffer({ resolveWithObject: true });
+        const frame = (await run("ffmpeg", ["-ss", "0.5", "-i", exportPath, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])).stdout;
+        PATCHES.forEach((patch, index) => {
+          const row = Math.floor((index + 0.5) * BAND);
+          const shown = ((Math.floor((image.info.height - HEIGHT) / 2) + row) * image.info.width + image.info.width / 2) * image.info.channels;
+          const wanted = (row * WIDTH + WIDTH / 2) * 3;
+          const worst = Math.max(...[0, 1, 2].map((channel) => Math.abs(image.data[shown + channel]! - frame[wanted + channel]!)));
+          expect({ patch: patch.name, ok: worst <= 8 }).toEqual({ patch: patch.name, ok: true });
+        });
+      });
+    }, 120_000);
+  }
+
+  test("an HDR picture whose thumbnail has an odd width still gets one", async () => {
+    await productionWorkerProcessModule.withScratchDirectory("narriflow-hdr-odd-", async (directory) => {
+      const sourcePath = join(directory, "tall.mp4");
+      await run("ffmpeg", ["-f", "lavfi", "-i", "color=c=gray:s=270x1080:r=10:d=0.5", "-c:v", "libx265", "-preset", "ultrafast",
+        "-x265-params", "log-level=error:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:range=limited", "-pix_fmt", "yuv420p10le", sourcePath]);
+      const source = await productionWorkerProcessModule.inspectMedia({ sourcePath, signal, deadlineMs: 30_000 });
+      expect((await generateSourceThumbnails({ sourcePath, durationSec: 0.5, outputDirectory: directory, hdr: hdrColorOf(source) }, signal)).variants).toHaveLength(2);
+    });
+  }, 60_000);
+
+  test("an SDR source's preview command is the one it always had", () => {
+    const params = { sourcePath: "https://r2.example/source", outputPath: "/tmp/preview.mp4", windowStartSec: 6, windowDurationSec: 48, hasAudio: true, frameRate: { numerator: 30, denominator: 1 } };
+    expect(buildClipPreviewArgs({ ...params, hdr: null })).toEqual(buildClipPreviewArgs(params));
+    expect(buildClipPreviewArgs({ ...params, hdr: null })[buildClipPreviewArgs(params).indexOf("-vf") + 1]).toBe("scale=-2:540,fps=30/1:start_time=0");
+  });
 });
 
 describe("deployment health", () => {

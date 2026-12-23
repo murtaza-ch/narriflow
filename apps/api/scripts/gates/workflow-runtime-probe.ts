@@ -13,9 +13,9 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { createDatabaseScope, getPrismaClient } from "@narriflow/db/client";
 import { ExecutionDispatchPendingError, executionDispatchIdentity } from "@narriflow/services/execution-dispatch";
 import { executionDispatchReferenceSchema, type ExecutionDispatchReference } from "@narriflow/validators/execution";
-import { ScopedDomainWorkflow } from "../../src/workflows/scoped-workflow";
+import { createStepCommand, ScopedDomainWorkflow } from "../../src/workflows/scoped-workflow";
 import { createWorkerExecutionScheduler } from "../../src/workflows/scheduler";
-import { workflowDispatchEventSchema, type WorkflowCommandHandler, type WorkflowKind } from "../../src/workflows/protocol";
+import { type WorkflowCommand, workflowDispatchEventSchema, type WorkflowCommandHandler, type WorkflowKind } from "../../src/workflows/protocol";
 import type { CommandScope } from "../../src/workflows/scoped-command";
 import { createWakeConsumer, createWakeHandler } from "../../src/workflows/wake-consumer";
 import { databaseConnectionString } from "../../src/database-lane";
@@ -58,9 +58,7 @@ function gateCommand(env: ApiWorkerBindings): CommandScope {
 }
 export class GateWorkflow extends ScopedDomainWorkflow {
   protected readonly workflowKind: WorkflowKind = "import_pipeline";
-  private readonly command = gateCommand(this.env);
-  protected override scope() { return this.command.scope(); }
-  protected override registry() { return this.command.registry(); }
+  protected override command(input: WorkflowCommand) { return createStepCommand(gateCommand)(input, this.env); }
 }
 
 const api = createApiWorker({ createApp(environment) {

@@ -5,7 +5,7 @@ import { FINISHED_STATES, sharedMetricSql, sqlBounds, type PublishDelay, type Re
 import { withServiceEnvironment } from "./runtime-environment";
 
 const healthy: OperationalSnapshot = { deadLettered: 0, oldestUndeliveredSeconds: 0, oldestRenderWaitSeconds: 0, expiredAttempts: 0, failedRenders: 0, finishedRenders: 40,
-  failedGenerations: 0, finishedGenerations: 30, publishFailures: 0, publishDelayP95Seconds: 45 };
+  failedGenerations: 0, finishedGenerations: 30, failedSelectionCalls: 0, failedExports: 0, publishFailures: 0, publishDelayP95Seconds: 45 };
 const keys = (snapshot: Partial<OperationalSnapshot>) => evaluateOperationalHealth({ ...healthy, ...snapshot }).map(alert => `${alert.severity}:${alert.key}`);
 
 describe("evaluateOperationalHealth", () => {
@@ -18,23 +18,18 @@ describe("evaluateOperationalHealth", () => {
   test("a dispatch the next reconcile can still repair and a queue on a busy day stay quiet", () => {
     expect(keys({ oldestUndeliveredSeconds: 4500, oldestRenderWaitSeconds: 3600 })).toEqual([]);
   });
-  test("render failures need both a count and a rate, so one bad clip stays quiet", () => {
-    expect(keys({ failedRenders: 2, finishedRenders: 2 })).toEqual([]);
-    expect(keys({ failedRenders: 3, finishedRenders: 100 })).toEqual([]);
-    expect(keys({ failedRenders: 3, finishedRenders: 10 })).toEqual(["warning:render_failures"]);
+  test("one failed piece of work warns, however much succeeded beside it", () => {
+    expect(keys({ failedRenders: 1, finishedRenders: 100 })).toEqual(["warning:render_failures"]);
+    expect(keys({ failedGenerations: 1, finishedGenerations: 100 })).toEqual(["warning:generation_failures"]);
+    expect(keys({ failedSelectionCalls: 1 })).toEqual(["warning:selection_calls_failed"]);
+    expect(keys({ failedExports: 1 })).toEqual(["warning:export_failures"]);
+    expect(keys({ publishFailures: 1 })).toEqual(["warning:publish_failures"]);
   });
   test("expired attempts warn from three", () => {
     expect(keys({ expiredAttempts: 2 })).toEqual([]);
     expect(keys({ expiredAttempts: 3 })).toEqual(["warning:attempts_expired"]);
   });
-  test("generation failures need three and a fifth of the hour's intake and generation outcomes", () => {
-    expect(keys({ failedGenerations: 2, finishedGenerations: 2 })).toEqual([]);
-    expect(keys({ failedGenerations: 3, finishedGenerations: 16 })).toEqual([]);
-    expect(keys({ failedGenerations: 3, finishedGenerations: 15 })).toEqual(["warning:generation_failures"]);
-  });
-  test("publishing warns from three failures or a p95 delay over ten minutes", () => {
-    expect(keys({ publishFailures: 2 })).toEqual([]);
-    expect(keys({ publishFailures: 3 })).toEqual(["warning:publish_failures"]);
+  test("publishing warns from a p95 delay over ten minutes", () => {
     expect(keys({ publishDelayP95Seconds: 600 })).toEqual([]);
     expect(keys({ publishDelayP95Seconds: 601 })).toEqual(["warning:publish_delay"]);
     expect(keys({ publishDelayP95Seconds: null })).toEqual([]);
@@ -304,6 +299,7 @@ test("the counted alerts read the platform metrics' own definitions", async () =
   await readOperationalSnapshot(db, scheduledAt);
   const hour = sqlBounds({ from: new Date(0), to: new Date(1) });
   for (const shared of [sharedMetricSql.expiredAttempts(hour), sharedMetricSql.renderOutcomes(hour), sharedMetricSql.publishFailures(hour),
+    sharedMetricSql.failedSelectionCalls(hour), sharedMetricSql.failedExports(hour),
     sharedMetricSql.publishDelays(hour), sharedMetricSql.generationOutcomes(hour, FINISHED_STATES)]) {
     expect(fragments.map(fragment => fragment.text)).toContain(shared.text);
   }

@@ -31,7 +31,8 @@ import type { FrameRate } from "@narriflow/validators";
  * - `enable`: a filter switched on for its window (zoom `perspective`, `gblur`, Wink's reveal bars, colour covers);
  * - a piece: the window's frames are trimmed out, run through a recipe and concatenated back (Slide, Stretch, Push
  *   in, Light), for recipes that need filters without timeline support. Push in is two pieces, split at the cut frame.
- *   A piece ends in the stage's pixel format and SAR and returns exactly the frames it was given.
+ *   A piece ends in the stage's pixel format and SAR and returns exactly the frames it was given. Every Push in of a
+ *   layer runs through the same two chains (`pushInChain`); the other pieces have a chain each.
  */
 
 export type PictureEffectLayer = CompositionPictureEffectsVisualLayer | CompositionPictureCoversVisualLayer;
@@ -417,9 +418,9 @@ type Recipe = (input: string, label: (name: string) => string, context: PieceCon
 const stageTime = (context: PieceContext, local: string): string =>
 	context.start > 0 ? `(${local}+${context.clock.frameTime(`${context.start}`)})` : local;
 
-/** A black canvas with exactly the piece's frames, at `rate` times the stage rate. */
-const blackCanvas = (context: PieceContext, rate = 1): string =>
-	windowSource(context.clock, context.frames, 0, `color=c=black:s=${context.canvas.width}x${context.canvas.height}`, rate);
+/** A black canvas of `frames` frames, at `rate` times the stage rate. */
+const blackCanvas = (clock: Clock, canvas: Canvas, frames: number, rate = 1): string =>
+	windowSource(clock, frames, 0, `color=c=black:s=${canvas.width}x${canvas.height}`, rate);
 
 /** Slide: a strip [mirror | picture | mirror] cropped by the offset, then the one-axis Gaussian. */
 const slideRecipe: Recipe = (input, label, context) => {
@@ -476,51 +477,99 @@ const stretchRecipe: Recipe = (input, label, context) => {
 	return {
 		parts: [
 			`${input}${[...blur, `scale=w=${size(scaleX, canvas.width)}:h=${size(scaleY, canvas.height)}:${PER_FRAME_SCALE}`].join(",")}${scaled}`,
-			`${blackCanvas(context)}${base}`,
+			`${blackCanvas(clock, canvas, context.frames)}${base}`,
 			`${base}${scaled}overlay=x='(W-w)/2':y='(H-h)/2':eval=frame:shortest=1${output}`,
 		],
 		output,
 	};
 };
 
+type PushSide = "outgoing" | "incoming";
+
+/** One side of a Push in, and the label its frames leave the shared chain on. */
+interface PushPiece extends DrawnPiece {
+	readonly output: string;
+}
+
 /**
- * Push in, one side: each frame is drawn at 11 scales `M = S (1 + radial k / 5)`, k = -5..5, centred on black and
- * averaged (`fps = 11F`, `scale`, `overlay`, `tmix`, keep the 11th of each frame's taps, back on the 1 / F grid). The incoming side first pads the picture to
- * 2.5x the canvas with mirrored borders, so a scale below 1 shows the mirrored neighbours, as OpusClip's tile does.
+ * How many frames after a window the shared Push in chain also reads. `trim` ends a piece when the frame after it
+ * arrives, and `fps` hands on a frame's taps when the next frame arrives. Without them a window would end only when the
+ * next one starts, and the picture in between would wait in memory.
  */
-const pushRecipe =
-	(side: "outgoing" | "incoming"): Recipe =>
-	(input, label, context) => {
-		const { item, canvas, clock } = context;
-		const scale = trackSide(item.tracks.scaleX!, side);
-		const radial = trackSide(item.tracks.radial!, side);
-		// The tap index comes from the timestamp, not a frame counter: `scale`'s `n` counts from 1 in FFmpeg 7.1.
-		const tapIndex = `round(t*${clock.text(TAPS)})`;
-		const frame = `floor(${tapIndex}/${TAPS})`;
-		const time = clock.frameTime(context.start > 0 ? `${frame}+${context.start}` : frame);
-		const tap = `(mod(${tapIndex},${TAPS})-${(TAPS - 1) / 2})/${(TAPS - 1) / 2}`;
-		const multiplier = `${print(scale, item, time)}*(1+${print(radial, item, time)}*${tap})`;
-		let pad = "";
-		let width = canvas.width;
-		if (side === "incoming") {
-			const left = even(((PUSH_IN_PAD - 1) / 2) * canvas.width);
-			const top = even(((PUSH_IN_PAD - 1) / 2) * canvas.height);
-			width = canvas.width + 2 * left;
-			const height = canvas.height + 2 * top;
-			pad = `pad=${width}:${height}:${left}:${top},fillborders=left=${left}:right=${left}:top=${top}:bottom=${top}:mode=mirror,`;
-		}
-		const scaled = label("s");
-		const base = label("b");
-		const output = label("o");
-		return {
-			parts: [
-				`${input}${pad}fps=${clock.text(TAPS)},scale=w='2*round(${num(width / 2)}*${multiplier})':h=-2:${PER_FRAME_SCALE}${scaled}`,
-				`${blackCanvas(context, TAPS)}${base}`,
-				`${base}${scaled}overlay=x='(W-w)/2':y='(H-h)/2':eval=frame:shortest=1,tmix=frames=${TAPS},select='eq(mod(round(t*${clock.text(TAPS)}),${TAPS}),${TAPS - 1})',setpts='PTS-${TAPS - 1}/(${clock.text(TAPS)}*TB)'${output}`,
-			],
-			output,
-		};
-	};
+const PUSH_IN_RELEASE_FRAMES = 2;
+
+/** FFmpeg refuses an expression nested more than 100 deep, and a plain sum nests once per term: sum in groups. */
+function sum(terms: readonly string[]): string {
+	const size = 16;
+	if (terms.length <= size) return terms.join("+");
+	const groups = Array.from({ length: Math.ceil(terms.length / size) }, (_, group) => terms.slice(group * size, (group + 1) * size));
+	return groups.map((group) => `(${group.join("+")})`).join("+");
+}
+
+/**
+ * Push in, one side of every window: each frame is drawn at 11 scales `M = S (1 + radial k / 5)`, k = -5..5, centred on
+ * black and averaged (`fps = 11F`, `scale`, `overlay`, `tmix`, keep the 11th of each frame's taps, back on the 1 / F
+ * grid). The incoming side first pads the picture to 2.5x the canvas with mirrored borders, so a scale below 1 shows
+ * the mirrored neighbours, as OpusClip's tile does.
+ *
+ * All windows share the chain, because FFmpeg keeps a filter's frame buffers until the command ends: one chain per
+ * window made memory grow with every Push in. The chain reads only the windows' frames, numbered without gaps; each
+ * window's progress is computed from its own frames, and `trim` hands each window back its own. The tracks are the
+ * same for every window: a Push in's do not depend on its length.
+ */
+function pushInChain(
+	side: PushSide,
+	windows: readonly PushPiece[],
+	input: string,
+	label: (name: string) => string,
+	canvas: Canvas,
+	clock: Clock,
+): string[] {
+	// The tap index comes from the timestamp, not a frame counter: `scale`'s `n` counts from 1 in FFmpeg 7.1.
+	const tapIndex = `round(t*${clock.text(TAPS)})`;
+	const tap = `(mod(${tapIndex},${TAPS})-${(TAPS - 1) / 2})/${(TAPS - 1) / 2}`;
+	// Variable 3 holds the frame's number in the chain, variable 4 its progress (`printTrack` uses 0 to 2).
+	const reads: string[] = [];
+	const progresses: string[] = [];
+	const trims: string[] = [];
+	let frames = 0;
+	let readEnd = 0;
+	windows.forEach(({ item, start, end, output }, index) => {
+		// A window right behind the one before it starts inside the frames already read.
+		const first = frames - Math.max(0, readEnd - start);
+		const last = first + end - start - 1;
+		const from = Math.max(start, readEnd);
+		readEnd = end + PUSH_IN_RELEASE_FRAMES;
+		frames += readEnd - from;
+		reads.push(`between(n,${from},${readEnd - 1})`);
+		const frame = start > first ? `ld(3)+${start - first}` : "ld(3)";
+		progresses.push(`between(ld(3),${first},${last})*${progress(item, clock.frameTime(frame))}`);
+		trims.push(`${label(`t${index}`)}trim=start_frame=${first}:end_frame=${last + 1},setpts=PTS-STARTPTS${output}`);
+	});
+	const p = `st(4,0*st(3,floor(${tapIndex}/${TAPS}))+${sum(progresses)})`;
+	const { scaleX, radial: smear } = windows[0]!.item.tracks;
+	const scale = printTrack(trackSide(scaleX!, side), p);
+	const radial = printTrack(trackSide(smear!, side), "ld(4)");
+	let pad = "";
+	let width = canvas.width;
+	if (side === "incoming") {
+		const left = even(((PUSH_IN_PAD - 1) / 2) * canvas.width);
+		const top = even(((PUSH_IN_PAD - 1) / 2) * canvas.height);
+		width = canvas.width + 2 * left;
+		const height = canvas.height + 2 * top;
+		pad = `pad=${width}:${height}:${left}:${top},fillborders=left=${left}:right=${left}:top=${top}:bottom=${top}:mode=mirror,`;
+	}
+	const scaled = label("s");
+	const base = label("b");
+	return [
+		// The canvas goes first: FFmpeg gives ready filters their turn in graph order, and listed after `scale` it is so late
+		// that dozens of enlarged taps wait for it when the clip also has media overlays.
+		`${blackCanvas(clock, canvas, frames, TAPS)}${base}`,
+		`${input}select='${sum(reads)}',settb=${clock.den}/${clock.num},setpts=N,${pad}fps=${clock.text(TAPS)},scale=w='2*round(${num(width / 2)}*${scale}*(1+${radial}*${tap}))':h=-2:${PER_FRAME_SCALE}${scaled}`,
+		`${base}${scaled}overlay=x='(W-w)/2':y='(H-h)/2':eval=frame:shortest=1,tmix=frames=${TAPS},select='eq(mod(round(t*${clock.text(TAPS)}),${TAPS}),${TAPS - 1})',setpts='PTS-${TAPS - 1}/(${clock.text(TAPS)}*TB)',format=${STAGE_PIXEL_FORMAT},setsar=1,split=${windows.length}${windows.map((_, index) => label(`t${index}`)).join("")}`,
+		...trims,
+	];
+}
 
 /**
  * Light: the shaped field `L = smoothstep(0, .15, field) × intensity` at a tenth of the canvas (`printLightField`, drawn
@@ -566,37 +615,45 @@ const lightRecipe: Recipe = (input, label, context) => {
 	};
 };
 
-interface Piece {
+/** Frames of a window, drawn by a recipe of their own or by one side of the shared Push in chain. */
+interface DrawnPiece {
+	readonly start: number;
+	readonly end: number;
+	readonly item: PreparedWindow;
+	readonly draw: Recipe | PushSide;
+}
+
+/** Frames between the windows, handed on as they are; the last piece runs to the end of the picture. */
+interface PlainPiece {
 	readonly start: number;
 	readonly end: number | null;
-	readonly recipe: Recipe | null;
-	readonly item: PreparedWindow | null;
+	readonly draw: null;
 }
 
 /** The pieces of the windows that need one, with the plain pieces between them; windows may not overlap in frames. */
-function piecesOf(items: readonly PreparedWindow[], clock: Clock): Piece[] {
-	const recipes: { start: number; end: number; recipe: Recipe; item: PreparedWindow }[] = [];
+function piecesOf(items: readonly PreparedWindow[], clock: Clock): (DrawnPiece | PlainPiece)[] {
+	const drawn: DrawnPiece[] = [];
 	for (const item of items) {
 		const kind = pieceKindOf(item.tracks)!;
 		if (kind === "push") {
 			const cut = pictureEffectCutFrame(item.window, item.timing, clock.rate) ?? item.endFrame;
-			if (cut > item.firstFrame) recipes.push({ start: item.firstFrame, end: cut, recipe: pushRecipe("outgoing"), item });
-			if (cut < item.endFrame) recipes.push({ start: cut, end: item.endFrame, recipe: pushRecipe("incoming"), item });
+			if (cut > item.firstFrame) drawn.push({ start: item.firstFrame, end: cut, item, draw: "outgoing" });
+			if (cut < item.endFrame) drawn.push({ start: cut, end: item.endFrame, item, draw: "incoming" });
 			continue;
 		}
-		const recipe = kind === "slide" ? slideRecipe : kind === "stretch" ? stretchRecipe : lightRecipe;
-		recipes.push({ start: item.firstFrame, end: item.endFrame, recipe, item });
+		const draw = kind === "slide" ? slideRecipe : kind === "stretch" ? stretchRecipe : lightRecipe;
+		drawn.push({ start: item.firstFrame, end: item.endFrame, item, draw });
 	}
-	recipes.sort((a, b) => a.start - b.start);
-	const pieces: Piece[] = [];
+	drawn.sort((a, b) => a.start - b.start);
+	const pieces: (DrawnPiece | PlainPiece)[] = [];
 	let cursor = 0;
-	for (const piece of recipes) {
+	for (const piece of drawn) {
 		if (piece.start < cursor) throw new Error(INVALID);
-		if (piece.start > cursor) pieces.push({ start: cursor, end: piece.start, recipe: null, item: null });
+		if (piece.start > cursor) pieces.push({ start: cursor, end: piece.start, draw: null });
 		pieces.push(piece);
 		cursor = piece.end;
 	}
-	pieces.push({ start: cursor, end: null, recipe: null, item: null });
+	pieces.push({ start: cursor, end: null, draw: null });
 	return pieces;
 }
 
@@ -606,33 +663,44 @@ function pieceGroup(chain: Chain, items: readonly PreparedWindow[], canvas: Canv
 	const pieces = piecesOf(items, clock);
 	chain.graph((input, label) => {
 		const parts: string[] = [];
-		const branches = pieces.map((_, index) => label(`s${index}`));
-		parts.push(`${input}split=${pieces.length}${branches.join("")}`);
+		const branches: string[] = [];
+		const branch = (name: string) => {
+			branches.push(label(name));
+			return label(name);
+		};
+		const pushes: Record<PushSide, PushPiece[]> = { outgoing: [], incoming: [] };
 		const outputs = pieces.map((piece, index) => {
-			const trim = [
-				...(piece.start > 0 ? [`start_frame=${piece.start}`] : []),
-				...(piece.end === null ? [] : [`end_frame=${piece.end}`]),
-			].join(":");
-			const local = label(`p${index}`);
-			const trimmed = `${branches[index]}trim=${trim},setpts=PTS-STARTPTS`;
-			if (!piece.recipe || !piece.item || piece.end === null) {
-				parts.push(`${trimmed}${local}`);
-				return local;
+			const { start, end } = piece;
+			const output = label(`p${index}`);
+			if (piece.draw === "outgoing" || piece.draw === "incoming") {
+				pushes[piece.draw].push({ ...piece, output });
+				return output;
+			}
+			const trim = [...(start > 0 ? [`start_frame=${start}`] : []), ...(end === null ? [] : [`end_frame=${end}`])].join(":");
+			const trimmed = `${branch(`s${index}`)}trim=${trim},setpts=PTS-STARTPTS`;
+			if (!piece.draw) {
+				parts.push(`${trimmed}${output}`);
+				return output;
 			}
 			const recipeInput = label(`i${index}`);
 			parts.push(`${trimmed}${recipeInput}`);
-			const built = piece.recipe(recipeInput, (name) => label(`${index}_${name}`), {
+			const built = piece.draw(recipeInput, (name) => label(`${index}_${name}`), {
 				item: piece.item,
-				start: piece.start,
-				frames: piece.end - piece.start,
+				start,
+				frames: piece.end - start,
 				canvas,
 				clock,
 				name: `${prefix}_piece${index}`,
 			});
 			parts.push(...built.parts);
-			parts.push(`${built.output}format=${STAGE_PIXEL_FORMAT},setsar=1${local}`);
-			return local;
+			parts.push(`${built.output}format=${STAGE_PIXEL_FORMAT},setsar=1${output}`);
+			return output;
 		});
+		for (const side of ["outgoing", "incoming"] as const) {
+			if (pushes[side].length === 0) continue;
+			parts.push(...pushInChain(side, pushes[side], branch(side), (name) => label(`${side}_${name}`), canvas, clock));
+		}
+		parts.unshift(`${input}split=${branches.length}${branches.join("")}`);
 		const joined = label("o");
 		// A one-frame piece gets zero duration from `concat`, so the next piece would share its PTS and `fps=F` would
 		// drop a frame; restamping on the exact `1/F` timebase before `fps=F` keeps every frame on its integer grid.

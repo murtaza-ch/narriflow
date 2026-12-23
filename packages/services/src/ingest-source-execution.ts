@@ -1,5 +1,5 @@
 import type { IngestJob, Prisma, PrismaClient } from "@prisma/client";
-import { resolvePricingTier, youtubeMediaId } from "@narriflow/validators";
+import { hasFeature, resolvePricingTier, type PricingTier, youtubeMediaId } from "@narriflow/validators";
 import { ingestAcquisitionSchema, ingestNativeSourceCommandSchema,ingestSourceRefusalCommandSchema, sourceAudioBindingSchema, sourceVideoBindingSchema } from "@narriflow/validators/execution";
 import { createExecutorControl, ExecutorControlError, type ExecutorArtifactHead } from "./executor-control";
 import { createExecutionTransfer } from "./execution-transfer";
@@ -81,6 +81,12 @@ export async function prepareIngestSourceExecution(options: {
   });
 }
 
+/** A first attempt on a 4K plan may bring up to 2160p. An automatic retry takes 1080p, so a large file cannot fail an
+ * import twice. A retry that a person starts is a new first attempt, and one that a shutdown cut off does not count. */
+export function youtubeShortSideLimit(tier: PricingTier, attemptCount: number): 1080 | 2160 {
+  return attemptCount === 0 && hasFeature(tier, "export.4k") ? 2160 : 1080;
+}
+
 export function createIngestSourceExecution(options: {
   database: PrismaClient; domain: IngestJobLifecycle; workflow: WorkflowRunLifecycle;
   storage: ReturnType<typeof createExecutionStorage>; toolchainFingerprint: string;
@@ -120,7 +126,7 @@ export function createIngestSourceExecution(options: {
       if (reported.role === "source_audio") {
         const binding = sourceAudioBindingSchema.parse(reported.sourceAudio);
         if (acquisition.audioPolicy==="none"||!expected(binding) || binding.sourceAudioId !== assignment.attemptToken) throw new ExecutorControlError("artifact_invalid");
-        return { ...artifact, role: "source_audio", binding, ...(reported.quietRanges ? { quietRanges: reported.quietRanges } : {}) };
+        return { ...artifact, role: "source_audio", binding, ...(reported.pauseRanges ? { pauseRanges: reported.pauseRanges } : {}) };
       }
       if (reported.role === "source_video") {
         const binding = sourceVideoBindingSchema.parse(reported.sourceVideo);
@@ -154,7 +160,8 @@ export function createIngestSourceExecution(options: {
       if (existingSourceAudio && (existingSourceAudio.mediaIdentity.provider !== mediaIdentity.provider || existingSourceAudio.mediaIdentity.mediaId !== mediaIdentity.mediaId ||
         existingSourceAudio.toolchainFingerprint !== options.toolchainFingerprint || existingSourceAudio.probeVersion !== "normalized-probe-v1")) throw new ExecutorControlError("authority_lost");
       const optionalProbe = await probe.descriptorForIngest(authority.fence);
-      const command = ingestNativeSourceCommandSchema.parse({ ...definition, ...(definition.kind==="youtube_source"?{maxSourceSeconds:workspaceLimits(resolvePricingTier(job.project.workspace.pricingTier),job.project.workspace.limitOverrides,job.project.createdAt).maxSourceSeconds}:{}),
+      const tier = resolvePricingTier(job.project.workspace.pricingTier);
+      const command = ingestNativeSourceCommandSchema.parse({ ...definition, ...(definition.kind==="youtube_source"?{maxSourceSeconds:workspaceLimits(tier,job.project.workspace.limitOverrides,job.project.createdAt).maxSourceSeconds,maxShortSidePx:youtubeShortSideLimit(tier,job.attemptCount)}:{}),
         projectId: job.projectId, sourceRevision: job.sourceRevision,
         audioPolicy:acquisition.audioPolicy,sourceAudioId: existingSourceAudio?.sourceAudioId ?? attemptToken, toolchainFingerprint: options.toolchainFingerprint,
         probeVersion: "normalized-probe-v1", existingSourceAudio, languageProbe: optionalProbe?.input ?? null });

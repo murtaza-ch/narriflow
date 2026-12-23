@@ -17,11 +17,11 @@ export type SampleWord = {
   /** Clip time, ms. */
   startMs: number;
   endMs: number;
-  /** An English filler word ("um", "like", "you know") that "Remove filler words" takes out. */
+  /** An English filler word ("um", "like", "you know") that Speech cleanup takes out. */
   filler?: true;
 };
 
-/** A silent interval in clip time that "Remove silences" takes out. */
+/** A silent interval in clip time (a pause) that Speech cleanup takes out. */
 export type SampleSilence = { startMs: number; endMs: number };
 
 export type SampleCutId = "quitting" | "ship-it" | "audience";

@@ -2,7 +2,7 @@ import type {
 	IngestStatus as PrismaIngestStatus,
 	Prisma,
 } from "@prisma/client";
-import { clipSourceEdgeSec, type FrameRate, renderFrameRate, sourceProbeSchema } from "@narriflow/validators";
+import { clipSourceEdgeSec, type FrameRate, renderFrameRate, sourceIsWide, sourceProbeSchema, sourceSupports4k } from "@narriflow/validators";
 import type { RetentionPolicyKey } from "./project-retention.service";
 
 export interface ProjectSnapshot {
@@ -23,6 +23,10 @@ export interface ProjectSnapshot {
 	sourceEdgeSec: number | null;
 	/** The rate renders of the source are delivered at, from its stored probe (`renderFrameRate`); 30/1 before ingest. */
 	renderFrameRate: FrameRate;
+	/** The source has the pixels for a 4K export. */
+	sourceSupports4k: boolean;
+	/** The displayed source is wider than tall, so a tall export crops it. */
+	sourceIsWide: boolean;
 	languageCode: string | null;
 	brandProfileId: string | null;
 	brandTemplateId: string | null;
@@ -54,6 +58,7 @@ export const projectSnapshotSelect = {
 } satisfies Prisma.ProjectSelect;
 
 export function toProjectSnapshot(row: Prisma.ProjectGetPayload<{ select: typeof projectSnapshotSelect }>): ProjectSnapshot {
+	const probe = sourceProbeSchema.safeParse(row.sourceProbe).data ?? null;
 	return {
 		id: row.id,
 		workspaceId: row.workspaceId,
@@ -69,7 +74,9 @@ export function toProjectSnapshot(row: Prisma.ProjectGetPayload<{ select: typeof
 		sourceSizeBytes: bigintToNumber(row.sourceSizeBytes),
 		sourceDurationSeconds: row.sourceDurationSeconds,
 		sourceEdgeSec: clipSourceEdgeSec(row),
-		renderFrameRate: renderFrameRate(sourceProbeSchema.safeParse(row.sourceProbe).data ?? null),
+		renderFrameRate: renderFrameRate(probe),
+		sourceSupports4k: sourceSupports4k(probe),
+		sourceIsWide: sourceIsWide(probe),
 		languageCode: row.languageCode,
 		brandProfileId: row.brandProfileId,
 		brandTemplateId: row.brandTemplateId,

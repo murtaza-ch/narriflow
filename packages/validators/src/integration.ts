@@ -1,12 +1,13 @@
 import { z } from "zod";
 import { BRAND_DEFAULT_CAPTION_PRESET_ID, captionPresetIdSchema } from "./caption-preset";
-import { clipAspectRatioSchema, clipCategorySchema, clipRenderResolutionSchema, clipStatusSchema } from "./clip";
+import { clipAspectRatioSchema, clipCategorySchema, clipExportResolutionSchema, clipStatusSchema } from "./clip";
 import { clipExportStatusSchema } from "./clip-export";
 import { captionedVideoSettingsSchema, type CaptionedVideoSettings } from "./captioned-video";
 import { clipPlatformTargetSchema, clipLengthRangesSchema, contentPackSchema, generationModeSchema, maxClipsSchema, PLATFORM_PLAYBOOK_VERSION } from "./content-pack";
 import { finishingSettingsSchema, type FinishingSettingsInput } from "./finishing";
 import { ingestStatusSchema } from "./ingest";
 import { sourceLanguageCodeSchema } from "./language";
+import { speechCleanupSettingsSchema } from "./speech-cleanup";
 
 /** Transport-neutral command inputs and resource views shared by the MCP
  * server and the public REST API. Transport envelopes (MCP's workspaceId and
@@ -24,8 +25,7 @@ export const generationSettingsSchema = z.strictObject({
   captionPreset: captionPresetIdSchema.default(BRAND_DEFAULT_CAPTION_PRESET_ID),
   mode: generationModeSchema.default("clip"),
   autoHook: z.boolean().default(true),
-  removeSilences: z.boolean().default(false).describe("Cut pauses where the audio is quiet from each clip"),
-  removeFillerWords: z.boolean().default(false).describe("Cut hesitation sounds such as um and uh from each clip, in any transcript language"),
+  speechCleanup: speechCleanupSettingsSchema.describe("Pause, filler and bad-take removal for each new clip. Omitted is off. rule is free and deterministic. ai costs 1 credit per started clip minute of each delivered clip; when the AI answer fails, the clip gets rule cleanup and is not charged"),
   addEmojis: z.boolean().default(false).describe("Place emojis on each clip's captions, chosen by AI from what is said"),
   specificMoments: z.string().max(500).default(""),
   processingStartSec: z.number().int().min(0).nullable().default(null),
@@ -39,7 +39,7 @@ export function buildGenerationContentPack(input: z.input<typeof generationSetti
     outputTypes: ["short_clip"], clipGenerationMode: "best",
     maxClips: settings.maxClips, clipLengthRanges: settings.clipLengthRanges,
     captionPreset: settings.captionPreset, platformPlaybookVersion: PLATFORM_PLAYBOOK_VERSION,
-    mode: settings.mode, autoHook: settings.autoHook, removeSilences: settings.removeSilences, removeFillerWords: settings.removeFillerWords,
+    mode: settings.mode, autoHook: settings.autoHook, speechCleanup: settings.speechCleanup,
     addEmojis: settings.addEmojis,
     specificMoments: settings.specificMoments,
     processingStartSec: settings.processingStartSec, processingEndSec: settings.processingEndSec,
@@ -97,13 +97,13 @@ export function refuseRecipeWithInlineSettings(
 export const clipExportRequestSchema = z.strictObject({
   expectedRevision: z.number().int().nonnegative(),
   aspectRatios: z.array(clipAspectRatioSchema).min(1).max(4).refine((values) => new Set(values).size === values.length, "Choose each format once"),
-  resolution: clipRenderResolutionSchema,
+  resolution: clipExportResolutionSchema,
 });
 export type ClipExportRequest = z.infer<typeof clipExportRequestSchema>;
 
 export const projectViewSchema = z.strictObject({ projectId: id, workspaceId: id, title: z.string().max(500), sourceType: z.enum(["upload", "youtube", "rss", "link", "zoom"]), ingestStatus: ingestStatusSchema, durationSeconds: z.number().nonnegative().nullable(), languageCode: z.string().max(30).nullable(), createdAt: date, reviewUrl: link });
 export const clipViewSchema = z.strictObject({ clipId: id, projectId: id, editorRevision: z.number().int().nonnegative(), title: z.string().max(500).nullable(), status: clipStatusSchema, startSec: z.number().nonnegative(), endSec: z.number().nonnegative(), durationSec: z.number().nonnegative(), hookText: text, reasoning: text, category: clipCategorySchema, platformFit: z.array(clipPlatformTargetSchema), scores: z.strictObject({ virality: z.number().min(0).max(100), hookStrength: z.number().min(0).max(100), emotionalIntensity: z.number().min(0).max(100), storyCompleteness: z.number().min(0).max(100), pacing: z.number().min(0).max(100), durationOptimality: z.number().min(0).max(100) }), hasPreview: z.boolean(), transcriptExcerpt: z.string().max(2_000).optional(), reviewUrl: link });
-export const exportViewSchema = z.strictObject({ exportId: id, projectId: id, clipId: id, editorRevision: z.number().int().nonnegative(), currentEditorRevision: z.number().int().nonnegative(), isOlderVersion: z.boolean(), resolution: clipRenderResolutionSchema, watermark: z.boolean(), status: clipExportStatusSchema, progress: z.number().min(0).max(100), createdAt: date, completedAt: date.nullable(), variants: z.array(z.strictObject({ variantId: id, aspectRatio: clipAspectRatioSchema, resolution: clipRenderResolutionSchema, status: z.enum(["pending", "rendering", "completed", "failed"]), hasAsset: z.boolean(), durationSeconds: z.number().nonnegative().nullable() })), reviewUrl: link });
+export const exportViewSchema = z.strictObject({ exportId: id, projectId: id, clipId: id, editorRevision: z.number().int().nonnegative(), currentEditorRevision: z.number().int().nonnegative(), isOlderVersion: z.boolean(), resolution: clipExportResolutionSchema, watermark: z.boolean(), status: clipExportStatusSchema, progress: z.number().min(0).max(100), createdAt: date, completedAt: date.nullable(), variants: z.array(z.strictObject({ variantId: id, aspectRatio: clipAspectRatioSchema, resolution: clipExportResolutionSchema, status: z.enum(["pending", "rendering", "completed", "failed"]), hasAsset: z.boolean(), durationSeconds: z.number().nonnegative().nullable() })), reviewUrl: link });
 
 /** A Recipe as integrations see it: the generation settings a request would
  * send inline, plus the Brand Profile, language, and finishing. */

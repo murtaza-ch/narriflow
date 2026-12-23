@@ -6,9 +6,9 @@ import {
 	clipAspectRatioOptions,
 	standardFrameRate,
 	type ClipAspectRatio,
+	type ClipExportResolution,
 	type BrandTemplateSnapshot,
 	type FrameRate,
-	type MediaFacts,
 } from "@narriflow/validators";
 import type { CompositionCaptionVisualLayer } from "@narriflow/composition-plan";
 import {
@@ -16,6 +16,7 @@ import {
 	resolveDisplayGeometry,
 	type WorkerMediaInspection,
 } from "./worker-process";
+import { hdrColorOf, hdrToSdrChain, type HdrColor } from "./hdr-to-sdr";
 import { sourceFrameGridFilter, sourceFrameGridInputArgs } from "./source-frame-grid";
 import { buildDuckingVolumeExpression } from "./tasks/ducking";
 import { type CaptionTrack, renderCaptionTrack } from "./caption-ass";
@@ -40,6 +41,7 @@ import {
 	type CompositionVisualLayer,
 	NARRIFLOW_WATERMARK_ART,
 	compositionOutputSize,
+	compositionRenderScale,
 } from "@narriflow/composition-plan";
 import { drawtextLiteralText, escapeFilterOptionValue } from "./ffmpeg-text";
 import { imageOverlayFilters, type MotionGraphicImageOverlay } from "./motion-graphic-images";
@@ -54,6 +56,8 @@ import {
 } from "./media-overlay-stage";
 import { assertPictureEffectLayer, pictureEffectStageParts } from "./picture-effect-stage";
 import { verifiedWatermarkArtPath } from "./watermark-art";
+
+export { hdrColorOf, type HdrColor } from "./hdr-to-sdr";
 
 export function compileOptionalMediaValidationCommand(
 	filePath: string,
@@ -623,7 +627,7 @@ function assertWatermarkPlacement(
 		{ enabled: true }
 	>,
 	canvas: { width: number; height: number },
-	resolution: "720p" | "1080p",
+	resolution: ClipExportResolution,
 ): void {
 	if (watermark.art !== NARRIFLOW_WATERMARK_ART.id) {
 		throw new Error("invalid_clip_composition_watermark_art");
@@ -657,14 +661,22 @@ export interface MotionGraphicStage {
 	}[];
 }
 
-/** The filter parts that burn `stage` over `source` into `output`, in paint order; `prefix` names the intermediate labels. */
-export function motionGraphicStageFilters(stage: MotionGraphicStage, source: string, output: string, prefix: string): string[] {
+/**
+ * `:original_size=WxH` on a doubled 4K target, nothing on any other. libass scales a script's text, borders and drawings
+ * to the frame but blurs `\blur` by the frame's own pixels unless it knows the size the script was written for.
+ */
+function assOriginalSize(target: CompositionTargetPlan): string {
+	return target.planCanvas ? `:original_size=${target.planCanvas.width}x${target.planCanvas.height}` : "";
+}
+
+/** The filter parts that burn `stage` over `source` into `output`, in paint order; `prefix` names the intermediate labels and `originalSize` is `assOriginalSize` of the target. */
+export function motionGraphicStageFilters(stage: MotionGraphicStage, source: string, output: string, prefix: string, originalSize = ""): string[] {
 	const steps = stage.runs.flatMap((run) => [{ ass: run.assPath } as const, ...run.images.map((image) => ({ image }) as const)]);
 	const parts: string[] = [];
 	let from = source;
 	steps.forEach((step, index) => {
 		const to = index === steps.length - 1 ? output : `[${prefix}_${index}]`;
-		if ("ass" in step) parts.push(`${from}ass='${escapeSubtitlePath(step.ass)}':fontsdir='${escapeSubtitlePath(CAPTION_FONTS_DIRECTORY)}'${to}`);
+		if ("ass" in step) parts.push(`${from}ass='${escapeSubtitlePath(step.ass)}':fontsdir='${escapeSubtitlePath(CAPTION_FONTS_DIRECTORY)}'${originalSize}${to}`);
 		else parts.push(...imageOverlayFilters(step.image.overlay, step.image.imagePath, from, to, `[${prefix}_${index}_image]`, step.image.orientation));
 		from = to;
 	});
@@ -709,6 +721,9 @@ export function compileCompositionPlanVisualLayers(input: {
 		(candidate) => candidate.id === input.targetId,
 	);
 	if (!target) throw new Error("clip_composition_target_missing");
+	// A 4K target that was not doubled would render a 1080p file.
+	if (compositionRenderScale(target) !== 1 && !target.planCanvas) throw new Error("clip_composition_target_not_scaled");
+	const originalSize = assOriginalSize(target);
 
 	let previousZIndex = -Infinity;
 	for (const layer of target.visualLayers) {
@@ -775,7 +790,7 @@ export function compileCompositionPlanVisualLayers(input: {
 					throw new Error("clip_composition_text_asset_missing");
 				}
 				return {
-					parts: [`${source}ass='${escapeSubtitlePath(input.textAssPath)}':fontsdir='${escapeSubtitlePath(input.textFontsDirectory ?? CAPTION_FONTS_DIRECTORY)}'${output}`],
+					parts: [`${source}ass='${escapeSubtitlePath(input.textAssPath)}':fontsdir='${escapeSubtitlePath(input.textFontsDirectory ?? CAPTION_FONTS_DIRECTORY)}'${originalSize}${output}`],
 				};
 			});
 		} else if (layer.kind === "motion_graphic" && !motionAdded) {
@@ -785,7 +800,7 @@ export function compileCompositionPlanVisualLayers(input: {
 				if (!input.motionStage || input.motionStage.runs.length === 0) {
 					throw new Error("clip_composition_motion_graphic_asset_missing");
 				}
-				return { parts: motionGraphicStageFilters(input.motionStage, source, output, `composition_mg_${stageIndex}`) };
+				return { parts: motionGraphicStageFilters(input.motionStage, source, output, `composition_mg_${stageIndex}`, originalSize) };
 			});
 		} else if (layer.kind === "caption" && !captionsAdded) {
 			captionsAdded = true;
@@ -796,7 +811,7 @@ export function compileCompositionPlanVisualLayers(input: {
 				const filter = input.subtitlePath.endsWith(".ass")
 					? `ass='${escapeSubtitlePath(input.subtitlePath)}':fontsdir='${escapeSubtitlePath(input.captionFontsDirectory ?? CAPTION_FONTS_DIRECTORY)}'`
 					: `subtitles='${escapeSubtitlePath(input.subtitlePath)}'`;
-				return { parts: [`${source}${filter}${output}`] };
+				return { parts: [`${source}${filter}${originalSize}${output}`] };
 			});
 		} else if (layer.kind === "media-overlay") {
 			// An animated slice with no frame in its range was left out when the inputs were bound: no input, no stage.
@@ -856,7 +871,7 @@ export function compileCompositionPlanVisualLayers(input: {
 				}
 				continue;
 			}
-			assertWatermarkPlacement(watermark, target.canvas, layer.resolution);
+			assertWatermarkPlacement(watermark, target.planCanvas ?? target.canvas, layer.resolution);
 			const artPath = verifiedWatermarkArtPath(input.watermarkArtPath);
 			stages.push((source, output, stageIndex) => {
 				const badgeLabel = `[composition_watermark_${stageIndex}]`;
@@ -1125,11 +1140,24 @@ function cropFilter(
 	return `crop=${crop.width}:${crop.height}:x='${cropCoordinateExpression(crop, track, sceneStartSec, "x")}':y='${cropCoordinateExpression(crop, track, sceneStartSec, "y")}'`;
 }
 
-function sourceLayerMaskSuffix(layer: CompositionSourceVideoLayer): string {
-	if (!layer.mask) return "";
+/**
+ * The source's picture at its size on the canvas. Lanczos keeps more detail than the default bicubic: 0.4 to 1.3 VMAF
+ * higher on eight real 1080p clips cropped to vertical, for up to 3 % more bytes, with no visible halos (2026-12-22).
+ */
+const footageScale = (size: { readonly width: number; readonly height: number }) => `scale=${size.width}:${size.height}:flags=lanczos`;
+
+/**
+ * The parts that round a scaled layer's corners: `source` with the mask as its alpha, into `output`. The mask is one
+ * frame, drawn once and held for the layer's run: an expression run on every frame would cost more than the encode.
+ */
+function roundedCornerParts(
+	layer: CompositionSourceVideoLayer,
+	source: string,
+	maskLabel: string,
+	output: string,
+): string[] {
 	const { width, height } = layer.destination;
-	const rgbChannels = "r='r(X,Y)':g='g(X,Y)':b='b(X,Y)'";
-	const radius = layer.mask.radiusPx;
+	const radius = layer.mask!.radiusPx;
 	if (
 		!Number.isFinite(radius) ||
 		radius <= 0 ||
@@ -1141,7 +1169,10 @@ function sourceLayerMaskSuffix(layer: CompositionSourceVideoLayer): string {
 	const alpha =
 		`if(lte(hypot(max(abs(X-W/2)-(W/2-${formattedRadius}),0),` +
 		`max(abs(Y-H/2)-(H/2-${formattedRadius}),0)),${formattedRadius}),255,0)`;
-	return `,format=rgba,geq=${rgbChannels}:a='${alpha}'`;
+	return [
+		`color=c=black:s=${width}x${height}:r=1:d=1,format=gray,geq=lum='${alpha}'${maskLabel}`,
+		`${source}${maskLabel}alphamerge${output}`,
+	];
 }
 
 export function compileCompositionPlanInsertedSceneSequence(input: {
@@ -1445,98 +1476,6 @@ export function cutFrameGridChain(rate: FrameRate, durationSec: number): string 
 	);
 }
 
-type MediaVideoFacts = MediaFacts["videos"][number];
-
-/** How one HDR video is read: the zscale names of its signal and the peak the
- *  tone map is scaled to. */
-export interface HdrColor {
-	transfer: "smpte2084" | "arib-std-b67";
-	primaries: "2020" | "709" | "smpte432" | "smpte431";
-	matrix: "2020_ncl" | "2020_cl" | "709" | "170m" | "470bg";
-	range: "limited" | "full";
-	/** Signal peak in units of 100 cd/m2, the linear scale the tone map runs at. */
-	peak: number;
-}
-
-/** Peak assumed for PQ without usable mastering or content-light metadata, and
- *  the nominal peak of HLG (1000 cd/m2, 10 on the 100-nit linear scale). */
-const HDR_DEFAULT_PEAK = 10;
-const HDR_PRIMARIES: Readonly<Record<string, HdrColor["primaries"]>> = {
-	bt2020: "2020",
-	bt709: "709",
-	smpte432: "smpte432",
-	smpte431: "smpte431",
-};
-const HDR_MATRICES: Readonly<Record<string, HdrColor["matrix"]>> = {
-	bt2020nc: "2020_ncl",
-	bt2020c: "2020_cl",
-	bt709: "709",
-	smpte170m: "170m",
-	bt470bg: "470bg",
-};
-
-function usableNits(nits: number | null | undefined): number | null {
-	return typeof nits === "number" && Number.isFinite(nits) && nits >= 100 && nits <= 10_000
-		? nits
-		: null;
-}
-
-/** Dolby Vision streams decode through their base layer. Profile 5 and any
- *  stream without a signal-compatible base layer cannot be converted correctly
- *  with FFmpeg's CPU filters, so they fail instead of being relabeled. */
-function assertDolbyVisionBaseLayer(video: MediaVideoFacts): void {
-	const dolby = video.dolbyVision;
-	if (!dolby) return;
-	if (!dolby.baseLayerPresent || dolby.profile === 5 || dolby.baseLayerSignalCompatibilityId === 0) {
-		throw new CompositionCommandFailure(
-			"hdr_dolby_vision_unsupported",
-			`Dolby Vision profile ${dolby.profile ?? "unknown"} has no HDR10, HLG or SDR compatible base layer to convert`,
-			"permanent",
-		);
-	}
-}
-
-/** The HDR reading of a source video, or null when it is SDR (and so keeps its
- *  existing filter path). A PQ or HLG transfer decides it; any missing or odd
- *  companion fact takes a documented assumption so the video is still converted
- *  correctly instead of failing: BT.2020 primaries and matrix, limited range,
- *  and the default peak. PQ scales to MaxCLL, else the mastering display peak,
- *  when either is a plausible 100..10000 cd/m2. */
-export function hdrColorOf(probe: WorkerMediaInspection): HdrColor | null {
-	const video = probe.hasVideo ? probe.facts?.videos[0] : undefined;
-	if (!video) return null;
-	const transfer = video.colorTransfer;
-	if (transfer !== "smpte2084" && transfer !== "arib-std-b67") return null;
-	assertDolbyVisionBaseLayer(video);
-	const primaries = HDR_PRIMARIES[video.colorPrimaries ?? ""] ?? "2020";
-	const peak =
-		transfer === "arib-std-b67"
-			? HDR_DEFAULT_PEAK
-			: (usableNits(video.contentLight?.maxContent) ??
-					usableNits(video.masteringDisplay?.maxLuminance) ??
-					HDR_DEFAULT_PEAK * 100) / 100;
-	return {
-		transfer,
-		primaries,
-		matrix: HDR_MATRICES[video.colorSpace ?? ""] ?? (primaries === "709" ? "709" : "2020_ncl"),
-		range: video.colorRange === "pc" ? "full" : "limited",
-		peak: Math.round(peak * 1000) / 1000,
-	};
-}
-
-/** Linearize in the source's own signal, convert primaries in linear light,
- *  tone-map with Hable, and encode limited-range BT.709 yuv420p. Declares the
- *  frames BT.709 SDR, which drops the PQ/HLG tags with them. The first zscale
- *  states the input explicitly so untagged or half-tagged files still convert. */
-function hdrToSdrChain(hdr: HdrColor): string {
-	return (
-		`zscale=tin=${hdr.transfer}:pin=${hdr.primaries}:min=${hdr.matrix}:rin=${hdr.range}:t=linear:npl=100,` +
-		"format=gbrpf32le,zscale=p=bt709," +
-		`tonemap=tonemap=hable:desat=0:peak=${hdr.peak},` +
-		"zscale=t=bt709:m=bt709:p=bt709:r=limited:dither=ordered,format=yuv420p"
-	);
-}
-
 /** The color tags a converted-SDR render writes on its final frames. The
  *  encoder stage below and the output validator both read this one value. */
 export const SDR_OUTPUT_COLOR = {
@@ -1551,10 +1490,17 @@ export const SDR_OUTPUT_COLOR = {
  *  is converted rather than encoded as High 4:4:4 Predictive. */
 export const OUTPUT_PIXEL_FORMAT = "yuv420p";
 
+/** x264 settings. `ceiling` bounds the bitrate a constant quality may reach, in bits per second and bits. */
+export interface CompositionEncoder {
+	readonly preset: string;
+	readonly crf: string;
+	readonly ceiling?: { readonly maxrate: number; readonly bufsize: number };
+}
+
 /** `-r` gives every delivered frame a duration. FFmpeg 7's `setpts` clears them
  *  and the mp4 muxer then writes the last sample with duration 0, which an
  *  edit list hides: the header counts one frame more than any player decodes. */
-function x264VideoArgs(encoder: { preset: string; crf: string }, frameRate?: FrameRate): string[] {
+function x264VideoArgs(encoder: CompositionEncoder, frameRate?: FrameRate): string[] {
 	return [
 		"-c:v",
 		"libx264",
@@ -1562,6 +1508,7 @@ function x264VideoArgs(encoder: { preset: string; crf: string }, frameRate?: Fra
 		encoder.preset,
 		"-crf",
 		encoder.crf,
+		...(encoder.ceiling ? ["-maxrate", String(encoder.ceiling.maxrate), "-bufsize", String(encoder.ceiling.bufsize)] : []),
 		"-pix_fmt",
 		OUTPUT_PIXEL_FORMAT,
 		...(frameRate ? ["-r", rationalText(frameRate)] : []),
@@ -1879,7 +1826,7 @@ export function compileCompositionPlanVideo(input: {
 		return finalize({
 			filterParts: [
 				`${input.videoInputLabel}crop=${crop.width}:${crop.height}:${crop.x}:${crop.y},` +
-					`scale=${target.canvas.width}:${target.canvas.height},setsar=1,` +
+					`${footageScale(target.canvas)},setsar=1,` +
 					`format=yuv420p${baseSuffix}${baseOutputLabel}`,
 			],
 			backgroundImageInputRequired: false,
@@ -2062,7 +2009,7 @@ export function compileCompositionPlanVideo(input: {
 				const crop = layer.sourceCrop;
 				parts.push(
 					`${trimLabel}${cropFilter(crop, layer.sourceCropTrack, scene.startSec)},` +
-						`scale=${target.canvas.width}:${target.canvas.height},setsar=1,` +
+						`${footageScale(target.canvas)},setsar=1,` +
 						`format=yuv420p${sceneOutput}`,
 				);
 				return;
@@ -2101,9 +2048,8 @@ export function compileCompositionPlanVideo(input: {
 					const cropPrefix = isFullSource
 						? ""
 						: `${cropFilter(crop, layer.sourceCropTrack, scene.startSec)},`;
-					const scale = `scale=${layer.destination.width}:${layer.destination.height}`;
 					parts.push(
-						`${sourceLabels[layerIndex]}${cropPrefix}${scale}${outputLabels[layerIndex]}`,
+						`${sourceLabels[layerIndex]}${cropPrefix}${footageScale(layer.destination)}${outputLabels[layerIndex]}`,
 					);
 				});
 				parts.push(
@@ -2120,7 +2066,7 @@ export function compileCompositionPlanVideo(input: {
 				const layer = layers[0]!;
 				parts.push(
 					`${trimLabel}${cropFilter(layer.sourceCrop, layer.sourceCropTrack, scene.startSec)},` +
-						`scale=${layer.destination.width}:${layer.destination.height},setsar=1,` +
+						`${footageScale(layer.destination)},setsar=1,` +
 						`pad=${target.canvas.width}:${target.canvas.height}:` +
 						`${layer.destination.x}:${layer.destination.y}:` +
 						`color=${backgroundLayer.fill.color.replace("#", "0x")},` +
@@ -2170,11 +2116,12 @@ export function compileCompositionPlanVideo(input: {
 			layers.forEach((layer, layerIndex) => {
 				const crop = layer.sourceCrop;
 				const layerOutput = `[composition_scene_${sceneIndex}_layer_${layerIndex}]`;
-				const mask = sourceLayerMaskSuffix(layer);
-				parts.push(
-					`${layerSources[layerIndex]}${cropFilter(crop, layer.sourceCropTrack, scene.startSec)},` +
-						`scale=${layer.destination.width}:${layer.destination.height}${mask}${layerOutput}`,
-				);
+				const scaled = `${layerSources[layerIndex]}${cropFilter(crop, layer.sourceCropTrack, scene.startSec)},${footageScale(layer.destination)}`;
+				if (layer.mask) {
+					const square = `[composition_scene_${sceneIndex}_layer_${layerIndex}_square]`;
+					const mask = `[composition_scene_${sceneIndex}_layer_${layerIndex}_mask]`;
+					parts.push(`${scaled},format=rgba${square}`, ...roundedCornerParts(layer, square, mask, layerOutput));
+				} else parts.push(`${scaled}${layerOutput}`);
 				const next =
 					layerIndex === layers.length - 1
 						? sceneOutput
@@ -2329,7 +2276,7 @@ export interface ClipCompositionCommandInput {
 	plan: ClipCompositionPlan;
 	targetId: string;
 	audio: BoundCompositionAudioRenderRequest;
-	encoder: { preset: string; crf: string };
+	encoder: CompositionEncoder;
 	cutPlan?: ClipCutPlan | null;
 	/** Set only by a corrective re-encode of a mix whose decoded peak exceeded
 	 *  full scale (`render-mix-peak.ts`): the limiter ceiling, linear. Unset
@@ -3169,7 +3116,7 @@ function dubDialogueAudio(
 function buildSingleVideoArgs(params: {
 	/** Corrective pass: see `mixPeakLimiterFilter`. */
 	mixPeakCeiling?: number;
-	encoder: { preset: string; crf: string };
+	encoder: CompositionEncoder;
 	sourcePath: string;
 	outputPath: string;
 	startSec: number;
@@ -3490,7 +3437,7 @@ function buildSingleVideoArgs(params: {
 function buildBrollVideoArgs(params: {
 	/** Corrective pass: see `mixPeakLimiterFilter`. */
 	mixPeakCeiling?: number;
-	encoder: { preset: string; crf: string };
+	encoder: CompositionEncoder;
 	sourcePath: string;
 	resolvedBrollAssets: Readonly<Record<string, string>>;
 	outputPath: string;
@@ -3856,7 +3803,7 @@ function buildBrollVideoArgs(params: {
 function buildAudiogramArgs(params: {
 	/** Corrective pass: see `mixPeakLimiterFilter`. */
 	mixPeakCeiling?: number;
-	encoder: { preset: string; crf: string };
+	encoder: CompositionEncoder;
 	sourcePath: string;
 	outputPath: string;
 	startSec: number;
@@ -3935,7 +3882,8 @@ function buildAudiogramArgs(params: {
 		0,
 	);
 	const outputDurationSec = params.composition.plan.editedDurationSec;
-	if (W !== config.width || H !== config.height) {
+	const planCanvas = plannedTarget.planCanvas ?? audiogram.canvas;
+	if (planCanvas.width !== config.width || planCanvas.height !== config.height) {
 		throw new CompositionCommandFailure(
 			"invalid_clip_composition_target",
 			"Audiogram plan canvas does not match the requested aspect ratio",

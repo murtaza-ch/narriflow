@@ -222,6 +222,21 @@ export function buildSeriesDays(dates: readonly string[], rows: SeriesRows): Adm
   return days;
 }
 
+/**
+ * Settled credit debits of a window, as `settledAt` and `seconds`: imported videos and AI speech cleanups,
+ * the same two ledgers `ProcessingUsage` sums. `updatedAt` is never before `settledAt`, and a cleanup only
+ * settles before its `expiresAt`; both are the indexed columns.
+ */
+export function settledDebits(bounds: ReturnType<typeof sqlBounds>, workspaceId?: string): Prisma.Sql {
+  const owned = workspaceId ? Prisma.sql`"workspaceId" = ${workspaceId}::uuid AND` : Prisma.empty;
+  const settled = Prisma.sql`"settledAt" >= ${bounds.from} AND "settledAt" < ${bounds.to}`;
+  return Prisma.sql`SELECT "settledAt", "settledSeconds" AS seconds FROM "ProcessingUsageReservation"
+      WHERE ${owned} state = 'settled' AND "updatedAt" >= ${bounds.from} AND ${settled}
+    UNION ALL
+    SELECT "settledAt", "debitSeconds" AS seconds FROM "SpeechCleanupAnalysis"
+      WHERE ${owned} state = 'settled' AND "expiresAt" >= ${bounds.from} AND ${settled}`;
+}
+
 export async function readAdminMetricsSeries(
   range: AdminSeriesRange,
   now: Date = new Date(),
@@ -244,9 +259,8 @@ export async function readAdminMetricsSeries(
       FROM (${paidPlanChanges(bounds)}) moved WHERE "previousTier" <> "nextTier" GROUP BY 1, 2, 3`,
     // The end of each day, and now for today.
     readMrrHistory(prisma, starts.map((start) => new Date(Math.min(start + DAY_MS, now.getTime())))),
-    // `updatedAt` is never before `settledAt` and is the indexed column.
-    prisma.$queryRaw<DayCount[]>`SELECT ${day(`"settledAt"`)} AS day, COALESCE(SUM("settledSeconds"), 0)::double precision AS amount
-      FROM "ProcessingUsageReservation" WHERE state = 'settled' AND "updatedAt" >= ${bounds.from} AND ${inWindow(`"settledAt"`)} GROUP BY 1`,
+    prisma.$queryRaw<DayCount[]>`SELECT ${day(`"settledAt"`)} AS day, COALESCE(SUM(seconds), 0)::double precision AS amount
+      FROM (${settledDebits(bounds)}) debit GROUP BY 1`,
     readDailyUsage(prisma, window),
     readCostScales(prisma, now),
   ]);

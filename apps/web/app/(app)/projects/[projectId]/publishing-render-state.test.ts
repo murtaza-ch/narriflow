@@ -37,6 +37,14 @@ describe("exports a plan may post", () => {
 		}
 	});
 
+	test("a 4K export is never posted, even when it is the clip's latest", () => {
+		const sharp = exported("ready", { id: "export-4k", resolution: "4k", watermark: false });
+		expect(postableExports([sharp, clean], "pro")).toEqual([clean]);
+		const usable = postableExports([sharp], "pro");
+		expect(currentPublicationExport(clip, "tiktok", usable, "export-4k")).toBeNull();
+		expect(clipRenderState(clip, usable, on("tiktok"))).toEqual({ kind: "none" });
+	});
+
 	test("the Free plan keeps its own marked exports", () => {
 		expect(postableExports([marked, clean], "free")).toEqual([marked, clean]);
 	});

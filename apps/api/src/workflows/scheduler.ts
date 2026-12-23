@@ -1,4 +1,4 @@
-import { getPrismaClient } from "@narriflow/db/client";
+import { getPrismaClient, releaseDatabaseClient } from "@narriflow/db/client";
 import { deliverExecutionDispatches, getExecutionDispatch } from "@narriflow/services/execution-dispatch-runtime";
 import { ExecutionDispatchError, type ExecutionDispatchConfirmation, type ExecutionDispatchDeliveryResult, type ExecutionDispatchScheduler } from "@narriflow/services/execution-dispatch";
 import { deliverProgressDispatch } from "@narriflow/services/progress-outbox";
@@ -34,13 +34,13 @@ export async function deliverLocalFetchReference(reference: ExecutionDispatchRef
 }
 
 /** Text settings are read per call; each command resolves its own client. */
-export function createWorkerModalDispatch() {
+export function createWorkerModalDispatch({ releaseForSpawn = false }: Pick<SchedulerOptions, "releaseForSpawn"> = {}) {
   const database = getPrismaClient(), environment = readServiceEnvironment();
   const keyId = environment.MODAL_BRIDGE_KEY_ID, origin = environment.MODAL_BRIDGE_ORIGIN;
   if (!database || !keyId || !origin) throw new ExecutionDispatchError("scheduler_unavailable");
   const key = executionKeyRing(environment.MODAL_BRIDGE_KEYS_JSON).get(keyId);
   if (!key) throw new ExecutionDispatchError("scheduler_unavailable");
-  return createModalDispatch(database, createModalBridgeClient({ origin, keyId, key }));
+  return createModalDispatch(database, createModalBridgeClient({ origin, keyId, key }), releaseForSpawn ? { releaseDatabase: releaseDatabaseClient } : {});
 }
 async function createConfirmed(binding: Workflow, id: string, reference: ExecutionDispatchReference): Promise<ExecutionDispatchConfirmation> {
   assertMetadataBound(reference);
@@ -63,6 +63,9 @@ async function createConfirmed(binding: Workflow, id: string, reference: Executi
 interface SchedulerOptions {
   /** False when the caller itself repeats a failed delivery, so one failure never leaves two owners. */
   retryProgress?: boolean;
+  /** Returns the scope's Database Slot while Modal answers a spawn. Only for a caller that delivers one
+   * dispatch at a time and keeps no client across it: the scope opens a fresh one afterwards. */
+  releaseForSpawn?: boolean;
 }
 
 /** Called in a request/command step's fresh scope. Only text settings and
@@ -79,7 +82,7 @@ export function createWorkerExecutionScheduler(bindings: ApiWorkerBindings, opti
   };
 }
 
-function createDestinationScheduler(bindings: ApiWorkerBindings, { retryProgress = true }: SchedulerOptions): ExecutionDispatchScheduler {
+function createDestinationScheduler(bindings: ApiWorkerBindings, { retryProgress = true, releaseForSpawn }: SchedulerOptions): ExecutionDispatchScheduler {
   return {
     async deliver(delivery) {
       const reference = executionDispatchReferenceSchema.parse(delivery.reference);
@@ -101,7 +104,7 @@ function createDestinationScheduler(bindings: ApiWorkerBindings, { retryProgress
       }
       if (reference.kind === "modal_execution") {
         if (delivery.mode !== "registration") throw new ExecutionDispatchError("invalid_dispatch");
-        return createWorkerModalDispatch().spawn(reference);
+        return createWorkerModalDispatch({ releaseForSpawn }).spawn(reference);
       }
       if (reference.kind === "local_fetch") return deliverLocalFetchReference(reference, bindings);
       const wake = delivery.mode === "wake";
@@ -143,6 +146,13 @@ function createDestinationScheduler(bindings: ApiWorkerBindings, { retryProgress
       return run(waiterTold ? WAKE_BACKUP_DELAY_MS : 0);
     },
   };
+}
+
+/** The native driver's deliveries. A spawn that is alone returns the Database Slot while Modal answers;
+ * beside others it would close the client they are using. */
+export function deliverNativeDispatches(bindings: ApiWorkerBindings, ids: readonly string[]): Promise<ExecutionDispatchDeliveryResult[]> {
+  const dispatch = getExecutionDispatch(createWorkerExecutionScheduler(bindings, { releaseForSpawn: ids.length === 1 }));
+  return Promise.all(ids.map(id => dispatch.deliver(id)));
 }
 
 /** The first retry of a delivery that just failed; the row's own backoff starts at the same second. */

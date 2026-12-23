@@ -2,7 +2,7 @@ import { bindServiceTestEnvironment } from "./runtime-test-support";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { NARRIFLOW_WATERMARK_ART } from "@narriflow/composition-plan";
-import { autoCensorWordId, editorDocumentSchema } from "@narriflow/validators";
+import { autoCensorWordId, editorDocumentSchema, MAX_4K_CLIP_SECONDS } from "@narriflow/validators";
 import { brandOwnerForWorkspace } from "./brand-ownership";
 import {
   assertClipExportDocumentAllowed,
@@ -350,11 +350,33 @@ describe("clip export storage and sharing", () => {
 });
 
 describe("explicit export output", () => {
-  test("reports the requested resolution, the granted output, and the plan-limit reason", bindServiceTestEnvironment(() => {
-    expect(resolveClipExportOutput("free", "1080p")).toEqual({ requested: { resolution: "1080p" }, granted: { resolution: "720p", watermark: true }, reason: "plan_limit" });
-    expect(resolveClipExportOutput("free", "720p")).toEqual({ requested: { resolution: "720p" }, granted: { resolution: "720p", watermark: true }, reason: "plan_limit" });
-    expect(resolveClipExportOutput("business", "1080p")).toEqual({ requested: { resolution: "1080p" }, granted: { resolution: "1080p", watermark: false }, reason: null });
-  }));
+  const sharp = { sourceSupports4k: true, durationSec: 60 };
+  const soft = { sourceSupports4k: false, durationSec: 60 };
+  const long = { sourceSupports4k: true, durationSec: MAX_4K_CLIP_SECONDS + 1 };
+  const softAndLong = { sourceSupports4k: false, durationSec: MAX_4K_CLIP_SECONDS + 1 };
+
+  test.each([
+    ["free", "720p", sharp, "720p", true, "plan_limit"],
+    ["free", "1080p", sharp, "720p", true, "plan_limit"],
+    ["free", "4k", sharp, "720p", true, "plan_limit"],
+    ["creator", "1080p", soft, "1080p", false, null],
+    ["creator", "4k", sharp, "1080p", false, "plan_limit"],
+    // The plan is named first: a sharper source alone would not help.
+    ["creator", "4k", softAndLong, "1080p", false, "plan_limit"],
+    ["pro", "4k", sharp, "4k", false, null],
+    ["pro", "4k", { sourceSupports4k: true, durationSec: MAX_4K_CLIP_SECONDS }, "4k", false, null],
+    // Shown to the person as the limit itself.
+    ["pro", "4k", { sourceSupports4k: true, durationSec: MAX_4K_CLIP_SECONDS + 0.04 }, "4k", false, null],
+    ["pro", "4k", soft, "1080p", false, "source_resolution"],
+    ["pro", "4k", long, "1080p", false, "clip_length"],
+    ["pro", "4k", softAndLong, "1080p", false, "source_resolution"],
+    // Only 4K depends on the clip.
+    ["pro", "720p", softAndLong, "720p", false, null],
+    ["business", "1080p", softAndLong, "1080p", false, null],
+    ["business", "4k", sharp, "4k", false, null],
+  ] as const)("%s asks for %s: %p grants %s", (tier, requested, clip, resolution, watermark, reason) => {
+    expect(resolveClipExportOutput(tier, requested, clip)).toEqual({ requested: { resolution: requested }, granted: { resolution, watermark }, reason });
+  });
 });
 
 describe("Workspace export delivery", () => {

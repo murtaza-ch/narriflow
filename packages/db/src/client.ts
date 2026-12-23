@@ -50,9 +50,9 @@ export interface DatabaseClientResource {
 }
 
 /** Connected clients one isolate may hold. Each holds a query compiler in the isolate's shared WASM memory,
- * which never shrinks, and its pool's connections. The decoded parameter graph, about 22 MB of heap, is one
- * per isolate (`patches/@prisma%2Fclient`), not one per client. */
-export const DATABASE_CLIENTS_PER_ISOLATE = 3;
+ * about 2.8 MB, which is reused but never shrinks, and its pool's connections. The decoded parameter graph,
+ * about 22 MB of heap, is one per isolate (`patches/@prisma%2Fclient`), not one per client. */
+export const DATABASE_CLIENTS_PER_ISOLATE = 6;
 /** How long a scope waits for a Database Slot before `DatabaseBusyError`. A fetch answers within an
  * executor's 20 s attempt; a Workflow step stays below Prisma's 10 s `maxWait`. */
 export const DATABASE_CLIENT_WAIT_MS = { request: 4_000, background: 8_000 } as const;

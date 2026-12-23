@@ -12,8 +12,7 @@ import { useBrollToolRow } from "./ai-tools/broll-row";
 import { useCensorToolRow } from "./ai-tools/censor-row";
 import { useEmojiToolRow } from "./ai-tools/emoji-row";
 import { useEmphasisToolRow } from "./ai-tools/emphasis-row";
-import { useFillerToolRow } from "./ai-tools/filler-row";
-import { useSilenceToolRow } from "./ai-tools/silence-row";
+import { useCleanupToolRow } from "./ai-tools/cleanup-row";
 
 /**
  * The AI tools panel: one row per AI action the Studio has, each a front door to that tool. Apply
@@ -31,8 +30,7 @@ export function AiToolsList({ emojiEditor }: { emojiEditor: CaptionEmojiEditor }
   const { editingElsewhere } = useStudio("editingElsewhere");
   const rows = orderAiToolRows([
     useEmojiToolRow(emojiEditor),
-    useSilenceToolRow(),
-    useFillerToolRow(),
+    useCleanupToolRow(),
     useCensorToolRow(),
     useEmphasisToolRow(),
     useBrollToolRow(),

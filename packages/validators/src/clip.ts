@@ -43,6 +43,11 @@ export const clipRenderStatusSchema = z.enum([
  *  clamps an unentitled 1080p request down to 720p rather than erroring. */
 export const clipRenderResolutionSchema = z.enum(["720p", "1080p"]);
 
+/** What a Clip Export may be delivered at. Only an export a person asks for
+ *  accepts "4k": automatic renders, Recipes, finishing, campaigns and posting
+ *  keep {@link clipRenderResolutionSchema}. */
+export const clipExportResolutionSchema = z.enum([...clipRenderResolutionSchema.options, "4k"]);
+
 import { clipAspectRatioSchema } from "./aspect-ratio";
 export { clipAspectRatioSchema, type ClipAspectRatio } from "./aspect-ratio";
 
@@ -458,6 +463,9 @@ export type ClipRenderStatus = z.infer<typeof clipRenderStatusSchema>;
 export type ClipAspectRatioDb = z.infer<typeof clipAspectRatioDbSchema>;
 export type ClipRenderVariant = z.infer<typeof clipRenderVariantSchema>;
 export type ClipRenderResolution = z.infer<typeof clipRenderResolutionSchema>;
+export type ClipExportResolution = z.infer<typeof clipExportResolutionSchema>;
+/** A resolution as people read it. */
+export const CLIP_EXPORT_RESOLUTION_LABELS: Record<ClipExportResolution, string> = { "720p": "720p", "1080p": "1080p", "4k": "4K" };
 export type ClipSnapshot = z.infer<typeof clipSnapshotSchema>;
 /**
  * A clip as the Project page lists it: its transcript lines without per-word timings. The page shows each line's

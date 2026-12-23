@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import log_context
-from .artifacts import AssignedArtifacts, valid_quiet_ranges
+from .artifacts import AssignedArtifacts, valid_pause_ranges
 from .control import ExecutionControlError, ExecutorSession
 from .fetch import ExistingSourceAudio, VerifiedSourceFile
 from .process import ChildCancellation, MediaProcessError, run_owned_process_async
@@ -37,12 +37,19 @@ def _content_type(path: Path, video: bool):
 
 SOURCE_THUMBNAIL_TIMEOUT_SECONDS = 30
 
-QUIET_RANGES_WIRE_BYTES = 48 * 1024  # leaves room for the binding inside the 60 KB facts limit
-QUIET_RANGES_MIN_SECONDS = 10
-# A 3.4-hour Opus source measured in 23 s on an Apple M1 Pro (2026-11-12);
-# executor CPUs can be slower, so the cap leaves room for the longest source.
-QUIET_RANGES_MAX_SECONDS = 120
-QUIET_RANGES_SESSION_SHARE = 0.25
+# Leaves room for the binding inside the 60 KB facts limit. Three hours
+# measure about 27 KB (2026-12-22).
+PAUSE_RANGES_WIRE_BYTES = 56 * 1024
+PAUSE_RANGES_MIN_SECONDS = 10
+# Silero VAD takes about 30 s of one CPU for three hours; executor CPUs can be
+# slower, so the cap leaves room for the longest source.
+PAUSE_RANGES_MAX_SECONDS = 120
+PAUSE_RANGES_SESSION_SHARE = 0.25
+PAUSE_RANGES_SCRIPT = Path(__file__).resolve().parent / "pause_ranges.py"
+
+
+def _wire_bytes(value):
+    return len(json.dumps(value, separators=(",", ":")))
 
 
 class ScopedSourceSink:
@@ -90,42 +97,42 @@ class ScopedSourceSink:
             raise ExecutionControlError("execution_artifact_already_claimed")
         output = self._output("source_audio")
         manifest = artifact.manifest
-        quiet_ranges = await self.measure_quiet_ranges(artifact.path)
+        pause_ranges = await self.measure_pause_ranges(artifact.path)
         def facts(completed):
             binding = {key: manifest[key] for key in ("sourceRevision", "mediaIdentity", "audioTrack", "durationSeconds",
                 "wholeSource", "audioStartTimeSec", "probeVersion", "toolchainFingerprint")}
             binding.update(sourceAudioId=self.command["sourceAudioId"], projectId=self.command["projectId"],
                 object={"key": completed.key, "etag": completed.etag, "byteLength": completed.byte_length, "sha256": completed.sha256})
-            # A sibling of the binding: the binding is hashed and reused as is.
-            return {"sourceAudio": binding, **({"quietRanges": quiet_ranges} if quiet_ranges is not None else {})}
+            # Siblings of the binding: the binding is hashed and reused as is.
+            return {"sourceAudio": binding, **({"pauseRanges": pause_ranges} if pause_ranges is not None else {})}
         await self.artifacts.upload(output["artifactId"], artifact.path, content_type=artifact.content_type or _content_type(artifact.path, False),
             byte_length=manifest["byteLength"], sha256=manifest["sha256"], facts_builder=facts)
         self._published.add("source_audio")
         await self.refresh_optional_probe()
 
-    async def measure_quiet_ranges(self, path: Path):
-        """Quiet audio on the transcription clock, or None. Optional: any failure
-        leaves the Source Audio unmeasured, which turns silence removal off for
-        its clips; only session loss or cancellation propagates."""
+    async def measure_pause_ranges(self, path: Path):
+        """Pause Ranges on the transcription clock, or None. Optional: any
+        failure leaves them out, which turns pause removal off for the
+        source's clips; only session loss or cancellation propagates."""
         self.session.assert_live()
         # Most of the session stays with the audio upload that follows.
-        seconds = min(QUIET_RANGES_MAX_SECONDS, self.session.remaining_seconds * QUIET_RANGES_SESSION_SHARE)
-        if seconds < QUIET_RANGES_MIN_SECONDS:
+        seconds = min(PAUSE_RANGES_MAX_SECONDS, self.session.remaining_seconds * PAUSE_RANGES_SESSION_SHARE)
+        if seconds < PAUSE_RANGES_MIN_SECONDS:
             return None
-        command = {"audioPath": str(Path(path).resolve()), "deadlineMs": int((seconds - 5) * 1000)}
         try:
-            result = await self._run([self._bun, str(Path(__file__).resolve().parents[2] / "src/quiet-ranges-cli.ts")],
-                input_bytes=json.dumps(command, separators=(",", ":")).encode(), env=_environment(),
+            result = await self._run([sys.executable, "-I", str(PAUSE_RANGES_SCRIPT)],
+                input_bytes=json.dumps({"audioPath": str(Path(path).resolve())}, separators=(",", ":")).encode(), env=_environment(),
                 timeout_seconds=seconds, on_start=self.session.on_process_start,
-                cancel_event=self.session.cancel_event, max_file_bytes=16_000_000)
+                # Stopping the measurement must not mark the whole source cancelled.
+                cancel_event=ChildCancellation(self.session.cancel_event), max_file_bytes=1_000_000)
             self.session.assert_live()
             if result.returncode:
                 return None
             value = json.loads(result.stdout)
-            if not isinstance(value, dict) or set(value) != {"quietRanges"} or value["quietRanges"] is None:
+            if not isinstance(value, dict) or set(value) != {"pauseRanges"} or value["pauseRanges"] is None:
                 return None
-            ranges = valid_quiet_ranges(value["quietRanges"])
-            if len(json.dumps(ranges, separators=(",", ":"))) > QUIET_RANGES_WIRE_BYTES:
+            ranges = valid_pause_ranges(value["pauseRanges"])
+            if _wire_bytes(ranges) > PAUSE_RANGES_WIRE_BYTES:
                 return None
             return ranges
         except (MediaProcessError, ValueError, KeyError, TypeError, UnicodeError):
@@ -185,7 +192,7 @@ class ScopedSourceSink:
             async with asyncio.timeout(SOURCE_THUMBNAIL_TIMEOUT_SECONDS):
                 result = await self._run([self._bun, str(Path(__file__).resolve().parents[2] / 'src/source-thumbnails-cli.ts')],
                     input_bytes=json.dumps({'sourcePath': str(artifact.path.resolve()), 'outputDirectory': str(artifact.path.parent.resolve()),
-                        'durationSec': artifact.probe['sourceProbe']['durationSec']}).encode(), env=_environment(),
+                        'durationSec': artifact.probe['sourceProbe']['durationSec'], 'video': artifact.probe['facts']['videos'][0]}).encode(), env=_environment(),
                     timeout_seconds=min(20, self.session.remaining_seconds), max_file_bytes=256*1024,
                     on_start=self.session.on_process_start, cancel_event=ChildCancellation(self.session.cancel_event))
                 self.session.assert_live()

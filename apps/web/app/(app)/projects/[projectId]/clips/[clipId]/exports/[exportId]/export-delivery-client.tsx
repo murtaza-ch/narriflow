@@ -43,9 +43,10 @@ import { Button, IconButton } from "@narriflow/ui/components/button";
 import { Progress } from "@narriflow/ui/components/progress";
 import { SegmentedControl } from "@narriflow/ui/components/segmented-control";
 import { Spinner } from "@narriflow/ui/components/spinner";
-import type { ClipExportSnapshot } from "@narriflow/validators";
+import { CLIP_EXPORT_RESOLUTION_LABELS, type ClipExportSnapshot } from "@narriflow/validators";
 import { downloadUrl, saveBlob } from "@/lib/download";
 import { formatDateTime, formatDuration, formatFileSize } from "@/lib/format";
+import { renderFailureMessage } from "../../../../render-status";
 import { ACTIVE_EXPORT_STATUSES, exportRefreshMs } from "./export-delivery-poll";
 
 
@@ -59,7 +60,7 @@ type TimelineTarget = (typeof TIMELINE_DOWNLOADS)[number]["format"] | "source";
 
 /** Older than this, a snapshot read on return to the tab is refreshed. Its file URLs are signed for an hour, or less near retention. */
 const SNAPSHOT_RESUME_AGE_MS = 10 * 60_000;
-function statusCopy(status: ClipExportSnapshot["status"]) {
+export function exportStatusCopy({ status, variants }: Pick<ClipExportSnapshot, "status" | "variants">) {
 	switch (status) {
 		case "ready":
 			return {
@@ -74,7 +75,7 @@ function statusCopy(status: ClipExportSnapshot["status"]) {
 		case "failed":
 			return {
 				label: "Failed",
-				detail: "No format finished rendering.",
+				detail: renderFailureMessage(variants.find((variant) => variant.status === "failed")?.errorCode),
 			};
 		case "rendering":
 			return {
@@ -212,7 +213,7 @@ export function ExportDeliveryClient({
 		data.variants.find((variant) => variant.id === selectedVariantId) ??
 		data.variants.find((variant) => variant.hasAsset) ??
 		data.variants[0];
-	const copy = statusCopy(data.status);
+	const copy = exportStatusCopy(data);
 	const hasReady = data.variants.some((variant) => variant.hasAsset);
 	// The review composer only lists exports that are fully ready, so a rendering or
 	// partially ready export would open it with nothing picked.
@@ -345,7 +346,7 @@ export function ExportDeliveryClient({
 
 	const facts = [
 		selected?.aspectRatio,
-		data.resolution,
+		CLIP_EXPORT_RESOLUTION_LABELS[data.resolution],
 		selected?.durationSec ? formatDuration(selected.durationSec) : null,
 		formatFileSize(selected?.sizeBytes ?? null),
 		data.watermark ? "Watermark" : null,

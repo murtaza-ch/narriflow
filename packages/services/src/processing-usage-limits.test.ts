@@ -117,6 +117,23 @@ describe("grants and overrides", () => {
     });
   });
 
+  test("a feature debit spends grants too, and is refused above them", async () => {
+    const env = ledger();
+    await env.spend("video", 60);
+    const debit = (credits: number) =>
+      env.usage.admitFeatureDebit(env.tx, {
+        workspaceId: "workspace", debitSeconds: credits * 60, subject: "AI cleanup of this clip",
+        admission: { epoch: 1, admissionOpen: true },
+      });
+    await expect(debit(1)).rejects.toMatchObject({ code: "credits_exhausted" });
+    env.state.grants.push({ periodStart: OCTOBER, credits: 2 });
+    expect(await debit(2)).toEqual({ periodStart: OCTOBER, remainingSeconds: 120 });
+    await expect(debit(3)).rejects.toMatchObject({
+      message: expect.stringContaining("AI cleanup of this clip needs 3 credits, but the workspace has 2 of 62 credits left"),
+      details: { grantedCredits: 2 },
+    });
+  });
+
   test("an override below the plan changes nothing", async () => {
     const env = ledger({ tier: "pro" });
     env.state.overrides.push(override("monthlyCredits", 100), override("processingCapacity", 1));

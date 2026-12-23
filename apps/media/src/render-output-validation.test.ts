@@ -218,6 +218,13 @@ describe("render output admission", () => {
 			"output_sar_mismatch",
 		],
 		[
+			"missing SAR",
+			(facts: MediaFacts) => {
+				facts.videos[0]!.sampleAspectRatio = null;
+			},
+			"output_sar_mismatch",
+		],
+		[
 			"clock",
 			(facts: MediaFacts) => {
 				facts.videos[0]!.avgFrameRate = { numerator: 29, denominator: 1 };

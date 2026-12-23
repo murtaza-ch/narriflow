@@ -29,8 +29,8 @@ const inputFields = defineInputFields([
   {
     key: 'resolution',
     label: 'Resolution',
-    choices: { '1080p': '1080p', '720p': '720p' },
-    helpText: 'Leave empty for 1080p. A plan that does not include 1080p exports at 720p, and says so in Granted Resolution.',
+    choices: { '1080p': '1080p', '720p': '720p', '4k': '4K' },
+    helpText: 'Leave empty for 1080p. 4K needs a plan with 4K exports, a source video in 4K and a clip of 90 seconds or less. When a resolution is not available the clip exports at the best one that is, and says so in Granted Resolution.',
   },
   RUN_KEY_FIELD,
 ]);

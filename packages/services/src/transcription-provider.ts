@@ -57,7 +57,9 @@ export function createScribeProvider(config: { apiKey: string; webhookId: string
       body.set("model_id", model);
       body.set("diarize", "true");
       body.set("timestamps_granularity", "word");
-      body.set("tag_audio_events", "false");
+      // Audio events (laughter, applause, music) keep speech cleanup from
+      // cutting them. Spike 0 S0.3: words differ no more than run-to-run noise.
+      body.set("tag_audio_events", "true");
       body.set("webhook", "true");
       body.set("webhook_id", config.webhookId);
       body.set("webhook_metadata", JSON.stringify(input.reference));

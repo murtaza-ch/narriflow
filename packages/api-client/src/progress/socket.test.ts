@@ -2,7 +2,7 @@ import { describe, expect, jest, spyOn, test } from "bun:test";
 import { ApiScope } from "../core/scope";
 import { createApiTransport } from "../core/transport";
 import { ApiError } from "../core/error";
-import { MAX_STREAM_RETRY_AFTER_SECONDS, PROGRESS_TICKET_TIMEOUT_MS, runProgressSocket } from "./socket";
+import { MAX_STREAM_RETRY_AFTER_SECONDS, PROGRESS_HEARTBEAT_MS, PROGRESS_TICKET_TIMEOUT_MS, runProgressSocket } from "./socket";
 
 const projectId = "50000000-0000-4000-8000-000000000001";
 const event = (seq: number) => ({ type: "event", event: { event: "workflow.stage.updated", projectId, workflowRunId: "60000000-0000-4000-8000-000000000001", seq, stage: "clip_rendering", status: "running", progress: 10, errorCode: null, emittedAt: "2026-10-31T00:00:00.000Z" } });
@@ -162,6 +162,39 @@ describe("progress socket transport", () => {
       expect(h.sockets[0]?.sent.every((value) => value === "ping")).toBe(true);
       abort.abort(); await running;
       expect(statuses).toEqual(["connecting", "open", "closed"]);
+    } finally { jest.useRealTimers(); }
+  });
+  test("a connection that stops answering is replaced within two heartbeats, from the applied cursor", async () => {
+    jest.useFakeTimers();
+    try {
+      const h = harness([[event(1)], [event(2)]], undefined, true);
+      const abort = new AbortController(); const applied: number[] = [];
+      const running = runProgressSocket({ transport: h.bound, projectId, signal: abort.signal, createSocket: h.createSocket, sleep: noSleep, onEvent: (message) => { if (message.kind === "event") applied.push(message.event.seq); } });
+      await settle();
+      // The network stalls: no close, no error, and no pong ever again.
+      h.sockets[0]!.send = () => {};
+      jest.advanceTimersByTime(PROGRESS_HEARTBEAT_MS); await settle();
+      expect(h.urls).toHaveLength(1);
+      jest.advanceTimersByTime(PROGRESS_HEARTBEAT_MS); await settle();
+      expect(h.urls.map((url) => new URL(url).searchParams.get("sinceSeq"))).toEqual(["0", "1"]);
+      expect(applied).toEqual([1, 2]);
+      abort.abort(); await running;
+    } finally { jest.useRealTimers(); }
+  });
+  test("a hidden tab whose timer fires once a minute keeps its healthy connection", async () => {
+    jest.useFakeTimers();
+    try {
+      const h = harness([[{ type: "connected", projectId, cursor: 0 }]], undefined, true);
+      const abort = new AbortController();
+      const running = runProgressSocket({ transport: h.bound, projectId, signal: abort.signal, createSocket: h.createSocket, onEvent: () => {} });
+      await settle();
+      for (let minute = 0; minute < 10; minute += 1) {
+        jest.setSystemTime(Date.now() + 60_000 - PROGRESS_HEARTBEAT_MS);
+        jest.advanceTimersByTime(PROGRESS_HEARTBEAT_MS); await settle();
+      }
+      expect(h.sockets[0]!.sent).toHaveLength(10);
+      expect(h.urls).toHaveLength(1);
+      abort.abort(); await running;
     } finally { jest.useRealTimers(); }
   });
   test("an active socket renews in band: at most one ticket POST a minute and no reconnect", async () => {

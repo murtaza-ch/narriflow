@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_BRAND_TITLE, DEFAULT_CAPTION_PRESET, DEFAULT_TITLE_STYLE, TITLE_TEXT_MAX_CHARS, brandTemplateSnapshotSchema, buildClipCutPlan, buildGenerationContentPack, clipSelectionInputSchema,
-  encodeQuietRanges, type TranscriptUtterance, type TranscriptWord } from "@narriflow/validators";
+  encodePauseRanges, type TranscriptUtterance, type TranscriptWord } from "@narriflow/validators";
 import { decodeClipEditorDocumentFromStorage } from "./clip-editor-document-codec";
 import { buildDetectedClipRows, prepareDetectedClipSeed, type DetectedClip } from "./clip-detection-persistence";
 
@@ -38,9 +38,9 @@ function templateSnapshot(title: unknown) {
 type Project = { brandSnapshot: unknown; brandProfileSnapshot: unknown; sourceDurationSeconds: number };
 const project = (brandSnapshot: unknown = null, brandProfileSnapshot: unknown = null): Project => ({ brandSnapshot, brandProfileSnapshot, sourceDurationSeconds: 60 });
 
-function layers(options: { project?: Project; clip?: DetectedClip; mode?: "clip" | "caption_only"; removeSilences?: boolean } = {}) {
-  const pack = buildGenerationContentPack({ mode: options.mode ?? "clip", removeSilences: options.removeSilences ?? false });
-  const seed = prepareDetectedClipSeed(options.project ?? project(), pack, { quietRanges: encodeQuietRanges([{ startSec: 10.9, endSec: 13.6 }]), languageCode: "en" });
+function layers(options: { project?: Project; clip?: DetectedClip; mode?: "clip" | "caption_only"; removePauses?: boolean } = {}) {
+  const pack = buildGenerationContentPack({ mode: options.mode ?? "clip", ...(options.removePauses ? { speechCleanup: { mode: "rule", pauses: "balanced", fillers: [] } } : {}) });
+  const seed = prepareDetectedClipSeed(options.project ?? project(), pack, { pauseRanges: encodePauseRanges([{ startSec: 10.9, endSec: 13.6 }]), audioEvents: null, languageCode: "en" });
   const [row] = buildDetectedClipRows({ projectId: "p", workflowRunId: "w", clips: [options.clip ?? clip()], seed, utterances: slice,
     llmMeta: { provider: "openai", model: "m", totalTokensUsed: 1 } });
   const document = decodeClipEditorDocumentFromStorage(row!, { durationSec: 60, wholeSource: seed.wholeSource });
@@ -92,7 +92,7 @@ describe("auto title at generation", () => {
   });
 
   test("silence cleanup shortens the clip the title is clamped to", () => {
-    const { textLayers, document } = layers({ project: project(templateSnapshot({ durationSec: 600 })), removeSilences: true });
+    const { textLayers, document } = layers({ project: project(templateSnapshot({ durationSec: 600 })), removePauses: true });
     const edited = buildClipCutPlan(document.deletedRanges, { startSec: 10, endSec: 30 }).editedDurationSec;
     expect(document.deletedRanges.length).toBeGreaterThan(0);
     expect(edited).toBeLessThan(20);
@@ -101,7 +101,7 @@ describe("auto title at generation", () => {
 
   test("two runs on the same input give equal seeds, brand music included (the seed is hashed)", () => {
     const input = project(templateSnapshot({ durationSec: 7 }), profileWithMusic);
-    const run = () => prepareDetectedClipSeed(input, buildGenerationContentPack({ mode: "clip" }), { quietRanges: null, languageCode: "en" });
+    const run = () => prepareDetectedClipSeed(input, buildGenerationContentPack({ mode: "clip" }), { pauseRanges: null, audioEvents: null, languageCode: "en" });
     const first = run();
     expect(run()).toEqual(first);
     expect(JSON.stringify(run())).toBe(JSON.stringify(first));
@@ -116,8 +116,8 @@ describe("an unreadable brand snapshot", () => {
   test("a caption preset that does not parse falls back as if the template had none, and generation goes on", () => {
     const broken = project({ captionPreset: { fontSize: "huge", position: 42 } });
     const pack = buildGenerationContentPack({ mode: "clip" });
-    const seed = prepareDetectedClipSeed(broken, pack, { quietRanges: null, languageCode: "en" });
-    expect(seed.captionPreset).toEqual(prepareDetectedClipSeed(project(), pack, { quietRanges: null, languageCode: "en" }).captionPreset);
+    const seed = prepareDetectedClipSeed(broken, pack, { pauseRanges: null, audioEvents: null, languageCode: "en" });
+    expect(seed.captionPreset).toEqual(prepareDetectedClipSeed(project(), pack, { pauseRanges: null, audioEvents: null, languageCode: "en" }).captionPreset);
     expect(layers({ project: broken }).textLayers[0]).toMatchObject({ id: "title", style: DEFAULT_TITLE_STYLE });
   });
 });

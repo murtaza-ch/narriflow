@@ -377,6 +377,8 @@ async function lockFinishingCommand(tx: Tx, reference: ExecutionDispatchReferenc
     const initial = await tx.generationFinishing.findUnique({ where: { id: reference.subject.id } });
     if (!initial) return null;
     await lockWorkspaceUsage(tx,initial.workspaceId);
+    // The Project admission lock precedes the Project row here as everywhere: a child export takes both in this same transaction.
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${initial.projectId}, 0)) IS NULL AS "locked"`;
     await tx.$queryRaw`SELECT id FROM "Project" WHERE id=${initial.projectId}::uuid FOR UPDATE`;
     await tx.$queryRaw`SELECT id FROM "GenerationFinishing" WHERE id=${initial.id}::uuid FOR UPDATE`;
     const clock = await finishingNow(tx);

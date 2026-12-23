@@ -2,6 +2,7 @@ import {
 	type PublishingDraft,
 	type ProjectPageClip,
 	type ClipExportSnapshot,
+	type ClipRenderResolution,
 	type PricingTier,
 	type SocialPlatform,
 	SOCIAL_PROVIDER_CAPABILITIES,
@@ -65,18 +66,18 @@ export function applyGeneratedDescription(
 		edited: false,
 	};
 }
-/** The exports this plan may post. An export made while Free keeps its
- * watermark and the server refuses to post it for a plan whose exports are
- * clean, so the composer leaves it out and offers to prepare the video. */
+/** The exports this plan may post. The server refuses two kinds, so the composer
+ * leaves them out and offers to prepare the video: a 4K export, because posts go
+ * out in 1080p, and one made while Free, whose watermark a paid plan never posts. */
 export function postableExports(
 	exports: ClipExportSnapshot[],
 	tier: PricingTier,
 ): ClipExportSnapshot[] {
-	return hasFeature(tier, "export.noWatermark")
-		? exports.filter((item) => !item.watermark)
-		: exports;
+	const clean = hasFeature(tier, "export.noWatermark");
+	return exports.filter((item) => item.resolution !== "4k" && !(clean && item.watermark));
 }
-type PublicationMedia = { export: ClipExportSnapshot; variant: ClipExportSnapshot["variants"][number] };
+type PostableVariant = ClipExportSnapshot["variants"][number] & { resolution: ClipRenderResolution };
+type PublicationMedia = { export: ClipExportSnapshot; variant: PostableVariant };
 
 export function publicationMediaAccepted(platform: SocialPlatform, { variant }: PublicationMedia, maxDurationSec?: number) {
 	return (
@@ -109,8 +110,9 @@ export function currentPublicationExport(
 			.flatMap((item) =>
 				item.variants
 					.filter(
-						(v) =>
+						(v): v is PostableVariant =>
 							v.hasAsset &&
+							v.resolution !== "4k" &&
 							SOCIAL_PROVIDER_CAPABILITIES[platform].aspectRatios.some(
 								(r) => r === v.aspectRatio,
 							),

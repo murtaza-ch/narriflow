@@ -60,6 +60,8 @@ export interface ClipActionsMenuProps {
   /** Called after a successful delete instead of just refreshing. The studio
    *  uses this to leave a page whose clip no longer exists. */
   onDeleted?: () => void;
+  /** A clip row's own actions, listed before Delete. The studio has them in its top bar. */
+  extraItems?: ActionMenuItem[];
 }
 
 /**
@@ -82,6 +84,7 @@ export function ClipActionsMenu({
   onDuplicated,
   beforeServerRead,
   onDeleted,
+  extraItems = [],
 }: ClipActionsMenuProps) {
   const api = useClipApi();
   // One intent per Duplicate press: a retry after a timeout or lost response
@@ -372,6 +375,7 @@ export function ClipActionsMenu({
       busy: duplicating,
       onSelect: () => void handleDuplicate(),
     },
+    ...extraItems,
     {
       value: "delete",
       label: "Delete",

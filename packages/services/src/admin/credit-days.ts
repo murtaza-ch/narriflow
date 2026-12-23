@@ -5,7 +5,8 @@
 
 import type { AdminCreditDays } from "@narriflow/validators/admin/credits";
 import { database } from "./database";
-import { utcDays } from "./metrics";
+import { sqlBounds } from "../platform-metrics";
+import { settledDebits, utcDays } from "./metrics";
 
 export interface CreditDayRow {
   day: string;
@@ -26,12 +27,9 @@ export async function readAdminCreditDays(
   const prisma = database();
   const dates = utcDays(now, days);
   const from = new Date(`${dates[0]}T00:00:00.000Z`);
-  // `updatedAt` is never before `settledAt` and is indexed.
   const rows = await prisma.$queryRaw<CreditDayRow[]>`
-    SELECT to_char("settledAt", 'YYYY-MM-DD') AS day, COALESCE(SUM("settledSeconds"), 0)::double precision AS seconds
-    FROM "ProcessingUsageReservation"
-    WHERE "workspaceId" = ${workspaceId}::uuid AND state = 'settled' AND "updatedAt" >= (${from}::timestamp)
-      AND "settledAt" >= (${from}::timestamp) AND "settledAt" < (${now}::timestamp)
+    SELECT to_char("settledAt", 'YYYY-MM-DD') AS day, COALESCE(SUM(seconds), 0)::double precision AS seconds
+    FROM (${settledDebits(sqlBounds({ from, to: now }), workspaceId)}) debit
     GROUP BY 1`;
   return buildCreditDays(dates, rows);
 }

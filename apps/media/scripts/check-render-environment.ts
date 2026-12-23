@@ -165,7 +165,8 @@ export interface RuntimeLock {
       requiredEncoders: string[];
       libraries: Record<string, string>;
     };
-    python: { version: string; wheels: Array<{ name: string; version: string; filename: string; sha256: string }> };
+    /** A wheel without `profiles` ships in both images. */
+    python: { version: string; wheels: Array<{ name: string; version: string; filename: string; sha256: string; profiles?: MediaProfile[] }> };
     model: { path: string; sourceRepo: string; commit: string; repoPath: string; sha256: string; bytes: number };
     fonts: { packages: string[]; probes: Array<{ query: string; expectedSha256: string | null }> };
   }>;
@@ -520,7 +521,7 @@ export async function lockFindings(fingerprint: RuntimeFingerprint, lock: Runtim
       if (pin && pin !== probe.sha256) findings.push({ level: "mismatch", check: "fonts", detail: `${probe.query} resolved ${probe.file} with SHA-256 ${probe.sha256}, expected ${pin}` });
       if (!pin) findings.push({ level: "gap", check: "fonts", detail: `${probe.query} -> ${probe.file} (${probe.sha256}) has no pinned expectation yet` });
     }
-    const missingWheels = expected.python.wheels.filter((wheel) => fingerprint.python.packages[wheel.name] !== wheel.version);
+    const missingWheels = profileWheels(lock, "render").filter((wheel) => fingerprint.python.packages[wheel.name] !== wheel.version);
     for (const wheel of missingWheels) findings.push({ level: "mismatch", check: "python", detail: `${wheel.name}: expected ${wheel.version}, found ${fingerprint.python.packages[wheel.name] ?? "not installed"}` });
     if (fingerprint.python.version !== expected.python.version) findings.push({ level: "mismatch", check: "python", detail: `expected Python ${expected.python.version}, found ${fingerprint.python.version}` });
   }
@@ -539,9 +540,16 @@ export async function assertRenderEnvironment(options: CollectOptions & { stage?
   return fingerprint;
 }
 
+export type MediaProfile = "render" | "lean";
+
+/** The locked linux-x64 wheels one image profile installs. */
+export function profileWheels(lock: RuntimeLock, profile: MediaProfile) {
+  return lock.platforms["linux-x64"]!.python.wheels.filter((wheel) => !wheel.profiles || wheel.profiles.includes(profile));
+}
+
 /** `name==version --hash=sha256:...` lines for `pip install --require-hashes --no-deps`. */
-export function pipRequirements(lock: RuntimeLock, profile: "render" | "lean" = "render"): string {
-  return lock.platforms["linux-x64"]!.python.wheels.filter((wheel) => profile === "render" || !["numpy", "opencv-python-headless"].includes(wheel.name)).map((wheel) => `${wheel.name}==${wheel.version} --hash=sha256:${wheel.sha256}`).join("\n") + "\n";
+export function pipRequirements(lock: RuntimeLock, profile: MediaProfile = "render"): string {
+  return profileWheels(lock, profile).map((wheel) => `${wheel.name}==${wheel.version} --hash=sha256:${wheel.sha256}`).join("\n") + "\n";
 }
 
 export interface LeanRuntimeFacts {
@@ -573,9 +581,15 @@ export async function assertLeanEnvironment(lock: RuntimeLock = loadLock()) {
       !ffprobe.stdout.includes(`ffprobe version ${expected.ffmpeg.versionString} `) || deno.code !== 0) {
     throw new Error("Lean media binary versions differ from runtime-lock.json");
   }
-  for (const wheel of expected.python.wheels.filter((wheel) => !["numpy", "opencv-python-headless"].includes(wheel.name))) {
+  for (const wheel of profileWheels(lock, "lean")) {
     if (python.packages[wheel.name] !== wheel.version) throw new Error(`Lean media wheel ${wheel.name} differs from runtime-lock.json`);
   }
+  // Pause Ranges at ingest: the locked wheels import and the shipped VAD model
+  // passes its SHA-256 check and loads, or the build fails here instead of
+  // every source silently going unmeasured.
+  const vad = await run(process.env.REFRAME_PYTHON?.trim() || "python3", ["-I", "-c", "import importlib.util as u, sys; s = u.spec_from_file_location('pause_ranges', sys.argv[1]); " +
+    "m = u.module_from_spec(s); s.loader.exec_module(m); m.load_model()", join(SCRIPT_DIR, "..", "python/narriflow_media/pause_ranges.py")]);
+  if (vad.code !== 0) throw new Error("Lean media VAD model or runtime differs from runtime-lock.json");
   const requiredPackages = ["ffmpeg", "python3", "python3-pip", "curl", "ca-certificates", ...Object.keys(expected.ffmpeg.libraries)];
   const installed = await dpkgVersions(requiredPackages);
   for (const name of requiredPackages) {

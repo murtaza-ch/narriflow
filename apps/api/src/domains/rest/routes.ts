@@ -444,7 +444,7 @@ export function createRestOpenApiRoutes(dependencies: RestRouteDeps) {
       return c.json(await clipTimelineService.export(actor, clip.projectId, clip.clipId, c.req.valid("query").format, { credentialKind: "api_key" }), 200);
     })
     .openapi(route({ method: "post", path: "/clips/{id}/exports", summary: "Export a clip revision", tags: ["Exports"],
-      description: "Exports the exact editor revision in the selected formats. The response reports any plan limit applied to resolution or watermark.",
+      description: "Exports the exact editor revision in the selected formats. The response reports the resolution and watermark granted, and in `output.reason` why they differ from the request: `plan_limit`, `source_resolution` (4K needs a source video in 4K) or `clip_length` (the clip is too long for 4K).",
       request: { params: schemas.restUuidParam, headers: schemas.restIdempotencyHeaders, ...body(schemas.createExportRequestSchema) },
       responses: { 202: json(schemas.createdExportResultSchema, "Accepted export") } }), async (c) => {
       const input = c.req.valid("json");

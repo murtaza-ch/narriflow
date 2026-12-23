@@ -20,10 +20,9 @@ import pg from "pg";
 import ts from "typescript";
 
 const OWNER = "neondb_owner";
-const ORIGIN_CONNECTION_LIMIT = 30;
 const LANES = [
-  { lane: "web", binding: "HYPERDRIVE_WEB", role: "narriflow_web", configName: "narriflow-dev-web" },
-  { lane: "exec", binding: "HYPERDRIVE_EXEC", role: "narriflow_exec", configName: "narriflow-dev-exec" },
+  { lane: "web", binding: "HYPERDRIVE_WEB", role: "narriflow_web", configName: "narriflow-dev-web", connections: 30 },
+  { lane: "exec", binding: "HYPERDRIVE_EXEC", role: "narriflow_exec", configName: "narriflow-dev-exec", connections: 60 },
 ] as const;
 type Lane = (typeof LANES)[number];
 const ROLES = LANES.map(({ role }) => role);
@@ -114,12 +113,12 @@ export function hyperdriveApi(accountId: string, token: string, request: (url: s
   };
 }
 
-function configDrift(config: HyperdriveConfig, origin: Origin, role: string): string[] {
+function configDrift(config: HyperdriveConfig, origin: Origin, { role, connections }: Lane): string[] {
   const expected = { host: origin.host, port: origin.port, database: origin.database, user: role } as const;
   return [
     ...(Object.keys(expected) as (keyof typeof expected)[]).filter(key => config.origin[key] !== expected[key]),
     ...(config.caching?.disabled === true ? [] : ["caching"]),
-    ...(config.origin_connection_limit === ORIGIN_CONNECTION_LIMIT ? [] : ["origin_connection_limit"]),
+    ...(config.origin_connection_limit === connections ? [] : ["origin_connection_limit"]),
   ];
 }
 
@@ -147,7 +146,7 @@ export async function provisionLanes(input: {
   const configs = await hyperdrive.list();
   const plan = LANES.map(lane => {
     const config = configs.find(({ name }) => name === lane.configName);
-    const drift = config ? configDrift(config, origin, lane.role) : [];
+    const drift = config ? configDrift(config, origin, lane) : [];
     if (drift.length) throw new Error(`${lane.configName} exists with a different ${drift.join(", ")}. Fix or delete it, then run this again`);
     // A password is readable in neither place, so whichever half is missing needs a new one in both.
     return { ...lane, config, newPassword: !state.roles.includes(lane.role) || !config || input.rotate.includes(lane.lane) };
@@ -157,7 +156,7 @@ export async function provisionLanes(input: {
   print(`Target: ${origin.host}:${origin.port}/${origin.database}, as ${OWNER}`);
   for (const lane of plan) {
     print(`${lane.role}: ${state.roles.includes(lane.role) ? "exists" : "will be created"}${lane.newPassword ? ", gets a new password" : ", keeps its password"}`);
-    print(`${lane.configName}: ${lane.config ? `exists (${lane.config.id})${lane.newPassword ? ", gets the new password" : ""}` : `will be created (caching off, origin limit ${ORIGIN_CONNECTION_LIMIT})`}`);
+    print(`${lane.configName}: ${lane.config ? `exists (${lane.config.id})${lane.newPassword ? ", gets the new password" : ""}` : `will be created (caching off, origin limit ${lane.connections})`}`);
   }
   if (!input.apply) {
     print("SQL, in one transaction:");
@@ -198,7 +197,7 @@ export async function provisionLanes(input: {
       const target = { origin: { scheme: "postgres", ...origin, user: lane.role, password } };
       try {
         if (id) await hyperdrive.update(id, target);
-        else id = (await hyperdrive.create({ name: lane.configName, ...target, caching: { disabled: true }, origin_connection_limit: ORIGIN_CONNECTION_LIMIT })).id;
+        else id = (await hyperdrive.create({ name: lane.configName, ...target, caching: { disabled: true }, origin_connection_limit: lane.connections })).id;
       } catch (error) {
         failures.push(`${lane.role} has a new password that ${lane.configName} did not take. Run again with --apply --rotate=${lane.lane}. ${clean(error).message}`);
         continue;

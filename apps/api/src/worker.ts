@@ -5,6 +5,7 @@ import { withWorkerServices, workerServiceEnvironment } from "./worker-services"
 export { workerServiceEnvironment } from "./worker-services";
 import { healthResponse } from "./domains/platform/health";
 import { databaseConnectionString } from "./database-lane";
+import { executorWakeDelivery } from "./domains/execution/runtime";
 import type { ApiWorkerBindings } from "./worker-bindings";
 import { armSweep } from "./workflows/sweep";
 import { executionRegistrationReceipt, ExecutionRegistrationPendingError, settleExecutionDispatches, withExecutionDispatches } from "@narriflow/services/execution-dispatch-runtime";
@@ -79,6 +80,7 @@ export function createApiWorker(dependencies: ApiWorkerDependencies) {
           if (!independent) current.scope = scope;
           return scope;
         };
+        const wakes = executorWakeDelivery(bindings, work => context.waitUntil(work));
         const runInScope = <T>(operation: () => Promise<T>, independent: boolean): Promise<T> => withWorkerServices(bindings, environment, () => {
           const scope = openScope(independent);
           // The request's own invocation times its phases; an independent RPC runs inside them.
@@ -98,7 +100,7 @@ export function createApiWorker(dependencies: ApiWorkerDependencies) {
                     Object.assign(phases, { handlerMs: handledAt - startedAt, transactions, transactionMs });
                   }
                 }
-              }, { independent, deliver: settleExecutionDispatches });
+              }, { independent, deliver: settleExecutionDispatches, deliverDrains: ids => { void wakes(ids, "background"); } });
             } catch (cause) {
               if (!returned) throw cause;
               // A nested RPC already owns its typed registration failure.

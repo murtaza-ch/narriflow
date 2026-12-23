@@ -1,6 +1,11 @@
 import type { QueryClient } from "@tanstack/query-core";
 import type { InferRequestType } from "hono/client";
-import type { CreateClipFromSelection, RegenerateClipsRequest, SuggestClipEmojis } from "@narriflow/validators/api/clips";
+import type {
+  AnalyzeSpeechCleanupRequest,
+  CreateClipFromSelection,
+  RegenerateClipsRequest,
+  SuggestClipEmojis,
+} from "@narriflow/validators/api/clips";
 import {
   CAMPAIGN_RETRY_OF_HEADER,
   IDEMPOTENCY_KEY_HEADER,
@@ -82,6 +87,18 @@ export const clipCommands = {
   /** AI Caption Emojis by Word Key (`{ emojis }`); writes nothing. Errors: `openai_not_configured`, `openai_rate_limited`, `clip_emoji_suggestion_failed`. */
   suggestEmojis(client: ClipsClient, projectId: string, clipId: string, input: SuggestClipEmojis) {
     return client.projects[":id"].clips[":clipId"].emojis.suggest
+      .$post({ param: { id: projectId, clipId }, json: input })
+      .then((response) => response.json());
+  },
+
+  /**
+   * AI speech cleanup of the clip's saved window: every guarded removal by kind, filtered by level in
+   * the Studio. A settled analysis replays free (`charge.cached`); `fallback` and `nothing` charge
+   * nothing. Save pending edits first: `editorRevision` names the saved document. Errors:
+   * `credits_exhausted` (with the usage details the upgrade prompt reads), `editor_revision_conflict`.
+   */
+  analyzeSpeechCleanup(client: ClipsClient, projectId: string, clipId: string, input: AnalyzeSpeechCleanupRequest) {
+    return client.projects[":id"].clips[":clipId"]["speech-cleanup"].analyze
       .$post({ param: { id: projectId, clipId }, json: input })
       .then((response) => response.json());
   },

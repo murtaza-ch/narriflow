@@ -12,17 +12,23 @@ import {
   clipAspectRatioFromDb,
   clipAspectRatioOptions,
   clipAspectRatioToDb,
-  clipRenderResolutionSchema,
+  clipExportResolutionSchema,
+  clip4kRefusal,
   type ClipAspectRatio,
+  type ClipExportOutputReason,
+  type ClipExportResolution,
   type ClipExportSnapshot,
   type ClipExportStatus,
   type ClipRenderResolution,
   type EditorDocument,
   type PricingTier,
+  clipExportDurationSec,
   clipSourceEdgeSec,
   editorDocumentUsesTransitions,
   isCensorSegmentStale,
   resolvePricingTier,
+  sourceProbeSchema,
+  sourceSupports4k,
 } from "@narriflow/validators";
 import type {
   ExportDownloadGrant,
@@ -31,6 +37,9 @@ import type {
   WorkspaceExportVariant,
 } from "@narriflow/validators/api/exports";
 import { syncClipExportAggregate } from "./clip-export-aggregates";
+import { collectExecutionDispatch } from "./execution-dispatch-runtime";
+import { flushProjectProgressDrains } from "./progress-outbox";
+import { appendWorkflowEvent } from "./workflow-event-append";
 import { flushWorkspaceEvents } from "./workspace-event";
 export { deriveClipExportAggregate } from "./clip-export-aggregate";
 import { hasFeature, requirePlanFeature } from "./plan-features";
@@ -38,7 +47,7 @@ import { brandOwnerForWorkspace, brandOwnerWhereFor } from "./brand-ownership";
 import { analyticsService } from "./analytics.service";
 import { accessibleProjectWhere, guestAccessibleProjectWhere } from "./project-access";
 import { headObject, presignDownloadUrl } from "./r2-storage";
-import { clipExportSubtitleFiles, effectiveCaptionLanguage } from "./clip-export-subtitles";
+import { clipExportSubtitleFiles, effectiveCaptionLanguage, resolveRenderedClipDocument } from "./clip-export-subtitles";
 import { type ActorCheck, workspaceService } from "./workspace.service";
 import { WorkflowRunLifecycle, type WorkflowAttemptRef } from "./workflow-run-lifecycle";
 import { projectHasLiveSource } from "./clip-preparation";
@@ -166,7 +175,7 @@ export function clipExportSubtitleBaseName(clipTitle: string, editorRevision: nu
 export function clipExportDownloadFileName(input: {
   clipTitle: string;
   aspectRatio: ClipAspectRatio;
-  resolution: ClipRenderResolution;
+  resolution: ClipExportResolution;
   editorRevision: number;
 }): string {
   const titleSlug = clipTitleSlug(input.clipTitle);
@@ -179,7 +188,7 @@ export function clipExportDownloadFileName(input: {
 export function buildClipExportFingerprint(input: {
   editorRevision: number;
   aspectRatios: ClipAspectRatio[];
-  resolution: ClipRenderResolution;
+  resolution: ClipExportResolution;
   watermark: boolean;
   /** A dub's video export is its own output, never an ordinary export's match. */
   dubId?: string;
@@ -200,21 +209,36 @@ export function buildClipExportFingerprint(input: {
 }
 
 export interface ClipExportOutput {
-  requested: { resolution: ClipRenderResolution };
-  granted: { resolution: ClipRenderResolution; watermark: boolean };
-  /** Set when the plan changed the requested output. */
-  reason: "plan_limit" | null;
+  requested: { resolution: ClipExportResolution };
+  granted: { resolution: ClipExportResolution; watermark: boolean };
+  /** Set when the granted output differs from the requested one. */
+  reason: ClipExportOutputReason | null;
 }
 
-/** Exports never change silently: callers see what they asked for, what the
- * plan grants, and why the two differ. */
-export function resolveClipExportOutput(tier: PricingTier, requested: ClipRenderResolution): ClipExportOutput {
-  const resolution = requested === "1080p" && !hasFeature(tier, "export.1080p") ? "720p" : requested;
-  const watermark = !hasFeature(tier, "export.noWatermark");
+/** What the plan grants a render nobody chose 4K for: automatic and batch renders, dubs, captioned
+ * videos and reissued files. The type keeps 4K out of them. */
+export function resolvePlanRenderOutput(tier: PricingTier, requested: ClipRenderResolution): { resolution: ClipRenderResolution; watermark: boolean } {
+  return {
+    resolution: requested === "1080p" && !hasFeature(tier, "export.1080p") ? "720p" : requested,
+    watermark: !hasFeature(tier, "export.noWatermark"),
+  };
+}
+
+/** Exports never change silently: callers see what they asked for, what is
+ * granted, and why the two differ. 4K depends on the clip as well as the plan;
+ * the plan is named first because it applies to every clip. */
+export function resolveClipExportOutput(
+  tier: PricingTier,
+  requested: ClipExportResolution,
+  clip: Parameters<typeof clip4kRefusal>[0],
+): ClipExportOutput {
+  const plan = resolvePlanRenderOutput(tier, requested === "4k" ? "1080p" : requested);
+  const refusal = requested !== "4k" ? null : hasFeature(tier, "export.4k") ? clip4kRefusal(clip) : "plan_limit";
+  const resolution = requested === "4k" && !refusal ? "4k" : plan.resolution;
   return {
     requested: { resolution: requested },
-    granted: { resolution, watermark },
-    reason: resolution !== requested || watermark ? "plan_limit" : null,
+    granted: { resolution, watermark: plan.watermark },
+    reason: refusal ?? (resolution !== requested || plan.watermark ? "plan_limit" : null),
   };
 }
 
@@ -299,7 +323,7 @@ export async function findCoveringInFlightExport(
   input: {
     clipId: string;
     editorRevision: number;
-    resolution: ClipRenderResolution;
+    resolution: ClipExportResolution;
     watermark: boolean;
     aspectRatios: ClipAspectRatio[];
   },
@@ -336,7 +360,7 @@ async function upsertClipExport(
     clip: Parameters<typeof frozenClipSnapshot>[0];
     sourceDurationSec: number | null;
     fingerprint: string;
-    resolution: ClipRenderResolution;
+    resolution: ClipExportResolution;
     watermark: boolean;
     aspectRatios: ClipAspectRatio[];
     /** Set for a dub's video export; every other export has none. */
@@ -401,7 +425,7 @@ export async function admitCaptionedExportWithinTransaction(tx: Prisma.Transacti
         },
       });
       if (!clip) throw new ClipExportError("clip_not_found", "Clip not found");
-      const { granted } = resolveClipExportOutput(resolvePricingTier(clip.project.workspace.pricingTier), settings.resolution);
+      const granted = resolvePlanRenderOutput(resolvePricingTier(clip.project.workspace.pricingTier), settings.resolution);
       const aspectRatios = normalizeAspectRatios(settings.aspectRatios);
       const { row } = await upsertClipExport(tx, {
         workspaceId: clip.project.workspaceId,
@@ -461,7 +485,7 @@ export async function admitDubExportWithinTransaction(
     durationSec: clipSourceEdgeSec(clip.project),
     wholeSource: clip.wholeSource,
   }));
-  const { granted } = resolveClipExportOutput(tier, "1080p");
+  const granted = resolvePlanRenderOutput(tier, "1080p");
   const aspectRatios = [target.aspectRatio];
   const { row } = await upsertClipExport(tx, {
     workspaceId: target.workspaceId,
@@ -517,7 +541,7 @@ async function toExportSnapshot(
     row.variants.map(async (variant) => {
       const aspectRatioDb = clipAspectRatioDbSchema.parse(variant.aspectRatio);
       const aspectRatio = clipAspectRatioFromDb[aspectRatioDb];
-      const resolution = clipRenderResolutionSchema.parse(variant.resolution);
+      const resolution = clipExportResolutionSchema.parse(variant.resolution);
       const [previewUrl, downloadUrl] =
         includeDownloadUrls && variant.status === "completed" && variant.storageKey
           ? await Promise.all([
@@ -561,7 +585,7 @@ async function toExportSnapshot(
     editorRevision: row.editorRevision,
     currentEditorRevision: row.clip.editorRevision,
     isOlderVersion: row.clip.editorRevision > row.editorRevision,
-    resolution: clipRenderResolutionSchema.parse(row.resolution),
+    resolution: clipExportResolutionSchema.parse(row.resolution),
     watermark: row.watermark,
     status: row.status as ClipExportStatus,
     progress: row.progress,
@@ -713,7 +737,7 @@ export class ClipExportService {
     input: {
       expectedRevision: number;
       aspectRatios: ClipAspectRatio[];
-      resolution: ClipRenderResolution;
+      resolution: ClipExportResolution;
     },
     idempotencyKey: string,
     mutation?: IntegrationMutation,
@@ -721,11 +745,13 @@ export class ClipExportService {
     await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "processing.consume", mutation);
     const prisma = requirePrisma();
     let clip: NonNullable<Awaited<ReturnType<typeof loadClip>>>;
-    let resolution: ClipRenderResolution;
+    let resolution: ClipExportResolution;
     let watermark: boolean;
     let aspectRatios: ClipAspectRatio[];
     let fingerprint: string;
     let output: ClipExportOutput;
+    let document: EditorDocument;
+    let grantedTier: PricingTier;
     // Whether the prepared document names library files; decides the library lock (see `firstInTransaction`).
     let namesLibraryFiles = false;
     const loadClip = () =>
@@ -751,6 +777,23 @@ export class ClipExportService {
           },
         },
       });
+    /** The output this plan grants the prepared clip, and the fingerprint that names it. */
+    const grantOutput = (tier: PricingTier) => {
+      const rendered = resolveRenderedClipDocument(clip, clipSourceEdgeSec(clip.project));
+      output = resolveClipExportOutput(tier, input.resolution, {
+        sourceSupports4k: sourceSupports4k(sourceProbeSchema.safeParse(clip.project.sourceProbe).data ?? null),
+        durationSec: clipExportDurationSec({ ...rendered, startSec: rendered.clipStartSec, endSec: rendered.clipEndSec }),
+      });
+      ({ resolution, watermark } = output.granted);
+      aspectRatios = normalizeAspectRatios(input.aspectRatios);
+      fingerprint = buildClipExportFingerprint({
+        editorRevision: clip.editorRevision,
+        aspectRatios,
+        resolution,
+        watermark,
+      });
+      grantedTier = tier;
+    };
     const prepare = async () => {
       const loaded = await loadClip();
       if (!loaded) throw new ClipExportError("clip_not_found", "Clip not found");
@@ -760,7 +803,7 @@ export class ClipExportService {
         throw new ClipExportRevisionConflictError(clip.editorRevision);
       }
       await assertExportSourceAvailable(prisma, projectId);
-      const document = decodeClipEditorDocumentFromStorage(clip, {
+      document = decodeClipEditorDocumentFromStorage(clip, {
         durationSec: clipSourceEdgeSec(clip.project),
         wholeSource: clip.wholeSource,
       });
@@ -790,15 +833,7 @@ export class ClipExportService {
         })),
       );
 
-      output = resolveClipExportOutput(tier, input.resolution);
-      ({ resolution, watermark } = output.granted);
-      aspectRatios = normalizeAspectRatios(input.aspectRatios);
-      fingerprint = buildClipExportFingerprint({
-        editorRevision: clip.editorRevision,
-        aspectRatios,
-        resolution,
-        watermark,
-      });
+      grantOutput(tier);
     };
     const accepted = await getOperationReceiptExecutor().execute({
       identity: {
@@ -852,11 +887,17 @@ export class ClipExportService {
               ...accessibleProjectWhere(),
             },
           },
-          select: { editorRevision: true },
+          select: { editorRevision: true, project: { select: { workspace: { select: { pricingTier: true } } } } },
         });
         if (!current) throw new ClipExportError("clip_not_found", "Clip not found");
         if (current.editorRevision !== input.expectedRevision)
           throw new ClipExportRevisionConflictError(current.editorRevision);
+        // Billing changes the plan under the usage lock held above, so this tier is the one that admits the export.
+        const tier = resolvePricingTier(current.project.workspace.pricingTier);
+        if (tier !== grantedTier) {
+          assertClipExportDocumentAllowed(tier, document);
+          grantOutput(tier);
+        }
         const inFlight = await findCoveringInFlightExport(tx, {
           clipId, editorRevision: input.expectedRevision, resolution, watermark, aspectRatios,
         });
@@ -878,6 +919,8 @@ export class ClipExportService {
         // queued nothing. The admission and Clip locks above are re-entrant for it.
         const retried = reused && await requeueFailedExport(tx, projectId, row);
         if (!retried) await new WorkflowRunLifecycle().handoffClipExportWithinTransaction(tx, row.id, scope.workspaceId);
+        // This transaction is the receipt's, not the lifecycle's, so nothing else collects its progress events.
+        for (const id of await flushProjectProgressDrains(tx)) collectExecutionDispatch(tx, id);
         const currentExport = await tx.clipExport.findUniqueOrThrow({ where: { id: row.id }, include: exportInclude });
         return {
           resourceType: "clip_export",
@@ -946,7 +989,7 @@ export class ClipExportService {
     const expiresAt = new Date(Date.now() + EXPORT_DOWNLOAD_TTL_SECONDS * 1000).toISOString();
     const variants = await Promise.all(ready.map(async (variant) => {
       const aspectRatio = clipAspectRatioFromDb[clipAspectRatioDbSchema.parse(variant.aspectRatio)];
-      const resolution = clipRenderResolutionSchema.parse(variant.resolution);
+      const resolution = clipExportResolutionSchema.parse(variant.resolution);
       const fileName = clipExportDownloadFileName({ clipTitle, aspectRatio, resolution, editorRevision: row.editorRevision });
       return {
         variantId: variant.id, aspectRatio, resolution, watermark: variant.watermark, fileName,
@@ -1289,9 +1332,12 @@ export class ClipExportService {
           workspaceId: scope.workspaceId,
           project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() },
         },
-        select: { id: true },
+        select: { projectId: true, clipId: true },
       });
       if (!owned) throw new ClipExportError("export_not_found", "Export not found");
+      // The event below takes the Project row after the export's rows; admission takes them the
+      // other way round, so both hold the Project's admission lock first.
+      await new WorkflowRunLifecycle().lockRenderAdmissionWithinTransaction(tx, owned.projectId, scope.workspaceId);
 
       // Match the worker's child-before-aggregate lock order. A worker which has
       // claimed a variant wins; shared runs and already rendering variants continue.
@@ -1318,7 +1364,20 @@ export class ClipExportService {
       if (cancelled.count === 0) return false;
 
       await syncClipExportAggregate(tx, exportId);
+      // Open pages follow exports on the Project's live channel. Pending variants always wait on a
+      // live run (`handoffClipExportWithinTransaction`), which is the run this change belongs to.
+      const run = await tx.workflowRun.findFirst({
+        where: { projectId: owned.projectId, stage: "clip_rendering", status: { in: ["queued", "running", "waiting"] } },
+        select: { id: true, attemptId: true, status: true, progress: true },
+      });
+      if (run) await appendWorkflowEvent(tx, {
+        projectId: owned.projectId, workflowRunId: run.id, attemptId: run.attemptId ?? run.id,
+        stage: "clip_rendering", status: run.status as "queued" | "running" | "waiting", progress: run.progress, errorCode: null,
+        transition: `export_cancelled:${exportId}:${completedAt.getTime()}`,
+        changes: [{ kind: "export", id: exportId, clipId: owned.clipId, status: "failed" }],
+      });
       await flushWorkspaceEvents(tx);
+      for (const id of await flushProjectProgressDrains(tx)) collectExecutionDispatch(tx, id);
       return true;
     });
   }

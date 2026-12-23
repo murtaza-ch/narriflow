@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSignIn, useSignUp } from "@clerk/nextjs";
-import { Box, Dialog, Flex, InputGroup, Stack, Text } from "@chakra-ui/react";
+import { Box, Checkbox, Dialog, Flex, InputGroup, Stack, Text } from "@chakra-ui/react";
 import { ArrowRight, LockKeyhole, Mail, ShieldCheck } from "lucide-react";
 import { Button } from "@narriflow/ui/components/button";
 import { Input } from "@narriflow/ui/components/input";
@@ -42,6 +42,7 @@ export function AuthForm({
   const [formMode, setFormMode] = useState(mode);
   const [step, setStep] = useState<AuthStep>("credentials");
   const [email, setEmail] = useState(initialEmail ?? "");
+  const [productUpdates, setProductUpdates] = useState(false);
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -156,7 +157,7 @@ export function AuthForm({
         await signIn.create({ strategy: "reset_password_email_code", identifier: email.trim() });
         setStep("reset-password");
       } else if (formMode === "sign-up") {
-        await finish(await advanceSignUp(await signUp.create({ emailAddress: email.trim(), password })));
+        await finish(await advanceSignUp(await signUp.create({ emailAddress: email.trim(), password, unsafeMetadata: { productUpdates } })));
       } else {
         await finish(await advanceSignIn(await signIn.create({ identifier: email.trim(), password })));
       }
@@ -172,7 +173,7 @@ export function AuthForm({
         return;
       }
       const attempt = formMode === "sign-up" ? signUpHook.signUp : signInHook.signIn;
-      await attempt?.authenticateWithRedirect({ strategy: selected, redirectUrl: oauthCallbackHref(destination), redirectUrlComplete: completion });
+      await attempt?.authenticateWithRedirect({ ...(formMode === "sign-up" ? { unsafeMetadata: { productUpdates } } : {}), strategy: selected, redirectUrl: oauthCallbackHref(destination), redirectUrlComplete: completion });
     });
   }
 
@@ -215,6 +216,11 @@ export function AuthForm({
         </Dialog.Description>
       </Stack>
     </Stack>
+    {formMode === "sign-up" && showProviders && <Checkbox.Root size="sm" checked={productUpdates} disabled={pending} onCheckedChange={({ checked }) => setProductUpdates(checked === true)}>
+      <Checkbox.HiddenInput />
+      <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
+      <Checkbox.Label>Email me Narriflow product updates (optional)</Checkbox.Label>
+    </Checkbox.Root>}
     {showProviders && <>
       <AuthModeTabs mode={formMode === "sign-up" ? "sign-up" : "sign-in"} destination={destination} disabled={pending} />
       {/* No rule or label: the section gap alone separates the providers from email. */}

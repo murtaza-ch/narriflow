@@ -137,7 +137,14 @@ export function createTranscriptionAdmission(input: { database: PrismaClient; wo
           if (plan.kind === "completed") return plan;
           const transcript = await tx.transcript.findUnique({ where: { projectId: run.projectId }, include: { sourceAudio: true } });
           const audio = transcript?.sourceAudio;
-          if (!audio) return { kind: "audio_pending", dispatchIds: [] };
+          if (!audio) {
+            const project = await tx.project.findUniqueOrThrow({ where: { id: run.projectId }, select: { ingestStatus: true } });
+            if (project.ingestStatus !== "ready") return { kind: "audio_pending", dispatchIds: [] };
+            // Source Audio is committed before the video is accepted, or never: an import with supplied or
+            // switched-off captions takes none. A later generation that must transcribe would wait forever.
+            await input.workflow.failUnacquiredWithinTransaction(tx, run, prospectiveToken, "source_audio_unavailable");
+            return { kind: "terminal", disposition: { disposition: "failed", failureCode: "source_audio_unavailable" }, dispatchIds: [] };
+          }
           const units = scribeConcurrencyUnits(audio.durationSeconds);
           if (units > input.maxUnits) throw new RangeError("Scribe concurrency cap cannot admit this source's weight");
           const capacity = await readScribeCapacityWithinTransaction(tx, run.id);

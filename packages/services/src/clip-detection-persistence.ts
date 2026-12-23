@@ -2,16 +2,42 @@ import { Prisma } from "@prisma/client";
 import { BRAND_DEFAULT_CAPTION_PRESET_ID, DEFAULT_CAPTION_EMOJI_DENSITY, DEFAULT_CAPTION_PRESET, EDITOR_DOCUMENT_VERSION, NO_DEFAULT_SCENE_BLOCKS, brandProfileSnapshotSchema, brandTemplateSnapshotSchema,
   insertDefaultSceneBlocks, type DefaultSceneBlocks,
   brandTitleOrDefault, captionPresetSchema, titleTextLayer,
-  captionWordKey, captionedVideoFramingEdits, clipEmphasisWords, clipSourceEdgeSec, decodeQuietRanges, detectClipCleanupRanges, encodedQuietRangesSchema, getCaptionPresetById,
-  isBrandDefaultCaptionPresetId, replaceCaptionEmojis, selectCaptionEmojiPicks, studioEditsSchema, studioLayoutSchema, studioMusicBlockSchema,
-  type BrollCue, type CaptionEmojiPick, type CaptionPreset, type ClipCategory, type ClipPlatformTarget, type EncodedQuietRanges, type ContentPack,
-  type BrandTitle, type FillerTaggingOutcome, type SourceRange, type StudioEdits, type StudioLayout, type TranscriptUtterance } from "@narriflow/validators";
+  audioEventsSchema, buildSpeechCleanupProposal, finalizeSpeechCleanup, captionWordKey, captionedVideoFramingEdits, clipEmphasisWords, clipSourceEdgeSec, decodePauseRanges, encodedPauseRangesSchema, getCaptionPresetById,
+  isBrandDefaultCaptionPresetId, replaceCaptionEmojis, ruleFallbackForAi, selectCaptionEmojiPicks, studioEditsSchema, studioLayoutSchema, studioMusicBlockSchema,
+  type AiCleanupItem, type AudioEvent, type BrollCue, type CaptionEmojiPick, type CaptionPreset, type ClipCategory, type ClipPlatformTarget, type ClipWindow, type EncodedPauseRanges, type ContentPack,
+  type BrandTitle, type SourceRange, type SpeechCleanupSettings, type StudioEdits, type StudioLayout, type TranscriptUtterance } from "@narriflow/validators";
 import { canonicalizeDocument, encodeClipEditorDocumentForStorage } from "./clip-editor-document-persistence";
 import { clipEmojiWords } from "./clip-emoji-suggestion";
 import { clipEditedDurationSec, clipTitleWords } from "./clip-title-text";
 
-/** Cleanup a generation asked for, with what it needs per clip. */
-export interface DetectedClipCleanup { removeSilences: boolean; removeFillerWords: boolean; quietRanges: EncodedQuietRanges | null; languageCode: string | null; aiFillers: FillerTaggingOutcome | null }
+/** Speech cleanup a generation asked for, with the source's measurements (each null when not measured). */
+export interface DetectedClipCleanup { settings: SpeechCleanupSettings; pauseRanges: EncodedPauseRanges | null; audioEvents: AudioEvent[] | null; languageCode: string | null }
+
+/** The source utterances that can matter to a clip window: those within a second of it. Cleanup reads source words (as the
+ * Studio's analysis does), so word ids agree with a Speech Cleanup Analysis of the same window. */
+export function utterancesNear(utterances: readonly TranscriptUtterance[], windows: readonly ClipWindow[]): TranscriptUtterance[] {
+  return utterances.filter((utterance) => windows.some((window) => utterance.endSec > window.startSec - 1 && utterance.startSec < window.endSec + 1));
+}
+
+/** One generated clip's cleanup cuts: AI items when the clip has an analysis (`aiItems`, filtered by the settings' levels), else
+ * Rule-based; an AI clip without an analysis gets `ruleFallbackForAi`. Missing Pause Ranges cut no pauses. */
+export function clipCleanupCuts(cleanup: DetectedClipCleanup, pauseRanges: readonly SourceRange[] | null, utterances: readonly TranscriptUtterance[], window: ClipWindow,
+  aiItems: readonly AiCleanupItem[] | null): SourceRange[] {
+  const settings = cleanup.settings.mode === "ai" && !aiItems ? ruleFallbackForAi(cleanup.settings) : cleanup.settings;
+  if (settings.mode === "off") return [];
+  return buildSpeechCleanupProposal({ utterances: utterancesNear(utterances, [window]), window, languageCode: cleanup.languageCode, existingDeleted: [], pauseRanges,
+    audioEvents: cleanup.audioEvents, settings, aiItems }).cuts;
+}
+/** A clip's AI items on their own at the generation's settings, finalized as the clip's cuts are. `cuts` is what an AI
+ *  cleanup charge pays for: empty means the analysis removes nothing from this clip (pause cuts are Rule-based).
+ *  `overLimit`: the AI cuts, extensions included, pass 30% of the clip, so the clip takes Rule-based cleanup instead. */
+export function clipAiCleanup(cleanup: DetectedClipCleanup, utterances: readonly TranscriptUtterance[], window: ClipWindow, aiItems: readonly AiCleanupItem[]): { cuts: SourceRange[]; overLimit: boolean } {
+  if (cleanup.settings.mode !== "ai" || aiItems.length === 0) return { cuts: [], overLimit: false };
+  const proposal = buildSpeechCleanupProposal({ utterances: utterancesNear(utterances, [window]), window, languageCode: cleanup.languageCode, existingDeleted: [],
+    pauseRanges: cleanup.pauseRanges ? decodePauseRanges(cleanup.pauseRanges) : null, audioEvents: cleanup.audioEvents, settings: cleanup.settings, aiItems });
+  const ai = finalizeSpeechCleanup(proposal, proposal.items.filter((item) => item.selected && item.source === "ai").map((item) => item.id));
+  return { cuts: ai.aiOverLimit ? [] : ai.cuts, overLimit: ai.aiOverLimit };
+}
 export interface DetectedClipSeed { captionPreset: CaptionPreset; studioEdits: StudioEdits; sourceDurationSec: number | null; wholeSource: boolean; cleanup: DetectedClipCleanup;
   /** AI emoji picks over the whole source by Word Key; null when the generation adds none. */
   emojiPicks: CaptionEmojiPick[] | null;
@@ -126,7 +152,7 @@ function runCaptionStyle(brandSnapshot: unknown, captionPresetId: string | null 
 }
 
 export function prepareDetectedClipSeed(project: { brandSnapshot: unknown; brandProfileSnapshot: unknown; sourceDurationSeconds: number | null; sourceProbe?: unknown } | null,
-  contentPack: ContentPack | null, source: { quietRanges: unknown; languageCode: string | null; aiFillers?: FillerTaggingOutcome | null; emojiPicks?: CaptionEmojiPick[] | null;
+  contentPack: ContentPack | null, source: { pauseRanges: unknown; audioEvents: unknown; languageCode: string | null; emojiPicks?: CaptionEmojiPick[] | null;
     defaultScenes?: DefaultSceneBlocks | null }): DetectedClipSeed {
     const resolvedCaptionPreset = runDefaultCaptionPreset(project?.brandSnapshot, contentPack);
     // A caption-only generation's clip is its whole source (see
@@ -144,10 +170,10 @@ export function prepareDetectedClipSeed(project: { brandSnapshot: unknown; brand
       "brand-music",
     );
 
-    // Stored quiet ranges that fail the schema count as not measured.
-    const quietRanges = encodedQuietRangesSchema.safeParse(source.quietRanges);
-    const cleanup = { removeSilences: contentPack?.removeSilences ?? false, removeFillerWords: contentPack?.removeFillerWords ?? false,
-      quietRanges: quietRanges.success ? quietRanges.data : null, languageCode: source.languageCode, aiFillers: source.aiFillers ?? null };
+    // Stored measurements that fail their schema count as not measured.
+    const pauseRanges = encodedPauseRangesSchema.safeParse(source.pauseRanges), audioEvents = audioEventsSchema.safeParse(source.audioEvents);
+    const cleanup: DetectedClipCleanup = { settings: contentPack?.speechCleanup ?? { mode: "off" }, pauseRanges: pauseRanges.success ? pauseRanges.data : null,
+      audioEvents: audioEvents.success ? audioEvents.data : null, languageCode: source.languageCode };
     return { captionPreset: resolvedCaptionPreset, studioEdits, sourceDurationSec: project ? clipSourceEdgeSec(project) : null, wholeSource, cleanup, emojiPicks: source.emojiPicks ?? null,
       title: projectBrandTitle(project?.brandSnapshot), defaultScenes: wholeSource ? NO_DEFAULT_SCENE_BLOCKS : source.defaultScenes ?? NO_DEFAULT_SCENE_BLOCKS };
 }
@@ -188,17 +214,17 @@ function clipSeedEmojis(seed: DetectedClipSeed, clip: DetectedClip, deletedRange
 }
 
 /** One canonical Editor Document writer is shared by worker and durable selection. `utterances` is the
- * source transcript the clips were sliced from (the selection capsule's). */
+ * source transcript the clips were sliced from (the selection capsule's), or at least every utterance near
+ * the clips (`utterancesNear`). `aiItems` holds the AI cleanup analysis of a clip by its place in `clips`;
+ * any other clip gets Rule-based cleanup. */
 export function buildDetectedClipRows(input: { projectId: string; workflowRunId: string; clips: DetectedClip[]; llmMeta: LlmMeta; seed: DetectedClipSeed;
-  utterances: readonly TranscriptUtterance[] }) {
+  utterances: readonly TranscriptUtterance[]; aiItems?: ReadonlyMap<number, readonly AiCleanupItem[]> }) {
   const { projectId, workflowRunId, clips, llmMeta, seed, utterances } = input;
   const { cleanup } = seed;
-  const quietRanges = cleanup.quietRanges ? decodeQuietRanges(cleanup.quietRanges) : null;
-  const aiFillerKeys = cleanup.aiFillers ? new Set(cleanup.aiFillers.keys) : null;
+  const pauseRanges = cleanup.settings.mode !== "off" && cleanup.pauseRanges ? decodePauseRanges(cleanup.pauseRanges) : null;
     return clips.map((clip, i) => {
       const emphasisWords = clipEmphasisWords(clip.emphasisWords ?? [], clip.transcriptSlice);
-      const deletedRanges = detectClipCleanupRanges(clip.transcriptSlice, { startSec: clip.startSec, endSec: clip.endSec },
-        { removeSilences: cleanup.removeSilences, removeFillerWords: cleanup.removeFillerWords, quietRanges, languageCode: cleanup.languageCode, aiFillerKeys });
+      const deletedRanges = clipCleanupCuts(cleanup, pauseRanges, utterances, { startSec: clip.startSec, endSec: clip.endSec }, input.aiItems?.get(i) ?? null);
       const source = { durationSec: seed.sourceDurationSec, wholeSource: seed.wholeSource };
       // Default scenes go in through the Editor Document action on the canonical document, so the
       // outro lands on the cut plan's end; a block that does not fit is skipped and the clip is kept.

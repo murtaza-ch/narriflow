@@ -161,6 +161,7 @@ export async function admitRenderGroupsWithinTransaction(
         variant.clip.projectId !== input.projectId ||
         variant.clipId !== config.clipId ||
         variant.resolution !== config.resolution ||
+        (config.aspectRatio !== undefined && variant.aspectRatio !== config.aspectRatio) ||
         (variant.exportVariant?.exportId ?? null) !== config.exportId ||
         (variant.editorRevision ?? variant.clip.editorRevision) !== config.editorRevision ||
         (frozen &&
@@ -263,10 +264,9 @@ function classifyMembers<Variant extends VariantRow>(groups: readonly GroupConfi
   const current = (member: MemberRow) => {
     const variant = variantsById.get(member.clipRenderId), group = groupsById.get(member.groupId);
     if (!variant || !group || variant.workflowRunId !== group.workflowRunId || variant.clipId !== group.clipId) return false;
-    const configuration: unknown = JSON.parse(group.exportIdentity);
-    if (!Array.isArray(configuration) || configuration.length !== 5) throw new Error("Invalid frozen render group configuration");
-    return variant.resolution === configuration[3] && (variant.editorRevision ?? variant.clip.editorRevision) === configuration[2] &&
-      (variant.exportVariant?.exportId ?? null) === configuration[1] && (!variant.exportVariant || variant.exportVariant.watermark === configuration[4]);
+    const configuration = renderGroupConfigurationFromIdentity(group.clipId, group.exportIdentity);
+    return variant.resolution === configuration.resolution && (variant.editorRevision ?? variant.clip.editorRevision) === configuration.editorRevision &&
+      (variant.exportVariant?.exportId ?? null) === configuration.exportId && (!variant.exportVariant || variant.exportVariant.watermark === configuration.watermark);
   };
   const snapshots = new Map<string, Array<Omit<MemberSnapshot, "variant"> & { variant: Variant | null }>>();
   const newlySuperseded: MemberRow[] = [];

@@ -13,6 +13,7 @@ import { SourceComposer } from "@/app/_components/source-composer/source-compose
 import { checkSourceFile, checkSourceLink, type LinkProblem } from "@/app/_components/source-composer/source-checks";
 import { forgetDrivePick, receiveDrivePick, receiveHandedOffFile } from "@/app/_components/source-composer/source-handoff";
 import { clipLengthsTooLong, processedSeconds } from "../../_shared/clip-limit-and-lengths";
+import { speechCleanupCreditEstimate, speechCleanupCreditLine } from "../../_shared/speech-cleanup-options";
 import { LENGTH_UNAVAILABLE_LABEL } from "../../_shared/processing-timeline";
 import { PlanLimitNotice } from "../../_components/plan-limit-notice";
 import { LanguageSelect } from "./language-select";
@@ -344,6 +345,7 @@ export function UploadShell({
   // The length field says why. Submitting would spend credits on a run that can't make a clip.
   const tooShort = mode === "clip" && !frozenSetup && clipLengthsTooLong(clip.clipLengthRanges, videoSec);
   const submitDisabled = busy || !file || !title.trim() || tooShort;
+  const cleanupCreditLine = mode === "clip" && !frozenSetup ? speechCleanupCreditLine(speechCleanupCreditEstimate(clip.speechCleanup, clip, videoSec), clip.speechCleanup) : null;
   const fit = planFit(usageSummary, durationSec, "Credits confirmed after upload");
 
   function chooseLink(url: string, provider: LinkProviderId) {
@@ -574,10 +576,8 @@ export function UploadShell({
                 setCaptionPreset={(captionPreset) => recipeForm.setClip({ captionPreset })}
                 autoHook={clip.autoHook}
                 setAutoHook={(autoHook) => recipeForm.setClip({ autoHook })}
-                removeSilences={clip.removeSilences}
-                setRemoveSilences={(removeSilences) => recipeForm.setClip({ removeSilences })}
-                removeFillerWords={clip.removeFillerWords}
-                setRemoveFillerWords={(removeFillerWords) => recipeForm.setClip({ removeFillerWords })}
+                speechCleanup={clip.speechCleanup}
+                setSpeechCleanup={(speechCleanup) => recipeForm.setClip({ speechCleanup })}
                 addEmojis={clip.addEmojis}
                 setAddEmojis={(addEmojis) => recipeForm.setClip({ addEmojis })}
                 specificMoments={clip.specificMoments}
@@ -621,6 +621,11 @@ export function UploadShell({
                   onDiscard={() => void uploadAdapter.discard()}
                 />
               </HStack>
+              {cleanupCreditLine && (
+                <Text fontSize="12px" color="fg.muted" textAlign="center" fontVariantNumeric="tabular-nums">
+                  {cleanupCreditLine}
+                </Text>
+              )}
             </Stack>
           }
         />

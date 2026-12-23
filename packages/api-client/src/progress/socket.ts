@@ -17,7 +17,6 @@ export interface ProgressSocketOptions {
   createSocket?(url: string): WebSocket;
   sleep?(ms: number, signal: AbortSignal): Promise<void>;
   random?(): number;
-  idleTimeoutMs?: number;
 }
 /** A longer `Retry-After` is clamped to this, so a channel never stays down for good on one answer. */
 export const MAX_STREAM_RETRY_AFTER_SECONDS = 300;
@@ -27,6 +26,10 @@ export const PROGRESS_TICKET_TIMEOUT_MS = 10_000;
 export const PROGRESS_STABLE_OPEN_MS = 10_000;
 /** The server waits this long for a renewal before closing; the client gives up at the same bound. */
 export const PROGRESS_RENEWAL_TIMEOUT_MS = 10_000;
+/** One ping per period, answered by the runtime without waking the server. A period that brings no frame at all ends
+ * the connection, so a stalled one is replaced within two. The check counts periods, not time: a hidden tab's timer
+ * fires about once a minute, and a clock would call its healthy connection silent. */
+export const PROGRESS_HEARTBEAT_MS = 10_000;
 const error = (code: string, message: string) => new ApiError({ code, message, status: 0 });
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -38,16 +41,16 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 class ApplicationFailure extends Error { constructor(readonly original: unknown) { super("Progress consumer failed"); } }
 
 /** One bounded queue, rather than one Promise per received message. */
-async function* messages(socket: WebSocket, signal: AbortSignal, idleTimeoutMs: number): AsyncGenerator<string> {
+async function* messages(socket: WebSocket, signal: AbortSignal): AsyncGenerator<string> {
   const queue: string[] = [];
   let finished = false;
   let failure: ApiError | undefined;
   let wake = () => {};
-  let lastReceived = Date.now();
+  let silent = false;
   const end = () => { finished = true; wake(); };
   const fail = (value: ApiError) => { failure = value; end(); socket.close(); };
   const onMessage = (event: MessageEvent) => {
-    lastReceived = Date.now();
+    silent = false;
     if (event.data === "pong") return;
     if (typeof event.data !== "string" || new TextEncoder().encode(event.data).byteLength > PROGRESS_FRAME_MAX_BYTES || queue.length >= 256) {
       fail(error("stream_protocol", "Progress exceeded its frame or queue limit.")); return;
@@ -60,9 +63,10 @@ async function* messages(socket: WebSocket, signal: AbortSignal, idleTimeoutMs: 
   socket.addEventListener("error", onError);
   signal.addEventListener("abort", end, { once: true });
   const timer = setInterval(() => {
-    if (Date.now() - lastReceived >= idleTimeoutMs) fail(error(CLIENT_ERROR_CODES.streamIdle, "The progress connection went silent."));
-    else if (socket.readyState === 1) socket.send("ping");
-  }, Math.min(20_000, Math.max(10, Math.floor(idleTimeoutMs / 2))));
+    if (silent) { fail(error(CLIENT_ERROR_CODES.streamIdle, "The progress connection went silent.")); return; }
+    silent = true;
+    if (socket.readyState === 1) socket.send("ping");
+  }, PROGRESS_HEARTBEAT_MS);
   try {
     while (!signal.aborted) {
       if (queue.length) { yield queue.shift()!; continue; }
@@ -129,7 +133,7 @@ export async function runProgressSocket(options: ProgressSocketOptions): Promise
         url.searchParams.set("ticket", ticket.ticket);
         if (projectId !== null) url.searchParams.set("sinceSeq", String(cursor));
         const socket = (options.createSocket ?? ((address) => new WebSocket(address)))(url.href);
-        for await (const raw of messages(socket, connection.signal, options.idleTimeoutMs ?? 45_000)) {
+        for await (const raw of messages(socket, connection.signal)) {
           let frame;
           try { frame = progressSocketFrameSchema.parse(JSON.parse(raw)); }
           catch { throw error("stream_protocol", "Progress sent an invalid frame."); }

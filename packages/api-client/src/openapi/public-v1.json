@@ -493,15 +493,127 @@
                 "type": "boolean",
                 "default": true
               },
-              "removeSilences": {
-                "type": "boolean",
-                "default": false,
-                "description": "Cut pauses where the audio is quiet from each clip"
-              },
-              "removeFillerWords": {
-                "type": "boolean",
-                "default": false,
-                "description": "Cut hesitation sounds such as um and uh from each clip, in any transcript language"
+              "speechCleanup": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "enum": [
+                          "off"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "mode"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "enum": [
+                          "rule"
+                        ]
+                      },
+                      "pauses": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "off",
+                              "light",
+                              "balanced",
+                              "aggressive"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "minPauseSec": {
+                                "type": "number",
+                                "minimum": 0.3,
+                                "maximum": 3
+                              }
+                            },
+                            "required": [
+                              "minPauseSec"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "fillers": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "hesitation",
+                            "stutter",
+                            "stutter_content",
+                            "you_know",
+                            "i_mean",
+                            "kind_of_sort_of",
+                            "like",
+                            "yeah"
+                          ]
+                        },
+                        "maxItems": 8
+                      }
+                    },
+                    "required": [
+                      "mode",
+                      "pauses",
+                      "fillers"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "enum": [
+                          "ai"
+                        ]
+                      },
+                      "pauses": {
+                        "type": "string",
+                        "enum": [
+                          "off",
+                          "light",
+                          "balanced",
+                          "aggressive"
+                        ]
+                      },
+                      "fillers": {
+                        "type": "string",
+                        "enum": [
+                          "off",
+                          "light",
+                          "balanced"
+                        ]
+                      },
+                      "badTakes": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "mode",
+                      "pauses",
+                      "fillers",
+                      "badTakes"
+                    ],
+                    "additionalProperties": false
+                  }
+                ],
+                "default": {
+                  "mode": "off"
+                },
+                "description": "Pause, filler and bad-take removal for each new clip. Omitted is off. rule is free and deterministic. ai costs 1 credit per started clip minute of each delivered clip; when the AI answer fails, the clip gets rule cleanup and is not charged"
               },
               "addEmojis": {
                 "type": "boolean",
@@ -1184,15 +1296,127 @@
             "type": "boolean",
             "default": true
           },
-          "removeSilences": {
-            "type": "boolean",
-            "default": false,
-            "description": "Cut pauses where the audio is quiet from each clip"
-          },
-          "removeFillerWords": {
-            "type": "boolean",
-            "default": false,
-            "description": "Cut hesitation sounds such as um and uh from each clip, in any transcript language"
+          "speechCleanup": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "off"
+                    ]
+                  }
+                },
+                "required": [
+                  "mode"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "rule"
+                    ]
+                  },
+                  "pauses": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "off",
+                          "light",
+                          "balanced",
+                          "aggressive"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "minPauseSec": {
+                            "type": "number",
+                            "minimum": 0.3,
+                            "maximum": 3
+                          }
+                        },
+                        "required": [
+                          "minPauseSec"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "fillers": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "hesitation",
+                        "stutter",
+                        "stutter_content",
+                        "you_know",
+                        "i_mean",
+                        "kind_of_sort_of",
+                        "like",
+                        "yeah"
+                      ]
+                    },
+                    "maxItems": 8
+                  }
+                },
+                "required": [
+                  "mode",
+                  "pauses",
+                  "fillers"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "ai"
+                    ]
+                  },
+                  "pauses": {
+                    "type": "string",
+                    "enum": [
+                      "off",
+                      "light",
+                      "balanced",
+                      "aggressive"
+                    ]
+                  },
+                  "fillers": {
+                    "type": "string",
+                    "enum": [
+                      "off",
+                      "light",
+                      "balanced"
+                    ]
+                  },
+                  "badTakes": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "mode",
+                  "pauses",
+                  "fillers",
+                  "badTakes"
+                ],
+                "additionalProperties": false
+              }
+            ],
+            "default": {
+              "mode": "off"
+            },
+            "description": "Pause, filler and bad-take removal for each new clip. Omitted is off. rule is free and deterministic. ai costs 1 credit per started clip minute of each delivered clip; when the AI answer fails, the clip gets rule cleanup and is not charged"
           },
           "addEmojis": {
             "type": "boolean",
@@ -2522,7 +2746,8 @@
                     "type": "string",
                     "enum": [
                       "720p",
-                      "1080p"
+                      "1080p",
+                      "4k"
                     ]
                   }
                 },
@@ -2538,7 +2763,8 @@
                     "type": "string",
                     "enum": [
                       "720p",
-                      "1080p"
+                      "1080p",
+                      "4k"
                     ]
                   },
                   "watermark": {
@@ -2557,9 +2783,12 @@
                   "null"
                 ],
                 "enum": [
-                  "plan_limit"
+                  "plan_limit",
+                  "source_resolution",
+                  "clip_length",
+                  null
                 ],
-                "description": "Why the granted output differs from the request"
+                "description": "Why the granted output differs from the request: the plan, a source without 4K resolution, or a clip too long for 4K"
               }
             },
             "required": [
@@ -2615,7 +2844,8 @@
             "type": "string",
             "enum": [
               "720p",
-              "1080p"
+              "1080p",
+              "4k"
             ]
           },
           "watermark": {
@@ -2669,7 +2899,8 @@
                   "type": "string",
                   "enum": [
                     "720p",
-                    "1080p"
+                    "1080p",
+                    "4k"
                   ]
                 },
                 "status": {
@@ -2752,7 +2983,8 @@
             "type": "string",
             "enum": [
               "720p",
-              "1080p"
+              "1080p",
+              "4k"
             ]
           },
           "callback": {
@@ -2819,7 +3051,8 @@
                   "type": "string",
                   "enum": [
                     "720p",
-                    "1080p"
+                    "1080p",
+                    "4k"
                   ]
                 },
                 "watermark": {
@@ -6663,7 +6896,7 @@
         "tags": [
           "Exports"
         ],
-        "description": "Exports the exact editor revision in the selected formats. The response reports any plan limit applied to resolution or watermark.",
+        "description": "Exports the exact editor revision in the selected formats. The response reports the resolution and watermark granted, and in `output.reason` why they differ from the request: `plan_limit`, `source_resolution` (4K needs a source video in 4K) or `clip_length` (the clip is too long for 4K).",
         "parameters": [
           {
             "schema": {

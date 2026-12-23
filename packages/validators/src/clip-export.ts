@@ -1,7 +1,7 @@
 import { z } from "zod";
 import {
   clipAspectRatioSchema,
-  clipRenderResolutionSchema,
+  clipExportResolutionSchema,
   clipRenderStatusSchema,
 } from "./clip";
 
@@ -13,13 +13,18 @@ export const clipExportStatusSchema = z.enum([
   "failed",
 ]);
 
+/** Why an export is delivered differently than it was asked for: the plan, a source without the pixels
+ * for 4K, or a clip too long for 4K. */
+export const clipExportOutputReasonSchema = z.enum(["plan_limit", "source_resolution", "clip_length"]);
+export type ClipExportOutputReason = z.infer<typeof clipExportOutputReasonSchema>;
+
 /** A user-confirmed, revision-bound export request. The client sends the
  * revision it just flushed; the server rejects a mismatch instead of silently
  * exporting different content. */
 export const createClipExportSchema = z.object({
   expectedRevision: z.number().int().nonnegative(),
   aspectRatios: z.array(clipAspectRatioSchema).min(1).max(4).default(["9:16"]),
-  resolution: clipRenderResolutionSchema.default("1080p"),
+  resolution: clipExportResolutionSchema.default("1080p"),
 });
 
 export const createClipShareLinkSchema = z.object({
@@ -29,7 +34,7 @@ export const createClipShareLinkSchema = z.object({
 export const clipExportVariantSnapshotSchema = z.object({
   id: z.string().uuid(),
   aspectRatio: clipAspectRatioSchema,
-  resolution: clipRenderResolutionSchema,
+  resolution: clipExportResolutionSchema,
   watermark: z.boolean(),
   status: clipRenderStatusSchema,
   sizeBytes: z.number().nullable(),
@@ -50,7 +55,7 @@ export const clipExportSnapshotSchema = z.object({
   editorRevision: z.number().int().nonnegative(),
   currentEditorRevision: z.number().int().nonnegative(),
   isOlderVersion: z.boolean(),
-  resolution: clipRenderResolutionSchema,
+  resolution: clipExportResolutionSchema,
   watermark: z.boolean(),
   status: clipExportStatusSchema,
   progress: z.number().int().min(0).max(100),

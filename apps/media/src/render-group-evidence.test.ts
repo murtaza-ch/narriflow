@@ -87,3 +87,20 @@ test("an encode's split progress stdout reaches the bridge through the renderer'
     control.close();
   } finally { bridge.stop(true); await rm(work, { recursive: true, force: true }); }
 });
+
+test("a request cut off by the render's own time limit reports that limit, not a lost attempt", async () => {
+  const { input, renderId } = await fixtureInput();
+  const controller = new AbortController(), limit = Object.assign(new Error("Render deadline exceeded"), { code: "render_deadline_exceeded" });
+  // The bridge never answers; only the signal ends the request.
+  const bridge = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Promise<Response>(() => undefined) });
+  try {
+    const control = renderControlPorts(new URL(`http://127.0.0.1:${bridge.port}/bridge`), controller.signal);
+    await renderGroup({ input, attemptToken: crypto.randomUUID(), work: "/tmp/unused", signal: controller.signal,
+      ports: { request: control.request, progress: control.progress, sourceUrl: name => `https://assets.example/${name}`, renderIds: [renderId] } });
+    const clip = (captured as unknown as { clip: { failClipRenderVariant(attempt: unknown, id: string, code: string): Promise<void> } }).clip;
+    const pending = clip.failClipRenderVariant(null, renderId, "ffmpeg_render_failed").then(() => null, (error: unknown) => error);
+    await Bun.sleep(50);
+    controller.abort(limit);
+    expect(await pending).toBe(limit);
+  } finally { bridge.stop(true); }
+});

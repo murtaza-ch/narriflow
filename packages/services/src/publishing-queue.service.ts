@@ -7,13 +7,13 @@ import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import {
 	clipAspectRatioFromDb,
+	clipRenderResolutionSchema,
 	postingScheduleSchema,
 	SOCIAL_PROVIDER_CAPABILITIES,
 	socialCaptionLength,
 	socialProviderMediaIssue,
 	sortedPostingSchedule,
 	type AcceptSocialPostProposalInput,
-	type ClipRenderResolution,
 	type PostingSchedule,
 	type ProposeSocialPostInput,
 	type SocialPlatform,
@@ -28,7 +28,7 @@ import type { IntegrationMutation } from "./operation-receipt";
 import { getOperationReceiptExecutor } from "./operation-receipt-runtime";
 import { nextFreeSlots, parsePostingSchedule } from "./posting-schedule";
 import { accessibleProjectWhere } from "./project-access";
-import type { PublicationSlotQueue } from "./social-publication-scheduling";
+import { EXPORT_4K_POSTING_MESSAGE, type PublicationSlotQueue } from "./social-publication-scheduling";
 import { createProductionSocialPublicationScheduling, socialPublicationScheduling } from "./social-publication-scheduling-runtime";
 import { workspaceService } from "./workspace.service";
 import { hasFeature, requirePlanFeature } from "./plan-features";
@@ -247,6 +247,7 @@ export const publishingQueue = {
 						projectId: true,
 						editorRevision: true,
 						watermark: true,
+						resolution: true,
 						clip: { select: { editorRevision: true } },
 						variants: { select: { id: true, aspectRatio: true, status: true, storageKey: true, sizeBytes: true, durationSec: true } },
 					},
@@ -259,6 +260,7 @@ export const publishingQueue = {
 				if (exported.watermark && hasFeature(tier, "export.noWatermark")) {
 					throw new PublishingQueueError("social_proposal_variant_unavailable", "This export was made on the Free plan and carries its watermark. Export the clip again and propose that export.");
 				}
+				if (exported.resolution === "4k") throw new PublishingQueueError("social_proposal_variant_unavailable", EXPORT_4K_POSTING_MESSAGE);
 				// The first format the platform lists that this export finished.
 				const capability = SOCIAL_PROVIDER_CAPABILITIES[account.platform];
 				let variant: (typeof exported.variants)[number] | undefined, issue: string | null = null;
@@ -478,7 +480,7 @@ export const publishingQueue = {
 			platform: row.platform,
 			caption: row.caption,
 			aspectRatio: clipAspectRatioFromDb[variant.aspectRatio],
-			resolution: variant.resolution as ClipRenderResolution,
+			resolution: clipRenderResolutionSchema.parse(variant.resolution),
 			// Placeholder: the queue chooses the slot under the account's lock.
 			scheduledFor: new Date(),
 			providerSettings,

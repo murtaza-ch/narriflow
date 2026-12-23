@@ -3,13 +3,17 @@ import { DatabaseScope } from "@narriflow/db/client";
 import { executionDispatchIdentity, ExecutionDispatchPendingError } from "@narriflow/services/execution-dispatch";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import type { PrismaClient } from "@prisma/client";
-import { dispatchContinuationInstanceId, WORKFLOW_COMMAND_STEP, WORKFLOW_SELECTION_COMMAND_STEP, type WorkflowHandlerRegistry, type WorkflowKind } from "./protocol";
+import type { ApiWorkerBindings } from "../worker-bindings";
+import { dispatchContinuationInstanceId, WORKFLOW_COMMAND_STEP, WORKFLOW_SELECTION_COMMAND_STEP, type WorkflowCommand, type WorkflowHandlerRegistry, type WorkflowKind } from "./protocol";
 
 mock.module("cloudflare:workers", () => ({ WorkflowEntrypoint: class { constructor(_context: unknown, readonly env: unknown) {} }, DurableObject: class {}, WorkerEntrypoint: class {} }));
 mock.module("cloudflare:workflows", () => ({ NonRetryableError: class NonRetryableError extends Error {} }));
-const { ScopedDomainWorkflow } = await import("./scoped-workflow");
+const { createStepCommand, ScopedDomainWorkflow } = await import("./scoped-workflow");
+const { createRelay } = await import("./placed-relay");
 
 const reference: ExecutionDispatchReference = { dispatchId: crypto.randomUUID(), kind: "operation_driver", subject: { kind: "render_group", id: crypto.randomUUID() }, deploymentEpoch: 1, generation: 1, inputHash: "a".repeat(64) };
+
+const commandOf = (registry: WorkflowHandlerRegistry) => createStepCommand(() => ({ registry: () => registry, scope: () => new DatabaseScope({ createClient: () => ({ client: {} as PrismaClient, dispose: async () => {} }) }) }));
 
 /** Runs one instance whose every command completes, and reports the step options it chose. */
 async function start(workflowKind: WorkflowKind, payload: ExecutionDispatchReference, instanceId: string, env: unknown = {}) {
@@ -18,8 +22,7 @@ async function start(workflowKind: WorkflowKind, payload: ExecutionDispatchRefer
   const complete = async (command: { instanceId: string }) => { commands.push({ instanceId: command.instanceId, options }); return { type: "complete" as const, disposition: "terminal" as const }; };
   class Probe extends ScopedDomainWorkflow {
     protected readonly workflowKind = workflowKind;
-    protected override registry(): WorkflowHandlerRegistry { return { [payload.kind]: { [payload.subject.kind]: complete } }; }
-    protected override scope() { return new DatabaseScope({ createClient: () => ({ client: {} as PrismaClient, dispose: async () => {} }) }); }
+    protected override command(input: WorkflowCommand) { return commandOf({ [payload.kind]: { [payload.subject.kind]: complete } })(input, this.env); }
   }
   const step = { do: (_name: string, given: unknown, work: () => unknown) => { options = given; return work(); } };
   const workflow = new (Probe as unknown as new (context: unknown, env: unknown) => { run(event: unknown, step: unknown): Promise<unknown> })({}, env);
@@ -59,14 +62,13 @@ test("a wake interrupts a command that is waiting for a busy delivery", async ()
   const until = new Date(Date.now() + 30_000);
   class Probe extends ScopedDomainWorkflow {
     protected readonly workflowKind = "operation_driver" as const;
-    protected override registry(): WorkflowHandlerRegistry {
-      return { operation_driver: { render_group: async command => {
+    protected override command(input: WorkflowCommand) {
+      return commandOf({ operation_driver: { render_group: async command => {
         commands.push(command.wake.type);
         if (commands.length === 1) throw new ExecutionDispatchPendingError(until);
         return { type: "complete", disposition: "terminal" };
-      } } };
+      } } })(input, this.env);
     }
-    protected override scope() { return new DatabaseScope({ createClient: () => ({ client: {} as PrismaClient, dispose: async () => {} }) }); }
   }
   const step = { do: (_name: string, _options: unknown, work: () => unknown) => work(),
     sleepUntil: async () => { throw new Error("A sleep cannot hear a wake"); },
@@ -84,10 +86,9 @@ test("a failed maintenance command reports its dispatch, never the cursor or the
     subject: { kind: "maintenance", id: `mt1.h.1766232000000.deadlines.1766231000000.${compact}` } };
   class Probe extends ScopedDomainWorkflow {
     protected readonly workflowKind = "operation_driver" as const;
-    protected override registry(): WorkflowHandlerRegistry {
-      return { maintenance: { maintenance: async () => { throw new TypeError("page failed"); } } };
+    protected override command(input: WorkflowCommand) {
+      return commandOf({ maintenance: { maintenance: async () => { throw new TypeError("page failed"); } } })(input, this.env);
     }
-    protected override scope() { return new DatabaseScope({ createClient: () => ({ client: {} as PrismaClient, dispose: async () => {} }) }); }
   }
   const reported: unknown[] = [];
   installFailureReporter(createFailureReporter({ settings: () => ({ token: "phc_test" }), waitUntil: () => {},
@@ -108,4 +109,31 @@ test("a failed maintenance command reports its dispatch, never the cursor or the
     expect(output).not.toContain(compact);
     expect(output).not.toMatch(/[0-9a-f]{32}/);
   }
+});
+
+test("a command runs through the relay with everything it was given, and its answer comes back", async () => {
+  const seen: WorkflowCommand[] = [], until = new Date(Date.now() + 60_000).toISOString();
+  const relay = createRelay({ wake: async () => null, command: commandOf({ operation_driver: { render_group: async command => {
+    seen.push(command);
+    return seen.length === 1 ? { type: "wait", until, deliveryId: reference.dispatchId } : { type: "complete", disposition: "superseded" };
+  } } }) });
+  const env = { PROGRESS_CONNECT_KEY_ID: "k", PROGRESS_CONNECT_KEYS_JSON: JSON.stringify({ k: Buffer.alloc(32, 7).toString("base64url") }), ADMISSION_STATE: "open",
+    WAKES: { send: async () => {} }, PLACED_SELF: { fetch: async (request: Request) => (await relay(request, env))! } } as unknown as ApiWorkerBindings;
+  class Driver extends ScopedDomainWorkflow { protected readonly workflowKind = "operation_driver" as const; }
+  const delivery = { reference, wakeKind: "execution_finished", deadlineKind: null, observedDeadlineAt: null };
+  const step = { do: (_name: string, _options: unknown, work: () => unknown) => work(), waitForEvent: async () => ({ payload: delivery }) };
+  const workflow = new (Driver as unknown as new (context: unknown, env: unknown) => { run(event: unknown, step: unknown): Promise<unknown> })({}, env);
+  const { instanceId } = await executionDispatchIdentity(reference);
+  expect(await workflow.run({ instanceId, payload: reference }, step)).toEqual({ reference, disposition: "superseded" });
+  expect(seen).toEqual([{ reference, wake: { type: "start" }, instanceId }, { reference, wake: { type: "dispatch", delivery }, instanceId }]);
+});
+
+test("a selection window never crosses the relay", async () => {
+  let relayed = 0;
+  class Driver extends ScopedDomainWorkflow { protected readonly workflowKind = "operation_driver" as const; }
+  const env = { ADMISSION_STATE: "open", WAKES: { send: async () => {} }, HYPERDRIVE_EXEC: { connectionString: "postgresql://none:none@127.0.0.1:1/none" }, PLACED_SELF: { fetch: async () => { relayed++; return new Response(); } } };
+  const step = { do: (_name: string, _options: unknown, work: () => unknown) => work() };
+  const workflow = new (Driver as unknown as new (context: unknown, env: unknown) => { run(event: unknown, step: unknown): Promise<unknown> })({}, env);
+  await expect(workflow.run({ instanceId: dispatchContinuationInstanceId(windowReference), payload: windowReference }, step)).rejects.toThrow();
+  expect(relayed).toBe(0);
 });

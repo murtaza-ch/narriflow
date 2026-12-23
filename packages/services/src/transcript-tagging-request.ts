@@ -2,12 +2,13 @@ import { openAiResponseText } from "./openai-responses";
 import { parseRetryAfterMs } from "./retry-after";
 
 // One streamed OpenAI Responses request with a strict JSON schema: the
-// request AI word taggers share (clip-filler-tagging.ts, clip-emoji-tagging.ts).
+// request AI word taggers share (clip-emoji-tagging.ts, speech cleanup).
 // It never throws; every failure is a `failed` result.
 
 export type TaggingFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
-export interface TaggingModel { model: string; reasoningEffort: string }
+/** `serviceTier` is OpenAI's `service_tier`; omitted, the project default applies. */
+export interface TaggingModel { model: string; reasoningEffort: string; serviceTier?: "priority" }
 
 /**
  * Requests stream, because a Worker holds at most six connections waiting
@@ -133,7 +134,7 @@ export async function requestTaggingReport(config: TaggingRequestConfig, model: 
     try {
       response = await fetchImpl("https://api.openai.com/v1/responses", { method: "POST", signal,
         headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json", Accept: "text/event-stream" },
-        body: JSON.stringify({ model: model.model, reasoning: { effort: model.reasoningEffort }, max_output_tokens: config.maxOutputTokens, store: false,
+        body: JSON.stringify({ model: model.model, ...(model.serviceTier ? { service_tier: model.serviceTier } : {}), reasoning: { effort: model.reasoningEffort }, max_output_tokens: config.maxOutputTokens, store: false,
           stream: true, stream_options: { include_obfuscation: false },
           input: [{ role: "system", content: request.system }, { role: "user", content: request.user }],
           text: { format: { type: "json_schema", name: request.schemaName, strict: true, schema: request.schema } } }) });

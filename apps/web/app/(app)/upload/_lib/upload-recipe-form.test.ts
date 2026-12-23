@@ -38,7 +38,7 @@ function recipe(id: string, overrides: Partial<RecipeSnapshot> = {}): RecipeSnap
     revision: 1,
     brandProfileId: BRAND_B,
     languageCode: "en",
-    contentPack: buildGenerationContentPack({ maxClips: 6, defaultAspectRatio: "1:1", removeSilences: true }),
+    contentPack: buildGenerationContentPack({ maxClips: 6, defaultAspectRatio: "1:1", speechCleanup: { mode: "rule", pauses: "balanced", fillers: [] } }),
     finishing: null,
     ruleCount: 0,
     createdAt: "2026-10-01T00:00:00.000Z",
@@ -84,7 +84,7 @@ describe("the upload form opening", () => {
     expect(state.settings.brandProfileId).toBe(BRAND_B);
     expect(state.brandTemplateId).toBe(LOOK_B);
     expect(state.settings.clip.defaultAspectRatio).toBe("1:1");
-    expect(state.settings.clip.removeSilences).toBe(true);
+    expect(state.settings.clip.speechCleanup).toEqual({ mode: "rule", pauses: "balanced", fillers: [] });
     expect(recipeDrift(state, context()).kind).toBe("applied");
   });
 
@@ -222,8 +222,8 @@ describe("what an import sends", () => {
 
   test("the form's switches and format reach the pack, and an unknown duration sends no range", () => {
     const opened = initialRecipeForm(context({ defaultRecipeId: null }));
-    const pack = importGenerationContext(edit(opened, { defaultAspectRatio: "1:1", autoHook: false, removeSilences: true, removeFillerWords: true, addEmojis: true }), NO_RANGE).contentPack;
-    expect(pack).toMatchObject({ defaultAspectRatio: "1:1", autoHook: false, removeSilences: true, removeFillerWords: true, addEmojis: true, processingStartSec: null, processingEndSec: null });
+    const pack = importGenerationContext(edit(opened, { defaultAspectRatio: "1:1", autoHook: false, speechCleanup: { mode: "rule", pauses: "balanced", fillers: [] }, addEmojis: true }), NO_RANGE).contentPack;
+    expect(pack).toMatchObject({ defaultAspectRatio: "1:1", autoHook: false, speechCleanup: { mode: "rule", pauses: "balanced", fillers: [] }, addEmojis: true, processingStartSec: null, processingEndSec: null });
   });
 });
 

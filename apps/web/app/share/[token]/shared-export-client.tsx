@@ -11,7 +11,7 @@ import { Box, Flex, Heading, Stack, Text } from "@chakra-ui/react";
 import { Download, Lock } from "lucide-react";
 import { Button } from "@narriflow/ui/components/button";
 import { Logo } from "@narriflow/ui/components/logo";
-import type { ClipExportSnapshot } from "@narriflow/validators";
+import { CLIP_EXPORT_RESOLUTION_LABELS, type ClipExportSnapshot } from "@narriflow/validators";
 import type { ReviewMediaGrant } from "@narriflow/validators/api/reviews";
 import { formatDate, formatDuration, formatFileSize } from "@/lib/format";
 
@@ -58,7 +58,7 @@ export function SharedExportClient({ exported, refreshExport }: { exported: Shar
   const ratio = aspectNumber(primary.aspectRatio);
   const facts = [
     primary.aspectRatio,
-    primary.resolution,
+    CLIP_EXPORT_RESOLUTION_LABELS[primary.resolution],
     primary.durationSec ? formatDuration(primary.durationSec) : null,
     formatFileSize(primary.sizeBytes),
   ].filter((fact): fact is string => Boolean(fact));
@@ -143,7 +143,7 @@ export function SharedExportClient({ exported, refreshExport }: { exported: Shar
                     }).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "This download could not be refreshed. Try again."));
                   }}
                 >
-                  <Download size={index === 0 ? 17 : 15} /> Download {variant.aspectRatio} · {variant.resolution}
+                  <Download size={index === 0 ? 17 : 15} /> Download {variant.aspectRatio} · {CLIP_EXPORT_RESOLUTION_LABELS[variant.resolution]}
                 </a>
               </Button>
             ))}

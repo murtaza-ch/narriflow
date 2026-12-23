@@ -17,6 +17,7 @@ test("Scribe receives only the immutable audio URL and exact callback lineage in
     expect(form.get("language_code")).toBe("urd");
     expect(JSON.parse(String(form.get("webhook_metadata")))).toEqual(reference);
     expect(form.get("diarize")).toBe("true");
+    expect(form.get("tag_audio_events")).toBe("true");
     expect(form.get("model_id")).toBe("scribe_v2"); // Urdu stays on v2
     return Response.json({ request_id: "req", transcription_id: "transcript" }, { status: 202 });
   } });
@@ -72,6 +73,7 @@ test("the optional language probe posts only bounded native WAV bytes and pins w
     expect(form.has("source_url")).toBe(false);
     expect(form.has("webhook")).toBe(false);
     expect(form.has("diarize")).toBe(false);
+    expect(form.get("tag_audio_events")).toBe("false");
     const file = form.get("file") as Blob;
     expect(file.size).toBe(48);
     expect(file.type).toBe("audio/wav");

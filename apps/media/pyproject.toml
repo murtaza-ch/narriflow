@@ -10,6 +10,10 @@ dependencies = [
   "yt-dlp==2026.8.19",
   "bgutil-ytdlp-pot-provider==2.0.0",
   "yt-dlp-ejs==0.8.0",
+  # Pause Ranges at ingest (python/narriflow_media/pause_ranges.py). Images
+  # install these from runtime-lock.json with --no-deps.
+  "numpy==2.5.4",
+  "onnxruntime==1.32.0",
 ]
 
 [project.optional-dependencies]

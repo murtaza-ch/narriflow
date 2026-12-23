@@ -1,4 +1,5 @@
 import { type DraftStorage, removeDraftItem, sessionDraftStorage as sessionStore, writeDraftItem } from "../_shared/session-draft-storage";
+import { speechCleanupSettingsSchema } from "@narriflow/validators";
 import type { RecipeDraft } from "./recipe-form";
 
 /** An unsaved Recipe draft kept in session storage (`session-draft-storage.ts`). */
@@ -39,7 +40,10 @@ export function readStoredDraft(key: string, revision: number | null, opened: Re
     const raw = storage?.getItem(key);
     if (!raw) return null;
     const stored = JSON.parse(raw) as Partial<StoredDraft>;
-    if (stored.revision !== revision || !sameShape(stored.draft, opened)) {
+    // Speech cleanup's fields depend on its mode, so it is checked by its schema, not by shape.
+    const { speechCleanup, ...rest } = (stored.draft ?? {}) as Partial<RecipeDraft>;
+    const { speechCleanup: _opened, ...openedRest } = opened;
+    if (stored.revision !== revision || !sameShape(rest, openedRest) || !speechCleanupSettingsSchema.safeParse(speechCleanup).success || speechCleanup === undefined) {
       storage?.removeItem(key);
       return null;
     }

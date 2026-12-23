@@ -3,7 +3,12 @@ import { dirname, isAbsolute } from "node:path";
 import { renderGroup } from "./render-group";
 import { parseRenderConfig } from "./render-config";
 import { renderGroupDeadlineMs } from "./render-resource-budget";
+import { compositionOutputSize } from "@narriflow/composition-plan";
+import { clipAspectRatioFromDb, clipAspectRatioOptions } from "@narriflow/validators";
 import { renderExecutionInputSchema } from "@narriflow/validators/render-execution";
+
+/** Tells the bridge that this child ran out of its own time (`render_runtime.py`). */
+const RENDER_DEADLINE_EXIT_CODE = 75;
 
 const invalid = (): never => { throw new Error("render_command_invalid"); };
 function localUrl(value: unknown, directory = false) {
@@ -55,12 +60,15 @@ async function main() {
   const controller = new AbortController(), cancel = () => controller.abort(new Error("render_cancelled"));
   process.once("SIGTERM", cancel); process.once("SIGINT", cancel);
   const { sourceProbe } = input.preparation, { document } = input.edit;
+  const sizes = input.variants.filter(variant => command.renderIds.includes(variant.renderId)).map(variant =>
+    compositionOutputSize(clipAspectRatioOptions.find(option => option.value === clipAspectRatioFromDb[variant.aspectRatio])!, variant.resolution));
+  const largest = sizes.reduce((a, b) => b.width * b.height > a.width * a.height ? b : a, { width: 0, height: 0 });
   const deadlineMs = renderGroupDeadlineMs({ editedDurationSec: document.clipEndSec - document.clipStartSec, sourceWidth: sourceProbe.video?.width ?? null,
-    sourceHeight: sourceProbe.video?.height ?? null, hdr: false, variants: command.renderIds.length }, parseRenderConfig({}));
+    sourceHeight: sourceProbe.video?.height ?? null, outputWidth: largest.width, outputHeight: largest.height, hdr: false, variants: command.renderIds.length }, parseRenderConfig({}));
   const control = renderControlPorts(rpcUrl, controller.signal);
   const timer = setTimeout(() => {
     console.error(JSON.stringify({ level: "warn", message: "render_group_deadline_exceeded", deadlineMs }));
-    cancel();
+    controller.abort(Object.assign(new Error("Render deadline exceeded"), { code: "render_deadline_exceeded" }));
   }, deadlineMs);
   // Diagnostics stay off stdout and contain only the renderer's bounded facts.
   const originalLog = console.log;
@@ -73,5 +81,5 @@ async function main() {
 }
 if (import.meta.main) main().catch((error: unknown) => {
   const code = error && typeof error === "object" && "code" in error && typeof error.code === "string" && /^[a-z][a-z0-9_]{0,99}$/.test(error.code) ? error.code : "render_group_failed";
-  console.error(JSON.stringify({ level: "error", message: "render_group_failed", errorCode: code })); process.exitCode = 1;
+  console.error(JSON.stringify({ level: "error", message: "render_group_failed", errorCode: code })); process.exitCode = code === "render_deadline_exceeded" ? RENDER_DEADLINE_EXIT_CODE : 1;
 });

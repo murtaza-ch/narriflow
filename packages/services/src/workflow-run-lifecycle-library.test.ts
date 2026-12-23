@@ -97,7 +97,7 @@ const kit = {
 };
 function rows(clips = 3) {
   const seed = prepareDetectedClipSeed({ brandSnapshot: null, brandProfileSnapshot: kit, sourceDurationSeconds: 60 }, buildGenerationContentPack({}),
-    { quietRanges: null, languageCode: "en" });
+    { pauseRanges: null, audioEvents: null, languageCode: "en" });
   return buildDetectedClipRows({ projectId: PROJECT, workflowRunId: RUN, clips: Array.from({ length: clips }, () => detected), seed, utterances: slice,
     llmMeta: { provider: "openai", model: "m", totalTokensUsed: 1 } });
 }
@@ -136,7 +136,7 @@ describe("generation commit", () => {
   });
 
   test("rows that name no library file cause no guard statement", async () => {
-    const seed = prepareDetectedClipSeed({ brandSnapshot: null, brandProfileSnapshot: null, sourceDurationSeconds: 60 }, buildGenerationContentPack({}), { quietRanges: null, languageCode: "en" });
+    const seed = prepareDetectedClipSeed({ brandSnapshot: null, brandProfileSnapshot: null, sourceDurationSeconds: 60 }, buildGenerationContentPack({}), { pauseRanges: null, audioEvents: null, languageCode: "en" });
     const plain = buildDetectedClipRows({ projectId: PROJECT, workflowRunId: RUN, clips: [detected], seed, utterances: slice, llmMeta: { provider: "openai", model: "m", totalTokensUsed: 1 } });
     expect(detectedClipLibraryPlan(plain)).toBeNull();
     const { tx, log, lifecycle } = fakeTx();
@@ -151,7 +151,7 @@ describe("generation commit", () => {
     const outcome = await named.lifecycle.finalizeClipSelection(reference, { proof: {}, outcome: { kind: "edited", contentPack: {}, clips: rows(1), spares: [], belowFloor: false, uncheckedWindows: 0, emptyLengths: [] } } as never);
     expect(outcome).toMatchObject({ kind: "superseded" });
     expect(named.log).toEqual(["read run workspace", "library lock shared"]);
-    const seed = prepareDetectedClipSeed({ brandSnapshot: null, brandProfileSnapshot: null, sourceDurationSeconds: 60 }, buildGenerationContentPack({}), { quietRanges: null, languageCode: "en" });
+    const seed = prepareDetectedClipSeed({ brandSnapshot: null, brandProfileSnapshot: null, sourceDurationSeconds: 60 }, buildGenerationContentPack({}), { pauseRanges: null, audioEvents: null, languageCode: "en" });
     const plain = buildDetectedClipRows({ projectId: PROJECT, workflowRunId: RUN, clips: [detected], seed, utterances: slice, llmMeta: { provider: "openai", model: "m", totalTokensUsed: 1 } });
     const unnamed = fakeTx();
     await unnamed.lifecycle.finalizeClipSelection(reference, { proof: {}, outcome: { kind: "edited", contentPack: {}, clips: plain, spares: [], belowFloor: false, uncheckedWindows: 0, emptyLengths: [] } } as never);
@@ -258,6 +258,43 @@ describe("generation log is written after commit", () => {
     };
     expect(await fixture.finalize()).toMatchObject({ kind: "completed" });
     expect(dropLines()).toEqual([]);
+  });
+});
+
+describe("AI speech cleanup at finalization", () => {
+  /** Clip 0 as AI cleanup would deliver it: the prepared row with "we" cut. */
+  function withAiCut(row: ReturnType<typeof rows>[number]) {
+    const source = { durationSec: null, wholeSource: false };
+    const document = decodeClipEditorDocumentFromStorage(row, source);
+    return { ...row, ...encodeClipEditorDocumentForStorage({ ...document, deletedRanges: [{ startSec: 11, endSec: 12 }] }, source) };
+  }
+  const settlement = (ruleClip: unknown) => ({ clipIndex: 0, hold: { analysisId: "00000000-0000-4000-8000-0000000000e1", attemptToken: "00000000-0000-4000-8000-0000000000e2", debitSeconds: 60 },
+    result: { status: "ok", items: [{ id: "ai:1-1", kind: "hesitation", fromWordId: 1, toWordId: 1, startSec: 1, endSec: 1.2, text: "um" }] }, modelVersion: "m", ruleClip });
+  const deleted = (row: unknown) => decodeClipEditorDocumentFromStorage(row as object, { durationSec: null, wholeSource: false }).deletedRanges;
+
+  test("a late hold's clip is written from its Rule-based row, stripped of the deleted kit music, never from the AI row", async () => {
+    captureWarnings();
+    const [ruleClip, other] = rows(2);
+    const fixture = finalizeFixture({ outcome: { clips: [withAiCut(ruleClip!), other], speechCleanup: [settlement(ruleClip)] } });
+    // The hold expired before finalization: it settles nothing.
+    Object.assign(fixture.tx, { speechCleanupAnalysis: { findMany: async () => [], updateMany: async () => ({ count: 0 }) } });
+    expect(await fixture.finalize()).toMatchObject({ kind: "completed" });
+    expect(fixture.created).toHaveLength(2);
+    expect(deleted(fixture.created[0])).toEqual([]);
+    for (const row of fixture.created as Array<Record<string, unknown>>) {
+      expect(decodeClipEditorDocumentFromStorage(row, { durationSec: null, wholeSource: false }).studioEdits.music.blocks).toEqual([]);
+    }
+  });
+
+  test("a hold another attempt took over defers this attempt: nothing is settled or written", async () => {
+    const [ruleClip, other] = rows(2);
+    const fixture = finalizeFixture({ outcome: { clips: [withAiCut(ruleClip!), other], speechCleanup: [settlement(ruleClip)] } });
+    const later = new Date(Date.now() + 60_000), settles: unknown[] = [];
+    Object.assign(fixture.tx, { speechCleanupAnalysis: {
+      findMany: async () => [{ id: "00000000-0000-4000-8000-0000000000e1", state: "reserved", attemptToken: "00000000-0000-4000-8000-0000000000e3", expiresAt: later }],
+      updateMany: async (input: unknown) => { settles.push(input); return { count: 0 }; } } });
+    expect(await fixture.finalize()).toEqual({ kind: "wait", dueAt: later, dispatchIds: [] });
+    expect([settles, fixture.created]).toEqual([[], []]);
   });
 });
 

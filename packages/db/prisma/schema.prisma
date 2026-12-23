@@ -579,9 +579,9 @@ model ContentPack {
   platformPlaybookVersion String
   mode                    String       @default("clip")
   autoHook                Boolean      @default(true)
-  /// Clip cleanup seeded into each new clip's deletedRanges.
-  removeSilences          Boolean      @default(false)
-  removeFillerWords       Boolean      @default(false)
+  /// Speech cleanup seeded into each new clip's deletedRanges, validated by
+  /// speechCleanupSettingsSchema: { mode: "off" | "rule" | "ai", ... }.
+  speechCleanup           Json         @default("{\"mode\":\"off\"}")
   /// AI caption emojis on each new clip.
   addEmojis               Boolean      @default(false)
   specificMoments         String       @default("")
@@ -900,6 +900,10 @@ model Transcript {
   languageConfidence           Float?
   text                         String?
   utterancesJson               Json?
+  /// Scribe audio events (laughter, applause, music) as
+  /// [{startSec, endSec, label}] on the transcript clock (audioEventsSchema).
+  /// Null when not measured, [] when measured none. Never words or captions.
+  audioEventsJson              Json?
   speakerCount                 Int?
   durationSeconds              Int?
   errorCode                    String?
@@ -3851,10 +3855,11 @@ model SourceAudio {
   checksumSha256       String    @db.Char(64)
   durationSeconds      Float
   audioStartTimeSec    Float
-  /// Quiet intervals of this audio as whole-centisecond [gap, length, ...]
-  /// run lengths (encodedQuietRangesSchema). Null when not measured, which
-  /// turns silence removal off for clips from this source.
-  quietRanges          Json?
+  /// Pause Ranges: Silero VAD non-speech runs of at least 0.2 s, without
+  /// loud non-speech (music beds, untagged laughs), as whole-centisecond
+  /// [gap, length, ...] run lengths (encodedPauseRangesSchema). Null when not
+  /// measured, which turns pause removal off for clips from this source.
+  pauseRanges          Json?
   probeVersion         String    @db.VarChar(160)
   toolchainFingerprint String    @db.Char(64)
   createdAt            DateTime  @default(now())
@@ -4163,6 +4168,50 @@ model WebhookDisabledNotificationLedger {
  webhook WebhookSubscription @relation(fields:[webhookId],references:[id],onDelete:Cascade,onUpdate:NoAction)
  @@unique([webhookId,disableRevision])
  @@index([deploymentEpoch,createdAt,id],map:"WebhookDisabledNotificationLedger_recovery_cursor")
+}
+
+enum SpeechCleanupAnalysisState {
+  reserved
+  settled
+  released
+}
+
+/// One AI speech cleanup of one subject (a transcript's content inside a clip
+/// window, under one contract version): the credit hold, the receipt and the
+/// cached result in one row. `debitSeconds` counts toward the Workspace's
+/// monthly credits beside Processing Usage while `settled`, and while
+/// `reserved` until `expiresAt`. Settle and release compare `state` and
+/// `attemptToken`, so a late attempt never settles a newer hold. IDs carry no
+/// foreign keys: deleting a clip, Project or Workspace never refunds a debit.
+model SpeechCleanupAnalysis {
+  id              String                     @id @default(uuid()) @db.Uuid
+  workspaceId     String                     @db.Uuid
+  projectId       String?                    @db.Uuid
+  clipId          String?                    @db.Uuid
+  actorUserId     String?                    @db.Uuid
+  /// sha256 of workspace, transcript id and content hash, window ms and contract version.
+  subjectHash     String                     @unique @db.Char(64)
+  /// UTC month start of admission; settlement never moves it.
+  periodStart     DateTime
+  /// Whole credits in seconds (multiples of 60): the hold while reserved, the charge once settled.
+  debitSeconds    Int
+  state           SpeechCleanupAnalysisState @default(reserved)
+  attemptToken    String                     @db.Uuid
+  expiresAt       DateTime
+  /// The validated result once settled: `{ status: "ok" | "nothing", items }`.
+  resultJson      Json?
+  /// Bounded release reason (a fallback reason or `expired`).
+  reason          String?
+  modelVersion    String?
+  contractVersion Int
+  settledAt       DateTime?
+  releasedAt      DateTime?
+  createdAt       DateTime                   @default(now())
+  updatedAt       DateTime                   @updatedAt
+
+  @@index([workspaceId, periodStart, state])
+  @@index([state, expiresAt])
+  @@index([clipId])
 }
 
 // --- Admin dashboard. Staff and target ids in audit rows are plain columns without foreign keys, so the

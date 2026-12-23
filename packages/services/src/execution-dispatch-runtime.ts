@@ -40,6 +40,9 @@ export function takeExecutionDispatchIds(tx: Tx): string[] {
 export interface ExecutionDispatchScopeOptions {
   database: PrismaClient;
   deliver(ids: readonly string[]): Promise<void>;
+  /** Takes the committed progress event drains past the result. They only move open pages, so neither their time nor
+   * their failure reaches the caller; each stays a durable obligation. Without it they are delivered like the rest. */
+  deliverDrains?(ids: readonly string[]): void;
   /** An actual RPC can outlive its outer HTTP response and must flush its own work. */
   independent?: boolean;
 }
@@ -140,8 +143,11 @@ export async function withExecutionDispatches<T>(operation: () => Promise<T>, op
       for (let offset = 0; offset < ids.length; offset += 128) {
         // A rolled-back transaction may have collected a tentative UUID. It
         // never escaped into PostgreSQL and cannot be scheduled here.
-        const committed = await database!.executionDispatch.findMany({ where: { id: { in: ids.slice(offset, offset + 128) } }, select: { id: true } });
-        if (committed.length) await deliver(committed.map(row => row.id));
+        const committed = await database!.executionDispatch.findMany({ where: { id: { in: ids.slice(offset, offset + 128) } }, select: { id: true, kind: true, subjectKind: true, subjectId: true } });
+        const drains = options?.deliverDrains ? committed.filter(isProgressEventDrain) : [];
+        if (drains.length) options!.deliverDrains!(drains.map(row => row.id));
+        const awaited = committed.filter(row => !drains.includes(row));
+        if (awaited.length) await deliver(awaited.map(row => row.id));
       }
       if (failed) throw failure;
       return result as T;
@@ -149,6 +155,10 @@ export async function withExecutionDispatches<T>(operation: () => Promise<T>, op
       notify(collected, "settled");
     }
   });
+}
+
+function isProgressEventDrain(row: { kind: string; subjectKind: string; subjectId: string }): boolean {
+  return row.kind === "project_progress" && row.subjectKind === "maintenance" && row.subjectId.startsWith("pe1.");
 }
 
 /** An observer only logs: its failure never changes the command's result or its delivery. */
@@ -165,9 +175,13 @@ export function withExecutionDispatchScheduler<T>(scheduler: ExecutionDispatchSc
 /** Resolve the current invocation's client; never cache a service across scopes. */
 export function getExecutionDispatch(scheduler = scheduling.getStore(), options?: ExecutionDispatchOptions) {
   if (!scheduler) throw new ExecutionDispatchError("scheduler_unavailable");
-  const database = getPrismaClient();
-  if (!database) throw new Error("Execution dispatch requires a database scope");
-  return createExecutionDispatch({ database, scheduler, options });
+  const current = () => {
+    const database = getPrismaClient();
+    if (!database) throw new Error("Execution dispatch requires a database scope");
+    return database;
+  };
+  current();
+  return createExecutionDispatch({ get database() { return current(); }, scheduler, options });
 }
 
 /** Domain commits return identifiers. Confirmation happens after commit, and

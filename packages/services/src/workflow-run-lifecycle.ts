@@ -14,9 +14,10 @@ import {
   SCRIBE_MODEL_ID,
   workflowStageUpdatedEventSchema,
   planTranscript, parseStoredContentPack, sourceProbeSchema, fitSuppliedUtterances, scribeModelForLanguage, toProviderLanguageCode,
-  clipAspectRatioToDb, resolvePricingTier,
+  clipAspectRatioToDb, resolvePricingTier, audioEventsSchema, USER_ERROR_MESSAGES,
 } from "@narriflow/validators";
 import type {
+  AudioEvent,
   ClipCategory,
   ClipSelectionSummary,
   ContentPack,
@@ -56,8 +57,9 @@ import { lockClipSelectionParent, clipSelectionLineageCurrent, clipSelectionMemb
 import { brandOwnerForWorkspace } from "./brand-ownership";
 import { acquireLibraryLockShared } from "./library-reference-guard";
 import { encodeSpareMoment } from "./spare-moment";
+import { linkGenerationSpeechCleanup, settleGenerationSpeechCleanup, type SettledGenerationCleanup } from "./generation-speech-cleanup";
 import { assertExportSnapshotFilesLive, detectedClipLibraryPlan, readExportSnapshotLibrary, stripDetectedClipRows, type LibraryWriteScope } from "./library-document-writers";
-import { admitCaptionedExportWithinTransaction, resolveClipExportOutput } from "./clip-export.service";
+import { admitCaptionedExportWithinTransaction, resolvePlanRenderOutput } from "./clip-export.service";
 import { clearProjectWatermarksWithinTransaction, type WatermarkClearanceResult } from "./watermark-clearance";
 import { assertSelectionProof, selectionProofPredatesRows, selectionSummaryOf, selectionWritableClips, type ClipSelectionEditorCounts, type ClipSelectionFinalizationResult, type PreparedClipSelectionFinalization } from "./clip-selection-finalization";
 
@@ -253,6 +255,9 @@ export interface CompleteTranscriptInput {
   speakerCount: number;
   durationSeconds: number | null;
   rawStorageKey: string | null;
+  /** Tagged audio events (laughter, applause, music). Omitted or null: not
+   *  measured, as for supplied captions. Replaces the previous transcript's. */
+  audioEvents?: AudioEvent[] | null;
 }
 
 export interface WorkflowLifecycleDependencies {
@@ -602,6 +607,15 @@ export class WorkflowRunLifecycle {
     return this.executionWakes(tx, ref, context.reference.inputHash, true);
   }
 
+  /** Ends a queued run that no attempt owns. The caller holds the run's locks from `lockExecution`. */
+  async failUnacquiredWithinTransaction(tx: TransactionClient, run: WorkflowRun, attemptId: string, errorCode: string): Promise<void> {
+    await tx.workflowRun.update({ where: { id: run.id }, data: { status: "failed", progress: 100, errorCode, nextAttemptAt: null } });
+    if (run.stage === "stt") await tx.transcript.updateMany({ where: { projectId: run.projectId, status: "queued" }, data: { status: "failed", errorCode } });
+    const event = { workflowRunId: run.id, projectId: run.projectId, stage: run.stage as WorkflowStage, attemptId };
+    await this.appendEvent(tx, { ...event, status: "failed", progress: 100, errorCode, transition: "expired_unacquired" });
+    await this.emitFinishedOperations(tx, event);
+  }
+
   async expireExecution(tx: TransactionClient, reference: ExecutionDispatchReference, attemptToken: string, observation: ExecutorExpiryObservation): Promise<ExecutorExpiryResult> {
     const state = await this.executionState(tx, reference, attemptToken);
     if (state.kind === "terminal") return { kind: state.disposition.disposition === "superseded" ? "superseded" : "terminal" };
@@ -616,11 +630,7 @@ export class WorkflowRunLifecycle {
     const absolute = admitted.operationDeadlineAt <= now;
     if (run.status === "queued" && !run.attemptId) {
       if (!absolute) return { kind: "superseded" };
-      await tx.workflowRun.update({ where: { id: run.id }, data: { status: "failed", progress: 100, errorCode: "operation_deadline_exceeded", nextAttemptAt: null } });
-      if (run.stage === "stt") await tx.transcript.updateMany({ where: { projectId: run.projectId, status: "queued" }, data: { status: "failed", errorCode: "operation_deadline_exceeded" } });
-      const event = { workflowRunId: run.id, projectId: run.projectId, stage: run.stage as WorkflowStage, attemptId: attemptToken };
-      await this.appendEvent(tx, { ...event, status: "failed", progress: 100, errorCode: "operation_deadline_exceeded", transition: "expired_unacquired" });
-      await this.emitFinishedOperations(tx, event);
+      await this.failUnacquiredWithinTransaction(tx, run, attemptToken, "operation_deadline_exceeded");
     } else {
       if (!run.attemptId || !run.leaseOwner || run.leaseExpiresAt === null || run.attemptId !== attemptToken) return { kind: "superseded" };
       await this.executionOwner(run.leaseOwner).failAttemptWithinTransaction(tx, { workflowRunId: run.id, projectId: run.projectId, stage: run.stage as WorkflowStage, attemptId: attemptToken, attemptCount: run.attemptCount },
@@ -736,6 +746,7 @@ export class WorkflowRunLifecycle {
       if (!run) throw new Error("render_retry_handoff_missing");
     } else run = await tx.workflowRun.findFirst({ where: { projectId: exported.projectId, stage: "clip_rendering", status: { in: ["queued", "running", "waiting"] } } });
     if (run && run.deploymentEpoch !== admission.epoch) throw new Error("render_admission_epoch_superseded");
+    const joined = run;
     if (!run) {
       if (!receipt) assertExecutionAdmissionOpen(admission);
       // Explicit retry admission owns its own budget. A missing retry parent
@@ -751,6 +762,11 @@ export class WorkflowRunLifecycle {
     // Frozen work sets are immutable. Their existing settlement admits the late-work drain.
     await tx.clipExport.update({ where: { id: exportId }, data: { workflowRunId: run.id } });
     await this.dispatchRunWithinTransaction(tx, run.id);
+    // A new run's admission event already re-reads the Project and its exports. A run that was already live says
+    // nothing of its own, so open pages would not show the new export. A replay is absorbed by the event's key.
+    if (joined && pending.length) await this.appendEvent(tx, { projectId: exported.projectId, workflowRunId: joined.id, attemptId: joined.id,
+      stage: "clip_rendering", status: joined.status as WorkflowStatus, progress: joined.progress, errorCode: null, transition: `export_joined:${exportId}`,
+      changes: [{ kind: "export", id: exportId, clipId: exported.clipId, status: "pending" }] });
   }
 
   private async admitWithinTransaction(
@@ -792,6 +808,7 @@ export class WorkflowRunLifecycle {
         progress: 0,
         errorCode: null,
         transition: "admitted",
+        newRun: true,
         // A new run changes what the Project screen shows; its percent and stage events do not.
         changes: [{ kind: "project" }],
       });
@@ -875,9 +892,10 @@ export class WorkflowRunLifecycle {
         if (variants) {
           assertExecutionAdmissionOpen(admission);
           const clipIds = [...new Set(variants.map(variant => variant.clipId))];
-          if (await tx.clip.count({ where: { id: { in: clipIds }, projectId: input.projectId } }) !== clipIds.length) throw new Error("clip_render_admission_invalid");
-          const current = await tx.clipRender.findMany({ where: { clipId: { in: clipIds }, exportVariantId: null }, select: { id: true, clipId: true, aspectRatio: true, status: true } });
-          const byIdentity = new Map(current.map(row => [`${row.clipId}:${row.aspectRatio}`, row]));
+          const clips = await tx.clip.findMany({ where: { id: { in: clipIds }, projectId: input.projectId },
+            select: { renders: { where: { exportVariantId: null }, select: { id: true, clipId: true, aspectRatio: true, status: true } } } });
+          if (clips.length !== clipIds.length) throw new Error("clip_render_admission_invalid");
+          const byIdentity = new Map(clips.flatMap(clip => clip.renders).map(row => [`${row.clipId}:${row.aspectRatio}`, row]));
           const creates: Prisma.ClipRenderCreateManyInput[] = [];
           const resets = new Map<Prisma.ClipRenderCreateManyInput["resolution"], string[]>();
           for (const variant of variants) {
@@ -998,11 +1016,11 @@ export class WorkflowRunLifecycle {
     const exported = await tx.clipExport.update({
       where: { id: input.exportId },
       data: { retryCount: { increment: 1 } },
-      select: { retryCount: true },
+      select: { retryCount: true, clipId: true },
     });
     const active = await tx.workflowRun.findFirst({
       where: { projectId: input.projectId, stage: "clip_rendering", status: { in: ["queued", "running", "waiting"] } },
-      select: { id: true },
+      select: { id: true, attemptId: true, status: true, progress: true },
     });
     const admitted = active ?? await this.admitWithinTransaction(tx, {
       projectId: input.projectId, stage: "clip_rendering",
@@ -1011,6 +1029,12 @@ export class WorkflowRunLifecycle {
     await tx.clipExport.update({ where: { id: input.exportId }, data: { workflowRunId: admitted.id } });
     await syncClipExportAggregates(tx, ids);
     await this.dispatchRunWithinTransaction(tx, admitted.id);
+    // A new run's admission event already re-reads the Project and its exports. A run that was
+    // already live says nothing of its own, so open pages would keep showing the failed export.
+    if (active) await this.appendEvent(tx, { projectId: input.projectId, workflowRunId: active.id, attemptId: active.attemptId ?? active.id,
+      stage: "clip_rendering", status: active.status as WorkflowStatus, progress: active.progress, errorCode: null,
+      transition: `export_retried:${input.exportId}:${exported.retryCount}`,
+      changes: [{ kind: "export", id: input.exportId, clipId: exported.clipId, status: "pending" }] });
     return true;
   }
 
@@ -1119,6 +1143,12 @@ export class WorkflowRunLifecycle {
       } else if (contentPackId) {
         await this.requireCommittedContentPack(tx, input.projectId, contentPackId);
       }
+      // The status is read before the audio: an import commits its Source Audio before it is ready, or takes none.
+      const project = await tx.project.findUniqueOrThrow({ where: { id: input.projectId }, select: { ingestStatus: true, sourceRevision: true, sourceProbe: true } });
+      const audio = await tx.sourceAudio.findUnique({ where: { projectId_sourceRevision: { projectId: input.projectId, sourceRevision: project.sourceRevision } }, select: { id: true } });
+      // Refused while the Transcript this run would replace is untouched. A running import can still bring the audio.
+      if (!audio && project.ingestStatus === "ready" && await this.transcribesSpeech(tx, contentPackId, project.sourceProbe))
+        throw new ExpectedDomainFailureError({ code: "source_audio_unavailable", kind: "unprocessable", message: USER_ERROR_MESSAGES.source_audio_unavailable! });
       const admitted = await this.admitWithinTransaction(tx, {
         projectId: input.projectId,
         idempotencyKey: input.idempotencyKey,
@@ -1138,8 +1168,6 @@ export class WorkflowRunLifecycle {
           data: { languageCode: input.languageCode },
         });
       }
-      const project = await tx.project.findUniqueOrThrow({ where: { id: input.projectId }, select: { sourceRevision: true } });
-      const audio = await tx.sourceAudio.findUnique({ where: { projectId_sourceRevision: { projectId: input.projectId, sourceRevision: project.sourceRevision } }, select: { id: true } });
       await tx.transcript.upsert({
         where: { projectId: input.projectId },
         create: {
@@ -1192,9 +1220,13 @@ export class WorkflowRunLifecycle {
     const requested = toProviderLanguageCode(project.languageCode);
     const models = requested ? [scribeModelForLanguage(requested)] : [scribeModelForLanguage(null), scribeModelForLanguage(toProviderLanguageCode(transcript.languageCode))];
     if (!transcript.providerModel || !models.includes(transcript.providerModel)) return false;
-    // Supplied or switched-off captions replace speech-to-text, so their own plan writes the Transcript.
+    return this.transcribesSpeech(tx, contentPackId, project.sourceProbe);
+  }
+
+  /** False when supplied or switched-off captions, or a source without sound, replace speech-to-text: their own plan writes the Transcript. */
+  private async transcribesSpeech(tx: TransactionClient, contentPackId: string | null, sourceProbe: Prisma.JsonValue): Promise<boolean> {
     const pack = contentPackId ? await tx.contentPack.findUnique({ where: { id: contentPackId } }) : null;
-    const probe = sourceProbeSchema.safeParse(project.sourceProbe);
+    const probe = sourceProbeSchema.safeParse(sourceProbe);
     return planTranscript({ captionedVideo: pack ? parseStoredContentPack(pack).captionedVideo : undefined, sourceProbe: probe.success ? probe.data : null }).kind === "speech_to_text";
   }
 
@@ -2396,6 +2428,8 @@ export class WorkflowRunLifecycle {
       speakerCount: input.speakerCount,
       durationSeconds: input.durationSeconds,
       rawStorageKey: input.rawStorageKey,
+      // SQL NULL, not JSON null: not measured.
+      audioEventsJson: input.audioEvents ? audioEventsSchema.parse(input.audioEvents) as Prisma.InputJsonValue : Prisma.DbNull,
       errorCode: null,
       completedAt,
     };
@@ -2506,17 +2540,21 @@ export class WorkflowRunLifecycle {
   /** Verified private results become Clips, render obligations and one terminal event together. */
   async finalizeClipSelection(reference: ExecutionDispatchReference, prepared: PreparedClipSelectionFinalization | null): Promise<ClipSelectionFinalizationResult> {
     const writable = prepared ? selectionWritableClips(prepared.outcome) : null;
-    // Rows that name no library file take no library lock and run no guard statement.
-    const libraryPlan = writable ? detectedClipLibraryPlan(writable) : null;
+    // Rows that name no library file take no library lock and run no guard statement. A clip with AI cleanup may be
+    // written from its Rule-based row instead, so the lock covers both; the strip plan is built from the rows chosen.
+    const fallbackRows = prepared?.outcome.kind === "edited" ? (prepared.outcome.speechCleanup ?? []).map(settlement => settlement.ruleClip) : [];
+    const needsLibrary = !!writable && (detectedClipLibraryPlan(writable) !== null || (fallbackRows.length > 0 && detectedClipLibraryPlan(fallbackRows) !== null));
     // Set by the attempt that commits; every attempt starts from zero, so a failed or retried attempt leaves nothing behind.
     let droppedLibraryMedia: { count: number; projectId: string } | null = null;
     let edited: CommittedClipSelection | null = null;
+    let speechCleanup: { settled: number; late: number; credits: number; workflowRunId: string } | null = null;
     const result: ClipSelectionFinalizationResult = await this.transaction(async tx => {
       droppedLibraryMedia = null;
       edited = null;
+      speechCleanup = null;
       // library lock before any asset or kit lock; see library-reference-guard.ts. It is the first lock of
       // the transaction, ahead of the epoch, Workspace usage, Project and run rows `lockClipSelectionParent` takes.
-      const libraryScope = libraryPlan ? await this.libraryScopeOfRun(tx, reference) : null;
+      const libraryScope = needsLibrary ? await this.libraryScopeOfRun(tx, reference) : null;
       if (libraryScope) await acquireLibraryLockShared(tx, libraryScope.workspaceId);
       const state = await lockClipSelectionParent(tx, reference);
       if (!state) return { kind: "superseded", dispatchIds: [] };
@@ -2576,15 +2614,32 @@ export class WorkflowRunLifecycle {
           errorCode: failureCode ?? "selection_window_failed", now, cause: origin.eventId }));
       } else {
         if (!writable?.length || (outcome?.kind !== "caption_only" && outcome?.kind !== "edited")) throw new Error("selection_finalization_clips_missing");
-        const dropped = await this.replaceDetectedClipsWithinTransaction(tx, origin, writable, outcome.kind === "edited" ? outcome.spares : [], libraryScope && libraryPlan ? { scope: libraryScope, plan: libraryPlan } : null);
+        // AI speech cleanup settles here, under the parent's exclusive Workspace usage lock, only where its clips are written.
+        // A clip whose hold can no longer settle is written with its Rule-based cuts instead. A hold a newer parent command
+        // took over means that command delivers: this one writes nothing and waits until its hold ends.
+        let clips = writable, linked: SettledGenerationCleanup[] = [];
+        if (outcome.kind === "edited" && outcome.speechCleanup?.length) {
+          const settled = await settleGenerationSpeechCleanup(tx, outcome.speechCleanup, writable, now);
+          if (settled.kind === "taken_over") return { kind: "wait", dueAt: settled.until, dispatchIds: [] };
+          clips = settled.rows;
+          linked = settled.linked;
+          speechCleanup = { workflowRunId: run.id, settled: settled.settled, late: settled.late, credits: settled.credits };
+        }
+        const libraryPlan = libraryScope ? detectedClipLibraryPlan(clips) : null;
+        const dropped = await this.replaceDetectedClipsWithinTransaction(tx, origin, clips, outcome.kind === "edited" ? outcome.spares : [], libraryScope && libraryPlan ? { scope: libraryScope, plan: libraryPlan } : null);
         if (dropped > 0) droppedLibraryMedia = { count: dropped, projectId: project.id };
-        deliveredClipIds = (await tx.clip.findMany({ where: { projectId: project.id, workflowRunId: run.id }, orderBy: { index: "asc" }, select: { id: true } })).map(clip => clip.id);
+        const inserted = await tx.clip.findMany({ where: { projectId: project.id, workflowRunId: run.id }, orderBy: { index: "asc" }, select: { id: true, index: true } });
+        deliveredClipIds = inserted.map(clip => clip.id);
+        if (linked.length) {
+          const idByIndex = new Map(inserted.map(clip => [clip.index, clip.id]));
+          await linkGenerationSpeechCleanup(tx, { projectId: project.id, linked, clipIds: clips.map(clip => idByIndex.get(clip.index) ?? "") });
+        }
         const pack = outcome.contentPack;
         let renders: RenderArtifactInput[] = [];
         if (pack.mode === "caption_only" && pack.captionedVideo) generationExport = await admitCaptionedExportWithinTransaction(tx, origin, pack.captionedVideo);
         else {
           const workspace = await tx.workspace.findUniqueOrThrow({ where: { id: project.workspaceId }, select: { pricingTier: true } });
-          const resolution = resolveClipExportOutput(resolvePricingTier(workspace.pricingTier), "1080p").granted.resolution;
+          const resolution = resolvePlanRenderOutput(resolvePricingTier(workspace.pricingTier), "1080p").resolution;
           renders = deliveredClipIds.map(clipId => ({ clipId, aspectRatio: clipAspectRatioToDb[pack.defaultAspectRatio], resolution, status: "pending" }));
         }
         const render = await this.admitAutoRenderWorkWithinTransaction(tx, origin, { idempotencyKey: `auto-render-${run.id}`, renders });
@@ -2606,6 +2661,8 @@ export class WorkflowRunLifecycle {
     // After commit only: one line per generated run, never for a refused or retried attempt.
     const dropped = droppedLibraryMedia as { count: number; projectId: string } | null;
     if (dropped) console.warn(JSON.stringify({ level: "info", message: "generation_library_media_dropped", count: dropped.count, projectId: dropped.projectId }));
+    const cleanup = speechCleanup as { settled: number; late: number; credits: number; workflowRunId: string } | null;
+    if (cleanup) console.warn(JSON.stringify({ level: "info", message: "generation_speech_cleanup_settled", ...cleanup }));
     const committed = edited as CommittedClipSelection | null;
     if (committed) {
       const { mergeRejected, ...counts } = committed;
@@ -2628,7 +2685,10 @@ export class WorkflowRunLifecycle {
     const id = reference.subject.id;
     const initial = await tx.workflowRun.findUnique({ where: { id }, include: { project: { select: { workspaceId: true } } } });
     if (!initial) return null;
-    await lockWorkspaceUsage(tx, initial.project.workspaceId);
+    // Shared: the render-run driver never touches the ledger, derives capacity for an admission or changes Workspace
+    // access, and it never later asks for exclusive on this key. Billing and closure still exclude it (ADR 0012).
+    // The Project lock below stays exclusive, so one Project's runs still settle one at a time.
+    await lockWorkspaceUsage(tx, initial.project.workspaceId, "shared");
     await this.lockAdmissionProject(tx, initial.projectId);
     await tx.$queryRaw`SELECT "id" FROM "Project" WHERE "id" = ${initial.projectId}::uuid FOR UPDATE`;
     await tx.$queryRaw`SELECT "id" FROM "WorkflowRun" WHERE "id" = ${id}::uuid FOR UPDATE`;
@@ -2660,7 +2720,7 @@ export class WorkflowRunLifecycle {
 
   /** A wake after the work set froze has nothing to admit when every live group
    * is covered. This read holds no lock, so outcome wakes do not queue behind the
-   * exclusive Workspace lock. Settlement re-reads under the locks; a stale true
+   * Project lock. Settlement re-reads under the locks; a stale true
    * skips only work that was already committed. */
   private async renderRunDispatched(reference: ExecutionDispatchReference): Promise<boolean> {
     const coverage = await this.renderRunCoverage(reference);
@@ -2682,7 +2742,7 @@ export class WorkflowRunLifecycle {
       const configurations: RenderGroupAdmission[] = existingGroups
         ? existingGroups.map(group => ({ configuration: renderGroupConfigurationFromIdentity(group.clipId, group.exportIdentity), variantIds: group.members.map(member => member.clipRenderId) }))
         : partitionRenderGroups(await tx.clipRender.findMany({ where: { workflowRunId: run.id }, orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-          select: { id: true, clipId: true, resolution: true, editorRevision: true, clip: { select: { editorRevision: true } }, exportVariant: { select: { exportId: true, watermark: true } } } }),
+          select: { id: true, clipId: true, aspectRatio: true, resolution: true, editorRevision: true, clip: { select: { editorRevision: true } }, exportVariant: { select: { exportId: true, watermark: true } } } }),
           !hasFeature(resolvePricingTier(workspace.pricingTier), "export.noWatermark"));
       const groups = await admitRenderGroupsWithinTransaction(tx, { workflowRunId: run.id, projectId: run.projectId, groups: configurations });
       await tx.workflowRun.update({ where: { id: run.id }, data: { status: "waiting", attemptId: null, leaseOwner: null, leaseExpiresAt: null, heartbeatAt: null, nextAttemptAt: null } });

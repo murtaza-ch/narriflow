@@ -9,12 +9,12 @@ export async function createSyntheticSelectionCapsule(): Promise<ClipSelectionIn
     return { index, speaker: index % 2, speakerLabel: `Speaker ${index % 2 + 1}`, startSec: index * 11.25, endSec: (index + 1) * 11.25, text: words.map(word => word.word).join(" "), confidence: 0.99, words };
   });
   const contract = await clipSelectionContract(["auto"]);
-  return { version: 7, parent, transcript: { id: crypto.randomUUID(), generation: 1, attemptId: crypto.randomUUID(), contentHash: "b".repeat(64), sourceRevision: 1,
+  return { version: 8, parent, transcript: { id: crypto.randomUUID(), generation: 1, attemptId: crypto.randomUUID(), contentHash: "b".repeat(64), sourceRevision: 1,
     sourceAudioId: crypto.randomUUID(), sourceAudioBindingHash: "c".repeat(64) }, planning: { projectTitle: "Synthetic three-hour source", contentPack: contentPackSchema.parse({
       outputTypes: ["short_clip"], platformPlaybookVersion: "platform-playbook-v1" }), sourceDurationSec: 10800, sourceProbeDurationSec: 10800,
       utterances, fullText: utterances.map(utterance => utterance.text).join(" "), speakerCount: 2, sourceLanguageCode: "en", audienceDataLine: "Frozen synthetic audience guidance" },
     editor: { captionPreset: DEFAULT_CAPTION_PRESET, studioEdits: studioEditsSchema.parse({}), sourceDurationSec: 10800, wholeSource: false,
-      cleanup: { removeSilences: false, removeFillerWords: false, quietRanges: null, languageCode: "en", aiFillers: null }, emojiPicks: null, title: null, defaultScenes: { intro: null, outro: null } },
+      cleanup: { settings: { mode: "off" }, pauseRanges: null, audioEvents: null, languageCode: "en" }, emojiPicks: null, title: null, defaultScenes: { intro: null, outro: null } },
     provider: { model: "gpt-6-luna", reasoningEffort: "medium", maxOutputTokens: 32000 }, ...contract,
     editorPass: { provider: { model: "gpt-6.1-terra", reasoningEffort: "low" }, ...contract.editorPass } };
 }

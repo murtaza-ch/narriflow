@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import {
   Box,
   Flex,
@@ -12,8 +12,10 @@ import {
 import { Check, ChevronDown, Download } from "lucide-react";
 import { Button } from "@narriflow/ui/components/button";
 import { Spinner } from "@narriflow/ui/components/spinner";
-import { PLAN_CATALOG, clipAspectRatioOptions } from "@narriflow/validators";
+import { CLIP_EXPORT_RESOLUTION_LABELS, PLAN_CATALOG, clip4kRefusal, clipAspectRatioOptions, clipExportResolutionSchema, type ClipExportResolution } from "@narriflow/validators";
 import { useUpgrade, type UpgradePrompt } from "@/app/(app)/_components/upgrade";
+import { EXPORT_4K_REFUSAL_COPY } from "@/lib/export-4k";
+import { compositionOutputSize } from "@narriflow/composition-plan";
 import { useStudio, type AspectRatio } from "./studio-shell";
 import { StudioLockGem } from "./studio-lock-gem";
 import { resolutionAction } from "./studio-upgrade";
@@ -45,50 +47,65 @@ function defaultSelection(aspectRatio: AspectRatio): Record<AspectRatio, boolean
 }
 
 /**
- * 720p / 1080p. A locked 1080p stays visible with a gem and never becomes the
- * selection: choosing it opens the upgrade dialog instead.
+ * 720p / 1080p / 4K. A choice the plan locks stays visible with a gem and never
+ * becomes the selection: choosing it opens the upgrade dialog instead. A 4K this
+ * clip can't have stays focusable, so a keyboard or screen reader finds out why.
  */
 export function ResolutionChoices({
-  can1080pExport,
-  prompt,
+  plan,
+  refusal4k,
+  prompts,
   resolution,
   onSelect,
   onUpgrade,
 }: {
-  can1080pExport: boolean;
-  prompt: UpgradePrompt | null;
-  resolution: "720p" | "1080p";
-  onSelect: (value: "720p" | "1080p") => void;
+  plan: { can1080pExport: boolean; canExport4k: boolean };
+  refusal4k: ReturnType<typeof clip4kRefusal>;
+  prompts: { export1080p: UpgradePrompt | null; export4k: UpgradePrompt | null };
+  resolution: ClipExportResolution;
+  onSelect: (value: ClipExportResolution) => void;
   onUpgrade: (prompt: UpgradePrompt) => void;
 }) {
+  const reasonId = useId();
   return (
-    <Flex gap="2" role="group" aria-label="Export resolution">
-      {(["720p", "1080p"] as const).map((value) => {
-        const action = resolutionAction(value, can1080pExport);
-        const lockedPrompt = action === "upgrade" ? prompt : null;
-        return (
-          <Flex
-            key={value}
-            as="button"
-            align="center"
-            justify="center"
-            gap="1.5"
-            aria-pressed={resolution === value}
-            aria-haspopup={lockedPrompt ? "dialog" : undefined}
-            flex="1"
-            cursor="pointer"
-            {...chipProps(resolution === value)}
-            onClick={() => {
-              if (action === "select") onSelect(value);
-              else if (prompt) onUpgrade(prompt);
-            }}
-          >
-            {value}
-            {lockedPrompt?.tier ? <StudioLockGem tier={lockedPrompt.tier} /> : null}
-          </Flex>
-        );
-      })}
-    </Flex>
+    <>
+      <Flex gap="2" role="group" aria-label="Export resolution">
+        {clipExportResolutionSchema.options.map((value) => {
+          const action = resolutionAction(value, plan, refusal4k);
+          const prompt = value === "4k" ? prompts.export4k : prompts.export1080p;
+          const lockedPrompt = action === "upgrade" ? prompt : null;
+          const unavailable = action === "unavailable";
+          return (
+            <Flex
+              key={value}
+              as="button"
+              align="center"
+              justify="center"
+              gap="1.5"
+              aria-pressed={resolution === value}
+              aria-haspopup={lockedPrompt ? "dialog" : undefined}
+              aria-disabled={unavailable || undefined}
+              aria-describedby={unavailable ? reasonId : undefined}
+              flex="1"
+              {...chipProps(resolution === value)}
+              {...(unavailable ? { opacity: 0.45, cursor: "not-allowed", _hover: undefined } : { cursor: "pointer" })}
+              onClick={() => {
+                if (action === "select") onSelect(value);
+                else if (lockedPrompt) onUpgrade(lockedPrompt);
+              }}
+            >
+              {CLIP_EXPORT_RESOLUTION_LABELS[value]}
+              {lockedPrompt?.tier ? <StudioLockGem tier={lockedPrompt.tier} /> : null}
+            </Flex>
+          );
+        })}
+      </Flex>
+      {refusal4k ? (
+        <Text id={reasonId} fontSize="12px" color="studio.fgSubtle" mt="2" lineHeight="1.5">
+          {EXPORT_4K_REFUSAL_COPY[refusal4k]}
+        </Text>
+      ) : null}
+    </>
   );
 }
 
@@ -155,7 +172,8 @@ export function StudioExportMenu() {
     editorDocument,
     setStudioEdits,
     studioEdits,
-  } = useStudio("clipInfo", "aspectRatio", "exportState", "compositionPlanStatus", "handleExport", "upgradePrompts", "editorDocument", "setStudioEdits", "studioEdits");
+    duration,
+  } = useStudio("duration", "clipInfo", "aspectRatio", "exportState", "compositionPlanStatus", "handleExport", "upgradePrompts", "editorDocument", "setStudioEdits", "studioEdits");
   const creditAssetIds = useMemo(() => audioCreditAssetIds(studioEdits), [studioEdits]);
   const attributions = useAudioAttributions(creditAssetIds);
   const creditLines = useMemo(() => audioCreditLines(studioEdits, attributions), [studioEdits, attributions]);
@@ -168,13 +186,21 @@ export function StudioExportMenu() {
   const [open, setOpen] = useState(false);
   const [removalRefusal, setRemovalRefusal] = useState<string | null>(null);
   const [selection, setSelection] = useState(() => defaultSelection(aspectRatio));
-  const [resolution, setResolution] = useState<"720p" | "1080p">(() =>
+  const [chosenResolution, setResolution] = useState<ClipExportResolution>(() =>
     clipInfo.can1080pExport ? "1080p" : "720p",
   );
+  // Read from the open document, so cutting a long clip short makes 4K available at once.
+  // The session's duration already counts the inserted scenes.
+  const refusal4k = clip4kRefusal({
+    sourceSupports4k: clipInfo.sourceSupports4k,
+    durationSec: duration,
+  });
+  const resolution = chosenResolution === "4k" && refusal4k ? "1080p" : chosenResolution;
 
   const selected = clipAspectRatioOptions
     .filter((option) => selection[option.value])
     .map((option) => option.value);
+  const cropsTall = clipInfo.sourceIsWide && selected.some((value) => value === "9:16" || value === "4:5");
   const busy = exportState === "exporting";
   const blockReason = studioExportBlockReason(compositionPlanStatus);
   const canSubmit = canSubmitStudioExport({
@@ -282,13 +308,14 @@ export function StudioExportMenu() {
             <Stack gap="2" role="group" aria-label="Export aspect ratios">
               {clipAspectRatioOptions.map((option) => {
                 const checked = selection[option.value];
+                const size = compositionOutputSize(option, resolution);
                 return (
                   <Flex
                     key={option.value}
                     as="button"
                     role="checkbox"
                     aria-checked={checked}
-                    aria-label={`${option.label} ${option.width}×${option.height}`}
+                    aria-label={`${option.label} ${size.width}×${size.height}`}
                     align="center"
                     gap="3"
                     h="44px"
@@ -323,7 +350,7 @@ export function StudioExportMenu() {
                       {option.label}
                     </Text>
                     <Text fontSize="12px" color="studio.fgSubtle" fontVariantNumeric="tabular-nums">
-                      {option.width}×{option.height}
+                      {size.width}×{size.height}
                     </Text>
                   </Flex>
                 );
@@ -373,8 +400,9 @@ export function StudioExportMenu() {
             <Box mt="5">
               <SectionLabel>Resolution</SectionLabel>
               <ResolutionChoices
-                can1080pExport={clipInfo.can1080pExport}
-                prompt={upgradePrompts.export1080p}
+                plan={clipInfo}
+                refusal4k={refusal4k}
+                prompts={upgradePrompts}
                 resolution={resolution}
                 onSelect={setResolution}
                 onUpgrade={(prompt) => {
@@ -382,6 +410,11 @@ export function StudioExportMenu() {
                   openUpgrade(prompt);
                 }}
               />
+              {resolution === "4k" && cropsTall ? (
+                <Text fontSize="12px" color="studio.fgSubtle" mt="2" lineHeight="1.5">
+                  When a tall format crops this wide video, 4K mostly sharpens captions and graphics.
+                </Text>
+              ) : null}
               <Text fontSize="12px" color="studio.fgSubtle" mt="2.5" lineHeight="1.5">
                 {clipInfo.exportHasWatermark
                   ? "Free-plan exports include a Narriflow watermark. "

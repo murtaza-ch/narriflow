@@ -8,7 +8,7 @@ import {
   studioQueries as domainStudioQueries,
 } from "@narriflow/api-client/studio";
 import { createProjectsClient, projectQueries } from "@narriflow/api-client/projects";
-import type { TranscriptUtterance } from "@narriflow/validators";
+import type { ClipExportResolution, TranscriptUtterance } from "@narriflow/validators";
 import type { BrowserRequestFailure } from "@/lib/authenticated-request-browser";
 import { projectGateDestination } from "../../../../project-load-error";
 
@@ -104,7 +104,7 @@ export interface StudioExportInput {
   clipId: string;
   expectedRevision: number;
   aspectRatios: Array<"9:16" | "1:1" | "16:9" | "4:5">;
-  resolution: "720p" | "1080p";
+  resolution: ClipExportResolution;
 }
 
 /**
@@ -116,7 +116,7 @@ export async function createStudioExport(
   api: StudioApi,
   intent: Intent<StudioExportInput>,
   input: StudioExportInput,
-): Promise<{ export: { id: string } }> {
+) {
   const { projectId, clipId, ...json } = input;
   const response = await createExportsClient(api.runtime.transport.scoped(api.scope)).projects[":id"].clips[
     ":clipId"
@@ -124,7 +124,7 @@ export async function createStudioExport(
     { param: { id: projectId, clipId }, json },
     { headers: { "Idempotency-Key": intent.keyFor(input) } },
   );
-  const created = (await response.json()) as { export: { id: string } };
+  const created = await response.json();
   intent.complete();
   return created;
 }

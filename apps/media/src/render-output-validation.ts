@@ -1,5 +1,5 @@
 import { stat } from "node:fs/promises";
-import type { ClipCompositionPlan } from "@narriflow/composition-plan";
+import { compositionOutputSize, type ClipCompositionPlan } from "@narriflow/composition-plan";
 import { WorkflowFailure } from "@narriflow/services/workflow-attempt-contract";
 import {
 	type FrameRate,
@@ -85,6 +85,8 @@ export interface RenderOutputExpectation {
 	height: number;
 	frameRate: FrameRate;
 	sampleAspectRatio: FrameRate;
+	/** A preview proxy of a source that states no pixel shape may state none too. */
+	mayOmitSampleAspectRatio?: boolean;
 	/** Inserted-scene concat preserves its authored variable frame spacing. */
 	variableFrameSpacing?: boolean;
 	audio: { sampleRate?: number; channels?: number } | null;
@@ -151,10 +153,10 @@ export function compositionOutputExpectation(input: {
 	const treatment = target.visualLayers.find(
 		(layer) => layer.kind === "output-treatment",
 	);
-	const scale =
-		treatment?.kind === "output-treatment" && treatment.resolution === "720p"
-			? 2 / 3
-			: 1;
+	const size = compositionOutputSize(
+		target.planCanvas ?? target.canvas,
+		treatment?.kind === "output-treatment" ? treatment.resolution : "1080p",
+	);
 	const sourceVideo = input.source.facts?.videos[0];
 	const sourceAudio = input.source.facts?.audios[0];
 	const sceneAudio = target.scenes.some((scene) =>
@@ -172,8 +174,8 @@ export function compositionOutputExpectation(input: {
 	const converted = rendersConvertedSdr(input.source, Boolean(input.hdrAssets));
 	return {
 		durationSec: input.plan.editedDurationSec,
-		width: Math.trunc((target.canvas.width * scale) / 2) * 2,
-		height: Math.trunc((target.canvas.height * scale) / 2) * 2,
+		width: size.width,
+		height: size.height,
 		frameRate:
 			target.kind === "audiogram"
 				? { numerator: 25, denominator: 1 }
@@ -447,7 +449,10 @@ export async function validateRenderOutput(input: {
 		codes.push("output_video_codec_contract");
 	if (video.width !== expected.width || video.height !== expected.height)
 		codes.push("output_canvas_mismatch");
-	if (!equalRate(video.sampleAspectRatio, expected.sampleAspectRatio))
+	if (
+		!equalRate(video.sampleAspectRatio, expected.sampleAspectRatio) &&
+		!(expected.mayOmitSampleAspectRatio && video.sampleAspectRatio === null)
+	)
 		codes.push("output_sar_mismatch");
 	if (
 		(!expected.variableFrameSpacing &&

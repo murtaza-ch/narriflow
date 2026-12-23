@@ -7,6 +7,7 @@ import {
   type GenerationMode,
   type RecipeSnapshot,
   type RecipeWarning,
+  type SpeechCleanupSettings,
 } from "@narriflow/validators";
 import {
   draftFromFinishing,
@@ -36,8 +37,7 @@ export interface RecipeDraft {
   specificMoments: string;
   /** A built-in caption style's catalog id, or `brand_default` for the brand's look. */
   captionPreset: CaptionPresetId;
-  removeSilences: boolean;
-  removeFillerWords: boolean;
+  speechCleanup: SpeechCleanupSettings;
   addEmojis: boolean;
   finishing: FinishingDraft;
 }
@@ -61,8 +61,7 @@ export function draftFromRecipe(recipe: Pick<RecipeSnapshot, "name" | "brandProf
     autoHook: recipe.contentPack.autoHook,
     specificMoments: recipe.contentPack.specificMoments,
     captionPreset: recipe.contentPack.captionPreset,
-    removeSilences: recipe.contentPack.removeSilences,
-    removeFillerWords: recipe.contentPack.removeFillerWords,
+    speechCleanup: recipe.contentPack.speechCleanup,
     addEmojis: recipe.contentPack.addEmojis,
     finishing: draftFromFinishing(recipe.finishing),
   };
@@ -92,8 +91,7 @@ export function recipeFromDraft(
     autoHook: draft.autoHook,
     specificMoments: draft.specificMoments === base.specificMoments ? base.specificMoments : draft.specificMoments.trim(),
     captionPreset: draft.captionPreset,
-    removeSilences: draft.removeSilences,
-    removeFillerWords: draft.removeFillerWords,
+    speechCleanup: draft.speechCleanup,
     addEmojis: draft.addEmojis,
   });
   if (!contentPack.success) return { error: "These generation settings are not valid together." };

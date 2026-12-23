@@ -25,7 +25,7 @@ The immutable request fact set whose actor user ID always names the signed-in pe
 _Avoid_: Workspace user, effective user, owner-as-user
 
 **Database Slot**:
-One of the three connected database clients an API Worker isolate may hold at a time (ADR 0034). A scope takes a slot at its first query, not when it opens, and returns it after the client disconnects. A fetch waits up to 4 s and a Workflow step or wake message up to 8 s; a scope still waiting is refused as busy (503 `database_busy`, or a retried step or message). A scope nested in one that holds a slot borrows without waiting; a scope reopening after release and cron wait, then take a slot over the cap rather than be refused.
+One of the six connected database clients an API Worker isolate may hold at a time (ADR 0034). A scope takes a slot at its first query, not when it opens, and returns it after the client disconnects. A fetch waits up to 4 s and a Workflow step or wake message up to 8 s; a scope still waiting is refused as busy (503 `database_busy`, or a retried step or message). A scope nested in one that holds a slot borrows without waiting; a scope reopening after release and cron wait, then take a slot over the cap rather than be refused.
 _Avoid_: Connection (Hyperdrive owns connections), pool slot
 
 **Database Lane**:
@@ -102,7 +102,7 @@ A camera inset fixed at one position over screen or game footage, recorded in La
 _Avoid_: PiP layout, webcam overlay
 
 **Layout Evidence**:
-Facts about a clip's source footage that do not depend on any Layout or any edit (`Clip.layoutEvidence`): up to 128 contiguous scenes in source seconds over the analysed range (the preview proxy's padded window), each with whether it shows a group, whether the Facecam is on screen, up to four subjects with median face position and size, presence, share of the scene's speech, and a face-centre track, and its Dividers. The clip carries the Facecam rect and whether the content moves. Clip Preparation builds it for the source, range and engine only. The Clip Composition Plan projects it through the clip's cuts, so a trim, cut, removed silence or filler cut never retires it; extending the clip past the range leaves a no-subject gap until the next render. A render publishes it when it covers the clip's window at least as well as the stored evidence, and an export renders with the clip's own evidence when that covers the window. A failure is a typed envelope (`analysis_unavailable`, `detection_unavailable`). While it is missing or failed, and on footage it never reached, the plan shows a centred scene with no subjects and a typed notice: Fill when the ratio's allowed layouts include it, otherwise Fit. Only a Fill or Fit scene edit applies there.
+Facts about a clip's source footage that do not depend on any Layout or any edit (`Clip.layoutEvidence`): up to 128 contiguous scenes in source seconds over the analysed range (the preview proxy's padded window), each with whether it shows a group, whether the Facecam is on screen, up to four subjects with median face position and size, presence, share of the scene's speech, and a face-centre track, and its Dividers. The clip carries the Facecam rect and whether the content moves. Clip Preparation builds it for the source, range and engine only. The Clip Composition Plan projects it through the clip's cuts, so a trim, cut or Speech Cleanup cut never retires it; extending the clip past the range leaves a no-subject gap until the next render. A render publishes it when it covers the clip's window at least as well as the stored evidence, and an export renders with the clip's own evidence when that covers the window. A failure is a typed envelope (`analysis_unavailable`, `detection_unavailable`). While it is missing or failed, and on footage it never reached, the plan shows a centred scene with no subjects and a typed notice: Fill when the ratio's allowed layouts include it, otherwise Fit. Only a Fill or Fit scene edit applies there.
 _Avoid_: Layout plan, detector payload, auto-layout analysis, framed crops
 
 **Divider**:
@@ -170,7 +170,7 @@ An animated GIF in the Asset Library: an image with a loop duration, drawn in st
 _Avoid_: Video, sticker
 
 **Seam**:
-A point on a clip's edited timeline where the picture changes by a cut: a Layout Scene boundary or an edit cut (a transcript deletion, a Clip Cleanup cut, a manual cut). A layout boundary and an edit cut within 50 ms of each other are one Seam. A Seam can carry a Transition when each side lasts at least 1 s and no Scene Block or B-roll sits on it.
+A point on a clip's edited timeline where the picture changes by a cut: a Layout Scene boundary or an edit cut (a transcript deletion, a Speech Cleanup cut, a manual cut). A layout boundary and an edit cut within 50 ms of each other are one Seam. A Seam can carry a Transition when each side lasts at least 1 s and no Scene Block or B-roll sits on it.
 _Avoid_: Cut point, edit point, join, scene change
 
 **Seam Key**:
@@ -271,13 +271,13 @@ _Avoid_: PITR safety flag, epoch-only restore, backup permission
 Immutable whole-source audio evidence bound to a Project's source revision, upstream media identity and selected audio track, with verified object identity and exact measured duration. It can become ready before the original video without making that video ready.
 _Avoid_: Audio excerpt, transcription fallback, provider duration
 
-**Quiet Ranges**:
-The intervals where a Source Audio is measured quiet (FFmpeg `silencedetect`, −40 dB for at least 0.3 s), on the same clock as its transcript's words. Measured once when the Source Audio is published; absent when the measurement failed, which turns silence removal off for that source.
-_Avoid_: Silences (transcript gaps are not the same thing), VAD output
+**Pause Range**:
+An interval of a Source Audio where nobody speaks and nothing loud plays: a Silero VAD non-speech run of at least 0.2 s, minus loud non-speech such as a music bed or an untagged laugh, on the same clock as its transcript's words. Measured once when the Source Audio is published and stored whole-centisecond encoded; absent when the measurement failed or the source has too many, which turns pause removal off for that source. A transcript gap is a pause only where Pause Ranges confirm it.
+_Avoid_: Quiet Range, silence (a transcript gap is not the same thing), VAD output
 
-**Clip Cleanup**:
-Silence and filler-word removal chosen with a generation's settings. Each new clip starts with these as ordinary cuts in its editor document, so the Studio shows them and they can be undone. A silence is a transcript gap of at least one second, cut only where Quiet Ranges confirm it, so music and laughter between words stay. Filler words are hesitation sounds ("um", "uh") in languages whose list is known.
-_Avoid_: Auto-edit, jump cut
+**Speech Cleanup**:
+Removing pauses, filler words and bad takes from a clip. Its mode is AI cleanup (a Speech Cleanup Analysis of the clip window, by level, with an optional bad-take toggle), Rule-based (fixed per-language lists and patterns by category: hesitations, stutters and opt-in English phrases) or off. Pauses have their own level (Light, Balanced, Tight) or, Rule-based, a minimum gap. A pause is a transcript gap cut only inside Pause Ranges and kept clear of tagged audio events (laughter, applause, music) with padding, so music and laughter between words stay. One proposal serves generation and the Studio: generation applies its default selection to each new clip as ordinary cuts in the editor document, and the Studio reviews the items before one undoable Apply. Every cut keeps each word not chosen for removal.
+_Avoid_: Clip Cleanup, Remove silences, auto-edit, jump cut
 
 
 **Upload Session**:
@@ -305,7 +305,7 @@ The fixed membership of Clip Render Variants assigned to one clip-rendering Work
 _Avoid_: Pending renders, render queue, Render Group
 
 **Render Group**:
-One partition of a Render Work Set containing one clip and one frozen export configuration, including its requested aspect variants. Groups can execute and retry independently while belonging to the same Workflow Run.
+One partition of a Render Work Set containing one clip and one frozen export configuration, including its requested aspect variants. A 4K group holds exactly one variant (ADR 0035). Groups can execute and retry independently while belonging to the same Workflow Run.
 _Avoid_: Render Work Set, per-clip Workflow Run, render queue
 
 **Clip Candidate**:
@@ -325,7 +325,7 @@ The most Clips a generation delivers, from 1 to 100, or Auto for every good one 
 _Avoid_: Clip count, target count, requested clips
 
 **Clip Length Range**:
-One of the fixed length bands a user can choose for a generation: under 30 seconds, 30 to 59, 60 to 89, 90 seconds to 3 minutes, 3 to 5 minutes, 5 to 10 minutes, or 10 to 15 minutes. Several can be chosen together, and every delivered Clip then fits one of them as selected, before Clip Cleanup and edits. Each chosen range the video has room for gets at least one Clip when a valid cut exists and the Clip Limit has a place for it, even one below the usual quality bar. Auto means no choice: the moment decides its own length.
+One of the fixed length bands a user can choose for a generation: under 30 seconds, 30 to 59, 60 to 89, 90 seconds to 3 minutes, 3 to 5 minutes, 5 to 10 minutes, or 10 to 15 minutes. Several can be chosen together, and every delivered Clip then fits one of them as selected, before Speech Cleanup and edits. Each chosen range the video has room for gets at least one Clip when a valid cut exists and the Clip Limit has a place for it, even one below the usual quality bar. Auto means no choice: the moment decides its own length.
 _Avoid_: Length preset, target duration, preferred duration
 
 **Spare Moment**:
@@ -375,6 +375,10 @@ _Avoid_: Processing minutes, minute quota, token, generation credit
 **Processing Usage Reservation**:
 One Workspace-owned claim on a UTC month's credits for one intake, keyed by its Project ID. It stores whole credits as seconds (multiples of 60). It is reserved at admission (one credit when the length is unknown), set to the measured source's cost while an import waits for its settings, settled from the probed duration before speech-to-text, and released if processing never starts. Settled usage is final for its month and survives Project deletion, retention purge, and member removal; only an audited operator refund changes it.
 _Avoid_: Quota row, usage counter, minutes balance, credit balance
+
+**Speech Cleanup Analysis**:
+One AI speech cleanup of one subject: a transcript's content inside one clip window under one contract version. One row is the credit hold, the receipt and the cached result. It costs one Credit per started minute of the window, from the same monthly allowance as Processing Usage Reservations but never Processing Capacity. A repeat of a settled subject replays its result free, even at zero balance; changing the level or the bad-take toggle never re-runs it. Every completed analysis keeps its debit, even when it finds nothing to remove and whatever levels asked for it; a fallback (provider failure, timeout, late, invalid or over-limit answer, clip changed) releases its hold and costs nothing, and input the model is never asked about (an empty window, too long) takes no hold. At generation a clip charges when it gets its AI row, even with zero AI cuts, and never when it falls back to Rule-based cuts. A Studio hold counts for about a minute, a generation hold until 10 s after the parent command's timeout: settle and release compare its attempt token, an expired hold stops counting at once and the hourly sweep releases it. A row settled at generation points to the clip it settled with. Settled rows survive clip and Project deletion.
+_Avoid_: AI cleanup job, cleanup credit row, filler tagging
 
 **Render Capacity**:
 The limit on Render Groups holding a Render Permit at once, set by `RENDER_MAX_ADMITTED_GROUPS`. A group without a permit waits unowned and uncharged, with no deadline, so overload delays renders instead of failing them. Waiters are ranked by fair queuing with each plan's render queue weight (ADR 0019).

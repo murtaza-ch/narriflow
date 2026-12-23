@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { clipAspectRatioSchema, clipRenderResolutionSchema } from "./clip";
+import { clipAspectRatioSchema, clipExportResolutionSchema } from "./clip";
+import { clipExportOutputReasonSchema } from "./clip-export";
 import { socialDeliveryModeSchema, socialPlatformSchema, socialPostMetricsSnapshotSchema, socialPostStatusSchema, confirmSocialPublicationSchema, scheduleSocialPostSchema } from "./social";
 import { autopilotStatusSchema } from "./autopilot";
 import { finishingSettingsSchema } from "./finishing";
@@ -116,9 +117,9 @@ export const mcpClipsResultSchema = z.strictObject({ items: z.array(clipViewSche
 export const mcpClipResultSchema = z.strictObject({ clip: clipViewSchema });
 export const mcpClipExportResultSchema = z.strictObject({ export: exportViewSchema });
 export const mcpExportOutputSchema = z.strictObject({
-  requested: z.strictObject({ resolution: clipRenderResolutionSchema }),
-  granted: z.strictObject({ resolution: clipRenderResolutionSchema, watermark: z.boolean() }),
-  reason: z.literal("plan_limit").nullable().describe("Why the granted output differs from the request"),
+  requested: z.strictObject({ resolution: clipExportResolutionSchema }),
+  granted: z.strictObject({ resolution: clipExportResolutionSchema, watermark: z.boolean() }),
+  reason: clipExportOutputReasonSchema.nullable().describe("Why the granted output differs from the request: the plan, a source without 4K resolution, or a clip too long for 4K"),
 });
 export const mcpCreatedClipExportResultSchema = z.strictObject({ export: exportViewSchema, reused: z.boolean(), output: mcpExportOutputSchema, operation: mcpOperationRefSchema, statusTool: operationStatusTool });
 export const mcpAccountsResultSchema = z.strictObject({ accounts: z.array(mcpAccountSchema), timeZone: z.string().max(100).describe("The Workspace time zone that posting slots are in") });
@@ -149,7 +150,7 @@ export const mcpOperationStatusResultSchema = z.strictObject({
 export const mcpGetExportDownloadSchema = z.strictObject({ ...mcpWorkspaceInput, exportId: id, variantId: id.optional() });
 export const mcpExportDownloadResultSchema = z.strictObject({
   exportId: id, projectId: id, clipId: id, editorRevision: z.number().int().nonnegative(),
-  variants: z.array(z.strictObject({ variantId: id, aspectRatio: clipAspectRatioSchema, resolution: clipRenderResolutionSchema, watermark: z.boolean(), fileName: z.string().max(200), sizeBytes: z.number().int().nonnegative().nullable(), downloadUrl: z.string().url().max(8_192).describe("Private Download Grant; do not share or store"), expiresAt: date })).max(4),
+  variants: z.array(z.strictObject({ variantId: id, aspectRatio: clipAspectRatioSchema, resolution: clipExportResolutionSchema, watermark: z.boolean(), fileName: z.string().max(200), sizeBytes: z.number().int().nonnegative().nullable(), downloadUrl: z.string().url().max(8_192).describe("Private Download Grant; do not share or store"), expiresAt: date })).max(4),
   subtitles: z.array(z.strictObject({ format: z.enum(["srt", "vtt"]), fileName: z.string().max(200), content: z.string().max(500_000) })).max(2),
 });
 export const mcpGetClipTimelineSchema = z.strictObject({ ...mcpWorkspaceInput, projectId: id, clipId: id, format: timelineFormatSchema });

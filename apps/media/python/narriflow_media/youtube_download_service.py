@@ -24,8 +24,9 @@ from .process import ChildCancellation, MediaProcessError, run_owned_process_asy
 
 ACTOR = "coder2077~youtube-video-downloader"
 ENDPOINT = f"https://api.apify.com/v2/acts/{ACTOR}/run-sync-get-dataset-items"
-# 1080p matches the yt-dlp route's ceiling; the source is never upscaled.
-QUALITY = "1080p"
+# The service answers with the best picture it has up to the quality asked for, never an upscale
+# (measured 2026-12-22: 2160p asked of a 1080p video returned 1080p).
+QUALITIES = {1080: "1080p", 2160: "2160p"}
 RESOLVE_SECONDS = 180
 MAX_RESPONSE_BYTES = 1024 * 1024
 
@@ -39,13 +40,13 @@ class ServiceDownload:
     duration_seconds: float | None
 
 
-def curl_request(*, work: Path, on_start: Callable[[int], None], cancel_event: Event) -> Request:
+def curl_request(*, work: Path, on_start: Callable[[int], None], cancel_event: Event, max_short_side: int = 1080) -> Request:
     """The call runs as an owned process: its spawn confirms the execution start
     (so the lease renews), cancellation stops it, and the token reaches curl
     only on stdin, never in argv or the environment."""
     async def request(token: str, media_id: str, timeout: float) -> tuple[int, bytes]:
         body, output = work / "download-service-request.json", work / "download-service-response.json"
-        body.write_text(json.dumps({"urls": [f"https://www.youtube.com/watch?v={media_id}"], "format": QUALITY}))
+        body.write_text(json.dumps({"urls": [f"https://www.youtube.com/watch?v={media_id}"], "format": QUALITIES[max_short_side]}))
         environment = {name: os.environ[name] for name in ("PATH", "HOME", "LANG", "SSL_CERT_FILE", "SSL_CERT_DIR") if name in os.environ}
         try:
             result = await run_owned_process_async(

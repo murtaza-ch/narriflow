@@ -22,6 +22,8 @@ export interface WorkflowEventInput {
   progress: number;
   errorCode: string | null;
   transition: string;
+  /** The caller inserted this run in the same transaction, so it has no earlier event to find. */
+  newRun?: true;
   followUpWorkflowRunId?: string;
   /** The items this transition changed, for viewers (bounded on append). Built
    * from rows the caller already holds: no statement is added for it. */
@@ -42,7 +44,7 @@ export interface WorkflowEventInput {
 export async function appendWorkflowEvent(tx: Tx, input: WorkflowEventInput) {
   const emittedAt = new Date();
   const dedupeKey = `${input.workflowRunId}:${input.attemptId}:${input.transition}`;
-  const existing = await tx.workflowEvent.findUnique({
+  const existing = input.newRun ? null : await tx.workflowEvent.findUnique({
     where: { dedupeKey },
     select: { id: true },
   });
@@ -74,7 +76,7 @@ export async function appendWorkflowEvent(tx: Tx, input: WorkflowEventInput) {
   // generation, so the attempt cannot be. The Project row above orders every
   // event, so this read sees each earlier one.
   let progress = input.progress;
-  if (input.stage === "clip_rendering") {
+  if (input.stage === "clip_rendering" && !input.newRun) {
     const latest = await tx.workflowEvent.findFirst({ where: { projectId: input.projectId, workflowRunId: input.workflowRunId, stage: "clip_rendering" },
       orderBy: { seq: "desc" }, select: { progress: true } });
     if (latest && latest.progress > progress) progress = latest.progress;

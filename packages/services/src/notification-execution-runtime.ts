@@ -23,7 +23,7 @@ function open(sealed:SealedNotification){
 async function currentMail(target:NotificationTarget){
  const environment=readServiceEnvironment();if(!environment.RESEND_API_KEY?.trim())return null;
  const origin=environment.WEB_ORIGIN;if(!origin)throw Error('notification_web_origin_unavailable');
- const from=environment.NARRIFLOW_EMAIL_FROM??'Narriflow <no-reply@narriflow.app>';
+ const from=environment.NARRIFLOW_EMAIL_FROM?.trim() || (await import('@narriflow/email/worker')).NOTIFICATION_FROM;
  if(target.kind==='webhook'){
   const current=await database().$transaction(tx=>readWebhookNotificationContext(tx,target.id));if(!current)return null;
   const email=await import('@narriflow/email/worker');const template=email.webhookDisabled({urlHost:current.urlHost,reason:WEBHOOK_DISABLED_REASON_TEXT[current.reason],settingsLink:new URL('/settings/api#webhooks',origin).toString()});

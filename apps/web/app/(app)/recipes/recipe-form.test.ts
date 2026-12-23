@@ -27,7 +27,7 @@ describe("Recipe form", () => {
     const result = recipeFromDraft(draft);
     if ("error" in result) throw new Error(result.error);
     expect(result.input).toMatchObject({ name: "Weekly show", brandProfileId: BRAND_PROFILE_ID, languageCode: null, finishing: null });
-    expect(result.input.contentPack).toMatchObject({ maxClips: null, defaultAspectRatio: "9:16", clipLengthRanges: ["auto"], autoHook: true, removeSilences: false, removeFillerWords: false, addEmojis: false });
+    expect(result.input.contentPack).toMatchObject({ maxClips: null, defaultAspectRatio: "9:16", clipLengthRanges: ["auto"], autoHook: true, speechCleanup: { mode: "off" }, addEmojis: false });
   });
 
   test("an edit opens as the saved draft and round-trips to the same settings", () => {
@@ -77,13 +77,16 @@ describe("Recipe form", () => {
     expect(auto.input.contentPack).toMatchObject({ maxClips: null, clipLengthRanges: ["auto"] });
   });
 
-  test("silence and filler-word removal round-trip through the draft", () => {
-    const saved = recipe({ contentPack: buildGenerationContentPack({ removeSilences: true, removeFillerWords: true }) });
+  test("speech cleanup round-trips through the draft, and a new Recipe has it off", () => {
+    const ai = { mode: "ai", pauses: "light", fillers: "balanced", badTakes: false } as const;
+    const saved = recipe({ contentPack: buildGenerationContentPack({ speechCleanup: ai }) });
     const opened = draftFromRecipe(saved);
-    expect(opened).toMatchObject({ removeSilences: true, removeFillerWords: true });
-    const result = recipeFromDraft({ ...opened, removeFillerWords: false }, saved.contentPack);
+    expect(opened.speechCleanup).toEqual(ai);
+    const rule = { mode: "rule", pauses: { minPauseSec: 1.2 }, fillers: ["hesitation", "like"] } as const;
+    const result = recipeFromDraft({ ...opened, speechCleanup: rule }, saved.contentPack);
     if ("error" in result) throw new Error(result.error);
-    expect(result.input.contentPack).toMatchObject({ removeSilences: true, removeFillerWords: false });
+    expect(result.input.contentPack.speechCleanup).toEqual(rule);
+    expect(emptyRecipeDraft(null).speechCleanup).toEqual({ mode: "off" });
   });
 
   test("Add emojis opens from the saved Recipe and saves what the switch says", () => {

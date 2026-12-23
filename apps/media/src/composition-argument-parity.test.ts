@@ -45,7 +45,8 @@ test("CFR render and preview argument arrays remain byte-identical to the commit
           encoder: { preset: "veryfast", crf: "21" },
           assets: { subtitlePath: null, ...(scenario.builder === "broll" ? { broll: { "broll:clip": "/tmp/broll.mp4" } } : {}) },
         };
-        expect(JSON.stringify(current.compileClipCompositionCommand(input))).toBe(JSON.stringify(previous.compileClipCompositionCommand(input)));
+        // Footage has since moved from the default scaler to lanczos.
+        expect(JSON.stringify(current.compileClipCompositionCommand(input)).replaceAll(":flags=lanczos", "")).toBe(JSON.stringify(previous.compileClipCompositionCommand(input)));
       }
     }
     for (const hasAudio of [false, true]) {

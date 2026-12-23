@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { createDatabaseScope, withDatabaseScope } from "@narriflow/db/client";
-import { clipExportService } from "./clip-export.service";
+import { buildClipExportFingerprint, clipExportService } from "./clip-export.service";
+import { withExecutionDispatches } from "./execution-dispatch-runtime";
+import * as progressOutbox from "./progress-outbox";
 import { withServiceEnvironment } from "./runtime-environment";
 import { WorkflowRunLifecycle } from "./workflow-run-lifecycle";
 import { workspaceService } from "./workspace.service";
@@ -68,15 +70,22 @@ function exportRow(variantStatuses: VariantStatus[], retryCount = 0) {
   };
 }
 
-/** The database the create request sees. `existing` is what the upsert finds; `inFlight` is a covering queued export. */
-function fakeDatabase(options: { project?: object; existing?: ReturnType<typeof exportRow>; inFlight?: boolean }) {
-  const state = { row: options.existing ?? exportRow(["pending"]), receipts: [] as unknown[], writes: [] as string[] };
+type ExportUpsert = Parameters<typeof buildClipExportFingerprint>[0] & { fingerprint: string };
+
+/** The database the create request sees. `existing` is what the upsert finds; `inFlight` is a covering queued export;
+ * `clip` is the row prepared from; `tierUnderLock` is the plan once the admission lock is held. */
+function fakeDatabase(options: { project?: object; existing?: ReturnType<typeof exportRow>; inFlight?: boolean; clip?: typeof clipRow; tierUnderLock?: string }) {
+  const clip = options.clip ?? clipRow;
+  const state = { row: options.existing ?? exportRow(["pending"]), receipts: [] as unknown[], writes: [] as string[], upserts: [] as ExportUpsert[] };
   const tx = {
     $queryRaw: async (query: TemplateStringsArray) => (query.join("?").includes('"ExecutionEpoch"') ? [{ epoch: 1, admissionOpen: true }] : []),
-    clip: { findFirst: async () => ({ editorRevision: clipRow.editorRevision }) },
+    clip: { findFirst: async () => ({ editorRevision: clip.editorRevision, project: { workspace: { pricingTier: options.tierUnderLock ?? clip.project.workspace.pricingTier } } }) },
     clipExport: {
       findMany: async () => (options.inFlight ? [{ id: EXPORT, variants: [{ aspectRatio: "ratio_9_16" }] }] : []),
-      upsert: async () => state.row,
+      upsert: async ({ create }: { create: ExportUpsert }) => {
+        state.upserts.push(create);
+        return state.row;
+      },
       findUniqueOrThrow: async () => state.row,
     },
     operationReceipt: { findUnique: async () => null, create: async ({ data }: { data: unknown }) => void state.receipts.push(data) },
@@ -84,7 +93,7 @@ function fakeDatabase(options: { project?: object; existing?: ReturnType<typeof 
   const client = {
     $transaction: async (work: (tx: unknown) => Promise<unknown>) => work(tx),
     operationReceipt: { findUnique: async () => null },
-    clip: { findFirst: async () => clipRow },
+    clip: { findFirst: async () => clip },
     project: { findUnique: async () => options.project ?? liveProject },
     executionArtifact: { findUnique: async () => liveArtifact },
   };
@@ -172,6 +181,59 @@ describe("create-export on an identical export", () => {
     await create(client);
     expect(retries).toHaveLength(1);
     expect(handoffs).toEqual([EXPORT]);
+  });
+});
+
+describe("the live progress events of a create-export request", () => {
+  // Delivered by the request's own flush after commit. Without it they wait for the run's next step or the sweep.
+  const drainsOf = async (retried: boolean) => {
+    const { client, state } = fakeDatabase({ existing: exportRow([retried ? "failed" : "pending"]) });
+    lifecycle(state);
+    const order: string[] = [];
+    // The lifecycle appends the events; here each only marks when it ran.
+    const appended = async () => { order.push("events appended"); return true; };
+    stub(WorkflowRunLifecycle.prototype, retried ? "retryFailedClipExportWithinTransaction" : "handoffClipExportWithinTransaction", appended as never);
+    stub(progressOutbox, "flushProjectProgressDrains", async () => { order.push("drain appended"); return ["drain-1"]; });
+    let delivered: readonly string[] = [];
+    const committed = { executionDispatch: { findMany: async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map(id => ({ id })) } };
+    await withExecutionDispatches(() => create(client), { database: committed as never, deliver: async ids => { delivered = ids; } });
+    return { order, delivered };
+  };
+
+  test.each([["a new export", false], ["a failed export queued again", true]])("%s delivers them with the request", async (_name, retried) => {
+    expect(await drainsOf(retried)).toEqual({ order: ["events appended", "drain appended"], delivered: ["drain-1"] });
+  });
+});
+
+describe("a plan that changes between the check and the admission", () => {
+  const onPlan = (pricingTier: string, clip: object = {}) =>
+    ({ ...clipRow, ...clip, project: { ...clipRow.project, sourceProbe: { ...probe, video: { ...probe.video, width: 3840, height: 2160 } },
+      workspace: { ...clipRow.project.workspace, pricingTier } } }) as typeof clipRow;
+  const createIn4k = (client: object) => inDatabase(client, () => clipExportService.create(SCOPE, PROJECT, CLIP, { ...request, resolution: "4k" }, "key-1"));
+
+  test.each([
+    ["pro", "free", { resolution: "720p", watermark: true }, "plan_limit"],
+    ["pro", "creator", { resolution: "1080p", watermark: false }, "plan_limit"],
+    ["creator", "pro", { resolution: "4k", watermark: false }, null],
+    ["pro", "pro", { resolution: "4k", watermark: false }, null],
+  ] as const)("%s to %s is granted what the current plan allows", async (prepared, current, granted, reason) => {
+    const { client, state } = fakeDatabase({ clip: onPlan(prepared), tierUnderLock: current });
+    lifecycle(state);
+    const answer = await createIn4k(client);
+    expect(answer.output).toEqual({ requested: { resolution: "4k" }, granted, reason });
+    expect(state.upserts).toEqual([expect.objectContaining({ ...granted,
+      fingerprint: buildClipExportFingerprint({ editorRevision: 3, aspectRatios: ["9:16"], ...granted }) })]);
+  });
+
+  test("a clip with a scene the current plan does not include is refused and nothing is written", async () => {
+    const scene = { id: "8b16c1ce-6aaa-4fe0-88f2-6528a9193df1", schemaVersion: 1, anchorSec: 0, durationSec: 3,
+      content: { kind: "color", color: "#111827" }, motion: { entrance: "none", exit: "none" }, templateSnapshot: null };
+    const { client, state } = fakeDatabase({ clip: onPlan("pro", { sceneBlocks: [scene] }), tierUnderLock: "free" });
+    const { handoffs } = lifecycle(state);
+    await expect(createIn4k(client)).rejects.toMatchObject({ code: "plan_feature_required" });
+    expect(state.upserts).toEqual([]);
+    expect(state.receipts).toEqual([]);
+    expect(handoffs).toEqual([]);
   });
 });
 

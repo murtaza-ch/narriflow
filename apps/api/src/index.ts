@@ -9,7 +9,8 @@ import type { ApiWorkerBindings } from "./worker-bindings";
 import { getWorkerMaintenanceRuntime } from "./workflows/maintenance-runtime";
 import { createMaintenanceScheduledHandler } from "./workflows/maintenance-scheduled";
 import { createWakeConsumer, createWakeHandler } from "./workflows/wake-consumer";
-import { createWakeRelay } from "./workflows/wake-relay";
+import { createRelay } from "./workflows/placed-relay";
+import { createStepCommand } from "./workflows/scoped-workflow";
 
 installWorkerFailureReporter();
 
@@ -18,11 +19,11 @@ const api = createApiWorker({
     return createProductionApp(loadApiConfig(environment), environment, runInvocation);
   },
 });
-const wakes = createWakeRelay(createWakeHandler());
+const relay = createRelay({ wake: createWakeHandler(), command: createStepCommand() });
 
 export default {
   async fetch(request: Request, bindings: ApiWorkerBindings, context: ExecutionContext) {
-    return await wakes(request, bindings) ?? api.fetch(request, bindings, context);
+    return await relay(request, bindings) ?? api.fetch(request, bindings, context);
   },
   queue: createWakeConsumer(),
   scheduled: createMaintenanceScheduledHandler({ createRuntime: getWorkerMaintenanceRuntime, checkHealth: scheduledAt => runOperationalHealthCheck({ scheduledAt }),

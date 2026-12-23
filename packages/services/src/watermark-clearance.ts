@@ -1,7 +1,7 @@
 import { Prisma, type ClipAspectRatio as DbClipAspectRatio, type ClipRenderStatus } from "@prisma/client";
 import {
   clipAspectRatioFromDb,
-  clipRenderResolutionSchema,
+  clipExportResolutionSchema,
   clipSourceEdgeSec,
   resolvePricingTier,
   type EditorDocument,
@@ -12,7 +12,7 @@ import { accessibleProjectWhere } from "./project-access";
 import { readExecutionAdmission } from "./execution-admission";
 import { syncClipExportAggregates } from "./clip-export-aggregates";
 import { decodeFrozenClipEditorDocument } from "./clip-editor-document-codec";
-import { assertClipExportDocumentAllowed, buildClipExportFingerprint, resolveClipExportOutput } from "./clip-export.service";
+import { assertClipExportDocumentAllowed, buildClipExportFingerprint, resolvePlanRenderOutput } from "./clip-export.service";
 
 // When a Workspace gains `export.noWatermark`, the videos it made while on Free
 // render again without the mark. The trigger is the committed tier change
@@ -98,7 +98,7 @@ function planExportReissue(
     return skip("document_not_allowed");
   }
   if (usesSceneAssets(document)) return skip("scene_assets");
-  const resolution = clipRenderResolutionSchema.safeParse(candidate.resolution);
+  const resolution = clipExportResolutionSchema.safeParse(candidate.resolution);
   if (!resolution.success) return skip("output_invalid");
   const fingerprint = buildClipExportFingerprint({
     editorRevision: candidate.editorRevision,
@@ -193,7 +193,7 @@ export async function clearProjectWatermarksWithinTransaction(
       data: {
         status: "pending", storageKey: null, sizeBytes: null, durationSec: null, errorCode: null, failureDisposition: null,
         captionDiagnostics: Prisma.DbNull, workflowAttemptId: null, workflowRunId: null, startedAt: null, completedAt: null,
-        resolution: resolveClipExportOutput(tier, "1080p").granted.resolution, watermark: false,
+        resolution: resolvePlanRenderOutput(tier, "1080p").resolution, watermark: false,
       },
     });
   }

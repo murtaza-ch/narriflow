@@ -69,7 +69,7 @@ try {
       remote: true,
     })),
     ...(base.images ? { images: { ...base.images, remote: true } } : {}),
-    // Nor PLACED_SELF, which only the Queue's consumer calls.
+    // Nor PLACED_SELF, which only the Queue's consumer and Workflow steps call.
     services: [
       {
         binding: "DEV_CLOUD",

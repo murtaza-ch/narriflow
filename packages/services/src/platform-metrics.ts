@@ -114,6 +114,9 @@ export const sharedMetricSql = {
     WHERE event.type = 'operation.finished' AND event.subject ->> 'state' IN (${sqlList(states)}) AND ${within(Prisma.sql`event."createdAt"`, bounds)}
       AND (event.subject -> 'operation' ->> 'kind' = 'generation' OR (event.subject -> 'operation' ->> 'kind' = 'intake' AND NOT EXISTS (
         SELECT 1 FROM "IngestJob" job WHERE job."generationRunId" IS NOT NULL AND (job.id = ${operationKeyId("event")} OR job."uploadSessionId" = ${operationKeyId("event")})))))`,
+  failedSelectionCalls: (bounds: SqlBounds) => Prisma.sql`(SELECT COUNT(*)::int FROM "ClipSelectionWindow" WHERE status = 'failed' AND ${within(Prisma.sql`"completedAt"`, bounds)})`,
+  failedExports: (bounds: SqlBounds) => Prisma.sql`(SELECT COUNT(*)::int FROM "WorkspaceEvent"
+    WHERE type = 'operation.finished' AND subject -> 'operation' ->> 'kind' = 'export' AND subject ->> 'state' = 'failed' AND ${within(Prisma.sql`"createdAt"`, bounds)})`,
   /** Every path that fails a Social Post ends with this event, with or without an attempt. */
   publishFailures: (bounds: SqlBounds) => Prisma.sql`(SELECT COUNT(*)::int FROM "WorkspaceEvent"
     WHERE type = 'social_post.finished' AND subject ->> 'state' = 'failed' AND ${within(Prisma.sql`"createdAt"`, bounds)})`,

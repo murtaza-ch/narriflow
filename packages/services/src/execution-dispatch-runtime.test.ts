@@ -94,3 +94,19 @@ test('a large delivery drops only confirmed dispatches and keeps the order and a
  expect(await withoutAcknowledgedDispatches(store,['a','b','missing','d','e'])).toEqual(['a','missing','e']);
  expect(wheres).toEqual([{id:{in:['a','b','missing','d','e']},acknowledgedAt:{not:null},destinationId:{not:null}}]);
 });
+
+test('a request hands its progress event drains over and waits only for the other obligations',async()=>{
+ const drain='00000000-0000-0000-0000-000000000004',revocation='00000000-0000-0000-0000-000000000005';
+ const rows=[{id,kind:'render_run',subjectKind:'workflow_run',subjectId:id},{id:drain,kind:'project_progress',subjectKind:'maintenance',subjectId:'pe1.p.0.1'},
+  {id:revocation,kind:'project_progress',subjectKind:'maintenance',subjectId:'v1.revocation'}];
+ const store={executionDispatch:{findMany:async()=>rows}} as unknown as PrismaClient;
+ const run=async(deliverDrains?:(ids:readonly string[])=>void)=>{
+  const awaited:string[][]=[];
+  const value=await withExecutionDispatches(async()=>{for(const row of rows)collectExecutionDispatch(tx,row.id);return 'accepted';},{database:store,deliver:async ids=>{awaited.push([...ids]);},deliverDrains});
+  return {value,awaited};
+ };
+ const drained:string[][]=[];
+ expect(await run(ids=>{drained.push([...ids]);})).toEqual({value:'accepted',awaited:[[id,revocation]]});
+ expect(drained).toEqual([[drain]]);
+ expect(await run()).toEqual({value:'accepted',awaited:[[id,drain,revocation]]});
+});

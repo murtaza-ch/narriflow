@@ -1,17 +1,19 @@
 "use client";
 
 import { Box, chakra, Field, Flex, Stack, Text } from "@chakra-ui/react";
-import { AudioLines, Info, MessageSquareOff, Smile, Zap } from "lucide-react";
+import { Info, Smile, Zap } from "lucide-react";
 import { Switch } from "@narriflow/ui/components/switch";
 import { Textarea } from "@narriflow/ui/components/textarea";
 import type {
   CaptionPresetId,
   ContentPack,
   GenerationMode,
+  SpeechCleanupSettings,
 } from "@narriflow/validators";
 import { FormatSettings } from "./format-settings";
 import { CaptionPresetGallery } from "../../_shared/caption-preset-gallery";
 import { MomentSuggestions } from "../../_shared/moment-suggestions";
+import { SpeechCleanupField } from "../../_shared/speech-cleanup-field";
 
 export interface ClipStyleSettingsProps {
   mode: GenerationMode;
@@ -27,10 +29,8 @@ export interface ClipStyleSettingsProps {
   setCaptionPreset: (value: CaptionPresetId) => void;
   autoHook: boolean;
   setAutoHook: (value: boolean) => void;
-  removeSilences: boolean;
-  setRemoveSilences: (value: boolean) => void;
-  removeFillerWords: boolean;
-  setRemoveFillerWords: (value: boolean) => void;
+  speechCleanup: SpeechCleanupSettings;
+  setSpeechCleanup: (value: SpeechCleanupSettings) => void;
   addEmojis: boolean;
   setAddEmojis: (value: boolean) => void;
   specificMoments: string;
@@ -50,10 +50,8 @@ export function ClipStyleSettings({
   setCaptionPreset,
   autoHook,
   setAutoHook,
-  removeSilences,
-  setRemoveSilences,
-  removeFillerWords,
-  setRemoveFillerWords,
+  speechCleanup,
+  setSpeechCleanup,
   addEmojis,
   setAddEmojis,
   specificMoments,
@@ -86,8 +84,6 @@ export function ClipStyleSettings({
           ...(mode === "clip"
             ? [
                 { id: "auto-hook-label", name: "autoHook", icon: <Zap size={16} strokeWidth={1.75} aria-hidden="true" />, title: "Start with a hook", hint: "Prefer clips that open on an attention-grabbing line", checked: autoHook, onChange: setAutoHook },
-                { id: "remove-silences-label", name: "removeSilences", icon: <AudioLines size={16} strokeWidth={1.75} aria-hidden="true" />, title: "Remove silences", hint: "Cuts pauses where the audio is quiet", checked: removeSilences, onChange: setRemoveSilences },
-                { id: "remove-filler-words-label", name: "removeFillerWords", icon: <MessageSquareOff size={16} strokeWidth={1.75} aria-hidden="true" />, title: "Remove filler words", hint: "Cuts um, uh and similar sounds", checked: removeFillerWords, onChange: setRemoveFillerWords },
               ]
             : []),
         ].map((row) => (
@@ -109,6 +105,7 @@ export function ClipStyleSettings({
             />
           </Flex>
         ))}
+        {mode === "clip" ? <SpeechCleanupField value={speechCleanup} onChange={setSpeechCleanup} /> : null}
       </Stack>
       {mode === "caption_only" && (
         <Flex

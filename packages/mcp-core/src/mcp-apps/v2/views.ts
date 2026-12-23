@@ -42,13 +42,15 @@ const arrowIcon = icon('<path d="M7 17 17 7M9 7h8v8"/>', 15);
 export interface CardView { title: string; badge: string; html: string; tone?: "live" | "done" | "failed"; }
 export interface ExportChoice { aspectRatio: string; resolution: string; }
 const ASPECT_RATIOS = ["9:16", "1:1", "16:9", "4:5"];
-const RESOLUTIONS = ["720p", "1080p"];
+const RESOLUTIONS = ["720p", "1080p", "4k"];
+/** "4k" reads as 4K; every other value is shown as it is. */
+const quality = (value: unknown) => value === "4k" ? "4K" : text(value);
 const RING_LENGTH = 213.6;
 
 function score(value: unknown) { return Math.round(Math.min(100, Math.max(0, number(value)))); }
 function segmented(name: string, label_: string, options: string[], selected: string) {
   return `<div class="segmented" role="group" aria-label="${escapeHtml(label_)}">${options.map((option) =>
-    `<button type="button" data-segment="${escapeHtml(name)}" data-value="${escapeHtml(option)}" aria-pressed="${option === selected}">${escapeHtml(option)}</button>`).join("")}</div>`;
+    `<button type="button" data-segment="${escapeHtml(name)}" data-value="${escapeHtml(option)}" aria-pressed="${option === selected}">${escapeHtml(quality(option))}</button>`).join("")}</div>`;
 }
 function scoreBar(name: string, value: number, index: number) {
   return `<div class="score-row"><span>${name}</span><div class="track" role="meter" aria-label="${name}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${value}"><i data-strength="${value >= 80 ? "high" : "low"}" style="--value:${value}%;--delay:${index * 60}ms"></i></div><strong>${value}</strong></div>`;
@@ -140,7 +142,7 @@ function exportOutcome(outcome: Facts) {
   if (!variants.length) return "";
   const first = variants[0]!;
   return `<div class="result reveal"><div class="player" id="result-video" style="--ratio:${escapeHtml(text(first.aspectRatio).replace(":", "/"))}"></div>
-    <ul class="files">${variants.map((variant, index) => `<li><div><strong>${escapeHtml(variant.aspectRatio)} · ${escapeHtml(variant.resolution)}</strong><span>${typeof variant.sizeBytes === "number" ? fileSize(variant.sizeBytes) : "MP4"}${variant.watermark ? " · Watermark" : ""}</span></div>${variants.length > 1 ? `<button type="button" class="soft" data-download="${index}">${downloadIcon}Download</button>` : ""}</li>`).join("")}</ul></div>`;
+    <ul class="files">${variants.map((variant, index) => `<li><div><strong>${escapeHtml(variant.aspectRatio)} · ${escapeHtml(quality(variant.resolution))}</strong><span>${typeof variant.sizeBytes === "number" ? fileSize(variant.sizeBytes) : "MP4"}${variant.watermark ? " · Watermark" : ""}</span></div>${variants.length > 1 ? `<button type="button" class="soft" data-download="${index}">${downloadIcon}Download</button>` : ""}</li>`).join("")}</ul></div>`;
 }
 function clipsOutcome(outcome: Facts) {
   const clips = Array.isArray(outcome.items) ? outcome.items.map(record) : [];
@@ -163,7 +165,9 @@ export function progressView(payload: Facts, outcome: Facts = {}): CardView {
   const percent = typeof percentValue === "number" ? Math.round(Math.min(100, Math.max(0, percentValue))) : null;
   const variants = Array.isArray(exported.variants) ? exported.variants.map(record) : [];
   const output = record(payload.output);
-  const limited = output.reason === "plan_limit" ? `<p class="notice">Your plan delivers ${escapeHtml(record(output.granted).resolution)}${record(output.granted).watermark ? " with a watermark" : ""}. Upgrade in Narriflow for more.</p>` : "";
+  const limited = output.reason === "source_resolution" ? `<p class="notice">This video isn't in 4K, so the export is ${escapeHtml(quality(record(output.granted).resolution))}.</p>`
+    : output.reason === "clip_length" ? `<p class="notice">This clip is too long for 4K, so the export is ${escapeHtml(quality(record(output.granted).resolution))}.</p>`
+    : output.reason === "plan_limit" ? `<p class="notice">Your plan delivers ${escapeHtml(quality(record(output.granted).resolution))}${record(output.granted).watermark ? " with a watermark" : ""}. Upgrade in Narriflow for more.</p>` : "";
   const note = failed ? "Open Narriflow to inspect the failure and retry."
     : ready ? (isExport ? "Open Narriflow to preview and download your export." : "Open your project to review the clips.")
     : isExport && state === "queued" ? "It starts as soon as a render slot opens." : "This updates live while Narriflow works.";
@@ -172,7 +176,7 @@ export function progressView(payload: Facts, outcome: Facts = {}): CardView {
     badge: label(state) || "Processing", tone: failed ? "failed" : ready ? "done" : "live",
     html: exportOutcome(outcome) || `${liveCard({ heading: isExport ? "Clip export" : text(progress.label) || "Video processing", percent, finished: ready, failed,
       steps: isExport ? steps(EXPORT_STEPS, state === "queued" ? 0 : 1, ready) : "", note })}
-      ${isExport ? `<dl class="facts">${fact("Quality", exported.resolution)}${fact("Version", number(exported.editorRevision))}${fact("Format", variants.map((variant) => variant.aspectRatio).join(", "))}</dl>` : payload.project ? `<dl class="facts">${fact("Status", label(state))}</dl>` : ""}
+      ${isExport ? `<dl class="facts">${fact("Quality", quality(exported.resolution))}${fact("Version", number(exported.editorRevision))}${fact("Format", variants.map((variant) => variant.aspectRatio).join(", "))}</dl>` : payload.project ? `<dl class="facts">${fact("Status", label(state))}</dl>` : ""}
       ${limited}${exported.isOlderVersion ? '<p class="notice">This export uses an earlier edit. Open Narriflow to review the current version.</p>' : ""}`,
   };
 }

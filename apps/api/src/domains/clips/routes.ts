@@ -2,8 +2,10 @@ import { campaignOperationService } from "@narriflow/services/campaign-operation
 import { clipEditorDocumentPersistence } from "@narriflow/services/clip-editor-document-persistence";
 import { clipService } from "@narriflow/services/clip.service";
 import { clipsCommands } from "@narriflow/services/clips-commands-runtime";
+import type { speechCleanupAnalyzer } from "@narriflow/services/speech-cleanup-analysis-runtime";
 import { thumbnailFramePreparationService } from "@narriflow/services/thumbnail-frame-preparation-runtime";
 import {
+  analyzeSpeechCleanupRequestSchema,
   applyCaptionPresetToAllSchema,
   applyProjectBrandProfileSelectedSchema,
   applyStudioEditsToAllSchema,
@@ -37,6 +39,8 @@ export interface ClipsRouteDeps {
   campaignOperationService: typeof campaignOperationService;
   clipsCommands: typeof clipsCommands;
   thumbnailFramePreparationService: typeof thumbnailFramePreparationService;
+  /** The request's Speech Cleanup Analysis (AI cleanup credits). */
+  speechCleanupAnalyzer: typeof speechCleanupAnalyzer;
   /** Work past the response: the `clip` notice after a campaign operation changes clips. */
   afterResponse: AfterResponse;
 }
@@ -53,6 +57,7 @@ export function createClipsRoutes(deps: ClipsRouteDeps) {
     campaignOperationService,
     clipsCommands,
     thumbnailFramePreparationService,
+    speechCleanupAnalyzer,
   } = deps;
 
   // Campaign operations that change clips in the request: teammates' render states re-read them.
@@ -111,6 +116,27 @@ export function createClipsRoutes(deps: ClipsRouteDeps) {
             c.req.valid("param").id,
             c.req.valid("param").clipId,
             { density: c.req.valid("json").density },
+            { signal: c.req.raw.signal },
+          ),
+          200,
+        ),
+    )
+
+    // AI speech cleanup of the clip's saved window (plan C5). Charges 1 credit
+    // per started minute of the window, once per subject: a repeat replays
+    // the stored result free. The Studio flushes its edits first and sends the
+    // editor revision; levels filter the returned items in the client.
+    .post(
+      "/projects/:id/clips/:clipId/speech-cleanup/analyze",
+      uuidParams("id", "clipId"),
+      validate("json", analyzeSpeechCleanupRequestSchema),
+      async (c) =>
+        c.json(
+          await speechCleanupAnalyzer().analyze(
+            getActor(c),
+            c.req.valid("param").id,
+            c.req.valid("param").clipId,
+            c.req.valid("json"),
             { signal: c.req.raw.signal },
           ),
           200,

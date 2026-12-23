@@ -11,7 +11,7 @@ mock.module("cloudflare:workers", () => ({ WorkflowEntrypoint: class {}, Durable
 mock.module("cloudflare:workflows", () => ({ NonRetryableError: class NonRetryableError extends Error {} }));
 const { NonRetryableError } = await import("cloudflare:workflows");
 const { createWakeConsumer, createWakeHandler } = await import("./wake-consumer");
-const { createWakeRelay } = await import("./wake-relay");
+const { createRelay } = await import("./placed-relay");
 
 const now = Date.parse("2026-12-22T10:00:00.000Z"), iso = (offsetMs: number) => new Date(now + offsetMs).toISOString();
 const reference: ExecutionDispatchReference = { dispatchId: crypto.randomUUID(), kind: "operation_driver", subject: { kind: "render_group", id: crypto.randomUUID() }, deploymentEpoch: 4, generation: 1, inputHash: "a".repeat(64) };
@@ -31,10 +31,10 @@ async function consume(body: unknown, options: { handler?: (command: WorkflowCom
   const sent: { body: WakeMessage; delaySeconds?: number }[] = [], sweeps: unknown[] = [], outcome: unknown[] = [], commands: WorkflowCommand[] = [], order: string[] = [];
   let scopes = 0;
   const handler = async (command: WorkflowCommand) => { commands.push(command); return (options.handler ?? (async () => complete))(command); };
-  const relay = createWakeRelay(createWakeHandler(() => ({
+  const relay = createRelay({ command: async () => { throw new Error("not a command"); }, wake: createWakeHandler(() => ({
     registry: () => ({ operation_driver: { render_group: handler, clip_selection_window: handler }, maintenance: { maintenance: handler } } as never),
     scope: () => { scopes++; order.push("scope"); return new DatabaseScope({ createClient: () => ({ client: (options.client ?? {}) as PrismaClient, dispose: async () => {} }) }); },
-  })));
+  })) });
   const env = { ...relayKeys, PLACED_SELF: { fetch: (request: Request) => relay(request, env) }, ADMISSION_STATE: options.state ?? "open", RENDER_MAX_ADMITTED_GROUPS: "20", WAKES: { send: async (message: WakeMessage, given: { delaySeconds: number }) => {
     if (message.type === "sweep") {
       order.push("sweep");
@@ -276,4 +276,26 @@ test("a batch runs together, and each message settles by itself", async () => {
   expect(outcome).toEqual({ bad: "ack", fails: "retry:6", waits: "ack", done: "ack" });
   expect(sent).toEqual([[deliver, { delaySeconds: 4 }]]);
   expect(most).toBe(3);
+});
+
+test("sweeps that arrive together run once, and a failed one lets the next try", async () => {
+  let ran = 0, fail = false;
+  const settled: string[] = [];
+  const consumer = createWakeConsumer(async () => { ran++; if (fail) throw new Error("database_unavailable"); return null; });
+  const send = (count: number) => consumer({ messages: Array.from({ length: count }, () => ({ body: { type: "sweep" }, attempts: 1, timestamp: new Date(now),
+    ack: () => { settled.push("ack"); }, retry: () => { settled.push("retry"); } })) } as unknown as MessageBatch<unknown>, {} as ApiWorkerBindings);
+  await send(5);
+  await send(5);
+  expect([ran, settled.splice(0)]).toEqual([1, Array(10).fill("ack")]);
+  // Ten seconds on, a sweep can cover rows the last one could not.
+  setSystemTime(now + 10_000);
+  await send(2);
+  expect([ran, settled.splice(0)]).toEqual([2, ["ack", "ack"]]);
+  // The failed sweep keeps its message, and the next one does not wait for it.
+  setSystemTime(now + 20_000);
+  fail = true;
+  await send(1);
+  fail = false;
+  await send(1);
+  expect([ran, settled.splice(0)]).toEqual([4, ["retry", "ack"]]);
 });

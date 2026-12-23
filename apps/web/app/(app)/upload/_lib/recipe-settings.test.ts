@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { buildGenerationContentPack, finishingSettingsSchema, type RecipeSnapshot } from "@narriflow/validators";
-import { blankFormSettings, copyFinishing, importContentPack, recipeEdits, recipeFormSettings } from "./recipe-settings";
+import { buildGenerationContentPack, defaultAiSpeechCleanup, finishingSettingsSchema, type RecipeSnapshot } from "@narriflow/validators";
+import { SPEECH_CLEANUP_MODES, speechCleanupForMode } from "../../_shared/speech-cleanup-options";
+import { blankContentPack, blankFormSettings, copyFinishing, importContentPack, recipeEdits, recipeFormSettings } from "./recipe-settings";
 
 const BRAND_PROFILE_ID = "00000000-0000-4000-8000-0000000000b1";
 const NO_RANGE = { processingStartSec: null, processingEndSec: null };
@@ -13,7 +14,7 @@ function recipe(overrides: Partial<RecipeSnapshot> = {}): RecipeSnapshot {
     revision: 2,
     brandProfileId: BRAND_PROFILE_ID,
     languageCode: "en",
-    contentPack: buildGenerationContentPack({ maxClips: 6, clipLengthRanges: ["30_to_59s"], defaultAspectRatio: "1:1", removeSilences: true }),
+    contentPack: buildGenerationContentPack({ maxClips: 6, clipLengthRanges: ["30_to_59s"], defaultAspectRatio: "1:1", speechCleanup: { mode: "rule", pauses: "balanced", fillers: [] } }),
     finishing: finishingSettingsSchema.parse({ topClips: 3, delivery: "ready_to_review" }),
     ruleCount: 0,
     createdAt: "2026-10-01T00:00:00.000Z",
@@ -24,13 +25,13 @@ function recipe(overrides: Partial<RecipeSnapshot> = {}): RecipeSnapshot {
 
 describe("filling the setup form from a Recipe", () => {
   test("maps the Recipe's language, Brand Profile, and clip settings onto the form's fields", () => {
-    const contentPack = buildGenerationContentPack({ maxClips: 6, clipLengthRanges: ["under_30s"], defaultAspectRatio: "1:1", autoHook: false, removeSilences: true, removeFillerWords: true, addEmojis: true, specificMoments: "the demo", mode: "caption_only" });
+    const contentPack = buildGenerationContentPack({ maxClips: 6, clipLengthRanges: ["under_30s"], defaultAspectRatio: "1:1", autoHook: false, speechCleanup: { mode: "rule", pauses: "balanced", fillers: [] }, addEmojis: true, specificMoments: "the demo", mode: "caption_only" });
     const settings = recipeFormSettings({ languageCode: "es", brandProfileId: BRAND_PROFILE_ID, contentPack });
     expect(settings).toEqual({
       languageCode: "es",
       brandProfileId: BRAND_PROFILE_ID,
       clip: {
-        mode: "caption_only", clipLengthRanges: ["under_30s"], captionPreset: "brand_default", defaultAspectRatio: "1:1", autoHook: false, removeSilences: true, removeFillerWords: true, addEmojis: true,
+        mode: "caption_only", clipLengthRanges: ["under_30s"], captionPreset: "brand_default", defaultAspectRatio: "1:1", autoHook: false, speechCleanup: { mode: "rule", pauses: "balanced", fillers: [] }, addEmojis: true,
         specificMoments: "the demo", maxClips: 6,
       },
     });
@@ -56,6 +57,25 @@ describe("what an import submits", () => {
     const { clip } = recipeFormSettings(saved);
     const submitted = importContentPack({ ...clip, maxClips: null, clipLengthRanges: ["under_30s"] }, saved.contentPack, { processingStartSec: 5, processingEndSec: 65 });
     expect(submitted).toMatchObject({ maxClips: null, clipLengthRanges: ["under_30s"], processingStartSec: 5, processingEndSec: 65 });
+  });
+});
+
+describe("speech cleanup in the import form", () => {
+  test("a new import without a Recipe starts with cleanup off, like the project drawer and a new Recipe", () => {
+    expect(blankFormSettings("clip", null).clip.speechCleanup).toEqual({ mode: "off" });
+    expect(blankFormSettings("caption_only", null).clip.speechCleanup).toEqual({ mode: "off" });
+    expect(blankContentPack("clip").speechCleanup).toEqual({ mode: "off" });
+    // Turning it on offers AI cleanup first.
+    expect(SPEECH_CLEANUP_MODES.map((mode) => mode.value)).toEqual(["off", "ai", "rule"]);
+    expect(speechCleanupForMode("ai")).toEqual(defaultAiSpeechCleanup());
+  });
+
+  test("a caption-only import never takes a choice the form hides, and a caption-only Recipe keeps its own", () => {
+    const { clip } = blankFormSettings("clip", null);
+    expect(importContentPack({ ...clip, mode: "caption_only", speechCleanup: defaultAiSpeechCleanup() }, blankContentPack("clip"), NO_RANGE).speechCleanup).toEqual({ mode: "off" });
+    const rule = { mode: "rule", pauses: "balanced", fillers: [] } as const;
+    const captions = recipe({ contentPack: buildGenerationContentPack({ mode: "caption_only", speechCleanup: rule }) });
+    expect(importContentPack(recipeFormSettings(captions).clip, captions.contentPack, NO_RANGE).speechCleanup).toEqual(rule);
   });
 });
 
@@ -89,7 +109,7 @@ describe("what the form changes on its Recipe", () => {
 
   test("the plain form matches the plain settings", () => {
     const plain = blankFormSettings("clip", null);
-    expect(recipeEdits(plain, { languageCode: null, contentPack: buildGenerationContentPack() })).toEqual({});
+    expect(recipeEdits(plain, { languageCode: null, contentPack: blankContentPack("clip") })).toEqual({});
   });
 });
 

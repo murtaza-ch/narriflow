@@ -23,6 +23,7 @@ export function resolvePricingTier(value: string | null | undefined): PricingTie
  */
 export const planFeatureSchema = z.enum([
   "export.1080p",
+  "export.4k",
   "export.noWatermark",
   "export.bundles",
   "export.timelines",
@@ -128,6 +129,8 @@ const CREATOR_FEATURES: Record<PlanFeature, boolean> = {
 
 const PRO_FEATURES: Record<PlanFeature, boolean> = {
   ...CREATOR_FEATURES,
+  // Also decides how sharp a YouTube source is imported.
+  "export.4k": true,
   "editor.autoZoom": true,
   // The upload entitlement: custom fonts, logos, and uploaded images and video.
   "brand.customFonts": true,
@@ -282,6 +285,7 @@ export function lowestTierWithFeature(feature: PlanFeature): PricingTier | null 
 /** Human names for plan features, shared by refusals and upgrade prompts. */
 export const PLAN_FEATURE_LABELS: Readonly<Record<PlanFeature, string>> = {
   "export.1080p": "1080p exports",
+  "export.4k": "4K exports",
   "export.noWatermark": "Watermark-free exports",
   "export.bundles": "Export bundles",
   "export.timelines": "Editor timelines",
@@ -633,6 +637,7 @@ export function planHighlights(tier: PricingTier): string[] {
         credits,
         sourceLength,
         "Everything in Creator",
+        "4K exports",
         "Auto zoom",
         assetLibraryHighlight(limits),
         "REST API and MCP",
@@ -721,7 +726,7 @@ export function planComparison(): PlanComparisonGroup[] {
       title: "Editing and export",
       rows: [
         { label: "AI clips, captions, scoring, reframing", values: perTier(() => true) },
-        { label: "Export quality", values: perTier((plan) => (plan.features["export.1080p"] ? "1080p" : "720p")) },
+        { label: "Export quality", values: perTier((plan) => (plan.features["export.4k"] ? "4K" : plan.features["export.1080p"] ? "1080p" : "720p")) },
         { label: "No watermark", values: feature("export.noWatermark") },
         { label: "Scenes and auto censor", values: feature("editor.censoring") },
         { label: "Transitions and animations", values: feature("editor.transitions") },

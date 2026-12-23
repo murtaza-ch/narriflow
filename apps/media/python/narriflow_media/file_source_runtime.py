@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Sequence
 
 from .control import ExecutionControlError
-from .fetch import ExistingSourceAudio,FileSnapshot,VerifiedSourceFile,SourceFetchFailure,probe_failure,verify_source_audio_binding
+from .fetch import ExistingSourceAudio,FileSnapshot,VerifiedSourceFile,SourceFetchFailure,probe_failure,verify_source_audio_binding,verify_stream_ends
 from .manifest import MediaSource,MAX_SOURCE_BYTES,build_audio_manifest
 from .process import MediaProcessError,printed_output,report_progress_line,run_owned_process_async
 from .source_sink import ScopedSourceSink,_environment
@@ -47,9 +47,9 @@ class NativeFileRuntime:
                 raise ExecutionControlError('execution_start_unconfirmed' if error.code=='media_process_start_unconfirmed' else 'execution_authority_lost') from None
             raise SourceFetchFailure('source_download_failed',True) from None
 
-    async def download(self,source,work,*,attempts=None):
+    async def download(self,source,work,*,attempts=None,timeout=2700):
         path=work/'original.bin'
-        body={'source':source,'outputPath':str(path.resolve()),'deadlineMs':max(1,int(min(2700,self.session.remaining_seconds)*1000))}
+        body={'source':source,'outputPath':str(path.resolve()),'deadlineMs':max(1,int(min(timeout,self.session.remaining_seconds)*1000))}
         if attempts is not None:body['attempts']=attempts
         # The downloader prints its percent when the length is declared; the session throttles what it sends.
         report=lambda line:report_progress_line(line,lambda percent:self.session.report_progress('downloading',percent))
@@ -66,7 +66,7 @@ class NativeFileRuntime:
         path.chmod(0o400)
         return path,facts['contentType']
 
-    async def remux_faststart(self,path,work):
+    async def remux_faststart(self,path,work,*,timeout):
         """Rewrite a stream copy as a regular MP4 with its index first. Download
         services deliver fragmented MP4 with no front index: opening one over
         ranged reads walks every fragment, which stalls preparation and renders
@@ -77,7 +77,7 @@ class NativeFileRuntime:
         try:
             result=await run_owned_process_async(['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-i',str(path.resolve()),
                 '-map','0:v:0','-map','0:a:0?','-c','copy','-movflags','+faststart','-f','mp4',str(output.resolve())],
-                env=_environment(),timeout_seconds=min(1800,self.session.remaining_seconds),max_file_bytes=MAX_SOURCE_BYTES,
+                env=_environment(),timeout_seconds=min(timeout,self.session.remaining_seconds),max_file_bytes=MAX_SOURCE_BYTES,
                 on_start=self.session.on_process_start,cancel_event=self.session.cancel_event)
         except MediaProcessError as error:
             if error.code in {'media_process_start_unconfirmed','media_execution_cancelled'}:
@@ -144,10 +144,12 @@ def source_manifest(command,probe,snapshot,sha):
         'probeVersion':probe['probeVersion'],'toolchainFingerprint':command['toolchainFingerprint']}
 
 
-async def publish_original(session,package,work,path,content_type,*,runtime,sink,completed=None,max_source_seconds=None,pad_short_audio=True):
+async def publish_original(session,package,work,path,content_type,*,runtime,sink,completed=None,max_source_seconds=None,pad_short_audio=True,whole_picture=False):
     command=package.command;before=FileSnapshot.read(path);probe=await runtime.probe(path)
     # A plan cap is enforced on the measured duration before extraction or upload.
     if max_source_seconds is not None and _duration(probe)>max_source_seconds:raise SourceFetchFailure('ingest_max_duration_exceeded')
+    # Whether or not this operation takes the sound.
+    if not pad_short_audio:verify_stream_ends(probe,whole_picture=whole_picture)
     snapshot,sha=await runtime.hash(path)
     if before!=snapshot or completed is not None and (completed.sha256!=sha or completed.byte_length!=snapshot.size):raise SourceFetchFailure('source_audio_video_mismatch')
     manifest=source_manifest(command,probe,snapshot,sha)

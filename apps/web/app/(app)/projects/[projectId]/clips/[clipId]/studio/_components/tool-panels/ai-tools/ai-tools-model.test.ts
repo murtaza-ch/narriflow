@@ -1,99 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import type { TranscriptUtterance } from "@narriflow/validators";
-import { REMOVE_SILENCE_DEFAULTS, fillerCuts, silenceCuts, studioSilenceRanges } from "../../cleanup-cuts";
 import {
   censorRowDescription,
-  cleanupCutsDescription,
   emojiRowView,
   orderAiToolRows,
   rowControl,
   type AiToolRowState,
 } from "./ai-tools-model";
-
-/** Words as `[text, startSec, endSec]`. */
-function utterance(index: number, words: readonly (readonly [string, number, number])[]): TranscriptUtterance {
-  return {
-    index,
-    speaker: 0,
-    speakerLabel: "A",
-    startSec: words[0]![1],
-    endSec: words.at(-1)![2],
-    text: words.map(([word]) => word).join(" "),
-    confidence: 0.9,
-    words: words.map(([word, startSec, endSec]) => ({ word, startSec, endSec, confidence: 0.9 })),
-  };
-}
-
-// Two pauses (2.5 s and 3 s) and two hesitations, as a talking-head clip reads.
-const UTTERANCES = [
-  utterance(0, [["So", 0.2, 0.5], ["um,", 0.6, 1.1], ["I", 1.3, 1.4], ["think", 1.4, 1.8], ["this", 1.8, 2.1], ["works.", 2.1, 3.0]]),
-  utterance(1, [["Uh", 5.5, 5.9], ["it", 6.1, 6.3], ["really", 6.3, 6.8], ["does.", 6.8, 9.0]]),
-  utterance(2, [["That", 12.0, 12.4], ["was", 12.4, 12.7], ["good.", 12.7, 15.0]]),
-];
-const WINDOW = { startSec: 0, endSec: 15.2 };
-const input = { utterances: UTTERANCES, clipWindow: WINDOW, deletedRanges: [], quietRanges: null };
-
-const SILENCES = { one: "silence", many: "silences" };
-
-describe("Remove silences row", () => {
-  test("shows what Apply would cut, from the popover's defaults", () => {
-    const cuts = silenceCuts(input);
-    expect(cuts.count).toBe(2);
-    // The same ranges the timeline popover computes at its default slider positions.
-    expect(cuts.ranges).toEqual(studioSilenceRanges(input, REMOVE_SILENCE_DEFAULTS));
-    expect(cuts.removedSec).toBeCloseTo(cuts.ranges.reduce((sum, range) => sum + range.endSec - range.startSec, 0), 6);
-    expect(cleanupCutsDescription(cuts, SILENCES, "No silences found")).toMatch(/^2 silences, \d+\.\d s shorter$/);
-  });
-
-  test("a clip whose pauses are already cut has nothing to offer", () => {
-    const after = { ...input, deletedRanges: silenceCuts(input).ranges };
-    const cuts = silenceCuts(after);
-    expect(cuts.count).toBe(0);
-    expect(cleanupCutsDescription(cuts, SILENCES, "No silences found")).toBe("No silences found");
-  });
-
-  test("measured quiet audio keeps a pause that has music in it", () => {
-    // Only the first pause measured quiet: the second holds music.
-    const cuts = silenceCuts({ ...input, quietRanges: [{ startSec: 3.0, endSec: 5.5 }] });
-    expect(cuts.count).toBe(1);
-    expect(cuts.ranges[0]!.endSec).toBeLessThanOrEqual(5.5);
-  });
-
-  test("one silence reads in the singular", () => {
-    expect(cleanupCutsDescription({ count: 1, removedSec: 1.25 }, SILENCES, "none")).toBe("1 silence, 1.3 s shorter");
-  });
-});
-
-describe("Remove filler words row", () => {
-  test("English: counts each hesitation still in the clip", () => {
-    const cuts = fillerCuts(input, "en");
-    expect(cuts?.count).toBe(2);
-    expect(cuts!.removedSec).toBeGreaterThan(0);
-    expect(cleanupCutsDescription(cuts!, { one: "filler word", many: "filler words" }, "No filler words found")).toMatch(/^2 filler words, /);
-  });
-
-  test("a regional English tag uses the same list", () => {
-    expect(fillerCuts(input, "en-GB")?.count).toBe(2);
-  });
-
-  test("languages without a built-in list leave the row out", () => {
-    expect(fillerCuts(input, "ur")).toBeNull();
-    expect(fillerCuts(input, "de")).toBeNull();
-    expect(fillerCuts(input, null)).toBeNull();
-  });
-
-  test("hesitations already cut are not offered again", () => {
-    const cuts = fillerCuts({ ...input, deletedRanges: fillerCuts(input, "en")!.ranges }, "en");
-    expect(cuts).toEqual({ ranges: [], count: 0, removedSec: 0 });
-  });
-
-  test("a clip without hesitations says so", () => {
-    const clean = [UTTERANCES[2]!];
-    const cuts = fillerCuts({ ...input, utterances: clean }, "en");
-    expect(cuts?.count).toBe(0);
-    expect(cleanupCutsDescription(cuts!, { one: "filler word", many: "filler words" }, "No filler words found")).toBe("No filler words found");
-  });
-});
 
 describe("Add emojis row", () => {
   const base = { enabled: true, shown: 0, hasWords: true, run: { status: "idle" } as const };
@@ -141,8 +53,8 @@ describe("which rows show", () => {
   const row = (id: AiToolRowState["id"]): AiToolRowState => ({ id, icon: null, title: id, description: "", control: { kind: "none" } });
 
   test("panel order, whatever order the hooks return, and left-out rows are gone", () => {
-    const rows = orderAiToolRows([row("broll"), null, row("censor"), row("emojis"), null, row("silences")]);
-    expect(rows.map((shown) => shown.id)).toEqual(["emojis", "silences", "censor", "broll"]);
+    const rows = orderAiToolRows([row("broll"), null, row("censor"), row("emojis"), null, row("cleanup")]);
+    expect(rows.map((shown) => shown.id)).toEqual(["emojis", "cleanup", "censor", "broll"]);
   });
 
   test("read-only: Apply is not offered, chevrons still open panels", () => {

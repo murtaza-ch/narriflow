@@ -1,14 +1,7 @@
 import Link from "next/link";
 import { SignupForm } from "./actions";
-import type { CaptionStyle } from "./caption-styles";
-import { ClosingVariants } from "./closing-variants";
 import { FootageMark, RewindButton } from "./ending";
 import { Logo } from "./nav";
-
-/** The last call to action. Four variants are under review; see closing-variants.tsx. */
-export function Closing({ styles, freeCredits }: { styles: Record<string, CaptionStyle>; freeCredits: number }) {
-  return <ClosingVariants styles={styles} freeCredits={freeCredits} />;
-}
 
 const FOOTER_LINKS = [
   {

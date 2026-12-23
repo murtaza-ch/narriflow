@@ -21,12 +21,12 @@ describe("describeRecipe", () => {
 
   test("length, moments, language, cleanup, a built-in look and emojis all show", () => {
     const { details } = describeRecipe(
-      draft({ clipLengthRanges: ["30_to_59s", "60_to_89s"], specificMoments: "pricing", languageCode: "en", removeSilences: true, removeFillerWords: true, captionPreset: "headline", addEmojis: true, defaultAspectRatio: "1:1" }),
+      draft({ clipLengthRanges: ["30_to_59s", "60_to_89s"], specificMoments: "pricing", languageCode: "en", speechCleanup: { mode: "rule", pauses: "balanced", fillers: ["hesitation"] }, captionPreset: "headline", addEmojis: true, defaultAspectRatio: "1:1" }),
       context,
     );
     expect(details).toEqual([
       "Clips of 30–59s, 60–89s that match the moments you described and open on a hook in English speech.",
-      "Removes silences and filler words, then captions in the Headline style with emojis, 1:1.",
+      "Removes pauses and filler words, then captions in the Headline style with emojis, 1:1.",
     ]);
   });
 

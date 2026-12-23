@@ -49,9 +49,13 @@
             {
                 "label": "720p",
                 "value": "720p"
+            },
+            {
+                "label": "4K",
+                "value": "4k"
             }
         ],
-        "help": "A plan that does not include 1080p exports at 720p, and says so in Granted resolution."
+        "help": "4K needs a plan with 4K exports, a source video in 4K and a clip of 90 seconds or less. When a resolution is not available the clip exports at the best one that is, and says so in Granted resolution."
     },
     {
         "name": "runKey",

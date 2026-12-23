@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fingerprintDifferences, fingerprintId, leanFingerprintId, loadLock, SCRIPT_SPECIMENS, scriptSpecimenFingerprint, type RuntimeFingerprint } from "./check-render-environment";
+import { fingerprintDifferences, fingerprintId, leanFingerprintId, loadLock, profileWheels, SCRIPT_SPECIMENS, scriptSpecimenFingerprint, type RuntimeFingerprint } from "./check-render-environment";
 
 // A pass on another Bun says nothing about production: 1.4.2 passes the upload
 // stall 1.3.6 hit. Turbo's cache key ignores the Bun version, so that pass would
@@ -41,6 +41,14 @@ test("lean identity applies the same distribution ordering", () => {
   const reordered = { ...facts, python: { ...python, packages: { requests: "2.34.2", pip: "25.1.1" } } };
   expect(leanFingerprintId(facts)).toBe(leanFingerprintId(reordered));
   expect(leanFingerprintId(facts)).not.toBe(leanFingerprintId({ ...reordered, python: { ...python, packages: { requests: "2.34.3", pip: "25.1.1" } } }));
+});
+
+test("each image installs only its profile's wheels: VAD runtime in lean, face detector in render", () => {
+  const names = (profile: "lean" | "render") => profileWheels(loadLock(), profile).map((wheel) => wheel.name);
+  expect(names("lean")).toEqual(expect.arrayContaining(["numpy", "onnxruntime", "yt-dlp"]));
+  expect(names("lean")).not.toContain("opencv-python-headless");
+  expect(names("render")).toEqual(expect.arrayContaining(["numpy", "opencv-python-headless", "yt-dlp"]));
+  expect(names("render")).not.toContain("onnxruntime");
 });
 
 const blank = "a".repeat(32), drawn = "b".repeat(32);

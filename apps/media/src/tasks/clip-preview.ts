@@ -4,6 +4,8 @@ import { computeClipPreviewWindow as compileClipPreviewWindow } from "@narriflow
 import { executorProcessFailure } from "../worker-process";
 /** Native preview encoding and waveform extraction. Admission, retries and publication belong to the service. */
 
+import { SDR_OUTPUT_COLOR } from "../composition-ffmpeg-adapter";
+import { hdrColorOf, hdrToSdrChain, type HdrColor } from "../hdr-to-sdr";
 import { sourceFrameGridFilter, sourceFrameGridInputArgs } from "../source-frame-grid";
 import { passthroughColor, validateRenderOutput, type RenderOutputExpectation } from "../render-output-validation";
 import { standardFrameRate, type FrameRate } from "@narriflow/validators";
@@ -228,15 +230,19 @@ export function buildClipPreviewArgs(params: {
   /** Displayed width / height of an anamorphic source. Its proxy is scaled to
    *  square pixels so the proxy's frame size is its displayed size. */
   squarePixelAspect?: number;
+  /** An HDR source's reading (`hdrColorOf`). Its proxy gets the export's conversion
+   *  to BT.709, after the downscale: the same colours for a fraction of the time. */
+  hdr?: HdrColor | null;
   x264Preset?: string;
   x264Crf?: string;
   audioBitrate?: string;
   x264Threads?: string;
 }): string[] {
   const maxHeight = params.maxHeight ?? previewMaxHeight();
-  const scaleFilter = params.squarePixelAspect
+  const scaled = params.squarePixelAspect
     ? `scale=${Math.max(2, Math.round((maxHeight * params.squarePixelAspect) / 2) * 2)}:${maxHeight},setsar=1`
     : `scale=-2:${maxHeight}`;
+  const scaleFilter = params.hdr ? `${scaled},${hdrToSdrChain(params.hdr)}` : scaled;
 
   // A variable-rate proxy reads its video from its own input, opened with
   // `-noaccurate_seek` and `-itsoffset`, so the frame before a window that opens
@@ -627,8 +633,9 @@ export function clipPreviewOutputExpectation(
     durationSec, ...dimensions,
     frameRate: probe.hasVideo ? probe.videoClock?.constantRate ?? video?.rFrameRate ?? standardFrameRate(probe.fps) ?? { numerator: 30, denominator: 1 } : { numerator: 25, denominator: 1 },
     sampleAspectRatio: sar,
+    ...(probe.hasVideo && video?.sampleAspectRatio === null ? { mayOmitSampleAspectRatio: true } : {}),
     audio: probe.hasAudio ? { channels: 1, ...(audio?.sampleRate ? { sampleRate: audio.sampleRate } : {}) } : null,
-    color: passthroughColor(video),
+    color: hdrColorOf(probe) ? { mode: "asserted", tags: SDR_OUTPUT_COLOR } : passthroughColor(video),
     previewStreamEnds: { videoSec: windowEnd(video), audioSec: windowEnd(audio) },
   };
 }

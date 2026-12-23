@@ -1,15 +1,14 @@
 import type { ReactNode } from "react";
 import type { PricingTier } from "@narriflow/validators";
 import { captionEmojiRunBusy, type CaptionEmojiRun } from "../../emoji/caption-emoji-runs";
-import type { CleanupCuts } from "../../cleanup-cuts";
 
 // Pure decisions behind the AI tools panel. Each row is a front door to a tool the Studio already
 // has: these functions only say what the row shows; the tools' own functions do the work.
 
-export type AiToolId = "emojis" | "silences" | "fillers" | "censor" | "emphasis" | "broll";
+export type AiToolId = "emojis" | "cleanup" | "censor" | "emphasis" | "broll";
 
 /** Row order, as in the panel. */
-export const AI_TOOL_ORDER: readonly AiToolId[] = ["emojis", "silences", "fillers", "censor", "emphasis", "broll"];
+export const AI_TOOL_ORDER: readonly AiToolId[] = ["emojis", "cleanup", "censor", "emphasis", "broll"];
 
 export type AiToolControl =
   /** A one-shot edit (one undo step). `busy` shows progress inside the button. */
@@ -30,11 +29,7 @@ export interface AiToolRowState {
   readonly error?: { readonly message: string; readonly onRetry: (() => void) | null } | null;
 }
 
-/** "7 silences, 4.2 s shorter", or the row's empty line when there is nothing to cut. */
-export function cleanupCutsDescription(cuts: Pick<CleanupCuts, "count" | "removedSec">, noun: { one: string; many: string }, empty: string): string {
-  if (cuts.count === 0 || cuts.removedSec <= 0) return empty;
-  return `${cuts.count} ${cuts.count === 1 ? noun.one : noun.many}, ${cuts.removedSec.toFixed(1)} s shorter`;
-}
+export const SPEECH_CLEANUP_ROW_DESCRIPTION = "Remove pauses, filler words and bad takes";
 
 export const EMOJI_ROW_DESCRIPTION = "AI adds emojis that match what is said";
 

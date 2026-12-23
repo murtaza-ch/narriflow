@@ -7,11 +7,11 @@ const utterance = (index: number, startSec: number): TranscriptUtterance => ({ i
   words: [{ word: "so", startSec, endSec: startSec + 0.3, confidence: null }, { word: "funny", startSec: startSec + 0.4, endSec: startSec + 2, confidence: null }] });
 
 function capsule(addEmojis: boolean): ClipSelectionInput {
-  return { version: 7, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
+  return { version: 8, parent, transcript: { id: "00000000-0000-4000-8000-000000000003", generation: 1, attemptId: null, contentHash: "b".repeat(64), sourceRevision: 1, sourceAudioId: null, sourceAudioBindingHash: null },
     planning: { projectTitle: "Lisbon weekend", contentPack: contentPackSchema.parse({ outputTypes: ["short_clip"], platformPlaybookVersion: "platform-playbook-v1", addEmojis }),
       sourceDurationSec: 300, sourceProbeDurationSec: 300, utterances: [utterance(0, 0), utterance(1, 100)], fullText: "x", speakerCount: 1, sourceLanguageCode: "ur", audienceDataLine: null },
     editor: { captionPreset: DEFAULT_CAPTION_PRESET, studioEdits: studioEditsSchema.parse({}), sourceDurationSec: 300, wholeSource: false,
-      cleanup: { removeSilences: false, removeFillerWords: false, quietRanges: null, languageCode: "ur", aiFillers: null }, emojiPicks: null, title: null, defaultScenes: { intro: null, outro: null } },
+      cleanup: { settings: { mode: "off" }, pauseRanges: null, audioEvents: null, languageCode: "ur" }, emojiPicks: null, title: null, defaultScenes: { intro: null, outro: null } },
     provider: { model: "gpt-6-luna", reasoningEffort: "medium", maxOutputTokens: 32000 }, systemPrompts: { short: { proposer: "p", editor: "e" } }, responseSchemaHash: "c".repeat(64),
     editorPass: { provider: { model: "gpt-6.1-terra", reasoningEffort: "low" }, userTemplate: "t", responseSchemaHash: "d".repeat(64), requestVersion: 2 } };
 }
@@ -45,7 +45,7 @@ test("with tagging off the client is still released once and no tagger runs", as
   const p = ports(async () => null);
   const result = await tagSelection({ capsule: capsule(false), workspaceId: "w", guidance: p.guidance, releaseDatabase: p.releaseDatabase, emojiTagger: p.emojiTagger, deadline: 50_000 });
   expect(p.events).toEqual(["guidance:start", "guidance:end", "release"]);
-  expect(result).toEqual({ audienceDataLine: null, tagged: null, taggedEmojis: null });
+  expect(result).toEqual({ audienceDataLine: null, taggedEmojis: null });
 });
 
 test("a rejected guidance read gives null, and the release and tagging still happen", async () => {

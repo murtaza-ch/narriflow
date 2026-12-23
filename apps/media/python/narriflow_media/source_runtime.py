@@ -1,18 +1,23 @@
 """The same source fetch operation for a local device or the proxy executor."""
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
+import shutil
 
 from .control import ExecutorSession
-from .fetch import ExistingSourceAudio, SourceFetchFailure, configured_proxy_routes, fetch_source
+from .fetch import SHARPER_REMUX_SECONDS, SHARPER_TRANSFER_SECONDS, ExistingSourceAudio, SourceFetchFailure, configured_proxy_routes, fetch_source, log_sharper_failure, log_sharper_second_try
 from .fetch_runtime import YtDlpSourceRuntime
 from .file_source_runtime import NativeFileRuntime, publish_original, run_direct_source
 from .youtube_download_service import RESOLVE_SECONDS, curl_request, resolve_service_download
-from .manifest import YouTubeSource
+from .manifest import SourceManifestError, YouTubeSource
 from .process import run_owned_process_async, verified_runtime_id
 from .source_sink import ScopedSourceSink, _environment
 from .transfer import WorkPackage
+
+
+SECOND_TRY_WAIT_SECONDS = 5
 
 
 async def verify_source_runtime(session, *, bun_executable="bun"):
@@ -58,7 +63,8 @@ async def run_fetch_source(session: ExecutorSession, package: WorkPackage, work:
     if command["kind"]=="youtube_source" and mode == "proxy" and not service:
         # A missing or malformed proxy secret fails before any native preflight.
         configured_proxy_routes(static_urls=static_proxy_urls, rotating_template=proxy_template)
-    if command["kind"]=="youtube_source" and (type(command.get("maxSourceSeconds")) is not int or command["maxSourceSeconds"]<=0):
+    if command["kind"]=="youtube_source" and (type(command.get("maxSourceSeconds")) is not int or command["maxSourceSeconds"]<=0
+            or command.get("maxShortSidePx") not in {1080,2160}):
         raise SourceFetchFailure("source_runtime_invalid")
     fingerprint = await verify_runtime(session, bun_executable=bun_executable)
     if fingerprint != command.get("toolchainFingerprint"):
@@ -82,6 +88,7 @@ async def run_fetch_source(session: ExecutorSession, package: WorkPackage, work:
     runtime = SourceRuntime(token_server_home=token_server_home, on_process_start=session.on_process_start,
         deadline_seconds=min(2700, session.remaining_seconds), bun_executable=bun_executable,
         cancel_event=session.cancel_event, assert_owned=session.assert_live, max_source_seconds=command["maxSourceSeconds"],
+        sharper=command["maxShortSidePx"]>1080,
         on_download_progress=lambda percent: session.report_progress("downloading", percent))
     await fetch(YouTubeSource(command["mediaId"]), source_revision=command["sourceRevision"], mode=mode,
         development=development, work_directory=work, runtime=runtime, sink=sink,
@@ -91,34 +98,73 @@ async def run_fetch_source(session: ExecutorSession, package: WorkPackage, work:
 
 async def run_service_youtube_source(session: ExecutorSession, package: WorkPackage, work: Path, *, token: str,
                                      bun_executable="bun", sink_class=ScopedSourceSink, resolve=None, runtime=None):
-    """A YouTube original through the download service, then the direct-original path:
-    one download, probe, hash, audio extracted from that same file, publish."""
+    """A YouTube original through the download service. A 4K plan asks for the best picture
+    up to 2160p first, once more when the service refuses the link; a file that cannot be used is
+    replaced by 1080p in the same operation."""
+    session.assert_live()
+    runtime = runtime if runtime is not None else NativeFileRuntime(session, bun_executable=bun_executable)
+    sink = sink_class(session, package, work, bun_executable=bun_executable)
+    options = {"token": token, "resolve": resolve, "runtime": runtime, "sink": sink}
+    if package.command["maxShortSidePx"] > 1080:
+        directory = work / "sharper"
+        directory.mkdir()
+        try:
+            await _publish_from_service(session, package, directory, max_short_side=2160, transfer_seconds=SHARPER_TRANSFER_SECONDS, remux_seconds=SHARPER_REMUX_SECONDS, **options)
+            return
+        except (SourceFetchFailure, SourceManifestError) as error:
+            # These come before anything is published: the sink's own failures are control errors, and end the attempt.
+            if error.code in {"source_link_unavailable", "ingest_max_duration_exceeded", "youtube_download_service_invalid"}:
+                raise
+            log_sharper_failure(error)
+        session.assert_live()
+        await asyncio.to_thread(shutil.rmtree, directory, True)
+    await _publish_from_service(session, package, work, max_short_side=1080, transfer_seconds=2700, remux_seconds=1800, **options)
+
+
+async def _publish_from_service(session, package, work: Path, *, token, resolve, runtime, sink, max_short_side: int, transfer_seconds: float, remux_seconds: float):
+    """The direct-original path: one download, probe, hash, audio extracted from that same file, publish."""
     command, cap = package.command, package.command["maxSourceSeconds"]
-    session.assert_live()
-    request = curl_request(work=work, on_start=session.on_process_start, cancel_event=session.cancel_event)
-    resolved = await (resolve or resolve_service_download)(token, command["mediaId"],
-        timeout=min(RESOLVE_SECONDS, max(1, session.remaining_seconds - 60)), request=request)
-    session.assert_live()
+    request = curl_request(work=work, on_start=session.on_process_start, cancel_event=session.cancel_event, max_short_side=max_short_side)
+    async def link():
+        found = await (resolve or resolve_service_download)(token, command["mediaId"],
+            timeout=min(RESOLVE_SECONDS, max(1, session.remaining_seconds - 60)), request=request)
+        session.assert_live()
+        return found
+    try:
+        resolved = await link()
+    except SourceFetchFailure as error:
+        if max_short_side == 1080 or error.code != "source_provider_access_denied":
+            raise
+        # The service refuses some 2160p requests for a video it serves at another time.
+        for _ in range(SECOND_TRY_WAIT_SECONDS):
+            await asyncio.sleep(1)
+            session.assert_live()
+        try:
+            resolved = await link()
+        except SourceFetchFailure as again:
+            log_sharper_second_try(again.code)
+            raise
+        log_sharper_second_try("served")
     # Refuse an over-cap video before paying for its transfer when the service
     # reports a duration; the measured probe below enforces it either way.
     if resolved.duration_seconds is not None and resolved.duration_seconds > cap:
         raise SourceFetchFailure("ingest_max_duration_exceeded")
-    runtime = runtime if runtime is not None else NativeFileRuntime(session, bun_executable=bun_executable)
-    sink = sink_class(session, package, work, bun_executable=bun_executable)
     try:
         # The link allows three opens: one transfer attempt, and a failed transfer
         # is retryable so the operation's retry resolves a fresh link.
-        path, content_type = await runtime.download({"provider": "direct", "url": resolved.url, "authorization": None}, work, attempts=1)
+        path, content_type = await runtime.download({"provider": "direct", "url": resolved.url, "authorization": None}, work, attempts=1, timeout=transfer_seconds)
     except SourceFetchFailure as error:
         # A web page or an error body in place of the file is the service's fault too, never the person's link.
         if error.code in {"source_download_failed", "remote_download_failed", "remote_fetch_timeout", "remote_media_invalid_content_type"}:
             raise SourceFetchFailure("source_download_failed", True) from None
         raise
     # The service delivers fragmented MP4; renders need the index first.
-    path = await runtime.remux_faststart(path, work)
+    path = await runtime.remux_faststart(path, work, timeout=remux_seconds)
     try:
-        # No padding: a short track here means the service cut the file, and the mismatch below downloads it again.
-        await publish_original(session, package, work, path, "video/mp4", runtime=runtime, sink=sink, max_source_seconds=cap, pad_short_audio=False)
+        # No padding: a short sound means the service cut the file, and the mismatch below downloads it again. A short
+        # picture may be the video itself, so it only refuses the 2160p file, which 1080p replaces.
+        await publish_original(session, package, work, path, "video/mp4", runtime=runtime, sink=sink, max_source_seconds=cap, pad_short_audio=False,
+            whole_picture=max_short_side > 1080)
     except SourceFetchFailure as error:
         # YouTube's own sound and picture agree, so a file whose tracks do not was cut short on its way through the service.
         if error.code == "source_audio_video_mismatch":

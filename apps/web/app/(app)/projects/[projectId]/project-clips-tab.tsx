@@ -9,6 +9,7 @@ import { Button } from "@narriflow/ui/components/button";
 import { MediaWell } from "@narriflow/ui/components/media-well";
 import { PlanLimitNotice } from "../../_components/plan-limit-notice";
 import { UpgradeBanner } from "../../_components/upgrade";
+import { featureUpgradePrompt } from "@/lib/feature-upgrade-prompt";
 import { formatDuration } from "@/lib/format";
 import { AdvancedClipSettings } from "./advanced-clip-settings";
 import type { deriveCampaignActionPlan } from "./campaign-command-state";
@@ -241,6 +242,7 @@ function ClipsTabLayout({
 				actionAvailability={campaign.availability}
 				upgradePrompts={campaign.upgradePrompts}
 				canEdit={view.canEdit}
+				export4k={project.sourceSupports4k ? { upgrade: featureUpgradePrompt(view.pricingTier, "export.4k", "Upgrade to export in 4K") } : null}
 				moreMoments={moreMoments}
 			/>
 		</Stack>

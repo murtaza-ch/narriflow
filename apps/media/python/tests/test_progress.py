@@ -197,7 +197,7 @@ class ServiceDownloadProgressTests(unittest.IsolatedAsyncioTestCase):
         class Stop(Exception):
             pass
         class Runtime(NativeFileRuntime):
-            async def remux_faststart(self, path, work):
+            async def remux_faststart(self, path, work, *, timeout):
                 downloaded.append(path.stat().st_size)
                 raise Stop()
         class Session:
@@ -220,7 +220,7 @@ class ServiceDownloadProgressTests(unittest.IsolatedAsyncioTestCase):
             wrapper.write_text(f'import {{ runDirectSourceCli }} from {json.dumps(str(root / "src/direct-source-cli.ts"))};\n'
                                'await runDirectSourceCli({ fetch: (url, init) => fetch(url, { signal: init?.signal, headers: init?.headers }) });\n')
             session = Session()
-            command = {'kind': 'youtube_source', 'mediaId': 'hWe-j78vNpc', 'audioPolicy': 'required', 'maxSourceSeconds': 600,
+            command = {'kind': 'youtube_source', 'mediaId': 'hWe-j78vNpc', 'audioPolicy': 'required', 'maxSourceSeconds': 600, 'maxShortSidePx': 1080,
                        'toolchainFingerprint': 'd' * 64, 'sourceRevision': 1, 'existingSourceAudio': None, 'projectId': str(uuid4())}
             package = WorkPackage('fetch_source', 'a' * 64, _wire(command), _wire([]), _wire([]), _wire(session.fence))
             runtime = Runtime(session, download_executable=[shutil.which('bun'), str(wrapper)])

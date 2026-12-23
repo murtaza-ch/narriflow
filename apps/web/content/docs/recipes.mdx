@@ -16,10 +16,12 @@ The editor shows the Recipe as a line of steps. The preview and **What this reci
 | --- | --- |
 | Source | The spoken language, or detect it |
 | Find clips | **AI clips** or **Caption only**, number of clips, clip length, **Start with a hook**, **Moments to include** |
-| Clean up | **Remove silences**, **Remove filler words** |
+| Clean up | **Speech cleanup**: Off, **AI cleanup** or **Rule-based**, with the pauses, filler words and bad takes to remove |
 | Look | The brand or **No brand**, the caption style, the format, **Add emojis** |
 | Finish | Top clips, minimum score, export formats, resolution, and the platforms to write copy for |
 | Deliver | **Ready to review**, **Propose to my publishing queue** with its accounts, or **Send a review round** |
+
+Speech cleanup is off in a new Recipe. **Rule-based** cleanup is free. AI cleanup costs 1 credit per started clip-minute for each analysis, even when it finds nothing to remove. Failed analyses are free; changing levels afterwards is free. It runs on each clip a run delivers. The editor shows the most a run can use when the Recipe has a clip limit. Talking head, cleaned up starts with AI cleanup; Podcast to Shorts and Ready to post start with Rule-based cleanup of pauses, hesitations and stutters. The [generation settings](/docs/api/uploads#speech-cleanup) say what each level removes.
 
 The caption style is **Brand default**, the brand's own look, or a **Built-in look** that every clip starts in whatever the brand. To use a saved look of your own, make it the brand's default.
 

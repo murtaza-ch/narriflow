@@ -3,7 +3,7 @@ import { publicationNativeCommandSchema, publicationNativeReplySchema } from "./
 import { clipRenderCaptionDiagnosticsSchema } from "./clip";
 import { mediaFactsSchema, sourceProbeSchema } from "./source-probe";
 import { renderGroupOutcomeSchema } from "./render-execution";
-import { encodedQuietRangesSchema } from "./clip-cleanup";
+import { encodedPauseRangesSchema } from "./clip-cleanup";
 
 export const EXECUTION_ENVELOPE_MAX_BYTES = 64 * 1024;
 export const EXECUTION_COMMAND_MAX_BYTES = 64 * 1024;
@@ -112,8 +112,9 @@ export const executionArtifactSchema = z.strictObject({
   etag: z.string().min(1).max(160).regex(/^[\x21-\x7e]+$/),
   bindingHash: sha256,
   sourceAudio: z.lazy(() => sourceAudioBindingSchema).optional(),
-  /** Measured quiet audio beside the (hashed) binding; absent when not measured. */
-  quietRanges: encodedQuietRangesSchema.optional(),
+  /** Measured Pause Ranges (VAD non-speech without loud runs) beside the
+   *  (hashed) binding; absent when not measured. */
+  pauseRanges: encodedPauseRangesSchema.optional(),
   sourceVideo: z.lazy(() => sourceVideoBindingSchema).optional(),
   renderVariant: z.strictObject({ renderId: z.string().uuid(), durationSec: z.number().finite().positive(),
     captionDiagnostics: clipRenderCaptionDiagnosticsSchema.optional() }).optional(),
@@ -121,7 +122,7 @@ export const executionArtifactSchema = z.strictObject({
   for (const [field, role] of [["sourceAudio", "source_audio"], ["sourceVideo", "source_video"], ["renderVariant", "render_variant"]] as const) {
     if (value[field] !== undefined && value.role !== role) context.addIssue({ code: "custom", path: [field], message: "Artifact evidence must match its assigned role" });
   }
-  if (value.quietRanges !== undefined && value.role !== "source_audio") context.addIssue({ code: "custom", path: ["quietRanges"], message: "Quiet ranges belong to Source Audio" });
+  if (value.pauseRanges !== undefined && value.role !== "source_audio") context.addIssue({ code: "custom", path: ["pauseRanges"], message: "Pause ranges belong to Source Audio" });
   if (value.role === "source_audio" && !value.sourceAudio) context.addIssue({ code: "custom", path: ["sourceAudio"], message: "Whole-source audio evidence is required" });
   if (value.role === "source_video" && !value.sourceVideo) context.addIssue({ code: "custom", path: ["sourceVideo"], message: "Whole-source video evidence is required" });
 });
@@ -264,6 +265,8 @@ export type IngestDirectRead=z.infer<typeof ingestDirectReadSchema>;
 export const ingestFetchSourceCommandSchema = z.strictObject({
   kind: z.literal("youtube_source"), audioPolicy: ingestAcquisitionSchema.shape.audioPolicy, projectId: z.string().uuid(), sourceRevision: generation,
   mediaId: z.string().regex(/^[A-Za-z0-9_-]{11}$/), sourceAudioId: z.string().uuid(), maxSourceSeconds: z.number().int().positive(),
+  /** The sharpest picture to fetch, by its short side: 2160 on plans with 4K exports. */
+  maxShortSidePx: z.union([z.literal(1080), z.literal(2160)]),
   toolchainFingerprint: sha256, probeVersion: z.literal("normalized-probe-v1"),
   existingSourceAudio: sourceAudioBindingSchema.nullable(), languageProbe: sourceLanguageProbeInputSchema.nullable(),
 });
@@ -274,7 +277,7 @@ export const ingestUploadReadSchema=z.strictObject({
  contentType:z.string().min(1).max(128).regex(/^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/),
 });
 export type IngestUploadRead=z.infer<typeof ingestUploadReadSchema>;
-const ingestFileSourceBase=ingestFetchSourceCommandSchema.omit({kind:true,mediaId:true,maxSourceSeconds:true}).extend({mediaIdentity:executionMediaIdentitySchema});
+const ingestFileSourceBase=ingestFetchSourceCommandSchema.omit({kind:true,mediaId:true,maxSourceSeconds:true,maxShortSidePx:true}).extend({mediaIdentity:executionMediaIdentitySchema});
 export const ingestDirectSourceCommandSchema=ingestFileSourceBase.extend({kind:z.literal("direct_source"),source:ingestDirectReadSchema})
  .refine(value=>value.mediaIdentity.provider===value.source.provider);
 export const ingestPinSourceCommandSchema=ingestFileSourceBase.extend({kind:z.literal("upload_source"),source:ingestUploadReadSchema})

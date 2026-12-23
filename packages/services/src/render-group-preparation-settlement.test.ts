@@ -73,6 +73,13 @@ describe("wakes for the groups a preparation granted a permit", () => {
     domain.admitPreparedExecution = async () => last;
     return { service, registered };
   }
+
+  test("a waiting render is left to the driver, which alone calls Modal", async () => {
+    const group = { id: reference.subject.id, inputStorageKey: "input" }, prepared = { kind: "waiting", deliveryId: "d-watchdog", dispatchIds: ["d-watchdog", "d-native"] };
+    const { service, registered } = outcomes({ kind: "ready", group, dispatchIds: ["d-own"], deadlineDispatchId: "d-own" }, prepared);
+    expect(await service.prepareExecution(reference)).toEqual(prepared as never);
+    expect(registered).toEqual([["d-own"]]);
+  });
   const ready = (inputStorageKey: string | null) => ({ kind: "ready", group: { id: id(), inputStorageKey }, parent: { id: id() }, deadlineAt: dueAt, deadlineDispatchId: "d-own", dispatchIds: ["d-own", "d-other"] });
 
   test("are delivered for every outcome that carries them, and a failed delivery never fails the step", async () => {
@@ -114,16 +121,14 @@ describe("wakes for the groups a preparation granted a permit", () => {
 
 describe("the render capsule's edit", () => {
   const input = (over: Partial<{ editorRevision: number; watermark: boolean }> = {}) => ({ edit: { editorRevision: over.editorRevision ?? 4 }, watermark: over.watermark ?? true }) as Parameters<typeof capsuleMatchesWork>[0];
-  const configuration = ["automatic", id(), 4, 1, true];
+  const configuration = { clipId: id(), exportId: null, editorRevision: 4, resolution: "720p", watermark: true };
 
   test("the frozen edit agrees with the group's configuration; an automatic group's work revision follows it", () => {
     expect(capsuleMatchesWork(input(), { editorRevision: 4 }, configuration)).toBe(true);
     expect(capsuleMatchesWork(input({ editorRevision: 5 }), { editorRevision: 4 }, configuration)).toBe(false);
     expect(capsuleMatchesWork(input(), { editorRevision: 5 }, configuration)).toBe(false);
     expect(capsuleMatchesWork(input({ watermark: false }), { editorRevision: 4 }, configuration)).toBe(false);
-    // A non-automatic export carries its own revision; the work row's is not compared.
-    expect(capsuleMatchesWork(input(), { editorRevision: null }, ["manual", id(), 4, 1, true])).toBe(true);
-    expect(capsuleMatchesWork(input(), { editorRevision: 4 }, ["automatic", id(), 4, 1])).toBe(false);
-    expect(capsuleMatchesWork(input(), { editorRevision: 4 }, "not an array")).toBe(false);
+    // An export carries its own revision; the work row's is not compared.
+    expect(capsuleMatchesWork(input(), { editorRevision: null }, { ...configuration, exportId: id() })).toBe(true);
   });
 });
