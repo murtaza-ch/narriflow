@@ -24,6 +24,8 @@ const MAX_PIXEL_WEIGHT = 4;
 const HDR_WEIGHT = 3;
 const RENDER_GROUP_REALTIME_FACTOR = 8;
 const RENDER_GROUP_CEILING_MS = 45 * 60_000;
+/** The most a 4K render may take: the 45-minute operation, less five minutes to prepare and start before it and to report a failure after it. */
+const RENDER_CEILING_4K_MS = 40 * 60_000;
 const ESTIMATED_OUTPUT_BYTES_PER_SEC = 2 * MIB;
 const MIN_ESTIMATED_OUTPUT_BYTES = 16 * MIB;
 /**
@@ -73,13 +75,15 @@ function pixelWeight(width: number | null | undefined, height: number | null | u
  * Reading a sharper source and drawing a larger frame are separate work, so their weights add. An output up to 1080p
  * adds nothing.
  * Unknown or non-finite work size is the ceiling: a deadline is never shorter
- * than a legitimately long render, and never longer than the configured ceiling.
+ * than a legitimately long render, and never longer than its ceiling: the configured
+ * one, or for a 4K output nearly the whole operation.
  */
 export function renderEncodeDeadlineMs(work: EncodeWorkSize, policy: DeadlinePolicy): number {
-  const ceiling = policy.renderCommandTimeoutMs;
+  const outputWeight = pixelWeight(work.outputWidth, work.outputHeight);
+  const ceiling = outputWeight > 1 ? RENDER_CEILING_4K_MS : policy.renderCommandTimeoutMs;
   const floor = Math.min(policy.renderDeadlineFloorMs, ceiling);
   if (!Number.isFinite(work.editedDurationSec) || work.editedDurationSec < 0) return ceiling;
-  const weight = pixelWeight(work.sourceWidth, work.sourceHeight) + pixelWeight(work.outputWidth, work.outputHeight) - 1;
+  const weight = pixelWeight(work.sourceWidth, work.sourceHeight) + outputWeight - 1;
   const ms = work.editedDurationSec * 1000 * policy.renderDeadlineRealtimeFactor * weight * (work.hdr ? HDR_WEIGHT : 1);
   if (!Number.isFinite(ms)) return ceiling;
   return Math.ceil(clamp(ms, floor, ceiling));
@@ -93,7 +97,8 @@ export function renderEncodeDeadlineMs(work: EncodeWorkSize, policy: DeadlinePol
  */
 export function renderGroupDeadlineMs(work: EncodeWorkSize & { variants: number }, policy: DeadlinePolicy): number {
   const perVariant = renderEncodeDeadlineMs(work, { ...policy, renderDeadlineRealtimeFactor: RENDER_GROUP_REALTIME_FACTOR });
-  return Math.min(RENDER_GROUP_CEILING_MS, perVariant * Math.max(1, work.variants));
+  const ceiling = pixelWeight(work.outputWidth, work.outputHeight) > 1 ? RENDER_CEILING_4K_MS : RENDER_GROUP_CEILING_MS;
+  return Math.min(ceiling, perVariant * Math.max(1, work.variants));
 }
 
 /**

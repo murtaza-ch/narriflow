@@ -98,9 +98,21 @@ describe("encode deadline", () => {
     expect([from(3840, 2160, 720, 1280), from(3840, 2160, 1080, 1920)]).toEqual([1_600_000, 1_600_000]);
     expect(from(1920, 1080, 2160, 3840)).toBe(1_600_000);
     // Decoding 4K and drawing 4K: weight 7, here above the ceiling.
-    expect(from(3840, 2160, 2160, 3840)).toBe(config.renderCommandTimeoutMs);
+    expect(from(3840, 2160, 2160, 3840)).toBe(40 * 60_000);
     const group = (outputWidth: number, outputHeight: number) => renderGroupDeadlineMs({ ...vertical, sourceWidth: 3840, sourceHeight: 2160, outputWidth, outputHeight, variants: 1 }, config);
     expect([group(1080, 1920), group(2160, 3840)]).toEqual([640_000, 1_120_000]);
+  });
+
+  test("a 4K output may use nearly the whole 45-minute operation; the same clip up to 1080p keeps its limit", () => {
+    const limits = (editedDurationSec: number, outputWidth: number, outputHeight: number, variants = 1) => {
+      const work = { editedDurationSec, sourceWidth: 3840, sourceHeight: 2160, outputWidth, outputHeight, hdr: false };
+      return [renderEncodeDeadlineMs(work, config), renderGroupDeadlineMs({ ...work, variants }, config)].map((ms) => ms / 60_000);
+    };
+    expect([limits(60, 2160, 3840), limits(90, 2160, 3840), limits(90, 2160, 2160)]).toEqual([[40, 40], [40, 40], [40, 40]]);
+    expect(limits(90, 2160, 3840, 2)).toEqual([40, 40]);
+    expect(limits(Number.NaN, 2160, 3840)).toEqual([40, 40]);
+    expect([limits(60, 1080, 1920), limits(90, 1080, 1920), limits(90, 720, 1280)]).toEqual([[30, 30], [30, 30], [30, 30]]);
+    expect(limits(90, 1080, 1920, 2)).toEqual([30, 45]);
   });
 
   test("a whole render group gets far less than the flat limit that let a 45s clip hang for 14 minutes", () => {

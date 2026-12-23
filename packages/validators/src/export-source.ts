@@ -4,7 +4,10 @@ import type { SourceProbe } from "./source-probe";
 const LONG_SIDE_4K_PX = 3840;
 const SHORT_SIDE_4K_PX = 2160;
 
-/** The longest edited clip delivered in 4K. Provisional: the measured render time at 4K sets the final value. */
+/**
+ * The longest edited clip delivered in 4K, so that its render fits the 45-minute operation. Measured 2026-12-23: a 90 s
+ * split layout with 17 Push ins takes 8 minutes; the heaviest HDR look takes 15 to 20 times the clip's length.
+ */
 export const MAX_4K_CLIP_SECONDS = 90;
 
 /**
