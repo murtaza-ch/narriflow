@@ -5,6 +5,7 @@ import {
 	bindCompositionPlanAudioInputs,
 	compileClipCompositionCommand,
 	compileCompositionPlanAudioSchedule,
+	MIXED_AUDIO_FILTER,
 	type ClipCompositionCommandInput,
 	type HdrColor,
 } from "./composition-ffmpeg-adapter";
@@ -158,7 +159,7 @@ describe("input numbering with every other input present", () => {
 			for (const [index] of overlays.entries()) expect(text).toContain(`[${first + 1 + index}:v]`);
 			expect(text).toContain(`[${first + 5}:a]`);
 			expect(text).toContain(`[${first + 6}:a]`);
-			expect(text).toContain(`[${first + 7}:a]aresample`);
+			expect(text).toContain(`[${first + 7}:a]${MIXED_AUDIO_FILTER},apad`);
 			expect(text).toContain(`[${first + 8}:v]`);
 		});
 	}
