@@ -20,7 +20,7 @@ import {
   type PauseLevelConfig,
 } from "./speech-cleanup-pauses";
 import { detectRuleCleanupItems } from "./speech-cleanup-rules";
-import { buildCoverageSpans, removableWords, wordCutRanges } from "./speech-cleanup-word-cuts";
+import { buildCoverageSpans, punctuationAfterRemovedWords, removableWords, removedWordSpans, wordCutRanges } from "./speech-cleanup-word-cuts";
 import type { AudioEvent, TranscriptUtterance, TranscriptWord } from "./transcript";
 
 // The one entry point generation and the Studio share: a proposal of
@@ -249,6 +249,8 @@ function finalCuts(context: SpeechCleanupContext, selected: readonly SpeechClean
   const chosenWords = new Set(selected.flatMap((item) => item.wordIds.map((id) => context.words[id]!.source)));
   // Exactly the words that are cut: one another word overlaps stays.
   const removable = chosenWords.size > 0 ? removableWords(context.audible, window, (word) => chosenWords.has(word)) : new Set<TranscriptWord>();
+  // Marks are not audible; the cut takes one past its instant so captions drop it.
+  for (const mark of punctuationAfterRemovedWords(context.input.utterances, window, removable)) removable.add(mark);
   const wordCuts = wordCutRanges(context.audible, window, removable, {
     padAfterSec: WORD_CUT_PAD.padAfterSec,
     padBeforeSec: WORD_CUT_PAD.padBeforeSec,
@@ -273,7 +275,7 @@ function finalCuts(context: SpeechCleanupContext, selected: readonly SpeechClean
   const { cuts, truncated } = finalizeCleanupCuts(
     {
       wordCuts,
-      removedWords: [...removable].map((word) => ({ startSec: word.startSec, endSec: word.endSec })),
+      removedWords: removedWordSpans(removable, keptSpeech, window),
       wordLeads,
       pauseCuts: selected.filter((item) => item.source === "pause").map((item) => ({ startSec: item.startSec, endSec: item.endSec })),
     },

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import type { ClipWindow } from "./edit-ranges";
 import { isHesitationToken } from "./speech-cleanup-rules";
-import { buildCoverageSpans, removableWords, wordCutRanges, type WordCutOptions } from "./speech-cleanup-word-cuts";
+import { buildCoverageSpans, punctuationAfterRemovedWords, removableWords, wordCutRanges, type WordCutOptions } from "./speech-cleanup-word-cuts";
 import type { TranscriptUtterance, TranscriptWord } from "./transcript";
 
 function word(startSec: number, endSec: number, text = "w"): TranscriptWord {
@@ -98,5 +98,35 @@ describe("wordCutRanges", () => {
 
   test("leaves a word timed as a single instant", () => {
     expect(hesitationCuts([utterance(0, [word(1, 1.5, "So"), word(2, 2, "um"), word(3, 3.5, "yes")])])).toEqual([]);
+  });
+
+  test("a filler between commas takes its trailing comma, so captions show one comma", () => {
+    // Scribe's Japanese: "ロミと、まあ、温" with each "、" a single-instant token.
+    const filler = [word(3.98, 4.04, "ま"), word(4.04, 4.1, "あ")];
+    const marks = { lead: word(3.6, 3.6, "、"), trail: word(4.1, 4.1, "、") };
+    const all = [utterance(0, [word(3.3, 3.6, "と"), marks.lead, ...filler, marks.trail, word(4.14, 4.3, "温")])];
+    // Cuts see only audible words, as the proposal passes them.
+    const audible = [utterance(0, all[0]!.words.filter((w) => w.endSec > w.startSec))];
+    const removable = removableWords(audible, window, (w) => filler.includes(w));
+    expect(punctuationAfterRemovedWords(all, window, removable)).toEqual([marks.trail]);
+    removable.add(marks.trail);
+    const [cut] = wordCutRanges(audible, window, removable, LIGHT);
+    // The cut ends past the comma's instant, and stops at the next word.
+    expect(cut!.endSec).toBeGreaterThan(4.1);
+    expect(cut!.endSec).toBeLessThanOrEqual(4.14);
+  });
+
+  test("a filler after a kept word leaves its trailing comma", () => {
+    // "させているとですね、AI" becomes "させていると、AI".
+    const filler = word(5.3, 5.6, "ですね");
+    const utterances = [utterance(0, [word(5, 5.3, "させていると"), filler, word(5.6, 5.6, "、"), word(5.7, 6, "AI")])];
+    expect(punctuationAfterRemovedWords(utterances, window, new Set([filler]))).toEqual([]);
+  });
+
+  test("a comma at the next word's instant stays rather than cut into the word", () => {
+    const filler = word(1, 1.2, "えー");
+    const mark = word(1.2, 1.2, "、");
+    const utterances = [utterance(0, [filler, word(1.2, 1.5, "事例")])];
+    expect(wordCutRanges(utterances, window, new Set([filler, mark]), LIGHT)).toEqual([{ startSec: 1, endSec: 1.2 }]);
   });
 });

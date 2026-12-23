@@ -58,6 +58,12 @@ export function buildCoverageSpans(
   return merged;
 }
 
+/** A transcript token that is only punctuation and timed as a single
+ *  instant: Scribe writes Japanese "、" and "。" as tokens like this. */
+function isPunctuationMark(word: TranscriptWord): boolean {
+  return word.endSec <= word.startSec && /^[\p{P}\s]+$/u.test(word.word) && word.word.trim() !== "";
+}
+
 /** The words in `window` a cut can remove: timed words `isRemoved` picks
  *  that no kept word overlaps. A word someone talks over, or one timed as a
  *  single instant, stays and counts as speech, and so does any picked word
@@ -79,6 +85,44 @@ export function removableWords(
     if (next.size === removable.size) return removable;
     removable = next;
   }
+}
+
+/** Punctuation marks (see `isPunctuationMark`) that go with the removed
+ *  words before them. `utterances` is the full transcript, marks included.
+ *  A mark right after removed words goes when punctuation or the utterance
+ *  start comes before those words, so "ロミと、まあ、温" becomes "ロミと、温",
+ *  not "ロミと、、温". After a kept word it stays: "させているとですね、AI"
+ *  becomes "させていると、AI". */
+export function punctuationAfterRemovedWords(
+  utterances: readonly TranscriptUtterance[],
+  window: ClipWindow,
+  removed: ReadonlySet<TranscriptWord>,
+): TranscriptWord[] {
+  const marks: TranscriptWord[] = [];
+  for (const { words } of utterances) {
+    for (let i = 1; i < words.length; i++) {
+      const mark = words[i]!;
+      if (!isPunctuationMark(mark) || !removed.has(words[i - 1]!) || mark.startSec >= window.endSec) continue;
+      let before = i - 1;
+      while (before >= 0 && removed.has(words[before]!)) before--;
+      if (before < 0 || isPunctuationMark(words[before]!)) marks.push(mark);
+    }
+  }
+  return marks;
+}
+
+/** The source time each removed word takes. A word timed as a single
+ *  instant takes ZERO_DURATION_WORD_SEC, so a cut ending there drops it
+ *  (a point at a cut's end is kept), but never reaches into kept speech.
+ *  `kept` is `buildCoverageSpans` without the removed words. */
+export function removedWordSpans(removable: ReadonlySet<TranscriptWord>, kept: readonly SourceRange[], window: ClipWindow): SourceRange[] {
+  return [...removable]
+    .sort((a, b) => a.startSec - b.startSec)
+    .map((word) => {
+      if (word.endSec > word.startSec) return { startSec: word.startSec, endSec: word.endSec };
+      const nextKept = kept.find((s) => s.startSec >= word.startSec - FLOAT_SLACK)?.startSec ?? window.endSec;
+      return { startSec: word.startSec, endSec: Math.max(word.startSec, Math.min(word.startSec + ZERO_DURATION_WORD_SEC, nextKept)) };
+    });
 }
 
 export interface WordCutOptions {
@@ -106,7 +150,7 @@ export function wordCutRanges(
 ): SourceRange[] {
   if (removable.size === 0) return [];
   const bounds = buildCoverageSpans(utterances, window, (word) => removable.has(word));
-  const removed = [...removable].sort((a, b) => a.startSec - b.startSec);
+  const removed = removedWordSpans(removable, bounds, window);
 
   // Group words that nothing kept separates, and no pause-length gap
   // separates, into runs. A long gap between them is pause removal's to

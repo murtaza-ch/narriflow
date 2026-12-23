@@ -312,11 +312,11 @@ function AnalyzeBar({ review }: { review: SpeechCleanupReview }) {
         <Flex boxSize="18px" align="center" justify="center" borderRadius="full" bg="studio.raised" color="studio.fg" flexShrink={0} aria-hidden>
           <Check size={11} strokeWidth={3} />
         </Flex>
-        <Text fontSize="12.5px" color="studio.fgMuted" flex="1">
-          {analysis.status === "nothing" ? "Analyzed: no fillers or bad takes" : "Analyzed. Levels switch instantly, free."}
+        <Text fontSize="12.5px" color="studio.fgMuted" flex="1" truncate>
+          {analysis.status === "nothing" ? "Analyzed: no fillers or bad takes" : "Analyzed · change levels for free"}
         </Text>
-        {/* A replay is free and says so; every first analysis is charged, at any settings and even when it finds nothing. */}
-        <CostPill cost={analysis.cached ? { kind: "cached" } : analysis.credits === 0 ? { kind: "free" } : { kind: "credits", credits: analysis.credits }} />
+        {/* Only the analysis that charged shows its cost; a replay or a fallback cost nothing and the line says enough. */}
+        {!analysis.cached && analysis.credits > 0 ? <CostPill cost={{ kind: "credits", credits: analysis.credits }} /> : null}
       </Flex>
     );
   }
