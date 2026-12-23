@@ -15,6 +15,7 @@ import {
 	type SocialPostSnapshot,
 } from "@narriflow/validators";
 import { projectSnapshotSelect, toProjectSnapshot, type ProjectSnapshot } from "./project-snapshot";
+import { ordinaryClipExportWhere } from "./ordinary-clip-export";
 import { readProjectThumbnails, type ProjectThumbnailAccess } from "./project-thumbnails";
 import {
 	projectProgressStatusSql,
@@ -322,7 +323,7 @@ export class WorkspaceLibraryService {
 								JOIN "Clip" c ON c.id = cr."clipId"
 								LEFT JOIN "ClipExportVariant" v ON v.id = cr."exportVariantId"
 								LEFT JOIN "ClipExport" e ON e.id = v."exportId"
-								WHERE c."projectId" = p.id AND cr.status = 'completed' AND e."dubId" IS NULL
+								WHERE c."projectId" = p.id AND cr.status = 'completed' AND e."dubId" IS NULL AND e."kind" IS DISTINCT FROM 'editor_package'
 							)
 						) AS "hasRenderedVideo"
 					FROM "WorkflowRun"
@@ -678,7 +679,7 @@ export class WorkspaceLibraryService {
 		const rows = await requiredPrisma().clipExport.findMany({
 			where: {
 				workspaceId: scope.workspaceId,
-				dubId: null,
+				...ordinaryClipExportWhere,
 				project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() },
 				AND: libraryContinuation(filters.cursor),
 				...(filters.status === "processing"
@@ -776,7 +777,7 @@ export class WorkspaceLibraryService {
 		return requiredPrisma().project.findMany({
 			where: {
 				workspaceId: scope.workspaceId,
-				clipExports: { some: { workspaceId: scope.workspaceId, dubId: null } },
+				clipExports: { some: { workspaceId: scope.workspaceId, ...ordinaryClipExportWhere } },
 				...accessibleProjectWhere(),
 			},
 			select: { id: true, title: true },

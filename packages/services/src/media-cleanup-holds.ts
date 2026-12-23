@@ -1,3 +1,4 @@
+import { EDITOR_PACKAGE_DRAIN_MS } from "@narriflow/validators";
 import type { ExecutionArtifact, MediaCleanupObligation, Prisma, RenderGroupStatus } from "@prisma/client";
 import { publicationObjectIsHeld } from "./publication-cleanup";
 import { generatedMediaJobUnsettled, generatedMediaObjectIsHeld } from "./generated-media-execution";
@@ -93,6 +94,16 @@ async function renderVariantHeld(tx: Tx, key: string, group: { clipId: string; s
     await tx.frozenPublicationState.findFirst({ where: { storageKey: key, clipExport: { clipId } }, select: { id: true } })) return "project";
   return "superseded";
 }
+/** An Editor Package's ZIP, once its Project is live. The variant that names it holds it until a fixed instant: the
+ * package's expiry and the drain for a download that already started. Before the expiry is written the ordinary daily
+ * look repeats. A package that was replaced, or went with its export, names the key no more and holds nothing. */
+async function editorPackageHeld(tx: Tx, key: string, clipId: string, now: Date): Promise<HoldKind | Date | null> {
+  const variant = await tx.clipExportVariant.findFirst({ where: { storageKey: key, export: { clipId } }, select: { export: { select: { packageExpiresAt: true } } } });
+  if (!variant) return null;
+  if (!variant.export.packageExpiresAt) return "other";
+  const until = new Date(variant.export.packageExpiresAt.getTime() + EDITOR_PACKAGE_DRAIN_MS);
+  return until > now ? until : null;
+}
 /** A superseded render file is parked once with `object_superseded` and released only when it is still superseded
  * at a look at least `SUPERSEDED_RENDER_GRACE_MS` after that parking. Every write to the row (a page's parking, a
  * claim that crashed, a delete that failed) moves `updatedAt`, and any other failure code starts the grace again.
@@ -103,7 +114,7 @@ function supersededRenderGrace(intent: Readonly<MediaCleanupObligation>, now: Da
   if (intent.failureCode === OBJECT_SUPERSEDED && now.getTime() - intent.updatedAt.getTime() >= SUPERSEDED_RENDER_GRACE_MS) return null;
   return { until: new Date(now.getTime() + SUPERSEDED_RENDER_PARK_MS), code: OBJECT_SUPERSEDED };
 }
-async function assignedReferenceHeld(tx: Tx, artifact: ExecutionArtifact, now: Date): Promise<HoldKind | "superseded" | null> {
+async function assignedReferenceHeld(tx: Tx, artifact: ExecutionArtifact, now: Date): Promise<HoldKind | "superseded" | Date | null> {
   const attempt = await tx.executionAttempt.findUniqueOrThrow({ where: { attemptToken: artifact.attemptToken }, select: { dispatch: { select: { subjectKind: true, subjectId: true } } } });
   const { subjectKind: kind, subjectId: id } = attempt.dispatch;
   switch (kind) {
@@ -121,6 +132,7 @@ async function assignedReferenceHeld(tx: Tx, artifact: ExecutionArtifact, now: D
     case "render_group": {
       const job = await tx.renderGroup.findUnique({ where: { id }, select: { clipId: true, status: true, workflowRun: { select: { projectId: true, status: true } } } });
       if (!job || !await projectHeld(tx, job.workflowRun.projectId) || !await tx.clip.findFirst({ where: { id: job.clipId, projectId: job.workflowRun.projectId }, select: { id: true } })) return null;
+      if (artifact.role === "editor_package") return editorPackageHeld(tx, artifact.storageKey, job.clipId, now);
       return artifact.role === "render_variant" ? renderVariantHeld(tx, artifact.storageKey, job) : "project";
     }
     case "workflow_run": {
@@ -197,7 +209,8 @@ async function retiredReferenceHeld(tx: Tx, intent: Readonly<MediaCleanupObligat
 /** Only known exact references are read. Outstanding grants and bounded native
  * HTTP drain first; the storage adapter then aborts exact-key MPUs before delete.
  * Project-backed committed evidence is retained through its Project lifetime,
- * except a superseded render file (`renderVariantHeld`), released after its grace.
+ * except a superseded render file (`renderVariantHeld`), released after its grace,
+ * and an Editor Package (`editorPackageHeld`), released at a fixed instant.
  * Private probe evidence remains held until its owning row is purged. */
 export const mediaCleanupObjectRetainUntil: MediaCleanupHold = async (tx, intent, now) => {
   const library = await libraryRowHolds(tx, intent.objectKey, now);
@@ -208,6 +221,7 @@ export const mediaCleanupObjectRetainUntil: MediaCleanupHold = async (tx, intent
     const until = new Date(Math.max(artifact.grantExpiresAt.getTime(), artifact.attempt.operationDeadlineAt.getTime()) + 120_000);
     if (until > now) return until;
     const assigned = artifact.committedAt ? await assignedReferenceHeld(tx, artifact, now) : await recoverableGeneratedOutputHeld(tx, artifact);
+    if (assigned instanceof Date) return assigned;
     if (assigned === "superseded") superseded = true;
     else if (assigned) return holdRevisitAt(assigned, now);
   } else if (intent.cleanupClass === "assigned_artifact") {

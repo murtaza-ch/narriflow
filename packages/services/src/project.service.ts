@@ -1,4 +1,5 @@
 import { readProjectThumbnails } from "./project-thumbnails";
+import { ordinaryClipExportWhere } from "./ordinary-clip-export";
 import { freezeAutopilotFinishingAuthority, type AutopilotImportSource } from "./autopilot-finishing-authority";
 import { appendProgressRevocation, deliverProgressAfterCommit } from "./progress-outbox";
 import { readExecutionAdmission, assertExecutionAdmissionOpen, requireExecutionAdmissionOpen } from "./execution-admission";
@@ -583,7 +584,7 @@ export class ProjectService {
 	/** Whether any clip of the project has a completed render. A dub's video is not one. */
 	private async hasRenderedVideo(projectId: string): Promise<boolean> {
 		const render = await this.requirePrisma().clipRender.findFirst({
-			where: { status: "completed", clip: { projectId }, OR: [{ exportVariantId: null }, { exportVariant: { export: { dubId: null } } }] },
+			where: { status: "completed", clip: { projectId }, OR: [{ exportVariantId: null }, { exportVariant: { export: ordinaryClipExportWhere } }] },
 			select: { id: true },
 		});
 		return render !== null;

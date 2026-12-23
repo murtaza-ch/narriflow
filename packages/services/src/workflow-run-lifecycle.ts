@@ -2726,7 +2726,7 @@ export class WorkflowRunLifecycle {
       const configurations: RenderGroupAdmission[] = existingGroups
         ? existingGroups.map(group => ({ configuration: renderGroupConfigurationFromIdentity(group.clipId, group.exportIdentity), variantIds: group.members.map(member => member.clipRenderId) }))
         : partitionRenderGroups(await tx.clipRender.findMany({ where: { workflowRunId: run.id }, orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-          select: { id: true, clipId: true, aspectRatio: true, resolution: true, editorRevision: true, clip: { select: { editorRevision: true } }, exportVariant: { select: { exportId: true, watermark: true } } } }),
+          select: { id: true, clipId: true, aspectRatio: true, resolution: true, editorRevision: true, clip: { select: { editorRevision: true } }, exportVariant: { select: { exportId: true, watermark: true, export: { select: { kind: true } } } } } }),
           !hasFeature(resolvePricingTier(workspace.pricingTier), "export.noWatermark"));
       const groups = await admitRenderGroupsWithinTransaction(tx, { workflowRunId: run.id, projectId: run.projectId, groups: configurations });
       await tx.workflowRun.update({ where: { id: run.id }, data: { status: "waiting", attemptId: null, leaseOwner: null, leaseExpiresAt: null, heartbeatAt: null, nextAttemptAt: null } });
@@ -2893,11 +2893,15 @@ export class WorkflowRunLifecycle {
       return { status: "pending", requested: run.requestedCount ?? 0, succeeded: decision.succeeded, failed: decision.failed, superseded: decision.superseded, followUpWorkflowRunId: null };
     }
     const members = await tx.renderGroupMember.findMany({ where: { workflowRunId: ref.workflowRunId, invalidatedAt: null }, select: { clipRenderId: true } });
-    const variants = await tx.clipRender.findMany({ where: { id: { in: members.map(member => member.clipRenderId) }, workflowRunId: ref.workflowRunId }, select: { id: true, status: true, exportVariantId: true } });
+    const variants = await tx.clipRender.findMany({ where: { id: { in: members.map(member => member.clipRenderId) }, workflowRunId: ref.workflowRunId },
+      select: { id: true, status: true, exportVariantId: true, exportVariant: { select: { export: { select: { kind: true } } } } } });
     const terminal = await this.settleTerminalRenderLineage(tx, event, { requestedCount: decision.requested, variants, failureErrorCode: "render_work_set_failed" });
     // An export that finishes while the Project still renders tells nobody: the run that ends later does.
-    const tellPeople = decision.notify && (!isExportRun(run) || await tx.workflowRun.count({ where: { projectId: ref.projectId, stage: "clip_rendering",
-      status: { in: ["queued", "running", "waiting"] }, id: { not: ref.workflowRunId } } }) === 0);
+    // An Editor Package is not a video: its run tells nobody, and it keeps no other run from telling.
+    const packageRun = variants.some(variant => variant.exportVariant?.export.kind === "editor_package");
+    const tellPeople = decision.notify && !packageRun && (!isExportRun(run) || await tx.workflowRun.count({ where: { projectId: ref.projectId, stage: "clip_rendering",
+      status: { in: ["queued", "running", "waiting"] }, id: { not: ref.workflowRunId },
+      NOT: { renderVariants: { some: { exportVariant: { export: { kind: "editor_package" } } } } } } }) === 0);
     await this.appendEvent(tx, { ...event, status: terminal.status, progress: 100, errorCode: terminal.errorCode, transition: `terminal:${terminal.status}`, notification: tellPeople ? terminal.notification : undefined });
     // Finished events first: they report this run's outcome, which the reset below
     // would hide by detaching the rows and moving each export's retryCount on.

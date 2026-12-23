@@ -81,8 +81,10 @@ export async function readAdminJobHistory(
   const prisma = database();
   const from = bucketStarts(range, now)[0];
   const format = Prisma.raw(RANGES[range].step === HOUR_MS ? `'YYYY-MM-DD"T"HH24'` : `'YYYY-MM-DD'`);
+  // Editor Packages are not video exports, as in the list below the chart.
+  const videos = kind === "exports" ? Prisma.sql`AND "kind" = 'video'` : Prisma.empty;
   const rows = await prisma.$queryRaw<JobHistoryRow[]>`
     SELECT to_char("updatedAt", ${format}) AS bucket, status::text AS status, COUNT(*)::int AS count
-    FROM ${Prisma.raw(`"${TABLES[kind]}"`)} WHERE "updatedAt" >= (${from}::timestamp) GROUP BY 1, 2`;
+    FROM ${Prisma.raw(`"${TABLES[kind]}"`)} WHERE "updatedAt" >= (${from}::timestamp) ${videos} GROUP BY 1, 2`;
   return buildJobHistory(kind, range, now, rows);
 }

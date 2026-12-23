@@ -11,7 +11,7 @@ async function findJobTarget(kind: RetryableJobKind, id: string): Promise<JobTar
   const none = { clipId: null, dubId: null };
   const row =
     kind === "exports"
-      ? await prisma.clipExport.findUnique({ where: { id }, select: { project: PROJECT, clipId: true, dubId: true } })
+      ? await prisma.clipExport.findUnique({ where: { id, kind: "video" }, select: { project: PROJECT, clipId: true, dubId: true } })
       : kind === "imports"
         ? await prisma.ingestJob.findUnique({ where: { id }, select: { project: PROJECT } }).then((job) => job && { ...job, ...none })
         : await prisma.socialPost.findUnique({ where: { id }, select: { project: PROJECT } }).then((post) => post && { ...post, ...none });

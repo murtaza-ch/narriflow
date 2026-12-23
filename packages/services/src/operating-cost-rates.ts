@@ -18,7 +18,7 @@ const render = { cores: 4 * 1.08, memoryGib: 8 * 1.08 };
 export const MODAL_FUNCTION_SIZES: Readonly<Record<string, { cores: number; memoryGib: number }>> = {
   fetch_source: lean, pin_source: lean, probe_extract: lean, thumbnail: lean, asset_validation: lean,
   outbound_delivery: lean, publication: lean, export_bundle: lean, dub_mix: lean, generated_image: lean,
-  prepare_clip: render, render_group: render,
+  prepare_clip: render, render_group: render, editor_package: render,
 };
 
 export function modalUsdPerSecond(functionName: string): number {

@@ -1,4 +1,5 @@
 import {appendPublicationExportWake} from "./publication-producers";
+import { ordinaryClipExportWhere } from "./ordinary-clip-export";
 import {appendPublicationDispatch,recoverPublicationDispatches} from "./publication-dispatch";
 import { lockPublicationPost, lockPublicationScope } from "./publication-locks";
 import { readExecutionAdmission, assertExecutionAdmissionOpen } from "./execution-admission";
@@ -429,7 +430,7 @@ export function createProductionSocialPublicationScheduling(options: {beforeWrit
 				requirePublishableSocialAccount(requirePrisma(), { workspaceId, accountId, tier }),
 			async readExport(exportId) {
 				const row = await requirePrisma().clipExport.findFirst({
-					where: { id: exportId, dubId: null },
+					where: { id: exportId, ...ordinaryClipExportWhere },
 					select: {
 						id: true, workspaceId: true, projectId: true, clipId: true, editorRevision: true, resolution: true, watermark: true, fingerprint: true,
 						variants: { select: { id: true, aspectRatio: true, resolution: true, status: true, storageKey: true, sizeBytes: true, durationSec: true } },

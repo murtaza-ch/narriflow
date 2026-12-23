@@ -1,12 +1,13 @@
 import type { ExecutionArtifact, ExecutionAttempt, PrismaClient } from "@prisma/client";
+import { EDITOR_PACKAGE_MAX_BYTES } from "@narriflow/validators";
 import type { ExecutionDispatchReference, ExecutorFence } from "@narriflow/validators/execution";
 import { clipPreparationObjectSchema, type ClipPreparationObject } from "@narriflow/validators/clip-preparation";
 import type { RenderExecutionInput } from "@narriflow/validators/render-execution";
 import { decodeRenderExecutionInput, encodeRenderExecutionInput } from "./render-execution-input";
-import { prepareRenderArtifact, renderArtifactBindingHash } from "./render-artifact";
+import { prepareRenderArtifact, renderArtifactBindingHash, renderFileContentType } from "./render-artifact";
 import type { ClipPreparationService, ReadyClipPreparation } from "./clip-preparation";
 import { RenderGroupLifecycle } from "./render-group-lifecycle";
-import { renderGroupConfigurationFromIdentity, type RenderGroupConfiguration } from "./render-group-contract";
+import { renderGroupConfigurationFromIdentity, renderGroupFunctionName, type RenderGroupConfiguration } from "./render-group-contract";
 import type { NativeValidationPreparation } from "./native-validation-execution";
 import { createExecutorControl, ExecutorControlError, type ExecutorArtifactHead } from "./executor-control";
 import type { ExecutorArtifactCommit } from "./executor-domain-control";
@@ -57,7 +58,7 @@ export class RenderGroupExecutionService {
     if (attempt?.priorRequestHash && attempt.priorRequestHash !== verified.requestHash) throw new ExecutorControlError("replay_conflict");
     if (!attempt || attempt.dispatchId !== reference.dispatchId || attempt.deploymentEpoch !== reference.deploymentEpoch ||
       attempt.generation !== reference.generation || attempt.inputHash !== reference.inputHash || attempt.dispatchKind !== reference.kind ||
-      attempt.subjectKind !== reference.subject.kind || attempt.subjectId !== reference.subject.id || attempt.functionName !== "render_group") throw new ExecutorControlError("invalid_reference");
+      attempt.subjectKind !== reference.subject.kind || attempt.subjectId !== reference.subject.id || !["render_group", "editor_package"].includes(attempt.functionName)) throw new ExecutorControlError("invalid_reference");
     if (attempt.currentEpoch !== reference.deploymentEpoch || attempt.owner !== fence.owner || attempt.revokedAt ||
       !["admitted", "running"].includes(attempt.status) || !attempt.leaseExpiresAt || attempt.leaseExpiresAt <= attempt.now || attempt.operationDeadlineAt <= attempt.now ||
       (requireStarted && (!attempt.processStartedAt || attempt.status !== "running"))) throw new ExecutorControlError("authority_lost");
@@ -115,9 +116,10 @@ export class RenderGroupExecutionService {
   }
 }
 
-/** The frozen edit and watermark agree with the group's configuration, and an automatic group's work revision with that edit. */
-export function capsuleMatchesWork(input: Pick<RenderExecutionInput, "edit" | "watermark">, work: { editorRevision: number | null }, configuration: RenderGroupConfiguration): boolean {
+/** The frozen edit, watermark and deliverable agree with the group's configuration, and an automatic group's work revision with that edit. */
+export function capsuleMatchesWork(input: Pick<RenderExecutionInput, "edit" | "watermark" | "deliverable">, work: { editorRevision: number | null }, configuration: RenderGroupConfiguration): boolean {
   return input.edit.editorRevision === configuration.editorRevision && input.watermark === configuration.watermark &&
+    input.deliverable === (configuration.deliverable ?? "video") &&
     (configuration.exportId !== null || work.editorRevision === input.edit.editorRevision);
 }
 
@@ -143,12 +145,13 @@ export function createRenderGroupExecution(options: {
   const transfer = createExecutionTransfer({ database, authority: control, storage: options.storage,
     preparePackage: (command, verified) => service.preloadInput(command.fence, command.action === "source-read", verified),
     resolvePackageWithinAuthority: async (_tx, authority, ref, prepared) => {
-    if (authority.functionName !== "render_group" || authority.fence.reference.kind !== "modal_execution" || authority.fence.reference.subject.kind !== "render_group" || !authority.input) throw new ExecutorControlError("invalid_reference");
+    if (authority.fence.reference.kind !== "modal_execution" || authority.fence.reference.subject.kind !== "render_group" || !authority.input) throw new ExecutorControlError("invalid_reference");
     const work = ref.work;
     if (!prepared || !work?.input || !work.pending.length ||
       [authority.input, work.input].some(tuple => tuple.storageKey !== prepared.tuple.storageKey || tuple.etag !== prepared.tuple.etag ||
         Number(tuple.byteLength) !== prepared.tuple.byteLength || tuple.sha256 !== prepared.tuple.sha256)) throw new ExecutorControlError("authority_lost");
     const input = prepared.input, configuration = renderGroupConfigurationFromIdentity(work.clipId, work.exportIdentity);
+    if (authority.functionName !== renderGroupFunctionName(configuration)) throw new ExecutorControlError("invalid_reference");
     if (input.groupId !== ref.groupId || input.workflowRunId !== ref.workflowRunId || input.workSetGeneration !== ref.workSetGeneration ||
       input.preparation.projectId !== ref.projectId || input.preparation.clipId !== work.clipId || input.preparation.preparationId !== work.preparationId || input.preparation.bindingHash !== work.bindingHash ||
       input.preparation.sourceRevision !== work.sourceRevision || input.preparation.source.storageKey !== work.sourceStorageKey ||
@@ -159,8 +162,9 @@ export function createRenderGroupExecution(options: {
       return !variant || variant.aspectRatio !== member.aspectRatio || variant.resolution !== member.resolution || variant.exportVariantId !== member.exportVariantId ||
         (variant.export?.id ?? null) !== exportId || (variant.export && variant.export.watermark !== watermark);
     })) throw new ExecutorControlError("authority_lost");
-    const outputs = await Promise.all(pending.flatMap(variant => (["render_variant", "render_outcome"] as const).map(async role => ({ role, bindingHash: await renderArtifactBindingHash({ inputHash: authority.fence.reference.inputHash, renderId: variant.id, role }),
-      contentType: role === "render_variant" ? "video/mp4" : "application/json", maxBytes: role === "render_variant" ? 10 * 1024 ** 3 : 65536 }))));
+    const file = configuration.deliverable ?? "render_variant" as const;
+    const outputs = await Promise.all(pending.flatMap(variant => ([file, "render_outcome"] as const).map(async role => ({ role, bindingHash: await renderArtifactBindingHash({ inputHash: authority.fence.reference.inputHash, renderId: variant.id, role }),
+      contentType: role === "render_outcome" ? "application/json" : renderFileContentType[role], maxBytes: role === "render_outcome" ? 65536 : role === "editor_package" ? EDITOR_PACKAGE_MAX_BYTES : 10 * 1024 ** 3 }))));
     const assets = [...input.assets.visuals, ...input.assets.fonts, ...input.assets.audio, ...(input.assets.logo ? [input.assets.logo] : []), ...(input.dub ? [input.dub.audio] : [])];
     return { input: { kind: "object" }, outputs, initialSourceNames: ["original"], sources: [{ name: "original", ...input.preparation.source }, ...assets.map(asset => ({ name: asset.name, ...asset.object }))],
       ...(work.retentionExpiresAt ? { permissionExpiresAt: work.retentionExpiresAt } : {}) };

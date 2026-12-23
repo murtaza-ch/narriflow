@@ -4,11 +4,14 @@ import type { ExecutorArtifactCommit } from "./executor-domain-control";
 import type { RenderGroupArtifactCommit } from "./render-group-lifecycle";
 import { sha256Hex } from "./execution-hash";
 
+/** The one file type each finished render may have. */
+export const renderFileContentType = { render_variant: "video/mp4", editor_package: "application/zip" } as const;
+
 async function digest(bytes: Uint8Array): Promise<string> {
   return await sha256Hex(Uint8Array.from(bytes));
 }
-export async function renderArtifactBindingHash(input: { inputHash: string; renderId: string; role: "render_variant" | "render_outcome" }): Promise<string> {
-  if (!/^[a-f0-9]{64}$/.test(input.inputHash) || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(input.renderId) || !["render_variant", "render_outcome"].includes(input.role)) throw new Error("render_artifact_invalid");
+export async function renderArtifactBindingHash(input: { inputHash: string; renderId: string; role: "render_variant" | "editor_package" | "render_outcome" }): Promise<string> {
+  if (!/^[a-f0-9]{64}$/.test(input.inputHash) || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(input.renderId) || !["render_variant", "editor_package", "render_outcome"].includes(input.role)) throw new Error("render_artifact_invalid");
   return digest(new TextEncoder().encode(JSON.stringify({ version: 1, kind: "render_artifact", role: input.role, renderId: input.renderId, inputHash: input.inputHash })));
 }
 export async function encodeRenderVariantFailure(raw: RenderVariantFailure) {
@@ -31,9 +34,9 @@ export async function prepareRenderArtifact(artifact: ExecutorArtifactCommit, re
   readJson?(artifact: ExecutorArtifactCommit, maxBytes: number): Promise<unknown>;
 }): Promise<RenderGroupArtifactCommit> {
   const invalid = () => new Error("render_artifact_invalid");
-  if (artifact.role === "render_variant") {
-    const facts = reported.renderVariant;
-    if (!facts || artifact.contentType !== "video/mp4" || !input.memberIds.includes(facts.renderId) ||
+  if (artifact.role === "render_variant" || artifact.role === "editor_package") {
+    const facts = artifact.role === "render_variant" ? reported.renderVariant : reported.editorPackage;
+    if (!facts || artifact.contentType !== renderFileContentType[artifact.role] || !input.memberIds.includes(facts.renderId) ||
       artifact.bindingHash !== await renderArtifactBindingHash({ inputHash: input.inputHash, renderId: facts.renderId, role: artifact.role })) throw invalid();
     return { ...artifact, role: artifact.role, ...facts };
   }

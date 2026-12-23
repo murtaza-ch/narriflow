@@ -85,6 +85,33 @@ describe("hold kinds", () => {
   });
 });
 
+describe("an Editor Package's ZIP", () => {
+  const DRAIN = 3 * HOUR;
+  /** `variant` is the row that names the ZIP, or null once its package was replaced, swept or deleted. */
+  const held = (variant: { packageExpiresAt: Date | null } | null, project: ProjectRow | null = live) => mediaCleanupObjectRetainUntil(assignedTx("render_group", {
+    renderGroup: { findUnique: async () => ({ clipId: OTHER_ID, status: "completed", workflowRun: { projectId: PROJECT, status: "completed" } }) },
+    clip: { findFirst: async () => ({ id: OTHER_ID }) },
+    clipExportVariant: { findFirst: async ({ where }: { where: unknown }) => {
+      expect(where).toEqual({ storageKey: KEY, export: { clipId: OTHER_ID } });
+      return variant && { export: variant };
+    } },
+  }, project, "editor_package"), intent(), now);
+
+  test("is held to the exact end of its last possible download, then released", async () => {
+    const soon = new Date(now.getTime() + HOUR);
+    expect(await held({ packageExpiresAt: soon })).toEqual(new Date(soon.getTime() + DRAIN));
+    // Expired, inside the drain.
+    expect(await held({ packageExpiresAt: new Date(now.getTime() - DRAIN + 1) })).toEqual(new Date(now.getTime() + 1));
+    expect(await held({ packageExpiresAt: new Date(now.getTime() - DRAIN) })).toBeNull();
+  });
+
+  test("is looked at daily until its expiry is written, and is free when nothing names it or its Project is going", async () => {
+    expect(await held({ packageExpiresAt: null })).toEqual(new Date(now.getTime() + DAY));
+    expect(await held(null)).toBeNull();
+    expect(await held({ packageExpiresAt: new Date(now.getTime() + HOUR) }, purging)).toBeNull();
+  });
+});
+
 describe("Project liveness for execution inputs", () => {
   const GROUP = "33333333-3333-4333-8333-333333333333";
   const INPUT = "44444444-4444-4444-8444-444444444444";

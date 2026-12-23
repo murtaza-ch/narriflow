@@ -4,6 +4,7 @@ import {
 	ReviewApprovalGateError,
 	type ReviewApprovalPolicy,
 } from "./review-approval-gate";
+import { ordinaryClipExportWhere } from "./ordinary-clip-export";
 import { workspaceService } from "./workspace.service";
 import { requirePrisma } from "./require-prisma";
 
@@ -17,7 +18,7 @@ export function createProductionReviewApprovalGate() {
 					workspaceId: true,
 					brandProfileSnapshot: true,
 					clipExports: {
-						where: { id: { in: exportIds }, dubId: null },
+						where: { id: { in: exportIds }, ...ordinaryClipExportWhere },
 						select: { id: true },
 					},
 					reviewRounds: {

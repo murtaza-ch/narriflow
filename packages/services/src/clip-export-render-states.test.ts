@@ -140,7 +140,7 @@ describe("in-flight export guard", () => {
     const { tx, query } = txWith([]);
     expect(await findCoveringInFlightExport(tx, { ...request, aspectRatios: ["9:16"] })).toBeNull();
     expect(query.mock.calls[0]?.[0]?.where).toEqual({
-      clipId: CLIP, dubId: null, editorRevision: 2, resolution: "1080p", watermark: false, status: { in: ["queued", "rendering"] },
+      clipId: CLIP, dubId: null, kind: "video", editorRevision: 2, resolution: "1080p", watermark: false, status: { in: ["queued", "rendering"] },
     });
   }));
 });

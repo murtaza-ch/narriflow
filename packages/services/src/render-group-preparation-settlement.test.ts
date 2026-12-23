@@ -1,7 +1,10 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import type { PrismaClient } from "@prisma/client";
+import { EDITOR_PACKAGE_MAX_BYTES } from "@narriflow/validators";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
-import { RenderGroupExecutionService, capsuleMatchesWork, type RenderGroupExecutionDependencies } from "./render-group-execution";
+import * as executionTransfer from "./execution-transfer";
+import { renderGroupExportIdentity } from "./render-group-contract";
+import { RenderGroupExecutionService, capsuleMatchesWork, createRenderGroupExecution, type RenderGroupExecutionDependencies } from "./render-group-execution";
 
 const id = () => crypto.randomUUID();
 const reference = { dispatchId: id(), deploymentEpoch: 1, kind: "modal_execution", subject: { kind: "render_group", id: id() }, generation: 1, inputHash: "e".repeat(64) } as ExecutionDispatchReference;
@@ -120,7 +123,7 @@ describe("wakes for the groups a preparation granted a permit", () => {
 });
 
 describe("the render capsule's edit", () => {
-  const input = (over: Partial<{ editorRevision: number; watermark: boolean }> = {}) => ({ edit: { editorRevision: over.editorRevision ?? 4 }, watermark: over.watermark ?? true }) as Parameters<typeof capsuleMatchesWork>[0];
+  const input = (over: Partial<{ editorRevision: number; watermark: boolean; deliverable: "video" | "editor_package" }> = {}) => ({ edit: { editorRevision: over.editorRevision ?? 4 }, watermark: over.watermark ?? true, deliverable: over.deliverable ?? "video" }) as Parameters<typeof capsuleMatchesWork>[0];
   const configuration = { clipId: id(), exportId: null, editorRevision: 4, resolution: "720p", watermark: true };
 
   test("the frozen edit agrees with the group's configuration; an automatic group's work revision follows it", () => {
@@ -128,7 +131,40 @@ describe("the render capsule's edit", () => {
     expect(capsuleMatchesWork(input({ editorRevision: 5 }), { editorRevision: 4 }, configuration)).toBe(false);
     expect(capsuleMatchesWork(input(), { editorRevision: 5 }, configuration)).toBe(false);
     expect(capsuleMatchesWork(input({ watermark: false }), { editorRevision: 4 }, configuration)).toBe(false);
+    expect(capsuleMatchesWork(input({ deliverable: "editor_package" }), { editorRevision: 4 }, configuration)).toBe(false);
+    const editorPackage = { ...configuration, exportId: id(), resolution: "1080p", watermark: false, deliverable: "editor_package" as const };
+    expect(capsuleMatchesWork(input({ watermark: false }), { editorRevision: 4 }, editorPackage)).toBe(false);
+    expect(capsuleMatchesWork(input({ watermark: false, deliverable: "editor_package" }), { editorRevision: 4 }, editorPackage)).toBe(true);
     // An export carries its own revision; the work row's is not compared.
     expect(capsuleMatchesWork(input(), { editorRevision: null }, { ...configuration, exportId: id() })).toBe(true);
+  });
+});
+
+describe("what a group's container may upload", () => {
+  type Transfer = Parameters<typeof executionTransfer.createExecutionTransfer>[0];
+  /** The real assignment of outputs, over a capsule and work that agree. */
+  async function outputs(deliverable: "video" | "editor_package", functionName: string) {
+    let resolve: ((...args: unknown[]) => Promise<{ outputs: Array<{ role: string; contentType: string; maxBytes: number }> }>) | undefined;
+    const spy = spyOn(executionTransfer, "createExecutionTransfer").mockImplementation(((options: Transfer) => { resolve = options.resolvePackageWithinAuthority as never; return {}; }) as never);
+    try { createRenderGroupExecution({ database: {}, service: { domain: {}, prepareExecution() {} }, storage: {}, artifacts: {}, deliverWakes: async () => {} } as never); } finally { spy.mockRestore(); }
+    const exportId = id(), renderId = id(), variantId = id(), clipId = id(), tuple = { storageKey: "input.json", etag: '"e"', byteLength: 10, sha256: "a".repeat(64) };
+    const ref = { groupId: reference.subject.id, workflowRunId: id(), workSetGeneration: id(), projectId: id() };
+    const variant = { aspectRatio: "ratio_9_16", resolution: "1080p", exportVariantId: variantId };
+    const exportIdentity = renderGroupExportIdentity({ clipId, exportId, editorRevision: 4, resolution: "1080p", watermark: false, ...(deliverable === "editor_package" ? { deliverable } : {}) });
+    const input = { ...ref, deliverable, watermark: false, edit: { editorRevision: 4 }, preparation: { projectId: ref.projectId, clipId, preparationId, bindingHash: "b".repeat(64), sourceRevision: 1, source: { storageKey: "source" } },
+      variants: [{ ...variant, renderId, export: { id: exportId, watermark: false } }], assets: { visuals: [], fonts: [], audio: [], logo: null }, dub: null };
+    const work = { clipId, exportIdentity, editorRevision: 4, input: tuple, preparationId, bindingHash: "b".repeat(64), sourceRevision: 1, sourceStorageKey: "source", pending: [{ id: renderId, ...variant }] };
+    return (await resolve!({}, { functionName, fence: { reference }, input: tuple }, { ...ref, work }, { input, tuple })).outputs.map(({ role, contentType, maxBytes }) => ({ role, contentType, maxBytes }));
+  }
+
+  test("a package group's is one ZIP and an outcome; a video group's is one MP4 and an outcome", async () => {
+    const outcome = { role: "render_outcome", contentType: "application/json", maxBytes: 65536 };
+    expect(await outputs("editor_package", "editor_package")).toEqual([{ role: "editor_package", contentType: "application/zip", maxBytes: EDITOR_PACKAGE_MAX_BYTES }, outcome]);
+    expect(await outputs("video", "render_group")).toEqual([{ role: "render_variant", contentType: "video/mp4", maxBytes: 10 * 1024 ** 3 }, outcome]);
+  });
+
+  test("the other group's function gets nothing", async () => {
+    await expect(outputs("editor_package", "render_group")).rejects.toMatchObject({ code: "invalid_reference" });
+    await expect(outputs("video", "editor_package")).rejects.toMatchObject({ code: "invalid_reference" });
   });
 });

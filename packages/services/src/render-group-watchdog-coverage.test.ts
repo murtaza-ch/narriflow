@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { EDITOR_PACKAGE_MAX_BYTES } from "@narriflow/validators";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import * as executionDispatch from "./execution-dispatch";
 import { renderGroupExportIdentity } from "./render-group-contract";
+import { renderArtifactBindingHash } from "./render-artifact";
 import * as renderCapacity from "./render-capacity";
 import { RenderGroupAttemptLost, RenderGroupLifecycle, type RenderGroupExecutionReference } from "./render-group-lifecycle";
 import { bindServiceTestEnvironment } from "./runtime-test-support";
@@ -56,6 +58,7 @@ function transaction(group: Record<string, unknown>, member: { invalidatedAt: Da
     attemptToken: null, leaseOwner: null, leaseExpiresAt: null, heartbeatAt: null, nextAttemptAt: null, operationDeadlineAt: null, chargedAttemptCount: 0,
     capacityWaitSince: null, preparationId: PREPARATION, createdAt: NOW, ...input, ...group };
   const parent = { id: RUN, projectId: PROJECT, stage: "clip_rendering", status: "waiting", renderWorkSetGeneration: WORK_SET, deploymentEpoch: 1, progress: 0 };
+  const created: Array<Record<string, unknown>> = [];
   const rows: Record<string, Record<string, (args: never) => unknown>> = {
     workflowRun: { findUnique: () => parent },
     renderGroup: {
@@ -74,7 +77,8 @@ function transaction(group: Record<string, unknown>, member: { invalidatedAt: Da
     project: { findUnique: () => ({ ingestStatus: "ready", sourceStorageKey: "sources/a.mp4", sourceRevision: 1 }),
       findFirst: () => ({ id: PROJECT, workspaceId: WORKSPACE, workspace: { pricingTier: "pro", status: "active" } }) },
     clipPreparation: { findUnique: () => ({ id: PREPARATION, status: "completed", projectId: PROJECT, clipId: CLIP, deploymentEpoch: 1, sourceRevision: 1 }) },
-    executionAttempt: { findUnique: () => ({ attemptToken: TOKEN, ...input }) },
+    executionAttempt: { findUnique: () => ({ attemptToken: TOKEN, ...input }), findMany: () => [],
+      create: ({ data }: { data: Record<string, unknown> }) => { created.push(data); return data; } },
     renderGroupExecution: { create: ({ data }: { data: unknown }) => data },
   };
   const { free = [1], locked = false, wakeKind = null } = options, permits: Array<[number[], string[]]> = [];
@@ -109,10 +113,11 @@ function transaction(group: Record<string, unknown>, member: { invalidatedAt: Da
       });
     },
   });
-  return { tx: tx as Prisma.TransactionClient, row, permits };
+  return { tx: tx as Prisma.TransactionClient, row, permits, created };
 }
 
-const executionRef: RenderGroupExecutionReference = { groupId: GROUP, workflowRunId: RUN, workSetGeneration: WORK_SET, projectId: PROJECT, generation: 2, deploymentEpoch: 1, attemptToken: TOKEN };
+const executionRef: RenderGroupExecutionReference = { groupId: GROUP, workflowRunId: RUN, workSetGeneration: WORK_SET, projectId: PROJECT, generation: 2, deploymentEpoch: 1, attemptToken: TOKEN,
+  work: { clipId: CLIP, exportIdentity } as RenderGroupExecutionReference["work"] };
 
 describe("every admitted render group has a live watchdog", () => {
   test("a grant binds a permit, sets the deadline and commits its watchdog together", bindServiceTestEnvironment(async () => {
@@ -206,6 +211,66 @@ describe("a group refused a render permit", () => {
     spies.push(spyOn(renderCapacity, "grantRenderPermits").mockImplementation(async () => ({ now: NOW, selfDeadlineAt: DEADLINE, dispatchIds: ["d-other"], sawFree: false })));
     const { prepared } = await prepare({});
     expect(prepared.kind === "ready" ? prepared.dispatchIds : []).toEqual([prepared.kind === "ready" ? prepared.deadlineDispatchId : "", "d-other"]);
+  }));
+});
+
+describe("an Editor Package's group", () => {
+  const EXPORT = "00000000-0000-4000-8000-0000000000b1";
+  const packageIdentity = renderGroupExportIdentity({ clipId: CLIP, exportId: EXPORT, editorRevision: 1, resolution: "1080p", watermark: false, deliverable: "editor_package" });
+
+  test("gets its deadline and watchdog at once, asks for no permit and never waits in line", bindServiceTestEnvironment(async () => {
+    const grant = spyOn(renderCapacity, "grantRenderPermits");
+    spies.push(grant);
+    const appended = recordDispatches();
+    // No permit is free, which would park any other group.
+    const { tx, row, permits } = transaction({ exportIdentity: packageIdentity }, undefined, { free: [] });
+    const prepared = await new RenderGroupLifecycle({ prisma: tx as unknown as PrismaClient, maxAdmittedGroups: 1 }).prepareInputDeadline(driverReference);
+    expect(prepared.kind).toBe("ready");
+    expect(grant).not.toHaveBeenCalled();
+    expect([row.operationDeadlineAt, row.capacityWaitSince] as unknown[]).toEqual([DEADLINE, null]);
+    expect(permits).toEqual([]);
+    expect(watchdogs(appended)).toMatchObject([{ generation: 2, dueAt: DEADLINE, observedDeadlineAt: DEADLINE }]);
+  }));
+
+  test("runs as its own function: neither kind of group accepts the other's", bindServiceTestEnvironment(async () => {
+    recordDispatches();
+    const lifecycle = new RenderGroupLifecycle({ prisma: {} as PrismaClient, maxAdmittedGroups: 1 });
+    const acquire = (identity: string, functionName: string) => lifecycle.acquireExecution(transaction({ exportIdentity: identity, operationDeadlineAt: DEADLINE }).tx,
+      { ...executionRef, work: { clipId: CLIP, exportIdentity: identity } as RenderGroupExecutionReference["work"] },
+      { reference: { ...driverReference, kind: "modal_execution" }, attemptToken: TOKEN, owner: "owner-1", functionName, leaseExpiresAt: new Date(NOW.getTime() + 120_000), operationDeadlineAt: DEADLINE } as never);
+    await expect(acquire(packageIdentity, "render_group")).rejects.toBeInstanceOf(RenderGroupAttemptLost);
+    await expect(acquire(exportIdentity, "editor_package")).rejects.toBeInstanceOf(RenderGroupAttemptLost);
+    expect((await acquire(packageIdentity, "editor_package"))?.dispatchIds).toHaveLength(2);
+  }));
+
+  test("is dispatched to the function that builds packages, and a video group to the renderer", bindServiceTestEnvironment(async () => {
+    recordDispatches();
+    spies.push(spyOn(executionDispatch, "appendStableExecutionDispatch").mockImplementation((async (_tx: unknown, value: object) => ({ reference: { ...value, dispatchId: DRIVER } })) as never));
+    for (const [identity, functionName] of [[packageIdentity, "editor_package"], [exportIdentity, "render_group"]] as const) {
+      const { tx, created } = transaction({ exportIdentity: identity, operationDeadlineAt: DEADLINE });
+      await new RenderGroupLifecycle({ prisma: tx as unknown as PrismaClient, maxAdmittedGroups: 1 }).admitPreparedExecution(driverReference);
+      expect(created).toMatchObject([{ functionName, operationDeadlineAt: DEADLINE }]);
+    }
+  }));
+
+  test("commits a ZIP and nothing else as its file, and a video group commits no ZIP", bindServiceTestEnvironment(async () => {
+    const lifecycle = new RenderGroupLifecycle({ prisma: {} as PrismaClient, maxAdmittedGroups: 1 });
+    const complete = spyOn(lifecycle, "completeClipRenderVariantWithinTransaction").mockResolvedValue(true);
+    const commit = async (group: "render_group" | "editor_package", role: "render_variant" | "editor_package", contentType: string, byteLength = 10n) => {
+      const identity = group === "editor_package" ? packageIdentity : exportIdentity;
+      return lifecycle.commitArtifactExecution(transaction({ exportIdentity: identity }).tx, { ...executionRef, work: { clipId: CLIP, exportIdentity: identity } as RenderGroupExecutionReference["work"] },
+        { reference: { ...driverReference, kind: "modal_execution" }, attemptToken: TOKEN, owner: "owner-1", functionName: group } as never,
+        { role, renderId: RENDER, storageKey: "k", contentType, byteLength, durationSec: 4, bindingHash: await renderArtifactBindingHash({ inputHash: HASH, renderId: RENDER, role }) } as never);
+    };
+    await expect(commit("editor_package", "editor_package", "video/mp4")).rejects.toThrow("Invalid prepared render artifact");
+    await expect(commit("editor_package", "render_variant", "video/mp4")).rejects.toThrow("Invalid prepared render artifact");
+    await expect(commit("render_group", "render_variant", "application/zip")).rejects.toThrow("Invalid prepared render artifact");
+    await expect(commit("render_group", "editor_package", "application/zip")).rejects.toThrow("Invalid prepared render artifact");
+    await expect(commit("editor_package", "editor_package", "application/zip", BigInt(EDITOR_PACKAGE_MAX_BYTES) + 1n)).rejects.toThrow("Invalid prepared render artifact");
+    expect(complete).not.toHaveBeenCalled();
+    await commit("editor_package", "editor_package", "application/zip");
+    await commit("render_group", "render_variant", "video/mp4");
+    expect(complete).toHaveBeenCalledTimes(2);
   }));
 });
 

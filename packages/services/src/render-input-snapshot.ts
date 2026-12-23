@@ -32,7 +32,7 @@ export function createRenderInputSnapshot(database: PrismaClient, dependencies: 
       if (!variants.length || variants.length > 4 || variants.length !== group.members.length || group.members.some(member => member.invalidatedAt)) throw new Error("render_input_unavailable");
       // A dub's video is an export bound to its dub; its narration and caption words come from the dub's sealed artifacts.
       const exportIds = [...new Set(variants.flatMap(variant => variant.exportVariant ? [variant.exportVariant.exportId] : []))];
-      const exports = exportIds.length ? await tx.clipExport.findMany({ where: { id: { in: exportIds } }, select: { dubId: true } }) : [];
+      const exports = exportIds.length ? await tx.clipExport.findMany({ where: { id: { in: exportIds } }, select: { dubId: true, kind: true } }) : [];
       const dubIds = [...new Set(exports.flatMap(value => value.dubId ? [value.dubId] : []))];
       if (dubIds.length > 1 || dubIds.length === 1 && exports.some(value => !value.dubId)) throw new Error("render_input_invalid");
       let dub: RenderDubSource | null = null;
@@ -61,10 +61,12 @@ export function createRenderInputSnapshot(database: PrismaClient, dependencies: 
         // A Workspace's own audio is read deleted or not, like its visuals and fonts; curated audio is read only while live.
         audioIds.length ? tx.audioAsset.findMany({ where: { id: { in: audioIds }, OR: [{ userId: null, workspaceId: null, deletedAt: null }, { workspaceId: workspace.id }] } }) : [],
       ]);
-      return { group, project, variants, visuals, fonts, audio, dub, layoutEvidence: stored.layoutEvidence, clip: { index: stored.index } };
+      return { group, project, variants, visuals, fonts, audio, dub, kinds: exports.map(value => value.kind), layoutEvidence: stored.layoutEvidence, clip: { index: stored.index } };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
     const { group, project } = metadata;
     const configuration = renderGroupConfigurationFromIdentity(group.clipId, group.exportIdentity);
+    const deliverable = configuration.deliverable ?? "video";
+    if (metadata.kinds.some(kind => kind !== deliverable)) throw new Error("render_input_invalid");
     const freeze = async (key: string, expectedSha?: string, expectedBytes?: number): Promise<AssetObject | null> => {
       const value = await dependencies.object(key);
       if (!value) return null;
@@ -98,7 +100,7 @@ export function createRenderInputSnapshot(database: PrismaClient, dependencies: 
     const layout = chooseRenderLayoutEvidence({ clipEvidence: metadata.layoutEvidence, prepared: ready.result.layout,
       window: { startSec: timing.startSec, endSec: timing.endSec }, sourceIdentity: compositionAssetRef("source", preparation.projectId) });
     return renderExecutionInputSchema.parse({ version: 1, kind: "render_group", groupId: group.id, workflowRunId: group.workflowRunId, workSetGeneration: group.workSetGeneration,
-      watermark: configuration.watermark, deliverable: "video",
+      watermark: configuration.watermark, deliverable,
       preparation, edit, prepared: { result: ready.result, layout }, workspace: { id: project.workspaceId, ownerUserId: project.workspace.ownerUserId, pricingTier: resolvePricingTier(project.workspace.pricingTier) },
       captionLanguage: dubInput ? dubInput.language : effectiveCaptionLanguage(project), brandSnapshot: project.brandSnapshot, dub: dubInput, clip, variants,
       assets: { visuals, fonts, audio, logo: logoObject ? { name: "brand_logo", object: logoObject } : null } });

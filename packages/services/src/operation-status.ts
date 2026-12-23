@@ -9,6 +9,7 @@ import {
   type WorkflowStageUpdatedEvent,
 } from "@narriflow/validators";
 import { ExpectedDomainFailureError } from "./expected-domain-failure";
+import { ordinaryClipExportWhere } from "./ordinary-clip-export";
 import { accessibleProjectWhere } from "./project-access";
 
 /** Operation Status: the lineage-derived state of one accepted mutation. */
@@ -387,7 +388,7 @@ export function createOperationStatusReader(prisma: PrismaClient): OperationStat
   }
 
   async function exportOperation(workspaceId: string, id: string): Promise<OperationStatus> {
-    const row = await prisma.clipExport.findFirst({ where: { id, dubId: null, workspaceId, project: { workspaceId, ...accessibleProjectWhere() } },
+    const row = await prisma.clipExport.findFirst({ where: { id, ...ordinaryClipExportWhere, workspaceId, project: { workspaceId, ...accessibleProjectWhere() } },
       select: { projectId: true, clipId: true, status: true, progress: true, errorCode: true,
         variants: { orderBy: { aspectRatio: "asc" }, select: { id: true, status: true, storageKey: true, errorCode: true } } } });
     if (!row) throw new Unavailable();

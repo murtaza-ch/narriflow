@@ -21,14 +21,21 @@ import {
   type ClipExportStatus,
   type ClipRenderResolution,
   type EditorDocument,
+  type EditorPackageDownload,
+  type EditorPackageView,
   type PricingTier,
   clipExportDurationSec,
   clipSourceEdgeSec,
   editorDocumentUsesTransitions,
+  EDITOR_PACKAGE_GLOBAL_IN_FLIGHT,
+  EDITOR_PACKAGE_LINK_TTL_SEC,
+  EDITOR_PACKAGE_MAX_CLIP_SEC,
+  EDITOR_PACKAGE_WORKSPACE_IN_FLIGHT,
   isCensorSegmentStale,
   resolvePricingTier,
   sourceProbeSchema,
   sourceSupports4k,
+  userErrorMessage,
 } from "@narriflow/validators";
 import type {
   ExportDownloadGrant,
@@ -52,7 +59,9 @@ import { type ActorCheck, workspaceService } from "./workspace.service";
 import { WorkflowRunLifecycle, type WorkflowAttemptRef } from "./workflow-run-lifecycle";
 import { projectHasLiveSource } from "./clip-preparation";
 import { acquireLibraryLockShared } from "./library-reference-guard";
-import { libraryIdsOfDocuments } from "./library-document-writers";
+import { assertExportSnapshotFilesLive, libraryIdsOfDocuments, readExportSnapshotLibrary } from "./library-document-writers";
+import { databaseNow } from "./execution-clock";
+import { ordinaryClipExportWhere } from "./ordinary-clip-export";
 import {
   ExpectedDomainFailureError,
   type ExpectedDomainFailureCatalog,
@@ -82,6 +91,12 @@ export interface WorkspaceExportPageSource {
 const clipExportFailureCatalog = {
   clip_not_found: "missing",
   censor_segments_stale: "unprocessable",
+  editor_package_busy: "rate_limited",
+  editor_package_clip_too_long: "unprocessable",
+  editor_package_expired: "missing",
+  editor_package_not_ready: "conflict",
+  editor_package_source_not_ready: "conflict",
+  editor_package_unsupported_source: "unprocessable",
   editor_revision_conflict: "conflict",
   export_not_found: "missing",
   export_not_ready: "conflict",
@@ -102,6 +117,12 @@ export class ClipExportError extends ExpectedDomainFailureError<ClipExportFailur
     super({ code, kind: clipExportFailureCatalog[code], message, details });
     this.name = "ClipExportError";
   }
+}
+
+type EditorPackageFailureCode = Extract<ClipExportFailureCode, `editor_package_${string}`>;
+
+function editorPackageError(code: EditorPackageFailureCode): ClipExportError {
+  return new ClipExportError(code, userErrorMessage(code)!);
 }
 
 export class ClipExportRevisionConflictError extends ClipExportError {
@@ -331,7 +352,7 @@ export async function findCoveringInFlightExport(
   const live = await tx.clipExport.findMany({
     where: {
       clipId: input.clipId,
-      dubId: null,
+      ...ordinaryClipExportWhere,
       editorRevision: input.editorRevision,
       resolution: input.resolution,
       watermark: input.watermark,
@@ -357,19 +378,20 @@ async function upsertClipExport(
     createdByUserId: string | null;
     projectId: string;
     clipId: string;
-    clip: Parameters<typeof frozenClipSnapshot>[0];
-    sourceDurationSec: number | null;
+    /** The revision and clip content this export renders. */
+    frozen: { editorRevision: number; clipSnapshot: Prisma.InputJsonValue };
     fingerprint: string;
     resolution: ClipExportResolution;
     watermark: boolean;
     aspectRatios: ClipAspectRatio[];
     /** Set for a dub's video export; every other export has none. */
     dubId?: string;
+    /** Set for an Editor Package: the finished variant it is made from. */
+    packageSourceVariantId?: string;
   },
 ) {
-  const { clip, clipId, resolution, watermark } = input;
+  const { frozen, clipId, resolution, watermark } = input;
   const exportId = randomUUID();
-  const snapshot = frozenClipSnapshot(clip, input.sourceDurationSec);
   const row = await tx.clipExport.upsert({
     where: { clipId_fingerprint: { clipId, fingerprint: input.fingerprint } },
     create: {
@@ -378,11 +400,12 @@ async function upsertClipExport(
       createdByUserId: input.createdByUserId,
       projectId: input.projectId,
       clipId,
-      editorRevision: clip.editorRevision,
+      editorRevision: frozen.editorRevision,
       fingerprint: input.fingerprint,
       resolution,
       watermark,
       ...(input.dubId ? { dubId: input.dubId } : {}),
+      ...(input.packageSourceVariantId ? { kind: "editor_package" as const, packageSourceVariantId: input.packageSourceVariantId } : {}),
       variants: {
         create: input.aspectRatios.map((aspectRatio) => ({
           id: randomUUID(),
@@ -394,8 +417,7 @@ async function upsertClipExport(
               clipId,
               aspectRatio: clipAspectRatioToDb[aspectRatio],
               resolution,
-              editorRevision: clip.editorRevision,
-              clipSnapshot: snapshot,
+              ...frozen,
             },
           },
         })),
@@ -432,8 +454,7 @@ export async function admitCaptionedExportWithinTransaction(tx: Prisma.Transacti
         createdByUserId: clip.project.createdByUserId,
         projectId: origin.projectId,
         clipId: clip.id,
-        clip,
-        sourceDurationSec: clipSourceEdgeSec(clip.project),
+        frozen: { editorRevision: clip.editorRevision, clipSnapshot: frozenClipSnapshot(clip, clipSourceEdgeSec(clip.project)) },
         fingerprint: buildClipExportFingerprint({ editorRevision: clip.editorRevision, aspectRatios, ...granted }),
         resolution: granted.resolution,
         watermark: granted.watermark,
@@ -492,8 +513,7 @@ export async function admitDubExportWithinTransaction(
     createdByUserId: target.actorUserId,
     projectId: target.projectId,
     clipId: clip.id,
-    clip,
-    sourceDurationSec: clipSourceEdgeSec(clip.project),
+    frozen: { editorRevision: clip.editorRevision, clipSnapshot: frozenClipSnapshot(clip, clipSourceEdgeSec(clip.project)) },
     fingerprint: buildClipExportFingerprint({
       editorRevision: clip.editorRevision, aspectRatios, ...granted, dubId: target.dubId,
     }),
@@ -504,6 +524,143 @@ export async function admitDubExportWithinTransaction(
   });
   await lifecycle.handoffClipExportWithinTransaction(tx, row.id, target.workspaceId);
   return { exportId: row.id };
+}
+
+/** The finished format of an export an Editor Package is asked for. */
+export interface EditorPackageTarget {
+  workspaceId: string;
+  /** The actor who asked; recorded as the package's creator. */
+  actorUserId: string | null;
+  projectId: string;
+  clipId: string;
+  exportId: string;
+  /** May be left out when the export has one format. */
+  variantId?: string;
+}
+
+/** The variant a request means. Without an id the export must have only one. */
+function editorPackageVariant<T extends { id: string }>(variants: readonly T[], variantId: string | undefined): T {
+  const [only, ...others] = variantId ? variants.filter((variant) => variant.id === variantId) : variants;
+  if (!only) throw new ClipExportError("export_not_found", "Export variant not found");
+  if (others.length > 0) throw new ClipExportError("export_not_found", "This export has several formats. Choose one with variantId.");
+  return only;
+}
+
+/**
+ * Creates the Editor Package of one finished export format and hands it to a
+ * `clip_rendering` run of its own, in the caller's transaction. It copies the
+ * frozen clip of the format's render, so the package is the version on that
+ * export page even when the clip was edited since. One package exists per
+ * format: a live one is returned as it is, and one that failed or expired is
+ * deleted and made again. The deleted row's file goes through its own cleanup
+ * obligation. The caller holds the library lock shared, taken before every other
+ * lock, when the frozen clip names library files.
+ */
+export async function admitEditorPackageWithinTransaction(
+  tx: Prisma.TransactionClient,
+  target: EditorPackageTarget,
+): Promise<{ packageId: string }> {
+  await requireExecutionAdmissionOpen(tx);
+  const lifecycle = new WorkflowRunLifecycle();
+  await lifecycle.lockRenderAdmissionWithinTransaction(tx, target.projectId, target.workspaceId);
+  await tx.$queryRaw`SELECT "id" FROM "Clip" WHERE "id" = ${target.clipId}::uuid FOR UPDATE`;
+  const parent = await tx.clipExport.findFirst({
+    where: {
+      id: target.exportId,
+      ...ordinaryClipExportWhere,
+      projectId: target.projectId,
+      clipId: target.clipId,
+      workspaceId: target.workspaceId,
+      project: { workspaceId: target.workspaceId, ...accessibleProjectWhere() },
+    },
+    include: {
+      project: { select: { sourceProbe: true, workspace: { select: { pricingTier: true } } } },
+      variants: {
+        orderBy: exportVariantOrder,
+        include: {
+          render: { select: { editorRevision: true, clipSnapshot: true } },
+          editorPackage: { select: { id: true, status: true, packageExpiresAt: true } },
+        },
+      },
+    },
+  });
+  if (!parent) throw new ClipExportError("export_not_found", "Export not found");
+  requirePlanFeature(resolvePricingTier(parent.project.workspace.pricingTier), "export.timelines");
+  const variant = editorPackageVariant(parent.variants, target.variantId);
+  if (variant.status !== "completed" || !variant.storageKey || variant.durationSec === null) throw editorPackageError("editor_package_source_not_ready");
+  if (sourceProbeSchema.safeParse(parent.project.sourceProbe).data?.video === null) throw editorPackageError("editor_package_unsupported_source");
+  if (variant.durationSec > EDITOR_PACKAGE_MAX_CLIP_SEC) throw editorPackageError("editor_package_clip_too_long");
+
+  const existing = variant.editorPackage;
+  if (existing) {
+    const live = existing.status === "queued" || existing.status === "rendering" ||
+      (existing.packageExpiresAt !== null && existing.packageExpiresAt > await databaseNow(tx));
+    if (live) return { packageId: existing.id };
+  }
+  await assertExportSourceAvailable(tx, target.projectId);
+  const inFlight = { kind: "editor_package" as const, status: { in: ["queued" as const, "rendering" as const] } };
+  if (await tx.clipExport.count({ where: { ...inFlight, workspaceId: target.workspaceId } }) >= EDITOR_PACKAGE_WORKSPACE_IN_FLIGHT ||
+    await tx.clipExport.count({ where: inFlight }) >= EDITOR_PACKAGE_GLOBAL_IN_FLIGHT) throw editorPackageError("editor_package_busy");
+  const frozen = variant.render;
+  if (!frozen?.clipSnapshot) throw new ClipExportError("export_snapshot_missing", "Export snapshot is missing");
+  const library = await readExportSnapshotLibrary(tx, target.projectId, [variant.id]);
+  if (library) await assertExportSnapshotFilesLive(tx, library);
+
+  if (existing) await tx.clipExport.delete({ where: { id: existing.id } });
+  const { row } = await upsertClipExport(tx, {
+    workspaceId: target.workspaceId,
+    createdByUserId: target.actorUserId,
+    projectId: target.projectId,
+    clipId: target.clipId,
+    frozen: { editorRevision: frozen.editorRevision ?? parent.editorRevision, clipSnapshot: frozen.clipSnapshot },
+    fingerprint: createHash("sha256").update(`editor-package-v1:${variant.id}`).digest("hex"),
+    resolution: "1080p",
+    watermark: false,
+    aspectRatios: [clipAspectRatioFromDb[clipAspectRatioDbSchema.parse(variant.aspectRatio)]],
+    packageSourceVariantId: variant.id,
+  });
+  await lifecycle.handoffClipExportWithinTransaction(tx, row.id, target.workspaceId);
+  return { packageId: row.id };
+}
+
+/** An export's formats with the package made from each, for `toEditorPackageViews`. */
+const editorPackageVariantInclude = {
+  editorPackage: { select: { id: true, status: true, progress: true, errorCode: true, packageExpiresAt: true, variants: { select: { storageKey: true, sizeBytes: true } } } },
+};
+type EditorPackageVariantRow = Prisma.ClipExportVariantGetPayload<{ include: typeof editorPackageVariantInclude }>;
+
+/** The packages people can act on. An expired one reads as absent, by the database clock. */
+async function toEditorPackageViews(
+  db: Pick<Prisma.TransactionClient, "$queryRaw">,
+  variants: readonly EditorPackageVariantRow[],
+): Promise<EditorPackageView[]> {
+  const now = variants.some((variant) => variant.editorPackage?.packageExpiresAt) ? await databaseNow(db) : null;
+  return variants.flatMap((variant): EditorPackageView[] => {
+    const row = variant.editorPackage;
+    if (!row) return [];
+    const base = {
+      id: row.id, variantId: variant.id, aspectRatio: clipAspectRatioFromDb[clipAspectRatioDbSchema.parse(variant.aspectRatio)],
+      progress: null, sizeBytes: null, expiresAt: null, failure: null,
+    };
+    if (row.status === "queued" || row.status === "rendering") return [{ ...base, status: "preparing", progress: row.progress }];
+    if (row.packageExpiresAt) {
+      if (row.packageExpiresAt <= now!) return [];
+      const sizeBytes = row.variants[0]?.sizeBytes ?? null;
+      return [{ ...base, status: "ready", sizeBytes: sizeBytes === null ? null : Number(sizeBytes), expiresAt: row.packageExpiresAt.toISOString() }];
+    }
+    const code = row.errorCode ?? "editor_package_incomplete";
+    return [{ ...base, status: "failed", failure: { code, message: userErrorMessage(code)! } }];
+  });
+}
+
+/** When a signed link stops working, read from the link itself. */
+function signedLinkExpiry(url: string): Date {
+  const query = new URL(url).searchParams;
+  const signed = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(query.get("X-Amz-Date") ?? "");
+  const seconds = Number(query.get("X-Amz-Expires") ?? Number.NaN);
+  if (!signed || !Number.isFinite(seconds)) throw new Error("A signed link carries no expiry");
+  const [, year, month, day, hour, minute, second] = signed;
+  return new Date(Date.parse(`${year}-${month}-${day}T${hour}:${minute}:${second}Z`) + seconds * 1000);
 }
 
 async function toExportSnapshot(
@@ -690,7 +847,7 @@ export function assertSceneExportReferenceRows(
 async function loadDeliverableExport(scope: ActorScope, where: { id: string; projectId?: string; clipId?: string }) {
   await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "content.download");
   const row = await requirePrisma().clipExport.findFirst({
-    where: { ...where, dubId: null, workspaceId: scope.workspaceId, project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() } },
+    where: { ...where, ...ordinaryClipExportWhere, workspaceId: scope.workspaceId, project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() } },
     include: {
       clip: { select: { title: true, hookText: true } },
       project: { select: { sourceDurationSeconds: true, sourceProbe: true, languageCode: true, transcript: { select: { languageCode: true } } } },
@@ -910,8 +1067,7 @@ export class ClipExportService {
           createdByUserId: scope.actorUserId,
           projectId,
           clipId,
-          clip,
-          sourceDurationSec: clipSourceEdgeSec(clip.project),
+          frozen: { editorRevision: clip.editorRevision, clipSnapshot: frozenClipSnapshot(clip, clipSourceEdgeSec(clip.project)) },
           fingerprint,
           resolution,
           watermark,
@@ -964,7 +1120,7 @@ export class ClipExportService {
     const row = await prisma.clipExport.findFirst({
       where: {
         id: exportId,
-        dubId: null,
+        ...ordinaryClipExportWhere,
         projectId,
         clipId,
         project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() },
@@ -972,6 +1128,104 @@ export class ClipExportService {
       include: exportInclude,
     });
     return row ? toExportSnapshot(row, true) : null;
+  }
+
+  /** What the export page polls: the export, and the Editor Package of each format that has one. */
+  async getOwnedDetail(
+    scope: ActorScope,
+    projectId: string,
+    clipId: string,
+    exportId: string,
+  ): Promise<(ClipExportSnapshot & { editorPackages: EditorPackageView[] }) | null> {
+    await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "content.download");
+    const prisma = requirePrisma();
+    const row = await prisma.clipExport.findFirst({
+      where: {
+        id: exportId,
+        ...ordinaryClipExportWhere,
+        projectId,
+        clipId,
+        project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() },
+      },
+      include: { ...exportInclude, variants: { ...exportInclude.variants, include: editorPackageVariantInclude } },
+    });
+    if (!row) return null;
+    const [snapshot, editorPackages] = await Promise.all([toExportSnapshot(row, true), toEditorPackageViews(prisma, row.variants)]);
+    return { ...snapshot, editorPackages };
+  }
+
+  /** Starts the Editor Package of one finished format, or returns the live one.
+   * Asking twice is safe: a format has one package. */
+  async createEditorPackage(
+    scope: ActorScope,
+    input: { projectId: string; clipId: string; exportId: string; variantId?: string },
+    options: { beforeMutation?: (tx: Prisma.TransactionClient) => Promise<void>; check?: ActorCheck } = {},
+  ): Promise<EditorPackageView> {
+    await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "content.download", options.check);
+    return requirePrisma().$transaction(async (tx) => {
+      // library lock before any asset or kit lock; see library-reference-guard.ts. A package makes the format's
+      // frozen snapshot executable again, so it is a reference writer.
+      const formats = await tx.clipExportVariant.findMany({
+        where: { exportId: input.exportId, ...(input.variantId ? { id: input.variantId } : {}), export: { projectId: input.projectId, workspaceId: scope.workspaceId } },
+        select: { id: true },
+      });
+      if (await readExportSnapshotLibrary(tx, input.projectId, formats.map((format) => format.id))) await acquireLibraryLockShared(tx, scope.workspaceId);
+      await options.beforeMutation?.(tx);
+      const { packageId } = await admitEditorPackageWithinTransaction(tx, { ...input, workspaceId: scope.workspaceId, actorUserId: scope.actorUserId });
+      await flushWorkspaceEvents(tx);
+      // This transaction is not the lifecycle's, so nothing else collects its progress events.
+      for (const id of await flushProjectProgressDrains(tx)) collectExecutionDispatch(tx, id);
+      const source = await tx.clipExportVariant.findFirstOrThrow({ where: { editorPackage: { id: packageId } }, include: editorPackageVariantInclude });
+      const [view] = await toEditorPackageViews(tx, [source]);
+      if (!view) throw editorPackageError("editor_package_expired");
+      return view;
+    });
+  }
+
+  /** The live Editor Packages of an export, one per format that has one. */
+  async getEditorPackages(scope: ActorScope, exportId: string): Promise<EditorPackageView[]> {
+    return toEditorPackageViews(requirePrisma(), (await this.loadEditorPackages(scope, exportId)).variants);
+  }
+
+  /** One short-lived private link to a finished Editor Package. A package stays downloadable for its whole day
+   * after a downgrade, as finished exports do. No link outlives the package, and the audit log never records one. */
+  async issueEditorPackageGrant(
+    scope: ActorScope,
+    exportId: string,
+    variantId: string | undefined,
+    options: { credentialKind: string },
+  ): Promise<EditorPackageDownload> {
+    const row = await this.loadEditorPackages(scope, exportId);
+    const variant = editorPackageVariant(row.variants, variantId);
+    const [view] = await toEditorPackageViews(requirePrisma(), [variant]);
+    if (!view) throw editorPackageError("editor_package_expired");
+    const key = variant.editorPackage?.variants[0]?.storageKey;
+    if (view.status !== "ready" || !view.expiresAt || !key) throw editorPackageError("editor_package_not_ready");
+    const packageExpiresAt = new Date(view.expiresAt);
+    const fileName = `${clipTitleSlug(row.clip.title?.trim() || row.clip.hookText)}-editor-package.zip`;
+    const downloadUrl = await presignDownloadUrl({ key, expiresIn: EDITOR_PACKAGE_LINK_TTL_SEC, notAfter: packageExpiresAt, fileName }).catch((error: unknown) => {
+      // Under a second is left, so no link can be signed: the package ends now.
+      if (packageExpiresAt.getTime() - Date.now() < 1000) throw editorPackageError("editor_package_expired");
+      throw error;
+    });
+    const linkExpiresAt = signedLinkExpiry(downloadUrl).toISOString();
+    console.warn(JSON.stringify({ level: "info", message: "editor_package_download_granted", exportId: row.id, projectId: row.projectId,
+      variantId: variant.id, packageId: view.id, actorUserId: scope.actorUserId, workspaceId: scope.workspaceId,
+      credentialKind: options.credentialKind, expiresAt: linkExpiresAt }));
+    return { downloadUrl, fileName, linkExpiresAt, packageExpiresAt: view.expiresAt };
+  }
+
+  private async loadEditorPackages(scope: ActorScope, exportId: string) {
+    await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "content.download");
+    const row = await requirePrisma().clipExport.findFirst({
+      where: { id: exportId, ...ordinaryClipExportWhere, workspaceId: scope.workspaceId, project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() } },
+      select: {
+        id: true, projectId: true, clip: { select: { title: true, hookText: true } },
+        variants: { orderBy: exportVariantOrder, include: editorPackageVariantInclude },
+      },
+    });
+    if (!row) throw new ClipExportError("export_not_found", "Export not found");
+    return row;
   }
 
   /** Download Grants: fresh short-lived private URLs for one completed
@@ -1022,7 +1276,7 @@ export class ClipExportService {
     const row = await requirePrisma().clipExport.findFirst({
       where: {
         id: exportId,
-        dubId: null,
+        ...ordinaryClipExportWhere,
         workspaceId: scope.workspaceId,
         project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() },
       },
@@ -1096,7 +1350,7 @@ export class ClipExportService {
     const rows = await requirePrisma().clipExport.findMany({
       where: {
         workspaceId: scope.workspaceId,
-        dubId: null,
+        ...ordinaryClipExportWhere,
         projectId,
         project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() },
         status: { in: ["partial_ready", "ready"] },
@@ -1135,7 +1389,7 @@ export class ClipExportService {
     const rows = await prisma.clipExport.findMany({
       where: {
         workspaceId: scope.workspaceId,
-        dubId: null,
+        ...ordinaryClipExportWhere,
         projectId,
         project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() },
         OR: project.clips.map((clip) => ({ clipId: clip.id, editorRevision: clip.editorRevision })),
@@ -1180,7 +1434,7 @@ export class ClipExportService {
     const owned = await prisma.clipExport.findFirst({
       where: {
         id: exportId,
-        dubId: dub ? { not: null } : null,
+        ...(dub ? { dubId: { not: null } } : ordinaryClipExportWhere),
         projectId,
         clipId,
         project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() },
@@ -1257,7 +1511,7 @@ export class ClipExportService {
     const owned = await prisma.clipExport.findFirst({
       where: {
         id: exportId,
-        dubId: null,
+        ...ordinaryClipExportWhere,
         projectId,
         clipId,
         project: {
@@ -1290,7 +1544,7 @@ export class ClipExportService {
     const owned = await prisma.clipExport.findFirst({
       where: {
         id: exportId,
-        dubId: null,
+        ...ordinaryClipExportWhere,
         projectId,
         clipId,
         project: {
@@ -1316,7 +1570,7 @@ export class ClipExportService {
       where: {
         tokenHash: hashClipShareToken(token),
         revokedAt: null,
-        export: { dubId: null, project: guestAccessibleProjectWhere(now) },
+        export: { ...ordinaryClipExportWhere, project: guestAccessibleProjectWhere(now) },
         OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
       },
       include: { export: { include: exportInclude } },
@@ -1332,7 +1586,7 @@ export class ClipExportService {
       const owned = await tx.clipExport.findFirst({
         where: {
           id: exportId,
-          dubId: null,
+          ...ordinaryClipExportWhere,
           workspaceId: scope.workspaceId,
           project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() },
         },

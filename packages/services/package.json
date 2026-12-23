@@ -740,6 +740,7 @@
     "./generation-finishing-producers": "./src/generation-finishing-producers.ts",
     "./generation-finishing-maintenance": "./src/generation-finishing-maintenance.ts",
     "./execution-maintenance-ports": "./src/execution-maintenance-ports.ts",
+    "./editor-package-expiry": "./src/editor-package-expiry.ts",
     "./execution-retention-pages": "./src/execution-retention-pages.ts",
     "./execution-safety-pages": "./src/execution-safety-pages.ts",
     "./execution-account-recovery-pages": "./src/execution-account-recovery-pages.ts",

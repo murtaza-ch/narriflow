@@ -198,8 +198,11 @@ const EXPORT = {
 } satisfies Prisma.ClipExportSelect;
 
 async function loadExports(args: JobArgs, now: Date): Promise<JobSource[]> {
+  const { where, ...page } = prismaArgs<Prisma.ClipExportWhereInput, Prisma.ClipExportOrderByWithRelationInput>(args);
   const rows = await database().clipExport.findMany({
-    ...prismaArgs<Prisma.ClipExportWhereInput, Prisma.ClipExportOrderByWithRelationInput>(args),
+    ...page,
+    // An Editor Package is no video export; its render shows under Renders.
+    where: { AND: [where, { kind: "video" }] },
     select: EXPORT,
   });
   return rows.map((row) => ({
@@ -550,7 +553,7 @@ const DETAILS: Readonly<Record<AdminJobKind, (jobId: string, project: JobProject
   },
   async exports(jobId) {
     const exported = await database().clipExport.findUniqueOrThrow({
-      where: { id: jobId },
+      where: { id: jobId, kind: "video" },
       select: {
         clipId: true,
         workflowRunId: true,
@@ -656,7 +659,7 @@ export async function readAdminJobAttention(now: Date = new Date()): Promise<Adm
     prisma.ingestJob.count({ where: where("imports") as Prisma.IngestJobWhereInput }),
     prisma.workflowRun.count({ where: where("runs") as Prisma.WorkflowRunWhereInput }),
     prisma.renderGroup.count({ where: where("renders") as Prisma.RenderGroupWhereInput }),
-    prisma.clipExport.count({ where: where("exports") as Prisma.ClipExportWhereInput }),
+    prisma.clipExport.count({ where: { AND: [where("exports") as Prisma.ClipExportWhereInput, { kind: "video" }] } }),
     prisma.socialPost.count({ where: where("posts") as Prisma.SocialPostWhereInput }),
   ]);
   const counts = { imports, runs, renders, exports, posts };

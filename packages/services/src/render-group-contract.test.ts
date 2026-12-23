@@ -7,6 +7,7 @@ import {
   renderGroupChargeTransition,
   renderGroupConfigurationFromIdentity,
   renderGroupExportIdentity,
+  renderGroupFunctionName,
   renderGroupExecutionInputHash,
   renderGroupOwnsMember,
   type RenderGroupMemberOutcome,
@@ -24,6 +25,17 @@ test("render dispatch binds canonical frozen configuration and membership regard
   expect(await renderGroupExecutionInputHash({ ...input, memberIds: ["a", "b"] })).toBe(hash);
   expect(await renderGroupExecutionInputHash({ ...input, configuration: { ...configuration, watermark: false } })).not.toBe(hash);
   expect(await renderGroupExecutionInputHash({ ...input, memberIds: ["a"] })).not.toBe(hash);
+});
+/** Values recorded before the Editor Package was added. Work already admitted is addressed by them, so they never change. */
+test.each([
+  [{ clipId: "clip", exportId: null, editorRevision: 7, resolution: "1080p", watermark: true }, '["automatic",null,7,"1080p",true]', "d42bfed1b84d60de2dba3cfd85c5b602f8f76114af6726ea398205147c04f348"],
+  [{ clipId: "clip", exportId: "export-a", editorRevision: 7, resolution: "720p", watermark: false }, '["export","export-a",7,"720p",false]', "2c49b2fef4ce74623709d98ba9f52476ca4d2a82bf8d92c6d5914e0e23d3d3b5"],
+  [{ clipId: "clip", exportId: "export-a", editorRevision: 7, resolution: "4k", watermark: false, aspectRatio: "ratio_9_16" }, '["export","export-a",7,"4k",false,"ratio_9_16"]', "cfa3e9ff6e6b57e3b88f9d3011ee0f4c7b1f17409c8e8756571253113e0e04ea"],
+])("an ordinary group's identity and dispatch hash are pinned: %j", async (configuration, identity, hash) => {
+  expect(renderGroupExportIdentity(configuration)).toBe(identity);
+  expect(renderGroupConfigurationFromIdentity("clip", identity)).toEqual(configuration);
+  expect(await renderGroupExecutionInputHash({ parentInputHash: "a".repeat(64), workflowRunId: "run", groupId: "group", workSetGeneration: "work-set",
+    exportIdentity: identity, memberIds: ["a"], configuration })).toBe(hash);
 });
 const unstarted = { startedAt: null, finishedAt: null, charged: false };
 const started = { startedAt: now, finishedAt: null, charged: true };
@@ -70,7 +82,7 @@ describe("Render Group identity and fencing", () => {
 
   test("a 4K export is one group per aspect ratio, each naming its own; 720p and 1080p identities are unchanged", () => {
     const row = (id: string, aspectRatio: string, resolution: string, exportId: string | null = "export-a") => ({ id, clipId: "clip", aspectRatio, resolution, editorRevision: 7,
-      clip: { editorRevision: 9 }, exportVariant: exportId ? { exportId, watermark: false } : null });
+      clip: { editorRevision: 9 }, exportVariant: exportId ? { exportId, watermark: false, export: { kind: "video" as const } } : null });
     const sealed = (rows: ReturnType<typeof row>[]) => partitionRenderGroups(rows, true).map(group => [renderGroupExportIdentity(group.configuration), group.variantIds]);
     expect(sealed([row("a", "ratio_9_16", "1080p"), row("b", "ratio_1_1", "1080p"), row("c", "ratio_9_16", "1080p", null)])).toEqual([
       ['["export","export-a",7,"1080p",false]', ["a", "b"]], ['["automatic",null,7,"1080p",true]', ["c"]]]);
@@ -85,6 +97,21 @@ describe("Render Group identity and fencing", () => {
       expect(renderGroupConfigurationFromIdentity("clip", renderGroupExportIdentity(configuration))).toEqual(configuration);
     for (const identity of ['["export","export-a",7,"4k",false]', '["export","export-a",7,"1080p",false,"ratio_9_16"]', '["export","export-a",7,"4k",false,""]', '["export",null,7,"1080p",false]', '"text"'])
       expect(() => renderGroupConfigurationFromIdentity("clip", identity)).toThrow("render_group_configuration_invalid");
+  });
+
+  test("an Editor Package is a group of its own: one unmarked 1080p export, rebuilt from its identity", () => {
+    const config = { clipId: "clip", exportId: "export-a", editorRevision: 7, resolution: "1080p", watermark: false, deliverable: "editor_package" as const };
+    const identity = renderGroupExportIdentity(config);
+    expect(identity).toBe('["editor_package","export-a",7,"1080p",false]');
+    expect(renderGroupConfigurationFromIdentity("clip", identity)).toEqual(config);
+    expect(renderGroupFunctionName(config)).toBe("editor_package");
+    expect(renderGroupFunctionName({ ...config, deliverable: undefined })).toBe("render_group");
+    for (const changed of [{ exportId: null }, { resolution: "720p" }, { resolution: "4k", aspectRatio: "ratio_9_16" }, { watermark: true }])
+      expect(() => renderGroupExportIdentity({ ...config, ...changed })).toThrow("render_group_configuration_invalid");
+    expect(() => renderGroupConfigurationFromIdentity("clip", '["editor_package",null,7,"1080p",false]')).toThrow("render_group_configuration_invalid");
+    const row = { id: "a", clipId: "clip", aspectRatio: "ratio_9_16", resolution: "1080p", editorRevision: 7, clip: { editorRevision: 9 },
+      exportVariant: { exportId: "export-a", watermark: false, export: { kind: "editor_package" as const } } };
+    expect(partitionRenderGroups([row], true)).toEqual([{ configuration: config, variantIds: ["a"] }]);
   });
 
   test("the dispatch hash tells two aspect ratios of one 4K export apart", async () => {

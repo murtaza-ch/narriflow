@@ -19,6 +19,8 @@ const requestHash = "d".repeat(64);
 async function harness(options: { dub: boolean; dubOverrides?: Record<string, unknown>; sceneImage?: { deletedAt: Date | null }; layout?: { frozen: unknown; live: unknown; prepared: unknown }; projectId?: string; documentOver?: Record<string, unknown>;
   /** A Media Overlay on one library picture (`purged`: its stored object is gone). */
   overlay?: { deletedAt?: Date | null };
+  /** The export's kind; `sealedAs` is what the group's identity says when the two disagree. */
+  kind?: "video" | "editor_package"; sealedAs?: "video" | "editor_package";
   /** Stored objects that no longer exist. */
   purged?: string[];
   /** Music Blocks on library audio rows: a Workspace's own and a curated one, each possibly soft-deleted. */
@@ -62,11 +64,15 @@ async function harness(options: { dub: boolean; dubOverrides?: Record<string, un
     { id: ids.timing, role: "probe", bindingHash: await dubbingArtifactBindingHash(requestHash, "timing"), storageKey: "execution/1/attempt/owner/timing", contentType: "application/json",
       byteLength: 900n, checksumSha256: "c".repeat(64), etag: '"timing"', committedAt: new Date() },
   ];
+  if ((options.sealedAs ?? options.kind) === "editor_package") {
+    group.exportIdentity = JSON.stringify(["editor_package", ids.exported, 4, "1080p", false]);
+    Object.assign(render, { resolution: "1080p", exportVariant: { exportId: ids.exported, watermark: false } });
+  }
   const reads: string[] = [];
   const tx = {
     renderGroup: { findUniqueOrThrow: async () => group },
     clipRender: { findMany: async () => [render] },
-    clipExport: { findMany: async () => [{ dubId: options.dub ? ids.dub : null }] },
+    clipExport: { findMany: async () => [{ dubId: options.dub ? ids.dub : null, kind: options.kind ?? "video" }] },
     clipDub: { findUnique: async () => { reads.push("dub"); return dubRow; } },
     executionArtifact: { findMany: async () => { reads.push("artifacts"); return artifacts; } },
     clip: { findFirst: async () => ({ index: 0, title: null, hookText: "live", category: "hook", layoutEvidence: options.layout?.live ?? null }) },
@@ -112,6 +118,13 @@ describe("a render group's frozen input", () => {
     expect(reads).toEqual([]);
     expect(headed).toEqual([]);
     expect(jsonRead).toEqual([]);
+  });
+
+  test("an Editor Package's capsule says so, and an export of the other kind than its group's is refused", async () => {
+    expect((await (await harness({ dub: false })).run()).deliverable).toBe("video");
+    expect(await (await harness({ dub: false, kind: "editor_package" })).run()).toMatchObject({ deliverable: "editor_package", watermark: false });
+    await expect((await harness({ dub: false, kind: "editor_package", sealedAs: "video" })).run()).rejects.toThrow("render_input_invalid");
+    await expect((await harness({ dub: false, kind: "video", sealedAs: "editor_package" })).run()).rejects.toThrow("render_input_invalid");
   });
 
   test("a scene image deleted from the library after the export was accepted still renders", async () => {

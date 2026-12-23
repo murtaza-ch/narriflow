@@ -3,7 +3,7 @@ export { RenderGroupAttemptLost } from "./render-group-contract";
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient, type ClipRender, type RenderGroup, type RenderGroupStatus, type WorkflowRun } from "@prisma/client";
 import { getPrismaClient } from "@narriflow/db/client";
-import { clipAspectRatioFromDb, type ClipRenderCaptionDiagnostics, type ProgressChange } from "@narriflow/validators";
+import { clipAspectRatioFromDb, EDITOR_PACKAGE_MAX_BYTES, type ClipRenderCaptionDiagnostics, type ProgressChange } from "@narriflow/validators";
 import { accessibleProjectWhere } from "./project-access";
 import { syncClipExportAggregates } from "./clip-export-aggregates";
 import { flushWorkspaceEvents } from "./workspace-event";
@@ -21,12 +21,13 @@ import {
   renderGroupChargeTransition,
   renderGroupConfigurationFromIdentity,
   renderGroupExportIdentity,
+  renderGroupFunctionName,
   retryableTransactionFailure,
 } from "./render-group-contract";
 
 import type { ExecutionDispatchReference, ExecutionDisposition } from "@narriflow/validators/execution";
 import { renderGroupOutcomeSchema, renderVariantFailureSchema, type RenderGroupOutcome, type RenderVariantFailure } from "@narriflow/validators/render-execution";
-import { renderArtifactBindingHash } from "./render-artifact";
+import { renderArtifactBindingHash, renderFileContentType } from "./render-artifact";
 import { admitMediaCleanupObligations } from "./media-cleanup";
 import { clipPreparationObjectSchema, type ClipPreparationObject } from "@narriflow/validators/clip-preparation";
 import { lockPlannedExecutionObject } from "./execution-object-cleanup";
@@ -61,7 +62,7 @@ export interface RenderGroupExecutionReference extends RenderGroupRef {
   };
 }
 export type RenderGroupArtifactCommit = ExecutorArtifactCommit & ({
-  role: "render_variant";
+  role: "render_variant" | "editor_package";
   renderId: string;
   durationSec: number;
   captionDiagnostics?: ClipRenderCaptionDiagnostics | null;
@@ -165,7 +166,8 @@ export async function admitRenderGroupsWithinTransaction(
         (variant.exportVariant?.exportId ?? null) !== config.exportId ||
         (variant.editorRevision ?? variant.clip.editorRevision) !== config.editorRevision ||
         (frozen &&
-          (frozen.resolution !== config.resolution ||
+          (frozen.kind !== (config.deliverable ?? "video") ||
+            frozen.resolution !== config.resolution ||
             frozen.watermark !== config.watermark ||
             frozen.editorRevision !== config.editorRevision ||
             frozen.clipId !== config.clipId)) ||
@@ -636,7 +638,8 @@ export class RenderGroupLifecycle {
   private executionAttempt(ref: RenderGroupExecutionReference, context: ExecutorMutationContext): RenderGroupAttemptRef {
     if (ref.groupId !== context.reference.subject.id || context.reference.subject.kind !== "render_group" ||
       ref.generation !== context.reference.generation || ref.deploymentEpoch !== context.reference.deploymentEpoch ||
-      ref.attemptToken !== context.attemptToken || context.functionName !== "render_group") {
+      ref.attemptToken !== context.attemptToken || !ref.work ||
+      context.functionName !== renderGroupFunctionName(renderGroupConfigurationFromIdentity(ref.work.clipId, ref.work.exportIdentity))) {
       throw new RenderGroupAttemptLost({ ...ref, token: context.attemptToken, owner: context.owner });
     }
     return { workflowRunId: ref.workflowRunId, workSetGeneration: ref.workSetGeneration, groupId: ref.groupId, token: context.attemptToken, owner: context.owner };
@@ -740,7 +743,10 @@ export class RenderGroupLifecycle {
     if (!project) return { kind: "superseded", dispatchIds: [] };
     /** Wakes for other groups this admission granted. They are committed whatever becomes of this one. */
     let granted: string[] = [];
-    if (!group.operationDeadlineAt && group.status === "queued" &&
+    // An Editor Package takes no permit and never waits for one: its own Modal function bounds it, and the count
+    // limit at its creation keeps the queue there short. Its deadline is written below.
+    const { deliverable } = renderGroupConfigurationFromIdentity(group.clipId, group.exportIdentity);
+    if (!deliverable && !group.operationDeadlineAt && group.status === "queued" &&
       deriveRenderGroupSettlement({ members, chargedAttemptCount: group.chargedAttemptCount, databaseNow: now }).status === "queued") {
       const grant = await grantRenderPermits(tx, { max: this.maxAdmittedGroups, deploymentEpoch: group.deploymentEpoch,
         self: { id: group.id, workspaceId: project.workspaceId, runId: group.workflowRunId, tier: project.workspace.pricingTier, capacityWaitSince: group.capacityWaitSince } });
@@ -752,8 +758,9 @@ export class RenderGroupLifecycle {
       }
       group = { ...group, operationDeadlineAt: grant.selfDeadlineAt, capacityWaitSince: null, nextAttemptAt: null };
     }
-    // The clock starts at the grant, so time spent waiting for a permit cannot fail the group. Only a group with
-    // nothing left to render is still without a deadline here: it settles below, in this transaction, without a permit.
+    // The clock starts at the grant, so time spent waiting for a permit cannot fail the group. Two kinds of group are
+    // still without a deadline here: an Editor Package, whose clock starts now, and a group with nothing left to render,
+    // which settles below in this transaction. Neither has a permit.
     const deadlineAt = group.operationDeadlineAt ?? new Date((await databaseNow(tx)).getTime()+RENDER_OPERATION_MS);
     if (!group.operationDeadlineAt) await tx.renderGroup.update({ where: { id: group.id }, data: { operationDeadlineAt: deadlineAt } });
     const watchdog = await appendExecutionDispatch(tx, { deploymentEpoch: group.deploymentEpoch, generation: group.generation, kind: "operation_driver", subject: reference.subject,
@@ -817,12 +824,13 @@ export class RenderGroupLifecycle {
       if (preparation?.status !== "completed" || !group.inputStorageKey || !group.inputEtag || !group.inputByteLength || !group.inputChecksumSha256) throw new Error("render_input_unavailable");
       const identity = { deploymentEpoch: group.deploymentEpoch, generation: group.generation, kind: "modal_execution" as const, subject: reference.subject };
       const native = await appendStableExecutionDispatch(tx, { ...identity, inputHash: reference.inputHash, dueAt: group.nextAttemptAt ?? group.createdAt });
+      const functionName = renderGroupFunctionName(renderGroupConfigurationFromIdentity(group.clipId, group.exportIdentity));
       const attempts = await tx.executionAttempt.findMany({ where: { dispatchId: native.reference.dispatchId }, take: 2 });
       if (attempts.length > 1) throw new Error("render_input_unavailable");
       const attempt = attempts[0] ?? await tx.executionAttempt.create({ data: { attemptToken: randomUUID(), dispatchId: native.reference.dispatchId,
-        deploymentEpoch: group.deploymentEpoch, generation: group.generation, inputHash: reference.inputHash, functionName: "render_group", operationDeadlineAt: deadlineAt,
+        deploymentEpoch: group.deploymentEpoch, generation: group.generation, inputHash: reference.inputHash, functionName, operationDeadlineAt: deadlineAt,
         inputStorageKey: group.inputStorageKey, inputEtag: group.inputEtag, inputByteLength: group.inputByteLength, inputChecksumSha256: group.inputChecksumSha256 } });
-      if (attempt.functionName !== "render_group" || attempt.operationDeadlineAt.getTime() !== deadlineAt.getTime() || attempt.inputStorageKey !== group.inputStorageKey || attempt.inputEtag !== group.inputEtag ||
+      if (attempt.functionName !== functionName || attempt.operationDeadlineAt.getTime() !== deadlineAt.getTime() || attempt.inputStorageKey !== group.inputStorageKey || attempt.inputEtag !== group.inputEtag ||
         attempt.inputByteLength !== group.inputByteLength || attempt.inputChecksumSha256 !== group.inputChecksumSha256 || group.status === "running" && attempt.attemptToken !== group.attemptToken) throw new Error("render_input_unavailable");
       const until = group.leaseExpiresAt ?? deadlineAt, kind = group.leaseExpiresAt ? "lease" as const : "operation" as const;
       const watchdog = await appendExecutionDispatch(tx, { deploymentEpoch: group.deploymentEpoch, generation: group.generation, kind: "operation_driver", subject: reference.subject,
@@ -853,7 +861,9 @@ export class RenderGroupLifecycle {
 
   async commitArtifactExecution(tx: Tx, ref: RenderGroupExecutionReference, context: ExecutorMutationContext, artifact: RenderGroupArtifactCommit): Promise<RenderGroupArtifactResult | undefined> {
     const attempt = this.executionAttempt(ref, context);
-    if (!["render_variant", "render_outcome"].includes(artifact.role) || !Number.isSafeInteger(Number(artifact.byteLength)) || artifact.byteLength <= 0n ||
+    // `executionAttempt` proved that the function is the group's own, so it says which file the group makes.
+    const file = context.functionName === "editor_package" ? "editor_package" : "render_variant";
+    if (![file, "render_outcome"].includes(artifact.role) || !Number.isSafeInteger(Number(artifact.byteLength)) || artifact.byteLength <= 0n ||
       artifact.bindingHash !== await renderArtifactBindingHash({ inputHash: context.reference.inputHash, renderId: artifact.renderId, role: artifact.role })) throw new Error("Invalid prepared render artifact");
     let accepted: boolean;
     if (artifact.role === "render_outcome") {
@@ -862,7 +872,7 @@ export class RenderGroupLifecycle {
         parsed.data.renderId !== artifact.renderId || parsed.data.bindingHash !== artifact.bindingHash) throw new Error("Invalid prepared render artifact");
       accepted = await this.failClipRenderVariantWithinTransaction(tx, attempt, artifact.renderId, parsed.data.errorCode, parsed.data.disposition);
     } else {
-      if (artifact.contentType !== "video/mp4" || !Number.isFinite(artifact.durationSec) || artifact.durationSec <= 0) throw new Error("Invalid prepared render artifact");
+      if (artifact.contentType !== renderFileContentType[artifact.role] || (artifact.role === "editor_package" && artifact.byteLength > EDITOR_PACKAGE_MAX_BYTES) || !Number.isFinite(artifact.durationSec) || artifact.durationSec <= 0) throw new Error("Invalid prepared render artifact");
       accepted = await this.completeClipRenderVariantWithinTransaction(tx, attempt, artifact.renderId, { storageKey: artifact.storageKey, sizeBytes: Number(artifact.byteLength), durationSec: artifact.durationSec, captionDiagnostics: artifact.captionDiagnostics });
     }
     if (!accepted) {

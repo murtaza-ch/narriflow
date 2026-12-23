@@ -100,13 +100,17 @@ const succeededGeneration = (event: string) => Prisma.sql`${Prisma.raw(event)}.t
 /** The id an `operation.finished` dedupe key ends with (`operation-finished.ts`). */
 const operationKeyId = (event: string) => uuidOrNull(Prisma.sql`split_part(${Prisma.raw(event)}."dedupeKey", ':', 3)`);
 
+/** Leaves out the render of an Editor Package: it makes a ZIP of layers, not a video. */
+const videoRender = (exportVariantId: Prisma.Sql) => Prisma.sql`NOT EXISTS (SELECT 1 FROM "ClipExportVariant" variant JOIN "ClipExport" exported ON exported.id = variant."exportId"
+  WHERE variant.id = ${exportVariantId} AND exported."kind" = 'editor_package')`;
+
 export const sharedMetricSql = {
   deadLettered: (bounds: SqlBounds) => Prisma.sql`(SELECT COUNT(*)::int FROM "ExecutionDispatch" WHERE ${within(Prisma.sql`"deadLetteredAt"`, bounds)})`,
   expiredAttempts: (bounds: SqlBounds) => Prisma.sql`(SELECT COUNT(*)::int FROM "ExecutionAttempt" WHERE status = 'expired' AND ${within(Prisma.sql`"finishedAt"`, bounds)})`,
   /** Finished renders by status and code, for `countRenders`. */
   renderOutcomes: (bounds: SqlBounds) => Prisma.sql`(SELECT COALESCE(json_agg(json_build_object('status', status, 'code', code, 'count', count)), '[]'::json)
     FROM (SELECT status::text AS status, "errorCode" AS code, COUNT(*)::int AS count FROM "ClipRender"
-      WHERE status IN ('completed', 'failed') AND ${within(Prisma.sql`"completedAt"`, bounds)} GROUP BY 1, 2) outcome)`,
+      WHERE status IN ('completed', 'failed') AND ${videoRender(Prisma.sql`"ClipRender"."exportVariantId"`)} AND ${within(Prisma.sql`"completedAt"`, bounds)} GROUP BY 1, 2) outcome)`,
   /** Intake and generation outcomes, one vote each: an intake that handed off to a
    * generation finishes with it, so only the generation counts. An intake that ended
    * before handing off, an upload that never became a Project included, counts as itself. */
@@ -334,13 +338,13 @@ export async function readWindowRows(database: Database, window: TimeWindow): Pr
     await query<RenderRow>(database, Prisma.sql`/* metric:renders */
       SELECT workspace."pricingTier"::text AS tier, COUNT(*) FILTER (WHERE render.status = 'completed')::int AS completed, COUNT(*) FILTER (WHERE render.status = 'failed')::int AS failed
       FROM "ClipRender" render JOIN "Clip" clip ON clip.id = render."clipId" JOIN "Project" project ON project.id = clip."projectId" JOIN "Workspace" workspace ON workspace.id = project."workspaceId"
-      WHERE render.status IN ('completed', 'failed') AND ${notCancelled(Prisma.sql`render."errorCode"`)} AND ${at(`render."completedAt"`)} GROUP BY 1`),
+      WHERE render.status IN ('completed', 'failed') AND ${videoRender(Prisma.sql`render."exportVariantId"`)} AND ${notCancelled(Prisma.sql`render."errorCode"`)} AND ${at(`render."completedAt"`)} GROUP BY 1`),
     (await query<RenderTimingRow>(database, Prisma.sql`/* metric:timing */
       SELECT COUNT(*)::int AS count,
         (percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM "completedAt" - "startedAt")))::double precision AS p50,
         (percentile_cont(0.9) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM "completedAt" - "startedAt")))::double precision AS p90,
         ${sharedMetricSql.deadLettered(bounds)} AS "deadLettered", ${sharedMetricSql.publishDelays(bounds)} AS "publishDelays"
-      FROM "ClipRender" WHERE status = 'completed' AND "startedAt" IS NOT NULL AND ${at(`"completedAt"`)}`))[0] ?? { count: 0, p50: null, p90: null, deadLettered: 0, publishDelays: [] },
+      FROM "ClipRender" WHERE status = 'completed' AND ${videoRender(Prisma.sql`"ClipRender"."exportVariantId"`)} AND "startedAt" IS NOT NULL AND ${at(`"completedAt"`)}`))[0] ?? { count: 0, p50: null, p90: null, deadLettered: 0, publishDelays: [] },
     // A Project's first successful generation over its whole retained history, counted
     // when that first result falls in the window, so a rerun never counts again. Dedupe
     // keys outlive their events: a key whose event is gone is an older outcome that
@@ -399,7 +403,7 @@ export async function readWindowRows(database: Database, window: TimeWindow): Pr
           WHERE status = 'failed' AND ${notCancelled(Prisma.sql`"errorCode"`)} AND ${at(`"updatedAt"`)} GROUP BY 1, 2
         UNION ALL SELECT 'execution:' || "functionName", COALESCE("failureCode", status), COUNT(*)::int FROM "ExecutionAttempt" WHERE status IN ('failed', 'expired') AND ${at(`"finishedAt"`)} GROUP BY 1, 2
         UNION ALL SELECT 'render', COALESCE("errorCode", 'unknown'), COUNT(*)::int FROM "ClipRender"
-          WHERE status = 'failed' AND ${notCancelled(Prisma.sql`"errorCode"`)} AND ${at(`"completedAt"`)} GROUP BY 1, 2
+          WHERE status = 'failed' AND ${videoRender(Prisma.sql`"ClipRender"."exportVariantId"`)} AND ${notCancelled(Prisma.sql`"errorCode"`)} AND ${at(`"completedAt"`)} GROUP BY 1, 2
         UNION ALL SELECT 'publish', COALESCE(post."errorCode", 'unknown'), COUNT(*)::int FROM "WorkspaceEvent" event
           LEFT JOIN "SocialPost" post ON post.id = ${uuidOrNull(Prisma.sql`event.subject ->> 'socialPostId'`)}
           WHERE event.type = 'social_post.finished' AND event.subject ->> 'state' = 'failed' AND ${at(`event."createdAt"`)} GROUP BY 1, 2
@@ -502,7 +506,7 @@ function readCostRows(database: Database, bounds: SqlBounds, workspaceId?: strin
       UNION ALL SELECT 'transcription', "durationSeconds"::double precision, "projectId" FROM "Transcript"
         WHERE status = 'completed' AND provider = 'elevenlabs' AND "durationSeconds" IS NOT NULL AND ${within(Prisma.sql`"completedAt"`, bounds)} ${ownProject(Prisma.sql`"projectId"`)}
       UNION ALL SELECT 'clip', 1, clip."projectId" FROM "ClipRender" render JOIN "Clip" clip ON clip.id = render."clipId"
-        WHERE render.status = 'completed' AND ${within(Prisma.sql`render."completedAt"`, bounds)} ${ownProject(Prisma.sql`clip."projectId"`)}
+        WHERE render.status = 'completed' AND ${videoRender(Prisma.sql`render."exportVariantId"`)} AND ${within(Prisma.sql`render."completedAt"`, bounds)} ${ownProject(Prisma.sql`clip."projectId"`)}
     )
     SELECT workspace.id::text AS "workspaceId", ${planTierAt("plan_start", bounds.from)} AS tier, ${planStatusAt("plan_start", "provider_start", bounds.from)} AS status, account."billingInterval" AS interval,
       COALESCE(account."synchronizedAdditionalSeats", 0)::int AS seats, located.item, SUM(located.amount)::double precision AS amount

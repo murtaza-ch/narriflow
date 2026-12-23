@@ -41,3 +41,22 @@ test("failure preparation reads only the exact assigned object and rejects forei
   await expect(prepareRenderArtifact({ ...artifact, byteLength: 65537n }, reported, { inputHash, memberIds: [renderId], read })).rejects.toThrow("render_artifact_invalid");
   expect(reads).toBe(2);
 });
+
+test("the binding hashes of a rendered video and of a failure are pinned", async () => {
+  const input = { inputHash: "a".repeat(64), renderId: "1926d146-807b-4e55-8ef6-0ac87f95bea2" };
+  expect(await renderArtifactBindingHash({ ...input, role: "render_variant" })).toBe("e17908740a797b2a4e26c5ad36120ca3eca4c9c4c4ba116a752b77e6dda9a691");
+  expect(await renderArtifactBindingHash({ ...input, role: "render_outcome" })).toBe("c303734975b804ea6ecd0ba81b33f1da2a0c6724ff5e7538f4ebe73f9d960613");
+});
+
+test("an Editor Package is a ZIP under its own role, bound apart from a video of the same render", async () => {
+  const renderId = crypto.randomUUID(), inputHash = "a".repeat(64);
+  const bindingHash = await renderArtifactBindingHash({ inputHash, renderId, role: "editor_package" });
+  expect(bindingHash).not.toBe(await renderArtifactBindingHash({ inputHash, renderId, role: "render_variant" }));
+  const artifact = { artifactId: crypto.randomUUID(), role: "editor_package" as const, storageKey: "execution/assigned/package.zip", contentType: "application/zip", byteLength: 10n, etag: '"zip"', sha256: "b".repeat(64), bindingHash };
+  const reported = { ...artifact, byteLength: 10, editorPackage: { renderId, durationSec: 12 } };
+  const input = { inputHash, memberIds: [renderId] };
+  expect(await prepareRenderArtifact(artifact, reported, input)).toMatchObject({ role: "editor_package", renderId, durationSec: 12 });
+  await expect(prepareRenderArtifact({ ...artifact, contentType: "video/mp4" }, reported, input)).rejects.toThrow("render_artifact_invalid");
+  await expect(prepareRenderArtifact(artifact, { ...reported, editorPackage: undefined }, input)).rejects.toThrow("render_artifact_invalid");
+  await expect(prepareRenderArtifact({ ...artifact, role: "render_variant" }, { ...reported, role: "render_variant", renderVariant: reported.editorPackage }, input)).rejects.toThrow("render_artifact_invalid");
+});

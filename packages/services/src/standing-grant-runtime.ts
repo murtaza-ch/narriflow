@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import {readExecutionAdmission} from "./execution-admission";
+import { ordinaryClipExportWhere } from "./ordinary-clip-export";
 import {recoverPublicationDispatches} from "./publication-dispatch";
 import { resolvePricingTier, type FinishingReason } from "@narriflow/validators";
 import type { ActorScope } from "./actor-scope";
@@ -138,7 +139,7 @@ export async function sendReviewRoundUnderGrant(input: { finishingId: string; wo
   const [project, exports] = await Promise.all([
     prisma.project.findFirst({ where: { id: input.projectId, workspaceId: input.workspaceId }, select: { title: true, brandProfileSnapshot: true } }),
     prisma.clipExport.findMany({
-      where: { id: { in: input.exportIds }, dubId: null, projectId: input.projectId, status: "ready" },
+      where: { id: { in: input.exportIds }, ...ordinaryClipExportWhere, projectId: input.projectId, status: "ready" },
       orderBy: { createdAt: "asc" },
       select: { id: true, clipId: true, editorRevision: true, variants: { where: { status: "completed" }, orderBy: { aspectRatio: "asc" }, select: { id: true } } },
     }),

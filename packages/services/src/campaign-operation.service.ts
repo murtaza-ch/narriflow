@@ -1,4 +1,5 @@
 import { logFailure } from "./log-failure";
+import { ordinaryClipExportWhere } from "./ordinary-clip-export";
 import { readServiceEnvironment } from "./runtime-environment";
 import { workspaceService } from "./workspace.service";
 import { accessibleProjectWhere } from "./project-access";
@@ -253,7 +254,7 @@ async function resolveExportBundleSelection(
       title: true,
       editorRevision: true,
       exports: {
-        where: { status: "ready", dubId: null, resolution: input.resolution },
+        where: { status: "ready", ...ordinaryClipExportWhere, resolution: input.resolution },
         orderBy: { createdAt: "desc" },
         take: 1,
         include: {
