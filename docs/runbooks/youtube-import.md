@@ -38,7 +38,8 @@ file cannot be used, the same operation imports 1080p instead:
   3-hour 4K60 talk (about 8.7 GB) fits, and at 3 MB/s only about 37 minutes of it
   does. HDR 4K60 is about 11 GB an hour, so close to an hour is its limit.
 - The file is not the whole video: its sound and picture end more than a second
-  apart.
+  apart. A 1080p file is refused only when its sound is the shorter one, because
+  some real videos show their last picture before the sound ends.
 
 An unavailable link or a video over the plan's length fails at once, because 1080p
 would fail too. A failed try logs one line,

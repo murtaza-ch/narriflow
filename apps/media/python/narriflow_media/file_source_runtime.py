@@ -144,12 +144,12 @@ def source_manifest(command,probe,snapshot,sha):
         'probeVersion':probe['probeVersion'],'toolchainFingerprint':command['toolchainFingerprint']}
 
 
-async def publish_original(session,package,work,path,content_type,*,runtime,sink,completed=None,max_source_seconds=None,pad_short_audio=True):
+async def publish_original(session,package,work,path,content_type,*,runtime,sink,completed=None,max_source_seconds=None,pad_short_audio=True,whole_picture=False):
     command=package.command;before=FileSnapshot.read(path);probe=await runtime.probe(path)
     # A plan cap is enforced on the measured duration before extraction or upload.
     if max_source_seconds is not None and _duration(probe)>max_source_seconds:raise SourceFetchFailure('ingest_max_duration_exceeded')
-    # Whether or not this operation takes the sound: a picture cut short is never the original.
-    if not pad_short_audio:verify_stream_ends(probe)
+    # Whether or not this operation takes the sound.
+    if not pad_short_audio:verify_stream_ends(probe,whole_picture=whole_picture)
     snapshot,sha=await runtime.hash(path)
     if before!=snapshot or completed is not None and (completed.sha256!=sha or completed.byte_length!=snapshot.size):raise SourceFetchFailure('source_audio_video_mismatch')
     manifest=source_manifest(command,probe,snapshot,sha)

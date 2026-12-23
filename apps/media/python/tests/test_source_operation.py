@@ -259,7 +259,11 @@ class SourceOperationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((trace,asked,log),(["2160p download","2160p remux","video published"],[2160],[]))
 
     async def test_a_1080p_file_cut_short_is_fetched_again_by_the_retry(self):
-        self.assertEqual(await self.service_import(limit=1080,usual_ends=(72.0,120.0)),(["download","remux","source_download_failed"],[1080],[]))
+        self.assertEqual(await self.service_import(limit=1080,usual_ends=(120.0,72.0),policy="none"),(["download","remux","source_download_failed"],[1080],[]))
+
+    async def test_a_video_whose_own_picture_ends_early_is_imported_in_1080p(self):
+        self.assertEqual(await self.service_import(limit=1080,usual_ends=(72.0,120.0)),(self.usual_trace,[1080],[]))
+        self.assertEqual(await self.service_import(ends=(72.0,120.0),usual_ends=(72.0,120.0)),(["2160p download","2160p remux",*self.usual_trace],[2160,1080],["source_download_failed"]))
 
     async def test_a_failure_that_1080p_shares_is_not_asked_twice(self):
         for code in ["source_link_unavailable","ingest_max_duration_exceeded"]:

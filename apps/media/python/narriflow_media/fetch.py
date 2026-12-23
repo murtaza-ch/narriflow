@@ -288,14 +288,15 @@ def _binding_tolerance(probe) -> float:
     return max(1, frame_tolerance)
 
 
-def verify_stream_ends(probe):
+def verify_stream_ends(probe, *, whole_picture=True):
     """A download cut short on its way ends one stream early, and the container still states the longer one's length.
-    A stream that states no end is taken to end with the container. A file with one kind of stream has nothing to compare."""
+    A stream that states no end is taken to end with the container. A file with one kind of stream has nothing to compare.
+    Without `whole_picture` only the sound is judged: some real videos show their last picture before the sound ends."""
     videos, audios = probe["facts"]["videos"], probe["facts"]["audios"]
     if not videos or not audios:
         return
     picture, sound = (probe["durationSec"] if stream["endTimeSec"] is None else stream["endTimeSec"] for stream in (videos[0], audios[0]))
-    if abs(picture - sound) > _binding_tolerance(probe):
+    if (abs(picture - sound) if whole_picture else picture - sound) > _binding_tolerance(probe):
         raise SourceFetchFailure("source_audio_video_mismatch")
 
 
