@@ -172,8 +172,7 @@ export function StudioExportMenu() {
     setStudioEdits,
     studioEdits,
     duration,
-    sceneBlocks,
-  } = useStudio("duration", "sceneBlocks", "clipInfo", "aspectRatio", "exportState", "compositionPlanStatus", "handleExport", "upgradePrompts", "editorDocument", "setStudioEdits", "studioEdits");
+  } = useStudio("duration", "clipInfo", "aspectRatio", "exportState", "compositionPlanStatus", "handleExport", "upgradePrompts", "editorDocument", "setStudioEdits", "studioEdits");
   const creditAssetIds = useMemo(() => audioCreditAssetIds(studioEdits), [studioEdits]);
   const attributions = useAudioAttributions(creditAssetIds);
   const creditLines = useMemo(() => audioCreditLines(studioEdits, attributions), [studioEdits, attributions]);
@@ -190,9 +189,10 @@ export function StudioExportMenu() {
     clipInfo.can1080pExport ? "1080p" : "720p",
   );
   // Read from the open document, so cutting a long clip short makes 4K available at once.
+  // The session's duration already counts the inserted scenes.
   const refusal4k = clip4kRefusal({
     sourceSupports4k: clipInfo.sourceSupports4k,
-    durationSec: duration + sceneBlocks.reduce((total, block) => total + block.durationSec, 0),
+    durationSec: duration,
   });
   const resolution = chosenResolution === "4k" && refusal4k ? "1080p" : chosenResolution;
   // The formats' sizes are listed at 1080p; 4K doubles each side.
@@ -412,7 +412,7 @@ export function StudioExportMenu() {
               />
               {resolution === "4k" && cropsTall ? (
                 <Text fontSize="12px" color="studio.fgSubtle" mt="2" lineHeight="1.5">
-                  Tall formats crop this wide video, so 4K mostly sharpens captions and graphics.
+                  When a tall format crops this wide video, 4K mostly sharpens captions and graphics.
                 </Text>
               ) : null}
               <Text fontSize="12px" color="studio.fgSubtle" mt="2.5" lineHeight="1.5">

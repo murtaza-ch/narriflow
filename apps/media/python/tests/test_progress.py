@@ -197,7 +197,7 @@ class ServiceDownloadProgressTests(unittest.IsolatedAsyncioTestCase):
         class Stop(Exception):
             pass
         class Runtime(NativeFileRuntime):
-            async def remux_faststart(self, path, work):
+            async def remux_faststart(self, path, work, *, timeout):
                 downloaded.append(path.stat().st_size)
                 raise Stop()
         class Session:

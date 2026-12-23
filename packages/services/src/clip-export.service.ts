@@ -750,6 +750,8 @@ export class ClipExportService {
     let aspectRatios: ClipAspectRatio[];
     let fingerprint: string;
     let output: ClipExportOutput;
+    let document: EditorDocument;
+    let grantedTier: PricingTier;
     // Whether the prepared document names library files; decides the library lock (see `firstInTransaction`).
     let namesLibraryFiles = false;
     const loadClip = () =>
@@ -775,6 +777,23 @@ export class ClipExportService {
           },
         },
       });
+    /** The output this plan grants the prepared clip, and the fingerprint that names it. */
+    const grantOutput = (tier: PricingTier) => {
+      const rendered = resolveRenderedClipDocument(clip, clipSourceEdgeSec(clip.project));
+      output = resolveClipExportOutput(tier, input.resolution, {
+        sourceSupports4k: sourceSupports4k(sourceProbeSchema.safeParse(clip.project.sourceProbe).data ?? null),
+        durationSec: clipExportDurationSec({ ...rendered, startSec: rendered.clipStartSec, endSec: rendered.clipEndSec }),
+      });
+      ({ resolution, watermark } = output.granted);
+      aspectRatios = normalizeAspectRatios(input.aspectRatios);
+      fingerprint = buildClipExportFingerprint({
+        editorRevision: clip.editorRevision,
+        aspectRatios,
+        resolution,
+        watermark,
+      });
+      grantedTier = tier;
+    };
     const prepare = async () => {
       const loaded = await loadClip();
       if (!loaded) throw new ClipExportError("clip_not_found", "Clip not found");
@@ -784,7 +803,7 @@ export class ClipExportService {
         throw new ClipExportRevisionConflictError(clip.editorRevision);
       }
       await assertExportSourceAvailable(prisma, projectId);
-      const document = decodeClipEditorDocumentFromStorage(clip, {
+      document = decodeClipEditorDocumentFromStorage(clip, {
         durationSec: clipSourceEdgeSec(clip.project),
         wholeSource: clip.wholeSource,
       });
@@ -814,19 +833,7 @@ export class ClipExportService {
         })),
       );
 
-      const rendered = resolveRenderedClipDocument(clip, clipSourceEdgeSec(clip.project));
-      output = resolveClipExportOutput(tier, input.resolution, {
-        sourceSupports4k: sourceSupports4k(sourceProbeSchema.safeParse(clip.project.sourceProbe).data ?? null),
-        durationSec: clipExportDurationSec({ ...rendered, startSec: rendered.clipStartSec, endSec: rendered.clipEndSec }),
-      });
-      ({ resolution, watermark } = output.granted);
-      aspectRatios = normalizeAspectRatios(input.aspectRatios);
-      fingerprint = buildClipExportFingerprint({
-        editorRevision: clip.editorRevision,
-        aspectRatios,
-        resolution,
-        watermark,
-      });
+      grantOutput(tier);
     };
     const accepted = await getOperationReceiptExecutor().execute({
       identity: {
@@ -879,11 +886,17 @@ export class ClipExportService {
               ...accessibleProjectWhere(),
             },
           },
-          select: { editorRevision: true },
+          select: { editorRevision: true, project: { select: { workspace: { select: { pricingTier: true } } } } },
         });
         if (!current) throw new ClipExportError("clip_not_found", "Clip not found");
         if (current.editorRevision !== input.expectedRevision)
           throw new ClipExportRevisionConflictError(current.editorRevision);
+        // Billing changes the plan under the usage lock held above, so this tier is the one that admits the export.
+        const tier = resolvePricingTier(current.project.workspace.pricingTier);
+        if (tier !== grantedTier) {
+          assertClipExportDocumentAllowed(tier, document);
+          grantOutput(tier);
+        }
         const inFlight = await findCoveringInFlightExport(tx, {
           clipId, editorRevision: input.expectedRevision, resolution, watermark, aspectRatios,
         });

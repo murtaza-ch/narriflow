@@ -15,7 +15,7 @@ from threading import Event
 from urllib.parse import urlsplit
 
 from .fetch import (SHARPER_TRANSFER_SECONDS, DownloadedSource, ProviderAccessBlocked, ResolvedSource,
-                    SourceFetchFailure, link_unavailable, log_sharper_failure, probe_failure, provider_block)
+                    SourceFetchFailure, link_unavailable, log_sharper_failure, probe_failure, provider_block, verify_stream_ends)
 from .manifest import MAX_SOURCE_BYTES, YouTubeSource, toolchain_versions
 from .process import FILE_SIZE_LIMIT_EXIT_CODE, PROGRESS_MARKER, ChildCancellation, printed_output, report_progress_line, run_owned_process_async
 from .proxy import BoundProxySession
@@ -228,6 +228,7 @@ class YtDlpSourceRuntime:
                 probe = await self.probe(downloaded.path)
                 if probe["hasVideo"] is not True or self._stated_seconds is not None and abs(probe["durationSec"] - self._stated_seconds) > 2:
                     raise SourceFetchFailure("source_audio_video_mismatch")
+                verify_stream_ends(probe)
                 return downloaded
             except Exception as error:
                 # Whatever went wrong, 1080p follows on the same exit. A lost owner stops that one too.

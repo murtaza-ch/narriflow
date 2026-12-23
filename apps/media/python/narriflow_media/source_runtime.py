@@ -7,7 +7,7 @@ from pathlib import Path
 import shutil
 
 from .control import ExecutorSession
-from .fetch import SHARPER_TRANSFER_SECONDS, ExistingSourceAudio, SourceFetchFailure, configured_proxy_routes, fetch_source, log_sharper_failure, log_sharper_second_try
+from .fetch import SHARPER_REMUX_SECONDS, SHARPER_TRANSFER_SECONDS, ExistingSourceAudio, SourceFetchFailure, configured_proxy_routes, fetch_source, log_sharper_failure, log_sharper_second_try
 from .fetch_runtime import YtDlpSourceRuntime
 from .file_source_runtime import NativeFileRuntime, publish_original, run_direct_source
 from .youtube_download_service import RESOLVE_SECONDS, curl_request, resolve_service_download
@@ -109,7 +109,7 @@ async def run_service_youtube_source(session: ExecutorSession, package: WorkPack
         directory = work / "sharper"
         directory.mkdir()
         try:
-            await _publish_from_service(session, package, directory, max_short_side=2160, transfer_seconds=SHARPER_TRANSFER_SECONDS, **options)
+            await _publish_from_service(session, package, directory, max_short_side=2160, transfer_seconds=SHARPER_TRANSFER_SECONDS, remux_seconds=SHARPER_REMUX_SECONDS, **options)
             return
         except (SourceFetchFailure, SourceManifestError) as error:
             # These come before anything is published: the sink's own failures are control errors, and end the attempt.
@@ -118,10 +118,10 @@ async def run_service_youtube_source(session: ExecutorSession, package: WorkPack
             log_sharper_failure(error)
         session.assert_live()
         await asyncio.to_thread(shutil.rmtree, directory, True)
-    await _publish_from_service(session, package, work, max_short_side=1080, transfer_seconds=2700, **options)
+    await _publish_from_service(session, package, work, max_short_side=1080, transfer_seconds=2700, remux_seconds=1800, **options)
 
 
-async def _publish_from_service(session, package, work: Path, *, token, resolve, runtime, sink, max_short_side: int, transfer_seconds: float):
+async def _publish_from_service(session, package, work: Path, *, token, resolve, runtime, sink, max_short_side: int, transfer_seconds: float, remux_seconds: float):
     """The direct-original path: one download, probe, hash, audio extracted from that same file, publish."""
     command, cap = package.command, package.command["maxSourceSeconds"]
     request = curl_request(work=work, on_start=session.on_process_start, cancel_event=session.cancel_event, max_short_side=max_short_side)
@@ -159,9 +159,9 @@ async def _publish_from_service(session, package, work: Path, *, token, resolve,
             raise SourceFetchFailure("source_download_failed", True) from None
         raise
     # The service delivers fragmented MP4; renders need the index first.
-    path = await runtime.remux_faststart(path, work)
+    path = await runtime.remux_faststart(path, work, timeout=remux_seconds)
     try:
-        # No padding: a short track here means the service cut the file, and the mismatch below downloads it again.
+        # No padding: streams that end apart mean the service cut the file, and the mismatch below downloads it again.
         await publish_original(session, package, work, path, "video/mp4", runtime=runtime, sink=sink, max_source_seconds=cap, pad_short_audio=False)
     except SourceFetchFailure as error:
         # YouTube's own sound and picture agree, so a file whose tracks do not was cut short on its way through the service.

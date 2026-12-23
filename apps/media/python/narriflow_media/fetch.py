@@ -28,6 +28,9 @@ _logger = logging.getLogger(__name__)
 # 1080p. Measured 2026-12-22: 3 to 89 MB/s, and 0.3 to 0.8 MB per second of 4K video (3 in HDR). At
 # 16 MB/s a 3-hour 4K60 talk (8.7 GB) just fits, and 35 minutes of the operation stay for 1080p.
 SHARPER_TRANSFER_SECONDS = 600
+# Rewriting that file with its index first. Measured: 5.7 and 8.9 s for 1.8 GB, so about 55 s for the
+# largest file (10 GiB). Past five times that it has stalled, and 1080p still needs the time.
+SHARPER_REMUX_SECONDS = 300
 
 
 class SourceFetchFailure(RuntimeError):
@@ -279,10 +282,25 @@ def _log_route(session: BoundProxySession, outcome: str, code: str | None = None
     _logger.warning(log_context.line(entry))
 
 
-def verify_source_audio_binding(audio: SourceAudioEvidence, video: VerifiedSourceFile):
-    frames_per_second = video.probe.get("fps")
+def _binding_tolerance(probe) -> float:
+    frames_per_second = probe.get("fps")
     frame_tolerance = 2 / frames_per_second if type(frames_per_second) in {int, float} and math.isfinite(frames_per_second) and frames_per_second > 0 else 0
-    tolerance = max(1, frame_tolerance)
+    return max(1, frame_tolerance)
+
+
+def verify_stream_ends(probe):
+    """A download cut short on its way ends one stream early, and the container still states the longer one's length.
+    A stream that states no end is taken to end with the container. A file with one kind of stream has nothing to compare."""
+    videos, audios = probe["facts"]["videos"], probe["facts"]["audios"]
+    if not videos or not audios:
+        return
+    picture, sound = (probe["durationSec"] if stream["endTimeSec"] is None else stream["endTimeSec"] for stream in (videos[0], audios[0]))
+    if abs(picture - sound) > _binding_tolerance(probe):
+        raise SourceFetchFailure("source_audio_video_mismatch")
+
+
+def verify_source_audio_binding(audio: SourceAudioEvidence, video: VerifiedSourceFile):
+    tolerance = _binding_tolerance(video.probe)
     if (audio.manifest["mediaIdentity"] != video.manifest["mediaIdentity"] or
             audio.manifest["sourceRevision"] != video.manifest["sourceRevision"] or
             audio.manifest["audioTrack"] != video.manifest["audioTrack"] or

@@ -10,7 +10,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from narriflow_media.control import ExecutionControlError
-from narriflow_media.fetch import SHARPER_TRANSFER_SECONDS,FileSnapshot,SourceFetchFailure
+from narriflow_media.fetch import SHARPER_REMUX_SECONDS,SHARPER_TRANSFER_SECONDS,FileSnapshot,SourceFetchFailure
 from narriflow_media.file_source_runtime import publish_original
 from narriflow_media.source_runtime import run_fetch_source,run_pin_source,run_service_youtube_source
 from narriflow_media.transfer import WorkPackage, _wire
@@ -141,7 +141,7 @@ class SourceOperationTests(unittest.IsolatedAsyncioTestCase):
             return SimpleNamespace(url="https://api.fastsaver.io/v1/tunnel?id=x",duration_seconds=60)
         class Runtime:
             async def download(self,source,work,attempts=None,timeout=None):return work/"original.mp4","video/mp4"
-            async def remux_faststart(self,path,work):return path
+            async def remux_faststart(self,path,work,*,timeout):return path
         for code,expected,retryable in [("source_audio_video_mismatch","source_download_failed",True),("ingest_max_duration_exceeded","ingest_max_duration_exceeded",False)]:
             with self.subTest(code=code), tempfile.TemporaryDirectory() as directory, \
                     patch("narriflow_media.source_runtime.publish_original",side_effect=SourceFetchFailure(code)):
@@ -159,7 +159,7 @@ class SourceOperationTests(unittest.IsolatedAsyncioTestCase):
         class Runtime:
             async def download(self,source,work,attempts=None,timeout=None):
                 path=work/"original.mp4";path.write_bytes(b"v");return path,"video/mp4"
-            async def remux_faststart(self,path,work):return path
+            async def remux_faststart(self,path,work,*,timeout):return path
             async def probe(self,path):return {"durationSec":60.0,"hasAudio":True,"hasVideo":path.name=="original.mp4","probeVersion":"normalized-probe-v1",
                 "facts":{"audios":[{"index":1,"codec":"aac","sampleRate":48000,"channels":2,"startTimeSec":0}],"videos":[]}}
             async def hash(self,path):return FileSnapshot.read(path),hashlib.sha256(path.read_bytes()).hexdigest()
@@ -173,10 +173,10 @@ class SourceOperationTests(unittest.IsolatedAsyncioTestCase):
             await run_service_youtube_source(session,package,Path(directory),token="apify_api_"+"T"*36,sink_class=Sink,resolve=resolve,runtime=Runtime())
         self.assertEqual((pads,events),([None],["audio","video"]))
 
-    async def service_import(self,*,limit=2160,failure=None,cut_sound=0.0,usual_failure=None,links=(),wait=0,assert_live=None,second_tries=None):
-        """One service import over fakes. `failure` breaks a step of the 2160p file; `links` are the failures of the first link requests. Returns the trace and the qualities asked for."""
+    async def service_import(self,*,limit=2160,failure=None,cut_sound=0.0,ends=(120.0,120.0),usual_ends=(120.0,120.0),policy="required",usual_failure=None,links=(),wait=0,assert_live=None,second_tries=None):
+        """One service import over fakes. `failure` breaks a step of the 2160p file; `ends` are where its picture and its sound stop (no sound: one value), `usual_ends` those of the 1080p file; `links` are the failures of the first link requests. Returns the trace and the qualities asked for."""
         session,package,_trace,_runtime,_sink,_verify,_fetch = self.fixture()
-        package=WorkPackage("fetch_source",package.input_hash,_wire({**package.command,"maxShortSidePx":limit}),_wire([]),_wire([{"role":"source_video","contentTypes":["video/mp4"]}]),_wire(session.fence))
+        package=WorkPackage("fetch_source",package.input_hash,_wire({**package.command,"maxShortSidePx":limit,"audioPolicy":policy}),_wire([]),_wire([{"role":"source_video","contentTypes":["video/mp4"]}]),_wire(session.fence))
         trace,asked,failure,links=[],[],failure or {},list(links)
         if assert_live is not None:session.assert_live=assert_live
         def step(name,work):
@@ -193,12 +193,16 @@ class SourceOperationTests(unittest.IsolatedAsyncioTestCase):
             async def download(self,source,work,attempts=None,timeout=None):
                 step("download",work);assert timeout==(SHARPER_TRANSFER_SECONDS if work.name=="sharper" else 2700)
                 path=work/"original.bin";path.write_bytes(b"raw");return path,"video/mp4"
-            async def remux_faststart(self,path,work):
-                step("remux",work);output=work/"original.mp4";path.rename(output);return output
+            async def remux_faststart(self,path,work,*,timeout):
+                step("remux",work);assert timeout==(SHARPER_REMUX_SECONDS if work.name=="sharper" else 1800)
+                output=work/"original.mp4";path.rename(output);return output
             async def probe(self,path):
                 seconds=120.0-(cut_sound if path.name=="audio.m4a" and path.parent.name=="sharper" else 0)
-                return {"durationSec":seconds,"hasAudio":True,"hasVideo":path.name=="original.mp4","probeVersion":"normalized-probe-v1",
-                    "facts":{"audios":[{"index":1,"codec":"aac","sampleRate":48000,"channels":2,"startTimeSec":0}],"videos":[]}}
+                original=path.name=="original.mp4"
+                picture,*sound=(ends if path.parent.name=="sharper" else usual_ends) if original else (None,seconds)
+                return {"durationSec":seconds,"hasAudio":bool(sound),"hasVideo":original,"probeVersion":"normalized-probe-v1",
+                    "facts":{"audios":[{"index":1,"codec":"aac","sampleRate":48000,"channels":2,"startTimeSec":0,"endTimeSec":end} for end in sound],
+                        "videos":[{"endTimeSec":picture}] if original else []}}
             async def hash(self,path):return FileSnapshot.read(path),hashlib.sha256(path.read_bytes()).hexdigest()
             async def extract_audio(self,path,probe,work,*,pad_to_seconds=None):
                 audio=work/"audio.m4a";audio.write_bytes(b"a");return audio
@@ -237,6 +241,25 @@ class SourceOperationTests(unittest.IsolatedAsyncioTestCase):
                 trace,asked,log=await self.service_import(**options)
                 self.assertEqual((trace[-4:],asked,log),(self.usual_trace,[2160,1080],[code]))
                 self.assertEqual(trace.count("audio published"),1)
+
+    async def test_a_2160p_file_whose_picture_and_sound_end_apart_ends_in_1080p_before_anything_is_published(self):
+        published=["audio published","video published"]
+        for name,ends,policy in [("picture cut short",(72.0,120.0),"required"),("sound cut short, sound not needed",(120.0,72.0),"none"),
+                ("picture cut short, sound not needed",(72.0,120.0),"none"),
+                # The container is as long as its longest stream, so the stream that states no end is the longer one.
+                ("picture cut short, sound states no end",(72.0,None),"none"),("sound cut short, picture states no end",(None,72.0),"none")]:
+            with self.subTest(name):
+                trace,asked,log=await self.service_import(ends=ends,policy=policy)
+                self.assertEqual((trace,asked,log),(["2160p download","2160p remux","download","remux",*published[policy=="none":]],[2160,1080],["source_download_failed"]))
+
+    async def test_a_2160p_file_that_is_whole_or_silent_is_published(self):
+        for name,ends in [("under a second apart",(119.1,120.0)),("no sound",(120.0,)),("no stated ends",(None,None))]:
+            with self.subTest(name):
+                trace,asked,log=await self.service_import(ends=ends,policy="none")
+                self.assertEqual((trace,asked,log),(["2160p download","2160p remux","video published"],[2160],[]))
+
+    async def test_a_1080p_file_cut_short_is_fetched_again_by_the_retry(self):
+        self.assertEqual(await self.service_import(limit=1080,usual_ends=(72.0,120.0)),(["download","remux","source_download_failed"],[1080],[]))
 
     async def test_a_failure_that_1080p_shares_is_not_asked_twice(self):
         for code in ["source_link_unavailable","ingest_max_duration_exceeded"]:

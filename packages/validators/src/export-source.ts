@@ -36,5 +36,6 @@ export function clip4kRefusal(facts: {
   durationSec: number;
 }): "source_resolution" | "clip_length" | null {
   if (!facts.sourceSupports4k) return "source_resolution";
-  return facts.durationSec > MAX_4K_CLIP_SECONDS ? "clip_length" : null;
+  // Lengths are shown in tenths of a second, so the limit is judged on the number a person sees.
+  return Math.round(facts.durationSec * 10) / 10 > MAX_4K_CLIP_SECONDS ? "clip_length" : null;
 }

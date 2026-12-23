@@ -365,6 +365,8 @@ describe("explicit export output", () => {
     ["creator", "4k", softAndLong, "1080p", false, "plan_limit"],
     ["pro", "4k", sharp, "4k", false, null],
     ["pro", "4k", { sourceSupports4k: true, durationSec: MAX_4K_CLIP_SECONDS }, "4k", false, null],
+    // Shown to the person as the limit itself.
+    ["pro", "4k", { sourceSupports4k: true, durationSec: MAX_4K_CLIP_SECONDS + 0.04 }, "4k", false, null],
     ["pro", "4k", soft, "1080p", false, "source_resolution"],
     ["pro", "4k", long, "1080p", false, "clip_length"],
     ["pro", "4k", softAndLong, "1080p", false, "source_resolution"],
