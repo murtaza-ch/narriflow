@@ -2,7 +2,8 @@ import { describe, expect, mock, test } from "bun:test";
 import { ChakraProvider } from "@chakra-ui/react";
 import { system } from "@narriflow/ui/theme";
 import { scopedKey, type WorkspaceScope } from "@narriflow/api-client";
-import type { ClipSnapshot, ContentAsset, WrittenContent } from "@narriflow/validators";
+import { type ProjectsClient, projectQueries } from "@narriflow/api-client/projects";
+import type { ClipDubQuote, ClipSnapshot, ContentAsset, WrittenContent } from "@narriflow/validators";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -47,7 +48,6 @@ function dubbing(props: Partial<Parameters<typeof DubbingPanel>[0]>) {
 				projectId={projectId}
 				clips={[rendered]}
 				dubs={[]}
-				allowance={null}
 				planRequirement={null}
 				upgrade={null}
 				canEdit
@@ -88,15 +88,42 @@ describe("Dubbing panel", () => {
 		expect(html).not.toContain("No clips yet");
 	});
 
-	test("the summary names the clip by its title and the allowance shows as a meter", () => {
+	test("the summary names the clip by its title", () => {
 		const titled = { ...rendered, index: 4, title: "Big screen, big drain" } as unknown as ClipSnapshot;
-		const html = dubbing({
-			clips: [titled],
-			allowance: { remaining: 12, limit: 30, maxClipSeconds: 180, renewsAt: null } as unknown as Parameters<typeof DubbingPanel>[0]["allowance"],
-		});
-		expect(html).toContain("05 · Big screen, big drain");
-		expect(html).toContain("12 of 30 left this month");
-		expect(html).toContain('role="meter"');
+		expect(dubbing({ clips: [titled] })).toContain("05 · Big screen, big drain");
+	});
+
+	/** The panel with this clip's quote already read. */
+	const quoted = (quote: ClipDubQuote | null, props: Partial<Parameters<typeof DubbingPanel>[0]> = {}) => {
+		scope = { userId: "user", workspaceId: "workspace" };
+		const key = projectQueries.dubQuote({} as ProjectsClient, scope, projectId, rendered.id).queryKey;
+		if (quote) queryClient.setQueryData(key, quote);
+		try {
+			return dubbing(props);
+		} finally {
+			scope = null;
+			queryClient.removeQueries({ queryKey: key });
+		}
+	};
+	const generate = (html: string) => html.match(/<button(?:(?!<button).)*Generate dub.*?<\/button>/)?.[0] ?? "";
+
+	test("the button shows the price before the click", () => {
+		const html = quoted({ kind: "priced", credits: 10, freeVoices: [] });
+		expect(generate(html)).toContain("Generate dub · 10 credits");
+		expect(generate(html)).not.toContain("disabled");
+		expect(html).toContain("5 credits for each started minute of the clip. You only pay when the dub is ready.");
+	});
+
+	test("a voice the clip already has is free; another voice is not", () => {
+		expect(generate(quoted({ kind: "priced", credits: 5, freeVoices: [{ targetLanguageCode: "es", voice: "marin" }] }))).toContain("Generate dub · free");
+		expect(generate(quoted({ kind: "priced", credits: 5, freeVoices: [{ targetLanguageCode: "es", voice: "cedar" }] }))).toContain("5 credits");
+	});
+
+	test("no price, no start: while it loads, and with the reason when the clip can't be dubbed", () => {
+		expect(generate(quoted(null))).toContain("disabled");
+		const refused = quoted({ kind: "refused", message: "Dubbing takes clips of up to 3 minutes. Trim this clip and try again." });
+		expect(generate(refused)).toContain("disabled");
+		expect(refused).toContain("clips of up to 3 minutes");
 	});
 
 	const dubBase = {
@@ -166,6 +193,16 @@ describe("Dubbing panel", () => {
 		expect(html).toContain("too long to fit this clip");
 		expect(html).toContain("Dub again");
 		expect(html).not.toContain(">Audio<");
+	});
+
+	test("Dub again shows its own price, or why the clip can't be dubbed now", () => {
+		const dubs = [dubWith({ status: "failed", errorCode: "dub_provider_outcome_unknown", durationSec: null, video: { status: "none", errorCode: null } })];
+		const html = quoted({ kind: "priced", credits: 5, freeVoices: [] }, { dubs });
+		expect(html).toContain("Dub again · 5 credits");
+		expect(html).toContain("You weren&#x27;t charged");
+		const refused = quoted({ kind: "refused", message: "The clip has no transcript text to dub." }, { dubs });
+		expect(refused).not.toContain("Dub again");
+		expect(refused).toContain("It can&#x27;t be dubbed again now. The clip has no transcript text to dub.");
 	});
 
 	test("with no dubs it says what a dub comes with", () => {

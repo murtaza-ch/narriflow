@@ -48,7 +48,7 @@ export const PROJECT_RESOURCES = {
   finishing: "finishing",
   creditUsage: "credit-usage",
   sourceUrl: "source-url",
-  dubsAllowance: "dubs-allowance",
+  dubQuote: "dub-quote",
 } as const;
 
 /**
@@ -228,12 +228,14 @@ export const projectQueries = {
     });
   },
 
-  dubsAllowance(client: ProjectsClient, scope: WorkspaceScope, projectId: string) {
+  /** What dubbing one clip costs as it is now: an edit, a new voice or a plan change can move it. */
+  dubQuote(client: ProjectsClient, scope: WorkspaceScope, projectId: string, clipId: string) {
     return queryOptions({
-      queryKey: scopedKey(scope, "projects", PROJECT_RESOURCES.dubsAllowance, projectId),
-      staleTime: STALE_TIME.default,
+      // The clip comes after the Project id, so a Project's quotes share a prefix.
+      queryKey: [...scopedKey(scope, "projects", PROJECT_RESOURCES.dubQuote, projectId), clipId],
+      staleTime: STALE_TIME.live,
       queryFn: async ({ signal }) =>
-        (await client.projects[":id"].dubs.allowance.$get({ param: { id: projectId } }, withSignal(signal))).json(),
+        (await client.projects[":id"].dubs.quote.$get({ param: { id: projectId }, query: { clipId } }, withSignal(signal))).json(),
     });
   },
 };

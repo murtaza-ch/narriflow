@@ -74,6 +74,7 @@ function world(options: { tier?: string; importSeconds?: number; start?: string 
   const tx = {
     speechCleanupAnalysis: table,
     workspace: { findUnique: async () => ({ pricingTier: state.tier, status: "active" }) },
+    $executeRaw: async () => 0, // the dub sweep finds nothing
     $queryRaw: async (parts: TemplateStringsArray, ...values: unknown[]) => {
       const sql = parts.join("?");
       if (sql.includes("pg_advisory")) { state.locks++; return [{ locked: true }]; }

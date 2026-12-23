@@ -18,8 +18,8 @@ export function resolvePricingTier(value: string | null | undefined): PricingTie
 
 /**
  * Boolean plan features. Count-limited capabilities also have a feature here
- * (for example `dubbing`), and the catalog keeps the two consistent: a feature
- * is enabled exactly when its count limit is above zero.
+ * (for example `automation.autopilot`), and the catalog keeps the two consistent:
+ * a feature is enabled exactly when its count limit is above zero.
  */
 export const planFeatureSchema = z.enum([
   "export.1080p",
@@ -53,7 +53,7 @@ export const planFeatureSchema = z.enum([
 export type PlanFeature = z.infer<typeof planFeatureSchema>;
 
 export interface PlanLimits {
-  /** Credits per UTC calendar month. One credit is one started minute of source media. */
+  /** Credits per UTC calendar month: 1 per started minute of an import or an AI cleanup, `DUB_CREDITS_PER_MINUTE` per started minute of a dub. */
   monthlyCredits: number;
   /** Longest single source video, in seconds of source media. */
   maxSourceSeconds: number;
@@ -77,8 +77,6 @@ export interface PlanLimits {
   autopilotRules: number;
   /** AI image generations: a lifetime sample on Free, a monthly count on paid plans. */
   generatedImages: { period: "lifetime" | "month"; count: number; concurrency: number };
-  /** Voice-over dubs per UTC month, each up to `maxClipSeconds` long. */
-  dubs: { perMonth: number; maxClipSeconds: number };
   /** Content-suite calls per UTC month: a whole set, or one format written again. No credits are charged. */
   contentGenerationsPerMonth: number;
 }
@@ -176,7 +174,6 @@ export const PLAN_CATALOG: Readonly<Record<PricingTier, PlanDefinition>> = {
       socialDestinations: 0,
       autopilotRules: 0,
       generatedImages: { period: "lifetime", count: 1, concurrency: 1 },
-      dubs: { perMonth: 0, maxClipSeconds: 0 },
       contentGenerationsPerMonth: 0,
     },
   },
@@ -199,7 +196,6 @@ export const PLAN_CATALOG: Readonly<Record<PricingTier, PlanDefinition>> = {
       socialDestinations: 3,
       autopilotRules: 0,
       generatedImages: { period: "month", count: 10, concurrency: 2 },
-      dubs: { perMonth: 0, maxClipSeconds: 0 },
       contentGenerationsPerMonth: 30,
     },
   },
@@ -222,7 +218,6 @@ export const PLAN_CATALOG: Readonly<Record<PricingTier, PlanDefinition>> = {
       socialDestinations: 6,
       autopilotRules: 3,
       generatedImages: { period: "month", count: 30, concurrency: 4 },
-      dubs: { perMonth: 10, maxClipSeconds: 180 },
       contentGenerationsPerMonth: 90,
     },
   },
@@ -245,7 +240,6 @@ export const PLAN_CATALOG: Readonly<Record<PricingTier, PlanDefinition>> = {
       socialDestinations: 20,
       autopilotRules: 10,
       generatedImages: { period: "month", count: 60, concurrency: 4 },
-      dubs: { perMonth: 30, maxClipSeconds: 180 },
       contentGenerationsPerMonth: 180,
     },
   },
@@ -536,6 +530,16 @@ export function creditDebitSeconds(sourceSeconds: number): number {
   return creditsForSourceSeconds(sourceSeconds) * MINUTE;
 }
 
+/** What a new dub voice costs for each started minute of the clip. */
+export const DUB_CREDITS_PER_MINUTE = 5;
+/** The longest clip that can be dubbed, on every plan with dubbing. */
+export const DUB_MAX_CLIP_SECONDS = 3 * MINUTE;
+
+/** Credits for one new dub voice of `editedSeconds`, the clip's length after its cuts. */
+export function dubCredits(editedSeconds: number): number {
+  return creditsForSourceSeconds(editedSeconds) * DUB_CREDITS_PER_MINUTE;
+}
+
 /** The UTC calendar month that owns usage admitted at `at`. */
 export function processingPeriodStart(at: Date): Date {
   return new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), 1));
@@ -642,7 +646,7 @@ export function planHighlights(tier: PricingTier): string[] {
         assetLibraryHighlight(limits),
         "REST API and MCP",
         `Autopilot: ${plural(limits.autopilotRules, "active rule")}`,
-        `${limits.dubs.perMonth} voice-over dubs / month`,
+        `Voice-over dubbing, ${DUB_CREDITS_PER_MINUTE} credits per clip minute`,
         `${plural(limits.socialDestinations, "social account")}, bulk scheduling, custom thumbnails`,
         "Export bundles and editor packages for Premiere Pro",
         `${plural(limits.brandProfiles, "Brand Profile")}, ${limits.generatedImages.count} AI images / month`,
@@ -655,7 +659,7 @@ export function planHighlights(tier: PricingTier): string[] {
         "Team members: Admins and Editors billed per seat, Viewers free",
         "Shared brand assets with approval rules and default intros/outros",
         "Client review rooms",
-        `${plural(limits.socialDestinations, "social account")}, ${limits.dubs.perMonth} dubs / month`,
+        `${plural(limits.socialDestinations, "social account")}, ${limits.generatedImages.count} AI images / month`,
         `${plural(limits.autopilotRules, "active Autopilot rule")}`,
       ];
   }
@@ -760,7 +764,7 @@ export function planComparison(): PlanComparisonGroup[] {
               : `${plan.limits.generatedImages.count} / month`,
           ),
         },
-        { label: "Voice-over dubbing", values: perTier((plan) => countOrNo(plan.limits.dubs.perMonth, " / month")) },
+        { label: "Voice-over dubbing", values: perTier((plan) => (plan.features.dubbing ? `${DUB_CREDITS_PER_MINUTE} credits / clip minute` : false)) },
         { label: "Blog, X, LinkedIn, newsletter and show-notes repurposing", values: perTier((plan) => countOrNo(plan.limits.contentGenerationsPerMonth, " / month")) },
         { label: "AI post titles, descriptions, hashtags", values: feature("publishing.assistedCopy") },
       ],

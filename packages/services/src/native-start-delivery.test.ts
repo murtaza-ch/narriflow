@@ -26,7 +26,7 @@ function ledger(functionName: string) {
   for (const [target, method] of [[workspaceEvent, "flushWorkspaceEvents"], [progressOutbox, "flushProjectProgressDrains"]] as const) spies.push(spyOn(target as never, method as never).mockImplementation((async () => []) as never));
   const registered: string[] = [];
   const attempt = { attemptToken: "token", functionName, operationDeadlineAt: DEADLINE, ...input };
-  const tx = { executionDispatch: { findUnique: async () => null }, executionAttempt: { findMany: async () => [attempt] } };
+  const tx = { executionDispatch: { findUnique: async () => null }, executionAttempt: { findMany: async () => [attempt] }, dubCreditDebit: { findUnique: async () => ({ state: "reserved" }) } };
   return { registered, register: async (ids: readonly string[]) => { registered.push(...ids); }, database: { $transaction: (work: (client: unknown) => unknown) => work(tx) } as unknown as PrismaClient };
 }
 

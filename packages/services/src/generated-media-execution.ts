@@ -478,7 +478,6 @@ export class GeneratedMediaExecution
 			const id = randomUUID(),
 				clock = await now(tx);
 			const reservation = await reserveGenerationUsage(tx, {
-				kind: "image",
 				jobId: id,
 				workspaceId: scope.workspaceId,
 				actorUserId: scope.actorUserId,
@@ -1163,7 +1162,6 @@ export class GeneratedMediaExecution
 			where: { id: row.id },
 		});
 		await finalizeGenerationUsage(tx, {
-			kind: "image",
 			jobId: row.id,
 			reservationId: row.usageReservationId,
 			units: current.providerUsageImages ?? 1,
@@ -1299,7 +1297,6 @@ export class GeneratedMediaExecution
 	) {
 		if (row.usageStatus === "reserved")
 			await releaseGenerationUsage(tx, {
-				kind: "image",
 				jobIds: [row.id],
 				reason: code,
 			});

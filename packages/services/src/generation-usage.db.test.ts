@@ -4,15 +4,16 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
-import { processingPeriodStart } from "@narriflow/validators";
+import { planLimits, processingPeriodStart } from "@narriflow/validators";
 import { Pool } from "pg";
 import { dubbingService } from "./dubbing.service";
+import { releaseDubCredits, releaseStrandedDubCredits } from "./dub-credits";
 import {
   createPrismaGenerationUsageLedger,
   reconcileGenerationUsagePage,
-  releaseFailedDubUsage,
-  summarizeGenerationUsage,
+  summarizeGeneratedImageUsage,
 } from "./generated-media-usage-ledger";
+import { getProcessingUsage } from "./processing-usage-runtime";
 import { projectRetentionService } from "./project-retention.service";
 import { startDubbingTestExecution } from "./dubbing-execution-test-support";
 
@@ -28,8 +29,9 @@ const dbDescribe = enabled ? describe : describe.skip;
 setDefaultTimeout(180_000);
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const monthlyCredits = (tier: "pro" | "business") => planLimits(tier).monthlyCredits;
 
-dbDescribe("Generation usage PostgreSQL contracts", () => {
+dbDescribe("Generated image and dub credit PostgreSQL contracts", () => {
   let prisma: PrismaClient;
   let pool: Pool;
   const prismaGlobal = createDatabaseTestContext();
@@ -129,12 +131,11 @@ dbDescribe("Generation usage PostgreSQL contracts", () => {
   }
 
   function dubInput(clipId: string, targetLanguageCode: "es" | "fr" | "de" = "es") {
-    return { clipId, aspectRatio: "9:16" as const, targetLanguageCode, voice: "marin" as const };
+    return { clipId, aspectRatio: "9:16" as const, targetLanguageCode, voice: "marin" as const, quotedCredits: 5 };
   }
 
   async function prefill(input: {
     workspaceId: string;
-    kind: "image" | "dub";
     count: number;
     policy?: string;
     periodStart?: Date;
@@ -143,7 +144,7 @@ dbDescribe("Generation usage PostgreSQL contracts", () => {
     await prisma.generatedMediaUsageReservation.createMany({
       data: Array.from({ length: input.count }, () => ({
         jobId: randomUUID(),
-        kind: input.kind,
+        kind: "image" as const,
         workspaceId: input.workspaceId,
         policy: input.policy ?? "metered",
         periodStart: input.periodStart ?? currentPeriod,
@@ -152,6 +153,19 @@ dbDescribe("Generation usage PostgreSQL contracts", () => {
       })),
     });
   }
+
+  /** Credits this Workspace already spent on dubs, in one settled debit. */
+  async function spendDubCredits(workspaceId: string, actorUserId: string, credits: number, periodStart = currentPeriod) {
+    await prisma.dubCreditDebit.create({
+      data: { workspaceId, actorUserId, dubId: randomUUID(), projectId: randomUUID(), clipId: randomUUID(), periodStart, debitSeconds: credits * 60, state: "settled", settledAt: new Date() },
+    });
+  }
+
+  const debitOf = (dubId: string) => prisma.dubCreditDebit.findUniqueOrThrow({ where: { dubId } });
+  const usedCredits = async (workspaceId: string) => {
+    const usage = await getProcessingUsage().summarize(workspaceId);
+    return { reserved: usage.reservedCredits, settled: usage.usedCredits };
+  };
 
   /** One hourly maintenance page over every due reservation. */
   const reconcileGenerationUsageReservations = (cutoff = new Date()) =>
@@ -169,9 +183,7 @@ dbDescribe("Generation usage PostgreSQL contracts", () => {
 
   test("the last image of the month goes to exactly one of several concurrent requests", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
     const { owner, workspace: ws } = await workspace("creator");
-    await prefill({ workspaceId: ws.id, kind: "image", count: 9 });
-    // A dub never consumes image allowance or concurrency.
-    await prefill({ workspaceId: ws.id, kind: "dub", count: 5, status: "reserved" });
+    await prefill({ workspaceId: ws.id, count: 9 });
     const results = await Promise.allSettled(
       Array.from({ length: 5 }, () => reserveImage(ws.id, owner.id, "creator")),
     );
@@ -184,7 +196,7 @@ dbDescribe("Generation usage PostgreSQL contracts", () => {
         });
       }
     }
-    expect((await summarizeGenerationUsage(ws.id)).images).toMatchObject({
+    expect((await summarizeGeneratedImageUsage(ws.id))).toMatchObject({
       period: "month",
       limit: 10,
       used: 10,
@@ -197,11 +209,11 @@ dbDescribe("Generation usage PostgreSQL contracts", () => {
   test("image concurrency spans periods while counts stay pinned to their admission month", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
     const { owner, workspace: ws } = await workspace("creator");
     // Two requests admitted last month are still waiting on the provider.
-    await prefill({ workspaceId: ws.id, kind: "image", count: 2, status: "reserved", periodStart: previousPeriod });
+    await prefill({ workspaceId: ws.id, count: 2, status: "reserved", periodStart: previousPeriod });
     await expect(reserveImage(ws.id, owner.id, "creator")).rejects.toMatchObject({
       code: "generated_media_concurrency_limit_reached",
     });
-    expect((await summarizeGenerationUsage(ws.id)).images).toMatchObject({ used: 0, remaining: 10 });
+    expect((await summarizeGeneratedImageUsage(ws.id))).toMatchObject({ used: 0, remaining: 10 });
     await prisma.generatedMediaUsageReservation.updateMany({
       where: { workspaceId: ws.id },
       data: { status: "finalized" },
@@ -210,20 +222,20 @@ dbDescribe("Generation usage PostgreSQL contracts", () => {
     const rows = await prisma.generatedMediaUsageReservation.findMany({ where: { workspaceId: ws.id } });
     expect(rows.every((row) => row.periodStart.getTime() === previousPeriod.getTime())).toBe(true);
     await reserveImage(ws.id, owner.id, "creator");
-    expect((await summarizeGenerationUsage(ws.id)).images).toMatchObject({ used: 1, remaining: 9 });
+    expect((await summarizeGeneratedImageUsage(ws.id))).toMatchObject({ used: 1, remaining: 9 });
   })));
 
   test("a Free refusal after paid images this month offers a plan with room for them", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
     // Downgraded to Free after the sample plus 29 paid images this month: Creator's
     // 10 a month can't admit another image, so the offer must be Business, not Creator.
     const { owner, workspace: ws } = await workspace("free", "month-history");
-    await prefill({ workspaceId: ws.id, kind: "image", count: 1, policy: "trial_metered" });
-    await prefill({ workspaceId: ws.id, kind: "image", count: 29 });
+    await prefill({ workspaceId: ws.id, count: 1, policy: "trial_metered" });
+    await prefill({ workspaceId: ws.id, count: 29 });
     await expect(reserveImage(ws.id, owner.id, "free")).rejects.toMatchObject({
       code: "plan_limit_reached",
       details: { limit: "generatedImages", used: 1, max: 1, requiredTier: "business" },
     });
-    expect((await summarizeGenerationUsage(ws.id)).images).toMatchObject({ used: 1, monthUsed: 30 });
+    expect((await summarizeGeneratedImageUsage(ws.id))).toMatchObject({ used: 1, monthUsed: 30 });
   })));
 
   test("the Free image sample is lifetime, ignores paid history, and survives upgrade and downgrade", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
@@ -240,7 +252,7 @@ dbDescribe("Generation usage PostgreSQL contracts", () => {
       code: "plan_limit_reached",
       details: { limit: "generatedImages", used: 1, max: 1, requiredTier: "creator" },
     });
-    expect((await summarizeGenerationUsage(ws.id)).images).toMatchObject({
+    expect((await summarizeGeneratedImageUsage(ws.id))).toMatchObject({
       period: "lifetime",
       periodStart: null,
       used: 1,
@@ -256,7 +268,7 @@ dbDescribe("Generation usage PostgreSQL contracts", () => {
 
     // Paid images are not trial use: a paid-only history still gets one sample.
     const paid = await workspace("creator", "paid-history");
-    await prefill({ workspaceId: paid.workspace.id, kind: "image", count: 3 });
+    await prefill({ workspaceId: paid.workspace.id, count: 3 });
     await prisma.workspace.update({ where: { id: paid.workspace.id }, data: { pricingTier: "free" } });
     await reserveImage(paid.workspace.id, paid.owner.id, "free");
     await prisma.generatedMediaUsageReservation.updateMany({
@@ -298,7 +310,7 @@ dbDescribe("Generation usage PostgreSQL contracts", () => {
     expect(
       await prisma.generatedMediaUsageReservation.findUniqueOrThrow({ where: { id: unknown.reservationId } }),
     ).toMatchObject({ status: "finalized", reason: "generation_subject_deleted" });
-    expect((await summarizeGenerationUsage(ws.id)).images).toMatchObject({ used: 1, concurrency: { active: 0 } });
+    expect((await summarizeGeneratedImageUsage(ws.id))).toMatchObject({ used: 1, concurrency: { active: 0 } });
   })));
 
   test("the hourly sweep frees the concurrency slot of an image job deleted with its Project", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
@@ -309,15 +321,15 @@ dbDescribe("Generation usage PostgreSQL contracts", () => {
     await createImageSubject({ id: jobId, reservationId, workspaceId: ws.id, actorUserId: owner.id, projectId: project.id });
     await prisma.generatedMediaUsageReservation.update({ where: { id: reservationId }, data: { attachedAt: new Date() } });
     await prisma.project.delete({ where: { id: project.id } });
-    expect((await summarizeGenerationUsage(ws.id)).images.concurrency.active).toBe(1);
+    expect((await summarizeGeneratedImageUsage(ws.id)).concurrency.active).toBe(1);
 
     // Inside the grace window a page leaves it alone.
     await reconcileGenerationUsageReservations(new Date(Date.now() + 60_000));
-    expect((await summarizeGenerationUsage(ws.id)).images.concurrency.active).toBe(1);
+    expect((await summarizeGeneratedImageUsage(ws.id)).concurrency.active).toBe(1);
 
     await reconcileGenerationUsageReservations(new Date(Date.now() + 11 * 60_000));
     expect(await prisma.generatedMediaUsageReservation.findUniqueOrThrow({ where: { id: reservationId } })).toMatchObject({ status: "finalized", reason: "generation_subject_deleted" });
-    expect((await summarizeGenerationUsage(ws.id)).images.concurrency.active).toBe(0);
+    expect((await summarizeGeneratedImageUsage(ws.id)).concurrency.active).toBe(0);
   })));
 
   test("a sweep page resumes after its cursor", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
@@ -337,71 +349,51 @@ dbDescribe("Generation usage PostgreSQL contracts", () => {
     expect(await prisma.generatedMediaUsageReservation.count({ where: { workspaceId: ws.id, status: "released" } })).toBe(3);
   })));
 
-  test("deleting the actor, output, or Project never refunds a finalized count", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
+  test("deleting the actor, output, or Project never refunds an image or a settled dub", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
     const { owner, workspace: ws } = await workspace("business", "deletion");
     const member = await user("deletion-member");
     await prisma.workspaceMember.create({ data: { workspaceId: ws.id, userId: member.id, role: "editor" } });
     const { project, clip } = await dubbableProject(ws.id, owner.id);
     const image = await ledger.reserve({ kind: "image", jobId: randomUUID(), workspaceId: ws.id, actorUserId: member.id, pricingTier: "business" });
     await prisma.generatedMediaUsageReservation.update({ where: { id: image.reservationId }, data: { status: "finalized" } });
-    const dub = await dubbingService.requestClipDub(
-      { actorUserId: member.id, workspaceId: ws.id },
-      project.id,
-      randomUUID(),
-      dubInput(clip.id),
-    );
-    await prisma.generatedMediaUsageReservation.update({ where: { jobId: dub.dub.id }, data: { status: "finalized" } });
-    await prisma.clipDub.update({ where: { id: dub.dub.id }, data: { status: "completed", completedAt: new Date() } });
+    const { dub, workflowRunId } = await dubbingService.requestClipDub({ actorUserId: member.id, workspaceId: ws.id }, project.id, randomUUID(), dubInput(clip.id));
+    await (await startDubbingTestExecution(prisma, workflowRunId!)).complete();
 
     await prisma.user.delete({ where: { id: member.id } });
     await prisma.workflowRun.deleteMany({ where: { projectId: project.id } });
     await prisma.project.delete({ where: { id: project.id } });
     await reconcileGenerationUsageReservations();
+    await prisma.$transaction((tx) => releaseStrandedDubCredits(tx, new Date()));
 
-    const rows = await prisma.generatedMediaUsageReservation.findMany({ where: { workspaceId: ws.id } });
-    expect(rows).toHaveLength(2);
-    expect(rows.every((row) => row.status === "finalized" && row.actorUserId === null)).toBe(true);
-    const summary = await summarizeGenerationUsage(ws.id);
-    expect(summary.images.used).toBe(1);
-    expect(summary.dubs).toMatchObject({ used: 1, limit: 30, remaining: 29, entitled: true, maxClipSeconds: 180 });
+    expect(await prisma.generatedMediaUsageReservation.findUniqueOrThrow({ where: { id: image.reservationId } })).toMatchObject({ status: "finalized", actorUserId: null });
+    expect((await summarizeGeneratedImageUsage(ws.id)).used).toBe(1);
+    expect(await debitOf(dub.id)).toMatchObject({ state: "settled", debitSeconds: 300 });
+    expect(await usedCredits(ws.id)).toEqual({ reserved: 0, settled: 5 });
   })));
 
-  test("dubbing needs the plan, a short enough clip, and an unexhausted month", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
+  test("dubbing needs the plan and a short enough clip, and a refusal holds nothing", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
     const creator = await workspace("creator", "dub-creator");
     const creatorProject = await dubbableProject(creator.workspace.id, creator.owner.id);
+    const creatorScope = { actorUserId: creator.owner.id, workspaceId: creator.workspace.id };
     await expect(
-      dubbingService.requestClipDub(
-        { actorUserId: creator.owner.id, workspaceId: creator.workspace.id },
-        creatorProject.project.id,
-        randomUUID(),
-        dubInput(creatorProject.clip.id),
-      ),
+      dubbingService.requestClipDub(creatorScope, creatorProject.project.id, randomUUID(), dubInput(creatorProject.clip.id)),
     ).rejects.toMatchObject({ code: "plan_feature_required", details: { feature: "dubbing", requiredTier: "pro" } });
-    expect(await dubbingService.getDubbingAllowance({ actorUserId: creator.owner.id, workspaceId: creator.workspace.id })).toMatchObject({
-      entitled: false,
-      limit: 0,
-    });
+    expect(await dubbingService.quoteClipDub(creatorScope, creatorProject.project.id, creatorProject.clip.id)).toMatchObject({ kind: "refused" });
 
     const pro = await workspace("pro", "dub-pro-long");
     const long = await dubbableProject(pro.workspace.id, pro.owner.id, 181);
     await expect(
-      dubbingService.requestClipDub(
-        { actorUserId: pro.owner.id, workspaceId: pro.workspace.id },
-        long.project.id,
-        randomUUID(),
-        dubInput(long.clip.id),
-      ),
+      dubbingService.requestClipDub({ actorUserId: pro.owner.id, workspaceId: pro.workspace.id }, long.project.id, randomUUID(), dubInput(long.clip.id)),
     ).rejects.toMatchObject({ code: "dubbing_clip_too_long" });
     expect(await prisma.clipDub.count({ where: { projectId: long.project.id } })).toBe(0);
+    expect(await prisma.dubCreditDebit.count({ where: { workspaceId: { in: [pro.workspace.id, creator.workspace.id] } } })).toBe(0);
   })));
 
-  test("the last dub of the month goes to one of two members racing on different Projects", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
+  test("the last credits of the month go to one of two members racing on different Projects", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
     const { owner, workspace: ws } = await workspace("business", "dub-race");
     const member = await user("dub-race-member");
     await prisma.workspaceMember.create({ data: { workspaceId: ws.id, userId: member.id, role: "editor" } });
-    await prefill({ workspaceId: ws.id, kind: "dub", count: 29 });
-    // Image usage never consumes dub allowance.
-    await prefill({ workspaceId: ws.id, kind: "image", count: 4, status: "reserved" });
+    await spendDubCredits(ws.id, owner.id, monthlyCredits("business") - 9);
     const first = await dubbableProject(ws.id, owner.id);
     const second = await dubbableProject(ws.id, member.id);
     const results = await Promise.allSettled([
@@ -410,21 +402,16 @@ dbDescribe("Generation usage PostgreSQL contracts", () => {
     ]);
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     const refused = results.find((result) => result.status === "rejected") as PromiseRejectedResult;
-    expect(refused.reason).toMatchObject({
-      code: "plan_limit_reached",
-      details: { limit: "dubs", used: 30, max: 30, requiredTier: null },
-    });
-    // The refusal rolled back the dub row and its Workflow Run together.
-    const dubs = await prisma.clipDub.count({ where: { projectId: { in: [first.project.id, second.project.id] } } });
-    const runs = await prisma.workflowRun.count({
-      where: { projectId: { in: [first.project.id, second.project.id] }, stage: "dubbing" },
-    });
-    expect(dubs).toBe(1);
-    expect(runs).toBe(1);
-    expect((await summarizeGenerationUsage(ws.id)).dubs).toMatchObject({ used: 30, remaining: 0 });
+    expect(refused.reason).toMatchObject({ code: "credits_exhausted" });
+    // The refusal rolled back the dub row, its credits and its Workflow Run together.
+    const projectId = { in: [first.project.id, second.project.id] };
+    expect(await prisma.clipDub.count({ where: { projectId } })).toBe(1);
+    expect(await prisma.workflowRun.count({ where: { projectId, stage: "dubbing" } })).toBe(1);
+    expect(await prisma.dubCreditDebit.count({ where: { projectId } })).toBe(1);
+    expect((await usedCredits(ws.id)).reserved).toBe(5);
   })));
 
-  test("a concurrent idempotent dub request admits one dub, one run, and one count", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
+  test("a concurrent idempotent dub request admits one dub, one run, and one debit", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
     const { owner, workspace: ws } = await workspace("pro", "dub-idempotent");
     const { project, clip } = await dubbableProject(ws.id, owner.id);
     const key = randomUUID();
@@ -438,187 +425,145 @@ dbDescribe("Generation usage PostgreSQL contracts", () => {
     // A different key for the live dub replays it too.
     const replay = await dubbingService.requestClipDub({ actorUserId: owner.id, workspaceId: ws.id }, project.id, randomUUID(), dubInput(clip.id));
     expect(replay).toMatchObject({ dub: { id: left!.dub.id }, workflowRunId: left!.workflowRunId });
-    expect(await prisma.generatedMediaUsageReservation.count({ where: { workspaceId: ws.id, kind: "dub" } })).toBe(1);
     expect(await prisma.workflowRun.count({ where: { projectId: project.id, stage: "dubbing" } })).toBe(1);
     // Another tuple while that run is live is refused, not stranded.
     await expect(
       dubbingService.requestClipDub({ actorUserId: owner.id, workspaceId: ws.id }, project.id, randomUUID(), dubInput(clip.id, "fr")),
     ).rejects.toMatchObject({ code: "dubbing_in_progress" });
-    expect(await prisma.generatedMediaUsageReservation.count({ where: { workspaceId: ws.id, kind: "dub" } })).toBe(1);
+    expect(await prisma.dubCreditDebit.count({ where: { workspaceId: ws.id } })).toBe(1);
   })));
 
-  test("a failed dub re-request is counted again in the current month", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
+  test("a failed dub is free, and making it again holds credits in the current month", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
     const { owner, workspace: ws } = await workspace("pro", "dub-readmit");
     const { project, clip } = await dubbableProject(ws.id, owner.id);
     const scope = { actorUserId: owner.id, workspaceId: ws.id };
     const first = await dubbingService.requestClipDub(scope, project.id, randomUUID(), dubInput(clip.id));
-    // It failed last month; its reservation was released then.
-    await prisma.workflowRun.update({ where: { id: first.workflowRunId! }, data: { status: "failed" } });
-    await prisma.clipDub.update({ where: { id: first.dub.id }, data: { status: "failed", errorCode: "openai_tts_failed" } });
-    await prisma.generatedMediaUsageReservation.update({
-      where: { jobId: first.dub.id },
-      data: { status: "released", periodStart: previousPeriod, reason: "dub_failed" },
-    });
-    await prefill({ workspaceId: ws.id, kind: "dub", count: 10 });
-    await expect(
-      dubbingService.requestClipDub(scope, project.id, randomUUID(), dubInput(clip.id)),
-    ).rejects.toMatchObject({ code: "plan_limit_reached", details: { limit: "dubs" } });
-    expect(await prisma.clipDub.findUniqueOrThrow({ where: { id: first.dub.id } })).toMatchObject({ status: "failed" });
-    expect(
-      await prisma.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: first.dub.id } }),
-    ).toMatchObject({ status: "released", periodStart: previousPeriod });
+    await prisma.dubCreditDebit.update({ where: { dubId: first.dub.id }, data: { periodStart: previousPeriod } });
+    await (await startDubbingTestExecution(prisma, first.workflowRunId!)).command("fail", { failureCode: "dubbing_failed", retryable: false });
+    expect(await debitOf(first.dub.id)).toMatchObject({ state: "released", reason: "dubbing_failed", periodStart: previousPeriod });
+    expect(await usedCredits(ws.id)).toEqual({ reserved: 0, settled: 0 });
 
-    // With room this month, a new accepted row preserves the old reservation history.
-    await prisma.generatedMediaUsageReservation.deleteMany({ where: { workspaceId: ws.id, jobId: { not: first.dub.id } } });
-    await prefill({ workspaceId: ws.id, kind: "dub", count: 9 });
     const again = await dubbingService.requestClipDub(scope, project.id, randomUUID(), dubInput(clip.id));
-    expect(again.dub.status).toBe("queued");
     expect(again.dub.id).not.toBe(first.dub.id);
-    expect(again.workflowRunId).not.toBe(first.workflowRunId);
-    expect(
-      await prisma.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: again.dub.id } }),
-    ).toMatchObject({ status: "reserved", periodStart: currentPeriod, reason: null });
-    expect(await prisma.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: first.dub.id } })).toMatchObject({ status: "released", periodStart: previousPeriod });
-    expect((await summarizeGenerationUsage(ws.id)).dubs).toMatchObject({ used: 10, remaining: 0 });
-
-    // A failure still settling (reserved from last month) is not a free pass either.
-    await prisma.workflowRun.update({ where: { id: again.workflowRunId! }, data: { status: "failed" } });
-    await prisma.clipDub.update({ where: { id: again.dub.id }, data: { status: "failed" } });
-    await prisma.generatedMediaUsageReservation.update({ where: { jobId: again.dub.id }, data: { periodStart: previousPeriod } });
-    await prefill({ workspaceId: ws.id, kind: "dub", count: 1 });
-    await expect(
-      dubbingService.requestClipDub(scope, project.id, randomUUID(), dubInput(clip.id)),
-    ).rejects.toMatchObject({ code: "plan_limit_reached" });
+    expect(await debitOf(again.dub.id)).toMatchObject({ state: "reserved", reason: null, periodStart: currentPeriod, debitSeconds: 300 });
+    expect(await debitOf(first.dub.id)).toMatchObject({ state: "released", periodStart: previousPeriod });
   })));
 
-  test("an interrupted native generation retries on the same count and a sealed completion finalizes it atomically", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
+  test("an interrupted native generation retries on the same debit and a sealed completion settles it atomically", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
     const { owner, workspace: ws } = await workspace("pro", "dub-crash");
     const { project, clip } = await dubbableProject(ws.id, owner.id), scope = { actorUserId: owner.id, workspaceId: ws.id };
     const admitted = await dubbingService.requestClipDub(scope, project.id, randomUUID(), dubInput(clip.id));
-    const reservation = await prisma.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: admitted.dub.id } });
+    const debit = await debitOf(admitted.dub.id);
     const first = await startDubbingTestExecution(prisma, admitted.workflowRunId!);
     await first.command("fail", { failureCode: "native_lost_before_provider", retryable: true });
     expect(await prisma.clipDub.findUniqueOrThrow({ where: { id: admitted.dub.id } })).toMatchObject({ status: "queued" });
-    expect(await prisma.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: admitted.dub.id } })).toMatchObject({ id: reservation.id, status: "reserved" });
+    expect(await debitOf(admitted.dub.id)).toEqual(debit);
     await prisma.workflowRun.update({ where: { id: admitted.workflowRunId! }, data: { nextAttemptAt: new Date(0) } });
     const retry = await startDubbingTestExecution(prisma, admitted.workflowRunId!);
     await retry.complete();
     const completed = await prisma.clipDub.findUniqueOrThrow({ where: { id: admitted.dub.id } });
     expect(completed).toMatchObject({ status: "completed", workflowRunId: admitted.workflowRunId });
     expect(await prisma.workflowRun.findUniqueOrThrow({ where: { id: admitted.workflowRunId! } })).toMatchObject({ status: "completed", attemptCount: 2 });
-    expect(await prisma.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: admitted.dub.id } })).toMatchObject({ id: reservation.id, status: "finalized", actualUnits: 1 });
+    expect(await debitOf(admitted.dub.id)).toMatchObject({ id: debit.id, state: "settled", debitSeconds: 300 });
     await retry.command("fail", { failureCode: "late_failure_after_commit", retryable: true });
     expect(await prisma.clipDub.findUniqueOrThrow({ where: { id: admitted.dub.id } })).toEqual(completed);
     expect(await dubbingService.requestClipDub(scope, project.id, randomUUID(), dubInput(clip.id))).toMatchObject({ dub: { id: admitted.dub.id, status: "completed" }, workflowRunId: null });
-    expect((await summarizeGenerationUsage(ws.id)).dubs).toMatchObject({ used: 1, finalized: 1, reserved: 0 });
+    expect(await usedCredits(ws.id)).toEqual({ reserved: 0, settled: 5 });
   })));
 
-  test("native permission and sealed completion both require the accepted Dub's live count", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
+  test("the same words in another format reuse the voice for free, also with no credits left", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
+    const { owner, workspace: ws } = await workspace("pro", "dub-reuse"), scope = { actorUserId: owner.id, workspaceId: ws.id };
+    const { project, clip } = await dubbableProject(ws.id, owner.id);
+    const paid = await dubbingService.requestClipDub(scope, project.id, randomUUID(), dubInput(clip.id));
+    await (await startDubbingTestExecution(prisma, paid.workflowRunId!)).complete();
+    await spendDubCredits(ws.id, owner.id, monthlyCredits("pro") - 5);
+    const reused = await dubbingService.requestClipDub(scope, project.id, randomUUID(), { ...dubInput(clip.id), aspectRatio: "1:1", quotedCredits: 0 });
+    expect(reused).toMatchObject({ dub: { status: "completed" }, workflowRunId: null });
+    expect(await prisma.clipDub.findUniqueOrThrow({ where: { id: reused.dub.id } })).toMatchObject({ voiceDubId: paid.dub.id, workflowRunId: null });
+    expect(await prisma.dubCreditDebit.count({ where: { projectId: project.id } })).toBe(1);
+    // A voice another dub plays is history: it cannot be rewritten.
+    await expect(Promise.resolve(prisma.clipDub.update({ where: { id: reused.dub.id }, data: { audioStorageKey: "other" } }))).rejects.toThrow("Terminal dubbing request history is immutable");
+  })));
+
+  test("native permission and sealed completion both require the accepted dub's live credits", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
     const { owner, workspace: ws } = await workspace("pro", "dub-guards"), scope = { actorUserId: owner.id, workspaceId: ws.id };
     const { project, clip } = await dubbableProject(ws.id, owner.id);
+    const release = (dubId: string) => prisma.dubCreditDebit.update({ where: { dubId }, data: { state: "released", releasedAt: new Date() } });
     const admitted = await dubbingService.requestClipDub(scope, project.id, randomUUID(), dubInput(clip.id));
     const execution = await startDubbingTestExecution(prisma, admitted.workflowRunId!);
-    await prisma.generatedMediaUsageReservation.update({ where: { jobId: admitted.dub.id }, data: { status: "released" } });
-    await expect(execution.complete()).rejects.toMatchObject({ code: "generated_media_usage_reconciliation_required" });
+    await release(admitted.dub.id);
+    await expect(execution.complete()).rejects.toThrow("dub_credits_not_reserved");
     expect(await prisma.clipDub.findUniqueOrThrow({ where: { id: admitted.dub.id } })).toMatchObject({ status: "processing", outcomeArtifactId: null });
     await execution.command("fail", { failureCode: "dubbing_failed", retryable: false });
     const unreserved = await dubbingService.requestClipDub(scope, project.id, randomUUID(), dubInput(clip.id));
-    await prisma.generatedMediaUsageReservation.update({ where: { jobId: unreserved.dub.id }, data: { status: "released" } });
-    await expect(startDubbingTestExecution(prisma, unreserved.workflowRunId!)).rejects.toMatchObject({ code: "authority_lost" });
+    await release(unreserved.dub.id);
+    await expect(startDubbingTestExecution(prisma, unreserved.workflowRunId!)).rejects.toThrow();
     expect(await prisma.workflowRun.findUniqueOrThrow({ where: { id: unreserved.workflowRunId! } })).toMatchObject({ attemptCount: 0, attemptId: null, leaseOwner: null });
-    expect(await prisma.executionAttempt.findFirstOrThrow({ where: { dispatch: { subjectId: unreserved.workflowRunId! } } })).toMatchObject({ owner: null, processStartedAt: null });
-    const other = await dubbableProject(ws.id, owner.id), known = await dubbingService.requestClipDub(scope, other.project.id, randomUUID(), dubInput(other.clip.id));
-    const failed = await startDubbingTestExecution(prisma, known.workflowRunId!);
-    await failed.command("fail", { failureCode: "dubbing_failed", retryable: false });
-    expect(await prisma.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: known.dub.id } })).toMatchObject({ status: "released", reason: "dubbing_failed" });
   })));
 
-  test("late known-failure settlement cannot release a deliberately accepted replacement Dub", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
+  test("late settlement of a failed dub cannot release its replacement's credits", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
     const { owner, workspace: ws } = await workspace("pro", "dub-late-release"), scope = { actorUserId: owner.id, workspaceId: ws.id };
     const { project, clip } = await dubbableProject(ws.id, owner.id);
     const first = await dubbingService.requestClipDub(scope, project.id, randomUUID(), dubInput(clip.id));
-    const execution = await startDubbingTestExecution(prisma, first.workflowRunId!);
-    await execution.command("fail", { failureCode: "translation_rejected", retryable: false });
+    await (await startDubbingTestExecution(prisma, first.workflowRunId!)).command("fail", { failureCode: "translation_rejected", retryable: false });
     const replacement = await dubbingService.requestClipDub(scope, project.id, randomUUID(), dubInput(clip.id));
     expect(replacement.dub.id).not.toBe(first.dub.id);
-    const reservation = await prisma.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: replacement.dub.id } });
-    await prisma.$transaction(tx => releaseFailedDubUsage(tx, { projectId: project.id, workflowRunId: first.workflowRunId!, attemptId: execution.fence.attemptToken, reason: "late_failure" }));
-    expect(await prisma.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: replacement.dub.id } })).toEqual(reservation);
+    const debit = await debitOf(replacement.dub.id);
+    await prisma.$transaction((tx) => releaseDubCredits(tx, first.dub.id, "late_failure"));
+    expect(await debitOf(replacement.dub.id)).toEqual(debit);
     await (await startDubbingTestExecution(prisma, replacement.workflowRunId!)).complete();
-    expect(await prisma.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: replacement.dub.id } })).toMatchObject({ status: "finalized", actualUnits: 1 });
+    expect(await debitOf(replacement.dub.id)).toMatchObject({ state: "settled" });
   })));
 
-  test("an ambiguous paid Dub keeps its reservation and refuses a fresh request for the same tuple", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
+  test("a dub whose provider answer was lost fails, is free, and can be made again", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
     const { owner, workspace: ws } = await workspace("pro", "dub-unknown"), scope = { actorUserId: owner.id, workspaceId: ws.id };
     const { project, clip } = await dubbableProject(ws.id, owner.id);
     const admitted = await dubbingService.requestClipDub(scope, project.id, randomUUID(), dubInput(clip.id));
     const execution = await startDubbingTestExecution(prisma, admitted.workflowRunId!);
     await execution.translationIntent();
     await execution.command("fail", { failureCode: "native_connection_lost", retryable: true });
-    await prisma.$transaction(tx => releaseFailedDubUsage(tx, { projectId: project.id, workflowRunId: admitted.workflowRunId!, attemptId: execution.fence.attemptToken, reason: "dub_failed" }));
-    await reconcileGenerationUsageReservations(new Date(Date.now() + DAY_MS));
-    expect(await prisma.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: admitted.dub.id } })).toMatchObject({ status: "reserved", reason: null });
-    await expect(dubbingService.requestClipDub(scope, project.id, randomUUID(), dubInput(clip.id))).rejects.toMatchObject({ code: "dubbing_outcome_unknown" });
-    expect(await prisma.clipDub.findUniqueOrThrow({ where: { id: admitted.dub.id } })).toMatchObject({ status: "unknown", errorCode: "dub_provider_outcome_unknown", workflowRunId: admitted.workflowRunId });
-    await expect(Promise.resolve(prisma.clipDub.update({ where: { id: admitted.dub.id }, data: { status: "queued", errorCode: null } }))).rejects.toThrow("Unknown paid dubbing outcome is immutable");
+    expect(await prisma.clipDub.findUniqueOrThrow({ where: { id: admitted.dub.id } })).toMatchObject({ status: "failed", errorCode: "dub_provider_outcome_unknown", workflowRunId: admitted.workflowRunId });
     expect(await prisma.workflowRun.findUniqueOrThrow({ where: { id: admitted.workflowRunId! } })).toMatchObject({ status: "failed", attemptCount: 1, requestedCount: 1, failedCount: 1 });
+    expect(await debitOf(admitted.dub.id)).toMatchObject({ state: "released", reason: "dub_provider_outcome_unknown" });
+    const again = await dubbingService.requestClipDub(scope, project.id, randomUUID(), dubInput(clip.id));
+    expect(again.dub.id).not.toBe(admitted.dub.id);
+    expect(await usedCredits(ws.id)).toEqual({ reserved: 5, settled: 0 });
   })));
 
-  test("a deliberate known-failed dub creates a new frozen request and retains both reservation histories before an unknown outcome blocks the tuple", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
+  test("a failed dub made again is a new frozen request and keeps the first one's history", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
     const { owner, workspace: ws } = await workspace("pro", "dub-history");
     const { project, clip } = await dubbableProject(ws.id, owner.id);
     const scope = { actorUserId: owner.id, workspaceId: ws.id };
     const first = await dubbingService.requestClipDub(scope, project.id, randomUUID(), dubInput(clip.id));
-    let current = await startDubbingTestExecution(prisma, first.workflowRunId!);
-    await current.command("fail", { failureCode: "openai_request_rejected", retryable: false });
+    await (await startDubbingTestExecution(prisma, first.workflowRunId!)).command("fail", { failureCode: "openai_request_rejected", retryable: false });
     await prisma.clip.update({ where: { id: clip.id }, data: { transcriptSlice: [{ index: 0, speaker: null, speakerLabel: "Speaker 1", startSec: 0, endSec: 10, text: "A deliberately revised script", confidence: null, words: [] }] } });
     const second = await dubbingService.requestClipDub(scope, project.id, randomUUID(), dubInput(clip.id));
     expect(second.dub.id).not.toBe(first.dub.id);
-    expect(await prisma.clipDub.findUniqueOrThrow({ where: { id: first.dub.id } })).toMatchObject({ status: "failed", workflowRunId: first.workflowRunId, frozenRequest: { segments: [{ text: "A strong hook" }], targetLanguageCode: "es", voice: "marin" } });
-    expect(await prisma.clipDub.findUniqueOrThrow({ where: { id: second.dub.id } })).toMatchObject({ status: "queued", workflowRunId: second.workflowRunId, frozenRequest: { segments: [{ text: "A deliberately revised script" }], targetLanguageCode: "es", voice: "marin" } });
+    expect(await prisma.clipDub.findUniqueOrThrow({ where: { id: first.dub.id } })).toMatchObject({ status: "failed", workflowRunId: first.workflowRunId, frozenRequest: { segments: [{ text: "A strong hook" }] } });
+    expect(await prisma.clipDub.findUniqueOrThrow({ where: { id: second.dub.id } })).toMatchObject({ status: "queued", workflowRunId: second.workflowRunId, frozenRequest: { segments: [{ text: "A deliberately revised script" }] } });
     await expect(Promise.resolve(prisma.clipDub.update({ where: { id: first.dub.id }, data: { voice: "coral" } }))).rejects.toThrow("Accepted dubbing request is immutable");
     await expect(Promise.resolve(prisma.clipDub.update({ where: { id: first.dub.id }, data: { status: "queued", errorCode: null } }))).rejects.toThrow("Terminal dubbing request history is immutable");
-    expect(await prisma.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: first.dub.id } })).toMatchObject({ status: "released", reason: "openai_request_rejected" });
-    expect(await prisma.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: second.dub.id } })).toMatchObject({ status: "reserved", reason: null });
-    current = await startDubbingTestExecution(prisma, second.workflowRunId!);
-    await current.translationIntent();
-    await current.command("fail", { failureCode: "native_connection_lost", retryable: true });
-    await expect(dubbingService.requestClipDub(scope, project.id, randomUUID(), dubInput(clip.id))).rejects.toMatchObject({ code: "dubbing_outcome_unknown" });
-    expect(await prisma.clipDub.count({ where: { clipId: clip.id } })).toBe(2);
-    expect((await summarizeGenerationUsage(ws.id)).dubs).toMatchObject({ used: 1, reserved: 1, finalized: 0 });
+    expect(await debitOf(first.dub.id)).toMatchObject({ state: "released", reason: "openai_request_rejected" });
+    expect(await debitOf(second.dub.id)).toMatchObject({ state: "reserved", reason: null });
   })));
 
-  test("the sweep never releases a queued dub and settles terminal or deleted ones", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
+  test("the sweep never releases a live dub's credits and frees those of dead or deleted ones", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
     const { owner, workspace: ws } = await workspace("business", "dub-sweep");
     const scope = { actorUserId: owner.id, workspaceId: ws.id };
-    const queued = await dubbableProject(ws.id, owner.id);
-    const failedLive = await dubbableProject(ws.id, owner.id);
-    const failedDone = await dubbableProject(ws.id, owner.id);
+    const live = await dubbableProject(ws.id, owner.id);
+    const dead = await dubbableProject(ws.id, owner.id);
     const deleted = await dubbableProject(ws.id, owner.id);
-    const admit = (target: typeof queued) =>
+    const admit = (target: typeof live) =>
       dubbingService.requestClipDub(scope, target.project.id, randomUUID(), dubInput(target.clip.id));
-    const [queuedDub, liveDub, doneDub, deletedDub] = [
-      await admit(queued),
-      await admit(failedLive),
-      await admit(failedDone),
-      await admit(deleted),
-    ];
-    await prisma.clipDub.updateMany({ where: { id: { in: [liveDub.dub.id, doneDub.dub.id] } }, data: { status: "failed" } });
-    await prisma.workflowRun.update({ where: { id: doneDub.workflowRunId! }, data: { status: "partial" } });
+    const [liveDub, deadDub, deletedDub] = [await admit(live), await admit(dead), await admit(deleted)];
+    await prisma.workflowRun.update({ where: { id: deadDub.workflowRunId! }, data: { status: "failed" } });
     await prisma.workflowRun.deleteMany({ where: { projectId: deleted.project.id } });
     await prisma.project.delete({ where: { id: deleted.project.id } });
-    await prisma.generatedMediaUsageReservation.updateMany({
-      where: { workspaceId: ws.id },
-      data: { createdAt: new Date(Date.now() - 7 * DAY_MS) },
-    });
 
-    await reconcileGenerationUsageReservations();
-    const status = async (jobId: string) =>
-      (await prisma.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId } })).status;
-    expect(await status(queuedDub.dub.id)).toBe("reserved");
-    expect(await status(liveDub.dub.id)).toBe("reserved");
-    expect(await status(doneDub.dub.id)).toBe("released");
-    expect(await status(deletedDub.dub.id)).toBe("finalized");
+    await prisma.$transaction((tx) => releaseStrandedDubCredits(tx, new Date()));
+    expect(await debitOf(liveDub.dub.id)).toMatchObject({ state: "reserved" });
+    expect(await debitOf(deadDub.dub.id)).toMatchObject({ state: "released", reason: "dub_run_ended" });
+    expect(await debitOf(deletedDub.dub.id)).toMatchObject({ state: "released", reason: "dub_deleted" });
   })));
 
   test("a new Free Project gets its 72-hour deadline with no retention configuration", bindServiceTestEnvironment(prismaGlobal.bind(async () => {

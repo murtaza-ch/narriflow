@@ -25,6 +25,7 @@ import {
 import { readExecutionAdmission, assertExecutionAdmissionOpen, type ExecutionAdmission } from "./execution-admission";
 import type { MaintenancePage, MaintenancePageResult } from "./execution-maintenance";
 import { packageRunKeyPattern } from "./render-run-kind";
+import { releaseStrandedDubCredits } from "./dub-credits";
 import { releaseExpiredSpeechCleanupHolds } from "./speech-cleanup-analysis";
 import { readWorkspaceLimits, WORKSPACE_LIMIT_OVERRIDE_SELECT, type WorkspaceLimits, workspaceLimits } from "./workspace-limits";
 
@@ -313,9 +314,10 @@ export interface ProcessingUsageDependencies {
  * fixed: this Workspace lock first, then any Project generation lock, then
  * row locks. Release only frees credits, so it is a lock-free compare-and-set.
  *
- * One credit is one started minute of source media. The ledger stores every
- * debit as whole credits in seconds (multiples of 60); per-video duration caps
- * compare the source's real seconds before rounding.
+ * An import costs one credit per started minute of source media. The ledgers
+ * store every debit as whole credits in seconds (multiples of 60); per-video
+ * duration caps compare the source's real seconds before rounding. AI cleanups
+ * and dubs keep their debits in tables of their own and share the balance.
  */
 /** A usage-lock wait at least this long is logged. */
 export const WORKSPACE_USAGE_LOCK_WAIT_LOG_MS = 500;
@@ -382,16 +384,16 @@ export class ProcessingUsage {
   }
 
   /** Settled and held seconds of one month, intakes plus Speech Cleanup
-   * Analyses, and its unrevoked credit grants, read in one snapshot. A cleanup
-   * hold counts only until it expires, so a crashed attempt stops holding
-   * credits before the sweep releases it. */
+   * Analyses and dubs, and its unrevoked credit grants, read in one snapshot. A
+   * cleanup hold counts only until it expires, so a crashed attempt stops
+   * holding credits before the sweep releases it. */
   private async periodUsage(db: Db, workspaceId: string, periodStart: Date) {
     const now = this.now();
     const rows = await db.$queryRaw<
       Array<{ settled: number; reserved: number; granted: number }>
     >`
-      SELECT (intake."settled" + cleanup."settled")::int AS "settled",
-        (intake."reserved" + cleanup."reserved")::int AS "reserved", grants."granted"
+      SELECT (intake."settled" + cleanup."settled" + dubs."settled")::int AS "settled",
+        (intake."reserved" + cleanup."reserved" + dubs."reserved")::int AS "reserved", grants."granted"
       FROM (
         SELECT COALESCE(SUM("settledSeconds") FILTER (WHERE "state" = 'settled'), 0) AS "settled",
           COALESCE(SUM("reservedSeconds") FILTER (WHERE "state" = 'reserved'), 0) AS "reserved"
@@ -403,6 +405,11 @@ export class ProcessingUsage {
         FROM "SpeechCleanupAnalysis"
         WHERE "workspaceId" = ${workspaceId}::uuid AND "periodStart" = ${periodStart}
       ) cleanup, (
+        SELECT COALESCE(SUM("debitSeconds") FILTER (WHERE "state" = 'settled'), 0) AS "settled",
+          COALESCE(SUM("debitSeconds") FILTER (WHERE "state" = 'reserved'), 0) AS "reserved"
+        FROM "DubCreditDebit"
+        WHERE "workspaceId" = ${workspaceId}::uuid AND "periodStart" = ${periodStart}
+      ) dubs, (
         SELECT COALESCE(SUM("credits"), 0)::int AS "granted"
         FROM "WorkspaceCreditGrant"
         WHERE "workspaceId" = ${workspaceId}::uuid AND "periodStart" = ${periodStart} AND "revokedAt" IS NULL
@@ -412,7 +419,7 @@ export class ProcessingUsage {
   }
 
   /**
-   * Admits a feature debit (a Speech Cleanup Analysis) against the same
+   * Admits a feature debit (an AI cleanup or a dub) against the same
    * monthly credits, in the caller's transaction. The caller read execution
    * admission and holds the exclusive Workspace usage lock. Refuses a closed
    * admission, an inactive Workspace, and a debit above the remaining
@@ -934,10 +941,13 @@ export class ProcessingUsage {
     page: Pick<MaintenancePage, "cutoff" | "after" | "limit">,
   ): Promise<MaintenancePageResult> {
     // Expired Speech Cleanup holds stopped counting at expiry; the first page
-    // of each sweep marks a bounded batch of them released.
+    // of each sweep marks a bounded batch of them released, and gives back the
+    // credits of dubs that can no longer complete.
     if (!page.after) {
       const released = await releaseExpiredSpeechCleanupHolds(tx, { before: page.cutoff, now: this.now() });
       if (released > 0) console.warn(JSON.stringify({ level: "info", message: "speech_cleanup_holds_released", released }));
+      const dubs = await releaseStrandedDubCredits(tx, this.now());
+      if (dubs > 0) console.warn(JSON.stringify({ level: "info", message: "dub_credits_released", released: dubs }));
     }
     const before = new Date(page.cutoff.getTime() - STRANDED_RESERVATION_GRACE_MS);
     const candidates = await tx.$queryRaw<

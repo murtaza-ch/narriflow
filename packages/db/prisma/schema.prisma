@@ -134,6 +134,7 @@ enum DubStatus {
   processing
   completed
   failed
+  /// No longer written: a dub with an unknown provider outcome is `failed`.
   unknown
 }
 
@@ -2432,10 +2433,17 @@ model ClipDub {
   inputEtag String?
   inputByteLength BigInt?
   inputChecksumSha256 String?
+  /// sha256 of what the voice says and when, in which language, voice and model.
+  voiceSubjectHash String? @db.Char(64)
+  /// The dub whose voice this one plays, always one that made its own. Such a
+  /// dub is born completed: it has no run, no request and no credit debit.
+  voiceDubId String? @db.Uuid
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
   clip    Clip    @relation(fields: [clipId, projectId], references: [id, projectId], onDelete: Cascade)
   workflowRun WorkflowRun? @relation(fields: [workflowRunId, projectId], references: [id, projectId], onDelete: Cascade)
+  voiceDub ClipDub?  @relation("DubVoice", fields: [voiceDubId], references: [id], onDelete: Cascade)
+  reuses   ClipDub[] @relation("DubVoice")
   /// The dub's video: a dub-bound export, reachable only through the dub.
   export  ClipExport?
 
@@ -2445,6 +2453,7 @@ model ClipDub {
   @@index([projectId, status, createdAt])
   @@index([clipId, status])
   @@index([status, updatedAt])
+  @@index([voiceDubId])
 }
 
 model BrandTemplate {
@@ -2749,12 +2758,13 @@ model ThumbnailFrameOperation {
 
 enum GenerationUsageKind {
   image
+  /// No longer written: a dub costs credits (`DubCreditDebit`).
   dub
 }
 
-/// One Workspace-owned count for one AI image request or one voice-over dub.
-/// `jobId` is the subject id (a Generated Media Job or a Clip Dub) and has no
-/// foreign key: deleting the output, Project, or actor never refunds a count.
+/// One Workspace-owned count for one AI image request. `jobId` is the Generated
+/// Media Job's id and has no foreign key: deleting the output, Project, or actor
+/// never refunds a count.
 /// `periodStart` pins the UTC admission month; the Free image sample is the
 /// `trial_metered` policy, counted for the Workspace's lifetime.
 model GeneratedMediaUsageReservation {
@@ -4229,6 +4239,39 @@ model SpeechCleanupAnalysis {
   @@index([workspaceId, periodStart, state])
   @@index([state, expiresAt])
   @@index([clipId])
+}
+
+enum DubCreditDebitState {
+  reserved
+  settled
+  released
+}
+
+/// The credits of one dub that makes a new voice, held from its acceptance and
+/// settled in the transaction that completes it; a dub that fails or disappears
+/// releases them. Reserved and settled debits count toward the Workspace's
+/// monthly credits beside Processing Usage. IDs carry no foreign keys: deleting
+/// a clip, Project or Workspace never refunds a settled debit.
+model DubCreditDebit {
+  id           String              @id @default(uuid()) @db.Uuid
+  workspaceId  String              @db.Uuid
+  dubId        String              @unique @db.Uuid
+  projectId    String              @db.Uuid
+  clipId       String              @db.Uuid
+  actorUserId  String              @db.Uuid
+  /// UTC month start of admission; settlement never moves it.
+  periodStart  DateTime
+  /// Whole credits in seconds (multiples of 60).
+  debitSeconds Int
+  state        DubCreditDebitState @default(reserved)
+  /// Bounded release reason, usually the dub's failure code.
+  reason       String?
+  createdAt    DateTime            @default(now())
+  settledAt    DateTime?
+  releasedAt   DateTime?
+
+  @@index([workspaceId, periodStart, state])
+  @@index([state, createdAt, id])
 }
 
 // --- Admin dashboard. Staff and target ids in audit rows are plain columns without foreign keys, so the

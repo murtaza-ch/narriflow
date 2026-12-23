@@ -9,6 +9,8 @@ import { hasUserErrorMessage, userErrorMessage } from "@narriflow/validators";
  */
 export function clipActionErrorCopy(failure: unknown, fallback: string): string {
   if (!isApiError(failure) || failure.status === 0) return fallback;
+  // The refusal names what needs the credits; the shared copy is about importing a video.
+  if (failure.code === "credits_exhausted" && failure.message) return failure.message;
   if (hasUserErrorMessage(failure.code)) return userErrorMessage(failure.code) ?? fallback;
   return failure.message.length > 0 ? failure.message : fallback;
 }

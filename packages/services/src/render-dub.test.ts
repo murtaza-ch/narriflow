@@ -6,11 +6,12 @@ const id = () => crypto.randomUUID();
 const requestHash = "a".repeat(64);
 const expected = { projectId: id(), clipId: id(), editorRevision: 7 };
 
-async function source(overrides: { dub?: Partial<RenderDubSource["dub"]>; audio?: Partial<RenderDubSource["audio"]>; timing?: Partial<RenderDubSource["timing"]> } = {}): Promise<RenderDubSource> {
-  const audioId = id(), timingId = id();
+async function source(overrides: { dub?: Partial<RenderDubSource["dub"]>; voice?: Partial<RenderDubSource["voice"]>; audio?: Partial<RenderDubSource["audio"]>; timing?: Partial<RenderDubSource["timing"]> } = {}): Promise<RenderDubSource> {
+  const audioId = id(), timingId = id(), dubId = id();
+  const shared = { id: dubId, projectId: expected.projectId, clipId: expected.clipId, status: "completed" as const };
   return {
-    dub: { id: id(), projectId: expected.projectId, clipId: expected.clipId, status: "completed", targetLanguageCode: "ur", requestHash, editorRevision: 7,
-      audioStorageKey: "execution/1/attempt/owner/audio", audioArtifactId: audioId, timingArtifactId: timingId, ...overrides.dub },
+    dub: { ...shared, targetLanguageCode: "ur", editorRevision: 7, audioStorageKey: "execution/1/attempt/owner/audio", ...overrides.dub },
+    voice: { ...shared, requestHash, audioArtifactId: audioId, timingArtifactId: timingId, ...overrides.voice },
     audio: { id: audioId, role: "dub_mix", bindingHash: await dubbingArtifactBindingHash(requestHash, "audio"), storageKey: "execution/1/attempt/owner/audio",
       contentType: "audio/mpeg", byteLength: 90_000n, checksumSha256: "b".repeat(64), etag: '"audio"', committedAt: new Date(), ...overrides.audio },
     timing: { id: timingId, role: "probe", bindingHash: await dubbingArtifactBindingHash(requestHash, "timing"), storageKey: "execution/1/attempt/owner/timing",
@@ -27,11 +28,23 @@ describe("a dub's sealed artifacts feed its render", () => {
     });
   });
 
+  test("a dub that plays an earlier dub's voice renders with that dub's artifacts", async () => {
+    const earlier = id();
+    const found = await source({ dub: { editorRevision: 9 }, voice: { id: earlier } });
+    expect((await verifyRenderDub(found, { ...expected, editorRevision: 9 })).audio.storageKey).toBe("execution/1/attempt/owner/audio");
+    const evidence = { version: 1, kind: "dubbing_checkpoint", dubId: earlier, requestHash, stage: "timing", segments: [
+      { startSec: 0, endSec: 1, tempo: 1, words: [{ text: "a", spaceBefore: false, startSec: 0, endSec: 1 }] }] };
+    expect(renderDubSegments(evidence, found.voice)).toHaveLength(1);
+  });
+
   test.each([
     ["a dub that did not complete", { dub: { status: "failed" as const } }],
     ["another revision of the clip", { dub: { editorRevision: 8 } }],
     ["another clip", { dub: { clipId: id() } }],
     ["another project", { dub: { projectId: id() } }],
+    ["a voice that did not complete", { voice: { status: "failed" as const } }],
+    ["a voice made for another clip", { voice: { clipId: id() } }],
+    ["a voice without its request", { voice: { requestHash: null } }],
     ["audio stored under another key", { dub: { audioStorageKey: "execution/1/attempt/owner/other" } }],
     ["an uncommitted audio artifact", { audio: { committedAt: null } }],
     ["audio of another request", { audio: { bindingHash: "d".repeat(64) } }],
@@ -50,11 +63,11 @@ describe("a dub's sealed artifacts feed its render", () => {
 
   test("timing words become the caption words of each sentence", async () => {
     const found = await source();
-    const evidence = { version: 1, kind: "dubbing_checkpoint", dubId: found.dub.id, requestHash, stage: "timing", segments: [
+    const evidence = { version: 1, kind: "dubbing_checkpoint", dubId: found.voice.id, requestHash, stage: "timing", segments: [
       { startSec: 0.1, endSec: 1, tempo: 1, words: [{ text: "ہیلو", spaceBefore: false, startSec: 0.1, endSec: 0.5 }, { text: "دنیا۔", spaceBefore: true, startSec: 0.5, endSec: 1 }] },
       { startSec: 2, endSec: 3, tempo: 1.1, words: [{ text: "خدا", spaceBefore: false, startSec: 2, endSec: 3 }] },
     ] };
-    expect(renderDubSegments(evidence, found.dub)).toEqual([
+    expect(renderDubSegments(evidence, found.voice)).toEqual([
       [{ text: "ہیلو", spaceBefore: false, startSec: 0.1, endSec: 0.5 }, { text: "دنیا۔", spaceBefore: true, startSec: 0.5, endSec: 1 }],
       [{ text: "خدا", spaceBefore: false, startSec: 2, endSec: 3 }],
     ]);
@@ -62,11 +75,11 @@ describe("a dub's sealed artifacts feed its render", () => {
 
   test("evidence of another dub, request or stage is refused", async () => {
     const found = await source();
-    const evidence = { version: 1, kind: "dubbing_checkpoint", dubId: found.dub.id, requestHash, stage: "timing", segments: [
+    const evidence = { version: 1, kind: "dubbing_checkpoint", dubId: found.voice.id, requestHash, stage: "timing", segments: [
       { startSec: 0, endSec: 1, tempo: 1, words: [{ text: "a", spaceBefore: false, startSec: 0, endSec: 1 }] }] };
-    expect(() => renderDubSegments({ ...evidence, dubId: id() }, found.dub)).toThrow("render_input_invalid");
-    expect(() => renderDubSegments({ ...evidence, requestHash: "e".repeat(64) }, found.dub)).toThrow("render_input_invalid");
-    expect(() => renderDubSegments({ version: 1, kind: "dubbing_checkpoint", dubId: found.dub.id, requestHash, stage: "speech_intent", bodySha256: "f".repeat(64) }, found.dub)).toThrow("render_input_invalid");
-    expect(() => renderDubSegments({ nonsense: true }, found.dub)).toThrow();
+    expect(() => renderDubSegments({ ...evidence, dubId: id() }, found.voice)).toThrow("render_input_invalid");
+    expect(() => renderDubSegments({ ...evidence, requestHash: "e".repeat(64) }, found.voice)).toThrow("render_input_invalid");
+    expect(() => renderDubSegments({ version: 1, kind: "dubbing_checkpoint", dubId: found.voice.id, requestHash, stage: "speech_intent", bodySha256: "f".repeat(64) }, found.voice)).toThrow("render_input_invalid");
+    expect(() => renderDubSegments({ nonsense: true }, found.voice)).toThrow();
   });
 });

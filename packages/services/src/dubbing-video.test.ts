@@ -9,7 +9,7 @@ const exported = (status: string, variants: ReturnType<typeof variant>[], errorC
 
 describe("dub video state", () => {
   test("a dub that has not completed has no video, whatever its export says", () => {
-    for (const status of ["queued", "processing", "failed", "unknown"]) {
+    for (const status of ["queued", "processing", "failed"]) {
       expect(dubVideoState(dub({ status, export: exported("ready", [variant()]) })).video).toEqual({ status: "none", errorCode: null });
     }
   });

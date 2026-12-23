@@ -31,7 +31,6 @@ import {
 	type ProjectRecord,
 	derivePlanFacts,
 	deriveProjectView,
-	dubbingUpgradeFor,
 } from "./project-view-model";
 import { ProjectPosts, PublishingProvider } from "./publishing-provider";
 import type { ReviewRoomData } from "./internal-reviews";
@@ -166,8 +165,6 @@ function ProjectBody({
 		() => (reviewData && view.canManageReview ? resolveReviewPreselection(reviewData.candidates, reviewSelection) : null),
 		[reviewData, view.canManageReview, reviewSelection],
 	);
-	const { dubAllowance } = detail.tabData;
-	const dubbingUpgrade = useMemo(() => dubbingUpgradeFor(pricingTier, dubAllowance), [pricingTier, dubAllowance]);
 	const actor = useMemo(
 		() => ({ firstName: user.firstName, lastName: user.lastName, email: user.email, imageUrl: user.imageUrl }),
 		[user.firstName, user.lastName, user.email, user.imageUrl],
@@ -304,9 +301,8 @@ function ProjectBody({
 										projectId={projectId}
 										clips={clips}
 										dubs={detail.tabData.dubs}
-										allowance={dubAllowance}
 										planRequirement={plan.dubbingRequirement}
-										upgrade={dubbingUpgrade}
+										upgrade={plan.dubbingUpgrade}
 										canEdit={view.canEdit}
 									/>
 								) : (

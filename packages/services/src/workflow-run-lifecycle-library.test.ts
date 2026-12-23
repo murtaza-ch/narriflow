@@ -57,6 +57,7 @@ function fakeTx(options: { live?: Live; snapshots?: unknown[]; failedVariants?: 
     },
     workflowRun: { findUnique: async () => { log.push("read run workspace"); return { project: { workspaceId: WORKSPACE, workspace: { personalOwnerUserId: null } } }; } },
     clipExport: { findFirst: async () => { log.push("history check"); return null; } },
+    clipDub: { findMany: async () => { log.push("unfinished dubs read"); return []; } },
     clip: {
       findMany: async () => { log.push("retired media read"); return []; },
       deleteMany: async () => { log.push("clip deleteMany"); return { count: 0 }; },
@@ -115,7 +116,7 @@ describe("generation commit", () => {
     const { tx, log, created, lifecycle } = fakeTx({ live: {} });
     const dropped = await replace(lifecycle, tx, prepared, libraryOf(prepared));
     // The library lock is already held by the outer position, so only the live-row reads run, first.
-    expect(log).toEqual(["user audio rows FOR SHARE", "curated audio check", "history check", "retired media read", "clip deleteMany", "clip createMany", "spare deleteMany"]);
+    expect(log).toEqual(["user audio rows FOR SHARE", "curated audio check", "history check", "retired media read", "unfinished dubs read", "clip deleteMany", "clip createMany", "spare deleteMany"]);
     expect(created).toHaveLength(3);
     for (const row of created as Array<Record<string, unknown>>) {
       expect(decodeClipEditorDocumentFromStorage(row, { durationSec: null, wholeSource: false }).studioEdits.music.blocks).toEqual([]);
@@ -141,7 +142,7 @@ describe("generation commit", () => {
     expect(detectedClipLibraryPlan(plain)).toBeNull();
     const { tx, log, lifecycle } = fakeTx();
     await replace(lifecycle, tx, plain, null);
-    expect(log).toEqual(["history check", "retired media read", "clip deleteMany", "clip createMany", "spare deleteMany"]);
+    expect(log).toEqual(["history check", "retired media read", "unfinished dubs read", "clip deleteMany", "clip createMany", "spare deleteMany"]);
   });
 
   test("finalization takes the library lock before the transaction's first lock, only when the rows name a library file", async () => {

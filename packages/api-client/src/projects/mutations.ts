@@ -84,6 +84,7 @@ export function projectReads(scope: WorkspaceScope, projectId: string): Invalida
     PROJECT_RESOURCES.snapshot,
     PROJECT_RESOURCES.contentPack,
     PROJECT_RESOURCES.creditUsage,
+    PROJECT_RESOURCES.dubQuote,
     PROJECT_RESOURCES.finishing,
     PROJECT_RESOURCES.workflowHistory,
   ].map((resource) => ({ queryKey: scopedKey(scope, "projects", resource, projectId) as unknown[] }));

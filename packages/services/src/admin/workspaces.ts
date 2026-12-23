@@ -70,11 +70,11 @@ const ROW = {
   _count: { select: { members: true } },
 } satisfies Prisma.WorkspaceSelect;
 
-/** This month's usage, grants and credit override of several Workspaces in four queries. */
+/** This month's usage, grants and credit override of several Workspaces in five queries. */
 async function readCreditFacts(workspaceIds: string[], now: Date) {
   const periodStart = processingPeriodStart(now);
   const where = { workspaceId: { in: workspaceIds } };
-  const [usage, cleanups, grants, overrides] = await Promise.all([
+  const [usage, cleanups, dubs, grants, overrides] = await Promise.all([
     database().processingUsageReservation.groupBy({
       by: ["workspaceId", "state"],
       where: { ...where, periodStart, state: { in: ["reserved", "settled"] } },
@@ -84,6 +84,11 @@ async function readCreditFacts(workspaceIds: string[], now: Date) {
     database().speechCleanupAnalysis.groupBy({
       by: ["workspaceId", "state"],
       where: { ...where, periodStart, OR: [{ state: "settled" }, { state: "reserved", expiresAt: { gt: now } }] },
+      _sum: { debitSeconds: true },
+    }),
+    database().dubCreditDebit.groupBy({
+      by: ["workspaceId", "state"],
+      where: { ...where, periodStart, state: { in: ["reserved", "settled"] } },
       _sum: { debitSeconds: true },
     }),
     database().workspaceCreditGrant.groupBy({
@@ -99,15 +104,15 @@ async function readCreditFacts(workspaceIds: string[], now: Date) {
   return (workspaceId: string, tier: string) => {
     const of = (state: "reserved" | "settled") =>
       usage.find((row) => row.workspaceId === workspaceId && row.state === state)?._sum;
-    const cleanup = (state: "reserved" | "settled") =>
-      cleanups.find((row) => row.workspaceId === workspaceId && row.state === state)?._sum.debitSeconds ?? 0;
+    const debits = (state: "reserved" | "settled") =>
+      [cleanups, dubs].reduce((total, rows) => total + (rows.find((row) => row.workspaceId === workspaceId && row.state === state)?._sum.debitSeconds ?? 0), 0);
     const override = overrides.find((row) => row.workspaceId === workspaceId);
     return workspaceCredits({
       tier: resolvePricingTier(tier),
       override: override ? Number(override.value) : null,
       granted: grants.find((row) => row.workspaceId === workspaceId)?._sum.credits ?? 0,
-      settledSeconds: (of("settled")?.settledSeconds ?? 0) + cleanup("settled"),
-      reservedSeconds: (of("reserved")?.reservedSeconds ?? 0) + cleanup("reserved"),
+      settledSeconds: (of("settled")?.settledSeconds ?? 0) + debits("settled"),
+      reservedSeconds: (of("reserved")?.reservedSeconds ?? 0) + debits("reserved"),
     });
   };
 }

@@ -204,7 +204,7 @@ describeDb("Autopilot database concurrency and recovery", () => {
     for (const mutation of [
       () => new AutopilotTestRuntime(prisma).updateRule(scope, ruleId, { name: "Forbidden" }),
       () => contentSuiteService.generate(scope, projectId),
-      () => dubbingService.requestClipDub(scope, projectId, randomUUID(), { clipId: randomUUID(), aspectRatio: "9:16", targetLanguageCode: "es", voice: "marin" }),
+      () => dubbingService.requestClipDub(scope, projectId, randomUUID(), { clipId: randomUUID(), aspectRatio: "9:16", targetLanguageCode: "es", voice: "marin", quotedCredits: 5 }),
       () => clipExportService.create(scope, projectId, randomUUID(), { expectedRevision: 0, aspectRatios: ["9:16"], resolution: "720p" }, randomUUID()),
       () => brandTemplateService.update(scope, brand.id, { name: "Forbidden", expectedRevision: brand.revision + 1 }),
       () => campaignOperationService.applyStyleSelected({ ...scope, projectId, pricingTier: "business", role: "owner", status: "active", idempotencyKey: randomUUID() }, {}),

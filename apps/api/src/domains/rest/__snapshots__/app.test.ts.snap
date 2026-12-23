@@ -4515,7 +4515,7 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
                 "type": "string",
               },
               "reservedCredits": {
-                "description": "Credits held for videos still importing",
+                "description": "Credits held for imports, AI cleanups and dubs still in progress",
                 "minimum": 0,
                 "type": "integer",
               },
@@ -4529,7 +4529,7 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
                 "type": "string",
               },
               "usedCredits": {
-                "description": "Credits settled this UTC month. One credit is one started minute of source video, per video",
+                "description": "Credits settled this UTC month: one per started minute of an imported video, plus AI cleanups and dubs",
                 "minimum": 0,
                 "type": "integer",
               },

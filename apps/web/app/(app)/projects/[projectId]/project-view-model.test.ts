@@ -4,7 +4,6 @@ import {
 	brandApplyRequirement,
 	derivePlanFacts,
 	deriveProjectView,
-	dubbingUpgradeFor,
 	type ProjectDetailData,
 	type ProjectRecord,
 } from "./project-view-model";
@@ -400,11 +399,8 @@ describe("Plan facts", () => {
 		expect(derivePlanFacts("pro", false)).toEqual(derivePlanFacts("pro", false));
 	});
 
-	test("dubbing: no offer when the plan dubs and has room, an offer once the allowance is spent", () => {
-		const room = { used: 1, remaining: 5 } as unknown as ProjectDetailData["tabData"]["dubAllowance"];
-		const spent = { used: 5, remaining: 0 } as unknown as ProjectDetailData["tabData"]["dubAllowance"];
-		expect(dubbingUpgradeFor("business", room)).toBeNull();
-		expect(dubbingUpgradeFor("free", null)?.headline).toBe("Upgrade to dub your clips");
-		expect(dubbingUpgradeFor("creator", spent)).not.toBeUndefined();
+	test("dubbing: an offer until the plan dubs", () => {
+		expect(derivePlanFacts("creator", true).dubbingUpgrade).toMatchObject({ tier: "pro", headline: "Upgrade to dub your clips" });
+		expect(derivePlanFacts("pro", true).dubbingUpgrade).toBeNull();
 	});
 });

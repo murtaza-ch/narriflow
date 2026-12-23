@@ -2,7 +2,7 @@ import { readServiceEnvironment } from "./runtime-environment";
 import { collectExistingWorkflowRunDispatch } from "./workflow-dispatch";
 import { accessibleProjectWhere } from "./project-access";
 import type { ActorScope } from "./actor-scope";
-import type { ClipDub } from "@prisma/client";
+import type { ClipDub, Prisma, PrismaClient } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import {
   clipAspectRatioDbSchema,
@@ -10,23 +10,25 @@ import {
   clipAspectRatioToDb,
   clipExportDurationSec,
   clipSourceEdgeSec,
+  DUB_MAX_CLIP_SECONDS,
+  dubCredits,
   dubTargetLanguageSchema,
   dubVoiceSchema,
   planDubSegments,
-  planLimits,
   requestClipDubSchema,
   workspaceAllowsCapability,
   type ClipAspectRatio,
   resolvePricingTier,
+  type ClipDubQuote,
   type ClipDubSnapshot,
   type RequestClipDubInput,
 } from "@narriflow/validators";
 import { requirePlanFeature } from "./plan-features";
-import {
-  reserveGenerationUsage,
-  summarizeGenerationUsage,
-  type DubUsageSummary,
-} from "./generated-media-usage-ledger";
+import { reserveDubCredits } from "./dub-credits";
+import { getProcessingUsage } from "./processing-usage-runtime";
+import { flushWorkspaceEvents } from "./workspace-event";
+import { flushProjectProgressDrains } from "./progress-outbox";
+import { collectExecutionDispatch } from "./execution-dispatch-runtime";
 import { analyticsService } from "./analytics.service";
 import { presignDownloadUrl } from "./r2-storage";
 import { getLastWorkflowSeq } from "./workflow.service";
@@ -35,24 +37,23 @@ import {
   getWorkflowRunLifecycle,
 } from "./workflow-run-lifecycle";
 import { decodeClipEditorDocumentFromStorage } from "./clip-editor-document-persistence";
-import { frozenDubbingRequestHash } from "./dubbing-policy";
-import { frozenDubbingRequestSchema } from "@narriflow/validators/dubbing-execution";
+import { frozenDubbingRequestSchema, type FrozenDubbingRequest } from "@narriflow/validators/dubbing-execution";
 import {
   ExpectedDomainFailureError,
   type ExpectedDomainFailureCatalog,
 } from "./expected-domain-failure";
 import { requirePrisma } from "./require-prisma";
 import { OPENAI_DUB_VOICE_MODEL, OPENAI_TEXT_MODEL } from "./openai-models";
-import { requireExecutionAdmissionOpen } from "./execution-admission";
+import { assertExecutionAdmissionOpen, requireExecutionAdmissionOpen } from "./execution-admission";
 import {
   admitDubExportWithinTransaction,
   assertClipExportDocumentAllowed,
   clipExportService,
   ClipExportError,
+  type DubExportTarget,
 } from "./clip-export.service";
-import { dubVideoState, type DubVideoSource } from "./dubbing-policy";
+import { dubVideoState, dubVoiceSubjectHash, frozenDubbingRequestHash, type DubVideoSource } from "./dubbing-policy";
 
-const LIVE_DUB: readonly string[] = ["queued", "processing"];
 const LIVE_RUN = ["queued", "running", "waiting"] as const;
 
 const dubbingFailureCatalog = {
@@ -61,12 +62,12 @@ const dubbingFailureCatalog = {
   dub_clip_superseded: "conflict",
   dub_not_found: "missing",
   dub_not_ready: "conflict",
+  dub_price_changed: "conflict",
   dubbing_censor_unsupported: "unprocessable",
   dubbing_clip_too_long: "unprocessable",
   dubbing_idempotency_conflict: "conflict",
   dubbing_idempotency_key_required: "invalid",
   dubbing_in_progress: "conflict",
-  dubbing_outcome_unknown: "conflict",
   dub_transcript_empty: "unprocessable",
   dub_transcript_untimed_cut: "unprocessable",
   dub_transcript_too_long: "unprocessable",
@@ -161,6 +162,78 @@ const dubVideoInclude = {
 
 type ClipDubWithVideo = ClipDub & { export: DubVideoSource["export"] };
 
+type Db = PrismaClient | Prisma.TransactionClient;
+type ParsedDubRequest = ReturnType<typeof requestClipDubSchema.parse>;
+
+const dubSourceInclude = { project: { include: { transcript: { select: { languageCode: true } } } } } as const satisfies Prisma.ClipInclude;
+type DubSource = Prisma.ClipGetPayload<{ include: typeof dubSourceInclude }>;
+
+async function loadDubSource(db: Db, scope: ActorScope, projectId: string, clipId: string): Promise<DubSource> {
+  const source = await db.clip.findFirst({
+    where: { id: clipId, projectId, project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() } },
+    include: dubSourceInclude,
+  });
+  if (!source) throw new DubbingFailureError("clip_not_found", "Clip not found.");
+  return source;
+}
+
+/** The actor's right to dub, read again inside the transaction that accepts it. Returns the Workspace's plan. */
+async function requireDubbingAccess(tx: Prisma.TransactionClient, scope: ActorScope) {
+  const workspace = await tx.workspace.findUniqueOrThrow({ where: { id: scope.workspaceId }, select: { status: true, ownerUserId: true, pricingTier: true } });
+  const membership = await tx.workspaceMember.findUnique({ where: { workspaceId_userId: { workspaceId: scope.workspaceId, userId: scope.actorUserId } }, select: { role: true } });
+  const owner = workspace.ownerUserId === scope.actorUserId;
+  const actor = await tx.user.findUnique({ where: { id: scope.actorUserId }, select: { deletedAt: true } });
+  if (!actor || actor.deletedAt || !owner && !membership || !workspaceAllowsCapability({ role: owner ? "owner" : membership!.role, status: workspace.status }, "processing.consume")) throw new DubbingFailureError("clip_not_found", "Clip not found.");
+  requirePlanFeature(workspace.pricingTier, "dubbing");
+  return workspace.pricingTier;
+}
+
+/** A dub belongs to one editor revision: an edited clip is a new dub, though it may play the same voice. */
+function dubIdentity(source: DubSource, request: ParsedDubRequest) {
+  return { clipId: source.id, targetLanguageCode: request.targetLanguageCode, voice: request.voice, aspectRatio: clipAspectRatioToDb[request.aspectRatio], editorRevision: source.editorRevision };
+}
+const currentDubWhere = (source: DubSource, request: ParsedDubRequest) =>
+  ({ ...dubIdentity(source, request), status: { in: ["queued", "processing", "completed"] } }) satisfies Prisma.ClipDubWhereInput;
+
+type DubPlan = Pick<FrozenDubbingRequest, "segments" | "editedDurationSec" | "sourceLanguageCode"> & { credits: number };
+const dubTranscript = (plan: Pick<DubPlan, "segments">) => plan.segments.map((segment) => segment.text).join(" ");
+
+/** What a dub of the clip as it is now says, and what it costs. Throws the refusal when the clip cannot be dubbed. */
+function planClipDub(source: DubSource, pricingTier: string): DubPlan {
+  const document = decodeClipEditorDocumentFromStorage(source, { durationSec: clipSourceEdgeSec(source.project), wholeSource: source.wholeSource });
+  // Translated words have no source word ids, so there is nothing to mask or beep.
+  if (document.censorSegments.some((segment) => segment.enabled)) throw new DubbingFailureError("dubbing_censor_unsupported", "Dubbing is not available for clips with Auto Censor edits.");
+  // The dub's video is an export of this document: refuse before paid work what the export would refuse.
+  assertClipExportDocumentAllowed(resolvePricingTier(pricingTier), document);
+  // Before the segment plan: a long clip has too many segments as well, and cutting down to those would not be enough.
+  if (clipExportDurationSec({ startSec: document.clipStartSec, endSec: document.clipEndSec, deletedRanges: document.deletedRanges, sceneBlocks: document.sceneBlocks }) > DUB_MAX_CLIP_SECONDS)
+    throw new DubbingFailureError("dubbing_clip_too_long", `Dubbing takes clips of up to ${DUB_MAX_CLIP_SECONDS / 60} minutes. Trim this clip and try again.`);
+  const plan = planDubSegments(document, source.project.transcript?.languageCode ?? null);
+  if (plan.kind === "refused") throw new DubbingFailureError(plan.code, planRefusalMessage[plan.code]);
+  return { segments: [...plan.segments], editedDurationSec: plan.editedDurationSec, credits: dubCredits(plan.editedDurationSec),
+    sourceLanguageCode: source.project.languageCode ?? source.project.transcript?.languageCode ?? null };
+}
+
+async function planDubVoice(source: DubSource, pricingTier: string, request: ParsedDubRequest) {
+  const plan = planClipDub(source, pricingTier);
+  return { ...plan, voiceSubjectHash: await dubVoiceSubjectHash({ ...plan, targetLanguageCode: request.targetLanguageCode, voice: request.voice, model: OPENAI_DUB_VOICE_MODEL }) };
+}
+
+/** The clip's own dub that made this voice. A dub that only plays one is never the answer, so a voice is always one step away. */
+function findDubVoice(db: Db, clipId: string, voiceSubjectHash: string) {
+  return db.clipDub.findFirst({
+    where: { clipId, voiceSubjectHash, status: "completed", voiceDubId: null, audioArtifactId: { not: null }, timingArtifactId: { not: null } },
+    orderBy: { createdAt: "asc" },
+  });
+}
+
+/** Hands a dub's video to a render run in a transaction that is not the lifecycle's, so nothing else collects its events. */
+async function admitDubVideo(tx: Prisma.TransactionClient, target: DubExportTarget) {
+  await admitDubExportWithinTransaction(tx, target);
+  await flushWorkspaceEvents(tx);
+  for (const id of await flushProjectProgressDrains(tx)) collectExecutionDispatch(tx, id);
+}
+
 export class DubbingService {
   async listProjectDubs(
     scope: ActorScope,
@@ -203,57 +276,43 @@ export class DubbingService {
     requirePlanFeature(actor.pricingTier, "dubbing");
 
     const parsed = requestClipDubSchema.parse(input);
-    const aspectRatioDb = clipAspectRatioToDb[parsed.aspectRatio];
-
-    const clip = await prisma.clip.findFirst({
-      where: {
-        id: parsed.clipId,
-        projectId,
-        project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() },
-      },
-    });
-
-    if (!clip) {
-      throw new DubbingFailureError("clip_not_found", "Clip not found.");
-    }
-
-    // A dub belongs to one editor revision: an edited clip is a new dub.
-    const tuple = { clipId: clip.id, targetLanguageCode: parsed.targetLanguageCode, voice: parsed.voice, aspectRatio: aspectRatioDb };
-    const activeStatus = { in: ["queued", "processing", "completed", "unknown"] as Array<ClipDub["status"]> };
-    const activeTuple = { ...tuple, editorRevision: clip.editorRevision, status: activeStatus };
-    const replay = async (dub: ClipDubWithVideo, workflowRunId: string | null) => ({
+    const source = await loadDubSource(prisma, scope, projectId, parsed.clipId);
+    const accepted = async (dub: ClipDubWithVideo, workflowRunId: string | null) => ({
       dub: toDubSnapshot(dub),
       workflowRunId,
       acceptedAt: dub.updatedAt.toISOString(),
       initialSeq: await getLastWorkflowSeq(projectId),
     });
 
-    // An accepted dub replays without another count: completed returns its
-    // output, a live one returns the run that owns it.
-    const existing = await prisma.clipDub.findFirst({ where: activeTuple, include: dubVideoInclude });
-    if (existing?.status === "unknown") throw new DubbingFailureError("dubbing_outcome_unknown", "Dubbing outcome needs review. This request will not be repeated automatically.");
-    if (existing?.status === "completed") return replay(existing, null);
-    if (existing && LIVE_DUB.includes(existing.status)) {
-      if (!existing.workflowRunId) throw new DubbingFailureError("dubbing_in_progress", "The accepted dubbing request is being reconciled.");
-      const run = await prisma.workflowRun.findFirst({
+    // An accepted dub replays without another charge: completed returns its
+    // output, a live one returns the run that owns it. The same request again
+    // keeps the dub it made, also when the clip was edited since.
+    const existing = await prisma.clipDub.findFirst({ where: { workflowRun: { projectId, idempotencyKey, stage: "dubbing" }, status: { not: "failed" } }, include: dubVideoInclude })
+      ?? await prisma.clipDub.findFirst({ where: currentDubWhere(source, parsed), include: dubVideoInclude });
+    if (existing?.status === "completed") return accepted(existing, null);
+    if (existing) {
+      const run = existing.workflowRunId === null ? null : await prisma.workflowRun.findFirst({
         where: { id: existing.workflowRunId, projectId, stage: "dubbing", status: { in: [...LIVE_RUN] } },
         orderBy: { createdAt: "desc" },
         select: { id: true },
       });
-      if (run) {
-        await prisma.$transaction(tx => collectExistingWorkflowRunDispatch(tx, run.id));
-        return replay(existing, run.id);
-      }
-      throw new DubbingFailureError("dubbing_in_progress", "The accepted dubbing request is being reconciled.");
+      if (!run) throw new DubbingFailureError("dubbing_in_progress", "The accepted dubbing request is being reconciled.");
+      await prisma.$transaction(tx => collectExistingWorkflowRunDispatch(tx, run.id));
+      return accepted(existing, run.id);
     }
 
+    // The same words in this voice were paid for before: play them again, free.
+    const planned = await planDubVoice(source, actor.pricingTier, parsed);
+    if (await findDubVoice(prisma, source.id, planned.voiceSubjectHash)) {
+      const reused = await this.reuseDubVoice(prisma, scope, projectId, parsed);
+      if (reused) return accepted(reused, null);
+    }
 
     const environment = readServiceEnvironment();
-    const model = OPENAI_DUB_VOICE_MODEL;
     const translationModel = environment.OPENAI_DUB_TRANSLATION_MODEL ?? environment.OPENAI_CONTENT_MODEL ?? environment.OPENAI_CLIP_MODEL ?? OPENAI_TEXT_MODEL;
     let admitted;
     try {
-      // The dub row, its count, and the Workflow Run commit together.
+      // The dub row, its credits, and the Workflow Run commit together.
       admitted = await getWorkflowRunLifecycle().admitWithHandoff(
         { projectId, idempotencyKey, stage: "dubbing" },
         async (tx, run) => {
@@ -273,43 +332,26 @@ export class DubbingService {
           const own = await tx.clipDub.findFirst({ where: { workflowRunId: run.id }, include: dubVideoInclude });
           if (own) return own;
           if (!run.created) throw new DubbingFailureError("dubbing_idempotency_conflict", "This request key already identifies a different dubbing request.");
-          const workspace = await tx.workspace.findUniqueOrThrow({ where: { id: scope.workspaceId }, select: { status: true, ownerUserId: true, pricingTier: true } });
-          const membership = await tx.workspaceMember.findUnique({ where: { workspaceId_userId: { workspaceId: scope.workspaceId, userId: scope.actorUserId } }, select: { role: true } });
-          const owner = workspace.ownerUserId === scope.actorUserId;
-          const currentActor = await tx.user.findUnique({ where: { id: scope.actorUserId }, select: { deletedAt: true } });
-          if (!currentActor || currentActor.deletedAt || !owner && !membership || !workspaceAllowsCapability({ role: owner ? "owner" : membership!.role, status: workspace.status }, "processing.consume")) throw new DubbingFailureError("clip_not_found", "Clip not found.");
-          requirePlanFeature(workspace.pricingTier, "dubbing");
-          const source = await tx.clip.findFirst({ where: { id: clip.id, projectId, project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() } },
-            include: { project: { include: { transcript: { select: { languageCode: true } } } } } });
-          if (!source) throw new DubbingFailureError("clip_not_found", "Clip not found.");
-          // The identity lookup is for the revision this transaction sees, which may be newer than the one read above.
-          const current = await tx.clipDub.findFirst({ where: { ...tuple, editorRevision: source.editorRevision, status: activeStatus } });
-          if (current?.status === "unknown") throw new DubbingFailureError("dubbing_outcome_unknown", "Dubbing outcome needs review. This request will not be repeated automatically.");
-          if (current) throw new DubbingFailureError("dubbing_in_progress", "Another accepted dubbing request owns this clip and voice.");
-          const document = decodeClipEditorDocumentFromStorage(source, { durationSec: clipSourceEdgeSec(source.project), wholeSource: source.wholeSource });
-          // Translated words have no source word ids, so there is nothing to mask or beep.
-          if (document.censorSegments.some((segment) => segment.enabled)) throw new DubbingFailureError("dubbing_censor_unsupported", "Dubbing is not available for clips with Auto Censor edits.");
-          // The dub's video is an export of this document: refuse before paid work what the export would refuse.
-          assertClipExportDocumentAllowed(resolvePricingTier(workspace.pricingTier), document);
-          // Before the segment plan: a long clip has too many segments as well, and cutting down to those would not be enough.
-          const { maxClipSeconds } = planLimits(workspace.pricingTier).dubs;
-          if (clipExportDurationSec({ startSec: document.clipStartSec, endSec: document.clipEndSec, deletedRanges: document.deletedRanges, sceneBlocks: document.sceneBlocks }) > maxClipSeconds)
-            throw new DubbingFailureError("dubbing_clip_too_long", `Dubbing takes clips of up to ${maxClipSeconds / 60} minutes on your plan. Trim this clip and try again.`);
-          const plan = planDubSegments(document, source.project.transcript?.languageCode ?? null);
-          if (plan.kind === "refused") throw new DubbingFailureError(plan.code, planRefusalMessage[plan.code]);
+          const admission = await requireExecutionAdmissionOpen(tx);
+          const pricingTier = await requireDubbingAccess(tx, scope);
+          // The clip this transaction sees may be newer than the one read above, so its price is worked out again.
+          const source = await loadDubSource(tx, scope, projectId, parsed.clipId);
+          if (await tx.clipDub.findFirst({ where: currentDubWhere(source, parsed), select: { id: true } }))
+            throw new DubbingFailureError("dubbing_in_progress", "Another accepted dubbing request owns this clip and voice.");
+          const plan = await planDubVoice(source, pricingTier, parsed);
+          if (plan.credits > parsed.quotedCredits || await findDubVoice(tx, source.id, plan.voiceSubjectHash))
+            throw new DubbingFailureError("dub_price_changed", "The clip changed, so the price of this dub is different now. Check it and try again.");
           const id = randomUUID();
           const request = frozenDubbingRequestSchema.parse({ version: 1, kind: "dubbing_request", dubId: id, workflowRunId: run.id,
             projectId, workspaceId: scope.workspaceId, actorUserId: scope.actorUserId, clipId: source.id, editorRevision: source.editorRevision, sourceRevision: source.project.sourceRevision,
-            segments: plan.segments, editedDurationSec: plan.editedDurationSec,
-            sourceLanguageCode: source.project.languageCode ?? source.project.transcript?.languageCode ?? null,
-            targetLanguageCode: parsed.targetLanguageCode, voice: parsed.voice, aspectRatio: parsed.aspectRatio, provider: "openai", model, translationModel });
+            segments: plan.segments, editedDurationSec: plan.editedDurationSec, sourceLanguageCode: plan.sourceLanguageCode,
+            targetLanguageCode: parsed.targetLanguageCode, voice: parsed.voice, aspectRatio: parsed.aspectRatio, provider: "openai", model: OPENAI_DUB_VOICE_MODEL, translationModel });
           const [clock] = await tx.$queryRaw<Array<{ now: Date }>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
           if (!clock) throw Error("dubbing_clock_unavailable");
           const acceptedRun = await tx.workflowRun.findUniqueOrThrow({ where: { id: run.id }, select: { deploymentEpoch: true } });
-          const dub = await tx.clipDub.create({ data: { id, projectId, clipId: source.id, aspectRatio: aspectRatioDb, targetLanguageCode: parsed.targetLanguageCode, voice: parsed.voice,
-            model, editorRevision: source.editorRevision, status: "queued", transcriptText: plan.segments.map(segment => segment.text).join(" "), workflowRunId: run.id, frozenRequest: request, requestHash: await frozenDubbingRequestHash(request), createdAt: clock.now, operationDeadlineAt: new Date(clock.now.getTime() + 45 * 60_000), deploymentEpoch: acceptedRun.deploymentEpoch } });
-          await reserveGenerationUsage(tx, { kind: "dub", jobId: dub.id, workspaceId: scope.workspaceId, actorUserId: scope.actorUserId,
-            pricingTier: workspace.pricingTier, now: clock.now, attached: true });
+          const dub = await tx.clipDub.create({ data: { ...dubIdentity(source, parsed), id, projectId, model: request.model, status: "queued", transcriptText: dubTranscript(plan), workflowRunId: run.id,
+            frozenRequest: request, requestHash: await frozenDubbingRequestHash(request), voiceSubjectHash: plan.voiceSubjectHash, createdAt: clock.now, operationDeadlineAt: new Date(clock.now.getTime() + 45 * 60_000), deploymentEpoch: acceptedRun.deploymentEpoch } });
+          await reserveDubCredits(tx, getProcessingUsage(), { admission, workspaceId: scope.workspaceId, actorUserId: scope.actorUserId, projectId, clipId: source.id, dubId: dub.id, credits: plan.credits });
           return { ...dub, export: null };
         },
       );
@@ -331,21 +373,64 @@ export class DubbingService {
     };
   }
 
-  /** The Workspace's dubbing entitlement and monthly count, for the Dubbing panel. */
-  async getDubbingAllowance(scope: ActorScope): Promise<DubUsageSummary> {
-    await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "content.view");
-    return (await summarizeGenerationUsage(scope.workspaceId)).dubs;
+  /**
+   * A dub that plays a voice the clip already has: born completed, free, with a
+   * video of its own. Null when no voice fits the clip as this transaction sees it.
+   */
+  private async reuseDubVoice(prisma: PrismaClient, scope: ActorScope, projectId: string, request: ParsedDubRequest): Promise<ClipDubWithVideo | null> {
+    return prisma.$transaction(async (tx) => {
+      const admission = await getWorkflowRunLifecycle().lockRenderAdmissionWithinTransaction(tx, projectId, scope.workspaceId);
+      assertExecutionAdmissionOpen(admission);
+      const pricingTier = await requireDubbingAccess(tx, scope);
+      const source = await loadDubSource(tx, scope, projectId, request.clipId);
+      const current = await tx.clipDub.findFirst({ where: currentDubWhere(source, request), include: dubVideoInclude });
+      if (current) return current.status === "completed" ? current : null;
+      const plan = await planDubVoice(source, pricingTier, request);
+      const voice = await findDubVoice(tx, source.id, plan.voiceSubjectHash);
+      if (!voice) return null;
+      const now = new Date();
+      const { id } = await tx.clipDub.create({ data: { ...dubIdentity(source, request), projectId, model: voice.model, status: "completed", voiceDubId: voice.id, voiceSubjectHash: plan.voiceSubjectHash,
+        transcriptText: dubTranscript(plan), translatedText: voice.translatedText, audioStorageKey: voice.audioStorageKey, audioSizeBytes: voice.audioSizeBytes, durationSec: voice.durationSec,
+        startedAt: now, completedAt: now, deploymentEpoch: admission.epoch }, select: { id: true } });
+      await admitDubVideo(tx, { dubId: id, projectId, workspaceId: scope.workspaceId, actorUserId: scope.actorUserId, clipId: source.id, aspectRatio: request.aspectRatio, editorRevision: source.editorRevision });
+      return tx.clipDub.findUniqueOrThrow({ where: { id }, include: dubVideoInclude });
+    });
+  }
+
+  /** What dubbing a clip costs as it is now, and the voices it already has. */
+  async quoteClipDub(scope: ActorScope, projectId: string, clipId: string): Promise<ClipDubQuote> {
+    const prisma = requirePrisma();
+    const actor = await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "content.view");
+    const source = await loadDubSource(prisma, scope, projectId, clipId);
+    let plan: DubPlan;
+    try {
+      requirePlanFeature(actor.pricingTier, "dubbing");
+      plan = planClipDub(source, actor.pricingTier);
+    } catch (error) {
+      if (error instanceof ExpectedDomainFailureError) return { kind: "refused", message: error.message };
+      throw error;
+    }
+    const voices = await prisma.clipDub.findMany({
+      where: { clipId, status: "completed", voiceDubId: null, voiceSubjectHash: { not: null } },
+      select: { targetLanguageCode: true, voice: true, voiceSubjectHash: true },
+    });
+    const freeVoices: Extract<ClipDubQuote, { kind: "priced" }>["freeVoices"] = [];
+    for (const row of voices) {
+      const spoken = { targetLanguageCode: dubTargetLanguageSchema.parse(row.targetLanguageCode), voice: dubVoiceSchema.parse(row.voice) };
+      if (await dubVoiceSubjectHash({ ...plan, ...spoken, model: OPENAI_DUB_VOICE_MODEL }) === row.voiceSubjectHash) freeVoices.push(spoken);
+    }
+    return { kind: "priced", credits: plan.credits, freeVoices };
   }
 
   /**
    * Starts the dub's video again: queues its failed export for another render,
    * or creates the export when the dub has none (its admission was refused at
-   * completion). A video that is rendering or ready is returned as it is.
+   * completion). A video that is rendering or ready is returned as it is. The
+   * dub is paid for, so its owner may render it on any plan.
    */
   async renderDubVideo(scope: ActorScope, projectId: string, dubId: string): Promise<ClipDubSnapshot> {
     const prisma = requirePrisma();
-    const actor = await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "processing.consume");
-    requirePlanFeature(actor.pricingTier, "dubbing");
+    await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "processing.consume");
     const load = () => prisma.clipDub.findFirst({
       where: { id: dubId, projectId, project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() } },
       include: dubVideoInclude,
@@ -361,7 +446,7 @@ export class DubbingService {
       try {
         await prisma.$transaction(async (tx) => {
           await requireExecutionAdmissionOpen(tx);
-          await admitDubExportWithinTransaction(tx, {
+          await admitDubVideo(tx, {
             dubId: dub.id,
             projectId,
             workspaceId: scope.workspaceId,
@@ -373,7 +458,7 @@ export class DubbingService {
         });
       } catch (error) {
         if (error instanceof ClipExportError && error.code === "editor_revision_conflict") {
-          throw new DubbingFailureError("dub_clip_superseded", "The clip was edited after this dub was made. Dub the new version.");
+          throw new DubbingFailureError("dub_clip_superseded", "The clip was edited after this dub was made. Dub it again: it is free while the words are the same.");
         }
         throw error;
       }

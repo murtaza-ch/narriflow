@@ -98,12 +98,12 @@ suite("Workflow atomic scheduler handoff", () => {
   }));
   test("accepted live dub replay redelivers its exact driver without another reservation or paid intent", () => scoped(async () => {
     const f = await fixture();
-    const input = { clipId: f.clip.id, targetLanguageCode: "es", voice: "marin" as const, aspectRatio: "9:16" as const };
+    const input = { clipId: f.clip.id, targetLanguageCode: "es", voice: "marin" as const, aspectRatio: "9:16" as const, quotedCredits: 5 };
     const request = () => dubbingService.requestClipDub(f.scope, f.project.id, "dub-handoff", input);
     const accepted = await request();
     const dub = await db.clipDub.findUniqueOrThrow({ where: { id: accepted.dub.id } });
     const run = await db.workflowRun.findUniqueOrThrow({ where: { id: accepted.workflowRunId! } });
-    const usage = await db.generatedMediaUsageReservation.findMany({ where: { jobId: dub.id } });
+    const usage = await db.dubCreditDebit.findMany({ where: { dubId: dub.id } });
     const driver = await db.executionDispatch.findFirstOrThrow({ where: { kind: "operation_driver", subjectId: run.id, wakeKind: null, deadlineKind: null } });
     let calls = 0;
     const replay = await withExecutionDispatches(request, { database: db, deliver: async ids => { expect(ids).toContain(driver.id); calls++; } });
@@ -112,7 +112,7 @@ suite("Workflow atomic scheduler handoff", () => {
     expect(replay.workflowRunId).toBe(run.id);
     expect(await db.clipDub.findUniqueOrThrow({ where: { id: dub.id } })).toEqual(dub);
     expect(await db.workflowRun.findUniqueOrThrow({ where: { id: run.id } })).toEqual(run);
-    expect(await db.generatedMediaUsageReservation.findMany({ where: { jobId: dub.id } })).toEqual(usage);
+    expect(await db.dubCreditDebit.findMany({ where: { dubId: dub.id } })).toEqual(usage);
     expect(await db.executionAttempt.count({ where: { dispatch: { subjectId: run.id } } })).toBe(0);
     expect(await db.clipDub.count({ where: { projectId: f.project.id } })).toBe(1);
   }));

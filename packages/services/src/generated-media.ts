@@ -48,22 +48,17 @@ export interface CreateGeneratedMediaInput {
 }
 
 /**
- * The Workspace generation count. This module only admits `image` requests;
- * a dub reserves and finalizes the same ledger inside its Workflow Run
- * transactions, always as one unit (see `generated-media-usage-ledger.ts`).
+ * The Workspace's count of generated images (see `generated-media-usage-ledger.ts`).
  */
 export interface GenerationUsageLedger {
   reserve(input: {
-    kind: "image";
     jobId: string;
     workspaceId: string;
     actorUserId: string;
     pricingTier: string;
   }): Promise<{ reservationId: string }>;
-  /** Images record the provider's delivered image count; a dub always counts one. */
-  finalize(
-    input: { jobId: string; reservationId: string } & ({ kind: "image"; images: number } | { kind: "dub" }),
-  ): Promise<void>;
+  /** Records the provider's delivered image count. */
+  finalize(input: { jobId: string; reservationId: string; images: number }): Promise<void>;
   release(input: { jobId: string; reservationId: string; reason: string }): Promise<void>;
 }
 

@@ -214,5 +214,6 @@
   "20261223100000_admin_dashboard",
   "20261223110000_admin_list_indexes",
   "20261223120000_editor_package",
-  "20261224100000_content_assets_by_format"
+  "20261224100000_content_assets_by_format",
+  "20261224120000_dub_credits"
 ]

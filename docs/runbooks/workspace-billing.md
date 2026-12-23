@@ -64,7 +64,9 @@ Source credits and length caps use the exact measured duration with a quarter-se
 
 Credits reset on the UTC calendar month, not the Stripe renewal date. There is no per-renewal credit grant: a purchase on October 31 can use October's allowance and then November's before Stripe renews. Seats do not multiply credits. An operator refund is a source-credit correction, never a Stripe money refund.
 
-AI image and dub allowances are counted separately from credits. A known failure or cancellation before usable delivery releases the reservation; an unknown provider outcome keeps it reserved pending reconciliation. Free's lifetime image sample counts only requests admitted under the sample policy, so paid image history is never mistaken for trial use, and downgrading cannot grant a second sample. Fonts and Scene Templates keep their feature gates without count limits.
+A dub costs 5 credits for each started minute of the clip, with the same quarter-second tolerance. The credits are held when the dub is accepted, charged when its voice is ready, and given back when it fails for any reason (ADR 0012, amended 2026-12-24).
+
+AI images are counted separately from credits. A known failure or cancellation before usable delivery releases the reservation; an unknown provider outcome keeps it reserved pending reconciliation. Free's lifetime image sample counts only requests admitted under the sample policy, so paid image history is never mistaken for trial use, and downgrading cannot grant a second sample. Fonts and Scene Templates keep their feature gates without count limits.
 
 The dedicated portal configuration must be active, disable `subscription_update`, allow payment-method updates and invoice history, cancel at period end, and return to the app's `/settings/billing`. Never expose seat quantity editing. Do not configure all six base prices in one portal catalog: Stripe rejects duplicate product/billing-interval choices. Plan changes belong to Workspace Billing, including subscriptions with separate seat items.
 
@@ -114,7 +116,7 @@ Then verify isolated Stripe test customers and, where the paid-period boundary m
 - A Workspace without non-owner members is never restricted by plan: a personal Workspace returns to active Free after paid access ends.
 - Any Workspace whose plan lacks `workspace.members` (everything below Business) and still has non-owner members, Viewers included, is restricted. This covers a Business-to-Pro or Business-to-Creator change as well as paid access ending. The owner retains billing, viewing, downloads, demotions, and removals. Processing, publishing, API/MCP, editing, and every new member (Viewers included) stop until the owner upgrades or removes the members. Once the subscription has verifiably ended, the owner can start Checkout again, for Business only (see Checkout admission). While an unpaid or paused subscription is still open, the owner recovers it in the portal instead. One rule, `projectWorkspaceAccessStatus`, decides this in the same transaction that commits the projection, and every membership change wakes reconciliation so a removal lifts the restriction promptly.
 - New members and invitations require `workspace.members`; below Business they are refused with `plan_feature_required` (HTTP 402).
-- After a downgrade, versioned exports keep their accepted output settings, image and dub requests with durable reservations finish under their accepted grant, and accepted branding or censoring is never silently stripped.
+- After a downgrade, versioned exports keep their accepted output settings, image requests with durable reservations and dubs whose credits are held finish under their accepted grant, and accepted branding or censoring is never silently stripped.
 
 ### Checkout admission
 

@@ -156,7 +156,7 @@ export function purgeAdmissionDue(
   return project.expiresAt.getTime() <= cutoff.getTime() - delay;
 }
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** How long an unresolved provider outcome (a social post still in flight, a dub or
+/** How long an unresolved provider outcome (a social post still in flight, or a
  * generated-media job with an unknown result) may hold a purge. The user's own delete
  * keeps refusing with no limit: `hasUnresolvedProviderOutcome` still detects the
  * uncertainty, and only the purge stops waiting on it. */

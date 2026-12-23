@@ -118,8 +118,8 @@ export function progressReads(scope: WorkspaceScope, projectId: string, work: Pr
 
 /**
  * A run reached a terminal state: everything it produced. The Project detail
- * and clips, the Project's exports and dub allowance, the lists that show its
- * counts and Workspace usage (a finished render settles credits). Preview
+ * (dub prices included) and clips, the Project's exports, the lists that show its
+ * counts and Workspace usage (a finished run settles or returns credits). Preview
  * grants on screen follow the clips the Project read brings; the rest are
  * marked stale.
  */
@@ -134,7 +134,6 @@ function terminalReads(scope: WorkspaceScope, projectId: string): InvalidateQuer
     ...projectCollectionReads(scope),
     ...workspaceUsageReads(scope),
     scoped(scope, "exports"),
-    scoped(scope, "projects", PROJECT_RESOURCES.dubsAllowance, projectId),
     scoped(scope, "ingest", "snapshot", projectId),
   ];
 }

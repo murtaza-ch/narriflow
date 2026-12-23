@@ -57,9 +57,9 @@ export const dubbingCheckpointSchema = z.union([stageCheckpointSchema,
   z.strictObject({ ...checkpoint, stage: z.literal("final_result"), outcome: z.literal("rejected"), providerStage: failedProviderStage,
     httpStatus: z.union([z.literal(400), z.literal(401), z.literal(403), z.literal(404), z.literal(413), z.literal(415), z.literal(422), z.literal(429)]) }),
   z.strictObject({ ...checkpoint, stage: z.literal("final_result"), outcome: z.literal("unknown"), providerStage: failedProviderStage }),
-  /** The placed narration cannot fit the clip: a known failure that releases the monthly count. */
+  /** The placed narration cannot fit the clip: a known failure, so the dub is free. */
   z.strictObject({ ...checkpoint, stage: z.literal("final_result"), outcome: z.literal("unfit"), segmentIndex: z.number().int().nonnegative().max(159) }),
-  /** The voice answered every try but did not read this line: a known failure that releases the monthly count. */
+  /** The voice answered every try but did not read this line: a known failure, so the dub is free. */
   z.strictObject({ ...checkpoint, stage: z.literal("final_result"), outcome: z.literal("unread"), segmentIndex: z.number().int().nonnegative().max(159) }),
   z.strictObject({ ...checkpoint, stage: z.literal("final_result"), outcome: z.literal("completed"),
   audio: measuredFile.extend({ byteLength: z.number().int().positive().max(64 * 1024 ** 2) }),

@@ -1,6 +1,5 @@
 import { Prisma } from "@prisma/client";
 import { lockWorkspaceUsage } from "./processing-usage";
-import { lockGenerationUsage } from "./generated-media-usage-ledger";
 import { appendWorkflowRunDispatch } from "./workflow-dispatch";
 import { appendExecutionDispatch, readExecutionDispatch } from "./execution-dispatch";
 import { collectExecutionDispatch, takeExecutionDispatchIds } from "./execution-dispatch-runtime";
@@ -17,13 +16,13 @@ async function requireProof(tx: Tx, proof: DubbingRestoreProof) {
 }
 
 /** Metadata phase only. Paid intents/results and the original accepted budget
- * survive restore. Final preparation classifies any unsealed paid intent as
- * unknown before it can admit another native attempt. */
+ * survive restore. Final preparation fails a dub with an unsealed paid intent,
+ * free, instead of paying the provider a second time. */
 export async function restoreDubWithinTransaction(tx: Tx, id: string, proof: DubbingRestoreProof): Promise<{ dispatchIds: string[] }> {
   await requireProof(tx, proof);
   const initial = await tx.clipDub.findUnique({ where: { id }, select: { workflowRunId: true, projectId: true, project: { select: { workspaceId: true } } } });
   if (!initial?.workflowRunId) return { dispatchIds: [] };
-  await lockWorkspaceUsage(tx, initial.project.workspaceId);await lockGenerationUsage(tx, initial.project.workspaceId);
+  await lockWorkspaceUsage(tx, initial.project.workspaceId);
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${initial.projectId},0)) IS NULL AS locked`;
   await tx.$queryRaw`SELECT id FROM "Project" WHERE id=${initial.projectId}::uuid FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM "WorkflowRun" WHERE id=${initial.workflowRunId}::uuid FOR UPDATE`;
@@ -51,7 +50,7 @@ function limit(value: number) {
 type Row = { id: string; at: Date; workspaceId: string; projectId: string; workflowRunId: string };
 async function lockParents(tx: Tx, rows: readonly Row[]) {
   const workspaces = [...new Set(rows.map(row => row.workspaceId))].sort();
-  for (const id of workspaces) { await lockWorkspaceUsage(tx, id);await lockGenerationUsage(tx, id); }
+  for (const id of workspaces) await lockWorkspaceUsage(tx, id);
   for (const id of workspaces) await tx.$queryRaw`SELECT id FROM "Workspace" WHERE id=${id}::uuid FOR UPDATE`;
   for (const id of [...new Set(rows.map(row => row.projectId))].sort()) {
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${id},0)) IS NULL AS locked`;

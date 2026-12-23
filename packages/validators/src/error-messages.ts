@@ -183,8 +183,12 @@ export const USER_ERROR_MESSAGES: Record<string, string> = {
 	dubbing_failed: "Voiceover dubbing didn't complete. Please try again.",
 	dub_failed: "Voiceover dubbing didn't complete. Please try again.",
 	dubbing_run_failed: "Voiceover dubbing didn't complete. Please try again.",
-	dubbing_outcome_unknown: "Dubbing outcome needs review. This request will not be repeated automatically.",
-	dub_provider_outcome_unknown: "Dubbing outcome needs review. This request will not be repeated automatically.",
+	dub_provider_outcome_unknown:
+		"We lost the connection to the voice service before the dub was ready. You weren't charged. Please try again.",
+	dub_credits_not_reserved:
+		"This dub couldn't start. You weren't charged. Please try again.",
+	dub_price_changed:
+		"This clip changed, so the dub costs a different amount now. Check the new price, then try again.",
 	dub_transcript_empty:
 		"This clip has no spoken words to dub. Pick a clip with speech.",
 	dub_transcript_untimed_cut:
@@ -200,9 +204,9 @@ export const USER_ERROR_MESSAGES: Record<string, string> = {
 	dub_provider_rejected:
 		"The voice service couldn't dub this clip. Try again or pick another voice or language.",
 	dub_clip_superseded:
-		"This clip was edited after the dub was made. Dub the new version.",
+		"This clip was edited after the dub was made. Dub the new version: it's free while the words are the same.",
 	dubbing_clip_superseded:
-		"This clip was edited after the dub was made. Dub the new version.",
+		"This clip was edited after the dub was made. Dub the new version: it's free while the words are the same.",
 	dub_video_not_started:
 		"The dub video couldn't start. Use Render again to try once more.",
 	export_bundle_source_superseded: "The bundle source changed. Create a new export bundle.",

@@ -37,7 +37,7 @@ import { rawTranscriptWritesEndAt } from "./media-cleanup-contract";
 import { queueExportsFinishedByRun, queueFinishedGenerations } from "./operation-finished";
 import { flushWorkspaceEvents } from "./workspace-event";
 import { collectExecutionDispatch, hasExecutionDispatchCollector, takeExecutionDispatchIds } from "./execution-dispatch-runtime";
-import { finalizeGenerationUsage, releaseFailedDubUsage, lockGenerationUsage } from "./generated-media-usage-ledger";
+import { dubCreditsReserved, endDubsOfDeletedClips, releaseDubCredits, settleDubCredits } from "./dub-credits";
 import { appendWorkflowEvent, type WorkflowEventInput } from "./workflow-event-append";
 import { flushProjectProgressDrains, queueProjectProgressCatchup } from "./progress-outbox";
 import { progressDeliveryPort } from "./progress-delivery";
@@ -1066,7 +1066,6 @@ export class WorkflowRunLifecycle {
       if (input.stage === "dubbing") {
         const project = await tx.project.findUniqueOrThrow({ where: { id: input.projectId }, select: { workspaceId: true } });
         await lockWorkspaceUsage(tx, project.workspaceId);
-        await lockGenerationUsage(tx, project.workspaceId);
       }
       await this.lockAdmissionProject(tx, input.projectId);
       const existing = await tx.workflowRun.findUnique({
@@ -1654,6 +1653,7 @@ export class WorkflowRunLifecycle {
         "detected_clip_replacement",
         origin.projectId,
       );
+      await endDubsOfDeletedClips(tx, { projectId: origin.projectId });
       await tx.clip.deleteMany({ where: { projectId: origin.projectId } });
       if (clips.length > 0) {
         await tx.clip.createMany({
@@ -1732,23 +1732,8 @@ export class WorkflowRunLifecycle {
 
   async markDubProcessingWithinTransaction(tx: TransactionClient, attempt: WorkflowAttemptRef, dubId: string) {
       await this.fenceChildMutation(tx, attempt, "dubbing");
-      // No provider call starts without the dub's own live count.
-      const usage = await tx.generatedMediaUsageReservation.findUnique({
-        where: { jobId: dubId },
-        select: { kind: true, status: true },
-      });
-      if (usage?.kind !== "dub" || usage.status !== "reserved") {
-        await tx.clipDub.updateMany({
-          where: { id: dubId, projectId: attempt.projectId, workflowRunId: attempt.workflowRunId, status: "queued" },
-          data: {
-            status: "failed",
-            workflowAttemptId: attempt.attemptId,
-            errorCode: "dub_usage_not_reserved",
-            completedAt: new Date(),
-          },
-        });
-        return { count: 0 };
-      }
+      // No provider call starts without the dub's own credits on hold.
+      if (!await dubCreditsReserved(tx, dubId)) return { count: 0 };
       return tx.clipDub.updateMany({
         where: { id: dubId, projectId: attempt.projectId, workflowRunId: attempt.workflowRunId, status: "queued" },
         data: {
@@ -1772,10 +1757,8 @@ export class WorkflowRunLifecycle {
         },
         data,
       });
-      // Usable output and its count commit together.
-      if (completed.count === 1) {
-        await finalizeGenerationUsage(tx, { kind: "dub", jobId: dubId, units: 1 });
-      }
+      // Usable output and its charge commit together.
+      if (completed.count === 1) await settleDubCredits(tx, dubId);
       return completed;
   }
 
@@ -2927,7 +2910,7 @@ export class WorkflowRunLifecycle {
           projectId: attempt.projectId,
           workflowRunId: attempt.workflowRunId,
           workflowAttemptId: attempt.attemptId,
-          status: { in: ["failed", "unknown"] },
+          status: "failed",
         },
       }),
     ]);
@@ -3263,15 +3246,10 @@ export class WorkflowRunLifecycle {
               completedAt: new Date(),
             },
       });
-      // A requeued dub keeps its reservation. Only this accepted run can
-      // settle a known failure; an unknown paid outcome keeps its count.
+      // A requeued dub keeps its credits on hold. A failed one is free.
       if (!outcome.requeue) {
-        await releaseFailedDubUsage(tx, {
-          projectId: attempt.projectId,
-          workflowRunId: attempt.workflowRunId,
-          attemptId: attempt.attemptId,
-          reason: outcome.errorCode,
-        });
+        const dub = await tx.clipDub.findUnique({ where: { workflowRunId: attempt.workflowRunId }, select: { id: true, status: true, errorCode: true } });
+        if (dub?.status === "failed") await releaseDubCredits(tx, dub.id, dub.errorCode ?? outcome.errorCode);
       }
     }
     if (attempt.stage === "stt") {

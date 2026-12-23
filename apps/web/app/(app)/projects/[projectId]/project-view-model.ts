@@ -23,7 +23,7 @@ import {
 } from "@narriflow/validators";
 import type { UpgradePrompt } from "../../_components/upgrade";
 import { creditsUpgradePrompt, uploadLengthUpgradePrompt } from "@/lib/authenticated-request-browser";
-import { dubAllowanceUpgradePrompt, featureUpgradePrompt } from "@/lib/feature-upgrade-prompt";
+import { featureUpgradePrompt } from "@/lib/feature-upgrade-prompt";
 import type { PipelineStepView } from "@/lib/project-state";
 import { extractYoutubeId, youtubeFrameUrls } from "../_lib/youtube";
 import { deriveCampaignActionPlan } from "./campaign-command-state";
@@ -101,6 +101,7 @@ export function derivePlanFacts(pricingTier: PricingTier, isPersonalWorkspace: b
 		contentSuiteRequirement: planFeatureRequirement(pricingTier, "content.repurposing")?.message ?? null,
 		contentSuiteUpgrade: featureUpgradePrompt(pricingTier, "content.repurposing", "Upgrade to repurpose your videos"),
 		dubbingRequirement: planFeatureRequirement(pricingTier, "dubbing")?.message ?? null,
+		dubbingUpgrade: featureUpgradePrompt(pricingTier, "dubbing", "Upgrade to dub your clips"),
 	};
 }
 
@@ -342,18 +343,3 @@ export function deriveProjectView(detail: ProjectDetail, project: ProjectRecord)
 }
 
 export type ProjectView = ReturnType<typeof deriveProjectView>;
-
-/** The dubbing offer: a plan that dubs *and* has room after this month's dubs, or none. */
-export function dubbingUpgradeFor(
-	pricingTier: PricingTier,
-	allowance: ProjectDetail["tabData"]["dubAllowance"],
-): UpgradePrompt | null {
-	// Without usage facts, fall back to the plan that dubs at all.
-	const allowanceUpgrade = allowance ? dubAllowanceUpgradePrompt(pricingTier, allowance.used) : null;
-	if (!hasFeature(pricingTier, "dubbing")) {
-		return allowance
-			? allowanceUpgrade && { ...allowanceUpgrade, headline: "Upgrade to dub your clips" }
-			: featureUpgradePrompt(pricingTier, "dubbing", "Upgrade to dub your clips");
-	}
-	return allowance && allowance.remaining <= 0 ? allowanceUpgrade : null;
-}

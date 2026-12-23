@@ -214,6 +214,7 @@ dbDescribe("Vizard expansion PostgreSQL contracts", () => {
 			aspectRatio: "9:16" as const,
 			targetLanguageCode: "es" as const,
 			voice: "marin" as const,
+			quotedCredits: 5,
 		};
 		const request = (key: string) =>
 			dubbingService.requestClipDub(

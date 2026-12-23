@@ -128,6 +128,7 @@ import { detectedClipLibraryPlan, libraryIdsOfDocuments, stripDetectedClipRows, 
 import { acquireLibraryLockShared } from "./library-reference-guard";
 import { decodeSpareMoment, readSpareMomentFacts, type SpareMomentFacts } from "./spare-moment";
 import { transactionConflict } from "./transaction-conflict";
+import { endDubsOfDeletedClips } from "./dub-credits";
 
 export {
   computeDurationOptimality,
@@ -2036,12 +2037,12 @@ export class ClipService {
             classifyR2StorageError(error) === "storage_object_missing",
           async deleteClipRow(input) {
             try {
-              return await prisma.clip.deleteMany({
-                where: {
-                  id: input.clipId,
-                  projectId: input.projectId,
-                  project: { workspaceId: input.workspaceId, ...accessibleProjectWhere() },
-                },
+              return await prisma.$transaction(async (tx) => {
+                await getWorkflowRunLifecycle().lockRenderAdmissionWithinTransaction(tx, input.projectId, input.workspaceId);
+                const where = { id: input.clipId, projectId: input.projectId, project: { workspaceId: input.workspaceId, ...accessibleProjectWhere() } };
+                if (!await tx.clip.findFirst({ where, select: { id: true } })) return { count: 0 };
+                await endDubsOfDeletedClips(tx, { projectId: input.projectId, clipId: input.clipId });
+                return tx.clip.deleteMany({ where });
               });
             } catch {
               throw new ClipActionError(

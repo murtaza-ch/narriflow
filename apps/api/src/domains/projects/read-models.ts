@@ -42,7 +42,7 @@ export interface ProjectReadDeps {
   socialService: Pick<typeof socialService, "listProjectPosts">;
   socialOAuthService: Pick<typeof socialOAuthService, "listAccounts">;
   analyticsService: Pick<typeof analyticsService, "getProjectAnalytics">;
-  dubbingService: Pick<typeof dubbingService, "listProjectDubs" | "getDubbingAllowance">;
+  dubbingService: Pick<typeof dubbingService, "listProjectDubs">;
   brandProfileService: Pick<typeof brandProfileService, "listChoices">;
   reviewService: Pick<typeof reviewService, "internalRoom">;
   workspaceService: Pick<typeof workspaceService, "getWorkspace">;
@@ -217,7 +217,6 @@ export async function readProjectDetail(
     socialAccounts,
     workspace,
     dubs,
-    dubAllowance,
     brandChoices,
     reviewRoom,
     sourceVideo,
@@ -241,7 +240,6 @@ export async function readProjectDetail(
     needsAccounts ? deps.socialOAuthService.listAccounts(actor) : Promise.resolve([]),
     needsAccounts ? deps.workspaceService.getWorkspace(actor.actorUserId, actor.workspaceId) : Promise.resolve(null),
     tab === "dubbing" ? deps.dubbingService.listProjectDubs(actor, projectId) : Promise.resolve([]),
-    tab === "dubbing" ? deps.dubbingService.getDubbingAllowance(actor) : Promise.resolve(null),
     tab === "clips" ? readBrandChoices(deps, actor) : Promise.resolve([]),
     tab === "review" && !viewOnly
       ? deps.reviewService.internalRoom(actor.workspaceId, projectId, canManageReview ? "manage" : "view")
@@ -276,7 +274,6 @@ export async function readProjectDetail(
       socialAccounts,
       workspaceTimezone: workspace?.timezone ?? null,
       dubs,
-      dubAllowance,
       brandChoices,
       reviewRoom,
       sourceVideo,

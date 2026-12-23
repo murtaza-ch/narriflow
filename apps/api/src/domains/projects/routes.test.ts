@@ -165,6 +165,7 @@ describe("project reads", () => {
   });
 
   test("standalone reads return the same named fields as the detail aggregate", async () => {
+    const quoteClipDub = mock(async () => ({ kind: "priced", credits: 5, freeVoices: [] }));
     const app = projectsApp({
       projectService: {
         getLatestContentPack: mock(async () => ({ id: "pack" })),
@@ -173,7 +174,7 @@ describe("project reads", () => {
       },
       getProjectFinishing: mock(async () => null),
       getProcessingUsage: () => ({ projectCreditUsage: mock(async () => ({ spentCredits: 3 })) }),
-      dubbingService: { getDubbingAllowance: mock(async () => ({ remaining: 2 })) },
+      dubbingService: { quoteClipDub },
       presignDownloadUrl: mock(),
     });
     const read = async (path: string) => (await app.request(`/api/projects/${PROJECT_ID}/${path}`, { headers: signedInHeaders })).json();
@@ -181,7 +182,9 @@ describe("project reads", () => {
     expect(await read("workflow-history")).toEqual({ workflowHistory: [{ seq: 1 }] });
     expect(await read("finishing")).toEqual({ finishing: null });
     expect(await read("credit-usage")).toEqual({ creditUsage: { spentCredits: 3 } });
-    expect(await read("dubs/allowance")).toEqual({ allowance: { remaining: 2 } });
+    expect(await read(`dubs/quote?clipId=${PROJECT_ID}`)).toEqual({ kind: "priced", credits: 5, freeVoices: [] });
+    expect(quoteClipDub).toHaveBeenCalledWith(expect.anything(), PROJECT_ID, PROJECT_ID);
+    expect((await app.request(`/api/projects/${PROJECT_ID}/dubs/quote`, { headers: signedInHeaders })).status).toBe(400);
     expect(await read("source-url")).toEqual({ url: null, expiresAt: null });
   });
 

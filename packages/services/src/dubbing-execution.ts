@@ -7,7 +7,7 @@ import { WorkflowRunLifecycle, type WorkflowExecutionReference } from "./workflo
 import { readExecutionDispatch, appendExecutionDispatch, executionDispatchIdentity } from "./execution-dispatch";
 import { takeExecutionDispatchIds, collectExecutionDispatch } from "./execution-dispatch-runtime";
 import { lockWorkspaceUsage } from "./processing-usage";
-import { lockGenerationUsage, releaseGenerationUsage } from "./generated-media-usage-ledger";
+import { dubCreditsReserved, releaseDubCredits } from "./dub-credits";
 import { frozenDubbingRequestHash, dubTranslationRequestBody, dubSpeechIntentHash, dubTimingMatchesRequest, dubTranslatedText, dubbingArtifactBindingHash, shouldTranslateDub, DUBBING_STAGE_OUTPUTS, type DubbingArtifactStage } from "./dubbing-policy";
 import { dubbingInputBinding, encodeDubbingInput, decodeDubbingInput } from "./dubbing-input";
 import { admitMediaCleanupObligations } from "./media-cleanup-admission";
@@ -70,7 +70,7 @@ export class DubbingExecution extends WorkflowRunLifecycle {
       !record || JSON.stringify(record.reference) !== JSON.stringify(reference)) return null;
     const initial = await tx.workflowRun.findUnique({ where: { id: reference.subject.id }, include: { project: { select: { workspaceId: true } } } });
     if (!initial || initial.stage !== "dubbing") return null;
-    await lockWorkspaceUsage(tx, initial.project.workspaceId);await lockGenerationUsage(tx, initial.project.workspaceId);
+    await lockWorkspaceUsage(tx, initial.project.workspaceId);
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${initial.projectId},0)) IS NULL AS locked`;
     await tx.$queryRaw`SELECT id FROM "Project" WHERE id=${initial.projectId}::uuid FOR UPDATE`;
     await tx.$queryRaw`SELECT id FROM "WorkflowRun" WHERE id=${initial.id}::uuid FOR UPDATE`;
@@ -125,7 +125,8 @@ export class DubbingExecution extends WorkflowRunLifecycle {
       state.run.leaseOwner !== context.owner || !state.run.leaseExpiresAt || state.run.leaseExpiresAt <= state.now || state.deadlineAt <= state.now || context.functionName !== "dub_mix") throw new ExecutorControlError("authority_lost");
     return state;
   }
-  /** A paid intent without its committed result: the provider may have charged for it. */
+  /** A paid intent without its committed result: the provider may have charged for it, so this run never asks again.
+   * The dub fails with `dub_provider_outcome_unknown` and costs the user nothing; they may start a new one. */
   private outstanding(dub: Pick<ClipDub, "translationIntentArtifactId" | "translationResultArtifactId" | "speechIntentArtifactId" | "audioArtifactId">) {
     return dub.translationIntentArtifactId !== null && dub.translationResultArtifactId === null || dub.speechIntentArtifactId !== null && dub.audioArtifactId === null;
   }
@@ -178,7 +179,6 @@ export class DubbingExecution extends WorkflowRunLifecycle {
       if (evidence.outcome === "unfit" || evidence.outcome === "unread") {
         if (!state.dub.speechIntentArtifactId || state.dub.timingArtifactId || state.dub.audioArtifactId || state.dub.outcomeArtifactId || evidence.segmentIndex >= state.request.segments.length) throw new ExecutorControlError("artifact_invalid");
         await checkpointObject(tx, state.dub.speechIntentArtifactId, input.requestHash, "speech_intent", state.run.id);
-        // A known failure, not an unknown paid outcome: the lifecycle releases the count with the failed dub.
         const code = evidence.outcome === "unfit" ? "dub_narration_unfit" : "dub_provider_rejected";
         await tx.clipDub.update({ where: { id: state.dub.id }, data: { status: "failed", errorCode: code, completedAt: state.now, outcomeArtifactId: artifact.artifactId } });
         return super.failExecution(tx, ref, context, { failureCode: code, retryable: false });
@@ -188,8 +188,8 @@ export class DubbingExecution extends WorkflowRunLifecycle {
         const resultId = evidence.providerStage === "translation" ? state.dub.translationResultArtifactId : state.dub.audioArtifactId;
         if (!intentId || resultId || state.dub.outcomeArtifactId) throw new ExecutorControlError("artifact_invalid");
         await checkpointObject(tx, intentId, input.requestHash, evidence.providerStage === "translation" ? "translation_intent" : "speech_intent", state.run.id);
-        const unknown = evidence.outcome === "unknown", code = unknown ? "dub_provider_outcome_unknown" : "dub_provider_rejected";
-        await tx.clipDub.update({ where: { id: state.dub.id }, data: { status: unknown ? "unknown" : "failed", errorCode: code, completedAt: state.now, outcomeArtifactId: artifact.artifactId } });
+        const code = evidence.outcome === "unknown" ? "dub_provider_outcome_unknown" : "dub_provider_rejected";
+        await tx.clipDub.update({ where: { id: state.dub.id }, data: { status: "failed", errorCode: code, completedAt: state.now, outcomeArtifactId: artifact.artifactId } });
         return super.failExecution(tx, ref, context, { failureCode: code, retryable: false });
       }
       if (this.outstanding(state.dub) || !state.dub.audioArtifactId || !state.dub.timingArtifactId || !state.dub.translationResultArtifactId || !state.dub.translatedText || state.dub.outcomeArtifactId) throw new ExecutorControlError("artifact_invalid");
@@ -232,7 +232,7 @@ export class DubbingExecution extends WorkflowRunLifecycle {
   override async failExecution(tx: Tx, ref: WorkflowExecutionReference, context: ExecutorMutationContext, failure: ExecutorFailureInput): Promise<ExecutorMutationResult> {
     const state = await this.owned(tx, ref, context);
     if (this.outstanding(state.dub)) {
-      await tx.clipDub.update({ where: { id: state.dub.id }, data: { status: "unknown", errorCode: "dub_provider_outcome_unknown", completedAt: state.now } });
+      await tx.clipDub.update({ where: { id: state.dub.id }, data: { status: "failed", errorCode: "dub_provider_outcome_unknown", completedAt: state.now } });
       return super.failExecution(tx, ref, context, { failureCode: "dub_provider_outcome_unknown", retryable: false });
     }
     return super.failExecution(tx, ref, context, failure);
@@ -240,7 +240,7 @@ export class DubbingExecution extends WorkflowRunLifecycle {
   override async releaseExecution(tx: Tx, ref: WorkflowExecutionReference, context: ExecutorMutationContext, release: ExecutorReleaseInput): Promise<ExecutorMutationResult> {
     const state = await this.owned(tx, ref, context);
     if (this.outstanding(state.dub)) {
-      await tx.clipDub.update({ where: { id: state.dub.id }, data: { status: "unknown", errorCode: "dub_provider_outcome_unknown", completedAt: state.now } });
+      await tx.clipDub.update({ where: { id: state.dub.id }, data: { status: "failed", errorCode: "dub_provider_outcome_unknown", completedAt: state.now } });
       return super.failExecution(tx, ref, context, { failureCode: "dub_provider_outcome_unknown", retryable: false });
     }
     return super.releaseExecution(tx, ref, context, release);
@@ -252,10 +252,10 @@ export class DubbingExecution extends WorkflowRunLifecycle {
     const state = await this.current(tx, reference, false);
     if (state && this.outstanding(state.dub) && state.run.status === "running" && state.run.attemptId === attemptToken && state.run.leaseOwner && state.run.leaseExpiresAt &&
       Math.min(state.run.leaseExpiresAt.getTime(), state.deadlineAt.getTime()) <= state.now.getTime()) {
-      await tx.clipDub.update({ where: { id: state.dub.id }, data: { status: "unknown", errorCode: "dub_provider_outcome_unknown", completedAt: state.now } });
+      await tx.clipDub.update({ where: { id: state.dub.id }, data: { status: "failed", errorCode: "dub_provider_outcome_unknown", completedAt: state.now } });
       await new WorkflowRunLifecycle({ prisma: this.database, leaseOwner: state.run.leaseOwner }).failAttemptWithinTransaction(tx,
         { workflowRunId: state.run.id, projectId: state.run.projectId, stage: "dubbing", attemptId: attemptToken, attemptCount: state.run.attemptCount },
-        new WorkflowFailure("dub_provider_outcome_unknown", "permanent", "Dubbing outcome needs review"), { expiredLeaseOnly: true });
+        new WorkflowFailure("dub_provider_outcome_unknown", "permanent", "The voice provider's answer was lost"), { expiredLeaseOnly: true });
       const wake = await appendExecutionDispatch(tx, { ...reference, kind: "operation_driver", dueAt: state.now, wakeKind: "execution_finished" });
       collectExecutionDispatch(tx, wake.reference.dispatchId);return { kind: "expired", dispatchIds: [wake.reference.dispatchId] };
     }
@@ -270,9 +270,9 @@ export class DubbingExecution extends WorkflowRunLifecycle {
     return this.finishAccepted(tx, state, reference, reason);
   }
   private async finishAccepted(tx: Tx, state: { run: WorkflowRun; dub: ClipDub; now: Date }, reference: ExecutionDispatchReference, reason: string) {
-    const ambiguous = this.outstanding(state.dub), code = ambiguous ? "dub_provider_outcome_unknown" : reason;
-    await tx.clipDub.update({ where: { id: state.dub.id }, data: { status: ambiguous ? "unknown" : "failed", errorCode: code, completedAt: state.now } });
-    if (!ambiguous) await releaseGenerationUsage(tx, { kind: "dub", jobIds: [state.dub.id], reason: code });
+    const code = this.outstanding(state.dub) ? "dub_provider_outcome_unknown" : reason;
+    await tx.clipDub.update({ where: { id: state.dub.id }, data: { status: "failed", errorCode: code, completedAt: state.now } });
+    await releaseDubCredits(tx, state.dub.id, code);
     await tx.workflowRun.update({ where: { id: state.run.id }, data: { status: state.run.status === "cancelled" ? "cancelled" : "failed", progress: 100, errorCode: code, requestedCount: 1, succeededCount: 0, failedCount: 1,
       leaseOwner: null, leaseExpiresAt: null, heartbeatAt: null, nextAttemptAt: null, nextPollAt: null } });
     await appendWorkflowEvent(tx, { workflowRunId: state.run.id, projectId: state.run.projectId, attemptId: state.run.attemptId ?? state.dub.workflowAttemptId ?? state.dub.id,
@@ -306,13 +306,13 @@ export class DubbingExecution extends WorkflowRunLifecycle {
       const watch = await appendExecutionDispatch(tx, { ...reference, dueAt: state.deadlineAt, deadlineKind: "operation", observedDeadlineAt: state.deadlineAt });
       if (!state.run.operationDeadlineAt) await tx.workflowRun.update({ where: { id: state.run.id }, data: { operationDeadlineAt: state.deadlineAt } });
       else if (state.run.operationDeadlineAt.getTime() !== state.deadlineAt.getTime()) throw Error("dubbing_deadline_invalid");
-      return { ...state, watch };
+      return { ...state, watch, reserved: await dubCreditsReserved(tx, state.dub.id) };
     });
     if (!initial) return { kind: "superseded" };
     // Past the deadline this step does the watchdog's work itself, also when the watchdog can no longer be delivered.
     if (initial.deadlineAt > initial.now) await this.dubbingDependencies.register([initial.watch.reference.dispatchId]);
-    if (initial.run.status === "queued" && !initial.run.attemptId && this.outstanding(initial.dub)) {
-      await this.transition(async tx => { const state = await this.current(tx, reference, false);if (state) await this.failUnowned(tx, state, reference, "dub_provider_outcome_unknown"); });
+    if (initial.run.status === "queued" && !initial.run.attemptId && (this.outstanding(initial.dub) || !initial.reserved)) {
+      await this.transition(async tx => { const state = await this.current(tx, reference, false);if (state) await this.failUnowned(tx, state, reference, "dub_credits_not_reserved"); });
       return { kind: "terminal" };
     }
     if (initial.deadlineAt <= initial.now) {

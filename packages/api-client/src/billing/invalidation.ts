@@ -36,7 +36,7 @@ export async function invalidateBillingDependents(
     invalidateBrand(queryClient, scope),
     invalidateScoped(queryClient, scope, "projects", PROJECT_RESOURCES.detail),
     invalidateScoped(queryClient, scope, "projects", PROJECT_RESOURCES.snapshot),
-    invalidateScoped(queryClient, scope, "projects", PROJECT_RESOURCES.dubsAllowance),
+    invalidateScoped(queryClient, scope, "projects", PROJECT_RESOURCES.dubQuote),
     invalidateScoped(queryClient, scope, "automation", "overview"),
     invalidateScoped(queryClient, scope, "clips"),
     invalidateScoped(queryClient, scope, "exports"),

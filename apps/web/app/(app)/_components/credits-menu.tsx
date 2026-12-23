@@ -171,7 +171,7 @@ export function CreditsMenu({
                       {reservedPct > 0 ? <Box h="full" flex={reservedPct} borderRadius="full" bg={`${palette}.solid`} opacity={0.4} /> : null}
                     </Flex>
                   </Box>
-                  <Text mt="2" fontSize="12px" color="fg.muted" fontVariantNumeric="tabular-nums" title={reservedCredits > 0 ? "Reserved credits are held for videos still processing." : undefined}>
+                  <Text mt="2" fontSize="12px" color="fg.muted" fontVariantNumeric="tabular-nums" title={reservedCredits > 0 ? "Reserved credits are held for work still in progress." : undefined}>
                     {usage}
                   </Text>
                   {status ? (

@@ -6,7 +6,6 @@ export const dubStatusSchema = z.enum([
   "processing",
   "completed",
   "failed",
-  "unknown",
 ]);
 
 /** The languages a dub can be made in, in the order the app lists them. What the
@@ -65,7 +64,32 @@ export const requestClipDubSchema = z.object({
   aspectRatio: clipAspectRatioSchema.default("9:16"),
   targetLanguageCode: dubTargetLanguageSchema,
   voice: dubVoiceSchema.default("marin"),
+  /** The price the person was shown, 0 for a voice they already have. A dub that costs more now is refused. */
+  quotedCredits: z.number().int().nonnegative(),
 });
+
+export const clipDubQuoteQuerySchema = z.object({ clipId: z.string().uuid() });
+
+/** What dubbing a clip costs as it is now. A voice in `freeVoices` was already paid for: the same words in
+ *  another format, or after an edit that leaves the words alone, cost nothing. */
+export const clipDubQuoteSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("priced"),
+    credits: z.number().int().positive(),
+    freeVoices: z.array(z.object({ targetLanguageCode: dubTargetLanguageSchema, voice: dubVoiceSchema })),
+  }),
+  z.object({ kind: z.literal("refused"), message: z.string() }),
+]);
+
+/** The credits a dub of this language and voice costs under a quote. */
+export function quotedDubCredits(
+  quote: Extract<ClipDubQuote, { kind: "priced" }>,
+  dub: { targetLanguageCode: DubTargetLanguage; voice: DubVoice },
+): number {
+  return quote.freeVoices.some((free) => free.targetLanguageCode === dub.targetLanguageCode && free.voice === dub.voice)
+    ? 0
+    : quote.credits;
+}
 
 export const clipDubSnapshotSchema = z.object({
   id: z.string().uuid(),
@@ -97,5 +121,6 @@ export const dubDownloadQuerySchema = z.object({
 export type DubStatus = z.infer<typeof dubStatusSchema>;
 export type DubVideo = z.infer<typeof dubVideoSchema>;
 export type RequestClipDubInput = z.infer<typeof requestClipDubSchema>;
+export type ClipDubQuote = z.infer<typeof clipDubQuoteSchema>;
 export type ClipDubSnapshot = z.infer<typeof clipDubSnapshotSchema>;
 export type DubDownloadQuery = z.infer<typeof dubDownloadQuerySchema>;

@@ -16,7 +16,7 @@ const object = { storageKey: "execution/source", etag: '"frozen"', byteLength: 1
 const requestHash = "d".repeat(64);
 
 /** The rows a render group of one export reads, as plain data behind the transaction. */
-async function harness(options: { dub: boolean; dubOverrides?: Record<string, unknown>; sceneImage?: { deletedAt: Date | null }; layout?: { frozen: unknown; live: unknown; prepared: unknown }; projectId?: string; documentOver?: Record<string, unknown>;
+async function harness(options: { dub: boolean; reusedVoice?: boolean; dubOverrides?: Record<string, unknown>; sceneImage?: { deletedAt: Date | null }; layout?: { frozen: unknown; live: unknown; prepared: unknown }; projectId?: string; documentOver?: Record<string, unknown>;
   /** A Media Overlay on one library picture (`purged`: its stored object is gone). */
   overlay?: { deletedAt?: Date | null };
   /** The export's kind; `sealedAs` is what the group's identity says when the two disagree. */
@@ -27,7 +27,7 @@ async function harness(options: { dub: boolean; dubOverrides?: Record<string, un
   purged?: string[];
   /** Music Blocks on library audio rows: a Workspace's own and a curated one, each possibly soft-deleted. */
   music?: { own?: { deletedAt: Date | null }; curated?: { deletedAt: Date | null } } }) {
-  const ids = { project: options.projectId ?? id(), workspace: id(), clip: id(), run: id(), group: id(), render: id(), exported: id(), variant: id(), dub: id(), audio: id(), timing: id(), image: id(), overlay: id(), ownMusic: id(), curatedMusic: id() };
+  const ids = { project: options.projectId ?? id(), workspace: id(), clip: id(), run: id(), group: id(), render: id(), exported: id(), variant: id(), dub: id(), voice: id(), audio: id(), timing: id(), image: id(), overlay: id(), ownMusic: id(), curatedMusic: id() };
   const parsed = editorDocumentSchema.parse({ ...documents.cases["solo-auto-vertical"].document, ...options.documentOver });
   const picture = { kind: "image", contentType: "image/png", width: 640, height: 480, durationSec: null };
   const image = { id: ids.image, ...picture, fingerprint: "b".repeat(64), storageKey: "assets/scene.png", sizeBytes: 90_000n, deletedAt: options.sceneImage?.deletedAt ?? null };
@@ -75,7 +75,9 @@ async function harness(options: { dub: boolean; dubOverrides?: Record<string, un
     renderGroup: { findUniqueOrThrow: async () => group },
     clipRender: { findMany: async () => [render] },
     clipExport: { findMany: async () => [{ dubId: options.dub ? ids.dub : null, kind: options.kind ?? "video" }] },
-    clipDub: { findUnique: async () => { reads.push("dub"); return dubRow; } },
+    clipDub: { findUnique: async () => { reads.push("dub"); return options.reusedVoice
+      ? { ...dubRow, id: ids.dub, requestHash: null, audioArtifactId: null, timingArtifactId: null, voiceDub: { ...dubRow, id: ids.voice, editorRevision: 3 } }
+      : { ...dubRow, voiceDub: null }; } },
     executionArtifact: { findMany: async () => { reads.push("artifacts"); return artifacts; } },
     clip: { findFirst: async () => ({ index: 0, title: null, hookText: "live", category: "hook", layoutEvidence: options.layout?.live ?? null }) },
     // Behaves like the query: a `deletedAt: null` filter hides a soft-deleted row.
@@ -87,7 +89,7 @@ async function harness(options: { dub: boolean; dubOverrides?: Record<string, un
         (clause.userId !== null || row.userId === null) && row.workspaceId === clause.workspaceId && (clause.deletedAt !== null || row.deletedAt === null))) },
   };
   const database = { $transaction: async (work: (value: unknown) => unknown) => work(tx) } as unknown as PrismaClient;
-  const timing = { version: 1, kind: "dubbing_checkpoint", dubId: ids.dub, requestHash, stage: "timing", segments: [
+  const timing = { version: 1, kind: "dubbing_checkpoint", dubId: options.reusedVoice ? ids.voice : ids.dub, requestHash, stage: "timing", segments: [
     { startSec: 0.2, endSec: 1, tempo: 1, words: [{ text: "ہیلو", spaceBefore: false, startSec: 0.2, endSec: 0.6 }, { text: "دنیا", spaceBefore: true, startSec: 0.6, endSec: 1 }] }] };
   const headed: string[] = [], jsonRead: Array<{ artifactId: string; role: string; byteLength: bigint }> = [];
   const snapshot = createRenderInputSnapshot(database, {
@@ -98,6 +100,12 @@ async function harness(options: { dub: boolean; dubOverrides?: Record<string, un
 }
 
 describe("a render group's frozen input", () => {
+  test("a dub that plays an earlier dub's voice renders with that dub's audio and words", async () => {
+    const own = await (await harness({ dub: true })).run();
+    const reused = await (await harness({ dub: true, reusedVoice: true })).run();
+    expect(reused.dub).toEqual(own.dub);
+  });
+
   test("a dub's export carries the committed narration and its caption words", async () => {
     const { ids, headed, jsonRead, run } = await harness({ dub: true });
     const input = await run();

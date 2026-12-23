@@ -279,13 +279,6 @@ export function upgradePromptFromFailure(
         highlight: `${images} AI images ${period === "month" ? "a month" : "to try"}`,
       };
     }
-    if (limit === "dubs") {
-      return {
-        tier: required,
-        headline,
-        highlight: `${plan.limits.dubs.perMonth} dubs a month`,
-      };
-    }
     if (limit === "contentGenerations") {
       return {
         tier: required,

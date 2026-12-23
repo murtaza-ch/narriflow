@@ -9,7 +9,7 @@ import {
 } from "./generated-media";
 import { generatedImageProviderConfigured } from "./generation-usage";
 import { generatedMediaPromptProtectionFromEnv } from "./generated-media-prompt-protection";
-import { summarizeGenerationUsage } from "./generated-media-usage-ledger";
+import { summarizeGeneratedImageUsage } from "./generated-media-usage-ledger";
 import { headObject, putObjectBytes, presignDownloadUrl } from "./r2-storage";
 import { isExecutionSinglePut } from "@narriflow/validators/execution-transfer";
 import type { ExecutionArtifact } from "@prisma/client";
@@ -182,7 +182,7 @@ export class GeneratedMediaService {
 			.then(() => this.factory().cancel(scope, id));
 	}
 	async usageSummary(scope: BrandActorScope) {
-		return (await summarizeGenerationUsage(scope.workspaceId)).images;
+		return summarizeGeneratedImageUsage(scope.workspaceId);
 	}
 	inspectForOperator(workspaceId: string, id: string) {
 		return this.factory().inspect(workspaceId, id);

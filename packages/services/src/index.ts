@@ -328,12 +328,8 @@ export {
 	GeneratedMediaService,
 } from "./generated-media-runtime";
 export {
-	summarizeGenerationUsage,
-	type DubUsageSummary,
+	summarizeGeneratedImageUsage,
 	type GeneratedImageUsageSummary,
-	type GenerationAllowanceSummary,
-	type GenerationUsageKind,
-	type GenerationUsageSummary,
 } from "./generated-media-usage-ledger";
 export {
 	GeneratedMediaJobError,

@@ -37,12 +37,13 @@ export function createRenderInputSnapshot(database: PrismaClient, dependencies: 
       if (dubIds.length > 1 || dubIds.length === 1 && exports.some(value => !value.dubId)) throw new Error("render_input_invalid");
       let dub: RenderDubSource | null = null;
       if (dubIds[0]) {
-        const row = await tx.clipDub.findUnique({ where: { id: dubIds[0] } });
-        if (!row?.audioArtifactId || !row.timingArtifactId) throw new Error("render_input_invalid");
-        const artifacts = await tx.executionArtifact.findMany({ where: { id: { in: [row.audioArtifactId, row.timingArtifactId] } } });
-        const audio = artifacts.find(value => value.id === row.audioArtifactId), timing = artifacts.find(value => value.id === row.timingArtifactId);
+        const row = await tx.clipDub.findUnique({ where: { id: dubIds[0] }, include: { voiceDub: true } });
+        const voice = row?.voiceDub ?? row;
+        if (!row || !voice?.audioArtifactId || !voice.timingArtifactId) throw new Error("render_input_invalid");
+        const artifacts = await tx.executionArtifact.findMany({ where: { id: { in: [voice.audioArtifactId, voice.timingArtifactId] } } });
+        const audio = artifacts.find(value => value.id === voice.audioArtifactId), timing = artifacts.find(value => value.id === voice.timingArtifactId);
         if (!audio || !timing) throw new Error("render_input_invalid");
-        dub = { dub: row, audio, timing };
+        dub = { dub: row, voice, audio, timing };
       }
       const clip = await tx.clip.findFirst({ where: { id: group.clipId, projectId: project.id } });
       const stored = (variants[0]!.exportVariant ? variants[0]!.clipSnapshot : clip) as Record<string, unknown> | null;
@@ -87,7 +88,7 @@ export function createRenderInputSnapshot(database: PrismaClient, dependencies: 
     const dubAudio = dubObjects ? await freeze(dubObjects.audio.storageKey, dubObjects.audio.sha256, dubObjects.audio.byteLength) : null;
     if (metadata.dub && dubObjects && (!dubAudio || dubAudio.etag !== dubObjects.audio.etag)) throw new Error("render_input_unavailable");
     const dubInput = metadata.dub && dubAudio ? { audio: { name: "dub_audio", object: dubAudio }, language: metadata.dub.dub.targetLanguageCode,
-      segments: renderDubSegments(await dependencies.readArtifactJson(renderDubTimingArtifact(metadata.dub.timing), 1024 ** 2), metadata.dub.dub) } : null;
+      segments: renderDubSegments(await dependencies.readArtifactJson(renderDubTimingArtifact(metadata.dub.timing), 1024 ** 2), metadata.dub.voice) } : null;
     const brand = brandTemplateSnapshotSchema.safeParse(project.brandSnapshot);
     const logoObject = brand.success && brand.data.logoStorageKey ? await freeze(brand.data.logoStorageKey) : null;
     const variants = metadata.variants.map(variant => ({ renderId: variant.id, aspectRatio: variant.aspectRatio, resolution: variant.resolution,

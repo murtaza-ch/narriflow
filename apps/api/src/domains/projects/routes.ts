@@ -14,6 +14,7 @@ import { socialService } from "@narriflow/services/social.service";
 import { workspaceLibraryService } from "@narriflow/services/workspace-library.service";
 import { workspaceService } from "@narriflow/services/workspace.service";
 import {
+  clipDubQuoteQuerySchema,
   dubDownloadQuerySchema,
   generateContentSuiteRequestSchema,
   generateProjectRequestSchema,
@@ -302,9 +303,9 @@ export function createProjectsRoutes(deps: ProjectsRouteDeps) {
       return c.json({ dubs }, 200);
     })
 
-    .get("/projects/:id/dubs/allowance", async (c) => {
-      const allowance = await dubbingService.getDubbingAllowance(getActor(c));
-      return c.json({ allowance }, 200);
+    .get("/projects/:id/dubs/quote", validate("query", clipDubQuoteQuerySchema), async (c) => {
+      const quote = await dubbingService.quoteClipDub(getActor(c), c.req.param("id"), c.req.valid("query").clipId);
+      return c.json(quote, 200);
     })
 
     .post(

@@ -62,7 +62,7 @@ const ALLOWED = [
   "GET /api/projects/:id/credit-usage",
   "GET /api/projects/:id/detail",
   "GET /api/projects/:id/dubs",
-  "GET /api/projects/:id/dubs/allowance",
+  "GET /api/projects/:id/dubs/quote",
   "GET /api/projects/:id/export-bundles",
   "GET /api/projects/:id/export-bundles/:bundleId",
   "GET /api/projects/:id/finishing",

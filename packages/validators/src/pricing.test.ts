@@ -8,6 +8,7 @@ import {
   contentGenerationRequirement,
   creditDebitSeconds,
   creditsForSourceSeconds,
+  dubCredits,
   sourceExceedsLimit,
   hasFeature,
   libraryFontRequirement,
@@ -62,7 +63,6 @@ describe("pricing tiers", () => {
       limits.brandFonts ?? Number.POSITIVE_INFINITY,
       limits.socialDestinations,
       limits.autopilotRules,
-      limits.dubs.perMonth,
       limits.generatedImages.concurrency,
     ];
     for (let i = 1; i < plans.length; i += 1) {
@@ -86,7 +86,6 @@ describe("pricing tiers", () => {
   test("a feature is enabled exactly when its count allows something", () => {
     const counted: Array<[PlanFeature, (limits: PlanLimits) => number]> = [
       ["generated.images", (limits) => limits.generatedImages.count],
-      ["dubbing", (limits) => limits.dubs.perMonth],
       ["publishing.schedule", (limits) => limits.socialDestinations],
       ["automation.autopilot", (limits) => limits.autopilotRules],
       ["brand.profiles", (limits) => limits.brandProfiles],
@@ -200,9 +199,10 @@ describe("pricing tiers", () => {
     });
   });
 
-  test("dubs have a clip length whenever they are included", () => {
-    for (const plan of plans)
-      expect(plan.limits.dubs.maxClipSeconds > 0).toBe(plan.limits.dubs.perMonth > 0);
+  test("dubbing comes with Pro and Business and costs 5 credits a started clip minute", () => {
+    expect(PRICING_TIER_ORDER.filter((tier) => hasFeature(tier, "dubbing"))).toEqual(["pro", "business"]);
+    // The same margin as an import: a 60-second clip that measures 60.2 is one minute.
+    expect([1, 30, 45, 60, 60.2, 61, 90, 120.2, 121, 180].map(dubCredits)).toEqual([5, 5, 5, 5, 5, 10, 10, 10, 15, 15]);
   });
 
   test("motion graphics come with every paid plan", () => {

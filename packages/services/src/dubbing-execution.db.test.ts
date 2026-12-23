@@ -5,7 +5,7 @@ import { PrismaClient } from "@prisma/client";
 import { assertExecutionDatabaseTestTarget } from "./execution-db-test-support";
 import { frozenDubbingRequestSchema } from "@narriflow/validators/dubbing-execution";
 import { frozenDubbingRequestHash, dubTranslationRequestBody, dubSpeechIntentHash, dubbingArtifactBindingHash } from "./dubbing-policy";
-import { reserveGenerationUsage } from "./generated-media-usage-ledger";
+import { processingPeriodStart } from "@narriflow/validators";
 import { WorkflowRunLifecycle } from "./workflow-run-lifecycle";
 import { OPENAI_DUB_VOICE_MODEL } from "./openai-models";
 import { withServiceEnvironment } from "./runtime-environment";
@@ -40,7 +40,7 @@ suite("Native Dubbing execution", () => {
     const dub = await db.$transaction(async tx => {
       const row = await tx.clipDub.create({ data: { id, projectId: project.id, clipId: clip.id, workflowRunId: run.id, targetLanguageCode: "es", voice: "marin", model: request.model, editorRevision: clip.editorRevision,
         frozenRequest: request, requestHash: await frozenDubbingRequestHash(request), createdAt, operationDeadlineAt: new Date(createdAt.getTime() + 45 * 60_000), deploymentEpoch: epoch } });
-      await reserveGenerationUsage(tx, { kind: "dub", jobId: id, workspaceId: workspace.id, actorUserId: user.id, pricingTier: "business", now: createdAt, attached: true });
+      await tx.dubCreditDebit.create({ data: { dubId: id, workspaceId: workspace.id, actorUserId: user.id, projectId: project.id, clipId: clip.id, periodStart: processingPeriodStart(createdAt), debitSeconds: 300 } });
       return row;
     });
     const reference = (await db.$transaction(tx => new WorkflowRunLifecycle({ prisma: db }).dispatchRunWithinTransaction(tx, run.id))).reference;
@@ -74,7 +74,7 @@ suite("Native Dubbing execution", () => {
       const send = (command: unknown) => withServiceEnvironment({}, () => execution.control.execute({ command, verifiedRequest: verified() }));
       await send({ action: "acquire", ...fence, leaseSeconds: 120 });await send({ action: "process-start", fence });
       await withServiceEnvironment({}, () => execution.transfer.execute({ command: { action: "work-package", fence }, verifiedRequest: verified() }));
-      const reservation = await db.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: f.dub.id } });
+      const reservation = await db.dubCreditDebit.findUniqueOrThrow({ where: { dubId: f.dub.id } });
       async function checkpoint(stage: "translation_intent" | "translation_result" | "speech_intent", fields: object) {
         const bindingHash = await dubbingArtifactBindingHash(f.dub.requestHash!, stage);
         const assignment = await db.executionArtifact.findFirstOrThrow({ where: { attemptToken: fence.attemptToken, bindingHash } });
@@ -100,7 +100,7 @@ suite("Native Dubbing execution", () => {
       const speech = await checkpoint("speech_intent", { bodySha256: await dubSpeechIntentHash(f.request, translated) });
       expect(speech.assignment.maxBytes).toBe(65536n);expect((await send(speech.command)).disposition).toBe("committed");
       expect(await db.clipDub.findUniqueOrThrow({ where: { id: f.dub.id } })).toMatchObject({ translationResultArtifactId: result.assignment.id, speechIntentArtifactId: speech.assignment.id, translatedText: translated.map(line => line.text).join(" "), operationDeadlineAt: f.dub.operationDeadlineAt });
-      expect(await db.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: f.dub.id } })).toEqual(reservation);
+      expect(await db.dubCreditDebit.findUniqueOrThrow({ where: { dubId: f.dub.id } })).toEqual(reservation);
     } finally {
       await db.executionInboxReceipt.deleteMany({ where: { deliveryId: { in: receipts } } });
       await db.executionArtifact.deleteMany({ where: { attempt: { dispatch: { subjectId: f.run.id } } } });
@@ -119,10 +119,10 @@ suite("Native Dubbing execution", () => {
         const sibling = await db.$transaction(async tx => {
           const row = await tx.clipDub.create({ data: { id, projectId: f.project.id, clipId: f.clip.id, workflowRunId: run.id, targetLanguageCode: "fr", voice: "marin", model: request.model, editorRevision: f.clip.editorRevision,
             frozenRequest: request, requestHash: await frozenDubbingRequestHash(request), operationDeadlineAt: f.dub.operationDeadlineAt, deploymentEpoch: f.run.deploymentEpoch } });
-          await reserveGenerationUsage(tx, { kind: "dub", jobId: id, workspaceId: f.workspace.id, actorUserId: f.user.id, pricingTier: "business", now: new Date(), attached: true });
+          await tx.dubCreditDebit.create({ data: { dubId: id, workspaceId: f.workspace.id, actorUserId: f.user.id, projectId: f.project.id, clipId: f.clip.id, periodStart: processingPeriodStart(new Date()), debitSeconds: 300 } });
           return row;
         });
-        const reservation = await db.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: id } });
+        const reservation = await db.dubCreditDebit.findUniqueOrThrow({ where: { dubId: id } });
         const prepared = await withServiceEnvironment({}, () => f.domain.prepareExecution(f.reference));
         if (prepared.kind !== "waiting") throw Error("Expected prepared Dub");
         const fence = { reference: prepared.deadline.reference, attemptToken: prepared.deadline.attemptToken, owner: randomUUID() };
@@ -151,11 +151,11 @@ suite("Native Dubbing execution", () => {
         }
         expect(await db.clipDub.findUniqueOrThrow({ where: { id } })).toEqual(sibling);
         expect(await db.workflowRun.findUniqueOrThrow({ where: { id: run.id } })).toEqual(run);
-        expect(await db.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: id } })).toEqual(reservation);
+        expect(await db.dubCreditDebit.findUniqueOrThrow({ where: { dubId: id } })).toEqual(reservation);
         expect(await db.executionAttempt.count({ where: { dispatch: { subjectId: run.id } } })).toBe(0);
         expect(await db.workflowRun.findUniqueOrThrow({ where: { id: f.run.id } })).toMatchObject({ attemptCount: 1, status: paid || ending === "failure" ? "failed" : "queued" });
-        expect(await db.clipDub.findUniqueOrThrow({ where: { id: f.dub.id } })).toMatchObject({ status: paid ? "unknown" : ending === "failure" ? "failed" : "queued", translationIntentArtifactId: intentId });
-        expect(await db.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: f.dub.id } })).toMatchObject({ status: !paid && ending === "failure" ? "released" : "reserved" });
+        expect(await db.clipDub.findUniqueOrThrow({ where: { id: f.dub.id } })).toMatchObject({ status: paid || ending === "failure" ? "failed" : "queued", translationIntentArtifactId: intentId });
+        expect(await db.dubCreditDebit.findUniqueOrThrow({ where: { dubId: f.dub.id } })).toMatchObject({ state: paid || ending === "failure" ? "released" : "reserved" });
       } finally {
         await db.executionInboxReceipt.deleteMany({ where: { deliveryId: { in: receipts } } });
         await db.executionArtifact.deleteMany({ where: { attempt: { dispatch: { subjectId: f.run.id } } } });
@@ -169,7 +169,7 @@ suite("Native Dubbing execution", () => {
     const f = await fixture(), others = [await fixture(), await fixture()], rollback = Error("rollback_dub_restore");
     try {
       await withServiceEnvironment({}, () => f.domain.prepareExecution(f.reference));
-      const paidIntentId = randomUUID(), reservation = await db.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: f.dub.id } });
+      const paidIntentId = randomUUID(), reservation = await db.dubCreditDebit.findUniqueOrThrow({ where: { dubId: f.dub.id } });
       await db.clipDub.update({ where: { id: f.dub.id }, data: { translationIntentArtifactId: paidIntentId } });
       await expect(db.$transaction(async tx => {
         const epoch = await tx.executionEpoch.findUniqueOrThrow({ where: { id: 1 } });
@@ -189,7 +189,7 @@ suite("Native Dubbing execution", () => {
         expect(await tx.clipDub.findUniqueOrThrow({ where: { id: f.dub.id } })).toMatchObject({ status: "queued", deploymentEpoch: fence.epoch, translationIntentArtifactId: paidIntentId, translationResultArtifactId: null,
           requestHash: f.dub.requestHash, frozenRequest: f.request, inputStorageKey: null, inputBindingHash: null, operationDeadlineAt: f.dub.operationDeadlineAt });
         expect(await tx.workflowRun.findUniqueOrThrow({ where: { id: f.run.id } })).toMatchObject({ attemptCount: 2, attemptId: null, operationDeadlineAt: f.dub.operationDeadlineAt });
-        expect(await tx.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: f.dub.id } })).toEqual(reservation);
+        expect(await tx.dubCreditDebit.findUniqueOrThrow({ where: { dubId: f.dub.id } })).toEqual(reservation);
         const final = await recoverDubbingWakesPage(tx, { deploymentEpoch: fence.epoch, cutoff: proof.cutoff, after, limit: 3 });expect(final.processed).toBe(3);expect(final.dispatchIds).toHaveLength(6);
         expect(await tx.executionAttempt.count({ where: { dispatch: { subjectId: f.run.id } } })).toBe(1);
         await expect(restoreDubWithinTransaction(tx, f.dub.id, { ...proof, cutoff: new Date(proof.cutoff.getTime() + 1) })).rejects.toThrow("dubbing_restore_fence_invalid");
@@ -209,19 +209,19 @@ suite("Native Dubbing execution", () => {
       const attempts = await db.executionAttempt.findMany({ where: { dispatch: { subjectId: f.run.id, kind: "modal_execution" } } });
       expect(attempts).toHaveLength(1);expect(attempts[0]).toMatchObject({ functionName: "dub_mix", owner: null, status: "admitted", inputStorageKey: row.inputStorageKey, operationDeadlineAt: f.dub.operationDeadlineAt });
       expect(await db.workflowRun.findUniqueOrThrow({ where: { id: f.run.id } })).toMatchObject({ attemptCount: 0, attemptId: null, leaseOwner: null });
-      expect(await db.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: f.dub.id } })).toMatchObject({ status: "reserved" });
+      expect(await db.dubCreditDebit.findUniqueOrThrow({ where: { dubId: f.dub.id } })).toMatchObject({ state: "reserved" });
     } finally {
       await db.executionAttempt.deleteMany({ where: { dispatch: { subjectId: f.run.id } } });await db.executionDispatch.deleteMany({ where: { subjectId: f.run.id } });
       await db.workspace.delete({ where: { id: f.workspace.id } });await db.user.delete({ where: { id: f.user.id } });
     }
   });
-  test("an elapsed unowned accepted deadline releases only its known unused quota without inventing native history", async () => {
+  test("an elapsed unowned accepted deadline releases only its known unused credits without inventing native history", async () => {
     const f = await fixture({ acceptedAt: new Date(Date.now() - 46 * 60_000) });
     try {
       expect(await withServiceEnvironment({}, () => f.domain.prepareExecution(f.reference))).toEqual({ kind: "terminal" });
       expect(await db.clipDub.findUniqueOrThrow({ where: { id: f.dub.id } })).toMatchObject({ status: "failed", errorCode: "operation_deadline_exceeded", workflowAttemptId: null });
       expect(await db.workflowRun.findUniqueOrThrow({ where: { id: f.run.id } })).toMatchObject({ status: "failed", attemptCount: 0, attemptId: null, leaseOwner: null, requestedCount: 1, failedCount: 1 });
-      expect(await db.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: f.dub.id } })).toMatchObject({ status: "released", reason: "operation_deadline_exceeded" });
+      expect(await db.dubCreditDebit.findUniqueOrThrow({ where: { dubId: f.dub.id } })).toMatchObject({ state: "released", reason: "operation_deadline_exceeded" });
       expect(f.objects.size).toBe(0);expect(await db.executionAttempt.count({ where: { dispatch: { subjectId: f.run.id } } })).toBe(0);
     } finally {
       await db.executionDispatch.deleteMany({ where: { subjectId: f.run.id } });await db.workspace.delete({ where: { id: f.workspace.id } });await db.user.delete({ where: { id: f.user.id } });
@@ -236,7 +236,7 @@ suite("Native Dubbing execution", () => {
         else { replacement = (await db.user.create({ data: { clerkId: `dub-replacement:${randomUUID()}` } })).id;await db.workspace.update({ where: { id: f.workspace.id }, data: { ownerUserId: replacement } }); }
         expect(await withServiceEnvironment({}, () => f.domain.prepareExecution(f.reference))).toEqual({ kind: "superseded" });
         expect(await db.clipDub.findUniqueOrThrow({ where: { id: f.dub.id } })).toMatchObject({ status: cause === "generation" ? "queued" : "failed", errorCode: cause === "generation" ? null : cause === "source" ? "dubbing_source_superseded" : "dubbing_access_revoked" });
-        expect(await db.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: f.dub.id } })).toMatchObject({ status: cause === "generation" ? "reserved" : "released" });
+        expect(await db.dubCreditDebit.findUniqueOrThrow({ where: { dubId: f.dub.id } })).toMatchObject({ state: cause === "generation" ? "reserved" : "released" });
         expect(f.objects.size).toBe(0);expect(await db.executionAttempt.count({ where: { dispatch: { subjectId: f.run.id } } })).toBe(0);
       } finally {
         await db.executionDispatch.deleteMany({ where: { subjectId: f.run.id } });await db.workspace.delete({ where: { id: f.workspace.id } });await db.user.deleteMany({ where: { id: { in: [f.user.id, ...(replacement ? [replacement] : [])] } } });
@@ -276,9 +276,9 @@ suite("Native Dubbing execution", () => {
         await Bun.sleep(3100);const deliveryId = randomUUID();receipts.push(deliveryId);
         await withServiceEnvironment({}, () => execution.control.expireDeadline({ deadline: { reference: fence.reference, attemptToken: fence.attemptToken, kind: "lease", observedDeadlineAt: attempt.leaseExpiresAt!.toISOString() }, deliveryId }));
       }
-      expect(await db.clipDub.findUniqueOrThrow({ where: { id: f.dub.id } })).toMatchObject({ status: "unknown", errorCode: "dub_provider_outcome_unknown" });
+      expect(await db.clipDub.findUniqueOrThrow({ where: { id: f.dub.id } })).toMatchObject({ status: "failed", errorCode: "dub_provider_outcome_unknown" });
       expect(await db.workflowRun.findUniqueOrThrow({ where: { id: f.run.id } })).toMatchObject({ status: "failed", attemptCount: 1, generation: 1, requestedCount: 1, failedCount: 1 });
-      expect(await db.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: f.dub.id } })).toMatchObject({ status: "reserved" });
+      expect(await db.dubCreditDebit.findUniqueOrThrow({ where: { dubId: f.dub.id } })).toMatchObject({ state: "released" });
       expect((await withServiceEnvironment({}, () => f.domain.prepareExecution(f.reference))).kind).toBe("superseded");
       expect(await db.executionAttempt.count({ where: { dispatch: { subjectId: f.run.id } } })).toBe(1);
     } finally {
@@ -314,7 +314,7 @@ suite("Native Dubbing execution", () => {
       await send({ action: "fail", fence, failureCode: "native_mux_unavailable", retryable: true });
       expect(await db.clipDub.findUniqueOrThrow({ where: { id: f.dub.id } })).toMatchObject({ status: "queued", translatedText: "Uno Dos Tres Cuatro", translationIntentArtifactId: intentId, translationResultArtifactId: resultId, operationDeadlineAt: f.dub.operationDeadlineAt });
       expect(await db.workflowRun.findUniqueOrThrow({ where: { id: f.run.id } })).toMatchObject({ status: "queued", generation: 2, attemptCount: 1 });
-      expect(await db.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: f.dub.id } })).toMatchObject({ status: "reserved" });
+      expect(await db.dubCreditDebit.findUniqueOrThrow({ where: { dubId: f.dub.id } })).toMatchObject({ state: "reserved" });
     } finally {
       await db.executionInboxReceipt.deleteMany({ where: { deliveryId: { in: receipts } } });await db.executionArtifact.deleteMany({ where: { attempt: { dispatch: { subjectId: f.run.id } } } });await db.executionAttempt.deleteMany({ where: { dispatch: { subjectId: f.run.id } } });
       await db.executionDispatch.deleteMany({ where: { subjectId: f.run.id } });await db.workspace.delete({ where: { id: f.workspace.id } });await db.user.delete({ where: { id: f.user.id } });
@@ -352,7 +352,7 @@ suite("Native Dubbing execution", () => {
         expect(await send({ action: "commit-artifact", fence, artifact: { artifactId: output.artifactId, role: "probe", bindingHash: binding, contentType: "application/json", byteLength: raw.length, etag: '"proof"', sha256: createHash("sha256").update(raw).digest("hex") } })).toEqual({ disposition: "committed", artifactId: output.artifactId });
         expect(await db.clipDub.findUniqueOrThrow({ where: { id: f.dub.id } })).toMatchObject({ status: "failed", outcomeArtifactId: output.artifactId, errorCode: mode === "unfit" ? "dub_narration_unfit" : "dub_provider_rejected", timingArtifactId: null, audioArtifactId: null });
         expect(await db.workflowRun.findUniqueOrThrow({ where: { id: f.run.id } })).toMatchObject({ status: "failed", generation: 1, attemptCount: 1, failedCount: 1 });
-        expect(await db.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: f.dub.id } })).toMatchObject({ status: "released" });
+        expect(await db.dubCreditDebit.findUniqueOrThrow({ where: { dubId: f.dub.id } })).toMatchObject({ state: "released" });
         continue;
       }
       if (mode === "reported_unknown" || mode === "rejected") {
@@ -365,17 +365,17 @@ suite("Native Dubbing execution", () => {
         await expect(finish({ outcome: "rejected", providerStage: "translation", httpStatus: 400 })).rejects.toMatchObject({ code: "artifact_invalid" });
         await expect(finish({ outcome: "rejected", providerStage: "speech", httpStatus: 500 })).rejects.toMatchObject({ code: "artifact_invalid" });
         expect(await finish(mode === "rejected" ? { outcome: "rejected", providerStage: "speech", httpStatus: 429 } : { outcome: "unknown", providerStage: "speech" })).toEqual({ disposition: "committed", artifactId: output.artifactId });
-        expect(await db.clipDub.findUniqueOrThrow({ where: { id: f.dub.id } })).toMatchObject({ status: mode === "rejected" ? "failed" : "unknown", outcomeArtifactId: output.artifactId,
+        expect(await db.clipDub.findUniqueOrThrow({ where: { id: f.dub.id } })).toMatchObject({ status: "failed", outcomeArtifactId: output.artifactId,
           errorCode: mode === "rejected" ? "dub_provider_rejected" : "dub_provider_outcome_unknown", timingArtifactId: null, audioArtifactId: null });
         expect(await db.workflowRun.findUniqueOrThrow({ where: { id: f.run.id } })).toMatchObject({ status: "failed", generation: 1, attemptCount: 1, failedCount: 1 });
-        expect(await db.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: f.dub.id } })).toMatchObject({ status: mode === "rejected" ? "released" : "reserved" });
+        expect(await db.dubCreditDebit.findUniqueOrThrow({ where: { dubId: f.dub.id } })).toMatchObject({ state: "released", reason: mode === "rejected" ? "dub_provider_rejected" : "dub_provider_outcome_unknown" });
         continue;
       }
       if (mode === "unknown") {
         await send({ action: "fail", fence, failureCode: "native_connection_lost", retryable: true });
-        expect(await db.clipDub.findUniqueOrThrow({ where: { id: f.dub.id } })).toMatchObject({ status: "unknown", errorCode: "dub_provider_outcome_unknown", speechIntentArtifactId: speechId, audioArtifactId: null });
+        expect(await db.clipDub.findUniqueOrThrow({ where: { id: f.dub.id } })).toMatchObject({ status: "failed", errorCode: "dub_provider_outcome_unknown", speechIntentArtifactId: speechId, audioArtifactId: null });
         expect(await db.workflowRun.findUniqueOrThrow({ where: { id: f.run.id } })).toMatchObject({ status: "failed", generation: 1, attemptCount: 1 });
-        expect(await db.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: f.dub.id } })).toMatchObject({ status: "reserved" });
+        expect(await db.dubCreditDebit.findUniqueOrThrow({ where: { dubId: f.dub.id } })).toMatchObject({ state: "released" });
         continue;
       }
       const audioBinding = await dubbingArtifactBindingHash(f.dub.requestHash!, "audio"), audio = reply.outputs.find(output => output.bindingHash === audioBinding)!;
@@ -405,7 +405,7 @@ suite("Native Dubbing execution", () => {
         expect(await db.clipDub.findUniqueOrThrow({ where: { id: f.dub.id } })).toMatchObject({ status: "completed", outcomeArtifactId: final.artifactId, audioArtifactId: audio.artifactId, timingArtifactId: timingId, videoErrorCode: null,
           audioStorageKey: audioRow.storageKey, audioSizeBytes: 4096n, durationSec: 10, transcriptText: f.request.segments.map(segment => segment.text).join(" "), translatedText: text });
         expect(await db.workflowRun.findUniqueOrThrow({ where: { id: f.run.id } })).toMatchObject({ status: "completed", generation: 1, attemptCount: 1, requestedCount: 1, succeededCount: 1, failedCount: 0, leaseOwner: null });
-        expect(await db.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: f.dub.id } })).toMatchObject({ status: "finalized", actualUnits: 1 });
+        expect(await db.dubCreditDebit.findUniqueOrThrow({ where: { dubId: f.dub.id } })).toMatchObject({ state: "settled", debitSeconds: 300 });
         expect(await send(command, signed)).toEqual({ disposition: "committed", artifactId: final.artifactId });
         expect(await db.workflowEvent.count({ where: { workflowRunId: f.run.id, status: "completed" } })).toBe(1);
         continue;
@@ -414,7 +414,7 @@ suite("Native Dubbing execution", () => {
       else await send({ action: "fail", fence, failureCode: "native_mux_unavailable", retryable: true });
       expect(await db.clipDub.findUniqueOrThrow({ where: { id: f.dub.id } })).toMatchObject({ status: "queued", speechIntentArtifactId: speechId, timingArtifactId: timingId, audioArtifactId: audio.artifactId, audioStorageKey: null });
       expect(await db.workflowRun.findUniqueOrThrow({ where: { id: f.run.id } })).toMatchObject({ status: "queued", generation: 2, attemptCount: 1 });
-      expect(await db.generatedMediaUsageReservation.findUniqueOrThrow({ where: { jobId: f.dub.id } })).toMatchObject({ status: "reserved" });
+      expect(await db.dubCreditDebit.findUniqueOrThrow({ where: { dubId: f.dub.id } })).toMatchObject({ state: "reserved" });
     } finally {
       await db.executionInboxReceipt.deleteMany({ where: { deliveryId: { in: receipts } } });await db.executionArtifact.deleteMany({ where: { attempt: { dispatch: { subjectId: f.run.id } } } });await db.executionAttempt.deleteMany({ where: { dispatch: { subjectId: f.run.id } } });
       await db.executionDispatch.deleteMany({ where: { subjectId: f.run.id } });await db.workspace.delete({ where: { id: f.workspace.id } });await db.user.delete({ where: { id: f.user.id } });

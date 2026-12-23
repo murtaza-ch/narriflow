@@ -4,7 +4,7 @@ import { Box, Flex, Grid, Stack, Text } from "@chakra-ui/react";
 import { CONNECTION_FAILURE_MESSAGE, describeApiFailure } from "@narriflow/api-client";
 import { Button } from "@narriflow/ui/components/button";
 import { PageHeader } from "@narriflow/ui/components/page-header";
-import { planDefinition } from "@narriflow/validators";
+import { DUB_CREDITS_PER_MINUTE, planDefinition } from "@narriflow/validators";
 import { Check, Coins, Film, Gauge, HelpCircle } from "lucide-react";
 import { useWorkspaceScope } from "@/app/_components/api-provider";
 import { useWorkspaceBootstrap } from "../../_components/usage";
@@ -55,17 +55,18 @@ function UsageContent({ scope }: { scope: NonNullable<ReturnType<typeof useWorks
     <Stack gap="6">
       <PageHeader title="Usage" description={`${planDefinition(usage.tier).name} plan · credits renew ${renewalFormat.format(renewsAt)} (UTC).`} />
       <Grid templateColumns={{ base: "1fr", md: "repeat(3, minmax(0, 1fr))" }} gap="3">
-        <StatTile icon={<Gauge size={14} />} label="Credits used" value={usage.usedCredits} suffix={`/ ${usage.limitCredits}`} meter={percent} hint={usage.reservedCredits > 0 ? `${usage.reservedCredits} more reserved for videos in progress` : "Nothing reserved right now"} />
+        <StatTile icon={<Gauge size={14} />} label="Credits used" value={usage.usedCredits} suffix={`/ ${usage.limitCredits}`} meter={percent} hint={usage.reservedCredits > 0 ? `${usage.reservedCredits} more reserved for work in progress` : "Nothing reserved right now"} />
         <StatTile icon={<Coins size={14} />} label="Credits left" value={usage.remainingCredits} suffix="credits" hint={`Renew ${renewalFormat.format(renewsAt)}`} />
         <StatTile icon={<Film size={14} />} label="Videos processing" value={usage.inFlight} suffix={`/ ${usage.inFlightLimit} at once`} hint={`Up to ${Math.round(usage.maxUploadSeconds / 60)} min per video`} />
       </Grid>
       <SettingsCard icon={<HelpCircle size={16} />} title="How credits work">
         <Stack as="ul" gap="2.5" listStyleType="none" m="0" p="0">
           {[
-            "One credit is one started minute of source video, per video: 1 second uses 1 credit, 61 seconds uses 2.",
-            "Credits are reserved when you import a video and settled before transcription.",
+            "Importing costs 1 credit for each started minute of the video: 1 second uses 1 credit, 61 seconds uses 2.",
+            `AI cleanup costs 1 credit, and dubbing ${DUB_CREDITS_PER_MINUTE} credits, for each started minute of the clip. The price shows before you start. If it fails, you don't pay.`,
+            "Credits are reserved when work starts. A video is charged before transcription, a dub when its voice is ready.",
             "Credits renew on the 1st of each month (UTC) and don't roll over. Your monthly allowance follows your current plan. Credits you've used this month still count after a plan change.",
-            "Retrying a project, regenerating clips, exporting, and dubbing are free. Importing the same video as a new project isn't.",
+            "Editing, exporting, retrying a project and regenerating clips are free, and so is dubbing the same words again in the same voice. Importing the same video as a new project isn't.",
           ].map((line) => (
             <Flex as="li" key={line} gap="2.5" align="flex-start" fontSize="13px" color="fg.muted" lineHeight="1.55">
               <Box mt="0.5" color="accent.fg" flexShrink={0}><Check size={14} /></Box>

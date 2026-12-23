@@ -67,12 +67,12 @@
               "usedCredits": {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Credits settled this UTC month. One credit is one started minute of source video, per video"
+                "description": "Credits settled this UTC month: one per started minute of an imported video, plus AI cleanups and dubs"
               },
               "reservedCredits": {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Credits held for videos still importing"
+                "description": "Credits held for imports, AI cleanups and dubs still in progress"
               },
               "limitCredits": {
                 "type": "integer",

@@ -29,6 +29,11 @@ describe("clipActionErrorCopy", () => {
     ).toBe("Choose a valid clip.");
   });
 
+  test("a credit refusal keeps the message that names what needs the credits", () => {
+    const message = "Dubbing this clip needs 5 credits. You have 2 left this month.";
+    expect(clipActionErrorCopy(new ApiError({ code: "credits_exhausted", message, status: 402 }), "Please try again.")).toBe(message);
+  });
+
   test("uses the caller fallback when no response was received", () => {
     expect(
       clipActionErrorCopy(

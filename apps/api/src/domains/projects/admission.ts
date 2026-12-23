@@ -26,7 +26,7 @@ export const projectsAdmission = {
   "POST /projects/:id/content-suite": { kind: "project", capability: "processing.consume", projectParam: "id", rate: { scope: "actor", prefix: "content-suite", limit: 30 } },
   "GET /projects/:id/analytics": { kind: "project", capability: "content.view", projectParam: "id", support: true },
   "GET /projects/:id/dubs": { kind: "project", capability: "content.view", projectParam: "id", support: true },
-  "GET /projects/:id/dubs/allowance": { kind: "project", capability: "content.view", projectParam: "id", support: true },
+  "GET /projects/:id/dubs/quote": { kind: "project", capability: "content.view", projectParam: "id", support: true },
   "POST /projects/:id/dubs": { kind: "project", capability: "processing.consume", projectParam: "id", rate: { scope: "actor", prefix: "dubs", limit: 20 } },
   "POST /projects/:id/dubs/:dubId/render": { kind: "project", capability: "processing.consume", projectParam: "id", rate: { scope: "actor", prefix: "dub-render", limit: 12 } },
   "GET /projects/:id/dubs/:dubId/download": { kind: "project", capability: "content.download", projectParam: "id" },

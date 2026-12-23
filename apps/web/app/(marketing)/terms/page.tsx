@@ -13,7 +13,7 @@ const LAST_UPDATED = formatDate(new Date(2026, 6, 7));
 const SECTIONS = [
   {
     title: "The service",
-    body: "Narriflow turns long-form recordings into short captioned clips and repurposed content, and can publish to social accounts you connect. Plans are metered in credits: each started minute of source media consumes one credit.",
+    body: "Narriflow turns long-form recordings into short captioned clips and repurposed content, and can publish to social accounts you connect. Plans are metered in credits: each started minute of source media consumes one credit, and AI cleanup and dubbing consume credits for each started minute of the clip, at the price shown before you start.",
   },
   {
     title: "Your content",

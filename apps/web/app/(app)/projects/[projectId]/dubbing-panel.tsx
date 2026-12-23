@@ -12,18 +12,19 @@ import { StatusBadge } from "@narriflow/ui/components/status-badge";
 import { PanelHeader } from "./panel-header";
 import type {
   ClipAspectRatio,
+  ClipDubQuote,
   ClipDubSnapshot,
   DubTargetLanguage,
   DubVoice,
   ProjectPageClip,
 } from "@narriflow/validators";
-import { clipAspectRatioOptions, DUB_LANGUAGES, DUB_VOICES, userErrorMessage } from "@narriflow/validators";
-import { IDEMPOTENCY_KEY_HEADER, invalidateScoped, isApiError, type Intent } from "@narriflow/api-client";
-import { invalidateProject, PROJECT_RESOURCES, projectCommands, type ProjectDetail } from "@narriflow/api-client/projects";
+import { clipAspectRatioOptions, DUB_CREDITS_PER_MINUTE, DUB_LANGUAGES, DUB_VOICES, quotedDubCredits, userErrorMessage } from "@narriflow/validators";
+import { IDEMPOTENCY_KEY_HEADER, isApiError, type Intent } from "@narriflow/api-client";
+import { invalidateProject, projectCommands, projectQueries } from "@narriflow/api-client/projects";
 import { invalidateWorkspaceUsage } from "@narriflow/api-client/workspace";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueries } from "@tanstack/react-query";
 import { formatDuration } from "@/lib/format";
-import { intentIn, playableMediaUrl, requireClipApi, useClipApi } from "@/lib/clip-media";
+import { intentIn, playableMediaUrl, requireClipApi, useClipApi, type ClipApi } from "@/lib/clip-media";
 import { browserFailureFromApiError } from "@/lib/publishing-client";
 import { clipActionErrorCopy, failureNeedsStateRefetch } from "./clip-action-error-copy";
 import { StudioEditsPendingError, checkStudioEditsElsewhere } from "./clips/[clipId]/studio/_components/studio-pending-elsewhere";
@@ -31,14 +32,45 @@ import { PlanLimitNotice } from "../../_components/plan-limit-notice";
 import { LockedButton, useUpgrade, type UpgradePrompt } from "../../_components/upgrade";
 import { upgradePromptFromFailure } from "@/lib/authenticated-request-browser";
 
-/** This month's dub allowance, as the Project detail reports it. */
-type DubUsageSummary = NonNullable<ProjectDetail["tabData"]["dubAllowance"]>;
-
-interface DubRequest {
+interface DubChoice {
   clipId: string;
   aspectRatio: ClipAspectRatio;
   targetLanguageCode: DubTargetLanguage;
   voice: DubVoice;
+}
+
+/** A choice with the price its button showed; the API refuses to charge more. */
+interface DubRequest extends DubChoice {
+  quotedCredits: number;
+}
+
+/** What a dub of one clip costs, as the panel has it. */
+type DubPrice =
+  | { state: "loading" }
+  | { state: "failed"; retry: () => void }
+  | { state: "refused"; message: string }
+  | { state: "priced"; credits: number };
+
+type QuoteRead = { data?: ClipDubQuote; isError: boolean; refetch: () => unknown };
+
+function dubPrice(read: QuoteRead | undefined, choice: Pick<DubChoice, "targetLanguageCode" | "voice">): DubPrice {
+  const quote = read?.data;
+  if (quote) {
+    return quote.kind === "refused"
+      ? { state: "refused", message: quote.message }
+      : { state: "priced", credits: quotedDubCredits(quote, choice) };
+  }
+  return read?.isError ? { state: "failed", retry: () => void read.refetch() } : { state: "loading" };
+}
+
+const priceLabel = (credits: number) => (credits === 0 ? "free" : `${credits} credits`);
+
+/** The quotes of these clips, by clip. Empty without a signed-in Workspace. */
+function useDubQuotes(api: ClipApi | null, projectId: string, clipIds: string[]): Map<string, QuoteRead> {
+  const reads = useQueries({
+    queries: api ? clipIds.map((clipId) => projectQueries.dubQuote(api.projects, api.scope, projectId, clipId)) : [],
+  });
+  return new Map(reads.map((read, index) => [clipIds[index]!, read]));
 }
 
 const languageOptions = DUB_LANGUAGES.map(({ code, label }) => ({ value: code, label }));
@@ -56,7 +88,6 @@ const dubBadgeStatus: Record<
 > = {
   completed: "completed",
   failed: "failed",
-  unknown: "failed",
   processing: "processing",
   queued: "pending",
 };
@@ -64,7 +95,6 @@ const dubBadgeStatus: Record<
 const dubStatusLabel: Record<ClipDubSnapshot["status"], string> = {
   completed: "Completed",
   failed: "Failed",
-  unknown: "Dubbing outcome needs review",
   processing: "Processing",
   queued: "Queued",
 };
@@ -150,28 +180,26 @@ function Chip({ children }: { children: ReactNode }) {
   );
 }
 
-/** Small meter for the month's dubs: how much of the allowance is left. */
-function AllowanceMeter({ remaining, limit }: { remaining: number; limit: number }) {
-  const percent = limit > 0 ? Math.min(100, Math.max(0, (remaining / limit) * 100)) : 0;
+/** The line under the composer: what the price covers, or why there is none. */
+function PriceNote({ price }: { price: DubPrice }) {
+  if (price.state === "failed") {
+    return (
+      <Flex align="center" gap="2" mt="-2" fontSize="12px" color="fg.muted">
+        We couldn&apos;t load the price of this dub.
+        <Button size="xs" variant="ghost" onClick={price.retry}>
+          Try again
+        </Button>
+      </Flex>
+    );
+  }
   return (
-    <Stack gap="1.5" minW="150px">
-      <Text fontSize="12px" color="fg.muted" fontVariantNumeric="tabular-nums">
-        {`${remaining} of ${limit} left this month`}
-      </Text>
-      <Box
-        role="meter"
-        aria-label="Dubs left this month"
-        aria-valuemin={0}
-        aria-valuemax={limit}
-        aria-valuenow={remaining}
-        h="6px"
-        bg="bg.soft"
-        borderRadius="full"
-        overflow="hidden"
-      >
-        <Box h="full" w={`${percent}%`} bg="accent.solid" borderRadius="full" transition="width 200ms ease" />
-      </Box>
-    </Stack>
+    <Text mt="-2" fontSize="12px" color={price.state === "refused" ? "warning.fg" : "fg.muted"}>
+      {price.state === "refused"
+        ? price.message
+        : price.state === "priced" && price.credits === 0
+          ? "This clip already has this voice saying the same words, so this dub is free."
+          : `Dubbing costs ${DUB_CREDITS_PER_MINUTE} credits for each started minute of the clip. You only pay when the dub is ready.`}
+    </Text>
   );
 }
 
@@ -205,7 +233,6 @@ export function DubbingPanel({
   projectId,
   clips,
   dubs,
-  allowance,
   planRequirement,
   upgrade,
   canEdit,
@@ -213,11 +240,9 @@ export function DubbingPanel({
   projectId: string;
   clips: ProjectPageClip[];
   dubs: ClipDubSnapshot[];
-  /** This month's dub allowance; `null` while unavailable. */
-  allowance: DubUsageSummary | null;
   /** Why the plan can't dub, computed server-side; `null` when it can. */
   planRequirement: string | null;
-  /** What an upgrade would add; `null` when no plan lifts the block (top-tier allowance: it renews). */
+  /** What an upgrade would add; `null` when the plan dubs. */
   upgrade: UpgradePrompt | null;
   /** Role and workspace status allow new dubs; otherwise only finished dubs show. */
   canEdit: boolean;
@@ -245,6 +270,15 @@ export function DubbingPanel({
     [clips],
   );
 
+  // One price per clip on screen: the chosen one, and each clip with a failed dub to make again.
+  const quotes = useDubQuotes(
+    api,
+    projectId,
+    canEdit && !planRequirement
+      ? [...new Set([...(selectedClip ? [selectedClip.id] : []), ...dubs.filter((dub) => dub.status === "failed").map((dub) => dub.clipId)])]
+      : [],
+  );
+
   const createDub = useMutation({
     retry: false,
     mutationFn: async (request: DubRequest) => {
@@ -261,10 +295,9 @@ export function DubbingPanel({
         { headers: { [IDEMPOTENCY_KEY_HEADER]: intent.keyFor(request) } },
       );
       intent.complete();
-      // The new dub shows in the list, and the month's allowance and credits move.
+      // The new dub shows in the list, and the month's credits move.
       await Promise.all([
         invalidateProject(queryClient, scope, projectId),
-        invalidateScoped(queryClient, scope, "projects", PROJECT_RESOURCES.dubsAllowance, projectId),
         invalidateWorkspaceUsage(queryClient, scope),
       ]);
     },
@@ -277,8 +310,10 @@ export function DubbingPanel({
         const prompt = upgradePromptFromFailure(browserFailureFromApiError(failure));
         if (prompt) openUpgrade(prompt);
       }
-      // A lost response may still have queued the dub: show the real list.
+      // A lost response may still have queued the dub, and a conflict may be a new price: show the real ones.
       if (api && failureNeedsStateRefetch(failure)) void invalidateProject(api.queryClient, api.scope, projectId);
+      // The server refused this request, so the next click is a new one. Without an answer the key stays, to replay it.
+      if (isApiError(failure) && failure.status >= 400 && failure.status < 500) dubIntent.current?.complete();
       setMessage(clipActionErrorCopy(failure, "Could not queue dub. Please try again."));
     },
   });
@@ -297,26 +332,11 @@ export function DubbingPanel({
     },
   });
 
-  function requestDub() {
-    if (createDub.isPending) return;
-    if (!selectedClip) {
-      setMessage("Choose a clip before generating a dub.");
-      return;
-    }
-    setMessage(null);
-    createDub.mutate({ clipId: selectedClip.id, aspectRatio, targetLanguageCode, voice });
-  }
-
-  /** A failed dub is made again with the same clip, format, language and voice. */
-  function retryDub(dub: ClipDubSnapshot) {
+  /** Makes a new dub, or a failed one again with the same clip, format, language and voice. */
+  function requestDub({ clipId, aspectRatio, targetLanguageCode, voice }: DubChoice, quotedCredits: number) {
     if (createDub.isPending) return;
     setMessage(null);
-    createDub.mutate({
-      clipId: dub.clipId,
-      aspectRatio: dub.aspectRatio,
-      targetLanguageCode: dub.targetLanguageCode,
-      voice: dub.voice,
-    });
+    createDub.mutate({ clipId, aspectRatio, targetLanguageCode, voice, quotedCredits });
   }
 
   function renderAgain(dub: ClipDubSnapshot) {
@@ -350,23 +370,8 @@ export function DubbingPanel({
   }
 
   const busy = createDub.isPending;
-  // Show the plan boundary before the user fills in the form, not after.
-  const renewsOn = allowance?.renewsAt
-    ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" }).format(
-        new Date(allowance.renewsAt),
-      )
-    : null;
-  const blockedMessage =
-    planRequirement ??
-    (allowance && allowance.remaining <= 0
-      ? `This workspace has used its ${allowance.limit} dubs for this month.${renewsOn ? ` They renew on ${renewsOn} (UTC).` : ""}`
-      : null);
-  const clipTooLong =
-    !blockedMessage &&
-    allowance !== null &&
-    selectedClip !== null &&
-    allowance.maxClipSeconds > 0 &&
-    selectedClip.durationSec > allowance.maxClipSeconds;
+  const choice: DubChoice = { clipId, aspectRatio, targetLanguageCode, voice };
+  const price = dubPrice(quotes.get(clipId), choice);
 
   return (
     <Stack gap="6">
@@ -487,10 +492,7 @@ export function DubbingPanel({
               </Text>
             )}
             <Flex align="center" gap="4" ms="auto">
-              {allowance && !blockedMessage ? (
-                <AllowanceMeter remaining={allowance.remaining} limit={allowance.limit} />
-              ) : null}
-              {blockedMessage && upgrade?.tier ? (
+              {planRequirement && upgrade?.tier ? (
                 // A plan lock stays clickable and explains the upgrade, like every other locked action.
                 <LockedButton size="sm" prompt={upgrade}>
                   <Mic2 size={14} />
@@ -499,31 +501,21 @@ export function DubbingPanel({
               ) : (
                 <Button
                   size="sm"
-                  disabled={
-                    busy ||
-                    !selectedClip ||
-                    blockedMessage !== null ||
-                    clipTooLong
-                  }
-                  onClick={requestDub}
+                  disabled={busy || !selectedClip || price.state !== "priced"}
+                  onClick={() => (price.state === "priced" ? requestDub(choice, price.credits) : undefined)}
                 >
                   {busy ? <Spinner size="xs" /> : <Mic2 size={14} />}
-                  {busy ? "Queueing" : "Generate dub"}
+                  {busy ? "Queueing" : price.state === "priced" ? `Generate dub · ${priceLabel(price.credits)}` : "Generate dub"}
                 </Button>
               )}
             </Flex>
           </Flex>
-          {blockedMessage || clipTooLong ? (
+          {planRequirement ? (
             <Box mt="-2">
-              {blockedMessage ? (
-                <PlanLimitNotice message={blockedMessage} upgrade={upgrade} />
-              ) : (
-                <Text fontSize="xs" color="warning.fg">
-                  Dubs work on clips up to {Math.round((allowance?.maxClipSeconds ?? 0) / 60)} minutes. Trim this clip
-                  first.
-                </Text>
-              )}
+              <PlanLimitNotice message={planRequirement} upgrade={upgrade} />
             </Box>
+          ) : selectedClip ? (
+            <PriceNote price={price} />
           ) : null}
         </Stack>
       ) : null}
@@ -551,6 +543,7 @@ export function DubbingPanel({
             // A refused or failed video start leaves `none` with a code: the same failure as `failed`.
             const videoFailure =
               dub.status === "completed" && (dub.video.status === "failed" || (dub.video.status === "none" && dub.video.errorCode !== null));
+            const retryPrice = dubPrice(quotes.get(dub.clipId), dub);
             const videoFailureCopy = userErrorMessage(dub.video.errorCode) ?? "Render again to retry.";
             return (
               <Flex
@@ -597,6 +590,11 @@ export function DubbingPanel({
                       {userErrorMessage(dub.errorCode)}
                     </Text>
                   ) : null}
+                  {dub.status === "failed" && retryPrice.state === "refused" ? (
+                    <Text fontSize="12px" color="fg.muted">
+                      {`It can't be dubbed again now. ${retryPrice.message}`}
+                    </Text>
+                  ) : null}
                   {videoFailure ? (
                     <Text fontSize="12px" color="danger.fg">
                       {`The video didn't render. ${videoFailureCopy}`}
@@ -607,10 +605,22 @@ export function DubbingPanel({
                   <StatusBadge status={dubBadgeStatus[dub.status]} label={dubStatusLabel[dub.status]} />
                 ) : null}
                 {dub.status === "failed" && canEdit ? (
-                  <Button size="sm" variant="subtle" disabled={createDub.isPending} onClick={() => retryDub(dub)}>
-                    <RotateCw size={13} />
-                    Dub again
-                  </Button>
+                  planRequirement && upgrade?.tier ? (
+                    <LockedButton size="sm" variant="subtle" prompt={upgrade}>
+                      <RotateCw size={13} />
+                      Dub again
+                    </LockedButton>
+                  ) : retryPrice.state !== "refused" ? (
+                    <Button
+                      size="sm"
+                      variant="subtle"
+                      disabled={createDub.isPending || retryPrice.state === "loading"}
+                      onClick={() => (retryPrice.state === "priced" ? requestDub(dub, retryPrice.credits) : retryPrice.state === "failed" ? retryPrice.retry() : undefined)}
+                    >
+                      <RotateCw size={13} />
+                      {retryPrice.state === "priced" ? `Dub again · ${priceLabel(retryPrice.credits)}` : retryPrice.state === "failed" ? "Load the price again" : "Dub again"}
+                    </Button>
+                  ) : null
                 ) : null}
                 {dub.status === "completed" ? (
                   <Flex gap="1.5" align="center" flexShrink={0}>

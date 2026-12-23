@@ -54,7 +54,6 @@ function fakes(overrides: Record<string, unknown> = {}) {
     analyticsService: { getProjectAnalytics: track("analytics", { views: 1 }) },
     dubbingService: {
       listProjectDubs: track("dubs", []),
-      getDubbingAllowance: track("allowance", { used: 0, remaining: 3 }),
     },
     brandProfileService: {
       listChoices: track("brands", [
