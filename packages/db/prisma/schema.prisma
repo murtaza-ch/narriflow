@@ -115,6 +115,11 @@ enum ClipRenderFailureDisposition {
   permanent
 }
 
+enum ClipExportKind {
+  video
+  editor_package
+}
+
 enum ClipExportStatus {
   queued
   rendering
@@ -1979,6 +1984,13 @@ model ClipExport {
   /// Set only on a dub's video export. Every ordinary export read filters
   /// `dubId: null`; the dub is the only way to reach a dub export.
   dubId           String?          @unique @db.Uuid
+  /// An Editor Package is the ZIP of one format of an ordinary export. Ordinary
+  /// export reads use `ordinaryClipExportWhere`, which leaves it out.
+  kind                   ClipExportKind @default(video)
+  /// The ready variant a package is made from. One package per variant.
+  packageSourceVariantId String?        @unique @db.Uuid
+  /// When a ready package stops being downloadable. Null until it is ready.
+  packageExpiresAt       DateTime?
   /// Times a failed export was queued again. Each terminal outcome of an
   /// export is a separate Workspace Event, named by this count.
   retryCount      Int              @default(0)
@@ -1991,6 +2003,7 @@ model ClipExport {
   clip                    Clip                     @relation(fields: [clipId], references: [id], onDelete: Cascade)
   dub                     ClipDub?                 @relation(fields: [dubId], references: [id], onDelete: Cascade)
   variants                ClipExportVariant[]
+  packageSourceVariant    ClipExportVariant?       @relation("EditorPackageSource", fields: [packageSourceVariantId], references: [id], onDelete: Cascade)
   shareLinks              ClipShareLink[]
   frozenPublicationStates FrozenPublicationState[]
   campaignOperationItems  CampaignOperationItem[]
@@ -2002,6 +2015,8 @@ model ClipExport {
   @@index([workspaceId, createdAt(sort: Desc)])
   @@index([clipId, createdAt(sort: Desc)])
   @@index([status, updatedAt])
+  // Raw parts, not expressible here (20261223120000_editor_package): the CHECK that ties the package
+  // columns to `kind`, and the partial index ClipExport_packageExpiresAt_idx.
   @@index([updatedAt, id])
 }
 
@@ -2023,6 +2038,7 @@ model ClipExportVariant {
 
   export                   ClipExport                @relation(fields: [exportId], references: [id], onDelete: Cascade)
   render                   ClipRender?
+  editorPackage            ClipExport?               @relation("EditorPackageSource")
   frozenPublicationStates  FrozenPublicationState[]
   thumbnailFrameOperations ThumbnailFrameOperation[]
   socialPostProposals      SocialPostProposal[]

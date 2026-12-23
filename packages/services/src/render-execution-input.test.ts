@@ -12,7 +12,7 @@ test("render capsule binds completed source observations, exact objects and froz
     sourceProbe: { durationSec: 20, video: null, audio: null, facts: { format: { name: "fixture", startTimeSec: 0, durationSec: 20, sizeBytes: 100, bitRate: null }, attachedPictureCount: 0, videos: [], audios: [] } },
     window: { startMs: 0, endMs: 20_000 }, speech: [], audiogramColor: "#ffffff" };
   const preparation = { ...raw, bindingHash: await clipPreparationBinding(raw) };
-  const input = renderExecutionInputSchema.parse({ version: 1, kind: "render_group", watermark: true, groupId: id(), workflowRunId: id(), workSetGeneration: id(), preparation,
+  const input = renderExecutionInputSchema.parse({ version: 1, kind: "render_group", watermark: true, deliverable: "video", groupId: id(), workflowRunId: id(), workSetGeneration: id(), preparation,
     edit: { editorRevision: 4, wholeSource: false, llmModel: "fixture", document: documents.cases["solo-auto-vertical"].document },
     prepared: { result: { version: 1, preparationId: raw.preparationId, bindingHash: preparation.bindingHash,
       preview: { artifactId: id(), startSec: 0, durationSec: 8 }, peaks: { state: "unavailable", reason: "no_audio" }, layout: null }, layout: null },
@@ -48,4 +48,16 @@ test("render capsule binds completed source observations, exact objects and froz
   expect(renderExecutionInputSchema.safeParse({ ...input, preparation: { ...input.preparation, document: input.edit.document } }).success).toBe(false);
   const { dub: _dub, ...withoutDub } = input;
   expect(renderExecutionInputSchema.safeParse(withoutDub).success).toBe(false);
+
+  // A capsule always says what it delivers, and an Editor Package is one unmarked 1080p export with no dub.
+  const { deliverable: _deliverable, ...withoutDeliverable } = input;
+  expect(renderExecutionInputSchema.safeParse(withoutDeliverable).success).toBe(false);
+  const variant = { ...input.variants[0]!, resolution: "1080p" as const, export: { id: id(), watermark: false } };
+  const editorPackage = { ...input, watermark: false, deliverable: "editor_package" as const, variants: [variant] };
+  expect(renderExecutionInputSchema.safeParse(editorPackage).success).toBe(true);
+  for (const change of [
+    { watermark: true }, { captionLanguage: "ur", dub }, { variants: [{ ...variant, resolution: "720p" as const }] },
+    { variants: [{ ...variant, export: { id: id(), watermark: true } }] }, { variants: [{ ...variant, exportVariantId: null, export: null }] },
+    { variants: [variant, { ...variant, renderId: id(), aspectRatio: "ratio_1_1" as const }] },
+  ]) expect(renderExecutionInputSchema.safeParse({ ...editorPackage, ...change }).success).toBe(false);
 });

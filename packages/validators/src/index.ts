@@ -80,6 +80,7 @@ export * from "./motion-graphic-palettes";
 export * from "./supplied-captions";
 export * from "./timed-edits";
 export * from "./timeline-export";
+export * from "./editor-package";
 export * from "./text-script";
 export * from "./transcript";
 export * from "./upload";

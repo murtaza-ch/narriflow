@@ -98,7 +98,7 @@ export function createRenderInputSnapshot(database: PrismaClient, dependencies: 
     const layout = chooseRenderLayoutEvidence({ clipEvidence: metadata.layoutEvidence, prepared: ready.result.layout,
       window: { startSec: timing.startSec, endSec: timing.endSec }, sourceIdentity: compositionAssetRef("source", preparation.projectId) });
     return renderExecutionInputSchema.parse({ version: 1, kind: "render_group", groupId: group.id, workflowRunId: group.workflowRunId, workSetGeneration: group.workSetGeneration,
-      watermark: configuration.watermark,
+      watermark: configuration.watermark, deliverable: "video",
       preparation, edit, prepared: { result: ready.result, layout }, workspace: { id: project.workspaceId, ownerUserId: project.workspace.ownerUserId, pricingTier: resolvePricingTier(project.workspace.pricingTier) },
       captionLanguage: dubInput ? dubInput.language : effectiveCaptionLanguage(project), brandSnapshot: project.brandSnapshot, dub: dubInput, clip, variants,
       assets: { visuals, fonts, audio, logo: logoObject ? { name: "brand_logo", object: logoObject } : null } });

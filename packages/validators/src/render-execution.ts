@@ -2,6 +2,7 @@ import { z } from "zod";
 import { clipPreparationInputSchema, clipPreparationObjectSchema, clipPreparationResultSchema } from "./clip-preparation";
 import { clipAspectRatioDbSchema, clipExportResolutionSchema } from "./clip";
 import { pricingTierSchema } from "./pricing";
+import { renderDeliverableSchema } from "./editor-package";
 import { clipLayoutEvidenceFailureSchema, clipLayoutEvidenceSchema } from "./layout-evidence";
 import { editorDocumentSchema } from "./editor-document";
 
@@ -50,6 +51,8 @@ export type RenderDub = z.infer<typeof renderDubSchema>;
 export const renderExecutionInputSchema = z.strictObject({
   version: z.literal(1), kind: z.literal("render_group"), groupId: id, workflowRunId: id, workSetGeneration: id,
   watermark: z.boolean(),
+  /** An Editor Package is one export-bound 1080p variant with no mark and no dub. */
+  deliverable: renderDeliverableSchema,
   preparation: clipPreparationInputSchema,
   /** The edit this render freezes. The preparation is bound to source, window and engine, so the
    * document, its revision and the model that decided its timing travel here, from the group. */
@@ -80,6 +83,8 @@ export const renderExecutionInputSchema = z.strictObject({
   if (new Set(names).size !== names.length || new Set(value.variants.map(item => item.renderId)).size !== value.variants.length || new Set(value.variants.map(item => item.aspectRatio)).size !== value.variants.length)
     context.addIssue({ code: "custom", message: "Frozen sources and aspect members must be unique" });
   if (value.variants.some(item => (item.exportVariantId === null) !== (item.export === null))) context.addIssue({ code: "custom", path: ["variants"], message: "Export membership must be complete" });
+  if (value.deliverable === "editor_package" && (value.dub || value.watermark || value.variants.length !== 1 || value.variants[0]!.resolution !== "1080p" || !value.variants[0]!.export || value.variants[0]!.export.watermark))
+    context.addIssue({ code: "custom", path: ["deliverable"], message: "An Editor Package is one unmarked 1080p export variant" });
   if (value.dub && (value.captionLanguage !== value.dub.language || value.variants.some(item => item.export === null)))
     context.addIssue({ code: "custom", path: ["dub"], message: "A dub renders as an export in its own caption language" });
 });

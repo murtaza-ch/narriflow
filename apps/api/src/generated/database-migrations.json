@@ -212,5 +212,6 @@
   "20261222170000_content_pack_speech_cleanup",
   "20261222180000_drop_source_audio_quiet_ranges",
   "20261223100000_admin_dashboard",
-  "20261223110000_admin_list_indexes"
+  "20261223110000_admin_list_indexes",
+  "20261223120000_editor_package"
 ]

@@ -38,7 +38,7 @@ async function fixtureInput() {
     window: { startMs: 0, endMs: 20_000 }, speech: [], audiogramColor: "#ffffff" };
   const preparation = { ...raw, bindingHash: await clipPreparationBinding(raw) };
   const renderId = id();
-  const input = renderExecutionInputSchema.parse({ version: 1, kind: "render_group", watermark: true, groupId: id(), workflowRunId: id(), workSetGeneration: id(), preparation,
+  const input = renderExecutionInputSchema.parse({ version: 1, kind: "render_group", watermark: true, deliverable: "video", groupId: id(), workflowRunId: id(), workSetGeneration: id(), preparation,
     edit: { editorRevision: 4, wholeSource: true, llmModel: "edit-model", document },
     prepared: { result: { version: 1, preparationId: raw.preparationId, bindingHash: preparation.bindingHash,
       preview: { artifactId: id(), startSec: 0, durationSec: 8 }, peaks: { state: "unavailable", reason: "no_audio" }, layout: C }, layout: A },

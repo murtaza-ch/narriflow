@@ -206,6 +206,23 @@ export const USER_ERROR_MESSAGES: Record<string, string> = {
 	dub_video_not_started:
 		"The dub video couldn't start. Use Render again to try once more.",
 	export_bundle_source_superseded: "The bundle source changed. Create a new export bundle.",
+	editor_package_source_not_ready:
+		"This format hasn't finished rendering yet. Prepare the editor package once its video is ready.",
+	editor_package_unsupported_source:
+		"Editor packages need a video source. This project only has audio.",
+	editor_package_clip_too_long:
+		"Editor packages work on clips of up to 10 minutes. Trim this clip in the editor, then export it again.",
+	editor_package_busy:
+		"Other editor packages are still being prepared. Try again in a few minutes.",
+	editor_package_not_ready: "This editor package isn't ready to download yet.",
+	editor_package_expired:
+		"This editor package is no longer stored. Prepare it again to download it.",
+	editor_package_too_large:
+		"This clip's layers are too large for one editor package. Trim the clip, then export it again.",
+	editor_package_too_many_layers:
+		"This clip has too many captions, titles and graphics for one editor package. Trim the clip, then export it again.",
+	editor_package_incomplete:
+		"The editor package came out incomplete, so it wasn't saved. Try again.",
 	// L10: `music_download_failed`/`sfx_download_failed` are RESERVED — render-
 	// clips.ts's music/SFX download failures are log-and-skip (the track is
 	// silently dropped from the render, never fails the clip; see the

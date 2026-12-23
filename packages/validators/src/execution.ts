@@ -98,7 +98,7 @@ export const executorFenceSchema = z.strictObject({
 
 export const executionArtifactRoleSchema = z.enum([
   "source_thumbnail_small", "source_thumbnail_large",
-  "source_audio", "source_video", "layout_evidence", "render_variant", "render_outcome", "clip_preview", "preview_peaks", "probe",
+  "source_audio", "source_video", "layout_evidence", "render_variant", "editor_package", "render_outcome", "clip_preview", "preview_peaks", "probe",
   "thumbnail", "export_bundle", "dub_mix", "validated_font", "validated_asset", "selection_window", "outbound_receipt", "publication_checkpoint",
 ]);
 
@@ -118,8 +118,11 @@ export const executionArtifactSchema = z.strictObject({
   sourceVideo: z.lazy(() => sourceVideoBindingSchema).optional(),
   renderVariant: z.strictObject({ renderId: z.string().uuid(), durationSec: z.number().finite().positive(),
     captionDiagnostics: clipRenderCaptionDiagnosticsSchema.optional() }).optional(),
+  /** An Editor Package ZIP. Its own role, so nothing that needs a video can accept one. */
+  editorPackage: z.strictObject({ renderId: z.string().uuid(), durationSec: z.number().finite().positive(),
+    captionDiagnostics: clipRenderCaptionDiagnosticsSchema.optional() }).optional(),
 }).superRefine((value, context) => {
-  for (const [field, role] of [["sourceAudio", "source_audio"], ["sourceVideo", "source_video"], ["renderVariant", "render_variant"]] as const) {
+  for (const [field, role] of [["sourceAudio", "source_audio"], ["sourceVideo", "source_video"], ["renderVariant", "render_variant"], ["editorPackage", "editor_package"]] as const) {
     if (value[field] !== undefined && value.role !== role) context.addIssue({ code: "custom", path: [field], message: "Artifact evidence must match its assigned role" });
   }
   if (value.pauseRanges !== undefined && value.role !== "source_audio") context.addIssue({ code: "custom", path: ["pauseRanges"], message: "Pause ranges belong to Source Audio" });
@@ -307,7 +310,7 @@ export const executionInvocationSchema = z.strictObject({
   attemptToken: z.string().uuid(),
 });
 export const executionMediaFunctionSchema = z.enum([
-  "fetch_source", "pin_source", "prepare_clip", "render_group", "probe_extract", "thumbnail",
+  "fetch_source", "pin_source", "prepare_clip", "render_group", "editor_package", "probe_extract", "thumbnail",
   "export_bundle", "dub_mix", "outbound_delivery", "asset_validation", "generated_image", "publication",
 ]);
 const bridgeInvocation = executionInvocationSchema.shape;
