@@ -2,7 +2,7 @@ import { WorkflowFailure } from "@narriflow/services/workflow-attempt-contract";
 import type { BoundCompositionAudioRenderRequest } from "./composition-ffmpeg-adapter";
 
 /**
- * Peak guard for music/SFX mixes.
+ * Peak guard for mixes.
  *
  * `amix` runs with `normalize=0`, so a hot track plus dialogue can sum past
  * digital full scale. A candidate is decoded once; only a proven peak above
@@ -20,6 +20,8 @@ export const MIX_PEAK_FULL_SCALE = 1;
  *  by a few percent, so a tier can still land above full scale; the next one
  *  leaves more headroom. */
 export const MIX_PEAK_CEILINGS: readonly number[] = [0.95, 0.89, 0.79];
+
+type MixedSounds = Pick<BoundCompositionAudioRenderRequest, "music" | "soundEffects" | "censors">;
 
 export interface MixPeakFacts {
 	/** Largest decoded absolute sample value, linear. */
@@ -69,12 +71,16 @@ export class MixPeakError extends WorkflowFailure {
 	}
 }
 
-/** Only mixes that add music or sound effects to the dialogue can sum past
- *  full scale; every other path keeps its single, explicitly gained track. */
-export function mixCanClip(
-	audio: Pick<BoundCompositionAudioRenderRequest, "music" | "soundEffects">,
-): boolean {
-	return audio.music.length > 0 || audio.soundEffects.length > 0;
+/** Only mixes that add music, sound effects or a censor beep to the dialogue
+ *  can pass full scale; every other path keeps its single, explicitly gained
+ *  track. A beep's mix is already limited, but AAC overshoots where the voice
+ *  is cut off under it. */
+export function mixCanClip(audio: MixedSounds): boolean {
+	return (
+		audio.music.length > 0 ||
+		audio.soundEffects.length > 0 ||
+		audio.censors.some((censor) => censor.treatment === "beep")
+	);
 }
 
 export function exceedsFullScale(facts: MixPeakFacts): boolean {
@@ -163,7 +169,7 @@ export function parseMixPeakMetadata(stdout: string): MixPeakFacts {
  * unchanged, so a missing executable stays an executor-health failure.
  */
 export async function guardMixPeak(input: {
-	audio: Pick<BoundCompositionAudioRenderRequest, "music" | "soundEffects">;
+	audio: MixedSounds;
 	outputPath: string;
 	limitedArgs: (ceiling: number) => string[];
 	/** Runs ffmpeg and returns stdout. */

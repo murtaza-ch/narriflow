@@ -39,6 +39,7 @@ type Mix = {
   musicGain: number | null;
   sfx?: Array<{ startSec: number; gain: number }>;
   scene?: boolean;
+  beep?: boolean;
 };
 
 async function fixture(directory: string, options: { dialoguePeak: number; withScene: boolean }) {
@@ -107,6 +108,7 @@ async function renderMix(directory: string, name: string, files: Awaited<ReturnT
     soundEffects: (mix.sfx ?? []).map((placement, index) => ({
       id: `sfx-${index}`, sourceRef: `sfx:${index}`, activeRange: { startSec: placement.startSec, endSec: 3 }, gain: placement.gain, path: files.sfx[index]!,
     })),
+    censors: mix.beep ? [{ treatment: "beep", startSec: 1.2, endSec: 1.7, frequencyHz: 1_000, gain: 0.398, fadeInSec: 0.005, fadeOutSec: 0.005 }] : [],
   };
   const outputPath = join(directory, `out-${name}.mp4`);
   const compile = (mixPeakCeiling: number | null) => compileClipCompositionCommand({
@@ -144,12 +146,12 @@ const left = (interleaved: Float32Array) => interleaved.filter((_, index) => ind
 const peakOf = (samples: Float32Array) => samples.reduce((peak, value) => Math.max(peak, Math.abs(value)), 0);
 
 /** Lag in samples that best aligns `b` onto `a` over a mid-clip window. */
-function lagSamples(a: Float32Array, b: Float32Array): number {
+function lagSamples(a: Float32Array, b: Float32Array, reach = 200): number {
   const from = Math.round(0.4 * RATE);
   const length = Math.round(0.5 * RATE);
   let best = 0;
   let bestScore = Number.NEGATIVE_INFINITY;
-  for (let lag = -200; lag <= 200; lag++) {
+  for (let lag = -reach; lag <= reach; lag++) {
     let score = 0;
     for (let index = from; index < from + length; index++) score += a[index]! * (b[index + lag] ?? 0);
     if (score > bestScore) { bestScore = score; best = lag; }
@@ -210,6 +212,21 @@ describe("corrective mix limiter on real renders", () => {
 
   test("hot inserted-scene audio over music", async () => {
     await expectCorrected("scene", { musicGain: 1, scene: true, sfx: [{ startSec: 0.9, gain: 1 }] });
+  }, 60_000);
+
+  test("a hot mono voice cut off by a beep fits, and stays in step with the picture", async () => {
+    await productionWorkerProcessModule.withScratchDirectory("narriflow-mix-limiter-", async (directory) => {
+      const files = await fixture(directory, { dialoguePeak: 0.9, withScene: false });
+      const hot = join(directory, "hot.mp4");
+      await ffmpeg(["-i", files.source, "-f", "lavfi", "-i", `aevalsrc=0.995*cos(2*PI*110*t):s=${RATE}:d=3`, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", hot]);
+      const beeped = await renderMix(directory, "beep", { ...files, source: hot }, { musicGain: null, beep: true });
+      expect(beeped.result?.outcome).toBe("limited");
+      expect(peakOf(await decode(beeped.outputPath))).toBeLessThanOrEqual(1);
+      const plain = await renderMix(directory, "plain", files, { musicGain: null });
+      const quiet = await renderMix(directory, "quiet-beep", files, { musicGain: null, beep: true });
+      // Within half a wave of the 440 Hz voice, which would match itself again one wave later.
+      expect(Math.abs(lagSamples(left(await decode(plain.outputPath)), left(await decode(quiet.outputPath)), 50))).toBeLessThanOrEqual(1);
+    });
   }, 60_000);
 
   test("the limiter touches only the loud passages", async () => {

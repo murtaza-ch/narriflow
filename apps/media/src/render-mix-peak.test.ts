@@ -29,8 +29,8 @@ const HOT = metadata([
 	{ min: -2.2, max: 2.1, truePeak: 2.208 },
 ]);
 
-const music = { music: [{} as never], soundEffects: [] };
-const none = { music: [], soundEffects: [] };
+const none = { music: [], soundEffects: [], censors: [] };
+const music = { ...none, music: [{} as never] };
 
 describe("mix peak metadata", () => {
 	test("takes the largest absolute sample and true peak over every frame", () => {
@@ -90,10 +90,12 @@ describe("mix peak metadata", () => {
 		expect(mixPeakMeasureDeadlineMs(900)).toBe(300_000);
 	});
 
-	test("only music or sound effects can sum past full scale", () => {
+	test("only music, sound effects or a beep can pass full scale", () => {
 		expect(mixCanClip(none)).toBe(false);
 		expect(mixCanClip(music)).toBe(true);
-		expect(mixCanClip({ music: [], soundEffects: [{} as never] })).toBe(true);
+		expect(mixCanClip({ ...none, soundEffects: [{} as never] })).toBe(true);
+		expect(mixCanClip({ ...none, censors: [{ treatment: "beep" } as never] })).toBe(true);
+		expect(mixCanClip({ ...none, censors: [{ treatment: "mute" } as never] })).toBe(false);
 	});
 });
 

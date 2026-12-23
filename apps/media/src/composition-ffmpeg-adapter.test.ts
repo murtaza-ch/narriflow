@@ -1154,7 +1154,9 @@ describe("composition FFmpeg adapter", () => {
 			"sine=frequency=1000:sample_rate=48000:duration=0.500000",
 		);
 		expect(graph).toContain("afade=t=in:st=0:d=0.015000");
-		expect(graph).toContain("alimiter=limit=0.950:level=disabled");
+		// One limiter, with its own delay taken off again.
+		expect(graph).toContain("normalize=0,apad=pad_dur=0.005,alimiter=limit=0.950:level=disabled,atrim=start=0.004972,asetpts=PTS-STARTPTS,afade=t=in");
+		expect(graph.split("alimiter=")).toHaveLength(2);
 	});
 
 	test("preserves a sub-millisecond censor interval and fades in the FFmpeg graph", () => {

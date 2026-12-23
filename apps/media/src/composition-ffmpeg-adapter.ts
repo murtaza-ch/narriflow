@@ -2908,8 +2908,9 @@ function buildMusicDuckingSuffix(
 }
 
 /**
- * The corrective mix limiter (render-mix-peak.ts): a brick-wall at the given
- * ceiling (0.95, then lower tiers) with automatic level boost disabled. `alimiter` delays its output by its 5 ms
+ * The mix limiter, for a beep and for the corrective re-encodes of
+ * render-mix-peak.ts: a brick-wall at the given ceiling (0.95, then lower
+ * tiers) with automatic level boost disabled. `alimiter` delays its output by its 5 ms
  * lookahead, so the mix is padded by that much first and the delay is trimmed
  * off the front afterwards; dialogue keeps its onset and the stream its
  * length. The measured delay is `floor(rate * 0.005) - 1` samples (239 at
@@ -2964,8 +2965,8 @@ export function buildAudioMixFilter(params: {
 	/** One input per Music Block, in `audio.music` order. */
 	musicInputIndexes: readonly number[];
 	sfxInputIndexes: readonly number[];
-	/** Limiter ceiling of a corrective re-encode (linear); every other mix
-	 *  keeps its exact graph. */
+	/** Limiter ceiling of a corrective re-encode (linear). Without one, only a
+	 *  mix with a beep is limited. */
 	peakCeiling?: number;
 }): string {
 	const duration = Math.max(0.1, params.clipDurationSec);
@@ -3055,23 +3056,13 @@ export function buildAudioMixFilter(params: {
 		return `anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration=${duration.toFixed(3)}[outa]`;
 	}
 
-	const peakLimiter =
-		params.peakCeiling === undefined
-			? null
-			: mixPeakLimiterFilter(params.peakCeiling);
-
-	if (branchLabels.length === 1) {
-		const limiter =
-			beepEntries.length > 0 ? "alimiter=limit=0.950:level=disabled," : "";
-		return `${branchFilters[0]};${branchLabels[0]}${limiter}${peakLimiter ? `${peakLimiter},` : ""}${fadeChain}[outa]`;
-	}
-
-	const limiter =
-		(beepEntries.length > 0 ? ",alimiter=limit=0.950:level=disabled" : "") +
-		(peakLimiter ? `,${peakLimiter}` : "");
+	// A beep is loud on purpose, so its mix is limited from the first encode.
+	const ceiling = params.peakCeiling ?? (beepEntries.length > 0 ? 0.95 : null);
+	const finish = `${ceiling === null ? "" : `${mixPeakLimiterFilter(ceiling)},`}${fadeChain}[outa]`;
+	if (branchLabels.length === 1) return `${branchFilters[0]};${branchLabels[0]}${finish}`;
 	return [
 		...branchFilters,
-		`${branchLabels.join("")}amix=inputs=${branchLabels.length}:duration=first:dropout_transition=0:normalize=0${limiter},${fadeChain}[outa]`,
+		`${branchLabels.join("")}amix=inputs=${branchLabels.length}:duration=first:dropout_transition=0:normalize=0,${finish}`,
 	].join(";");
 }
 
@@ -3111,7 +3102,7 @@ function dubDialogueFilter(params: {
 			)
 		: params.plan.editedDurationSec;
 	if (!(durationSec > 0)) throw new Error("invalid_clip_composition_dub_audio");
-	return `[${params.inputIndex}:a]aresample=${MIXED_AUDIO.sampleRate},aformat=channel_layouts=stereo,apad,atrim=duration=${durationSec.toFixed(3)},asetpts=PTS-STARTPTS${DUB_AUDIO_LABEL}`;
+	return `[${params.inputIndex}:a]${MIXED_AUDIO_FILTER},apad,atrim=duration=${durationSec.toFixed(3)},asetpts=PTS-STARTPTS${DUB_AUDIO_LABEL}`;
 }
 
 /** A dub's dialogue is not the source's: its gain and mute never apply. */

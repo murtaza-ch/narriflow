@@ -6,7 +6,6 @@ import {
 	bindCompositionPlanAudioInputs,
 	compileClipCompositionCommand,
 	compileCompositionPlanAudioSchedule,
-	MIXED_AUDIO,
 	MIXED_AUDIO_FILTER,
 } from "./composition-ffmpeg-adapter";
 import { dubScenarios, planScenario, scenarioArgs, scenarioProbe } from "./composition-dub-fixture";
@@ -45,7 +44,7 @@ describe("a dub is the dialogue of every builder", () => {
 		expect(inputs.at(-1)).toBe(DUB_PATH);
 		expect(inputs.filter((path) => path === DUB_PATH)).toHaveLength(1);
 		const dubIndex = inputs.length - 1;
-		expect(graph).toContain(`[${dubIndex}:a]aresample=${MIXED_AUDIO.sampleRate},aformat=channel_layouts=stereo,apad,atrim=duration=`);
+		expect(graph).toContain(`[${dubIndex}:a]${MIXED_AUDIO_FILTER},apad,atrim=duration=`);
 		// The original audio is never read, aligned or cut.
 		expect(graph).not.toContain("[0:a");
 		expect(graph).not.toContain("composition_source_audio_clock");
@@ -220,7 +219,7 @@ describe("a dub renders through real ffmpeg", () => {
 				path: outputPath, expected: compositionOutputExpectation({ plan: result.plan, targetId: "vertical", source: inspection, audio: bound }), workerProcess: worker, signal,
 			});
 			expect(validated.durationSec).toBeCloseTo(result.plan.editedDurationSec, 1);
-			const decoded = await execute(["-i", outputPath, "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1"]);
+			const decoded = await execute(["-i", outputPath, "-map", "0:a:0", "-af", "pan=mono|c0=c1", "-ar", "48000", "-f", "f32le", "pipe:1"]);
 			const samples = new DataView(decoded.stdout.buffer, decoded.stdout.byteOffset, decoded.stdout.byteLength);
 			const amplitude = (frequency: number, startSec: number, endSec: number) => {
 				const start = Math.round(startSec * 48000);
@@ -235,8 +234,8 @@ describe("a dub renders through real ffmpeg", () => {
 				}
 				return 2 * Math.hypot(real, imaginary) / (end - start);
 			};
-			// FFmpeg's sine source has amplitude 1/8; the narration plays at unity.
-			const speech = (startSec: number, endSec: number) => expect(amplitude(330, startSec, endSec)).toBeCloseTo(0.125, 1);
+			// The dub's file is mono, 0.119 loud once decoded, and it plays at that level from each side.
+			const speech = (startSec: number, endSec: number) => expect(amplitude(330, startSec, endSec)).toBeCloseTo(0.119, 2);
 			const silent = (startSec: number, endSec: number) => expect(amplitude(330, startSec, endSec)).toBeLessThan(0.01);
 			expect(amplitude(880, 0.3, Math.min(2.5, result.plan.editedDurationSec - 0.3))).toBeLessThan(0.005);
 			if (scenes) {

@@ -1020,7 +1020,7 @@ function recordCompositionResourceSampleSafely(
 /** One compiled mode (primary, or the optional-asset fallback) of a render:
  *  its audio plan and how to compile the same command with the mix limiter. */
 interface MixPeakGuardMode {
-	audio: Pick<BoundCompositionAudioRenderRequest, "music" | "soundEffects">;
+	audio: Pick<BoundCompositionAudioRenderRequest, "music" | "soundEffects" | "censors">;
 	limitedArgs: (ceiling: number) => string[];
 }
 

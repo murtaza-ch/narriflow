@@ -47,7 +47,7 @@ test("CFR render and preview argument arrays remain byte-identical to the commit
         };
         // Footage has since moved from the default scaler to lanczos, and the
         // inputs of a mix or a join are first put in one sound format.
-        expect(JSON.stringify(current.compileClipCompositionCommand(input)).replaceAll(":flags=lanczos", "").replaceAll(`${current.MIXED_AUDIO_FILTER},`, "")).toBe(JSON.stringify(previous.compileClipCompositionCommand(input)));
+        expect(JSON.stringify(current.compileClipCompositionCommand(input)).replaceAll(":flags=lanczos", "").replaceAll(`${current.MIXED_AUDIO_FILTER},`, "")).toBe(JSON.stringify(previous.compileClipCompositionCommand(input)).replaceAll("aresample=48000,aformat=channel_layouts=stereo,", ""));
       }
     }
     for (const hasAudio of [false, true]) {
@@ -85,7 +85,7 @@ test("VFR source video stays after music, SFX and dub for both builders with and
     expect(args.slice(args.lastIndexOf("-i") - 5, args.lastIndexOf("-i"))).toEqual(["-noaccurate_seek", "-ss", "3.500000", "-itsoffset", "3.500000"]);
     const graph = args[args.indexOf("-filter_complex") + 1]!;
     expect(graph).toContain(`[${inputs.length - 1}:v]settb=1/15,fps=15`);
-    expect(graph).toContain(`[${inputs.length - 2}:a]aresample=`);
+    expect(graph).toContain(`[${inputs.length - 2}:a]${current.MIXED_AUDIO_FILTER},apad`);
     expect(graph).not.toContain("[0:a");
   }
 });
