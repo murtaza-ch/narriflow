@@ -31,7 +31,12 @@ export async function renderGroup(options: { input: RenderExecutionInput; attemp
     stage: "clip_rendering", attemptId: options.attemptToken, attemptCount: 1 };
   if (!options.ports.renderIds.length || new Set(options.ports.renderIds).size !== options.ports.renderIds.length || options.ports.renderIds.some(id => !input.variants.some(variant => variant.renderId === id))) throw new Error("render_command_invalid");
   const lost = (): never => { throw new WorkflowAttemptLost(attempt); };
-  const request = async (command: Record<string, unknown>) => { options.signal.throwIfAborted(); try { return await options.ports.request(command); } catch { return lost(); } };
+  const request = async (command: Record<string, unknown>) => {
+    options.signal.throwIfAborted();
+    try { return await options.ports.request(command); }
+    // Stopped from outside, the reason is the failure: the render's own time limit is not a lost attempt.
+    catch { options.signal.throwIfAborted(); return lost(); }
+  };
   const originalUrl = options.ports.sourceUrl("original");
   const assets = [...input.assets.visuals, ...input.assets.fonts, ...input.assets.audio, ...(input.assets.logo ? [input.assets.logo] : []), ...(input.dub ? [input.dub.audio] : [])];
   const sources = new Map<string, { name: string; object: { storageKey: string; etag: string; byteLength: number; sha256?: string } }>([[source.storageKey, { name: "original", object: source }], ...assets.map(asset => [asset.object.storageKey, asset] as const)]);
