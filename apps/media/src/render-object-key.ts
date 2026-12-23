@@ -1,5 +1,7 @@
+import type { RenderDeliverable } from "@narriflow/validators";
+
 const UUID_SUFFIX =
-  /-[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.mp4$/i;
+  /-[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:mp4|zip)$/i;
 
 export type RenderObjectKeyClass =
   | "attempt_unique_render"
@@ -28,8 +30,10 @@ export function clipExportAttemptStorageKey(input: {
   variantId: string;
   aspectRatioSlug: string;
   attemptId: string;
+  deliverable?: RenderDeliverable;
 }): string {
-  return `projects/${input.projectId}/exports/${input.exportId}/${input.variantId}-${input.aspectRatioSlug}-${input.attemptId}.mp4`;
+  const extension = input.deliverable === "editor_package" ? "zip" : "mp4";
+  return `projects/${input.projectId}/exports/${input.exportId}/${input.variantId}-${input.aspectRatioSlug}-${input.attemptId}.${extension}`;
 }
 
 export function isAttemptUniqueProjectRenderObjectKey(

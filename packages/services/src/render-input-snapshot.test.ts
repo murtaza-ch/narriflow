@@ -21,6 +21,8 @@ async function harness(options: { dub: boolean; dubOverrides?: Record<string, un
   overlay?: { deletedAt?: Date | null };
   /** The export's kind; `sealedAs` is what the group's identity says when the two disagree. */
   kind?: "video" | "editor_package"; sealedAs?: "video" | "editor_package";
+  /** The title frozen with the export; the live clip has another one. */
+  title?: string | null;
   /** Stored objects that no longer exist. */
   purged?: string[];
   /** Music Blocks on library audio rows: a Workspace's own and a curated one, each possibly soft-deleted. */
@@ -55,7 +57,7 @@ async function harness(options: { dub: boolean; dubOverrides?: Record<string, un
   const group = { id: ids.group, generation: 1, deploymentEpoch: 1, preparationId: raw.preparationId, clipId: ids.clip, workflowRunId: ids.run, workSetGeneration: id(),
     exportIdentity: JSON.stringify(["export", ids.exported, 4, "720p", true]), members: [{ clipRenderId: ids.render, invalidatedAt: null }], workflowRun: { project } };
   const render = { id: ids.render, aspectRatio: "ratio_9_16", resolution: "720p", exportVariantId: ids.variant, exportVariant: { exportId: ids.exported, watermark: true },
-    clipSnapshot: { index: 0, title: null, hookText: "frozen", category: "hook", ...(options.layout ? { layoutEvidence: options.layout.frozen } : {}) } };
+    clipSnapshot: { index: 0, title: options.title ?? null, hookText: "frozen", category: "hook", ...(options.layout ? { layoutEvidence: options.layout.frozen } : {}) } };
   const dubRow = { id: ids.dub, projectId: ids.project, clipId: ids.clip, status: "completed", targetLanguageCode: "ur", requestHash, editorRevision: 4,
     audioStorageKey: "execution/1/attempt/owner/audio", audioArtifactId: ids.audio, timingArtifactId: ids.timing, ...options.dubOverrides };
   const artifacts = [
@@ -121,8 +123,9 @@ describe("a render group's frozen input", () => {
   });
 
   test("an Editor Package's capsule says so, and an export of the other kind than its group's is refused", async () => {
-    expect((await (await harness({ dub: false })).run()).deliverable).toBe("video");
-    expect(await (await harness({ dub: false, kind: "editor_package" })).run()).toMatchObject({ deliverable: "editor_package", watermark: false });
+    expect(await (await harness({ dub: false, title: "Frozen title" })).run()).toMatchObject({ deliverable: "video", clip: { index: 0, title: null } });
+    expect(await (await harness({ dub: false, kind: "editor_package", title: " Frozen title " })).run()).toMatchObject({ deliverable: "editor_package", watermark: false, clip: { index: 0, title: "Frozen title" } });
+    expect(await (await harness({ dub: false, kind: "editor_package", title: null })).run()).toMatchObject({ clip: { title: "frozen" } });
     await expect((await harness({ dub: false, kind: "editor_package", sealedAs: "video" })).run()).rejects.toThrow("render_input_invalid");
     await expect((await harness({ dub: false, kind: "video", sealedAs: "editor_package" })).run()).rejects.toThrow("render_input_invalid");
   });

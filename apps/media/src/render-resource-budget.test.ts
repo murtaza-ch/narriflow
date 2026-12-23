@@ -13,6 +13,7 @@ import {
   judgeAdmission,
   readDiskFacts,
   renderEncodeDeadlineMs,
+  editorPackageDeadlineMs,
   renderGroupDeadlineMs,
   renderResourceBudgetFor,
   scratchLimitBytes,
@@ -124,6 +125,11 @@ describe("encode deadline", () => {
   test("a render group never exceeds its ceiling, even for unknown work", () => {
     expect(renderGroupDeadlineMs({ ...sdr, editedDurationSec: 3600, variants: 4 }, config)).toBe(45 * 60_000);
     expect(renderGroupDeadlineMs({ ...sdr, editedDurationSec: Number.NaN, variants: 1 }, config)).toBe(config.renderCommandTimeoutMs);
+  });
+
+  test("an Editor Package gets time for the footage around the clip, and nearly the whole operation when it is long", () => {
+    const minutes = (editedDurationSec: number) => editorPackageDeadlineMs({ ...sdr, editedDurationSec }, config) / 60_000;
+    expect([10, 60, 180, 600, Number.NaN].map(minutes)).toEqual([560 / 60, 16, 32, 40, 40]);
   });
 
   test("smaller-than-1080p sources never shrink the allowance", () => {

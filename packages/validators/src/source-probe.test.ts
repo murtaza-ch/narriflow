@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type SourceProbe, isStandardFrameRate, renderFrameRate, sourceProbeSchema, standardFrameRate } from "./source-probe";
+import { type SourceProbe, renderFrameRate, sourceProbeSchema, standardFrameRate, timelineFrameRate } from "./source-probe";
 
 describe("standardFrameRate", () => {
   test.each([
@@ -31,17 +31,17 @@ describe("standardFrameRate", () => {
   });
 });
 
-describe("isStandardFrameRate", () => {
-  test("accepts the exact fractions, reduced or not", () => {
-    expect(isStandardFrameRate({ numerator: 30000, denominator: 1001 })).toBe(true);
-    expect(isStandardFrameRate({ numerator: 60000, denominator: 2002 })).toBe(true);
-    expect(isStandardFrameRate({ numerator: 25, denominator: 1 })).toBe(true);
+describe("timelineFrameRate", () => {
+  test("names whole rates and their NTSC forms, however they were written", () => {
+    expect(timelineFrameRate({ numerator: 25, denominator: 1 })).toEqual({ timebase: 25, ntsc: false });
+    expect(timelineFrameRate({ numerator: 120, denominator: 1 })).toEqual({ timebase: 120, ntsc: false });
+    expect(timelineFrameRate({ numerator: 24000, denominator: 1001 })).toEqual({ timebase: 24, ntsc: true });
+    expect(timelineFrameRate({ numerator: 2997, denominator: 100 })).toEqual({ timebase: 30, ntsc: true });
+    expect(timelineFrameRate({ numerator: 15000, denominator: 1001 })).toEqual({ timebase: 15, ntsc: true });
   });
 
-  test("refuses anything else, including a close decimal", () => {
-    expect(isStandardFrameRate({ numerator: 2997, denominator: 100 })).toBe(false);
-    expect(isStandardFrameRate({ numerator: 25, denominator: 2 })).toBe(false);
-    expect(isStandardFrameRate({ numerator: 90000, denominator: 1 })).toBe(false);
+  test("refuses a rate that would drift", () => {
+    for (const rate of [{ numerator: 25, denominator: 2 }, { numerator: 294, denominator: 10 }, { numerator: 2398, denominator: 100 }]) expect(timelineFrameRate(rate)).toBeNull();
   });
 });
 

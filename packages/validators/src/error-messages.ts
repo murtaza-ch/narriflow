@@ -210,6 +210,8 @@ export const USER_ERROR_MESSAGES: Record<string, string> = {
 		"This format hasn't finished rendering yet. Prepare the editor package once its video is ready.",
 	editor_package_unsupported_source:
 		"Editor packages need a video source. This project only has audio.",
+	editor_package_unsupported_frame_rate:
+		"Premiere Pro can't open this video's frame rate as a sequence, so it has no editor package. Download the video instead.",
 	editor_package_clip_too_long:
 		"Editor packages work on clips of up to 10 minutes. Trim this clip in the editor, then export it again.",
 	editor_package_busy:

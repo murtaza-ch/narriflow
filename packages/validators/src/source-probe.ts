@@ -140,9 +140,19 @@ export function standardFrameRate(fps: number): FrameRate | null {
   return Math.abs(nearest.numerator / nearest.denominator - fps) / fps <= STANDARD_RATE_TOLERANCE ? nearest : null;
 }
 
-/** Whether a stored rate is exactly one of the standard fractions. */
-export function isStandardFrameRate(rate: FrameRate): boolean {
-  return STANDARD_FRAME_RATES.some((standard) => standard.numerator * rate.denominator === standard.denominator * rate.numerator);
+/** Under half a frame of drift over the longest Editor Package. */
+const TIMELINE_RATE_TOLERANCE = 0.00002;
+
+/**
+ * A rate as an editor timeline (FCP7 XML) names it: whole frames per second, or that over 1.001. Null for a rate it
+ * cannot name, such as 12.5: its layers would drift from the sound.
+ */
+export function timelineFrameRate(rate: FrameRate): { timebase: number; ntsc: boolean } | null {
+  const fps = rate.numerator / rate.denominator;
+  const timebase = Math.max(1, Math.round(fps));
+  const near = (named: number) => Math.abs(fps / named - 1) <= TIMELINE_RATE_TOLERANCE;
+  if (near(timebase)) return { timebase, ntsc: false };
+  return near((timebase * 1000) / 1001) ? { timebase, ntsc: true } : null;
 }
 
 /** Base and average rates this far apart (relative) put a video clock in question. */

@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
 from contextlib import redirect_stderr
 from io import StringIO
@@ -55,7 +56,7 @@ class RenderProgressBridgeTests(unittest.IsolatedAsyncioTestCase):
         from narriflow_media.render_runtime import RenderControlServer
         identity,group_id=str(uuid4()),str(uuid4());input_hash='d'*64
         source={'storageKey':'execution/frozen/original','etag':'"source"','byteLength':5,'sha256':'a'*64}
-        command={'version':1,'kind':'render_group','groupId':group_id,'preparation':{'source':source,'toolchainFingerprint':'a'*64},
+        command={'version':1,'kind':'render_group','deliverable':'video','groupId':group_id,'preparation':{'source':source,'toolchainFingerprint':'a'*64},
             'variants':[{'renderId':identity}],'assets':{'visuals':[],'fonts':[],'audio':[],'logo':None}}
         outputs=[{'artifactId':str(uuid4()),'role':role,'bindingHash':artifact_binding(input_hash,identity,role),'contentType':mime,'contentTypes':[mime],'maxBytes':maximum}
             for role,mime,maximum in [('render_variant','video/mp4',1024),('render_outcome','application/json',65536)]]
@@ -149,6 +150,61 @@ class RenderProgressBridgeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(session.cancel_event.is_set())
 
 
+class EditorPackageControlTests(unittest.TestCase):
+    """A package travels as the renders do, with its own role, type, cap and facts field."""
+    identity,input_hash='1'*8+'-1111-4111-8111-111111111111','d'*64
+
+    def package(self,*,deliverable='editor_package',file=('editor_package','application/zip',8*1024**3)):
+        outputs=[{'artifactId':role,'role':role,'bindingHash':artifact_binding(self.input_hash,self.identity,role),'contentType':mime,'maxBytes':maximum}
+            for role,mime,maximum in [file,('render_outcome','application/json',65536)]]
+        return SimpleNamespace(input_hash=self.input_hash,outputs=outputs,function_name='editor_package',assert_session=lambda _:None,
+            command={'deliverable':deliverable,'variants':[{'renderId':self.identity}]})
+
+    def server(self,package,work):
+        from narriflow_media.render_runtime import RenderControlServer
+        session=SimpleNamespace(assert_live=lambda:None,cancel_event=threading.Event())
+        return RenderControlServer(session,package,work,None)
+
+    def test_the_zip_is_uploaded_and_committed_with_package_facts(self):
+        sent=[]
+        class Artifacts:
+            def __init__(self,*_):pass
+            async def upload_only(self,artifact_id,path,**fields):
+                sent.append((artifact_id,fields['content_type'],fields['byte_length'],fields['sha256']));return SimpleNamespace(byte_length=fields['byte_length'])
+            async def commit_uploaded(self,artifact_id,*,facts_builder):
+                sent.append((artifact_id,facts_builder(None)));return SimpleNamespace(render_group=None)
+        with tempfile.TemporaryDirectory() as directory,patch('narriflow_media.render_runtime.AssignedArtifacts',Artifacts):
+            work=Path(directory).resolve();path=work/'clip.zip';path.write_bytes(b'zip')
+            server=self.server(self.package(),work)
+            try:
+                server.allow()
+                server.handle({'operation':'upload','renderId':self.identity,'path':str(path)})
+                server.handle({'operation':'complete','renderId':self.identity,'byteLength':3,'durationSec':12.5,'captionDiagnostics':{'omittedCodePoints':['U+1F9FF']}})
+            finally:server._server.server_close()
+        self.assertEqual(sent,[('editor_package','application/zip',3,hashlib.sha256(b'zip').hexdigest()),
+            ('editor_package',{'editorPackage':{'renderId':self.identity,'durationSec':12.5,'captionDiagnostics':{'omittedCodePoints':['U+1F9FF']}}})])
+
+    def test_a_file_assigned_as_the_other_deliverable_or_over_its_cap_is_refused(self):
+        cases=[self.package(file=('render_variant','video/mp4',1024)),self.package(file=('editor_package','video/mp4',1024)),
+            self.package(file=('editor_package','application/zip',8*1024**3+1)),self.package(deliverable='video'),self.package(deliverable='other'),self.package(deliverable=None)]
+        with patch('narriflow_media.render_runtime.AssignedArtifacts'):
+            for package in cases:
+                with self.subTest(outputs=package.outputs[0],deliverable=package.command['deliverable']),self.assertRaises(NativeOperationFailure):
+                    self.server(package,Path(tempfile.gettempdir()))
+
+    def test_a_package_runs_only_in_its_own_function(self):
+        import asyncio
+        reference={'subject':{'id':'group'}}
+        session=SimpleNamespace(assert_live=lambda:None,fence={'reference':reference})
+        async def verified(*_,**__):raise AssertionError('reached the runtime check')
+        for function,deliverable,accepted in [('editor_package','editor_package',True),('render_group','video',True),('render_group','editor_package',False),('editor_package','video',False)]:
+            package=self.package(deliverable=deliverable);package.function_name=function
+            package.command.update(kind='render_group',version=1,preparation={},groupId='group')
+            with self.subTest(function=function,deliverable=deliverable),tempfile.TemporaryDirectory() as directory:
+                with self.assertRaises(AssertionError if accepted else NativeOperationFailure):
+                    asyncio.run(run_render_group(session,package,Path(directory),verify_runtime=verified))
+
+
 class RenderRuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_actual_renderer_uploads_measured_bytes_then_waits_for_real_final_ack(self):
         await self.actual_operation()
@@ -171,7 +227,7 @@ class RenderRuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_interruption_logs_only_bounded_numeric_phase_and_control_facts(self):
         identity,group_id=str(uuid4()),str(uuid4());input_hash='d'*64
         source={'storageKey':'execution/frozen/original','etag':'"source"','byteLength':5,'sha256':'a'*64}
-        command={'version':1,'kind':'render_group','groupId':group_id,'preparation':{'source':source,'toolchainFingerprint':'a'*64},
+        command={'version':1,'kind':'render_group','deliverable':'video','groupId':group_id,'preparation':{'source':source,'toolchainFingerprint':'a'*64},
             'variants':[{'renderId':identity}],'assets':{'visuals':[],'fonts':[],'audio':[],'logo':None}}
         outputs=[{'artifactId':str(uuid4()),'role':role,'bindingHash':artifact_binding(input_hash,identity,role),'contentType':mime,'contentTypes':[mime],'maxBytes':maximum}
             for role,mime,maximum in [('render_variant','video/mp4',1024),('render_outcome','application/json',65536)]]
@@ -204,7 +260,7 @@ class RenderRuntimeTests(unittest.IsolatedAsyncioTestCase):
         for elapsed,remaining,retryable in [(300,2400,True),(2400,240,False)]:
             identity,group_id=str(uuid4()),str(uuid4());input_hash='d'*64
             source={'storageKey':'execution/frozen/original','etag':'"source"','byteLength':5,'sha256':'a'*64}
-            command={'version':1,'kind':'render_group','groupId':group_id,'preparation':{'source':source,'toolchainFingerprint':'a'*64},
+            command={'version':1,'kind':'render_group','deliverable':'video','groupId':group_id,'preparation':{'source':source,'toolchainFingerprint':'a'*64},
                 'variants':[{'renderId':identity}],'assets':{'visuals':[],'fonts':[],'audio':[],'logo':None}}
             outputs=[{'artifactId':str(uuid4()),'role':role,'bindingHash':artifact_binding(input_hash,identity,role),'contentType':mime,'contentTypes':[mime],'maxBytes':maximum}
                 for role,mime,maximum in [('render_variant','video/mp4',1024),('render_outcome','application/json',65536)]]
@@ -234,7 +290,7 @@ class RenderRuntimeTests(unittest.IsolatedAsyncioTestCase):
             identity,group_id=str(uuid4()),str(uuid4());input_hash='d'*64
             source={'storageKey':'execution/frozen/original','etag':'"source"','byteLength':5,'sha256':'a'*64}
             music={'name':'audio_1','id':str(uuid4()),'title':'Music','durationSec':1,'object':{'storageKey':'audio/frozen/1','etag':'"library"','byteLength':7,'sha256':'c'*64}}
-            command={'version':1,'kind':'render_group','groupId':group_id,'preparation':{'source':source,'toolchainFingerprint':'a'*64},'dub':dub,
+            command={'version':1,'kind':'render_group','deliverable':'video','groupId':group_id,'preparation':{'source':source,'toolchainFingerprint':'a'*64},'dub':dub,
                 'variants':[{'renderId':identity}],'assets':{'visuals':[],'fonts':[],'audio':[music],'logo':None}}
             outputs=[{'artifactId':str(uuid4()),'role':role,'bindingHash':artifact_binding(input_hash,identity,role),'contentType':mime,'contentTypes':[mime],'maxBytes':maximum}
                 for role,mime,maximum in [('render_variant','video/mp4',1024),('render_outcome','application/json',65536)]]
@@ -301,7 +357,7 @@ class RenderRuntimeTests(unittest.IsolatedAsyncioTestCase):
                     'preview':{'artifactId':str(uuid4()),'startSec':preview_window['startSec'],'durationSec':preview_window['durationSec']},'peaks':{'state':'unavailable','reason':'peaks_unavailable'},
                     'layout':layout},'layout':layout},
                 'workspace':{'id':str(uuid4()),'ownerUserId':str(uuid4()),'pricingTier':'business' if long_source or prepared_bundle is not None else 'free'},'captionLanguage':None,'brandSnapshot':None,
-                'clip':{'index':0},
+                'clip':{'index':0,'title':None},
                 'variants':[{'renderId':render_id,'aspectRatio':aspect_ratio,'resolution':resolution,'exportVariantId':None,'export':None}],
                 'assets':{'visuals':[],'fonts':[],'audio':audio,'logo':None}}
             if prepared_bundle is not None:command['prepared']=prepared_bundle['ready']

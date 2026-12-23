@@ -2262,6 +2262,12 @@ interface LogoOverlay {
 	scalePct: number;
 }
 
+type AudioEncoder = "aac" | "pcm";
+
+function audioEncoderArgs(encoder: AudioEncoder | undefined): string[] {
+	return encoder === "pcm" ? ["-c:a", "pcm_s16le"] : ["-c:a", "aac", "-b:a", "128k"];
+}
+
 export interface ClipCompositionCommandInput {
 	sourcePath: string;
 	outputPath: string;
@@ -2282,6 +2288,8 @@ export interface ClipCompositionCommandInput {
 	 *  full scale (`render-mix-peak.ts`): the limiter ceiling, linear. Unset
 	 *  keeps every argument byte-identical. */
 	mixPeakCeiling?: number;
+	/** Uncompressed for an Editor Package, whose sound is split into stems; AAC by default. */
+	audioEncoder?: AudioEncoder;
 	assets: {
 		subtitlePath: string | null;
 		/** The target's Text Layer script; absent or null when it has none. */
@@ -2332,6 +2340,7 @@ export function compileClipCompositionCommand(
 		encoder: input.encoder,
 		cutPlan: input.cutPlan,
 		mixPeakCeiling: input.mixPeakCeiling,
+		audioEncoder: input.audioEncoder,
 		subtitlePath: input.assets.subtitlePath,
 		textAssPath: input.assets.textAssPath ?? null,
 		motionStage: input.assets.motionStage ?? null,
@@ -2926,7 +2935,7 @@ function mixPeakLimiterFilter(ceiling: number): string {
  * gate) are silently dropped rather than mixed in as an always-silent
  * branch.
  */
-function buildAudioMixFilter(params: {
+export function buildAudioMixFilter(params: {
 	audio: BoundCompositionAudioRenderRequest;
 	resolvedSceneAssets?: Readonly<
 		Record<string, ResolvedSceneAsset>
@@ -3116,6 +3125,7 @@ function dubDialogueAudio(
 function buildSingleVideoArgs(params: {
 	/** Corrective pass: see `mixPeakLimiterFilter`. */
 	mixPeakCeiling?: number;
+	audioEncoder?: AudioEncoder;
 	encoder: CompositionEncoder;
 	sourcePath: string;
 	outputPath: string;
@@ -3406,9 +3416,9 @@ function buildSingleVideoArgs(params: {
 	);
 
 	if (hasMixedAudio) {
-		args.push("-map", "[outa]", "-c:a", "aac", "-b:a", "128k", "-shortest");
+		args.push("-map", "[outa]", ...audioEncoderArgs(params.audioEncoder), "-shortest");
 	} else if (sceneDialogueLabel || hasDialogue) {
-		args.push("-map", "[outa]", "-c:a", "aac", "-b:a", "128k");
+		args.push("-map", "[outa]", ...audioEncoderArgs(params.audioEncoder));
 	} else {
 		args.push("-an");
 	}
@@ -3437,6 +3447,7 @@ function buildSingleVideoArgs(params: {
 function buildBrollVideoArgs(params: {
 	/** Corrective pass: see `mixPeakLimiterFilter`. */
 	mixPeakCeiling?: number;
+	audioEncoder?: AudioEncoder;
 	encoder: CompositionEncoder;
 	sourcePath: string;
 	resolvedBrollAssets: Readonly<Record<string, string>>;
@@ -3776,9 +3787,9 @@ function buildBrollVideoArgs(params: {
 	args.push("-filter_complex", parts.join(";"), "-map", finalLabel);
 
 	if (hasMixedAudio) {
-		args.push("-map", "[outa]", "-c:a", "aac", "-b:a", "128k", "-shortest");
+		args.push("-map", "[outa]", ...audioEncoderArgs(params.audioEncoder), "-shortest");
 	} else if (sceneDialogueLabel || hasDialogue) {
-		args.push("-map", "[outa]", "-c:a", "aac", "-b:a", "128k");
+		args.push("-map", "[outa]", ...audioEncoderArgs(params.audioEncoder));
 	} else {
 		args.push("-an");
 	}
@@ -3803,6 +3814,7 @@ function buildBrollVideoArgs(params: {
 function buildAudiogramArgs(params: {
 	/** Corrective pass: see `mixPeakLimiterFilter`. */
 	mixPeakCeiling?: number;
+	audioEncoder?: AudioEncoder;
 	encoder: CompositionEncoder;
 	sourcePath: string;
 	outputPath: string;
@@ -4114,10 +4126,7 @@ function buildAudiogramArgs(params: {
 		"-t",
 		outputDurationSec.toFixed(3),
 		...x264VideoArgs(params.encoder),
-		"-c:a",
-		"aac",
-		"-b:a",
-		"128k",
+		...audioEncoderArgs(params.audioEncoder),
 		"-movflags",
 		"+faststart",
 		"-max_muxing_queue_size",

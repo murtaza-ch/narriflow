@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { clipPreparationInputSchema, clipPreparationObjectSchema, clipPreparationResultSchema } from "./clip-preparation";
-import { clipAspectRatioDbSchema, clipExportResolutionSchema } from "./clip";
+import { CLIP_TITLE_MAX_LENGTH, clipAspectRatioDbSchema, clipExportResolutionSchema } from "./clip";
 import { pricingTierSchema } from "./pricing";
 import { renderDeliverableSchema } from "./editor-package";
 import { clipLayoutEvidenceFailureSchema, clipLayoutEvidenceSchema } from "./layout-evidence";
@@ -64,7 +64,8 @@ export const renderExecutionInputSchema = z.strictObject({
   captionLanguage: z.string().max(80).nullable(), brandSnapshot: z.json().nullable(),
   /** Set for a dub's video export: the narration replaces the source's dialogue. */
   dub: renderDubSchema.nullable(),
-  clip: z.strictObject({ index: z.number().int().nonnegative() }),
+  /** `title` names an Editor Package's folder. A video carries none, so renaming a clip never changes its render input. */
+  clip: z.strictObject({ index: z.number().int().nonnegative(), title: z.string().max(CLIP_TITLE_MAX_LENGTH).nullable() }),
   variants: z.array(z.strictObject({ renderId: id, aspectRatio: clipAspectRatioDbSchema, resolution: clipExportResolutionSchema,
     exportVariantId: id.nullable(), export: z.strictObject({ id, watermark: z.boolean() }).nullable() })).min(1).max(4),
   assets: z.strictObject({
@@ -85,6 +86,7 @@ export const renderExecutionInputSchema = z.strictObject({
   if (value.variants.some(item => (item.exportVariantId === null) !== (item.export === null))) context.addIssue({ code: "custom", path: ["variants"], message: "Export membership must be complete" });
   if (value.deliverable === "editor_package" && (value.dub || value.watermark || value.variants.length !== 1 || value.variants[0]!.resolution !== "1080p" || !value.variants[0]!.export || value.variants[0]!.export.watermark))
     context.addIssue({ code: "custom", path: ["deliverable"], message: "An Editor Package is one unmarked 1080p export variant" });
+  if ((value.deliverable === "editor_package") !== (value.clip.title !== null)) context.addIssue({ code: "custom", path: ["clip", "title"], message: "Only an Editor Package carries the clip's title" });
   if (value.dub && (value.captionLanguage !== value.dub.language || value.variants.some(item => item.export === null)))
     context.addIssue({ code: "custom", path: ["dub"], message: "A dub renders as an export in its own caption language" });
 });

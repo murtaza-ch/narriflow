@@ -1,5 +1,5 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { brandTemplateSnapshotSchema, resolveClipRenderTiming, resolvePricingTier } from "@narriflow/validators";
+import { brandTemplateSnapshotSchema, clampClipTitle, resolveClipRenderTiming, resolvePricingTier } from "@narriflow/validators";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { renderAssetObjectSchema, renderExecutionInputSchema, type RenderExecutionInput } from "@narriflow/validators/render-execution";
 import { compositionAssetRef } from "@narriflow/composition-plan";
@@ -61,7 +61,7 @@ export function createRenderInputSnapshot(database: PrismaClient, dependencies: 
         // A Workspace's own audio is read deleted or not, like its visuals and fonts; curated audio is read only while live.
         audioIds.length ? tx.audioAsset.findMany({ where: { id: { in: audioIds }, OR: [{ userId: null, workspaceId: null, deletedAt: null }, { workspaceId: workspace.id }] } }) : [],
       ]);
-      return { group, project, variants, visuals, fonts, audio, dub, kinds: exports.map(value => value.kind), layoutEvidence: stored.layoutEvidence, clip: { index: stored.index } };
+      return { group, project, variants, visuals, fonts, audio, dub, kinds: exports.map(value => value.kind), layoutEvidence: stored.layoutEvidence, index: stored.index, title: [stored.title, stored.hookText].find((value): value is string => typeof value === "string" && value.trim() !== "") ?? "" };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
     const { group, project } = metadata;
     const configuration = renderGroupConfigurationFromIdentity(group.clipId, group.exportIdentity);
@@ -93,7 +93,7 @@ export function createRenderInputSnapshot(database: PrismaClient, dependencies: 
     const variants = metadata.variants.map(variant => ({ renderId: variant.id, aspectRatio: variant.aspectRatio, resolution: variant.resolution,
       exportVariantId: variant.exportVariantId, export: variant.exportVariant ? { id: variant.exportVariant.exportId, watermark: variant.exportVariant.watermark } : null }));
     const timing = resolveClipRenderTiming({ llmModel: edit.llmModel, startSec: edit.document.clipStartSec, endSec: edit.document.clipEndSec, utterances: edit.document.transcriptSlice });
-    const clip = renderExecutionInputSchema.shape.clip.parse(metadata.clip);
+    const clip = { index: metadata.index, title: deliverable === "editor_package" ? clampClipTitle(metadata.title) : null };
     // An export carries the clip's own evidence as frozen at export time (`stored` is its snapshot), so a render matches the
     // preview the person approved; the preparation's result only fills in when that evidence does not fully cover the window
     // the render actually renders (the effective timing, which sentence expansion moves past the raw trim).

@@ -13,7 +13,7 @@
 import { rm, statfs as nodeStatfs } from "node:fs/promises";
 import { dirname } from "node:path";
 import { WorkflowFailure } from "@narriflow/services/workflow-attempt-contract";
-import type { ClipExportResolution } from "@narriflow/validators";
+import { type ClipExportResolution, EDITOR_PACKAGE_SOURCE_PAD_SEC } from "@narriflow/validators";
 import type { RenderConfig } from "./render-config";
 
 const MIB = 1024 * 1024;
@@ -24,8 +24,8 @@ const MAX_PIXEL_WEIGHT = 4;
 const HDR_WEIGHT = 3;
 const RENDER_GROUP_REALTIME_FACTOR = 8;
 const RENDER_GROUP_CEILING_MS = 45 * 60_000;
-/** The most a 4K render may take: the 45-minute operation, less five minutes to prepare and start before it and to report a failure after it. */
-const RENDER_CEILING_4K_MS = 40 * 60_000;
+/** The most a 4K render or an Editor Package may take: the 45-minute operation, less five minutes to prepare and start before it and to report a failure after it. */
+const LONG_RENDER_CEILING_MS = 40 * 60_000;
 const ESTIMATED_OUTPUT_BYTES_PER_SEC = 2 * MIB;
 const MIN_ESTIMATED_OUTPUT_BYTES = 16 * MIB;
 /**
@@ -80,7 +80,7 @@ function pixelWeight(width: number | null | undefined, height: number | null | u
  */
 export function renderEncodeDeadlineMs(work: EncodeWorkSize, policy: DeadlinePolicy): number {
   const outputWeight = pixelWeight(work.outputWidth, work.outputHeight);
-  const ceiling = outputWeight > 1 ? RENDER_CEILING_4K_MS : policy.renderCommandTimeoutMs;
+  const ceiling = outputWeight > 1 ? LONG_RENDER_CEILING_MS : policy.renderCommandTimeoutMs;
   const floor = Math.min(policy.renderDeadlineFloorMs, ceiling);
   if (!Number.isFinite(work.editedDurationSec) || work.editedDurationSec < 0) return ceiling;
   const weight = pixelWeight(work.sourceWidth, work.sourceHeight) + outputWeight - 1;
@@ -97,8 +97,17 @@ export function renderEncodeDeadlineMs(work: EncodeWorkSize, policy: DeadlinePol
  */
 export function renderGroupDeadlineMs(work: EncodeWorkSize & { variants: number }, policy: DeadlinePolicy): number {
   const perVariant = renderEncodeDeadlineMs(work, { ...policy, renderDeadlineRealtimeFactor: RENDER_GROUP_REALTIME_FACTOR });
-  const ceiling = pixelWeight(work.outputWidth, work.outputHeight) > 1 ? RENDER_CEILING_4K_MS : RENDER_GROUP_CEILING_MS;
+  const ceiling = pixelWeight(work.outputWidth, work.outputHeight) > 1 ? LONG_RENDER_CEILING_MS : RENDER_GROUP_CEILING_MS;
   return Math.min(ceiling, perVariant * Math.max(1, work.variants));
+}
+
+/**
+ * The whole child for an Editor Package. It encodes the clip, then the footage around it, then every layer as its own
+ * file: 2x the clip's length where the video alone takes 0.3x (measured 2026-12-23 on an M-series Mac, 1-minute clip).
+ */
+export function editorPackageDeadlineMs(work: EncodeWorkSize, policy: DeadlinePolicy): number {
+  return renderEncodeDeadlineMs({ ...work, editedDurationSec: work.editedDurationSec + 2 * EDITOR_PACKAGE_SOURCE_PAD_SEC },
+    { ...policy, renderDeadlineRealtimeFactor: RENDER_GROUP_REALTIME_FACTOR, renderCommandTimeoutMs: LONG_RENDER_CEILING_MS });
 }
 
 /**

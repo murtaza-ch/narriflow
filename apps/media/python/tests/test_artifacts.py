@@ -96,23 +96,26 @@ class AssignedArtifactTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(stored, [])
 
     async def test_uploaded_render_bytes_can_wait_for_measured_facts_before_the_real_domain_commit(self):
-        output={'artifactId':str(uuid4()),'role':'render_variant','bindingHash':'1'*64,'maxBytes':10,
-            'contentType':'video/mp4','contentTypes':['video/mp4']}
-        session,calls,stored,storage=self.session(output)
-        with session,tempfile.TemporaryDirectory() as directory:
-            artifacts=AssignedArtifacts(session,await load_work_package(session))
-            path=Path(directory)/'render.mp4';path.write_bytes(b'hello')
-            completed=await artifacts.upload_only(output['artifactId'],path,content_type='video/mp4',byte_length=5,
-                sha256=hashlib.sha256(b'hello').hexdigest(),transport=storage)
-            self.assertEqual(completed.key,'execution/server-assigned')
-            self.assertNotIn('commit-artifact',[call[1]['action'] for call in calls])
-            render_id=str(uuid4())
-            result=await artifacts.commit_uploaded(output['artifactId'],facts_builder=lambda completed:{'renderVariant':{'renderId':render_id,'durationSec':4.25}})
-            self.assertEqual(result.object,completed)
-            self.assertEqual(calls[-1][1]['artifact']['renderVariant'],{'renderId':render_id,'durationSec':4.25})
-            with self.assertRaises(ExecutionControlError):
-                await artifacts.commit_uploaded(output['artifactId'])
-        self.assertEqual(stored,[b'hello'])
+        for role,mime,field in [('render_variant','video/mp4','renderVariant'),('editor_package','application/zip','editorPackage')]:
+            with self.subTest(role=role):
+                output={'artifactId':str(uuid4()),'role':role,'bindingHash':'1'*64,'maxBytes':10,'contentType':mime,'contentTypes':[mime]}
+                outcome={'status':'completed','requested':1,'succeeded':1,'failed':0,'superseded':0}
+                session,calls,stored,storage=self.session(output,render_group=outcome)
+                with session,tempfile.TemporaryDirectory() as directory:
+                    artifacts=AssignedArtifacts(session,await load_work_package(session))
+                    path=Path(directory)/'render';path.write_bytes(b'hello')
+                    completed=await artifacts.upload_only(output['artifactId'],path,content_type=mime,byte_length=5,
+                        sha256=hashlib.sha256(b'hello').hexdigest(),transport=storage)
+                    self.assertEqual(completed.key,'execution/server-assigned')
+                    self.assertNotIn('commit-artifact',[call[1]['action'] for call in calls])
+                    render_id=str(uuid4())
+                    result=await artifacts.commit_uploaded(output['artifactId'],facts_builder=lambda completed:{field:{'renderId':render_id,'durationSec':4.25}})
+                    self.assertEqual(result.object,completed)
+                    self.assertEqual(result.render_group,outcome)
+                    self.assertEqual(calls[-1][1]['artifact'][field],{'renderId':render_id,'durationSec':4.25})
+                    with self.assertRaises(ExecutionControlError):
+                        await artifacts.commit_uploaded(output['artifactId'])
+                self.assertEqual(stored,[b'hello'])
 
     async def test_final_render_ack_preserves_authoritative_prior_retry_counts(self):
         output={'artifactId':str(uuid4()),'role':'render_outcome','bindingHash':'1'*64,'maxBytes':10,

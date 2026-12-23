@@ -43,11 +43,11 @@ export async function renderGroup(options: { input: RenderExecutionInput; attemp
   const urlSources = new Map([...sources.values()].map(value => [options.ports.sourceUrl(value.name), value]));
   const logicalKeys = new Map(input.variants.map(variant => {
     const aspect = clipAspectRatioFromDb[variant.aspectRatio], slug = clipAspectRatioOptions.find(option => option.value === aspect)!.slug;
-    const key = variant.export ? clipExportAttemptStorageKey({ projectId: attempt.projectId, exportId: variant.export.id, variantId: variant.exportVariantId!, aspectRatioSlug: slug, attemptId: attempt.attemptId })
+    const key = variant.export ? clipExportAttemptStorageKey({ projectId: attempt.projectId, exportId: variant.export.id, variantId: variant.exportVariantId!, aspectRatioSlug: slug, attemptId: attempt.attemptId, deliverable: input.deliverable })
       : clipRenderAttemptStorageKey(attempt.projectId, input.preparation.clipId, slug, attempt.attemptId);
     return [key, variant.renderId];
   }));
-  const clip = { id: input.preparation.clipId, ...input.clip, editorRevision: input.edit.editorRevision, llmModel: input.edit.llmModel,
+  const clip = { id: input.preparation.clipId, index: input.clip.index, editorRevision: input.edit.editorRevision, llmModel: input.edit.llmModel,
     wholeSource: input.edit.wholeSource, previewStorageKey: null,
     editorDocumentVersion: doc.version, startSec: doc.clipStartSec, endSec: doc.clipEndSec, captionPreset: doc.captionPreset,
     transcriptSlice: doc.transcriptSlice, studioEdits: doc.studioEdits, brollUrl: doc.brollUrl, deletedRanges: doc.deletedRanges,
@@ -55,13 +55,14 @@ export async function renderGroup(options: { input: RenderExecutionInput; attemp
     ...(doc.emphasisWords ? { emphasisWords: doc.emphasisWords } : {}),
     layoutEvidence: input.prepared.layout };
   const frozen = { sourceStorageKey: source.storageKey, sourceSizeBytes: source.byteLength, sourceDurationSeconds: input.preparation.sourceProbe.durationSec,
-    frozenWatermark: input.watermark,
+    frozenWatermark: input.watermark, deliverable: input.deliverable, packageTitle: input.clip.title,
     workspaceOwnerUserId: input.workspace.ownerUserId, workspaceId: input.workspace.id, captionLanguage: input.captionLanguage,
     dub: input.dub ? { audioStorageKey: input.dub.audio.object.storageKey, language: input.dub.language, segments: input.dub.segments } : null,
     pricingTier: input.workspace.pricingTier, brandSnapshot: { status: "available" as const, value: input.brandSnapshot },
     pendingRenders: input.variants.filter(variant => options.ports.renderIds.includes(variant.renderId)).map(variant => ({ id: variant.renderId,
       clipId: clip.id, aspectRatio: variant.aspectRatio, resolution: variant.resolution, editorRevision: clip.editorRevision, clip,
       clipSnapshot: variant.export ? clip : null, exportVariantId: variant.exportVariantId, exportVariant: variant.export ? { exportId: variant.export.id, watermark: variant.export.watermark } : null })) };
+  const outputType = input.deliverable === "editor_package" ? "application/zip" : "video/mp4";
   const ports: ClipRenderControlPorts = {
     state: { getFrozenRenderingStateForWorkSet: async (projectId, workflowRunId, ids) => {
       if (projectId !== attempt.projectId || workflowRunId !== attempt.workflowRunId || !ids || !isDeepStrictEqual([...ids].sort(), [...options.ports.renderIds].sort())) return lost();
@@ -88,7 +89,7 @@ export async function renderGroup(options: { input: RenderExecutionInput; attemp
       presignDownloadUrl: async ({ key }) => { const found = sources.get(key); if (!found) return lost(); return options.ports.sourceUrl(found.name); },
       downloadObjectToFile: async ({ key, filePath }) => { const found = sources.get(key); if (!found) throw new WorkflowFailure("render_asset_unavailable", "permanent", "Optional frozen asset is unavailable"); await request({ operation: "download", sourceName: found.name, path: filePath, maxBytes: found.object.byteLength }); return { key, contentType: null }; },
       putFileFromPath: async ({ key, filePath, contentType }) => {
-        const renderId = logicalKeys.get(key); if (!renderId || !options.ports.renderIds.includes(renderId) || contentType !== "video/mp4") return lost();
+        const renderId = logicalKeys.get(key); if (!renderId || !options.ports.renderIds.includes(renderId) || contentType !== outputType) return lost();
         const uploaded = await request({ operation: "upload", renderId, path: filePath });
         if (uploaded.uploadFailed) throw new WorkflowFailure("render_upload_failed", "retryable", "Rendered output upload failed");
         return { key, fileName: key.split("/").at(-1)! };

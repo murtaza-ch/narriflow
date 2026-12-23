@@ -17,7 +17,7 @@ test("render capsule binds completed source observations, exact objects and froz
     prepared: { result: { version: 1, preparationId: raw.preparationId, bindingHash: preparation.bindingHash,
       preview: { artifactId: id(), startSec: 0, durationSec: 8 }, peaks: { state: "unavailable", reason: "no_audio" }, layout: null }, layout: null },
     workspace: { id: id(), ownerUserId: id(), pricingTier: "free" }, captionLanguage: null, brandSnapshot: null, dub: null,
-    clip: { index: 0 },
+    clip: { index: 0, title: null },
     variants: [{ renderId: id(), aspectRatio: "ratio_9_16", resolution: "720p", exportVariantId: id(), export: { id: id(), watermark: true } }],
     assets: { visuals: [], fonts: [], audio: [], logo: null } });
   const encoded = await encodeRenderExecutionInput(input), reference = { ...object, byteLength: encoded.byteLength, sha256: encoded.sha256 };
@@ -53,11 +53,14 @@ test("render capsule binds completed source observations, exact objects and froz
   const { deliverable: _deliverable, ...withoutDeliverable } = input;
   expect(renderExecutionInputSchema.safeParse(withoutDeliverable).success).toBe(false);
   const variant = { ...input.variants[0]!, resolution: "1080p" as const, export: { id: id(), watermark: false } };
-  const editorPackage = { ...input, watermark: false, deliverable: "editor_package" as const, variants: [variant] };
+  const editorPackage = { ...input, watermark: false, deliverable: "editor_package" as const, clip: { index: 0, title: "Big idea" }, variants: [variant] };
   expect(renderExecutionInputSchema.safeParse(editorPackage).success).toBe(true);
   for (const change of [
     { watermark: true }, { captionLanguage: "ur", dub }, { variants: [{ ...variant, resolution: "720p" as const }] },
     { variants: [{ ...variant, export: { id: id(), watermark: true } }] }, { variants: [{ ...variant, exportVariantId: null, export: null }] },
     { variants: [variant, { ...variant, renderId: id(), aspectRatio: "ratio_1_1" as const }] },
+    { clip: { index: 0, title: null } },
   ]) expect(renderExecutionInputSchema.safeParse({ ...editorPackage, ...change }).success).toBe(false);
+  // A video never names its clip, so renaming the clip leaves its render input as it was.
+  expect(renderExecutionInputSchema.safeParse({ ...input, clip: { index: 0, title: "Big idea" } }).success).toBe(false);
 });

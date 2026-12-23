@@ -4,7 +4,7 @@ sidebarTitle: Editor packages
 description: Download a finished clip as layers in one ZIP and keep editing it in Premiere Pro.
 ---
 
-An editor package is a finished clip as layers, in one ZIP. In Premiere Pro you get a sequence with the picture, captions, titles, graphics, voice, music and effects on separate tracks. With nothing changed, it looks like the exported video.
+An editor package is a finished clip as layers, in one ZIP. In Premiere Pro you get a sequence with the picture, captions, titles, graphics, voice, music and effects on separate tracks. With one Premiere Pro setting turned off (step 4 below), it looks like the exported video.
 
 Editor packages are on the Pro and Business plans and use no credits.
 
@@ -34,6 +34,9 @@ Editor packages are on the Pro and Business plans and use no credits.
   <Step title="Open the sequence">
     Double-click the new sequence in the Project panel. If Premiere Pro asks for a file, point it to the `media` folder.
   </Step>
+  <Step title="Match the video's shadows and fades">
+    Choose **Sequence → Sequence Settings** and turn off **Composite in Linear Color**. Premiere Pro turns it on for an imported sequence, and it draws shadows, glows and fades lighter than in your video.
+  </Step>
 </Steps>
 
 ## What is in the ZIP
@@ -52,7 +55,7 @@ Video tracks, from the bottom:
 | Track | What it holds |
 | --- | --- |
 | Original shots | Your footage, placed and cropped as in the clip. These clips are turned off. A split layout has one track for each part. |
-| Picture | The finished picture without the layers above it. B-roll, scenes, images or videos placed over the clip, and transitions are part of it. |
+| Picture | The finished picture without the layers above it. B-roll, scenes, images or videos placed over the clip, zooms and transitions are part of it. |
 | Text | Each title as its own transparent video |
 | Graphics | Each motion graphic as its own transparent video |
 | Captions | Each caption as its own transparent video |
@@ -86,7 +89,7 @@ The SRT carries the words and times only, not the colours, animation or emojis.
 - **24 hours.** The ZIP can be downloaded for 24 hours after it is ready. After that, prepare it again on the same page.
 - **10 minutes.** The clip can be up to 10 minutes long.
 - **1080p.** The package is always 1080p, even when the export is 720p or 4K.
-- **Video only.** A project made from an audio file has no package.
+- **Video only.** A project made from an audio file has no package. Neither has a video at a frame rate Premiere Pro cannot use, such as 12.5.
 - **The exported version.** The package matches the export you opened, even if you edited the clip since. To include newer edits, export the clip again.
 - **Two at a time.** A Workspace can have two packages in progress.
 

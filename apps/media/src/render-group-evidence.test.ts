@@ -43,7 +43,7 @@ async function fixtureInput() {
     prepared: { result: { version: 1, preparationId: raw.preparationId, bindingHash: preparation.bindingHash,
       preview: { artifactId: id(), startSec: 0, durationSec: 8 }, peaks: { state: "unavailable", reason: "no_audio" }, layout: C }, layout: A },
     workspace: { id: id(), ownerUserId: id(), pricingTier: "free" }, captionLanguage: null, brandSnapshot: null, dub: null,
-    clip: { index: 0 },
+    clip: { index: 0, title: null },
     variants: [{ renderId, aspectRatio: "ratio_9_16", resolution: "720p", exportVariantId: id(), export: { id: id(), watermark: true } }],
     assets: { visuals: [], fonts: [], audio: [], logo: null } });
   return { input, renderId, projectId, A, C, document };
@@ -103,4 +103,26 @@ test("a request cut off by the render's own time limit reports that limit, not a
     controller.abort(limit);
     expect(await pending).toBe(limit);
   } finally { bridge.stop(true); }
+});
+
+test("a package uploads only a ZIP under its own key, and a video only an MP4", async () => {
+  type Frozen = { state: { getFrozenRenderingStateForWorkSet(projectId: string, runId: string, ids: string[]): Promise<{ deliverable: string; packageTitle: string | null }> };
+    storage: { putFileFromPath(file: { key: string; filePath: string; contentType: string }): Promise<{ fileName: string }> } };
+  for (const [deliverable, own, other, extension] of [["editor_package", "application/zip", "video/mp4", "zip"], ["video", "video/mp4", "application/zip", "mp4"]] as const) {
+    const { input: base, renderId, projectId } = await fixtureInput();
+    const title = deliverable === "editor_package" ? "Big idea" : null;
+    const [variant] = base.variants, attemptToken = crypto.randomUUID();
+    const input = renderExecutionInputSchema.parse({ ...base, deliverable, clip: { index: 0, title }, watermark: false, variants: [{ ...variant!, resolution: "1080p", export: { ...variant!.export!, watermark: false } }] });
+    const uploads: unknown[] = [];
+    await renderGroup({ input, attemptToken, work: "/tmp/unused", signal: new AbortController().signal,
+      ports: { request: async (command) => { uploads.push(command); return {}; }, progress: async () => {}, sourceUrl: name => `https://assets.example/${name}`, renderIds: [renderId] } });
+    const ports = captured as unknown as Frozen;
+    expect(await ports.state.getFrozenRenderingStateForWorkSet(projectId, input.workflowRunId, [renderId])).toMatchObject({ deliverable, packageTitle: title });
+    const key = `projects/${projectId}/exports/${variant!.export!.id}/${variant!.exportVariantId}-9x16-${attemptToken}.${extension}`;
+    const put = (contentType: string) => ports.storage.putFileFromPath({ key, filePath: "/tmp/file", contentType });
+    expect(await put(other).then(() => null, () => "refused")).toBe("refused");
+    expect(uploads).toEqual([]);
+    expect(await put(own)).toMatchObject({ fileName: key.split("/").at(-1)! });
+    expect(uploads).toMatchObject([{ operation: "upload", renderId, path: "/tmp/file" }]);
+  }
 });

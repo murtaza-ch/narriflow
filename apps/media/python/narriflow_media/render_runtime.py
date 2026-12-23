@@ -24,6 +24,18 @@ from .source_server import ScopedSourceServer, CHUNK_BYTES
 
 # The render child's exit when it stopped at its own deadline (`render-group-cli.ts`).
 RENDER_DEADLINE_EXIT_CODE = 75
+# The finished file of each deliverable: its artifact role, content type, size cap and facts field.
+# The cap of a package is `EDITOR_PACKAGE_MAX_BYTES` in `packages/validators/src/editor-package.ts`.
+FILES = {'video':('render_variant','video/mp4',10*1024**3,'renderVariant'),
+         'editor_package':('editor_package','application/zip',8*1024**3,'editorPackage')}
+# An Editor Package is a render group with a function of its own, so packages never take a render's container.
+FUNCTIONS = {'video':'render_group','editor_package':'editor_package'}
+
+
+def deliverable(command):
+    value=command.get('deliverable')
+    if not isinstance(value,str) or value not in FILES:raise NativeOperationFailure('render_command_invalid')
+    return value
 
 
 def artifact_binding(input_hash, render_id, role):
@@ -46,18 +58,18 @@ class RenderControlServer:
         self.outcome=None;self.error=None;self.operations={};self._lock=Lock();self._started=Event();self._slots=BoundedSemaphore(4);self._progress_slot=BoundedSemaphore(1)
         self._path='/'+secrets.token_urlsafe(32)
         command=package.command;self._command=command
+        self.file_role,self.file_type,file_bytes,self.file_facts=FILES[deliverable(command)]
         members={variant['renderId'] for variant in command['variants']}
         if not 1<=len(members)<=4:raise NativeOperationFailure('render_command_invalid')
         for output in package.outputs:
             role=output['role']
             render_id=next((value for value in members if output['bindingHash']==artifact_binding(package.input_hash,value,role)),None)
-            mime='video/mp4' if role=='render_variant' else 'application/json'
-            maximum=10*1024**3 if role=='render_variant' else 65536
-            if (role not in {'render_variant','render_outcome'} or render_id is None or (render_id,role) in self.outputs
+            mime,maximum=(self.file_type,file_bytes) if role==self.file_role else ('application/json',65536)
+            if (role not in {self.file_role,'render_outcome'} or render_id is None or (render_id,role) in self.outputs
                     or output['contentType']!=mime or output['maxBytes']>maximum):raise NativeOperationFailure('native_assignment_invalid')
             self.outputs[render_id,role]=output
         self.render_ids=sorted({value[0] for value in self.outputs})
-        if not self.render_ids or any((identity,role) not in self.outputs for identity in self.render_ids for role in ('render_variant','render_outcome')):
+        if not self.render_ids or any((identity,role) not in self.outputs for identity in self.render_ids for role in (self.file_role,'render_outcome')):
             raise NativeOperationFailure('native_assignment_invalid')
         # Handler threads can outlive the invocation; their lines keep its IDs.
         self._log_fields=log_context.fields()
@@ -169,9 +181,9 @@ class RenderControlServer:
         render_id=command['renderId']
         if render_id not in self.render_ids or render_id in self.settled:raise ExecutionControlError('execution_artifact_already_claimed')
         if operation=='upload':
-            assigned=self.outputs[render_id,'render_variant'];path=self.path(command['path'],exists=True)
+            assigned=self.outputs[render_id,self.file_role];path=self.path(command['path'],exists=True)
             size,sha=_file_facts(path,self.session,assigned['maxBytes']);path.chmod(0o400)
-            try:completed=asyncio.run(self.artifacts.upload_only(assigned['artifactId'],path,content_type='video/mp4',byte_length=size,sha256=sha,transport=self.transport))
+            try:completed=asyncio.run(self.artifacts.upload_only(assigned['artifactId'],path,content_type=self.file_type,byte_length=size,sha256=sha,transport=self.transport))
             except MultipartTransferError:
                 # A lost upload fails its variant. Only lost authority stops the siblings.
                 # upload_only already recorded a transport fault if storage never answered.
@@ -184,7 +196,7 @@ class RenderControlServer:
             if uploaded is None or command['byteLength']!=uploaded.byte_length:raise NativeOperationFailure('native_result_invalid')
             facts={'renderId':render_id,'durationSec':command['durationSec']}
             if command['captionDiagnostics'] is not None:facts['captionDiagnostics']=command['captionDiagnostics']
-            published=asyncio.run(self.artifacts.commit_uploaded(self.outputs[render_id,'render_variant']['artifactId'],facts_builder=lambda _: {'renderVariant':facts}))
+            published=asyncio.run(self.artifacts.commit_uploaded(self.outputs[render_id,self.file_role]['artifactId'],facts_builder=lambda _: {self.file_facts:facts}))
         else:
             if (not isinstance(command['errorCode'],str) or re.fullmatch(r'[a-z][a-z0-9_]{0,99}',command['errorCode']) is None
                     or command['disposition'] not in {'retryable','permanent'}):raise NativeOperationFailure('render_command_invalid')
@@ -198,7 +210,7 @@ class RenderControlServer:
 
 async def run_render_group(session,package,work:Path,*,transport=None,source_transport=None,bun_executable='bun',verify_runtime=verify_prepare_runtime):
     package.assert_session(session);session.assert_live();directory=_work(work);command=package.command
-    if (package.function_name!='render_group' or not isinstance(command,dict) or command.get('kind')!='render_group' or command.get('version')!=1
+    if (not isinstance(command,dict) or package.function_name!=FUNCTIONS[deliverable(command)] or command.get('kind')!='render_group' or command.get('version')!=1
             or not isinstance(command.get('preparation'),dict) or command.get('groupId')!=session.fence['reference'].get('subject',{}).get('id')):
         raise NativeOperationFailure('render_command_invalid')
     if await verify_runtime(session,bun_executable=bun_executable)!=command['preparation'].get('toolchainFingerprint'):raise NativeOperationFailure('render_runtime_invalid',True)

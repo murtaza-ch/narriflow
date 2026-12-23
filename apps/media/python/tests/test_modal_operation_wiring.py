@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import modal_app
 
 NATIVE_FUNCTIONS = ("asset_validation", "outbound_delivery", "fetch_source", "pin_source",
-                    "publication", "export_bundle", "dub_mix", "generated_image")
+                    "publication", "export_bundle", "dub_mix", "generated_image", "editor_package")
 CLIP_OPERATIONS = {"clip_preparation": "run_prepare_clip", "render_group": "run_render_group"}
 
 
@@ -45,6 +45,24 @@ class ModalOperationWiringTests(unittest.IsolatedAsyncioTestCase):
                         patch("narriflow_media.entrypoint.native_client", Mock()), patch.object(modal_app, "retire_container", retire):
                     self.assertEqual(await modal_app.clip_media.local(invocation), result)
                 self.assertEqual(retire.await_count, int(retired))
+
+    async def test_an_editor_package_runs_the_render_child_under_its_own_name(self):
+        for result, retired in (({"disposition": "completed"}, 0), ({"disposition": "unconfirmed", "transportFault": True}, 1)):
+            invoke, retire = AsyncMock(return_value=result), AsyncMock()
+            with patch("narriflow_media.entrypoint.invoke_native", invoke), patch("narriflow_media.entrypoint.native_client", Mock()), \
+                    patch.object(modal_app, "retire_container", retire):
+                self.assertEqual(await modal_app.editor_package.local({}), result)
+            self.assertEqual(invoke.call_args.args[1], "editor_package")
+            self.assertEqual(invoke.call_args.kwargs["operation"].__name__, "run_render_group")
+            self.assertEqual(retire.await_count, retired)
+
+    async def test_the_bridge_sends_each_render_function_to_its_own_containers(self):
+        with patch("narriflow_media.bridge_runtime.ModalBackend") as backend, patch("narriflow_media.bridge_runtime.parse_bridge_keys"), \
+                patch.dict("os.environ", {"MODAL_BRIDGE_KEYS_JSON": "{}"}):
+            modal_app.dispatch_bridge.local()
+        functions = backend.call_args.args[1]
+        self.assertIs(functions["editor_package"], modal_app.editor_package)
+        self.assertIs(functions["render_group"], modal_app.clip_media)
 
     async def test_retiring_outside_a_container_never_loses_the_result(self):
         await modal_app.retire_container()

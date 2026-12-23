@@ -21,6 +21,7 @@ class ArtifactRoleFacts(TypedDict, total=False):
     sourceAudio: dict[str, Any]
     sourceVideo: dict[str, Any]
     renderVariant: dict[str, Any]
+    editorPackage: dict[str, Any]
 
 
 class ArtifactCommitUnconfirmed(ExecutionControlError):
@@ -60,7 +61,7 @@ def _facts(role, builder, completed):
         if len(wire) > 60*1024:
             raise ValueError()
         value = json.loads(wire)
-        field = {'source_audio':'sourceAudio', 'source_video':'sourceVideo', 'render_variant':'renderVariant'}.get(role)
+        field = {'source_audio':'sourceAudio', 'source_video':'sourceVideo', 'render_variant':'renderVariant', 'editor_package':'editorPackage'}.get(role)
         _object(value, set(), ({field} if field else set()) | ({'pauseRanges'} if role == 'source_audio' else set()))
         if role in {'source_audio','source_video'} and field not in value:
             raise ValueError()
@@ -77,7 +78,7 @@ def _facts(role, builder, completed):
                 'audioStartTimeSec','videoStartTimeSec','probeVersion','toolchainFingerprint'})
             if not isinstance(facts['probe'],dict) or not isinstance(facts['probe'].get('facts'),dict):
                 raise ValueError()
-        elif field == 'renderVariant' and field in value:
+        elif field in {'renderVariant','editorPackage'} and field in value:
             facts = _object(value[field], {'renderId','durationSec'}, {'captionDiagnostics'})
             _id(facts['renderId'])
             if type(facts['durationSec']) not in {int,float} or not math.isfinite(facts['durationSec']) or facts['durationSec'] <= 0:
@@ -186,7 +187,7 @@ class AssignedArtifacts:
             acknowledgement=result.disposition
             if (acknowledgement.get('disposition')!='committed' or acknowledgement.get('artifactId')!=assigned['artifactId']
                     or set(acknowledgement)-{'disposition','artifactId','renderGroup'}
-                    or 'renderGroup' in acknowledgement and assigned['role'] not in {'render_variant','render_outcome'}):
+                    or 'renderGroup' in acknowledgement and assigned['role'] not in {'render_variant','editor_package','render_outcome'}):
                 raise ExecutionControlError('execution_response_invalid')
         except ExecutionControlError:
             raise ArtifactCommitUnconfirmed(assigned['artifactId'],completed) from None

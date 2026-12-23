@@ -33,7 +33,9 @@ import {
   EDITOR_PACKAGE_WORKSPACE_IN_FLIGHT,
   isCensorSegmentStale,
   resolvePricingTier,
+  renderFrameRate,
   sourceProbeSchema,
+  timelineFrameRate,
   sourceSupports4k,
   userErrorMessage,
 } from "@narriflow/validators";
@@ -96,6 +98,7 @@ const clipExportFailureCatalog = {
   editor_package_expired: "missing",
   editor_package_not_ready: "conflict",
   editor_package_source_not_ready: "conflict",
+  editor_package_unsupported_frame_rate: "unprocessable",
   editor_package_unsupported_source: "unprocessable",
   editor_revision_conflict: "conflict",
   export_not_found: "missing",
@@ -588,7 +591,9 @@ export async function admitEditorPackageWithinTransaction(
   requirePlanFeature(resolvePricingTier(parent.project.workspace.pricingTier), "export.timelines");
   const variant = editorPackageVariant(parent.variants, target.variantId);
   if (variant.status !== "completed" || !variant.storageKey || variant.durationSec === null) throw editorPackageError("editor_package_source_not_ready");
-  if (sourceProbeSchema.safeParse(parent.project.sourceProbe).data?.video === null) throw editorPackageError("editor_package_unsupported_source");
+  const sourceProbe = sourceProbeSchema.safeParse(parent.project.sourceProbe).data;
+  if (sourceProbe?.video === null) throw editorPackageError("editor_package_unsupported_source");
+  if (sourceProbe && !timelineFrameRate(renderFrameRate(sourceProbe))) throw editorPackageError("editor_package_unsupported_frame_rate");
   if (variant.durationSec > EDITOR_PACKAGE_MAX_CLIP_SEC) throw editorPackageError("editor_package_clip_too_long");
 
   const existing = variant.editorPackage;

@@ -13,6 +13,7 @@ import {
 	compositionAssetRef,
 	compositionOutputSize,
 	compositionRenderPlan,
+	deriveCaptionCues,
 	planClipComposition,
 	visualMediaKind,
 	type ClipCompositionPlan,
@@ -20,7 +21,7 @@ import {
 } from "@narriflow/composition-plan";
 import { decodeFrozenClipEditorDocument } from "@narriflow/services/clip-editor-document-codec";
 import { motionRenderAnalyticsMetadata, type MotionRenderAnalyticsMetadata } from "@narriflow/services/motion-render-analytics";
-import { type FrameRate, hasFeature } from "@narriflow/validators";
+import { type FrameRate, hasFeature, type RenderDeliverable } from "@narriflow/validators";
 import type { RenderDub } from "@narriflow/validators/render-execution";
 import { rethrowWorkflowAttemptLost, WorkflowAttemptLost, WorkflowFailure, workflowFailureFromUnknown, type WorkflowAttemptContext, type WorkflowAttemptRef } from "@narriflow/services/workflow-attempt-contract";
 import type { audioAssetService as productionAudioAssetService, clipService as productionClipService, deleteObject as productionDeleteObject, DownloadObjectToFile as productionDownloadObjectToFile, presignDownloadUrl as productionPresignDownloadUrl, PutFileFromPath as productionPutFileFromPath } from "@narriflow/services";
@@ -103,8 +104,11 @@ import {
 } from "../caption-glyphs";
 import { classifyRenderObjectKey } from "../render-object-key";
 import { compositionOutputExpectation, validateRenderOutput, type ValidatedRenderResult } from "../render-output-validation";
+import { buildEditorPackage } from "../editor-package/build";
+import { estimatePackageBytes } from "../editor-package/limits";
+import { sourceWindow } from "../editor-package/manifest";
 import { guardMixPeak, mixPeakMeasureDeadlineMs, type MixPeakResult } from "../render-mix-peak";
-import { ffmpegEncodeProgress, outputCheckProgress } from "../ffmpeg-progress";
+import { ffmpegEncodeProgress, ffmpegProgressReader, outputCheckProgress } from "../ffmpeg-progress";
 import {
 	type RenderClockAdapter,
 	type RenderWorkspaceAdapter,
@@ -256,7 +260,7 @@ export interface ClipRenderAttemptAdapters {
 	workerProcess: WorkerProcessModule;
   state: Pick<typeof productionClipService, "getProjectRenderStorageReferences"> & {
     getFrozenRenderingStateForWorkSet(...args: Parameters<typeof productionClipService.getFrozenRenderingStateForWorkSet>):
-      Promise<(NonNullable<Awaited<ReturnType<typeof productionClipService.getFrozenRenderingStateForWorkSet>>> & { frozenWatermark?: boolean; dub?: FrozenRenderDub | null }) | null>;
+      Promise<(NonNullable<Awaited<ReturnType<typeof productionClipService.getFrozenRenderingStateForWorkSet>>> & { frozenWatermark?: boolean; dub?: FrozenRenderDub | null; deliverable?: RenderDeliverable; packageTitle?: string | null }) | null>;
   };
 	/** Immutable facts shared by every render in this worker process. */
 	facts: RenderFactCache;
@@ -552,6 +556,7 @@ interface PendingRenderOutput {
 	aspectRatio: ClipAspectRatio;
 	outputPath: string;
 	storageKey: string;
+	contentType: "video/mp4" | "application/zip";
 	subtitlePath?: string | null;
 	/** The target's Text Layer script, when it has Text Layers. */
 	textAssPath?: string | null;
@@ -1205,13 +1210,17 @@ async function executeRenderCommandInternal(input: {
 	/** This output's place among the attempt's outputs, for the attempt's
 	 *  percent. Reported best-effort. */
 	encodeProgress?: { index: number; count: number; durationSec: number };
+	/** Reports the encoded share (0 to 1) instead, for a command that is one step of a larger output. */
+	encodedShare?: { durationSec: number; report(share: number): void };
 }): Promise<void> {
 	let captionDiagnostics: readonly string[] = [];
 	// The progress flag is added at spawn: the recorded command stays the compiled one.
 	const reportProgress = requireExecutionContext().reportProgress;
 	const encodeProgress = input.encodeProgress
 		? ffmpegEncodeProgress(input.encodeProgress, (percent) => { reportProgress(percent).catch(() => undefined); })
-		: undefined;
+		: input.encodedShare
+			? { args: (args: readonly string[]) => ["-progress", "pipe:1", ...args], onStdout: ffmpegProgressReader(input.encodedShare.durationSec, input.encodedShare.report) }
+			: undefined;
 	const progressArgs = (args: string[]) => encodeProgress ? encodeProgress.args(args) : args;
 	const onStdout = encodeProgress?.onStdout;
 	const execute = async (args: string[]): Promise<void> => {
@@ -1970,7 +1979,7 @@ async function uploadRenderedOutput(params: {
 	await currentRenderAdapters().storage.putFileFromPath({
 		key: params.output.storageKey,
 		filePath: params.output.outputPath,
-		contentType: "video/mp4",
+		contentType: params.output.contentType,
 		metadata: {
 			project_id: params.projectId,
 			clip_id: params.output.clipId,
@@ -2797,6 +2806,7 @@ async function renderClipGroup(input: {
 			)
 		: null;
 
+	const editorPackage = frozenState.deliverable === "editor_package";
 	const outputs: PendingRenderOutput[] = renderGroup.map((render) => {
 		const aspectRatio =
 			clipAspectRatioFromDb[clipAspectRatioDbSchema.parse(render.aspectRatio)];
@@ -2815,7 +2825,8 @@ async function renderClipGroup(input: {
 			clipId: clip.id,
 			clipIndex: clip.index,
 			aspectRatio,
-			outputPath: join(tempDir, `clip-${clip.id}-${render.id}-${slug}.mp4`),
+			outputPath: join(tempDir, `clip-${clip.id}-${render.id}-${slug}.${editorPackage ? "zip" : "mp4"}`),
+			contentType: editorPackage ? "application/zip" : "video/mp4",
 			storageKey: render.exportVariant
 				? clipExportAttemptStorageKey({
 						projectId: run.projectId,
@@ -2823,6 +2834,7 @@ async function renderClipGroup(input: {
 						variantId: render.exportVariantId!,
 						aspectRatioSlug: slug,
 						attemptId: attempt.attemptId,
+						deliverable: frozenState.deliverable,
 					})
 				: clipRenderAttemptStorageKey(
 						run.projectId,
@@ -3376,6 +3388,24 @@ async function renderClipGroup(input: {
 	let renderPlan: ClipCompositionPlan | null = null;
 	/** The plan's caption emoji art, loaded once before any caption script is written. */
 	let captionEmojiArt: CaptionEmojiArtMap = new Map();
+	/** Writes a graphics track's scripts as `<name>-<run>.ass` and binds the uploads they draw. */
+	const writeMotionStage = async (motion: MotionGraphicTrack, name: string): Promise<MotionGraphicStage> => {
+		const runs: MotionGraphicStage["runs"][number][] = [];
+		for (const [index, graphicsRun] of motion.runs.entries()) {
+			const assPath = `${name}-${index}.ass`;
+			await currentRenderAdapters().workspace.writeFile(assPath, graphicsRun.ass, "utf-8");
+			runs.push({
+				assPath,
+				images: graphicsRun.images.map((overlay) => {
+					// The plan only keeps an upload that resolved here.
+					const image = motionGraphicImagePaths.get(overlay.sourceKey);
+					if (!image) throw new Error("clip_composition_motion_graphic_asset_missing");
+					return { overlay, imagePath: image.path, orientation: image.orientation };
+				}),
+			});
+		}
+		return { runs };
+	};
 	/** Rewrites an output's caption, Text Layer and Motion Graphic scripts without code points libass found no glyph for (one run burns all three). */
 	const captionRecoveryFor =
 		(output: PendingRenderOutput) =>
@@ -3613,21 +3643,7 @@ async function renderClipGroup(input: {
 				textFrameRate,
 			);
 			if (motion.runs.length > 0) {
-				const runs: MotionGraphicStage["runs"][number][] = [];
-				for (const [index, graphicsRun] of motion.runs.entries()) {
-					const assPath = join(tempDir, `clip-${clip.id}-${output.aspectRatio.replace(":", "x")}-graphics-${index}.ass`);
-					await currentRenderAdapters().workspace.writeFile(assPath, graphicsRun.ass, "utf-8");
-					runs.push({
-						assPath,
-						images: graphicsRun.images.map((overlay) => {
-							// The plan only keeps an upload that resolved here.
-							const image = motionGraphicImagePaths.get(overlay.sourceKey);
-							if (!image) throw new Error("clip_composition_motion_graphic_asset_missing");
-							return { overlay, imagePath: image.path, orientation: image.orientation };
-						}),
-					});
-				}
-				output.motionStage = { runs };
+				output.motionStage = await writeMotionStage(motion, join(tempDir, `clip-${clip.id}-${output.aspectRatio.replace(":", "x")}-graphics`));
 			}
 		}
 	}
@@ -3714,7 +3730,101 @@ async function renderClipGroup(input: {
     }),
   }), { clipId: output.clipId, clipRenderId: output.clipRenderId });
 
-	if (!probe.hasVideo) {
+	/** The B-roll files by asset ref. A cutaway in HDR is noted, so the adapter converts it. */
+	const resolveBrollAssets = async (): Promise<Record<string, string>> => {
+		if (brollPlan) {
+			const cutawayHdr = hdrColorOf(await probeSource(brollPlan.path));
+			if (cutawayHdr) hdrAssets[brollPlan.ref] = cutawayHdr;
+		}
+		return {
+			...(brollPlan ? { [brollPlan.ref]: brollPlan.path } : {}),
+			...Object.fromEntries(
+				studioEdits.visualBroll.flatMap((placement) => {
+					const ref = compositionAssetRef(
+						"visual_asset",
+						`${placement.asset.id}:${placement.asset.fingerprint}`,
+					);
+					const asset = resolvedSceneAssets[ref];
+					return asset ? [[ref, asset.path] as const] : [];
+				}),
+			),
+		};
+	};
+
+	/** The same clip as layers for a desktop editor. The package makes its files; this lends it the render's own plan, assets and runner. */
+	const renderEditorPackage = async (output: PendingRenderOutput): Promise<void> => {
+		if (!compositionPlan || !renderPlan || !plannedAudio || !probe.hasVideo) {
+			throw new WorkflowWorkerError("editor_package_unsupported_source", "An Editor Package requires a video source and a Clip Composition Plan", "permanent");
+		}
+		const [captionPlan, plan, audio] = [compositionPlan, renderPlan, plannedAudio];
+		const context = { workflowRunId: run.id, clipId: clip.id, clipRenderId: output.clipRenderId };
+		const resolvedBrollAssets = await resolveBrollAssets();
+		const hasHdrAssets = Object.keys(hdrAssets).length > 0;
+		const signal = currentRenderSignal() ?? new AbortController().signal;
+		const window = sourceWindow({ clipStartSec, clipEndSec, sourceDurationSec: probe.durationSec, source: plan.source, frameRate: outputRate });
+		// Reserved as source files: the package is far over the limit for finished outputs waiting to upload, and nothing else waits here.
+		const reservation = await reserveScratch(scratch, { directory: tempDir, bytes: estimatePackageBytes(plan.editedDurationSec, window, captionFps), kind: "source" });
+		scratch.files.retain(output.outputPath);
+		const startedAtMs = currentTimeMs();
+		try {
+			const built = await resourceBudget().trackEncode(() => buildEditorPackage({
+				title: frozenState.packageTitle ?? "",
+				outputPath: output.outputPath,
+				directory: tempDir,
+				video: {
+					sourcePath, startSec: clipStartSec, endSec: clipEndSec, gridSeekSec, source: probe,
+					plan, targetId: output.clipRenderId, audio, cutPlan, encoder: encoderFor(output),
+					assets: {
+						broll: resolvedBrollAssets, hdr: hdrAssets, subtitlePath: output.subtitlePath ?? null, textAssPath: output.textAssPath ?? null,
+						...(output.textFontsDirectory ? { textFontsDirectory: output.textFontsDirectory } : {}),
+						motionStage: output.motionStage ?? null, logo, mediaOverlays: mediaOverlayFilesFor(output), mediaOverlaySequences: mediaOverlaySequencesFor(output),
+						background: backgroundPlan, scenes: resolvedSceneAssets, fonts: resolvedSceneFonts, captionFontsDirectory,
+					},
+				},
+				hasHdrAssets,
+				captionCues: deriveCaptionCues(compositionDocument, { ignoreVisibility: true, language: frozenState.captionLanguage }),
+				compileCaptions: (omit) => {
+					const track = compileCaptionTrack(captionPlan, output.clipRenderId, customFonts, context, captionEmojiArt, omit, captionFps);
+					recordCaptionWarnings(output, track);
+					return track.ass;
+				},
+				compileText: (own, omit) => compileTextLayerTrack(own, output.clipRenderId, context, textFrameRate, customFonts, omit).ass,
+				prepareGraphics: (own, omit, name) => writeMotionStage(compileMotionGraphicTrack(own, output.clipRenderId, context, textFrameRate, omit), name),
+				run: (args, { durationSec, hdr, onShare, recoverGlyphs }) => executeRenderCommand({
+					directory: tempDir, primaryArgs: args, context,
+					deadlineMs: encodeDeadlineFor(probe, output, durationSec, hdr ?? false),
+					recordCommand: recordCompositionCommand, recordResourceSample: recordCompositionResourceSample,
+					...(recoverGlyphs ? { captionRecovery: recoverGlyphs } : {}),
+					...(onShare ? { encodedShare: { durationSec, report: onShare } } : {}),
+				}),
+				validatePicture: (path, expected, onShare) => validateRenderOutput({
+					path, expected, workerProcess: currentRenderAdapters().workerProcess, signal, statFile: currentRenderAdapters().workspace.stat,
+					onDecoded: onShare,
+					diagnose: (event) => log(event.accepted ? "info" : "error", "editor_package_picture_validation", { ...context, ...event }),
+				}),
+				workerProcess: currentRenderAdapters().workerProcess,
+				signal,
+				madeAt: new Date(currentTimeMs()),
+				reportProgress: (percent) => { reportProgress(percent).catch(() => undefined); },
+			}));
+			log("info", "editor_package_built", { ...context, frames: built.manifest.frames, pieces: built.manifest.pieces.length, sizeBytes: built.sizeBytes, buildMs: currentTimeMs() - startedAtMs });
+			scheduleUpload(output, {
+				validated: { ...built.picture, sizeBytes: built.sizeBytes, captionGlyphsOmitted: [...(output.captionWarnings?.omitted.values() ?? [])] },
+				encodeMs: recordCompositionEncodeCompleted(startedAtMs),
+				motionAnalytics: withCaptionWarningCodes(motionAnalytics, output),
+				reservation,
+			});
+		} catch (error) {
+			await abandonOutputSlot(scratch, output, reservation);
+			// The group handler records only the code; a package failure also names its file.
+			if (error instanceof WorkflowFailure) log("error", "editor_package_failed", { ...context, failureCode: error.code, detail: error.message });
+			throw compositionContractFailure(error) ?? error;
+		}
+	};
+
+	if (editorPackage) {
+		await renderEditorPackage(outputs[0]!);
+	} else if (!probe.hasVideo) {
 		if (!compositionPlan || !renderPlan || !plannedAudio) {
 			throw new WorkflowWorkerError(
 				"clip_composition_plan_missing",
@@ -3835,11 +3945,7 @@ async function renderClipGroup(input: {
 		}
 	} else {
 		// Every video output is compiled from the shared composition plan.
-		const plan = brollPlan;
-		if (plan) {
-			const cutawayHdr = hdrColorOf(await probeSource(plan.path));
-			if (cutawayHdr) hdrAssets[plan.ref] = cutawayHdr;
-		}
+		const resolvedBrollAssets = await resolveBrollAssets();
 		for (const output of outputs) {
 			if (!compositionPlan || !renderPlan || !plannedAudio) {
 				throw new WorkflowWorkerError(
@@ -3854,21 +3960,6 @@ async function renderClipGroup(input: {
 			};
 			let outputSlot: RenderReservation | null = null;
 			try {
-				const resolvedBrollAssets = {
-					...Object.fromEntries(
-						plan ? [[plan.ref, plan.path]] : [],
-					),
-					...Object.fromEntries(
-						studioEdits.visualBroll.flatMap((placement) => {
-							const ref = compositionAssetRef(
-								"visual_asset",
-								`${placement.asset.id}:${placement.asset.fingerprint}`,
-							);
-							const asset = resolvedSceneAssets[ref];
-							return asset ? [[ref, asset.path] as const] : [];
-						}),
-					),
-				};
 				const compileVideo = (mixPeakCeiling: number | null) =>
 					currentRenderAdapters().composition.compileCommand({
 						sourcePath,

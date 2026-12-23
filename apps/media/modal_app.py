@@ -200,6 +200,20 @@ async def clip_media(invocation: dict) -> dict:
     return result
 
 
+# The same render child for a clip as layers. It runs for minutes, so it has containers of its own:
+# six at once, the rest wait here, and a render never waits behind one.
+@app.function(image=render_image, secrets=[executor_secret], timeout=2700,
+              max_containers=6, restrict_modal_access=True, **RENDER_RESOURCES)
+async def editor_package(invocation: dict) -> dict:
+    from narriflow_media.entrypoint import invoke_native, native_client
+    from narriflow_media.render_runtime import run_render_group
+    result = await invoke_native(invocation, "editor_package", client=native_client(os.environ),
+                                 operation=run_render_group, max_operation_seconds=2700)
+    if result.get("transportFault"):
+        await retire_container()
+    return result
+
+
 async def retire_container() -> None:
     """This container takes no further input once its result is sent.
 
@@ -266,6 +280,6 @@ def dispatch_bridge():
     from narriflow_media.bridge import BridgeAsgiApp, ModalBridge
     from narriflow_media.bridge_runtime import ModalBackend, ModalDictStore, parse_bridge_keys
     bridge = ModalBridge(store=ModalDictStore(dispatch_receipts),
-        backend=ModalBackend(modal, {"asset_validation": asset_validation, "outbound_delivery": outbound_delivery, "fetch_source": fetch_source, "pin_source": pin_source, "prepare_clip": clip_media, "render_group": clip_media, "publication": publication, "export_bundle": export_bundle, "dub_mix": dub_mix, "generated_image": generated_image}),
+        backend=ModalBackend(modal, {"asset_validation": asset_validation, "outbound_delivery": outbound_delivery, "fetch_source": fetch_source, "pin_source": pin_source, "prepare_clip": clip_media, "render_group": clip_media, "editor_package": editor_package, "publication": publication, "export_bundle": export_bundle, "dub_mix": dub_mix, "generated_image": generated_image}),
         key_ring=parse_bridge_keys(os.environ["MODAL_BRIDGE_KEYS_JSON"]))
     return BridgeAsgiApp(bridge, time.time)
